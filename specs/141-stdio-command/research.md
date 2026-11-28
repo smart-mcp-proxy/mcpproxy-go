@@ -14,15 +14,27 @@
 
 ## R2 — What "delivered" means
 
-**Decision**: Undelivered = dial error, or 404 to a request carrying a session id. Everything else = uncertain.
+**Decision**: Undelivered = the connection could not be established, or HTTP 404. Everything else after the request was written = uncertain.
 
-**Rationale**: A dial error means no connection existed. The core's MCP handler answers an unknown `Mcp-Session-Id` with 404 before dispatching (mcp-go server streamable handler), so the request did not run. A reset after the body was written cannot be told apart from a crash mid-call; resending a `tools/call` could repeat a write. Uncertain requests get `-32603` with a "may have been processed" message so the client (or its user) decides.
+**Rationale**: A dial error means no connection existed. Every 404 the core returns on an MCP path is produced before dispatch: mcp-go's session check ("Invalid session ID" / "Session terminated"), the single-server endpoint's admission (`internal/server/server.go:6050-6103`) and profile admission (`server.go:3194-3266`). A 404 therefore cannot run a request twice, but it does not say *why* — an expired session and a vanished server look the same — so the bridge re-opens the session once: if the core accepts the replayed `initialize`, the message is sent on the new session; if it refuses (404 again), the endpoint is gone and the bridge reports it and exits. A reset after the body was written, or a response stream that ends before the matching response, cannot be told apart from a crash mid-call; resending a `tools/call` could repeat a write, so those get `-32603` "may have been processed".
+
+## R2a — Session state on re-open
+
+**Decision**: Replay the last successful `logging/setLevel`, live `resources/subscribe`s and the last successful `set_profile` call; require equal protocol version and `capabilities`.
+
+**Rationale**: The core keys the session profile to the MCP session (`internal/server/profile_resolver_v3.go:129`, `session_store.go:880-892`); a new session starts on the default profile, so a held `tools/call` could run with a different tool set. These three are the per-session state a client sets through MCP; replaying them restores what the client chose. A core with different capabilities (after an update) cannot be made equivalent by the bridge, so the client must restart.
+
+## R2b — Fail closed on credentials
+
+**Decision**: Refuse an unprefixed credential that is not this instance's API key (local targets).
+
+**Rationale**: The core validates `mcp_agt_` / `mcp_cli_` credentials and refuses invalid ones, but an unrecognised value on the socket is the socket administrator and on TCP with `require_mcp_auth` off the anonymous administrator (`internal/server/server.go:720-800`, issue #1148 back-compat). REST over the socket ignores keys entirely (`internal/httpapi/server.go:596-610`), so the bridge cannot ask the core to validate. Locally it knows the API key, so it can check; a typo therefore fails instead of silently granting administrator access. Changing the core rule would break existing clients and is out of scope.
 
 ## R3 — Readiness probe
 
-**Decision**: `GET /ready` on the candidate endpoint, no credential.
+**Decision**: Local candidates: `GET /ready`, no credential, ready unless 503. `--url`: no probe.
 
-**Rationale**: Root health endpoints are served on the shared mux on both listeners and need no key (`internal/server/server.go:3341`, `:4046`). `/ready` answers only once the core can serve MCP, so `initialize` does not race startup.
+**Rationale**: Root health endpoints are served on the shared mux on both listeners and need no key (`internal/server/server.go:3341`, `:4046`; `internal/httpapi/server.go:1047-1097`); `/ready` answers 503 until the core can serve, so `initialize` does not race startup, and probing it also skips a stale socket file. A `--url` target may be a reverse proxy that publishes only the MCP path, so there the message itself is the attempt and only a connection failure counts as "not up yet".
 
 ## R4 — Credential header
 

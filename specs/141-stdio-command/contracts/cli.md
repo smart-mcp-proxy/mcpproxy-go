@@ -26,13 +26,14 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 |---|---|
 | 0 | stdin closed or SIGINT/SIGTERM; session ended |
 | 1 | no core within `--wait`; core refused `initialize` (401/403/404/…); connection lost beyond recovery; message over 32 MiB |
-| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential |
+| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, a credential that is not a token or this instance's API key (local target), a `--url` with userinfo / `apikey`, a credential over `http` to a non-loopback host |
 | 130 / 143 | second SIGINT / SIGTERM during shutdown |
 
 ## Wire behaviour
 
 - stdin: one JSON-RPC message per line (`\n` or `\r\n`), ≤32 MiB.
 - stdout: one compact JSON-RPC message per line, `\n`-terminated; nothing else.
+- No redirect is followed. Local candidates are probed with `GET /ready` (no credential).
 - HTTP: `POST <endpoint>` per client message with `Accept: application/json, text/event-stream`, `Content-Type: application/json`, `X-API-Key` (if any), `User-Agent: mcpproxy-stdio/<version>`; session era adds `Mcp-Session-Id` and `MCP-Protocol-Version`, plus `GET <endpoint>` (standalone stream) and `DELETE <endpoint>` at shutdown; stateless era adds `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` per SEP-2243.
 
 ## Synthesised JSON-RPC errors
@@ -40,7 +41,8 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | Case | code | message |
 |---|---|---|
 | no core within `--wait` | -32603 | `MCPProxy is not running (waited <d>). Open the MCPProxy app or run 'mcpproxy serve'.` |
-| HTTP error from core | -32603 | `MCPProxy refused the request (HTTP <status>): <core text>` |
+| HTTP error from core (body not a JSON-RPC response) | -32603 | `MCPProxy refused the request (HTTP <status>): <core text, ≤1 KiB, credential redacted>` |
+| re-open after restart refused | -32603 | the core's refusal, then exit 1 |
 | connection lost after delivery | -32603 | `Connection to MCPProxy lost; the request may have been processed.` |
 | invalid JSON line | -32700 | `Parse error` (`id: null`) |
 | batch array | -32600 | `Batches are not supported` (`id: null`) |

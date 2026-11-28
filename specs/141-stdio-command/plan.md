@@ -12,7 +12,7 @@ Add a `mcpproxy stdio` subcommand that copies newline-delimited JSON-RPC between
 **Language/Version**: Go 1.26
 **Primary Dependencies**: standard library `net/http`; `internal/socket` (`DetectSocketPath`, `CreateDialer`); `cmd/mcpproxy` `daemonEndpoint` / `resolveAPIKey` / `loadCLIConfig`; mcp-go `mcp` package helpers only (`mcp.IsModernProtocol`, `mcp.StandardHeaders`, `mcp.GenerateParamHeaders`, metadata key constants). The mcp-go client transport is **not** used (see research R1). **No new dependencies.**
 **Storage**: none (reads the config file; never `config.db`)
-**Testing**: `go test -race ./internal/stdiobridge/... ./cmd/mcpproxy/... ./internal/configimport/...`; bridge tests run against an mcp-go `server.NewStreamableHTTPServer` on a Unix socket and on TCP, plus a fault-injecting `httptest` handler; one binary-level test drives the built `mcpproxy stdio` against a real core (`internal/server` E2E style, skipped by the CI `-skip "E2E|Binary…"` regex like its siblings, run locally and in `scripts/test-api-e2e.sh` follow-up if cheap).
+**Testing**: `go test -race ./internal/stdiobridge/... ./cmd/mcpproxy/... ./internal/configimport/...`; bridge tests run against an mcp-go `server.NewStreamableHTTPServer` (wrapped to reject session ids it did not issue, as a restarted core does) on a Unix socket and on TCP, plus fault-injecting `httptest` handlers; a manual check against a real core is recorded in the PR.
 **Target Platform**: macOS, Linux, Windows (named pipe); personal and server editions
 **Project Type**: single Go module (CLI command + internal package)
 **Performance Goals**: relay overhead not noticeable next to an upstream tool call (one extra local hop; no buffering beyond one message)
@@ -54,57 +54,58 @@ docs/cli/stdio-command.md                 # FR-018
 
 ### Endpoint and credential resolution (`stdio_cmd.go`)
 
-1. Validate flags: at most one of `--server`/`--profile`/`--routing`; `--url` excludes them; `--key` excludes `--key-file`; `--routing` ∈ {all, code, call}. Violations → exit 4 (`ExitCodeConfigError`, `cmd/mcpproxy/exit_codes.go:26`, through an error type `classifyError` maps to 4).
-2. Credential: `--key` → `--key-file` (expand `~`, trim) → `MCPPROXY_STDIO_KEY`. `mcp_oat_` prefix → exit 4.
-3. Path: `/mcp`, `/mcp/s/` + `url.PathEscape(name)`, `/mcp/p/` + `url.PathEscape(slug)`, `/mcp/<mode>`.
-4. Transport: `--url` → TCP to that URL (credential = flag credential only). Otherwise `loadCLIConfig(configFlag)` then a non-probing variant of `daemonEndpoint` order (http `MCPPROXY_TRAY_ENDPOINT` → socket → `cfg.Listen`). The bridge needs the *candidate* endpoints, not a one-shot probe, because it waits (FR-007): `stdioCandidates(cfg) []endpoint` returns the ordered list, and the wait loop probes each in turn. Over TCP with no flag credential the key from `resolveAPIKey(cfg)` is used (FR-004). Under `--system` the socket candidate is probed like `daemonEndpoint` does.
-5. Logger: zap to stderr, level `warn` default, `--log-level` honoured; `--log-to-file` ignored for stdout safety (file logging stays allowed, it never touches stdout).
+1. Validate flags: at most one of `--server`/`--profile`/`--routing`; `--url` excludes them; `--key` excludes `--key-file`; `--routing` ∈ {all, code, call}; `--wait` ≥ 0. Violations → exit 4 (`ExitCodeConfigError`, `cmd/mcpproxy/exit_codes.go:26`; `classifyError` maps `*stdiobridge.ExitError` to its code).
+2. Credential (FR-004/005): `--key` → `--key-file` (expand `~`, trim; empty file = exit 4) → `MCPPROXY_STDIO_KEY`. `mcp_oat_` → exit 4.
+3. Path (FR-006): `/mcp`, `/mcp/s/` + `url.PathEscape(name)`, `/mcp/p/` + `url.PathEscape(slug)`, `/mcp/<mode>`.
+4. Candidates (FR-003): `--url` → one endpoint, `Local=false`, credential = flag credential only; userinfo / `apikey` query → exit 4; credential over `http` to a non-loopback host → exit 4. Otherwise `loadCLIConfig("")` (failure → warn, default data dir) and: http(s) `MCPPROXY_TRAY_ENDPOINT` → only candidate; else socket (`socket.DetectSocketPath` + `socket.CreateDialer`, no implicit key) then `cfg.Listen` via `tcpFallbackEndpoint`, `https` when `cfg.TLS.Enabled`, key = flag credential or `resolveAPIKey(cfg)`. All local candidates have `Local=true` (readiness probe).
+5. Fail closed (FR-005a): a credential without the `mcp_agt_` / `mcp_cli_` prefix and a local target must equal `resolveAPIKey(cfg)` (constant-time compare), else exit 4.
+6. Logger: zap console encoder to stderr, `warn` default, `--log-level` honoured.
+7. Signals: first SIGINT/SIGTERM cancels the bridge context; the second exits 130/143.
 
 ### Bridge core (`internal/stdiobridge`)
 
-- **Reader**: `bufio.Reader` with a 32 MiB per-line cap (custom `ReadSlice` loop); trims `\r\n`; blank lines skipped. Each line is parsed only shallowly: `json.RawMessage` + a struct `{jsonrpc, id (raw), method, params (raw), result/error presence}`. Arrays → `-32600`; invalid JSON → `-32700 id:null`.
-- **Classification**: request (method + id), notification (method, no id), response (id, no method).
-- **Writer**: single goroutine draining a channel of `[]byte`; each message is compacted (`json.Compact`) and written with one trailing `\n` in one `Write` call. Nothing else holds stdout; the command passes `os.Stdout` only to the bridge.
-- **Dispatch**:
-  - `initialize` (session era): handled synchronously — no other message is sent until its response returns; the raw request is cached; the session id from `Mcp-Session-Id` and `protocolVersion` from the result are stored; `capabilities.tools.listChanged` remembered.
-  - `notifications/initialized`: cached, sent, then the GET stream is started.
-  - Other requests: POST in their own goroutine; response body streamed back to stdout.
-  - Notifications and client responses (to server requests): POST; a 202 is the normal answer; errors are logged.
-- **POST response handling**: `202` → done; `application/json` → one message to stdout; `text/event-stream` → every `message` event's data to stdout until the stream ends (a POST stream may carry server requests/notifications before the response); `401/403/404/other 4xx/5xx` on a request → synthesize a JSON-RPC error with the client's id and the core's body text (trimmed to 1 KiB, credential-free since the core never echoes it). On `initialize` this is followed by orderly exit 1 (FR-013).
-- **Standalone GET stream** (session era only): opened after `initialized`; `405` → none; on drop, reconnect with capped backoff while the session is current; every event → stdout.
-- **Stateless era** (FR-009a): detected per request from `params._meta["io.modelcontextprotocol/protocolVersion"]` via `mcp.IsModernProtocol`; headers from `mcp.StandardHeaders(version, method, params)`; `tools/call` adds `mcp.GenerateParamHeaders(tool, params)` from a tool cache filled by inspecting `tools/list` results that pass through (only `result.tools[]` decoded). No session id, no GET stream.
-- **Delivery classification** (`conn.go`, FR-009): `undelivered` ⇔ `httpClient.Do` failed with a dial error (`*net.OpError` with `Op == "dial"`, covers ECONNREFUSED / ENOENT on the socket path / pipe not found) **or** a `404` answered to a request that carried a session id (session unknown: the core rejects before dispatch). Everything else after the request line was written is `uncertain`.
-- **Recovery** (`handshake.go`): an `undelivered` failure marks the connection broken (generation++) and enters the wait loop (`wait.go`); requests arriving meanwhile are held. Once a candidate answers `/ready`, session era: POST the cached `initialize` (fresh internal id `"mcpproxy-stdio-replay-<n>"`, response consumed internally), check `protocolVersion` equals the first (else FR-009 step 4: error all held, exit 1), POST cached `initialized`, restart the GET stream, then resend held requests, then emit `notifications/tools/list_changed` if remembered (FR-010). Stateless era: resend held requests. `uncertain` failures answer that request with `-32603` and do not trigger replay by themselves (the next request will discover whether the core is gone).
-- **Wait** (`wait.go`): GET `/ready` on each candidate; backoff 100 ms doubling to 1 s; budget `--wait`; returns the first answering endpoint (the transport may change from socket to TCP across a restart; the credential rule of FR-004 is re-applied per endpoint).
-- **Shutdown** (`bridge.go`, FR-015): stdin EOF or ctx cancel (signal) → stop dispatching, wait ≤2 s for in-flight, cancel the rest, DELETE with session id (≤2 s, session era only), flush writer, return. The command maps a second signal to `os.Exit(130|143)`.
+- **Reader**: `bufio.Reader`, per-line cap 32 MiB (`ReadSlice` loop), `\r\n` trimmed, blank lines skipped, shallow parse (`id`, `method`, `params` raw). Arrays → `-32600`; invalid JSON → `-32700 id:null`.
+- **Writer**: one goroutine owns stdout; each message is compacted and written with `\n` in one `Write`. `emit` never blocks past the shutdown deadline (it selects on a stop channel).
+- **Dispatch**: every message runs in its own goroutine (tracked by a WaitGroup). `initialize` closes an "init gate" when done; later messages wait on it, so `notifications/initialized` and the rest never overtake the handshake. `initialize` success records the raw request, protocol version, `capabilities` (raw JSON), `tools.listChanged` and `Mcp-Session-Id`.
+- **POST answer handling**: `202/204` → nothing; `application/json` → one message; `text/event-stream` → every message event to stdout until the matching response (then the stream is closed); a stream that ends first → uncertain. Non-2xx: a body that is a JSON-RPC response to this id is relayed unchanged; otherwise FR-013 text with the credential redacted. Redirects are disabled (`CheckRedirect` → `http.ErrUseLastResponse`), so a 3xx is a refusal.
+- **Server→client requests** (FR-001): when a message from the core has `method` and `id`, its compact id is recorded with the current generation; a client response with that id is posted only if the generation is still current, else dropped.
+- **Standalone GET stream**: opened after `notifications/initialized` when a session id exists; `405` → none; a drop while the generation is current → retry after 200 ms; a dial failure or 404 → mark the generation broken and re-open in the background (so server notifications resume without waiting for the client).
+- **Stateless era** (FR-009a): per request from `params._meta["io.modelcontextprotocol/protocolVersion"]` via `mcp.IsModernProtocol`; headers from `mcp.StandardHeaders`; `tools/call` adds `mcp.GenerateParamHeaders` from a cache filled from `tools/list` results before the response is written (so a call that follows immediately sees it).
+- **Delivery** (FR-009): undelivered ⇔ the wrapped dialer failed (`dialError`) or HTTP 404. Undelivered → mark broken, `connection()` re-opens, the message is sent once more (at most 3 attempts). Anything else after the request was written → uncertain → `-32603`, never resent.
+- **Connection** (`connection()`): single-flight; the first caller runs `connect(gen)`, others wait. `connect` loops over candidates until the deadline: local candidates must pass `GET /ready` (≠503, timeout = min(2 s, remaining)); a `--url` candidate is used directly. With a cached handshake it then replays (FR-009b): `initialize` with id `"mcpproxy-stdio-replay-<n>"` (response consumed; protocol version and `capabilities` compared to the first), `notifications/initialized`, the last successful `logging/setLevel`, live `resources/subscribe`s, the last successful `set_profile` `tools/call`; a dial failure during replay keeps waiting, any refusal (incl. 404) is fatal. Then the GET stream restarts and `notifications/tools/list_changed` is emitted when advertised. Wait exhausted → fatal `ExitError{1, "MCPProxy is not running (waited …). Open the MCPProxy app or run 'mcpproxy serve'."}`.
+- **Session-state tracking**: after a successful response, `logging/setLevel` (last wins), `resources/subscribe` / `unsubscribe` (set by uri) and `tools/call` with `params.name == "set_profile"` and no `isError` (last wins) are recorded as raw requests.
+- **Shutdown** (FR-015): stdin EOF / ctx cancel / fatal → stop reading; wait ≤2 s for in-flight; DELETE (≤2 s) when a session exists; cancel all requests; wait ≤500 ms more; stop the writer (pending output dropped after a 500 ms drain). Total ≤5 s.
 
 ### Import self-reference (`internal/configimport/self_reference.go`)
 
-`matchesParsed` gains a stdio branch: `command` resolves (after `filepath.Base`, case-insensitive on Windows, `.exe` stripped) to `mcpproxy`, or `filepath.EvalSymlinks(command)` equals `os.Executable()`; and `args[0] == "stdio"`. The `--url` form keeps matching through the existing URL check on args.
+`matchesParsed` gains a stdio branch (FR-017): the command's file name (split on `/` and `\\`, lower-cased) is `mcpproxy` or `mcpproxy.exe`, or `filepath.EvalSymlinks(command)` equals the running executable; `args[0] == "stdio"`; no `--url` → self; `--url <u>` / `--url=<u>` → the existing URL check decides. The inert rule (no listen address → nothing matches) is unchanged.
 
 ## Test plan (all `-race`)
 
 | Test | Covers |
 |---|---|
-| `TestStdioFlags_*` (cmd) | FR-004/005/006 mutual exclusion, `mcp_oat_` refusal, key-file errors, exit 4, no key in error text |
-| `TestStdioCandidates_*` (cmd) | FR-003 order, TCP uses `resolveAPIKey`, socket sends no key, `--url` only |
-| `TestBridge_RoundTrip_Socket` / `_TCP` | FR-001, Story 1: initialize/list/call/ping against mcp-go streamable server on a temp Unix socket and TCP; byte-identical results vs direct client |
-| `TestBridge_ClientInfoUnchanged` | FR-011: server sees exact `clientInfo`; no `X-MCPProxy-Client` header |
-| `TestBridge_CredentialHeader` | FR-005: `X-API-Key` on every POST/GET/DELETE, never in URL |
-| `TestBridge_ServerRequestsAndNotifications` | Story 1.4: sampling request over POST SSE and GET stream reaches stdout; client response reaches server |
-| `TestBridge_StdoutOnlyJSONRPC` | FR-012/SC-004: debug logging on; every stdout line parses |
-| `TestBridge_ParseErrors` | FR-014: `-32700`, `-32600`, 32 MiB cap |
-| `TestBridge_WaitForCore` / `_WaitExhausted` / `_WaitZero` | FR-007/008, Story 4 |
-| `TestBridge_HTTPErrorOnInitialize` | FR-013: 401/404 body in JSON-RPC error, exit 1 |
-| `TestBridge_ReplayAfterRestart` | FR-009/010, Story 5.1/5.3: server restarted on same socket; no client re-init; list_changed emitted |
-| `TestBridge_UncertainNotResent` | FR-009, Story 5.2: handler that closes the connection after reading the body → `-32603`, handler call count 1 |
-| `TestBridge_ProtocolVersionChanged` | Story 5.4 |
-| `TestBridge_StatelessEra` | FR-009a: `Mcp-Method`/`Mcp-Name`/`MCP-Protocol-Version` headers, no session id, `Mcp-Param-*` after tools/list |
-| `TestBridge_ShutdownOnEOF` / `_DeleteSession` | FR-015, SC-005 |
-| `TestSelfReference_StdioBridgeEntry` (configimport) | FR-017 |
-| `TestStdioBinary_RealCore` (cmd, Binary-tagged name) | SC-001/006 against a real `mcpproxy serve` on a temp data dir, with and without an agent token |
+| `TestStdioPath`, `TestStdioCredential`, `TestExpandUserPath` (cmd) | FR-004/005/006: selectors, mutual exclusion, key sources, `mcp_oat_`, empty file, no credential in errors, exit 4 |
+| `TestStdioCandidates` (cmd) | FR-003/004/005b: socket then TCP, https with `tls.enabled`, exclusive tray endpoint, `--url` only and never an implicit key, URL with userinfo/apikey refused, credential over http to a non-loopback host refused |
+| `TestStdioFailClosed` (cmd) | FR-005a: unprefixed credential ≠ API key → exit 4; = API key → ok; prefixed → passed to the core |
+| `TestBridge_RoundTrip_Socket` / `_TCP` | FR-001, Story 1 |
+| `TestBridge_ClientInfoUnchanged` | FR-011 |
+| `TestBridge_CredentialHeader` | FR-005: header on every POST/GET/DELETE, never in URL or logs |
+| `TestBridge_ServerRequests`, `_GETStreamNotifications` | Story 1.4 |
+| `TestBridge_StaleServerRequestResponseDropped` | FR-001: response to an old-generation server request not posted |
+| `TestBridge_ParseErrors`, `_CRLFInput`, `_MessageTooLarge`, `_StdoutOnlyJSONRPC` | FR-012/014, SC-004 |
+| `TestBridge_WaitForCore`, `_WaitExhausted`, `_WaitZero`, `_ReadyHangsBounded` | FR-007/008, Story 4 |
+| `TestBridge_URLWithoutReady` | FR-007: `--url` target with no `/ready` route works |
+| `TestBridge_HTTPErrorOnInitialize`, `_HTTPErrorOnLaterRequest`, `_JSONRPCErrorBodyRelayed`, `_RedirectNotFollowed`, `_CredentialRedacted` | FR-013, FR-005, FR-005b |
+| `TestBridge_ReplayAfterRestart` | FR-009/009b/010, Story 5.1/5.3 (incl. `set_profile` replayed before the held call) |
+| `TestBridge_EndpointGone404` | Story 5.5: 404 → re-open refused → error, exit 1, request sent once |
+| `TestBridge_UncertainNotResent`, `_TruncatedPOSTStream` | FR-009, Story 5.2 |
+| `TestBridge_ProtocolVersionChanged`, `_CapabilitiesChanged` | Story 5.4 |
+| `TestBridge_StatelessEra` | FR-009a |
+| `TestBridge_ShutdownOnEOF`, `_ShutdownOnCancel`, `_ShutdownStdoutBlocked` | FR-015, SC-005 |
+| `TestImport_SkipsStdioBridgeEntry`, `TestIsMCPProxyCommand` (configimport) | FR-017 |
+| Manual real-core check (recorded in the PR) | SC-001/003/006 against `mcpproxy serve` on a temp data dir: socket admin, agent token scope, bad token 401, core restart recovered |
 
-Windows: the socket-specific tests use the platform dialer helper; named-pipe round trip is covered by the existing `internal/socket` Windows tests plus a Windows-only bridge test that runs in the Windows CI leg.
+Windows: the named-pipe dialer is the existing `internal/socket` one (covered by its Windows tests); the Windows CI leg builds the command and runs the TCP-based bridge tests; a named-pipe runtime smoke test is a follow-up if the Windows leg cannot host one.
 
 ## Project Structure
 
