@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills/skillstest"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -39,4 +40,30 @@ func TestSkillAddresses_EveryStoredSkillAddress(t *testing.T) {
 	empty, err := rt.SkillAddresses("")
 	require.NoError(t, err)
 	assert.Empty(t, empty, "an empty server name must not read every server's records")
+}
+
+// Spec 139 FR-017: the records count as complete only after a clean skills
+// refresh of an exposed server with the feature on.
+func TestSkillExclusion_CompleteOnlyAfterCleanRefresh(t *testing.T) {
+	g := newSkillsRig(t, skillsRigOpts{enable: true})
+	g.fx.AddSkill(skillstest.Skill{Path: "pdf"})
+
+	_, complete, err := g.rt.SkillExclusion(skillsSrv)
+	require.NoError(t, err)
+	assert.False(t, complete, "no refresh has run yet")
+
+	require.NoError(t, g.refresh(t))
+	addrs, complete, err := g.rt.SkillExclusion(skillsSrv)
+	require.NoError(t, err)
+	assert.True(t, complete)
+	assert.NotEmpty(t, addrs)
+
+	g.rt.skills.mu.Lock()
+	st := g.rt.skills.status[skillsSrv]
+	st.Truncated = true
+	g.rt.skills.status[skillsSrv] = st
+	g.rt.skills.mu.Unlock()
+	_, complete, err = g.rt.SkillExclusion(skillsSrv)
+	require.NoError(t, err)
+	assert.False(t, complete, "a truncated listing does not name every file")
 }

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/base64"
-	"strings"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -32,14 +31,19 @@ func TestApplyResourceResultSanitisation(t *testing.T) {
 		assert.Equal(t, "k "+awsKeyFixture, got.Contents[0].(mcp.TextResourceContents).Text)
 	})
 
-	t.Run("redact masks text, leaves blob unchanged", func(t *testing.T) {
+	t.Run("redact masks text and text blobs, leaves binary unchanged", func(t *testing.T) {
 		p := newSanProxy(t, promptRedactCfg(), true)
-		b := blob("application/octet-stream", "raw "+awsKeyFixture)
-		in := resourceResult(mcp.TextResourceContents{URI: "x://a", Text: "key " + awsKeyFixture + " ok"}, b)
+		textBlob := blob("application/octet-stream", "raw "+awsKeyFixture) // mislabelled text
+		binary := mcp.BlobResourceContents{URI: "x://c", MIMEType: "text/plain",
+			Blob: base64.StdEncoding.EncodeToString([]byte{0xff, 0x00, 'A', 'K', 'I', 'A'})}
+		in := resourceResult(mcp.TextResourceContents{URI: "x://a", Text: "key " + awsKeyFixture + " ok"}, textBlob, binary)
 		got, blocked := p.applyResourceResultSanitisation(context.Background(), "srv", "x://a", "r", in)
 		require.False(t, blocked)
 		assert.NotContains(t, got.Contents[0].(mcp.TextResourceContents).Text, awsKeyFixture)
-		assert.Equal(t, b, got.Contents[1])
+		decoded, err := base64.StdEncoding.DecodeString(got.Contents[1].(mcp.BlobResourceContents).Blob)
+		require.NoError(t, err)
+		assert.NotContains(t, string(decoded), awsKeyFixture, "a text blob is redacted whatever its MIME type")
+		assert.Equal(t, binary, got.Contents[2], "binary content is passed unchanged")
 	})
 
 	t.Run("block on critical text", func(t *testing.T) {
@@ -57,21 +61,10 @@ func TestApplyResourceResultSanitisation(t *testing.T) {
 		assert.True(t, blocked)
 	})
 
-	t.Run("binary blob is not decoded for block", func(t *testing.T) {
+	t.Run("mislabelled text blob is checked for block", func(t *testing.T) {
 		p := newSanProxy(t, promptBlockCfg(), true)
 		_, blocked := p.applyResourceResultSanitisation(context.Background(), "srv", "x://b", "r",
 			resourceResult(blob("image/png", awsKeyFixture)))
-		assert.False(t, blocked)
+		assert.True(t, blocked)
 	})
-}
-
-func TestIsTextualMIME(t *testing.T) {
-	for m, want := range map[string]bool{
-		"text/plain": true, "TEXT/markdown; charset=utf-8": true, "application/json": true,
-		"application/ld+json": true, "application/xml": true, "image/svg+xml": true,
-		"image/png": false, "application/octet-stream": false, "": false,
-	} {
-		assert.Equal(t, want, isTextualMIME(m), m)
-	}
-	assert.True(t, strings.HasPrefix("text/x", "text/"))
 }

@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
@@ -63,18 +65,27 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 	redactedCats := map[string]struct{}{}
 	strippedClasses := map[string]struct{}{}
 	stripSet := cfg.EnabledStripClasses()
-	for i, c := range result.Contents {
-		item, ok := c.(mcp.TextResourceContents)
-		if !ok {
-			continue // blobs are passed unchanged (FR-020)
-		}
-		txt, n := p.sanitiseTextValue(item.Text, d, stripSet, redactedCats, strippedClasses)
+	apply := func(txt string) string {
+		txt, n := p.sanitiseTextValue(txt, d, stripSet, redactedCats, strippedClasses)
 		redactedCount += n
 		if d.spotlight {
 			txt = security.SpotlightUntrusted(txt, server, uri)
 		}
-		item.Text = txt
-		result.Contents[i] = item
+		return txt
+	}
+	for i, c := range result.Contents {
+		switch item := c.(type) {
+		case mcp.TextResourceContents:
+			item.Text = apply(item.Text)
+			result.Contents[i] = item
+		case mcp.BlobResourceContents:
+			// A blob that is text (whatever its declared MIME type) is
+			// rewritten like text and encoded again; binary passes unchanged.
+			if txt, ok := blobText(item); ok {
+				item.Blob = base64.StdEncoding.EncodeToString([]byte(apply(txt)))
+				result.Contents[i] = item
+			}
+		}
 	}
 	if redactedCount > 0 || len(strippedClasses) > 0 {
 		action, reason := summariseSanitisation(redactedCount, redactedCats, strippedClasses)
@@ -84,8 +95,8 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 	return result, false
 }
 
-// resourceTextForPolicy joins every text item and every decodable textual
-// blob of a read, for the block decision.
+// resourceTextForPolicy joins every text item and every blob that is text
+// (blobText), for the block decision.
 func resourceTextForPolicy(r *mcp.ReadResourceResult) string {
 	var parts []string
 	for _, c := range r.Contents {
@@ -95,31 +106,22 @@ func resourceTextForPolicy(r *mcp.ReadResourceResult) string {
 				parts = append(parts, item.Text)
 			}
 		case mcp.BlobResourceContents:
-			if !isTextualMIME(item.MIMEType) {
-				continue
-			}
-			if b, err := base64.StdEncoding.DecodeString(item.Blob); err == nil && len(b) > 0 {
-				parts = append(parts, string(b))
+			if txt, ok := blobText(item); ok && txt != "" {
+				parts = append(parts, txt)
 			}
 		}
 	}
 	return strings.Join(parts, "\n")
 }
 
-// isTextualMIME reports MIME types whose blob is text: text/*, JSON and XML
-// (including +json / +xml suffixes). Parameters are ignored.
-func isTextualMIME(mime string) bool {
-	m := strings.ToLower(strings.TrimSpace(mime))
-	if i := strings.IndexByte(m, ';'); i >= 0 {
-		m = strings.TrimSpace(m[:i])
+// blobText decodes a blob and reports whether it is text: valid UTF-8 with no
+// NUL byte. The declared MIME type is not trusted either way, so a secret
+// cannot slip through by being labelled image/png, and binary content
+// labelled text/plain is not rewritten into something else.
+func blobText(b mcp.BlobResourceContents) (string, bool) {
+	raw, err := base64.StdEncoding.DecodeString(b.Blob)
+	if err != nil || len(raw) == 0 || !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+		return "", false
 	}
-	switch {
-	case strings.HasPrefix(m, "text/"):
-		return true
-	case m == "application/json", m == "application/xml":
-		return true
-	case strings.HasSuffix(m, "+json"), strings.HasSuffix(m, "+xml"):
-		return true
-	}
-	return false
+	return string(raw), true
 }

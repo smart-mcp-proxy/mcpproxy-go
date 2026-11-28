@@ -119,3 +119,23 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+func TestValidOriginalAndTemplate(t *testing.T) {
+	for uri, want := range map[string]bool{
+		"file:///a.md": true, "db://t/1?x=1#f": true, "x:%2Fa": true, "u:a(b)!$&'*+,;=@": true,
+		"": false, "https://[::1]/doc": false, "file:///a b": false, "x:%zz": false, "x:%2": false,
+		"file:///ü": false, "x:\n": false, "x:{y}": false, `x:"y"`: false,
+	} {
+		if got := ValidOriginal(uri); got != want {
+			t.Errorf("ValidOriginal(%q) = %v, want %v", uri, got, want)
+		}
+	}
+	for tmpl, want := range map[string]bool{
+		"file:///{+path}": true, "db://{t}/{id}?q={q}": true, "{+all}": true,
+		"": false, "https://[::1]/{p}": false, "file:///{p": false, "file:///p}": false, "a b{x}": false,
+	} {
+		if got := ValidTemplate(tmpl); got != want {
+			t.Errorf("ValidTemplate(%q) = %v, want %v", tmpl, got, want)
+		}
+	}
+}

@@ -25,6 +25,7 @@ type resourceFixture struct {
 	templates int
 	pageSize  int
 	bigText   int // bytes of the text served by big://x
+	bigName   int // bytes of the description of every listed resource
 	listCalls atomic.Int32
 	noCap     bool
 }
@@ -47,7 +48,8 @@ func (f *resourceFixture) server(t *testing.T) *mcpserver.MCPServer {
 	}
 	for i := 0; i < f.resources; i++ {
 		uri := fmt.Sprintf("file:///r%04d.txt", i)
-		srv.AddResource(mcp.NewResource(uri, fmt.Sprintf("r%04d", i), mcp.WithMIMEType("text/plain")),
+		srv.AddResource(mcp.NewResource(uri, fmt.Sprintf("r%04d", i), mcp.WithMIMEType("text/plain"),
+			mcp.WithResourceDescription(strings.Repeat("d", f.bigName))),
 			func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
 				return []mcp.ResourceContents{mcp.TextResourceContents{URI: req.Params.URI, MIMEType: "text/plain", Text: "body of " + req.Params.URI}}, nil
 			})
@@ -150,4 +152,12 @@ func TestClient_ReadResource_TooLarge(t *testing.T) {
 	require.Error(t, err)
 	var tooLarge *ResourceTooLargeError
 	assert.True(t, errors.As(err, &tooLarge), "got %v", err)
+}
+
+// Spec 139 FR-011: one oversized listing page is refused, not buffered.
+func TestClient_ListResources_PageByteLimit(t *testing.T) {
+	f := &resourceFixture{resources: 5, bigName: MaxResourceListPageBytes}
+	c := connectResourceClient(t, f, nil)
+	_, err := c.ListResources(context.Background())
+	require.Error(t, err)
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
 func resAgentCtx(servers ...string) context.Context {
@@ -99,6 +100,8 @@ func TestResources_QuarantineAtReadTime(t *testing.T) {
 	readText(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams(addr)))
 	before := env.upstreams["alpha"].reads.Load()
 
+	// Only the upstream manager's copy changes here, so the manager's own
+	// guard is what refuses the read.
 	c, ok := env.um.GetClient("alpha")
 	require.True(t, ok)
 	cfg := *c.GetConfig()
@@ -113,4 +116,25 @@ func TestResources_QuarantineAtReadTime(t *testing.T) {
 	env.proxy.RefreshResources()
 	assert.Empty(t, listedURIs(t, resRPC(t, env.proxy.server, ctx, "resources/list", `{}`)),
 		"a quarantined server contributes nothing after the rebuild")
+}
+
+// Spec 139 FR-014 (review finding 1): the Spec 108 tiers apply as on the tool
+// path. An anonymous caller confined to anonymous_profile lists and reads only
+// that profile's servers.
+func TestResources_AnonymousProfileConfines(t *testing.T) {
+	env := newResourceTestEnv(t, func(c *config.Config) {
+		c.AnonymousProfile = "work-readonly" // servers: github, notion
+		c.Profiles = enforcementMatrixProfiles()
+	}, "github", "filesystem")
+	ctx := context.Background() // no credential: anonymous
+	resInitialize(t, env.proxy.server, ctx)
+	listed := listedURIs(t, resRPC(t, env.proxy.server, ctx, "resources/list", `{}`))
+	require.NotEmpty(t, listed)
+	for _, u := range listed {
+		assert.True(t, strings.HasPrefix(u, "mcpproxy://upstream/github/"), u)
+	}
+	_, text := readText(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/github/file:///github.md")))
+	assert.Equal(t, "github:file:///github.md", text)
+	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/filesystem/file:///filesystem.md"))["error"])
+	assert.Zero(t, env.upstreams["filesystem"].reads.Load())
 }

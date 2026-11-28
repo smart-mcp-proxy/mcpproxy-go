@@ -63,11 +63,14 @@ The check runs on every read, not only on the list. A refused read gets the same
 
 Skill files ([Skills over MCP](skills.md)) are also resources on many servers. They are never listed or read through this feature: addresses in the `skill://` namespace, templates that could produce one, and every address a stored skill of the server names (approved or held) are left out. Skills reach agents only through their own approval.
 
+A server that announces the skills extension shows its other resources only while MCPProxy knows all of its skill files: [`enable_skills`](skills.md) is on, the server's skills were read without an error, and no skill was too large to record in full. Until then that server's resources are not listed or read.
+
 ## Checks on the content
 
 - **Metadata scan**: a resource or template whose name, title or description trips the tool-poisoning scanner at the "dangerous" level is withheld and cannot be read.
-- **Output policy**: resource text goes through [output sanitisation](output-sanitisation.md) as untrusted upstream output (redact, strip, spotlight, block), as tool responses do. Binary content is passed unchanged; a binary item with a text MIME type (`text/*`, JSON, XML) is checked for a block decision.
-- **Size limit**: a read larger than 8 MiB (the upstream JSON response) is refused. On streamable HTTP MCPProxy stops reading at the limit; on stdio and SSE the result is measured after it arrives.
+- **Output policy**: resource text goes through [output sanitisation](output-sanitisation.md) as untrusted upstream output (redact, strip, spotlight, block), as tool responses do. A binary item whose bytes are text is treated as text, whatever MIME type it declares; real binary content is passed unchanged.
+- **Size limit**: a read larger than 8 MiB (the upstream JSON response) is refused. On streamable HTTP MCPProxy stops reading at the limit; on stdio and SSE the result is measured after it arrives. Listing is bounded too: 50 pages, 500 resources and 100 templates per server, 4 MiB per page on streamable HTTP.
+- **Addresses that cannot be namespaced** (an upstream URI with an IPv6 authority such as `https://[::1]/doc`, spaces or non-ASCII bytes) are not shown.
 - **Sensitive-data detection** runs on the recorded response, as for tool calls.
 
 ## Activity log

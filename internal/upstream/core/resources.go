@@ -32,6 +32,11 @@ const (
 	// result is measured after the fact, the exposure any tool result of the
 	// same server already has.
 	MaxResourceResponseBytes = 8 << 20
+
+	// MaxResourceListPageBytes bounds one page of resources/list or
+	// resources/templates/list on streamable HTTP, so one huge page cannot
+	// exhaust memory before the item caps apply.
+	MaxResourceListPageBytes = 4 << 20
 )
 
 // ResourceTooLargeError reports a resources/read response over
@@ -102,7 +107,7 @@ func (c *Client) ListResources(ctx context.Context) ([]mcp.Resource, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("failed to list resources: %w", err)
 		}
-		res, err := cl.ListResourcesByPage(ctx, req)
+		res, err := cl.ListResourcesByPage(mptransport.WithResponseLimit(ctx, MaxResourceListPageBytes), req)
 		if err != nil {
 			return nil, fmt.Errorf("failed to list resources: %w", err)
 		}
@@ -149,7 +154,7 @@ func (c *Client) ListResourceTemplates(ctx context.Context) ([]mcp.ResourceTempl
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("failed to list resource templates: %w", err)
 		}
-		res, err := cl.ListResourceTemplatesByPage(ctx, req)
+		res, err := cl.ListResourceTemplatesByPage(mptransport.WithResponseLimit(ctx, MaxResourceListPageBytes), req)
 		if err != nil {
 			return nil, fmt.Errorf("failed to list resource templates: %w", err)
 		}

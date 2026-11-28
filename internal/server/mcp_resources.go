@@ -45,13 +45,24 @@ type resourceAggregation struct {
 	// withheld holds, per server, the original URIs the metadata scan
 	// dropped. A template read of one of them is refused (FR-013).
 	withheld map[string]map[string]struct{}
+	// withheldTemplates holds, per server, the upstream templates the scan
+	// dropped; an address one of them matches is refused even when another
+	// template of the server also matches it.
+	withheldTemplates map[string][]*mcp.URITemplate
 }
 
 func (a *resourceAggregation) isWithheld(server, uri string) bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	_, ok := a.withheld[server][uri]
-	return ok
+	if _, ok := a.withheld[server][uri]; ok {
+		return true
+	}
+	for _, t := range a.withheldTemplates[server] {
+		if t != nil && t.Template != nil && t.Match(uri) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // routingModeServers are the client-facing instances of the aggregated
@@ -105,6 +116,7 @@ func (p *MCPProxyServer) RefreshResources() {
 		wasRegistered := agg.registered
 		agg.registered = false
 		agg.withheld = nil
+		agg.withheldTemplates = nil
 		agg.mu.Unlock()
 		if wasRegistered {
 			for _, srv := range p.routingModeServers() {
@@ -129,14 +141,19 @@ func (p *MCPProxyServer) RefreshResources() {
 	}
 
 	withheld := map[string]map[string]struct{}{}
-	skillAddrs := map[string]map[string]struct{}{}
-	skillAddrsOf := func(server string) map[string]struct{} {
-		if m, ok := skillAddrs[server]; ok {
-			return m
+	withheldTemplates := map[string][]*mcp.URITemplate{}
+	type gateResult struct {
+		addrs map[string]struct{}
+		ok    bool
+	}
+	gates := map[string]gateResult{}
+	gateOf := func(server string) gateResult {
+		if g, ok := gates[server]; ok {
+			return g
 		}
-		m := p.skillAddressesOf(server)
-		skillAddrs[server] = m
-		return m
+		addrs, ok := p.resourceSkillGate(server)
+		gates[server] = gateResult{addrs: addrs, ok: ok}
+		return gates[server]
 	}
 
 	resources := make([]mcpserver.ServerResource, 0, len(listed))
@@ -145,10 +162,15 @@ func (p *MCPProxyServer) RefreshResources() {
 		if uri == "" {
 			continue
 		}
-		if resourceaddr.IsSkillAddress(uri) {
+		g := gateOf(sr.Server)
+		if !g.ok || resourceaddr.IsSkillAddress(uri) {
 			continue
 		}
-		if _, isSkillFile := skillAddrsOf(sr.Server)[uri]; isSkillFile {
+		if _, isSkillFile := g.addrs[uri]; isSkillFile {
+			continue
+		}
+		if !resourceaddr.ValidOriginal(uri) {
+			p.logger.Debug("dropping upstream resource whose URI cannot be namespaced", zap.String("server", sr.Server))
 			continue
 		}
 		if p.resourceMetadataDangerous(sr.Server, uri, sr.Resource.Name, sr.Resource.Title, sr.Resource.Description) {
@@ -172,10 +194,17 @@ func (p *MCPProxyServer) RefreshResources() {
 			continue
 		}
 		raw := st.Template.URITemplate.Raw()
-		if raw == "" || resourceaddr.IsSkillTemplate(raw) {
+		if raw == "" || !gateOf(st.Server).ok || resourceaddr.IsSkillTemplate(raw) {
 			continue
 		}
 		if p.resourceMetadataDangerous(st.Server, raw, st.Template.Name, st.Template.Title, st.Template.Description) {
+			// Withheld: its expansions are refused even when another
+			// template of the server matches them (deny wins, FR-013).
+			withheldTemplates[st.Server] = append(withheldTemplates[st.Server], st.Template.URITemplate)
+			continue
+		}
+		if !resourceaddr.ValidTemplate(raw) {
+			p.logger.Debug("dropping upstream resource template that cannot be namespaced", zap.String("server", st.Server))
 			continue
 		}
 		prefixed, err := prefixedURITemplate(st.Server, raw)
@@ -194,6 +223,7 @@ func (p *MCPProxyServer) RefreshResources() {
 
 	agg.mu.Lock()
 	agg.withheld = withheld
+	agg.withheldTemplates = withheldTemplates
 	agg.registered = true
 	agg.mu.Unlock()
 
@@ -248,34 +278,49 @@ func (p *MCPProxyServer) resourceMetadataDangerous(server, uri, name, title, des
 	return true
 }
 
-// skillAddressSource is the part of the skills catalog the exclusion needs.
-type skillAddressSource interface {
-	SkillAddresses(serverName string) (map[string]struct{}, error)
+// skillExclusionSource is the part of the skills catalog the exclusion needs.
+type skillExclusionSource interface {
+	SkillExclusion(serverName string) (addrs map[string]struct{}, complete bool, err error)
 }
 
-// skillAddressesOf returns every address a stored skill of server names (its
-// own and its files', approved or not). A lookup failure yields an empty set;
-// the skill:// rule still applies.
-func (p *MCPProxyServer) skillAddressesOf(server string) map[string]struct{} {
-	src, ok := p.skills().(skillAddressSource)
-	if !ok || src == nil {
-		return nil
+// resourceSkillGate is FR-017/018 for one server: the addresses its stored
+// skill records name (excluded from the plain path), and whether the plain
+// path may serve the server at all. A server that announces the skills
+// extension is served only while its skills catalog is complete (the feature
+// is on, the server's skills were read without error or truncation, and no
+// skill hit the file limit), because only then do the stored records name
+// every skill file. Any lookup error fails closed.
+func (p *MCPProxyServer) resourceSkillGate(server string) (map[string]struct{}, bool) {
+	var (
+		addrs    map[string]struct{}
+		complete bool
+	)
+	if src, ok := p.skills().(skillExclusionSource); ok && src != nil {
+		var err error
+		addrs, complete, err = src.SkillExclusion(server)
+		if err != nil {
+			p.logger.Warn("could not read skill records for resource exclusion; withholding the server's resources",
+				zap.String("server", server), zap.Error(err))
+			return nil, false
+		}
 	}
-	addrs, err := src.SkillAddresses(server)
-	if err != nil {
-		p.logger.Warn("could not read skill addresses for resource exclusion",
-			zap.String("server", server), zap.Error(err))
-		return nil
+	if p.upstreamManager != nil && p.upstreamManager.ServerSupportsSkills(server) && !complete {
+		return addrs, false
 	}
-	return addrs
+	return addrs, true
 }
 
-// isExcludedResource is FR-017 for one original URI.
+// isExcludedResource is FR-017 for one original URI of a server the gate
+// admits.
 func (p *MCPProxyServer) isExcludedResource(server, uri string) bool {
 	if resourceaddr.IsSkillAddress(uri) {
 		return true
 	}
-	_, isSkillFile := p.skillAddressesOf(server)[uri]
+	addrs, ok := p.resourceSkillGate(server)
+	if !ok {
+		return true
+	}
+	_, isSkillFile := addrs[uri]
 	return isSkillFile
 }
 

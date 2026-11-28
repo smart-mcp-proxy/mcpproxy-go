@@ -141,3 +141,64 @@ func IsSkillTemplate(pattern string) bool {
 	}
 	return strings.EqualFold(head, SkillScheme[:len(head)])
 }
+
+// pathByte reports bytes an upstream URI may carry once it sits in the path
+// (and query/fragment) of a proxied address: RFC 3986 unreserved, sub-delims,
+// ":", "@", "/", "?", "#" and "%" (escapes). "[" and "]" (valid only in an
+// authority), spaces, controls and non-ASCII bytes are not.
+func pathByte(c byte) bool {
+	if unreserved(c) {
+		return true
+	}
+	return strings.IndexByte(":/?#@!$&'()*+,;=%", c) >= 0
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+// validLiteral checks one literal run of an upstream URI or template.
+func validLiteral(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !pathByte(c) {
+			return false
+		}
+		if c == '%' && (i+2 >= len(s) || !isHex(s[i+1]) || !isHex(s[i+2])) {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidOriginal reports whether uri can be exposed under the prefix as a
+// valid URI. Upstream URIs that cannot (for example an IPv6 authority such as
+// https://[::1]/doc) are not published.
+func ValidOriginal(uri string) bool {
+	return uri != "" && validLiteral(uri)
+}
+
+// ValidTemplate is ValidOriginal for an RFC 6570 template: the literal text
+// outside expressions must be valid; expressions are checked by the template
+// parser.
+func ValidTemplate(pattern string) bool {
+	if pattern == "" {
+		return false
+	}
+	rest := pattern
+	for rest != "" {
+		open := strings.IndexByte(rest, '{')
+		if open < 0 {
+			return strings.IndexByte(rest, '}') < 0 && validLiteral(rest)
+		}
+		if strings.IndexByte(rest[:open], '}') >= 0 || !validLiteral(rest[:open]) {
+			return false
+		}
+		end := strings.IndexByte(rest[open:], '}')
+		if end < 0 {
+			return false
+		}
+		rest = rest[open+end+1:]
+	}
+	return true
+}

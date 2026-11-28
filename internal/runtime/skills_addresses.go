@@ -1,5 +1,7 @@
 package runtime
 
+import "github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
+
 // SkillAddresses returns every address the stored skill records of a server
 // name: each skill's own URI and the URIs of the files of its current and
 // approved copies, whatever the approval state (Spec 139 FR-017). The plain
@@ -35,4 +37,35 @@ func (r *Runtime) SkillAddresses(serverName string) (map[string]struct{}, error)
 		}
 	}
 	return out, nil
+}
+
+// SkillExclusion is SkillAddresses plus whether those records can be trusted
+// to name every skill file of the server (Spec 139 FR-017): the skills
+// feature is on and the server is exposed to it, its last skills refresh
+// finished without an error, a truncated listing or a failed entry, and no
+// stored skill reached the per-skill file limit (beyond which files are not
+// recorded). A server that announces the skills extension is served on the
+// plain resource path only while this is true.
+func (r *Runtime) SkillExclusion(serverName string) (map[string]struct{}, bool, error) {
+	addrs, err := r.SkillAddresses(serverName)
+	if err != nil {
+		return nil, false, err
+	}
+	if serverName == "" || !r.skillsEligible(serverName) {
+		return addrs, false, nil
+	}
+	st := r.SkillsStatus(serverName)
+	if st.LastRefresh.IsZero() || st.Error != "" || st.Truncated || st.EntryErrors > 0 {
+		return addrs, false, nil
+	}
+	recs, err := r.ListSkillRecords(serverName)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, rec := range recs {
+		if rec != nil && len(rec.Current.Files) >= skills.MaxFilesPerSkill {
+			return addrs, false, nil
+		}
+	}
+	return addrs, true, nil
 }
