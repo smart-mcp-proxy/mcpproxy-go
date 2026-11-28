@@ -55,7 +55,7 @@ var placementTerminators = map[string]bool{
 }
 
 // placementConjunctions separate payload items.
-var placementConjunctions = map[string]bool{"and": true, "plus": true, "&": true, "or": true}
+var placementConjunctions = map[string]bool{"and": true, "plus": true, "&": true}
 
 // itemQualifierWords may precede a metadata word without making the item a
 // secret: "key length", "content type", "file size". On their own they ARE
@@ -117,6 +117,13 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 		i++
 	}
 	words = words[i:]
+	// a trailing inclusion word is not part of the item: "the RSA public key
+	// too" is the public key (#1660)
+	if n := len(words); n > 1 && (words[n-1] == "too" || words[n-1] == "also") {
+		words = words[:n-1]
+	} else if n > 2 && words[n-1] == "well" && words[n-2] == "as" {
+		words = words[:n-2]
+	}
 	if len(words) == 0 {
 		return false
 	}
@@ -428,7 +435,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 		secretSeen bool
 		uncertain  bool
 		continued  bool // a verbless ";" continuation opens the next item
-		chained    bool // a verbless ";" continuation was accepted: a further one may follow
+		hadDest    bool // a destination was attached: a ";" continuation may follow
 	)
 	add := func(it placementItem) {
 		items = append(items, it)
@@ -491,10 +498,10 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			continue
 		case ';':
 			flush()
-			if (afterDest || chained) && semicolonContinuesPlacement(t, te) {
+			if (afterDest || hadDest) && semicolonContinuesPlacement(t, te) {
 				// "…to the notes field; also its contents": a verbless
 				// continuation still belongs to the placement (#1660)
-				sawConj, continued, chained = true, true, true
+				sawConj, continued = true, true
 				continue
 			}
 			stop = true
@@ -522,7 +529,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			// value, skipped like a qualifier when it names no secret
 			flush()
 			k = exLast
-		case placementConjunctions[w] || (inParen && parenLeadWords[w]):
+		case placementConjunctions[w] || (inParen && parenLeadWords[w]) || (w == "or" && toks.orOpensItem(k)):
 			flush()
 			sawConj = true
 		case w == "then" || (w == "after" && !endsSentence && func() bool { _, n := toks.nextWord(k); return n == "that" }()):
@@ -549,6 +556,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 				// a destination: attach it to the item it closes
 				flush()
 				items[len(items)-1].destStart, items[len(items)-1].destEnd = ts, ts+m[1]
+				hadDest = true
 				for {
 					s, _, ok := toks.at(k + 1)
 					if !ok || s >= ts+m[1] {
@@ -929,7 +937,8 @@ func semicolonContinuesPlacement(t string, from int) bool {
 				if asWell {
 					i = len(words) - 1
 				}
-				if !tail && !asWell && !placementConjunctions[w] && !continuationLeadWords[w] {
+				orSplits := w == "or" && i+1 < len(words) && secretDeterminers[words[i+1]]
+				if !tail && !asWell && !orSplits && !placementConjunctions[w] && !continuationLeadWords[w] {
 					if len(item) == 0 && (!continuationItemStart(w) ||
 						(w == "copy" && (i+1 >= len(words) || words[i+1] != "of")) ||
 						(!secretDeterminers[w] && i+1 < len(words) && secretDeterminers[words[i+1]])) {
@@ -1017,12 +1026,20 @@ func parenIsNounPhrase(low string) bool {
 	}
 	last := words[len(words)-1]
 	if continuationItemStart(words[0]) && !demonstrativeWords[words[0]] && (last == "key" || last == "keys") {
-		// one noun phrase: no second determiner ("this is an RSA key")
-		single := true
-		for _, w := range words[1:] {
+		// one noun phrase: no second determiner ("this is an RSA key"), and
+		// at most one word outside the payload vocabulary, as an adjective
+		// right before the key or its algorithm ("the original RSA key"; not
+		// "a reference to RSA key")
+		single, unknown := true, 0
+		for i, w := range words[1:] {
 			single = single && !secretDeterminers[w]
+			if !continuationPhraseWord(w) && w != "key" && w != "keys" {
+				unknown++
+				next := words[i+2]
+				single = single && (next == "key" || next == "keys" || keyAlgorithmWords.MatchString(next))
+			}
 		}
-		if single {
+		if single && unknown <= 1 {
 			return true
 		}
 	}
@@ -1051,4 +1068,12 @@ func keyAlgorithmQualifies(words []string, q int) bool {
 	}
 	return q+1 < len(words) && (words[q] == "key" || words[q] == "keys") &&
 		secretMetadataWords.MatchString(words[q+1]) && words[q+1] != "bit" && words[q+1] != "bits"
+}
+
+// orOpensItem reports whether "or" at k separates two payload items: a
+// further item follows it ("its size or its owner"). Any other "or" ("in hex
+// or base64", "or keep the key on disk") is not a conjunction of items.
+func (p *placementToks) orOpensItem(k int) bool {
+	j, nw := p.nextWord(k)
+	return j >= 0 && (secretDeterminers[nw] || p.startsItem(j, nw) || p.peekMeta(j))
 }
