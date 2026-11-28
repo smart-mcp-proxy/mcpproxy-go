@@ -842,7 +842,7 @@ is omitted when the upstream does not set it.
 
 | Field | Meaning |
 |-------|---------|
-| `icons` | Up to 8 validated icons (`src`, `mime_type`, `sizes`, `theme`). A `src` is an `https` URL (at most 2048 bytes, no user info, the host an ASCII name (an IDN in punycode) or a bracketed IPv6 address) or an image `data:` URI (`png`, `jpeg`, `gif`, `webp`, `svg+xml`, at most 32 KiB, valid base64). mcpproxy never fetches an icon. |
+| `icons` | Up to 8 validated icons (`src`, `mime_type`, `sizes`, `theme`). A `src` is an `https` URL (at most 2048 bytes, no user info, the host an ASCII name (an IDN in punycode) or a bracketed IPv6 address, only URI characters, so non-ASCII must be percent-encoded) or an image `data:` URI (`png`, `jpeg`, `gif`, `webp`, `svg+xml`, at most 32 KiB, valid base64). mcpproxy never fetches an icon. |
 | `icons_dropped` | `{count, items[{index, reason}]}` for icons that failed a check, with at most 8 items. The reason is `scheme`, `too_long`, `bad_data_uri`, `mime`, `mime_mismatch`, `sizes`, `theme`, `count`, `tool_budget` (more than 64 KiB of icons on one tool) or `server_budget`. A dropped `src` is never stored. |
 | `meta` | The upstream `_meta` object without `progressToken`. |
 | `meta_dropped` | `too_large` (over 16 KiB) or `server_budget`. One server's icons and `_meta` together are capped at 2 MiB per discovery. The first tool over the cap, and every tool after it, loses both. |

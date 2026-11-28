@@ -140,6 +140,8 @@ func TestValidateIconsRules(t *testing.T) {
 		{"https port zero", Icon{Src: "https://example.com:0/i.png"}, ReasonScheme},
 		{"https port leading zeros", Icon{Src: "https://example.com:00443/i.png"}, ""},
 		{"https bad query escape", Icon{Src: "https://example.com/i.png?v=%ZZ"}, ReasonScheme},
+		{"https raw non-ASCII path", Icon{Src: "https://cdn.example.com/caf\u00e9.png"}, ReasonScheme},
+		{"https percent-encoded non-ASCII path", Icon{Src: "https://cdn.example.com/caf%C3%A9.png"}, ""},
 		{"https two hashes", Icon{Src: "https://example.com/i.png#a#b"}, ReasonScheme},
 		{"https bracket in path", Icon{Src: "https://example.com/[i].png"}, ReasonScheme},
 		{"https bracket in query", Icon{Src: "https://example.com/i.png?a=[1]"}, ReasonScheme},

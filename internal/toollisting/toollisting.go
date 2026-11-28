@@ -330,7 +330,9 @@ func iconSrcReason(src string) (dataType, reason string) {
 // in a URI (no space, quote, angle bracket, backslash, caret, backtick,
 // brace or pipe; no control or non-ASCII byte) and every '%' starts a valid
 // two-hex-digit escape. net/url leaves the path, query and fragment largely
-// unchecked.
+// unchecked. Raw non-ASCII is refused on purpose, not percent-encoded on the
+// upstream's behalf: it is how bidi and invisible characters would enter a
+// stored URL, and a valid URI spells "é" as "%C3%A9".
 func validURIChars(s string) bool {
 	// '#' only as the one fragment delimiter; '[' and ']' only around an IPv6
 	// host, i.e. inside the authority.
