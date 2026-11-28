@@ -135,6 +135,16 @@ type Extras struct {
 	MetaDropped  string          `json:"meta_dropped,omitempty"`
 	DeferLoading bool            `json:"defer_loading,omitempty"`
 	TaskSupport  string          `json:"task_support,omitempty"`
+
+	// iconIndex[i] is the upstream index of Icons[i], set by CaptureIcons,
+	// so a later server_budget drop records the upstream position.
+	iconIndex []int
+}
+
+// CaptureIcons validates in (ValidateIcons) and stores the result on e,
+// remembering each kept icon's upstream index.
+func (e *Extras) CaptureIcons(in []Icon) {
+	e.Icons, e.IconsDropped, e.iconIndex = validateIcons(in)
 }
 
 // IsZero reports whether nothing was captured (nil-safe).
@@ -222,10 +232,16 @@ var allowedIconMIME = map[string]bool{
 // "tool_budget" (an exact fit is kept), mirroring the per-server rule of
 // FR-004a. Returns nil, nil for no icons.
 func ValidateIcons(in []Icon) ([]Icon, *IconsDropped) {
+	kept, dropped, _ := validateIcons(in)
+	return kept, dropped
+}
+
+func validateIcons(in []Icon) ([]Icon, *IconsDropped, []int) {
 	if len(in) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var kept []Icon
+	var keptIndex []int
 	dropped := &IconsDropped{}
 	srcBytes := 0
 	overBudget := false
@@ -248,6 +264,7 @@ func ValidateIcons(in []Icon) ([]Icon, *IconsDropped) {
 			continue
 		}
 		srcBytes += len(ic.Src)
+		keptIndex = append(keptIndex, i)
 		kept = append(kept, Icon{
 			Src:      ic.Src,
 			MIMEType: ic.MIMEType,
@@ -258,7 +275,7 @@ func ValidateIcons(in []Icon) ([]Icon, *IconsDropped) {
 	if dropped.Count == 0 {
 		dropped = nil
 	}
-	return kept, dropped
+	return kept, dropped, keptIndex
 }
 
 func iconReason(ic Icon) string {
@@ -302,7 +319,7 @@ func iconSrcReason(src string) (dataType, reason string) {
 	if len(src) > MaxHTTPSIconSrcBytes {
 		return "", ReasonTooLong
 	}
-	if u.Opaque != "" || u.Host == "" || u.User != nil {
+	if u.Opaque != "" || u.Hostname() == "" || u.User != nil {
 		return "", ReasonScheme
 	}
 	return "", ""
@@ -469,11 +486,15 @@ func dropForServerBudget(e *Extras) {
 			e.IconsDropped = &IconsDropped{}
 		}
 		for i := range e.Icons {
-			// Index is the position among the retained icons; the upstream
-			// index of a retained icon is not tracked.
-			e.IconsDropped.add(i, ReasonServerBudget)
+			// The upstream index when CaptureIcons recorded it, else the
+			// position among the retained icons.
+			idx := i
+			if len(e.iconIndex) == len(e.Icons) {
+				idx = e.iconIndex[i]
+			}
+			e.IconsDropped.add(idx, ReasonServerBudget)
 		}
-		e.Icons = nil
+		e.Icons, e.iconIndex = nil, nil
 	}
 	if len(e.Meta) > 0 {
 		e.Meta = nil

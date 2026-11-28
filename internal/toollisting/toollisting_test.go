@@ -126,6 +126,7 @@ func TestValidateIconsRules(t *testing.T) {
 		{"protocol relative", Icon{Src: "//example.com/i.png"}, ReasonScheme},
 		{"empty", Icon{Src: ""}, ReasonScheme},
 		{"https no host", Icon{Src: "https:///i.png"}, ReasonScheme},
+		{"https port only", Icon{Src: "https://:443/i.png"}, ReasonScheme},
 		{"https opaque", Icon{Src: "https:example.com"}, ReasonScheme},
 		{"https userinfo", Icon{Src: "https://user:pw@example.com/i.png"}, ReasonScheme},
 		{"https user only", Icon{Src: "https://user@example.com/i.png"}, ReasonScheme},
@@ -403,6 +404,21 @@ func TestApplyServerBudget(t *testing.T) {
 	}
 	if later.MetaDropped != "" {
 		t.Fatal("no _meta to drop means no meta_dropped")
+	}
+}
+
+func TestApplyServerBudgetRecordsUpstreamIconIndex(t *testing.T) {
+	big := extrasOfSize(t, MaxMetaBytes)
+	var tools []*Extras
+	for i := 0; i < MaxServerExtrasBytes/MaxMetaBytes; i++ {
+		tools = append(tools, big)
+	}
+	e := &Extras{}
+	e.CaptureIcons([]Icon{{Src: "http://example.com/bad.png"}, {Src: "https://example.com/good.png"}})
+	ApplyServerBudget(append(tools, e))
+	want := []IconDrop{{0, ReasonScheme}, {1, ReasonServerBudget}}
+	if e.IconsDropped == nil || e.IconsDropped.Count != 2 || e.IconsDropped.Items[0] != want[0] || e.IconsDropped.Items[1] != want[1] {
+		t.Fatalf("drop records = %+v, want %+v", e.IconsDropped, want)
 	}
 }
 

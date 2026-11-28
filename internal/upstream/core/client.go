@@ -599,7 +599,7 @@ func listingExtrasFromWire(tool *mcp.Tool) *config.ToolListingExtras {
 		for i, ic := range tool.Icons {
 			in[i] = toollisting.Icon{Src: ic.Src, MIMEType: ic.MIMEType, Sizes: ic.Sizes, Theme: string(ic.Theme)}
 		}
-		e.Icons, e.IconsDropped = toollisting.ValidateIcons(in)
+		e.CaptureIcons(in)
 	}
 	if tool.Meta != nil {
 		e.Meta, e.MetaDropped = toollisting.CapMeta(tool.Meta.AdditionalFields)
