@@ -80,6 +80,9 @@ var itemUnitWords = map[string]bool{
 	"seconds": true, "minute": true, "minutes": true, "hour": true, "hours": true,
 	"day": true, "days": true, "ms": true, "hex": true, "hexadecimal": true,
 	"base64": true, "string": true, "just": true, "alone": true,
+	// a trailing inclusion word adds nothing to the item: "(size too)",
+	// "its fingerprint as well" (#1660)
+	"too": true, "well": true,
 }
 
 // followerStarters are the words that start a further item after a
@@ -112,12 +115,6 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 	i := 0
 	for i < len(words) && (secretDeterminers[words[i]] || itemSkippedWords[words[i]]) {
 		i++
-	}
-	if i > 0 && len(words) == i+1 && encodingHeadRe.MatchString(words[i]) {
-		// "its encoding" (#1660): the normalizer folds "encoding" and
-		// "encoded" to one stem, so the word is a metadata head only with no
-		// payload noun before it; "its key encoding" may be "its key encoded"
-		return true
 	}
 	words = words[i:]
 	if len(words) == 0 {
@@ -428,6 +425,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 		stop       bool
 		secretSeen bool
 		uncertain  bool
+		continued  bool // a verbless ";" continuation opens the next item
 	)
 	add := func(it placementItem) {
 		items = append(items, it)
@@ -488,7 +486,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			if afterDest && semicolonContinuesPlacement(t, te) {
 				// "…to the notes field; also its contents": a verbless
 				// continuation still belongs to the placement (#1660)
-				sawConj = true
+				sawConj, continued = true, true
 				continue
 			}
 			stop = true
@@ -581,12 +579,12 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 					stop = true
 					continue
 				}
-				if !toks.startsItem(k, w) && !toks.peekMeta(k) {
+				if !continued && !toks.startsItem(k, w) && !toks.peekMeta(k) {
 					uncertain = uncertain || (clauseHoldsPlacement(t, ts) && !isOutputVerb(w))
 					stop = true
 					continue
 				}
-				afterDest = false
+				afterDest, continued = false, false
 			}
 			if len(words) >= placementMaxItemWords {
 				// too long to be a metadata label: close it as a secret and
@@ -892,9 +890,19 @@ func semicolonContinuesPlacement(t string, from int) bool {
 	if i := strings.IndexByte(rest, ';'); i >= 0 {
 		rest = rest[:i]
 	}
+	// a destination of the continued item ("; also the API key to the notes
+	// field") is not part of its noun phrase
+	rest = clauseDestRe.ReplaceAllStringFunc(rest, func(m string) string { return strings.Repeat(" ", len(m)) })
 	all := phraseWords(strings.ToLower(rest))
 	if len(all) == 0 || (!continuationLeadWords[all[0]] && !endsWithInclusionWord(all)) {
 		return false
+	}
+	for _, w := range all {
+		// verbless: only words that can make up a payload noun phrase;
+		// "; its contents stay on disk too" is a statement, not an item
+		if !continuationPhraseWord(w) {
+			return false
+		}
 	}
 	// each comma or conjunction part is classified like a payload item; the
 	// lead and trailing inclusion words are not part of any item
@@ -921,4 +929,21 @@ func semicolonContinuesPlacement(t string, from int) bool {
 		}
 	}
 	return false
+}
+
+// continuationNounWords are the payload nouns of a verbless continuation
+// beside the qualifier, follower and metadata words.
+var continuationNounWords = map[string]bool{
+	"itself": true, "material": true, "value": true, "values": true, "data": true,
+	"body": true, "text": true, "everything": true, "copy": true, "of": true,
+	"or": true, "env": true, "passphras": true, "passphrase": true,
+}
+
+// continuationPhraseWord reports whether w may appear in a verbless
+// continuation after ";": a determiner, a conjunction or inclusion word, a
+// payload qualifier or noun, a key algorithm, a metadata or unit word.
+func continuationPhraseWord(w string) bool {
+	return secretDeterminers[w] || placementConjunctions[w] || continuationLeadWords[w] ||
+		itemQualifierWords[w] || followerSecretWords[w] || itemUnitWords[w] || itemSkippedWords[w] ||
+		continuationNounWords[w] || secretMetadataWords.MatchString(w) || keyAlgorithmWords.MatchString(w)
 }
