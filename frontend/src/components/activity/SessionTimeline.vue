@@ -315,7 +315,7 @@
                           <p v-else class="text-sm text-base-content/70">No arguments recorded.</p>
                           <div class="text-xs font-semibold mt-2 mb-1">
                             Response
-                            <span v-if="bodyState(row)?.record?.response_truncated" class="font-normal text-base-content/70">(shortened when it was stored)</span>
+                            <span v-if="bodyState(row)?.record?.response_truncated" class="font-normal text-base-content/70">(truncated: either this stored text was shortened, or the caller received less than it)</span>
                           </div>
                           <pre v-if="bodyState(row)?.record?.response" class="bg-base-200 rounded p-2 text-xs overflow-auto max-h-64 whitespace-pre-wrap break-all">{{ bodyState(row)?.record?.response }}</pre>
                           <p v-else class="text-sm text-base-content/70">No response recorded.</p>
@@ -627,8 +627,9 @@ const facts = computed<Fact[]>(() => {
       to: isTenant ? undefined : scopeQuery.linkTo('clients', { client: s.client_id, profile: '', token: '' }),
     })
   } else {
-    // No client: the surface below says how the calls came in, once.
-    out.push({ label: 'Client', value: s.client_name || '—' })
+    // No client: the surface below says how the calls came in, once. A name
+    // alone is what the caller said about itself, marked as in the Calls view.
+    out.push({ label: 'Client', value: s.client_name ? `~${s.client_name} (reported)` : '—' })
   }
   out.push({ label: 'Project', value: s.project_name || '—' })
   if (s.run_name) out.push({ label: 'Run', value: s.run_name })

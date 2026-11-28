@@ -76,7 +76,7 @@
         </p>
 
         <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {{ error ? `Could not load the sessions: ${error}` : loading ? 'Loading sessions' : `Showing ${sessions.length} of ${total} sessions` }}
+          {{ error ? `Could not load the sessions: ${error}` : (loading || !loaded) ? 'Loading sessions' : `Showing ${sessions.length} of ${total} sessions` }}
         </p>
 
         <div v-if="error" class="alert alert-error" data-test="work-sessions-error">
@@ -147,7 +147,7 @@
                       :to="scopeQuery.linkTo('clients', { client: ws.client_id, profile: '', token: '' })"
                       class="link link-hover text-sm font-medium break-words"
                     >{{ clientLabel(ws.client_id) }}</router-link>
-                    <span v-else class="text-sm font-medium break-words">{{ ws.client_id ? clientLabel(ws.client_id) : (ws.client_name || ws.surface || '—') }}</span>
+                    <span v-else class="text-sm font-medium break-words">{{ ws.client_id ? clientLabel(ws.client_id) : ws.client_name ? `~${ws.client_name} (reported)` : (ws.surface || '—') }}</span>
                     <div v-if="clientNote(ws)" class="text-xs text-base-content/70 break-words">{{ clientNote(ws) }}</div>
                   </div>
                   <!-- The project, when the client disclosed one. -->
@@ -184,6 +184,14 @@
                       data-test="ws-truncated"
                       :title="`Rows before ${formatDateTime(ws.truncated_start_at)} were removed by retention`"
                     >Start trimmed</StateTag>
+                  </div>
+                  <!-- FR-014: the token above is one of several on this id. -->
+                  <div v-if="ws.ownerless" class="mt-0.5">
+                    <StateTag
+                      tone="off"
+                      data-test="ws-ownerless"
+                      title="Recorded before every row carried its credential: rows of more than one credential share this session, and its counts are of all of them"
+                    >No single owner</StateTag>
                   </div>
                   <!-- The one case where the counts are not lifetime facts. -->
                   <div v-if="ws.rebuilt" class="mt-0.5">
@@ -569,6 +577,15 @@ const rangeText = computed(() => {
 
 /** What an empty answer means under the filters as they are now. */
 function emptyText(): { title: string; hint: string } {
+  if (scopeSummary.value && failedOnly.value) {
+    // The filters may match sessions that did not fail: the switch first.
+    return {
+      title: `No failed sessions for ${scopeSummary.value}`,
+      hint: includeBlocked.value
+        ? 'Switch off "Failed only" to see every session of these filters, or remove a filter chip above.'
+        : 'Switch on "Include blocked" to count policy blocks, switch off "Failed only", or remove a filter chip above.',
+    }
+  }
   if (scopeSummary.value) {
     return { title: `No sessions for ${scopeSummary.value}`, hint: 'Remove a filter chip above to see more.' }
   }

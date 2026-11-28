@@ -657,10 +657,39 @@ describe('Session timeline (Spec 124 FR-062)', () => {
   })
 
   it('a details button names its row, so a call and the built-in call around it differ', async () => {
+    // The built-in call that carried the upstream call, recorded at the same millisecond.
+    const base = timelinePage()
+    const failedCall = base.rows.find((r: any) => r.index === 14) as any
+    const wrapperRow = {
+      index: 15, kind: 'internal_call', at: failedCall.at, failed: true,
+      activity: { ...failedCall.activity, id: 'a14w', type: 'internal_tool_call', tool_name: 'call_tool_read' },
+    }
+    door.page = timelinePage({ rows: [...base.rows.filter((r: any) => r.index < 15), wrapperRow] })
     const { wrapper } = await mountTimeline()
     const labels = wrapper.findAll('[data-test^="timeline-expand-"]').map(b => b.attributes('aria-label')!)
     expect(new Set(labels).size).toBe(labels.length)
     expect(wrapper.get('[data-test="timeline-expand-14"]').attributes('aria-label')).toMatch(/^Show details of github:list_issues at \d{2}:\d{2}:00\.250$/)
+    expect(wrapper.get('[data-test="timeline-expand-15"]').attributes('aria-label')).toMatch(/^Show details of call_tool_read at \d{2}:\d{2}:00\.250$/)
+  })
+
+  it('a client name with no known client behind it is marked as reported', async () => {
+    door.page = timelinePage({ session: { ...WS_FAILED, client_id: undefined, client_name: 'Cursor' } })
+    const { wrapper } = await mountTimeline()
+    expect(wrapper.get('[data-test="timeline-facts"]').text()).toMatch(/Client\s*~Cursor \(reported\)/)
+  })
+
+  it('a response marked truncated does not claim where it was cut', async () => {
+    // The flag is set both when the stored copy was shortened and when the
+    // caller received less than the stored text (retrieve_tools).
+    const page = timelinePage()
+    const row = page.rows.find((r: any) => r.index === 14) as any
+    door.bodies = { ...page, rows: [{ ...row, activity: { ...row.activity, response: '{"tools":[]}', response_truncated: true } }] }
+    const { wrapper } = await mountTimeline()
+    await wrapper.get('[data-test="timeline-expand-14"]').trigger('click')
+    await flushPromises()
+    const detail = wrapper.get('[data-test="timeline-detail-14"]').text()
+    expect(detail).toContain('truncated')
+    expect(detail).not.toContain('when it was stored')
   })
 
   it('Refresh keeps the keyboard focus while the page is read', async () => {

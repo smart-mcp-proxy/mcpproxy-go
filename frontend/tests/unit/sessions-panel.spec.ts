@@ -297,6 +297,35 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     expect(wrapper.get('[data-test="work-sessions-note"]').text()).toContain('Rebuilt')
   })
 
+  it('says on the row when rows of more than one credential share the session', async () => {
+    // FR-014: the token on such a row is one of several; the counts are of all of them.
+    list.rows = [{ ...WS_FAILED, ownerless: true }, WS_OK]
+    const { wrapper } = await mountPanel()
+    const rows = wrapper.findAll('[data-test="work-sessions-row"]')
+    expect(rows[0].get('[data-test="ws-ownerless"]').text()).toBe('No single owner')
+    expect(rows[1].find('[data-test="ws-ownerless"]').exists()).toBe(false)
+  })
+
+  it('a client name with no known client behind it is marked as reported', async () => {
+    list.rows = [{ ...WS_OK, client_name: 'Cursor' }, WS_OK]
+    const { wrapper } = await mountPanel()
+    const rows = wrapper.findAll('[data-test="work-sessions-row"]')
+    expect(rows[0].get('[data-test="ws-client"]').text()).toContain('~Cursor (reported)')
+    // No name reported: the surface, which MCPProxy knows itself.
+    expect(rows[1].get('[data-test="ws-client"]').text()).toContain('rest')
+    expect(rows[1].get('[data-test="ws-client"]').text()).not.toContain('reported')
+  })
+
+  it('announces loading, not an empty list, while it waits to learn the filters', async () => {
+    setAvailableFeatures([])
+    const { wrapper, api } = await mountPanel('/activity?view=sessions&client=cursor')
+    expect(api.getWorkSessions).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="status"]').text()).toBe('Loading sessions')
+    await useSystemStore().fetchScopeFilterFeatures()
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toBe('Showing 2 of 2 sessions')
+  })
+
   it('says so on the row when the start of a session was trimmed (FR-061)', async () => {
     const { wrapper } = await mountPanel()
     const rows = wrapper.findAll('[data-test="work-sessions-row"]')
@@ -587,6 +616,17 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     expect(failed.wrapper.get('[data-test="work-sessions-empty"]').text()).toContain('No failed sessions')
     const scoped = await mountPanel('/activity?view=sessions&client=cursor')
     expect(scoped.wrapper.get('[data-test="work-sessions-empty"]').text()).toContain('No sessions for Client: Cursor')
+  })
+
+  it('with a page filter and "Failed only" both on, the empty state names both', async () => {
+    list.rows = []
+    const { wrapper } = await mountPanel('/activity?view=sessions&client=cursor&failed=true')
+    const empty = wrapper.get('[data-test="work-sessions-empty"]').text()
+    expect(empty).toContain('No failed sessions for Client: Cursor')
+    // Cursor may have sessions that did not fail: the switch is named before the chip.
+    expect(empty).toContain('Switch off "Failed only"')
+    const noBlocked = await mountPanel('/activity?view=sessions&client=cursor&failed=true&include_blocked=false')
+    expect(noBlocked.wrapper.get('[data-test="work-sessions-empty"]').text()).toContain('Switch on "Include blocked"')
   })
 
   it('shows the error and retries', async () => {

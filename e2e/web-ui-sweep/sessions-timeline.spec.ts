@@ -215,6 +215,20 @@ test('two actions from the list to the first failure: "Failed only", then the ro
   expect(lastFailures.every((text) => /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/.test(text)), lastFailures.join(' | ')).toBe(true)
   const row = page.locator(`[data-test="work-sessions-row"][data-session="${seeded}"]`)
   await expect(row).toBeVisible()
+  // Action 2, with nothing in between: the row of the first filtered answer
+  // opens the first failure. (The rest of the list is checked after coming
+  // back; the timeline itself is read in full further down.)
+  await row.locator(`[data-test="ws-open-${seeded}"]`).click()
+  await expect(page).toHaveURL(new RegExp(`[?&]ws=${seeded}`))
+  const landed = page.locator('[data-test="timeline-row"][data-position="true"]')
+  await expect(landed).toHaveAttribute('data-failed', 'true')
+  await expect(landed).toContainText(`${SERVER}:${FIRST_FAILURE}`)
+  await expect(page.locator('[data-test="timeline-failure-label"]')).toHaveText('failure 1 of 2')
+  await page.goBack()
+  await expect(page).not.toHaveURL(/[?&]ws=/)
+  await expect(page).toHaveURL(/[?&]failed=true/)
+  await expect(row).toBeVisible()
+  await expect(page.locator('[data-test="work-sessions-table-wrap"]')).not.toHaveAttribute('aria-busy', 'true')
   // The rows are the door's, in the door's order: each list is compared with
   // the answer that filled it. The second run failed first and was active
   // last, so the two orders put the two runs the other way round.
@@ -223,6 +237,11 @@ test('two actions from the list to the first failure: "Failed only", then the ro
   const listAnswer = (match: string) => page.waitForResponse((response) => /\/api\/v1\/work-sessions\?/.test(response.url()) && response.url().includes('failed=true') && response.url().includes(match))
   const byFailure = await answerIds(filteredAnswer)
   await expect.poll(shownIds).toEqual(byFailure)
+  // The two runs were made a moment ago, so they are on the first page of 25
+  // in either order unless the instance is recording other failed sessions
+  // meanwhile: this sweep is for a throwaway instance, and says so.
+  const onFirstPage = 'the seeded runs must be on the first page of 25: run the sweep against a throwaway instance (scripts/run-web-smoke.sh), not one that other agents are using'
+  expect(byFailure.includes(seeded) && byFailure.includes(seededB), onFirstPage).toBe(true)
   expect(byFailure.indexOf(seeded), 'the seeded run is listed').toBeGreaterThanOrEqual(0)
   expect(byFailure.indexOf(seededB), 'the second run is listed').toBeGreaterThanOrEqual(0)
   expect(byFailure.indexOf(seeded), 'newest failure first').toBeLessThan(byFailure.indexOf(seededB))
@@ -233,6 +252,7 @@ test('two actions from the list to the first failure: "Failed only", then the ro
   expect(activityResponse.status()).toBe(200)
   const byActivity = await answerIds(activityResponse)
   await expect.poll(shownIds).toEqual(byActivity)
+  expect(byActivity.includes(seeded) && byActivity.includes(seededB), onFirstPage).toBe(true)
   expect(byActivity.indexOf(seeded)).toBeGreaterThanOrEqual(0)
   expect(byActivity.indexOf(seededB)).toBeGreaterThanOrEqual(0)
   expect(byActivity.indexOf(seededB), 'latest activity first').toBeLessThan(byActivity.indexOf(seeded))
@@ -410,8 +430,17 @@ test('timeline rows: an upstream event above the failure it explains, retention 
   expect(order).toEqual([...order].sort((a, b) => a - b))
   expect(order.indexOf(43) - order.indexOf(42), 'the event row sits directly above the failed call').toBe(1)
   const [eventTime, failureTime] = [await row(42).locator('[data-test="timeline-time"]').innerText(), await row(43).locator('[data-test="timeline-time"]').innerText()]
+  // The whole times, not their last digits: the call is 600 ms AFTER the event.
+  const ofDay = (text: string): number => {
+    const match = /^(\d{2}):(\d{2}):(\d{2})\.(\d{3})$/.exec(text)
+    expect(match, `a time to the millisecond: ${text}`).not.toBeNull()
+    const [h, m, sec, ms] = match!.slice(1).map(Number)
+    return ((h * 60 + m) * 60 + sec) * 1000 + ms
+  }
+  const DAY = 86_400_000
   expect(eventTime.slice(-4)).toBe('.650')
   expect(failureTime.slice(-4)).toBe('.250')
+  expect((ofDay(failureTime) - ofDay(eventTime) + DAY) % DAY, `${eventTime} then ${failureTime}`).toBe(600)
 
   // Told apart by more than the words: a call, an event, a failed call, a
   // block, a recovery and the end of the session each have their own surface.
