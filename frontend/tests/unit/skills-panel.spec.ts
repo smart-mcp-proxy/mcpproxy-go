@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import SkillsPanel from '@/components/skills/SkillsPanel.vue'
 import api from '@/services/api'
 import { createPinia, setActivePinia } from 'pinia'
@@ -146,6 +146,16 @@ describe('SkillsPanel', () => {
       w.unmount()
       outside.remove()
     }
+  })
+
+  it('the feature-off state points to the Settings switch, not to the config file', async () => {
+    m(api.getServerSkills).mockResolvedValueOnce(ok(makeListing([], { enabled: false })))
+    const w = mount(SkillsPanel, { props: { serverName: 'srv' }, global: { stubs: { RouterLink: RouterLinkStub } } })
+    await flushPromises()
+    const off = w.find('[data-test="skills-empty-disabled"]')
+    expect(off.text()).toContain('Settings')
+    expect(off.text()).not.toMatch(/Set enable_skills to true/)
+    expect(w.findComponent(RouterLinkStub).props('to')).toBe('/settings?focus=enable_skills')
   })
 
   it('shows the feature-off, unsupported and empty states', async () => {

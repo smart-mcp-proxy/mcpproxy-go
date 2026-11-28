@@ -78,6 +78,18 @@ func skillSurfaces(p *MCPProxyServer) map[string]*mcpserver.MCPServer {
 	}
 }
 
+// enable_skills is on by default: a proxy built from the default
+// configuration offers the three skill tools on every aggregated surface,
+// without any refresh after construction.
+func TestSkillTools_OnByDefaultOnEverySurface(t *testing.T) {
+	p, _ := newProfilesV3FixtureWithConfig(t, nil) // DefaultConfig, enable_skills untouched
+	ctx := auth.WithAuthContext(context.Background(), auth.AdminContext())
+	for name, srv := range skillSurfaces(p) {
+		_, names := listSurface(t, srv, ctx)
+		assert.True(t, hasAll(names, skillTools...), "%s: default config, all three tools: %v", name, names)
+	}
+}
+
 func TestSkillTools_FollowTheSwitchOnEverySurface(t *testing.T) {
 	p := createTestMCPProxyServer(t)
 	ctx := auth.WithAuthContext(context.Background(), auth.AdminContext())
@@ -134,6 +146,7 @@ func TestSkillTools_NotOnSingleServerSurfaces(t *testing.T) {
 
 func TestSkillTools_NoListChangedUnlessTheSwitchMoved(t *testing.T) {
 	cfg := config.DefaultConfig()
+	cfg.EnableSkills = false // start off (the default is on)
 	p, sessions := newHotReloadProxy(t, cfg)
 	// newHotReloadProxy's default surface stands in with the call-tool set and
 	// the direct server is part of initRoutingModeServers; observe it too.

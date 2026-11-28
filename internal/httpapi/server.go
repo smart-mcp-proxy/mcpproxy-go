@@ -6181,6 +6181,8 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 			s.logger.Warnw("Refused a configuration write carrying an unbindable mask", "error", err)
 			return &configMutationRefusal{status: http.StatusBadRequest, msg: err.Error()}
 		}
+		// An omitted enable_prompts / enable_skills means on, as in the file.
+		config.KeepOmittedDefaultTrueBools(document, resolved)
 		if err := refuseLockedTelemetryChange(stored, resolved); err != nil {
 			return err
 		}

@@ -481,9 +481,10 @@ type Config struct {
 	AggregateUpstreamPrompts bool `json:"aggregate_upstream_prompts" mapstructure:"aggregate-upstream-prompts"`
 
 	// EnableSkills, when true, makes mcpproxy read the skills that upstream
-	// servers expose through the MCP skills extension. OFF by default. Unlike
-	// EnablePrompts this is hot-reloadable. No CLI flag, no environment
-	// variable.
+	// servers expose through the MCP skills extension and offer the approved
+	// ones to agents. ON by default (a config that omits the key has it on);
+	// false turns it off. Unlike EnablePrompts this is hot-reloadable. No CLI
+	// flag, no environment variable.
 	EnableSkills bool `json:"enable_skills" mapstructure:"enable-skills"`
 
 	// EnableClientFeatures is the kill switch for the per-server
@@ -1922,8 +1923,8 @@ func DefaultConfig() *Config {
 		// Upstream prompt aggregation OFF by default (opt-in) — see field doc.
 		AggregateUpstreamPrompts: false,
 
-		// Upstream skills OFF by default (opt-in).
-		EnableSkills: false,
+		// Upstream skills ON by default; "enable_skills": false turns them off.
+		EnableSkills: true,
 
 		// Repository detection enabled by default
 		CheckServerRepo: true,
@@ -4027,4 +4028,22 @@ func (c *Config) clientFeaturesErrors() []ValidationError {
 		}
 	}
 	return errors
+}
+
+// KeepOmittedDefaultTrueBools gives the top-level plain bools that default to
+// true (enable_prompts, enable_skills) their default when doc, a submitted
+// whole configuration document, omits them. A config file is decoded over
+// DefaultConfig, so an omitted key there is on; a document decoded into a
+// zero Config would otherwise read the omission as false. An explicit value
+// in doc is left alone.
+func KeepOmittedDefaultTrueBools(doc map[string]interface{}, cfg *Config) {
+	if cfg == nil {
+		return
+	}
+	if _, ok := doc["enable_prompts"]; !ok {
+		cfg.EnablePrompts = true
+	}
+	if _, ok := doc["enable_skills"]; !ok {
+		cfg.EnableSkills = true
+	}
 }

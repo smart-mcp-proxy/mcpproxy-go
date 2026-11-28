@@ -200,9 +200,10 @@ components:
         enable_skills:
           description: |-
             EnableSkills, when true, makes mcpproxy read the skills that upstream
-            servers expose through the MCP skills extension. OFF by default. Unlike
-            EnablePrompts this is hot-reloadable. No CLI flag, no environment
-            variable.
+            servers expose through the MCP skills extension and offer the approved
+            ones to agents. ON by default (a config that omits the key has it on);
+            false turns it off. Unlike EnablePrompts this is hot-reloadable. No CLI
+            flag, no environment variable.
           type: boolean
         enable_socket:
           description: 'Enable Unix socket/named pipe for local IPC (default: true)'
