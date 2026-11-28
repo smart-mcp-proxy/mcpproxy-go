@@ -30,7 +30,7 @@ To turn it off, use the **Skills over MCP** switch in the Web UI under **Setting
 An explicit `false` stays off across upgrades. Like every other setting, the value is written into the file the next time MCPProxy saves the configuration.
 
 :::note Upgrading from v0.74 or v0.75
-Those versions wrote `"enable_skills": false` into the configuration file on every save, so an install that saved its settings since then has the key set to `false` and stays off after the upgrade. Turn the switch on (or delete the key) to use skills.
+Those versions wrote `"enable_skills": false` into the configuration file on every save, without anyone choosing it. On the first start after the upgrade MCPProxy turns Skills over MCP on once: it sets `"enable_skills": true` in the file, logs one warning naming the setting, and records a `config_change` row in the activity log. To keep it off, turn the switch off (or set `"enable_skills": false`) after the upgrade; MCPProxy records in `config.db` that this step ran and never turns it on again. A fresh install, and an install whose configuration already has skills on, only records the step. If the configuration file cannot be saved, skills are on for that run and the step is tried again on the next start.
 :::
 
 To keep one server out, set `expose_skills` to `false` on it:
