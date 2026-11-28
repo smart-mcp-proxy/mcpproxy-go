@@ -154,10 +154,13 @@ func TestRegistry_Clear(t *testing.T) {
 	assert.Equal(t, 0, r.Len())
 	assert.Equal(t, 0, r.Dispatch(logNote("error", "x")))
 
-	// A new connection gets a budget of its own.
+	// A call that registers late, after the connection went away, is not
+	// registered at all.
 	end2 := r.Begin(WithSink(context.Background(), rec.sink("a")))
 	defer end2()
-	assert.Equal(t, 1, r.Dispatch(logNote("error", "x")))
+	assert.Equal(t, 0, r.Len())
+	assert.Equal(t, 0, r.Dispatch(logNote("error", "x")))
+	assert.Empty(t, rec.take()[Burst:])
 }
 
 // Malformed, unknown-level, data-less and oversized messages are dropped;
@@ -307,6 +310,12 @@ func TestRegistry_RateLimit(t *testing.T) {
 	}
 	assert.Equal(t, Burst, delivered, "a burst, shared by every session")
 	assert.Len(t, rec.take(), 2*Burst)
+
+	// A token bucket: 100 ms later there is one message's worth.
+	now = now.Add(100 * time.Millisecond)
+	assert.Equal(t, 2, r.Dispatch(logNote("info", "x")))
+	assert.Equal(t, 0, r.Dispatch(logNote("info", "x")))
+	rec.take()
 
 	now = now.Add(time.Second)
 	delivered = 0
@@ -460,4 +469,26 @@ func TestCapData(t *testing.T) {
 	assert.Equal(t, "abc", CapData("abc"))
 	s := CapData(strings.Repeat("a", MaxDataBytes-1) + "é")
 	assert.Equal(t, MaxDataBytes-1, len(s), "never cuts a rune in half")
+}
+
+// end marks the call closed at once, before it waits for a send in progress,
+// so the send's last check sees it: the upstream answered, the call is no
+// longer in flight.
+func TestRegistry_EndMarksClosedAtOnce(t *testing.T) {
+	var r Registry
+	entered := make(chan struct{})
+	var end func()
+	end = r.Begin(WithSink(context.Background(), &Sink{Key: "a", Send: func(_ mcp.LoggingLevel, _ string, live func() bool) bool {
+		close(entered)
+		deadline := time.Now().Add(5 * time.Second)
+		for live() && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		return live()
+	}}))
+	done := make(chan int)
+	go func() { done <- r.Dispatch(logNote("error", "x")) }()
+	<-entered
+	end()
+	assert.Equal(t, 0, <-done, "seen as ended before the send")
 }

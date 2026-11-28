@@ -227,8 +227,8 @@ func TestLogRelay_HeaderForwardingStopsForwarding(t *testing.T) {
 }
 
 // Each connection has its own state: a message from an old connection's
-// callback that resumes after a reconnect reaches only that connection's own
-// (cleared) calls, and an old call that registers late registers there too.
+// callback that resumes after a reconnect, or an old call that registers
+// late, only ever meets the old connection's cleared registry.
 func TestLogRelay_NothingCrossesAReconnect(t *testing.T) {
 	var c Client
 	old := connected(&c)
@@ -240,8 +240,12 @@ func TestLogRelay_NothingCrossesAReconnect(t *testing.T) {
 	got := make(chan string, 4)
 	end := c.logsOf(cur).reg.Begin(logrelay.WithSink(context.Background(), recordingSink(got)))
 	defer end()
+	// An old call that registers late, and an old callback that already
+	// held the old state and dispatches late, both find a dead registry.
 	lateEnd := oldLogs.reg.Begin(logrelay.WithSink(context.Background(), recordingSink(got)))
 	defer lateEnd()
+	assert.Equal(t, 0, oldLogs.reg.Len(), "nothing registers after the connection went away")
+	assert.Equal(t, 0, oldLogs.reg.Dispatch(logMessage("held the old state")))
 
 	c.dispatchLog(old, logMessage("from the old connection"))
 	c.onStreamNotification(old, newNotificationQueue(), logMessage("old GET"))

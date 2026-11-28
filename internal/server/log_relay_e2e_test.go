@@ -25,7 +25,7 @@ import (
 )
 
 // newLogUpstream is a streamable-HTTP upstream named name. Its "work" tool
-// logs "<name> <who> <i>" at info every 40 ms for the given ms (default 300),
+// logs "<name> <who> <i>" at info every 100 ms for the given ms (default 300),
 // then "<name> <who> done" at error. Its "flood" tool logs 5*Burst messages at
 // once, then waits.
 func newLogUpstream(t *testing.T, name string) string {
@@ -53,7 +53,7 @@ func newLogUpstream(t *testing.T, name string) string {
 			deadline := time.Now().Add(time.Duration(ms) * time.Millisecond)
 			for i := 0; time.Now().Before(deadline); i++ {
 				send(ctx, "info", fmt.Sprintf("%s %s %d", name, who, i))
-				time.Sleep(40 * time.Millisecond)
+				time.Sleep(100 * time.Millisecond) // well inside the rate budget
 			}
 			send(ctx, "error", fmt.Sprintf("%s %s done", name, who))
 			time.Sleep(50 * time.Millisecond)
@@ -211,15 +211,6 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		assert.Empty(t, idleNotes.take())
 	})
 
-	t.Run("rate limited per upstream", func(t *testing.T) {
-		c, _, ln := env.logClient("/mcp/s/slow", nil)
-		logCall(t, c, "flood", nil)
-		time.Sleep(150 * time.Millisecond)
-		got := ln.take()
-		assert.NotEmpty(t, got)
-		assert.LessOrEqual(t, len(got), logrelay.Burst+1, "at most the burst (plus a refill) of %d sent", 5*logrelay.Burst)
-	})
-
 	t.Run("code_execution sub-calls forward nothing", func(t *testing.T) {
 		c, _, ln := env.logClient("/mcp/code", nil)
 		setLogLevel(t, c, mcp.LoggingLevelDebug)
@@ -235,15 +226,6 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, res.IsError, fwdText(res))
 		assert.Regexp(t, `"upstream_ok":\s*true`, fwdText(res), "the sub-call reached the upstream")
-		time.Sleep(150 * time.Millisecond)
-		assert.Empty(t, ln.take())
-	})
-
-	t.Run("a server that forwards client headers forwards no logs", func(t *testing.T) {
-		env2 := startFwdEnv(t, []*config.ServerConfig{fwdServerCfg("tenant", newLogUpstream(t, "tenant"), withForward("X-Tenant"))}, nil)
-		c, _, ln := env2.logClient("/mcp/s/tenant", map[string]string{"X-Tenant": "alice"})
-		setLogLevel(t, c, mcp.LoggingLevelDebug)
-		logCall(t, c, "work", map[string]any{"who": "t"})
 		time.Sleep(150 * time.Millisecond)
 		assert.Empty(t, ln.take())
 	})
@@ -272,6 +254,20 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		}
 		assert.True(t, levelsOf(gotA)["info"], "a, at debug, gets info: %v", gotA)
 		assert.Equal(t, map[any]bool{"error": true}, levelsOf(gotB), "b, at the default, gets error only: %v", gotB)
+	})
+
+	// Last: it spends the connection's budget.
+	t.Run("rate limited per upstream", func(t *testing.T) {
+		c, _, ln := env.logClient("/mcp/s/slow", nil)
+		start := time.Now()
+		logCall(t, c, "flood", nil)
+		time.Sleep(150 * time.Millisecond)
+		got := ln.take()
+		// At most the burst plus what the bucket refilled while it ran.
+		limit := logrelay.Burst + int(time.Since(start).Seconds()*logrelay.RatePerSecond) + 1
+		assert.NotEmpty(t, got)
+		assert.LessOrEqual(t, len(got), limit, "of %d sent", 5*logrelay.Burst)
+		assert.Less(t, len(got), 5*logrelay.Burst, "some were dropped")
 	})
 }
 
@@ -339,4 +335,15 @@ func TestLogRelay_ScopedTokensSeeOnlyTheirServer(t *testing.T) {
 			assert.Empty(t, li.take(), "a session not calling the server gets nothing")
 		})
 	}
+}
+
+// A server that forwards client headers may see each caller as a different
+// identity: it forwards no log messages.
+func TestLogRelay_ForwardHeadersServerForwardsNone(t *testing.T) {
+	env := startFwdEnv(t, []*config.ServerConfig{fwdServerCfg("tenant", newLogUpstream(t, "tenant"), withForward("X-Tenant"))}, nil)
+	c, _, ln := env.logClient("/mcp/s/tenant", map[string]string{"X-Tenant": "alice"})
+	setLogLevel(t, c, mcp.LoggingLevelDebug)
+	logCall(t, c, "work", map[string]any{"who": "t"})
+	time.Sleep(150 * time.Millisecond)
+	assert.Empty(t, ln.take())
 }

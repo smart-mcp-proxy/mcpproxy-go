@@ -129,6 +129,7 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 type Registry struct {
 	mu     sync.Mutex
 	calls  map[*call]struct{}
+	dead   bool // Cleared: registers nothing more
 	tokens float64
 	refill time.Time // when tokens was last topped up; zero: never
 	seq    uint64    // registration order, so sends go out in call order
@@ -176,6 +177,10 @@ func (r *Registry) Begin(ctx context.Context) (end func()) {
 	}
 	c := &call{sink: sink, done: ctx.Done()}
 	r.mu.Lock()
+	if r.dead {
+		r.mu.Unlock()
+		return func() {}
+	}
 	r.seq++
 	c.seq = r.seq
 	if r.calls == nil {
@@ -192,15 +197,17 @@ func (r *Registry) Begin(ctx context.Context) (end func()) {
 	}
 }
 
+// close marks c closed at once, so a send in progress fails its last check,
+// then waits for that send to finish.
 func (c *call) close() {
-	c.mu.Lock()
 	c.closed.Store(true)
-	c.mu.Unlock()
+	c.mu.Lock()
+	c.mu.Unlock() //nolint:staticcheck // SA2001: waits for a send in progress
 }
 
-// Clear forgets every call; their sinks are never called again. It runs when
-// the upstream connection goes away, and the next connection starts with a
-// full rate budget.
+// Clear forgets every call and registers none from then on; their sinks are
+// never called again. It runs when the upstream connection goes away; the
+// next connection gets a Registry of its own.
 func (r *Registry) Clear() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -216,7 +223,7 @@ func (r *Registry) Clear() {
 		c.close()
 	}
 	r.calls = nil
-	r.refill = time.Time{}
+	r.dead = true
 }
 
 // Len reports how many calls are registered.
