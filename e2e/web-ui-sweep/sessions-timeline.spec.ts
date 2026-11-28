@@ -533,19 +533,49 @@ for (const width of [390, 1024, 1280, 1440]) {
       await expect(folded).toContainText('proxy_policy')
       await expect(folded).toContainText('MCPProxy refused the call.')
       await expect(folded).toContainText(time)
+      // And whole: no folded line is cut, by an ellipsis or by its box.
+      const foldedCut = await folded.evaluate((el) => Array.from(el.querySelectorAll('div')).filter((line) => line.scrollWidth > line.clientWidth + 1 || getComputedStyle(line).textOverflow === 'ellipsis' || getComputedStyle(line).overflow === 'hidden').map((line) => line.textContent))
+      expect(foldedCut, 'folded failure lines that are cut').toEqual([])
       await expect(listRow.locator('[data-test="ws-reason"]')).toBeHidden()
     } else {
       await expect(listRow.locator('[data-test="ws-reason-narrow"]')).toBeHidden()
       await expect(listRow.locator('[data-test="ws-error-class"]')).toHaveText('proxy_policy')
       const cell = await listRow.evaluate((tr) => {
-        const clipped = (el: Element | null) => !el || el.scrollWidth > (el as HTMLElement).clientWidth + 1
+        const clipped = (el: Element | null) => !el || el.scrollWidth > (el as HTMLElement).clientWidth + 1 || getComputedStyle(el).textOverflow === 'ellipsis'
         const reason = tr.querySelector('[data-test="ws-reason-text"]') as HTMLElement
-        return { classClipped: clipped(tr.querySelector('[data-test="ws-error-class"]')), timeClipped: clipped(tr.querySelector('td [data-test="ws-last-failure"]')), reasonWidth: reason.getBoundingClientRect().width }
+        return {
+          classClipped: clipped(tr.querySelector('[data-test="ws-error-class"]')?.parentElement ?? null),
+          reasonClipped: clipped(reason),
+          timeClipped: clipped(tr.querySelector('td [data-test="ws-last-failure"]')),
+          reasonWidth: reason.getBoundingClientRect().width,
+        }
       })
-      expect(cell.classClipped, 'error class is cut').toBe(false)
+      // A reason line wraps: neither it nor the tool under it is cut.
+      expect(cell.reasonClipped, 'reason is cut').toBe(false)
+      expect(cell.classClipped, 'error class and tool are cut').toBe(false)
       expect(cell.timeClipped, 'last failure time is cut').toBe(false)
       expect(cell.reasonWidth, 'room for the reason').toBeGreaterThanOrEqual(150)
+      await expect(listRow.locator('[data-test="ws-reason-where"]')).toContainText(`${session.last_failure.server}:${session.last_failure.tool}`)
       await expect(listRow.locator('td [data-test="ws-last-failure"]')).toContainText(time)
+    }
+    // The row's action is readable: text of 12 px or more.
+    const openSize = await listRow.locator(`[data-test="ws-open-${FIXTURE_WS}"]`).evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
+    expect(openSize, 'Timeline button text size').toBeGreaterThanOrEqual(12)
+    if (width < 640) {
+      // The counts fold into the first cell, which then has the width for a
+      // name; a date is one piece, never broken inside the value.
+      await expect(listRow.locator('[data-test="ws-counts-narrow"]')).toBeVisible()
+      await expect(listRow.locator('[data-test="ws-failures-narrow"]')).toContainText(/\d+ failures?/)
+      const first = await listRow.evaluate((tr) => {
+        const cell = tr.querySelector('[data-test="ws-client"]')!.closest('td') as HTMLElement
+        const date = tr.querySelector('[data-test="ws-started-narrow"] span') as HTMLElement
+        return { width: cell.getBoundingClientRect().width, dateLines: date.getClientRects().length }
+      })
+      expect(first.width, 'first cell width').toBeGreaterThanOrEqual(220)
+      expect(first.dateLines, 'the start date is on one line').toBe(1)
+    } else {
+      await expect(listRow.locator('[data-test="ws-counts-narrow"]')).toBeHidden()
+      await expect(listRow.locator('[data-test="ws-calls"]')).toBeVisible()
     }
     expect(await sidewaysScroll(page), 'page scrolls sideways').toBeLessThanOrEqual(0)
     if (width === 1024) await shot(page, 'sessions-list-1024-light')
@@ -555,7 +585,7 @@ for (const width of [390, 1024, 1280, 1440]) {
 test('390 px: list and timeline fit, controls are 44 px tall', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await mockTimeline(page)
-  const small = () => page.locator('[data-test="work-sessions"] button, [data-test="work-sessions"] a.btn, [data-test="work-sessions"] a[data-test^="ws-calls-link-"], [data-test="work-sessions"] select, [data-test="work-sessions"] label, [data-test="work-sessions"] summary, [data-test="session-timeline"] button, [data-test="session-timeline"] a.btn').evaluateAll((els) =>
+  const small = () => page.locator('[data-test="work-sessions"] button, [data-test="work-sessions"] a.btn, [data-test="work-sessions"] a[data-test^="ws-calls-link-"], [data-test="work-sessions"] a[data-test^="ws-narrow-calls-link-"], [data-test="work-sessions"] select, [data-test="work-sessions"] label, [data-test="work-sessions"] summary, [data-test="session-timeline"] button, [data-test="session-timeline"] a.btn').evaluateAll((els) =>
     // What a closed <details> holds is not shown, though Chromium still gives it a box.
     els.filter((el) => { const r = (el as HTMLElement).getBoundingClientRect(); const closed = el.tagName !== 'SUMMARY' && el.closest('details:not([open])'); return !closed && r.width > 0 && r.height > 0 && r.height < 43.5 }).map((el) => `${el.tagName}.${(el as HTMLElement).className}`.slice(0, 80)))
 
@@ -573,8 +603,12 @@ test('390 px: list and timeline fit, controls are 44 px tall', async ({ page }) 
     await expect(phoneRow.locator('[data-test="ws-started-narrow"]')).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} · \d+(ms|s)/)
     await expect(phoneRow.locator('[data-test="ws-reason-narrow"]')).toBeVisible()
     await expect(phoneRow.locator('[data-test="ws-reason-narrow"]')).toContainText(/\d{2}:\d{2}:\d{2}\.\d{3}/)
-    await expect(phoneRow.locator('[data-test="ws-failures"] .font-mono')).toHaveText('2')
-    await expect(phoneRow.locator(`[data-test="ws-calls-link-${seeded}"]`)).toBeVisible()
+    await expect(phoneRow.locator('[data-test="ws-failures-narrow"]')).toContainText('2 failures')
+    await expect(phoneRow.locator(`[data-test="ws-narrow-calls-link-${seeded}"]`)).toBeVisible()
+    // The run name is whole: it wraps inside the cell and is not cut.
+    await expect(phoneRow.locator('[data-test="ws-client"]')).toContainText(`run: ${RUN}`)
+    const nameCut = await phoneRow.locator('[data-test="ws-client"]').evaluate((el) => [el, ...Array.from(el.querySelectorAll('*'))].some((n) => n.scrollWidth > (n as HTMLElement).clientWidth + 1 || getComputedStyle(n).textOverflow === 'ellipsis'))
+    expect(nameCut, 'run name is cut').toBe(false)
     await expect(phoneRow.locator(`[data-test="ws-open-${seeded}"]`)).toBeVisible()
   }
   // No cell is cut off: the table fits its wrapper and the Timeline button is whole.
@@ -626,14 +660,20 @@ test('390 px: list and timeline fit, controls are 44 px tall', async ({ page }) 
 test('dark theme: list and timeline', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await mockTimeline(page)
+  // A row of its own: the sweep also runs with no upstream, on an instance
+  // that has no work session yet.
+  await page.route(/\/api\/v1\/work-sessions\?/, async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { sessions: [fixtureBase(2).session], total: 1, limit: 25, offset: 0 } }) })
+  })
   await open(page, '/activity?view=sessions', 'dark')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   // The table and a row of it, not only the panel around them: the panel is
   // there while the list loads, fails or is empty too.
-  const list = page.locator('[data-test="work-sessions"]')
-  await expect(list.locator('table')).toBeVisible()
-  await expect(list.locator('[data-test="ws-client"]').first()).toBeVisible()
-  await expect(list.locator('[data-test^="ws-open-"]').first()).toBeVisible()
+  const list = page.locator('[data-test="work-sessions-table"]')
+  await expect(list).toBeVisible()
+  const firstRow = list.locator('[data-test="work-sessions-row"]').first()
+  await expect(firstRow.locator('[data-test="ws-client"]')).toBeVisible()
+  await expect(firstRow.locator('[data-test^="ws-open-"]')).toBeVisible()
   await shot(page, 'sessions-list-1440-dark')
   await open(page, `/activity?view=sessions&ws=${FIXTURE_WS}&at=failure:2`)
   await expect(page.locator('[data-test="timeline-row"][data-position="true"]')).toBeVisible()

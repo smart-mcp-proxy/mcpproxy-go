@@ -85,20 +85,20 @@ The **Sessions** tab (`/ui/activity?view=sessions`) lists [work sessions](../fea
 | Agent token | The token the run used, linked to the agent tokens list. A dash when the call used the API key or a client credential. A column of its own on a wide screen; otherwise the first line of the next cell. |
 | Client · Project | The client (or the calling surface: `rest`, `cli`, `webui`, `tray`), the run name sent as `X-MCPProxy-Run`, and the project when the client disclosed one. "Start trimmed" marks a session whose first rows retention has removed. |
 | Started · Duration | Start time, duration, and whether the session is still active. |
-| Calls | The number of attempts. It is a link to the Tool calls view filtered by this session; the link includes the calls MCPProxy refused and drops the page's time range, which this list does not apply. |
+| Calls | The number of attempts. It is a link to the Tool calls view filtered by this session; the link includes the calls MCPProxy refused and drops the page's time range, which this list does not apply. Below 640 px the calls and the failures are a line of the client cell. |
 | Failures | The number of failures, with the policy blocks among them on a second line. |
-| Last failure · Reason | The error class of the last failure, its short reason and `server:tool`, and when it happened, with the first failure under it when there was more than one. "Rebuilt from rows" in the client cell marks a session whose counts were rebuilt from the rows the log held at that time, so they leave out whatever retention had removed before. Below 1280 px these lines fold into the client cell. |
+| Last failure · Reason | The short reason of the last failure, then its error class and `server:tool`, and when it happened, with the first failure under it when there was more than one. A reason wraps; it is not cut. "Rebuilt from rows" in the client cell marks a session whose counts were rebuilt from the rows the log held at that time, so they leave out whatever retention had removed before. Below 1280 px these lines fold into the client cell. |
 | Timeline | Opens the session's timeline. |
 
 Above the table:
 
-- **Failed only** keeps the sessions that have at least one failure. With it on, **Include blocked** decides whether a call MCPProxy itself refused (quarantine, a profile, a rate limit) counts as a failure. Switch it off to see only sessions where something else failed.
+- **Failed only** keeps the sessions that have at least one failure. With it on, **Include blocked** decides whether a session whose only failures are calls MCPProxy itself refused (quarantine, a profile, a rate limit) is listed. Switch it off to see only sessions where something else failed. It selects sessions and changes nothing in a row: the Failures count of a listed session still includes its blocked calls, and the order by last failure still uses a blocked call when that was the last one.
 - **Sort** orders by last activity or by last failure, newest first. With "Failed only" on, the list reads newest failure first unless you choose otherwise.
 - The filter, the order and the paging are applied by the server, so the list is exact however long the log is. The profile, client and token filters of the page ("View as", the Filters popover) narrow the list too, with two exceptions that a line under the toolbar names when they apply: "unattributed" has no meaning for work sessions, and a signed-in user of the server edition who is not an administrator cannot filter by profile. The page reads the list again every 30 seconds while Auto-refresh is on.
 
 The filter and the order are part of the address (`failed=true`, `include_blocked=false`, `sort=last_failure` or `sort=last_activity` when it is not the default), so a filtered list can be bookmarked. "Clear Filters" in the Filters popover switches "Failed only" off as well.
 
-A session that never failed opens at its most recent row. Below 1280 px the last failure and its reason move under the client name, and below 1536 px the agent token is the first line of that cell.
+A session that never failed opens at its most recent row. Below 1280 px the last failure and its reason move under the client name, below 1536 px the agent token is the first line of that cell, and below 640 px the two counts are a line of it too.
 
 The table of MCP connections that this tab used to show (capabilities, token count, "Tools it sees", "View Activity") is in the **Client connections** section under the list. It is collapsed until you open it.
 

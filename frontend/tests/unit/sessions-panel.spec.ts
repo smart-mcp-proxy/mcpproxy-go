@@ -9,7 +9,7 @@ import { useClientsStore } from '@/stores/clients'
 import { useSystemStore } from '@/stores/system'
 import { useProfilesStore } from '@/stores/profiles'
 import { makeClient, makeProfile } from './fixtures/profiles108i'
-import { formatDateTime } from '@/utils/datetime'
+import { formatDateTime, formatDateTimeMillis } from '@/utils/datetime'
 import { WS_FAILED, WS_OK, WS_SCOPED, timelinePage } from './fixtures/workSessions124'
 
 // Spec 124 PR-3 (T110; FR-060, FR-061, FR-065): Activity -> Sessions lists work
@@ -101,11 +101,34 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     expect(failed.get('[data-test="ws-last-failure"]').text()).toMatch(/2026-11-2\d \d{2}:\d{2}:\d{2}/)
     expect(failed.get('[data-test="ws-reason"]').text()).toContain('The upstream server needs a login.')
     expect(failed.get('[data-test="ws-reason"]').text()).toContain('github:list_issues')
-    // The error class has its own place in front, which a long reason cannot push out of the cell.
+    // The plain reason first, then the error class and the tool, as the
+    // timeline's summary prints them; a reason line wraps, it is never cut.
+    const reasonText = failed.get('[data-test="ws-reason-text"]')
     const errorClass = failed.get('[data-test="ws-error-class"]')
+    expect(reasonText.text()).toBe('The upstream server needs a login.')
     expect(errorClass.text()).toBe('auth')
-    expect(errorClass.classes()).toContain('shrink-0')
-    expect(failed.get('[data-test="ws-reason-text"]').classes()).toContain('truncate')
+    expect(reasonText.element.compareDocumentPosition(errorClass.element) & Node.DOCUMENT_POSITION_FOLLOWING, 'reason first').toBeTruthy()
+    expect(failed.get('[data-test="ws-reason-where"]').text()).toBe('auth · github:list_issues')
+    for (const hook of ['ws-reason-text', 'ws-reason-where', 'ws-last-failure']) {
+      const line = failed.get(`[data-test="${hook}"]`).element
+      const classes = `${line.className} ${line.parentElement!.className}`
+      expect(classes, `${hook} is not cut`).not.toContain('truncate')
+    }
+    // The row's action has text of 12 px or more: the small button, not the tiny one.
+    const open = failed.get(`[data-test="ws-open-${WS_FAILED.id}"]`)
+    expect(open.classes()).toContain('btn-sm')
+    expect(open.classes()).not.toContain('btn-xs')
+    // Below 640 px the two count columns fold into the first cell, which then
+    // has the width for a run name; the count is still the link to the calls.
+    const narrowCalls = failed.get(`[data-test="ws-narrow-calls-link-${WS_FAILED.id}"]`)
+    expect(narrowCalls.text()).toBe('120 calls')
+    expect(narrowCalls.attributes('href')).toBe(failed.get(`[data-test="ws-calls-link-${WS_FAILED.id}"]`).attributes('href'))
+    expect(failed.get('[data-test="ws-failures-narrow"]').text()).toBe('7 failures · 2 blocked')
+    expect(failed.get('[data-test="ws-counts-narrow"]').classes()).toContain('sm:hidden')
+    for (const hook of ['ws-calls', 'ws-failures']) {
+      const cell = failed.get(`[data-test="${hook}"]`).element.closest('td')!
+      expect(cell.className, `${hook} column`).toContain('hidden sm:table-cell')
+    }
 
     const clean = rows[1]
     expect(clean.get('[data-test="ws-client"]').text()).toContain('rest')
@@ -189,6 +212,33 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     expect(lastListParams(api)).toMatchObject({ offset: 0 })
   })
 
+  it('a paging button keeps the keyboard focus while its page is read', async () => {
+    list.total = 60
+    const { wrapper, api } = await mountPanel('/activity?view=sessions', [], true)
+    let release: (answer: unknown) => void = () => {}
+    api.getWorkSessions.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    const next = wrapper.get('[data-test="work-sessions-next"]')
+    ;(next.element as HTMLButtonElement).focus()
+    await next.trigger('click')
+    // Reading: not `disabled`, which would drop the focus; a second press asks for nothing.
+    expect((next.element as HTMLButtonElement).disabled).toBe(false)
+    expect(next.attributes('aria-disabled')).toBe('true')
+    expect(wrapper.get('[data-test="work-sessions-refresh"]').attributes('disabled')).toBeUndefined()
+    const calls = api.getWorkSessions.mock.calls.length
+    await next.trigger('click')
+    await wrapper.get('[data-test="work-sessions-refresh"]').trigger('click')
+    expect(api.getWorkSessions.mock.calls.length).toBe(calls)
+    release({ sessions: list.rows, total: 60, limit: 25, offset: 25 })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="work-sessions-next"]').element)
+    expect(wrapper.get('[data-test="work-sessions-next"]').attributes('aria-disabled')).toBeUndefined()
+    // The first page has no previous one: that button is really disabled.
+    await wrapper.get('[data-test="work-sessions-prev"]').trigger('click')
+    await flushPromises()
+    expect((wrapper.get('[data-test="work-sessions-prev"]').element as HTMLButtonElement).disabled).toBe(true)
+    wrapper.unmount()
+  })
+
   it('shows the last page that exists when the open page is past the end', async () => {
     list.total = 60
     const { wrapper, api } = await mountPanel()
@@ -226,14 +276,15 @@ describe('Work-session list (Spec 124 FR-060)', () => {
 
   it('moves focus into the timeline when one opens, and back to its row on return', async () => {
     const { wrapper, router } = await mountPanel('/activity?view=sessions', [], true)
-    await router.push({ query: { ...router.currentRoute.value.query, ws: WS_FAILED.id } })
+    // The second row: focus returns to the row that was opened, not to the first one.
+    await router.push({ query: { ...router.currentRoute.value.query, ws: WS_OK.id } })
     await flushPromises()
     await flushPromises()
     expect(document.activeElement?.getAttribute('data-test')).toBe('timeline-heading')
     await router.back()
     await flushPromises()
     await flushPromises()
-    expect(document.activeElement?.getAttribute('data-test')).toBe(`ws-open-${WS_FAILED.id}`)
+    expect(document.activeElement?.getAttribute('data-test')).toBe(`ws-open-${WS_OK.id}`)
     wrapper.unmount()
   })
 
@@ -363,8 +414,12 @@ describe('Work-session list (Spec 124 FR-060)', () => {
   it('prints the last failure to the millisecond, and keeps it readable below sm', async () => {
     const { wrapper } = await mountPanel()
     const row = wrapper.findAll('[data-test="work-sessions-row"]')[0]
-    expect(row.get('[data-test="ws-last-failure"]').text()).toMatch(/\d{2}:\d{2}:00\.250/)
-    expect(row.get('[data-test="ws-first-failure"]').text()).toMatch(/^first failure 2026-11-2\d \d{2}:\d{2}:00\.000$/)
+    // Each time is its own: the first failure is not the start of the session.
+    expect(formatDateTimeMillis(WS_FAILED.first_failure_at!)).not.toBe(formatDateTimeMillis(WS_FAILED.started_at))
+    expect(row.get('[data-test="ws-last-failure"]').text()).toContain(formatDateTimeMillis(WS_FAILED.last_failure!.at))
+    expect(row.get('[data-test="ws-first-failure"]').text()).toBe(`first failure ${formatDateTimeMillis(WS_FAILED.first_failure_at!)}`)
+    expect(row.get('[data-test="ws-reason-narrow"]').text()).toContain(`first failure ${formatDateTimeMillis(WS_FAILED.first_failure_at!)}`)
+    expect(row.get('[data-test="ws-reason-narrow"]').text()).toContain(formatDateTimeMillis(WS_FAILED.last_failure!.at))
     // Started and duration fold into the same cell below md.
     const started = row.get('[data-test="ws-started-narrow"]')
     expect(started.classes()).toContain('md:hidden')
@@ -481,6 +536,47 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     expect(calls.has('client')).toBe(false)
     expect(calls.get('token')).toBe('nightly-bot')
     expect(calls.get('session')).toBe(WS_FAILED.id)
+  })
+
+  it('the empty state describes the answer on screen, not a filter still on its way', async () => {
+    const rows = list.rows
+    list.rows = []
+    const { wrapper, router, api } = await mountPanel('/activity?view=sessions&failed=true')
+    expect(wrapper.get('[data-test="work-sessions-empty"]').text()).toContain('No failed sessions')
+    let release: (answer: unknown) => void = () => {}
+    api.getWorkSessions.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    await router.push({ query: { view: 'sessions' } })
+    await flushPromises()
+    // "Failed only" is off and its answer has not arrived: nothing says yet
+    // that there are no sessions at all.
+    expect(wrapper.get('[data-test="work-sessions-empty"]').text()).toContain('No failed sessions')
+    expect(wrapper.get('[data-test="work-sessions-empty"]').text()).not.toContain('No work sessions yet')
+    release({ sessions: rows, total: rows.length, limit: 25, offset: 0 })
+    await flushPromises()
+    expect(wrapper.find('[data-test="work-sessions-empty"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-test="work-sessions-row"]').length).toBe(rows.length)
+  })
+
+  it('a long run or project name wraps: no part of it is behind a hover', async () => {
+    const { wrapper } = await mountPanel()
+    const project = wrapper.get('[data-test="ws-project"]').element.parentElement!
+    expect(project.className).toContain('break-words')
+    expect(project.className).not.toContain('truncate')
+    const note = wrapper.findAll('[data-test="ws-client"] div').find(d => d.text().includes('run:'))
+    expect(note, 'a row with a run name').toBeTruthy()
+    expect(note!.classes()).toContain('break-words')
+    expect(note!.classes()).not.toContain('truncate')
+  })
+
+  it('the note under the list keeps a readable line length', async () => {
+    const { wrapper } = await mountPanel()
+    expect(wrapper.get('[data-test="work-sessions-note"]').classes()).toContain('max-w-[68ch]')
+  })
+
+  it('the folded Tool calls link resets the filters like the one in the column', async () => {
+    const { wrapper } = await mountPanel()
+    await wrapper.get(`[data-test="ws-narrow-calls-link-${WS_FAILED.id}"]`).trigger('click')
+    expect(wrapper.emitted('open-calls')?.at(-1)).toEqual([WS_FAILED.id])
   })
 
   it('names the reason when the list is empty', async () => {

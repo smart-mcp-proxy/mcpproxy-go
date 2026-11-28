@@ -153,7 +153,8 @@
               type="button"
               class="btn btn-sm btn-outline gap-2 max-sm:min-h-11 border-[var(--ds-border)]"
               data-test="timeline-refresh"
-              :disabled="loading"
+              :aria-disabled="loading ? 'true' : undefined"
+              :class="{ 'btn-disabled': loading }"
               @click="refresh()"
             >
               <UiIcon name="refresh" class="w-4 h-4" :class="{ 'animate-spin': loading }" />
@@ -163,7 +164,7 @@
               type="button"
               class="btn btn-sm btn-outline max-sm:min-h-11 border-[var(--ds-border)]"
               data-test="timeline-open-end"
-              :disabled="at === 'end' || loading"
+              :disabled="at === 'end'"
               @click="goTo('end')"
             >Latest rows</button>
           </div>
@@ -272,7 +273,7 @@
                           class="btn btn-xs btn-ghost max-sm:min-h-11 max-sm:min-w-11"
                           :aria-expanded="isExpanded(row)"
                           :aria-controls="`timeline-detail-${row.index}`"
-                          :aria-label="`${isExpanded(row) ? 'Hide' : 'Show'} details of the row at ${formatTimeMillis(row.at)}`"
+                          :aria-label="`${isExpanded(row) ? 'Hide' : 'Show'} details of ${toolLabel(row) || kindLabel(row) || 'the row'} at ${formatTimeMillis(row.at)}`"
                           :data-test="`timeline-expand-${row.index}`"
                           @click="toggle(row)"
                         >
@@ -524,6 +525,8 @@ watch([sessionId, at], () => {
  * opened again must show what the door answers now.
  */
 function refresh(): void {
+  // Not `disabled` while reading: that would take the keyboard focus away.
+  if (loading.value) return
   bodiesEpoch++ // an answer still on its way was asked before this refresh
   bodies.clear()
   expanded.clear()
@@ -624,7 +627,8 @@ const facts = computed<Fact[]>(() => {
       to: isTenant ? undefined : scopeQuery.linkTo('clients', { client: s.client_id, profile: '', token: '' }),
     })
   } else {
-    out.push({ label: 'Client', value: s.client_name || s.surface || '—' })
+    // No client: the surface below says how the calls came in, once.
+    out.push({ label: 'Client', value: s.client_name || '—' })
   }
   out.push({ label: 'Project', value: s.project_name || '—' })
   if (s.run_name) out.push({ label: 'Run', value: s.run_name })
@@ -674,7 +678,7 @@ const callsLink = computed(() =>
 
 const scopeNote = computed(() => {
   const applied = scopeQuery.chips.value.some(chip => chip.name === 'profile' || chip.name === 'client' || chip.name === 'token')
-  return applied ? 'This timeline shows the whole session. The profile, client and token filters of the page are not applied to it.' : ''
+  return applied ? 'The profile, client and token filters of the page are not applied to this timeline.' : ''
 })
 
 // ---- rows ------------------------------------------------------------------
@@ -802,7 +806,10 @@ function detailFacts(row: WorkSessionTimelineRow): { label: string; value: strin
     { label: 'Type', value: formatType(a.type) },
     { label: 'Status', value: statusPresentation(a.status).label },
   ]
-  if (a.error_class) out.push({ label: 'Error class', value: a.error_class })
+  // A refused call has no class of its own in the stored row; the session
+  // summary files it under proxy_policy, so the row carries that name too.
+  const errorClass = a.error_class || (row.policy_block ? 'proxy_policy' : '')
+  if (errorClass) out.push({ label: 'Error class', value: errorClass })
   if (row.kind !== 'upstream_event' && eventCode(row)) out.push({ label: 'Error code', value: eventCode(row) })
   // The Duration column folds away below sm; the details always have it.
   if (durationText(row)) out.push({ label: 'Duration', value: durationText(row) })

@@ -11,7 +11,7 @@ import {
   normalizeTimelineAt,
   timelineCliCommand,
 } from '@/utils/workSessions'
-import { formatTimeMillis } from '@/utils/datetime'
+import { formatDateTimeMillis, formatTimeMillis } from '@/utils/datetime'
 import { WS_FAILED, WS_SCOPED, timelinePage } from './fixtures/workSessions124'
 
 // Spec 124 PR-3 (T111; FR-061..FR-064): one page of a session's timeline, opened
@@ -646,6 +646,52 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(writeText).toHaveBeenCalledWith(`mcpproxy activity session ${WS_FAILED.id} --at failure:2 --after 70`)
   })
 
+  it('a run with no client says so once: the surface is not printed as the client too', async () => {
+    const rest = { ...WS_FAILED, client_id: undefined, client_name: undefined, surface: 'rest' }
+    door.page = timelinePage({ session: rest })
+    const { wrapper } = await mountTimeline()
+    const facts = wrapper.get('[data-test="timeline-facts"]')
+    expect(facts.text().match(/rest/g)).toHaveLength(1)
+    expect(facts.text()).toMatch(/Client\s*—/)
+    expect(facts.text()).toMatch(/Surface\s*rest/)
+  })
+
+  it('a details button names its row, so a call and the built-in call around it differ', async () => {
+    const { wrapper } = await mountTimeline()
+    const labels = wrapper.findAll('[data-test^="timeline-expand-"]').map(b => b.attributes('aria-label')!)
+    expect(new Set(labels).size).toBe(labels.length)
+    expect(wrapper.get('[data-test="timeline-expand-14"]').attributes('aria-label')).toMatch(/^Show details of github:list_issues at \d{2}:\d{2}:00\.250$/)
+  })
+
+  it('Refresh keeps the keyboard focus while the page is read', async () => {
+    const { wrapper, api } = await mountTimeline()
+    let release: (page: unknown) => void = () => {}
+    api.getWorkSessionTimeline.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    const refresh = wrapper.get('[data-test="timeline-refresh"]')
+    ;(refresh.element as HTMLButtonElement).focus()
+    await refresh.trigger('click')
+    expect((refresh.element as HTMLButtonElement).disabled).toBe(false)
+    expect(refresh.attributes('aria-disabled')).toBe('true')
+    const calls = api.getWorkSessionTimeline.mock.calls.length
+    await refresh.trigger('click')
+    expect(api.getWorkSessionTimeline.mock.calls.length).toBe(calls)
+    release(timelinePage())
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="timeline-refresh"]').element)
+    expect(wrapper.get('[data-test="timeline-refresh"]').attributes('aria-disabled')).toBeUndefined()
+  })
+
+  it('a refused call has its error class in the details, as the list counts it', async () => {
+    // The stored decision has no error class of its own; the summary files it
+    // under proxy_policy, and the row must be findable by that name.
+    const { wrapper } = await mountTimeline()
+    await wrapper.get('[data-test="timeline-expand-15"]').trigger('click')
+    await flushPromises()
+    const detail = wrapper.get('[data-test="timeline-detail-15"]').text()
+    expect(detail).toContain('Error class')
+    expect(detail).toContain('proxy_policy')
+  })
+
   it('a load button keeps the keyboard focus while its rows are read', async () => {
     const { wrapper, api } = await mountTimeline()
     let release: (page: unknown) => void = () => {}
@@ -775,15 +821,19 @@ describe('Session timeline (Spec 124 FR-062)', () => {
   it('keeps the first and the last failure in the facts, to the millisecond', async () => {
     const { wrapper } = await mountTimeline()
     const facts = wrapper.get('[data-test="timeline-facts"]').text()
-    expect(facts).toMatch(/First failure\s*2026-11-2\d \d{2}:\d{2}:00\.000/)
-    expect(facts).toMatch(/Last failure\s*2026-11-2\d \d{2}:\d{2}:00\.250/)
+    // Its own time, not the start of the session twelve minutes earlier.
+    expect(facts).toContain(`First failure${formatDateTimeMillis(WS_FAILED.first_failure_at!)}`)
+    expect(facts).toContain(`Last failure${formatDateTimeMillis(WS_FAILED.last_failure!.at)}`)
     expect(facts).toContain('The upstream server needs a login. · auth · MCPX_OAUTH_REFRESH_FAILED · github:list_issues')
   })
 
   it('says that the page filters do not narrow a timeline', async () => {
     setAvailableFeatures(['profile', 'client', 'token'])
     const scoped = await mountTimeline(`/activity?view=sessions&ws=${WS_FAILED.id}&client=cursor`)
-    expect(scoped.wrapper.get('[data-test="timeline-scope-note"]').text()).toContain('are not applied to it')
+    expect(scoped.wrapper.get('[data-test="timeline-scope-note"]').text()).toContain('are not applied to this timeline')
+    // A caller with a limited reach gets only the rows in reach: the note
+    // does not promise the whole session.
+    expect(scoped.wrapper.get('[data-test="timeline-scope-note"]').text()).not.toContain('whole session')
     // So the link to the session's tool calls does not carry them either.
     const calls = new URL(scoped.wrapper.get('[data-test="timeline-calls-link"]').attributes('href')!, 'http://x').searchParams
     expect(calls.has('client')).toBe(false)

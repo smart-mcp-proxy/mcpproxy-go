@@ -62,8 +62,9 @@
             type="button"
             class="btn btn-sm btn-outline gap-2 max-sm:min-h-11 border-[var(--ds-border)]"
             data-test="work-sessions-refresh"
-            :disabled="loading"
-            @click="load()"
+            :aria-disabled="loading ? 'true' : undefined"
+            :class="{ 'btn-disabled': loading }"
+            @click="refresh()"
           >
             <UiIcon name="refresh" class="w-4 h-4" :class="{ 'animate-spin': loading }" />
             Refresh
@@ -89,8 +90,8 @@
         </div>
 
         <div v-else-if="sessions.length === 0" class="text-center py-10 text-base-content/70" data-test="work-sessions-empty">
-          <p class="text-lg">{{ emptyTitle }}</p>
-          <p class="text-sm mt-1">{{ emptyHint }}</p>
+          <p class="text-lg">{{ shownEmpty.title }}</p>
+          <p class="text-sm mt-1">{{ shownEmpty.hint }}</p>
         </div>
 
         <!-- While another filter, order or page is on its way the rows shown
@@ -111,17 +112,18 @@
                  sideways (Spec 134 SC-006). The page's sidebar takes 16rem, so
                  a column appears only where there is room to read it: the last
                  failure from xl (below it, its facts fold into the client
-                 cell), the agent token from 2xl. Fixed widths go to the cells
-                 whose content has a known size. -->
+                 cell), the agent token from 2xl. Below sm the two counts fold
+                 into that cell as well, so it has the width for a run name.
+                 Fixed widths go to the cells whose content has a known size. -->
             <thead>
               <tr>
                 <th class="hidden 2xl:table-cell 2xl:w-[13%]">Agent token</th>
                 <th class="xl:w-[22%] 2xl:w-[18%]"><span class="2xl:hidden">Agent · Client</span><span class="max-2xl:hidden">Client · Project</span></th>
                 <th class="hidden md:table-cell md:w-[10rem]">Started · Duration</th>
-                <th class="w-[3.25rem] sm:w-[4rem] text-right">Calls</th>
-                <th class="w-[4.75rem] sm:w-[5.5rem] text-right">Failures</th>
+                <th class="hidden sm:table-cell sm:w-[4rem] text-right">Calls</th>
+                <th class="hidden sm:table-cell sm:w-[5.5rem] text-right">Failures</th>
                 <th class="hidden xl:table-cell">Last failure · Reason</th>
-                <th class="w-[5.5rem] sm:w-[6rem]"><span class="sr-only">Open timeline</span></th>
+                <th class="w-[5.75rem] sm:w-[6.5rem]"><span class="sr-only">Open timeline</span></th>
               </tr>
             </thead>
             <tbody>
@@ -146,22 +148,34 @@
                       class="link link-hover text-sm font-medium break-words"
                     >{{ clientLabel(ws.client_id) }}</router-link>
                     <span v-else class="text-sm font-medium break-words">{{ ws.client_id ? clientLabel(ws.client_id) : (ws.client_name || ws.surface || '—') }}</span>
-                    <div v-if="clientNote(ws)" class="text-xs text-base-content/70 truncate" :title="clientNote(ws)">{{ clientNote(ws) }}</div>
+                    <div v-if="clientNote(ws)" class="text-xs text-base-content/70 break-words">{{ clientNote(ws) }}</div>
                   </div>
                   <!-- The project, when the client disclosed one. -->
-                  <div v-if="ws.project_name" class="text-xs text-base-content/70 truncate" :title="`Project: ${ws.project_name}`">
+                  <div v-if="ws.project_name" class="text-xs text-base-content/70 break-words">
                     project: <span data-test="ws-project">{{ ws.project_name }}</span>
                   </div>
                   <!-- Below md the Started cell folds into this one. -->
                   <div class="md:hidden text-xs text-base-content/70 break-words mt-0.5" data-test="ws-started-narrow">
-                    {{ formatDateTime(ws.started_at) }} · {{ formatSessionDuration(ws.duration_ms) }} · {{ ws.status === 'active' ? 'active' : 'ended' }}
+                    <span class="whitespace-nowrap">{{ formatDateTime(ws.started_at) }}</span> · <span class="whitespace-nowrap">{{ formatSessionDuration(ws.duration_ms) }} · {{ ws.status === 'active' ? 'active' : 'ended' }}</span>
+                  </div>
+                  <!-- Below sm the Calls and Failures cells fold into this one.
+                       The count stays the FR-065 link to the session's calls. -->
+                  <div class="sm:hidden text-xs flex flex-wrap items-center gap-x-3" data-test="ws-counts-narrow">
+                    <router-link
+                      :to="callsLink(ws.id)"
+                      @click="onCallsClick($event, ws.id)"
+                      class="link inline-flex min-h-11 items-center whitespace-nowrap"
+                      :aria-label="`${ws.attempts} calls: open the Tool calls of session ${sessionName(ws)}`"
+                      :data-test="`ws-narrow-calls-link-${ws.id}`"
+                    >{{ ws.attempts }} {{ ws.attempts === 1 ? 'call' : 'calls' }}</router-link>
+                    <span class="whitespace-nowrap" data-test="ws-failures-narrow"><span :class="failureClass(ws)">{{ ws.failures }} {{ ws.failures === 1 ? 'failure' : 'failures' }}</span><template v-if="ws.policy_blocks > 0"> · {{ ws.policy_blocks }} blocked</template></span>
                   </div>
                   <!-- Below xl the last-failure cell folds into this one. -->
                   <div v-if="ws.last_failure" class="xl:hidden text-xs mt-0.5" data-test="ws-reason-narrow">
                     <div class="break-words">{{ reasonText(ws) }}</div>
                     <div v-if="reasonWhere(ws)" class="text-base-content/70 break-words">{{ reasonWhere(ws) }}</div>
-                    <div class="text-base-content/70 break-words">{{ formatDateTimeMillis(ws.last_failure.at) }}</div>
-                    <div v-if="firstFailure(ws)" class="text-base-content/70 break-words">first failure {{ firstFailure(ws) }}</div>
+                    <div class="text-base-content/70 whitespace-nowrap">{{ formatDateTimeMillis(ws.last_failure.at) }}</div>
+                    <div v-if="firstFailure(ws)" class="text-base-content/70 break-words">first failure <span class="whitespace-nowrap">{{ firstFailure(ws) }}</span></div>
                   </div>
                   <!-- FR-061: in the cell that shows at every width. -->
                   <div v-if="ws.truncated_start_at" class="mt-0.5">
@@ -189,34 +203,37 @@
                 </td>
                 <!-- FR-065: the count is the link to the session's rows in the
                      Tool calls view, at every width. -->
-                <td class="text-right">
+                <td class="hidden sm:table-cell text-right">
                   <router-link
                     :to="callsLink(ws.id)"
                     @click="onCallsClick($event, ws.id)"
-                    class="link font-mono max-sm:inline-flex max-sm:min-h-11 max-sm:min-w-11 max-sm:items-center max-sm:justify-end"
+                    class="link font-mono"
                     :title="`Tool calls of this session`"
                     :aria-label="`${ws.attempts} calls: open the Tool calls of session ${sessionName(ws)}`"
                     :data-test="`ws-calls-link-${ws.id}`"
                   ><span data-test="ws-calls">{{ ws.attempts }}</span></router-link>
                 </td>
-                <td class="text-right" data-test="ws-failures">
+                <td class="hidden sm:table-cell text-right" data-test="ws-failures">
                   <span class="font-mono" :class="failureClass(ws)">{{ ws.failures }}</span>
                   <div v-if="ws.policy_blocks > 0" class="text-xs text-base-content/70 whitespace-nowrap">{{ ws.policy_blocks }} blocked</div>
                 </td>
                 <td class="hidden xl:table-cell">
                   <template v-if="ws.last_failure">
-                    <!-- The error class keeps its place in front: a long reason
-                         is cut, the class is not. -->
-                    <div class="flex items-baseline gap-1.5 min-w-0 text-sm" data-test="ws-reason" :title="`${reasonText(ws)}${reasonWhere(ws) ? ` (${reasonWhere(ws)})` : ''}`">
-                      <span v-if="ws.last_failure.error_class" class="shrink-0 font-medium" data-test="ws-error-class">{{ ws.last_failure.error_class }}</span>
-                      <span class="truncate min-w-0" data-test="ws-reason-text">{{ reasonRest(ws) }}</span>
+                    <!-- The plain reason first, then the class and the tool,
+                         as the timeline's summary has them. A reason line
+                         wraps: it is never cut. -->
+                    <div data-test="ws-reason">
+                      <div class="text-sm break-words" data-test="ws-reason-text">{{ reasonText(ws) }}</div>
+                      <div v-if="reasonWhere(ws)" class="text-xs text-base-content/70 break-words" data-test="ws-reason-where"><span
+                        v-if="reasonClass(ws)" class="font-medium" data-test="ws-error-class">{{ reasonClass(ws) }}</span><template
+                        v-if="reasonClass(ws) && reasonTool(ws)"> · </template>{{ reasonTool(ws) }}</div>
                     </div>
-                    <div class="text-xs text-base-content/70 truncate" data-test="ws-last-failure">
-                      {{ formatDateTimeMillis(ws.last_failure.at) }} · {{ formatRelative(ws.last_failure.at) }}
+                    <div class="text-xs text-base-content/70 break-words" data-test="ws-last-failure">
+                      <span class="whitespace-nowrap">{{ formatDateTimeMillis(ws.last_failure.at) }}</span> · <span class="whitespace-nowrap">{{ formatRelative(ws.last_failure.at) }}</span>
                     </div>
                     <!-- With more than one failure, when the first one happened. -->
-                    <div v-if="firstFailure(ws)" class="text-xs text-base-content/70 truncate" data-test="ws-first-failure">
-                      first failure {{ firstFailure(ws) }}
+                    <div v-if="firstFailure(ws)" class="text-xs text-base-content/70 break-words" data-test="ws-first-failure">
+                      first failure <span class="whitespace-nowrap">{{ firstFailure(ws) }}</span>
                     </div>
                   </template>
                   <span v-else class="text-base-content/60" data-test="ws-last-failure">—</span>
@@ -224,7 +241,7 @@
                 <td class="text-right">
                   <router-link
                     :to="timelineLink(ws)"
-                    class="btn btn-xs btn-primary whitespace-nowrap max-sm:min-h-11"
+                    class="btn btn-sm btn-primary whitespace-nowrap max-sm:min-h-11"
                     :aria-label="`Open the timeline of session ${sessionName(ws)}`"
                     :data-test="`ws-open-${ws.id}`"
                   >Timeline</router-link>
@@ -241,20 +258,24 @@
               type="button"
               class="btn btn-sm join-item max-sm:min-h-11"
               data-test="work-sessions-prev"
-              :disabled="shownOffset === 0 || loading"
+              :disabled="shownOffset === 0"
+              :aria-disabled="loading ? 'true' : undefined"
+              :class="{ 'btn-disabled': loading }"
               @click="goTo(shownOffset - PAGE_SIZE)"
             >Previous</button>
             <button
               type="button"
               class="btn btn-sm join-item max-sm:min-h-11"
               data-test="work-sessions-next"
-              :disabled="shownOffset + sessions.length >= total || loading"
+              :disabled="shownOffset + sessions.length >= total"
+              :aria-disabled="loading ? 'true' : undefined"
+              :class="{ 'btn-disabled': loading }"
               @click="goTo(shownOffset + PAGE_SIZE)"
             >Next</button>
           </div>
         </div>
 
-        <p class="text-xs text-base-content/70" data-test="work-sessions-note">
+        <p class="text-xs text-base-content/70 max-w-[68ch]" data-test="work-sessions-note">
           A work session is one agent's run of work: one credential, one client, one project, until it has been idle for 30 minutes.
           Counts cover the whole session and are not reduced when retention removes rows. A session marked "Rebuilt from rows", or one that
           resumed after it had left this list, counts only what happened in the rows it still knows of.
@@ -398,6 +419,8 @@ const total = ref(0)
 const offset = ref(0)
 const shownOffset = ref(0)
 const shownKey = ref('')
+/** The empty-state text of the answer on screen. */
+const shownEmpty = ref({ title: '', hint: '' })
 const loading = ref(false)
 const loaded = ref(false)
 const error = ref('')
@@ -432,6 +455,9 @@ async function load(): Promise<void> {
   }
   const seq = ++loadSeq
   const key = listKey.value
+  // What an empty answer to THIS request means; the filters may move on
+  // before it arrives.
+  const empty = emptyText()
   const params: WorkSessionListParams = { limit: PAGE_SIZE, offset: offset.value, sort: sortBy.value, ...scopeParams.value }
   if (failedOnly.value) {
     params.failed = true
@@ -456,6 +482,7 @@ async function load(): Promise<void> {
     offset.value = response?.offset ?? offset.value
     shownOffset.value = offset.value
     shownKey.value = key
+    shownEmpty.value = empty
     error.value = ''
     loaded.value = true
   } catch (err) {
@@ -466,8 +493,16 @@ async function load(): Promise<void> {
   }
 }
 
+// The paging buttons and Refresh are not `disabled` while a page is read:
+// that would take the keyboard focus away. A press then asks for nothing.
 function goTo(next: number): void {
+  if (loading.value) return
   offset.value = Math.max(0, next)
+  void load()
+}
+
+function refresh(): void {
+  if (loading.value) return
   void load()
 }
 
@@ -532,19 +567,21 @@ const rangeText = computed(() => {
   return `${shownOffset.value + 1}–${shownOffset.value + sessions.value.length} of ${total.value}`
 })
 
-const emptyTitle = computed(() => {
-  if (scopeSummary.value) return `No sessions for ${scopeSummary.value}`
-  return failedOnly.value ? 'No failed sessions' : 'No work sessions yet'
-})
-const emptyHint = computed(() => {
-  if (scopeSummary.value) return 'Remove a filter chip above to see more.'
-  if (failedOnly.value) {
-    return includeBlocked.value
-      ? 'No session in the log has a failure. Switch off "Failed only" to see every session.'
-      : 'No session has a failure other than a policy block. Switch on "Include blocked" to count those.'
+/** What an empty answer means under the filters as they are now. */
+function emptyText(): { title: string; hint: string } {
+  if (scopeSummary.value) {
+    return { title: `No sessions for ${scopeSummary.value}`, hint: 'Remove a filter chip above to see more.' }
   }
-  return 'A session appears here when an agent or a script calls a tool.'
-})
+  if (failedOnly.value) {
+    return {
+      title: 'No failed sessions',
+      hint: includeBlocked.value
+        ? 'No session in the log has a failure. Switch off "Failed only" to see every session.'
+        : 'No session has a failure other than a policy block. Switch on "Include blocked" to count those.',
+    }
+  }
+  return { title: 'No work sessions yet', hint: 'A session appears here when an agent or a script calls a tool.' }
+}
 
 // ---- row text --------------------------------------------------------------
 
@@ -603,20 +640,21 @@ function reasonText(ws: WorkSession): string {
   return failure.error_class || failure.error_code || 'Failed'
 }
 
-/** What follows the error class on the row: the reason and the tool. */
-function reasonRest(ws: WorkSession): string {
-  const failure = ws.last_failure
-  if (!failure) return ''
-  const text = failure.reason || (failure.policy_block ? 'Blocked by MCPProxy' : (failure.error_code || (failure.error_class ? '' : 'Failed')))
-  const tool = failure.server && failure.tool ? `${failure.server}:${failure.tool}` : (failure.tool || failure.server || '')
-  return [text, tool].filter(Boolean).join(' · ')
+/** The error class, unless the reason line is that class already. */
+function reasonClass(ws: WorkSession): string {
+  const errorClass = ws.last_failure?.error_class ?? ''
+  return errorClass && errorClass !== reasonText(ws) ? errorClass : ''
 }
 
-function reasonWhere(ws: WorkSession): string {
+function reasonTool(ws: WorkSession): string {
   const failure = ws.last_failure
   if (!failure) return ''
-  const tool = failure.server && failure.tool ? `${failure.server}:${failure.tool}` : (failure.tool || failure.server || '')
-  return [failure.error_class, tool].filter(Boolean).join(' · ')
+  return failure.server && failure.tool ? `${failure.server}:${failure.tool}` : (failure.tool || failure.server || '')
+}
+
+/** The second line of a failure: its class and where it happened. */
+function reasonWhere(ws: WorkSession): string {
+  return [reasonClass(ws), reasonTool(ws)].filter(Boolean).join(' · ')
 }
 </script>
 
