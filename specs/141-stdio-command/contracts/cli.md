@@ -17,7 +17,7 @@ Credential (optional; at most one of --key / --key-file):
       env MCPPROXY_STDIO_KEY  used when neither flag is given
 
 Connection:
-      --wait <duration>     how long to wait for a core (default 15s; 0 = one attempt)
+      --wait <duration>     how long to wait for a core (default 15s; 0 = one sweep of the candidates)
 
 Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), --system
 ```
