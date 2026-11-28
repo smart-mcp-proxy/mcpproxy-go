@@ -148,9 +148,12 @@ type Client struct {
 	// logs holds the calls in flight whose MCP client sessions receive this
 	// upstream's notifications/message (GH #1968).
 	logs logrelay.Registry
-	// forwardingCalls counts the calls in flight that carry forwarded client
-	// headers; while any does, no log message is forwarded (GH #1968).
-	forwardingCalls atomic.Int64
+	// headersForwarded is set once a call on this connection carried
+	// forwarded client headers, or the policy named any while a message
+	// arrived; from then on no log message is forwarded until the connection
+	// goes away, since a message queued for one caller may arrive late
+	// (GH #1968).
+	headersForwarded atomic.Bool
 	// requestObserver records every relayed request (activity log).
 	requestObserver atomic.Pointer[func(clientrelay.Event)]
 
@@ -718,18 +721,19 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	// deadline passes.
 	progressToken, endProgress := c.progress.Begin(callCtx)
 	defer endProgress()
-	// GH #1968: while this call is in flight its MCP client session receives
-	// the upstream's log messages, unless client headers are forwarded to this
-	// server: then each caller may reach the upstream as a different identity,
-	// and a message about one caller's request must not reach another. A call
-	// that carries forwarded headers also stops forwarding for every other
-	// call until it returns, whatever the policy says meanwhile.
+	// GH #1968: while this call is in flight upstream its MCP client session
+	// receives the upstream's log messages, unless client headers are
+	// forwarded to this server: then each caller may reach the upstream as a
+	// different identity, and a message about one caller's request must not
+	// reach another. A call that carries forwarded headers stops forwarding
+	// on this connection for good (see headersForwarded).
+	endLogs := func() {}
 	if !outbound.IsEmpty() {
-		c.forwardingCalls.Add(1)
-		defer c.forwardingCalls.Add(-1)
+		c.headersForwarded.Store(true)
 	} else if !c.forwardsClientHeaders() {
-		defer c.logs.Begin(callCtx)()
+		endLogs = c.logs.Begin(callCtx)
 	}
+	defer endLogs()
 	if progressToken != nil {
 		request.Params.Meta = &mcp.Meta{ProgressToken: progressToken}
 	}
@@ -755,6 +759,7 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	proxytransport.MarkDispatched(ctx)
 	defer c.beginCall(callCtx)()
 	result, err := client.CallTool(callCtx, request)
+	endLogs() // the upstream answered: the call is no longer in flight there
 	if err != nil {
 		// Spec 112 FR-016.1: scrub echoed forwarded values before this error
 		// reaches any sink (managed classification, health, activity, logs).
@@ -861,9 +866,12 @@ func (c *Client) forwardsClientHeaders() bool {
 // dispatchLog forwards one notifications/message to the sessions calling
 // this server (GH #1968). The header-forwarding rule is checked again here,
 // so a policy that starts forwarding while calls are in flight stops them
-// getting messages at once.
+// getting messages at once, and for the rest of the connection.
 func (c *Client) dispatchLog(n mcp.JSONRPCNotification) {
-	if c.forwardingCalls.Load() > 0 || c.forwardsClientHeaders() {
+	if c.forwardsClientHeaders() {
+		c.headersForwarded.Store(true)
+	}
+	if c.headersForwarded.Load() {
 		return
 	}
 	c.logs.Dispatch(n)

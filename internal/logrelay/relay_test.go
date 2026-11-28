@@ -162,7 +162,8 @@ func TestLimits(t *testing.T) {
 // A Clear during a send in progress closes every other call at once: the
 // paused dispatch skips them, and Clear returns once the send is done.
 func TestRegistry_ClearDuringDispatch(t *testing.T) {
-	var r Registry
+	marked := make(chan struct{})
+	r := Registry{clearMarked: func() { close(marked) }}
 	entered, release := make(chan struct{}), make(chan struct{})
 	endA := r.Begin(WithSink(context.Background(), &Sink{Key: "a", Send: func(mcp.LoggingLevel, string, func() bool) bool {
 		close(entered)
@@ -181,6 +182,7 @@ func TestRegistry_ClearDuringDispatch(t *testing.T) {
 	<-entered
 	cleared := make(chan struct{})
 	go func() { r.Clear(); close(cleared) }()
+	<-marked
 	select {
 	case <-cleared:
 		t.Fatal("Clear returned while a send was in progress")
@@ -278,6 +280,37 @@ func TestRegistry_RateLimit(t *testing.T) {
 		}
 	}
 	assert.Equal(t, RatePerSecond, delivered)
+}
+
+// Malformed messages use the budget too: the limit is taken before any work
+// on the message.
+func TestRegistry_MalformedCounts(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := Registry{now: func() time.Time { return now }}
+	rec := &recorder{}
+	end := r.Begin(WithSink(context.Background(), rec.sink("a")))
+	defer end()
+	for i := 0; i < Burst; i++ {
+		assert.Equal(t, 0, r.Dispatch(logNote("loud", "x")))
+	}
+	assert.Equal(t, 0, r.Dispatch(logNote("error", "x")), "budget spent on malformed messages")
+}
+
+// Two calls from one session: when the first ends while its copy is being
+// cleaned, the second, still in flight, takes it.
+func TestRegistry_SecondCallOfSessionTakesIt(t *testing.T) {
+	var r Registry
+	ctxA, cancelA := context.WithCancel(context.Background())
+	endA := r.Begin(WithSink(ctxA, &Sink{Key: "s", Send: func(_ mcp.LoggingLevel, _ string, live func() bool) bool {
+		cancelA() // the call times out while its data is cleaned
+		return live()
+	}}))
+	defer endA()
+	rec := &recorder{}
+	endB := r.Begin(WithSink(context.Background(), rec.sink("s")))
+	defer endB()
+	assert.Equal(t, 1, r.Dispatch(logNote("error", "x")))
+	assert.Len(t, rec.take(), 1)
 }
 
 // A message the sink did not send (filtered by level, full channel) still

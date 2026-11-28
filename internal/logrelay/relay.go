@@ -128,7 +128,8 @@ type Registry struct {
 	refill time.Time // when tokens was last topped up; zero: never
 	seq    uint64    // registration order, so sends go out in call order
 
-	now func() time.Time // tests
+	now         func() time.Time // tests
+	clearMarked func()           // tests: Clear marked every call closed
 }
 
 type call struct {
@@ -203,6 +204,9 @@ func (r *Registry) Clear() {
 	for c := range r.calls {
 		c.closed.Store(true)
 	}
+	if r.clearMarked != nil {
+		r.clearMarked()
+	}
 	for c := range r.calls {
 		c.close()
 	}
@@ -263,8 +267,13 @@ func (r *Registry) Dispatch(n mcp.JSONRPCNotification) int {
 			c.mu.Unlock()
 			continue // another call of the same session may still take it
 		}
-		seen[c.sink.Key] = true
-		if c.sink.Send(level, data, c.live) {
+		sent := c.sink.Send(level, data, c.live)
+		// A session whose call ended during the send may still have another
+		// call in flight that takes it; otherwise it had its one chance.
+		if sent || c.live() {
+			seen[c.sink.Key] = true
+		}
+		if sent {
 			sentTo++
 		}
 		c.mu.Unlock()

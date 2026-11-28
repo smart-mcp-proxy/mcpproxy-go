@@ -97,7 +97,14 @@ func TestLogRelay_StreamableHTTPUpstream(t *testing.T) {
 	assert.Equal(t, "done", callText(t, c, logrelay.WithSink(context.Background(), sink), "work"))
 	time.Sleep(100 * time.Millisecond)
 	assert.Empty(t, got)
+	// A call that really carries a forwarded header stops forwarding on this
+	// connection even after the policy is removed again.
+	assert.Equal(t, "done", callText(t, c, logrelay.WithSink(edgeCtx(t, map[string]string{"X-Tenant": "alice"}, "X-Tenant"), sink), "work"))
 	c.SetForwardPolicyProvider(nil)
+	assert.True(t, c.headersForwarded.Load())
+	assert.Equal(t, "done", callText(t, c, logrelay.WithSink(context.Background(), sink), "work"))
+	time.Sleep(100 * time.Millisecond)
+	assert.Empty(t, got)
 
 	// Disconnect forgets the calls in flight.
 	end := c.logs.Begin(logrelay.WithSink(context.Background(), sink))
@@ -152,8 +159,7 @@ func TestLogRelay_GETStreamPath(t *testing.T) {
 }
 
 // Forwarding stops at once when the header policy starts naming headers
-// while a call is in flight, and while any call carrying forwarded headers
-// is in flight, whatever the policy says.
+// while a call is in flight, and stays off for the rest of the connection.
 func TestLogRelay_HeaderForwardingStopsForwarding(t *testing.T) {
 	var c Client
 	got := make(chan string, 4)
@@ -168,11 +174,15 @@ func TestLogRelay_HeaderForwardingStopsForwarding(t *testing.T) {
 	c.onStreamNotification(newNotificationQueue(), logMessage("policy on, GET"))
 	c.SetForwardPolicyProvider(nil)
 
-	c.forwardingCalls.Add(1)
-	c.dispatchLog(logMessage("a forwarding call in flight"))
-	c.forwardingCalls.Add(-1)
-	assert.Empty(t, got)
+	c.dispatchLog(logMessage("policy off again, same connection"))
+	assert.Empty(t, got, "a message queued for a header-forwarding call may still arrive late")
 
-	c.dispatchLog(logMessage("clear"))
-	assert.Equal(t, "clear", <-got)
+	c.clearCallRelays() // disconnect
+	end2 := c.logs.Begin(logrelay.WithSink(context.Background(), &logrelay.Sink{Key: "s", Send: func(_ mcp.LoggingLevel, d string, _ func() bool) bool {
+		got <- d
+		return true
+	}}))
+	defer end2()
+	c.dispatchLog(logMessage("next connection"))
+	assert.Equal(t, "next connection", <-got)
 }
