@@ -85,7 +85,7 @@ func TestWithLogRelay_DataLikeUntrustedToolResult(t *testing.T) {
 	t.Run("a secret across the cut is redacted first", func(t *testing.T) {
 		msg := strings.Repeat("a", logrelay.MaxDataBytes-10) + " " + progressTestSecret
 		got, _ := logData(t, policy("redact"), msg)
-		assert.NotContains(t, got, "AKIA123456")
+		assert.NotContains(t, got, progressTestSecret[:9], "the 9 bytes of the key inside the cut")
 		assert.LessOrEqual(t, len(got), logrelay.MaxDataBytes)
 	})
 }

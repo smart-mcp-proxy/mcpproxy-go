@@ -296,6 +296,28 @@ func TestRegistry_MalformedCounts(t *testing.T) {
 	assert.Equal(t, 0, r.Dispatch(logNote("error", "x")), "budget spent on malformed messages")
 }
 
+type marshalCounter struct{ n *atomic.Int32 }
+
+func (m marshalCounter) MarshalJSON() ([]byte, error) {
+	m.n.Add(1)
+	return []byte(`"x"`), nil
+}
+
+// Past the budget a message is not read at all.
+func TestRegistry_NoWorkPastBudget(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := Registry{now: func() time.Time { return now }}
+	end := r.Begin(WithSink(context.Background(), (&recorder{}).sink("a")))
+	defer end()
+	var n atomic.Int32
+	for i := 0; i < Burst; i++ {
+		assert.Equal(t, 1, r.Dispatch(logNote("error", marshalCounter{&n})))
+	}
+	assert.Equal(t, int32(Burst), n.Load())
+	assert.Equal(t, 0, r.Dispatch(logNote("error", marshalCounter{&n})))
+	assert.Equal(t, int32(Burst), n.Load(), "not encoded once the budget is spent")
+}
+
 // Two calls from one session: when the first ends while its copy is being
 // cleaned, the second, still in flight, takes it.
 func TestRegistry_SecondCallOfSessionTakesIt(t *testing.T) {

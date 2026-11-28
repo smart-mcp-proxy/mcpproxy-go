@@ -112,6 +112,17 @@ func TestLogRelay_StreamableHTTPUpstream(t *testing.T) {
 	require.Equal(t, 1, c.logs.Len())
 	require.NoError(t, c.Disconnect())
 	assert.Equal(t, 0, c.logs.Len())
+	assert.True(t, c.headersForwarded.Load(), "kept until the next connection")
+
+	// The next connection forwards again.
+	require.NoError(t, c.Connect(ctx))
+	assert.False(t, c.headersForwarded.Load())
+	assert.Equal(t, "done", callText(t, c, logrelay.WithSink(context.Background(), sink), "work"))
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no log forwarded after reconnect")
+	}
 }
 
 // A disconnect forgets every call in flight.
@@ -177,12 +188,14 @@ func TestLogRelay_HeaderForwardingStopsForwarding(t *testing.T) {
 	c.dispatchLog(logMessage("policy off again, same connection"))
 	assert.Empty(t, got, "a message queued for a header-forwarding call may still arrive late")
 
-	c.clearCallRelays() // disconnect
+	// A disconnect does not reset it: until the old transport is closed a
+	// late message may still arrive. Only the next connection does (Connect).
+	c.clearCallRelays()
 	end2 := c.logs.Begin(logrelay.WithSink(context.Background(), &logrelay.Sink{Key: "s", Send: func(_ mcp.LoggingLevel, d string, _ func() bool) bool {
 		got <- d
 		return true
 	}}))
 	defer end2()
-	c.dispatchLog(logMessage("next connection"))
-	assert.Equal(t, "next connection", <-got)
+	c.dispatchLog(logMessage("still the old connection"))
+	assert.Empty(t, got)
 }

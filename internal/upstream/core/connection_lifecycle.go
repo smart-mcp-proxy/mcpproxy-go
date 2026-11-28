@@ -275,7 +275,6 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 func (c *Client) clearCallRelays() {
 	c.progress.Clear()
 	c.logs.Clear()
-	c.headersForwarded.Store(false) // the next connection starts afresh
 }
 
 // handleToolsListChangedNotification forwards a notifications/tools/list_changed

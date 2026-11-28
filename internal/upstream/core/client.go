@@ -727,13 +727,12 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	// different identity, and a message about one caller's request must not
 	// reach another. A call that carries forwarded headers stops forwarding
 	// on this connection for good (see headersForwarded).
+	// Registered just before the request is handed upstream (below).
 	endLogs := func() {}
+	defer func() { endLogs() }()
 	if !outbound.IsEmpty() {
 		c.headersForwarded.Store(true)
-	} else if !c.forwardsClientHeaders() {
-		endLogs = c.logs.Begin(callCtx)
 	}
-	defer endLogs()
 	if progressToken != nil {
 		request.Params.Meta = &mcp.Meta{ProgressToken: progressToken}
 	}
@@ -758,6 +757,9 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	// when ctx carries no call recorder.
 	proxytransport.MarkDispatched(ctx)
 	defer c.beginCall(callCtx)()
+	if outbound.IsEmpty() && !c.forwardsClientHeaders() {
+		endLogs = c.logs.Begin(callCtx)
+	}
 	result, err := client.CallTool(callCtx, request)
 	endLogs() // the upstream answered: the call is no longer in flight there
 	if err != nil {

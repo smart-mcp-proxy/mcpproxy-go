@@ -92,8 +92,8 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 		} else {
 			data = CapData(data)
 		}
-		if data == "" || (live != nil && !live()) {
-			return false // nothing left, or the call ended while it was cleaned
+		if data == "" {
+			return false
 		}
 		n := mcp.JSONRPCNotification{
 			JSONRPC: mcp.JSONRPC_VERSION,
@@ -105,6 +105,9 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 					"data":   data,
 				}},
 			},
+		}
+		if live != nil && !live() {
+			return false // the call ended while the data was cleaned
 		}
 		if up, ok := session.(mcpserver.SessionWithStreamableHTTPConfig); ok {
 			up.UpgradeToSSEWhenReceiveNotification()
