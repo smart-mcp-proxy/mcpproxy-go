@@ -106,13 +106,13 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 				}},
 			},
 		}
-		if up, ok := session.(mcpserver.SessionWithStreamableHTTPConfig); ok {
-			up.UpgradeToSSEWhenReceiveNotification()
-		}
 		// Checked again last, right before the send: the call may have ended,
 		// or the session raised its level, while the data was cleaned.
 		if (live != nil && !live()) || !level.ShouldSendTo(logging.GetLogLevel()) {
 			return false
+		}
+		if up, ok := session.(mcpserver.SessionWithStreamableHTTPConfig); ok {
+			up.UpgradeToSSEWhenReceiveNotification()
 		}
 		select {
 		case session.NotificationChannel() <- n:
@@ -133,6 +133,10 @@ type Registry struct {
 	tokens float64
 	refill time.Time // when tokens was last topped up; zero: never
 	seq    uint64    // registration order, so sends go out in call order
+
+	// Gate, when set, is asked before every send; false sends nothing more
+	// (core: the connection started forwarding client headers).
+	Gate func() bool
 
 	now         func() time.Time // tests
 	clearMarked func()           // tests: Clear marked every call closed
@@ -279,7 +283,15 @@ func (r *Registry) Dispatch(n mcp.JSONRPCNotification) int {
 			c.mu.Unlock()
 			continue // another call of the same session may still take it
 		}
-		sent := c.sink.Send(level, data, c.live)
+		live := c.live
+		if r.Gate != nil {
+			live = func() bool { return c.live() && r.Gate() }
+		}
+		if !live() {
+			c.mu.Unlock()
+			continue
+		}
+		sent := c.sink.Send(level, data, live)
 		// A session whose call ended during the send may still have another
 		// call in flight that takes it; otherwise it had its one chance.
 		if sent || c.live() {
@@ -334,6 +346,9 @@ func parse(f map[string]any) (mcp.LoggingLevel, string, bool) {
 	if s, ok := raw.(string); ok {
 		data = s
 	} else {
+		if !fitsJSON(raw, MaxRawDataBytes) {
+			return "", "", false // too long: not encoded at all
+		}
 		b, err := json.Marshal(raw)
 		if err != nil {
 			return "", "", false
@@ -357,4 +372,39 @@ func CapData(d string) string {
 		d = d[:len(d)-1]
 	}
 	return strings.Clone(d)
+}
+
+// fitsJSON reports whether v, a decoded JSON value, may encode to at most
+// limit bytes. It walks v and stops as soon as a lower bound of its encoded
+// size passes limit, so an oversized value costs no encoding. Values of other
+// types count one byte and are left to json.Marshal and the check after it.
+func fitsJSON(v any, limit int) bool {
+	n := 0
+	var walk func(any) bool
+	walk = func(v any) bool {
+		switch x := v.(type) {
+		case string:
+			n += len(x) + 2
+		case map[string]any:
+			n += 2
+			for k, e := range x {
+				n += len(k) + 4
+				if n > limit || !walk(e) {
+					return false
+				}
+			}
+		case []any:
+			n += 2
+			for _, e := range x {
+				n++
+				if n > limit || !walk(e) {
+					return false
+				}
+			}
+		default:
+			n++
+		}
+		return n <= limit
+	}
+	return walk(v)
 }

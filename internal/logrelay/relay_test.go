@@ -492,3 +492,35 @@ func TestRegistry_EndMarksClosedAtOnce(t *testing.T) {
 	end()
 	assert.Equal(t, 0, <-done, "seen as ended before the send")
 }
+
+// An oversized structured value is turned down before it is encoded.
+func TestRegistry_OversizedNotEncoded(t *testing.T) {
+	var r Registry
+	end := r.Begin(WithSink(context.Background(), (&recorder{}).sink("a")))
+	defer end()
+	var n atomic.Int32
+	big := []any{strings.Repeat("x", MaxRawDataBytes), marshalCounter{&n}}
+	assert.Equal(t, 0, r.Dispatch(logNote("error", big)))
+	assert.Equal(t, int32(0), n.Load(), "not encoded")
+	assert.Equal(t, 0, r.Dispatch(logNote("error", map[string]any{"k": []any{strings.Repeat("y", MaxRawDataBytes)}})))
+	assert.True(t, fitsJSON(map[string]any{"k": []any{"v", 1.0, true, nil}}, MaxRawDataBytes))
+}
+
+// The gate is asked before every send: once it closes, a dispatch under way
+// sends to no further session.
+func TestRegistry_GateStopsADispatchUnderWay(t *testing.T) {
+	var open atomic.Bool
+	open.Store(true)
+	r := Registry{Gate: open.Load}
+	endA := r.Begin(WithSink(context.Background(), &Sink{Key: "a", Send: func(_ mcp.LoggingLevel, _ string, live func() bool) bool {
+		open.Store(false) // e.g. the connection starts forwarding client headers
+		return live()
+	}}))
+	defer endA()
+	endB := r.Begin(WithSink(context.Background(), &Sink{Key: "b", Send: func(mcp.LoggingLevel, string, func() bool) bool {
+		t.Error("b: sent after the gate closed")
+		return true
+	}}))
+	defer endB()
+	assert.Equal(t, 0, r.Dispatch(logNote("error", "x")))
+}

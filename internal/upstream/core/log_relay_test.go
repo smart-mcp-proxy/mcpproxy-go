@@ -260,3 +260,45 @@ func TestLogRelay_NothingCrossesAReconnect(t *testing.T) {
 	c.dispatchLog(cur, logMessage("during teardown"))
 	assert.Empty(t, got)
 }
+
+// A new connection gets a full rate budget, however much the old one spent,
+// and a policy that starts naming headers during a dispatch stops it.
+func TestLogRelay_FreshBudgetAndGatePerConnection(t *testing.T) {
+	var c Client
+	old := connected(&c)
+	got := make(chan string, 2*logrelay.Burst+4)
+	end := c.logsOf(old).reg.Begin(logrelay.WithSink(context.Background(), recordingSink(got)))
+	defer end()
+	for i := 0; i < 3*logrelay.Burst; i++ {
+		c.dispatchLog(old, logMessage("old"))
+	}
+	require.Len(t, got, logrelay.Burst, "the old connection spent its burst")
+	for len(got) > 0 {
+		<-got
+	}
+
+	cur := connected(&c)
+	end2 := c.logsOf(cur).reg.Begin(logrelay.WithSink(context.Background(), recordingSink(got)))
+	defer end2()
+	for i := 0; i < logrelay.Burst; i++ {
+		c.dispatchLog(cur, logMessage("new"))
+	}
+	assert.Len(t, got, logrelay.Burst, "a full burst on the new connection")
+	for len(got) > 0 {
+		<-got
+	}
+
+	// The gate: the first receiver's send turns the header policy on.
+	third := connected(&c)
+	st := c.logsOf(third)
+	endA := st.reg.Begin(logrelay.WithSink(context.Background(), &logrelay.Sink{Key: "a", Send: func(_ mcp.LoggingLevel, _ string, live func() bool) bool {
+		c.SetForwardPolicyProvider(func() headerfwd.Policy { return headerfwd.Policy{Enabled: true, Allow: []string{"X-Tenant"}} })
+		return live()
+	}}))
+	defer endA()
+	endB := st.reg.Begin(logrelay.WithSink(context.Background(), recordingSink(got)))
+	defer endB()
+	c.dispatchLog(third, logMessage("x"))
+	assert.Empty(t, got, "the second session gets nothing once the policy names headers")
+	assert.True(t, st.headersForwarded.Load())
+}
