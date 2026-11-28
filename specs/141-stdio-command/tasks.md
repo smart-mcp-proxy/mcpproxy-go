@@ -1,0 +1,72 @@
+# Tasks: `mcpproxy stdio` (Spec 141)
+
+**Input**: [spec.md](spec.md), [plan.md](plan.md), [research.md](research.md), [contracts/cli.md](contracts/cli.md)
+**Tests**: required (TDD). Every implementation task is preceded by its failing test. All tests run with `-race`.
+**PR**: one implementation PR (`feat(cli): add mcpproxy stdio bridge`, `closes #1958`).
+
+## Phase 1: Setup
+
+- [ ] T001 Create `internal/stdiobridge/` package skeleton (`doc.go`) and `cmd/mcpproxy/stdio_cmd.go` registering an empty `stdio` command in `cmd/mcpproxy/main.go`.
+- [ ] T002 Test helper `internal/stdiobridge/testserver_test.go`: mcp-go `server.NewStreamableHTTPServer` with tools `echo` and `count` (call counter), served on a temp Unix socket and on TCP; a scripted stdio client (pipes) that sends lines and reads parsed messages.
+
+## Phase 2: Foundational (blocks all stories)
+
+- [ ] T003 [P] Test `TestReader_*`: line framing (`\n`, `\r\n`, blank lines), 32 MiB cap, `-32700`/`-32600` synthesis (FR-014). Implement reader + `errors.go`.
+- [ ] T004 [P] Test `TestWriter_*`: compact one-line output, concurrent writers never interleave. Implement writer goroutine.
+- [ ] T005 Test `TestConn_PostResponses`: 202, `application/json`, `text/event-stream` with server request + notification before the response, all reach the sink in order. Implement `conn.go` POST + `sse.go`.
+- [ ] T006 Test `TestConn_DeliveryClassification`: dial error → undelivered; 404 with session id → undelivered; reset after body read → uncertain (R2). Implement classification.
+
+## Phase 3: User Story 1 — Claude Desktop without Node.js (P1) 🎯 MVP
+
+- [ ] T007 [US1] Test `TestBridge_RoundTrip_Socket` and `_TCP`: initialize → initialized → tools/list → tools/call → ping; results equal a direct mcp-go client's (FR-001).
+- [ ] T008 [US1] Test `TestBridge_ClientInfoUnchanged`: server-side hook records `clientInfo` byte-equal; no `X-MCPProxy-Client` header; `User-Agent: mcpproxy-stdio/<v>` (FR-011).
+- [ ] T009 [US1] Test `TestBridge_ServerRequestsAndNotifications`: server sends `sampling/createMessage` during a tool call (POST stream) and `notifications/tools/list_changed` on the GET stream; both reach stdout; the client's sampling response reaches the server (Story 1.4).
+- [ ] T010 [US1] Implement `bridge.go` dispatch: synchronous `initialize` with session id + protocol version capture, cached `initialized`, concurrent requests, GET stream after initialized (405 tolerated, reconnect while session current).
+- [ ] T011 [US1] Test + implement `cmd/mcpproxy` `stdioCandidates` (FR-003): `--url`; http `MCPPROXY_TRAY_ENDPOINT`; socket from `--data-dir`; `cfg.Listen` with `resolveAPIKey`; `--system` probes the socket.
+- [ ] T012 [US1] Test `TestStdioCommand_StdoutClean`: run the cobra command in-process with `--log-level debug` against the test server; every stdout line parses; logs present on stderr (FR-012, SC-004). Implement logger wiring (stderr only).
+
+## Phase 4: User Story 2 — scoped credentials (P1)
+
+- [ ] T013 [P] [US2] Test `TestStdioFlags_Credential`: `--key`, `--key-file` (`~`, trim), `MCPPROXY_STDIO_KEY`, precedence, `--key`+`--key-file` → exit 4, empty/unreadable file → exit 4, `mcp_oat_` → exit 4, key never in output (FR-004/005).
+- [ ] T014 [US2] Test `TestBridge_CredentialHeader`: `X-API-Key` on POST/GET/DELETE, never in the URL; socket candidate without a flag credential sends none.
+- [ ] T015 [US2] Test `TestBridge_HTTPErrorOnInitialize`: 401 with body → JSON-RPC error with the core text, stderr line, `Run` returns the exit-1 error; 403/404 on a later request → error for that request only (FR-013).
+- [ ] T016 [US2] Implement credential resolution and error mapping.
+
+## Phase 5: User Story 3 — endpoint selection (P2)
+
+- [ ] T017 [P] [US3] Test `TestStdioFlags_Endpoint`: `/mcp`, `--server` (escaped), `--profile` (escaped), `--routing all|code|call`, bad routing, two selectors, `--url` + selector → exit 4 (FR-006). Implement.
+
+## Phase 6: User Story 4 — client starts first (P2)
+
+- [ ] T018 [US4] Test `TestBridge_WaitForCore`: socket appears after 1 s; held `initialize` succeeds. `_WaitExhausted`: `--wait 300ms`, pending request gets the not-running error, stderr one line, exit 1. `_WaitZero`: fails at once (FR-007/008, SC-002).
+- [ ] T019 [US4] Implement `wait.go` (`GET /ready`, backoff 100 ms→1 s, candidate list per attempt) and request holding.
+
+## Phase 7: User Story 5 — core restart (P2)
+
+- [ ] T020 [US5] Test `TestBridge_ReplayAfterRestart`: stop and restart the server on the same socket between two `tools/call`; second call succeeds; server saw a second `initialize` with the cached params; client received `notifications/tools/list_changed`; client never re-initialised (FR-009/010, SC-003).
+- [ ] T021 [US5] Test `TestBridge_UncertainNotResent`: handler reads the body, increments the counter, hijacks and closes → client gets `-32603` "may have been processed"; counter stays 1.
+- [ ] T022 [US5] Test `TestBridge_ProtocolVersionChanged`: replay answered with a different `protocolVersion` → pending requests error, exit 1.
+- [ ] T023 [US5] Implement `handshake.go` replay, generation counter, resend of held undelivered requests.
+- [ ] T024 [US5] Test + implement `TestBridge_StatelessEra` (FR-009a): request with `_meta` modern version → `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` set, no session id, no GET stream; `Mcp-Param-*` mirrored after a `tools/list` result with an `x-mcp-header` parameter.
+
+## Phase 8: User Story 6 — clean exit (P1)
+
+- [ ] T025 [US6] Test `TestBridge_ShutdownOnEOF`: in-flight slow call completes within 2 s grace, DELETE sent with session id, `Run` returns nil within 5 s (SC-005). `_ShutdownOnSignal`: ctx cancel behaves the same.
+- [ ] T026 [US6] Implement shutdown; command installs SIGINT/SIGTERM handler, second signal → `os.Exit(130|143)`.
+
+## Phase 9: Import guard, binary check, docs
+
+- [ ] T027 [P] Test `TestSelfReference_StdioBridgeEntry` in `internal/configimport`: `mcpproxy stdio`, `/abs/path/mcpproxy stdio --key x`, `mcpproxy.exe stdio` match; `mcpproxy serve`, `other stdio` do not (FR-017). Implement in `self_reference.go`.
+- [ ] T028 Test `TestStdioBinary_RealCore` (name contains `Binary`, skipped by the CI regex like its siblings): build `mcpproxy`, start `serve` on a temp data dir, bridge with no key (admin) and with an agent token limited to one server; compare `tools/list` (SC-001/006). Run locally; record the result in the PR.
+- [ ] T029 [P] Docs: `docs/cli/stdio-command.md` (flags, auth over socket vs TCP, endpoints, waiting/restart, exit codes, difference from `serve --listen ""`, security note); `docs/setup.md` Claude Desktop section leads with `mcpproxy stdio`, keeps `mcp-remote`; link from `docs/cli-management-commands.md`; docs site sidebar/allowlist if the page is published (FR-018).
+- [ ] T030 `--help` text and `--help-json` check (FR-019); `TestStdioCommand_HelpJSON`.
+
+## Phase 10: Polish
+
+- [ ] T031 Both golangci-lint v2 runs (bare and `--build-tags server`), `go test -race ./internal/stdiobridge/... ./internal/configimport/... ./cmd/mcpproxy/...`, `./scripts/test-api-e2e.sh`, Windows build `GOOS=windows go build ./cmd/mcpproxy`.
+- [ ] T032 File follow-up issues: Connect wizard writes `mcpproxy stdio` for Claude Desktop (+ status/disconnect/undo recognition); runtime loop guard for a hand-added `mcpproxy stdio` upstream; `mcp_oat_` support.
+- [ ] T033 CLAUDE.md "Recent Changes" entry at merge.
+
+## Dependencies
+
+- Phase 2 blocks all stories. US1 (T007–T012) is the MVP and blocks US4/US5 (they extend `bridge.go`). US2, US3, T027 and T029 are independent of each other ([P]).

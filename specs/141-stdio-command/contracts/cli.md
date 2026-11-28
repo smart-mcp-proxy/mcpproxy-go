@@ -1,0 +1,46 @@
+# Contract: `mcpproxy stdio`
+
+```text
+mcpproxy stdio [flags]
+
+Bridge an MCP client's stdin/stdout to the running MCPProxy core.
+
+Endpoint (at most one; default /mcp):
+      --server <name>       /mcp/s/<name>   (one upstream server)
+      --profile <slug>      /mcp/p/<slug>   (a profile)
+      --routing <mode>      all | code | call  → /mcp/all, /mcp/code, /mcp/call
+      --url <http(s) URL>   explicit MCP URL over TCP (excludes the selectors above)
+
+Credential (optional; at most one of --key / --key-file):
+      --key <value>         API key, agent token (mcp_agt_…) or client credential (mcp_cli_…)
+      --key-file <path>     read the credential from a file
+      env MCPPROXY_STDIO_KEY  used when neither flag is given
+
+Connection:
+      --wait <duration>     how long to wait for a core (default 15s; 0 = fail at once)
+
+Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), --system
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | stdin closed or SIGINT/SIGTERM; session ended |
+| 1 | no core within `--wait`; core refused `initialize` (401/403/404/…); connection lost beyond recovery; message over 32 MiB |
+| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential |
+| 130 / 143 | second SIGINT / SIGTERM during shutdown |
+
+## Wire behaviour
+
+- stdin: one JSON-RPC message per line (`\n` or `\r\n`), ≤32 MiB.
+- stdout: one compact JSON-RPC message per line, `\n`-terminated; nothing else.
+- HTTP: `POST <endpoint>` per client message with `Accept: application/json, text/event-stream`, `Content-Type: application/json`, `X-API-Key` (if any), `User-Agent: mcpproxy-stdio/<version>`; session era adds `Mcp-Session-Id` and `MCP-Protocol-Version`, plus `GET <endpoint>` (standalone stream) and `DELETE <endpoint>` at shutdown; stateless era adds `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` per SEP-2243.
+
+## Synthesised JSON-RPC errors
+
+| Case | code | message |
+|---|---|---|
+| no core within `--wait` | -32603 | `MCPProxy is not running (waited <d>). Open the MCPProxy app or run 'mcpproxy serve'.` |
+| HTTP error from core | -32603 | `MCPProxy refused the request (HTTP <status>): <core text>` |
+| connection lost after delivery | -32603 | `Connection to MCPProxy lost; the request may have been processed.` |
+| invalid JSON line | -32700 | `Parse error` (`id: null`) |
+| batch array | -32600 | `Batches are not supported` (`id: null`) |
