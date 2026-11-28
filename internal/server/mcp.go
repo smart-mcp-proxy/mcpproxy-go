@@ -250,6 +250,9 @@ type MCPProxyServer struct {
 	// Hooks shared across all routing mode servers
 	hooks *mcpserver.Hooks
 
+	// resourceAgg is the Spec 139 aggregated-resources state (mcp_resources.go).
+	resourceAgg resourceAggregation
+
 	// directCatalogPtr holds the immutable directCatalog snapshot (Spec 102
 	// FR-017): the single source for direct-surface listing, describe_tool
 	// resolution, signature lookup and pre-dispatch validation.
@@ -1009,8 +1012,15 @@ func NewMCPProxyServer(
 		proxy.registerPrompts()
 	}
 
+	// Spec 139: per-caller filters on the aggregated resource lists (shared
+	// hooks, so every routing-mode server gets them).
+	proxy.registerResourceHooks()
+
 	// Initialize routing mode server instances (Spec 031)
 	proxy.initRoutingModeServers()
+	// Spec 139: announce the resources capability from the first handshake
+	// when aggregate_upstream_resources is on at start.
+	proxy.announceResourcesCapability()
 	proxy.seedInventoryKey()
 
 	// Spec 124: rows the runtime writes itself (limiter sheds) take their work

@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -18,6 +19,11 @@ var (
 	maxAggregatedResources         = 2000
 	maxAggregatedResourceTemplates = 500
 )
+
+// ErrResourceServerUnavailable wraps the ReadResource refusals that depend on
+// the server's admin state (unknown, disabled, quarantined), so the client
+// surface can answer them as "resource not found" (Spec 139 FR-015).
+var ErrResourceServerUnavailable = errors.New("resource server unavailable")
 
 // ServerResource is one upstream resource and the server that lists it. The
 // URI is the server's own.
@@ -124,13 +130,13 @@ func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (*mc
 	m.mu.RUnlock()
 
 	if target == nil {
-		return nil, fmt.Errorf("no client found for server: %s", serverName)
+		return nil, fmt.Errorf("no client found for server: %s: %w", serverName, ErrResourceServerUnavailable)
 	}
 	if !targetCfg.Enabled {
-		return nil, fmt.Errorf("client for server %s is disabled", serverName)
+		return nil, fmt.Errorf("client for server %s is disabled: %w", serverName, ErrResourceServerUnavailable)
 	}
 	if targetCfg.Quarantined {
-		return nil, fmt.Errorf("server %s is quarantined", serverName)
+		return nil, fmt.Errorf("server %s is quarantined: %w", serverName, ErrResourceServerUnavailable)
 	}
 	if !target.IsConnected() {
 		state := target.GetState()
