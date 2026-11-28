@@ -119,7 +119,7 @@ func setLogLevel(t *testing.T, c *client.Client, level mcp.LoggingLevel) {
 	t.Helper()
 	req := mcp.SetLevelRequest{}
 	req.Params.Level = level
-	require.NoError(t, c.SetLevel(context.Background(), req))
+	require.NoError(t, c.SetLevel(context.Background(), req)) //nolint:staticcheck // SA1019: the legacy logging feature is the behavior under test.
 }
 
 func logCall(t *testing.T, c *client.Client, name string, args map[string]any) {
