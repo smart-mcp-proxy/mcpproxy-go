@@ -353,15 +353,15 @@ func validIconAuthority(u *url.URL) bool {
 		}
 	}
 	if port := u.Port(); port != "" {
-		if len(port) > 5 || port[0] == '0' {
-			return false
-		}
 		n := 0
 		for i := 0; i < len(port); i++ {
 			if port[i] < '0' || port[i] > '9' {
 				return false
 			}
 			n = n*10 + int(port[i]-'0')
+			if n > 65535 {
+				return false
+			}
 		}
 		if n < 1 || n > 65535 {
 			return false
