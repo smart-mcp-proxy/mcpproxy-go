@@ -17,7 +17,7 @@ Credential (optional; at most one of --key / --key-file):
       env MCPPROXY_STDIO_KEY  used when neither flag is given
 
 Connection:
-      --wait <duration>     how long to wait for a core (default 15s; 0 = fail at once)
+      --wait <duration>     how long to wait for a core (default 15s; 0 = one attempt)
 
 Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), --system
 ```
@@ -33,7 +33,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 
 - stdin: one JSON-RPC message per line (`\n` or `\r\n`), ≤32 MiB.
 - stdout: one compact JSON-RPC message per line, `\n`-terminated; nothing else.
-- No redirect is followed. Local candidates are probed with `GET /ready` (no credential).
+- No redirect is followed. Local candidates are probed with `GET /ready` (no credential, 200 = ready). Server→client request ids are rewritten to `mcpproxy-stdio-s<gen>-<n>` on stdout and restored on the reply (FR-001).
 - HTTP: `POST <endpoint>` per client message with `Accept: application/json, text/event-stream`, `Content-Type: application/json`, `X-API-Key` (if any), `User-Agent: mcpproxy-stdio/<version>`; session era adds `Mcp-Session-Id` and `MCP-Protocol-Version`, plus `GET <endpoint>` (standalone stream) and `DELETE <endpoint>` at shutdown; stateless era adds `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` per SEP-2243.
 
 ## Synthesised JSON-RPC errors

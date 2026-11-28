@@ -14,23 +14,23 @@
 - [ ] T003 [P] Test `TestReader_*`: line framing (`\n`, `\r\n`, blank lines), 32 MiB cap, `-32700`/`-32600` synthesis (FR-014). Implement reader + `errors.go`.
 - [ ] T004 [P] Test `TestWriter_*`: compact one-line output, concurrent writers never interleave. Implement writer goroutine.
 - [ ] T005 Test `TestConn_PostResponses`: 202, `application/json`, `text/event-stream` with server request + notification before the response, all reach the sink in order. Implement `conn.go` POST + `sse.go`.
-- [ ] T006 Test delivery classification: dial error → undelivered; any 404 → undelivered (re-open once); reset after the body was read or a POST stream that ends before its response → uncertain (R2). Implement classification and redirect refusal.
+- [ ] T006 Test delivery classification: dial error → undelivered; 404 from a local target → undelivered (re-open once); 404 from a non-local target → uncertain (`TestBridge_NonLocal404Uncertain`: handler records the call, answers 404, runs once); reset after the body was read or a POST stream that ends before its response → uncertain (R2). Implement classification and redirect refusal.
 
 ## Phase 3: User Story 1 — Claude Desktop without Node.js (P1) 🎯 MVP
 
 - [ ] T007 [US1] Test `TestBridge_RoundTrip_Socket` and `_TCP`: initialize → initialized → tools/list → tools/call → ping; results equal a direct mcp-go client's (FR-001).
 - [ ] T008 [US1] Test `TestBridge_ClientInfoUnchanged`: server-side hook records `clientInfo` byte-equal; no `X-MCPProxy-Client` header; `User-Agent: mcpproxy-stdio/<v>` (FR-011).
 - [ ] T009 [US1] Test `TestBridge_ServerRequestsAndNotifications`: server sends `sampling/createMessage` during a tool call (POST stream) and `notifications/tools/list_changed` on the GET stream; both reach stdout; the client's sampling response reaches the server (Story 1.4).
-- [ ] T010 [US1] Implement `bridge.go` dispatch: synchronous `initialize` with session id + protocol version capture, cached `initialized`, concurrent requests, GET stream after initialized (405 tolerated, reconnect while session current).
-- [ ] T011 [US1] Test + implement `cmd/mcpproxy` `stdioCandidates` (FR-003/005b): `--url` alone, never an implicit key, userinfo/apikey refused, credential over http to non-loopback refused; exclusive http `MCPPROXY_TRAY_ENDPOINT`; socket from `--data-dir` (readiness-probed, so a stale socket or a `--system` socket of another uid falls through); `cfg.Listen` as https when `tls.enabled`, key from `resolveAPIKey`.
+- [ ] T010 [US1] Implement `bridge.go` dispatch: synchronous `initialize` with session id + protocol version capture, synchronous `notifications/initialized` before the init gate opens, concurrent requests after it, GET stream after initialized (405 tolerated, reconnect with `Last-Event-ID` while session current), cancellation of held requests. Tests first: `TestBridge_InitializedOrdering` (notification POST delayed while a request is queued), `_CancelHeldRequest`, `_GETStreamResume`.
+- [ ] T011 [US1] Test + implement `cmd/mcpproxy` `stdioCandidates` (FR-003/005b): `--url` alone, never an implicit key, userinfo/apikey refused, credential over http to non-loopback refused — the same for a non-loopback http tray endpoint (no implicit key, `Local=false`) and a non-loopback http `listen` (skipped); exclusive http `MCPPROXY_TRAY_ENDPOINT`; socket from `--data-dir` (readiness-probed, so a stale socket or a `--system` socket of another uid falls through); `cfg.Listen` as https when `tls.enabled`, key from `resolveAPIKey`.
 - [ ] T012 [US1] Test `TestStdioCommand_StdoutClean`: run the cobra command in-process with `--log-level debug` against the test server; every stdout line parses; logs present on stderr (FR-012, SC-004). Implement logger wiring (stderr only).
 
 ## Phase 4: User Story 2 — scoped credentials (P1)
 
 - [ ] T013 [P] [US2] Test `TestStdioFlags_Credential`: `--key`, `--key-file` (`~`, trim), `MCPPROXY_STDIO_KEY`, precedence, `--key`+`--key-file` → exit 4, empty/unreadable file → exit 4, `mcp_oat_` → exit 4, key never in output (FR-004/005).
 - [ ] T014 [US2] Test `TestBridge_CredentialHeader`: `X-API-Key` on POST/GET/DELETE, never in the URL; socket candidate without a flag credential sends none.
-- [ ] T015 [US2] Test `TestBridge_HTTPErrorOnInitialize`: 401 with body → JSON-RPC error with the core text, stderr line, `Run` returns the exit-1 error; 403/404 on a later request → error for that request only (FR-013).
-- [ ] T015a [US2] Test `TestStdioFailClosed`: an unprefixed credential that differs from the API key → exit 4 for local targets; the API key itself passes; `mcp_agt_`/`mcp_cli_` are left to the core (FR-005a). Test `TestBridge_CredentialRedacted`, `_JSONRPCErrorBodyRelayed`, `_RedirectNotFollowed` (FR-005, FR-013, FR-005b).
+- [ ] T015 [US2] Test `TestBridge_HTTPErrorOnInitialize`: 401 with body → JSON-RPC error with the core text, stderr line, `Run` returns the exit-1 error; 403 on a later request → error for that request only; a 404 from a local target re-opens the session instead (T022a `EndpointGone404`) (FR-013, FR-009).
+- [ ] T015a [US2] Test `TestStdioKeyRotated` (config key changed before a reconnect → exit 4) and `TestStdioFailClosed`: an unprefixed credential that differs from the API key → exit 4 for local targets; the API key itself passes; `mcp_agt_`/`mcp_cli_` are left to the core (FR-005a). Test `TestBridge_CredentialRedacted`, `_JSONRPCErrorBodyRelayed`, `_RedirectNotFollowed`, `_JSONRPCErrorRedacted` (a matching JSON-RPC error echoing the key) (FR-005, FR-013, FR-005b).
 - [ ] T016 [US2] Implement credential resolution, the fail-closed check and error mapping.
 
 ## Phase 5: User Story 3 — endpoint selection (P2)
@@ -39,22 +39,22 @@
 
 ## Phase 6: User Story 4 — client starts first (P2)
 
-- [ ] T018 [US4] Test `TestBridge_WaitForCore`: socket appears after 1 s; held `initialize` succeeds. `_WaitExhausted`: `--wait 300ms`, pending request gets the not-running error, stderr one line, exit 1. `_WaitZero`: fails at once (FR-007/008, SC-002).
-- [ ] T018a [US4] Test `TestBridge_ReadyHangsBounded` (a `/ready` that never answers does not exceed the wait budget) and `TestBridge_URLWithoutReady` (a `--url` target without `/ready`).
-- [ ] T019 [US4] Implement the wait loop (`GET /ready` for local candidates bounded by the remaining budget, none for `--url`, backoff 100 ms→1 s, candidates re-read per attempt) and request holding.
+- [ ] T018 [US4] Test `TestBridge_WaitForCore`: socket appears after 1 s; held `initialize` succeeds. `_WaitExhausted`: `--wait 300ms`, pending request gets the not-running error, stderr one line, exit 1. `_WaitZero`: fails at once with no core; `_WaitZeroLiveCore`: one attempt reaches a running core (FR-007/008, SC-002).
+- [ ] T018a [US4] Test `TestBridge_ReadyHangsBounded` (a `/ready` that never answers does not exceed the wait budget) and `TestBridge_URLWithoutReady` (a `--url` target without `/ready`), `_HandshakeStalls` (a `--url` target that accepts and never answers `initialize`: uncertain error, exit 1 after 10 s), `_ReplayStalls`, `_SlowCallNotCut` (a 12 s call on an established session completes).
+- [ ] T019 [US4] Implement the wait loop (`GET /ready` = 200 for local candidates, TCP connect for non-local, 2 s per attempt, backoff 100 ms→1 s, candidates and the FR-005a check re-evaluated per attempt), the 10 s handshake timeout, and request holding.
 
 ## Phase 7: User Story 5 — core restart (P2)
 
 - [ ] T020 [US5] Test `TestBridge_ReplayAfterRestart`: stop and restart the server on the same socket between two `tools/call`; second call succeeds; server saw a second `initialize` with the cached params; client received `notifications/tools/list_changed`; client never re-initialised (FR-009/010, SC-003).
 - [ ] T021 [US5] Test `TestBridge_UncertainNotResent`: handler reads the body, increments the counter, hijacks and closes → client gets `-32603` "may have been processed"; counter stays 1.
 - [ ] T022 [US5] Test `TestBridge_ProtocolVersionChanged`: replay answered with a different `protocolVersion` → pending requests error, exit 1.
-- [ ] T022a [US5] Test `TestBridge_CapabilitiesChanged`, `TestBridge_EndpointGone404` (Story 5.4/5.5), `TestBridge_TruncatedPOSTStream` (uncertain, not resent), `TestBridge_StaleServerRequestResponseDropped` (FR-001), and in `TestBridge_ReplayAfterRestart` a `set_profile` call replayed before the held request (FR-009b).
-- [ ] T023 [US5] Implement re-open with session-state replay (FR-009b), capability comparison, generation-bound server requests, resend of undelivered messages.
-- [ ] T024 [US5] Test + implement `TestBridge_StatelessEra` (FR-009a): request with `_meta` modern version → `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` set, no session id, no GET stream; `Mcp-Param-*` mirrored after a `tools/list` result with an `x-mcp-header` parameter.
+- [ ] T022a [US5] Test `TestBridge_CapabilitiesChanged`, `TestBridge_EndpointGone404` (Story 5.4/5.5), `TestBridge_TruncatedPOSTStream` (uncertain, not resent), `TestBridge_StaleServerRequestResponseDropped` and `_ServerRequestIDReused` (new core reuses the id; old reply after the new request) (FR-001), in `TestBridge_ReplayAfterRestart` a `set_profile` call replayed before the held request, and `_UpstreamSetProfileNotReplayed` (`/mcp/s/<server>` and non-local: call counter stays 1) (FR-009b).
+- [ ] T023 [US5] Implement re-open with session-state replay (FR-009b, `set_profile` only where the core owns it), capability comparison, bridge-unique server-request ids, resend of undelivered messages.
+- [ ] T024 [US5] Test + implement `TestBridge_StatelessEra` (FR-009a): request with `_meta` modern version → `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` set, no session id, no GET stream; `Mcp-Param-*` mirrored after a `tools/list` result with an `x-mcp-header` parameter. `TestBridge_ModernFirstFallback`: against a fixture that answers a modern `server/discover` with the era guard's `-32601`, the probe carries the modern `MCP-Protocol-Version` header, the `-32601` is relayed unchanged, then legacy `initialize` and a session-bound call succeed.
 
 ## Phase 8: User Story 6 — clean exit (P1)
 
-- [ ] T025 [US6] Test `TestBridge_ShutdownOnEOF`: in-flight slow call completes within 2 s grace, DELETE sent with session id, `Run` returns nil within 5 s (SC-005). `_ShutdownOnCancel`: ctx cancel behaves the same. `_ShutdownStdoutBlocked`: stdout never read → still returns within 5 s.
+- [ ] T025 [US6] Test `TestBridge_ShutdownOnEOF`: in-flight slow call completes within 2 s grace, DELETE sent with session id, `Run` returns nil within 5 s (SC-005). `_ShutdownOnCancel`: ctx cancel behaves the same. `_ShutdownStdoutBlocked`: stdout never read → still returns within 5 s. `_ShutdownPartialRead`: the client reads a prefix of a large frame, stops, closes stdin → returns within 5 s (the frame may stay truncated, FR-012).
 - [ ] T026 [US6] Implement shutdown; command installs SIGINT/SIGTERM handler, second signal → `os.Exit(130|143)`.
 
 ## Phase 9: Import guard, binary check, docs
