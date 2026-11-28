@@ -64,8 +64,8 @@
 **Goal**: no skill file reachable through the plain resource path.
 **Independent Test**: fixture with `skill://` resource, a skill-named `file://` resource and a `file:///{+path}` template, skills feature on and off.
 
-- [ ] T023 [P] [US4] Write exclusion tests (list and read, template expansion onto a skill file, skills on/off, held and unusable skills) in `internal/server/mcp_resources_skills_test.go`
-- [ ] T024 [US4] Add `Runtime` (skills catalog) method returning every skill and file URI a server's catalog holds, whatever the state, in `internal/runtime/skills_addresses.go` with a test; use it plus `resourceaddr.IsSkillAddress/IsSkillTemplate` at list and read time in `internal/server/mcp_resources.go`
+- [ ] T023 [P] [US4] Write exclusion tests (a server announcing the skills extension contributes nothing and receives no read, skills on or off; `skill://` entries and templates of other servers excluded; a result item that is withheld or a skill address refuses the read) in `internal/server/mcp_resources_test.go` and `internal/upstream/core/resources_test.go`
+- [ ] T024 [US4] Leave a server that announces the skills extension out in `core.Client.resourcesClient` (so lists, `ServerOffersResources` and the send check see it); apply `resourceaddr.IsSkillAddress/IsSkillTemplate` at list and read time in `internal/server/mcp_resources.go`
 
 ## Phase 7: Polish (PR-1)
 
