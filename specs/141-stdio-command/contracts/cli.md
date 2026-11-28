@@ -25,16 +25,16 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | Exit code | Meaning |
 |---|---|
 | 0 | stdin closed or SIGINT/SIGTERM; session ended |
-| 1 | no core within `--wait`; core refused `initialize` (401/403/404/…); connection lost beyond recovery; message over 32 MiB |
-| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, a credential that is not a token or this instance's API key (local target), a `--url` with userinfo / `apikey`, a credential over `http` to a non-loopback host |
+| 1 | no core within `--wait`; core refused `initialize` (401/403/404/…) or `notifications/initialized`; handshake timeout; connection lost beyond recovery (incl. a TCP session with a `set_profile`); message over 32 MiB |
+| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, with discovery a credential that is not `mcp_agt_…` / `mcp_cli_…`, a `--url` with userinfo / `apikey`, a credential over `http` to a non-loopback host |
 | 130 / 143 | second SIGINT / SIGTERM during shutdown |
 
 ## Wire behaviour
 
 - stdin: one JSON-RPC message per line (`\n` or `\r\n`), ≤32 MiB.
 - stdout: one compact JSON-RPC message per line, `\n`-terminated; nothing else.
-- No redirect is followed. Local candidates are probed with `GET /ready` (no credential, 200 = ready). Server→client request ids are rewritten to `mcpproxy-stdio-s<gen>-<n>` on stdout and restored on the reply (FR-001).
-- HTTP: `POST <endpoint>` per client message with `Accept: application/json, text/event-stream`, `Content-Type: application/json`, `X-API-Key` (if any), `User-Agent: mcpproxy-stdio/<version>`; session era adds `Mcp-Session-Id` and `MCP-Protocol-Version`, plus `GET <endpoint>` (standalone stream) and `DELETE <endpoint>` at shutdown; stateless era adds `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` per SEP-2243.
+- No redirect is followed. IPC and loopback candidates are probed with `GET /ready` (no credential, 200 = ready). Server→client request ids (and core cancellations naming them) are rewritten to `mcpproxy-stdio-s<gen>-<n>` on stdout and restored on the reply (FR-001). The credential is redacted from every frame and stderr line (FR-005). `server/discover` is answered by the bridge with `-32601`.
+- HTTP: `POST <endpoint>` per client message with `Accept: application/json, text/event-stream`, `Content-Type: application/json`, `X-API-Key` (if any), `User-Agent: mcpproxy-stdio/<version>`; after `initialize` also `Mcp-Session-Id`, `MCP-Protocol-Version` and `X-MCPProxy-Instance` (when the core sent one, FR-009c); `GET <endpoint>` (standalone stream, `Accept: text/event-stream`, `Last-Event-ID` on resume) and `DELETE <endpoint>` at shutdown carry the same session headers.
 
 ## Synthesised JSON-RPC errors
 
@@ -43,6 +43,9 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | no core within `--wait` | -32603 | `MCPProxy is not running (waited <d>). Open the MCPProxy app or run 'mcpproxy serve'.` |
 | HTTP error from core (body not a JSON-RPC response) | -32603 | `MCPProxy refused the request (HTTP <status>): <core text, ≤1 KiB, credential redacted>` |
 | re-open after restart refused | -32603 | the core's refusal, then exit 1 |
+| `notifications/initialized` refused or timed out | -32603 | `MCPProxy did not complete the session start: <reason>` (held requests), then exit 1 |
+| request before `initialize` | -32600 | `mcpproxy stdio: send initialize first` |
+| `server/discover` | -32601 | `Method not found` |
 | connection lost after delivery | -32603 | `Connection to MCPProxy lost; the request may have been processed.` |
 | invalid JSON line | -32700 | `Parse error` (`id: null`) |
 | batch array | -32600 | `Batches are not supported` (`id: null`) |
