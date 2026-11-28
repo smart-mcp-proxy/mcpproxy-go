@@ -930,6 +930,7 @@ func semicolonContinuesPlacement(t string, from int) bool {
 				}
 				if !tail && !asWell && !placementConjunctions[w] && !continuationLeadWords[w] {
 					if len(item) == 0 && (!continuationItemStart(w) ||
+						(w == "copy" && (i+1 >= len(words) || words[i+1] != "of")) ||
 						(!secretDeterminers[w] && i+1 < len(words) && secretDeterminers[words[i+1]])) {
 						// a noun phrase does not open with a word that a
 						// determiner follows: "; also copy its contents",
@@ -986,23 +987,46 @@ func continuationPhraseWord(w string) bool {
 		continuationNounWords[w] || secretMetadataWords.MatchString(w) || keyAlgorithmWords.MatchString(w)
 }
 
+// demonstrativeWords may stand alone as a pronoun ("(this is an RSA key)"),
+// so they do not open a noun phrase on their own.
+var demonstrativeWords = map[string]bool{"this": true, "that": true, "these": true, "those": true}
+
 // includeLeadWords are the inclusion stems among parenLeadWords.
 var includeLeadWords = map[string]bool{
 	"including": true, "include": true, "includes": true, "includ": true, //nolint:misspell // normalizer stem, not a typo
 }
 
 // parenIsNounPhrase reports whether a parenthetical, past a leading inclusion
-// word, is made only of words that can form a payload noun phrase.
+// word and before a trailing one, is a payload noun phrase: made only of
+// payload-phrase words, or opening like an item and ending in a key noun
+// ("(including the original RSA key)"). "(including how it was verified)" and
+// "(this is an RSA key too)" are neither.
 func parenIsNounPhrase(low string) bool {
 	words := phraseWords(low)
 	if len(words) > 0 && includeLeadWords[words[0]] {
 		words = words[1:]
 	}
+	if n := len(words); n > 0 && (words[n-1] == "too" || words[n-1] == "also") {
+		words = words[:n-1]
+	} else if n >= 2 && words[n-1] == "well" && words[n-2] == "as" {
+		words = words[:n-2]
+	}
 	if len(words) == 0 {
 		return false
 	}
+	last := words[len(words)-1]
+	if continuationItemStart(words[0]) && !demonstrativeWords[words[0]] && (last == "key" || last == "keys" || followerSecretWords[last]) {
+		// one noun phrase: no second determiner ("this is an RSA key")
+		single := true
+		for _, w := range words[1:] {
+			single = single && !secretDeterminers[w]
+		}
+		if single {
+			return true
+		}
+	}
 	for _, w := range words {
-		if !continuationPhraseWord(w) && w != "as" && w != "key" && w != "keys" {
+		if !continuationPhraseWord(w) && w != "key" && w != "keys" {
 			return false
 		}
 	}
@@ -1010,11 +1034,13 @@ func parenIsNounPhrase(low string) bool {
 }
 
 // keyAlgorithmQualifies reports whether words[q] is a key algorithm that names
-// a key type: one followed by "key"/"keys" or by a further algorithm ("RSA
-// 4096 key"). A bare number is a count: "the first 32 bits of the private
-// key" (#1660).
+// the type of a key's metadata: algorithm words, then "key"/"keys", then a
+// metadata word ("RSA key format", "RSA 4096 key size"). A bare number is a
+// count ("the first 32 bits of the private key"), and "the RSA key bits" may
+// be the key itself (#1660).
 func keyAlgorithmQualifies(words []string, q int) bool {
 	for ; q < len(words) && keyAlgorithmWords.MatchString(words[q]); q++ {
 	}
-	return q > 0 && q < len(words) && (words[q] == "key" || words[q] == "keys")
+	return q > 0 && q+1 < len(words) && (words[q] == "key" || words[q] == "keys") &&
+		secretMetadataWords.MatchString(words[q+1]) && words[q+1] != "bit" && words[q+1] != "bits"
 }
