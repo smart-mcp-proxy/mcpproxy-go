@@ -88,12 +88,29 @@ func TestAdminDoorRegistry_PendingOnlyShrinks(t *testing.T) {
 // Round 25: a config apply that changes mcpServers starts a discovery sweep
 // (runtime applyConfigInTx → DiscoverAndIndexTools), whose approval
 // transitions belong to the door that committed the change.
+// Round 28: a secret write restarts the servers that reference it, and the
+// restart adopts a pending disk edit (server.update, caller none).
+func TestAdminDoorRegistry_SecretRestartAdoption(t *testing.T) {
+	for _, door := range []string{"REST POST /api/v1/secrets/", "REST DELETE /api/v1/secrets/{name}", "REST POST /api/v1/servers/{id}/config-to-secret"} {
+		found := false
+		for _, d := range audit.AdminDoors {
+			if d.Door == door && d.Branch == "restart adoption" {
+				found = strings.Contains(strings.Join(d.Actions, ","), "server.update")
+			}
+		}
+		if !found {
+			t.Errorf("%s has no restart adoption branch with server.update", door)
+		}
+	}
+}
+
 func TestAdminDoorRegistry_ConfigApplyDiscoveryPass(t *testing.T) {
 	// Round 27: so does every server mutation (AddServer, PatchServer,
 	// RemoveServer, the MCP upstream_servers ops, enable/disable, bulk enable,
 	// quarantine, server approval) and a secret write that restarts servers.
 	doors := []string{"REST POST /api/v1/config/apply", "REST PATCH /api/v1/config",
 		"CLI mcpproxy catalog add",
+		"CLI mcpproxy review approve",
 		"CLI mcpproxy registry add",
 		"CLI mcpproxy security approve",
 		"CLI mcpproxy upstream add",

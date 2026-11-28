@@ -873,3 +873,16 @@ func TestNewAdminAction_TruncatedRequestIDIsMarked(t *testing.T) {
 		t.Fatalf("a truncated request_id is marked: %v", obj["request_id"])
 	}
 }
+
+// Round 28: an empty segment is not a key the schema can name; the path is
+// reported at its fixed parent.
+func TestNewAdminAction_EmptySegmentCollapsesToParent(t *testing.T) {
+	in := tokenRotateInput()
+	in.Action = audit.ActionTokenDelete
+	in.Changes = []audit.Change{audit.Withheld(audit.Path("env", ""), audit.WithheldSecret)}
+	_, obj := mustAdmin(t, in)
+	ch := obj["changes"].([]interface{})[0].(map[string]interface{})
+	if ch["field"] != "/env" || ch["field_masked"] != true {
+		t.Fatalf("got %v", ch)
+	}
+}

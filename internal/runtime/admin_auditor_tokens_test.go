@@ -7,6 +7,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -291,4 +292,43 @@ func mustJSON(t *testing.T, v interface{}) string {
 	raw, err := json.Marshal(v)
 	require.NoError(t, err)
 	return string(raw)
+}
+
+// Round 28: the revocation line never depends on event delivery — not to a
+// public subscriber and not to the internal queue that feeds ActivityService.
+// Both queues are full before the first counted revocation and stay full.
+func TestAdminAudit_RevokeLinesWithEveryEventQueueSaturated(t *testing.T) {
+	h, rec := newAuditedCredHarness(t)
+	rt := &Runtime{}
+	internal := rt.subscribeInternalEvents()
+	public := rt.SubscribeEvents()
+	for len(internal) < cap(internal) || len(public) < cap(public) {
+		rt.publishEvent(Event{Type: "fill"})
+	}
+	old := h.cs
+	h.cs = NewCredentialsService(CredentialsServiceDeps{
+		Tokens: h.store, Clients: h.svc, HMACKey: old.hmacKey, Config: old.cfg, Guard: old.guard,
+		Activity: old.activity, Publish: rt.publishEvent, Now: old.now,
+		Generate: func() (string, error) { return auth.GenerateToken() },
+	})
+	h.cs.adminAudit = old.adminAudit
+	ctx := context.Background()
+	a := Actor{Kind: "api_key", Surface: profile.SurfaceAPI}
+	const n = 300
+	for i := 0; i < n; i++ {
+		name := fmt.Sprintf("sat-%d", i)
+		_, err := h.cs.IssueToken(ctx, a, restTokenReq(name))
+		require.NoError(t, err)
+		_ = rec.take()
+		require.Equal(t, cap(internal), len(internal), "the activity queue is full")
+		require.Equal(t, cap(public), len(public), "the public queue is full")
+		_, err = h.cs.Revoke(ctx, a, CredentialRef{Token: name}, true)
+		require.NoError(t, err)
+		recs := rec.take()
+		require.Len(t, recs, 1, "revoke %d: the line is delivered before Revoke returns", i)
+		require.Equal(t, audit.ActionTokenRevoke, recs[0].Action)
+		_, err = h.cs.DeleteToken(ctx, a, name)
+		require.NoError(t, err)
+		_ = rec.take()
+	}
 }

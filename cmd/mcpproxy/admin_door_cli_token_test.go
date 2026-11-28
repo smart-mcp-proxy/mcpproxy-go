@@ -43,7 +43,9 @@ func TestAdminDoors_CLITokenCommandsHitTheirDoneRESTDoors(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		got = append(got, r.Method+" "+r.URL.Path)
+		// The escaped path, as chi routes on it (round 28): a CLI that sent
+		// "%63i" for "ci" reaches a different token on the real door.
+		got = append(got, r.Method+" "+r.URL.EscapedPath())
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/tokens" {
 			// As strict as the real door (decodeIssuanceBody): one JSON
 			// object and nothing after it.

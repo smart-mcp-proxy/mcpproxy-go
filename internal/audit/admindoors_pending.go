@@ -588,4 +588,13 @@ var AdminDoorsFrozenPending = []string{
 	"REST POST /api/v1/servers/{id}/unquarantine#discovery pass#tool.approve",
 	"REST POST /api/v1/servers/{id}/unquarantine#discovery pass#tool.hold",
 	"REST POST /api/v1/servers/{id}/unquarantine#discovery pass#server.baseline_set",
+	"CLI mcpproxy review approve#discovery pass#tool.approve",
+	"CLI mcpproxy review approve#discovery pass#tool.hold",
+	"CLI mcpproxy review approve#discovery pass#server.baseline_set",
+	"REST POST /api/v1/secrets/#restart adoption#server.update",
+	"REST POST /api/v1/secrets/#restart adoption#server.quarantine",
+	"REST DELETE /api/v1/secrets/{name}#restart adoption#server.update",
+	"REST DELETE /api/v1/secrets/{name}#restart adoption#server.quarantine",
+	"REST POST /api/v1/servers/{id}/config-to-secret#restart adoption#server.update",
+	"REST POST /api/v1/servers/{id}/config-to-secret#restart adoption#server.quarantine",
 }

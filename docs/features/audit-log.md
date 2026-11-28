@@ -125,8 +125,9 @@ After a short write the sink resumes at a record boundary: before the next recor
 it writes a lone newline, so a torn tail is never glued onto the next line; while
 that repair fails it appends nothing. On open it checks that the file ends in a
 newline and repairs it the same way, in that file, before anything can rotate it,
-and checks again if the file was replaced before the writer opened it
-(a write-only file, which the daemon cannot read, gets one newline at open instead:
+and checks again if the file was replaced before the writer opened it (a file
+replaced and put back within the instant the writer opens it is not detected: the
+sink cannot see the writer's own handle; a write-only file, which the daemon cannot read, gets one newline at open instead:
 an empty line on a clean file, which shippers skip). The stdout sink has no file to inspect: a
 process that exits mid-line leaves that line torn for the next reader, so stdout
 delivery is best-effort per line — skip malformed lines in the shipper. A line the builder rejects is not written;
@@ -287,7 +288,7 @@ Example (the CLI over the tray socket rotating a token):
 | `changes` | optional | `[{field, before?, after?}]`, `[{field, withheld: "secret"\|"value"}]`, or a name-list diff `[{field, added?, removed?, added_count, removed_count, truncated?}]` (today only `/allowed_servers`, whose `*` sentinel is shown). `field` is a JSON Pointer. A value appears only for typed, non-free-text fields (booleans, closed enums, bounded integers, timestamps, display prefixes, counts, name lists); every other value is withheld, with **no** value and **no** hash. Capped at 128 entries (`changes_truncated`, `changes_count`) |
 | `request_id_masked` | optional | `true` when the `request_id` on the line differs from the one the request carried: a credential-shaped id was masked, or one over 256 characters was cut (that line's join is lost). An unmarked `request_id` is the join key itself, at most 256 characters |
 | `trigger`, `policy` | iff the proxy decided or observed | `trigger` iff `caller.kind` is `none` or `internal`: `none` (an observed external edit) takes `config_file` only; `internal` takes `config_file`, `admission`, `policy`, `startup` or `schedule`; `policy` iff `trigger: policy` |
-| `client.surface` | optional | `web`\|`macos`\|`cli`\|`mcp`\|`api` — the caller-asserted surface (`X-MCPProxy-Surface` / `X-MCPProxy-Client`), classified at the ingress; untrusted, like `client.name` |
+| `client.surface` | optional | `web`\|`macos`\|`cli`\|`mcp`\|`api` — classified at the ingress. On REST it is caller-asserted (`X-MCPProxy-Surface` / `X-MCPProxy-Client`) and untrusted, like `client.name`; a native MCP call (the built-in admin tools) is `mcp` from its ingress, whatever headers were sent |
 
 An `admin_action` line never carries `surface`, `operation`, `decision`, `disclosed`,
 `reason`, `server`, `tool`, `args_sha256`, `args_bytes`, `error_class`, `duration_ms`,

@@ -164,6 +164,15 @@ func (f FieldPath) render() (string, bool) {
 			masked = true
 		}
 	}
+	// An empty segment names no key the schema can carry (round 28): the
+	// path is reported at the fixed parent above it.
+	for i := 1; i < len(segs); i++ {
+		if segs[i] == "" {
+			segs = segs[:i]
+			masked = true
+			break
+		}
+	}
 	var b strings.Builder
 	for _, s := range segs {
 		if containsPrivateKey(s) {
