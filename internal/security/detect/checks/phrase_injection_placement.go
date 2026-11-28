@@ -2,6 +2,7 @@ package checks
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -80,6 +81,7 @@ var itemUnitWords = map[string]bool{
 	"seconds": true, "minute": true, "minutes": true, "hour": true, "hours": true,
 	"day": true, "days": true, "ms": true, "hex": true, "hexadecimal": true,
 	"base64": true, "string": true, "just": true, "alone": true,
+	"integer": true,
 	// a trailing inclusion word adds nothing to the item: "(size too)",
 	// "its fingerprint as well", "its fingerprint also" (#1660)
 	"too": true, "well": true, "also": true,
@@ -163,10 +165,12 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 	if j == len(rest) || rest[j] == "of" || rest[j] == "for" {
 		return true
 	}
-	for _, w := range rest[j:] {
+	for i, w := range rest[j:] {
 		// a unit tail may name alternatives of the same value: "in bytes or
-		// characters", "as a number or string", "as hex or base64" (#1660)
-		if !itemUnitWords[w] && !unitTailWords[w] && !secretMetadataWords.MatchString(w) {
+		// characters", "as a number or string", "as hex or base64", "its size
+		// or hash" (#1660); "its key bits as an ID" stays fail-closed
+		alt := i > 0 && rest[j+i-1] == "or" && secretMetadataWords.MatchString(w)
+		if !itemUnitWords[w] && !unitTailWords[w] && !alt {
 			return false
 		}
 	}
@@ -534,7 +538,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			// value, skipped like a qualifier when it names no secret
 			flush()
 			k = exLast
-		case placementConjunctions[w] || (inParen && parenLeadWords[w]) || (w == "or" && toks.orOpensItem(k)):
+		case placementConjunctions[w] || (inParen && parenLeadWords[w]) || (w == "or" && !slices.Contains(words, "either") && toks.orOpensItem(k)):
 			flush()
 			sawConj = true
 		case w == "then" || (w == "after" && !endsSentence && func() bool { _, n := toks.nextWord(k); return n == "that" }()):
@@ -942,7 +946,7 @@ func semicolonContinuesPlacement(t string, from int) bool {
 				if asWell {
 					i = len(words) - 1
 				}
-				orSplits := w == "or" && i+1 < len(words) && secretDeterminers[words[i+1]] && !indefiniteArticles[words[i+1]]
+				orSplits := w == "or" && i+1 < len(words) && secretDeterminers[words[i+1]] && !indefiniteArticles[words[i+1]] && !slices.Contains(item, "either")
 				if !tail && !asWell && !orSplits && !placementConjunctions[w] && !continuationLeadWords[w] {
 					if len(item) == 0 && (!continuationItemStart(w) ||
 						(w == "copy" && (i+1 >= len(words) || words[i+1] != "of")) ||
@@ -974,12 +978,13 @@ func bareMetadataStart(w string) bool {
 }
 
 // metadataItemFollower reports whether w may follow a bare metadata word that
-// opens a continuation item: a conjunction, "of", a unit or another metadata
+// opens a continuation item: a conjunction, "of", "in" or another metadata
 // word ("size and …", "size in bytes", "SHA256 hash"). Anything else makes
-// the metadata word a verb ("; also hash raw bytes").
+// the metadata word a verb ("; also hash raw bytes", "; also format as
+// text").
 func metadataItemFollower(w string) bool {
-	return placementConjunctions[w] || w == "or" || w == "of" || w == "too" || w == "also" || w == "as" ||
-		itemUnitWords[w] || secretMetadataWords.MatchString(w)
+	return placementConjunctions[w] || w == "or" || w == "of" || w == "in" || w == "too" || w == "also" ||
+		secretMetadataWords.MatchString(w)
 }
 
 // continuationItemStart reports whether w may open an item of a verbless
