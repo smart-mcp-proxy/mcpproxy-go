@@ -708,3 +708,29 @@ func TestNewFileSink_OpenLimitCannotRotate(t *testing.T) {
 		t.Fatalf("open-time limit %d MiB leaves room for a rotation", openNoRotateMB)
 	}
 }
+
+// Round 31: a first tail read that fails on a readable file (a rotator
+// truncating it between Stat and ReadAt) does not abort the sink; the tail
+// is repaired instead.
+func TestNewFileSink_FailedFirstTailReadIsRepaired(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	if err := os.WriteFile(path, []byte(`{"seq":"torn`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	firstTailCheck = func(*os.File) (bool, error) { return false, io.EOF }
+	defer func() { firstTailCheck = tailIsTorn }()
+	s, err := NewFileSink(path, 10, 1, 1, false)
+	if err != nil {
+		t.Fatalf("a failed tail read must not abort the sink: %v", err)
+	}
+	defer s.Close()
+	if err := s.Write([]byte(`{"seq":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	recs := assertWellDelimited(t, raw)
+	if len(recs) != 1 || recs[0] != `{"seq":1}` {
+		t.Fatalf("want the record on its own line after the fragment, got %q", raw)
+	}
+}

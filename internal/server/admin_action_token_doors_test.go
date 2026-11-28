@@ -372,7 +372,12 @@ func TestAdminActionDoors_MCPCredentialsTool(t *testing.T) {
 	// A retried revoke of the already-revoked token writes nothing.
 	res, err = c.CallTool(context.Background(), callReq("credentials", map[string]any{"operation": "revoke", "token": "worker"}))
 	require.NoError(t, err)
-	require.Empty(t, e.adminLines(&seen), "a no-op revoke writes no line (error=%v)", res.IsError)
+	// The retry is a successful no-op, not a tool error (round 31).
+	require.False(t, res.IsError, getToolResultText(res))
+	var retried map[string]interface{}
+	require.NoError(t, json.Unmarshal([]byte(getToolResultText(res)), &retried))
+	require.Equal(t, false, retried["changed"], "a retried revoke reports changed: false: %s", getToolResultText(res))
+	require.Empty(t, e.adminLines(&seen), "a no-op revoke writes no line")
 
 	// A refused operation (unknown token) writes nothing.
 	res, err = c.CallTool(context.Background(), callReq("credentials", map[string]any{"operation": "revoke", "token": "nope"}))

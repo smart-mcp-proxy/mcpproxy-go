@@ -369,6 +369,7 @@ func TestAdminActionSchema_PositiveAndNegative(t *testing.T) {
 		"unknown root spelled":            baseAdminFixture(map[string]interface{}{"changes": withPrefixEntry(map[string]interface{}{"field": "/operator-private-text", "withheld": "value"})}),
 		"server name segment":             baseAdminFixture(map[string]interface{}{"changes": withPrefixEntry(map[string]interface{}{"field": "/mcpServers/github", "withheld": "value"})}),
 		"unmasked request_id over 256":    baseAdminFixture(map[string]interface{}{"request_id": strings.Repeat("a", 257)}),
+		"masked request_id over 270":      baseAdminFixture(map[string]interface{}{"request_id": strings.Repeat("a", 271), "request_id_masked": true}),
 		"stdio caller with source api":    baseAdminFixture(map[string]interface{}{"caller": map[string]interface{}{"kind": "stdio"}}),
 		"bad client surface":              baseAdminFixture(map[string]interface{}{"client": map[string]interface{}{"surface": "tray"}}),
 		"secret target with name":         baseAdminFixture(map[string]interface{}{"target": map[string]interface{}{"kind": "secret", "name": "GITHUB_TOKEN", "name_withheld": true, "ref": "sec_abcdefgh"}}),

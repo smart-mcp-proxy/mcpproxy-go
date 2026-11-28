@@ -412,13 +412,20 @@ func openTail(path string) (*os.File, bool, bool, error) {
 	if st.Size() == 0 {
 		return f, false, true, nil
 	}
-	torn, err := tailIsTorn(f)
+	torn, err := firstTailCheck(f)
 	if err != nil {
-		_ = f.Close()
-		return nil, false, false, fmt.Errorf("audit: cannot read %s: %w", path, err)
+		// A read that fails on a readable, writable file (a rotator
+		// truncating it between Stat and ReadAt) is not a verified boundary
+		// and no reason to refuse the sink (round 31): it is repaired like a
+		// torn tail, at worst adding an empty line, which shippers skip.
+		return f, true, true, nil
 	}
 	return f, torn, true, nil
 }
+
+// firstTailCheck is the tail check openTail runs; a test replaces it to make
+// the read fail.
+var firstTailCheck = tailIsTorn
 
 // recheckTail is the second tail check NewFileSink runs once the writer holds
 // the file; a test replaces it to make the read fail.
