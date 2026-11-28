@@ -570,11 +570,12 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	// a new store without an anchor. Whatever the telemetry opt-out setting.
 	ensureInstallAnchor(storageManager, logger)
 
-	// One-time: turn Skills over MCP on for an install whose config holds the
-	// "enable_skills": false that v0.74/v0.75 wrote on every save. Here, after
-	// the install anchor decided "fresh install" and before anything reads
-	// the setting (config service, MCP surfaces, skills catalog).
-	migrateSkillsDefaultOnce(storageManager, cfg, cfgPath, logger)
+	// One-time: turn Skills over MCP on for an existing install whose config
+	// holds the "enable_skills": false that v0.74/v0.75 wrote on every save.
+	// Before anything reads the setting (config service, MCP surfaces, skills
+	// catalog). A known previous shutdown outcome means a core ran on this
+	// config.db before.
+	migrateSkillsDefaultOnce(storageManager, cfg, cfgPath, previousShutdown != telemetry.PreviousShutdownUnknown, logger)
 
 	// Close any stale sessions from previous runs
 	if err := storageManager.CloseAllActiveSessions(); err != nil {

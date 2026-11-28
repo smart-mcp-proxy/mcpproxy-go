@@ -4030,20 +4030,27 @@ func (c *Config) clientFeaturesErrors() []ValidationError {
 	return errors
 }
 
-// KeepOmittedDefaultTrueBools gives the top-level plain bools that default to
-// true (enable_prompts, enable_skills) their default when doc, a submitted
-// whole configuration document, omits them. A config file is decoded over
-// DefaultConfig, so an omitted key there is on; a document decoded into a
-// zero Config would otherwise read the omission as false. An explicit value
-// in doc is left alone.
-func KeepOmittedDefaultTrueBools(doc map[string]interface{}, cfg *Config) {
+// ApplyDocumentDefaultTrueBools sets the top-level plain bools that default to
+// true (enable_prompts, enable_skills) on cfg to what decoding raw, a submitted
+// whole configuration document, over DefaultConfig gives: the same answer a
+// config file with those bytes loads to. A missing key and a JSON null keep
+// the default (true); keys match case-insensitively and the last duplicate
+// wins, exactly as encoding/json decodes them; a nested object's key of the
+// same name is not the top-level setting. A document that is not a JSON
+// object leaves cfg unchanged and returns the decode error.
+func ApplyDocumentDefaultTrueBools(raw []byte, cfg *Config) error {
 	if cfg == nil {
-		return
+		return nil
 	}
-	if _, ok := doc["enable_prompts"]; !ok {
-		cfg.EnablePrompts = true
+	defaults := DefaultConfig()
+	v := struct {
+		EnablePrompts bool `json:"enable_prompts"`
+		EnableSkills  bool `json:"enable_skills"`
+	}{EnablePrompts: defaults.EnablePrompts, EnableSkills: defaults.EnableSkills}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
 	}
-	if _, ok := doc["enable_skills"]; !ok {
-		cfg.EnableSkills = true
-	}
+	cfg.EnablePrompts = v.EnablePrompts
+	cfg.EnableSkills = v.EnableSkills
+	return nil
 }

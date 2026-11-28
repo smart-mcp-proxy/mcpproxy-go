@@ -6153,7 +6153,12 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 	// from GET /api/v1/config can be resolved BEFORE anything is typed or
 	// persisted (issue #1148, round 9). UseNumber keeps integers exact through
 	// the round trip instead of degrading them to float64.
-	decoder := json.NewDecoder(r.Body)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		s.writeError(w, r, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var document map[string]interface{}
 	if err := decoder.Decode(&document); err != nil {
@@ -6181,8 +6186,11 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 			s.logger.Warnw("Refused a configuration write carrying an unbindable mask", "error", err)
 			return &configMutationRefusal{status: http.StatusBadRequest, msg: err.Error()}
 		}
-		// An omitted enable_prompts / enable_skills means on, as in the file.
-		config.KeepOmittedDefaultTrueBools(document, resolved)
+		// enable_prompts / enable_skills read as a config file with these
+		// bytes would: a missing or null key is on (the default).
+		if err := config.ApplyDocumentDefaultTrueBools(body, resolved); err != nil {
+			return &configMutationRefusal{status: http.StatusBadRequest, msg: "Invalid JSON payload"}
+		}
 		if err := refuseLockedTelemetryChange(stored, resolved); err != nil {
 			return err
 		}

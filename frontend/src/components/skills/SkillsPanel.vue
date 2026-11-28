@@ -8,9 +8,7 @@
     </div>
 
     <p v-else-if="listing && !listing.enabled" class="text-base-content/70" data-test="skills-empty-disabled">
-      Skills over MCP is turned off. Turn it on in
-      <router-link to="/settings?focus=enable_skills" class="link link-primary" data-test="skills-enable-link">Settings → General → Skills over MCP</router-link>
-      to read and review skills from upstream servers.
+      Skills over MCP is turned off. Set <code>enable_skills</code> to true in the configuration to read and review skills from upstream servers.
     </p>
 
     <template v-else-if="listing">

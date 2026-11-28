@@ -16,6 +16,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 )
 
 // v0.74 and v0.75 wrote "enable_skills": false into the config file on every
@@ -23,8 +24,9 @@ import (
 // the first start of this version on such an install turns them on once and
 // records that in config.db; after that an explicit false is the user's.
 
-// skillsMigrationInstall is a data dir and config file. existing seeds
-// config.db with a record, like an install that has run before.
+// skillsMigrationInstall is a data dir and config file. existing leaves the
+// trace every core start writes (the Spec 080 shutdown marker), like an
+// install whose core has run before.
 func skillsMigrationInstall(t *testing.T, existing bool, doc string) (dataDir, cfgPath string) {
 	t.Helper()
 	dataDir = t.TempDir()
@@ -32,11 +34,22 @@ func skillsMigrationInstall(t *testing.T, existing bool, doc string) (dataDir, c
 	if existing {
 		sm, err := storage.NewManager(dataDir, zap.NewNop().Sugar())
 		require.NoError(t, err)
-		require.NoError(t, sm.SaveScanDefaultNoticeState(storage.ScanDefaultNoticeState{NoticedAt: time.Now().UTC()}))
+		_, err = telemetry.NewPreChurnStore().ArmShutdownMarker(sm.GetDB())
+		require.NoError(t, err)
 		require.NoError(t, sm.Close())
 	}
 	writeSkillsDoc(t, cfgPath, dataDir, doc)
 	return dataDir, cfgPath
+}
+
+// offlineWrite writes to config.db the way an offline CLI command can, without
+// a core start.
+func offlineWrite(t *testing.T, dataDir string) {
+	t.Helper()
+	sm, err := storage.NewManager(dataDir, zap.NewNop().Sugar())
+	require.NoError(t, err)
+	require.NoError(t, sm.SaveScanDefaultNoticeState(storage.ScanDefaultNoticeState{NoticedAt: time.Now().UTC()}))
+	require.NoError(t, sm.Close())
 }
 
 // writeSkillsDoc writes a config file; skills is "", "true" or "false".
@@ -168,9 +181,18 @@ func TestSkillsDefaultMigration_FreshInstallSetsTheMarkerAndFalseSticks(t *testi
 	on, _, _ = startOnce(t, cfgPath2)
 	assert.False(t, on, "a fresh install's own false is never flipped")
 	require.NotNil(t, skillsMarker(t, dataDir2))
+
+	// Also when an offline CLI command wrote to config.db before the first
+	// start: only a core start counts as a previous run.
+	dataDir3, cfgPath3 := skillsMigrationInstall(t, false, "false")
+	offlineWrite(t, dataDir3)
+	on, logs, _ = startOnce(t, cfgPath3)
+	assert.False(t, on, "a new install's false is kept although config.db was not empty")
+	assert.Zero(t, migrationWarnings(logs))
+	require.NotNil(t, skillsMarker(t, dataDir3))
 }
 
-func TestSkillsDefaultMigration_SaveFailureLeavesTheMarkerUnset(t *testing.T) {
+func TestSkillsDefaultMigration_SaveFailureSetsTheMarkerAndNeverRetries(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a directory the test cannot write to")
 	}
@@ -181,11 +203,46 @@ func TestSkillsDefaultMigration_SaveFailureLeavesTheMarkerUnset(t *testing.T) {
 	require.NoError(t, os.Chmod(cfgDir, 0o500)) // the atomic save cannot create its temp file
 	t.Cleanup(func() { _ = os.Chmod(cfgDir, 0o700) })
 
-	on, _, _ := startOnce(t, cfgPath)
+	on, logs, _ := startOnce(t, cfgPath)
 	assert.True(t, on, "on for this run, from memory")
 	present, value := skillsOnDisk(t, cfgPath)
 	assert.True(t, present && !value, "the file still says false")
-	assert.Nil(t, skillsMarker(t, dataDir), "no marker: the next start retries")
+	assert.NotEmpty(t, logs.FilterLevelExact(zapcore.ErrorLevel).FilterMessageSnippet("will be off again on the next start").All(),
+		"an ERROR says the file could not be updated")
+	state := skillsMarker(t, dataDir)
+	require.NotNil(t, state, "the marker is written once the migration was attempted")
+	assert.False(t, state.TurnedOn, "the file was not changed")
+
+	// The next start never retries: the false in the file is the operator's.
+	on, logs, _ = startOnce(t, cfgPath)
+	assert.False(t, on)
+	assert.Zero(t, migrationWarnings(logs))
+}
+
+func TestSkillsDefaultMigration_ChangesOnlyTheOneKeyInTheFile(t *testing.T) {
+	dataDir, cfgPath := skillsMigrationInstall(t, true, "")
+	t.Setenv("MCPX_SKILLS_MIGRATION_DATADIR", dataDir)
+	doc := `{
+  "listen": "127.0.0.1:0",
+  "data_dir": "${env:MCPX_SKILLS_MIGRATION_DATADIR}",
+  "enable_skills": false,
+  "tools_limit": 17
+}`
+	require.NoError(t, os.WriteFile(cfgPath, []byte(doc), 0o600))
+
+	on, _, _ := startOnce(t, cfgPath)
+	assert.True(t, on)
+	raw, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"data_dir": "${env:MCPX_SKILLS_MIGRATION_DATADIR}"`, "the reference is kept, not expanded")
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(raw, &got))
+	assert.Equal(t, map[string]any{
+		"listen":        "127.0.0.1:0",
+		"data_dir":      "${env:MCPX_SKILLS_MIGRATION_DATADIR}",
+		"enable_skills": true,
+		"tools_limit":   float64(17),
+	}, got, "only enable_skills changed; no default was added to the file")
 }
 
 func TestSkillsDefaultMigration_LoadingTheConfigAloneDoesNotMigrate(t *testing.T) {

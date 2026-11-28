@@ -27,6 +27,8 @@ func TestApplyConfig_OmittedDefaultTrueBoolsStayOn(t *testing.T) {
 		{"omitted", `{"listen":"127.0.0.1:8080"}`, true, true},
 		{"explicit false", `{"listen":"127.0.0.1:8080","enable_prompts":false,"enable_skills":false}`, false, false},
 		{"explicit true", `{"listen":"127.0.0.1:8080","enable_prompts":true,"enable_skills":true}`, true, true},
+		{"upper-case false", `{"listen":"127.0.0.1:8080","ENABLE_PROMPTS":false,"ENABLE_SKILLS":false}`, false, false},
+		{"null", `{"listen":"127.0.0.1:8080","enable_prompts":null,"enable_skills":null}`, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			live := config.DefaultConfig()

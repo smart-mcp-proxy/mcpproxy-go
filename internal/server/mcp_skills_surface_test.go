@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"sort"
 	"testing"
 
@@ -88,6 +90,45 @@ func TestSkillTools_OnByDefaultOnEverySurface(t *testing.T) {
 		_, names := listSurface(t, srv, ctx)
 		assert.True(t, hasAll(names, skillTools...), "%s: default config, all three tools: %v", name, names)
 	}
+}
+
+// The three tool definitions the default adds, byte for byte (name,
+// description, input schema, annotations), on the default aggregated surface.
+// Regenerate with MCPPROXY_WRITE_SKILLS_TOOLS_GOLDEN=1.
+func TestSkillTools_DefaultDefinitionsGolden(t *testing.T) {
+	p, _ := newProfilesV3FixtureWithConfig(t, nil)
+	ctx := auth.WithAuthContext(context.Background(), auth.AdminContext())
+	raw, _ := listSurface(t, p.server, ctx)
+	var listed struct {
+		Result struct {
+			Tools []json.RawMessage `json:"tools"`
+		} `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &listed))
+	got := map[string]json.RawMessage{}
+	for _, tool := range listed.Result.Tools {
+		var head struct {
+			Name string `json:"name"`
+		}
+		require.NoError(t, json.Unmarshal(tool, &head))
+		for _, want := range skillTools {
+			if head.Name == want {
+				got[head.Name] = tool
+			}
+		}
+	}
+	require.Len(t, got, len(skillTools))
+	rendered, err := json.MarshalIndent(got, "", "  ")
+	require.NoError(t, err)
+	rendered = append(rendered, '\n')
+	path := filepath.Join("testdata", "skills_default_tools.json")
+	if os.Getenv("MCPPROXY_WRITE_SKILLS_TOOLS_GOLDEN") != "" {
+		require.NoError(t, os.WriteFile(path, rendered, 0o644))
+		t.Skipf("golden written to %s", path)
+	}
+	want, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, string(normalizeGoldenEOL(want)), string(rendered))
 }
 
 func TestSkillTools_FollowTheSwitchOnEverySurface(t *testing.T) {

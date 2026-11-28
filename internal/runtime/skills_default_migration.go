@@ -16,28 +16,36 @@ const skillsDefaultMigrationMessage = `Skills over MCP was turned on once by thi
 const skillsDefaultMigrationAction = "skills_default_migration"
 
 // migrateSkillsDefaultOnce turns enable_skills on, once per installation, for
-// an install whose config holds "enable_skills": false: v0.74 and v0.75
-// wrote that value on every save while skills were off by default, so on an
-// upgraded install it is not a choice anyone made. It runs in runtime.New,
-// before anything reads the setting (the MCP surfaces, the skills catalog),
-// so the first start already has skills on; CLI commands that only load the
-// config or open config.db never get here.
+// an existing install whose config holds "enable_skills": false: v0.74 and
+// v0.75 wrote that value on every save while skills were off by default, so
+// on an upgraded install it is not a choice anyone made. The marker in
+// config.db, not the version that wrote the value, decides: once it is set,
+// an explicit false is never touched again.
 //
-//   - Marker present: nothing (an explicit false is the user's from now on).
-//   - Fresh install (config.db empty at open): set the marker, change
-//     nothing, so a false the operator wrote before the first start sticks.
-//   - enable_skills on (or omitted): set the marker.
-//   - enable_skills false: set it true in memory, save the config file through
-//     config.SaveConfig, then set the marker, log one WARN line and record a
-//     config_change activity row.
+// It runs in runtime.New, before anything reads the setting (the config
+// service, the MCP surfaces, the skills catalog), so the first start already
+// has skills on. CLI commands that only load the config or open config.db
+// never call runtime.New.
 //
-// The file is saved before the marker is written. A crash or a failed marker
-// write after the save leaves the file at true and the marker unset, and the
-// next start only sets the marker. Writing the marker first would turn a crash
-// before the save into a migration that never happens. A failed save keeps
-// skills on in memory for this run (the approval gate is unchanged), logs the
-// error and leaves the marker unset, so the next start tries again.
-func migrateSkillsDefaultOnce(sm *storage.Manager, cfg *config.Config, cfgPath string, logger *zap.Logger) {
+// coreRanBefore reports whether a core has started on this config.db before
+// (the Spec 080 shutdown marker, armed by every runtime.New since v0.47.0 and
+// by nothing else). Without that evidence the install is new: only the marker
+// is written, so a false written before the first start (even when an offline
+// command already wrote to config.db) stays.
+//
+//   - Marker present: nothing.
+//   - New install, or enable_skills on (or omitted): set the marker.
+//   - enable_skills false on an existing install: set it true in memory, write
+//     that one key into the config file (config.SetTopLevelBoolInFile, every
+//     other byte of the file kept), then set the marker, log one WARN line and
+//     record a config_change activity row.
+//
+// The file is written before the marker: a crash between the two leaves the
+// file at true and the next start only records the marker. A failed write
+// keeps skills on in memory for this run, logs an ERROR saying the file was
+// not updated, and still writes the marker: the migration is not retried, so
+// it can never override a false the operator sets later.
+func migrateSkillsDefaultOnce(sm *storage.Manager, cfg *config.Config, cfgPath string, coreRanBefore bool, logger *zap.Logger) {
 	if sm == nil || cfg == nil {
 		return
 	}
@@ -51,23 +59,24 @@ func migrateSkillsDefaultOnce(sm *storage.Manager, cfg *config.Config, cfgPath s
 	}
 	mark := func(turnedOn bool) {
 		if err := sm.SaveSkillsDefaultMigrationState(storage.SkillsDefaultMigrationState{DoneAt: time.Now().UTC(), TurnedOn: turnedOn}); err != nil {
-			logger.Warn("Skills default migration: could not write its marker; it runs again on the next start", zap.Error(err))
+			logger.Warn("Skills default migration: could not write its marker", zap.Error(err))
 		}
 	}
-	if sm.WasEmptyAtOpen() || cfg.EnableSkills {
+	if !coreRanBefore || cfg.EnableSkills {
 		mark(false)
 		return
 	}
 
 	cfg.EnableSkills = true
 	logger.Warn(skillsDefaultMigrationMessage, zap.String("setting", "enable_skills"))
-	if cfgPath == "" {
-		logger.Warn("Skills default migration: no configuration file to save; skills are on for this run and the migration runs again on the next start")
-		return
+	var saveErr error = errNoConfigPath
+	if cfgPath != "" {
+		saveErr = config.SetTopLevelBoolInFile(cfgPath, "enable_skills", true)
 	}
-	if err := config.SaveConfig(cfg, cfgPath); err != nil {
-		logger.Error("Skills default migration: could not save the configuration file; skills are on for this run and the migration runs again on the next start",
-			zap.String("path", cfgPath), zap.Error(err))
+	if saveErr != nil {
+		logger.Error(`Skills default migration: could not update the configuration file; skills are on for this run only and will be off again on the next start unless "enable_skills": true is saved (Settings > General > "Skills over MCP")`,
+			zap.String("path", cfgPath), zap.Error(saveErr))
+		mark(false)
 		return
 	}
 	mark(true)
@@ -87,3 +96,9 @@ func migrateSkillsDefaultOnce(sm *storage.Manager, cfg *config.Config, cfgPath s
 		logger.Warn("Skills default migration: could not record the activity row", zap.Error(err))
 	}
 }
+
+type migrationError string
+
+func (e migrationError) Error() string { return string(e) }
+
+const errNoConfigPath = migrationError("no configuration file path")
