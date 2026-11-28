@@ -91,6 +91,9 @@ const (
 	EventTypeActivityConfigChange EventType = "activity.config_change"
 	// EventTypeActivityPromptGet is emitted when an upstream prompts/get completes (Finding F10).
 	EventTypeActivityPromptGet EventType = "activity.prompt_get.completed"
+	// EventTypeActivityResourceRead is emitted when an aggregated upstream
+	// resources/read completes (Spec 139).
+	EventTypeActivityResourceRead EventType = "activity.resource_read.completed"
 	// EventTypeActivityClientRequest is emitted when an upstream's request to a
 	// client (elicitation, sampling, roots) has been answered (#1964).
 	EventTypeActivityClientRequest EventType = "activity.client_request.completed"

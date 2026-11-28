@@ -374,6 +374,15 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 		merged.ExposePrompts = &v
 	}
 
+	// ExposeResources (Spec 139): same tri-state patch semantics as ExposePrompts.
+	if patch.ExposeResources != nil {
+		v := *patch.ExposeResources
+		if diff != nil && (base.ExposeResources == nil || *base.ExposeResources != v) {
+			diff.Modified["expose_resources"] = FieldChange{Path: "expose_resources", From: base.ExposeResources, To: patch.ExposeResources}
+		}
+		merged.ExposeResources = &v
+	}
+
 	// ExposeSkills: same tri-state patch semantics as ExposePrompts.
 	if patch.ExposeSkills != nil {
 		v := *patch.ExposeSkills
@@ -752,6 +761,10 @@ func CopyServerConfig(src *ServerConfig) *ServerConfig {
 	if src.ExposePrompts != nil {
 		exposePrompts := *src.ExposePrompts
 		dst.ExposePrompts = &exposePrompts
+	}
+	if src.ExposeResources != nil {
+		exposeResources := *src.ExposeResources
+		dst.ExposeResources = &exposeResources
 	}
 	if src.ExposeSkills != nil {
 		exposeSkills := *src.ExposeSkills
