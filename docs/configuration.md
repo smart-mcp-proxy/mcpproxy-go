@@ -759,34 +759,21 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   final answer) under the same `flight`. For a client registered on the fly
   (dynamic client registration), a followed redirect shares one line, and a
   redirect that cannot be followed shows as a `network` failure.
-- `OAuth token save finished`: one line each time a decoded token response is
-  about to be stored, with `result` (`saved`; `superseded` when the stored
-  grant changed after the flight started, by a sign-in, another flight or a
-  sign-out, so this response was dropped; `instance_replaced` when the server
-  was removed or reconfigured meanwhile; `cancelled` when the request's
-  deadline passed before the answer could be stored, which is the flight's
-  30 seconds, or 10 seconds for the first attempt with `refresh_replay_enabled`
-  (only a refresh sent by the connection's OAuth handler can end this way; a
-  refresh that uses the client registration stored with the token, as after a
-  restart, stores an answer that arrives late);
-  `failed` when the database write failed), the `flight` and `trigger` (`0` and
-  `none` for a sign-in) and `refresh_token_changed` (only on `saved`: the stored
-  refresh token was replaced by a different, non-empty one; on a refresh flight
-  that means the provider rotated it). For a `refresh_token` request with
-  `http_status` 200, a save line other than `saved` for the same request (the
-  same flight; with `refresh_replay_enabled`, the same attempt, see below)
-  means the answer was read and then dropped (it may hold only a new access token),
-  and no save line at all means the answer could not be read as a token.
-  Look in the main log for
-  this: once a server instance is replaced, its lines no longer reach that
-  server's own log file.
+- `OAuth token save finished`: written when a token response that was read is
+  stored or dropped, with `result` (`saved`; `superseded` when the stored grant
+  changed after the refresh flight started, by a sign-in, another flight or a
+  sign-out; `instance_replaced` when the server was removed or reconfigured
+  meanwhile; `cancelled` when the request's context ended before the answer
+  could be stored, such as the refresh flight's deadline; `failed` when the
+  database write failed), the `flight` and `trigger` (`0` and `none` for a
+  sign-in) and `refresh_token_changed` (on `saved`: the stored refresh token
+  was replaced by a different, non-empty one). Lines for a server instance that
+  was replaced reach only the main log, not that server's own log file.
 - `OAuth refresh flight finished`: the same `flight` with its `outcome` class.
 
 With `refresh_replay_enabled` a flight can send two token requests; both carry
 the flight's number, and so do its `OAuth refresh attempt finished` and
-`OAuth quick retry skipped` lines. The two attempts run one after the other,
-and each stores its answer before its `OAuth refresh attempt finished` line is
-written, so a save line belongs to the attempt named by the next such line. None of these lines contain URLs, tokens,
+`OAuth quick retry skipped` lines. None of these lines contain URLs, tokens,
 codes or error text.
 
 #### Discovery caching
