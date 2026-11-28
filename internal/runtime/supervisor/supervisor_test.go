@@ -1137,6 +1137,19 @@ func TestToolInfosFromMetadata_ParsesParamsJSON(t *testing.T) {
 	require.Equal(t, []interface{}{"path"}, required)
 }
 
+// Spec 137 (PR-1): the captured listing extras reach StateView, which the
+// REST tool listings read. A tool without extras keeps a nil Listing.
+func TestToolInfosFromMetadata_CarriesListingExtras(t *testing.T) {
+	extras := &config.ToolListingExtras{Title: "Read a file", DeferLoading: true, TaskSupport: "optional"}
+	infos := toolInfosFromMetadata([]*config.ToolMetadata{
+		{Name: "read_file", ServerName: "fs", Listing: extras},
+		{Name: "plain", ServerName: "fs"},
+	})
+	require.Len(t, infos, 2)
+	require.Same(t, extras, infos[0].Listing)
+	require.Nil(t, infos[1].Listing)
+}
+
 // TestToolInfosFromMetadata_EmptyAndMalformed asserts we never fabricate a
 // placeholder schema: an absent or unparsable ParamsJSON leaves InputSchema
 // nil so the field is omitted downstream rather than reported as an empty
