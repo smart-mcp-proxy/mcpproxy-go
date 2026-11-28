@@ -783,7 +783,9 @@ file, so a rejection seen by the provider can be matched to one client attempt:
 
 With `refresh_replay_enabled` a flight can send two token requests; both carry
 the flight's number, and so do its `OAuth refresh attempt finished` and
-`OAuth quick retry skipped` lines. None of these lines contain URLs, tokens,
+`OAuth quick retry skipped` lines. The two requests run one after the other,
+so a save line belongs to the request line just before it, whose `attempt`
+the next `OAuth refresh attempt finished` line names. None of these lines contain URLs, tokens,
 codes or error text.
 
 #### Discovery caching
