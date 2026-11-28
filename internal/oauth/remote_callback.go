@@ -11,11 +11,12 @@ import (
 
 // configureRemoteCallback retains the loopback listener for local callers, but
 // makes the same single-use state dispatcher reachable from the main HTTP mux.
-// A config reload must not move a callback while a sign-in is waiting for it.
+// A config reload must not move a callback while a sign-in is waiting for it,
+// including one that has reserved its state and is still building its URL.
 func (c *CallbackServer) configureRemoteCallback(callbackURL string) error {
 	c.waitersMu.Lock()
 	defer c.waitersMu.Unlock()
-	if c.remoteCallbackURL != callbackURL && len(c.waiters) > 0 {
+	if c.remoteCallbackURL != callbackURL && len(c.waiters)+len(c.reserved) > 0 {
 		return fmt.Errorf("cannot change oauth.callback_base_url while a sign-in is waiting; finish or cancel that sign-in first")
 	}
 	c.remoteCallbackURL = callbackURL
