@@ -175,6 +175,10 @@ func TestRegistry_Parse(t *testing.T) {
 	assert.Equal(t, 0, r.Dispatch(logNote("info", noData)), "no data")
 	assert.Equal(t, 0, r.Dispatch(logNote("info", strings.Repeat("x", MaxRawDataBytes+1))), "too long")
 	assert.Equal(t, 0, r.Dispatch(logNote("info", map[string]any{"k": strings.Repeat("x", MaxRawDataBytes)})), "too long as JSON")
+	// Small by the size estimate, but escaping makes the encoding too long.
+	escaped := []any{strings.Repeat("<", 700)}
+	require.True(t, fitsJSON(escaped, MaxRawDataBytes))
+	assert.Equal(t, 0, r.Dispatch(logNote("info", escaped)), "too long once encoded")
 	n := logNote("info", "x")
 	n.Params.AdditionalFields["level"] = 3
 	assert.Equal(t, 0, r.Dispatch(n), "level not a string")

@@ -67,6 +67,30 @@ func newLogUpstream(t *testing.T, name string) string {
 			time.Sleep(300 * time.Millisecond)
 			return mcp.NewToolResultText("done"), nil
 		})
+	// "shout": the first call waits for a second; the second, with both in
+	// flight, logs one "<name> shout" at error, then both return.
+	var shoutMu sync.Mutex
+	shoutN := 0
+	both := make(chan struct{})
+	srv.AddTool(mcp.Tool{Name: "shout", Description: "Logs once with two calls in flight", InputSchema: schema},
+		func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			shoutMu.Lock()
+			shoutN++
+			second := shoutN == 2
+			shoutMu.Unlock()
+			if second {
+				send(ctx, "error", name+" shout")
+				close(both)
+			} else {
+				select {
+				case <-both:
+				case <-time.After(10 * time.Second):
+					return mcp.NewToolResultError("no second call"), nil
+				}
+			}
+			time.Sleep(200 * time.Millisecond)
+			return mcp.NewToolResultText("done"), nil
+		})
 	hs := httptest.NewServer(mcpserver.NewStreamableHTTPServer(srv))
 	t.Cleanup(func() { closeHTTPFixture(hs) })
 	return hs.URL
@@ -254,6 +278,20 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		}
 		assert.True(t, levelsOf(gotA)["info"], "a, at debug, gets info: %v", gotA)
 		assert.Equal(t, map[any]bool{"error": true}, levelsOf(gotB), "b, at the default, gets error only: %v", gotB)
+	})
+
+	t.Run("one message reaches every session calling the server, once each", func(t *testing.T) {
+		ca, _, la := env.logClient("/mcp", nil)
+		cb, _, lb := env.logClient("/mcp/s/slow", nil)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); logCall(t, ca, "call_tool_read", logWrapperArgs("slow", "shout", "")) }()
+		go func() { defer wg.Done(); logCall(t, cb, "shout", nil) }()
+		wg.Wait()
+		time.Sleep(100 * time.Millisecond)
+		want := []map[string]any{{"level": "error", "logger": "slow", "data": "slow shout"}}
+		assert.Equal(t, want, la.take(), "the session whose call did not log")
+		assert.Equal(t, want, lb.take())
 	})
 
 	// Last: it spends the connection's budget.
