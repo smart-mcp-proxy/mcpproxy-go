@@ -22,12 +22,21 @@ No new persistent buckets. In-memory state lives in `MCPProxyServer`; one new ac
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `owners` | `map[proxiedURI]server` | Registered resources. |
-| `templateOwners` | `map[proxiedPattern]server` | Registered templates. |
-| `withheld` | `map[server]set[originalURI]` | Dropped by the metadata scan; a template read of one of these is refused. |
+| `exact` | `map[server]set[originalURI]` | Registered exact resources. |
+| `templateServers` | `set[server]` | Servers whose templates are registered (both listings complete). |
+| `withheld` | `map[server]set[originalURI]` | Dropped by the metadata scan; any read of one of these is refused. |
+| `withheldTemplates` | `map[server][]URITemplate` | Templates dropped by the scan; any address one matches is refused. |
 | `fingerprint` | string | PR-2: hash of the sorted proxied set, to notify only on change. |
 
-Published under one mutex before the SDK `SetResources` / `SetResourceTemplates` calls, so filter and handlers read one generation.
+Published under one mutex before the SDK `SetResources` / `SetResourceTemplates` calls; every list and read (a handler of an earlier generation included) is checked against the generation published when it runs.
+
+## ResourceInventory (manager output, one method)
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `Resources` / `Templates` | `[]ServerResource` / `[]ServerResourceTemplate` | Kept entries. |
+| `Complete` | `set[server]` | Listing whole: no failure, no page/item/byte limit, no total cap. |
+| `Listed` | `set[server]` | Listing succeeded, complete or not. |
 
 ## Activity row `resource_read`
 
