@@ -160,48 +160,59 @@ func TestLimits(t *testing.T) {
 }
 
 // end() waits for a send in progress, and once it returns the sink is never
-// called again; a call that times out while another session is being sent to
-// is skipped.
+// called again. A call that ends or times out while an earlier session is
+// being sent to is skipped. Sends go out in call order.
 func TestRegistry_EndDuringDispatch(t *testing.T) {
-	var r Registry
-	entered, release := make(chan struct{}), make(chan struct{})
-	var ended atomic.Bool
-	blocking := &Sink{Key: "a", Send: func(mcp.LoggingLevel, string) bool {
-		if ended.Load() {
-			t.Error("sent after end returned")
-		}
-		close(entered)
-		<-release
-		return true
-	}}
-	endA := r.Begin(WithSink(context.Background(), blocking))
-	rec := &recorder{}
-	ctxB, cancelB := context.WithCancel(WithSink(context.Background(), rec.sink("b")))
-	endB := r.Begin(ctxB)
-	defer endB()
+	for _, how := range []string{"end", "timeout"} {
+		t.Run(how, func(t *testing.T) {
+			var r Registry
+			entered, release := make(chan struct{}), make(chan struct{})
+			var endedA, stoppedB atomic.Bool
+			blocking := &Sink{Key: "a", Send: func(mcp.LoggingLevel, string) bool {
+				if endedA.Load() {
+					t.Error("a: sent after end returned")
+				}
+				close(entered)
+				<-release
+				return true
+			}}
+			endA := r.Begin(WithSink(context.Background(), blocking))
+			ctxB, cancelB := context.WithCancel(WithSink(context.Background(), &Sink{Key: "b", Send: func(mcp.LoggingLevel, string) bool {
+				if stoppedB.Load() {
+					t.Error("b: sent after its call ended")
+				}
+				return true
+			}}))
+			defer cancelB()
+			endB := r.Begin(ctxB)
+			defer endB()
 
-	// The send order is random: b gets the message only if it came first.
-	done := make(chan int)
-	go func() { done <- r.Dispatch(logNote("error", "x")) }()
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("sink a never entered")
+			done := make(chan int)
+			go func() { done <- r.Dispatch(logNote("error", "x")) }()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("sink a never entered")
+			}
+			if how == "end" {
+				endB()
+			} else {
+				cancelB()
+			}
+			stoppedB.Store(true)
+			endReturned := make(chan struct{})
+			go func() { endA(); endedA.Store(true); close(endReturned) }()
+			select {
+			case <-endReturned:
+				t.Fatal("end returned while its sink was sending")
+			case <-time.After(50 * time.Millisecond):
+			}
+			close(release)
+			<-endReturned
+			assert.Equal(t, 1, <-done, "a only")
+			assert.Equal(t, 0, r.Dispatch(logNote("error", "late")))
+		})
 	}
-	cancelB() // b times out while a is being sent to: if not sent yet, skipped
-	endReturned := make(chan struct{})
-	go func() { endA(); ended.Store(true); close(endReturned) }()
-	select {
-	case <-endReturned:
-		t.Fatal("end returned while its sink was sending")
-	case <-time.After(50 * time.Millisecond):
-	}
-	close(release)
-	<-endReturned
-	n := <-done
-	got := rec.take()
-	assert.Equal(t, n, 1+len(got))
-	assert.Equal(t, 0, r.Dispatch(logNote("error", "late")))
 }
 
 // The rate limit is per upstream connection: a burst, then RatePerSecond.

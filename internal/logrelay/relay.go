@@ -15,6 +15,7 @@ package logrelay
 import (
 	"context"
 	"encoding/json"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -123,12 +124,14 @@ type Registry struct {
 	calls  map[*call]struct{}
 	tokens float64
 	refill time.Time // when tokens was last topped up; zero: never
+	seq    uint64    // registration order, so sends go out in call order
 
 	now func() time.Time // tests
 }
 
 type call struct {
 	mu     sync.Mutex // held while the sink sends; close waits for it
+	seq    uint64
 	sink   *Sink
 	done   <-chan struct{}
 	closed atomic.Bool // set under mu
@@ -165,6 +168,8 @@ func (r *Registry) Begin(ctx context.Context) (end func()) {
 	}
 	c := &call{sink: sink, done: ctx.Done()}
 	r.mu.Lock()
+	r.seq++
+	c.seq = r.seq
 	if r.calls == nil {
 		r.calls = make(map[*call]struct{})
 	}
@@ -210,22 +215,38 @@ func (r *Registry) Len() int {
 // A message with an unknown level, without data, or with data longer than
 // MaxRawDataBytes is dropped, as is one past the connection's rate budget.
 func (r *Registry) Dispatch(n mcp.JSONRPCNotification) int {
-	level, data, ok := parse(n.Params.AdditionalFields)
-	if !ok {
-		return 0
-	}
-
+	// The recipients are the calls in flight when the message arrived: the
+	// snapshot comes before any work on the message, so a call that starts
+	// later, or on the next connection after a Clear, never gets it.
 	// Lock order is r.mu then c.mu; nothing takes them the other way round.
 	r.mu.Lock()
 	var recipients []*call
 	for c := range r.calls {
-		// An ended call that end() has not removed yet is no recipient, so
-		// it uses up no budget.
 		if c.live() {
 			recipients = append(recipients, c)
 		}
 	}
-	if len(recipients) == 0 || !r.takeLocked() {
+	r.mu.Unlock()
+	if len(recipients) == 0 {
+		return 0
+	}
+	sort.Slice(recipients, func(i, j int) bool { return recipients[i].seq < recipients[j].seq })
+
+	level, data, ok := parse(n.Params.AdditionalFields)
+	if !ok {
+		return 0
+	}
+	// A call that ended meanwhile is no recipient, so a message nobody can
+	// receive any more uses up no budget.
+	r.mu.Lock()
+	anyLive := false
+	for _, c := range recipients {
+		if c.live() {
+			anyLive = true
+			break
+		}
+	}
+	if !anyLive || !r.takeLocked() {
 		r.mu.Unlock()
 		return 0
 	}
