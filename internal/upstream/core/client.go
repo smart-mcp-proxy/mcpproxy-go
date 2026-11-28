@@ -49,6 +49,9 @@ type Client struct {
 	// connection was created even after a config hot-reload. Updated via
 	// SetExposePrompts, mirroring managed.Client's cfg pointer swap.
 	exposePrompts atomic.Pointer[bool]
+	// exposeResources mirrors config.ExposeResources (Spec 139), pushed with
+	// SetExposeResources like exposePrompts.
+	exposeResources atomic.Pointer[bool]
 	// exposeSkills is the live per-server expose_skills value (Spec 125),
 	// pushed with SetExposeSkills like exposePrompts.
 	exposeSkills atomic.Pointer[bool]
@@ -321,6 +324,7 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 		),
 	}
 	c.exposePrompts.Store(resolvedServerConfig.ExposePrompts)
+	c.exposeResources.Store(resolvedServerConfig.ExposeResources)
 	c.exposeSkills.Store(resolvedServerConfig.ExposeSkills)
 	c.retryAfter.Store(proxytransport.NewRetryAfterRecorder())
 	g := dialgate.New()
@@ -1152,6 +1156,12 @@ func rfc6749CodeIn(body string) string {
 // GetConfig returns the server configuration
 func (c *Client) GetConfig() *config.ServerConfig {
 	return c.config
+}
+
+// SetExposeResources updates the ExposeResources override (Spec 139) without
+// a reconnect, like SetExposePrompts.
+func (c *Client) SetExposeResources(exposeResources *bool) {
+	c.exposeResources.Store(exposeResources)
 }
 
 // SetExposePrompts updates the ExposePrompts override without requiring a

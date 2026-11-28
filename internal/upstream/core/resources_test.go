@@ -1,0 +1,153 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
+	servertest "github.com/mark3labs/mcp-go/server/servertest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
+)
+
+type resourceFixture struct {
+	resources int
+	templates int
+	pageSize  int
+	bigText   int // bytes of the text served by big://x
+	listCalls atomic.Int32
+	noCap     bool
+}
+
+func (f *resourceFixture) server(t *testing.T) *mcpserver.MCPServer {
+	t.Helper()
+	opts := []mcpserver.ServerOption{mcpserver.WithToolCapabilities(true)}
+	if !f.noCap {
+		opts = append(opts, mcpserver.WithResourceCapabilities(false, false))
+	}
+	if f.pageSize > 0 {
+		opts = append(opts, mcpserver.WithPaginationLimit(f.pageSize))
+	}
+	hooks := &mcpserver.Hooks{}
+	hooks.AddBeforeListResources(func(context.Context, any, *mcp.ListResourcesRequest) { f.listCalls.Add(1) })
+	opts = append(opts, mcpserver.WithHooks(hooks))
+	srv := mcpserver.NewMCPServer("res-upstream", "0.0.1", opts...)
+	if f.noCap {
+		return srv
+	}
+	for i := 0; i < f.resources; i++ {
+		uri := fmt.Sprintf("file:///r%04d.txt", i)
+		srv.AddResource(mcp.NewResource(uri, fmt.Sprintf("r%04d", i), mcp.WithMIMEType("text/plain")),
+			func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+				return []mcp.ResourceContents{mcp.TextResourceContents{URI: req.Params.URI, MIMEType: "text/plain", Text: "body of " + req.Params.URI}}, nil
+			})
+	}
+	for i := 0; i < f.templates; i++ {
+		srv.AddResourceTemplate(mcp.NewResourceTemplate(fmt.Sprintf("tmpl%d:///{name}", i), fmt.Sprintf("t%d", i)),
+			func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+				return []mcp.ResourceContents{mcp.TextResourceContents{URI: req.Params.URI, Text: "t"}}, nil
+			})
+	}
+	if f.bigText > 0 {
+		srv.AddResource(mcp.NewResource("big://x", "big"),
+			func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+				return []mcp.ResourceContents{mcp.TextResourceContents{URI: req.Params.URI, Text: strings.Repeat("a", f.bigText)}}, nil
+			})
+	}
+	return srv
+}
+
+func connectResourceClient(t *testing.T, f *resourceFixture, expose *bool) *Client {
+	t.Helper()
+	disableOAuthForTest(t)
+	ts := servertest.NewTestStreamableHTTPServer(f.server(t))
+	t.Cleanup(func() { closeHTTPFixture(ts) })
+	cfg := &config.ServerConfig{Name: "res", Protocol: "streamable-http", URL: ts.URL, Enabled: true, ExposeResources: expose}
+	c, err := NewClient("res-client", cfg, zap.NewNop(), nil, nil, nil, secret.NewTestWildcardResolver())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, c.Connect(ctx))
+	t.Cleanup(func() { _ = c.Disconnect() })
+	return c
+}
+
+func TestClient_ListResources_AllPages(t *testing.T) {
+	f := &resourceFixture{resources: 25, templates: 3, pageSize: 10}
+	c := connectResourceClient(t, f, nil)
+	res, err := c.ListResources(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, res, 25)
+	tmpl, err := c.ListResourceTemplates(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, tmpl, 3)
+}
+
+func TestClient_ListResources_ItemCap(t *testing.T) {
+	f := &resourceFixture{resources: MaxResourcesPerServer + 100, pageSize: 50}
+	c := connectResourceClient(t, f, nil)
+	res, err := c.ListResources(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, res, MaxResourcesPerServer)
+}
+
+func TestClient_ListResources_PageCap(t *testing.T) {
+	f := &resourceFixture{resources: maxListResourcePages + 10, pageSize: 1}
+	c := connectResourceClient(t, f, nil)
+	res, err := c.ListResources(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, res, maxListResourcePages)
+	assert.EqualValues(t, maxListResourcePages, f.listCalls.Load())
+}
+
+func TestClient_ListResources_NoCapabilityOrOptedOut(t *testing.T) {
+	f := &resourceFixture{noCap: true}
+	c := connectResourceClient(t, f, nil)
+	res, err := c.ListResources(context.Background())
+	require.NoError(t, err)
+	assert.Nil(t, res)
+	assert.Zero(t, f.listCalls.Load())
+
+	off := false
+	f2 := &resourceFixture{resources: 2}
+	c2 := connectResourceClient(t, f2, &off)
+	res, err = c2.ListResources(context.Background())
+	require.NoError(t, err)
+	assert.Nil(t, res)
+	tmpl, err := c2.ListResourceTemplates(context.Background())
+	require.NoError(t, err)
+	assert.Nil(t, tmpl)
+	assert.Zero(t, f2.listCalls.Load())
+	_, err = c2.ReadResource(context.Background(), "file:///r0000.txt")
+	require.Error(t, err)
+}
+
+func TestClient_ReadResource(t *testing.T) {
+	f := &resourceFixture{resources: 1}
+	c := connectResourceClient(t, f, nil)
+	res, err := c.ReadResource(context.Background(), "file:///r0000.txt")
+	require.NoError(t, err)
+	require.Len(t, res.Contents, 1)
+	txt, ok := res.Contents[0].(mcp.TextResourceContents)
+	require.True(t, ok)
+	assert.Equal(t, "body of file:///r0000.txt", txt.Text)
+}
+
+func TestClient_ReadResource_TooLarge(t *testing.T) {
+	f := &resourceFixture{bigText: MaxResourceResponseBytes + 1024}
+	c := connectResourceClient(t, f, nil)
+	_, err := c.ReadResource(context.Background(), "big://x")
+	require.Error(t, err)
+	var tooLarge *ResourceTooLargeError
+	assert.True(t, errors.As(err, &tooLarge), "got %v", err)
+}

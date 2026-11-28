@@ -1033,6 +1033,7 @@ func (mc *Client) SetConfig(config *config.ServerConfig) {
 func (mc *Client) applyConfigSideEffects(config *config.ServerConfig) {
 	if mc.coreClient != nil && config != nil {
 		mc.coreClient.SetExposePrompts(config.ExposePrompts)
+		mc.coreClient.SetExposeResources(config.ExposeResources)
 		mc.coreClient.SetExposeSkills(config.ExposeSkills)
 	}
 	mc.warnForwardHeaders()

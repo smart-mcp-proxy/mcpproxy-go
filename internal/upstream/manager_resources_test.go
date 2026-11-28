@@ -1,0 +1,117 @@
+package upstream
+
+import (
+	"context"
+	"fmt"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
+	servertest "github.com/mark3labs/mcp-go/server/servertest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+)
+
+func newTestResourceUpstream(t *testing.T, label string, n int) *mcpserver.MCPServer {
+	t.Helper()
+	srv := mcpserver.NewMCPServer("res-"+label, "0.0.1",
+		mcpserver.WithToolCapabilities(true), mcpserver.WithResourceCapabilities(false, false))
+	for i := 0; i < n; i++ {
+		srv.AddResource(mcp.NewResource(fmt.Sprintf("file:///doc%d.md", i), fmt.Sprintf("doc%d", i)),
+			func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+				return []mcp.ResourceContents{mcp.TextResourceContents{URI: req.Params.URI, Text: label + ":" + req.Params.URI}}, nil
+			})
+	}
+	srv.AddResourceTemplate(mcp.NewResourceTemplate("file:///{name}", "files"),
+		func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+			return []mcp.ResourceContents{mcp.TextResourceContents{URI: req.Params.URI, Text: label + ":" + req.Params.URI}}, nil
+		})
+	return srv
+}
+
+func addConnectedResourceServer(t *testing.T, m *Manager, id string, cfg *config.ServerConfig, n int) *httptest.Server {
+	t.Helper()
+	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
+	ts := servertest.NewTestStreamableHTTPServer(newTestResourceUpstream(t, cfg.Name, n))
+	t.Cleanup(func() { closeHTTPFixture(ts) })
+	cfg.Protocol = "streamable-http"
+	cfg.URL = ts.URL
+	require.NoError(t, m.AddServerConfig(id, cfg))
+	c, ok := m.GetClient(id)
+	require.True(t, ok)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, c.Connect(ctx))
+	return ts
+}
+
+func TestManager_ListResources_AggregatesEligibleServers(t *testing.T) {
+	m := newTestManager(t)
+	addConnectedResourceServer(t, m, "a", &config.ServerConfig{Name: "alpha", Enabled: true}, 2)
+	addConnectedResourceServer(t, m, "b", &config.ServerConfig{Name: "beta", Enabled: true}, 2)
+	addConnectedResourceServer(t, m, "q", &config.ServerConfig{Name: "quar", Enabled: true, Quarantined: true}, 2)
+	// A disabled server is never connected; give it a config only.
+	require.NoError(t, m.AddServerConfig("d", &config.ServerConfig{Name: "off", Enabled: false, Protocol: "stdio", Command: "true"}))
+
+	res, err := m.ListResources(context.Background())
+	require.NoError(t, err)
+	byServer := map[string]int{}
+	for _, r := range res {
+		byServer[r.Server]++
+	}
+	assert.Equal(t, map[string]int{"alpha": 2, "beta": 2}, byServer)
+
+	tmpl, err := m.ListResourceTemplates(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, tmpl, 2)
+	for _, tt := range tmpl {
+		assert.Equal(t, "file:///{name}", tt.Template.URITemplate.Raw())
+	}
+}
+
+func TestManager_ListResources_TotalCap(t *testing.T) {
+	m := newTestManager(t)
+	old := maxAggregatedResources
+	maxAggregatedResources = 3
+	t.Cleanup(func() { maxAggregatedResources = old })
+	addConnectedResourceServer(t, m, "a", &config.ServerConfig{Name: "alpha", Enabled: true}, 2)
+	addConnectedResourceServer(t, m, "b", &config.ServerConfig{Name: "beta", Enabled: true}, 2)
+	res, err := m.ListResources(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, res, 3)
+}
+
+func TestManager_ReadResource(t *testing.T) {
+	m := newTestManager(t)
+	addConnectedResourceServer(t, m, "a", &config.ServerConfig{Name: "alpha", Enabled: true}, 1)
+	addConnectedResourceServer(t, m, "b", &config.ServerConfig{Name: "beta", Enabled: true}, 1)
+
+	res, err := m.ReadResource(context.Background(), "beta", "file:///doc0.md")
+	require.NoError(t, err)
+	require.Len(t, res.Contents, 1)
+	assert.Equal(t, "beta:file:///doc0.md", res.Contents[0].(mcp.TextResourceContents).Text)
+
+	_, err = m.ReadResource(context.Background(), "nobody", "file:///doc0.md")
+	require.Error(t, err)
+}
+
+func TestManager_ReadResource_RefusesQuarantinedAndDisabled(t *testing.T) {
+	m := newTestManager(t)
+	addConnectedResourceServer(t, m, "q", &config.ServerConfig{Name: "quar", Enabled: true, Quarantined: true}, 1)
+	_, err := m.ReadResource(context.Background(), "quar", "file:///doc0.md")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "quarantined")
+
+	addConnectedResourceServer(t, m, "d", &config.ServerConfig{Name: "dis", Enabled: true}, 1)
+	c, _ := m.GetClient("d")
+	cfg := *c.GetConfig()
+	cfg.Enabled = false
+	c.SetConfig(&cfg)
+	_, err = m.ReadResource(context.Background(), "dis", "file:///doc0.md")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "disabled")
+}
