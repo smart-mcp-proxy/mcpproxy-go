@@ -345,6 +345,27 @@ func TestRegistry_RateLimit(t *testing.T) {
 		}
 	}
 	assert.Equal(t, RatePerSecond, delivered)
+	rec.take()
+
+	// Fractions of a token add up: every 50 ms, one message in two goes out.
+	delivered = 0
+	for i := 0; i < 20; i++ {
+		now = now.Add(50 * time.Millisecond)
+		if r.Dispatch(logNote("info", "x")) > 0 {
+			delivered++
+		}
+	}
+	assert.Equal(t, 10, delivered)
+
+	// A long idle refills only the burst.
+	now = now.Add(time.Minute)
+	delivered = 0
+	for i := 0; i < 3*Burst; i++ {
+		if r.Dispatch(logNote("info", "x")) > 0 {
+			delivered++
+		}
+	}
+	assert.Equal(t, Burst, delivered)
 }
 
 // Malformed messages use the budget too: the limit is taken before any work

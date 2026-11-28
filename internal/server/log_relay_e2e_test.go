@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,8 +44,11 @@ func newLogUpstream(t *testing.T, name string) string {
 			"level": level, "logger": "inner", "data": data,
 		})
 	}
+	var working atomic.Int32 // "work" calls in the upstream
 	srv.AddTool(mcp.Tool{Name: "work", Description: "Does slow work and logs", InputSchema: schema},
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			working.Add(1)
+			defer working.Add(-1)
 			who, _ := req.GetArguments()["who"].(string)
 			ms, _ := req.GetArguments()["ms"].(float64)
 			if ms == 0 {
@@ -91,12 +95,15 @@ func newLogUpstream(t *testing.T, name string) string {
 			time.Sleep(200 * time.Millisecond)
 			return mcp.NewToolResultText("done"), nil
 		})
-	// "later": returns at once; 300 ms later the upstream logs "<name> later"
-	// at error to every session, outside any request.
+	// "later": returns at once; once a "work" call is in the upstream, the
+	// upstream logs "<name> later" at error to every session, outside any
+	// request.
 	srv.AddTool(mcp.Tool{Name: "later", Description: "Logs after it returns", InputSchema: schema},
 		func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			go func() {
-				time.Sleep(300 * time.Millisecond)
+				for deadline := time.Now().Add(10 * time.Second); working.Load() == 0 && time.Now().Before(deadline); {
+					time.Sleep(5 * time.Millisecond)
+				}
 				srv.SendNotificationToAllClients(string(mcp.MethodNotificationMessage), map[string]any{
 					"level": "error", "logger": "inner", "data": name + " later",
 				})
