@@ -320,18 +320,56 @@ func iconSrcReason(src string) (dataType, reason string) {
 	if len(src) > MaxHTTPSIconSrcBytes {
 		return "", ReasonTooLong
 	}
-	if u.Opaque != "" || u.Hostname() == "" || u.User != nil {
+	if u.Opaque != "" || u.User != nil || !validIconAuthority(u) {
 		return "", ReasonScheme
 	}
-	// net/url does not validate a bracketed authority: it must be an IPv6
-	// literal, and a zone (link-local interface) is not a usable icon host.
+	return "", ""
+}
+
+// validIconAuthority is a positive rule for the https authority, because
+// net/url accepts malformed ones (an unbracketed IPv6 address parses as host
+// plus port, a bracketed host is not checked): the host is either an ASCII
+// host name (letters, digits, '-', '.', '_'; an IDN must be in punycode) or a
+// bracketed IPv6 literal without a zone, and the port, when present, is
+// 1-65535.
+func validIconAuthority(u *url.URL) bool {
+	host := u.Hostname()
+	if host == "" {
+		return false
+	}
 	if strings.HasPrefix(u.Host, "[") {
-		addr, err := netip.ParseAddr(u.Hostname())
+		addr, err := netip.ParseAddr(host)
 		if err != nil || !addr.Is6() || addr.Zone() != "" {
-			return "", ReasonScheme
+			return false
+		}
+	} else {
+		for i := 0; i < len(host); i++ {
+			c := host[i]
+			switch {
+			case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '.', c == '_':
+			default:
+				return false
+			}
 		}
 	}
-	return "", ""
+	if port := u.Port(); port != "" {
+		if len(port) > 5 || port[0] == '0' {
+			return false
+		}
+		n := 0
+		for i := 0; i < len(port); i++ {
+			if port[i] < '0' || port[i] > '9' {
+				return false
+			}
+			n = n*10 + int(port[i]-'0')
+		}
+		if n < 1 || n > 65535 {
+			return false
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return false // "host:" with an empty port
+	}
+	return true
 }
 
 func dataURIReason(src string) (string, string) {
