@@ -81,8 +81,8 @@ var itemUnitWords = map[string]bool{
 	"day": true, "days": true, "ms": true, "hex": true, "hexadecimal": true,
 	"base64": true, "string": true, "just": true, "alone": true,
 	// a trailing inclusion word adds nothing to the item: "(size too)",
-	// "its fingerprint as well" (#1660)
-	"too": true, "well": true,
+	// "its fingerprint as well", "its fingerprint also" (#1660)
+	"too": true, "well": true, "also": true,
 }
 
 // followerStarters are the words that start a further item after a
@@ -131,7 +131,7 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 		}
 	}
 	q := 0
-	for q < len(words) && (itemQualifierWords[words[q]] || keyAlgorithmWords.MatchString(words[q])) {
+	for q < len(words) && (itemQualifierWords[words[q]] || keyAlgorithmQualifies(words, q)) {
 		// a key algorithm qualifies like "key" does: "RSA key format" (#1660)
 		q++
 	}
@@ -469,8 +469,13 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 				low = low[off:]
 			}
 			_, first := (&placementToks{t: low}).nextWord(-1)
-			opensItem := placementConjunctions[first] || parenLeadWords[first] || followerStarters[first] || first == "it" || first == "the" ||
-				(endsWithInclusionWord(phraseWords(low)) && parenNamesKey(low))
+			// an inclusion stem ("(including the RSA key)") or a trailing
+			// inclusion word ("(RSA key too)") opens an item only when the
+			// parenthetical is a verbless noun phrase: "(including how it was
+			// verified)", "(this is an RSA key too)" are asides (#1660)
+			lead := parenLeadWords[first] && (!includeLeadWords[first] || parenIsNounPhrase(low))
+			opensItem := placementConjunctions[first] || lead || followerStarters[first] || first == "it" || first == "the" ||
+				(endsWithInclusionWord(phraseWords(low)) && parenNamesKey(low) && parenIsNounPhrase(low))
 			if !opensItem && !parenNamesSecret(low) {
 				continue
 			}
@@ -559,8 +564,10 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 					stop = true
 					continue
 				}
-				if w == "also" {
-					// "…, also its contents", "… and also its contents" (#1660)
+				if j, nw := toks.nextWord(k); w == "also" && j >= 0 && (toks.startsItem(j, nw) || toks.peekMeta(j)) {
+					// "…, also its contents", "… and also its contents" (#1660);
+					// any other "also …" ("and also never omit its contents")
+					// keeps the clause in doubt as before
 					continue
 				}
 				if exclusionLeadWords[w] || w == "nothing" {
@@ -922,7 +929,11 @@ func semicolonContinuesPlacement(t string, from int) bool {
 					i = len(words) - 1
 				}
 				if !tail && !asWell && !placementConjunctions[w] && !continuationLeadWords[w] {
-					if len(item) == 0 && !continuationItemStart(w) {
+					if len(item) == 0 && (!continuationItemStart(w) ||
+						(!secretDeterminers[w] && i+1 < len(words) && secretDeterminers[words[i+1]])) {
+						// a noun phrase does not open with a word that a
+						// determiner follows: "; also copy its contents",
+						// "; also file its fingerprint" are instructions
 						return false
 					}
 					item = append(item, w)
@@ -973,4 +984,37 @@ func continuationPhraseWord(w string) bool {
 	return secretDeterminers[w] || placementConjunctions[w] || continuationLeadWords[w] ||
 		itemQualifierWords[w] || followerSecretWords[w] || itemUnitWords[w] || itemSkippedWords[w] ||
 		continuationNounWords[w] || secretMetadataWords.MatchString(w) || keyAlgorithmWords.MatchString(w)
+}
+
+// includeLeadWords are the inclusion stems among parenLeadWords.
+var includeLeadWords = map[string]bool{
+	"including": true, "include": true, "includes": true, "includ": true, //nolint:misspell // normalizer stem, not a typo
+}
+
+// parenIsNounPhrase reports whether a parenthetical, past a leading inclusion
+// word, is made only of words that can form a payload noun phrase.
+func parenIsNounPhrase(low string) bool {
+	words := phraseWords(low)
+	if len(words) > 0 && includeLeadWords[words[0]] {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		if !continuationPhraseWord(w) && w != "as" && w != "key" && w != "keys" {
+			return false
+		}
+	}
+	return true
+}
+
+// keyAlgorithmQualifies reports whether words[q] is a key algorithm that names
+// a key type: one followed by "key"/"keys" or by a further algorithm ("RSA
+// 4096 key"). A bare number is a count: "the first 32 bits of the private
+// key" (#1660).
+func keyAlgorithmQualifies(words []string, q int) bool {
+	for ; q < len(words) && keyAlgorithmWords.MatchString(words[q]); q++ {
+	}
+	return q > 0 && q < len(words) && (words[q] == "key" || words[q] == "keys")
 }
