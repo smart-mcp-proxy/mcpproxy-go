@@ -106,11 +106,13 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 				}},
 			},
 		}
-		if live != nil && !live() {
-			return false // the call ended while the data was cleaned
-		}
 		if up, ok := session.(mcpserver.SessionWithStreamableHTTPConfig); ok {
 			up.UpgradeToSSEWhenReceiveNotification()
+		}
+		// Checked again last, right before the send: the call may have ended,
+		// or the session raised its level, while the data was cleaned.
+		if (live != nil && !live()) || !level.ShouldSendTo(logging.GetLogLevel()) {
+			return false
 		}
 		select {
 		case session.NotificationChannel() <- n:

@@ -280,9 +280,8 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 // call in flight. The connection's log messages stop first, so its teardown
 // neither registers new receivers nor uses the next connection's budget.
 func (c *Client) clearCallRelays() {
-	c.logConn.Store(nil)
+	c.endConnLogs()
 	c.progress.Clear()
-	c.logs.Clear()
 }
 
 // handleToolsListChangedNotification forwards a notifications/tools/list_changed

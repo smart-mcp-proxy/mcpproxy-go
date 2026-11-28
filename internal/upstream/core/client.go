@@ -19,7 +19,6 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/hash"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logrelay"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/progressrelay"
@@ -145,21 +144,9 @@ type Client struct {
 	// progress maps the progress tokens this client minted for its calls in
 	// flight to the MCP client sessions that asked for progress (GH #1967).
 	progress progressrelay.Registry
-	// logs holds the calls in flight whose MCP client sessions receive this
-	// upstream's notifications/message (GH #1968).
-	logs logrelay.Registry
-	// headersForwarded is set once a call on this connection carried
-	// forwarded client headers, or the policy named any while a message
-	// arrived; from then on no log message is forwarded until the connection
-	// goes away, since a message queued for one caller may arrive late
-	// (GH #1968).
-	headersForwarded atomic.Bool
-	// logConn is the mcp-go client of the connection whose log messages are
-	// forwarded: set when a connection is up, cleared when its teardown
-	// starts. A message from any other connection (a callback of an old one
-	// that resumes late) is dropped, and a call on any other connection does
-	// not register, so neither crosses a reconnect (GH #1968).
-	logConn atomic.Pointer[client.Client]
+	// logs is the log relay state of the current connection (GH #1968,
+	// log_relay.go); nil while there is none.
+	logs atomic.Pointer[connLogs]
 	// requestObserver records every relayed request (activity log).
 	requestObserver atomic.Pointer[func(clientrelay.Event)]
 
@@ -728,16 +715,13 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	progressToken, endProgress := c.progress.Begin(callCtx)
 	defer endProgress()
 	// GH #1968: while this call is in flight upstream its MCP client session
-	// receives the upstream's log messages, unless client headers are
-	// forwarded to this server: then each caller may reach the upstream as a
-	// different identity, and a message about one caller's request must not
-	// reach another. A call that carries forwarded headers stops forwarding
-	// on this connection for good (see headersForwarded).
-	// Registered just before the request is handed upstream (below).
+	// receives the log messages of the connection it runs on, registered just
+	// before the request is handed upstream (below). See log_relay.go.
+	logs := c.logsOf(client)
 	endLogs := func() {}
 	defer func() { endLogs() }()
-	if !outbound.IsEmpty() {
-		c.headersForwarded.Store(true)
+	if !outbound.IsEmpty() && logs != nil {
+		logs.headersForwarded.Store(true)
 	}
 	if progressToken != nil {
 		request.Params.Meta = &mcp.Meta{ProgressToken: progressToken}
@@ -763,8 +747,8 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	// when ctx carries no call recorder.
 	proxytransport.MarkDispatched(ctx)
 	defer c.beginCall(callCtx)()
-	if outbound.IsEmpty() && !c.forwardsClientHeaders() && c.logConn.Load() == client {
-		endLogs = c.logs.Begin(callCtx)
+	if logs != nil && outbound.IsEmpty() && !c.forwardsClientHeaders() {
+		endLogs = logs.reg.Begin(callCtx)
 	}
 	result, err := client.CallTool(callCtx, request)
 	endLogs() // the upstream answered: the call is no longer in flight there
@@ -869,25 +853,6 @@ func (c *Client) httpTransportConfig(serverConfig *config.ServerConfig, oauthCon
 func (c *Client) forwardsClientHeaders() bool {
 	pp := c.forwardPolicy.Load()
 	return pp != nil && len((*pp)().Allow) > 0
-}
-
-// dispatchLog forwards one notifications/message that arrived on the
-// connection of from to the sessions calling this server (GH #1968). A
-// message from a connection that is not the current one is dropped. The
-// header-forwarding rule is checked again here, so a policy that starts
-// forwarding while calls are in flight stops them getting messages at once,
-// and for the rest of the connection.
-func (c *Client) dispatchLog(from *client.Client, n mcp.JSONRPCNotification) {
-	if from == nil || c.logConn.Load() != from {
-		return
-	}
-	if c.forwardsClientHeaders() {
-		c.headersForwarded.Store(true)
-	}
-	if c.headersForwarded.Load() {
-		return
-	}
-	c.logs.Dispatch(n)
 }
 
 // SetForwardPolicyProvider installs the live forwarding policy provider

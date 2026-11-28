@@ -430,6 +430,16 @@ func TestSessionSink(t *testing.T) {
 	assert.False(t, sink.Send(mcp.LoggingLevelDebug, "channel full: dropped, never blocks", nil))
 	<-s.notes
 
+	// A session that raises its level while the data is cleaned gets nothing.
+	s.SetLogLevel(mcp.LoggingLevelInfo)
+	raised := SessionSink(srv.WithContext(context.Background(), s), "github", func(d string) string {
+		s.SetLogLevel(mcp.LoggingLevelError)
+		return d
+	})
+	assert.False(t, raised.Send(mcp.LoggingLevelInfo, "now below the level", nil))
+	assert.Empty(t, s.notes)
+	s.SetLogLevel(mcp.LoggingLevelDebug)
+
 	// A call that ends while its data is cleaned gets nothing.
 	ended := SessionSink(srv.WithContext(context.Background(), s), "github", func(d string) string { return d })
 	assert.False(t, ended.Send(mcp.LoggingLevelError, "late", func() bool { return false }))

@@ -457,11 +457,8 @@ func (c *Client) Connect(ctx context.Context) error {
 	// both client.Start() AND c.initialize() to ensure OAuth errors are properly detected
 
 	c.connected = true
-	// GH #1968: a new connection starts with no forwarded-header history.
-	// Reset here, not at disconnect: until the old transport is closed a
-	// late message of a header-forwarding call may still arrive on it.
-	c.headersForwarded.Store(false)
-	c.logConn.Store(c.client)
+	// GH #1968: the new connection's log messages, with a state of its own.
+	c.beginConnLogs(c.client)
 
 	// The upstream answered, so any rate-limit window we were holding is spent.
 	// Dropping it here keeps a stale hint from parking a future reconnect (#1040).
