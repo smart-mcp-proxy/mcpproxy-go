@@ -275,3 +275,26 @@ func TestWaitForOAuthCallbackAsync_NilWaiterRegistersNothing(t *testing.T) {
 		t.Fatal("not reported")
 	}
 }
+
+// Quick login hands out its URL only while its waiter is still parked on the
+// listener the server's callbacks reach now (review round 19): a listener
+// stopped and replaced during the stale-client probe fails the flow.
+func TestWaiterStillCurrent(t *testing.T) {
+	serverName := "waiter-still-current"
+	manager := oauth.GetGlobalCallbackManager()
+	cs, err := manager.StartCallbackServer(serverName, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = manager.StopCallbackServer(serverName) })
+	exp := oauth.IssuerExpectation{Expected: oauth.ExpectedIssuer{Issuer: "https://a.example", Source: oauth.IssuerSourceDiscovered}}
+	w := &callbackWaiter{server: cs, ch: cs.RegisterArmedState("s1", exp), issuer: exp}
+	assert.True(t, waiterStillCurrent(serverName, w, "s1"))
+
+	require.NoError(t, manager.StopCallbackServer(serverName))
+	assert.False(t, waiterStillCurrent(serverName, w, "s1"), "listener stopped")
+
+	replacement, err := manager.StartCallbackServer(serverName, 0)
+	require.NoError(t, err)
+	require.NotSame(t, cs, replacement)
+	assert.False(t, waiterStillCurrent(serverName, w, "s1"), "listener replaced")
+	assert.False(t, waiterStillCurrent(serverName, nil, "s1"))
+}

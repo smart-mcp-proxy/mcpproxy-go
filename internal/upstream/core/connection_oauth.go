@@ -1725,7 +1725,7 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 	c.logger.Info("OAuth authorization response issuer accepted",
 		zap.String("server", c.config.Name),
 		zap.String("issuer_source", string(exp.Expected.Source)),
-		zap.Bool("mix_up_protected", decision.Protected),
+		zap.Bool("iss_present", q.Has("iss")),
 		zap.String("waived", decision.Waived))
 	code, state := q.Get("code"), q.Get("state")
 	var login oauth.LoginClient
@@ -2400,7 +2400,23 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 		authURL = recoveredURL
 	}
 
+	// The probe above talks to the provider and can take a while; another
+	// sign-in finishing meanwhile stops the shared listener and drops its
+	// waiters. Hand out the URL only while this waiter is still parked on
+	// the listener the server's callbacks reach now.
+	if !waiterStillCurrent(c.config.Name, waiter, state) {
+		dropWaiter()
+		return "", nil, "", "", nil, fmt.Errorf("the OAuth callback listener for %s changed while the sign-in was being prepared; start the sign-in again", c.config.Name)
+	}
+
 	return authURL, oauthHandler, codeVerifier, state, waiter, nil
+}
+
+// waiterStillCurrent reports whether waiter is still parked for state on the
+// callback listener currently registered for serverName.
+func waiterStillCurrent(serverName string, waiter *callbackWaiter, state string) bool {
+	current, ok := oauth.GetCallbackServer(serverName)
+	return ok && waiter != nil && current == waiter.server && current.HasState(state)
 }
 
 // emptyClientIDFlowError returns a structured oauth_client_id_required error

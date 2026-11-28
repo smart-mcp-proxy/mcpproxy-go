@@ -53,7 +53,10 @@ func (e IssuerExpectation) Armed() bool { return e.Expected.Source != "" }
 // IssuerDecision is the outcome of an accepted authorization response.
 type IssuerDecision struct {
 	// Protected: iss was present and equal, from an eligible snapshot, with
-	// no check waived. Only such a login is mix-up protected.
+	// no check waived. It is provisional: the metadata fetch does not yet
+	// establish that the document came from the declared issuer (a GET may
+	// follow a cross-origin redirect; plan D3), so nothing reports or stores
+	// it as mix-up protection until that provenance exists (D3/D4).
 	Protected bool
 	// Waived names the check that was not applied ("" when none): a
 	// synthetic source or the opt-out accepting a wrong or absent iss.
