@@ -17,6 +17,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logrelay"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
+	"go.uber.org/zap"
 )
 
 type logSession struct {
@@ -41,7 +42,8 @@ func TestWithLogRelay_NeedsALoggingSession(t *testing.T) {
 // forwarded data, or "" when nothing was sent.
 func logData(t *testing.T, cfg *config.OutputSanitisationConfig, data string) (string, bool) {
 	t.Helper()
-	p := &MCPProxyServer{config: &config.Config{OutputSanitisation: cfg}}
+	p := &MCPProxyServer{config: &config.Config{OutputSanitisation: cfg}, sessionStore: NewSessionStore(zap.NewNop())}
+	p.sessionStore.SetSession("s1", "log-test", "1", false, false, nil) // the session the proxy initialized
 	p.sanitisationDetector = security.NewDetector(config.DefaultSensitiveDataDetectionConfig())
 	sess := &logSession{progressSession: progressSession{notes: make(chan mcp.JSONRPCNotification, 4)}, level: mcp.LoggingLevelDebug}
 	sctx := mcpserver.NewMCPServer("t", "1").WithContext(context.Background(), sess)
@@ -133,6 +135,17 @@ func TestSetLevelSessionGuard(t *testing.T) {
 		require.NotNil(t, resp.Error)
 		assert.Equal(t, mcp.INVALID_REQUEST, resp.Error.Code)
 		assert.JSONEq(t, "7", string(resp.ID))
+	}
+
+	// A notification (no id, or id null) gets no reply, and mcp-go stores no
+	// level for it: passed on.
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","method":"logging/setLevel","params":{"level":"debug"}}`,
+		`{"jsonrpc":"2.0","id":null,"method":"logging/setLevel","params":{"level":"debug"}}`,
+	} {
+		reached = 0
+		assert.Equal(t, body, post("forged", "", body).Body.String())
+		assert.Equal(t, 1, reached, "a notification is mcp-go's: %s", body)
 	}
 
 	reached = 0

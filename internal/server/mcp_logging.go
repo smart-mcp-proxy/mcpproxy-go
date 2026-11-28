@@ -72,17 +72,16 @@ func setLevelSessionGuard(known func(sessionID string) bool, next http.Handler) 
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 		}
-		if json.Unmarshal(body, &msg) != nil || msg.Method != string(mcp.MethodSetLogLevel) {
+		// A notification (no id, or id null) gets no reply, and mcp-go
+		// stores no level for it, so it is mcp-go's to handle.
+		if json.Unmarshal(body, &msg) != nil || msg.Method != string(mcp.MethodSetLogLevel) ||
+			len(msg.ID) == 0 || string(msg.ID) == "null" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		reqID := msg.ID
-		if len(reqID) == 0 {
-			reqID = json.RawMessage("null")
-		}
 		out, _ := json.Marshal(map[string]any{
 			"jsonrpc": mcp.JSONRPC_VERSION,
-			"id":      reqID,
+			"id":      msg.ID,
 			"error": map[string]any{
 				"code":    mcp.INVALID_REQUEST,
 				"message": "logging/setLevel needs a session initialized with this server",
