@@ -62,8 +62,15 @@ func (mc *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResour
 		return e
 	})
 	if err != nil {
+		// GH #965, as on the tool path: a canceled or timed-out read is not a
+		// dead server, and an ambiguous cancellation is probed, not trusted.
+		// Only hard transport evidence marks the server unhealthy.
 		var tooLarge *core.ResourceTooLargeError
-		if !errors.As(err, &tooLarge) && mc.isConnectionError(err) {
+		switch {
+		case errors.As(err, &tooLarge), ctx.Err() != nil, !mc.isConnectionError(err):
+		case isAmbiguousCancellationError(err):
+			mc.probeAfterAmbiguousCallError(err)
+		default:
 			mc.setErrorIfCurrentConnection(err, epoch)
 		}
 		mc.logger.Warn("ReadResource failed", zap.String("server", mc.GetConfig().Name), zap.Error(err))

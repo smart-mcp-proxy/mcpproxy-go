@@ -41,39 +41,52 @@ func (p *MCPProxyServer) registerResourceHooks() {
 // the way tool discovery resolves it: the legacy tiers (pin, URL, session)
 // overlaid by the Spec 108 resolution (client bindings, anonymous profile),
 // whose dangling or guarded results are deny-all scopes. A list skips the
-// session tier (Spec 058 FR-012); a read keeps the full precedence.
-func (p *MCPProxyServer) resourceProfileScope(ctx context.Context, list bool) *profile.ProfileScope {
-	rctx := ctx
+// session tier (Spec 058 FR-012); a read keeps the full precedence and
+// installs the resolution as the request's activity attribution
+// (resolveForDispatch), so the resource_read row and any policy decision
+// name the profile the read was decided under. The returned context carries
+// that attribution.
+func (p *MCPProxyServer) resourceProfileScope(ctx context.Context, list bool) (context.Context, *profile.ProfileScope) {
 	if list {
-		rctx = listOnlyProfileResolution(ctx)
+		rctx := listOnlyProfileResolution(ctx)
+		_, scope, idx := p.resolveActiveProfileWithIndex(rctx)
+		if res := p.ResolveProfileV3(rctx, idx); res.Scope != nil {
+			scope = res.Scope
+		}
+		return ctx, scope
 	}
-	_, scope, idx := p.resolveActiveProfileWithIndex(rctx)
-	if res := p.ResolveProfileV3(rctx, idx); res.Scope != nil {
+	_, scope, idx := p.resolveActiveProfileWithIndex(ctx)
+	ctx, res := p.resolveForDispatch(ctx, idx)
+	if res.Scope != nil {
 		scope = res.Scope
 	}
-	return scope
+	return ctx, scope
 }
 
 // resourceServerAllowed is "may this caller have server X's resources now":
-// the live eligibility of the server (resourceServerLive) and the caller's
-// reach (agent-token scope with the Spec 118 pin bound into AllowedServers,
-// profile scope).
-func (p *MCPProxyServer) resourceServerAllowed(ctx context.Context, list bool) func(string) bool {
-	reach := promptServerAllowed(auth.AuthContextFromContext(ctx), p.resourceProfileScope(ctx, list))
-	return func(server string) bool {
+// the caller's reach (agent-token scope with the Spec 118 pin bound into
+// AllowedServers, profile scope) and the live eligibility of the server
+// (resourceServerLive).
+func (p *MCPProxyServer) resourceServerAllowed(ctx context.Context, list bool) (context.Context, func(string) bool) {
+	ctx, scope := p.resourceProfileScope(ctx, list)
+	reach := promptServerAllowed(auth.AuthContextFromContext(ctx), scope)
+	return ctx, func(server string) bool {
 		return reach(server) && p.resourceServerLive(server)
 	}
 }
 
-// resourceServerLive re-reads, from the live configuration, everything that
-// makes a server eligible (FR-003, FR-015): the feature switch, the server
-// being configured, enabled, not quarantined and not excluded with
-// expose_resources:false, and the skills gate (resourceSkillGate). It runs on
-// every list and every read, so a registration that a refresh has not yet
-// replaced never outlives the decision.
+// resourceServerLive re-reads everything that makes a server eligible
+// (FR-003, FR-015): from the live configuration the feature switch and the
+// server being configured, enabled, not quarantined and not excluded with
+// expose_resources:false; from the upstream manager the server being
+// connected and announcing resources; and the skills gate
+// (resourceSkillGate). It runs on every list and every read, so a
+// registration that a refresh has not yet replaced never outlives the
+// decision. A disconnected server is not eligible: its announced
+// capabilities, which the skills gate depends on, are unknown.
 func (p *MCPProxyServer) resourceServerLive(server string) bool {
 	cfg := p.currentConfig()
-	if cfg == nil || !cfg.AggregateUpstreamResources {
+	if cfg == nil || !cfg.AggregateUpstreamResources || p.upstreamManager == nil {
 		return false
 	}
 	var sc *config.ServerConfig
@@ -86,6 +99,9 @@ func (p *MCPProxyServer) resourceServerLive(server string) bool {
 	if sc == nil || !sc.Enabled || sc.Quarantined || (sc.ExposeResources != nil && !*sc.ExposeResources) {
 		return false
 	}
+	if !p.upstreamManager.ServerOffersResources(server) {
+		return false
+	}
 	_, ok := p.resourceSkillGate(server)
 	return ok
 }
@@ -94,11 +110,32 @@ func (p *MCPProxyServer) resourceServerLive(server string) bool {
 // reach. An entry whose address does not decode has no owner to authorize
 // against and is dropped for every caller (fail closed).
 func (p *MCPProxyServer) filterResourcesForCaller(ctx context.Context, in []mcp.Resource) []mcp.Resource {
-	allowed := p.resourceServerAllowed(ctx, true)
+	_, allowed := p.resourceServerAllowed(ctx, true)
+	// One decision per server per request: reach, live eligibility and the
+	// skill addresses the server's records name right now.
+	type decision struct {
+		ok    bool
+		addrs map[string]struct{}
+	}
+	decided := map[string]decision{}
 	out := make([]mcp.Resource, 0, len(in))
 	for _, r := range in {
-		server, _, ok := resourceaddr.Decode(r.URI)
-		if !ok || !allowed(server) {
+		server, uri, ok := resourceaddr.Decode(r.URI)
+		if !ok {
+			continue
+		}
+		dec, seen := decided[server]
+		if !seen {
+			dec.ok = allowed(server)
+			if dec.ok {
+				dec.addrs, dec.ok = p.resourceSkillGate(server)
+			}
+			decided[server] = dec
+		}
+		if !dec.ok {
+			continue
+		}
+		if _, isSkillFile := dec.addrs[uri]; isSkillFile || resourceaddr.IsSkillAddress(uri) {
 			continue
 		}
 		out = append(out, r)
@@ -109,14 +146,23 @@ func (p *MCPProxyServer) filterResourcesForCaller(ctx context.Context, in []mcp.
 // filterResourceTemplatesForCaller is filterResourcesForCaller for templates;
 // a template's owner is decoded from its prefix.
 func (p *MCPProxyServer) filterResourceTemplatesForCaller(ctx context.Context, in []mcp.ResourceTemplate) []mcp.ResourceTemplate {
-	allowed := p.resourceServerAllowed(ctx, true)
+	_, allowed := p.resourceServerAllowed(ctx, true)
+	decided := map[string]bool{}
 	out := make([]mcp.ResourceTemplate, 0, len(in))
 	for _, t := range in {
 		if t.URITemplate == nil || t.URITemplate.Template == nil {
 			continue
 		}
 		server, _, ok := resourceaddr.Decode(t.URITemplate.Raw())
-		if !ok || !allowed(server) {
+		if !ok {
+			continue
+		}
+		allow, seen := decided[server]
+		if !seen {
+			allow = allowed(server)
+			decided[server] = allow
+		}
+		if !allow {
 			continue
 		}
 		out = append(out, t)
@@ -125,16 +171,18 @@ func (p *MCPProxyServer) filterResourceTemplatesForCaller(ctx context.Context, i
 }
 
 // authorizeResourceServer is the read-time gate (FR-015): reach with the full
-// profile precedence plus live eligibility.
-func (p *MCPProxyServer) authorizeResourceServer(ctx context.Context, server string) error {
-	if p.resourceServerAllowed(ctx, false)(server) {
-		return nil
+// profile precedence plus live eligibility. The returned context carries the
+// profile resolution the read is decided under, for its activity rows.
+func (p *MCPProxyServer) authorizeResourceServer(ctx context.Context, server string) (context.Context, error) {
+	ctx, allowed := p.resourceServerAllowed(ctx, false)
+	if allowed(server) {
+		return ctx, nil
 	}
 	if p.logger != nil {
 		p.logger.Debug("aggregated resource read denied: server not reachable or not eligible",
 			zap.String("server", server))
 	}
-	return errResourceDenied
+	return ctx, errResourceDenied
 }
 
 var errResourceDenied = errors.New("resource server not reachable by caller")

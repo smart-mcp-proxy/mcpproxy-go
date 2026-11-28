@@ -49,6 +49,17 @@ type resourceAggregation struct {
 	// dropped; an address one of them matches is refused even when another
 	// template of the server also matches it.
 	withheldTemplates map[string][]*mcp.URITemplate
+
+	// pending/running make RequestResourcesRefresh single-flight: one worker
+	// rebuilds, and any request that arrives meanwhile makes it rebuild once
+	// more afterwards.
+	flightMu sync.Mutex
+	running  bool
+	pending  bool
+
+	// detector is the live secret detector of the output policy
+	// (mcp_resources_output.go).
+	detector resourceDetectorCache
 }
 
 func (a *resourceAggregation) isWithheld(server, uri string) bool {
@@ -103,6 +114,34 @@ func (p *MCPProxyServer) announceResourcesCapability() {
 	p.resourceAgg.mu.Unlock()
 }
 
+// RequestResourcesRefresh runs RefreshResources in the background, so the
+// event listener that calls it is never held by upstream listings. Requests
+// that arrive while a rebuild runs are coalesced into one more rebuild.
+func (p *MCPProxyServer) RequestResourcesRefresh() {
+	agg := &p.resourceAgg
+	agg.flightMu.Lock()
+	if agg.running {
+		agg.pending = true
+		agg.flightMu.Unlock()
+		return
+	}
+	agg.running = true
+	agg.flightMu.Unlock()
+	go func() {
+		for {
+			p.RefreshResources()
+			agg.flightMu.Lock()
+			if !agg.pending {
+				agg.running = false
+				agg.flightMu.Unlock()
+				return
+			}
+			agg.pending = false
+			agg.flightMu.Unlock()
+		}
+	}()
+}
+
 // RefreshResources rebuilds the aggregated resource and template set from the
 // connected upstream servers (FR-012). With the feature off it clears what an
 // earlier refresh registered and otherwise does nothing.
@@ -142,19 +181,6 @@ func (p *MCPProxyServer) RefreshResources() {
 
 	withheld := map[string]map[string]struct{}{}
 	withheldTemplates := map[string][]*mcp.URITemplate{}
-	type gateResult struct {
-		addrs map[string]struct{}
-		ok    bool
-	}
-	gates := map[string]gateResult{}
-	gateOf := func(server string) gateResult {
-		if g, ok := gates[server]; ok {
-			return g
-		}
-		addrs, ok := p.resourceSkillGate(server)
-		gates[server] = gateResult{addrs: addrs, ok: ok}
-		return gates[server]
-	}
 
 	resources := make([]mcpserver.ServerResource, 0, len(listed))
 	for _, sr := range listed {
@@ -162,11 +188,10 @@ func (p *MCPProxyServer) RefreshResources() {
 		if uri == "" {
 			continue
 		}
-		g := gateOf(sr.Server)
-		if !g.ok || resourceaddr.IsSkillAddress(uri) {
-			continue
-		}
-		if _, isSkillFile := g.addrs[uri]; isSkillFile {
+		// The skills gate and the skill-file addresses are applied live, on
+		// every list and read (mcp_resources_scope.go), so a catalog that
+		// completes after this refresh needs no rebuild to take effect.
+		if resourceaddr.IsSkillAddress(uri) {
 			continue
 		}
 		if !resourceaddr.ValidOriginal(uri) {
@@ -194,7 +219,7 @@ func (p *MCPProxyServer) RefreshResources() {
 			continue
 		}
 		raw := st.Template.URITemplate.Raw()
-		if raw == "" || !gateOf(st.Server).ok || resourceaddr.IsSkillTemplate(raw) {
+		if raw == "" || resourceaddr.IsSkillTemplate(raw) {
 			continue
 		}
 		if p.resourceMetadataDangerous(st.Server, raw, st.Template.Name, st.Template.Title, st.Template.Description) {
@@ -365,18 +390,23 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 		act.DurationMs = time.Since(start).Milliseconds()
 		if result != nil {
 			act.ContentBytes, act.ContentCount, act.MimeTypes = resourceContentStats(result.Contents)
-			act.Response = result
+			// A decoded JSON value, not the typed result: the SSE masker
+			// walks maps, slices and strings only, so a typed struct would
+			// reach subscribers unmasked.
+			act.Response = genericJSON(result)
 		}
 		p.emitActivityResourceRead(ctx, act)
 	}
 
-	if !p.resourcesEnabled() || p.authorizeResourceServer(ctx, server) != nil ||
-		p.isExcludedResource(server, uri) || p.resourceAgg.isWithheld(server, uri) {
+	ctx, authErr := p.authorizeResourceServer(ctx, server)
+	if authErr != nil || p.isExcludedResource(server, uri) || p.resourceAgg.isWithheld(server, uri) {
 		finish(storage.ActivityStatusError, "resource not found", nil)
 		return nil, resourceNotFound(ctx, proxied)
 	}
 
-	result, err := p.upstreamManager.ReadResource(ctx, server, uri)
+	readCtx, cancel := context.WithTimeout(ctx, resourceReadTimeout)
+	defer cancel()
+	result, err := p.upstreamManager.ReadResource(readCtx, server, uri)
 	if err != nil {
 		if errors.Is(err, mcp.ErrResourceNotFound) || errors.Is(err, upstream.ErrResourceServerUnavailable) {
 			finish(storage.ActivityStatusError, "resource not found", nil)
@@ -403,6 +433,25 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 }
 
 var errResourceBlocked = errors.New("resource content blocked by output sanitisation policy")
+
+// resourceReadTimeout bounds one upstream read, so a server that accepts a
+// read and never answers cannot hold the caller (or, on SSE, the shared
+// request lock) forever.
+const resourceReadTimeout = 60 * time.Second
+
+// genericJSON returns v as a decoded JSON value (maps, slices, strings), or
+// nil when it cannot be encoded.
+func genericJSON(v any) any {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	var out any
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil
+	}
+	return out
+}
 
 // rewriteResourceContentURIs puts each content item under the namespace
 // (FR-009): the item for the requested URI carries the address the client

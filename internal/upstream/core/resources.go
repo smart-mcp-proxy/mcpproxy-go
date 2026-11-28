@@ -111,13 +111,20 @@ func (c *Client) ListResources(ctx context.Context) ([]mcp.Resource, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to list resources: %w", err)
 		}
+		room := MaxResourcesPerServer - len(out)
+		if len(res.Resources) > room {
+			c.logger.Warn("upstream resource listing reached the per-server cap; stopping",
+				zap.String("server", c.config.Name), zap.Int("cap", MaxResourcesPerServer),
+				zap.Int("dropped_from_page", len(res.Resources)-room))
+			return append(out, res.Resources[:room]...), nil
+		}
 		out = append(out, res.Resources...)
-		if len(out) >= MaxResourcesPerServer {
-			if len(out) > MaxResourcesPerServer || res.NextCursor != "" {
+		if len(out) == MaxResourcesPerServer {
+			if res.NextCursor != "" {
 				c.logger.Warn("upstream resource listing reached the per-server cap; stopping",
 					zap.String("server", c.config.Name), zap.Int("cap", MaxResourcesPerServer))
 			}
-			return out[:MaxResourcesPerServer], nil
+			return out, nil
 		}
 		if res.NextCursor == "" {
 			return out, nil
@@ -158,13 +165,20 @@ func (c *Client) ListResourceTemplates(ctx context.Context) ([]mcp.ResourceTempl
 		if err != nil {
 			return nil, fmt.Errorf("failed to list resource templates: %w", err)
 		}
+		room := MaxResourceTemplatesPerServer - len(out)
+		if len(res.ResourceTemplates) > room {
+			c.logger.Warn("upstream resource template listing reached the per-server cap; stopping",
+				zap.String("server", c.config.Name), zap.Int("cap", MaxResourceTemplatesPerServer),
+				zap.Int("dropped_from_page", len(res.ResourceTemplates)-room))
+			return append(out, res.ResourceTemplates[:room]...), nil
+		}
 		out = append(out, res.ResourceTemplates...)
-		if len(out) >= MaxResourceTemplatesPerServer {
-			if len(out) > MaxResourceTemplatesPerServer || res.NextCursor != "" {
+		if len(out) == MaxResourceTemplatesPerServer {
+			if res.NextCursor != "" {
 				c.logger.Warn("upstream resource template listing reached the per-server cap; stopping",
 					zap.String("server", c.config.Name), zap.Int("cap", MaxResourceTemplatesPerServer))
 			}
-			return out[:MaxResourceTemplatesPerServer], nil
+			return out, nil
 		}
 		if res.NextCursor == "" {
 			return out, nil
@@ -196,6 +210,15 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourc
 		return nil, err
 	}
 	defer release()
+	// Waiting for the SSE lock or for admission can take a while: ask again
+	// right before sending, so an opt-out (or a lost capability) that landed
+	// meanwhile is honoured.
+	if _, _, ok, err := c.resourcesClient(); err != nil || !ok {
+		if err == nil {
+			err = fmt.Errorf("server %s offers no resources", c.config.Name)
+		}
+		return nil, err
+	}
 
 	req := mcp.ReadResourceRequest{}
 	req.Params.URI = uri
@@ -209,8 +232,13 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourc
 	if res == nil {
 		return nil, fmt.Errorf("resources/read returned no result")
 	}
-	if b, err := json.Marshal(res); err == nil && len(b) > MaxResourceResponseBytes {
-		return nil, &ResourceTooLargeError{URI: uri, Limit: MaxResourceResponseBytes}
+	// On streamable HTTP the wire limit above is authoritative. stdio and SSE
+	// deliver the response on a stream every message shares, which cannot be
+	// cut per request: measure the decoded result there instead.
+	if transportType == "stdio" || transportType == "sse" {
+		if b, err := json.Marshal(res); err == nil && len(b) > MaxResourceResponseBytes {
+			return nil, &ResourceTooLargeError{URI: uri, Limit: MaxResourceResponseBytes}
+		}
 	}
 	return res, nil
 }

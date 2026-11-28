@@ -1025,7 +1025,7 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 				s.mcpProxy.RefreshCodeExecModeTools()
 				s.mcpProxy.RefreshPrompts()
 				// Spec 139: rebuild the aggregated upstream resources.
-				s.mcpProxy.RefreshResources()
+				s.mcpProxy.RequestResourcesRefresh()
 				// retrieve_tools' description names the reachable servers;
 				// re-list clients when that set changes.
 				s.mcpProxy.NotifyUpstreamInventoryChanged()
@@ -1054,7 +1054,7 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 			if s.mcpProxy != nil {
 				s.mcpProxy.RefreshPrompts()
 				// Spec 139: aggregate_upstream_resources is hot-reloadable.
-				s.mcpProxy.RefreshResources()
+				s.mcpProxy.RequestResourcesRefresh()
 				// UX audit F16: enable_code_execution is hot-reloadable. The
 				// routing-mode tool surfaces build their code_execution entry
 				// (live tool or "disabled" stub) from the live config snapshot,

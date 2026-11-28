@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
@@ -66,25 +67,35 @@ func (m *Manager) resourceEligibleClients() []struct {
 	return out
 }
 
+// resourceListTimeout bounds one server's listing in a refresh, so one slow
+// server cannot use up the time of the others.
+const resourceListTimeout = 10 * time.Second
+
 // ListResources aggregates the resources of every eligible server. A server
-// that fails to list is logged and skipped.
+// that fails or times out is logged and skipped; the others still count.
+// Entries past the total cap are not kept (only counted).
 func (m *Manager) ListResources(ctx context.Context) ([]ServerResource, error) {
 	var all []ServerResource
+	dropped := 0
 	for _, e := range m.resourceEligibleClients() {
-		res, err := e.client.ListResources(ctx)
+		sctx, cancel := context.WithTimeout(ctx, resourceListTimeout)
+		res, err := e.client.ListResources(sctx)
+		cancel()
 		if err != nil {
 			m.logger.Warn("Failed to list resources from server", zap.String("server", e.name), zap.Error(err))
 			continue
 		}
 		for _, r := range res {
+			if len(all) >= maxAggregatedResources {
+				dropped++
+				continue
+			}
 			all = append(all, ServerResource{Server: e.name, Resource: r})
 		}
 	}
-	if len(all) > maxAggregatedResources {
+	if dropped > 0 {
 		m.logger.Warn("aggregated upstream resource count exceeded cap; extra resources dropped",
-			zap.Int("total", len(all)), zap.Int("cap", maxAggregatedResources),
-			zap.Int("dropped", len(all)-maxAggregatedResources))
-		all = all[:maxAggregatedResources]
+			zap.Int("cap", maxAggregatedResources), zap.Int("dropped", dropped))
 	}
 	return all, nil
 }
@@ -92,29 +103,41 @@ func (m *Manager) ListResources(ctx context.Context) ([]ServerResource, error) {
 // ListResourceTemplates aggregates the templates of every eligible server.
 func (m *Manager) ListResourceTemplates(ctx context.Context) ([]ServerResourceTemplate, error) {
 	var all []ServerResourceTemplate
+	dropped := 0
 	for _, e := range m.resourceEligibleClients() {
-		res, err := e.client.ListResourceTemplates(ctx)
+		sctx, cancel := context.WithTimeout(ctx, resourceListTimeout)
+		res, err := e.client.ListResourceTemplates(sctx)
+		cancel()
 		if err != nil {
 			m.logger.Warn("Failed to list resource templates from server", zap.String("server", e.name), zap.Error(err))
 			continue
 		}
 		for _, r := range res {
+			if len(all) >= maxAggregatedResourceTemplates {
+				dropped++
+				continue
+			}
 			all = append(all, ServerResourceTemplate{Server: e.name, Template: r})
 		}
 	}
-	if len(all) > maxAggregatedResourceTemplates {
+	if dropped > 0 {
 		m.logger.Warn("aggregated upstream resource template count exceeded cap; extra templates dropped",
-			zap.Int("total", len(all)), zap.Int("cap", maxAggregatedResourceTemplates),
-			zap.Int("dropped", len(all)-maxAggregatedResourceTemplates))
-		all = all[:maxAggregatedResourceTemplates]
+			zap.Int("cap", maxAggregatedResourceTemplates), zap.Int("dropped", dropped))
 	}
 	return all, nil
 }
 
-// ReadResource reads uri from the named server with the guards GetPrompt and
-// CallTool apply: the server must exist, be enabled and not quarantined, and a
-// disconnected server with reconnect_on_use is recovered first (FR-016).
-func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (*mcp.ReadResourceResult, error) {
+// ServerOffersResources reports whether the named server is enabled, not
+// quarantined, not opted out with expose_resources:false, connected and
+// announcing the resources capability.
+func (m *Manager) ServerOffersResources(serverName string) bool {
+	c, _ := m.resourceClient(serverName)
+	return c != nil && c.SupportsResources()
+}
+
+// resourceClient finds the named server's client and applies the admin-state
+// and opt-out guards. Every refusal wraps ErrResourceServerUnavailable.
+func (m *Manager) resourceClient(serverName string) (*managed.Client, error) {
 	var target *managed.Client
 	var targetCfg *config.ServerConfig
 	m.mu.RLock()
@@ -128,24 +151,30 @@ func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (*mc
 		}
 	}
 	m.mu.RUnlock()
-
-	if target == nil {
+	switch {
+	case target == nil:
 		return nil, fmt.Errorf("no client found for server: %s: %w", serverName, ErrResourceServerUnavailable)
-	}
-	if !targetCfg.Enabled {
+	case !targetCfg.Enabled:
 		return nil, fmt.Errorf("client for server %s is disabled: %w", serverName, ErrResourceServerUnavailable)
-	}
-	if targetCfg.Quarantined {
+	case targetCfg.Quarantined:
 		return nil, fmt.Errorf("server %s is quarantined: %w", serverName, ErrResourceServerUnavailable)
+	case targetCfg.ExposeResources != nil && !*targetCfg.ExposeResources:
+		return nil, fmt.Errorf("server %s does not expose resources: %w", serverName, ErrResourceServerUnavailable)
+	case !target.IsConnected():
+		return nil, fmt.Errorf("server %s is not connected: %w", serverName, ErrResourceServerUnavailable)
 	}
-	if !target.IsConnected() {
-		state := target.GetState()
-		if target.IsConnecting() {
-			return nil, fmt.Errorf("server '%s' is currently connecting - please wait for connection to complete (state: %s)", serverName, state.String())
-		}
-		if !m.tryReconnectOnUse(ctx, target, serverName, "resources/read") {
-			return nil, fmt.Errorf("server '%s' is not connected (state: %s)", serverName, state.String())
-		}
+	return target, nil
+}
+
+// ReadResource reads uri from the named server. The server must exist, be
+// enabled, not quarantined, not opted out and connected; a disconnected
+// server is not reconnected for a resource read, because its announced
+// capabilities (which the skills gate depends on) are unknown until it is.
+// Every such refusal wraps ErrResourceServerUnavailable.
+func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (*mcp.ReadResourceResult, error) {
+	target, err := m.resourceClient(serverName)
+	if err != nil {
+		return nil, err
 	}
 	return target.ReadResource(ctx, uri)
 }

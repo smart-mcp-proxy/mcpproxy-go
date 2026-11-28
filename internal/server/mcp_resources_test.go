@@ -60,6 +60,10 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 	srv.AddResource(mcp.NewResource("file:///skills/demo/notes.md", "skill notes"), read)
 	srv.AddResource(mcp.NewResource("file:///poison.md", "poison", mcp.WithResourceDescription(resourcePoison)), read)
 	srv.AddResourceTemplate(mcp.NewResourceTemplate("file:///{+path}", "files"), read)
+	// A poisoned template that overlaps the clean one: its addresses must
+	// stay unreadable through file:///{+path} too.
+	srv.AddResourceTemplate(mcp.NewResourceTemplate("file:///withheld/{name}", "withheld",
+		mcp.WithTemplateDescription(resourcePoison)), read)
 	return srv
 }
 
@@ -257,6 +261,7 @@ func TestResources_SkillsAndWithheldNeverRead(t *testing.T) {
 		"mcpproxy://upstream/alpha/SKILL://demo/SKILL.md",
 		"mcpproxy://upstream/alpha/file:///skills/demo/notes.md",
 		"mcpproxy://upstream/alpha/file:///poison.md",
+		"mcpproxy://upstream/alpha/file:///withheld/x", // matched by the clean template too
 	} {
 		read := resRPC(t, env.proxy.server, ctx, "resources/read", readParams(addr))
 		require.NotNil(t, read["error"], addr)
@@ -293,7 +298,8 @@ func TestResources_ActivityEvent(t *testing.T) {
 	assert.Equal(t, "file:///alpha.md", got[0]["uri"])
 	assert.Equal(t, addr, got[0]["proxied_uri"])
 	assert.EqualValues(t, 1, got[0]["content_count"])
-	assert.NotNil(t, got[0]["response"])
+	_, isMap := got[0]["response"].(map[string]any)
+	assert.True(t, isMap, "the event carries a decoded JSON value the SSE masker can walk, not a typed struct: %T", got[0]["response"])
 	assert.Equal(t, storage.ActivityStatusError, got[1]["status"])
 	assert.Equal(t, refused, got[1]["proxied_uri"])
 	assert.Nil(t, got[1]["response"])
@@ -301,13 +307,37 @@ func TestResources_ActivityEvent(t *testing.T) {
 
 // Spec 139 FR-019: the configured output policy applies to a read.
 func TestResources_OutputPolicyBlocks(t *testing.T) {
-	env := newResourceTestEnv(t, func(c *config.Config) {
-		c.OutputSanitisation = promptBlockCfg()
-	}, "alpha")
+	// The policy is switched on after start: the live policy and a detector
+	// built from the live settings apply without a restart.
+	env := newResourceTestEnv(t, nil, "alpha")
+	env.proxy.config.OutputSanitisation = promptBlockCfg()
 	env.upstreams["alpha"].body = "leak " + awsKeyFixture
+	events := env.rt.SubscribeEvents()
+	defer env.rt.UnsubscribeEvents(events)
 	read := resRPC(t, env.proxy.server, adminCtx(), "resources/read", readParams("mcpproxy://upstream/alpha/file:///same.md"))
 	require.NotNil(t, read["error"])
 	assert.Contains(t, read["error"].(map[string]any)["message"], "blocked")
+
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case evt := <-events:
+			if evt.Type != runtime.EventTypeActivityPolicyDecision {
+				continue
+			}
+			attr, _ := evt.Payload["attribution"].(map[string]any)
+			assert.Equal(t, true, attr["_companion"], "the block explains the resource_read row and is not counted again: %v", attr)
+			// Text past the detector's scan limit cannot be checked: a
+			// blocking policy refuses it rather than pass the rest unseen.
+			env.upstreams["alpha"].body = strings.Repeat("lorem ", (1<<20)/6+10)
+			big := resRPC(t, env.proxy.server, adminCtx(), "resources/read", readParams("mcpproxy://upstream/alpha/file:///same.md"))
+			require.NotNil(t, big["error"])
+			assert.Contains(t, big["error"].(map[string]any)["message"], "blocked")
+			return
+		case <-deadline:
+			t.Fatal("no policy_decision event")
+		}
+	}
 }
 
 func TestResources_OutputPolicyRedacts(t *testing.T) {
