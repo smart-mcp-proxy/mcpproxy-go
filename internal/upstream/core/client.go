@@ -716,8 +716,12 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	progressToken, endProgress := c.progress.Begin(callCtx)
 	defer endProgress()
 	// GH #1968: while this call is in flight its MCP client session receives
-	// the upstream's log messages.
-	defer c.logs.Begin(callCtx)()
+	// the upstream's log messages, unless the server forwards client headers:
+	// then each caller may reach the upstream as a different identity, and a
+	// message about one caller's request must not reach another.
+	if !c.forwardsClientHeaders() {
+		defer c.logs.Begin(callCtx)()
+	}
 	if progressToken != nil {
 		request.Params.Meta = &mcp.Meta{ProgressToken: progressToken}
 	}
@@ -837,6 +841,13 @@ func (c *Client) httpTransportConfig(serverConfig *config.ServerConfig, oauthCon
 		return nil
 	}
 	return cfg
+}
+
+// forwardsClientHeaders reports whether the live policy names any client
+// header to forward to this server (Spec 112), whatever this call carries.
+func (c *Client) forwardsClientHeaders() bool {
+	pp := c.forwardPolicy.Load()
+	return pp != nil && len((*pp)().Allow) > 0
 }
 
 // SetForwardPolicyProvider installs the live forwarding policy provider

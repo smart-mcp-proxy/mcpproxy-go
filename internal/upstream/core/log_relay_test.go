@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logrelay"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 )
@@ -87,6 +88,23 @@ func TestLogRelay_StreamableHTTPUpstream(t *testing.T) {
 	mu.Lock()
 	assert.Empty(t, levels, "a client's level is never pushed to the shared upstream")
 	mu.Unlock()
+
+	// A server that forwards client headers may see each caller as a
+	// different identity: its log messages are forwarded to nobody.
+	c.SetForwardPolicyProvider(func() headerfwd.Policy {
+		return headerfwd.Policy{Enabled: true, Allow: []string{"X-Tenant"}}
+	})
+	assert.Equal(t, "done", callText(t, c, logrelay.WithSink(context.Background(), sink), "work"))
+	time.Sleep(100 * time.Millisecond)
+	assert.Empty(t, got)
+	c.SetForwardPolicyProvider(nil)
+
+	// Disconnect forgets the calls in flight.
+	end := c.logs.Begin(logrelay.WithSink(context.Background(), sink))
+	defer end()
+	require.Equal(t, 1, c.logs.Len())
+	require.NoError(t, c.Disconnect())
+	assert.Equal(t, 0, c.logs.Len())
 }
 
 // A disconnect forgets every call in flight.

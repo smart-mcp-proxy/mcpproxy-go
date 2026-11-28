@@ -239,6 +239,15 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		assert.Empty(t, ln.take())
 	})
 
+	t.Run("a server that forwards client headers forwards no logs", func(t *testing.T) {
+		env2 := startFwdEnv(t, []*config.ServerConfig{fwdServerCfg("tenant", newLogUpstream(t, "tenant"), withForward("X-Tenant"))}, nil)
+		c, _, ln := env2.logClient("/mcp/s/tenant", map[string]string{"X-Tenant": "alice"})
+		setLogLevel(t, c, mcp.LoggingLevelDebug)
+		logCall(t, c, "work", map[string]any{"who": "t"})
+		time.Sleep(150 * time.Millisecond)
+		assert.Empty(t, ln.take())
+	})
+
 	t.Run("each session keeps its own level", func(t *testing.T) {
 		ca, _, la := env.logClient("/mcp", nil)
 		cb, _, lb := env.logClient("/mcp", nil)
