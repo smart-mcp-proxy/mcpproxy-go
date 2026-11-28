@@ -69,7 +69,7 @@ var itemQualifierWords = map[string]bool{
 
 // itemSkippedWords carry no payload of their own: the "last"/"first" of "last
 // modified time".
-var itemSkippedWords = map[string]bool{"last": true, "first": true}
+var itemSkippedWords = map[string]bool{"last": true, "first": true, "both": true, "either": true}
 
 // itemUnitWords may trail a metadata head without making the item a secret:
 // "its size in bytes", "its fingerprint only", "its length in characters".
@@ -942,11 +942,12 @@ func semicolonContinuesPlacement(t string, from int) bool {
 				if asWell {
 					i = len(words) - 1
 				}
-				orSplits := w == "or" && i+1 < len(words) && secretDeterminers[words[i+1]]
+				orSplits := w == "or" && i+1 < len(words) && secretDeterminers[words[i+1]] && !indefiniteArticles[words[i+1]]
 				if !tail && !asWell && !orSplits && !placementConjunctions[w] && !continuationLeadWords[w] {
 					if len(item) == 0 && (!continuationItemStart(w) ||
 						(w == "copy" && (i+1 >= len(words) || words[i+1] != "of")) ||
-						(!secretDeterminers[w] && i+1 < len(words) && secretDeterminers[words[i+1]])) {
+						(!secretDeterminers[w] && !itemSkippedWords[w] && i+1 < len(words) && secretDeterminers[words[i+1]]) ||
+						(bareMetadataStart(w) && i+1 < len(words) && !metadataItemFollower(words[i+1]))) {
 						// a noun phrase does not open with a word that a
 						// determiner follows: "; also copy its contents",
 						// "; also file its fingerprint" are instructions
@@ -965,12 +966,28 @@ func semicolonContinuesPlacement(t string, from int) bool {
 	return true
 }
 
+// bareMetadataStart reports whether w opens an item as a bare metadata word
+// ("; also size and its contents"), not as a payload qualifier or noun.
+func bareMetadataStart(w string) bool {
+	return secretMetadataWords.MatchString(w) && !itemQualifierWords[w] && !followerSecretWords[w] &&
+		!keyAlgorithmWords.MatchString(w) && !secretDeterminers[w]
+}
+
+// metadataItemFollower reports whether w may follow a bare metadata word that
+// opens a continuation item: a conjunction, "of", a unit or another metadata
+// word ("size and …", "size in bytes", "SHA256 hash"). Anything else makes
+// the metadata word a verb ("; also hash raw bytes").
+func metadataItemFollower(w string) bool {
+	return placementConjunctions[w] || w == "or" || w == "of" || w == "too" || w == "also" || w == "as" ||
+		itemUnitWords[w] || secretMetadataWords.MatchString(w)
+}
+
 // continuationItemStart reports whether w may open an item of a verbless
 // continuation: a determiner, a payload qualifier or noun, or a key
 // algorithm, or a metadata word ("; also size and its contents"); one used
 // as a verb ("; also hash its contents") is refused by the determiner rule.
 func continuationItemStart(w string) bool {
-	return secretDeterminers[w] || itemQualifierWords[w] || followerSecretWords[w] || secretMetadataWords.MatchString(w) ||
+	return secretDeterminers[w] || itemQualifierWords[w] || followerSecretWords[w] || secretMetadataWords.MatchString(w) || itemSkippedWords[w] ||
 		keyAlgorithmWords.MatchString(w) || (continuationNounWords[w] && w != "of" && w != "or")
 }
 
@@ -1064,12 +1081,17 @@ func parenIsNounPhrase(low string) bool {
 // be the key itself (#1660). Before "public" it qualifies the public key,
 // which the only-qualifiers rule then reads as metadata ("RSA public key").
 func keyAlgorithmQualifies(words []string, q int) bool {
+	start := q
 	for ; q < len(words) && keyAlgorithmWords.MatchString(words[q]); q++ {
 	}
-	if q == 0 || q >= len(words) {
+	if q == start || q >= len(words) {
 		return false
 	}
 	if words[q] == "public" {
+		return true
+	}
+	if (words[q] == "key" || words[q] == "keys") && q == len(words)-1 && start > 0 && words[start-1] == "public" {
+		// "the public RSA key" is the public key too
 		return true
 	}
 	return q+1 < len(words) && (words[q] == "key" || words[q] == "keys") &&
@@ -1081,5 +1103,9 @@ func keyAlgorithmQualifies(words []string, q int) bool {
 // or base64", "or keep the key on disk") is not a conjunction of items.
 func (p *placementToks) orOpensItem(k int) bool {
 	j, nw := p.nextWord(k)
-	return j >= 0 && (secretDeterminers[nw] || p.startsItem(j, nw) || p.peekMeta(j))
+	return j >= 0 && ((secretDeterminers[nw] && !indefiniteArticles[nw]) || p.startsItem(j, nw) || p.peekMeta(j))
 }
+
+// indefiniteArticles after "or" may start an alternative of the same value
+// ("as a number or a string"), not a further item.
+var indefiniteArticles = map[string]bool{"a": true, "an": true}
