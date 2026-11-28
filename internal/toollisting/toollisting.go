@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"strings"
 	"unicode"
@@ -321,6 +322,14 @@ func iconSrcReason(src string) (dataType, reason string) {
 	}
 	if u.Opaque != "" || u.Hostname() == "" || u.User != nil {
 		return "", ReasonScheme
+	}
+	// net/url does not validate a bracketed authority: it must be an IPv6
+	// literal, and a zone (link-local interface) is not a usable icon host.
+	if strings.HasPrefix(u.Host, "[") {
+		addr, err := netip.ParseAddr(u.Hostname())
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return "", ReasonScheme
+		}
 	}
 	return "", ""
 }
