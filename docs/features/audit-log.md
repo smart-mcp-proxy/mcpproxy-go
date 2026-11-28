@@ -125,7 +125,8 @@ After a short write the sink resumes at a record boundary: before the next recor
 it writes a lone newline, so a torn tail is never glued onto the next line; while
 that repair fails it appends nothing. On open it checks that the file ends in a
 newline and repairs it the same way, in that file, before anything can rotate it,
-and checks again if the file was replaced before the writer opened it (a file
+and checks again, once the writer holds it, that the path still names that file and
+that its tail still ends in a newline (a file
 replaced and put back within the instant the writer opens it is not detected: the
 sink cannot see the writer's own handle; a write-only file, which the daemon cannot read, gets one newline at open instead:
 an empty line on a clean file, which shippers skip). The stdout sink has no file to inspect: a
@@ -269,10 +270,13 @@ are not recorded yet; they follow with the server-edition slice:
 Client credentials, browser logins, keyring secrets and Connect (the rest of the
 priority-1 list), approvals (priority 2) and config changes (priority 3) follow
 in later slices; the full action list is already part of the schema's closed
-`action` enum. A client credential's record reached through the token doors —
-`DELETE /api/v1/tokens/client-<id>` and `DELETE /api/v1/tokens/client-<id>/permanent`
-(and `mcpproxy token revoke|delete client-<id>`) — writes no line yet; its
-`client` lines follow with the client slice.
+`action` enum. A stored client-credential record (kind `client`) reached through
+the token doors — `DELETE /api/v1/tokens/client-<id>` and
+`DELETE /api/v1/tokens/client-<id>/permanent` (and `mcpproxy token revoke|delete
+client-<id>`) — writes no line yet; its `client` lines follow with the client
+slice. What decides this is the stored kind, not the name: an agent token that
+happens to be named `client-…` (one created before the prefix was reserved) is
+revoked and deleted with ordinary `token.revoke` / `token.delete` lines.
 
 Example (the CLI over the tray socket rotating a token):
 

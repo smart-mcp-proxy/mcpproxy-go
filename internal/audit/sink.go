@@ -285,6 +285,14 @@ func NewFileSink(path string, maxSizeMB, maxBackups, maxAgeDays int, compress bo
 		// 27): a failed repair keeps its handle for the first Write to retry
 		// only while the path still names that file.
 		if sameFileAsPath(held, path) {
+			// The same file may have been overwritten in place since the
+			// check (round 29: a restore onto the same inode). Its tail is
+			// checked again now that the writer holds it; a file the daemon
+			// cannot read was already given its newline.
+			if again, rerr := tailIsTorn(held); rerr == nil && again && (!torn || repairOK) {
+				torn = true
+				repairOK = repairAtOpen(held) == nil
+			}
 			break
 		}
 		if torn && !repairOK {
@@ -396,12 +404,29 @@ func openTail(path string) (*os.File, bool, error) {
 	if st.Size() == 0 {
 		return f, false, nil
 	}
-	last := make([]byte, 1)
-	if _, err := f.ReadAt(last, st.Size()-1); err != nil {
+	torn, err := tailIsTorn(f)
+	if err != nil {
 		_ = f.Close()
 		return nil, false, fmt.Errorf("audit: cannot read %s: %w", path, err)
 	}
-	return f, last[0] != '\n', nil
+	return f, torn, nil
+}
+
+// tailIsTorn reports whether the file f holds is non-empty and does not end in
+// a newline.
+func tailIsTorn(f *os.File) (bool, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	if st.Size() == 0 {
+		return false, nil
+	}
+	last := make([]byte, 1)
+	if _, err := f.ReadAt(last, st.Size()-1); err != nil {
+		return false, err
+	}
+	return last[0] != '\n', nil
 }
 
 func probeWritable(path string) error {

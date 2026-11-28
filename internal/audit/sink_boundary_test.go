@@ -626,3 +626,41 @@ func TestNewFileSink_FailedRepairStillChecksIdentity(t *testing.T) {
 		t.Fatalf("want the record on its own line after the replacement's fragment, got %q", raw)
 	}
 }
+
+// Round 29: an in-place overwrite with a torn copy (same file, no swap)
+// between the tail check and the writer's open is caught by a second tail
+// check once the writer holds the file.
+func TestNewFileSink_InPlaceTornOverwriteIsRechecked(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	if err := os.WriteFile(path, []byte("{\"seq\":0}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	once := false
+	afterTailCheck = func() {
+		if once {
+			return
+		}
+		once = true
+		if err := os.WriteFile(path, []byte(`{"seq":"torn`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { afterTailCheck = nil }()
+	s, err := NewFileSink(path, 10, 1, 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Write([]byte(`{"seq":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs := assertWellDelimited(t, raw)
+	if len(recs) != 1 || recs[0] != `{"seq":1}` {
+		t.Fatalf("want the record on its own line after the fragment, got %q", raw)
+	}
+}

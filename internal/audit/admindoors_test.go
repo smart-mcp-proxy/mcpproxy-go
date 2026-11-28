@@ -95,11 +95,12 @@ func TestAdminDoorRegistry_SecretRestartAdoption(t *testing.T) {
 		found := false
 		for _, d := range audit.AdminDoors {
 			if d.Door == door && d.Branch == "restart adoption" {
-				found = strings.Contains(strings.Join(d.Actions, ","), "server.update")
+				acts := strings.Join(d.Actions, ",")
+				found = strings.Contains(acts, "server.update") && strings.Contains(acts, "server.enable")
 			}
 		}
 		if !found {
-			t.Errorf("%s has no restart adoption branch with server.update", door)
+			t.Errorf("%s has no restart adoption branch with server.enable and server.update", door)
 		}
 	}
 }
@@ -161,6 +162,22 @@ func TestAdminDoorRegistry_ConfigApplyDiscoveryPass(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s has no discovery pass branch", door)
+		}
+	}
+}
+
+// Round 29: a failed upgrade revokes the credential it minted (contract §P1
+// counts the compensation as its own effect).
+func TestAdminDoorRegistry_UpgradeAdminKeyHoldersCompensation(t *testing.T) {
+	for _, door := range []string{"CLI mcpproxy client upgrade-admin-key-holders", "REST POST /api/v1/clients/upgrade-admin-key-holders"} {
+		found := false
+		for _, d := range audit.AdminDoors {
+			if d.Door == door && strings.Contains(strings.Join(d.Actions, ","), "client.key_revoke") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s lacks the client.key_revoke compensation", door)
 		}
 	}
 }
