@@ -25,8 +25,8 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | Exit code | Meaning |
 |---|---|
 | 0 | stdin closed or SIGINT/SIGTERM; session ended |
-| 1 | no core within `--wait`; core refused `initialize` (401/403/404/…) or `notifications/initialized`; handshake timeout; connection lost beyond recovery (incl. a TCP session with a `set_profile`); message over 32 MiB |
-| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, with discovery a credential that is not `mcp_agt_…` / `mcp_cli_…`, a `--url` with userinfo / `apikey`, a credential over `http` to a non-loopback host |
+| 1 | no core within `--wait`; core refused `initialize` (401/403/404/…) or `notifications/initialized`; handshake timeout; connection lost beyond recovery (incl. a session whose profile cannot be restored on a trusted core); message over 32 MiB |
+| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, with discovery a credential that is not `mcp_agt_…` / `mcp_cli_…`, a `--url` with userinfo / `apikey`, a credential over `http` to a non-loopback host, an explicitly selected config that cannot be read or parsed |
 | 130 / 143 | second SIGINT / SIGTERM during shutdown |
 
 ## Wire behaviour
