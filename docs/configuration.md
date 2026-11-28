@@ -767,8 +767,8 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   could be stored, such as the refresh flight's deadline; `failed` when the
   database write failed), the `flight` and `trigger` (`0` and `none` for a
   sign-in) and `refresh_token_changed` (on `saved`: the stored refresh token
-  was replaced by a different, non-empty one). Lines for a server instance that
-  was replaced reach only the main log, not that server's own log file.
+  was replaced by a different, non-empty one).
+  After a server instance is retired its lines may reach only the main log.
 - `OAuth refresh flight finished`: the same `flight` with its `outcome` class.
 
 With `refresh_replay_enabled` a flight can send two token requests; both carry
