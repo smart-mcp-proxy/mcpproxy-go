@@ -497,8 +497,7 @@ func TestCapData(t *testing.T) {
 func TestRegistry_EndMarksClosedAtOnce(t *testing.T) {
 	var r Registry
 	entered := make(chan struct{})
-	var end func()
-	end = r.Begin(WithSink(context.Background(), &Sink{Key: "a", Send: func(_ mcp.LoggingLevel, _ string, live func() bool) bool {
+	end := r.Begin(WithSink(context.Background(), &Sink{Key: "a", Send: func(_ mcp.LoggingLevel, _ string, live func() bool) bool {
 		close(entered)
 		deadline := time.Now().Add(5 * time.Second)
 		for live() && time.Now().Before(deadline) {
