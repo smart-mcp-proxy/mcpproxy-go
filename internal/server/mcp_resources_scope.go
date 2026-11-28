@@ -159,7 +159,9 @@ func (p *MCPProxyServer) filterResourceTemplatesForCaller(ctx context.Context, i
 		}
 		allow, seen := decided[server]
 		if !seen {
-			allow = allowed(server)
+			// No templates for a server that announces the skills extension
+			// (resourceSkillGate).
+			allow = allowed(server) && !p.serverAnnouncesSkills(server)
 			decided[server] = allow
 		}
 		if !allow {

@@ -87,10 +87,15 @@ type fakeSkillAddresses struct {
 	skillsCatalog
 	addrs      map[string]map[string]struct{}
 	incomplete map[string]bool
+	stale      map[string]bool // catalog refreshed before the inventory was read
 }
 
-func (f *fakeSkillAddresses) SkillExclusion(server string) (map[string]struct{}, bool, error) {
-	return f.addrs[server], !f.incomplete[server], nil
+func (f *fakeSkillAddresses) SkillExclusion(server string) (runtime.SkillExclusionView, error) {
+	at := time.Now()
+	if f.stale[server] {
+		at = time.Time{}
+	}
+	return runtime.SkillExclusionView{Addrs: f.addrs[server], Complete: !f.incomplete[server], RefreshedAt: at}, nil
 }
 
 func newResourceTestEnv(t *testing.T, configure func(*config.Config), names ...string) *resourceTestEnv {
@@ -387,7 +392,22 @@ func TestResources_SkillsServerNeedsCompleteCatalog(t *testing.T) {
 	}
 	assert.Zero(t, env.upstreams["hf"].reads.Load())
 
+	// A complete catalog older than the served inventory does not count.
+	fake.incomplete = nil
+	fake.stale = map[string]bool{"hf": true}
+	assert.NotContains(t, listedURIs(t, resRPC(t, env.proxy.server, ctx, "resources/list", `{}`)), addr)
+	fake.stale = nil
+	assert.Contains(t, listedURIs(t, resRPC(t, env.proxy.server, ctx, "resources/list", `{}`)), addr,
+		"a catalog that completes later takes effect without a rebuild")
+	// A server that announces the skills extension gets no templates.
+	for _, u := range listedTemplates(t, resRPC(t, env.proxy.server, ctx, "resources/templates/list", `{}`)) {
+		assert.False(t, strings.HasPrefix(u, "mcpproxy://upstream/hf/"), u)
+	}
+	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/hf/file:///unlisted.md"))["error"])
+	assert.Zero(t, env.upstreams["hf"].reads.Load())
+
 	// A server without the extension is unaffected by an incomplete catalog.
+	fake.incomplete = map[string]bool{}
 	fake.incomplete["alpha"] = true
 	readText(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/alpha/file:///alpha.md")))
 }

@@ -48,31 +48,32 @@ func TestSkillExclusion_CompleteOnlyAfterCleanRefresh(t *testing.T) {
 	g := newSkillsRig(t, skillsRigOpts{enable: true})
 	g.fx.AddSkill(skillstest.Skill{Path: "pdf"})
 
-	_, complete, err := g.rt.SkillExclusion(skillsSrv)
+	v, err := g.rt.SkillExclusion(skillsSrv)
 	require.NoError(t, err)
-	assert.False(t, complete, "no refresh has run yet")
+	assert.False(t, v.Complete, "no refresh has run yet")
 
 	require.NoError(t, g.refresh(t))
-	addrs, complete, err := g.rt.SkillExclusion(skillsSrv)
+	v, err = g.rt.SkillExclusion(skillsSrv)
 	require.NoError(t, err)
-	assert.True(t, complete)
-	assert.NotEmpty(t, addrs)
+	assert.True(t, v.Complete)
+	assert.NotEmpty(t, v.Addrs)
+	assert.False(t, v.RefreshedAt.IsZero())
 
 	g.rt.skills.mu.Lock()
 	st := g.rt.skills.status[skillsSrv]
 	st.Truncated = true
 	g.rt.skills.status[skillsSrv] = st
 	g.rt.skills.mu.Unlock()
-	_, complete, err = g.rt.SkillExclusion(skillsSrv)
+	v, err = g.rt.SkillExclusion(skillsSrv)
 	require.NoError(t, err)
-	assert.False(t, complete, "a truncated listing does not name every file")
+	assert.False(t, v.Complete, "a truncated listing does not name every file")
 
 	g.rt.skills.mu.Lock()
 	st.Truncated = false
 	st.Epoch--
 	g.rt.skills.status[skillsSrv] = st
 	g.rt.skills.mu.Unlock()
-	_, complete, err = g.rt.SkillExclusion(skillsSrv)
+	v, err = g.rt.SkillExclusion(skillsSrv)
 	require.NoError(t, err)
-	assert.False(t, complete, "records read from an earlier connection are not trusted")
+	assert.False(t, v.Complete, "records read from an earlier connection are not trusted")
 }

@@ -50,6 +50,9 @@ type resourceAggregation struct {
 	// dropped; an address one of them matches is refused even when another
 	// template of the server also matches it.
 	withheldTemplates map[string][]*mcp.URITemplate
+	// inventoryAt is, per server, when the inventory of the published
+	// generation was read (the skills gate compares the catalog with it).
+	inventoryAt map[string]time.Time
 
 	// pending/running make RequestResourcesRefresh single-flight: one worker
 	// rebuilds, and any request that arrives meanwhile makes it rebuild once
@@ -61,6 +64,14 @@ type resourceAggregation struct {
 	// detector is the live secret detector of the output policy
 	// (mcp_resources_output.go).
 	detector resourceDetectorCache
+}
+
+// listedAt returns when the served inventory of a server was read.
+func (a *resourceAggregation) listedAt(server string) (time.Time, bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	t, ok := a.inventoryAt[server]
+	return t, ok
 }
 
 func (a *resourceAggregation) isWithheld(server, uri string) bool {
@@ -157,6 +168,7 @@ func (p *MCPProxyServer) RefreshResources() {
 		agg.registered = false
 		agg.withheld = nil
 		agg.withheldTemplates = nil
+		agg.inventoryAt = nil
 		agg.mu.Unlock()
 		if wasRegistered {
 			for _, srv := range p.routingModeServers() {
@@ -169,6 +181,7 @@ func (p *MCPProxyServer) RefreshResources() {
 
 	// Each method has its own budget, so slow resource listings cannot leave
 	// no time for the templates.
+	listStarted := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	listed, err := p.upstreamManager.ListResources(ctx)
 	cancel()
@@ -186,6 +199,25 @@ func (p *MCPProxyServer) RefreshResources() {
 
 	withheld := map[string]map[string]struct{}{}
 	withheldTemplates := map[string][]*mcp.URITemplate{}
+	inventoryAt := map[string]time.Time{}
+	perServer := map[string]int{}
+	for _, sr := range listed {
+		perServer[sr.Server]++
+		inventoryAt[sr.Server] = listStarted
+	}
+	perServerTemplates := map[string]int{}
+	for _, st := range listedTemplates {
+		perServerTemplates[st.Server]++
+		inventoryAt[st.Server] = listStarted
+	}
+	// A server whose listing was cut at a cap may have a withheld entry past
+	// the cut that the scan never saw; a template could then reach it. Such a
+	// server gets no templates, nor does any server when the total was cut.
+	totalCut := len(listed) >= upstream.MaxAggregatedResources() || len(listedTemplates) >= upstream.MaxAggregatedResourceTemplates()
+	templatesAllowed := func(server string) bool {
+		return !totalCut && perServer[server] < core.MaxResourcesPerServer &&
+			perServerTemplates[server] < core.MaxResourceTemplatesPerServer && !p.serverAnnouncesSkills(server)
+	}
 
 	resources := make([]mcpserver.ServerResource, 0, len(listed))
 	for _, sr := range listed {
@@ -224,7 +256,7 @@ func (p *MCPProxyServer) RefreshResources() {
 			continue
 		}
 		raw := st.Template.URITemplate.Raw()
-		if raw == "" || resourceaddr.IsSkillTemplate(raw) {
+		if raw == "" || resourceaddr.IsSkillTemplate(raw) || !templatesAllowed(st.Server) {
 			continue
 		}
 		if p.resourceMetadataDangerous(st.Server, raw, st.Template.Name, st.Template.Title, st.Template.Description) {
@@ -258,6 +290,9 @@ func (p *MCPProxyServer) RefreshResources() {
 	agg.mu.Lock()
 	agg.withheld = unionWithheld(agg.withheld, withheld)
 	agg.withheldTemplates = unionWithheldTemplates(agg.withheldTemplates, withheldTemplates)
+	// The inventory time can only move forward with the new generation: an
+	// older catalog keeps failing the gate for it.
+	agg.inventoryAt = inventoryAt
 	agg.registered = true
 	agg.mu.Unlock()
 
@@ -319,34 +354,41 @@ func (p *MCPProxyServer) resourceMetadataDangerous(server, uri, name, title, des
 
 // skillExclusionSource is the part of the skills catalog the exclusion needs.
 type skillExclusionSource interface {
-	SkillExclusion(serverName string) (addrs map[string]struct{}, complete bool, err error)
+	SkillExclusion(serverName string) (runtime.SkillExclusionView, error)
 }
 
 // resourceSkillGate is FR-017/018 for one server: the addresses its stored
 // skill records name (excluded from the plain path), and whether the plain
 // path may serve the server at all. A server that announces the skills
-// extension is served only while its skills catalog is complete (the feature
-// is on, the server's skills were read without error or truncation, and no
-// skill hit the file limit), because only then do the stored records name
-// every skill file. Any lookup error fails closed.
+// extension is served only while its skills catalog is complete and was
+// refreshed after the resource inventory being served was read, because only
+// then do the stored records name every skill file that inventory can
+// contain. Any lookup error fails closed.
 func (p *MCPProxyServer) resourceSkillGate(server string) (map[string]struct{}, bool) {
-	var (
-		addrs    map[string]struct{}
-		complete bool
-	)
+	var view runtime.SkillExclusionView
 	if src, ok := p.skills().(skillExclusionSource); ok && src != nil {
 		var err error
-		addrs, complete, err = src.SkillExclusion(server)
+		view, err = src.SkillExclusion(server)
 		if err != nil {
 			p.logger.Warn("could not read skill records for resource exclusion; withholding the server's resources",
 				zap.String("server", server), zap.Error(err))
 			return nil, false
 		}
 	}
-	if p.upstreamManager != nil && p.upstreamManager.ServerSupportsSkills(server) && !complete {
-		return addrs, false
+	if p.serverAnnouncesSkills(server) {
+		listedAt, ok := p.resourceAgg.listedAt(server)
+		if !view.Complete || !ok || view.RefreshedAt.Before(listedAt) {
+			return view.Addrs, false
+		}
 	}
-	return addrs, true
+	return view.Addrs, true
+}
+
+// serverAnnouncesSkills reports whether a server announces the skills
+// extension. On such a server only exact listed resources are offered: a
+// template could be filled onto a skill file the catalog has not seen yet.
+func (p *MCPProxyServer) serverAnnouncesSkills(server string) bool {
+	return p.upstreamManager != nil && p.upstreamManager.ServerSupportsSkills(server)
 }
 
 // isExcludedResource is FR-017 for one original URI of a server the gate
@@ -379,7 +421,7 @@ func (p *MCPProxyServer) aggregatedResourceHandler(server, uri string) mcpserver
 func (p *MCPProxyServer) aggregatedTemplateHandler(server string) mcpserver.ResourceTemplateHandlerFunc {
 	return func(ctx context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
 		owner, uri, ok := resourceaddr.Decode(req.Params.URI)
-		if !ok || owner != server {
+		if !ok || owner != server || p.serverAnnouncesSkills(server) {
 			return nil, resourceNotFound(ctx, req.Params.URI)
 		}
 		return p.readAggregatedResource(ctx, server, req.Params.URI, uri)

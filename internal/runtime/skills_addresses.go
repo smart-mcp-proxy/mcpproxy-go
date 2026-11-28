@@ -1,6 +1,10 @@
 package runtime
 
-import "github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
+import (
+	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
+)
 
 // SkillAddresses returns every address the stored skill records of a server
 // name: each skill's own URI and the URIs of the files of its current and
@@ -39,24 +43,35 @@ func (r *Runtime) SkillAddresses(serverName string) (map[string]struct{}, error)
 	return out, nil
 }
 
-// SkillExclusion is SkillAddresses plus whether those records can be trusted
-// to name every skill file of the server (Spec 139 FR-017): the skills
-// feature is on and the server is exposed to it, its last skills refresh
-// finished without an error, a truncated listing or a failed entry, and no
-// stored skill reached the per-skill file limit (beyond which files are not
-// recorded). A server that announces the skills extension is served on the
-// plain resource path only while this is true.
-func (r *Runtime) SkillExclusion(serverName string) (map[string]struct{}, bool, error) {
+// SkillExclusionView is what the plain resource path needs of a server's
+// skill records (Spec 139 FR-017).
+type SkillExclusionView struct {
+	// Addrs is every address the stored records name (SkillAddresses).
+	Addrs map[string]struct{}
+	// Complete: the records can be trusted to name every skill file. The
+	// skills feature is on and the server is exposed to it; the last skills
+	// refresh finished without an error, a truncated listing or a failed
+	// entry and read the server's current connection; no stored skill reached
+	// the per-skill file limit or declared its files dynamic.
+	Complete bool
+	// RefreshedAt is when that refresh finished (zero when none did).
+	RefreshedAt time.Time
+}
+
+// SkillExclusion returns the SkillExclusionView of a server.
+func (r *Runtime) SkillExclusion(serverName string) (SkillExclusionView, error) {
 	addrs, err := r.SkillAddresses(serverName)
 	if err != nil {
-		return nil, false, err
+		return SkillExclusionView{}, err
 	}
+	view := SkillExclusionView{Addrs: addrs}
 	if serverName == "" || !r.skillsEligible(serverName) {
-		return addrs, false, nil
+		return view, nil
 	}
 	st := r.SkillsStatus(serverName)
+	view.RefreshedAt = st.LastRefresh
 	if st.LastRefresh.IsZero() || st.Error != "" || st.Truncated || st.EntryErrors > 0 {
-		return addrs, false, nil
+		return view, nil
 	}
 	// The records describe the connection they were read from. After a
 	// reconnect they stay untrusted until a refresh of the new connection
@@ -64,17 +79,21 @@ func (r *Runtime) SkillExclusion(serverName string) (map[string]struct{}, bool, 
 	if um := r.upstreamManager; um != nil {
 		epoch, connected := um.ServerConnectionEpoch(serverName)
 		if !connected || epoch != st.Epoch {
-			return addrs, false, nil
+			return view, nil
 		}
 	}
 	recs, err := r.ListSkillRecords(serverName)
 	if err != nil {
-		return nil, false, err
+		return SkillExclusionView{}, err
 	}
 	for _, rec := range recs {
-		if rec != nil && len(rec.Current.Files) >= skills.MaxFilesPerSkill {
-			return addrs, false, nil
+		if rec == nil || !rec.Listed {
+			continue
+		}
+		if len(rec.Current.Files) >= skills.MaxFilesPerSkill || rec.UnusableReason == skills.ReasonDynamic {
+			return view, nil
 		}
 	}
-	return addrs, true, nil
+	view.Complete = true
+	return view, nil
 }

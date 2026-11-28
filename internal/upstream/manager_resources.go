@@ -27,6 +27,11 @@ var (
 // surface can answer them as "resource not found" (Spec 139 FR-015).
 var ErrResourceServerUnavailable = errors.New("resource server unavailable")
 
+// MaxAggregatedResources and MaxAggregatedResourceTemplates report the
+// total caps, so callers can tell a cut listing.
+func MaxAggregatedResources() int         { return maxAggregatedResources }
+func MaxAggregatedResourceTemplates() int { return maxAggregatedResourceTemplates }
+
 // ServerResource is one upstream resource and the server that lists it. The
 // URI is the server's own.
 type ServerResource struct {
