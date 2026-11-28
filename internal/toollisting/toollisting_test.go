@@ -288,18 +288,18 @@ func TestValidateIconsDropRecordsBounded(t *testing.T) {
 }
 
 func TestValidateIconsToolBudget(t *testing.T) {
-	// Three 30,000-byte data URIs: 2 fit in 64 KiB, the third does not and
-	// every later icon is dropped as well (exact fit kept).
+	// Three 30,000-byte data URIs: 2 fit in 64 KiB, the third does not and is
+	// dropped; a later small icon that still fits is kept.
 	mk := func(n int) string {
 		prefix := "data:image/png;base64,"
 		return prefix + strings.Repeat("A", (n-len(prefix))/4*4)
 	}
 	a := mk(30000)
 	kept, dropped := ValidateIcons([]Icon{{Src: a}, {Src: a}, {Src: a}, {Src: "https://example.com/small"}})
-	if len(kept) != 2 {
+	if len(kept) != 3 || kept[2].Src != "https://example.com/small" {
 		t.Fatalf("kept %d", len(kept))
 	}
-	if dropped == nil || dropped.Count != 2 || dropped.Items[0] != (IconDrop{2, ReasonToolBudget}) || dropped.Items[1] != (IconDrop{3, ReasonToolBudget}) {
+	if dropped == nil || dropped.Count != 1 || dropped.Items[0] != (IconDrop{2, ReasonToolBudget}) {
 		t.Fatalf("dropped = %+v", dropped)
 	}
 
@@ -446,6 +446,23 @@ func TestApplyServerBudgetRecordsUpstreamIconIndex(t *testing.T) {
 	want := []IconDrop{{0, ReasonScheme}, {1, ReasonServerBudget}}
 	if e.IconsDropped == nil || e.IconsDropped.Count != 2 || e.IconsDropped.Items[0] != want[0] || e.IconsDropped.Items[1] != want[1] {
 		t.Fatalf("drop records = %+v, want %+v", e.IconsDropped, want)
+	}
+}
+
+func TestApplyServerBudgetCountsIconsWithoutHTMLEscaping(t *testing.T) {
+	// An icon URL with '&' must be counted as the canonical (unescaped) bytes
+	// _meta is counted with, so an exact fit stays a fit.
+	icons := []Icon{{Src: "https://example.com/i?a=1&b=2"}}
+	iconBytes, _ := canonicalJSON(icons)
+	var tools []*Extras
+	for i := 0; i < MaxServerExtrasBytes/MaxMetaBytes-1; i++ {
+		tools = append(tools, extrasOfSize(t, MaxMetaBytes))
+	}
+	last := extrasOfSize(t, MaxMetaBytes-len(iconBytes))
+	last.Icons = icons
+	ApplyServerBudget(append(tools, last))
+	if last.Icons == nil || last.Meta == nil {
+		t.Fatalf("exact fit with '&' in an icon URL was dropped: %+v", last)
 	}
 }
 

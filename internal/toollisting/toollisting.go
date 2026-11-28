@@ -228,10 +228,10 @@ var allowedIconMIME = map[string]bool{
 
 // ValidateIcons applies FR-003 in upstream order. Each icon is checked (src,
 // then mimeType, sizes, theme); once MaxIcons are kept every later icon is
-// dropped as "count", and once a kept icon would take the per-tool src total
-// over MaxToolIconSrcBytes it and every later icon are dropped as
-// "tool_budget" (an exact fit is kept), mirroring the per-server rule of
-// FR-004a. Returns nil, nil for no icons.
+// dropped as "count", and an icon that would take the per-tool src total
+// over MaxToolIconSrcBytes is dropped as "tool_budget" (an exact fit is kept;
+// a later, smaller icon that still fits is kept). Returns nil, nil for no
+// icons.
 func ValidateIcons(in []Icon) ([]Icon, *IconsDropped) {
 	kept, dropped, _ := validateIcons(in)
 	return kept, dropped
@@ -245,22 +245,18 @@ func validateIcons(in []Icon) ([]Icon, *IconsDropped, []int) {
 	var keptIndex []int
 	dropped := &IconsDropped{}
 	srcBytes := 0
-	overBudget := false
 	for i, ic := range in {
 		if len(kept) >= MaxIcons {
 			dropped.add(i, ReasonCount)
-			continue
-		}
-		if overBudget {
-			dropped.add(i, ReasonToolBudget)
 			continue
 		}
 		if reason := iconReason(ic); reason != "" {
 			dropped.add(i, reason)
 			continue
 		}
+		// FR-003 caps the per-tool total: an icon that does not fit is
+		// dropped, a later one that still fits is kept.
 		if srcBytes+len(ic.Src) > MaxToolIconSrcBytes {
-			overBudget = true
 			dropped.add(i, ReasonToolBudget)
 			continue
 		}
@@ -499,15 +495,12 @@ func CapMeta(fields map[string]any) (json.RawMessage, string) {
 	if len(clean) == 0 {
 		return nil, ""
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(clean); err != nil {
+	raw, err := canonicalJSON(clean)
+	if err != nil {
 		// A value mcp-go decoded from JSON always re-encodes; anything else
 		// is not stored.
 		return nil, ReasonTooLarge
 	}
-	raw := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	if len(raw) > MaxMetaBytes {
 		return nil, ReasonTooLarge
 	}
@@ -535,13 +528,25 @@ func NormalizeTaskSupport(v string) string {
 func extrasBudgetBytes(e *Extras) int {
 	n := len(e.Meta)
 	if len(e.Icons) > 0 {
-		b, err := json.Marshal(e.Icons)
+		b, err := canonicalJSON(e.Icons)
 		if err != nil {
 			return MaxServerExtrasBytes + 1
 		}
 		n += len(b)
 	}
 	return n
+}
+
+// canonicalJSON is the one serialisation the caps count: encoding/json with
+// sorted map keys and no HTML escaping, without the trailing newline.
+func canonicalJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // ApplyServerBudget enforces FR-004a over one server's discovery, in upstream
