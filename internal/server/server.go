@@ -3664,7 +3664,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// /mcp/s/<server> → one upstream's tools under their own names, with the
 	// upstream's own instructions (mcp_single_server.go). The same auth,
 	// host-validation and streaming wrappers as every other MCP route.
-	singleServerHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(http.HandlerFunc(s.serveSingleServer))))))
+	singleServerHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markSingleServerRoute(s.mcpAuthMiddleware(loggingHandler(http.HandlerFunc(s.serveSingleServer)))))))
 	mux.Handle("/mcp/s/", singleServerHandler)
 
 	s.logger.Info("Registered routing mode MCP endpoints",

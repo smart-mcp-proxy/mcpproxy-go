@@ -610,3 +610,18 @@ func TestRegistry_LevelPerSession(t *testing.T) {
 	assert.Len(t, debug.notes, 2)
 	assert.Len(t, errOnly.notes, 1, "once, though e has two calls")
 }
+
+// The cleaner gets the whole data, before the cut.
+func TestSessionSink_CleanerSeesWholeData(t *testing.T) {
+	srv := mcpserver.NewMCPServer("down", "1")
+	s := &fakeSession{id: "s", notes: make(chan mcp.JSONRPCNotification, 1), level: mcp.LoggingLevelDebug}
+	var seen string
+	sink := SessionSink(srv.WithContext(context.Background(), s), "up", func(d string) string {
+		seen = d
+		return CapData(d)
+	})
+	long := strings.Repeat("a", MaxDataBytes) + "TAIL"
+	require.True(t, sink.Send(mcp.LoggingLevelInfo, long, nil))
+	assert.Equal(t, long, seen)
+	assert.Len(t, (<-s.notes).Params.AdditionalFields["data"], MaxDataBytes)
+}

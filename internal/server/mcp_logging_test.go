@@ -148,4 +148,51 @@ func TestSetLevelSessionGuard(t *testing.T) {
 	big := setLevel[:len(setLevel)-1] + `,"pad":"` + strings.Repeat("x", mcpserver.DefaultMaxRequestBodyBytes) + `"}`
 	assert.Equal(t, big, post("forged", "", big).Body.String())
 	assert.Equal(t, 1, reached)
+
+	// A body declared longer than that is not read at all.
+	var readBytes int64
+	h2 := setLevelSessionGuard(known, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		readBytes = -1
+		if cr, ok := r.Body.(*countingReader); ok {
+			readBytes = cr.n
+		}
+	}))
+	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	r.Body = &countingReader{r: strings.NewReader(big)}
+	r.ContentLength = int64(len(big))
+	r.Header.Set(mcpserver.HeaderKeySessionID, "forged")
+	h2.ServeHTTP(httptest.NewRecorder(), r)
+	assert.Equal(t, int64(0), readBytes, "passed on unread")
+
+	// Requests the mux routed to /mcp/s/<server> are left to that route's own
+	// check; the path alone does not decide it.
+	reached = 0
+	shared := withoutSingleServer(func(next http.Handler) http.Handler { return setLevelSessionGuard(known, next) }, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached++
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	send := func(h http.Handler, path string) int {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(setLevel))
+		r.Header.Set(mcpserver.HeaderKeySessionID, "forged")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	assert.Equal(t, http.StatusOK, send(shared, "/mcp/s%2Fslow"), "an escaped slash is not the single-server route")
+	assert.Equal(t, http.StatusOK, send(shared, "/mcp/s/slow"), "unmarked: refused")
+	assert.Equal(t, http.StatusTeapot, send(markSingleServerRoute(shared), "/mcp/s/slow"))
+	assert.Equal(t, 1, reached)
 }
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func (c *countingReader) Close() error { return nil }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
@@ -52,6 +51,10 @@ func setLevelSessionGuard(known func(sessionID string) bool, next http.Handler) 
 		// No more is read than the transport accepts (mcp-go's default bound,
 		// which the proxy does not change): a longer or unreadable body is
 		// passed on as it was read, and the transport refuses it.
+		if r.ContentLength > mcpserver.DefaultMaxRequestBodyBytes {
+			next.ServeHTTP(w, r) // refused by the transport without being read
+			return
+		}
 		orig := r.Body
 		body, err := io.ReadAll(io.LimitReader(orig, mcpserver.DefaultMaxRequestBodyBytes+1))
 		r.Body = replayBody(body, err, orig)
@@ -85,12 +88,26 @@ func setLevelSessionGuard(known func(sessionID string) bool, next http.Handler) 
 	})
 }
 
-// withoutSingleServer applies guard to every request but /mcp/s/<server>,
-// whose handler applies it itself after its own admission and session checks.
+// singleServerRouteKey marks a request the mux routed to /mcp/s/<server>.
+type singleServerRouteKey struct{}
+
+// markSingleServerRoute marks every request of the /mcp/s/ route, so the
+// shared middlewares know the mux sent it there. The mark comes from the
+// route, never from the path, which can be spelled so that it reads as
+// /mcp/s/<server> while the mux routes it elsewhere (an escaped slash).
+func markSingleServerRoute(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), singleServerRouteKey{}, true)))
+	})
+}
+
+// withoutSingleServer applies guard to every request but those of the
+// /mcp/s/<server> route, whose handler applies it itself after its own
+// admission and session checks.
 func withoutSingleServer(guard func(http.Handler) http.Handler, next http.Handler) http.Handler {
 	guarded := guard(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/mcp/s/") {
+		if marked, _ := r.Context().Value(singleServerRouteKey{}).(bool); marked {
 			next.ServeHTTP(w, r)
 			return
 		}

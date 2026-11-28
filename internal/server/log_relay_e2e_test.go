@@ -361,7 +361,7 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		}
 		forged := "mcp-session-00000000-0000-4000-8000-000000000000"
 		for path, sid := range map[string]string{
-			"/mcp": forged, "/mcp/all": forged,
+			"/mcp": forged, "/mcp/all": forged, "/mcp/s%2Fslow": forged,
 			"/mcp/s/slow": newSingleServerSessionIDs("slow", gen).Generate(),
 		} {
 			code, b := post(path, sid)
