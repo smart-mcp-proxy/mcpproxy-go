@@ -3443,6 +3443,15 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 // same credentials as no oauth block at all.
 // A block that sets no policy field either (`"oauth": {}`) is not policy-only:
 // adding or removing it stays an identity change, as before.
+// OAuthBlockOnlySkipsIssuerValidation reports whether o sets nothing but
+// skip_issuer_validation (Spec 135 FR-015). Such a block is request policy
+// and must not change a server's identity: callers that hash a server treat
+// it as no block. Blocks that also set refresh_replay_enabled keep their
+// existing identity, so no server's stored history moves.
+func OAuthBlockOnlySkipsIssuerValidation(o *OAuthConfig) bool {
+	return o != nil && o.SkipIssuerValidation != nil && o.RefreshReplayEnabled == nil && oauthBlockIsPolicyOnly(o)
+}
+
 func oauthBlockIsPolicyOnly(o *OAuthConfig) bool {
 	if o.RefreshReplayEnabled == nil && o.SkipIssuerValidation == nil {
 		return false
