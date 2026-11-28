@@ -167,7 +167,7 @@ func TestSetLevelSessionGuard(t *testing.T) {
 	// Requests the mux routed to /mcp/s/<server> are left to that route's own
 	// check; the path alone does not decide it.
 	reached = 0
-	shared := withoutSingleServer(func(next http.Handler) http.Handler { return setLevelSessionGuard(known, next) }, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	shared := unlessOwnGuard(func(next http.Handler) http.Handler { return setLevelSessionGuard(known, next) }, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		reached++
 		w.WriteHeader(http.StatusTeapot)
 	}))
@@ -180,7 +180,7 @@ func TestSetLevelSessionGuard(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusOK, send(shared, "/mcp/s%2Fslow"), "an escaped slash is not the single-server route")
 	assert.Equal(t, http.StatusOK, send(shared, "/mcp/s/slow"), "unmarked: refused")
-	assert.Equal(t, http.StatusTeapot, send(markSingleServerRoute(shared), "/mcp/s/slow"))
+	assert.Equal(t, http.StatusTeapot, send(markOwnSetLevelGuard(shared), "/mcp/s/slow"))
 	assert.Equal(t, 1, reached)
 }
 

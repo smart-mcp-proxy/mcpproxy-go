@@ -620,7 +620,7 @@ func (s *Server) logQueryAPIKeyRejection(r *http.Request) {
 // the browser-login resource chain, Spec 132, both use it).
 func (s *Server) mcpRequestMiddlewares(next http.Handler) http.Handler {
 	// GH #1968: no log level stored for a session id this proxy never issued.
-	next = withoutSingleServer(func(h http.Handler) http.Handler { return setLevelSessionGuard(s.knownMCPSession, h) }, next)
+	next = unlessOwnGuard(func(h http.Handler) http.Handler { return setLevelSessionGuard(s.knownMCPSession, h) }, next)
 	next = directRequestKindMiddleware(next)
 	// Spec 124 FR-003: the run name header, for MCP over HTTP.
 	next = runNameMiddleware(next)
@@ -3657,14 +3657,14 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// so that agent-token scope can compose downstream with the profile scope.
 	profileStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeRetrieveTools),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	profileHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(s.profileMiddleware(loggingHandler(clientFacingEraGuard(profileStreamable)))))))
+	profileHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(s.profileMiddleware(setLevelSessionGuard(s.knownMCPSession, loggingHandler(clientFacingEraGuard(profileStreamable)))))))))
 	mux.Handle("/mcp/p/", profileHandler)
 	mux.Handle("/mcp/p", profileHandler)
 
 	// /mcp/s/<server> → one upstream's tools under their own names, with the
 	// upstream's own instructions (mcp_single_server.go). The same auth,
 	// host-validation and streaming wrappers as every other MCP route.
-	singleServerHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markSingleServerRoute(s.mcpAuthMiddleware(loggingHandler(http.HandlerFunc(s.serveSingleServer)))))))
+	singleServerHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(loggingHandler(http.HandlerFunc(s.serveSingleServer)))))))
 	mux.Handle("/mcp/s/", singleServerHandler)
 
 	s.logger.Info("Registered routing mode MCP endpoints",

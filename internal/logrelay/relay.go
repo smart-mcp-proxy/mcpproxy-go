@@ -73,8 +73,11 @@ func SinkFrom(ctx context.Context) *Sink {
 // the session's level at that moment. clean, when not nil, gets the whole
 // data text and returns what is sent; it must cut it with CapData after the
 // output policy has seen it. Without clean the text is only cut. Data that
-// ends up empty is not sent.
-func SessionSink(ctx context.Context, serverName string, clean func(string) string) *Sink {
+// ends up empty is not sent. known, when not nil, reports whether the proxy
+// still knows a session id: a session it has forgotten gets error and above,
+// whatever level it set before, since its stored level outlives the proxy's
+// record of it.
+func SessionSink(ctx context.Context, serverName string, clean func(string) string, known func(sessionID string) bool) *Sink {
 	session := mcpserver.ClientSessionFromContext(ctx)
 	if session == nil || !session.Initialized() {
 		return nil
@@ -83,8 +86,15 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 	if !ok {
 		return nil
 	}
-	return &Sink{Key: session.SessionID(), Send: func(level mcp.LoggingLevel, data string, live func() bool) bool {
-		if !level.ShouldSendTo(logging.GetLogLevel()) {
+	id := session.SessionID()
+	minLevel := func() mcp.LoggingLevel {
+		if known != nil && !known(id) {
+			return mcp.LoggingLevelError
+		}
+		return logging.GetLogLevel()
+	}
+	return &Sink{Key: id, Send: func(level mcp.LoggingLevel, data string, live func() bool) bool {
+		if !level.ShouldSendTo(minLevel()) {
 			return false
 		}
 		if clean != nil {
@@ -108,7 +118,7 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 		}
 		// Checked again last, right before the send: the call may have ended,
 		// or the session raised its level, while the data was cleaned.
-		if (live != nil && !live()) || !level.ShouldSendTo(logging.GetLogLevel()) {
+		if (live != nil && !live()) || !level.ShouldSendTo(minLevel()) {
 			return false
 		}
 		if up, ok := session.(mcpserver.SessionWithStreamableHTTPConfig); ok {

@@ -471,11 +471,11 @@ func (s *plainSession) Initialized() bool                                   { re
 
 func TestSessionSink(t *testing.T) {
 	srv := mcpserver.NewMCPServer("down", "1")
-	assert.Nil(t, SessionSink(context.Background(), "up", nil), "no session")
-	assert.Nil(t, SessionSink(srv.WithContext(context.Background(), &plainSession{}), "up", nil), "no log level")
+	assert.Nil(t, SessionSink(context.Background(), "up", nil, nil), "no session")
+	assert.Nil(t, SessionSink(srv.WithContext(context.Background(), &plainSession{}), "up", nil, nil), "no log level")
 
 	s := &fakeSession{id: "s1", notes: make(chan mcp.JSONRPCNotification, 1), level: mcp.LoggingLevelWarning}
-	sink := SessionSink(srv.WithContext(context.Background(), s), "github", func(d string) string { return "clean:" + d })
+	sink := SessionSink(srv.WithContext(context.Background(), s), "github", func(d string) string { return "clean:" + d }, nil)
 	require.NotNil(t, sink)
 	assert.Equal(t, "s1", sink.Key)
 
@@ -495,21 +495,34 @@ func TestSessionSink(t *testing.T) {
 	raised := SessionSink(srv.WithContext(context.Background(), s), "github", func(d string) string {
 		s.SetLogLevel(mcp.LoggingLevelError)
 		return d
-	})
+	}, nil)
 	assert.False(t, raised.Send(mcp.LoggingLevelInfo, "now below the level", nil))
 	assert.Empty(t, s.notes)
 	s.SetLogLevel(mcp.LoggingLevelDebug)
 
-	// A call that ends while its data is cleaned gets nothing.
-	ended := SessionSink(srv.WithContext(context.Background(), s), "github", func(d string) string { return d })
-	assert.False(t, ended.Send(mcp.LoggingLevelError, "late", func() bool { return false }))
+	// A call that ends while its data is cleaned gets nothing: live is
+	// checked after clean, not only before.
+	callEnded := false
+	ended := SessionSink(srv.WithContext(context.Background(), s), "github", func(d string) string {
+		callEnded = true
+		return d
+	}, nil)
+	assert.False(t, ended.Send(mcp.LoggingLevelError, "late", func() bool { return !callEnded }))
 	assert.Empty(t, s.notes)
 
-	empty := SessionSink(srv.WithContext(context.Background(), s), "github", func(string) string { return "" })
+	// A session this proxy no longer knows keeps no level of its own: it
+	// gets error and above, whatever level it set before it was forgotten.
+	forgotten := SessionSink(srv.WithContext(context.Background(), s), "github", nil, func(string) bool { return false })
+	assert.False(t, forgotten.Send(mcp.LoggingLevelInfo, "below error", nil))
+	assert.Empty(t, s.notes)
+	assert.True(t, forgotten.Send(mcp.LoggingLevelError, "error", nil))
+	<-s.notes
+
+	empty := SessionSink(srv.WithContext(context.Background(), s), "github", func(string) string { return "" }, nil)
 	assert.False(t, empty.Send(mcp.LoggingLevelError, "blocked by policy", nil))
 	assert.Empty(t, s.notes)
 
-	capped := SessionSink(srv.WithContext(context.Background(), s), "github", nil)
+	capped := SessionSink(srv.WithContext(context.Background(), s), "github", nil, nil)
 	assert.True(t, capped.Send(mcp.LoggingLevelError, strings.Repeat("é", MaxDataBytes), nil))
 	d := (<-s.notes).Params.AdditionalFields["data"].(string)
 	assert.LessOrEqual(t, len(d), MaxDataBytes)
@@ -601,7 +614,7 @@ func TestRegistry_LevelPerSession(t *testing.T) {
 	debug := &fakeSession{id: "d", notes: make(chan mcp.JSONRPCNotification, 4), level: mcp.LoggingLevelDebug}
 	errOnly := &fakeSession{id: "e", notes: make(chan mcp.JSONRPCNotification, 4), level: mcp.LoggingLevelError}
 	for _, s := range []*fakeSession{errOnly, debug, errOnly} {
-		defer r.Begin(WithSink(srv.WithContext(context.Background(), s), SessionSink(srv.WithContext(context.Background(), s), "up", nil)))()
+		defer r.Begin(WithSink(srv.WithContext(context.Background(), s), SessionSink(srv.WithContext(context.Background(), s), "up", nil, nil)))()
 	}
 	assert.Equal(t, 1, r.Dispatch(logNote("info", "i")))
 	assert.Len(t, debug.notes, 1)
@@ -619,7 +632,7 @@ func TestSessionSink_CleanerSeesWholeData(t *testing.T) {
 	sink := SessionSink(srv.WithContext(context.Background(), s), "up", func(d string) string {
 		seen = d
 		return CapData(d)
-	})
+	}, nil)
 	long := strings.Repeat("a", MaxDataBytes) + "TAIL"
 	require.True(t, sink.Send(mcp.LoggingLevelInfo, long, nil))
 	assert.Equal(t, long, seen)

@@ -28,7 +28,13 @@ const logSpotlightLabel = "logging"
 // receives serverName's log messages is one that can see serverName.
 func (p *MCPProxyServer) withLogRelay(ctx context.Context, serverName string) context.Context {
 	return logrelay.WithSink(ctx, logrelay.SessionSink(ctx, serverName,
-		p.untrustedTextCleaner(serverName, logSpotlightLabel, contracts.ContentTrustUntrusted, logrelay.CapData)))
+		p.untrustedTextCleaner(serverName, logSpotlightLabel, contracts.ContentTrustUntrusted, logrelay.CapData), p.knownSession))
+}
+
+// knownSession reports whether this proxy initialized sessionID and has not
+// forgotten it (a soft-closed session is kept for 30 minutes).
+func (p *MCPProxyServer) knownSession(sessionID string) bool {
+	return p != nil && p.sessionStore != nil && p.sessionStore.GetSession(sessionID) != nil
 }
 
 // setLevelSessionGuard refuses logging/setLevel under a Streamable HTTP
@@ -88,26 +94,27 @@ func setLevelSessionGuard(known func(sessionID string) bool, next http.Handler) 
 	})
 }
 
-// singleServerRouteKey marks a request the mux routed to /mcp/s/<server>.
-type singleServerRouteKey struct{}
+// ownSetLevelGuardKey marks a request whose route applies setLevelSessionGuard
+// itself, after its own admission: /mcp/s/<server> and /mcp/p/<slug>.
+type ownSetLevelGuardKey struct{}
 
-// markSingleServerRoute marks every request of the /mcp/s/ route, so the
-// shared middlewares know the mux sent it there. The mark comes from the
-// route, never from the path, which can be spelled so that it reads as
-// /mcp/s/<server> while the mux routes it elsewhere (an escaped slash).
-func markSingleServerRoute(next http.Handler) http.Handler {
+// markOwnSetLevelGuard marks every request of a route that applies the guard
+// itself, so the shared middlewares leave it to that route. The mark comes
+// from the route, never from the path, which can be spelled so that it reads
+// as one route while the mux sends it to another (an escaped slash).
+func markOwnSetLevelGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), singleServerRouteKey{}, true)))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ownSetLevelGuardKey{}, true)))
 	})
 }
 
-// withoutSingleServer applies guard to every request but those of the
-// /mcp/s/<server> route, whose handler applies it itself after its own
+// unlessOwnGuard applies guard to every request but those of a route marked
+// by markOwnSetLevelGuard, whose handler applies it itself after its own
 // admission and session checks.
-func withoutSingleServer(guard func(http.Handler) http.Handler, next http.Handler) http.Handler {
+func unlessOwnGuard(guard func(http.Handler) http.Handler, next http.Handler) http.Handler {
 	guarded := guard(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if marked, _ := r.Context().Value(singleServerRouteKey{}).(bool); marked {
+		if marked, _ := r.Context().Value(ownSetLevelGuardKey{}).(bool); marked {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -117,5 +124,5 @@ func withoutSingleServer(guard func(http.Handler) http.Handler, next http.Handle
 
 // knownMCPSession reports whether this proxy initialized sessionID.
 func (s *Server) knownMCPSession(sessionID string) bool {
-	return s.mcpProxy != nil && s.mcpProxy.sessionStore != nil && s.mcpProxy.sessionStore.GetSession(sessionID) != nil
+	return s.mcpProxy.knownSession(sessionID)
 }

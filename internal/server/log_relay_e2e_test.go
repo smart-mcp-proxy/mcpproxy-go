@@ -210,7 +210,9 @@ func waitDone(t *testing.T, ln *logNotes, server, who string) []map[string]any {
 }
 
 func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
-	env := startFwdEnv(t, []*config.ServerConfig{fwdServerCfg("slow", newLogUpstream(t, "slow"))}, nil)
+	env := startFwdEnv(t, []*config.ServerConfig{fwdServerCfg("slow", newLogUpstream(t, "slow"))}, func(cfg *config.Config, _ string) {
+		cfg.Profiles = []config.ProfileConfig{{Name: "logs", Servers: []string{"slow"}}}
+	})
 
 	surfaces := []struct {
 		name, path, tool string
@@ -361,7 +363,7 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		}
 		forged := "mcp-session-00000000-0000-4000-8000-000000000000"
 		for path, sid := range map[string]string{
-			"/mcp": forged, "/mcp/all": forged, "/mcp/s%2Fslow": forged,
+			"/mcp": forged, "/mcp/all": forged, "/mcp/s%2Fslow": forged, "/mcp/p/logs": forged,
 			"/mcp/s/slow": newSingleServerSessionIDs("slow", gen).Generate(),
 		} {
 			code, b := post(path, sid)
@@ -372,6 +374,22 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, code, "the endpoint's own check answers first")
 		code, _ = post("/mcp/s/nope", forged)
 		assert.Equal(t, http.StatusNotFound, code, "an unknown server is still a 404")
+		code, _ = post("/mcp/p/nope", forged)
+		assert.Equal(t, http.StatusNotFound, code, "the profile route's own admission answers first")
+	})
+
+	t.Run("a session the proxy has forgotten gets error and above", func(t *testing.T) {
+		c, _, ln := env.logClient("/mcp", nil)
+		setLogLevel(t, c, mcp.LoggingLevelDebug)
+		// As the store's eviction of a session whose stream stayed closed.
+		st := env.proxyServer.mcpProxy.sessionStore
+		st.mu.Lock()
+		delete(st.sessions, c.GetSessionId())
+		st.mu.Unlock()
+		logCall(t, c, "call_tool_read", logWrapperArgs("slow", "work", "f"))
+		got := waitDone(t, ln, "slow", "f")
+		require.Len(t, got, 1, "the level it set is not kept: %v", got)
+		assert.Equal(t, "error", got[0]["level"])
 	})
 
 	// Last: it spends the connection's budget.
