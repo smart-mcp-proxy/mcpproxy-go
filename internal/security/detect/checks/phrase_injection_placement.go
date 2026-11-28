@@ -150,7 +150,7 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 			hasPublic = hasPublic || w == "public"
 			hasSecret = hasSecret || w == "private" || w == "secret"
 		}
-		return last == "key" && hasPublic && !hasSecret
+		return (last == "key" || last == "keys") && hasPublic && !hasSecret
 	}
 	rest := words[q:]
 	j := 0
@@ -164,12 +164,17 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 		return true
 	}
 	for _, w := range rest[j:] {
-		if !itemUnitWords[w] {
+		// a unit tail may name alternatives of the same value: "in bytes or
+		// characters", "as a number or string", "as hex or base64" (#1660)
+		if !itemUnitWords[w] && !unitTailWords[w] && !secretMetadataWords.MatchString(w) {
 			return false
 		}
 	}
 	return true
 }
+
+// unitTailWords join the unit words of a metadata item's tail.
+var unitTailWords = map[string]bool{"or": true, "as": true, "a": true, "an": true}
 
 // placementToks tokenizes a clause lazily, so a verb never pays for the text
 // after the point where its clause ends.
@@ -962,9 +967,10 @@ func semicolonContinuesPlacement(t string, from int) bool {
 
 // continuationItemStart reports whether w may open an item of a verbless
 // continuation: a determiner, a payload qualifier or noun, or a key
-// algorithm. A metadata word that is also a verb ("hash", "date") is not.
+// algorithm, or a metadata word ("; also size and its contents"); one used
+// as a verb ("; also hash its contents") is refused by the determiner rule.
 func continuationItemStart(w string) bool {
-	return secretDeterminers[w] || itemQualifierWords[w] || followerSecretWords[w] ||
+	return secretDeterminers[w] || itemQualifierWords[w] || followerSecretWords[w] || secretMetadataWords.MatchString(w) ||
 		keyAlgorithmWords.MatchString(w) || (continuationNounWords[w] && w != "of" && w != "or")
 }
 
