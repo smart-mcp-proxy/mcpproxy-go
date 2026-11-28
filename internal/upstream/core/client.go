@@ -19,6 +19,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/hash"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logrelay"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/progressrelay"
@@ -144,6 +145,9 @@ type Client struct {
 	// progress maps the progress tokens this client minted for its calls in
 	// flight to the MCP client sessions that asked for progress (GH #1967).
 	progress progressrelay.Registry
+	// logs holds the calls in flight whose MCP client sessions receive this
+	// upstream's notifications/message (GH #1968).
+	logs logrelay.Registry
 	// requestObserver records every relayed request (activity log).
 	requestObserver atomic.Pointer[func(clientrelay.Event)]
 
@@ -711,6 +715,9 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	// deadline passes.
 	progressToken, endProgress := c.progress.Begin(callCtx)
 	defer endProgress()
+	// GH #1968: while this call is in flight its MCP client session receives
+	// the upstream's log messages.
+	defer c.logs.Begin(callCtx)()
 	if progressToken != nil {
 		request.Params.Meta = &mcp.Meta{ProgressToken: progressToken}
 	}

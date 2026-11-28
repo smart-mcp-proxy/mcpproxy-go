@@ -263,13 +263,19 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 		c.urlElicitations.Complete(notification)
 	case string(mcp.MethodNotificationProgress):
 		c.progress.Dispatch(notification) // GH #1967
+	case string(mcp.MethodNotificationMessage):
+		c.logs.Dispatch(notification) // GH #1968
 	default:
-		// Ignore all other notifications (logging, resources, ...).
+		// Ignore all other notifications (resources, ...).
 	}
 }
 
-// clearProgressCalls forgets the progress tokens of every call in flight.
-func (c *Client) clearProgressCalls() { c.progress.Clear() }
+// clearCallRelays forgets the progress tokens and log receivers of every
+// call in flight.
+func (c *Client) clearCallRelays() {
+	c.progress.Clear()
+	c.logs.Clear()
+}
 
 // handleToolsListChangedNotification forwards a notifications/tools/list_changed
 // signal to the onToolsChanged callback. serverInfo and the callback are read
@@ -352,10 +358,11 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 	c.logger.Info("Disconnecting from upstream MCP server",
 		zap.Bool("was_connected", wasConnected))
 
-	// GH #1967: forget the progress tokens of the calls in flight now. A
+	// GH #1967, #1968: forget the progress tokens and log receivers of the
+	// calls in flight now. A
 	// call that registers while the teardown runs is removed when its
 	// CallTool returns, like any other.
-	c.clearProgressCalls()
+	c.clearCallRelays()
 
 	// GH #1910: end the standalone GET stream before the transport closes.
 	// c.mu is not held here, so the wait cannot block the listener's dispatch.

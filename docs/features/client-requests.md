@@ -3,7 +3,7 @@ id: client-requests
 title: Upstream Requests to the Client
 sidebar_label: Elicitation, Sampling & Roots
 description: How upstream servers ask the user, the client's model or the client's roots through MCPProxy
-keywords: [elicitation, sampling, roots, progress, progressToken, server-initiated requests, approval, enable_client_features, client_features, client_request]
+keywords: [elicitation, sampling, roots, progress, progressToken, logging, notifications/message, logging/setLevel, server-initiated requests, approval, enable_client_features, client_features, client_request]
 ---
 
 # Upstream Requests to the Client
@@ -90,3 +90,15 @@ When an MCP client sends a `progressToken` in a tool call's `_meta`, the upstrea
 - The `message` is text the upstream server wrote, and it is treated like the text of that tool's result under the [output sanitisation](./output-sanitisation.md) policy: under `block` a message with a critical secret is left out, `redact` and control-character stripping apply as they would to the result, the message is then cut to 512 bytes, and the spotlight frame is added for untrusted tools when it is on. A message longer than 4 KiB is left out. `progress` (and `total`, when the upstream sent one) is forwarded either way.
 - At most one notification per call is forwarded every 100 ms; ones that arrive sooner, or whose `progress` does not increase, are dropped. The first one that reaches `total` is not held back by the interval.
 - `code_execution` sub-calls do not forward progress.
+
+## Log messages
+
+MCPProxy advertises the `logging` capability. An upstream server's log messages (`notifications/message`) are forwarded to the MCP clients that are calling that server, on `call_tool_*`, the direct `server__tool` names and `/mcp/s/<server>`. This needs no `client_features` entry.
+
+- A log message is not tied to one request, and one upstream connection serves every client. So a message goes only to the client sessions that have a tool call to that server in flight when it arrives, one copy per session. A session that is not calling the server, including any session whose token or profile cannot reach it, gets nothing. Messages sent between calls are not forwarded. Two clients calling the same server at the same time both get its messages.
+- `logger` is always the upstream server's name; the upstream's own `logger` is not kept.
+- `logging/setLevel` sets the level for the client's own session only and is never sent upstream, so no client can change what another one receives. A session that never set a level gets `error` and above. The upstream sends at whatever level it uses by default.
+- `data` is text the upstream server wrote. It is treated like the text of an untrusted tool's result under the [output sanitisation](./output-sanitisation.md) policy: under `block` a message with a critical secret is left out, `redact` and control-character stripping apply, the text is then cut to 1 KiB, and the spotlight frame (`«untrusted:<server>/logging»`) is added when it is on. Non-string `data` is forwarded as its JSON text. A message whose `data` is longer than 4 KiB is dropped.
+- Each upstream server can forward a burst of 20 messages, then 10 per second, shared by all receiving clients; the rest are dropped. Forwarding is best effort: a message is dropped when the client's session cannot take it at once. Log messages are not written to the activity log.
+- `code_execution` sub-calls do not forward log messages.
+- The 2026-07-28 protocol removed `logging/setLevel`: a client on it cannot ask for anything below `error`.

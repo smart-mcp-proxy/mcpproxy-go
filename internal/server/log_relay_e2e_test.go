@@ -1,0 +1,295 @@
+package server
+
+// GH #1968: an upstream's notifications/message reach the MCP client sessions
+// calling that upstream, through a real proxy, on the call_tool_*, direct and
+// /mcp/s/<server> surfaces, and never a session that is not calling it.
+
+import (
+	"context"
+	"fmt"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mark3labs/mcp-go/client"
+	"github.com/mark3labs/mcp-go/client/transport"
+	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logrelay"
+)
+
+// newLogUpstream is a streamable-HTTP upstream named name. Its "work" tool
+// logs "<name> <who> <i>" at info every 40 ms for the given ms (default 300),
+// then "<name> <who> done" at error. Its "flood" tool logs 5*Burst messages at
+// once, then waits.
+func newLogUpstream(t *testing.T, name string) string {
+	t.Helper()
+	srv := mcpserver.NewMCPServer(name, "1.0.0", mcpserver.WithToolCapabilities(true), mcpserver.WithLogging())
+	schema := mcp.ToolInputSchema{Type: "object", Properties: map[string]interface{}{
+		"who": map[string]any{"type": "string"}, "ms": map[string]any{"type": "number"},
+	}}
+	send := func(ctx context.Context, level, data string) {
+		_ = srv.SendNotificationToClient(ctx, string(mcp.MethodNotificationMessage), map[string]any{
+			"level": level, "logger": "inner", "data": data,
+		})
+	}
+	srv.AddTool(mcp.Tool{Name: "work", Description: "Does slow work and logs", InputSchema: schema},
+		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			who, _ := req.GetArguments()["who"].(string)
+			ms, _ := req.GetArguments()["ms"].(float64)
+			if ms == 0 {
+				ms = 300
+			}
+			deadline := time.Now().Add(time.Duration(ms) * time.Millisecond)
+			for i := 0; time.Now().Before(deadline); i++ {
+				send(ctx, "info", fmt.Sprintf("%s %s %d", name, who, i))
+				time.Sleep(40 * time.Millisecond)
+			}
+			send(ctx, "error", fmt.Sprintf("%s %s done", name, who))
+			time.Sleep(50 * time.Millisecond)
+			return mcp.NewToolResultText("done"), nil
+		})
+	srv.AddTool(mcp.Tool{Name: "flood", Description: "Logs a lot", InputSchema: schema},
+		func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			for i := 0; i < 5*logrelay.Burst; i++ {
+				send(ctx, "error", fmt.Sprintf("flood %d", i))
+			}
+			time.Sleep(300 * time.Millisecond)
+			return mcp.NewToolResultText("done"), nil
+		})
+	hs := httptest.NewServer(mcpserver.NewStreamableHTTPServer(srv))
+	t.Cleanup(func() { closeHTTPFixture(hs) })
+	return hs.URL
+}
+
+// logNotes collects the log messages one client receives.
+type logNotes struct {
+	mu    sync.Mutex
+	notes []map[string]any
+}
+
+func (ln *logNotes) take() []map[string]any {
+	ln.mu.Lock()
+	defer ln.mu.Unlock()
+	out := ln.notes
+	ln.notes = nil
+	return out
+}
+
+// logClient connects to path with hdr on every request and returns the
+// client, the capabilities the proxy advertised and the messages it receives.
+func (env *TestEnvironment) logClient(path string, hdr map[string]string) (*client.Client, mcp.ServerCapabilities, *logNotes) {
+	t := env.t
+	t.Helper()
+	opts := []transport.StreamableHTTPCOption{transport.WithContinuousListening()} //nolint:staticcheck // SA1019: notifications may arrive on the GET stream.
+	if hdr != nil {
+		opts = append(opts, transport.WithHTTPHeaders(hdr))
+	}
+	tr, err := transport.NewStreamableHTTP(env.baseURL()+path, opts...)
+	require.NoError(t, err)
+	c := client.NewClient(tr)
+	ln := &logNotes{}
+	c.OnNotification(func(n mcp.JSONRPCNotification) {
+		if n.Method != string(mcp.MethodNotificationMessage) {
+			return
+		}
+		ln.mu.Lock()
+		ln.notes = append(ln.notes, n.Params.AdditionalFields)
+		ln.mu.Unlock()
+	})
+	require.NoError(t, c.Start(context.Background()))
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req := mcp.InitializeRequest{}
+	req.Params.ProtocolVersion = mcp.LATEST_LEGACY_PROTOCOL_VERSION
+	req.Params.ClientInfo = mcp.Implementation{Name: "log-test", Version: "1"}
+	res, err := c.Initialize(ctx, req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	return c, res.Capabilities, ln
+}
+
+func setLogLevel(t *testing.T, c *client.Client, level mcp.LoggingLevel) {
+	t.Helper()
+	req := mcp.SetLevelRequest{}
+	req.Params.Level = level
+	require.NoError(t, c.SetLevel(context.Background(), req))
+}
+
+func logCall(t *testing.T, c *client.Client, name string, args map[string]any) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	req := mcp.CallToolRequest{}
+	req.Params.Name = name
+	req.Params.Arguments = args
+	res, err := c.CallTool(ctx, req)
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%s -> %s", name, fwdText(res))
+}
+
+func logWrapperArgs(server, tool, who string) map[string]any {
+	return map[string]any{
+		"name": server + ":" + tool, "args": map[string]any{"who": who},
+		"intent": map[string]any{"operation_type": "read"},
+	}
+}
+
+// waitDone waits until ln has the "done" message of who on server, and
+// returns everything received.
+func waitDone(t *testing.T, ln *logNotes, server, who string) []map[string]any {
+	t.Helper()
+	var got []map[string]any
+	want := fmt.Sprintf("%s %s done", server, who)
+	require.Eventually(t, func() bool {
+		got = append(got, ln.take()...)
+		for _, f := range got {
+			if f["data"] == want {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond, "got %v", got)
+	return got
+}
+
+func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
+	env := startFwdEnv(t, []*config.ServerConfig{fwdServerCfg("slow", newLogUpstream(t, "slow"))}, nil)
+
+	surfaces := []struct {
+		name, path, tool string
+		args             func(who string) map[string]any
+	}{
+		{"call_tool_read", "/mcp", "call_tool_read", func(who string) map[string]any { return logWrapperArgs("slow", "work", who) }},
+		{"direct", "/mcp/all", "slow__work", func(who string) map[string]any { return map[string]any{"who": who} }},
+		{"single_server", "/mcp/s/slow", "work", func(who string) map[string]any { return map[string]any{"who": who} }},
+	}
+	for _, s := range surfaces {
+		t.Run(s.name, func(t *testing.T) {
+			c, caps, ln := env.logClient(s.path, nil)
+			require.NotNil(t, caps.Logging, "logging is advertised")
+			setLogLevel(t, c, mcp.LoggingLevelDebug)
+			logCall(t, c, s.tool, s.args("a"))
+			got := waitDone(t, ln, "slow", "a")
+			require.GreaterOrEqual(t, len(got), 2, "info messages too at level debug")
+			for _, f := range got {
+				assert.Equal(t, "slow", f["logger"], "the logger is the upstream server's name")
+				assert.Contains(t, f["data"], "slow a ")
+			}
+
+			// Between calls nothing is forwarded.
+			time.Sleep(100 * time.Millisecond)
+			assert.Empty(t, ln.take())
+		})
+	}
+
+	t.Run("a session that set no level gets error and above", func(t *testing.T) {
+		c, _, ln := env.logClient("/mcp", nil)
+		logCall(t, c, "call_tool_read", logWrapperArgs("slow", "work", "b"))
+		got := waitDone(t, ln, "slow", "b")
+		require.Len(t, got, 1)
+		assert.Equal(t, "error", got[0]["level"])
+	})
+
+	t.Run("a session not calling the server gets nothing", func(t *testing.T) {
+		caller, _, _ := env.logClient("/mcp", nil)
+		idle, _, idleNotes := env.logClient("/mcp", nil)
+		setLogLevel(t, idle, mcp.LoggingLevelDebug)
+		setLogLevel(t, caller, mcp.LoggingLevelDebug)
+		logCall(t, caller, "call_tool_read", logWrapperArgs("slow", "work", "c"))
+		time.Sleep(150 * time.Millisecond)
+		assert.Empty(t, idleNotes.take())
+	})
+
+	t.Run("rate limited per upstream", func(t *testing.T) {
+		c, _, ln := env.logClient("/mcp/s/slow", nil)
+		logCall(t, c, "flood", nil)
+		time.Sleep(150 * time.Millisecond)
+		got := ln.take()
+		assert.NotEmpty(t, got)
+		assert.LessOrEqual(t, len(got), logrelay.Burst+1, "at most the burst (plus a refill) of %d sent", 5*logrelay.Burst)
+	})
+
+	t.Run("code_execution sub-calls forward nothing", func(t *testing.T) {
+		c, _, ln := env.logClient("/mcp/code", nil)
+		setLogLevel(t, c, mcp.LoggingLevelDebug)
+		logCall(t, c, "code_execution", map[string]any{
+			"code":  `var r = call_tool("slow", "work", {who: "x"}); ({ ok: r.ok })`,
+			"input": map[string]any{},
+		})
+		time.Sleep(150 * time.Millisecond)
+		assert.Empty(t, ln.take())
+	})
+}
+
+// mintScopedAgentToken creates an agent token that reaches only servers.
+func mintScopedAgentToken(t *testing.T, srv *Server, name string, servers ...string) string {
+	t.Helper()
+	cfg := srv.runtime.Config()
+	hmacKey, err := auth.GetOrCreateHMACKey(cfg.DataDir)
+	require.NoError(t, err)
+	raw, err := auth.GenerateToken()
+	require.NoError(t, err)
+	require.NoError(t, srv.runtime.StorageManager().CreateAgentToken(auth.AgentToken{
+		Name:           name,
+		AllowedServers: servers,
+		Permissions:    []string{"read"},
+		ExpiresAt:      time.Now().Add(time.Hour),
+	}, raw, hmacKey))
+	return raw
+}
+
+// Two scoped tokens calling different servers at the same time each get only
+// the logs of the server they call; a token that reaches the server but is
+// not calling it gets none.
+func TestLogRelay_ScopedTokensSeeOnlyTheirServer(t *testing.T) {
+	env := startFwdEnv(t, []*config.ServerConfig{
+		fwdServerCfg("slow", newLogUpstream(t, "slow")),
+		fwdServerCfg("other", newLogUpstream(t, "other")),
+	}, nil)
+	tokSlow := mintScopedAgentToken(t, env.proxyServer, "log-slow", "slow")
+	tokOther := mintScopedAgentToken(t, env.proxyServer, "log-other", "other")
+	tokIdle := mintScopedAgentToken(t, env.proxyServer, "log-idle", "slow")
+
+	for _, path := range []string{"/mcp", "/mcp/all"} {
+		t.Run(path, func(t *testing.T) {
+			ca, _, la := env.logClient(path, map[string]string{"X-API-Key": tokSlow})
+			cb, _, lb := env.logClient(path, map[string]string{"X-API-Key": tokOther})
+			ci, _, li := env.logClient(path, map[string]string{"X-API-Key": tokIdle})
+			for _, c := range []*client.Client{ca, cb, ci} {
+				setLogLevel(t, c, mcp.LoggingLevelDebug)
+			}
+			call := func(c *client.Client, server string) {
+				if path == "/mcp" {
+					logCall(t, c, "call_tool_read", map[string]any{
+						"name": server + ":work", "args": map[string]any{"who": "t", "ms": 500},
+						"intent": map[string]any{"operation_type": "read"},
+					})
+					return
+				}
+				logCall(t, c, server+"__work", map[string]any{"who": "t", "ms": 500})
+			}
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() { defer wg.Done(); call(ca, "slow") }()
+			go func() { defer wg.Done(); call(cb, "other") }()
+			wg.Wait()
+			for _, f := range waitDone(t, la, "slow", "t") {
+				assert.Equal(t, "slow", f["logger"])
+			}
+			for _, f := range waitDone(t, lb, "other", "t") {
+				assert.Equal(t, "other", f["logger"])
+			}
+			time.Sleep(100 * time.Millisecond)
+			assert.Empty(t, la.take())
+			assert.Empty(t, lb.take())
+			assert.Empty(t, li.take(), "a session not calling the server gets nothing")
+		})
+	}
+}

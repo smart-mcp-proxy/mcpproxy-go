@@ -1,0 +1,244 @@
+package logrelay
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type sent struct {
+	key   string
+	level mcp.LoggingLevel
+	data  string
+}
+
+type recorder struct {
+	mu  sync.Mutex
+	got []sent
+}
+
+func (r *recorder) sink(key string) *Sink {
+	return &Sink{Key: key, Send: func(level mcp.LoggingLevel, data string) bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.got = append(r.got, sent{key, level, data})
+		return true
+	}}
+}
+
+func (r *recorder) take() []sent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := r.got
+	r.got = nil
+	return out
+}
+
+func logNote(level string, data any) mcp.JSONRPCNotification {
+	f := map[string]any{"level": level}
+	if data != nil {
+		f["data"] = data
+	}
+	return mcp.JSONRPCNotification{Notification: mcp.Notification{
+		Method: string(mcp.MethodNotificationMessage),
+		Params: mcp.NotificationParams{AdditionalFields: f},
+	}}
+}
+
+// A message reaches only sessions with a call in flight on this connection,
+// once per session, and nothing after the call ends.
+func TestRegistry_InFlightOnly(t *testing.T) {
+	var r Registry
+	rec := &recorder{}
+	assert.Equal(t, 0, r.Dispatch(logNote("info", "nobody calling")), "no call in flight: nobody gets it")
+
+	endA1 := r.Begin(WithSink(context.Background(), rec.sink("a")))
+	endA2 := r.Begin(WithSink(context.Background(), rec.sink("a")))
+	endB := r.Begin(WithSink(context.Background(), rec.sink("b")))
+	assert.Equal(t, 3, r.Len())
+	assert.Equal(t, 2, r.Dispatch(logNote("info", "hello")))
+	got := rec.take()
+	require.Len(t, got, 2, "two calls from one session get one copy")
+	keys := []string{got[0].key, got[1].key}
+	assert.ElementsMatch(t, []string{"a", "b"}, keys)
+	assert.Equal(t, "hello", got[0].data)
+
+	endB()
+	endA1()
+	assert.Equal(t, 1, r.Dispatch(logNote("warning", "still a")))
+	assert.Equal(t, []sent{{"a", mcp.LoggingLevelWarning, "still a"}}, rec.take())
+	endA2()
+	assert.Equal(t, 0, r.Dispatch(logNote("info", "late")))
+	assert.Empty(t, rec.take())
+	assert.Equal(t, 0, r.Len())
+}
+
+// No sink in ctx (a code_execution sub-call, a session that cannot take
+// notifications) registers nothing.
+func TestRegistry_NoSink(t *testing.T) {
+	var r Registry
+	end := r.Begin(context.Background())
+	defer end()
+	assert.Equal(t, 0, r.Len())
+}
+
+// A call whose context is done gets nothing even before end runs.
+func TestRegistry_DoneContext(t *testing.T) {
+	var r Registry
+	rec := &recorder{}
+	ctx, cancel := context.WithCancel(WithSink(context.Background(), rec.sink("a")))
+	end := r.Begin(ctx)
+	defer end()
+	cancel()
+	assert.Equal(t, 0, r.Dispatch(logNote("error", "x")))
+	assert.Empty(t, rec.take())
+}
+
+func TestRegistry_Clear(t *testing.T) {
+	var r Registry
+	rec := &recorder{}
+	end := r.Begin(WithSink(context.Background(), rec.sink("a")))
+	defer end()
+	r.Clear()
+	assert.Equal(t, 0, r.Len())
+	assert.Equal(t, 0, r.Dispatch(logNote("error", "x")))
+}
+
+// Malformed, unknown-level, data-less and oversized messages are dropped;
+// non-string data is forwarded as its JSON text.
+func TestRegistry_Parse(t *testing.T) {
+	var r Registry
+	rec := &recorder{}
+	end := r.Begin(WithSink(context.Background(), rec.sink("a")))
+	defer end()
+
+	assert.Equal(t, 0, r.Dispatch(logNote("loud", "x")), "unknown level")
+	assert.Equal(t, 0, r.Dispatch(logNote("info", nil)), "no data")
+	assert.Equal(t, 0, r.Dispatch(logNote("info", strings.Repeat("x", MaxRawDataBytes+1))), "too long")
+	assert.Equal(t, 0, r.Dispatch(logNote("info", map[string]any{"k": strings.Repeat("x", MaxRawDataBytes)})), "too long as JSON")
+	n := logNote("info", "x")
+	n.Params.AdditionalFields["level"] = 3
+	assert.Equal(t, 0, r.Dispatch(n), "level not a string")
+	assert.Empty(t, rec.take())
+
+	assert.Equal(t, 1, r.Dispatch(logNote("debug", map[string]any{"k": "v", "n": 1})))
+	assert.Equal(t, []sent{{"a", mcp.LoggingLevelDebug, `{"k":"v","n":1}`}}, rec.take())
+	assert.Equal(t, 1, r.Dispatch(logNote("emergency", strings.Repeat("y", MaxRawDataBytes))))
+	assert.Len(t, rec.take(), 1)
+}
+
+// The rate limit is per upstream connection: a burst, then RatePerSecond.
+// Messages nobody receives do not use it up.
+func TestRegistry_RateLimit(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := Registry{now: func() time.Time { return now }}
+	for i := 0; i < 3*Burst; i++ {
+		r.Dispatch(logNote("info", "unheard"))
+	}
+	rec := &recorder{}
+	end := r.Begin(WithSink(context.Background(), rec.sink("a")))
+	defer end()
+	endB := r.Begin(WithSink(context.Background(), rec.sink("b")))
+	defer endB()
+
+	delivered := 0
+	for i := 0; i < 3*Burst; i++ {
+		if r.Dispatch(logNote("info", "x")) > 0 {
+			delivered++
+		}
+	}
+	assert.Equal(t, Burst, delivered, "a burst, shared by every session")
+	assert.Len(t, rec.take(), 2*Burst)
+
+	now = now.Add(time.Second)
+	delivered = 0
+	for i := 0; i < 3*Burst; i++ {
+		if r.Dispatch(logNote("info", "x")) > 0 {
+			delivered++
+		}
+	}
+	assert.Equal(t, RatePerSecond, delivered)
+}
+
+// A message the sink did not send (filtered by level, full channel) still
+// counts against the limit: the upstream produced it.
+func TestRegistry_UnsentStillCounts(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := Registry{now: func() time.Time { return now }}
+	end := r.Begin(WithSink(context.Background(), &Sink{Key: "a", Send: func(mcp.LoggingLevel, string) bool { return false }}))
+	defer end()
+	for i := 0; i < Burst; i++ {
+		assert.Equal(t, 0, r.Dispatch(logNote("info", "x")))
+	}
+	rec := &recorder{}
+	endB := r.Begin(WithSink(context.Background(), rec.sink("b")))
+	defer endB()
+	assert.Equal(t, 0, r.Dispatch(logNote("info", "x")))
+}
+
+// fakeSession is a streamable-like session with a log level.
+type fakeSession struct {
+	id    string
+	notes chan mcp.JSONRPCNotification
+	level mcp.LoggingLevel
+}
+
+func (s *fakeSession) SessionID() string                                   { return s.id }
+func (s *fakeSession) NotificationChannel() chan<- mcp.JSONRPCNotification { return s.notes }
+func (s *fakeSession) Initialize()                                         {}
+func (s *fakeSession) Initialized() bool                                   { return true }
+func (s *fakeSession) SetLogLevel(l mcp.LoggingLevel)                      { s.level = l }
+func (s *fakeSession) GetLogLevel() mcp.LoggingLevel                       { return s.level }
+
+// plainSession cannot keep a log level.
+type plainSession struct{ notes chan mcp.JSONRPCNotification }
+
+func (s *plainSession) SessionID() string                                   { return "p" }
+func (s *plainSession) NotificationChannel() chan<- mcp.JSONRPCNotification { return s.notes }
+func (s *plainSession) Initialize()                                         {}
+func (s *plainSession) Initialized() bool                                   { return true }
+
+func TestSessionSink(t *testing.T) {
+	srv := mcpserver.NewMCPServer("down", "1")
+	assert.Nil(t, SessionSink(context.Background(), "up", nil), "no session")
+	assert.Nil(t, SessionSink(srv.WithContext(context.Background(), &plainSession{}), "up", nil), "no log level")
+
+	s := &fakeSession{id: "s1", notes: make(chan mcp.JSONRPCNotification, 1), level: mcp.LoggingLevelWarning}
+	sink := SessionSink(srv.WithContext(context.Background(), s), "github", func(d string) string { return "clean:" + d })
+	require.NotNil(t, sink)
+	assert.Equal(t, "s1", sink.Key)
+
+	assert.False(t, sink.Send(mcp.LoggingLevelInfo, "below the session's level"))
+	assert.True(t, sink.Send(mcp.LoggingLevelError, "boom"))
+	n := <-s.notes
+	assert.Equal(t, string(mcp.MethodNotificationMessage), n.Method)
+	assert.Equal(t, map[string]any{"level": mcp.LoggingLevelError, "logger": "github", "data": "clean:boom"}, n.Params.AdditionalFields)
+
+	s.SetLogLevel(mcp.LoggingLevelDebug) // read at send time
+	assert.True(t, sink.Send(mcp.LoggingLevelDebug, "d"))
+	assert.False(t, sink.Send(mcp.LoggingLevelDebug, "channel full: dropped, never blocks"))
+	<-s.notes
+
+	empty := SessionSink(srv.WithContext(context.Background(), s), "github", func(string) string { return "" })
+	assert.False(t, empty.Send(mcp.LoggingLevelError, "blocked by policy"))
+	assert.Empty(t, s.notes)
+
+	capped := SessionSink(srv.WithContext(context.Background(), s), "github", nil)
+	assert.True(t, capped.Send(mcp.LoggingLevelError, strings.Repeat("é", MaxDataBytes)))
+	d := (<-s.notes).Params.AdditionalFields["data"].(string)
+	assert.LessOrEqual(t, len(d), MaxDataBytes)
+	assert.True(t, strings.HasPrefix(d, "é"))
+}
+
+func TestCapData(t *testing.T) {
+	assert.Equal(t, "abc", CapData("abc"))
+	s := CapData(strings.Repeat("a", MaxDataBytes-1) + "é")
+	assert.Equal(t, MaxDataBytes-1, len(s), "never cuts a rune in half")
+}

@@ -1,0 +1,303 @@
+// Package logrelay forwards an upstream's notifications/message (MCP log
+// messages) to the MCP client sessions that are calling that upstream
+// (GH #1968).
+//
+// A log message is not tied to a request, and one upstream connection is
+// shared by every client. So a message goes only to the sessions that have a
+// tools/call in flight on that connection when it arrives: a session got
+// there through a call the proxy authorised, so it can see the server. A
+// session with no call in flight, and so every session that cannot see the
+// server, gets nothing. Each session gets at most one copy, filtered by the
+// level it set with logging/setLevel. The level is never sent upstream, so no
+// client can silence or flood the others.
+package logrelay
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
+)
+
+const (
+	// MaxRawDataBytes is the longest upstream data that is read at all, as
+	// JSON text for non-string data; a longer message is dropped whole, so the
+	// output policy always sees data whole and its work stays bounded.
+	MaxRawDataBytes = 4096
+	// MaxDataBytes caps the data forwarded with one message, after cleaning.
+	MaxDataBytes = 1024
+	// Burst and RatePerSecond bound how many messages one upstream connection
+	// can forward: a burst, then a steady rate. The budget is shared by every
+	// receiving session; a message nobody is calling to receive uses none.
+	Burst         = 20
+	RatePerSecond = 10
+)
+
+// Sink sends one message to one MCP client session. Key names the session:
+// two calls in flight from the same session share one copy. Send must not
+// block, and reports whether the message was sent.
+type Sink struct {
+	Key  string
+	Send func(level mcp.LoggingLevel, data string) bool
+}
+
+type sinkKey struct{}
+
+// WithSink returns ctx carrying the sink an upstream call started with it
+// forwards log messages to.
+func WithSink(ctx context.Context, s *Sink) context.Context {
+	if s == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, sinkKey{}, s)
+}
+
+// SinkFrom returns the sink in ctx, or nil.
+func SinkFrom(ctx context.Context) *Sink {
+	s, _ := ctx.Value(sinkKey{}).(*Sink)
+	return s
+}
+
+// SessionSink returns a sink for the MCP client session in ctx, or nil when
+// ctx carries no initialized session that keeps a log level. Each message is
+// sent with logger set to serverName and only when its level is at or above
+// the session's level at that moment. clean, when not nil, gets the whole
+// data text and returns what is sent; it must cut it with CapData after the
+// output policy has seen it. Without clean the text is only cut. Data that
+// ends up empty is not sent.
+func SessionSink(ctx context.Context, serverName string, clean func(string) string) *Sink {
+	session := mcpserver.ClientSessionFromContext(ctx)
+	if session == nil || !session.Initialized() {
+		return nil
+	}
+	logging, ok := session.(mcpserver.SessionWithLogging)
+	if !ok {
+		return nil
+	}
+	return &Sink{Key: session.SessionID(), Send: func(level mcp.LoggingLevel, data string) bool {
+		if !level.ShouldSendTo(logging.GetLogLevel()) {
+			return false
+		}
+		if clean != nil {
+			data = clean(data)
+		} else {
+			data = CapData(data)
+		}
+		if data == "" {
+			return false
+		}
+		n := mcp.JSONRPCNotification{
+			JSONRPC: mcp.JSONRPC_VERSION,
+			Notification: mcp.Notification{
+				Method: string(mcp.MethodNotificationMessage),
+				Params: mcp.NotificationParams{AdditionalFields: map[string]any{
+					"level":  level,
+					"logger": serverName,
+					"data":   data,
+				}},
+			},
+		}
+		if up, ok := session.(mcpserver.SessionWithStreamableHTTPConfig); ok {
+			up.UpgradeToSSEWhenReceiveNotification()
+		}
+		select {
+		case session.NotificationChannel() <- n:
+			return true
+		default:
+			return false
+		}
+	}}
+}
+
+// Registry holds the calls in flight on one upstream connection whose client
+// sessions receive its log messages, and that connection's rate budget. The
+// zero value is ready to use.
+type Registry struct {
+	mu     sync.Mutex
+	calls  map[*call]struct{}
+	tokens float64
+	refill time.Time // when tokens was last topped up; zero: never
+
+	now func() time.Time // tests
+}
+
+type call struct {
+	mu     sync.Mutex
+	sink   *Sink
+	done   <-chan struct{}
+	closed bool
+}
+
+func (r *Registry) clock() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
+}
+
+// Begin registers the call whose context is ctx. With no sink in ctx it
+// registers nothing. end must be called when the call returns; after end
+// returns the sink is never called again for this call. Once ctx is done the
+// call gets nothing, even before end runs.
+func (r *Registry) Begin(ctx context.Context) (end func()) {
+	sink := SinkFrom(ctx)
+	if sink == nil {
+		return func() {}
+	}
+	c := &call{sink: sink, done: ctx.Done()}
+	r.mu.Lock()
+	if r.calls == nil {
+		r.calls = make(map[*call]struct{})
+	}
+	r.calls[c] = struct{}{}
+	r.mu.Unlock()
+	return func() {
+		// Closed first: a Dispatch that already picked c sees it closed.
+		c.close()
+		r.mu.Lock()
+		delete(r.calls, c)
+		r.mu.Unlock()
+	}
+}
+
+func (c *call) close() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+}
+
+// Clear forgets every call; their sinks are never called again. It runs when
+// the upstream connection goes away.
+func (r *Registry) Clear() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for c := range r.calls {
+		c.close()
+	}
+	r.calls = nil
+}
+
+// Len reports how many calls are registered.
+func (r *Registry) Len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.calls)
+}
+
+// Dispatch forwards one notifications/message to every session with a call
+// in flight, once per session, and reports how many sessions it was sent to.
+// A message with an unknown level, without data, or with data longer than
+// MaxRawDataBytes is dropped, as is one past the connection's rate budget.
+func (r *Registry) Dispatch(n mcp.JSONRPCNotification) int {
+	level, data, ok := parse(n.Params.AdditionalFields)
+	if !ok {
+		return 0
+	}
+
+	// Lock order is r.mu then c.mu; nothing takes them the other way round.
+	r.mu.Lock()
+	var recipients []*call
+	for c := range r.calls {
+		select {
+		case <-c.done:
+			continue
+		default:
+		}
+		recipients = append(recipients, c)
+	}
+	if len(recipients) == 0 || !r.takeLocked() {
+		r.mu.Unlock()
+		return 0
+	}
+	r.mu.Unlock()
+
+	seen := make(map[string]bool, len(recipients))
+	sentTo := 0
+	for _, c := range recipients {
+		if seen[c.sink.Key] {
+			continue
+		}
+		c.mu.Lock()
+		if c.closed {
+			c.mu.Unlock()
+			continue // another call of the same session may still take it
+		}
+		seen[c.sink.Key] = true
+		if c.sink.Send(level, data) {
+			sentTo++
+		}
+		c.mu.Unlock()
+	}
+	return sentTo
+}
+
+// takeLocked takes one message from the token bucket.
+func (r *Registry) takeLocked() bool {
+	now := r.clock()
+	if r.refill.IsZero() {
+		r.tokens = Burst
+	} else if dt := now.Sub(r.refill).Seconds(); dt > 0 {
+		r.tokens += dt * RatePerSecond
+		if r.tokens > Burst {
+			r.tokens = Burst
+		}
+	}
+	r.refill = now
+	if r.tokens < 1 {
+		return false
+	}
+	r.tokens--
+	return true
+}
+
+var levels = map[mcp.LoggingLevel]bool{
+	mcp.LoggingLevelDebug: true, mcp.LoggingLevelInfo: true, mcp.LoggingLevelNotice: true,
+	mcp.LoggingLevelWarning: true, mcp.LoggingLevelError: true, mcp.LoggingLevelCritical: true,
+	mcp.LoggingLevelAlert: true, mcp.LoggingLevelEmergency: true,
+}
+
+// parse reads the level and the data as text: a string as it is, anything
+// else as its JSON encoding.
+func parse(f map[string]any) (mcp.LoggingLevel, string, bool) {
+	ls, ok := f["level"].(string)
+	level := mcp.LoggingLevel(ls)
+	if !ok || !levels[level] {
+		return "", "", false
+	}
+	raw, present := f["data"]
+	if !present || raw == nil {
+		return "", "", false
+	}
+	var data string
+	if s, ok := raw.(string); ok {
+		data = s
+	} else {
+		b, err := json.Marshal(raw)
+		if err != nil {
+			return "", "", false
+		}
+		data = string(b)
+	}
+	if len(data) > MaxRawDataBytes || data == "" {
+		return "", "", false
+	}
+	return level, data, true
+}
+
+// CapData cuts d to at most MaxDataBytes on a rune boundary. The cut is a
+// copy, so a queued message does not keep the upstream's whole text.
+func CapData(d string) string {
+	if len(d) <= MaxDataBytes {
+		return d
+	}
+	d = d[:MaxDataBytes]
+	for len(d) > 0 && !utf8.ValidString(d) {
+		d = d[:len(d)-1]
+	}
+	return strings.Clone(d)
+}

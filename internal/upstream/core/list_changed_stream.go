@@ -229,6 +229,12 @@ func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeRes
 			c.progress.Dispatch(n)
 			return
 		}
+		// GH #1968: log messages are not tied to a request and may arrive on
+		// the GET stream; each is its own event, never coalesced.
+		if n.Method == string(mcp.MethodNotificationMessage) {
+			c.logs.Dispatch(n)
+			return
+		}
 		queue.push(n)
 	}
 	if len(c.relayFeatures()) > 0 {
