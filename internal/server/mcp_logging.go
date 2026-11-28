@@ -1,11 +1,11 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
@@ -49,13 +49,16 @@ func setLevelSessionGuard(known func(sessionID string) bool, next http.Handler) 
 			next.ServeHTTP(w, r)
 			return
 		}
-		body, err := io.ReadAll(r.Body)
-		_ = r.Body.Close()
-		if err != nil {
-			http.Error(w, "failed to read request body", http.StatusBadRequest)
+		// No more is read than the transport accepts (mcp-go's default bound,
+		// which the proxy does not change): a longer or unreadable body is
+		// passed on as it was read, and the transport refuses it.
+		orig := r.Body
+		body, err := io.ReadAll(io.LimitReader(orig, mcpserver.DefaultMaxRequestBodyBytes+1))
+		r.Body = replayBody(body, err, orig)
+		if err != nil || len(body) > mcpserver.DefaultMaxRequestBodyBytes {
+			next.ServeHTTP(w, r)
 			return
 		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
 		var msg struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
@@ -79,6 +82,19 @@ func setLevelSessionGuard(known func(sessionID string) bool, next http.Handler) 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(out)
+	})
+}
+
+// withoutSingleServer applies guard to every request but /mcp/s/<server>,
+// whose handler applies it itself after its own admission and session checks.
+func withoutSingleServer(guard func(http.Handler) http.Handler, next http.Handler) http.Handler {
+	guarded := guard(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/mcp/s/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		guarded.ServeHTTP(w, r)
 	})
 }
 

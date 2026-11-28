@@ -574,3 +574,39 @@ func TestRegistry_GateStopsADispatchUnderWay(t *testing.T) {
 	defer endB()
 	assert.Equal(t, 0, r.Dispatch(logNote("error", "x")))
 }
+
+// Each connection's registry has a budget of its own: one exhausted leaves
+// another's whole, and a new registry starts with a full burst.
+func TestRegistry_BudgetPerRegistry(t *testing.T) {
+	now := time.Unix(1000, 0)
+	a := &Registry{now: func() time.Time { return now }}
+	b := &Registry{now: func() time.Time { return now }}
+	recA, recB := &recorder{}, &recorder{}
+	defer a.Begin(WithSink(context.Background(), recA.sink("a")))()
+	defer b.Begin(WithSink(context.Background(), recB.sink("b")))()
+	for i := 0; i < 3*Burst; i++ {
+		a.Dispatch(logNote("info", "x"))
+	}
+	assert.Len(t, recA.take(), Burst)
+	for i := 0; i < 3*Burst; i++ {
+		b.Dispatch(logNote("info", "x"))
+	}
+	assert.Len(t, recB.take(), Burst, "b untouched by a")
+}
+
+// One message to two sessions is filtered by each session's own level.
+func TestRegistry_LevelPerSession(t *testing.T) {
+	srv := mcpserver.NewMCPServer("down", "1")
+	var r Registry
+	debug := &fakeSession{id: "d", notes: make(chan mcp.JSONRPCNotification, 4), level: mcp.LoggingLevelDebug}
+	errOnly := &fakeSession{id: "e", notes: make(chan mcp.JSONRPCNotification, 4), level: mcp.LoggingLevelError}
+	for _, s := range []*fakeSession{errOnly, debug, errOnly} {
+		defer r.Begin(WithSink(srv.WithContext(context.Background(), s), SessionSink(srv.WithContext(context.Background(), s), "up", nil)))()
+	}
+	assert.Equal(t, 1, r.Dispatch(logNote("info", "i")))
+	assert.Len(t, debug.notes, 1)
+	assert.Empty(t, errOnly.notes, "info is below e's level")
+	assert.Equal(t, 2, r.Dispatch(logNote("error", "x")))
+	assert.Len(t, debug.notes, 2)
+	assert.Len(t, errOnly.notes, 1, "once, though e has two calls")
+}

@@ -339,20 +339,39 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 	})
 
 	t.Run("setLevel under a session id the proxy never issued is refused", func(t *testing.T) {
-		for _, path := range []string{"/mcp", "/mcp/all", "/mcp/s/slow"} {
+		// A real session on /mcp/s/slow makes the endpoint and tells its
+		// generation, so the forged id there passes the endpoint's own check.
+		_, _, _ = env.logClient("/mcp/s/slow", nil)
+		p := env.proxyServer.mcpProxy
+		p.singleServersMu.Lock()
+		gen := p.singleServers["slow"].gen
+		p.singleServersMu.Unlock()
+		post := func(path, sid string) (int, string) {
 			body := `{"jsonrpc":"2.0","id":3,"method":"logging/setLevel","params":{"level":"debug"}}`
 			req, err := http.NewRequest(http.MethodPost, env.baseURL()+path, strings.NewReader(body))
 			require.NoError(t, err)
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Accept", "application/json, text/event-stream")
-			req.Header.Set(mcpserver.HeaderKeySessionID, "mcp-session-00000000-0000-4000-8000-000000000000")
+			req.Header.Set(mcpserver.HeaderKeySessionID, sid)
 			resp, err := http.DefaultClient.Do(req)
 			require.NoError(t, err)
 			b, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
-			assert.Contains(t, string(b), `"error"`, "%s: %s", path, b)
-			assert.NotContains(t, string(b), `"result"`, "%s: %s", path, b)
+			return resp.StatusCode, string(b)
 		}
+		forged := "mcp-session-00000000-0000-4000-8000-000000000000"
+		for path, sid := range map[string]string{
+			"/mcp": forged, "/mcp/all": forged,
+			"/mcp/s/slow": newSingleServerSessionIDs("slow", gen).Generate(),
+		} {
+			code, b := post(path, sid)
+			assert.Equal(t, http.StatusOK, code, path)
+			assert.Contains(t, b, `"code":-32600`, "%s: %s", path, b)
+		}
+		code, _ := post("/mcp/s/slow", forged)
+		assert.Equal(t, http.StatusNotFound, code, "the endpoint's own check answers first")
+		code, _ = post("/mcp/s/nope", forged)
+		assert.Equal(t, http.StatusNotFound, code, "an unknown server is still a 404")
 	})
 
 	// Last: it spends the connection's budget.

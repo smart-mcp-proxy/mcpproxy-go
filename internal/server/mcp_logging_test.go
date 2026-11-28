@@ -141,4 +141,11 @@ func TestSetLevelSessionGuard(t *testing.T) {
 	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}`
 	assert.Equal(t, call, post("forged", "", call).Body.String(), "other methods, body intact")
 	assert.Equal(t, 3, reached)
+
+	// A body longer than the transport accepts is passed on whole, unread
+	// past the bound, for the transport to refuse.
+	reached = 0
+	big := setLevel[:len(setLevel)-1] + `,"pad":"` + strings.Repeat("x", mcpserver.DefaultMaxRequestBodyBytes) + `"}`
+	assert.Equal(t, big, post("forged", "", big).Body.String())
+	assert.Equal(t, 1, reached)
 }

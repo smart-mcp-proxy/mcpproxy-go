@@ -620,7 +620,7 @@ func (s *Server) logQueryAPIKeyRejection(r *http.Request) {
 // the browser-login resource chain, Spec 132, both use it).
 func (s *Server) mcpRequestMiddlewares(next http.Handler) http.Handler {
 	// GH #1968: no log level stored for a session id this proxy never issued.
-	next = setLevelSessionGuard(s.knownMCPSession, next)
+	next = withoutSingleServer(func(h http.Handler) http.Handler { return setLevelSessionGuard(s.knownMCPSession, h) }, next)
 	next = directRequestKindMiddleware(next)
 	// Spec 124 FR-003: the run name header, for MCP over HTTP.
 	next = runNameMiddleware(next)
@@ -6102,5 +6102,7 @@ func (s *Server) serveSingleServer(w http.ResponseWriter, r *http.Request) {
 	}
 	// The era guard runs after admission and the session check, so an
 	// unknown or out-of-scope server still answers 404 (Spec 135 R1a).
+	// GH #1968: setLevel's session check, after the endpoint's own.
+	next = setLevelSessionGuard(s.knownMCPSession, next)
 	singleServerSessionGuard(name, ep.gen, clientFacingEraGuard(next)).ServeHTTP(w, r.WithContext(ctx))
 }
