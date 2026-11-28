@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -127,10 +128,23 @@ type Registry struct {
 }
 
 type call struct {
-	mu     sync.Mutex
+	mu     sync.Mutex // held while the sink sends; close waits for it
 	sink   *Sink
 	done   <-chan struct{}
-	closed bool
+	closed atomic.Bool // set under mu
+}
+
+// live reports whether c may still receive: not ended, context not done.
+func (c *call) live() bool {
+	if c.closed.Load() {
+		return false
+	}
+	select {
+	case <-c.done:
+		return false
+	default:
+		return true
+	}
 }
 
 func (r *Registry) clock() time.Time {
@@ -167,7 +181,7 @@ func (r *Registry) Begin(ctx context.Context) (end func()) {
 
 func (c *call) close() {
 	c.mu.Lock()
-	c.closed = true
+	c.closed.Store(true)
 	c.mu.Unlock()
 }
 
@@ -203,12 +217,11 @@ func (r *Registry) Dispatch(n mcp.JSONRPCNotification) int {
 	r.mu.Lock()
 	var recipients []*call
 	for c := range r.calls {
-		select {
-		case <-c.done:
-			continue
-		default:
+		// An ended call that end() has not removed yet is no recipient, so
+		// it uses up no budget.
+		if c.live() {
+			recipients = append(recipients, c)
 		}
-		recipients = append(recipients, c)
 	}
 	if len(recipients) == 0 || !r.takeLocked() {
 		r.mu.Unlock()
@@ -223,7 +236,7 @@ func (r *Registry) Dispatch(n mcp.JSONRPCNotification) int {
 			continue
 		}
 		c.mu.Lock()
-		if c.closed {
+		if !c.live() { // ended, or timed out, while others were sent to
 			c.mu.Unlock()
 			continue // another call of the same session may still take it
 		}
@@ -262,7 +275,7 @@ var levels = map[mcp.LoggingLevel]bool{
 }
 
 // parse reads the level and the data as text: a string as it is, anything
-// else as its JSON encoding.
+// else (null included) as its JSON encoding.
 func parse(f map[string]any) (mcp.LoggingLevel, string, bool) {
 	ls, ok := f["level"].(string)
 	level := mcp.LoggingLevel(ls)
@@ -270,7 +283,7 @@ func parse(f map[string]any) (mcp.LoggingLevel, string, bool) {
 		return "", "", false
 	}
 	raw, present := f["data"]
-	if !present || raw == nil {
+	if !present {
 		return "", "", false
 	}
 	var data string

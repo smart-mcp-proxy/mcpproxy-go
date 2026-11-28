@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,9 +42,14 @@ func (r *recorder) take() []sent {
 	return out
 }
 
+// noData stands for a message without a data field.
+type noDataT struct{}
+
+var noData = noDataT{}
+
 func logNote(level string, data any) mcp.JSONRPCNotification {
 	f := map[string]any{"level": level}
-	if data != nil {
+	if data != noData {
 		f["data"] = data
 	}
 	return mcp.JSONRPCNotification{Notification: mcp.Notification{
@@ -120,7 +126,7 @@ func TestRegistry_Parse(t *testing.T) {
 	defer end()
 
 	assert.Equal(t, 0, r.Dispatch(logNote("loud", "x")), "unknown level")
-	assert.Equal(t, 0, r.Dispatch(logNote("info", nil)), "no data")
+	assert.Equal(t, 0, r.Dispatch(logNote("info", noData)), "no data")
 	assert.Equal(t, 0, r.Dispatch(logNote("info", strings.Repeat("x", MaxRawDataBytes+1))), "too long")
 	assert.Equal(t, 0, r.Dispatch(logNote("info", map[string]any{"k": strings.Repeat("x", MaxRawDataBytes)})), "too long as JSON")
 	n := logNote("info", "x")
@@ -132,6 +138,61 @@ func TestRegistry_Parse(t *testing.T) {
 	assert.Equal(t, []sent{{"a", mcp.LoggingLevelDebug, `{"k":"v","n":1}`}}, rec.take())
 	assert.Equal(t, 1, r.Dispatch(logNote("emergency", strings.Repeat("y", MaxRawDataBytes))))
 	assert.Len(t, rec.take(), 1)
+	assert.Equal(t, 1, r.Dispatch(logNote("info", nil)))
+	assert.Equal(t, []sent{{"a", mcp.LoggingLevelInfo, "null"}}, rec.take(), "JSON null is data too")
+}
+
+// The documented limits.
+func TestLimits(t *testing.T) {
+	assert.Equal(t, 20, Burst)
+	assert.Equal(t, 10, RatePerSecond)
+	assert.Equal(t, 4096, MaxRawDataBytes)
+	assert.Equal(t, 1024, MaxDataBytes)
+}
+
+// end() waits for a send in progress, and once it returns the sink is never
+// called again; a call that times out while another session is being sent to
+// is skipped.
+func TestRegistry_EndDuringDispatch(t *testing.T) {
+	var r Registry
+	entered, release := make(chan struct{}), make(chan struct{})
+	var ended atomic.Bool
+	blocking := &Sink{Key: "a", Send: func(mcp.LoggingLevel, string) bool {
+		if ended.Load() {
+			t.Error("sent after end returned")
+		}
+		close(entered)
+		<-release
+		return true
+	}}
+	endA := r.Begin(WithSink(context.Background(), blocking))
+	rec := &recorder{}
+	ctxB, cancelB := context.WithCancel(WithSink(context.Background(), rec.sink("b")))
+	endB := r.Begin(ctxB)
+	defer endB()
+
+	// The send order is random: b gets the message only if it came first.
+	done := make(chan int)
+	go func() { done <- r.Dispatch(logNote("error", "x")) }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sink a never entered")
+	}
+	cancelB() // b times out while a is being sent to: if not sent yet, skipped
+	endReturned := make(chan struct{})
+	go func() { endA(); ended.Store(true); close(endReturned) }()
+	select {
+	case <-endReturned:
+		t.Fatal("end returned while its sink was sending")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-endReturned
+	n := <-done
+	got := rec.take()
+	assert.Equal(t, n, 1+len(got))
+	assert.Equal(t, 0, r.Dispatch(logNote("error", "late")))
 }
 
 // The rate limit is per upstream connection: a burst, then RatePerSecond.
