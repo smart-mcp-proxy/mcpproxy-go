@@ -1,0 +1,87 @@
+---
+id: upstream-resources
+title: Upstream Resources
+sidebar_label: Upstream Resources
+sidebar_position: 15
+description: Let MCP clients list and read the resources and resource templates of your upstream MCP servers through MCPProxy, under server-namespaced addresses, with quarantine, agent-token and profile reach, output policy, a size limit and an activity record. Off by default.
+keywords: [resources, resource templates, resources/list, resources/read, resources/templates/list, aggregate_upstream_resources, expose_resources, resource_read, mcpproxy://upstream]
+---
+
+# Upstream Resources
+
+MCP servers can offer **resources**: data a client reads by address, such as a file, a document or a database row. A server lists concrete resources and **resource templates** (address patterns such as `file:///{+path}`), and serves the content of one address on request. Clients show resources in an "attach" picker.
+
+With this feature on, MCPProxy lists the resources and templates of your upstream servers on its own MCP endpoint and reads them for the client.
+
+## Turn it on
+
+```json
+{
+  "aggregate_upstream_resources": true
+}
+```
+
+The setting is off by default and takes effect without a restart. With it off, MCPProxy's handshake and every `resources/*` answer are exactly as before.
+
+To leave one server out, set `expose_resources: false` on it:
+
+```json
+{ "name": "big-files", "url": "https://example.com/mcp", "expose_resources": false }
+```
+
+A server contributes only while it is enabled, not quarantined, connected, and announces the resources capability.
+
+## Addresses
+
+On `/mcp` (every routing mode: `/mcp`, `/mcp/all`, `/mcp/call`, `/mcp/code`), each upstream address is shown as
+
+```text
+mcpproxy://upstream/<server>/<original-uri>
+```
+
+| Server | Upstream URI | Address in MCPProxy |
+|--------|--------------|---------------------|
+| `docs` | `file:///guide.md` | `mcpproxy://upstream/docs/file:///guide.md` |
+| `my server` | `db://t/1` | `mcpproxy://upstream/my%20server/db://t/1` |
+| `docs` | template `file:///{+path}` | `mcpproxy://upstream/docs/file:///{+path}` |
+
+The server name is percent-encoded (every byte other than letters, digits, `-`, `.`, `_`, `~`); the upstream URI follows unchanged. Two servers that use the same URI therefore get two different addresses. A template keeps working: filling the MCPProxy template gives the prefix followed by what the upstream template gives, and MCPProxy reads exactly that upstream address.
+
+The contents of a read carry the address the client used.
+
+## Who sees what
+
+A caller sees and reads a server's resources only when it may reach that server's tools:
+
+- quarantined and disabled servers contribute nothing, and a read of one of their addresses is refused;
+- an [agent token](agent-tokens.md) sees only the servers it is scoped to (and, when pinned, the servers of its profile);
+- a request with a [profile](profiles.md) sees only the servers in that profile.
+
+The check runs on every read, not only on the list. A refused read gets the same "resource not found" answer as an address that does not exist, and nothing is sent upstream.
+
+## Skills stay behind their approval
+
+Skill files ([Skills over MCP](skills.md)) are also resources on many servers. They are never listed or read through this feature: addresses in the `skill://` namespace, templates that could produce one, and every address a stored skill of the server names (approved or held) are left out. Skills reach agents only through their own approval.
+
+## Checks on the content
+
+- **Metadata scan**: a resource or template whose name, title or description trips the tool-poisoning scanner at the "dangerous" level is withheld and cannot be read.
+- **Output policy**: resource text goes through [output sanitisation](output-sanitisation.md) as untrusted upstream output (redact, strip, spotlight, block), as tool responses do. Binary content is passed unchanged; a binary item with a text MIME type (`text/*`, JSON, XML) is checked for a block decision.
+- **Size limit**: a read larger than 8 MiB (the upstream JSON response) is refused. On streamable HTTP MCPProxy stops reading at the limit; on stdio and SSE the result is measured after it arrives.
+- **Sensitive-data detection** runs on the recorded response, as for tool calls.
+
+## Activity log
+
+Every read records one `resource_read` row with the server, the upstream URI, the address the client used, the outcome, the duration, the content size, the number of items and their MIME types:
+
+```bash
+mcpproxy activity list --type resource_read
+```
+
+A read blocked by the output policy also records a `policy_decision` row with the same request id. Listing resources records nothing.
+
+## Not yet
+
+- Change notifications (`notifications/resources/list_changed`) and subscriptions (`resources/subscribe`, `notifications/resources/updated`).
+- Resources on single-server endpoints (`/mcp/s/<server>`).
+- Rewriting resource links inside tool results.

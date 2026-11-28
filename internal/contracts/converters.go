@@ -50,9 +50,10 @@ func ConvertServerConfig(cfg *config.ServerConfig, globalIsolation *config.Docke
 		InitTimeout: cfg.InitTimeout,
 		// F9: surface the per-server prompt-aggregation override so a caller that
 		// PATCHed it can read it back.
-		ExposePrompts:  cfg.ExposePrompts,
-		ExposeSkills:   cfg.ExposeSkills,
-		ClientFeatures: append([]string(nil), cfg.ClientFeatures...),
+		ExposePrompts:   cfg.ExposePrompts,
+		ExposeResources: cfg.ExposeResources,
+		ExposeSkills:    cfg.ExposeSkills,
+		ClientFeatures:  append([]string(nil), cfg.ClientFeatures...),
 		// Spec 112: allowlist of forwarded client header names (no values).
 		ForwardHeaders: append([]string(nil), cfg.ForwardHeaders...),
 		// Spec 093: surface the per-server concurrency overrides (tri-state) so a
@@ -304,6 +305,10 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 		if exposePrompts, ok := generic["expose_prompts"].(bool); ok {
 			v := exposePrompts
 			server.ExposePrompts = &v
+		}
+		if exposeResources, ok := generic["expose_resources"].(bool); ok {
+			v := exposeResources
+			server.ExposeResources = &v
 		}
 		if exposeSkills, ok := generic["expose_skills"].(bool); ok {
 			v := exposeSkills

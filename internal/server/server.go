@@ -2530,6 +2530,9 @@ func applyServerUpdates(existing, updates *config.ServerConfig) {
 	if updates.ExposePrompts != nil {
 		existing.ExposePrompts = updates.ExposePrompts
 	}
+	if updates.ExposeResources != nil {
+		existing.ExposeResources = updates.ExposeResources
+	}
 	if updates.ExposeSkills != nil {
 		existing.ExposeSkills = updates.ExposeSkills
 	}

@@ -1855,6 +1855,9 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 			mcp.WithBoolean("expose_prompts",
 				mcp.Description("Per-server prompt-aggregation override (F9): true = include this server's MCP prompts in mcpproxy's aggregated prompts/list; false = exclude them regardless of capability. Omit to leave unchanged (patch) / inherit the default (aggregate if advertised). Only meaningful when aggregate_upstream_prompts is enabled globally. Used with add/update/patch."),
 			),
+			mcp.WithBoolean("expose_resources",
+				mcp.Description("Per-server resource-aggregation override (Spec 139): true = include this server's MCP resources and resource templates in mcpproxy's aggregated resources/list; false = exclude them. Omit to leave unchanged (patch) / inherit the default (aggregate if advertised). Only meaningful when aggregate_upstream_resources is enabled globally. Used with add/update/patch."),
+			),
 			mcp.WithBoolean("expose_skills",
 				mcp.Description("Per-server skills override: true = read this server's skills (MCP skills extension) when enable_skills is on globally; false = exclude it. Omit to leave unchanged (patch) / inherit the default. Used with add/update/patch."),
 			),
@@ -6489,6 +6492,11 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 				serverConfig.ExposePrompts = &b
 			}
 		}
+		if raw, ok := rawArgs["expose_resources"]; ok {
+			if b, ok := raw.(bool); ok {
+				serverConfig.ExposeResources = &b
+			}
+		}
 		if raw, ok := rawArgs["expose_skills"]; ok {
 			if b, ok := raw.(bool); ok {
 				serverConfig.ExposeSkills = &b
@@ -7052,6 +7060,13 @@ func (p *MCPProxyServer) buildPatchConfigFromRequest(request mcp.CallToolRequest
 				return nil, opts, fmt.Errorf("invalid expose_prompts: must be a boolean, got %T", raw)
 			}
 			patch.ExposePrompts = &b
+		}
+		if raw, ok := args["expose_resources"]; ok {
+			b, ok := raw.(bool)
+			if !ok {
+				return nil, opts, fmt.Errorf("invalid expose_resources: must be a boolean, got %T", raw)
+			}
+			patch.ExposeResources = &b
 		}
 		if raw, ok := args["expose_skills"]; ok {
 			b, ok := raw.(bool)

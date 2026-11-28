@@ -16,6 +16,7 @@ describe('activity type labels', () => {
     expect(formatType('security_scan')).toBe('Security Scan')
     expect(formatType('credential_broker')).toBe('Credential Broker')
     expect(formatType('prompt_get')).toBe('Prompt Fetch')
+    expect(formatType('resource_read')).toBe('Resource Read') // Spec 139
   })
 
   it('keeps server-level and tool-level quarantine distinct', () => {

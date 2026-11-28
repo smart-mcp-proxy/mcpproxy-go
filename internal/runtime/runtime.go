@@ -3309,6 +3309,9 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		if serverStatus.Config != nil && serverStatus.Config.ExposePrompts != nil {
 			serverMap["expose_prompts"] = *serverStatus.Config.ExposePrompts
 		}
+		if serverStatus.Config != nil && serverStatus.Config.ExposeResources != nil {
+			serverMap["expose_resources"] = *serverStatus.Config.ExposeResources
+		}
 		if serverStatus.Config != nil && serverStatus.Config.ExposeSkills != nil {
 			serverMap["expose_skills"] = *serverStatus.Config.ExposeSkills
 		}
@@ -3659,6 +3662,9 @@ func (r *Runtime) getAllServersLegacy() ([]map[string]interface{}, error) {
 		// path. Tri-state *bool — only emit when set.
 		if srv.ExposePrompts != nil {
 			serverInfo["expose_prompts"] = *srv.ExposePrompts
+		}
+		if srv.ExposeResources != nil {
+			serverInfo["expose_resources"] = *srv.ExposeResources
 		}
 		if srv.ExposeSkills != nil {
 			serverInfo["expose_skills"] = *srv.ExposeSkills
