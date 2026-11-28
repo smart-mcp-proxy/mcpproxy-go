@@ -1901,14 +1901,17 @@ applyRouteFilters()
 // already ran once during setup (immediately above), so the initial values
 // it just set never trigger this watch — only a later, genuine URL change
 // does.
-watch(() => route.query, () => {
+watch(() => route.query, (query, previous) => {
   applyRouteFilters()
-  // Spec 124: a session's Tool calls link was followed. Its address can differ
-  // from the one before in nothing the refetch below watches (two sessions'
-  // links carry the same `type`; after a reload only `view` changes), so the
-  // calls are read here unless that watch has already started a request.
-  if (callsLinkLoadSeq === null) return
-  const before = callsLinkLoadSeq
+  // Spec 124: a session's Tool calls link was followed, or the Sessions view
+  // was left through history (Back or Forward, no click). The new address can
+  // differ from the one before in nothing the refetch below watches (two
+  // sessions' links carry the same `type`; after a reload only `view`
+  // changes), so the calls are read here unless a watch has already started a
+  // request.
+  const leftSessions = previous?.view === 'sessions' && query.view !== 'sessions'
+  if (callsLinkLoadSeq === null && !leftSessions) return
+  const before = callsLinkLoadSeq ?? activitiesLoadSeq
   callsLinkLoadSeq = null
   void nextTick(() => { if (activitiesLoadSeq === before && activeView.value !== 'sessions') void loadActivities() })
 }, { deep: true })
@@ -2737,8 +2740,19 @@ async function firstLoad() {
 watch(scopeKey, () => {
   if (!scopeWatchArmed) return
   currentPage.value = 1
-  void loadActivities()
+  loadFromWatch()
 })
+
+// One address change can move a scope filter and a REST filter at once (a
+// session's Tool calls link drops `profile` and sets `type`): the two watches
+// then fire in the same flush, for the same request. The first one reads.
+let watchLoadStarted = false
+function loadFromWatch(): void {
+  if (watchLoadStarted) return
+  watchLoadStarted = true
+  void nextTick(() => { watchLoadStarted = false })
+  void loadActivities()
+}
 
 const hasScopeColumn = computed(() =>
   SCOPE_URL_NAMES.some(name => isScopeParamAvailable(name)) || activities.value.some(hasAttribution)
@@ -3306,7 +3320,7 @@ watch([effectiveTypes, filterServer, filterTool, filterStatus, filterSensitiveDa
 // filter ref changing (a URL edit, or "Clear filters" setting everything in one
 // tick) must refetch, and a callback runs once per flush so it never doubles up.
 watch([effectiveTypes, filterServer, filterTool, filterStatus, filterStartDate, filterEndDate, scopeConflict], () => {
-  void loadActivities()
+  loadFromWatch()
 }, { deep: true })
 
 // Live QA fix (Spec 109-k, FR-080 "router.replace on change"): every filter

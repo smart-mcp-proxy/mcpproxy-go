@@ -628,7 +628,12 @@ test('dark theme: list and timeline', async ({ page }) => {
   await mockTimeline(page)
   await open(page, '/activity?view=sessions', 'dark')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-  await expect(page.locator('[data-test="work-sessions"]')).toBeVisible()
+  // The table and a row of it, not only the panel around them: the panel is
+  // there while the list loads, fails or is empty too.
+  const list = page.locator('[data-test="work-sessions"]')
+  await expect(list.locator('table')).toBeVisible()
+  await expect(list.locator('[data-test="ws-client"]').first()).toBeVisible()
+  await expect(list.locator('[data-test^="ws-open-"]').first()).toBeVisible()
   await shot(page, 'sessions-list-1440-dark')
   await open(page, `/activity?view=sessions&ws=${FIXTURE_WS}&at=failure:2`)
   await expect(page.locator('[data-test="timeline-row"][data-position="true"]')).toBeVisible()

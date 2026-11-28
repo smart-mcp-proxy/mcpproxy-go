@@ -27,6 +27,7 @@ vi.mock('@/services/api', () => {
       getActivitySummary: vi.fn(() =>
         ok({ period: '24h', total_count: 2, call_count: 2, success_count: 1, error_count: 1, blocked_count: 0, rejected_count: 0 })),
       getSessions: vi.fn(() => ok({ sessions: [] })),
+      getStatus: vi.fn(() => ok({ features: { scope_filters: ['profile', 'client', 'token'] } })),
       getActivityExportUrl: vi.fn(() => 'http://localhost/export'),
       // The door filters: a failed-only request does not hold the clean session.
       getWorkSessions: vi.fn((params: { failed?: boolean } = {}) => {
@@ -38,7 +39,7 @@ vi.mock('@/services/api', () => {
   }
 })
 
-async function mountAt(path: string) {
+async function mountAt(path: string, options: { scopeFilters?: boolean } = {}) {
   const api = (await import('@/services/api')).default as any
   const Activity = (await import('@/views/Activity.vue')).default
   const router = createRouter({
@@ -54,7 +55,13 @@ async function mountAt(path: string) {
   })
   await router.push(path)
   await router.isReady()
-  const wrapper = mount(Activity, { global: { plugins: [createPinia(), router] }, attachTo: document.body })
+  const pinia = createPinia()
+  if (options.scopeFilters) {
+    // The server advertises the profile, client and token filters.
+    const { useSystemStore } = await import('@/stores/system')
+    await useSystemStore(pinia).fetchScopeFilterFeatures()
+  }
+  const wrapper = mount(Activity, { global: { plugins: [pinia, router] }, attachTo: document.body })
   await flushPromises()
   await flushPromises()
   return { wrapper, router, api }
@@ -231,7 +238,9 @@ describe('Activity Sessions view (Spec 124)', () => {
 
   it('the Tool calls link of a second session reads that session\'s calls', async () => {
     const { wrapper, api } = await mountAt('/activity?view=sessions')
-    const sessionOf = (call: any[]) => call[0].work_session_id ?? call[0].session_id
+    // The door matches `session_id` against the connection, so only
+    // `work_session_id` reads a run's calls.
+    const sessionOf = (call: any[]) => call[0].work_session_id
     await wrapper.get(`[data-test="ws-calls-link-${WS_FAILED.id}"]`).trigger('click')
     await flushPromises()
     await flushPromises()
@@ -266,6 +275,31 @@ describe('Activity Sessions view (Spec 124)', () => {
     await flushPromises()
     await flushPromises()
     expect(api.getActivities).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('a Tool calls address reached through history, with no click, reads that session\'s calls', async () => {
+    // Forward after a reload of the Sessions list: no link was clicked, and the
+    // two addresses differ in nothing but the view.
+    const types = 'tool_call,internal_tool_call,policy_decision'
+    const { wrapper, router, api } = await mountAt(`/activity?view=sessions&session=${WS_OK.id}&type=${types}`)
+    expect(api.getActivities).not.toHaveBeenCalled()
+    await router.push({ query: { view: 'calls', session: WS_OK.id, type: types } })
+    await flushPromises()
+    await flushPromises()
+    expect(api.getActivities).toHaveBeenCalledTimes(1)
+    expect(api.getActivities.mock.calls.at(-1)[0].work_session_id).toBe(WS_OK.id)
+    wrapper.unmount()
+  })
+
+  it('a Tool calls link that also drops a profile filter reads the calls once', async () => {
+    const { wrapper, api } = await mountAt('/activity?view=sessions&profile=work', { scopeFilters: true })
+    expect(wrapper.get(`[data-test="ws-calls-link-${WS_FAILED.id}"]`).attributes('href')).not.toContain('profile=')
+    await wrapper.get(`[data-test="ws-calls-link-${WS_FAILED.id}"]`).trigger('click')
+    await flushPromises()
+    await flushPromises()
+    expect(api.getActivities).toHaveBeenCalledTimes(1)
+    expect(api.getActivities.mock.calls.at(-1)[0].profile).toBeUndefined()
     wrapper.unmount()
   })
 

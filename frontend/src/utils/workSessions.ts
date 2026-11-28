@@ -118,7 +118,10 @@ export function failureNavigation(
     return { label: `failure ${index} of ${total}`, prev: index > 1 ? `failure:${index - 1}` : undefined, next }
   }
   if (index < 1) return { label: `before failure 1 of ${total}`, prev: undefined, next }
-  return { label: `after failure ${index} of ${total}`, prev: `failure:${index}`, next }
+  // Without the row there is no telling whether it was that failure or a row
+  // after it: the door counted the failures up to the position, no more.
+  const where = positioned ? 'after' : 'at or after'
+  return { label: `${where} failure ${index} of ${total}`, prev: `failure:${index}`, next }
 }
 
 /**

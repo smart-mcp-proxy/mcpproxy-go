@@ -78,7 +78,7 @@ Click any row to open the detail drawer showing:
 
 ### Sessions and the failure timeline
 
-The **Sessions** tab (`/ui/activity?view=sessions`) lists [work sessions](../features/activity-log.md#work-sessions-and-the-failure-timeline): one row per agent run, read from `GET /api/v1/work-sessions`. A run is told apart by its credential, its client and its project: two scripts that use the same API key over REST within 30 minutes of each other are one session, unless each sends its own `X-MCPProxy-Run` name (1 to 128 printable characters; a name outside that is ignored and the call joins the unnamed session). The run name is stored and shown as it was sent, to everyone who can see the session: do not put a secret or a signed URL in it.
+The **Sessions** tab (`/ui/activity?view=sessions`) lists [work sessions](../features/activity-log.md#work-sessions-and-the-failure-timeline): one row per agent run, read from `GET /api/v1/work-sessions`. A run is told apart by its credential, its client and its project: two scripts that use the same API key over REST within 30 minutes of each other are one session, unless each sends its own `X-MCPProxy-Run` name (1 to 128 printable characters; a name outside that is ignored and the call joins the unnamed session). One credential can open 1,000 named sessions in a UTC day; a new name after that is dropped the same way. The run name is stored and shown as it was sent, to everyone who can see the session: do not put a secret or a signed URL in it.
 
 | Cell | What it shows |
 |------|---------------|
@@ -87,7 +87,7 @@ The **Sessions** tab (`/ui/activity?view=sessions`) lists [work sessions](../fea
 | Started · Duration | Start time, duration, and whether the session is still active. |
 | Calls | The number of attempts. It is a link to the Tool calls view filtered by this session; the link includes the calls MCPProxy refused and drops the page's time range, which this list does not apply. |
 | Failures | The number of failures, with the policy blocks among them on a second line. |
-| Last failure · Reason | The error class of the last failure, its short reason and `server:tool`, and when it happened, with the first failure under it when there was more than one. "Rebuilt from rows" in the client cell marks a session whose counts cover only the rows still in the log. Below 1280 px these lines fold into the client cell. |
+| Last failure · Reason | The error class of the last failure, its short reason and `server:tool`, and when it happened, with the first failure under it when there was more than one. "Rebuilt from rows" in the client cell marks a session whose counts were rebuilt from the rows the log held at that time, so they leave out whatever retention had removed before. Below 1280 px these lines fold into the client cell. |
 | Timeline | Opens the session's timeline. |
 
 Above the table:
@@ -106,7 +106,7 @@ The table of MCP connections that this tab used to show (capabilities, token cou
 
 - A failed call has a red bar and background; a call MCPProxy refused is amber and says "Blocked". The row the page is positioned at has an outline.
 - A call made through a built-in tool is stored as two rows: the upstream call, which is the failure, and the built-in call around it (`call_tool_read` and the like), which ended in the same error. The second one shows one line of that error; its details have the whole text.
-- An **upstream event** (connection lost, process exited, token refresh failed, login required, connection restored) is a row of its own with a plug icon, the server name and the fixed message; a problem also has its `MCPX_*` code (a restored connection has none). It is context, placed by time: what happened to a server the session called, at that moment. It is often, but not necessarily, the reason a later call to that server failed; an event of one server can sit above a call to another. Repeats within a minute are one row at the time of the first, with the count and the time of the last.
+- An **upstream event** (connection lost, process exited, token refresh failed, login required, connection restored) is a row of its own with a plug icon, the server name and the fixed message; a problem has its `MCPX_*` code when MCPProxy classified the cause (a connection lost for no classified reason has none, and neither has a restored connection). It is context, placed by time: what happened to a server the session called, at that moment. It is often, but not necessarily, the reason a later call to that server failed; an event of one server can sit above a call to another. Repeats within a minute are one row at the time of the first, with the count and the time of the last.
 - **Session started** and **Session ended** rows mark the two ends.
 - Times are printed to the millisecond; hover a time for the date.
 - **Previous failure** and **Next failure** step through the failures still in the log, and the label says "failure N of M". **Latest rows** jumps to the end of the session.

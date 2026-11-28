@@ -633,8 +633,48 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(wrapper.get('[data-test="timeline-copy-cli"]').text()).toContain('Copied')
   })
 
+  it('the copied command carries the later rows that were loaded (FR-064)', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    door.page = timelinePage({ has_after: true })
+    const { wrapper } = await mountTimeline()
+    await wrapper.get('[data-test="timeline-load-later"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="timeline-cli"]').text()).toBe(`mcpproxy activity session ${WS_FAILED.id} --at failure:2 --after 70`)
+    await wrapper.get('[data-test="timeline-copy-cli"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(`mcpproxy activity session ${WS_FAILED.id} --at failure:2 --after 70`)
+  })
+
+  it('a load button keeps the keyboard focus while its rows are read', async () => {
+    const { wrapper, api } = await mountTimeline()
+    let release: (page: unknown) => void = () => {}
+    api.getWorkSessionTimeline.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    const earlier = wrapper.get('[data-test="timeline-load-earlier"]')
+    ;(earlier.element as HTMLButtonElement).focus()
+    await earlier.trigger('click')
+    // Reading: the button says so and takes no second request, but is not
+    // disabled, which would drop the focus.
+    expect((earlier.element as HTMLButtonElement).disabled).toBe(false)
+    expect(earlier.attributes('aria-disabled')).toBe('true')
+    const calls = api.getWorkSessionTimeline.mock.calls.length
+    await earlier.trigger('click')
+    expect(api.getWorkSessionTimeline.mock.calls.length).toBe(calls)
+    release(timelinePage())
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="timeline-load-earlier"]').element)
+    expect(wrapper.get('[data-test="timeline-load-earlier"]').attributes('aria-disabled')).toBeUndefined()
+  })
+
   it('notes a trimmed start and the lifetime failure count (FR-061)', async () => {
     const { wrapper } = await mountTimeline()
+    // Above the rows: an operator must not scroll past the history to learn
+    // that its start is missing.
+    const table = wrapper.get('[data-test="timeline-table"]').element
+    for (const id of ['timeline-truncated-start', 'timeline-earlier-failures']) {
+      const note = wrapper.get(`[data-test="${id}"]`).element
+      expect(note.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING, `${id} is above the rows`).toBeTruthy()
+    }
     expect(wrapper.get('[data-test="timeline-truncated-start"]').text()).toContain('removed by retention')
     const notice = wrapper.get('[data-test="timeline-earlier-failures"]')
     expect(notice.text()).toContain('7 failures')
@@ -923,7 +963,9 @@ describe('work-session helpers', () => {
     // failure, so "previous" leads to the one before it and not to itself.
     const missing = timelinePage({ rows: timelinePage().rows.filter(r => r.index !== 14) }) as any
     expect(failureNavigation(missing, 'failure:2')).toEqual({ label: 'failure 2 of 5', prev: 'failure:1', next: 'failure:3' })
-    expect(failureNavigation(missing, 'row:a15')).toEqual({ label: 'after failure 2 of 5', prev: 'failure:2', next: 'failure:3' })
+    // Asked for by row id, the missing row may have been that failure or a row
+    // after it: the page does not say which, and neither does the label.
+    expect(failureNavigation(missing, 'row:a15')).toEqual({ label: 'at or after failure 2 of 5', prev: 'failure:2', next: 'failure:3' })
     const firstMissing = timelinePage({ rows: [], position: 12, failure_index: 1 }) as any
     expect(failureNavigation(firstMissing, 'first_failure')).toEqual({ label: 'failure 1 of 5', prev: undefined, next: 'failure:2' })
   })

@@ -173,7 +173,8 @@
               type="button"
               class="btn btn-sm btn-ghost max-sm:min-h-11"
               data-test="timeline-load-earlier"
-              :disabled="loading"
+              :aria-disabled="loading ? 'true' : undefined"
+              :class="{ 'btn-disabled': loading }"
               @click="loadEarlier"
             >{{ before >= TIMELINE_CONTEXT_MAX ? 'Continue from the earliest row shown' : 'Load earlier rows' }}</button>
           </div>
@@ -331,7 +332,8 @@
               type="button"
               class="btn btn-sm btn-ghost max-sm:min-h-11"
               data-test="timeline-load-later"
-              :disabled="loading"
+              :aria-disabled="loading ? 'true' : undefined"
+              :class="{ 'btn-disabled': loading }"
               @click="loadLater"
             >{{ after >= TIMELINE_CONTEXT_MAX ? 'Continue from the latest row shown' : 'Load later rows' }}</button>
           </div>
@@ -537,6 +539,8 @@ function edgeRowAt(edge: 'first' | 'last'): string | undefined {
 }
 
 function loadEarlier(): void {
+  // Not `disabled` while reading: that would take the keyboard focus away.
+  if (loading.value) return
   if (before.value >= TIMELINE_CONTEXT_MAX) {
     // The door's limit: continue from the earliest row shown, looking back.
     const anchor = edgeRowAt('first')
@@ -572,6 +576,8 @@ function loadAround(): void {
 }
 
 function loadLater(): void {
+  // Not `disabled` while reading: that would take the keyboard focus away.
+  if (loading.value) return
   if (after.value >= TIMELINE_CONTEXT_MAX) {
     const anchor = edgeRowAt('last')
     if (!anchor) return
