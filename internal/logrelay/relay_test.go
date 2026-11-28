@@ -95,16 +95,50 @@ func TestRegistry_NoSink(t *testing.T) {
 	assert.Equal(t, 0, r.Len())
 }
 
-// A call whose context is done gets nothing even before end runs.
+// A call whose context is done gets nothing even before end runs, and uses
+// none of the budget.
 func TestRegistry_DoneContext(t *testing.T) {
-	var r Registry
+	now := time.Unix(1000, 0)
+	r := Registry{now: func() time.Time { return now }}
 	rec := &recorder{}
 	ctx, cancel := context.WithCancel(WithSink(context.Background(), rec.sink("a")))
 	end := r.Begin(ctx)
 	defer end()
 	cancel()
-	assert.Equal(t, 0, r.Dispatch(logNote("error", "x")))
+	for i := 0; i < 3*Burst; i++ {
+		assert.Equal(t, 0, r.Dispatch(logNote("error", "x")))
+	}
 	assert.Empty(t, rec.take())
+	endB := r.Begin(WithSink(context.Background(), rec.sink("b")))
+	defer endB()
+	assert.Equal(t, 1, r.Dispatch(logNote("error", "x")), "the budget is untouched")
+}
+
+// registerOnMarshal registers a call while the message's data is encoded.
+type registerOnMarshal struct {
+	r   *Registry
+	ctx context.Context
+	end *func()
+}
+
+func (m registerOnMarshal) MarshalJSON() ([]byte, error) {
+	*m.end = m.r.Begin(m.ctx)
+	return []byte(`"x"`), nil
+}
+
+// The recipients are the calls in flight when the message arrived: a call
+// that starts while the message is read does not get it.
+func TestRegistry_RecipientsFixedOnArrival(t *testing.T) {
+	var r Registry
+	recA, recB := &recorder{}, &recorder{}
+	endA := r.Begin(WithSink(context.Background(), recA.sink("a")))
+	defer endA()
+	endB := func() {}
+	defer func() { endB() }()
+	assert.Equal(t, 1, r.Dispatch(logNote("error", registerOnMarshal{&r, WithSink(context.Background(), recB.sink("b")), &endB})))
+	assert.Len(t, recA.take(), 1)
+	assert.Empty(t, recB.take(), "b started after the message arrived")
+	assert.Equal(t, 2, r.Len())
 }
 
 func TestRegistry_Clear(t *testing.T) {
@@ -185,6 +219,7 @@ func TestRegistry_ClearDuringDispatch(t *testing.T) {
 	<-marked
 	select {
 	case <-cleared:
+		close(release) // so the deferred ends cannot hang
 		t.Fatal("Clear returned while a send was in progress")
 	case <-time.After(50 * time.Millisecond):
 	}
@@ -238,6 +273,7 @@ func TestRegistry_EndDuringDispatch(t *testing.T) {
 			go func() { endA(); endedA.Store(true); close(endReturned) }()
 			select {
 			case <-endReturned:
+				close(release) // so the deferred ends cannot hang
 				t.Fatal("end returned while its sink was sending")
 			case <-time.After(50 * time.Millisecond):
 			}

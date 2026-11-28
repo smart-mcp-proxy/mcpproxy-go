@@ -4,9 +4,11 @@ import (
 	"context"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
@@ -98,10 +100,22 @@ func TestLogRelay_StreamableHTTPUpstream(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	assert.Empty(t, got)
 	// A call that really carries a forwarded header stops forwarding on this
-	// connection even after the policy is removed again.
-	assert.Equal(t, "done", callText(t, c, logrelay.WithSink(edgeCtx(t, map[string]string{"X-Tenant": "alice"}, "X-Tenant"), sink), "work"))
+	// connection even after the policy is removed again. The policy names the
+	// header only for the call's own lookup, so the call alone sets the stop.
 	c.SetForwardPolicyProvider(nil)
-	assert.True(t, c.headersForwarded.Load())
+	c.headersForwarded.Store(false) // the dispatch-time check above set it
+	var lookups atomic.Int32
+	c.SetForwardPolicyProvider(func() headerfwd.Policy {
+		if lookups.Add(1) == 1 {
+			return headerfwd.Policy{Enabled: true, Allow: []string{"X-Tenant"}}
+		}
+		return headerfwd.Policy{Enabled: true}
+	})
+	assert.Equal(t, "done", callText(t, c, logrelay.WithSink(edgeCtx(t, map[string]string{"X-Tenant": "alice"}, "X-Tenant"), sink), "work"))
+	assert.True(t, c.headersForwarded.Load(), "the call carried a forwarded header")
+	time.Sleep(100 * time.Millisecond)
+	assert.Empty(t, got)
+	c.SetForwardPolicyProvider(nil)
 	assert.Equal(t, "done", callText(t, c, logrelay.WithSink(context.Background(), sink), "work"))
 	time.Sleep(100 * time.Millisecond)
 	assert.Empty(t, got)
@@ -153,6 +167,8 @@ func logMessage(data string) mcp.JSONRPCNotification {
 // coalescing queue would drop it).
 func TestLogRelay_GETStreamPath(t *testing.T) {
 	var c Client
+	cl := new(client.Client) // the current connection
+	c.logConn.Store(cl)
 	got := make(chan string, 4)
 	end := c.logs.Begin(logrelay.WithSink(context.Background(), &logrelay.Sink{Key: "s", Send: func(_ mcp.LoggingLevel, d string, _ func() bool) bool {
 		got <- d
@@ -160,7 +176,7 @@ func TestLogRelay_GETStreamPath(t *testing.T) {
 	}}))
 	defer end()
 	q := newNotificationQueue()
-	c.onStreamNotification(q, logMessage("on GET"))
+	c.onStreamNotification(cl, q, logMessage("on GET"))
 	select {
 	case d := <-got:
 		assert.Equal(t, "on GET", d)
@@ -173,6 +189,8 @@ func TestLogRelay_GETStreamPath(t *testing.T) {
 // while a call is in flight, and stays off for the rest of the connection.
 func TestLogRelay_HeaderForwardingStopsForwarding(t *testing.T) {
 	var c Client
+	cl := new(client.Client) // the current connection
+	c.logConn.Store(cl)
 	got := make(chan string, 4)
 	end := c.logs.Begin(logrelay.WithSink(context.Background(), &logrelay.Sink{Key: "s", Send: func(_ mcp.LoggingLevel, d string, _ func() bool) bool {
 		got <- d
@@ -181,11 +199,11 @@ func TestLogRelay_HeaderForwardingStopsForwarding(t *testing.T) {
 	defer end()
 
 	c.SetForwardPolicyProvider(func() headerfwd.Policy { return headerfwd.Policy{Enabled: true, Allow: []string{"X-Tenant"}} })
-	c.dispatchLog(logMessage("policy on"))
-	c.onStreamNotification(newNotificationQueue(), logMessage("policy on, GET"))
+	c.dispatchLog(cl, logMessage("policy on"))
+	c.onStreamNotification(cl, newNotificationQueue(), logMessage("policy on, GET"))
 	c.SetForwardPolicyProvider(nil)
 
-	c.dispatchLog(logMessage("policy off again, same connection"))
+	c.dispatchLog(cl, logMessage("policy off again, same connection"))
 	assert.Empty(t, got, "a message queued for a header-forwarding call may still arrive late")
 
 	// A disconnect does not reset it: until the old transport is closed a
@@ -196,6 +214,32 @@ func TestLogRelay_HeaderForwardingStopsForwarding(t *testing.T) {
 		return true
 	}}))
 	defer end2()
-	c.dispatchLog(logMessage("still the old connection"))
+	c.dispatchLog(cl, logMessage("still the old connection"))
+	assert.Empty(t, got)
+}
+
+// A message from a connection that is not the current one (an old
+// connection's callback that resumes after a reconnect) is dropped, and a
+// teardown stops forwarding before anything else.
+func TestLogRelay_OnlyTheCurrentConnection(t *testing.T) {
+	var c Client
+	old, cur := new(client.Client), new(client.Client)
+	c.logConn.Store(cur)
+	got := make(chan string, 4)
+	end := c.logs.Begin(logrelay.WithSink(context.Background(), &logrelay.Sink{Key: "s", Send: func(_ mcp.LoggingLevel, d string, _ func() bool) bool {
+		got <- d
+		return true
+	}}))
+	defer end()
+	c.dispatchLog(old, logMessage("from the old connection"))
+	c.onStreamNotification(old, newNotificationQueue(), logMessage("old GET"))
+	c.dispatchLog(nil, logMessage("no connection"))
+	assert.Empty(t, got)
+	c.dispatchLog(cur, logMessage("current"))
+	assert.Equal(t, "current", <-got)
+
+	c.clearCallRelays() // teardown starts
+	assert.Nil(t, c.logConn.Load())
+	c.dispatchLog(cur, logMessage("during teardown"))
 	assert.Empty(t, got)
 }

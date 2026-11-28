@@ -461,6 +461,7 @@ func (c *Client) Connect(ctx context.Context) error {
 	// Reset here, not at disconnect: until the old transport is closed a
 	// late message of a header-forwarding call may still arrive on it.
 	c.headersForwarded.Store(false)
+	c.logConn.Store(c.client)
 
 	// The upstream answered, so any rate-limit window we were holding is spent.
 	// Dropping it here keeps a stale hint from parking a future reconnect (#1040).

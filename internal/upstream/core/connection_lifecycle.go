@@ -238,7 +238,15 @@ func (c *Client) registerNotificationHandler() {
 		return
 	}
 
-	c.client.OnNotification(c.dispatchNotification)
+	// GH #1968: log messages are bound to the connection that received them.
+	cl := c.client
+	c.client.OnNotification(func(n mcp.JSONRPCNotification) {
+		if n.Method == string(mcp.MethodNotificationMessage) {
+			c.dispatchLog(cl, n)
+			return
+		}
+		c.dispatchNotification(n)
+	})
 
 	// Log capability status after registration
 	if c.serverInfo != nil && c.serverInfo.Capabilities.Tools != nil && c.serverInfo.Capabilities.Tools.ListChanged {
@@ -263,16 +271,16 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 		c.urlElicitations.Complete(notification)
 	case string(mcp.MethodNotificationProgress):
 		c.progress.Dispatch(notification) // GH #1967
-	case string(mcp.MethodNotificationMessage):
-		c.dispatchLog(notification) // GH #1968
 	default:
 		// Ignore all other notifications (resources, ...).
 	}
 }
 
 // clearCallRelays forgets the progress tokens and log receivers of every
-// call in flight.
+// call in flight. The connection's log messages stop first, so its teardown
+// neither registers new receivers nor uses the next connection's budget.
 func (c *Client) clearCallRelays() {
+	c.logConn.Store(nil)
 	c.progress.Clear()
 	c.logs.Clear()
 }

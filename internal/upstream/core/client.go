@@ -154,6 +154,12 @@ type Client struct {
 	// goes away, since a message queued for one caller may arrive late
 	// (GH #1968).
 	headersForwarded atomic.Bool
+	// logConn is the mcp-go client of the connection whose log messages are
+	// forwarded: set when a connection is up, cleared when its teardown
+	// starts. A message from any other connection (a callback of an old one
+	// that resumes late) is dropped, and a call on any other connection does
+	// not register, so neither crosses a reconnect (GH #1968).
+	logConn atomic.Pointer[client.Client]
 	// requestObserver records every relayed request (activity log).
 	requestObserver atomic.Pointer[func(clientrelay.Event)]
 
@@ -757,7 +763,7 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	// when ctx carries no call recorder.
 	proxytransport.MarkDispatched(ctx)
 	defer c.beginCall(callCtx)()
-	if outbound.IsEmpty() && !c.forwardsClientHeaders() {
+	if outbound.IsEmpty() && !c.forwardsClientHeaders() && c.logConn.Load() == client {
 		endLogs = c.logs.Begin(callCtx)
 	}
 	result, err := client.CallTool(callCtx, request)
@@ -865,11 +871,16 @@ func (c *Client) forwardsClientHeaders() bool {
 	return pp != nil && len((*pp)().Allow) > 0
 }
 
-// dispatchLog forwards one notifications/message to the sessions calling
-// this server (GH #1968). The header-forwarding rule is checked again here,
-// so a policy that starts forwarding while calls are in flight stops them
-// getting messages at once, and for the rest of the connection.
-func (c *Client) dispatchLog(n mcp.JSONRPCNotification) {
+// dispatchLog forwards one notifications/message that arrived on the
+// connection of from to the sessions calling this server (GH #1968). A
+// message from a connection that is not the current one is dropped. The
+// header-forwarding rule is checked again here, so a policy that starts
+// forwarding while calls are in flight stops them getting messages at once,
+// and for the rest of the connection.
+func (c *Client) dispatchLog(from *client.Client, n mcp.JSONRPCNotification) {
+	if from == nil || c.logConn.Load() != from {
+		return
+	}
 	if c.forwardsClientHeaders() {
 		c.headersForwarded.Store(true)
 	}

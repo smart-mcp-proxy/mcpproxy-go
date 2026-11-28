@@ -214,7 +214,7 @@ func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeRes
 	opts := listChangedStreamOptions
 	opts.ProtocolVersion = info.ProtocolVersion
 	opts.Logger = c.logger
-	opts.OnNotification = func(n mcp.JSONRPCNotification) { c.onStreamNotification(queue, n) }
+	opts.OnNotification = func(n mcp.JSONRPCNotification) { c.onStreamNotification(cl, queue, n) }
 	if len(c.relayFeatures()) > 0 {
 		opts.OnRequest = c.relayHandler().Answer
 	}
@@ -225,8 +225,8 @@ func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeRes
 }
 
 // onStreamNotification handles one notification from the standalone GET
-// stream.
-func (c *Client) onStreamNotification(queue *notificationQueue, n mcp.JSONRPCNotification) {
+// stream of cl's connection.
+func (c *Client) onStreamNotification(cl *client.Client, queue *notificationQueue, n mcp.JSONRPCNotification) {
 	// Not through the queue: it coalesces per method, and each completion
 	// is for a different elicitation. Complete never blocks.
 	if n.Method == string(mcp.MethodNotificationElicitationComplete) {
@@ -244,7 +244,7 @@ func (c *Client) onStreamNotification(queue *notificationQueue, n mcp.JSONRPCNot
 	// GH #1968: log messages are not tied to a request and may arrive on
 	// the GET stream; each is its own event, never coalesced.
 	if n.Method == string(mcp.MethodNotificationMessage) {
-		c.dispatchLog(n)
+		c.dispatchLog(cl, n)
 		return
 	}
 	queue.push(n)
