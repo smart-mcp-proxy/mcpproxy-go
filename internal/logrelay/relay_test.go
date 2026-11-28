@@ -108,13 +108,22 @@ func TestRegistry_DoneContext(t *testing.T) {
 }
 
 func TestRegistry_Clear(t *testing.T) {
-	var r Registry
+	now := time.Unix(1000, 0)
+	r := Registry{now: func() time.Time { return now }}
 	rec := &recorder{}
 	end := r.Begin(WithSink(context.Background(), rec.sink("a")))
 	defer end()
+	for i := 0; i < Burst; i++ {
+		require.Equal(t, 1, r.Dispatch(logNote("error", "x")))
+	}
 	r.Clear()
 	assert.Equal(t, 0, r.Len())
 	assert.Equal(t, 0, r.Dispatch(logNote("error", "x")))
+
+	// A new connection gets a budget of its own.
+	end2 := r.Begin(WithSink(context.Background(), rec.sink("a")))
+	defer end2()
+	assert.Equal(t, 1, r.Dispatch(logNote("error", "x")))
 }
 
 // Malformed, unknown-level, data-less and oversized messages are dropped;

@@ -30,7 +30,11 @@ import (
 // once, then waits.
 func newLogUpstream(t *testing.T, name string) string {
 	t.Helper()
-	srv := mcpserver.NewMCPServer(name, "1.0.0", mcpserver.WithToolCapabilities(true), mcpserver.WithLogging())
+	hooks := &mcpserver.Hooks{}
+	hooks.AddBeforeSetLevel(func(context.Context, any, *mcp.SetLevelRequest) {
+		t.Errorf("%s: a client's logging/setLevel reached the upstream", name)
+	})
+	srv := mcpserver.NewMCPServer(name, "1.0.0", mcpserver.WithToolCapabilities(true), mcpserver.WithLogging(), mcpserver.WithHooks(hooks))
 	schema := mcp.ToolInputSchema{Type: "object", Properties: map[string]interface{}{
 		"who": map[string]any{"type": "string"}, "ms": map[string]any{"type": "number"},
 	}}
@@ -219,12 +223,46 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 	t.Run("code_execution sub-calls forward nothing", func(t *testing.T) {
 		c, _, ln := env.logClient("/mcp/code", nil)
 		setLogLevel(t, c, mcp.LoggingLevelDebug)
-		logCall(t, c, "code_execution", map[string]any{
-			"code":  `var r = call_tool("slow", "work", {who: "x"}); ({ ok: r.ok })`,
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		req := mcp.CallToolRequest{}
+		req.Params.Name = "code_execution"
+		req.Params.Arguments = map[string]any{
+			"code":  `var r = call_tool("slow", "work", {who: "x"}); ({ upstream_ok: r.ok })`,
 			"input": map[string]any{},
-		})
+		}
+		res, err := c.CallTool(ctx, req)
+		require.NoError(t, err)
+		require.False(t, res.IsError, fwdText(res))
+		assert.Regexp(t, `"upstream_ok":\s*true`, fwdText(res), "the sub-call reached the upstream")
 		time.Sleep(150 * time.Millisecond)
 		assert.Empty(t, ln.take())
+	})
+
+	t.Run("each session keeps its own level", func(t *testing.T) {
+		ca, _, la := env.logClient("/mcp", nil)
+		cb, _, lb := env.logClient("/mcp", nil)
+		setLogLevel(t, ca, mcp.LoggingLevelDebug) // b keeps the default, error
+		var wg sync.WaitGroup
+		for who, c := range map[string]*client.Client{"la": ca, "lb": cb} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				logCall(t, c, "call_tool_read", logWrapperArgs("slow", "work", who))
+			}()
+		}
+		wg.Wait()
+		gotA := waitDone(t, la, "slow", "la")
+		gotB := waitDone(t, lb, "slow", "lb")
+		levelsOf := func(got []map[string]any) map[any]bool {
+			m := map[any]bool{}
+			for _, f := range got {
+				m[f["level"]] = true
+			}
+			return m
+		}
+		assert.True(t, levelsOf(gotA)["info"], "a, at debug, gets info: %v", gotA)
+		assert.Equal(t, map[any]bool{"error": true}, levelsOf(gotB), "b, at the default, gets error only: %v", gotB)
 	})
 }
 

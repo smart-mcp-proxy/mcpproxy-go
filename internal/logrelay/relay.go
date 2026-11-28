@@ -186,7 +186,8 @@ func (c *call) close() {
 }
 
 // Clear forgets every call; their sinks are never called again. It runs when
-// the upstream connection goes away.
+// the upstream connection goes away, and the next connection starts with a
+// full rate budget.
 func (r *Registry) Clear() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -194,6 +195,7 @@ func (r *Registry) Clear() {
 		c.close()
 	}
 	r.calls = nil
+	r.refill = time.Time{}
 }
 
 // Len reports how many calls are registered.
