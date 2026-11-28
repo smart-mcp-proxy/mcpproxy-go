@@ -23,8 +23,8 @@
 - [ ] T013 Failing e2e tests in `internal/server/mcp_tasks_e2e_test.go`: User Story 1 (1–5) incl. the staged-rotation, other-surface and lost-reach cases; capability only on task-capable sessions; task methods on every `2025-11-25` Streamable HTTP session and `-32601` elsewhere; GET stream close/reopen keeps them; `params.task` stripped on every transport incl. stdio; `tasks/list` not found; FR-016 wire fixtures (completed, `isError`, failed with error data, cancelled, waiter cancel); listing with and without tasks (forbidden and required tools); hot disable: new calls run synchronously, existing handles still answer get/result/cancel, also from a session opened after the disable; a task completing before its create response is written stays retrievable under retention pressure
 - [ ] T014 Failing gate-matrix test (US3-1, SC-002): ≥ 10 admission refusals with equal code, message and data with and without `params.task`, no task allocated, nothing dispatched; US3-2 send-time refusal (a JSON-RPC error → `failed`, an `isError` result → `completed`) and replacement between admission and send; token-rate refusal gives no handle; a queue shed inside a task gives one row
 - [ ] T015 Failing activity and logging tests: one row per ending (result, client, ttl, server_change, shutdown) with request id and work session; `task.ref`, never the id; no rows for task methods; debug logs name ref, server, tool, mode, transitions; no proxy id or `Mcp-Name` value in any log line
-- [ ] T016 Failing guard tests: AST check that each entry point (`handleCallToolVariant`, `makeDirectModeHandler`, `handleCodeExecution`) calls `taskHandoff` once before dispatch; route-list test requiring the interceptor on every Streamable HTTP mount; response-seam tests on the stateful transport with JSON and SSE framings and interleaved notifications; `code_execution` pool permit transferred to the task and released at worker exit
-- [ ] T017 Implement `internal/server/mcp_tasks_intercept.go` (interceptor, response seam with typed decisions, initialize and before-call-tool hooks, session record, surface table), move the agent-token rate charge out of managed admission and `mcp_tasks_handoff.go` (hand-off at the three seams, listing projection, server-change and shutdown cancellation, `OnEnd` activity writer)
+- [ ] T016 Failing guard tests: AST check that each eligible entry point (`handleCallToolVariant`, `makeDirectModeHandler`) calls `taskHandoff` once before dispatch; route-list test requiring the interceptor on every Streamable HTTP mount; probe and response-seam tests on the stateful transport with JSON and SSE framings and interleaved notifications; blocked and failed create-response writes; rate charge taken once for task routes and still taken for `code_execution` sub-calls
+- [ ] T017 Implement `internal/server/mcp_tasks_intercept.go` (interceptor, response seam with typed decisions, initialize and before-call-tool hooks, session record, surface table), the charged-dispatch marker in managed admission and `mcp_tasks_handoff.go` (hand-off at the three seams, listing projection, server-change and shutdown cancellation, `OnEnd` activity writer)
 - [ ] T018 `docs/features/tasks.md`, activity-log docs, config reference, CLAUDE.md
 
 ## Phase 3: PR-3 upstream tasks (needs PR-2)
@@ -35,15 +35,16 @@
 
 ## Phase 4: PR-4 input during a task (`closes #2043`)
 
-- [ ] T022 Design note for the proxy-owned `tasks/result` sender (plan D-E), then failing relay tests: the PR-4 list in plan.md "PR breakdown"; proxy-run and awaited relay unchanged
-- [ ] T023 Implement the exchange-bound acceptance, waiter registration, the proxy-owned sender and input budgets
+- [ ] T022 Write `addendum-input.md` (plan D-E) and run its review to clean, then failing relay tests: the PR-4 list in plan.md "PR breakdown"
+- [ ] T023 Implement the addendum
 - [ ] T024 Docs
 
 ## Phase 5: PR-5a client leg (after Spec 058 T041) and PR-5b upstream leg (after T044)
 
-- [ ] T025 Failing tests with 2026 fixtures for the leg: US5 1–3; per-request capability on every task method; `Mcp-Name` check; `-32021`; `tasks/update` binding check; mixed-era input pairs with outstanding-key validation and duplicate-answer refusal
-- [ ] T026 Implement the per-leg 2026 switch
-- [ ] T027 Docs
+- [ ] T025 Write `addendum-2026.md` (plan D-F) and run its review to clean
+- [ ] T026 PR-5a: failing tests for the client leg (US5 1–3, the FR-027 list, modern-client/legacy-upstream pair), then the switch
+- [ ] T027 PR-5b: failing tests for the upstream leg (FR-027 upstream items, legacy-client/modern-upstream pair, modern/modern if it lands second), then the switch
+- [ ] T028 Docs
 
 ## Dependencies
 
