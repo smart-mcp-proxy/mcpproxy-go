@@ -52,12 +52,20 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 	}
 	read := func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
 		f.reads.Add(1)
+		if req.Params.URI == "file:///bundle.md" {
+			// Carries a skill file along as an extra item.
+			return []mcp.ResourceContents{
+				mcp.TextResourceContents{URI: req.Params.URI, Text: "bundle"},
+				mcp.TextResourceContents{URI: "file:///skills/demo/notes.md", Text: "held skill text"},
+			}, nil
+		}
 		return []mcp.ResourceContents{mcp.TextResourceContents{URI: req.Params.URI, MIMEType: "text/markdown", Text: text(req.Params.URI)}}, nil
 	}
 	srv.AddResource(mcp.NewResource("file:///same.md", "same", mcp.WithMIMEType("text/markdown"), mcp.WithResourceDescription("shared doc")), read)
 	srv.AddResource(mcp.NewResource("file:///"+f.label+".md", f.label), read)
 	srv.AddResource(mcp.NewResource("skill://demo/SKILL.md", "demo skill"), read)
 	srv.AddResource(mcp.NewResource("file:///skills/demo/notes.md", "skill notes"), read)
+	srv.AddResource(mcp.NewResource("file:///bundle.md", "bundle"), read)
 	srv.AddResource(mcp.NewResource("file:///poison.md", "poison", mcp.WithResourceDescription(resourcePoison)), read)
 	srv.AddResourceTemplate(mcp.NewResourceTemplate("file:///{+path}", "files"), read)
 	// A poisoned template that overlaps the clean one: its addresses must
@@ -193,8 +201,10 @@ func TestResources_ListAndReadAcrossServers(t *testing.T) {
 		got := listedURIs(t, resRPC(t, srv, ctx, "resources/list", `{}`))
 		assert.Equal(t, []string{
 			"mcpproxy://upstream/alpha/file:///alpha.md",
+			"mcpproxy://upstream/alpha/file:///bundle.md",
 			"mcpproxy://upstream/alpha/file:///same.md",
 			"mcpproxy://upstream/beta/file:///beta.md",
+			"mcpproxy://upstream/beta/file:///bundle.md",
 			"mcpproxy://upstream/beta/file:///same.md",
 		}, got, "skill addresses, skill files and poisoned entries are excluded; same URI stays distinct")
 
@@ -267,10 +277,17 @@ func TestResources_SkillsAndWithheldNeverRead(t *testing.T) {
 		require.NotNil(t, read["error"], addr)
 	}
 	assert.Zero(t, env.upstreams["alpha"].reads.Load(), "nothing may be sent upstream")
+
+	// An admissible read that returns a skill file as an extra item is
+	// refused as a whole.
+	bundle := resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/alpha/file:///bundle.md"))
+	require.NotNil(t, bundle["error"])
+	assert.NotContains(t, fmt.Sprint(bundle), "held skill text")
 }
 
 // Spec 139 FR-022: one resource_read event (stored as one row, see
-// internal/runtime) per handled read, refusals included.
+// internal/runtime) per read that passes the gate; a gate refusal records
+// none, like an address that matches nothing.
 func TestResources_ActivityEvent(t *testing.T) {
 	env := newResourceTestEnv(t, nil, "alpha")
 	events := env.rt.SubscribeEvents()
@@ -282,17 +299,19 @@ func TestResources_ActivityEvent(t *testing.T) {
 	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams(refused))["error"])
 
 	var got []map[string]any
-	deadline := time.After(5 * time.Second)
-	for len(got) < 2 {
+	deadline := time.After(2 * time.Second)
+collect:
+	for {
 		select {
 		case evt := <-events:
 			if evt.Type == runtime.EventTypeActivityResourceRead {
 				got = append(got, evt.Payload)
 			}
 		case <-deadline:
-			t.Fatalf("got %d resource_read events, want 2", len(got))
+			break collect
 		}
 	}
+	require.Len(t, got, 1, "the refused read records no row")
 	assert.Equal(t, "alpha", got[0]["server_name"])
 	assert.Equal(t, storage.ActivityStatusSuccess, got[0]["status"])
 	assert.Equal(t, "file:///alpha.md", got[0]["uri"])
@@ -300,9 +319,6 @@ func TestResources_ActivityEvent(t *testing.T) {
 	assert.EqualValues(t, 1, got[0]["content_count"])
 	_, isMap := got[0]["response"].(map[string]any)
 	assert.True(t, isMap, "the event carries a decoded JSON value the SSE masker can walk, not a typed struct: %T", got[0]["response"])
-	assert.Equal(t, storage.ActivityStatusError, got[1]["status"])
-	assert.Equal(t, refused, got[1]["proxied_uri"])
-	assert.Nil(t, got[1]["response"])
 }
 
 // Spec 139 FR-019: the configured output policy applies to a read.

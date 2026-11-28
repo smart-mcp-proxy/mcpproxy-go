@@ -66,4 +66,13 @@ func TestSkillExclusion_CompleteOnlyAfterCleanRefresh(t *testing.T) {
 	_, complete, err = g.rt.SkillExclusion(skillsSrv)
 	require.NoError(t, err)
 	assert.False(t, complete, "a truncated listing does not name every file")
+
+	g.rt.skills.mu.Lock()
+	st.Truncated = false
+	st.Epoch--
+	g.rt.skills.status[skillsSrv] = st
+	g.rt.skills.mu.Unlock()
+	_, complete, err = g.rt.SkillExclusion(skillsSrv)
+	require.NoError(t, err)
+	assert.False(t, complete, "records read from an earlier connection are not trusted")
 }

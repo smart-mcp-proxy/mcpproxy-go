@@ -18,6 +18,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/resourceaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
@@ -166,14 +167,18 @@ func (p *MCPProxyServer) RefreshResources() {
 		return
 	}
 
+	// Each method has its own budget, so slow resource listings cannot leave
+	// no time for the templates.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	listed, err := p.upstreamManager.ListResources(ctx)
+	cancel()
 	if err != nil {
 		p.logger.Error("failed to list upstream resources for refresh", zap.Error(err))
 		return
 	}
-	listedTemplates, err := p.upstreamManager.ListResourceTemplates(ctx)
+	tctx, tcancel := context.WithTimeout(context.Background(), 30*time.Second)
+	listedTemplates, err := p.upstreamManager.ListResourceTemplates(tctx)
+	tcancel()
 	if err != nil {
 		p.logger.Error("failed to list upstream resource templates for refresh", zap.Error(err))
 		return
@@ -246,9 +251,13 @@ func (p *MCPProxyServer) RefreshResources() {
 		})
 	}
 
+	// Deny wins across the swap: until the SDK registrations are replaced, a
+	// handler of the previous generation can still dispatch, so the previous
+	// denies stay in force together with the new ones; the new set alone is
+	// published once nothing of the previous generation can dispatch.
 	agg.mu.Lock()
-	agg.withheld = withheld
-	agg.withheldTemplates = withheldTemplates
+	agg.withheld = unionWithheld(agg.withheld, withheld)
+	agg.withheldTemplates = unionWithheldTemplates(agg.withheldTemplates, withheldTemplates)
 	agg.registered = true
 	agg.mu.Unlock()
 
@@ -256,6 +265,11 @@ func (p *MCPProxyServer) RefreshResources() {
 		srv.SetResources(resources...)
 		srv.SetResourceTemplates(templates...)
 	}
+
+	agg.mu.Lock()
+	agg.withheld = withheld
+	agg.withheldTemplates = withheldTemplates
+	agg.mu.Unlock()
 	p.logger.Info("refreshed upstream resources",
 		zap.Int("resources", len(resources)),
 		zap.Int("templates", len(templates)))
@@ -338,15 +352,22 @@ func (p *MCPProxyServer) resourceSkillGate(server string) (map[string]struct{}, 
 // isExcludedResource is FR-017 for one original URI of a server the gate
 // admits.
 func (p *MCPProxyServer) isExcludedResource(server, uri string) bool {
+	addrs, ok := p.resourceSkillGate(server)
+	return !ok || p.excludedBy(server, addrs, uri)
+}
+
+// excludedBy reports a skill address: the skill:// namespace, an address the
+// server's stored skill records name, and, on a server that announces the
+// skills extension, any URI longer than a skill record can hold (such a
+// file would have been left out of the records).
+func (p *MCPProxyServer) excludedBy(server string, addrs map[string]struct{}, uri string) bool {
 	if resourceaddr.IsSkillAddress(uri) {
 		return true
 	}
-	addrs, ok := p.resourceSkillGate(server)
-	if !ok {
+	if _, isSkillFile := addrs[uri]; isSkillFile {
 		return true
 	}
-	_, isSkillFile := addrs[uri]
-	return isSkillFile
+	return len(uri) > skills.MaxURIBytes && p.upstreamManager != nil && p.upstreamManager.ServerSupportsSkills(server)
 }
 
 func (p *MCPProxyServer) aggregatedResourceHandler(server, uri string) mcpserver.ResourceHandlerFunc {
@@ -390,17 +411,16 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 		act.DurationMs = time.Since(start).Milliseconds()
 		if result != nil {
 			act.ContentBytes, act.ContentCount, act.MimeTypes = resourceContentStats(result.Contents)
-			// A decoded JSON value, not the typed result: the SSE masker
-			// walks maps, slices and strings only, so a typed struct would
-			// reach subscribers unmasked.
-			act.Response = genericJSON(result)
+			act.Response = resourceActivityView(result)
 		}
 		p.emitActivityResourceRead(ctx, act)
 	}
 
+	// A refusal by the gate records no row: it gets the answer of an address
+	// that matches nothing, which records none either, so the activity log
+	// cannot tell a scoped caller which addresses are registered.
 	ctx, authErr := p.authorizeResourceServer(ctx, server)
 	if authErr != nil || p.isExcludedResource(server, uri) || p.resourceAgg.isWithheld(server, uri) {
-		finish(storage.ActivityStatusError, "resource not found", nil)
 		return nil, resourceNotFound(ctx, proxied)
 	}
 
@@ -427,9 +447,44 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 		return nil, errResourceBlocked
 	}
 
+	// Every item the upstream returned must be admissible on its own: a read
+	// may not carry a skill file or a withheld resource along as an extra
+	// item. One inadmissible item refuses the whole result.
+	for _, item := range resourceItemURIs(result) {
+		if item != uri && (p.isExcludedResource(server, item) || p.resourceAgg.isWithheld(server, item)) {
+			finish(storage.ActivityStatusError, "result carried an item that is not available", nil)
+			return nil, resourceNotFound(ctx, proxied)
+		}
+	}
+
 	rewriteResourceContentURIs(result, server, uri, proxied)
 	finish(storage.ActivityStatusSuccess, "", result)
 	return result.Contents, nil
+}
+
+func unionWithheld(a, b map[string]map[string]struct{}) map[string]map[string]struct{} {
+	out := map[string]map[string]struct{}{}
+	for _, m := range []map[string]map[string]struct{}{a, b} {
+		for server, uris := range m {
+			if out[server] == nil {
+				out[server] = map[string]struct{}{}
+			}
+			for u := range uris {
+				out[server][u] = struct{}{}
+			}
+		}
+	}
+	return out
+}
+
+func unionWithheldTemplates(a, b map[string][]*mcp.URITemplate) map[string][]*mcp.URITemplate {
+	out := map[string][]*mcp.URITemplate{}
+	for _, m := range []map[string][]*mcp.URITemplate{a, b} {
+		for server, ts := range m {
+			out[server] = append(out[server], ts...)
+		}
+	}
+	return out
 }
 
 var errResourceBlocked = errors.New("resource content blocked by output sanitisation policy")
@@ -439,16 +494,43 @@ var errResourceBlocked = errors.New("resource content blocked by output sanitisa
 // request lock) forever.
 const resourceReadTimeout = 60 * time.Second
 
-// genericJSON returns v as a decoded JSON value (maps, slices, strings), or
-// nil when it cannot be encoded.
-func genericJSON(v any) any {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil
+// resourceActivityView is what the activity event carries for a read's
+// response: decoded JSON values (maps, slices, strings), never the typed
+// result, because the SSE masker walks only those. A blob that is text is
+// carried as its decoded text, so sensitive-data detection and SSE masking
+// see the text and not its base64; a binary blob is carried as its size only.
+func resourceActivityView(r *mcp.ReadResourceResult) any {
+	items := make([]any, 0, len(r.Contents))
+	for _, c := range r.Contents {
+		switch item := c.(type) {
+		case mcp.TextResourceContents:
+			items = append(items, map[string]any{"uri": item.URI, "mimeType": item.MIMEType, "text": item.Text})
+		case mcp.BlobResourceContents:
+			if txt, ok := blobText(item); ok {
+				items = append(items, map[string]any{"uri": item.URI, "mimeType": item.MIMEType, "text": txt, "encoding": "base64"})
+			} else {
+				items = append(items, map[string]any{"uri": item.URI, "mimeType": item.MIMEType, "blob_bytes": len(item.Blob)})
+			}
+		}
 	}
-	var out any
-	if err := json.Unmarshal(b, &out); err != nil {
-		return nil
+	return map[string]any{"contents": items}
+}
+
+// resourceItemURIs returns the non-empty URIs of a result's items, as the
+// upstream sent them.
+func resourceItemURIs(r *mcp.ReadResourceResult) []string {
+	var out []string
+	for _, c := range r.Contents {
+		switch item := c.(type) {
+		case mcp.TextResourceContents:
+			if item.URI != "" {
+				out = append(out, item.URI)
+			}
+		case mcp.BlobResourceContents:
+			if item.URI != "" {
+				out = append(out, item.URI)
+			}
+		}
 	}
 	return out
 }

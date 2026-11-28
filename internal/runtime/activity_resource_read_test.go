@@ -57,3 +57,17 @@ func TestAttemptRoleOf_ResourceReadNotCounted(t *testing.T) {
 	role := storage.AttemptRoleOf(&storage.ActivityRecord{Type: storage.ActivityTypeResourceRead, Status: "error"})
 	assert.Equal(t, storage.AttemptRole{}, role)
 }
+
+// Spec 139: a failed read measured nothing, so its row has no size facts.
+func TestHandleResourceRead_FailureHasNoSizeFacts(t *testing.T) {
+	store, cleanup := setupTestStorage(t)
+	defer cleanup()
+	svc := NewActivityService(store, zap.NewNop())
+	payload := resourceReadPayload(ResourceReadActivity{ServerName: "docs", URI: "x:1", Status: "error", ErrorMessage: "boom"}, ActivityAttribution{})
+	svc.handleEvent(Event{Type: EventTypeActivityResourceRead, Timestamp: time.Now().UTC(), Payload: payload})
+	records, _, err := store.ListActivities(storage.DefaultActivityFilter())
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	assert.NotContains(t, records[0].Metadata, "content_count")
+	assert.NotContains(t, records[0].Metadata, "content_bytes")
+}

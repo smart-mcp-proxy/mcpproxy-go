@@ -135,7 +135,7 @@ func (p *MCPProxyServer) filterResourcesForCaller(ctx context.Context, in []mcp.
 		if !dec.ok {
 			continue
 		}
-		if _, isSkillFile := dec.addrs[uri]; isSkillFile || resourceaddr.IsSkillAddress(uri) {
+		if p.excludedBy(server, dec.addrs, uri) {
 			continue
 		}
 		out = append(out, r)

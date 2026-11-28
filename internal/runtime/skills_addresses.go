@@ -58,6 +58,15 @@ func (r *Runtime) SkillExclusion(serverName string) (map[string]struct{}, bool, 
 	if st.LastRefresh.IsZero() || st.Error != "" || st.Truncated || st.EntryErrors > 0 {
 		return addrs, false, nil
 	}
+	// The records describe the connection they were read from. After a
+	// reconnect they stay untrusted until a refresh of the new connection
+	// has been applied.
+	if um := r.upstreamManager; um != nil {
+		epoch, connected := um.ServerConnectionEpoch(serverName)
+		if !connected || epoch != st.Epoch {
+			return addrs, false, nil
+		}
+	}
 	recs, err := r.ListSkillRecords(serverName)
 	if err != nil {
 		return nil, false, err

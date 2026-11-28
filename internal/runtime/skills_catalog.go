@@ -72,6 +72,10 @@ type SkillsServerStatus struct {
 	// ScansPending is how many usable skills the last refresh left unscanned
 	// because its scan time was spent; a follow-up refresh scans them.
 	ScansPending int
+	// Epoch is the upstream connection epoch of the listing the last
+	// successful refresh applied (Spec 139: the plain resource path trusts
+	// the stored records only for the connection they were read from).
+	Epoch int64
 }
 
 // skillsLimits are the per-refresh and per-server budgets. Zero means the
@@ -654,6 +658,7 @@ func (r *Runtime) runSkillsRefresh(ctx, scanCtx context.Context, serverName stri
 		s.Truncated = truncated
 		s.EntryErrors = len(entryErrs) + skipped
 		s.ScansPending = scansPending
+		s.Epoch = capture.Epoch
 	})
 	// Scan time ran out with never-scanned skills left: the next refresh
 	// scans them (what was scanned now is on the records and comes after

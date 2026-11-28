@@ -39,9 +39,13 @@ func resourceReadPayload(a ResourceReadActivity, attr ActivityAttribution) map[s
 		// every other upstream text that reaches a payload.
 		"error_message": oauth.ScrubUpstreamText(a.ErrorMessage),
 		"duration_ms":   a.DurationMs,
-		"content_bytes": a.ContentBytes,
-		"content_count": int64(a.ContentCount),
-		"mime_types":    append([]string(nil), a.MimeTypes...),
+	}
+	// Size facts exist only for a read that returned content; a failure
+	// measured nothing, so they are absent rather than zero.
+	if a.Response != nil {
+		payload["content_bytes"] = a.ContentBytes
+		payload["content_count"] = int64(a.ContentCount)
+		payload["mime_types"] = append([]string(nil), a.MimeTypes...)
 	}
 	if a.Response != nil {
 		payload["response"] = a.Response
@@ -77,13 +81,16 @@ func (s *ActivityService) handleResourceRead(evt Event) {
 		}
 	}
 
-	metadata := s.withClientInfo(map[string]interface{}{
-		"uri":           getStringPayload(evt.Payload, "uri"),
-		"proxied_uri":   getStringPayload(evt.Payload, "proxied_uri"),
-		"content_bytes": getInt64Payload(evt.Payload, "content_bytes"),
-		"content_count": getInt64Payload(evt.Payload, "content_count"),
-		"mime_types":    stringSlicePayload(evt.Payload, "mime_types"),
-	}, sessionID)
+	meta := map[string]interface{}{
+		"uri":         getStringPayload(evt.Payload, "uri"),
+		"proxied_uri": getStringPayload(evt.Payload, "proxied_uri"),
+	}
+	if _, measured := evt.Payload["content_count"]; measured {
+		meta["content_bytes"] = getInt64Payload(evt.Payload, "content_bytes")
+		meta["content_count"] = getInt64Payload(evt.Payload, "content_count")
+		meta["mime_types"] = stringSlicePayload(evt.Payload, "mime_types")
+	}
+	metadata := s.withClientInfo(meta, sessionID)
 
 	detectionSource := responseStr
 	responseStr, truncated := s.truncateForStorage(responseStr)
