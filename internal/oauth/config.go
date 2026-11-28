@@ -2187,7 +2187,7 @@ func (c *CallbackServer) handleParsedCallback(w http.ResponseWriter, query url.V
 			c.send(state, ch, CallbackResult{Query: query, Err: issErr})
 			c.logger.Warn("❌ OAuth callback refused: the response's issuer does not match the flow",
 				zap.String("state", StateFingerprint(state)),
-				zap.String("expected_issuer", logSafeURL(issuerCheck.Expected.Issuer)),
+				zap.String("expected_issuer_origin", issuerOriginOrUnknown(issuerCheck.Expected.Issuer)),
 				zap.String("issuer_source", string(issuerCheck.Expected.Source)),
 				zap.Bool("iss_present", issPresent))
 			// Not recorded here: the flow that owns this state receives the
@@ -2204,13 +2204,13 @@ func (c *CallbackServer) handleParsedCallback(w http.ResponseWriter, query url.V
 			c.logger.Warn("⚠️ OAuth callback issuer check waived; this login is not mix-up protected",
 				zap.String("reason", decision.Waived),
 				zap.String("state", StateFingerprint(state)),
-				zap.String("expected_issuer", logSafeURL(issuerCheck.Expected.Issuer)),
+				zap.String("expected_issuer_origin", issuerOriginOrUnknown(issuerCheck.Expected.Issuer)),
 				zap.Bool("iss_present", issPresent))
 		case issPresent && issuerCheck.Expected.Source == IssuerSourceSynthetic:
 			// FR-004: a present iss on a synthetic flow is logged, never kept.
 			c.logger.Info("OAuth callback carries an iss for an endpoint-override (synthetic) issuer; not used as provenance",
 				zap.String("state", StateFingerprint(state)),
-				zap.String("expected_issuer", logSafeURL(issuerCheck.Expected.Issuer)))
+				zap.String("expected_issuer_origin", issuerOriginOrUnknown(issuerCheck.Expected.Issuer)))
 		}
 	}
 	c.send(state, ch, CallbackResult{Query: query})

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics"
 )
@@ -154,4 +155,30 @@ func TestCallback_ReservedStateKeepsListenerButTakesNoCallback(t *testing.T) {
 	require.NotNil(t, ch)
 	first.UnregisterState("reserved-1")
 	assert.Zero(t, first.waiterCount(), "unregister releases both the waiter and the reservation")
+}
+
+// The handler's issuer logs name the expected issuer as an origin only, like
+// the browser page: a tenant path is not written to the log (review round 20).
+func TestCallback_IssuerLogsAreOriginOnly(t *testing.T) {
+	logger, logs := observedLogger(t)
+	serverName := "iss-log-origin-only"
+	stopCallbackServer(t, serverName)
+	cs, err := GetGlobalCallbackManager().StartCallbackServerOnHost(serverName, CallbackBinding{Logger: logger})
+	require.NoError(t, err)
+	for i, skip := range []bool{false, true} {
+		state := fmt.Sprintf("log-origin-%d", i)
+		cs.RegisterArmedState(state, IssuerExpectation{
+			Expected: ExpectedIssuer{Issuer: "https://login.example.com/realms/internal-customer", Source: IssuerSourceDiscovered, IssSupported: true},
+			Skip:     skip,
+		})
+		resp, err := http.Get(fmt.Sprintf("http://%s:%d%s?code=c&state=%s", cs.BindHost, cs.Port, cs.Path, state)) //nolint:gosec // loopback test listener
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+	}
+	require.NotZero(t, logs.FilterField(zap.String("expected_issuer_origin", "https://login.example.com")).Len())
+	for _, e := range logs.All() {
+		for _, f := range e.Context {
+			assert.NotContains(t, f.String, "internal-customer", "log %q field %s", e.Message, f.Key)
+		}
+	}
 }
