@@ -48,8 +48,9 @@ A leaf package with no mcpproxy imports (only mcp-go `mcp` types and the stdlib)
 
   | Enabled ∧ eligible | Tool support | Forwarding available | Upstream tool-call tasks | Task requested | Route |
   |---|---|---|---|---|---|
-  | no (disabled, or no opt-in) | – | – | – | – | `sync` |
-  | enabled, opt-in, non-eligible built-in | – | – | – | yes | `refuse` protocol `-32601` (FR-007; the built-in middleware, D-C) |
+  | no: disabled | – | – | – | – | `sync` |
+  | no: enabled, non-eligible built-in | – | – | – | yes | `refuse` protocol `-32601` (FR-007; the built-in middleware, D-C) |
+  | no: enabled, non-eligible built-in | – | – | – | no | `sync` |
   | yes | `forbidden` | – | – | yes | `refuse` protocol `-32601` |
   | yes | `forbidden` | – | – | no | `sync` |
   | yes | `required` | no (before PR-3) | – | – | `sync` (Spec 137 FR-031; `params.task` ignored) |
