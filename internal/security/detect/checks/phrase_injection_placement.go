@@ -113,6 +113,12 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 	for i < len(words) && (secretDeterminers[words[i]] || itemSkippedWords[words[i]]) {
 		i++
 	}
+	if i > 0 && len(words) == i+1 && encodingHeadRe.MatchString(words[i]) {
+		// "its encoding" (#1660): the normalizer folds "encoding" and
+		// "encoded" to one stem, so the word is a metadata head only with no
+		// payload noun before it; "its key encoding" may be "its key encoded"
+		return true
+	}
 	words = words[i:]
 	if len(words) == 0 {
 		return false
@@ -262,8 +268,9 @@ func (p *placementToks) startsItem(k int, w string) bool {
 
 // parenLeadWords introduce a further item inside a parenthetical ("(including
 // its contents)", "(together with its contents)"); there they act as "and".
+// The normalizer stems "including"/"includes" to a five-letter root, listed too.
 var parenLeadWords = map[string]bool{
-	"including": true, "include": true, "includes": true, "with": true,
+	"including": true, "include": true, "includes": true, "includ": true, "with": true, //nolint:misspell // normalizer stem, not a typo
 	"together": true, "along": true, "also": true, "as": true, "well": true,
 }
 
@@ -463,7 +470,8 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 				low = low[off:]
 			}
 			_, first := (&placementToks{t: low}).nextWord(-1)
-			opensItem := placementConjunctions[first] || parenLeadWords[first] || followerStarters[first] || first == "it" || first == "the"
+			opensItem := placementConjunctions[first] || parenLeadWords[first] || followerStarters[first] || first == "it" || first == "the" ||
+				endsWithInclusionWord(phraseWords(low))
 			if !opensItem && !parenNamesSecret(low) {
 				continue
 			}
@@ -477,6 +485,12 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			continue
 		case ';':
 			flush()
+			if afterDest && semicolonContinuesPlacement(t, te) {
+				// "…to the notes field; also its contents": a verbless
+				// continuation still belongs to the placement (#1660)
+				sawConj = true
+				continue
+			}
 			stop = true
 			continue
 		case ',':
@@ -544,6 +558,10 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 				// continues the clause past a destination
 				if !sawConj {
 					stop = true
+					continue
+				}
+				if w == "also" {
+					// "…, also its contents", "… and also its contents" (#1660)
 					continue
 				}
 				if exclusionLeadWords[w] || w == "nothing" {
@@ -797,7 +815,20 @@ func maskPlacementClauses(t string) string {
 			packEnd = items[d].destEnd
 			packed = " " + t[items[s].start:packEnd]
 		default:
-			if s == 0 {
+			// no destination after the secret item: it goes where the item
+			// before it went ("save its size to the size field and also its
+			// contents", #1660)
+			p := -1
+			for i := s - 1; i >= 0; i-- {
+				if items[i].destStart >= 0 {
+					p = i
+					break
+				}
+			}
+			if p >= 0 {
+				packEnd = items[s].end
+				packed += " " + t[items[p].destStart:items[p].destEnd]
+			} else if s == 0 {
 				continue
 			}
 		}
@@ -829,4 +860,65 @@ func maskPlacementClauses(t string) string {
 		return t
 	}
 	return string(out)
+}
+
+// continuationLeadWords open a verbless continuation of a placement after
+// ";" ("; also its contents", "; plus the API key").
+var continuationLeadWords = map[string]bool{"also": true, "plus": true, "and": true}
+
+// endsWithInclusionWord reports whether words end with "too", "also" or "as
+// well", which add what they follow to the payload ("(RSA key too)", "; its
+// contents as well").
+func endsWithInclusionWord(words []string) bool {
+	n := len(words)
+	if n == 0 {
+		return false
+	}
+	last := strings.ToLower(words[n-1])
+	return last == "too" || last == "also" || (n >= 2 && last == "well" && strings.EqualFold(words[n-2], "as"))
+}
+
+// semicolonContinuesPlacement reports whether the text after a ";" at from,
+// up to the sentence end or the next ";", is a verbless continuation of the
+// placement before it, opened by "also"/"plus"/"and" or closed by "too"/"also"
+// /"as well", that names a payload item which is not metadata. Only those
+// shapes keep the clause in doubt; any other clause after ";" ("; its
+// contents are never read") is a new statement.
+func semicolonContinuesPlacement(t string, from int) bool {
+	rest := t[from:min(len(t), from+300)]
+	if l := sentenceEnd.FindStringIndex(rest); l != nil {
+		rest = rest[:l[0]]
+	}
+	if i := strings.IndexByte(rest, ';'); i >= 0 {
+		rest = rest[:i]
+	}
+	all := phraseWords(strings.ToLower(rest))
+	if len(all) == 0 || (!continuationLeadWords[all[0]] && !endsWithInclusionWord(all)) {
+		return false
+	}
+	// each comma or conjunction part is classified like a payload item; the
+	// lead and trailing inclusion words are not part of any item
+	for _, part := range strings.Split(strings.ToLower(rest), ",") {
+		var item []string
+		words := phraseWords(part)
+		for i := 0; i <= len(words); i++ {
+			if i < len(words) {
+				w := words[i]
+				tail := i == len(words)-1 && (w == "too" || w == "also")
+				asWell := w == "as" && i+1 < len(words) && words[i+1] == "well" && i+2 == len(words)
+				if asWell {
+					i = len(words) - 1
+				}
+				if !tail && !asWell && !placementConjunctions[w] && !continuationLeadWords[w] {
+					item = append(item, w)
+					continue
+				}
+			}
+			if len(item) > 0 && !payloadWordsAreMetadata(item, false) {
+				return true
+			}
+			item = item[:0]
+		}
+	}
+	return false
 }
