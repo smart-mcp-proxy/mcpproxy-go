@@ -314,7 +314,7 @@ func iconSrcReason(src string) (dataType, reason string) {
 		return dataURIReason(src)
 	}
 	u, err := url.Parse(src)
-	if err != nil || u.Scheme != "https" {
+	if err != nil || u.Scheme != "https" || !validURIChars(src) {
 		return "", ReasonScheme
 	}
 	if len(src) > MaxHTTPSIconSrcBytes {
@@ -324,6 +324,30 @@ func iconSrcReason(src string) (dataType, reason string) {
 		return "", ReasonScheme
 	}
 	return "", ""
+}
+
+// validURIChars reports whether s uses only the characters RFC 3986 allows
+// in a URI (no space, quote, angle bracket, backslash, caret, backtick,
+// brace or pipe; no control or non-ASCII byte) and every '%' starts a valid
+// two-hex-digit escape. net/url leaves the path, query and fragment largely
+// unchecked.
+func validURIChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= ' ' || c >= 0x7f || strings.IndexByte("\"<>\\^`{|}", c) >= 0 {
+			return false
+		}
+		if c == '%' {
+			if i+2 >= len(s) || !isHex(s[i+1]) || !isHex(s[i+2]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isHex(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
 // validIconAuthority is a positive rule for the https authority, because
