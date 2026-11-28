@@ -209,3 +209,37 @@ func TestAdminDoorRegistry_ScanPreparationAndSecretRefresh(t *testing.T) {
 		}
 	}
 }
+
+// Round 32: a tool decision's post-write reindex can fall back to a live
+// refresh that holds a changed tool, and a profile commit's config.reloaded
+// runs RefreshPrompts; daemon startup can re-enable a bundled scanner. Every
+// door with such an effect accounts for the follow-on effect on some branch.
+func TestAdminDoorRegistry_FollowOnEffectsAccounted(t *testing.T) {
+	acts := map[string]map[string]bool{}
+	for _, d := range audit.AdminDoors {
+		if acts[d.Door] == nil {
+			acts[d.Door] = map[string]bool{}
+		}
+		for _, a := range d.Actions {
+			acts[d.Door][a] = true
+		}
+	}
+	for door, set := range acts {
+		if set["tool.approve"] || set["tool.block"] || set["tool.enable"] || set["tool.disable"] {
+			if !set["tool.hold"] {
+				t.Errorf("%s decides tools but accounts for no tool.hold", door)
+			}
+		}
+		for a := range set {
+			if strings.HasPrefix(a, "profile.") && !set["prompt.hold"] {
+				t.Errorf("%s commits a profile change but accounts for no prompt.hold", door)
+				break
+			}
+		}
+	}
+	for _, door := range []string{"CLI mcpproxy", "CLI mcpproxy serve"} {
+		if !acts[door]["scanner.enable"] {
+			t.Errorf("%s does not account for the startup scanner.enable", door)
+		}
+	}
+}

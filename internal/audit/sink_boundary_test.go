@@ -734,3 +734,18 @@ func TestNewFileSink_FailedFirstTailReadIsRepaired(t *testing.T) {
 		t.Fatalf("want the record on its own line after the fragment, got %q", raw)
 	}
 }
+
+// Round 32: a rotator renaming the file away before the tail check opens it
+// leaves no file at the path; the check creates it (an empty, clean file)
+// instead of refusing the sink.
+func TestOpenTail_FileRenamedAwayIsRecreated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	f, torn, readable, err := openTail(path)
+	if err != nil {
+		t.Fatalf("a missing file is recreated: %v", err)
+	}
+	defer f.Close()
+	if torn || !readable {
+		t.Fatalf("a new file is clean and readable: torn=%v readable=%v", torn, readable)
+	}
+}

@@ -45,8 +45,17 @@ func ParsePointer(p string) FieldPath {
 	return FieldPath{segs: parts}
 }
 
-// sortKey orders entries by the original structured path.
-func (f FieldPath) sortKey() string { return strings.Join(f.segs, "\x00") }
+// sortKey orders entries by the original structured path. Each segment is
+// escaped (\x01 → \x01\x02, NUL → \x01\x01) before the NUL join, so the key
+// is injective (round 32: "dev\x00mode" never collides with "dev"/"mode")
+// and a parent still sorts immediately before its children.
+func (f FieldPath) sortKey() string {
+	esc := make([]string, len(f.segs))
+	for i, s := range f.segs {
+		esc[i] = strings.ReplaceAll(strings.ReplaceAll(s, "\x01", "\x01\x02"), "\x00", "\x01\x01")
+	}
+	return strings.Join(esc, "\x00")
+}
 
 // Fixed field paths the P1 lines use.
 var (

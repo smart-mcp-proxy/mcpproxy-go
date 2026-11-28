@@ -393,12 +393,15 @@ func appendNewline(path string) error {
 // and reported torn: its boundary is established unconditionally (one
 // newline; an empty line on a clean file, which shippers skip).
 func openTail(path string) (*os.File, bool, bool, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0o600)
+	// O_CREATE: a rotator may have renamed the file away since the
+	// writability probe (round 32); the active file is recreated, empty and
+	// clean, as lumberjack would.
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		if !errors.Is(err, os.ErrPermission) {
 			return nil, false, false, fmt.Errorf("audit: cannot open %s: %w", path, err)
 		}
-		w, werr := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+		w, werr := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 		if werr != nil {
 			return nil, false, false, fmt.Errorf("audit: cannot open %s: %w", path, werr)
 		}
