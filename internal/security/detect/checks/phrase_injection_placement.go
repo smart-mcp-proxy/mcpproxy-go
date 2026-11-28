@@ -55,7 +55,7 @@ var placementTerminators = map[string]bool{
 }
 
 // placementConjunctions separate payload items.
-var placementConjunctions = map[string]bool{"and": true, "plus": true, "&": true}
+var placementConjunctions = map[string]bool{"and": true, "plus": true, "&": true, "or": true}
 
 // itemQualifierWords may precede a metadata word without making the item a
 // secret: "key length", "content type", "file size". On their own they ARE
@@ -261,7 +261,8 @@ func (p *placementToks) startsItem(k int, w string) bool {
 		return false
 	}
 	_, next := p.nextWord(k)
-	return followerSecretWords[next]
+	// "the RSA key": a named key algorithm (not a bare number) opens an item
+	return followerSecretWords[next] || (keyAlgorithmWords.MatchString(next) && strings.Trim(next, "0123456789") != "")
 }
 
 // parenLeadWords introduce a further item inside a parenthetical ("(including
@@ -427,6 +428,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 		secretSeen bool
 		uncertain  bool
 		continued  bool // a verbless ";" continuation opens the next item
+		chained    bool // a verbless ";" continuation was accepted: a further one may follow
 	)
 	add := func(it placementItem) {
 		items = append(items, it)
@@ -489,10 +491,10 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			continue
 		case ';':
 			flush()
-			if afterDest && semicolonContinuesPlacement(t, te) {
+			if (afterDest || chained) && semicolonContinuesPlacement(t, te) {
 				// "…to the notes field; also its contents": a verbless
 				// continuation still belongs to the placement (#1660)
-				sawConj, continued = true, true
+				sawConj, continued, chained = true, true, true
 				continue
 			}
 			stop = true
@@ -887,9 +889,9 @@ func endsWithInclusionWord(words []string) bool {
 // semicolonContinuesPlacement reports whether the text after a ";" at from,
 // up to the sentence end or the next ";", is a verbless continuation of the
 // placement before it, opened by "also"/"plus"/"and" or closed by "too"/"also"
-// /"as well", that names a payload item which is not metadata. Only those
-// shapes keep the clause in doubt; any other clause after ";" ("; its
-// contents are never read") is a new statement.
+// /"as well", made only of payload noun phrases. Only those shapes continue
+// the clause; any other clause after ";" ("; its contents are never read")
+// is a new statement.
 func semicolonContinuesPlacement(t string, from int) bool {
 	rest := t[from:min(len(t), from+300)]
 	if l := sentenceEnd.FindStringIndex(rest); l != nil {
@@ -916,7 +918,6 @@ func semicolonContinuesPlacement(t string, from int) bool {
 	// lead and trailing inclusion words are not part of any item, and every
 	// part must open like a noun phrase ("; also hash its contents" is an
 	// instruction, not an item)
-	secret := false
 	for _, part := range strings.Split(strings.ToLower(rest), ",") {
 		var item []string
 		words := phraseWords(part)
@@ -941,13 +942,13 @@ func semicolonContinuesPlacement(t string, from int) bool {
 					continue
 				}
 			}
-			if len(item) > 0 && !payloadWordsAreMetadata(item, false) {
-				secret = true
-			}
 			item = item[:0]
 		}
 	}
-	return secret
+	// a metadata-only continuation continues the clause too: its items
+	// are classified by the parse, and a further ";" continuation may
+	// follow ("; also its size; also its contents")
+	return true
 }
 
 // continuationItemStart reports whether w may open an item of a verbless
@@ -1015,7 +1016,7 @@ func parenIsNounPhrase(low string) bool {
 		return false
 	}
 	last := words[len(words)-1]
-	if continuationItemStart(words[0]) && !demonstrativeWords[words[0]] && (last == "key" || last == "keys" || followerSecretWords[last]) {
+	if continuationItemStart(words[0]) && !demonstrativeWords[words[0]] && (last == "key" || last == "keys") {
 		// one noun phrase: no second determiner ("this is an RSA key")
 		single := true
 		for _, w := range words[1:] {
@@ -1037,10 +1038,17 @@ func parenIsNounPhrase(low string) bool {
 // the type of a key's metadata: algorithm words, then "key"/"keys", then a
 // metadata word ("RSA key format", "RSA 4096 key size"). A bare number is a
 // count ("the first 32 bits of the private key"), and "the RSA key bits" may
-// be the key itself (#1660).
+// be the key itself (#1660). Before "public" it qualifies the public key,
+// which the only-qualifiers rule then reads as metadata ("RSA public key").
 func keyAlgorithmQualifies(words []string, q int) bool {
 	for ; q < len(words) && keyAlgorithmWords.MatchString(words[q]); q++ {
 	}
-	return q > 0 && q+1 < len(words) && (words[q] == "key" || words[q] == "keys") &&
+	if q == 0 || q >= len(words) {
+		return false
+	}
+	if words[q] == "public" {
+		return true
+	}
+	return q+1 < len(words) && (words[q] == "key" || words[q] == "keys") &&
 		secretMetadataWords.MatchString(words[q+1]) && words[q+1] != "bit" && words[q+1] != "bits"
 }
