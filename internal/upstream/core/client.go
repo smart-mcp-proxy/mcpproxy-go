@@ -148,6 +148,9 @@ type Client struct {
 	// logs holds the calls in flight whose MCP client sessions receive this
 	// upstream's notifications/message (GH #1968).
 	logs logrelay.Registry
+	// forwardingCalls counts the calls in flight that carry forwarded client
+	// headers; while any does, no log message is forwarded (GH #1968).
+	forwardingCalls atomic.Int64
 	// requestObserver records every relayed request (activity log).
 	requestObserver atomic.Pointer[func(clientrelay.Event)]
 
@@ -716,10 +719,15 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	progressToken, endProgress := c.progress.Begin(callCtx)
 	defer endProgress()
 	// GH #1968: while this call is in flight its MCP client session receives
-	// the upstream's log messages, unless the server forwards client headers:
-	// then each caller may reach the upstream as a different identity, and a
-	// message about one caller's request must not reach another.
-	if !c.forwardsClientHeaders() {
+	// the upstream's log messages, unless client headers are forwarded to this
+	// server: then each caller may reach the upstream as a different identity,
+	// and a message about one caller's request must not reach another. A call
+	// that carries forwarded headers also stops forwarding for every other
+	// call until it returns, whatever the policy says meanwhile.
+	if !outbound.IsEmpty() {
+		c.forwardingCalls.Add(1)
+		defer c.forwardingCalls.Add(-1)
+	} else if !c.forwardsClientHeaders() {
 		defer c.logs.Begin(callCtx)()
 	}
 	if progressToken != nil {
@@ -848,6 +856,17 @@ func (c *Client) httpTransportConfig(serverConfig *config.ServerConfig, oauthCon
 func (c *Client) forwardsClientHeaders() bool {
 	pp := c.forwardPolicy.Load()
 	return pp != nil && len((*pp)().Allow) > 0
+}
+
+// dispatchLog forwards one notifications/message to the sessions calling
+// this server (GH #1968). The header-forwarding rule is checked again here,
+// so a policy that starts forwarding while calls are in flight stops them
+// getting messages at once.
+func (c *Client) dispatchLog(n mcp.JSONRPCNotification) {
+	if c.forwardingCalls.Load() > 0 || c.forwardsClientHeaders() {
+		return
+	}
+	c.logs.Dispatch(n)
 }
 
 // SetForwardPolicyProvider installs the live forwarding policy provider

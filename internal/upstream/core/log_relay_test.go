@@ -66,7 +66,7 @@ func TestLogRelay_StreamableHTTPUpstream(t *testing.T) {
 		data  string
 	}
 	got := make(chan msg, 8)
-	sink := &logrelay.Sink{Key: "s", Send: func(l mcp.LoggingLevel, d string) bool { got <- msg{l, d}; return true }}
+	sink := &logrelay.Sink{Key: "s", Send: func(l mcp.LoggingLevel, d string, _ func() bool) bool { got <- msg{l, d}; return true }}
 
 	// No sink: nothing forwarded (the call still works).
 	assert.Equal(t, "done", callText(t, c, context.Background(), "work"))
@@ -110,7 +110,7 @@ func TestLogRelay_StreamableHTTPUpstream(t *testing.T) {
 // A disconnect forgets every call in flight.
 func TestLogRelay_DisconnectClears(t *testing.T) {
 	var c Client
-	end := c.logs.Begin(logrelay.WithSink(context.Background(), &logrelay.Sink{Key: "s", Send: func(mcp.LoggingLevel, string) bool {
+	end := c.logs.Begin(logrelay.WithSink(context.Background(), &logrelay.Sink{Key: "s", Send: func(mcp.LoggingLevel, string, func() bool) bool {
 		t.Error("forwarded after disconnect")
 		return true
 	}}))
@@ -122,4 +122,57 @@ func TestLogRelay_DisconnectClears(t *testing.T) {
 		Method: string(mcp.MethodNotificationMessage),
 		Params: mcp.NotificationParams{AdditionalFields: map[string]any{"level": "error", "data": "x"}},
 	}}))
+}
+
+func logMessage(data string) mcp.JSONRPCNotification {
+	return mcp.JSONRPCNotification{Notification: mcp.Notification{
+		Method: string(mcp.MethodNotificationMessage),
+		Params: mcp.NotificationParams{AdditionalFields: map[string]any{"level": "error", "data": data}},
+	}}
+}
+
+// A log message on the standalone GET stream reaches the calling session (the
+// coalescing queue would drop it).
+func TestLogRelay_GETStreamPath(t *testing.T) {
+	var c Client
+	got := make(chan string, 4)
+	end := c.logs.Begin(logrelay.WithSink(context.Background(), &logrelay.Sink{Key: "s", Send: func(_ mcp.LoggingLevel, d string, _ func() bool) bool {
+		got <- d
+		return true
+	}}))
+	defer end()
+	q := newNotificationQueue()
+	c.onStreamNotification(q, logMessage("on GET"))
+	select {
+	case d := <-got:
+		assert.Equal(t, "on GET", d)
+	case <-time.After(time.Second):
+		t.Fatal("a log message on the GET stream was not forwarded")
+	}
+}
+
+// Forwarding stops at once when the header policy starts naming headers
+// while a call is in flight, and while any call carrying forwarded headers
+// is in flight, whatever the policy says.
+func TestLogRelay_HeaderForwardingStopsForwarding(t *testing.T) {
+	var c Client
+	got := make(chan string, 4)
+	end := c.logs.Begin(logrelay.WithSink(context.Background(), &logrelay.Sink{Key: "s", Send: func(_ mcp.LoggingLevel, d string, _ func() bool) bool {
+		got <- d
+		return true
+	}}))
+	defer end()
+
+	c.SetForwardPolicyProvider(func() headerfwd.Policy { return headerfwd.Policy{Enabled: true, Allow: []string{"X-Tenant"}} })
+	c.dispatchLog(logMessage("policy on"))
+	c.onStreamNotification(newNotificationQueue(), logMessage("policy on, GET"))
+	c.SetForwardPolicyProvider(nil)
+
+	c.forwardingCalls.Add(1)
+	c.dispatchLog(logMessage("a forwarding call in flight"))
+	c.forwardingCalls.Add(-1)
+	assert.Empty(t, got)
+
+	c.dispatchLog(logMessage("clear"))
+	assert.Equal(t, "clear", <-got)
 }

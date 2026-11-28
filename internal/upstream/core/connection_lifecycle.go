@@ -264,7 +264,7 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 	case string(mcp.MethodNotificationProgress):
 		c.progress.Dispatch(notification) // GH #1967
 	case string(mcp.MethodNotificationMessage):
-		c.logs.Dispatch(notification) // GH #1968
+		c.dispatchLog(notification) // GH #1968
 	default:
 		// Ignore all other notifications (resources, ...).
 	}

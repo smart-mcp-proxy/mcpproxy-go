@@ -26,7 +26,7 @@ type recorder struct {
 }
 
 func (r *recorder) sink(key string) *Sink {
-	return &Sink{Key: key, Send: func(level mcp.LoggingLevel, data string) bool {
+	return &Sink{Key: key, Send: func(level mcp.LoggingLevel, data string, _ func() bool) bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.got = append(r.got, sent{key, level, data})
@@ -159,6 +159,38 @@ func TestLimits(t *testing.T) {
 	assert.Equal(t, 1024, MaxDataBytes)
 }
 
+// A Clear during a send in progress closes every other call at once: the
+// paused dispatch skips them, and Clear returns once the send is done.
+func TestRegistry_ClearDuringDispatch(t *testing.T) {
+	var r Registry
+	entered, release := make(chan struct{}), make(chan struct{})
+	endA := r.Begin(WithSink(context.Background(), &Sink{Key: "a", Send: func(mcp.LoggingLevel, string, func() bool) bool {
+		close(entered)
+		<-release
+		return true
+	}}))
+	defer endA()
+	endB := r.Begin(WithSink(context.Background(), &Sink{Key: "b", Send: func(mcp.LoggingLevel, string, func() bool) bool {
+		t.Error("b: sent after Clear began")
+		return true
+	}}))
+	defer endB()
+
+	done := make(chan int)
+	go func() { done <- r.Dispatch(logNote("error", "x")) }()
+	<-entered
+	cleared := make(chan struct{})
+	go func() { r.Clear(); close(cleared) }()
+	select {
+	case <-cleared:
+		t.Fatal("Clear returned while a send was in progress")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-cleared
+	assert.Equal(t, 1, <-done, "a only")
+}
+
 // end() waits for a send in progress, and once it returns the sink is never
 // called again. A call that ends or times out while an earlier session is
 // being sent to is skipped. Sends go out in call order.
@@ -168,7 +200,7 @@ func TestRegistry_EndDuringDispatch(t *testing.T) {
 			var r Registry
 			entered, release := make(chan struct{}), make(chan struct{})
 			var endedA, stoppedB atomic.Bool
-			blocking := &Sink{Key: "a", Send: func(mcp.LoggingLevel, string) bool {
+			blocking := &Sink{Key: "a", Send: func(mcp.LoggingLevel, string, func() bool) bool {
 				if endedA.Load() {
 					t.Error("a: sent after end returned")
 				}
@@ -177,7 +209,7 @@ func TestRegistry_EndDuringDispatch(t *testing.T) {
 				return true
 			}}
 			endA := r.Begin(WithSink(context.Background(), blocking))
-			ctxB, cancelB := context.WithCancel(WithSink(context.Background(), &Sink{Key: "b", Send: func(mcp.LoggingLevel, string) bool {
+			ctxB, cancelB := context.WithCancel(WithSink(context.Background(), &Sink{Key: "b", Send: func(mcp.LoggingLevel, string, func() bool) bool {
 				if stoppedB.Load() {
 					t.Error("b: sent after its call ended")
 				}
@@ -253,7 +285,7 @@ func TestRegistry_RateLimit(t *testing.T) {
 func TestRegistry_UnsentStillCounts(t *testing.T) {
 	now := time.Unix(1000, 0)
 	r := Registry{now: func() time.Time { return now }}
-	end := r.Begin(WithSink(context.Background(), &Sink{Key: "a", Send: func(mcp.LoggingLevel, string) bool { return false }}))
+	end := r.Begin(WithSink(context.Background(), &Sink{Key: "a", Send: func(mcp.LoggingLevel, string, func() bool) bool { return false }}))
 	defer end()
 	for i := 0; i < Burst; i++ {
 		assert.Equal(t, 0, r.Dispatch(logNote("info", "x")))
@@ -296,23 +328,28 @@ func TestSessionSink(t *testing.T) {
 	require.NotNil(t, sink)
 	assert.Equal(t, "s1", sink.Key)
 
-	assert.False(t, sink.Send(mcp.LoggingLevelInfo, "below the session's level"))
-	assert.True(t, sink.Send(mcp.LoggingLevelError, "boom"))
+	assert.False(t, sink.Send(mcp.LoggingLevelInfo, "below the session's level", nil))
+	assert.True(t, sink.Send(mcp.LoggingLevelError, "boom", nil))
 	n := <-s.notes
 	assert.Equal(t, string(mcp.MethodNotificationMessage), n.Method)
 	assert.Equal(t, map[string]any{"level": mcp.LoggingLevelError, "logger": "github", "data": "clean:boom"}, n.Params.AdditionalFields)
 
 	s.SetLogLevel(mcp.LoggingLevelDebug) // read at send time
-	assert.True(t, sink.Send(mcp.LoggingLevelDebug, "d"))
-	assert.False(t, sink.Send(mcp.LoggingLevelDebug, "channel full: dropped, never blocks"))
+	assert.True(t, sink.Send(mcp.LoggingLevelDebug, "d", nil))
+	assert.False(t, sink.Send(mcp.LoggingLevelDebug, "channel full: dropped, never blocks", nil))
 	<-s.notes
 
+	// A call that ends while its data is cleaned gets nothing.
+	ended := SessionSink(srv.WithContext(context.Background(), s), "github", func(d string) string { return d })
+	assert.False(t, ended.Send(mcp.LoggingLevelError, "late", func() bool { return false }))
+	assert.Empty(t, s.notes)
+
 	empty := SessionSink(srv.WithContext(context.Background(), s), "github", func(string) string { return "" })
-	assert.False(t, empty.Send(mcp.LoggingLevelError, "blocked by policy"))
+	assert.False(t, empty.Send(mcp.LoggingLevelError, "blocked by policy", nil))
 	assert.Empty(t, s.notes)
 
 	capped := SessionSink(srv.WithContext(context.Background(), s), "github", nil)
-	assert.True(t, capped.Send(mcp.LoggingLevelError, strings.Repeat("é", MaxDataBytes)))
+	assert.True(t, capped.Send(mcp.LoggingLevelError, strings.Repeat("é", MaxDataBytes), nil))
 	d := (<-s.notes).Params.AdditionalFields["data"].(string)
 	assert.LessOrEqual(t, len(d), MaxDataBytes)
 	assert.True(t, strings.HasPrefix(d, "é"))

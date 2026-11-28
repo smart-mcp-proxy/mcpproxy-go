@@ -43,7 +43,7 @@ func logData(t *testing.T, cfg *config.OutputSanitisationConfig, data string) (s
 	sctx := mcpserver.NewMCPServer("t", "1").WithContext(context.Background(), sess)
 	sink := logrelay.SinkFrom(p.withLogRelay(sctx, "srv"))
 	require.NotNil(t, sink)
-	if !sink.Send(mcp.LoggingLevelInfo, data) {
+	if !sink.Send(mcp.LoggingLevelInfo, data, nil) {
 		return "", false
 	}
 	f := (<-sess.notes).Params.AdditionalFields

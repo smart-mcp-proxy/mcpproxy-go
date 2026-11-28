@@ -42,10 +42,12 @@ const (
 
 // Sink sends one message to one MCP client session. Key names the session:
 // two calls in flight from the same session share one copy. Send must not
-// block, and reports whether the message was sent.
+// block, and reports whether the message was sent. live reports whether the
+// call is still in flight; Send checks it again after its own work on the
+// data, just before the message goes out, and sends nothing once it is false.
 type Sink struct {
 	Key  string
-	Send func(level mcp.LoggingLevel, data string) bool
+	Send func(level mcp.LoggingLevel, data string, live func() bool) bool
 }
 
 type sinkKey struct{}
@@ -81,7 +83,7 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 	if !ok {
 		return nil
 	}
-	return &Sink{Key: session.SessionID(), Send: func(level mcp.LoggingLevel, data string) bool {
+	return &Sink{Key: session.SessionID(), Send: func(level mcp.LoggingLevel, data string, live func() bool) bool {
 		if !level.ShouldSendTo(logging.GetLogLevel()) {
 			return false
 		}
@@ -90,8 +92,8 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 		} else {
 			data = CapData(data)
 		}
-		if data == "" {
-			return false
+		if data == "" || (live != nil && !live()) {
+			return false // nothing left, or the call ended while it was cleaned
 		}
 		n := mcp.JSONRPCNotification{
 			JSONRPC: mcp.JSONRPC_VERSION,
@@ -196,6 +198,11 @@ func (c *call) close() {
 func (r *Registry) Clear() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Every call is marked closed first, so a dispatch paused on one call's
+	// send skips all the others; then each send in progress is waited for.
+	for c := range r.calls {
+		c.closed.Store(true)
+	}
 	for c := range r.calls {
 		c.close()
 	}
@@ -213,7 +220,8 @@ func (r *Registry) Len() int {
 // Dispatch forwards one notifications/message to every session with a call
 // in flight, once per session, and reports how many sessions it was sent to.
 // A message with an unknown level, without data, or with data longer than
-// MaxRawDataBytes is dropped, as is one past the connection's rate budget.
+// MaxRawDataBytes is dropped, as is one past the connection's rate budget;
+// every message that has a live recipient when it arrives uses the budget.
 func (r *Registry) Dispatch(n mcp.JSONRPCNotification) int {
 	// The recipients are the calls in flight when the message arrived: the
 	// snapshot comes before any work on the message, so a call that starts
@@ -226,31 +234,23 @@ func (r *Registry) Dispatch(n mcp.JSONRPCNotification) int {
 			recipients = append(recipients, c)
 		}
 	}
-	r.mu.Unlock()
 	if len(recipients) == 0 {
+		r.mu.Unlock()
 		return 0
 	}
+	// The budget is taken before the message is read, so an upstream past
+	// its budget costs no parsing or encoding; a malformed message counts.
+	if !r.takeLocked() {
+		r.mu.Unlock()
+		return 0
+	}
+	r.mu.Unlock()
 	sort.Slice(recipients, func(i, j int) bool { return recipients[i].seq < recipients[j].seq })
 
 	level, data, ok := parse(n.Params.AdditionalFields)
 	if !ok {
 		return 0
 	}
-	// A call that ended meanwhile is no recipient, so a message nobody can
-	// receive any more uses up no budget.
-	r.mu.Lock()
-	anyLive := false
-	for _, c := range recipients {
-		if c.live() {
-			anyLive = true
-			break
-		}
-	}
-	if !anyLive || !r.takeLocked() {
-		r.mu.Unlock()
-		return 0
-	}
-	r.mu.Unlock()
 
 	seen := make(map[string]bool, len(recipients))
 	sentTo := 0
@@ -264,7 +264,7 @@ func (r *Registry) Dispatch(n mcp.JSONRPCNotification) int {
 			continue // another call of the same session may still take it
 		}
 		seen[c.sink.Key] = true
-		if c.sink.Send(level, data) {
+		if c.sink.Send(level, data, c.live) {
 			sentTo++
 		}
 		c.mu.Unlock()
