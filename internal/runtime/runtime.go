@@ -3761,6 +3761,13 @@ func (r *Runtime) GetServerTools(serverName string) ([]map[string]interface{}, e
 		if tool.Annotations != nil {
 			toolMap["annotations"] = tool.Annotations
 		}
+		// Spec 137 PR-1: the captured listing extras, for the REST layer to
+		// project. They carry upstream-controlled text (a pending title,
+		// _meta), so the generic converter never copies them; only the
+		// administrator branch of enrichServerTools reads this key.
+		if tool.Listing != nil {
+			toolMap["listing"] = tool.Listing
+		}
 		tools = append(tools, toolMap)
 	}
 

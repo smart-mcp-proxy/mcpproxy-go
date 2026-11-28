@@ -17,6 +17,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secureenv"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
 
 const (
@@ -1546,7 +1547,18 @@ type ToolMetadata struct {
 	Created          time.Time        `json:"created"`
 	Updated          time.Time        `json:"updated"`
 	Annotations      *ToolAnnotations `json:"annotations,omitempty"`
+	// Listing holds the listing fields beyond the contract (Spec 137):
+	// validated top-level title, icons, _meta, defer_loading and
+	// execution.taskSupport, plus their drop diagnostics. nil when the tool
+	// carries none. Never part of Hash or the approval hash (FR-006, FR-011).
+	Listing *ToolListingExtras `json:"listing,omitempty"`
+	// ListingDigest is toollisting.ListingDigest(Listing): every stored extra
+	// except titles, for index change detection only (FR-006a).
+	ListingDigest string `json:"listing_digest,omitempty"`
 }
+
+// ToolListingExtras is the captured, validated listing extras (Spec 137).
+type ToolListingExtras = toollisting.Extras
 
 // ToolAnnotations represents MCP tool behavior hints
 type ToolAnnotations struct {

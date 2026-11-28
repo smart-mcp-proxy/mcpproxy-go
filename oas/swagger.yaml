@@ -3814,12 +3814,17 @@ components:
           $ref: '#/components/schemas/contracts.ToolAccess'
         annotations:
           $ref: '#/components/schemas/contracts.ToolAnnotation'
+        annotations_title_invalid:
+          $ref: '#/components/schemas/contracts.ToolTitleInvalid'
         approval_status:
           type: string
         config_denied:
           description: |-
             ConfigDenied is true when the tool is denied by the server's static
             enabled_tools / disabled_tools config. The user cannot override this toggle.
+          type: boolean
+        defer_loading:
+          description: DeferLoading is the upstream's defer_loading hint.
           type: boolean
         description:
           type: string
@@ -3859,9 +3864,32 @@ components:
           uniqueItems: false
         held_verdict:
           type: string
+        icons:
+          description: |-
+            Icons are the validated icons (https or image data: URIs, never fetched
+            by mcpproxy); IconsDropped records why others were dropped (src never
+            kept).
+          items:
+            $ref: '#/components/schemas/contracts.ToolIcon'
+          type: array
+          uniqueItems: false
+        icons_dropped:
+          $ref: '#/components/schemas/contracts.ToolIconsDropped'
         last_used:
           type: string
+        meta:
+          description: |-
+            Meta is the upstream _meta object minus progressToken (at most 16 KiB);
+            MetaDropped is too_large or server_budget when it was not stored.
+          type: object
+        meta_dropped:
+          type: string
         name:
+          type: string
+        pending_title:
+          description: |-
+            PendingTitle is the captured, valid top-level title that no review has
+            approved yet. Upstream-controlled text: never shown to agents.
           type: string
         profile_tier:
           description: |-
@@ -3889,8 +3917,15 @@ components:
           type: integer
         server_name:
           type: string
+        task_support:
+          description: |-
+            TaskSupport is execution.taskSupport: forbidden, optional, required or
+            unknown (any other value). Shown, never forwarded (#2043).
+          type: string
         tier:
           $ref: '#/components/schemas/contracts.Tier'
+        title_invalid:
+          $ref: '#/components/schemas/contracts.ToolTitleInvalid'
         usage:
           type: integer
       type: object
@@ -3989,6 +4024,48 @@ components:
           type: string
         tool_name:
           description: Tool name (without server prefix)
+          type: string
+      type: object
+    contracts.ToolIcon:
+      properties:
+        mime_type:
+          type: string
+        sizes:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        src:
+          type: string
+        theme:
+          type: string
+      type: object
+    contracts.ToolIconDrop:
+      properties:
+        index:
+          type: integer
+        reason:
+          type: string
+      type: object
+    contracts.ToolIconsDropped:
+      properties:
+        count:
+          type: integer
+        items:
+          items:
+            $ref: '#/components/schemas/contracts.ToolIconDrop'
+          type: array
+          uniqueItems: false
+      type: object
+    contracts.ToolTitleInvalid:
+      description: |-
+        TitleInvalid / AnnotationsTitleInvalid report a live title that failed
+        validation (too long, control or bidi character): the reason and an
+        escaped preview of at most 64 characters, never the raw value.
+      properties:
+        preview:
+          type: string
+        reason:
           type: string
       type: object
     contracts.UpdateInfo:
