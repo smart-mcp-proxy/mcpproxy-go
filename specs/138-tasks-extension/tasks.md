@@ -24,13 +24,13 @@
 - [ ] T014 Failing gate-matrix test (US3-1, SC-002): ≥ 10 admission refusals with equal code, message and data with and without `params.task`, no task allocated, nothing dispatched; US3-2 send-time refusal (a JSON-RPC error → `failed`, an `isError` result → `completed`) and replacement between admission and send; token-rate refusal gives no handle; a queue shed inside a task gives one row
 - [ ] T015 Failing activity and logging tests: one row per ending (result, client, ttl, server_change, shutdown) with request id and work session; `task.ref`, never the id; no rows for task methods; debug logs name ref, server, tool, mode, transitions; no proxy id or `Mcp-Name` value in any log line
 - [ ] T016 Failing guard tests: AST check that each eligible entry point (`handleCallToolVariant`, `makeDirectModeHandler`) calls `taskHandoff` once before dispatch; route-list test requiring the interceptor on every Streamable HTTP mount; probe and response-seam tests on the stateful transport with JSON and SSE framings and interleaved notifications; blocked and failed create-response writes; rate charge taken once for task routes and still taken for `code_execution` sub-calls
-- [ ] T017 Implement `internal/server/mcp_tasks_intercept.go` (interceptor, response seam with typed decisions, initialize and before-call-tool hooks, session record, surface table), the charged-dispatch marker in managed admission and `mcp_tasks_handoff.go` (hand-off at the three seams, listing projection, server-change and shutdown cancellation, `OnEnd` activity writer)
+- [ ] T017 Implement `internal/server/mcp_tasks_intercept.go` (interceptor, response seam with typed decisions, initialize and before-call-tool hooks, session record, surface table), the charged-dispatch marker in managed admission and `mcp_tasks_handoff.go` (hand-off at the two seams (`handleCallToolVariant`, `makeDirectModeHandler`), listing projection, server-change and shutdown cancellation, `OnEnd` activity writer)
 - [ ] T018 `docs/features/tasks.md`, activity-log docs, config reference, CLAUDE.md
 
 ## Phase 3: PR-3 upstream tasks (needs PR-2)
 
 - [ ] T019 Failing tests with a fixture upstream built on mcp-go task tools: the PR-3 list in plan.md "PR breakdown"
-- [ ] T020 Implement `internal/upstream/core/tasks.go` (support capture masked on legacy SSE, raw-decode `CallTool`, `CallToolTask` with TTL at send, get/cancel with binding checks, gate-free result reader, egress sanitiser), the HTTP trace exclusion, `internal/upstream/managed/tasks.go`, and `internal/server/mcp_tasks_upstream.go` (closure, awaited route with slots, listing refresh on support change); decline task-related upstream input; set "forwarding available"
+- [ ] T020 Implement `internal/upstream/core/tasks.go` (support captured with the session generation, raw-decode `CallTool`, `CallToolTask` with TTL and tuple checked at send, get/result/cancel under the session gate with tuple checks at send and no retry, atomic handle claims), `internal/upstream/managed/tasks.go`, and `internal/server/mcp_tasks_upstream.go` (closure, client and record representations before history/cache/logs, awaited route with internal cancel and settle, listing refresh on support change); decline task-related upstream input on every ingress; set "forwarding available"
 - [ ] T021 Docs
 
 ## Phase 4: PR-4 input during a task (`closes #2043`)
@@ -42,8 +42,8 @@
 ## Phase 5: PR-5a client leg (after Spec 058 T041) and PR-5b upstream leg (after T044)
 
 - [ ] T025 Write `addendum-2026.md` (plan D-F) and run its review to clean
-- [ ] T026 PR-5a: failing tests for the client leg (US5 1–3, the FR-027 list, modern-client/legacy-upstream pair), then the switch
-- [ ] T027 PR-5b: failing tests for the upstream leg (FR-027 upstream items, legacy-client/modern-upstream pair, modern/modern if it lands second), then the switch
+- [ ] T026 PR-5a: failing tests for the client leg (US5 1–3, the FR-027 client items, the modern-client/legacy-upstream pair, and modern/modern if PR-5a lands second), then the switch
+- [ ] T027 PR-5b: failing tests for the upstream leg (the FR-027 upstream items, the legacy-client/modern-upstream pair, and modern/modern if PR-5b lands second), then the switch
 - [ ] T028 Docs
 
 ## Dependencies
