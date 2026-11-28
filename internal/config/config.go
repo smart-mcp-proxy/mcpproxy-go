@@ -4036,7 +4036,10 @@ func (c *Config) clientFeaturesErrors() []ValidationError {
 // gives: the same answer a config file holding that object loads to. A missing
 // key and a JSON null keep the default (true); keys match case-insensitively
 // and the last duplicate wins, exactly as encoding/json decodes them; a nested
-// object's key of the same name is not the top-level setting. It never fails
+// object's key of the same name is not the top-level setting. (The server
+// edition's file loader can answer differently for a document that also holds
+// a removed server_edition key, because it drops that key and re-encodes the
+// map; the apply handler refuses such a document before calling this.) It never fails
 // a request: when the first value is not an object, or cannot be decoded into
 // the two fields, cfg is left exactly as the caller's own decode set it.
 func ApplyDocumentDefaultTrueBools(raw []byte, cfg *Config) {

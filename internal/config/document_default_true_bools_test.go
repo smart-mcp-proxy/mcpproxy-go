@@ -30,11 +30,15 @@ func TestApplyDocumentDefaultTrueBools_MatchesFileLoad(t *testing.T) {
 			want := DefaultConfig()
 			require.NoError(t, json.Unmarshal([]byte(tc.doc), want))
 
-			got := &Config{} // what the apply path decodes into
-			_ = json.Unmarshal([]byte(tc.doc), got)
-			ApplyDocumentDefaultTrueBools([]byte(tc.doc), got)
-			assert.Equal(t, want.EnablePrompts, got.EnablePrompts, "enable_prompts")
-			assert.Equal(t, want.EnableSkills, got.EnableSkills, "enable_skills")
+			// Whatever the handler's own decode left in the two fields, the
+			// helper must set them: seeded both ways, so a helper that does
+			// nothing fails one of the two.
+			for _, seed := range []bool{true, false} {
+				got := &Config{EnablePrompts: seed, EnableSkills: seed}
+				ApplyDocumentDefaultTrueBools([]byte(tc.doc), got)
+				assert.Equal(t, want.EnablePrompts, got.EnablePrompts, "enable_prompts, seeded %v", seed)
+				assert.Equal(t, want.EnableSkills, got.EnableSkills, "enable_skills, seeded %v", seed)
+			}
 		})
 	}
 
