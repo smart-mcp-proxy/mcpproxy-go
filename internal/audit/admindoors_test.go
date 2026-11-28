@@ -181,3 +181,31 @@ func TestAdminDoorRegistry_UpgradeAdminKeyHoldersCompensation(t *testing.T) {
 		}
 	}
 }
+
+// Round 30: a scan of a disconnected server restarts it before any verdict
+// exists, so every scan door owns the restart's adoption and discovery; a
+// secret write's restarts schedule prompt and skill refreshes.
+func TestAdminDoorRegistry_ScanPreparationAndSecretRefresh(t *testing.T) {
+	want := map[string][]string{
+		"CLI mcpproxy security rescan":        {"scan preparation", "discovery pass"},
+		"CLI mcpproxy security scan":          {"scan preparation", "discovery pass"},
+		"REST POST /api/v1/security/scan-all": {"scan preparation", "discovery pass"},
+		"REST POST /api/v1/servers/{id}/scan": {"scan preparation", "discovery pass"},
+		"MCP quarantine_security":             {"scan_server preparation"},
+		"REST POST /api/v1/secrets/":          {"triggered refresh"},
+		"REST DELETE /api/v1/secrets/{name}":  {"triggered refresh"},
+	}
+	for door, branches := range want {
+		for _, b := range branches {
+			found := false
+			for _, d := range audit.AdminDoors {
+				if d.Door == door && d.Branch == b {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s has no %q branch", door, b)
+			}
+		}
+	}
+}

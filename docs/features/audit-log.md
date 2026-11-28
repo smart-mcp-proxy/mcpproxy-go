@@ -315,9 +315,11 @@ tokens, GitHub `ghp_…` and `github_pat_…`, `sk-…`, `AKIA…`, JWTs, `Beare
 secret with no recognisable shape (a 64-hex API key pasted into a token name or an
 `X-Request-Id`) reaches the audit file, as it already reaches the activity log and
 `authz` lines. Per-field mask hits are counted and surfaced by `mcpproxy doctor`.
-A masked span keeps its first four and last two characters only when the
-credential body is at least 16 characters (a bearer scheme and the whitespace
-after it are not body); a shorter one is written as `***`.
+A masked span keeps its first four and last two characters only when the whole
+matched span is at least 16 characters long and, for a bearer credential, the part
+after the scheme and its whitespace is too; anything shorter is written as `***`.
+So a 12-character `AKIA…` key (16 with its prefix) keeps its last two characters,
+while `Bearer` plus padding and a short value keeps none.
 One narrow rewrite: a label holding a control character that JSON writes as a
 `\u00XX` escape keeps it, unless that escape would join the label into a
 credential shape when the line is read as text (`\u000e` followed by `yJ…` reads

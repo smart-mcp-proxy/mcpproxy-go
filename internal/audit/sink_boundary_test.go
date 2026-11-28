@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -662,5 +663,48 @@ func TestNewFileSink_InPlaceTornOverwriteIsRechecked(t *testing.T) {
 	recs := assertWellDelimited(t, raw)
 	if len(recs) != 1 || recs[0] != `{"seq":1}` {
 		t.Fatalf("want the record on its own line after the fragment, got %q", raw)
+	}
+}
+
+// Round 30: a second tail read that fails on a readable file is not a
+// verified boundary; the tail is repaired anyway.
+func TestNewFileSink_FailedRecheckIsRepaired(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	if err := os.WriteFile(path, []byte("{\"seq\":0}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	once := false
+	afterTailCheck = func() {
+		if once {
+			return
+		}
+		once = true
+		if err := os.WriteFile(path, []byte(`{"seq":"torn`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recheckTail = func(*os.File) (bool, error) { return false, io.EOF }
+	defer func() { afterTailCheck, recheckTail = nil, tailIsTorn }()
+	s, err := NewFileSink(path, 10, 1, 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Write([]byte(`{"seq":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	recs := assertWellDelimited(t, raw)
+	if len(recs) != 1 || recs[0] != `{"seq":1}` {
+		t.Fatalf("want the record on its own line after the fragment, got %q", raw)
+	}
+}
+
+// Round 30: the open-time size limit is the largest lumberjack can hold, so
+// no file, however large, rotates while the writer opens it.
+func TestNewFileSink_OpenLimitCannotRotate(t *testing.T) {
+	if int64(openNoRotateMB)*(1<<20) < int64(math.MaxInt)-(1<<20) {
+		t.Fatalf("open-time limit %d MiB leaves room for a rotation", openNoRotateMB)
 	}
 }

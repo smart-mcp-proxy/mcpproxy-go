@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -263,7 +264,8 @@ func NewFileSink(path string, maxSizeMB, maxBackups, maxAgeDays int, compress bo
 	)
 	for attempt := 0; ; attempt++ {
 		var err error
-		held, torn, err = openTail(path)
+		var readable bool
+		held, torn, readable, err = openTail(path)
 		if err != nil {
 			return nil, err
 		}
@@ -289,9 +291,14 @@ func NewFileSink(path string, maxSizeMB, maxBackups, maxAgeDays int, compress bo
 			// check (round 29: a restore onto the same inode). Its tail is
 			// checked again now that the writer holds it; a file the daemon
 			// cannot read was already given its newline.
-			if again, rerr := tailIsTorn(held); rerr == nil && again && (!torn || repairOK) {
-				torn = true
-				repairOK = repairAtOpen(held) == nil
+			// A read that fails on a readable file is not a verified boundary
+			// (round 30): the tail is repaired anyway, at worst adding an
+			// empty line, which shippers skip.
+			if readable && (!torn || repairOK) {
+				if again, rerr := recheckTail(held); rerr != nil || again {
+					torn = true
+					repairOK = repairAtOpen(held) == nil
+				}
 			}
 			break
 		}
@@ -320,8 +327,9 @@ func NewFileSink(path string, maxSizeMB, maxBackups, maxAgeDays int, compress bo
 }
 
 // openNoRotateMB is the size limit NewFileSink sets while the writer opens
-// the file, so the open never rotates (1 TiB).
-const openNoRotateMB = 1 << 20
+// the file: the largest lumberjack can hold, so no file, however large,
+// rotates during the open (round 30).
+const openNoRotateMB = math.MaxInt >> 20
 
 // maxOpenAttempts bounds how often NewFileSink re-checks a file that was
 // replaced while it was opened.
@@ -381,36 +389,40 @@ func appendNewline(path string) error {
 // openTail opens path once for read+append and reports whether it is
 // non-empty and does not end in a newline (a previous process was cut off
 // mid-record, Spec 133 FR-017); the returned handle is the one to repair
-// through. A file the daemon may append to but not read is opened write-only
+// through, and whether it can be read back. A file the daemon may append to but not read is opened write-only
 // and reported torn: its boundary is established unconditionally (one
 // newline; an empty line on a clean file, which shippers skip).
-func openTail(path string) (*os.File, bool, error) {
+func openTail(path string) (*os.File, bool, bool, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		if !errors.Is(err, os.ErrPermission) {
-			return nil, false, fmt.Errorf("audit: cannot open %s: %w", path, err)
+			return nil, false, false, fmt.Errorf("audit: cannot open %s: %w", path, err)
 		}
 		w, werr := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
 		if werr != nil {
-			return nil, false, fmt.Errorf("audit: cannot open %s: %w", path, werr)
+			return nil, false, false, fmt.Errorf("audit: cannot open %s: %w", path, werr)
 		}
-		return w, true, nil
+		return w, true, false, nil
 	}
 	st, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
-		return nil, false, fmt.Errorf("audit: cannot stat %s: %w", path, err)
+		return nil, false, false, fmt.Errorf("audit: cannot stat %s: %w", path, err)
 	}
 	if st.Size() == 0 {
-		return f, false, nil
+		return f, false, true, nil
 	}
 	torn, err := tailIsTorn(f)
 	if err != nil {
 		_ = f.Close()
-		return nil, false, fmt.Errorf("audit: cannot read %s: %w", path, err)
+		return nil, false, false, fmt.Errorf("audit: cannot read %s: %w", path, err)
 	}
-	return f, torn, nil
+	return f, torn, true, nil
 }
+
+// recheckTail is the second tail check NewFileSink runs once the writer holds
+// the file; a test replaces it to make the read fail.
+var recheckTail = tailIsTorn
 
 // tailIsTorn reports whether the file f holds is non-empty and does not end in
 // a newline.
