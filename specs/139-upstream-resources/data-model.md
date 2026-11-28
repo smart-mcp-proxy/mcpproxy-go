@@ -48,7 +48,7 @@ Published under one mutex before the SDK `SetResources` / `SetResourceTemplates`
 | `metadata.mime_types` | distinct MIME types |
 | `response` | result body under the tool-call truncation and detection rules |
 
-Validation: exactly one row per read that reaches a registered handler; not counted by `AttemptRoleOf`.
+Validation: exactly one row per read that passes the read gate (none for a gate refusal); not counted by `AttemptRoleOf`; a blocking policy decision of the same read is its companion and not counted either.
 
 ## Upstream subscription (PR-3)
 
