@@ -833,10 +833,35 @@ receive each approved tool's current schema-hash pin in `hash`
 (`sha256/v{N}:{hex}`) — the authoring surface for `POST /api/v1/preflight`
 pins. Agent tokens never receive hashes.
 
+**Tool listing fields (administrators only).** Newer MCP servers list tools
+with fields beyond `annotations`: a top-level `title`, `icons`, `_meta`,
+`defer_loading` and `execution.taskSupport`. mcpproxy captures them at
+discovery, validates and caps them, and shows them to administrators on both
+tool listings. Agent tokens do not receive any of these fields yet. Each field
+is omitted when the upstream does not set it.
+
+| Field | Meaning |
+|-------|---------|
+| `icons` | Up to 8 validated icons (`src`, `mime_type`, `sizes`, `theme`). A `src` is an `https` URL (at most 2048 bytes, a host, no user info) or an image `data:` URI (`png`, `jpeg`, `gif`, `webp`, `svg+xml`, at most 32 KiB, valid base64). mcpproxy never fetches an icon. |
+| `icons_dropped` | `{count, items[{index, reason}]}` for icons that failed a check, with at most 8 items. The reason is `scheme`, `too_long`, `bad_data_uri`, `mime`, `mime_mismatch`, `sizes`, `theme`, `count`, `tool_budget` (more than 64 KiB of icons on one tool) or `server_budget`. A dropped `src` is never stored. |
+| `meta` | The upstream `_meta` object without `progressToken`. |
+| `meta_dropped` | `too_large` (over 16 KiB) or `server_budget`. One server's icons and `_meta` together are capped at 2 MiB per discovery. The first tool over the cap, and every tool after it, loses both. |
+| `defer_loading` | The upstream's `defer_loading` hint. |
+| `task_support` | `forbidden`, `optional`, `required`, or `unknown` for any other value. mcpproxy does not support tasks yet, so it never forwards the value. |
+| `pending_title` | The captured top-level `title`. It is upstream text that no review has approved yet. |
+| `title_invalid`, `annotations_title_invalid` | `{reason, preview}` for a title that failed validation. The reason is `too_long` (over 256 characters), `control_char` or `bidi_control`. The preview has at most 64 characters, with control characters written as `\u{XXXX}`. The raw value is not kept. |
+
+A title is trimmed of leading and trailing spaces. A title that is empty, or
+equal to the tool's name, counts as absent. The same rule now applies to
+`annotations.title`: an invalid one (too long, or containing a control, line
+break or bidirectional character) is no longer passed on anywhere, and is shown
+to administrators only as `annotations_title_invalid`. None of these fields
+changes a tool's approval hash, so upgrading holds no tool for review.
+
 #### GET /api/v1/servers/{name}/tools
 
 List tools for a specific server. Carries the same operator-tier `hash` pin
-field as the global listing.
+field and administrator-only tool listing fields as the global listing.
 
 #### POST /api/v1/preflight
 

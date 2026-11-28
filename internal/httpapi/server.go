@@ -4242,12 +4242,29 @@ func (s *Server) handleGetServerTools(w http.ResponseWriter, r *http.Request) {
 // (spec 050). ServerName is forced to serverID so the global merge can attribute
 // every tool to its server even if the upstream payload omits server_name.
 //
-// discloseHash (Spec 098 T020) additionally publishes the approval record's
-// current hash as a preflight pin. Callers derive it from the request's
+// admin is true only for a request positively authenticated as an
+// administrator (disclosureTier == TierOperator). It (Spec 098 T020)
+// publishes the approval record's current hash as a preflight pin and (Spec
+// 137 FR-020) the captured listing fields: icons, _meta, flags, the pending
+// title and drop/invalid diagnostics. Callers derive it from the request's
 // disclosure tier — never pass true unconditionally: the agent-token tier must
-// not receive hashes (FR-013).
-func (s *Server) enrichServerTools(serverID string, tools []map[string]interface{}, discloseHash bool) []contracts.Tool {
+// not receive hashes (Spec 098 FR-013) or upstream text no review has
+// approved (Spec 137 FR-013a).
+func (s *Server) enrichServerTools(serverID string, tools []map[string]interface{}, admin bool) []contracts.Tool {
+	discloseHash := admin
 	typedTools := contracts.ConvertGenericToolsToTyped(tools)
+	if admin {
+		// ConvertGenericToolsToTyped emits exactly one typed tool per generic
+		// row, in order.
+		for i := range typedTools {
+			if i >= len(tools) {
+				break
+			}
+			if extras, ok := tools[i]["listing"].(*config.ToolListingExtras); ok {
+				contracts.ApplyToolListingAdminFields(&typedTools[i], extras)
+			}
+		}
+	}
 
 	type configDeniedChecker interface {
 		IsToolConfigDenied(serverName, toolName string) bool

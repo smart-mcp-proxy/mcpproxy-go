@@ -26,6 +26,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secureenv"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 	proxytransport "github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/dialgate"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/launcher"
@@ -504,10 +505,23 @@ func (c *Client) ListTools(ctx context.Context) ([]*config.ToolMetadata, error) 
 		return nil, fmt.Errorf("failed to list tools: %w", err)
 	}
 
-	// Convert to our format
-	tools := []*config.ToolMetadata{}
-	for i := range toolsResult.Tools {
-		tool := &toolsResult.Tools[i]
+	tools := toolsFromWire(c.config.Name, toolsResult.Tools, c.logger)
+
+	c.logger.Info("Successfully retrieved tools via direct call to upstream server",
+		zap.String("server", c.config.Name),
+		zap.Int("tool_count", len(tools)))
+
+	return tools, nil
+}
+
+// toolsFromWire converts one server's tools/list result into ToolMetadata,
+// capturing the listing extras (Spec 137 FR-001 - FR-007) and applying the
+// per-server budget (FR-004a) in upstream order.
+func toolsFromWire(serverName string, wire []mcp.Tool, logger *zap.Logger) []*config.ToolMetadata {
+	tools := make([]*config.ToolMetadata, 0, len(wire))
+	extras := make([]*config.ToolListingExtras, 0, len(wire))
+	for i := range wire {
+		tool := &wire[i]
 		var paramsJSON string
 		// The v1.0.0 encoding of the decoded schema (legacySchema): stored,
 		// scanned and hashed, so it must not move with the library version.
@@ -530,7 +544,7 @@ func (c *Client) ListTools(ctx context.Context) ([]*config.ToolMetadata, error) 
 		// prefix, and every producer downstream (approval records, index
 		// docIDs) keys on it via config.RawToolName.
 		toolMeta := &config.ToolMetadata{
-			ServerName:       c.config.Name,
+			ServerName:       serverName,
 			Name:             tool.Name,
 			RawName:          tool.Name,
 			Description:      tool.Description,
@@ -543,34 +557,81 @@ func (c *Client) ListTools(ctx context.Context) ([]*config.ToolMetadata, error) 
 		// nil record is reserved for legacy records written before capture existed.
 		// This makes an upstream annotations:{} record tier "unannotated", not
 		// "unknown", in the informed review payload.
-		hasAnnotations := tool.Annotations.Title != "" ||
-			tool.Annotations.ReadOnlyHint != nil ||
-			tool.Annotations.DestructiveHint != nil ||
-			tool.Annotations.IdempotentHint != nil ||
-			tool.Annotations.OpenWorldHint != nil
-
-		// Log tool annotations at debug level for troubleshooting
-		if hasAnnotations {
-			c.logger.Debug("Tool with annotations from server",
-				zap.String("server", c.config.Name),
-				zap.String("tool", tool.Name),
-				zap.String("title", tool.Annotations.Title))
-		}
-
 		toolMeta.Annotations = toolAnnotationsFromWire(tool.Annotations)
+
+		// Spec 137: the listing extras. annotations.title goes through the
+		// same title rule as the top-level title (FR-002): an invalid one is
+		// cleared and only its reason and escaped preview are kept.
+		listing := listingExtrasFromWire(tool)
+		annTitle, annInvalid := toollisting.NormalizeTitle(tool.Annotations.Title, tool.Name)
+		toolMeta.Annotations.Title = annTitle
+		listing.AnnotationsTitleInvalid = annInvalid
+		extras = append(extras, listing)
 
 		// Compute hash for tool change detection.
 		// Hash is based on serverName + toolName + description + inputSchema + outputSchema.
-		toolMeta.Hash = hash.ComputeToolHashWithOutputSchema(c.config.Name, tool.Name, tool.Description, inputSchema, outputSchemaJSON)
+		// Spec 137 FR-006: never the listing extras.
+		toolMeta.Hash = hash.ComputeToolHashWithOutputSchema(serverName, tool.Name, tool.Description, inputSchema, outputSchemaJSON)
 
 		tools = append(tools, toolMeta)
 	}
 
-	c.logger.Info("Successfully retrieved tools via direct call to upstream server",
-		zap.String("server", c.config.Name),
-		zap.Int("tool_count", len(tools)))
+	toollisting.ApplyServerBudget(extras)
+	for i, tm := range tools {
+		e := extras[i]
+		if e.IsZero() {
+			continue
+		}
+		tm.Listing = e
+		tm.ListingDigest = toollisting.ListingDigest(e)
+		logListingDiagnostics(logger, serverName, tm.Name, e)
+	}
+	return tools
+}
 
-	return tools, nil
+// listingExtrasFromWire validates the wire listing fields of one tool
+// (FR-002 - FR-005). The per-server budget is applied by the caller.
+func listingExtrasFromWire(tool *mcp.Tool) *config.ToolListingExtras {
+	e := &config.ToolListingExtras{}
+	e.Title, e.TitleInvalid = toollisting.NormalizeTitle(tool.Title, tool.Name)
+	if len(tool.Icons) > 0 {
+		in := make([]toollisting.Icon, len(tool.Icons))
+		for i, ic := range tool.Icons {
+			in[i] = toollisting.Icon{Src: ic.Src, MIMEType: ic.MIMEType, Sizes: ic.Sizes, Theme: string(ic.Theme)}
+		}
+		e.Icons, e.IconsDropped = toollisting.ValidateIcons(in)
+	}
+	if tool.Meta != nil {
+		e.Meta, e.MetaDropped = toollisting.CapMeta(tool.Meta.AdditionalFields)
+	}
+	e.DeferLoading = tool.DeferLoading
+	if tool.Execution != nil {
+		e.TaskSupport = toollisting.NormalizeTaskSupport(string(tool.Execution.TaskSupport))
+	}
+	return e
+}
+
+// logListingDiagnostics logs dropped or invalid listing fields at debug level
+// with reasons and counts only, never a value (FR-007): the title, icon src
+// and _meta are upstream-controlled text.
+func logListingDiagnostics(logger *zap.Logger, server, tool string, e *config.ToolListingExtras) {
+	if logger == nil || (e.TitleInvalid == nil && e.AnnotationsTitleInvalid == nil && e.IconsDropped == nil && e.MetaDropped == "") {
+		return
+	}
+	fields := []zap.Field{zap.String("server", server), zap.String("tool", tool)}
+	if e.TitleInvalid != nil {
+		fields = append(fields, zap.String("title_invalid", e.TitleInvalid.Reason))
+	}
+	if e.AnnotationsTitleInvalid != nil {
+		fields = append(fields, zap.String("annotations_title_invalid", e.AnnotationsTitleInvalid.Reason))
+	}
+	if e.IconsDropped != nil {
+		fields = append(fields, zap.Int("icons_kept", len(e.Icons)), zap.Int("icons_dropped", e.IconsDropped.Count))
+	}
+	if e.MetaDropped != "" {
+		fields = append(fields, zap.String("meta_dropped", e.MetaDropped))
+	}
+	logger.Debug("Tool listing fields dropped or invalid", fields...)
 }
 
 func toolAnnotationsFromWire(annotation mcp.ToolAnnotation) *config.ToolAnnotations {

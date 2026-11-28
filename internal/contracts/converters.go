@@ -597,6 +597,44 @@ func ConvertGenericToolsToTyped(genericTools []map[string]interface{}) []Tool {
 	return tools
 }
 
+// ApplyToolListingAdminFields copies the captured listing extras (Spec 137)
+// onto tool. It is the ADMINISTRATOR projection: the caller must have decided
+// that the request is positively authenticated as an administrator
+// (FR-020); ConvertGenericToolsToTyped never copies these fields. nil extras
+// leave tool untouched. Slices are copied, never shared with the stored
+// extras.
+func ApplyToolListingAdminFields(tool *Tool, e *config.ToolListingExtras) {
+	if tool == nil || e == nil {
+		return
+	}
+	if len(e.Icons) > 0 {
+		tool.Icons = make([]ToolIcon, len(e.Icons))
+		for i, ic := range e.Icons {
+			tool.Icons[i] = ToolIcon{Src: ic.Src, MIMEType: ic.MIMEType, Sizes: append([]string(nil), ic.Sizes...), Theme: ic.Theme}
+		}
+	}
+	if e.IconsDropped != nil {
+		d := &ToolIconsDropped{Count: e.IconsDropped.Count}
+		for _, it := range e.IconsDropped.Items {
+			d.Items = append(d.Items, ToolIconDrop{Index: it.Index, Reason: it.Reason})
+		}
+		tool.IconsDropped = d
+	}
+	tool.DeferLoading = e.DeferLoading
+	tool.TaskSupport = e.TaskSupport
+	if len(e.Meta) > 0 {
+		tool.Meta = append([]byte(nil), e.Meta...)
+	}
+	tool.MetaDropped = e.MetaDropped
+	tool.PendingTitle = e.Title
+	if e.TitleInvalid != nil {
+		tool.TitleInvalid = &ToolTitleInvalid{Reason: e.TitleInvalid.Reason, Preview: e.TitleInvalid.Preview}
+	}
+	if e.AnnotationsTitleInvalid != nil {
+		tool.AnnotationsTitleInvalid = &ToolTitleInvalid{Reason: e.AnnotationsTitleInvalid.Reason, Preview: e.AnnotationsTitleInvalid.Preview}
+	}
+}
+
 // ConvertGenericSearchResultsToTyped converts []map[string]interface{} to []SearchResult
 func ConvertGenericSearchResultsToTyped(genericResults []map[string]interface{}) []SearchResult {
 	results := make([]SearchResult, 0, len(genericResults))
