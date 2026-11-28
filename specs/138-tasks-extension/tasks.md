@@ -10,41 +10,41 @@
 - [ ] T003 [P] Failing tests for `ParseToolCallResponse` in `internal/mcptasks/parse_test.go`: plain result, `isError` result, 2025 task, 2026 task, `resultType: "complete"`, `task: null`, task without id, malformed JSON
 - [ ] T004 [P] Failing tests for `DetectSupport` and `ParseToolSupport` in `internal/mcptasks/support_test.go`
 - [ ] T005 [P] Failing table test for `Decide` in `internal/mcptasks/route_test.go`: every row of the plan's route table plus `absent` and `unknown`
-- [ ] T006 [P] Failing tests for `NewTaskID`, `ClampTTL`, `ClampPollInterval` in `internal/mcptasks/ids_test.go`
+- [ ] T006 [P] Failing tests for `NewTaskID`, `ValidTaskID`, `TaskRef`, `ClampTTL`, `ClampPollInterval` in `internal/mcptasks/ids_test.go`
 - [ ] T007 Implement `protocol.go`, `task.go`, `parse.go`, `support.go`, `route.go`, `ids.go`, `doc.go` until T001–T006 pass
 - [ ] T008 `go test -race ./internal/mcptasks/...`, both golangci-lint v2 runs, CLAUDE.md Recent Changes line
 
-## Phase 2: PR-2 proxy-run tasks for clients
+## Phase 2: PR-2 proxy-run tasks for clients (needs Spec 137 PR-1)
 
-- [ ] T009 Failing registry tests in `internal/mcptasks/registry_test.go`: create/get/wait/cancel, binding mismatch = not found, limits per principal and global, TTL expiry + expired-id answer + ring bound, cancel of an ended task, `Wait` returns on caller cancel, `OnEnd` exactly once, `CancelServer`, `Close`
+- [ ] T009 Failing registry tests in `internal/mcptasks/registry_test.go`: create/get/wait/cancel; binding mismatch and malformed id = not found; per-principal and global limits with slots released only when the worker returns; `max_retained` / `max_retained_bytes` eviction; TTL expiry and expired answer only for the owner's binding; tombstone bound; cancel of an ended task; races of cancel against completion, TTL and `CancelServer` with exactly one `OnEnd`; late worker return discarded; panic → `failed`; waiter limit and `Wait` on caller cancel; `Close`
 - [ ] T010 Implement `internal/mcptasks/registry.go`
 - [ ] T011 Failing config tests: `tasks.*` defaults, validation, env `MCPPROXY_TASKS_ENABLED`, hot reload (`internal/config`)
 - [ ] T012 Implement the `tasks` config object (all wiring points)
-- [ ] T013 Failing e2e tests in `internal/server/mcp_tasks_e2e_test.go`: User Story 1 (1–5), capability only on `2025-11-25` sessions, `tasks/list` not found, listing with and without tasks
-- [ ] T014 Failing gate-matrix test (US3-1, SC-002): ≥ 10 refusals byte-for-byte equal with and without `params.task`, no task created
-- [ ] T015 Failing activity tests: one row per ending (result, client, ttl, server_change, shutdown), task metadata, no rows for polls
-- [ ] T016 Failing AST guard: each call entry point has exactly one task hand-off before its upstream dispatch; failing route-list test: interceptor on every Streamable HTTP route
-- [ ] T017 Implement `internal/server/mcp_tasks_intercept.go` and `mcp_tasks_handoff.go`, wire the hand-off into `handleCallToolVariant`, the direct handler, the `/mcp/s/<server>` handler and `handleCodeExecution`, listing projection, server-change and shutdown cancellation
+- [ ] T013 Failing e2e tests in `internal/server/mcp_tasks_e2e_test.go`: User Story 1 (1–5) incl. the staged-rotation and other-surface cases; capability only on task-capable sessions; task methods `-32601` on other sessions; `params.task` stripped on every session; `tasks/list` not found; FR-016 wire fixtures (completed, `isError`, failed with error data, cancelled, waiter cancel); listing with and without tasks (forbidden and required tools); hot disable: new calls run synchronously, existing handles still answer get/result/cancel
+- [ ] T014 Failing gate-matrix test (US3-1, SC-002): ≥ 10 admission refusals with equal code, message and data with and without `params.task`, no task allocated, nothing dispatched; US3-2 send-time refusal and replacement between admission and send
+- [ ] T015 Failing activity and logging tests: one row per ending (result, client, ttl, server_change, shutdown) with request id and work session; `task.ref`, never the id; no rows for task methods; debug logs name ref, server, tool, mode, transitions; no proxy id or `Mcp-Name` value in any log line
+- [ ] T016 Failing guard tests: AST check that each entry point (`handleCallToolVariant`, `makeDirectModeHandler`, `handleCodeExecution`) calls `taskHandoff` once before dispatch; route-list test requiring the interceptor on every Streamable HTTP mount; response-seam tests on the stateful transport with JSON and SSE framings and interleaved notifications; `code_execution` pool permit transferred to the task and released at worker exit
+- [ ] T017 Implement `internal/server/mcp_tasks_intercept.go` (interceptor, response seam, capability hook, session set, surface table) and `mcp_tasks_handoff.go` (hand-off at the three seams, listing projection, server-change and shutdown cancellation, `OnEnd` activity writer)
 - [ ] T018 `docs/features/tasks.md`, activity-log docs, config reference, CLAUDE.md
 
-## Phase 3: PR-3 upstream tasks (needs Spec 137 PR-1)
+## Phase 3: PR-3 upstream tasks (needs PR-2)
 
-- [ ] T019 Failing tests with a fixture upstream built on mcp-go task tools: US2 1–6, unsolicited task → error, epoch change → `failed`/`upstream_reset`, `await_upstream_task` timeout cancels upstream
-- [ ] T020 Implement `internal/upstream/core/tasks.go` (support capture, `CallToolAsTask`, get/result/cancel) and `internal/server/mcp_tasks_upstream.go`; enable "forwarding available" in `Decide`'s input
+- [ ] T019 Failing tests with a fixture upstream built on mcp-go task tools: US2 1–6; unsolicited task handle on an ordinary call → error; client / epoch / session-generation change → `failed` / `upstream_reset`; cancel and TTL before the handle arrives (late handle cancelled); lost create response; awaited timeout cancels upstream; upstream id absent from results, errors, logs and rows (detached and awaited); output policy and response limits on upstream-task results; REST / Web UI FR-031 marker dropped for a `required` tool on a task-capable upstream
+- [ ] T020 Implement `internal/upstream/core/tasks.go` (support capture, raw-decode `CallTool`, `CallToolTask`, get/result/cancel with binding checks), `internal/upstream/managed/tasks.go`, and `internal/server/mcp_tasks_upstream.go` (closure, awaited route, egress rewrite); set "forwarding available"
 - [ ] T021 Docs
 
 ## Phase 4: PR-4 input during a task (`closes #2043`)
 
-- [ ] T022 Failing relay tests: US4 1–3, unknown upstream task id declined
-- [ ] T023 Implement the clientrelay task resolver
+- [ ] T022 Failing relay tests: US4 1–4 with an upstream that elicits only on the `tasks/result` stream; two clients of one principal; unknown and duplicate upstream task ids declined; stale session generation declined; proxy-run task relay unchanged
+- [ ] T023 Implement the reverse index, waiter registration and the clientrelay task resolver
 - [ ] T024 Docs
 
-## Phase 5: PR-5 2026 era (blocked on Spec 058 T041)
+## Phase 5: PR-5a client leg (after Spec 058 T041) and PR-5b upstream leg (after T044)
 
-- [ ] T025 Failing tests with 2026 fixtures: US5 1–3, `Mcp-Name` check, `tasks/update` forwarding
+- [ ] T025 Failing tests with 2026 fixtures for the leg: US5 1–3; per-request capability on every task method; `Mcp-Name` check; `-32021`; `tasks/update` binding check; mixed-era input pairs with outstanding-key validation and duplicate-answer refusal
 - [ ] T026 Implement the per-leg 2026 switch
 - [ ] T027 Docs
 
 ## Dependencies
 
-PR-1 → (PR-2 ∥ PR-3) → PR-4. PR-3 also needs Spec 137 PR-1. PR-5 needs Spec 058 T041 and PR-4.
+Spec 137 PR-1 → PR-2. PR-1 → PR-2 → PR-3 → PR-4. PR-5a needs PR-4 and Spec 058 T041; PR-5b needs PR-4 and Spec 058 T044.
