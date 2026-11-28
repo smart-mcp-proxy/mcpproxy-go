@@ -18,7 +18,6 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/resourceaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
@@ -43,16 +42,21 @@ type resourceAggregation struct {
 	// registered: resources were registered on the routing-mode servers at
 	// least once, so switching the feature off must clear them.
 	registered bool
+	// exact holds, per server, the original URIs of the published generation's
+	// exact resources, and templateServers the servers whose templates it
+	// publishes. Every read is checked against them when it runs, so a
+	// handler the SDK selected from an earlier generation serves only what
+	// the current one still offers.
+	exact           map[string]map[string]struct{}
+	templateServers map[string]bool
 	// withheld holds, per server, the original URIs the metadata scan
-	// dropped. A template read of one of them is refused (FR-013).
+	// dropped. A read of one of them is refused, through a template too
+	// (FR-013).
 	withheld map[string]map[string]struct{}
 	// withheldTemplates holds, per server, the upstream templates the scan
 	// dropped; an address one of them matches is refused even when another
 	// template of the server also matches it.
 	withheldTemplates map[string][]*mcp.URITemplate
-	// inventoryAt is, per server, when the inventory of the published
-	// generation was read (the skills gate compares the catalog with it).
-	inventoryAt map[string]time.Time
 
 	// pending/running make RequestResourcesRefresh single-flight: one worker
 	// rebuilds, and any request that arrives meanwhile makes it rebuild once
@@ -66,17 +70,13 @@ type resourceAggregation struct {
 	detector resourceDetectorCache
 }
 
-// listedAt returns when the served inventory of a server was read.
-func (a *resourceAggregation) listedAt(server string) (time.Time, bool) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	t, ok := a.inventoryAt[server]
-	return t, ok
-}
-
 func (a *resourceAggregation) isWithheld(server, uri string) bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	return a.withheldLocked(server, uri)
+}
+
+func (a *resourceAggregation) withheldLocked(server, uri string) bool {
 	if _, ok := a.withheld[server][uri]; ok {
 		return true
 	}
@@ -86,6 +86,22 @@ func (a *resourceAggregation) isWithheld(server, uri string) bool {
 		}
 	}
 	return false
+}
+
+// offers reports whether the published generation offers uri of server:
+// through an exact registration, or (viaTemplate) through the server's
+// templates. A withheld address is never offered.
+func (a *resourceAggregation) offers(server, uri string, viaTemplate bool) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.withheldLocked(server, uri) {
+		return false
+	}
+	if viaTemplate {
+		return a.templateServers[server]
+	}
+	_, ok := a.exact[server][uri]
+	return ok
 }
 
 // routingModeServers are the client-facing instances of the aggregated
@@ -166,9 +182,8 @@ func (p *MCPProxyServer) RefreshResources() {
 		agg.mu.Lock()
 		wasRegistered := agg.registered
 		agg.registered = false
-		agg.withheld = nil
-		agg.withheldTemplates = nil
-		agg.inventoryAt = nil
+		agg.exact, agg.templateServers = nil, nil
+		agg.withheld, agg.withheldTemplates = nil, nil
 		agg.mu.Unlock()
 		if wasRegistered {
 			for _, srv := range p.routingModeServers() {
@@ -181,58 +196,29 @@ func (p *MCPProxyServer) RefreshResources() {
 
 	// Each method has its own budget, so slow resource listings cannot leave
 	// no time for the templates.
-	listStarted := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	listed, err := p.upstreamManager.ListResources(ctx)
+	inv, err := p.upstreamManager.ListResources(ctx)
 	cancel()
 	if err != nil {
 		p.logger.Error("failed to list upstream resources for refresh", zap.Error(err))
 		return
 	}
 	tctx, tcancel := context.WithTimeout(context.Background(), 30*time.Second)
-	listedTemplates, err := p.upstreamManager.ListResourceTemplates(tctx)
+	tinv, err := p.upstreamManager.ListResourceTemplates(tctx)
 	tcancel()
 	if err != nil {
 		p.logger.Error("failed to list upstream resource templates for refresh", zap.Error(err))
 		return
 	}
 
+	// Every retained entry is scanned first, registered or not, so its deny
+	// covers every other entry and template that reaches the same address
+	// (deny wins, FR-013).
 	withheld := map[string]map[string]struct{}{}
 	withheldTemplates := map[string][]*mcp.URITemplate{}
-	inventoryAt := map[string]time.Time{}
-	perServer := map[string]int{}
-	for _, sr := range listed {
-		perServer[sr.Server]++
-		inventoryAt[sr.Server] = listStarted
-	}
-	perServerTemplates := map[string]int{}
-	for _, st := range listedTemplates {
-		perServerTemplates[st.Server]++
-		inventoryAt[st.Server] = listStarted
-	}
-	// A server whose listing was cut at a cap may have a withheld entry past
-	// the cut that the scan never saw; a template could then reach it. Such a
-	// server gets no templates, nor does any server when the total was cut.
-	totalCut := len(listed) >= upstream.MaxAggregatedResources() || len(listedTemplates) >= upstream.MaxAggregatedResourceTemplates()
-	templatesAllowed := func(server string) bool {
-		return !totalCut && perServer[server] < core.MaxResourcesPerServer &&
-			perServerTemplates[server] < core.MaxResourceTemplatesPerServer && !p.serverAnnouncesSkills(server)
-	}
-
-	resources := make([]mcpserver.ServerResource, 0, len(listed))
-	for _, sr := range listed {
+	for _, sr := range inv.Resources {
 		uri := sr.Resource.URI
-		if uri == "" {
-			continue
-		}
-		// The skills gate and the skill-file addresses are applied live, on
-		// every list and read (mcp_resources_scope.go), so a catalog that
-		// completes after this refresh needs no rebuild to take effect.
-		if resourceaddr.IsSkillAddress(uri) {
-			continue
-		}
-		if !resourceaddr.ValidOriginal(uri) {
-			p.logger.Debug("dropping upstream resource whose URI cannot be namespaced", zap.String("server", sr.Server))
+		if uri == "" || resourceaddr.IsSkillAddress(uri) {
 			continue
 		}
 		if p.resourceMetadataDangerous(sr.Server, uri, sr.Resource.Name, sr.Resource.Title, sr.Resource.Description) {
@@ -240,8 +226,59 @@ func (p *MCPProxyServer) RefreshResources() {
 				withheld[sr.Server] = map[string]struct{}{}
 			}
 			withheld[sr.Server][uri] = struct{}{}
+		}
+	}
+	cleanTemplate := make([]bool, len(tinv.Templates))
+	for i, st := range tinv.Templates {
+		if st.Template.URITemplate == nil || st.Template.URITemplate.Template == nil {
 			continue
 		}
+		raw := st.Template.URITemplate.Raw()
+		if raw == "" || resourceaddr.IsSkillTemplate(raw) {
+			continue
+		}
+		if p.resourceMetadataDangerous(st.Server, raw, st.Template.Name, st.Template.Title, st.Template.Description) {
+			withheldTemplates[st.Server] = append(withheldTemplates[st.Server], st.Template.URITemplate)
+			continue
+		}
+		cleanTemplate[i] = true
+	}
+	isWithheld := func(server, uri string) bool {
+		if _, ok := withheld[server][uri]; ok {
+			return true
+		}
+		for _, t := range withheldTemplates[server] {
+			if t.Match(uri) != nil {
+				return true
+			}
+		}
+		return false
+	}
+	// A template could reach an address past a cut, whose metadata nobody
+	// scanned: a server gets templates only when both of its listings are
+	// whole (no failure, no page, item or byte limit, no total cap).
+	templatesAllowed := func(server string) bool {
+		return inv.Complete[server] && tinv.Complete[server]
+	}
+
+	exact := map[string]map[string]struct{}{}
+	resources := make([]mcpserver.ServerResource, 0, len(inv.Resources))
+	for _, sr := range inv.Resources {
+		uri := sr.Resource.URI
+		if uri == "" || resourceaddr.IsSkillAddress(uri) || isWithheld(sr.Server, uri) {
+			continue
+		}
+		if !resourceaddr.ValidOriginal(uri) {
+			p.logger.Debug("dropping upstream resource whose URI cannot be namespaced", zap.String("server", sr.Server))
+			continue
+		}
+		if _, dup := exact[sr.Server][uri]; dup {
+			continue
+		}
+		if exact[sr.Server] == nil {
+			exact[sr.Server] = map[string]struct{}{}
+		}
+		exact[sr.Server][uri] = struct{}{}
 		res := sr.Resource
 		res.URI = resourceaddr.Encode(sr.Server, uri)
 		resources = append(resources, mcpserver.ServerResource{
@@ -250,21 +287,13 @@ func (p *MCPProxyServer) RefreshResources() {
 		})
 	}
 
-	templates := make([]mcpserver.ServerResourceTemplate, 0, len(listedTemplates))
-	for _, st := range listedTemplates {
-		if st.Template.URITemplate == nil || st.Template.URITemplate.Template == nil {
+	templateServers := map[string]bool{}
+	templates := make([]mcpserver.ServerResourceTemplate, 0, len(tinv.Templates))
+	for i, st := range tinv.Templates {
+		if !cleanTemplate[i] || !templatesAllowed(st.Server) {
 			continue
 		}
 		raw := st.Template.URITemplate.Raw()
-		if raw == "" || resourceaddr.IsSkillTemplate(raw) || !templatesAllowed(st.Server) {
-			continue
-		}
-		if p.resourceMetadataDangerous(st.Server, raw, st.Template.Name, st.Template.Title, st.Template.Description) {
-			// Withheld: its expansions are refused even when another
-			// template of the server matches them (deny wins, FR-013).
-			withheldTemplates[st.Server] = append(withheldTemplates[st.Server], st.Template.URITemplate)
-			continue
-		}
 		if !resourceaddr.ValidTemplate(raw) {
 			p.logger.Debug("dropping upstream resource template that cannot be namespaced", zap.String("server", st.Server))
 			continue
@@ -277,22 +306,20 @@ func (p *MCPProxyServer) RefreshResources() {
 		}
 		tmpl := st.Template
 		tmpl.URITemplate = prefixed
+		templateServers[st.Server] = true
 		templates = append(templates, mcpserver.ServerResourceTemplate{
 			Template: tmpl,
 			Handler:  p.aggregatedTemplateHandler(st.Server),
 		})
 	}
 
-	// Deny wins across the swap: until the SDK registrations are replaced, a
-	// handler of the previous generation can still dispatch, so the previous
-	// denies stay in force together with the new ones; the new set alone is
-	// published once nothing of the previous generation can dispatch.
+	// The generation is published before the SDK registrations change: a
+	// handler the SDK still holds from the previous generation is checked
+	// against it when it runs (resourceAggregation.offers), so it serves
+	// nothing the new generation withholds or no longer offers.
 	agg.mu.Lock()
-	agg.withheld = unionWithheld(agg.withheld, withheld)
-	agg.withheldTemplates = unionWithheldTemplates(agg.withheldTemplates, withheldTemplates)
-	// The inventory time can only move forward with the new generation: an
-	// older catalog keeps failing the gate for it.
-	agg.inventoryAt = inventoryAt
+	agg.exact, agg.templateServers = exact, templateServers
+	agg.withheld, agg.withheldTemplates = withheld, withheldTemplates
 	agg.registered = true
 	agg.mu.Unlock()
 
@@ -300,11 +327,6 @@ func (p *MCPProxyServer) RefreshResources() {
 		srv.SetResources(resources...)
 		srv.SetResourceTemplates(templates...)
 	}
-
-	agg.mu.Lock()
-	agg.withheld = withheld
-	agg.withheldTemplates = withheldTemplates
-	agg.mu.Unlock()
 	p.logger.Info("refreshed upstream resources",
 		zap.Int("resources", len(resources)),
 		zap.Int("templates", len(templates)))
@@ -352,86 +374,27 @@ func (p *MCPProxyServer) resourceMetadataDangerous(server, uri, name, title, des
 	return true
 }
 
-// skillExclusionSource is the part of the skills catalog the exclusion needs.
-type skillExclusionSource interface {
-	SkillExclusion(serverName string) (runtime.SkillExclusionView, error)
-}
-
-// resourceSkillGate is FR-017/018 for one server: the addresses its stored
-// skill records name (excluded from the plain path), and whether the plain
-// path may serve the server at all. A server that announces the skills
-// extension is served only while its skills catalog is complete and was
-// refreshed after the resource inventory being served was read, because only
-// then do the stored records name every skill file that inventory can
-// contain. Any lookup error fails closed.
-func (p *MCPProxyServer) resourceSkillGate(server string) (map[string]struct{}, bool) {
-	var view runtime.SkillExclusionView
-	if src, ok := p.skills().(skillExclusionSource); ok && src != nil {
-		var err error
-		view, err = src.SkillExclusion(server)
-		if err != nil {
-			p.logger.Warn("could not read skill records for resource exclusion; withholding the server's resources",
-				zap.String("server", server), zap.Error(err))
-			return nil, false
-		}
-	}
-	if p.serverAnnouncesSkills(server) {
-		listedAt, ok := p.resourceAgg.listedAt(server)
-		if !view.Complete || !ok || view.RefreshedAt.Before(listedAt) {
-			return view.Addrs, false
-		}
-	}
-	return view.Addrs, true
-}
-
-// serverAnnouncesSkills reports whether a server announces the skills
-// extension. On such a server only exact listed resources are offered: a
-// template could be filled onto a skill file the catalog has not seen yet.
-func (p *MCPProxyServer) serverAnnouncesSkills(server string) bool {
-	return p.upstreamManager != nil && p.upstreamManager.ServerSupportsSkills(server)
-}
-
-// isExcludedResource is FR-017 for one original URI of a server the gate
-// admits.
-func (p *MCPProxyServer) isExcludedResource(server, uri string) bool {
-	addrs, ok := p.resourceSkillGate(server)
-	return !ok || p.excludedBy(server, addrs, uri)
-}
-
-// excludedBy reports a skill address: the skill:// namespace, an address the
-// server's stored skill records name, and, on a server that announces the
-// skills extension, any URI longer than a skill record can hold (such a
-// file would have been left out of the records).
-func (p *MCPProxyServer) excludedBy(server string, addrs map[string]struct{}, uri string) bool {
-	if resourceaddr.IsSkillAddress(uri) {
-		return true
-	}
-	if _, isSkillFile := addrs[uri]; isSkillFile {
-		return true
-	}
-	return len(uri) > skills.MaxURIBytes && p.upstreamManager != nil && p.upstreamManager.ServerSupportsSkills(server)
-}
-
 func (p *MCPProxyServer) aggregatedResourceHandler(server, uri string) mcpserver.ResourceHandlerFunc {
 	return func(ctx context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
-		return p.readAggregatedResource(ctx, server, req.Params.URI, uri)
+		return p.readAggregatedResource(ctx, server, req.Params.URI, uri, false)
 	}
 }
 
 func (p *MCPProxyServer) aggregatedTemplateHandler(server string) mcpserver.ResourceTemplateHandlerFunc {
 	return func(ctx context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
 		owner, uri, ok := resourceaddr.Decode(req.Params.URI)
-		if !ok || owner != server || p.serverAnnouncesSkills(server) {
+		if !ok || owner != server {
 			return nil, resourceNotFound(ctx, req.Params.URI)
 		}
-		return p.readAggregatedResource(ctx, server, req.Params.URI, uri)
+		return p.readAggregatedResource(ctx, server, req.Params.URI, uri, true)
 	}
 }
 
 // readAggregatedResource is the read path of every aggregated resource and
-// template (FR-015/016, FR-019–022): gate, upstream read, output policy,
+// template (FR-015/016, FR-019–022): gate, upstream read with the gate run
+// again at the send boundary, admission of the result, output policy,
 // content address rewrite, one activity row.
-func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, proxied, uri string) ([]mcp.ResourceContents, error) {
+func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, proxied, uri string, viaTemplate bool) ([]mcp.ResourceContents, error) {
 	start := time.Now()
 	sessionID := ""
 	if sess := mcpserver.ClientSessionFromContext(ctx); sess != nil {
@@ -462,15 +425,30 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	// that matches nothing, which records none either, so the activity log
 	// cannot tell a scoped caller which addresses are registered.
 	ctx, authErr := p.authorizeResourceServer(ctx, server)
-	if authErr != nil || p.isExcludedResource(server, uri) || p.resourceAgg.isWithheld(server, uri) {
+	if authErr != nil || !p.resourceAdmissible(server, uri, viaTemplate) {
 		return nil, resourceNotFound(ctx, proxied)
 	}
 
-	readCtx, cancel := context.WithTimeout(ctx, resourceReadTimeout)
+	// The same gate runs again right before the read is sent (after any wait
+	// for the SSE lock or a session re-initialize, and for a retry on a new
+	// session), so a revocation that lands meanwhile sends nothing.
+	gateCtx := ctx
+	readCtx, cancel := context.WithTimeout(core.WithResourceSendCheck(ctx, func() error {
+		if _, err := p.authorizeResourceServer(gateCtx, server); err != nil {
+			return err
+		}
+		if !p.resourceAdmissible(server, uri, viaTemplate) {
+			return errResourceDenied
+		}
+		return nil
+	}), resourceReadTimeout)
 	defer cancel()
 	result, err := p.upstreamManager.ReadResource(readCtx, server, uri)
 	if err != nil {
-		if errors.Is(err, mcp.ErrResourceNotFound) || errors.Is(err, upstream.ErrResourceServerUnavailable) {
+		if errors.Is(err, core.ErrResourceReadRefused) || errors.Is(err, upstream.ErrResourceServerUnavailable) {
+			return nil, resourceNotFound(ctx, proxied)
+		}
+		if errors.Is(err, mcp.ErrResourceNotFound) {
 			finish(storage.ActivityStatusError, "resource not found", nil)
 			return nil, resourceNotFound(ctx, proxied)
 		}
@@ -483,20 +461,31 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 		return nil, fmt.Errorf("upstream %s: %w", server, err)
 	}
 
-	result, blocked := p.applyResourceResultSanitisation(ctx, server, uri, requestID, result)
-	if blocked {
-		finish(storage.ActivityStatusBlocked, errResourceBlocked.Error(), nil)
-		return nil, errResourceBlocked
+	// Admission of the result comes before anything is derived from its
+	// content (policy, companion rows): the requested address must still be
+	// admissible now that the read is back, and every other item the
+	// upstream returned must be admissible on its own (a read may not carry
+	// a withheld or skill address along). One inadmissible item refuses the
+	// whole result.
+	if _, err := p.authorizeResourceServer(ctx, server); err != nil || !p.resourceAdmissible(server, uri, viaTemplate) {
+		finish(storage.ActivityStatusError, "resource is no longer available", nil)
+		return nil, resourceNotFound(ctx, proxied)
 	}
-
-	// Every item the upstream returned must be admissible on its own: a read
-	// may not carry a skill file or a withheld resource along as an extra
-	// item. One inadmissible item refuses the whole result.
 	for _, item := range resourceItemURIs(result) {
-		if item != uri && (p.isExcludedResource(server, item) || p.resourceAgg.isWithheld(server, item)) {
+		if item != uri && (resourceaddr.IsSkillAddress(item) || p.resourceAgg.isWithheld(server, item)) {
 			finish(storage.ActivityStatusError, "result carried an item that is not available", nil)
 			return nil, resourceNotFound(ctx, proxied)
 		}
+	}
+
+	result, blocked, err := p.applyResourceResultSanitisation(ctx, server, uri, requestID, result)
+	if err != nil {
+		finish(storage.ActivityStatusError, err.Error(), nil)
+		return nil, err
+	}
+	if blocked {
+		finish(storage.ActivityStatusBlocked, errResourceBlocked.Error(), nil)
+		return nil, errResourceBlocked
 	}
 
 	rewriteResourceContentURIs(result, server, uri, proxied)
@@ -504,29 +493,10 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	return result.Contents, nil
 }
 
-func unionWithheld(a, b map[string]map[string]struct{}) map[string]map[string]struct{} {
-	out := map[string]map[string]struct{}{}
-	for _, m := range []map[string]map[string]struct{}{a, b} {
-		for server, uris := range m {
-			if out[server] == nil {
-				out[server] = map[string]struct{}{}
-			}
-			for u := range uris {
-				out[server][u] = struct{}{}
-			}
-		}
-	}
-	return out
-}
-
-func unionWithheldTemplates(a, b map[string][]*mcp.URITemplate) map[string][]*mcp.URITemplate {
-	out := map[string][]*mcp.URITemplate{}
-	for _, m := range []map[string][]*mcp.URITemplate{a, b} {
-		for server, ts := range m {
-			out[server] = append(out[server], ts...)
-		}
-	}
-	return out
+// resourceAdmissible is the address half of the gate: not a skill address,
+// and offered by the published generation (withheld never is).
+func (p *MCPProxyServer) resourceAdmissible(server, uri string, viaTemplate bool) bool {
+	return !resourceaddr.IsSkillAddress(uri) && p.resourceAgg.offers(server, uri, viaTemplate)
 }
 
 var errResourceBlocked = errors.New("resource content blocked by output sanitisation policy")

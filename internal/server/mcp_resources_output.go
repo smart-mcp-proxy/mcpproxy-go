@@ -14,6 +14,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 )
 
 // resourceDetectorCache holds the secret detector resource reads use. It is
@@ -65,14 +66,16 @@ const resourceUncheckableReason = "resource text larger than the sensitive-data 
 // redacted, stripped and spotlighted; rewritten text blobs are encoded again.
 // Binary blobs pass unchanged.
 //
-// Returns (result, blocked). On block it records the policy decision (as the
-// companion of the resource_read row, so work-session counters do not count
-// the read) and returns (nil, true).
+// Returns (result, blocked, err). On block it records the policy decision (as
+// the companion of the resource_read row, so work-session counters do not
+// count the read) and returns (nil, true, nil). A rewrite that would grow the
+// result past maxResourceOutputBytes is refused with a
+// *core.ResourceTooLargeError before the larger result is built further.
 func (p *MCPProxyServer) applyResourceResultSanitisation(
 	ctx context.Context, server, uri, requestID string, result *mcp.ReadResourceResult,
-) (*mcp.ReadResourceResult, bool) {
+) (*mcp.ReadResourceResult, bool, error) {
 	if result == nil {
-		return result, false
+		return result, false, nil
 	}
 	var cfg *config.OutputSanitisationConfig
 	if live := p.currentConfig(); live != nil {
@@ -82,7 +85,7 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 		cfg = config.DefaultOutputSanitisationConfig()
 	}
 	if !cfg.IsBlock() && !cfg.IsRedact() && !cfg.IsStripEnabled() && !cfg.IsSpotlightEnabled() {
-		return result, false
+		return result, false, nil
 	}
 
 	var detector *security.Detector
@@ -107,7 +110,7 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 			// unchecked: refuse instead.
 			p.emitActivityCompanionDecision(ctx, server, uri, sessionID, requestID,
 				"blocked", resourceUncheckableReason, telemetry.BlockReasonOutputSanitisation)
-			return nil, true
+			return nil, true, nil
 		}
 		for _, txt := range texts {
 			if hasCriticalDetection(detector, txt) {
@@ -121,16 +124,18 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 	if d.block {
 		p.emitActivityCompanionDecision(ctx, server, uri, sessionID, requestID,
 			"blocked", d.reason, telemetry.BlockReasonOutputSanitisation)
-		return nil, true
+		return nil, true, nil
 	}
 	if !d.redact && !d.strip && !d.spotlight {
-		return result, false
+		return result, false, nil
 	}
 
 	redactedCount := 0
 	redactedCats := map[string]struct{}{}
 	strippedClasses := map[string]struct{}{}
 	stripSet := cfg.EnabledStripClasses()
+	label := spotlightLabel(uri, maxSpotlightLabelBytes)
+	labelServer := spotlightLabel(server, skillServerMax)
 	apply := func(txt string) string {
 		if d.redact && detector != nil {
 			if redacted, dets := detector.Redact(txt); len(dets) > 0 {
@@ -149,20 +154,29 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 			}
 		}
 		if d.spotlight {
-			txt = security.SpotlightUntrusted(txt, server, uri)
+			txt = security.SpotlightUntrusted(txt, labelServer, label)
 		}
 		return txt
 	}
+	// The output is measured as it is built: spotlight adds a fence per item,
+	// so a result of many small items could otherwise grow far past the
+	// response limit it was read under.
+	total := 0
 	for i, c := range result.Contents {
 		switch item := c.(type) {
 		case mcp.TextResourceContents:
 			item.Text = apply(item.Text)
 			result.Contents[i] = item
+			total += len(item.Text)
 		case mcp.BlobResourceContents:
 			if txt, ok := blobText(item); ok {
 				item.Blob = base64.StdEncoding.EncodeToString([]byte(apply(txt)))
 				result.Contents[i] = item
 			}
+			total += len(item.Blob)
+		}
+		if total > maxResourceOutputBytes {
+			return nil, false, &core.ResourceTooLargeError{URI: uri, Limit: maxResourceOutputBytes}
 		}
 	}
 	if redactedCount > 0 || len(strippedClasses) > 0 {
@@ -170,8 +184,18 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 		p.emitActivityCompanionDecision(ctx, server, uri, sessionID, requestID,
 			action, reason, telemetry.BlockReasonOutputSanitisation)
 	}
-	return result, false
+	return result, false, nil
 }
+
+// maxResourceOutputBytes bounds a result after the output policy rewrote it:
+// twice the upstream response limit, room for the fences of any reasonable
+// result.
+const maxResourceOutputBytes = 2 * core.MaxResourceResponseBytes
+
+// maxSpotlightLabelBytes bounds the provenance label spotlight repeats in
+// both fences of every item (the escaped, one-line form of the skills path,
+// spotlightLabel).
+const maxSpotlightLabelBytes = 200
 
 // resourceTexts returns the text of every text item and every blob that is
 // text, one entry per item.

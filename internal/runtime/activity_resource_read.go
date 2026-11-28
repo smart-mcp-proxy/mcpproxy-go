@@ -45,7 +45,13 @@ func resourceReadPayload(a ResourceReadActivity, attr ActivityAttribution) map[s
 	if a.Response != nil {
 		payload["content_bytes"] = a.ContentBytes
 		payload["content_count"] = int64(a.ContentCount)
-		payload["mime_types"] = append([]string(nil), a.MimeTypes...)
+		// Decoded JSON values ([]any of strings), not []string: the SSE
+		// masker walks only those, and MIME types are upstream text.
+		mimes := make([]any, 0, len(a.MimeTypes))
+		for _, m := range a.MimeTypes {
+			mimes = append(mimes, m)
+		}
+		payload["mime_types"] = mimes
 	}
 	if a.Response != nil {
 		payload["response"] = a.Response

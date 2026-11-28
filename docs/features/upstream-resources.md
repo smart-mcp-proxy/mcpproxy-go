@@ -61,9 +61,7 @@ The check runs on every read, not only on the list. A refused read gets the same
 
 ## Skills stay behind their approval
 
-Skill files ([Skills over MCP](skills.md)) are also resources on many servers. They are never listed or read through this feature: addresses in the `skill://` namespace, templates that could produce one, and every address a stored skill of the server names (approved or held) are left out. Skills reach agents only through their own approval.
-
-A server that announces the skills extension shows its other resources only while MCPProxy knows all of its skill files: [`enable_skills`](skills.md) is on, the server's skills were read without an error, and no skill was too large to record in full. Until then that server's resources are not listed or read.
+Skill files ([Skills over MCP](skills.md)) are also resources on many servers. They are never listed or read through this feature. A server that announces the skills extension contributes no resources and no templates at all, whether or not [`enable_skills`](skills.md) is on: its skills reach agents only through their own approval, and its other resources are not aggregated in this release. On every other server, addresses in the `skill://` namespace and templates that could produce one are left out.
 
 ## Checks on the content
 

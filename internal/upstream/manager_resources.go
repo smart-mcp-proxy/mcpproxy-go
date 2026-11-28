@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -45,15 +46,16 @@ type ServerResourceTemplate struct {
 	Template mcp.ResourceTemplate
 }
 
-// resourceEligibleClients returns the clients that may contribute resources
-// now: enabled, not quarantined, connected (FR-003). Sorted by name so the
-// total cap drops the same entries on every refresh.
 // eligibleClient is one server that may contribute resources now.
 type eligibleClient struct {
 	name   string
 	client *managed.Client
 }
 
+// resourceEligibleClients returns the clients that may contribute resources
+// now: enabled, not quarantined, connected and offering resources (announcing
+// the capability, not opted out, not announcing skills) (FR-003, FR-017).
+// Sorted by name so the total cap drops the same entries on every refresh.
 func (m *Manager) resourceEligibleClients() []eligibleClient {
 	m.mu.RLock()
 	out := make([]eligibleClient, 0, len(m.clients))
@@ -62,7 +64,7 @@ func (m *Manager) resourceEligibleClients() []eligibleClient {
 			continue
 		}
 		cfg := c.GetConfig()
-		if cfg == nil || !cfg.Enabled || cfg.Quarantined || !c.IsConnected() {
+		if cfg == nil || !cfg.Enabled || cfg.Quarantined || !c.SupportsResources() {
 			continue
 		}
 		out = append(out, eligibleClient{name: cfg.Name, client: c})
@@ -74,17 +76,39 @@ func (m *Manager) resourceEligibleClients() []eligibleClient {
 
 // resourceListTimeout bounds one server's listing in a refresh, so one slow
 // server cannot use up the time of the others; resourceListParallel bounds
-// how many servers are listed at once.
+// how many servers are listed at once. maxAggregatedListingBytes bounds the
+// listing metadata a refresh retains across all servers (each server's own
+// listing is bounded by core.MaxResourceListRetainedBytes).
 const (
 	resourceListTimeout  = 10 * time.Second
 	resourceListParallel = 4
 )
 
+var maxAggregatedListingBytes = 16 << 20
+
+// listOutcome is one server's listing: the items kept and whether they are
+// the server's whole listing.
+type listOutcome[T any] struct {
+	items    []T
+	complete bool
+	ok       bool // the listing succeeded (possibly incomplete)
+}
+
 // listEach calls list for every eligible server, at most resourceListParallel
-// at a time, each under its own deadline, and returns the results in server
-// name order. A server that fails or times out is logged and left out.
-func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, what string, list func(context.Context, *managed.Client) ([]T, error)) [][]T {
-	out := make([][]T, len(clients))
+// at a time, each under its own deadline. A server that fails or times out is
+// logged and left out. Each result reserves its size from the refresh-wide
+// byte budget as it arrives, and a result that does not fit is dropped then
+// (its server reported incomplete), so completed results cannot pile up past
+// the budget. listEach returns when every listing has finished or ctx is
+// done, whichever is first: a listing still running then (session recovery
+// can outlast its deadline) is abandoned and its result discarded.
+func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, what string,
+	list func(context.Context, *managed.Client) ([]T, bool, error), size func(T) int,
+) []listOutcome[T] {
+	out := make([]listOutcome[T], len(clients))
+	var mu sync.Mutex
+	closed := false
+	budget := maxAggregatedListingBytes
 	sem := make(chan struct{}, resourceListParallel)
 	var wg sync.WaitGroup
 	for i, e := range clients {
@@ -99,84 +123,131 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 			defer func() { <-sem }()
 			sctx, cancel := context.WithTimeout(ctx, resourceListTimeout)
 			defer cancel()
-			res, err := list(sctx, c)
+			items, complete, err := list(sctx, c)
 			if err != nil {
 				m.logger.Warn("Failed to list "+what+" from server", zap.String("server", name), zap.Error(err))
 				return
 			}
-			out[i] = res
+			n := 0
+			for _, it := range items {
+				n += size(it)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if closed {
+				return
+			}
+			if n > budget {
+				m.logger.Warn("aggregated upstream "+what+" exceeded the listing byte budget; server's listing dropped",
+					zap.String("server", name), zap.Int("budget_bytes", maxAggregatedListingBytes))
+				out[i] = listOutcome[T]{ok: true}
+				return
+			}
+			budget -= n
+			out[i] = listOutcome[T]{items: items, complete: complete, ok: true}
 		}(i, e.name, e.client)
 	}
-	wg.Wait()
-	return out
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	mu.Lock()
+	closed = true
+	res := append([]listOutcome[T](nil), out...)
+	mu.Unlock()
+	return res
+}
+
+// ResourceInventory is one refresh's listing of every eligible server.
+// Complete names the servers whose whole listing is in Resources (or
+// Templates): one that failed, stopped at a limit or was cut by the total
+// cap or the byte budget is absent. Listed names every server whose listing
+// succeeded, complete or not.
+type ResourceInventory struct {
+	Resources []ServerResource
+	Templates []ServerResourceTemplate
+	Complete  map[string]bool
+	Listed    map[string]bool
+}
+
+func metadataSize(v any) int {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return 0
+	}
+	return len(b)
 }
 
 // ListResources aggregates the resources of every eligible server. Entries
-// past the total cap are not kept (only counted).
-func (m *Manager) ListResources(ctx context.Context) ([]ServerResource, error) {
+// past the total cap are not kept (only counted), and their server is then
+// not complete.
+func (m *Manager) ListResources(ctx context.Context) (ResourceInventory, error) {
 	clients := m.resourceEligibleClients()
-	per := listEach(ctx, m, clients, "resources", func(c context.Context, mc *managed.Client) ([]mcp.Resource, error) {
+	per := listEach(ctx, m, clients, "resources", func(c context.Context, mc *managed.Client) ([]mcp.Resource, bool, error) {
 		return mc.ListResources(c)
-	})
-	var all []ServerResource
+	}, func(r mcp.Resource) int { return metadataSize(r) })
+	inv := ResourceInventory{Complete: map[string]bool{}, Listed: map[string]bool{}}
 	dropped := 0
-	for i, res := range per {
-		for _, r := range res {
-			if len(all) >= maxAggregatedResources {
+	for i, o := range per {
+		if !o.ok {
+			continue
+		}
+		name := clients[i].name
+		inv.Listed[name] = true
+		complete := o.complete
+		for _, r := range o.items {
+			if len(inv.Resources) >= maxAggregatedResources {
 				dropped++
+				complete = false
 				continue
 			}
-			all = append(all, ServerResource{Server: clients[i].name, Resource: r})
+			inv.Resources = append(inv.Resources, ServerResource{Server: name, Resource: r})
+		}
+		if complete {
+			inv.Complete[name] = true
 		}
 	}
 	if dropped > 0 {
 		m.logger.Warn("aggregated upstream resource count exceeded cap; extra resources dropped",
 			zap.Int("cap", maxAggregatedResources), zap.Int("dropped", dropped))
 	}
-	return all, nil
+	return inv, nil
 }
 
 // ListResourceTemplates aggregates the templates of every eligible server.
-func (m *Manager) ListResourceTemplates(ctx context.Context) ([]ServerResourceTemplate, error) {
+func (m *Manager) ListResourceTemplates(ctx context.Context) (ResourceInventory, error) {
 	clients := m.resourceEligibleClients()
-	per := listEach(ctx, m, clients, "resource templates", func(c context.Context, mc *managed.Client) ([]mcp.ResourceTemplate, error) {
+	per := listEach(ctx, m, clients, "resource templates", func(c context.Context, mc *managed.Client) ([]mcp.ResourceTemplate, bool, error) {
 		return mc.ListResourceTemplates(c)
-	})
-	var all []ServerResourceTemplate
+	}, func(t mcp.ResourceTemplate) int { return metadataSize(t) })
+	inv := ResourceInventory{Complete: map[string]bool{}, Listed: map[string]bool{}}
 	dropped := 0
-	for i, res := range per {
-		for _, r := range res {
-			if len(all) >= maxAggregatedResourceTemplates {
+	for i, o := range per {
+		if !o.ok {
+			continue
+		}
+		name := clients[i].name
+		inv.Listed[name] = true
+		complete := o.complete
+		for _, t := range o.items {
+			if len(inv.Templates) >= maxAggregatedResourceTemplates {
 				dropped++
+				complete = false
 				continue
 			}
-			all = append(all, ServerResourceTemplate{Server: clients[i].name, Template: r})
+			inv.Templates = append(inv.Templates, ServerResourceTemplate{Server: name, Template: t})
+		}
+		if complete {
+			inv.Complete[name] = true
 		}
 	}
 	if dropped > 0 {
 		m.logger.Warn("aggregated upstream resource template count exceeded cap; extra templates dropped",
 			zap.Int("cap", maxAggregatedResourceTemplates), zap.Int("dropped", dropped))
 	}
-	return all, nil
-}
-
-// ServerConnectionEpoch returns the connection epoch of the named server's
-// client, and false when the server is unknown or not connected.
-func (m *Manager) ServerConnectionEpoch(serverName string) (int64, bool) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	for _, c := range m.clients {
-		if c == nil {
-			continue
-		}
-		if cfg := c.GetConfig(); cfg != nil && cfg.Name == serverName {
-			if !c.IsConnected() {
-				return 0, false
-			}
-			return c.ConnectionEpoch(), true
-		}
-	}
-	return 0, false
+	return inv, nil
 }
 
 // ServerOffersResources reports whether the named server is enabled, not
@@ -221,7 +292,7 @@ func (m *Manager) resourceClient(serverName string) (*managed.Client, error) {
 // ReadResource reads uri from the named server. The server must exist, be
 // enabled, not quarantined, not opted out and connected; a disconnected
 // server is not reconnected for a resource read, because its announced
-// capabilities (which the skills gate depends on) are unknown until it is.
+// capabilities (a skills server is never read) are unknown until it is.
 // Every such refusal wraps ErrResourceServerUnavailable.
 func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (*mcp.ReadResourceResult, error) {
 	target, err := m.resourceClient(serverName)

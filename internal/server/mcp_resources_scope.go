@@ -76,14 +76,14 @@ func (p *MCPProxyServer) resourceServerAllowed(ctx context.Context, list bool) (
 }
 
 // resourceServerLive re-reads everything that makes a server eligible
-// (FR-003, FR-015): from the live configuration the feature switch and the
-// server being configured, enabled, not quarantined and not excluded with
-// expose_resources:false; from the upstream manager the server being
-// connected and announcing resources; and the skills gate
-// (resourceSkillGate). It runs on every list and every read, so a
-// registration that a refresh has not yet replaced never outlives the
-// decision. A disconnected server is not eligible: its announced
-// capabilities, which the skills gate depends on, are unknown.
+// (FR-003, FR-015, FR-017): from the live configuration the feature switch
+// and the server being configured, enabled, not quarantined and not excluded
+// with expose_resources:false; from the upstream manager the server being
+// connected, announcing resources and not announcing the skills extension
+// (ServerOffersResources). It runs on every list, every read and again at
+// the read's send boundary, so a registration that a refresh has not yet
+// replaced never outlives the decision. A disconnected server is not
+// eligible: its announced capabilities are unknown.
 func (p *MCPProxyServer) resourceServerLive(server string) bool {
 	cfg := p.currentConfig()
 	if cfg == nil || !cfg.AggregateUpstreamResources || p.upstreamManager == nil {
@@ -99,43 +99,29 @@ func (p *MCPProxyServer) resourceServerLive(server string) bool {
 	if sc == nil || !sc.Enabled || sc.Quarantined || (sc.ExposeResources != nil && !*sc.ExposeResources) {
 		return false
 	}
-	if !p.upstreamManager.ServerOffersResources(server) {
-		return false
-	}
-	_, ok := p.resourceSkillGate(server)
-	return ok
+	return p.upstreamManager.ServerOffersResources(server)
 }
 
 // filterResourcesForCaller keeps the resources of servers the caller may
-// reach. An entry whose address does not decode has no owner to authorize
-// against and is dropped for every caller (fail closed).
+// reach that the published generation still offers (a withheld address is
+// never listed, even when a clean duplicate of it was registered). An entry
+// whose address does not decode has no owner to authorize against and is
+// dropped for every caller (fail closed).
 func (p *MCPProxyServer) filterResourcesForCaller(ctx context.Context, in []mcp.Resource) []mcp.Resource {
 	_, allowed := p.resourceServerAllowed(ctx, true)
-	// One decision per server per request: reach, live eligibility and the
-	// skill addresses the server's records name right now.
-	type decision struct {
-		ok    bool
-		addrs map[string]struct{}
-	}
-	decided := map[string]decision{}
+	decided := map[string]bool{} // one reach decision per server per request
 	out := make([]mcp.Resource, 0, len(in))
 	for _, r := range in {
 		server, uri, ok := resourceaddr.Decode(r.URI)
 		if !ok {
 			continue
 		}
-		dec, seen := decided[server]
+		allow, seen := decided[server]
 		if !seen {
-			dec.ok = allowed(server)
-			if dec.ok {
-				dec.addrs, dec.ok = p.resourceSkillGate(server)
-			}
-			decided[server] = dec
+			allow = allowed(server)
+			decided[server] = allow
 		}
-		if !dec.ok {
-			continue
-		}
-		if p.excludedBy(server, dec.addrs, uri) {
+		if !allow || !p.resourceAdmissible(server, uri, false) {
 			continue
 		}
 		out = append(out, r)
@@ -159,9 +145,10 @@ func (p *MCPProxyServer) filterResourceTemplatesForCaller(ctx context.Context, i
 		}
 		allow, seen := decided[server]
 		if !seen {
-			// No templates for a server that announces the skills extension
-			// (resourceSkillGate).
-			allow = allowed(server) && !p.serverAnnouncesSkills(server)
+			p.resourceAgg.mu.RLock()
+			published := p.resourceAgg.templateServers[server]
+			p.resourceAgg.mu.RUnlock()
+			allow = published && allowed(server)
 			decided[server] = allow
 		}
 		if !allow {

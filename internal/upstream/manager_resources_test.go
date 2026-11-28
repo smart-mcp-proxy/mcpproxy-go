@@ -57,18 +57,19 @@ func TestManager_ListResources_AggregatesEligibleServers(t *testing.T) {
 	// A disabled server is never connected; give it a config only.
 	require.NoError(t, m.AddServerConfig("d", &config.ServerConfig{Name: "off", Enabled: false, Protocol: "stdio", Command: "true"}))
 
-	res, err := m.ListResources(context.Background())
+	inv, err := m.ListResources(context.Background())
 	require.NoError(t, err)
 	byServer := map[string]int{}
-	for _, r := range res {
+	for _, r := range inv.Resources {
 		byServer[r.Server]++
 	}
 	assert.Equal(t, map[string]int{"alpha": 2, "beta": 2}, byServer)
+	assert.Equal(t, map[string]bool{"alpha": true, "beta": true}, inv.Complete)
 
-	tmpl, err := m.ListResourceTemplates(context.Background())
+	tinv, err := m.ListResourceTemplates(context.Background())
 	require.NoError(t, err)
-	assert.Len(t, tmpl, 2)
-	for _, tt := range tmpl {
+	assert.Len(t, tinv.Templates, 2)
+	for _, tt := range tinv.Templates {
 		assert.Equal(t, "file:///{name}", tt.Template.URITemplate.Raw())
 	}
 }
@@ -80,9 +81,27 @@ func TestManager_ListResources_TotalCap(t *testing.T) {
 	t.Cleanup(func() { maxAggregatedResources = old })
 	addConnectedResourceServer(t, m, "a", &config.ServerConfig{Name: "alpha", Enabled: true}, 2)
 	addConnectedResourceServer(t, m, "b", &config.ServerConfig{Name: "beta", Enabled: true}, 2)
-	res, err := m.ListResources(context.Background())
+	inv, err := m.ListResources(context.Background())
 	require.NoError(t, err)
-	assert.Len(t, res, 3)
+	assert.Len(t, inv.Resources, 3)
+	// alpha fits whole; beta was cut, so it is not complete.
+	assert.Equal(t, map[string]bool{"alpha": true}, inv.Complete)
+	assert.True(t, inv.Listed["beta"])
+}
+
+// The refresh-wide byte budget drops a server's whole listing when it does
+// not fit, and reports that server incomplete.
+func TestManager_ListResources_ByteBudget(t *testing.T) {
+	m := newTestManager(t)
+	old := maxAggregatedListingBytes
+	maxAggregatedListingBytes = 1
+	t.Cleanup(func() { maxAggregatedListingBytes = old })
+	addConnectedResourceServer(t, m, "a", &config.ServerConfig{Name: "alpha", Enabled: true}, 2)
+	inv, err := m.ListResources(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, inv.Resources)
+	assert.Empty(t, inv.Complete)
+	assert.True(t, inv.Listed["alpha"])
 }
 
 func TestManager_ReadResource(t *testing.T) {

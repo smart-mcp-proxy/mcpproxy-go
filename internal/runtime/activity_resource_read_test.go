@@ -31,6 +31,8 @@ func TestHandleResourceRead_PersistsActivityRecord(t *testing.T) {
 		MimeTypes:    []string{"text/markdown"},
 		Response:     map[string]any{"contents": []any{map[string]any{"text": "hello world"}}},
 	}, ActivityAttribution{Profile: "work"})
+	_, decoded := payload["mime_types"].([]any)
+	assert.True(t, decoded, "the event carries decoded JSON values the SSE masker walks: %T", payload["mime_types"])
 	svc.handleEvent(Event{Type: EventTypeActivityResourceRead, Timestamp: time.Now().UTC(), Payload: payload})
 
 	records, _, err := store.ListActivities(storage.DefaultActivityFilter())

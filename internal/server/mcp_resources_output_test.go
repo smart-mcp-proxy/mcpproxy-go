@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 )
 
 func resourceResult(items ...mcp.ResourceContents) *mcp.ReadResourceResult {
@@ -26,7 +28,7 @@ func TestApplyResourceResultSanitisation(t *testing.T) {
 	t.Run("default config is inert", func(t *testing.T) {
 		p := newSanProxy(t, config.DefaultOutputSanitisationConfig(), false)
 		in := resourceResult(mcp.TextResourceContents{URI: "x://a", Text: "k " + awsKeyFixture})
-		got, blocked := p.applyResourceResultSanitisation(context.Background(), "srv", "x://a", "r", in)
+		got, blocked, _ := p.applyResourceResultSanitisation(context.Background(), "srv", "x://a", "r", in)
 		require.False(t, blocked)
 		assert.Equal(t, "k "+awsKeyFixture, got.Contents[0].(mcp.TextResourceContents).Text)
 	})
@@ -37,7 +39,7 @@ func TestApplyResourceResultSanitisation(t *testing.T) {
 		binary := mcp.BlobResourceContents{URI: "x://c", MIMEType: "text/plain",
 			Blob: base64.StdEncoding.EncodeToString([]byte{0xff, 0x00, 'A', 'K', 'I', 'A'})}
 		in := resourceResult(mcp.TextResourceContents{URI: "x://a", Text: "key " + awsKeyFixture + " ok"}, textBlob, binary)
-		got, blocked := p.applyResourceResultSanitisation(context.Background(), "srv", "x://a", "r", in)
+		got, blocked, _ := p.applyResourceResultSanitisation(context.Background(), "srv", "x://a", "r", in)
 		require.False(t, blocked)
 		assert.NotContains(t, got.Contents[0].(mcp.TextResourceContents).Text, awsKeyFixture)
 		decoded, err := base64.StdEncoding.DecodeString(got.Contents[1].(mcp.BlobResourceContents).Blob)
@@ -48,7 +50,7 @@ func TestApplyResourceResultSanitisation(t *testing.T) {
 
 	t.Run("block on critical text", func(t *testing.T) {
 		p := newSanProxy(t, promptBlockCfg(), true)
-		got, blocked := p.applyResourceResultSanitisation(context.Background(), "srv", "x://a", "r",
+		got, blocked, _ := p.applyResourceResultSanitisation(context.Background(), "srv", "x://a", "r",
 			resourceResult(mcp.TextResourceContents{URI: "x://a", Text: "leak " + awsKeyFixture}))
 		assert.True(t, blocked)
 		assert.Nil(t, got)
@@ -56,15 +58,37 @@ func TestApplyResourceResultSanitisation(t *testing.T) {
 
 	t.Run("block on critical textual blob", func(t *testing.T) {
 		p := newSanProxy(t, promptBlockCfg(), true)
-		_, blocked := p.applyResourceResultSanitisation(context.Background(), "srv", "x://b", "r",
+		_, blocked, _ := p.applyResourceResultSanitisation(context.Background(), "srv", "x://b", "r",
 			resourceResult(blob("application/json; charset=utf-8", `{"k":"`+awsKeyFixture+`"}`)))
 		assert.True(t, blocked)
 	})
 
 	t.Run("mislabelled text blob is checked for block", func(t *testing.T) {
 		p := newSanProxy(t, promptBlockCfg(), true)
-		_, blocked := p.applyResourceResultSanitisation(context.Background(), "srv", "x://b", "r",
+		_, blocked, _ := p.applyResourceResultSanitisation(context.Background(), "srv", "x://b", "r",
 			resourceResult(blob("image/png", awsKeyFixture)))
 		assert.True(t, blocked)
+	})
+
+	t.Run("spotlight label is bounded and the output is capped", func(t *testing.T) {
+		c := config.DefaultOutputSanitisationConfig()
+		c.SpotlightUntrusted = true
+		p := newSanProxy(t, c, false)
+		long := "x://" + strings.Repeat("u", 4096)
+		got, blocked, err := p.applyResourceResultSanitisation(context.Background(), "srv", long, "r",
+			resourceResult(mcp.TextResourceContents{URI: long, Text: "hello"}))
+		require.NoError(t, err)
+		require.False(t, blocked)
+		assert.Less(t, len(got.Contents[0].(mcp.TextResourceContents).Text), 1024,
+			"the URI is not repeated whole in the fences")
+
+		items := make([]mcp.ResourceContents, 0, 40000)
+		for i := 0; i < 40000; i++ {
+			items = append(items, mcp.TextResourceContents{URI: "x://a", Text: strings.Repeat("t", 400)})
+		}
+		_, _, err = p.applyResourceResultSanitisation(context.Background(), "srv", "x://"+strings.Repeat("u", 300), "r",
+			resourceResult(items...))
+		var tooLarge *core.ResourceTooLargeError
+		require.ErrorAs(t, err, &tooLarge, "fences may not grow a result past the output cap")
 	})
 }
