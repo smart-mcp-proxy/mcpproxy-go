@@ -123,3 +123,35 @@ func TestCallback_ArmUnknownStateRefused(t *testing.T) {
 	t.Cleanup(func() { _ = manager.StopCallbackServer(serverName) })
 	assert.False(t, cs.ArmIssuerCheck("nope", IssuerExpectation{Expected: ExpectedIssuer{Issuer: "https://a", Source: IssuerSourceDiscovered}}))
 }
+
+// A state reserved before its authorization URL exists keeps the listener
+// from being replaced by another flow's binding (review round 17), yet it
+// is not a waiter: a callback for it is refused as unknown until
+// RegisterArmedState completes it with the issuer check.
+func TestCallback_ReservedStateKeepsListenerButTakesNoCallback(t *testing.T) {
+	logger, _ := observedLogger(t)
+	serverName := "iss-reserved-state"
+	stopCallbackServer(t, serverName)
+	mgr := GetGlobalCallbackManager()
+
+	first, err := mgr.StartCallbackServerOnHost(serverName, CallbackBinding{Logger: logger})
+	require.NoError(t, err)
+	first.ReserveState("reserved-1")
+	require.False(t, first.HasState("reserved-1"), "a reservation is not a waiter")
+
+	other := reserveLoopbackPort(t)
+	require.NotEqual(t, first.Port, other)
+	second, err := mgr.StartCallbackServerOnHost(serverName, CallbackBinding{Port: other, Logger: logger})
+	require.NoError(t, err)
+	assert.Same(t, first, second, "a reserved state keeps the listener")
+
+	resp, err := http.Get(fmt.Sprintf("http://%s:%d%s?code=c&state=reserved-1", first.BindHost, first.Port, first.Path)) //nolint:gosec // loopback test listener
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "no callback reaches a reserved, unarmed state")
+
+	ch := first.RegisterArmedState("reserved-1", IssuerExpectation{Expected: ExpectedIssuer{Issuer: "https://a.example", Source: IssuerSourceDiscovered}})
+	require.NotNil(t, ch)
+	first.UnregisterState("reserved-1")
+	assert.Zero(t, first.waiterCount(), "unregister releases both the waiter and the reservation")
+}

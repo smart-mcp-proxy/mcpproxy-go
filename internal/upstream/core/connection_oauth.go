@@ -1124,6 +1124,9 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 	// The waiter itself is registered together with its issuer expectation,
 	// once the authorization URL exists (armIssuerCheck below): a waiter
 	// that exists unarmed could take a callback without the issuer check.
+	// Until then the state is reserved, so another flow cannot replace this
+	// listener while the URL is being built.
+	callbackServer.ReserveState(state)
 	defer callbackServer.UnregisterState(state)
 
 	// Check if OAuth credentials are available (either from config or persisted DCR)
@@ -1497,6 +1500,9 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 	// The waiter itself is registered together with its issuer expectation,
 	// once the authorization URL exists (armIssuerCheck below): a waiter
 	// that exists unarmed could take a callback without the issuer check.
+	// Until then the state is reserved, so another flow cannot replace this
+	// listener while the URL is being built.
+	callbackServer.ReserveState(state)
 	defer callbackServer.UnregisterState(state)
 
 	// Check for existing credentials or attempt DCR

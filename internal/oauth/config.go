@@ -169,6 +169,12 @@ type CallbackServer struct {
 	// state (Spec 135 FR-002/FR-003). Protected by waitersMu; an entry lives
 	// exactly as long as the state's waiter.
 	issuerChecks map[string]IssuerExpectation
+	// reserved holds states a flow has claimed before its authorization URL
+	// (and so its issuer check) exists. A reserved state keeps the listener
+	// in use (waiterCount) but cannot take a callback: no URL carrying it
+	// has left the flow yet. RegisterArmedState turns it into a waiter.
+	// Protected by waitersMu.
+	reserved map[string]struct{}
 	// invalidated maps a state whose flow gave up (its instance was retired
 	// while it waited, GH #1722) to the reason, so the callback that arrives
 	// later can say why the login was invalidated. Protected by waitersMu;
@@ -1866,11 +1872,30 @@ func (c *CallbackServer) UnregisterState(state string) {
 	c.waitersMu.Lock()
 	defer c.waitersMu.Unlock()
 
+	delete(c.reserved, state)
 	if _, exists := c.waiters[state]; exists {
 		delete(c.waiters, state)
 		delete(c.issuerChecks, state)
 		c.logger.Debug("Unregistered OAuth callback waiter", zap.String("state", StateFingerprint(state)))
 	}
+}
+
+// ReserveState claims state for the flow that minted it before its
+// authorization URL exists (Spec 135 FR-002). The reservation keeps this
+// listener from being replaced by another flow's binding in that window
+// (waiterCount counts it), but it is not a waiter: a callback for a reserved
+// state is refused as unknown, because no issuer check exists for it yet.
+// RegisterArmedState completes it; UnregisterState releases it.
+func (c *CallbackServer) ReserveState(state string) {
+	c.waitersMu.Lock()
+	defer c.waitersMu.Unlock()
+	if _, exists := c.waiters[state]; exists {
+		return
+	}
+	if c.reserved == nil {
+		c.reserved = make(map[string]struct{})
+	}
+	c.reserved[state] = struct{}{}
 }
 
 // RegisterArmedState registers the waiter for state and records its issuer
@@ -1885,6 +1910,7 @@ func (c *CallbackServer) RegisterArmedState(state string, e IssuerExpectation) <
 		ch = make(chan CallbackResult, 1)
 		c.waiters[state] = ch
 	}
+	delete(c.reserved, state)
 	if c.issuerChecks == nil {
 		c.issuerChecks = make(map[string]IssuerExpectation)
 	}
@@ -1955,7 +1981,7 @@ func (c *CallbackServer) invalidationReason(state string) string {
 func (c *CallbackServer) waiterCount() int {
 	c.waitersMu.Lock()
 	defer c.waitersMu.Unlock()
-	return len(c.waiters)
+	return len(c.waiters) + len(c.reserved)
 }
 
 // HasState reports whether a flow is currently waiting for this state.
@@ -2013,6 +2039,7 @@ func (c *CallbackServer) dropAllWaiters() int {
 	dropped := len(c.waiters)
 	c.waiters = make(map[string]chan CallbackResult)
 	c.issuerChecks = nil
+	c.reserved = nil
 	return dropped
 }
 
