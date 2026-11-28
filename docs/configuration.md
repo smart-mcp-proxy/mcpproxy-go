@@ -766,8 +766,9 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   was removed or reconfigured meanwhile; `cancelled` when the request's
   deadline passed before the answer could be stored, which is the flight's
   30 seconds, or 10 seconds for the first attempt with `refresh_replay_enabled`
-  (only refreshes through the provider-registered client can end this way; a
-  client registered on the fly stores an answer that arrives late);
+  (only a refresh sent by the connection's OAuth handler can end this way; a
+  refresh that uses the client registration stored with the token, as after a
+  restart, stores an answer that arrives late);
   `failed` when the database write failed), the `flight` and `trigger` (`0` and
   `none` for a sign-in) and `refresh_token_changed` (only on `saved`: the stored
   refresh token was replaced by a different, non-empty one, i.e. the provider
