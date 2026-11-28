@@ -29,7 +29,7 @@ Errors on read (client-visible):
 
 | Case | Code (2025-11-25 era) | Code (2026-07-28 era) | Message |
 |------|------|------|---------|
-| unknown, malformed, unreachable, quarantined, disabled, excluded, withheld | `-32002` | `-32602` | `handler not found for resource URI '<address>': resource not found` |
+| unknown, malformed, unreachable, quarantined, disabled, opted out, disconnected, excluded, withheld; the upstream answers "not found"; a returned item is excluded or withheld | `-32002` | `-32602` | `handler not found for resource URI '<address>': resource not found` |
 | response over cap | `-32603` | `-32603` | `resource response exceeds the 8 MiB limit` |
-| blocked by output policy | `-32603` | `-32603` | `resource content blocked by output sanitisation policy` |
-| upstream error | `-32603` | `-32603` | `upstream <server>: <error>` |
+| blocked by output policy (including text over the scan limit) | `-32603` | `-32603` | `resource content blocked by output sanitisation policy` |
+| other upstream or transport error | `-32603` | `-32603` | `upstream <server>: <error>` |
