@@ -5,6 +5,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -28,13 +29,15 @@ type ResourceReadActivity struct {
 // resourceReadPayload is the event payload of one resource read.
 func resourceReadPayload(a ResourceReadActivity, attr ActivityAttribution) map[string]any {
 	payload := map[string]any{
-		"server_name":   a.ServerName,
-		"uri":           a.URI,
-		"proxied_uri":   a.ProxiedURI,
-		"session_id":    a.SessionID,
-		"request_id":    a.RequestID,
-		"status":        a.Status,
-		"error_message": a.ErrorMessage,
+		"server_name": a.ServerName,
+		"uri":         a.URI,
+		"proxied_uri": a.ProxiedURI,
+		"session_id":  a.SessionID,
+		"request_id":  a.RequestID,
+		"status":      a.Status,
+		// The upstream's error text can echo request material: scrub it like
+		// every other upstream text that reaches a payload.
+		"error_message": oauth.ScrubUpstreamText(a.ErrorMessage),
 		"duration_ms":   a.DurationMs,
 		"content_bytes": a.ContentBytes,
 		"content_count": int64(a.ContentCount),
