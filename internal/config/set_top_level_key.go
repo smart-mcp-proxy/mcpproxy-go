@@ -24,7 +24,7 @@ func SetTopLevelBoolInFile(path, key string, value bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to read config file: %w", err)
 	}
-	keys, values, err := topLevelMembers(data)
+	keys, rawKeys, values, err := topLevelMembers(data)
 	if err != nil {
 		return err
 	}
@@ -37,7 +37,12 @@ func SetTopLevelBoolInFile(path, key string, value bool) error {
 		}
 	}
 	if !found {
+		name, err := json.Marshal(key)
+		if err != nil {
+			return err
+		}
 		keys = append(keys, key)
+		rawKeys = append(rawKeys, name)
 		values = append(values, encoded)
 	}
 
@@ -47,10 +52,7 @@ func SetTopLevelBoolInFile(path, key string, value bool) error {
 		if i > 0 {
 			out.WriteString(",")
 		}
-		name, err := json.Marshal(k)
-		if err != nil {
-			return err
-		}
+		name := rawKeys[i] // the key as written in the file
 		var v bytes.Buffer
 		if err := json.Indent(&v, values[i], "  ", "  "); err != nil {
 			return fmt.Errorf("failed to format config value %q: %w", k, err)
@@ -72,37 +74,49 @@ func SetTopLevelBoolInFile(path, key string, value bool) error {
 	return nil
 }
 
-// topLevelMembers returns the members of a JSON object in file order, each
-// value as its raw text.
-func topLevelMembers(data []byte) ([]string, []json.RawMessage, error) {
+// topLevelMembers returns the members of the JSON object data holds, in file
+// order: each key decoded and as its raw text, and each value as its raw
+// text. Anything but one valid JSON object followed by white space is an
+// error, as it is for the config file loader, so a file the loader rejects is
+// never rewritten into one it accepts.
+func topLevelMembers(data []byte) (keys []string, rawKeys, values []json.RawMessage, err error) {
+	fail := func(err error) ([]string, []json.RawMessage, []json.RawMessage, error) {
+		return nil, nil, nil, fmt.Errorf("failed to parse config file: %w", err)
+	}
+	if !json.Valid(data) {
+		return fail(fmt.Errorf("not valid JSON"))
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	tok, err := dec.Token()
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to parse config file: %w", err)
+		return fail(err)
 	}
 	if d, ok := tok.(json.Delim); !ok || d != '{' {
-		return nil, nil, fmt.Errorf("failed to parse config file: not a JSON object")
+		return fail(fmt.Errorf("not a JSON object"))
 	}
-	var keys []string
-	var values []json.RawMessage
 	for dec.More() {
+		start := dec.InputOffset()
 		tok, err := dec.Token()
 		if err != nil {
-			return nil, nil, fmt.Errorf("failed to parse config file: %w", err)
+			return fail(err)
 		}
 		k, ok := tok.(string)
 		if !ok {
-			return nil, nil, fmt.Errorf("failed to parse config file: object key expected")
+			return fail(fmt.Errorf("object key expected"))
 		}
+		// Between the previous value and the end of this key: white space,
+		// the comma, white space, then the key string as written.
+		raw := bytes.TrimLeft(data[start:dec.InputOffset()], " \t\r\n,")
 		var v json.RawMessage
 		if err := dec.Decode(&v); err != nil {
-			return nil, nil, fmt.Errorf("failed to parse config file: %w", err)
+			return fail(err)
 		}
 		keys = append(keys, k)
+		rawKeys = append(rawKeys, append(json.RawMessage(nil), raw...))
 		values = append(values, v)
 	}
 	if _, err := dec.Token(); err != nil {
-		return nil, nil, fmt.Errorf("failed to parse config file: %w", err)
+		return fail(err)
 	}
-	return keys, values, nil
+	return keys, rawKeys, values, nil
 }

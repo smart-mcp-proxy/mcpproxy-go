@@ -31,7 +31,9 @@ const skillsDefaultMigrationAction = "skills_default_migration"
 // (the Spec 080 shutdown marker, armed by every runtime.New since v0.47.0 and
 // by nothing else). Without that evidence the install is new: only the marker
 // is written, so a false written before the first start (even when an offline
-// command already wrote to config.db) stays.
+// command already wrote to config.db) stays. Accepted gap: an install whose
+// only core runs predate v0.47 and whose false was written by a v0.74/v0.75
+// CLI command counts as new and keeps that false.
 //
 //   - Marker present: nothing.
 //   - New install, or enable_skills on (or omitted): set the marker.
@@ -44,7 +46,13 @@ const skillsDefaultMigrationAction = "skills_default_migration"
 // file at true and the next start only records the marker. A failed write
 // keeps skills on in memory for this run, logs an ERROR saying the file was
 // not updated, and still writes the marker: the migration is not retried, so
-// it can never override a false the operator sets later.
+// it can never override a false the operator sets later. Intended: if a later
+// save of the configuration succeeds during that run (any setting change), it
+// writes the in-memory enable_skills: true, which then stays.
+//
+// The write uses the shared atomic config writer and its file-mode policy,
+// like every config save: a symlinked config file is replaced by a regular
+// file, and the file gets mode 0600 (0640 kept) owned by the core's user.
 func migrateSkillsDefaultOnce(sm *storage.Manager, cfg *config.Config, cfgPath string, coreRanBefore bool, logger *zap.Logger) {
 	if sm == nil || cfg == nil {
 		return

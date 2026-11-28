@@ -32,15 +32,30 @@ func TestApplyDocumentDefaultTrueBools_MatchesFileLoad(t *testing.T) {
 
 			got := &Config{} // what the apply path decodes into
 			_ = json.Unmarshal([]byte(tc.doc), got)
-			require.NoError(t, ApplyDocumentDefaultTrueBools([]byte(tc.doc), got))
+			ApplyDocumentDefaultTrueBools([]byte(tc.doc), got)
 			assert.Equal(t, want.EnablePrompts, got.EnablePrompts, "enable_prompts")
 			assert.Equal(t, want.EnableSkills, got.EnableSkills, "enable_skills")
 		})
 	}
 
-	t.Run("not an object", func(t *testing.T) {
-		got := &Config{EnableSkills: false}
-		assert.Error(t, ApplyDocumentDefaultTrueBools([]byte(`[1,2]`), got))
-		assert.False(t, got.EnableSkills, "left unchanged")
+	// Never a new error, and anything the helper cannot read leaves the two
+	// fields as the primary decode set them.
+	for _, tc := range []struct{ name, doc string }{
+		{"not an object", `[1,2]`},
+		{"top-level null", `null`},
+		{"wrong type first, valid duplicate later", `{"enable_skills":"yes","enable_skills":true}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := &Config{EnablePrompts: false, EnableSkills: false}
+			ApplyDocumentDefaultTrueBools([]byte(tc.doc), got)
+			assert.False(t, got.EnablePrompts, "left unchanged")
+			assert.False(t, got.EnableSkills, "left unchanged")
+		})
+	}
+	t.Run("only the first JSON value is read", func(t *testing.T) {
+		got := &Config{}
+		ApplyDocumentDefaultTrueBools([]byte(`{"enable_skills":false} {"enable_skills":true}`), got)
+		assert.False(t, got.EnableSkills)
+		assert.True(t, got.EnablePrompts)
 	})
 }

@@ -6188,9 +6188,7 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		// enable_prompts / enable_skills read as a config file with these
 		// bytes would: a missing or null key is on (the default).
-		if err := config.ApplyDocumentDefaultTrueBools(body, resolved); err != nil {
-			return &configMutationRefusal{status: http.StatusBadRequest, msg: "Invalid JSON payload"}
-		}
+		config.ApplyDocumentDefaultTrueBools(body, resolved)
 		if err := refuseLockedTelemetryChange(stored, resolved); err != nil {
 			return err
 		}

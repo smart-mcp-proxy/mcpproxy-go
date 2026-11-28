@@ -4031,26 +4031,30 @@ func (c *Config) clientFeaturesErrors() []ValidationError {
 }
 
 // ApplyDocumentDefaultTrueBools sets the top-level plain bools that default to
-// true (enable_prompts, enable_skills) on cfg to what decoding raw, a submitted
-// whole configuration document, over DefaultConfig gives: the same answer a
-// config file with those bytes loads to. A missing key and a JSON null keep
-// the default (true); keys match case-insensitively and the last duplicate
-// wins, exactly as encoding/json decodes them; a nested object's key of the
-// same name is not the top-level setting. A document that is not a JSON
-// object leaves cfg unchanged and returns the decode error.
-func ApplyDocumentDefaultTrueBools(raw []byte, cfg *Config) error {
+// true (enable_prompts, enable_skills) on cfg to what decoding the first JSON
+// value of raw, a submitted whole configuration document, over DefaultConfig
+// gives: the same answer a config file holding that object loads to. A missing
+// key and a JSON null keep the default (true); keys match case-insensitively
+// and the last duplicate wins, exactly as encoding/json decodes them; a nested
+// object's key of the same name is not the top-level setting. It never fails
+// a request: when the first value is not an object, or cannot be decoded into
+// the two fields, cfg is left exactly as the caller's own decode set it.
+func ApplyDocumentDefaultTrueBools(raw []byte, cfg *Config) {
 	if cfg == nil {
-		return nil
+		return
+	}
+	trimmed := bytes.TrimLeft(raw, " \t\r\n")
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return
 	}
 	defaults := DefaultConfig()
 	v := struct {
 		EnablePrompts bool `json:"enable_prompts"`
 		EnableSkills  bool `json:"enable_skills"`
 	}{EnablePrompts: defaults.EnablePrompts, EnableSkills: defaults.EnableSkills}
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return err
+	if err := json.NewDecoder(bytes.NewReader(trimmed)).Decode(&v); err != nil {
+		return
 	}
 	cfg.EnablePrompts = v.EnablePrompts
 	cfg.EnableSkills = v.EnableSkills
-	return nil
 }
