@@ -357,6 +357,16 @@ func TestRegistry_RateLimit(t *testing.T) {
 	}
 	assert.Equal(t, 10, delivered)
 
+	// Ten refills of a tenth of a token make one, exactly.
+	delivered = 0
+	for i := 0; i < 100; i++ {
+		now = now.Add(10 * time.Millisecond)
+		if r.Dispatch(logNote("info", "x")) > 0 {
+			delivered++
+		}
+	}
+	assert.Equal(t, RatePerSecond, delivered, "every 10 ms for a second")
+
 	// A long idle refills only the burst.
 	now = now.Add(time.Minute)
 	delivered = 0

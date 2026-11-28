@@ -2,6 +2,10 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -88,4 +92,53 @@ func TestWithLogRelay_DataLikeUntrustedToolResult(t *testing.T) {
 		assert.NotContains(t, got, progressTestSecret[:9], "the 9 bytes of the key inside the cut")
 		assert.LessOrEqual(t, len(got), logrelay.MaxDataBytes)
 	})
+}
+
+// GH #1968: logging/setLevel under a session id this proxy never initialized
+// is refused before mcp-go stores a level for it; everything else passes.
+func TestSetLevelSessionGuard(t *testing.T) {
+	known := func(id string) bool { return id == "known" }
+	reached := 0
+	h := setLevelSessionGuard(known, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		reached++
+		_, _ = w.Write(b)
+	}))
+	post := func(session, version, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if session != "" {
+			r.Header.Set(mcpserver.HeaderKeySessionID, session)
+		}
+		if version != "" {
+			r.Header.Set(mcp.HeaderProtocolVersion, version)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	setLevel := `{"jsonrpc":"2.0","id":7,"method":"logging/setLevel","params":{"level":"debug"}}`
+
+	for _, body := range []string{setLevel, `{"jsonrpc":"2.0","id":7,"METHOD":"logging/setLevel","params":{"level":"debug"}}`} {
+		reached = 0
+		w := post("forged", "", body)
+		assert.Equal(t, 0, reached, "refused before mcp-go: %s", body)
+		var resp struct {
+			ID    json.RawMessage `json:"id"`
+			Error *struct {
+				Code int `json:"code"`
+			} `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp), w.Body.String())
+		require.NotNil(t, resp.Error)
+		assert.Equal(t, mcp.INVALID_REQUEST, resp.Error.Code)
+		assert.JSONEq(t, "7", string(resp.ID))
+	}
+
+	reached = 0
+	assert.Equal(t, setLevel, post("known", "", setLevel).Body.String(), "a session this proxy initialized")
+	assert.Equal(t, setLevel, post("", "", setLevel).Body.String(), "no session id: mcp-go's to judge")
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}`
+	assert.Equal(t, call, post("forged", "", call).Body.String(), "other methods, body intact")
+	assert.Equal(t, 3, reached)
 }

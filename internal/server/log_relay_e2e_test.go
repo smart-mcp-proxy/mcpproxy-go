@@ -7,7 +7,10 @@ package server
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -335,6 +338,23 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		assert.Empty(t, le.take(), "the session whose call had ended")
 	})
 
+	t.Run("setLevel under a session id the proxy never issued is refused", func(t *testing.T) {
+		for _, path := range []string{"/mcp", "/mcp/all", "/mcp/s/slow"} {
+			body := `{"jsonrpc":"2.0","id":3,"method":"logging/setLevel","params":{"level":"debug"}}`
+			req, err := http.NewRequest(http.MethodPost, env.baseURL()+path, strings.NewReader(body))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set(mcpserver.HeaderKeySessionID, "mcp-session-00000000-0000-4000-8000-000000000000")
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			b, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			assert.Contains(t, string(b), `"error"`, "%s: %s", path, b)
+			assert.NotContains(t, string(b), `"result"`, "%s: %s", path, b)
+		}
+	})
+
 	// Last: it spends the connection's budget.
 	t.Run("rate limited per upstream", func(t *testing.T) {
 		c, _, ln := env.logClient("/mcp/s/slow", nil)
@@ -404,9 +424,11 @@ func TestLogRelay_ScopedTokensSeeOnlyTheirServer(t *testing.T) {
 			wg.Wait()
 			for _, f := range waitDone(t, la, "slow", "t") {
 				assert.Equal(t, "slow", f["logger"])
+				assert.Contains(t, f["data"], "slow t ", "the data comes from slow too")
 			}
 			for _, f := range waitDone(t, lb, "other", "t") {
 				assert.Equal(t, "other", f["logger"])
+				assert.Contains(t, f["data"], "other t ", "the data comes from other too")
 			}
 			time.Sleep(100 * time.Millisecond)
 			assert.Empty(t, la.take())

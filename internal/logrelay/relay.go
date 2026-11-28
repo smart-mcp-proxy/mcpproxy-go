@@ -129,10 +129,10 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 type Registry struct {
 	mu     sync.Mutex
 	calls  map[*call]struct{}
-	dead   bool // Cleared: registers nothing more
-	tokens float64
-	refill time.Time // when tokens was last topped up; zero: never
-	seq    uint64    // registration order, so sends go out in call order
+	dead   bool          // Cleared: registers nothing more
+	credit time.Duration // send credit: one message costs msgCost
+	refill time.Time     // when credit was last topped up; zero: never
+	seq    uint64        // registration order, so sends go out in call order
 
 	// Gate, when set, is asked before every send; false sends nothing more
 	// (core: the connection started forwarding client headers).
@@ -305,22 +305,24 @@ func (r *Registry) Dispatch(n mcp.JSONRPCNotification) int {
 	return sentTo
 }
 
+// msgCost is the credit one message takes. Credit is counted in whole
+// nanoseconds, so refills add up exactly however finely they are split.
+const msgCost = time.Second / RatePerSecond
+
 // takeLocked takes one message from the token bucket.
 func (r *Registry) takeLocked() bool {
 	now := r.clock()
+	const capacity = Burst * msgCost
 	if r.refill.IsZero() {
-		r.tokens = Burst
-	} else if dt := now.Sub(r.refill).Seconds(); dt > 0 {
-		r.tokens += dt * RatePerSecond
-		if r.tokens > Burst {
-			r.tokens = Burst
-		}
+		r.credit = capacity
+	} else if dt := now.Sub(r.refill); dt > 0 {
+		r.credit = min(r.credit+dt, capacity)
 	}
 	r.refill = now
-	if r.tokens < 1 {
+	if r.credit < msgCost {
 		return false
 	}
-	r.tokens--
+	r.credit -= msgCost
 	return true
 }
 

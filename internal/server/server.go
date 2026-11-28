@@ -618,7 +618,9 @@ func (s *Server) logQueryAPIKeyRejection(r *http.Request) {
 // mcpRequestMiddlewares wraps next in the per-request middlewares every MCP
 // route shares, whichever way the request authenticated (mcpAuthMiddleware and
 // the browser-login resource chain, Spec 132, both use it).
-func mcpRequestMiddlewares(next http.Handler) http.Handler {
+func (s *Server) mcpRequestMiddlewares(next http.Handler) http.Handler {
+	// GH #1968: no log level stored for a session id this proxy never issued.
+	next = setLevelSessionGuard(s.knownMCPSession, next)
 	next = directRequestKindMiddleware(next)
 	// Spec 124 FR-003: the run name header, for MCP over HTTP.
 	next = runNameMiddleware(next)
@@ -655,7 +657,7 @@ func (s *Server) mcpAuthMiddleware(next http.Handler) http.Handler {
 	// automatically, on top of whatever AuthContext that branch attaches.
 	// Harmless on every endpoint but /mcp/all, whose filters are the only
 	// consumers.
-	next = mcpRequestMiddlewares(next)
+	next = s.mcpRequestMiddlewares(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// mcp_reject_query_apikey: refuse a URL-borne credential outright. It
 		// must be a 401 and not "no token": with require_mcp_auth off a request
