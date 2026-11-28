@@ -73,9 +73,10 @@ func setLevelSessionGuard(known func(sessionID string) bool, next http.Handler) 
 			Method string          `json:"method"`
 		}
 		// A notification (no id, or id null) gets no reply, and mcp-go
-		// stores no level for it, so it is mcp-go's to handle.
-		if json.Unmarshal(body, &msg) != nil || msg.Method != string(mcp.MethodSetLogLevel) ||
-			len(msg.ID) == 0 || string(msg.ID) == "null" {
+		// stores no level for it, so it is mcp-go's to handle; so is an id
+		// that is neither a string nor a number, which mcp-go refuses: the
+		// guard never echoes an id a JSON-RPC response may not carry.
+		if json.Unmarshal(body, &msg) != nil || msg.Method != string(mcp.MethodSetLogLevel) || !validRequestID(msg.ID) {
 			next.ServeHTTP(w, r)
 			return
 		}

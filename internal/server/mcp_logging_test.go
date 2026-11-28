@@ -137,6 +137,19 @@ func TestSetLevelSessionGuard(t *testing.T) {
 		assert.JSONEq(t, "7", string(resp.ID))
 	}
 
+	// An id that is neither a string nor a number is mcp-go's to refuse: the
+	// guard never echoes an invalid id.
+	for _, id := range []string{`[]`, `{}`, `true`} {
+		body := `{"jsonrpc":"2.0","id":` + id + `,"method":"logging/setLevel","params":{"level":"debug"}}`
+		reached = 0
+		assert.Equal(t, body, post("forged", "", body).Body.String())
+		assert.Equal(t, 1, reached, "passed on: %s", body)
+	}
+	reached = 0
+	w := post("forged", "", `{"jsonrpc":"2.0","id":"a-7","method":"logging/setLevel","params":{"level":"debug"}}`)
+	assert.Equal(t, 0, reached, "a string id is refused with that id")
+	assert.Contains(t, w.Body.String(), `"id":"a-7"`)
+
 	// A notification (no id, or id null) gets no reply, and mcp-go stores no
 	// level for it: passed on.
 	for _, body := range []string{

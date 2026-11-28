@@ -510,6 +510,18 @@ func TestSessionSink(t *testing.T) {
 	assert.False(t, ended.Send(mcp.LoggingLevelError, "late", func() bool { return !callEnded }))
 	assert.Empty(t, s.notes)
 
+	// A call that ends while the session's level is read last gets nothing:
+	// liveness is the very last check before the send.
+	lookups, endedOnLookup := 0, false
+	slowLookup := SessionSink(srv.WithContext(context.Background(), s), "github", nil, func(string) bool {
+		if lookups++; lookups == 2 {
+			endedOnLookup = true
+		}
+		return true
+	})
+	assert.False(t, slowLookup.Send(mcp.LoggingLevelError, "late", func() bool { return !endedOnLookup }))
+	assert.Empty(t, s.notes)
+
 	// A session this proxy no longer knows keeps no level of its own: it
 	// gets error and above, whatever level it set before it was forgotten.
 	forgotten := SessionSink(srv.WithContext(context.Background(), s), "github", nil, func(string) bool { return false })

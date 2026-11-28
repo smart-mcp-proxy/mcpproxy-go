@@ -427,6 +427,45 @@ func mintScopedAgentToken(t *testing.T, srv *Server, name string, servers ...str
 // Two scoped tokens calling different servers at the same time each get only
 // the logs of the server they call; a token that reaches the server but is
 // not calling it gets none.
+// A call waiting for its turn under the server's concurrency limit is not
+// in flight upstream yet: the messages of the call ahead of it do not reach
+// it.
+func TestLogRelay_QueuedCallGetsNothingBeforeItsTurn(t *testing.T) {
+	one := 1
+	env := startFwdEnv(t, []*config.ServerConfig{fwdServerCfg("slow", newLogUpstream(t, "slow"), func(sc *config.ServerConfig) {
+		sc.MaxConcurrentRequests, sc.QueueSize = &one, &one
+	})}, nil)
+	ca, _, la := env.logClient("/mcp", nil)
+	cb, _, lb := env.logClient("/mcp", nil)
+	setLogLevel(t, ca, mcp.LoggingLevelDebug)
+	setLogLevel(t, cb, mcp.LoggingLevelDebug)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		logCall(t, ca, "call_tool_read", map[string]any{
+			"name": "slow:work", "args": map[string]any{"who": "qa", "ms": 800},
+			"intent": map[string]any{"operation_type": "read"},
+		})
+	}()
+	time.Sleep(200 * time.Millisecond) // a is in flight upstream
+	var bTook time.Duration
+	go func() {
+		defer wg.Done()
+		start := time.Now()
+		logCall(t, cb, "call_tool_read", logWrapperArgs("slow", "work", "qb"))
+		bTook = time.Since(start)
+	}()
+	gotA := waitDone(t, la, "slow", "qa")
+	require.GreaterOrEqual(t, len(gotA), 3, "a got its own messages: %v", gotA)
+	wg.Wait()
+	assert.Greater(t, bTook, 800*time.Millisecond, "b waited for a's turn to end")
+	gotB := waitDone(t, lb, "slow", "qb")
+	for _, f := range gotB {
+		assert.Contains(t, f["data"], "slow qb ", "b, queued behind a, got only its own: %v", gotB)
+	}
+}
+
 func TestLogRelay_ScopedTokensSeeOnlyTheirServer(t *testing.T) {
 	env := startFwdEnv(t, []*config.ServerConfig{
 		fwdServerCfg("slow", newLogUpstream(t, "slow")),

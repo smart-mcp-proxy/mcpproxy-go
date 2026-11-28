@@ -116,9 +116,10 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 				}},
 			},
 		}
-		// Checked again last, right before the send: the call may have ended,
-		// or the session raised its level, while the data was cleaned.
-		if (live != nil && !live()) || !level.ShouldSendTo(minLevel()) {
+		// Checked again right before the send: the session may have raised
+		// its level, or the call ended, while the data was cleaned. Liveness
+		// goes last, after the level lookup (which can wait on a lock).
+		if !level.ShouldSendTo(minLevel()) || (live != nil && !live()) {
 			return false
 		}
 		if up, ok := session.(mcpserver.SessionWithStreamableHTTPConfig); ok {
