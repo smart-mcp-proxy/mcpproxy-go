@@ -2,6 +2,7 @@ package logrelay
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -175,6 +176,21 @@ func TestRegistry_Parse(t *testing.T) {
 	assert.Equal(t, 0, r.Dispatch(logNote("info", noData)), "no data")
 	assert.Equal(t, 0, r.Dispatch(logNote("info", strings.Repeat("x", MaxRawDataBytes+1))), "too long")
 	assert.Equal(t, 0, r.Dispatch(logNote("info", map[string]any{"k": strings.Repeat("x", MaxRawDataBytes)})), "too long as JSON")
+	// Structured data that encodes to exactly the limit is forwarded.
+	for _, v := range []any{
+		[]any{strings.Repeat("a", MaxRawDataBytes-4)},
+		map[string]any{"k": strings.Repeat("a", MaxRawDataBytes-8)},
+		[]any{"a", "b", strings.Repeat("a", MaxRawDataBytes-12)},
+		map[string]any{"j": "a", "k": []any{strings.Repeat("a", MaxRawDataBytes-18)}},
+	} {
+		b, _ := json.Marshal(v)
+		require.Len(t, b, MaxRawDataBytes)
+		assert.True(t, fitsJSON(v, MaxRawDataBytes), "%.40s", b)
+		assert.Equal(t, 1, r.Dispatch(logNote("info", v)), "%.40s", b)
+		assert.Equal(t, []sent{{"a", mcp.LoggingLevelInfo, string(b)}}, rec.take())
+		over := append([]any{v}, nil)[:1] // [v]: two bytes more
+		assert.Equal(t, 0, r.Dispatch(logNote("info", over)))
+	}
 	// Small by the size estimate, but escaping makes the encoding too long.
 	escaped := []any{strings.Repeat("<", 700)}
 	require.True(t, fitsJSON(escaped, MaxRawDataBytes))

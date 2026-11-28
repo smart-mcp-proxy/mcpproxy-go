@@ -91,6 +91,18 @@ func newLogUpstream(t *testing.T, name string) string {
 			time.Sleep(200 * time.Millisecond)
 			return mcp.NewToolResultText("done"), nil
 		})
+	// "later": returns at once; 300 ms later the upstream logs "<name> later"
+	// at error to every session, outside any request.
+	srv.AddTool(mcp.Tool{Name: "later", Description: "Logs after it returns", InputSchema: schema},
+		func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			go func() {
+				time.Sleep(300 * time.Millisecond)
+				srv.SendNotificationToAllClients(string(mcp.MethodNotificationMessage), map[string]any{
+					"level": "error", "logger": "inner", "data": name + " later",
+				})
+			}()
+			return mcp.NewToolResultText("done"), nil
+		})
 	hs := httptest.NewServer(mcpserver.NewStreamableHTTPServer(srv))
 	t.Cleanup(func() { closeHTTPFixture(hs) })
 	return hs.URL
@@ -292,6 +304,28 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		want := []map[string]any{{"level": "error", "logger": "slow", "data": "slow shout"}}
 		assert.Equal(t, want, la.take(), "the session whose call did not log")
 		assert.Equal(t, want, lb.take())
+	})
+
+	t.Run("a message after the call ends goes only to calls still in flight", func(t *testing.T) {
+		ended, _, le := env.logClient("/mcp", nil)
+		busy, _, lb := env.logClient("/mcp", nil)
+		logCall(t, ended, "call_tool_read", logWrapperArgs("slow", "later", ""))
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			logCall(t, busy, "call_tool_read", map[string]any{
+				"name": "slow:work", "args": map[string]any{"who": "busy", "ms": 600},
+				"intent": map[string]any{"operation_type": "read"},
+			})
+		}()
+		<-done
+		got := waitDone(t, lb, "slow", "busy")
+		var datas []any
+		for _, f := range got {
+			datas = append(datas, f["data"])
+		}
+		assert.Contains(t, datas, "slow later", "the message reached the proxy, to the call in flight")
+		assert.Empty(t, le.take(), "the session whose call had ended")
 	})
 
 	// Last: it spends the connection's budget.

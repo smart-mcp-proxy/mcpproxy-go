@@ -386,18 +386,20 @@ func fitsJSON(v any, limit int) bool {
 		case string:
 			n += len(x) + 2
 		case map[string]any:
-			n += 2
+			n += 2 + max(len(x)-1, 0) // braces, commas
 			for k, e := range x {
-				n += len(k) + 4
+				n += len(k) + 3 // quotes, colon
 				if n > limit || !walk(e) {
 					return false
 				}
 			}
 		case []any:
-			n += 2
+			n += 2 + max(len(x)-1, 0) // brackets, commas
+			if n > limit {
+				return false
+			}
 			for _, e := range x {
-				n++
-				if n > limit || !walk(e) {
+				if !walk(e) {
 					return false
 				}
 			}
