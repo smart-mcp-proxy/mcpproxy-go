@@ -36,20 +36,20 @@ func TestNormalizeTitle(t *testing.T) {
 		{name: "CR inside", raw: "a\rb", tool: "x", wantReason: ReasonControlChar, wantPreview: `a\u{000D}b`},
 		{name: "DEL", raw: "a\x7fb", tool: "x", wantReason: ReasonControlChar, wantPreview: `a\u{007F}b`},
 		{name: "C1 control", raw: "a\u0085b", tool: "x", wantReason: ReasonControlChar, wantPreview: `a\u{0085}b`},
-		{name: "line separator", raw: "a b", tool: "x", wantReason: ReasonControlChar, wantPreview: `a\u{2028}b`},
-		{name: "paragraph separator", raw: "a b", tool: "x", wantReason: ReasonControlChar, wantPreview: `a\u{2029}b`},
-		{name: "RLO", raw: "Create ‮eussi", tool: "x", wantReason: ReasonBidiControl, wantPreview: `Create \u{202E}eussi`},
-		{name: "LRE", raw: "‪x", tool: "x", wantReason: ReasonBidiControl, wantPreview: `\u{202A}x`},
-		{name: "isolate FSI", raw: "x⁨", tool: "x", wantReason: ReasonBidiControl, wantPreview: `x\u{2068}`},
-		{name: "PDI", raw: "x⁩", tool: "x", wantReason: ReasonBidiControl, wantPreview: `x\u{2069}`},
-		{name: "LRM", raw: "x‎", tool: "x", wantReason: ReasonBidiControl, wantPreview: `x\u{200E}`},
-		{name: "RLM", raw: "x‏", tool: "x", wantReason: ReasonBidiControl, wantPreview: `x\u{200F}`},
-		{name: "ALM", raw: "x؜", tool: "x", wantReason: ReasonBidiControl, wantPreview: `x\u{061C}`},
+		{name: "line separator", raw: "a\u2028b", tool: "x", wantReason: ReasonControlChar, wantPreview: `a\u{2028}b`},
+		{name: "paragraph separator", raw: "a\u2029b", tool: "x", wantReason: ReasonControlChar, wantPreview: `a\u{2029}b`},
+		{name: "RLO", raw: "Create \u202Eeussi", tool: "x", wantReason: ReasonBidiControl, wantPreview: `Create \u{202E}eussi`},
+		{name: "LRE", raw: "\u202Ax", tool: "x", wantReason: ReasonBidiControl, wantPreview: `\u{202A}x`},
+		{name: "isolate FSI", raw: "x\u2068", tool: "x", wantReason: ReasonBidiControl, wantPreview: `x\u{2068}`},
+		{name: "PDI", raw: "x\u2069", tool: "x", wantReason: ReasonBidiControl, wantPreview: `x\u{2069}`},
+		{name: "LRM", raw: "x\u200E", tool: "x", wantReason: ReasonBidiControl, wantPreview: `x\u{200E}`},
+		{name: "RLM", raw: "x\u200F", tool: "x", wantReason: ReasonBidiControl, wantPreview: `x\u{200F}`},
+		{name: "ALM", raw: "x\u061C", tool: "x", wantReason: ReasonBidiControl, wantPreview: `x\u{061C}`},
 		// Invalidity takes precedence over equality and over trimming.
 		{name: "invalid even when equal to name", raw: "a\tb", tool: "a\tb", wantReason: ReasonControlChar, wantPreview: `a\u{0009}b`},
 		// The first offending character decides the reason.
-		{name: "bidi before control", raw: "‮a\tb", tool: "x", wantReason: ReasonBidiControl, wantPreview: `\u{202E}a\u{0009}b`},
-		{name: "control before bidi", raw: "a\tb‮", tool: "x", wantReason: ReasonControlChar, wantPreview: `a\u{0009}b\u{202E}`},
+		{name: "bidi before control", raw: "\u202Ea\tb", tool: "x", wantReason: ReasonBidiControl, wantPreview: `\u{202E}a\u{0009}b`},
+		{name: "control before bidi", raw: "a\tb\u202E", tool: "x", wantReason: ReasonControlChar, wantPreview: `a\u{0009}b\u{202E}`},
 		// Invalidity is checked before length.
 		{name: "long with control", raw: long + "\t", tool: "x", wantReason: ReasonControlChar},
 	}
@@ -94,7 +94,7 @@ func TestTitlePreviewBoundedAndEscapesWhole(t *testing.T) {
 		t.Fatalf("preview = %q", inv.Preview)
 	}
 	// No raw control or bidi character survives in any preview.
-	_, inv = NormalizeTitle("a‮b\x00c⁦", "x")
+	_, inv = NormalizeTitle("a\u202Eb\x00c\u2066", "x")
 	for _, r := range inv.Preview {
 		if isControl(r) || isBidi(r) {
 			t.Fatalf("raw %U in preview %q", r, inv.Preview)

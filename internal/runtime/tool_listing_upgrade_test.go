@@ -34,7 +34,7 @@ func TestSpec137_UpgradeKeepsApprovedRecordsApproved(t *testing.T) {
 			listing: &config.ToolListingExtras{Title: "Create a GitHub issue", DeferLoading: true, TaskSupport: "optional", Meta: []byte(`{"vendor/x":1}`)},
 		},
 		{name: "padded annotations title trimmed", stored: &config.ToolAnnotations{Title: "  Create issue  ", ReadOnlyHint: &ro}, live: &config.ToolAnnotations{Title: "Create issue", ReadOnlyHint: &ro}},
-		{name: "invalid annotations title cleared", stored: &config.ToolAnnotations{Title: "Create ‮eussi", ReadOnlyHint: &ro}, live: &config.ToolAnnotations{ReadOnlyHint: &ro}},
+		{name: "invalid annotations title cleared", stored: &config.ToolAnnotations{Title: "Create \u202Eeussi", ReadOnlyHint: &ro}, live: &config.ToolAnnotations{ReadOnlyHint: &ro}},
 		{name: "annotations title equal to name cleared", stored: &config.ToolAnnotations{Title: "create_issue", ReadOnlyHint: &ro}, live: &config.ToolAnnotations{ReadOnlyHint: &ro}},
 	}
 	for _, tc := range cases {
@@ -78,7 +78,7 @@ func TestSpec137_UpgradeKeepsApprovedRecordsApproved(t *testing.T) {
 func TestSpec137_LegacyAnnotationsFormulaRecordWithClearedTitleStaysApproved(t *testing.T) {
 	ro := true
 	const desc, schema = "Creates a GitHub issue", `{"type":"object"}`
-	raw := &config.ToolAnnotations{Title: "Create ‮eussi", ReadOnlyHint: &ro}
+	raw := &config.ToolAnnotations{Title: "Create \u202Eeussi", ReadOnlyHint: &ro}
 	rt := setupQuarantineRuntime(t, nil, []*config.ServerConfig{{Name: "github", Enabled: true}})
 	legacy := calculateHashWithAnnotations("create_issue", desc, schema, raw)
 	require.NoError(t, rt.storageManager.SaveToolApproval(&storage.ToolApprovalRecord{

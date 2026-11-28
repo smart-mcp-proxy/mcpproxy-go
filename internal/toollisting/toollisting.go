@@ -147,14 +147,14 @@ func (e *Extras) IsZero() bool {
 // ---- titles (FR-002) -------------------------------------------------------
 
 func isControl(r rune) bool {
-	return unicode.Is(unicode.Cc, r) || r == ' ' || r == ' '
+	return unicode.Is(unicode.Cc, r) || r == '\u2028' || r == '\u2029'
 }
 
 func isBidi(r rune) bool {
 	switch {
-	case r >= '‪' && r <= '‮', r >= '⁦' && r <= '⁩':
+	case r >= '\u202A' && r <= '\u202E', r >= '\u2066' && r <= '\u2069':
 		return true
-	case r == '‎', r == '‏', r == '؜':
+	case r == '\u200E', r == '\u200F', r == '\u061C':
 		return true
 	}
 	return false
@@ -335,14 +335,21 @@ func validStdBase64(payload string) bool {
 		return false
 	}
 	for i := 0; i < len(payload); i++ {
-		c := payload[i]
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/' || c == '=') {
+		if !isStdBase64Byte(payload[i]) {
 			return false
 		}
 	}
 	buf := make([]byte, base64.StdEncoding.DecodedLen(len(payload)))
 	_, err := base64.StdEncoding.Strict().Decode(buf, []byte(payload))
 	return err == nil
+}
+
+func isStdBase64Byte(c byte) bool {
+	switch {
+	case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		return true
+	}
+	return c == '+' || c == '/' || c == '='
 }
 
 func validIconSize(s string) bool {

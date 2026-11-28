@@ -89,7 +89,7 @@ func TestToolsFromWire_AnnotationsTitleValidated(t *testing.T) {
 	}{
 		{"trimmed", "  Create issue ", "Create issue", ""},
 		{"equal to name is absent", "create_issue", "", ""},
-		{"bidi cleared", "Create ‮eussi", "", toollisting.ReasonBidiControl},
+		{"bidi cleared", "Create \u202Eeussi", "", toollisting.ReasonBidiControl},
 		{"newline cleared", "Create\nissue", "", toollisting.ReasonControlChar},
 		{"too long cleared", strings.Repeat("a", 257), "", toollisting.ReasonTooLong},
 	}
@@ -119,7 +119,7 @@ func TestToolsFromWire_AnnotationsTitleValidated(t *testing.T) {
 
 func TestToolsFromWire_InvalidTopLevelTitle(t *testing.T) {
 	tool := goldenTool()
-	tool.Title = "Evil⁦title"
+	tool.Title = "Evil\u2066title"
 	got := toolsFromWire("github", []mcp.Tool{tool}, zap.NewNop())[0]
 	require.NotNil(t, got.Listing)
 	assert.Empty(t, got.Listing.Title)
