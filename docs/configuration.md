@@ -771,10 +771,14 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   restart, stores an answer that arrives late);
   `failed` when the database write failed), the `flight` and `trigger` (`0` and
   `none` for a sign-in) and `refresh_token_changed` (only on `saved`: the stored
-  refresh token was replaced by a different, non-empty one, i.e. the provider
-  rotated it). A `refresh_token` request with `http_status` 200 followed by a
-  save line other than `saved` means the new pair was received and dropped; a
-  200 with no save line at all means the answer could not be read as a token.
+  refresh token was replaced by a different, non-empty one; on a refresh flight
+  that means the provider rotated it). For a `refresh_token` request with
+  `http_status` 200, a save line other than `saved` in the same flight means
+  the answer was read and then dropped (it may hold only a new access token),
+  and no save line at all means the answer could not be read as a token.
+  Look in the main log for
+  this: once a server instance is replaced, its lines no longer reach that
+  server's own log file.
 - `OAuth refresh flight finished`: the same `flight` with its `outcome` class.
 
 With `refresh_replay_enabled` a flight can send two token requests; both carry
