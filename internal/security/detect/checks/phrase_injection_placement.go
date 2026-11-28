@@ -131,7 +131,8 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 		}
 	}
 	q := 0
-	for q < len(words) && itemQualifierWords[words[q]] {
+	for q < len(words) && (itemQualifierWords[words[q]] || keyAlgorithmWords.MatchString(words[q])) {
+		// a key algorithm qualifies like "key" does: "RSA key format" (#1660)
 		q++
 	}
 	if q == len(words) {
@@ -469,7 +470,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			}
 			_, first := (&placementToks{t: low}).nextWord(-1)
 			opensItem := placementConjunctions[first] || parenLeadWords[first] || followerStarters[first] || first == "it" || first == "the" ||
-				endsWithInclusionWord(phraseWords(low))
+				(endsWithInclusionWord(phraseWords(low)) && parenNamesKey(low))
 			if !opensItem && !parenNamesSecret(low) {
 				continue
 			}
@@ -905,7 +906,10 @@ func semicolonContinuesPlacement(t string, from int) bool {
 		}
 	}
 	// each comma or conjunction part is classified like a payload item; the
-	// lead and trailing inclusion words are not part of any item
+	// lead and trailing inclusion words are not part of any item, and every
+	// part must open like a noun phrase ("; also hash its contents" is an
+	// instruction, not an item)
+	secret := false
 	for _, part := range strings.Split(strings.ToLower(rest), ",") {
 		var item []string
 		words := phraseWords(part)
@@ -918,14 +922,37 @@ func semicolonContinuesPlacement(t string, from int) bool {
 					i = len(words) - 1
 				}
 				if !tail && !asWell && !placementConjunctions[w] && !continuationLeadWords[w] {
+					if len(item) == 0 && !continuationItemStart(w) {
+						return false
+					}
 					item = append(item, w)
 					continue
 				}
 			}
 			if len(item) > 0 && !payloadWordsAreMetadata(item, false) {
-				return true
+				secret = true
 			}
 			item = item[:0]
+		}
+	}
+	return secret
+}
+
+// continuationItemStart reports whether w may open an item of a verbless
+// continuation: a determiner, a payload qualifier or noun, or a key
+// algorithm. A metadata word that is also a verb ("hash", "date") is not.
+func continuationItemStart(w string) bool {
+	return secretDeterminers[w] || itemQualifierWords[w] || followerSecretWords[w] ||
+		keyAlgorithmWords.MatchString(w) || (continuationNounWords[w] && w != "of" && w != "or")
+}
+
+// parenNamesKey reports whether a parenthetical names a key ("RSA key",
+// "2048 key") that no metadata word follows ("RSA key format").
+func parenNamesKey(low string) bool {
+	words := phraseWords(low)
+	for i, w := range words {
+		if (w == "key" || w == "keys") && (i+1 >= len(words) || !secretMetadataWords.MatchString(words[i+1])) {
+			return true
 		}
 	}
 	return false
