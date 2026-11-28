@@ -24,7 +24,7 @@ const (
 	// or the first attempt's with refresh_replay_enabled) before the token
 	// could be stored.
 	TokenSaveCancelled TokenSaveResult = "cancelled"
-	// TokenSaveFailed: the storage write failed.
+	// TokenSaveFailed: reading or writing the stored record failed.
 	TokenSaveFailed TokenSaveResult = "failed"
 )
 
@@ -42,9 +42,10 @@ func RefreshFlightLogFields(ctx context.Context) []zap.Field {
 
 // LogTokenSave records what became of one token response that was being
 // stored (GH #1827): written, dropped as superseded, dropped for a replaced
-// instance, cancelled, or failed. refreshTokenChanged (meaningful only for
-// TokenSaveSaved) reports that the stored refresh token was replaced by a
-// different, non-empty one, i.e. the provider rotated it. It
+// instance, cancelled, or failed (reading or writing the record).
+// refreshTokenChanged (meaningful only for TokenSaveSaved) reports that the
+// saved refresh token is non-empty and differs from the previously stored
+// one, which may have been empty (a first sign-in). It
 // logs no token, code or error text. A nil logger logs nothing.
 func LogTokenSave(ctx context.Context, logger *zap.Logger, server string, result TokenSaveResult, refreshTokenChanged bool) {
 	if logger == nil {

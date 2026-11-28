@@ -764,10 +764,11 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   changed after the refresh flight started, by a sign-in, another flight or a
   sign-out; `instance_replaced` when the server was removed or reconfigured
   meanwhile; `cancelled` when the request's context ended before the answer
-  could be stored, such as the refresh flight's deadline; `failed` when the
-  database write failed), the `flight` and `trigger` (`0` and `none` for a
-  sign-in) and `refresh_token_changed` (on `saved`: the stored refresh token
-  was replaced by a different, non-empty one).
+  could be stored, such as the refresh flight's deadline; `failed` when
+  reading or writing the stored record failed), the `flight` and `trigger`
+  (`0` and `none` for a sign-in) and `refresh_token_changed` (on `saved`: the
+  saved refresh token is non-empty and differs from the one stored before,
+  which may have been empty, as on a first sign-in).
   After a server instance is retired its lines may reach only the main log.
 - `OAuth refresh flight finished`: the same `flight` with its `outcome` class.
 
