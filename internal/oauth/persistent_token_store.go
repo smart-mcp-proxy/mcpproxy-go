@@ -370,7 +370,7 @@ func (p *PersistentTokenStore) SaveToken(ctx context.Context, token *client.Toke
 			discarded = true
 			return storage.ErrSkipOAuthTokenUpdate
 		}
-		rtChanged = rec.RefreshToken != token.RefreshToken
+		rtChanged = token.RefreshToken != "" && rec.RefreshToken != token.RefreshToken
 		savedRec = rec                 // the write assigns its revision to rec
 		rec.DisplayName = p.serverName // Actual server name (for RefreshManager)
 		rec.AccessToken = token.AccessToken

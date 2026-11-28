@@ -759,15 +759,19 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   final answer) under the same `flight`. For a client registered on the fly
   (dynamic client registration), a followed redirect shares one line, and a
   redirect that cannot be followed shows as a `network` failure.
-- `OAuth token save finished`: one line each time a token response is stored,
-  with `result` (`saved`; `superseded` when a sign-in or another flight stored
-  a newer grant first, so this response was dropped; `instance_replaced` when
-  the server was removed or reconfigured meanwhile; `cancelled` when the
-  flight's 30-second deadline passed before the answer could be stored;
-  `failed` when the database write failed), the `flight` and `trigger` (`0` and `none` for a sign-in) and
-  `refresh_token_changed` (the provider sent a new refresh token). A
-  `refresh_token` request with `http_status` 200 and no `saved` line for its
-  flight means the new pair was received but not stored.
+- `OAuth token save finished`: one line each time a decoded token response is
+  about to be stored, with `result` (`saved`; `superseded` when the stored
+  grant changed after the flight started, by a sign-in, another flight or a
+  sign-out, so this response was dropped; `instance_replaced` when the server
+  was removed or reconfigured meanwhile; `cancelled` when the request's
+  deadline passed before the answer could be stored, which is the flight's
+  30 seconds, or 10 seconds for the first attempt with `refresh_replay_enabled`;
+  `failed` when the database write failed), the `flight` and `trigger` (`0` and
+  `none` for a sign-in) and `refresh_token_changed` (only on `saved`: the stored
+  refresh token was replaced by a different, non-empty one, i.e. the provider
+  rotated it). A `refresh_token` request with `http_status` 200 followed by a
+  save line other than `saved` means the new pair was received and dropped; a
+  200 with no save line at all means the answer could not be read as a token.
 - `OAuth refresh flight finished`: the same `flight` with its `outcome` class.
 
 With `refresh_replay_enabled` a flight can send two token requests; both carry

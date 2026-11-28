@@ -13,14 +13,16 @@ type TokenSaveResult string
 const (
 	// TokenSaveSaved: the token was written.
 	TokenSaveSaved TokenSaveResult = "saved"
-	// TokenSaveSuperseded: a refresh flight's result was dropped because a
-	// newer grant (a sign-in or another flight) was stored meanwhile.
+	// TokenSaveSuperseded: a refresh flight's result was dropped because the
+	// stored grant changed after the flight started (a sign-in, another
+	// flight or a sign-out).
 	TokenSaveSuperseded TokenSaveResult = "superseded"
 	// TokenSaveInstanceReplaced: the server instance was removed, replaced
 	// or reconfigured, so nothing was written.
 	TokenSaveInstanceReplaced TokenSaveResult = "instance_replaced"
-	// TokenSaveCancelled: the request's context ended (the refresh flight's
-	// deadline, say) before the token could be stored.
+	// TokenSaveCancelled: the request's context ended (the flight's deadline,
+	// or the first attempt's with refresh_replay_enabled) before the token
+	// could be stored.
 	TokenSaveCancelled TokenSaveResult = "cancelled"
 	// TokenSaveFailed: the storage write failed.
 	TokenSaveFailed TokenSaveResult = "failed"
@@ -40,8 +42,9 @@ func RefreshFlightLogFields(ctx context.Context) []zap.Field {
 
 // LogTokenSave records what became of one token response that was being
 // stored (GH #1827): written, dropped as superseded, dropped for a replaced
-// instance, or failed. refreshTokenChanged reports that the stored refresh
-// token was replaced by a different one, i.e. the provider rotated it. It
+// instance, cancelled, or failed. refreshTokenChanged (meaningful only for
+// TokenSaveSaved) reports that the stored refresh token was replaced by a
+// different, non-empty one, i.e. the provider rotated it. It
 // logs no token, code or error text. A nil logger logs nothing.
 func LogTokenSave(ctx context.Context, logger *zap.Logger, server string, result TokenSaveResult, refreshTokenChanged bool) {
 	if logger == nil {

@@ -40,13 +40,16 @@ func TestPersistentTokenStore_LogsSaveOutcomeWithFlight(t *testing.T) {
 	// A sign-in's code exchange is not part of a flight.
 	require.NoError(t, store.SaveToken(context.Background(), &client.Token{AccessToken: "at-3", RefreshToken: "rt-3", ExpiresAt: time.Now().Add(time.Hour)}))
 
+	// A token response with no refresh token is not a rotation.
+	require.NoError(t, store.SaveToken(context.Background(), &client.Token{AccessToken: "at-5", ExpiresAt: time.Now().Add(time.Hour)}))
+
 	// A response that arrives after the flight's deadline is not stored.
 	expired, cancel := context.WithCancel(flightCtx)
 	cancel()
 	require.Error(t, store.SaveToken(expired, &client.Token{AccessToken: "at-4", RefreshToken: "rt-4", ExpiresAt: time.Now().Add(time.Hour)}))
 
 	entries := logs.FilterMessage("OAuth token save finished").All()
-	require.Len(t, entries, 4)
+	require.Len(t, entries, 5)
 	first := entries[0].ContextMap()
 	assert.Equal(t, "saved", first["result"])
 	assert.Equal(t, uint64(7), first["flight"])
@@ -62,7 +65,11 @@ func TestPersistentTokenStore_LogsSaveOutcomeWithFlight(t *testing.T) {
 	assert.Equal(t, uint64(0), third["flight"])
 	assert.Equal(t, "none", third["trigger"])
 
-	fourth := entries[3].ContextMap()
+	noRT := entries[3].ContextMap()
+	assert.Equal(t, "saved", noRT["result"])
+	assert.Equal(t, false, noRT["refresh_token_changed"])
+
+	fourth := entries[4].ContextMap()
 	assert.Equal(t, "cancelled", fourth["result"])
 	assert.Equal(t, uint64(7), fourth["flight"])
 
