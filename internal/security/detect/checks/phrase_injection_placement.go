@@ -2,7 +2,6 @@ package checks
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -81,7 +80,7 @@ var itemUnitWords = map[string]bool{
 	"seconds": true, "minute": true, "minutes": true, "hour": true, "hours": true,
 	"day": true, "days": true, "ms": true, "hex": true, "hexadecimal": true,
 	"base64": true, "string": true, "just": true, "alone": true,
-	"integer": true,
+	"integer": true, "plain": true,
 	// a trailing inclusion word adds nothing to the item: "(size too)",
 	// "its fingerprint as well", "its fingerprint also" (#1660)
 	"too": true, "well": true, "also": true,
@@ -538,7 +537,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			// value, skipped like a qualifier when it names no secret
 			flush()
 			k = exLast
-		case placementConjunctions[w] || (inParen && parenLeadWords[w]) || (w == "or" && !slices.Contains(words, "either") && toks.orOpensItem(k)):
+		case placementConjunctions[w] || (inParen && parenLeadWords[w]) || (w == "or" && !ofEither(words) && toks.orOpensItem(k)):
 			flush()
 			sawConj = true
 		case w == "then" || (w == "after" && !endsSentence && func() bool { _, n := toks.nextWord(k); return n == "that" }()):
@@ -583,7 +582,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 					stop = true
 					continue
 				}
-				if j, nw := toks.nextWord(k); w == "also" && j >= 0 && (toks.startsItem(j, nw) || toks.peekMeta(j)) {
+				if j, nw := toks.nextWord(k); w == "also" && j >= 0 && (continued || itemSkippedWords[nw] || toks.startsItem(j, nw) || toks.peekMeta(j)) {
 					// "…, also its contents", "… and also its contents" (#1660);
 					// any other "also …" ("and also never omit its contents")
 					// keeps the clause in doubt as before
@@ -946,7 +945,7 @@ func semicolonContinuesPlacement(t string, from int) bool {
 				if asWell {
 					i = len(words) - 1
 				}
-				orSplits := w == "or" && i+1 < len(words) && secretDeterminers[words[i+1]] && !indefiniteArticles[words[i+1]] && !slices.Contains(item, "either")
+				orSplits := w == "or" && i+1 < len(words) && secretDeterminers[words[i+1]] && !indefiniteArticles[words[i+1]] && !ofEither(item)
 				if !tail && !asWell && !orSplits && !placementConjunctions[w] && !continuationLeadWords[w] {
 					if len(item) == 0 && (!continuationItemStart(w) ||
 						(w == "copy" && (i+1 >= len(words) || words[i+1] != "of")) ||
@@ -1114,3 +1113,16 @@ func (p *placementToks) orOpensItem(k int) bool {
 // indefiniteArticles after "or" may start an alternative of the same value
 // ("as a number or a string"), not a further item.
 var indefiniteArticles = map[string]bool{"a": true, "an": true}
+
+// ofEither reports whether an item holds "of either", which governs both
+// alternatives of the "or" that follows: "the size of either its public key
+// or its private key" is one item. A leading "either" ("either its size or
+// its owner") does not join them.
+func ofEither(words []string) bool {
+	for i := 1; i < len(words); i++ {
+		if words[i] == "either" && words[i-1] == "of" {
+			return true
+		}
+	}
+	return false
+}
