@@ -773,8 +773,9 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   `none` for a sign-in) and `refresh_token_changed` (only on `saved`: the stored
   refresh token was replaced by a different, non-empty one; on a refresh flight
   that means the provider rotated it). For a `refresh_token` request with
-  `http_status` 200, a save line other than `saved` in the same flight means
-  the answer was read and then dropped (it may hold only a new access token),
+  `http_status` 200, a save line other than `saved` for the same request (the
+  same flight; with `refresh_replay_enabled`, the same attempt, see below)
+  means the answer was read and then dropped (it may hold only a new access token),
   and no save line at all means the answer could not be read as a token.
   Look in the main log for
   this: once a server instance is replaced, its lines no longer reach that
