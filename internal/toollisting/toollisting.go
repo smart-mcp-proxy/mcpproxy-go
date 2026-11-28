@@ -332,6 +332,21 @@ func iconSrcReason(src string) (dataType, reason string) {
 // two-hex-digit escape. net/url leaves the path, query and fragment largely
 // unchecked.
 func validURIChars(s string) bool {
+	// '#' only as the one fragment delimiter; '[' and ']' only around an IPv6
+	// host, i.e. inside the authority.
+	if strings.Count(s, "#") > 1 {
+		return false
+	}
+	authEnd := len(s)
+	if len(s) >= len("https://") && strings.EqualFold(s[:len("https://")], "https://") {
+		rest := s[len("https://"):]
+		if j := strings.IndexAny(rest, "/?#"); j >= 0 {
+			authEnd = len("https://") + j
+		}
+		if strings.ContainsAny(s[authEnd:], "[]") {
+			return false
+		}
+	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c <= ' ' || c >= 0x7f || strings.IndexByte("\"<>\\^`{|}", c) >= 0 {
