@@ -19,13 +19,13 @@ Credential (optional; at most one of --key / --key-file):
 Connection:
       --wait <duration>     how long to wait for a core (default 15s; 0 = one sweep of the candidates)
 
-Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), --system
+Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), --system. Refused (exit 4) and hidden: --log-to-file, --log-dir, --output/-o, --json
 ```
 
 | Exit code | Meaning |
 |---|---|
 | 0 | stdin closed or SIGINT/SIGTERM; session ended |
-| 1 | no core within `--wait`; core refused `initialize` (401/403/404/…, or a JSON-RPC error) or answered it without a valid initialize result, or refused `notifications/initialized`; handshake timeout; connection lost beyond recovery (incl. a session whose profile cannot be restored on a trusted core); no core found because the only TCP `listen` is not loopback (not discovered, FR-008 message points to `--url`); message over 32 MiB |
+| 1 | no core within `--wait`; core refused `initialize` (401/403/404/…, or a JSON-RPC error) or answered it without a valid initialize result, or refused `notifications/initialized`; handshake timeout; connection lost beyond recovery (incl. a session whose profile cannot be restored on a trusted core); no core found because the only TCP `listen` is not loopback (not discovered, FR-008 message points to `--url`); message over 32 MiB; stdout write error |
 | 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, with discovery a credential that is not `mcp_agt_…` / `mcp_cli_…`, a `--url` (or http(s) tray endpoint) with userinfo / `apikey` or containing the credential, a `--server` / `--profile` containing the credential, a data dir without its own config while a legacy config exists, a config `data_dir` reference without `--data-dir` / `MCPPROXY_DATA_DIR`, a credential over `http` to a non-loopback host, an explicitly selected config that cannot be read or parsed, a credential shorter than 16 characters / with whitespace, control characters, `"` or `\` / made only of digits / occurring in the bridge's fixed protocol text, a `--server` name containing `/`, a flag that cannot be parsed |
 | 130 / 143 | second SIGINT / SIGTERM during shutdown |
 
@@ -48,6 +48,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | `notifications/initialized` refused or timed out | -32603 | `MCPProxy did not complete the session start: <reason>` (held requests), then exit 1 |
 | state change queued behind an uncertain one (FR-009) | -32603 | `MCPProxy may still be applying an earlier change; this change was not sent.` |
 | client message containing the credential (FR-005) | -32600 | `mcpproxy stdio: the request contained the credential and was not sent` |
+| server→client request beyond 1,024 outstanding (sent to the core, not stdout) | -32603 | `mcpproxy stdio: too many outstanding server requests` |
 | request before `initialize` | -32600 | `mcpproxy stdio: send initialize first` |
 | `server/discover` | -32601 | `Method not found` |
 | connection lost after delivery; any status-only answer from an untrusted target, 408, 5xx, empty / non-matching 2xx (status and text in `data`) | -32603 | `Connection to MCPProxy lost; the request may have been processed.` |
