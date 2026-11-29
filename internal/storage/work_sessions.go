@@ -385,7 +385,10 @@ func failureReason(r *ActivityRecord, role AttemptRole) string {
 	if reason == "" {
 		reason = "The call failed."
 	}
-	if class == ErrorClassProxyPolicy {
+	if IsValidationRefusal(r) {
+		// The caller's arguments, not a policy: a plain failure (FR-016).
+		reason = "The call's arguments did not match the tool's input schema."
+	} else if class == ErrorClassProxyPolicy {
 		if key := r.EffectiveBlockReason(); key != "" {
 			reason = "MCPProxy refused the call (" + key + ")."
 		} else if r.Status == ActivityStatusRejected {

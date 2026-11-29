@@ -1045,8 +1045,16 @@ func (s *Server) handleActivitySummary(w http.ResponseWriter, r *http.Request) {
 					perServer[a.ServerName] = agg
 				}
 				agg.calls++
+				// A refusal by MCPProxy's own policy is counted apart from
+				// the errors, by the rule the work sessions use (spec 124
+				// FR-016), so a quarantined server's refused call does not
+				// read as "1 error".
 				if isError {
-					agg.errors++
+					if storage.IsPolicyBlock(a) {
+						agg.blocked++
+					} else {
+						agg.errors++
+					}
 				}
 				if agg.lastCallAt.IsZero() || a.Timestamp.After(agg.lastCallAt) {
 					agg.lastCallAt = a.Timestamp
@@ -1093,6 +1101,7 @@ func (s *Server) handleActivitySummary(w http.ResponseWriter, r *http.Request) {
 type perServerAccumulator struct {
 	calls      int
 	errors     int
+	blocked    int
 	lastCallAt time.Time
 }
 
@@ -1118,6 +1127,7 @@ func buildPerServerSummary(agg map[string]*perServerAccumulator) []contracts.Act
 			Name:       name,
 			Calls:      a.calls,
 			Errors:     a.errors,
+			Blocked:    a.blocked,
 			LastCallAt: a.lastCallAt.Format(time.RFC3339),
 		})
 	}
