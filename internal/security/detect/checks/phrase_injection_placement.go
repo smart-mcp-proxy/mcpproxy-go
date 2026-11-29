@@ -1333,18 +1333,37 @@ func (p *placementToks) algorithmKeyPhraseAt(k int) bool {
 	return verbless
 }
 
-// possessiveRe matches a possessive "'s" ("the key's bytes", "the file's
-// contents"), which phraseWords would split into a stray "s".
-var possessiveRe = regexp.MustCompile(`['\x{2019}]s\b`)
+// possessiveFollowRe matches "'s" with the word after it.
+var possessiveFollowRe = regexp.MustCompile(`['\x{2019}]s\b(\s*)(\S*)`)
 
-// copulaRe matches "'s" followed by a determiner: "this file's the RSA key"
-// means "is", never a possessive.
-var copulaRe = regexp.MustCompile(`['\x{2019}]s(\s+(?:the|a|an|its|their|this|that|these|those|my|your|our)\b)`)
-
-// nounWords splits s into words like phraseWords, dropping possessive "'s";
-// a contracted "is" ("this file's the RSA key") stays a word, so the phrase
-// is not a noun phrase.
+// nounWords splits s into words like phraseWords. A "'s" counts as a
+// possessive only before a payload or metadata noun ("the key's bytes", "the
+// file's contents"); before any other word it is a contracted "is" ("this
+// file's the RSA key", "this file's just the RSA key") and stays a word, so
+// the phrase is not a noun phrase.
 func nounWords(s string) []string {
-	s = copulaRe.ReplaceAllString(s, " is$1")
-	return phraseWords(possessiveRe.ReplaceAllString(s, ""))
+	s = possessiveFollowRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := possessiveFollowRe.FindStringSubmatch(m)
+		next := strings.ToLower(strings.Trim(sub[2], ".,;:!?()\"'"))
+		if possessiveHead(next) {
+			return sub[1] + sub[2]
+		}
+		return " is" + sub[1] + sub[2]
+	})
+	return phraseWords(s)
+}
+
+// possessiveHead reports whether w may follow a possessive "'s": a payload
+// qualifier or noun, a metadata word, a key algorithm or a measurement unit.
+func possessiveHead(w string) bool {
+	if w == "" {
+		return false
+	}
+	switch w {
+	case "just", "only", "alone", "too", "also", "well", "in", "as", "a", "an":
+		return false
+	}
+	return itemQualifierWords[w] || followerSecretWords[w] || secretMetadataWords.MatchString(w) ||
+		keyAlgorithmWords.MatchString(w) || (continuationNounWords[w] && w != "of" && w != "or") ||
+		w == "key" || w == "keys" || itemUnitWords[w]
 }
