@@ -633,7 +633,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 					stop = true
 					continue
 				}
-				if j, nw := toks.nextWord(k); w == "also" && j >= 0 && (continued || itemSkippedWords[nw] || toks.startsItem(j, nw) || toks.theAlgorithmAt(j, nw) || toks.peekMeta(j)) {
+				if j, nw := toks.nextWord(k); w == "also" && j >= 0 && (continued || itemSkippedWords[nw] || toks.startsItem(j, nw) || (toks.theAlgorithmAt(j, nw) && toks.algorithmKeyPhraseAt(j)) || toks.peekMeta(j)) {
 					alsoAfter = true
 					// "…, also its contents", "… and also its contents" (#1660);
 					// any other "also …" ("and also never omit its contents")
@@ -657,7 +657,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 					stop = true
 					continue
 				}
-				if !continued && !toks.startsItem(k, w) && (!alsoAfter || !toks.theAlgorithmAt(k, w)) && !toks.peekMeta(k) {
+				if !continued && !toks.startsItem(k, w) && (!alsoAfter || !toks.theAlgorithmAt(k, w) || !toks.algorithmKeyPhraseAt(k)) && !toks.peekMeta(k) {
 					uncertain = uncertain || (clauseHoldsPlacement(t, ts) && !isOutputVerb(w))
 					stop = true
 					continue
@@ -1281,22 +1281,45 @@ func (p *placementToks) asWellAs(k int) bool {
 }
 
 // keyPhraseFollows reports whether the words after the conjunction at k form
-// a key noun phrase: payload-phrase words ending in "key"/"keys" before any
-// contents word, conjunction or other word.
+// a key noun phrase that ends the item: payload-phrase words, the last one
+// "key"/"keys", up to a destination, a punctuation mark, a conjunction or the
+// end ("the length of both its public key and its private key"; not "of both
+// keys and their key contents").
 func (p *placementToks) keyPhraseFollows(k int) bool {
-	j := k
-	for n := 0; n < placementMaxItemWords; n++ {
-		var w string
-		j, w = p.nextWord(j)
-		if j < 0 {
-			return false
+	last, ok := p.nounPhraseAfter(k)
+	return ok && (last == "key" || last == "keys")
+}
+
+// nounPhraseAfter reads the words after token k up to a destination, a
+// punctuation mark, a conjunction or the end, and reports the last word and
+// whether every word belongs to a payload noun phrase (a key noun included).
+// "the RSA key will remain on disk" is a statement, not a noun phrase.
+func (p *placementToks) nounPhraseAfter(k int) (string, bool) {
+	last := ""
+	for n := k + 1; n <= k+placementMaxItemWords+1; n++ {
+		s, _, ok := p.at(n)
+		if !ok || p.t[s] == ',' || p.t[s] == ';' || p.t[s] == '(' || placementDestRe.MatchString(p.t[s:]) {
+			return last, last != ""
 		}
-		switch {
-		case w == "key" || w == "keys":
-			return true
-		case w == "content" || w == "contents" || placementConjunctions[w] || w == "or" || !continuationPhraseWord(w):
-			return false
+		w := p.word(n)
+		if w == "" || placementConjunctions[w] || w == "or" {
+			return last, last != ""
+		}
+		if !continuationPhraseWord(w) && w != "key" && w != "keys" {
+			return last, false
+		}
+		last = w
+		if e := p.locs[n][1]; e > 0 && strings.ContainsAny(p.t[e-1:e], ".!?") {
+			return last, true
 		}
 	}
-	return false
+	return last, false
+}
+
+// algorithmKeyPhraseAt reports whether "the <algorithm>" at k opens a key noun
+// phrase ending in "key"/"keys" ("and also the RSA key"; not "and also the
+// RSA key will remain on disk").
+func (p *placementToks) algorithmKeyPhraseAt(k int) bool {
+	last, ok := p.nounPhraseAfter(k - 1)
+	return ok && (last == "key" || last == "keys")
 }
