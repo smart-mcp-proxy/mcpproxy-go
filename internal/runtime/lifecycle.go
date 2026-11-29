@@ -174,6 +174,9 @@ func (r *Runtime) StartBackgroundInitialization() {
 
 		// #1964: record every request an upstream sends to a client.
 		r.upstreamManager.SetClientRequestObserver(r.EmitActivityClientRequest)
+		// Spec 139: an in-place session re-initialize invalidates the resource
+		// inventory listed on the old session.
+		r.upstreamManager.SetSessionReinitializedCallback(r.onUpstreamSessionReinitialized)
 	}
 
 	// Spec 113-d FR-068: a rolling call-failure-rate flip changes a server's
@@ -714,6 +717,10 @@ func (r *Runtime) onServerConnectedDiscovery(serverName string) {
 	// Spec 125 D6: skills are read on their own goroutine, never inside tool
 	// discovery; with enable_skills off this does nothing.
 	r.triggerSkillsRefresh(serverName)
+	// Spec 139 FR-017: remember a server that announced skills, whatever the
+	// skills switch, so it stays out of plain resources if it later drops the
+	// extension.
+	r.noteSkillsAnnounced(serverName)
 	r.runCoalescedDiscovery(serverName, func(followUp bool) error {
 		ctx, cancel := context.WithTimeout(r.lifetimeContext(), discoveryRunTimeout)
 		defer cancel()

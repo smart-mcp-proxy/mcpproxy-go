@@ -46,17 +46,18 @@ type resourceAggregation struct {
 	// exact holds, per server, the original URIs of the published generation's
 	// exact resources; templates holds, per server, the upstream templates
 	// it publishes (by their upstream pattern) and prefixedTemplates the
-	// namespaced patterns of those, as listed. templateStamp is what each
-	// server's two listings were read from: a template is offered only while
-	// the server is still on that connection and session. complete names the
-	// servers whose resource listing was whole. Every list and read is checked
-	// against them when it runs, so a handler or list result the SDK took from
-	// an earlier generation serves only what the current one still offers.
+	// namespaced patterns of those, as listed. stamp is what each server's
+	// listing was read from: nothing of the server (entry, template or the
+	// whole-listing exception) is offered once it is on another connection or
+	// session, until a refresh lists that one. complete names the servers
+	// whose resource listing was whole. Every list and read is checked against
+	// them when it runs, so a handler or list result the SDK took from an
+	// earlier generation serves only what the current one still offers.
 	exact             map[string]map[string]struct{}
 	complete          map[string]bool
 	templates         map[string]map[string]*mcp.URITemplate
-	prefixedTemplates map[string]struct{}
-	templateStamp     map[string]upstream.ResourceStamp
+	prefixedTemplates map[string]string
+	stamp             map[string]upstream.ResourceStamp
 	// withheld holds, per server, the original URIs the metadata scan
 	// dropped. A read of one of them is refused, through a template too
 	// (FR-013).
@@ -90,14 +91,23 @@ func (a *resourceAggregation) withheldLocked(server, uri string) bool {
 	return false
 }
 
+// currentLocked reports whether the published generation's listing of
+// server was read from cur, the connection and session it is on now.
+func (a *resourceAggregation) currentLocked(server string, cur upstream.ResourceStamp) bool {
+	st, ok := a.stamp[server]
+	return ok && st == cur
+}
+
 // offers reports whether the published generation offers uri of server:
 // through an exact registration (tmpl empty) or through the upstream template
 // tmpl, which must still be published and match uri. A withheld address is
-// never offered.
-func (a *resourceAggregation) offers(server, uri, tmpl string) bool {
+// never offered, and nothing is offered once the server is on another
+// session than the one the generation listed (cur). Everything is read from
+// one generation, under one lock.
+func (a *resourceAggregation) offers(server, uri, tmpl string, cur upstream.ResourceStamp) bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if a.withheldLocked(server, uri) {
+	if !a.currentLocked(server, cur) || a.withheldLocked(server, uri) {
 		return false
 	}
 	if tmpl != "" {
@@ -113,10 +123,10 @@ func (a *resourceAggregation) offers(server, uri, tmpl string) bool {
 // the server's templates), or, when the server's resource listing was whole,
 // any address that is not withheld. Past a listing cut an unlisted address
 // was never scanned, so it is refused.
-func (a *resourceAggregation) offersItem(server, uri string) bool {
+func (a *resourceAggregation) offersItem(server, uri string, cur upstream.ResourceStamp) bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if a.withheldLocked(server, uri) {
+	if !a.currentLocked(server, cur) || a.withheldLocked(server, uri) {
 		return false
 	}
 	if _, ok := a.exact[server][uri]; ok || a.complete[server] {
@@ -130,26 +140,27 @@ func (a *resourceAggregation) offersItem(server, uri string) bool {
 	return false
 }
 
-// templateStampFor returns the stamp the server's published templates were
-// listed under.
-func (a *resourceAggregation) templateStampFor(server string) (upstream.ResourceStamp, bool) {
+// offersTemplate reports whether the namespaced pattern prefixed is one the
+// published generation lists, for a server still on the session it was
+// listed from; it returns that server.
+func (a *resourceAggregation) offersTemplate(prefixed string, stampOf func(string) (upstream.ResourceStamp, bool)) (string, bool) {
 	a.mu.RLock()
-	defer a.mu.RUnlock()
-	st, ok := a.templateStamp[server]
-	return st, ok
+	server, ok := a.prefixedTemplates[prefixed]
+	st, stOK := a.stamp[server]
+	a.mu.RUnlock()
+	if !ok || !stOK {
+		return "", false
+	}
+	cur, ok := stampOf(server)
+	return server, ok && cur == st
 }
 
-// templatesCurrent reports whether server's published templates were listed
-// from the connection and session the server is on now. After a reconnect or
-// session re-initialize they describe a session that no longer exists, so
-// they offer nothing until a refresh lists the new one.
-func (p *MCPProxyServer) templatesCurrent(server string) bool {
-	published, ok := p.resourceAgg.templateStampFor(server)
-	if !ok || p.upstreamManager == nil {
-		return false
+// currentResourceStamp is the connection and session server is on now.
+func (p *MCPProxyServer) currentResourceStamp(server string) (upstream.ResourceStamp, bool) {
+	if p.upstreamManager == nil {
+		return upstream.ResourceStamp{}, false
 	}
-	cur, ok := p.upstreamManager.CurrentResourceStamp(server)
-	return ok && cur == published
+	return p.upstreamManager.CurrentResourceStamp(server)
 }
 
 // routingModeServers are the client-facing instances of the aggregated
@@ -231,7 +242,7 @@ func (p *MCPProxyServer) RefreshResources() {
 		wasRegistered := agg.registered
 		agg.registered = false
 		agg.exact, agg.complete = nil, nil
-		agg.templates, agg.prefixedTemplates, agg.templateStamp = nil, nil, nil
+		agg.templates, agg.prefixedTemplates, agg.stamp = nil, nil, nil
 		agg.withheld, agg.withheldTemplates = nil, nil
 		agg.mu.Unlock()
 		if wasRegistered {
@@ -243,28 +254,15 @@ func (p *MCPProxyServer) RefreshResources() {
 		return
 	}
 
-	// Each method has its own budget, so slow resource listings cannot leave
-	// no time for the templates.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	inv, err := p.upstreamManager.ListResources(ctx)
-	cancel()
-	if err != nil {
-		p.logger.Error("failed to list upstream resources for refresh", zap.Error(err))
-		return
-	}
-	tctx, tcancel := context.WithTimeout(context.Background(), 30*time.Second)
-	tinv, err := p.upstreamManager.ListResourceTemplates(tctx)
-	tcancel()
-	if err != nil {
-		p.logger.Error("failed to list upstream resource templates for refresh", zap.Error(err))
-		return
-	}
-
-	// A server that has skill records stays out even when it no longer
-	// announces the skills extension (FR-017): its entries are dropped
-	// before anything else looks at them.
+	// A server with skill history stays out even when it no longer announces
+	// the skills extension (FR-017): it is not asked for either listing (the
+	// admission runs before the first request, before session recovery and
+	// before every page), and anything it still contributes is dropped.
+	var servedMu sync.Mutex
 	servedSkills := map[string]bool{}
 	excluded := func(server string) bool {
+		servedMu.Lock()
+		defer servedMu.Unlock()
 		v, ok := servedSkills[server]
 		if !ok {
 			v = p.resourceServerServedSkills(server)
@@ -272,6 +270,30 @@ func (p *MCPProxyServer) RefreshResources() {
 		}
 		return v
 	}
+	admit := func(server string) error {
+		if excluded(server) {
+			return errResourceServerSkillHistory
+		}
+		return nil
+	}
+
+	// Each method has its own budget, so slow resource listings cannot leave
+	// no time for the templates.
+	ctx, cancel := context.WithTimeout(upstream.WithResourceAdmission(context.Background(), admit), 30*time.Second)
+	inv, err := p.upstreamManager.ListResources(ctx)
+	cancel()
+	if err != nil {
+		p.logger.Error("failed to list upstream resources for refresh", zap.Error(err))
+		return
+	}
+	tctx, tcancel := context.WithTimeout(upstream.WithResourceAdmission(context.Background(), admit), 30*time.Second)
+	tinv, err := p.upstreamManager.ListResourceTemplates(tctx)
+	tcancel()
+	if err != nil {
+		p.logger.Error("failed to list upstream resource templates for refresh", zap.Error(err))
+		return
+	}
+
 	keptResources := inv.Resources[:0:0]
 	for _, sr := range inv.Resources {
 		if !excluded(sr.Server) {
@@ -310,14 +332,17 @@ func (p *MCPProxyServer) RefreshResources() {
 			continue
 		}
 		raw := st.Template.URITemplate.Raw()
-		if raw == "" || resourceaddr.IsSkillTemplate(raw) {
+		if raw == "" {
 			continue
 		}
+		// A pattern that can expand to a skill address is never published,
+		// but it is scanned first: a dangerous one can also match ordinary
+		// addresses, and its deny covers them (FR-013).
 		if p.resourceMetadataDangerous(st.Server, raw, st.Template.Name, st.Template.Title, st.Template.Description) {
 			withheldTemplates[st.Server] = append(withheldTemplates[st.Server], st.Template.URITemplate)
 			continue
 		}
-		cleanTemplate[i] = true
+		cleanTemplate[i] = !resourceaddr.IsSkillTemplate(raw)
 	}
 	isWithheld := func(server, uri string) bool {
 		if _, ok := withheld[server][uri]; ok {
@@ -367,8 +392,7 @@ func (p *MCPProxyServer) RefreshResources() {
 	}
 
 	published := map[string]map[string]*mcp.URITemplate{}
-	prefixedSet := map[string]struct{}{}
-	templateStamp := map[string]upstream.ResourceStamp{}
+	prefixedSet := map[string]string{}
 	templates := make([]mcpserver.ServerResourceTemplate, 0, len(tinv.Templates))
 	for i, st := range tinv.Templates {
 		if !cleanTemplate[i] || !templatesAllowed(st.Server) {
@@ -392,8 +416,7 @@ func (p *MCPProxyServer) RefreshResources() {
 			published[st.Server] = map[string]*mcp.URITemplate{}
 		}
 		published[st.Server][raw] = st.Template.URITemplate
-		prefixedSet[prefixed.Raw()] = struct{}{}
-		templateStamp[st.Server] = inv.Stamp[st.Server]
+		prefixedSet[prefixed.Raw()] = st.Server
 		tmpl := st.Template
 		tmpl.URITemplate = prefixed
 		templates = append(templates, mcpserver.ServerResourceTemplate{
@@ -413,8 +436,14 @@ func (p *MCPProxyServer) RefreshResources() {
 			complete[server] = true
 		}
 	}
+	stamp := map[string]upstream.ResourceStamp{}
+	for server, st := range inv.Stamp {
+		if !excluded(server) {
+			stamp[server] = st
+		}
+	}
 	agg.exact, agg.complete = exact, complete
-	agg.templates, agg.prefixedTemplates, agg.templateStamp = published, prefixedSet, templateStamp
+	agg.templates, agg.prefixedTemplates, agg.stamp = published, prefixedSet, stamp
 	agg.withheld, agg.withheldTemplates = withheld, withheldTemplates
 	agg.registered = true
 	agg.mu.Unlock()
@@ -519,7 +548,7 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 		act.DurationMs = time.Since(start).Milliseconds()
 		if result != nil {
 			act.ContentBytes, act.ContentCount, act.MimeTypes = resourceContentStats(result.Contents)
-			act.Response = resourceActivityView(result)
+			act.Response = resourceActivityView(result, resourceActivityBudget(p.currentConfig()))
 		}
 		p.emitActivityResourceRead(ctx, act)
 	}
@@ -527,7 +556,11 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	// against the live configuration, so a profile edited while the read
 	// waits is honoured), live eligibility and the published generation.
 	gate := func() (context.Context, error) {
-		gctx, err := p.authorizeResourceServer(p.freshResourceContext(ctx), server)
+		fctx, err := p.freshResourceContext(ctx)
+		if err != nil {
+			return ctx, err
+		}
+		gctx, err := p.authorizeResourceServer(fctx, server)
 		if err != nil {
 			return gctx, err
 		}
@@ -589,8 +622,9 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	// not a skill address, not withheld, and offered by the generation unless
 	// the server's listing was whole (offersItem). One inadmissible item
 	// refuses the whole result, before anything is derived from its content.
+	cur, curOK := p.currentResourceStamp(server)
 	for _, item := range resourceItemURIs(result) {
-		if item != uri && (resourceaddr.IsSkillAddress(item) || !p.resourceAgg.offersItem(server, item)) {
+		if item != uri && (resourceaddr.IsSkillAddress(item) || !curOK || !p.resourceAgg.offersItem(server, item, cur)) {
 			finish(storage.ActivityStatusError, "result carried an item that is not available", nil)
 			return nil, resourceNotFound(ctx, proxied)
 		}
@@ -629,10 +663,11 @@ func boundResourceErrorText(s string) string {
 // and offered by the published generation (withheld never is); a template
 // address only while the server's templates describe its current session.
 func (p *MCPProxyServer) resourceAdmissible(server, uri, tmpl string) bool {
-	if resourceaddr.IsSkillAddress(uri) || !p.resourceAgg.offers(server, uri, tmpl) {
+	if resourceaddr.IsSkillAddress(uri) {
 		return false
 	}
-	return tmpl == "" || p.templatesCurrent(server)
+	cur, ok := p.currentResourceStamp(server)
+	return ok && p.resourceAgg.offers(server, uri, tmpl, cur)
 }
 
 var errResourceBlocked = errors.New("resource content blocked by output sanitisation policy")
@@ -647,21 +682,59 @@ const resourceReadTimeout = 60 * time.Second
 // result, because the SSE masker walks only those. A blob that is text is
 // carried as its decoded text, so sensitive-data detection and SSE masking
 // see the text and not its base64; a binary blob is carried as its size only.
-func resourceActivityView(r *mcp.ReadResourceResult) any {
+func resourceActivityView(r *mcp.ReadResourceResult, budget int) any {
 	items := make([]any, 0, len(r.Contents))
+	truncated := false
+	// text keeps at most the remaining budget of a text, so the event every
+	// subscriber queues holds no more than the activity log could store or
+	// the detector could scan, whatever the size of the read.
+	text := func(s string) string {
+		if len(s) > budget {
+			truncated = true
+			cut := budget
+			for cut > 0 && !utf8.RuneStart(s[cut]) {
+				cut--
+			}
+			s = s[:cut]
+		}
+		budget -= len(s)
+		return s
+	}
 	for _, c := range r.Contents {
 		switch item := c.(type) {
 		case mcp.TextResourceContents:
-			items = append(items, map[string]any{"uri": auditResourceAddress(item.URI), "mimeType": item.MIMEType, "text": item.Text})
+			items = append(items, map[string]any{"uri": auditResourceAddress(item.URI), "mimeType": item.MIMEType, "text": text(item.Text)})
 		case mcp.BlobResourceContents:
 			if txt, ok := blobText(item); ok {
-				items = append(items, map[string]any{"uri": auditResourceAddress(item.URI), "mimeType": item.MIMEType, "text": txt, "encoding": "base64"})
+				items = append(items, map[string]any{"uri": auditResourceAddress(item.URI), "mimeType": item.MIMEType, "text": text(txt), "encoding": "base64"})
 			} else {
 				items = append(items, map[string]any{"uri": auditResourceAddress(item.URI), "mimeType": item.MIMEType, "blob_bytes": len(item.Blob)})
 			}
 		}
 	}
-	return map[string]any{"contents": items}
+	view := map[string]any{"contents": items}
+	if truncated {
+		view["truncated"] = true
+	}
+	return view
+}
+
+// resourceActivityBudget is how much item text one resource_read event
+// carries: the larger of the stored response cap and the sensitive-data
+// scan limit, so neither the row nor the scan loses anything to the bound.
+func resourceActivityBudget(cfg *config.Config) int {
+	n := storage.DefaultMaxResponseSize
+	if cfg != nil {
+		if cfg.ActivityMaxResponseSize > n {
+			n = cfg.ActivityMaxResponseSize
+		}
+		if m := cfg.SensitiveDataDetection.GetMaxPayloadSize(); m > n {
+			n = m
+		}
+	} else if m := (*config.SensitiveDataDetectionConfig)(nil).GetMaxPayloadSize(); m > n {
+		n = m
+	}
+	return n
 }
 
 // auditResourceURI is an upstream URI as the activity log records it: query

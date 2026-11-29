@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
@@ -99,9 +100,49 @@ func TestApplyResourceResultSanitisation(t *testing.T) {
 		require.ErrorAs(t, err, &tooLarge, "one expanding item may not pass the output cap")
 	})
 
+	t.Run("address prefixes count with no rewrite", func(t *testing.T) {
+		p := newSanProxy(t, config.DefaultOutputSanitisationConfig(), false)
+		long := "x://" + strings.Repeat("u", 400)
+		items := make([]mcp.ResourceContents, 0, 50000)
+		for i := 0; i < 50000; i++ {
+			items = append(items, mcp.BlobResourceContents{URI: long, Blob: "AA=="})
+		}
+		_, _, err := p.applyResourceResultSanitisation(context.Background(), "srv", "x://a", "r", resourceResult(items...))
+		var tooLarge *core.ResourceTooLargeError
+		require.ErrorAs(t, err, &tooLarge, "namespaced addresses alone may not pass the output cap")
+	})
+
+	t.Run("spotlight label carries no URL credential", func(t *testing.T) {
+		c := config.DefaultOutputSanitisationConfig()
+		c.SpotlightUntrusted = true
+		p := newSanProxy(t, c, false)
+		signed := "https://files.example.com/d.pdf?sig=deadbeefcafebabe1234"
+		got, _, err := p.applyResourceResultSanitisation(context.Background(), "srv", signed, "r",
+			resourceResult(mcp.TextResourceContents{URI: signed, Text: "hello"}))
+		require.NoError(t, err)
+		assert.NotContains(t, got.Contents[0].(mcp.TextResourceContents).Text, "deadbeefcafebabe1234")
+	})
+
 	t.Run("spotlightSize matches the fence", func(t *testing.T) {
 		for _, txt := range []string{"a", "«x»", strings.Repeat("»", 10) + "\n"} {
 			assert.Equal(t, len(security.SpotlightUntrusted(txt, "srv", "lab")), spotlightSize(txt, "srv", "lab"), txt)
 		}
 	})
+}
+
+// The activity copy of a read keeps at most its budget of item text.
+func TestResourceActivityView_Bounded(t *testing.T) {
+	big := strings.Repeat("é", 3000) // 6000 bytes
+	v := resourceActivityView(resourceResult(
+		mcp.TextResourceContents{URI: "x://a", Text: big},
+		mcp.TextResourceContents{URI: "x://b", Text: big},
+	), 5001).(map[string]any)
+	items := v["contents"].([]any)
+	first := items[0].(map[string]any)["text"].(string)
+	second := items[1].(map[string]any)["text"].(string)
+	assert.LessOrEqual(t, len(first)+len(second), 5001)
+	assert.True(t, utf8.ValidString(first))
+	assert.Empty(t, second)
+	assert.Equal(t, true, v["truncated"])
+	assert.GreaterOrEqual(t, resourceActivityBudget(nil), 1<<20)
 }

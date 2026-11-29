@@ -137,7 +137,22 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 			// The server may be disabled, quarantined, opted out or replaced
 			// while its listing waits or pages: it is checked again before
 			// session recovery and before every page.
-			sctx = core.WithResourceSendCheck(sctx, func() error { return m.resourceListLive(name, c) })
+			admit := resourceAdmissionFrom(ctx)
+			live := func() error {
+				if err := m.resourceListLive(name, c); err != nil {
+					return err
+				}
+				if admit != nil {
+					return admit(name)
+				}
+				return nil
+			}
+			// Nothing is sent to a server the caller's own admission refuses
+			// (Spec 139 FR-003: a server with skill history is not asked).
+			if err := live(); err != nil {
+				return
+			}
+			sctx = core.WithResourceSendCheck(sctx, live)
 			items, listing, err := list(sctx, c)
 			if err != nil {
 				m.logger.Warn("Failed to list "+what+" from server", zap.String("server", name), zap.Error(err))
@@ -343,4 +358,51 @@ func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (*mc
 		return nil, err
 	}
 	return target.ReadResource(ctx, uri)
+}
+
+// SetSessionReinitializedCallback sets the callback invoked after an
+// upstream's session was re-initialized in place (Spec 139: the resource
+// inventory of the old session no longer applies). It is applied to existing
+// clients and to all clients created later.
+func (m *Manager) SetSessionReinitializedCallback(callback func(serverName string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sessionReinitializedCallback = callback
+	for _, client := range m.clients {
+		if client != nil {
+			client.SetSessionReinitializedCallback(callback)
+		}
+	}
+}
+
+// ServerAnnouncesSkills reports whether the named server's current session
+// announces the skills extension, whatever its configuration (Spec 139
+// FR-017: the runtime remembers every such server).
+func (m *Manager) ServerAnnouncesSkills(serverName string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, c := range m.clients {
+		if c == nil {
+			continue
+		}
+		if cfg := c.GetConfig(); cfg != nil && cfg.Name == serverName {
+			return c.SupportsSkills()
+		}
+	}
+	return false
+}
+
+type resourceAdmissionKey struct{}
+
+// WithResourceAdmission adds the caller's own per-server admission to the
+// listings run under ctx: a server it refuses is not asked at all, and it
+// runs again with the manager's own checks before session recovery and
+// before every page.
+func WithResourceAdmission(ctx context.Context, admit func(server string) error) context.Context {
+	return context.WithValue(ctx, resourceAdmissionKey{}, admit)
+}
+
+func resourceAdmissionFrom(ctx context.Context) func(string) error {
+	f, _ := ctx.Value(resourceAdmissionKey{}).(func(string) error)
+	return f
 }

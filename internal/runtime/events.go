@@ -102,6 +102,10 @@ const (
 	// set is rebuilt without waiting for an unrelated servers.changed (F13).
 	// Carries no payload — RefreshPrompts re-aggregates from live state.
 	EventTypeUpstreamPromptsChanged EventType = "upstream.prompts_changed"
+	// EventTypeUpstreamResourcesChanged is emitted when an upstream's session
+	// was re-initialized in place, so the aggregated resources (bound to the
+	// session they were listed on) are rebuilt (Spec 139). No payload.
+	EventTypeUpstreamResourcesChanged EventType = "upstream.resources_changed"
 
 	// EventTypeSkillsChanged is emitted when a skills refresh (or a damaged
 	// stored copy) changes a server's skill records. Payload:

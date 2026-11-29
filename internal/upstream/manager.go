@@ -220,6 +220,10 @@ type Manager struct {
 	// Prompts-changed callback for notifications/prompts/list_changed handling (F13)
 	promptsChangedCallback func(serverName string)
 
+	// sessionReinitializedCallback runs after an in-place session
+	// re-initialize succeeded (Spec 139).
+	sessionReinitializedCallback func(serverName string)
+
 	// clientRequestObserver records every request an upstream sends to a
 	// client: elicitation, sampling, roots (#1964).
 	clientRequestObserver func(clientrelay.Event)

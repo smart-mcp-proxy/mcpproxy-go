@@ -2,8 +2,10 @@ package upstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,4 +162,46 @@ func TestManager_ListResources_StampsAndLiveness(t *testing.T) {
 	assert.ErrorIs(t, m.resourceListLive("alpha", c), ErrResourceServerUnavailable)
 	_, ok = m.CurrentResourceStamp("alpha")
 	assert.False(t, ok)
+}
+
+// A server the caller's admission refuses is not asked for either listing.
+func TestManager_ListResources_CallerAdmissionSendsNothing(t *testing.T) {
+	m := newTestManager(t)
+	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
+	var listCalls atomic.Int32
+	hooks := &mcpserver.Hooks{}
+	hooks.AddBeforeAny(func(_ context.Context, _ any, method mcp.MCPMethod, _ any) {
+		if method == mcp.MethodResourcesList || method == mcp.MethodResourcesTemplatesList {
+			listCalls.Add(1)
+		}
+	})
+	srv := mcpserver.NewMCPServer("res-beta", "0.0.1", mcpserver.WithHooks(hooks),
+		mcpserver.WithToolCapabilities(true), mcpserver.WithResourceCapabilities(false, false))
+	srv.AddResource(mcp.NewResource("file:///doc0.md", "doc0"),
+		func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+			return []mcp.ResourceContents{mcp.TextResourceContents{URI: req.Params.URI, Text: "x"}}, nil
+		})
+	ts := servertest.NewTestStreamableHTTPServer(srv)
+	t.Cleanup(func() { closeHTTPFixture(ts) })
+	require.NoError(t, m.AddServerConfig("b", &config.ServerConfig{Name: "beta", Enabled: true, Protocol: "streamable-http", URL: ts.URL}))
+	c, _ := m.GetClient("b")
+	cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, c.Connect(cctx))
+	addConnectedResourceServer(t, m, "a", &config.ServerConfig{Name: "alpha", Enabled: true}, 1)
+
+	ctx := WithResourceAdmission(context.Background(), func(server string) error {
+		if server == "beta" {
+			return errors.New("served skills")
+		}
+		return nil
+	})
+	inv, err := m.ListResources(ctx)
+	require.NoError(t, err)
+	tinv, err := m.ListResourceTemplates(ctx)
+	require.NoError(t, err)
+	assert.True(t, inv.Listed["alpha"])
+	assert.False(t, inv.Listed["beta"])
+	assert.False(t, tinv.Listed["beta"])
+	assert.Zero(t, listCalls.Load(), "beta was asked for nothing")
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	servertest "github.com/mark3labs/mcp-go/server/servertest"
@@ -36,6 +37,8 @@ type resourceFixture struct {
 	// on (0: never), so a session re-initialize can start announcing it.
 	skillsFromInit int32
 	inits          atomic.Int32
+	// onInit runs inside the upstream's answer to the n-th initialize.
+	onInit func(n int32)
 }
 
 func (f *resourceFixture) server(t *testing.T) *mcpserver.MCPServer {
@@ -51,8 +54,12 @@ func (f *resourceFixture) server(t *testing.T) *mcpserver.MCPServer {
 	hooks.AddBeforeListResources(func(context.Context, any, *mcp.ListResourcesRequest) { f.listCalls.Add(1) })
 	hooks.AddBeforeReadResource(func(context.Context, any, *mcp.ReadResourceRequest) { f.readCalls.Add(1) })
 	hooks.AddAfterInitialize(func(_ context.Context, _ any, _ *mcp.InitializeRequest, res *mcp.InitializeResult) {
-		if n := f.inits.Add(1); f.skillsFromInit > 0 && n >= f.skillsFromInit {
+		n := f.inits.Add(1)
+		if f.skillsFromInit > 0 && n >= f.skillsFromInit {
 			res.Capabilities.Extensions = map[string]any{skills.ExtensionKey: map[string]any{}}
+		}
+		if f.onInit != nil {
+			f.onInit(n)
 		}
 	})
 	if f.skills {
@@ -311,4 +318,92 @@ func TestClient_ReadResource_SentRecorder(t *testing.T) {
 	assert.False(t, sent())
 	assert.Equal(t, []string{"outer", "inner"}, order)
 	assert.EqualValues(t, 1, f.readCalls.Load())
+}
+
+// A re-initialize whose connection was replaced while it waited for the
+// gate sends nothing; one whose connection was replaced while the upstream
+// answered publishes nothing over the replacement's handshake, success or
+// failure.
+func TestClient_ReinitializeSession_RetiredConnectionPublishesNothing(t *testing.T) {
+	t.Run("replaced while waiting for the gate", func(t *testing.T) {
+		f := &resourceFixture{resources: 1}
+		c := connectResourceClient(t, f, nil)
+		inflight, err := c.sessionGate.acquireShared(context.Background())
+		require.NoError(t, err)
+		done := make(chan error, 1)
+		go func() { done <- c.ReinitializeSession(context.Background()) }()
+		time.Sleep(50 * time.Millisecond)
+		c.mu.Lock()
+		orig := c.client
+		c.client = &client.Client{}
+		c.mu.Unlock()
+		inflight()
+		err = <-done
+		c.mu.Lock()
+		c.client = orig
+		c.mu.Unlock()
+		assert.ErrorIs(t, err, ErrSessionChanged)
+		assert.EqualValues(t, 1, f.inits.Load(), "the retired client sent no initialize")
+	})
+	t.Run("replaced while the upstream answered", func(t *testing.T) {
+		f := &resourceFixture{resources: 1, skillsFromInit: 2}
+		c := connectResourceClient(t, f, nil)
+		var orig *client.Client
+		f.onInit = func(n int32) {
+			if n != 2 {
+				return
+			}
+			c.mu.Lock()
+			orig = c.client
+			c.client = &client.Client{}
+			c.mu.Unlock()
+		}
+		before := c.serverInfo
+		_ = c.ReinitializeSession(context.Background())
+		c.mu.Lock()
+		after := c.serverInfo
+		c.client = orig
+		c.mu.Unlock()
+		assert.Same(t, before, after, "the late answer did not overwrite the replacement's capabilities")
+		assert.False(t, c.capsUnknown.Load())
+	})
+}
+
+// A read cancelled while its final admission ran is not sent and does not
+// count as sent.
+func TestClient_ReadResource_CancelledDuringSendCheck(t *testing.T) {
+	f := &resourceFixture{resources: 1}
+	c := connectResourceClient(t, f, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx = WithResourceSendCheck(ctx, func() error { cancel(); return nil })
+	ctx, sent := WithResourceSentRecorder(ctx)
+	_, err := c.ReadResource(ctx, "file:///r0000.txt")
+	assert.True(t, errors.Is(err, ErrResourceReadRefused), "got %v", err)
+	assert.False(t, sent())
+	assert.Zero(t, f.readCalls.Load())
+}
+
+// The re-initialized callback runs after a successful re-initialize of the
+// current connection only.
+func TestClient_ReinitializeSession_Callback(t *testing.T) {
+	f := &resourceFixture{resources: 1}
+	c := connectResourceClient(t, f, nil)
+	var calls atomic.Int32
+	c.SetOnSessionReinitializedCallback(func(string) { calls.Add(1) })
+	require.NoError(t, c.ReinitializeSession(context.Background()))
+	assert.EqualValues(t, 1, calls.Load())
+
+	var orig *client.Client
+	f.onInit = func(n int32) {
+		c.mu.Lock()
+		orig = c.client
+		c.client = &client.Client{}
+		c.mu.Unlock()
+	}
+	_ = c.ReinitializeSession(context.Background())
+	c.mu.Lock()
+	c.client = orig
+	c.mu.Unlock()
+	assert.EqualValues(t, 1, calls.Load(), "a retired connection's re-initialize reports nothing")
 }

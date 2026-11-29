@@ -214,6 +214,10 @@ type Client struct {
 
 	// Notification callback for prompts/list_changed (F13)
 	onPromptsChanged func(serverName string)
+	// onSessionReinitialized runs after a session re-initialize succeeded on
+	// the current connection (Spec 139: the resource inventory is rebuilt for
+	// the new session).
+	onSessionReinitialized func(serverName string)
 
 	// gate is the instance's retirement barrier (Spec 116 PR4, FR-022). It is
 	// created with the client and shared by every transport, OAuth helper and
@@ -1193,6 +1197,14 @@ func (c *Client) SetOnPromptsChangedCallback(callback func(serverName string)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onPromptsChanged = callback
+}
+
+// SetOnSessionReinitializedCallback sets the callback invoked after a session
+// re-initialize succeeded on the current connection.
+func (c *Client) SetOnSessionReinitializedCallback(callback func(serverName string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onSessionReinitialized = callback
 }
 
 // Helper methods

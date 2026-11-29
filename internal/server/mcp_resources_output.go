@@ -72,7 +72,39 @@ const resourceUncheckableReason = "resource text larger than the sensitive-data 
 // count the read) and returns (nil, true, nil). A rewrite that would grow the
 // result past maxResourceOutputBytes is refused with a
 // *core.ResourceTooLargeError before the larger result is built further.
+//
+// The final result is measured whatever the policy did: every item's
+// namespaced address, MIME type and text or encoded blob counts, so a result
+// of many small items cannot grow past the limit through the address prefix
+// alone, even when no rewrite applies.
 func (p *MCPProxyServer) applyResourceResultSanitisation(
+	ctx context.Context, server, uri, requestID string, result *mcp.ReadResourceResult,
+) (*mcp.ReadResourceResult, bool, error) {
+	out, blocked, err := p.sanitiseResourceResult(ctx, server, uri, requestID, result)
+	if err != nil || blocked || out == nil {
+		return out, blocked, err
+	}
+	if resourceOutputSize(server, out) > maxResourceOutputBytes {
+		return nil, false, &core.ResourceTooLargeError{URI: uri, Limit: maxResourceOutputBytes}
+	}
+	return out, false, nil
+}
+
+// resourceOutputSize is the size of the result as it will be answered.
+func resourceOutputSize(server string, result *mcp.ReadResourceResult) int {
+	total := 0
+	for _, c := range result.Contents {
+		switch item := c.(type) {
+		case mcp.TextResourceContents:
+			total += len(item.Text) + len(item.MIMEType) + len(resourceaddr.Encode(server, item.URI))
+		case mcp.BlobResourceContents:
+			total += len(item.Blob) + len(item.MIMEType) + len(resourceaddr.Encode(server, item.URI))
+		}
+	}
+	return total
+}
+
+func (p *MCPProxyServer) sanitiseResourceResult(
 	ctx context.Context, server, uri, requestID string, result *mcp.ReadResourceResult,
 ) (*mcp.ReadResourceResult, bool, error) {
 	if result == nil {
@@ -139,7 +171,9 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 	redactedCats := map[string]struct{}{}
 	strippedClasses := map[string]struct{}{}
 	stripSet := cfg.EnabledStripClasses()
-	label := spotlightLabel(uri, maxSpotlightLabelBytes)
+	// The label is built from the scrubbed address: the fence goes around
+	// redacted text, so a signed URL's credential must not come back in it.
+	label := spotlightLabel(auditResourceURI(uri), maxSpotlightLabelBytes)
 	labelServer := spotlightLabel(server, skillServerMax)
 	apply := func(txt string) string {
 		if d.redact && detector != nil {

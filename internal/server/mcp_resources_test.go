@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
@@ -36,8 +37,9 @@ type resourceUpstream struct {
 	skills bool // announce the skills extension
 	label  string
 	reads  atomic.Int32
-	body   string // override the text of file:///same.md
-	many   int    // extra resources, listed one per page
+	lists  atomic.Int32 // resources/list + resources/templates/list requests
+	body   string       // override the text of file:///same.md
+	many   int          // extra resources, listed one per page
 	onRead func(uri string)
 }
 
@@ -49,6 +51,13 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 	if f.many > 0 {
 		opts = append(opts, mcpserver.WithPaginationLimit(1))
 	}
+	hooks := &mcpserver.Hooks{}
+	hooks.AddBeforeAny(func(_ context.Context, _ any, method mcp.MCPMethod, _ any) {
+		if method == mcp.MethodResourcesList || method == mcp.MethodResourcesTemplatesList {
+			f.lists.Add(1)
+		}
+	})
+	opts = append(opts, mcpserver.WithHooks(hooks))
 	srv := mcpserver.NewMCPServer("res-"+f.label, "0.0.1", opts...)
 	text := func(uri string) string {
 		if uri == "file:///same.md" && f.body != "" {
@@ -459,7 +468,7 @@ func TestResources_RemovedTemplateServesNothing(t *testing.T) {
 	require.NoError(t, err)
 	env.proxy.resourceAgg.mu.Lock()
 	env.proxy.resourceAgg.templates["alpha"] = map[string]*mcp.URITemplate{"other:///{name}": mustUpstreamTemplate(t, "other:///{name}")}
-	env.proxy.resourceAgg.prefixedTemplates = map[string]struct{}{other.Raw(): {}}
+	env.proxy.resourceAgg.prefixedTemplates = map[string]string{other.Raw(): "alpha"}
 	env.proxy.resourceAgg.mu.Unlock()
 
 	req := mcp.ReadResourceRequest{}
@@ -476,19 +485,30 @@ func mustUpstreamTemplate(t *testing.T, raw string) *mcp.URITemplate {
 	return tmpl.URITemplate
 }
 
-// Templates offer nothing once the server is on another session than the one
-// they were listed from.
-func TestResources_TemplatesFollowTheSession(t *testing.T) {
+// Nothing of a server (exact entries, templates, extra items of a whole
+// listing) is offered once it is on another session than the one the
+// generation listed; a refresh after an in-place session re-initialize
+// brings it back.
+func TestResources_OffersFollowTheSession(t *testing.T) {
 	env := newResourceTestEnv(t, nil, "alpha")
-	require.True(t, env.proxy.templatesCurrent("alpha"))
-	env.proxy.resourceAgg.mu.Lock()
-	env.proxy.resourceAgg.templateStamp["alpha"] = upstream.ResourceStamp{}
-	env.proxy.resourceAgg.mu.Unlock()
-	assert.False(t, env.proxy.templatesCurrent("alpha"))
 	ctx := adminCtx()
+	exact := "mcpproxy://upstream/alpha/file:///alpha.md"
+	require.True(t, env.proxy.resourceAdmissible("alpha", "file:///alpha.md", ""))
+	env.proxy.resourceAgg.mu.Lock()
+	saved := env.proxy.resourceAgg.stamp["alpha"]
+	env.proxy.resourceAgg.stamp["alpha"] = upstream.ResourceStamp{}
+	env.proxy.resourceAgg.mu.Unlock()
+	assert.False(t, env.proxy.resourceAdmissible("alpha", "file:///alpha.md", ""))
+	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams(exact))["error"])
 	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/alpha/file:///dir/x.txt"))["error"])
 	assert.Empty(t, listedTemplates(t, resRPC(t, env.proxy.server, ctx, "resources/templates/list", `{}`)))
+	assert.NotContains(t, listedURIs(t, resRPC(t, env.proxy.server, ctx, "resources/list", `{}`)), exact)
 	assert.Zero(t, env.upstreams["alpha"].reads.Load())
+
+	env.proxy.resourceAgg.mu.Lock()
+	env.proxy.resourceAgg.stamp["alpha"] = saved
+	env.proxy.resourceAgg.mu.Unlock()
+	require.Nil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams(exact))["error"])
 }
 
 // Spec 139 FR-009/011: a result may carry an address the listing never
@@ -550,16 +570,54 @@ func TestResources_FreshProfileScope(t *testing.T) {
 	p := env.proxy
 	idx := p.profileIndexFor(p.currentConfig())
 	ctx := withProfileRequestIndex(profile.WithProfileScope(adminCtx(), profile.NewProfileScope("research", []string{"alpha"})), idx)
-	assert.True(t, profile.ProfileScopeFromContext(p.freshResourceContext(ctx)).Allows("alpha"))
+	fctx, err := p.freshResourceContext(ctx)
+	require.NoError(t, err)
+	assert.True(t, profile.ProfileScopeFromContext(fctx).Allows("alpha"))
 
 	next := *p.currentConfig()
 	next.Profiles = []config.ProfileConfig{{Name: "research", Servers: []string{}}}
 	env.rt.UpdateConfig(&next, "")
-	assert.False(t, profile.ProfileScopeFromContext(p.freshResourceContext(ctx)).Allows("alpha"), "a server removed from the profile is out")
+	fctx, err = p.freshResourceContext(ctx)
+	require.NoError(t, err)
+	assert.False(t, profile.ProfileScopeFromContext(fctx).Allows("alpha"), "a server removed from the profile is out")
 	next2 := *p.currentConfig()
 	next2.Profiles = nil
 	env.rt.UpdateConfig(&next2, "")
-	assert.False(t, profile.ProfileScopeFromContext(p.freshResourceContext(ctx)).Allows("alpha"), "a deleted profile is deny-all")
+	_, err = p.freshResourceContext(ctx)
+	assert.ErrorIs(t, err, errResourceProfileRevoked, "a deleted profile refuses the read")
+}
+
+// A switchable credential reading through a URL profile its base no longer
+// admits is refused, even though its bound base still reaches the server
+// (FR-014: no fall-through to another profile).
+func TestResources_RevokedURLProfileDoesNotFallBack(t *testing.T) {
+	targets := []string{"research"}
+	env := newResourceTestEnv(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{
+			{Name: "base", Servers: []string{"alpha"}, SwitchableTo: &targets},
+			{Name: "research", Servers: []string{"alpha"}},
+		}
+	}, "alpha")
+	p := env.proxy
+	idx := p.profileIndexFor(p.currentConfig())
+	ctx := withProfileRequestIndex(profile.WithProfileScope(clientCtx("laptop", "base", auth.ProfileModeSwitchable),
+		profile.NewProfileScope("research", []string{"alpha"})), idx)
+	_, err := p.freshResourceContext(ctx)
+	require.NoError(t, err)
+
+	none := []string{}
+	next := *p.currentConfig()
+	next.Profiles = []config.ProfileConfig{
+		{Name: "base", Servers: []string{"alpha"}, SwitchableTo: &none},
+		{Name: "research", Servers: []string{"alpha"}},
+	}
+	env.rt.UpdateConfig(&next, "")
+	_, err = p.freshResourceContext(ctx)
+	assert.ErrorIs(t, err, errResourceProfileRevoked)
+	res, err := p.readAggregatedResource(ctx, "alpha", "mcpproxy://upstream/alpha/file:///alpha.md", "file:///alpha.md", "")
+	assert.Nil(t, res)
+	assert.Error(t, err)
+	assert.Zero(t, env.upstreams["alpha"].reads.Load())
 }
 
 // The activity copies of an address mask a signed URL's credential.
@@ -581,7 +639,9 @@ func TestResources_ServerThatServedSkillsStaysOut(t *testing.T) {
 	require.NoError(t, env.rt.StorageManager().SaveSkillApproval(&storage.SkillApprovalRecord{
 		ServerName: "alpha", SkillURI: "skill://demo/SKILL.md", SkillPath: "demo",
 	}))
+	before := env.upstreams["alpha"].lists.Load()
 	env.proxy.RefreshResources()
+	assert.Equal(t, before, env.upstreams["alpha"].lists.Load(), "a server with skill records is asked for no listing")
 	ctx := adminCtx()
 	for _, u := range listedURIs(t, resRPC(t, env.proxy.server, ctx, "resources/list", `{}`)) {
 		assert.False(t, strings.HasPrefix(u, "mcpproxy://upstream/alpha/"), u)

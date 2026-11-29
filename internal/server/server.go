@@ -1079,6 +1079,12 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 				// retrieve_tools clients when it flips (guarded on change).
 				s.mcpProxy.NotifyUpstreamInventoryChanged()
 			}
+		case runtime.EventTypeUpstreamResourcesChanged:
+			// Spec 139: a session re-initialized in place; the aggregated
+			// resources listed on the old session are rebuilt.
+			if s.mcpProxy != nil {
+				s.mcpProxy.RequestResourcesRefresh()
+			}
 		case runtime.EventTypeUpstreamPromptsChanged:
 			// F13: an upstream added/removed a prompt at runtime (debounced
 			// notifications/prompts/list_changed). Rebuild only the aggregated

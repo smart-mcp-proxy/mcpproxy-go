@@ -61,7 +61,7 @@ The check runs on every read, not only on the list. A refused read gets the same
 
 ## Skills stay behind their approval
 
-Skill files ([Skills over MCP](skills.md)) are also resources on many servers. They are never listed or read through this feature. A server that announces the skills extension contributes no resources and no templates at all, whether or not [`enable_skills`](skills.md) is on: its skills reach agents only through their own approval, and its other resources are not aggregated in this release. The same holds for a server that served skills before (mcpproxy has skill records for it) and has stopped announcing the extension; removing the server clears its records. On every other server, addresses in the `skill://` namespace and templates that could produce one are left out.
+Skill files ([Skills over MCP](skills.md)) are also resources on many servers. They are never listed or read through this feature. A server that announces the skills extension contributes no resources and no templates at all, whether or not [`enable_skills`](skills.md) is on: its skills reach agents only through their own approval, and its other resources are not aggregated in this release. The same holds for a server that announced skills before and has stopped: mcpproxy remembers every server that announced the extension, whether or not skills are on, and asks such a server for no listing at all. Removing the server clears that memory. On every other server, addresses in the `skill://` namespace and templates that could produce one are left out.
 
 ## Checks on the content
 

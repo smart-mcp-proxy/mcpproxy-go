@@ -145,17 +145,16 @@ func (p *MCPProxyServer) filterResourceTemplatesForCaller(ctx context.Context, i
 			continue
 		}
 		// The template itself must be one the published generation offers,
-		// so a list result the SDK took before a refresh cannot hand out a
-		// template the refresh removed.
-		p.resourceAgg.mu.RLock()
-		_, published := p.resourceAgg.prefixedTemplates[raw]
-		p.resourceAgg.mu.RUnlock()
-		if !published {
+		// for a server still on the session it was listed from, read from
+		// one generation: a list result the SDK took before a refresh cannot
+		// hand out a template the refresh removed.
+		owner, published := p.resourceAgg.offersTemplate(raw, p.currentResourceStamp)
+		if !published || owner != server {
 			continue
 		}
 		allow, seen := decided[server]
 		if !seen {
-			allow = allowed(server) && p.templatesCurrent(server)
+			allow = allowed(server)
 			decided[server] = allow
 		}
 		if !allow {

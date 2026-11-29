@@ -142,6 +142,7 @@ func (c *Client) resourcesClient() (cl *client.Client, transportType string, ok 
 	cl = c.client
 	serverInfo := c.serverInfo
 	transportType = c.transportType
+	capsUnknown := c.capsUnknown.Load()
 	c.mu.RUnlock()
 
 	if !c.IsConnected() || cl == nil {
@@ -150,7 +151,7 @@ func (c *Client) resourcesClient() (cl *client.Client, transportType string, ok 
 	if serverInfo == nil {
 		return nil, "", false, fmt.Errorf("server info not available")
 	}
-	if c.capsUnknown.Load() || serverInfo.Capabilities.Resources == nil {
+	if capsUnknown || serverInfo.Capabilities.Resources == nil {
 		return nil, "", false, nil
 	}
 	if v := c.exposeResources.Load(); v != nil && !*v {
@@ -322,14 +323,19 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourc
 	// right before sending, so an opt-out, a lost capability or a session
 	// that now announces skills is honoured, and run the caller's own
 	// admission (WithResourceSendCheck) at the same boundary.
-	if _, _, ok, err := c.resourcesClient(); err != nil || !ok {
+	if now, _, ok, err := c.resourcesClient(); err != nil || !ok || now != cl {
 		if err == nil {
-			return nil, fmt.Errorf("%w: server %s offers no resources", ErrResourceReadRefused, c.config.Name)
+			return nil, fmt.Errorf("%w: server %s offers no resources on this connection", ErrResourceReadRefused, c.config.Name)
 		}
 		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
 	}
 	if err := RunResourceSendCheck(ctx); err != nil {
 		return nil, err
+	}
+	// A request cancelled while its admission ran is not sent: the SDK would
+	// give up before writing it, and it must not count as sent.
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
 	}
 	markResourceSent(ctx)
 

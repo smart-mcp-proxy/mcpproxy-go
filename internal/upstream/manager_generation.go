@@ -411,6 +411,9 @@ func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen 
 	if m.promptsChangedCallback != nil {
 		client.SetPromptsChangedCallback(m.promptsChangedCallback)
 	}
+	if m.sessionReinitializedCallback != nil {
+		client.SetSessionReinitializedCallback(m.sessionReinitializedCallback)
+	}
 	if m.clientRequestObserver != nil {
 		client.SetClientRequestObserver(m.clientRequestObserver)
 	}

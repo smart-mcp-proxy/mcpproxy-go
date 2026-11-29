@@ -144,7 +144,8 @@ type Client struct {
 	toolDiscoveryCallback func(ctx context.Context, serverName string) error
 
 	// Prompts-changed callback for notifications/prompts/list_changed handling (F13)
-	promptsChangedCallback func(serverName string)
+	promptsChangedCallback       func(serverName string)
+	sessionReinitializedCallback func(serverName string)
 
 	// consecutiveHealthFailures counts back-to-back transient health-check
 	// failures. The state-machine only flips to Error once it reaches
@@ -506,6 +507,15 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 			return
 		}
 		callback(serverName)
+	})
+
+	coreClient.SetOnSessionReinitializedCallback(func(serverName string) {
+		mc.mu.RLock()
+		callback := mc.sessionReinitializedCallback
+		mc.mu.RUnlock()
+		if callback != nil {
+			callback(serverName)
+		}
 	})
 
 	return mc, nil
@@ -1212,6 +1222,14 @@ func (mc *Client) SetPromptsChangedCallback(callback func(serverName string)) {
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
 	mc.promptsChangedCallback = callback
+}
+
+// SetSessionReinitializedCallback sets the callback invoked after an in-place
+// session re-initialize succeeded (Spec 139).
+func (mc *Client) SetSessionReinitializedCallback(callback func(serverName string)) {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	mc.sessionReinitializedCallback = callback
 }
 
 // SetClientRequestObserver installs the sink every request this upstream sends

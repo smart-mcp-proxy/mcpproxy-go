@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
@@ -15,34 +16,37 @@ import (
 // which can be long after admission: those checks must see an administrator's
 // edit made meanwhile. The slug the caller asked for is kept; its membership
 // and, for a confined caller, its selectability are decided again against the
-// current snapshot. A profile that is gone or no longer selectable gives a
-// deny-all scope (fail closed). A request without a URL profile only gets
-// the current index.
-func (p *MCPProxyServer) freshResourceContext(ctx context.Context) context.Context {
+// current snapshot. A profile that is gone or no longer selectable refuses
+// the read outright (errResourceProfileRevoked): ordinary profile precedence
+// would skip an unadmitted URL profile and fall through to the session or
+// bound profile, and FR-014 makes the request deny-all instead. A request
+// without a URL profile only gets the current index.
+func (p *MCPProxyServer) freshResourceContext(ctx context.Context) (context.Context, error) {
 	urlScope := profile.ProfileScopeFromContext(ctx)
 	if _, pinned := profileRequestIndexFromContext(ctx); urlScope == nil && !pinned {
-		return ctx
+		return ctx, nil
 	}
 	cfg := p.currentConfig()
 	idx := p.profileIndexFor(cfg)
 	if idx == nil {
-		return ctx
+		if urlScope != nil {
+			return ctx, errResourceProfileRevoked
+		}
+		return ctx, nil
 	}
 	ctx = withProfileRequestIndex(ctx, idx)
 	if urlScope == nil {
-		return ctx
+		return ctx, nil
 	}
 	name := urlScope.Name
-	denyAll := profile.WithProfileScope(ctx, profile.NewProfileScope(name, nil))
 	scoped := auth.IsScopedCaller(ctx)
-	confined := scoped || (anonymousProfileCaller(ctx) && cfg != nil && cfg.AnonymousProfile != "")
-	if confined && !idx.selectable(ctx, name) {
-		return denyAll
+	if !idx.selectable(ctx, name) {
+		return ctx, errResourceProfileRevoked
 	}
 	candidate := idx.position(name)
 	found := idx.profileAt(candidate)
 	if found == nil {
-		return denyAll
+		return ctx, errResourceProfileRevoked
 	}
 	var servers []string
 	if scoped {
@@ -54,5 +58,9 @@ func (p *MCPProxyServer) freshResourceContext(ctx context.Context) context.Conte
 	} else {
 		servers = found.EffectiveServers(cfg)
 	}
-	return profile.WithProfileScope(ctx, profile.NewProfileScope(found.Name, servers))
+	return profile.WithProfileScope(ctx, profile.NewProfileScope(found.Name, servers)), nil
 }
+
+// errResourceProfileRevoked refuses a resource read whose URL profile is gone
+// or no longer selectable for the caller.
+var errResourceProfileRevoked = errors.New("the profile of this address is no longer available")

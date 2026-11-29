@@ -7,6 +7,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
@@ -152,6 +153,19 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("session re-initialize: waiting for in-flight requests: %w", err)
 	}
+	// A reconnect may have replaced the connection while this waited for the
+	// gate: the retired client is not re-initialized, and nothing it would
+	// answer may be published over the replacement's handshake.
+	if !c.isCurrentClient(cl) {
+		release()
+		return fmt.Errorf("session re-initialize: %w", ErrSessionChanged)
+	}
+	// A recovery started for a resource request (Spec 139) re-runs that
+	// request's admission once the gate is held, before initialize is sent.
+	if err := RunResourceSendCheck(ctx); err != nil {
+		release()
+		return fmt.Errorf("session re-initialize: %w", err)
+	}
 	// Initialize mutates the client's session even when it fails, so the
 	// generation moves either way.
 	c.sessionGen.Add(1)
@@ -162,14 +176,21 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 	// session's capabilities while it sends on the new one. A failed or
 	// refused initialize leaves the session's capabilities unknown: resource
 	// requests are refused until a later initialize succeeds.
-	if err == nil && !mcp.IsModernProtocol(res.ProtocolVersion) {
-		c.mu.Lock()
-		c.serverInfo = res
-		c.mu.Unlock()
-		c.capsUnknown.Store(false)
-	} else {
-		c.capsUnknown.Store(true)
+	// Both are published only while cl is still the current connection, and
+	// together under c.mu: a late answer on a retired connection (success or
+	// failure) never overwrites the handshake of the one that replaced it.
+	c.mu.Lock()
+	current := c.client == cl
+	onReinit := c.onSessionReinitialized
+	if current {
+		if err == nil && !mcp.IsModernProtocol(res.ProtocolVersion) {
+			c.serverInfo = res
+			c.capsUnknown.Store(false)
+		} else {
+			c.capsUnknown.Store(true)
+		}
 	}
+	c.mu.Unlock()
 	release()
 	if err != nil {
 		// GH #1910: the old session's GET stream is useless; a later
@@ -189,5 +210,15 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 	// once a concurrent Disconnect has released the connection.
 	c.restartListChangedStream(cl, res)
 	c.logger.Debug("MCP session re-initialized", zap.String("server", c.config.Name))
+	if current && onReinit != nil {
+		onReinit(c.config.Name)
+	}
 	return nil
+}
+
+// isCurrentClient reports whether cl is still the connection's mcp-go client.
+func (c *Client) isCurrentClient(cl *client.Client) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.client == cl
 }

@@ -610,6 +610,7 @@ func TestSSE_EveryRuntimeEventTypeIsClassified(t *testing.T) {
 		"secrets.changed":                   "admin config document — dropped for a scoped caller",
 		"active_profile.changed":            "profile slug only",
 		"upstream.prompts_changed":          "nil payload",
+		"upstream.resources_changed":        "nil payload",
 		"security.scanner_changed":          "scanner plugin id, not a server",
 		"security.scan_started":             "never published (no-op producer)",
 		"security.scan_progress":            "never published (no-op producer)",
