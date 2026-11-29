@@ -68,6 +68,8 @@ const PATTERNS: Pattern[] = [
 //   zsh:1: command not found: NAME          zsh:1: no such file or directory: PATH
 //   bash: line 1: NAME: command not found   bash: line 1: PATH: No such file or directory
 //   sh: 1: NAME: not found                  /bin/sh: 1: exec: NAME: not found
+//   fish: Unknown command: NAME             fish: Unknown command 'NAME'
+//   'NAME' is not recognized as an internal or external command,   (cmd.exe, Windows)
 //
 // The core embeds the child's stderr one line each, as `  | <line>`, a run of
 // equal lines as `  | <line> (repeated N×)`, and appends `: <cause>` to the
@@ -78,7 +80,8 @@ const PATTERNS: Pattern[] = [
 // A server that started and then ran its own command name through a shell that
 // could not find it prints the same line; the reason is true there as well
 // (a shell could not find that command), and the full stderr is one click away.
-const SHELL_PREFIX = String.raw`^\s*(?:\|\s)?(?:/[\w./-]*/)?(?:zsh|bash|sh|dash|ash|ksh)(?::\s?(?:line\s)?\d+)?:\s`
+const LINE_START = String.raw`^\s*(?:\|\s)?`
+const SHELL_PREFIX = String.raw`${LINE_START}(?:/[\w./-]*/)?(?:zsh|bash|sh|dash|ash|ksh)(?::\s?(?:line\s)?\d+)?:\s`
 const SHELL_LINE_END = String.raw`(?=$|: | \(repeated \d+×\))`
 const NO_FILE = '[Nn]o such file or directory'
 const MAX_SHELL_LINE = 1024
@@ -89,7 +92,10 @@ function shellMissedCommand(command: string | undefined, text: string): boolean 
   const name = command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const nameLast = new RegExp(`${SHELL_PREFIX}(?:${NO_FILE}|command not found): ${name}${SHELL_LINE_END}`)
   const nameFirst = new RegExp(`${SHELL_PREFIX}(?:exec: )?${name}: (?:${NO_FILE}|command not found|not found)${SHELL_LINE_END}`)
-  return text.split(/\r?\n/).some(line => line.length <= MAX_SHELL_LINE && (nameLast.test(line) || nameFirst.test(line)))
+  const fish = new RegExp(`${LINE_START}fish: Unknown command(?:: ${name}| '${name}')${SHELL_LINE_END}`)
+  const cmdExe = new RegExp(`${LINE_START}'${name}' is not recognized as an internal or external command`)
+  const forms = [nameLast, nameFirst, fish, cmdExe]
+  return text.split(/\r?\n/).some(line => line.length <= MAX_SHELL_LINE && forms.some(form => form.test(line)))
 }
 
 function oneLine(text: string): string {
