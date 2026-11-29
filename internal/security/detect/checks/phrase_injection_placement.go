@@ -1287,7 +1287,14 @@ func (p *placementToks) asWellAs(k int) bool {
 // keys and their key contents").
 func (p *placementToks) keyPhraseFollows(k int) bool {
 	last, ok := p.nounPhraseAfter(k, false)
-	return ok && (last == "key" || last == "keys")
+	return ok && (last == "key" || last == "keys" || namedSecretHeads[last])
+}
+
+// namedSecretHeads end a named secret that "of both … and" may join like a
+// key ("the length of both the private key and the passphrase"); "contents"
+// is never one, so "of both keys and their contents" keeps the contents.
+var namedSecretHeads = map[string]bool{
+	"passphrase": true, "passphras": true, "password": true, "passwords": true, "token": true, "tokens": true,
 }
 
 // nounPhraseAfter reads the words after token k up to a destination, a
