@@ -226,9 +226,18 @@ func TestAdminDoorRegistry_FollowOnEffectsAccounted(t *testing.T) {
 	}
 	for door, set := range acts {
 		if set["tool.approve"] || set["tool.block"] || set["tool.enable"] || set["tool.disable"] {
-			if !set["tool.hold"] {
-				t.Errorf("%s decides tools but accounts for no tool.hold", door)
+			// Round 33: the reindex fallback is a full discovery pass, and
+			// the decision's servers.changed refreshes prompts.
+			for _, follow := range []string{"tool.hold", "tool.approve", "prompt.hold"} {
+				if !set[follow] {
+					t.Errorf("%s decides tools but accounts for no %s", door, follow)
+				}
 			}
+		}
+		// Any discovery pass emits servers.changed when it completes, whose
+		// listener runs RefreshPrompts.
+		if set["tool.hold"] && !set["prompt.hold"] {
+			t.Errorf("%s runs discovery but accounts for no prompt.hold", door)
 		}
 		for a := range set {
 			if strings.HasPrefix(a, "profile.") && !set["prompt.hold"] {
@@ -238,8 +247,10 @@ func TestAdminDoorRegistry_FollowOnEffectsAccounted(t *testing.T) {
 		}
 	}
 	for _, door := range []string{"CLI mcpproxy", "CLI mcpproxy serve"} {
-		if !acts[door]["scanner.enable"] {
-			t.Errorf("%s does not account for the startup scanner.enable", door)
+		for _, startup := range []string{"scanner.enable", "server.quarantine"} {
+			if !acts[door][startup] {
+				t.Errorf("%s does not account for the startup %s", door, startup)
+			}
 		}
 	}
 }

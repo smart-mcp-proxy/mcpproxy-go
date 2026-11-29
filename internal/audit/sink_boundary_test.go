@@ -704,8 +704,14 @@ func TestNewFileSink_FailedRecheckIsRepaired(t *testing.T) {
 // Round 30: the open-time size limit is the largest lumberjack can hold, so
 // no file, however large, rotates while the writer opens it.
 func TestNewFileSink_OpenLimitCannotRotate(t *testing.T) {
-	if int64(openNoRotateMB)*(1<<20) < int64(math.MaxInt)-(1<<20) {
+	// At least 2 PiB on every word size (round 33: a 32-bit int must not cap
+	// it at 2 GiB), and no overflow of lumberjack's int64 byte limit.
+	limit := int64(openNoRotateMB)
+	if limit < 1<<31-1 {
 		t.Fatalf("open-time limit %d MiB leaves room for a rotation", openNoRotateMB)
+	}
+	if limit > math.MaxInt64>>20 {
+		t.Fatalf("open-time limit %d MiB overflows the byte limit", openNoRotateMB)
 	}
 }
 

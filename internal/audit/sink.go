@@ -328,8 +328,10 @@ func NewFileSink(path string, maxSizeMB, maxBackups, maxAgeDays int, compress bo
 
 // openNoRotateMB is the size limit NewFileSink sets while the writer opens
 // the file: the largest lumberjack can hold, so no file, however large,
-// rotates during the open (round 30).
-const openNoRotateMB = math.MaxInt >> 20
+// rotates during the open (round 30). In MiB: the int MaxSize caps it on a
+// 32-bit build (still 2 PiB), lumberjack's int64 byte limit on a 64-bit one
+// (round 33).
+const openNoRotateMB = min(math.MaxInt, math.MaxInt64>>20)
 
 // maxOpenAttempts bounds how often NewFileSink re-checks a file that was
 // replaced while it was opened.

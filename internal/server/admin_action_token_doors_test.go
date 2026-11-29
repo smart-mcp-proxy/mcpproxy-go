@@ -82,7 +82,9 @@ func (e *adminE2E) restAs(client, method, path, requestID string, body any) (int
 	req, err := http.NewRequest(method, e.base+path, rdr)
 	require.NoError(e.t, err)
 	req.Header.Set("X-API-Key", adminE2EAPIKey)
-	req.Header.Set("X-MCPProxy-Client", client)
+	if client != "" {
+		req.Header.Set("X-MCPProxy-Client", client)
+	}
 	if requestID != "" {
 		req.Header.Set("X-Request-Id", requestID)
 	}
@@ -561,6 +563,37 @@ func TestAdminDoorRegistry_ListsEveryFixerAfterStartup(t *testing.T) {
 	}
 	for branch := range rows {
 		require.True(t, live[branch], "registry row %q names a fixer that is no longer registered", branch)
+	}
+}
+
+// Round 33: a plain REST call (no client or surface header) is client.surface
+// api on every token door, the FR-023 default.
+func TestAdminActionDoors_PlainRESTSurface(t *testing.T) {
+	e := newAdminE2E(t)
+	seen := 0
+	steps := []struct{ method, path, action string }{
+		{http.MethodPost, "/api/v1/tokens", "token.create"},
+		{http.MethodPost, "/api/v1/tokens/api-bot/regenerate", "token.rotate"},
+		{http.MethodDelete, "/api/v1/tokens/api-bot", "token.revoke"},
+		{http.MethodDelete, "/api/v1/tokens/api-bot/permanent", "token.delete"},
+	}
+	for i, step := range steps {
+		var body any
+		if i == 0 {
+			body = map[string]any{"name": "api-bot", "expires_in": "1h"}
+		}
+		rid := fmt.Sprintf("req-api-%d", i+1)
+		code, out := e.restAs("", step.method, step.path, rid, body)
+		require.Less(t, code, 300, "%s %s: %s", step.method, step.path, out)
+		lines := e.adminLines(&seen)
+		require.Len(t, lines, 1, step.action)
+		l := lines[0]
+		require.Equal(t, step.action, l["action"])
+		require.Equal(t, "api", l["source"], step.action)
+		client, _ := l["client"].(map[string]interface{})
+		require.NotNil(t, client, "%s: a plain REST line still names its surface", step.action)
+		require.Equal(t, "api", client["surface"], step.action)
+		require.NotContains(t, client, "name", "%s: no client header, no client.name", step.action)
 	}
 }
 
