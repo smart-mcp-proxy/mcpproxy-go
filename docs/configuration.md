@@ -761,9 +761,9 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   redirect that cannot be followed shows as a `network` failure.
 - `OAuth token save finished`: written when a token response that was read is
   stored or dropped, with `result` (`saved`; `superseded` when the stored
-  record (tokens or client registration) changed after the refresh flight
-  started, for example by a sign-in, another flight, a sign-out or connection
-  recovery; `instance_replaced` when the server was removed or reconfigured
+  refresh token or client ID no longer matches the one the refresh flight
+  started with, or the record is gone, for example after a sign-in, another
+  flight, a sign-out or connection recovery; `instance_replaced` when the server was removed or reconfigured
   meanwhile; `cancelled` when the request's context ended before the answer
   could be stored, such as the refresh flight's deadline; `failed` when
   reading or writing the stored record failed), the `flight` and `trigger`

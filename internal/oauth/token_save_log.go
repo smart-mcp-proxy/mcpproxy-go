@@ -14,9 +14,9 @@ const (
 	// TokenSaveSaved: the token was written.
 	TokenSaveSaved TokenSaveResult = "saved"
 	// TokenSaveSuperseded: a refresh flight's result was dropped because the
-	// stored record (tokens or client registration) changed after the flight
-	// started (for example a sign-in, another flight, a sign-out or
-	// connection recovery).
+	// stored refresh token or client ID no longer matches the one the flight
+	// started with, or the record is gone (for example after a sign-in,
+	// another flight, a sign-out or connection recovery).
 	TokenSaveSuperseded TokenSaveResult = "superseded"
 	// TokenSaveInstanceReplaced: the server instance was removed, replaced
 	// or reconfigured, so nothing was written.
