@@ -23,7 +23,10 @@ No new persistent buckets. In-memory state lives in `MCPProxyServer`; one new ac
 | Field | Type | Notes |
 |-------|------|-------|
 | `exact` | `map[server]set[originalURI]` | Registered exact resources. |
-| `templateServers` | `set[server]` | Servers whose templates are registered (both listings complete). |
+| `complete` | `set[server]` | Servers whose resource listing was whole (an extra result item need not be listed). |
+| `templates` | `map[server]map[upstreamPattern]URITemplate` | Published templates (both listings whole and from one session). |
+| `prefixedTemplates` | `set[namespacedPattern]` | The same, as listed; a list entry must be one of them. |
+| `templateStamp` | `map[server]ResourceStamp` | Client, connection epoch and session generation the templates were listed from; templates offer nothing once the server is on another. |
 | `withheld` | `map[server]set[originalURI]` | Dropped by the metadata scan; any read of one of these is refused. |
 | `withheldTemplates` | `map[server][]URITemplate` | Templates dropped by the scan; any address one matches is refused. |
 | `fingerprint` | string | PR-2: hash of the sorted proxied set, to notify only on change. |
@@ -37,6 +40,7 @@ Published under one mutex before the SDK `SetResources` / `SetResourceTemplates`
 | `Resources` / `Templates` | `[]ServerResource` / `[]ServerResourceTemplate` | Kept entries. |
 | `Complete` | `set[server]` | Listing whole: no failure, no page/item/byte limit, no total cap. |
 | `Listed` | `set[server]` | Listing succeeded, complete or not. |
+| `Stamp` | `map[server]ResourceStamp` | What each listing was read from (client, epoch, session generation). |
 
 ## Activity row `resource_read`
 
