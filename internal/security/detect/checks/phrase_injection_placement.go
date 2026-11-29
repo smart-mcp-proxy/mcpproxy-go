@@ -1188,7 +1188,7 @@ func ofEither(words []string, pair string) bool {
 			// before "or" split items; "and" needs "both"
 			return true
 		}
-		if w == "and" || w == "or" {
+		if w == "and" || (w == "or" && pair != "either") {
 			return false
 		}
 		if pair == "either" {
