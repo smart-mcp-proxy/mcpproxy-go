@@ -405,8 +405,12 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     // The text is whole (a copy gets the name), with a break opportunity
     // after each ":" and "_".
     expect(chip.text()).toBe('time:get_current_time')
-    // Vue's comment anchors and scoped-style attribute are not markup of ours.
-    const markup = (el: Element) => el.innerHTML.replace(/<!--.*?-->/g, '').replace(/<wbr[^>]*>/g, '<wbr>')
+    // The child nodes in order: text as it is, an element as its tag. Vue's
+    // comment anchors and scoped-style attribute are not markup of ours.
+    const markup = (el: Element) => Array.from(el.childNodes, (node) => {
+      if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ''
+      return node.nodeType === Node.ELEMENT_NODE ? `<${(node as Element).localName}>` : ''
+    }).join('')
     expect(markup(chip.element)).toBe('time:<wbr>get_<wbr>current_<wbr>time')
     expect(markup(rowAt(wrapper, 12).get('[data-test="timeline-tool"]').element)).toBe('fetch-quarantined:<wbr>fetch')
     // A break inside a word is the last resort of one word too long for the
