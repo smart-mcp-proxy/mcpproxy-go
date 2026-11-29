@@ -618,7 +618,9 @@ func (s *Server) logQueryAPIKeyRejection(r *http.Request) {
 // mcpRequestMiddlewares wraps next in the per-request middlewares every MCP
 // route shares, whichever way the request authenticated (mcpAuthMiddleware and
 // the browser-login resource chain, Spec 132, both use it).
-func mcpRequestMiddlewares(next http.Handler) http.Handler {
+func (s *Server) mcpRequestMiddlewares(next http.Handler) http.Handler {
+	// GH #1968: no log level stored for a session id this proxy never issued.
+	next = unlessOwnGuard(func(h http.Handler) http.Handler { return setLevelSessionGuard(s.knownMCPSession, h) }, next)
 	next = directRequestKindMiddleware(next)
 	// Spec 124 FR-003: the run name header, for MCP over HTTP.
 	next = runNameMiddleware(next)
@@ -655,7 +657,7 @@ func (s *Server) mcpAuthMiddleware(next http.Handler) http.Handler {
 	// automatically, on top of whatever AuthContext that branch attaches.
 	// Harmless on every endpoint but /mcp/all, whose filters are the only
 	// consumers.
-	next = mcpRequestMiddlewares(next)
+	next = s.mcpRequestMiddlewares(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// mcp_reject_query_apikey: refuse a URL-borne credential outright. It
 		// must be a 401 and not "no token": with require_mcp_auth off a request
@@ -3668,14 +3670,14 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// so that agent-token scope can compose downstream with the profile scope.
 	profileStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeRetrieveTools),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	profileHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(s.profileMiddleware(loggingHandler(clientFacingEraGuard(profileStreamable)))))))
+	profileHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(s.profileMiddleware(setLevelSessionGuard(s.knownMCPSession, loggingHandler(clientFacingEraGuard(profileStreamable)))))))))
 	mux.Handle("/mcp/p/", profileHandler)
 	mux.Handle("/mcp/p", profileHandler)
 
 	// /mcp/s/<server> → one upstream's tools under their own names, with the
 	// upstream's own instructions (mcp_single_server.go). The same auth,
 	// host-validation and streaming wrappers as every other MCP route.
-	singleServerHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(http.HandlerFunc(s.serveSingleServer))))))
+	singleServerHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(loggingHandler(http.HandlerFunc(s.serveSingleServer)))))))
 	mux.Handle("/mcp/s/", singleServerHandler)
 
 	s.logger.Info("Registered routing mode MCP endpoints",
@@ -6113,5 +6115,7 @@ func (s *Server) serveSingleServer(w http.ResponseWriter, r *http.Request) {
 	}
 	// The era guard runs after admission and the session check, so an
 	// unknown or out-of-scope server still answers 404 (Spec 135 R1a).
+	// GH #1968: setLevel's session check, after the endpoint's own.
+	next = setLevelSessionGuard(s.knownMCPSession, next)
 	singleServerSessionGuard(name, ep.gen, clientFacingEraGuard(next)).ServeHTTP(w, r.WithContext(ctx))
 }

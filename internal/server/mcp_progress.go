@@ -35,6 +35,12 @@ func (p *MCPProxyServer) withProgressRelay(ctx context.Context, request mcp.Call
 // untrusted output, so the frame is never cut. Nothing is written to the
 // activity log for a progress message.
 func (p *MCPProxyServer) progressMessageCleaner(serverName, toolName, contentTrust string) func(string) string {
+	return p.untrustedTextCleaner(serverName, toolName, contentTrust, progressrelay.CapMessage)
+}
+
+// untrustedTextCleaner returns the cleaning progressMessageCleaner describes,
+// with cut as the length cap (GH #1967 progress messages, GH #1968 log data).
+func (p *MCPProxyServer) untrustedTextCleaner(serverName, toolName, contentTrust string, cut func(string) string) func(string) string {
 	return func(s string) string {
 		cfg := p.config.OutputSanitisation
 		if cfg == nil {
@@ -51,7 +57,7 @@ func (p *MCPProxyServer) progressMessageCleaner(serverName, toolName, contentTru
 		if d.redact || d.strip {
 			s, _ = p.sanitiseTextValue(s, d, cfg.EnabledStripClasses(), map[string]struct{}{}, map[string]struct{}{})
 		}
-		s = progressrelay.CapMessage(s)
+		s = cut(s)
 		if s != "" && d.spotlight {
 			s = security.SpotlightUntrusted(s, serverName, toolName)
 		}

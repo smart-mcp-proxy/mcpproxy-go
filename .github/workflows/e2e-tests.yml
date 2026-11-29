@@ -125,9 +125,10 @@ jobs:
       # On ubuntu the unfiltered race step below runs these same tests.
       - name: Run E2E tests
         if: matrix.os != 'ubuntu-latest'
-        run: go test -v -race -timeout 5m ./internal/server -run TestE2E -skip 'TestE2E_ToolDiscovery|TestE2E_ServerDeleteReaddDifferentTools'
+        # 10m, as on ubuntu: on windows/macos the suite now takes about 5m.
+        run: go test -v -race -timeout 10m ./internal/server -run TestE2E -skip 'TestE2E_ToolDiscovery|TestE2E_ServerDeleteReaddDifferentTools'
         env:
-          GO_TEST_TIMEOUT: 300s
+          GO_TEST_TIMEOUT: 600s
 
       - name: Check for skipped security tests
         shell: bash

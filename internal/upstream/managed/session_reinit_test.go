@@ -32,11 +32,12 @@ type sessUpstream struct {
 	inits       int
 	noSession   int // non-initialize requests that arrived with no session id
 	executed    map[string]int
-	readDesc    string        // description of read_thing; changing it changes its hash
-	rejectAfter bool          // when set, every non-initialize request is 404 (even on a fresh session)
-	notReadOnly bool          // when set, read_thing is listed without readOnlyHint
-	listFail    bool          // when set, tools/list answers HTTP 500 (the session stays live)
-	listEntered chan struct{} // when non-nil, tools/list signals here then blocks on listRelease
+	readDesc    string         // description of read_thing; changing it changes its hash
+	rejectAfter bool           // when set, every non-initialize request is 404 (even on a fresh session)
+	notReadOnly bool           // when set, read_thing is listed without readOnlyHint
+	listFail    bool           // when set, tools/list answers HTTP 500 (the session stays live)
+	readExtras  map[string]any // Spec 137 listing extras merged into read_thing's definition
+	listEntered chan struct{}  // when non-nil, tools/list signals here then blocks on listRelease
 	listRelease chan struct{}
 }
 
@@ -101,6 +102,7 @@ func (u *sessUpstream) handler() http.Handler {
 		notRO := u.notReadOnly
 		entered, release := u.listEntered, u.listRelease
 		listFail := u.listFail
+		extras := u.readExtras
 		u.mu.Unlock()
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
@@ -122,8 +124,12 @@ func (u *sessUpstream) handler() http.Handler {
 				<-release
 			}
 			ann := map[string]any{"readOnlyHint": !notRO}
+			readThing := map[string]any{"name": "read_thing", "description": desc, "inputSchema": map[string]any{"type": "object"}, "annotations": ann}
+			for k, v := range extras {
+				readThing[k] = v
+			}
 			write(map[string]any{"tools": []any{
-				map[string]any{"name": "read_thing", "description": desc, "inputSchema": map[string]any{"type": "object"}, "annotations": ann},
+				readThing,
 				map[string]any{"name": "write_thing", "description": "writes", "inputSchema": map[string]any{"type": "object"}},
 			}})
 		default:
@@ -180,6 +186,56 @@ func TestSessionReinit_SingleReadCall(t *testing.T) {
 	assert.True(t, mc.IsConnected())
 	assert.Equal(t, "Ready", mc.StateManager.GetState().String())
 	_ = noSession
+}
+
+// Spec 137 FR-006: the listing extras (title, icons, _meta, defer_loading,
+// execution) are not part of the identity hash, so a re-init whose listing
+// differs ONLY in them still verifies the toolset and retries the read-only
+// call exactly once. The extras are captured on the fresh listing.
+func TestSessionReinit_ListingExtrasOnlyChangeStillRetried(t *testing.T) {
+	mc, up := newSessionClient(t)
+	before, ok := mc.toolIdentityOf("read_thing")
+	require.True(t, ok)
+
+	up.mu.Lock()
+	up.readExtras = map[string]any{
+		"title":         "Read a thing",
+		"icons":         []any{map[string]any{"src": "https://example.com/i.png", "mimeType": "image/png"}},
+		"_meta":         map[string]any{"vendor/x": 1},
+		"defer_loading": true,
+		"execution":     map[string]any{"taskSupport": "optional"},
+		"annotations":   map[string]any{"readOnlyHint": true, "title": "Read thing"},
+	}
+	up.mu.Unlock()
+	up.forget()
+
+	res, err := mc.CallTool(tctx(t), "read_thing", nil)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	inits, _, executed := up.snapshot()
+	assert.Equal(t, 2, inits, "exactly one re-initialize")
+	assert.Equal(t, 1, executed["read_thing"], "a metadata-only change must not block the retry")
+
+	after, ok := mc.toolIdentityOf("read_thing")
+	require.True(t, ok)
+	assert.Equal(t, before.hash, after.hash, "the identity hash must not move")
+
+	tools, err := mc.ListTools(tctx(t))
+	require.NoError(t, err)
+	var read *config.ToolMetadata
+	for _, tm := range tools {
+		if tm.Name == "read_thing" {
+			read = tm
+		}
+	}
+	require.NotNil(t, read)
+	require.NotNil(t, read.Listing, "the extras are captured through the real wire decode")
+	assert.Equal(t, "Read a thing", read.Listing.Title)
+	assert.Len(t, read.Listing.Icons, 1)
+	assert.JSONEq(t, `{"vendor/x":1}`, string(read.Listing.Meta))
+	assert.True(t, read.Listing.DeferLoading)
+	assert.Equal(t, "optional", read.Listing.TaskSupport)
+	assert.Equal(t, before.hash, read.Hash)
 }
 
 // FR-082: 10 concurrent callers on one terminated session share one re-init.

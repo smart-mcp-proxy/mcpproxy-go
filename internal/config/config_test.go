@@ -1489,17 +1489,42 @@ func TestServerConfig_ExposeSkills_RoundTrip(t *testing.T) {
 	}
 }
 
-func TestConfig_EnableSkills_DefaultOffAndRoundTrip(t *testing.T) {
-	cfg := DefaultConfig()
-	assert.False(t, cfg.EnableSkills, "enable_skills defaults to false")
+// enable_skills is on unless the config says "enable_skills": false, like
+// enable_prompts: a plain bool, true in DefaultConfig, decoded over the
+// defaults. A save writes the explicit value.
+func TestConfig_EnableSkills_DefaultOnAndRoundTrip(t *testing.T) {
+	assert.True(t, DefaultConfig().EnableSkills, "enable_skills defaults to true")
 
-	data, err := json.Marshal(cfg)
-	require.NoError(t, err)
-	assert.Contains(t, string(data), `"enable_skills":false`)
+	for _, tc := range []struct {
+		name string
+		doc  string
+		want bool
+	}{
+		{"omitted", `{}`, true},
+		{"explicit true", `{"enable_skills":true}`, true},
+		{"explicit false", `{"enable_skills":false}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "mcp_config.json")
+			require.NoError(t, os.WriteFile(path, []byte(tc.doc), 0o600))
 
-	var decoded Config
-	require.NoError(t, json.Unmarshal([]byte(`{"enable_skills":true}`), &decoded))
-	assert.True(t, decoded.EnableSkills)
+			loaded, err := LoadFromFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, loaded.EnableSkills)
+
+			// load -> save -> load keeps the value; the save writes it out.
+			require.NoError(t, SaveConfig(loaded, path))
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var doc map[string]any
+			require.NoError(t, json.Unmarshal(raw, &doc))
+			assert.Equal(t, tc.want, doc["enable_skills"], "saved file")
+
+			again, err := LoadFromFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, again.EnableSkills)
+		})
+	}
 }
 
 func TestServerConfig_IsToolAllowedByConfig(t *testing.T) {

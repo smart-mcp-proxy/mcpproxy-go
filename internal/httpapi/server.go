@@ -4256,12 +4256,29 @@ func (s *Server) handleGetServerTools(w http.ResponseWriter, r *http.Request) {
 // (spec 050). ServerName is forced to serverID so the global merge can attribute
 // every tool to its server even if the upstream payload omits server_name.
 //
-// discloseHash (Spec 098 T020) additionally publishes the approval record's
-// current hash as a preflight pin. Callers derive it from the request's
+// admin is true only for a request positively authenticated as an
+// administrator (disclosureTier == TierOperator). It (Spec 098 T020)
+// publishes the approval record's current hash as a preflight pin and (Spec
+// 137 FR-020) the captured listing fields: icons, _meta, flags, the pending
+// title and drop/invalid diagnostics. Callers derive it from the request's
 // disclosure tier — never pass true unconditionally: the agent-token tier must
-// not receive hashes (FR-013).
-func (s *Server) enrichServerTools(serverID string, tools []map[string]interface{}, discloseHash bool) []contracts.Tool {
+// not receive hashes (Spec 098 FR-013) or upstream text no review has
+// approved (Spec 137 FR-013a).
+func (s *Server) enrichServerTools(serverID string, tools []map[string]interface{}, admin bool) []contracts.Tool {
+	discloseHash := admin
 	typedTools := contracts.ConvertGenericToolsToTyped(tools)
+	if admin {
+		// ConvertGenericToolsToTyped emits exactly one typed tool per generic
+		// row, in order.
+		for i := range typedTools {
+			if i >= len(tools) {
+				break
+			}
+			if extras, ok := tools[i]["listing"].(*config.ToolListingExtras); ok {
+				contracts.ApplyToolListingAdminFields(&typedTools[i], extras)
+			}
+		}
+	}
 
 	type configDeniedChecker interface {
 		IsToolConfigDenied(serverName, toolName string) bool
@@ -6167,7 +6184,12 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 	// from GET /api/v1/config can be resolved BEFORE anything is typed or
 	// persisted (issue #1148, round 9). UseNumber keeps integers exact through
 	// the round trip instead of degrading them to float64.
-	decoder := json.NewDecoder(r.Body)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		s.writeError(w, r, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var document map[string]interface{}
 	if err := decoder.Decode(&document); err != nil {
@@ -6195,6 +6217,9 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 			s.logger.Warnw("Refused a configuration write carrying an unbindable mask", "error", err)
 			return &configMutationRefusal{status: http.StatusBadRequest, msg: err.Error()}
 		}
+		// enable_prompts / enable_skills read as a config file with these
+		// bytes would: a missing or null key is on (the default).
+		config.ApplyDocumentDefaultTrueBools(body, resolved)
 		if err := refuseLockedTelemetryChange(stored, resolved); err != nil {
 			return err
 		}
