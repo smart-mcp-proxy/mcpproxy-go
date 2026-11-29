@@ -583,6 +583,30 @@ func TestRegistry_OversizedNotEncoded(t *testing.T) {
 
 // The gate is asked before every send: once it closes, a dispatch under way
 // sends to no further session.
+// The sink's last liveness check reads the gate first and the call last: a
+// call that ends while the gate is read gets nothing.
+func TestRegistry_CallCheckedAfterTheGate(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gateReads := 0
+	r := Registry{Gate: func() bool {
+		if gateReads++; gateReads == 2 {
+			cancel() // the call ends while the sink's last check reads the gate
+		}
+		return true
+	}}
+	sent := false
+	end := r.Begin(WithSink(ctx, &Sink{Key: "s", Send: func(_ mcp.LoggingLevel, _ string, live func() bool) bool {
+		if live() {
+			sent = true
+		}
+		return sent
+	}}))
+	defer end()
+	r.Dispatch(logNote("error", "x"))
+	assert.False(t, sent)
+}
+
 func TestRegistry_GateStopsADispatchUnderWay(t *testing.T) {
 	var open atomic.Bool
 	open.Store(true)

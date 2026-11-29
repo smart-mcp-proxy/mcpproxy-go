@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logrelay"
 )
@@ -27,8 +29,82 @@ const logSpotlightLabel = "logging"
 // The call itself has passed the caller's reach checks, so a session that
 // receives serverName's log messages is one that can see serverName.
 func (p *MCPProxyServer) withLogRelay(ctx context.Context, serverName string) context.Context {
-	return logrelay.WithSink(ctx, logrelay.SessionSink(ctx, serverName,
-		p.untrustedTextCleaner(serverName, logSpotlightLabel, contracts.ContentTrustUntrusted, logrelay.CapData), p.knownSession))
+	return logrelay.WithSink(ctx, logrelay.SessionSink(ctx, serverName, p.logDataCleaner(serverName), p.knownSession))
+}
+
+// logDataCleaner applies the output policy to log data like an untrusted
+// tool's result text. Structured data arrives as its JSON text, whose
+// escapes (a newline written \n) can hide a secret from the detector, so
+// when the policy blocks or redacts, the decoded strings of JSON text are
+// checked too: a message whose decoded strings show a secret its JSON text
+// does not is left out.
+func (p *MCPProxyServer) logDataCleaner(serverName string) func(string) string {
+	clean := p.untrustedTextCleaner(serverName, logSpotlightLabel, contracts.ContentTrustUntrusted, logrelay.CapData)
+	return func(s string) string {
+		if p.secretHiddenByEncoding(s) {
+			return ""
+		}
+		return clean(s)
+	}
+}
+
+// secretHiddenByEncoding reports whether s is JSON text whose decoded strings
+// hold a secret the active policy acts on that s itself does not show.
+func (p *MCPProxyServer) secretHiddenByEncoding(s string) bool {
+	cfg := p.config.OutputSanitisation
+	if cfg == nil {
+		cfg = config.DefaultOutputSanitisationConfig()
+	}
+	d := p.sanitisationDetector
+	if d == nil || (!cfg.IsBlock() && !cfg.IsRedact()) {
+		return false
+	}
+	decoded, ok := jsonStrings(s)
+	if !ok {
+		return false
+	}
+	if cfg.IsBlock() {
+		return hasCriticalDetection(d, decoded) // s's own are the cleaner's
+	}
+	_, inDecoded := d.Redact(decoded)
+	_, inText := d.Redact(s)
+	return len(inDecoded) > len(inText)
+}
+
+// jsonStrings returns the decoded member names and string values of JSON
+// text s, one per line, and false when s is not a JSON object or array or
+// holds no string.
+func jsonStrings(s string) (string, bool) {
+	t := strings.TrimSpace(s)
+	if t == "" || (t[0] != '{' && t[0] != '[') {
+		return "", false
+	}
+	var v any
+	if json.Unmarshal([]byte(t), &v) != nil {
+		return "", false
+	}
+	var parts []string
+	var walk func(any)
+	walk = func(x any) {
+		switch x := x.(type) {
+		case string:
+			parts = append(parts, x)
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		case map[string]any:
+			for k, e := range x {
+				parts = append(parts, k)
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, "\n"), true
 }
 
 // knownSession reports whether this proxy initialized sessionID and has not

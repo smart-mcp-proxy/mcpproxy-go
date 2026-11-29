@@ -202,6 +202,23 @@ func TestLogRelay_GETStreamPath(t *testing.T) {
 	}
 }
 
+// A message on the GET stream and one on a call's response stream spend one
+// budget: the connection's.
+func TestLogRelay_GETAndPOSTShareOneBudget(t *testing.T) {
+	var c Client
+	cl := connected(&c)
+	got := make(chan string, logrelay.Burst+4)
+	end := c.logsOf(cl).reg.Begin(logrelay.WithSink(context.Background(), recordingSink(got)))
+	defer end()
+	for i := 0; i < logrelay.Burst; i++ {
+		c.dispatchLog(cl, logMessage("post"))
+	}
+	require.Len(t, got, logrelay.Burst)
+	c.onStreamNotification(cl, newNotificationQueue(), logMessage("on GET"))
+	time.Sleep(50 * time.Millisecond)
+	assert.Len(t, got, logrelay.Burst, "the GET message found the burst spent")
+}
+
 // Forwarding stops at once when the header policy starts naming headers
 // while a call is in flight, and stays off for the rest of the connection,
 // a disconnect included; only the next connection starts afresh.

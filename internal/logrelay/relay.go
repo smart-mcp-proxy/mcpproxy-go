@@ -296,7 +296,8 @@ func (r *Registry) Dispatch(n mcp.JSONRPCNotification) int {
 		}
 		live := c.live
 		if r.Gate != nil {
-			live = func() bool { return c.live() && r.Gate() }
+			// The call last: it can end while the gate is read.
+			live = func() bool { return r.Gate() && c.live() }
 		}
 		if !live() {
 			c.mu.Unlock()

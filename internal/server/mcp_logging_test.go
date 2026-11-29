@@ -88,6 +88,23 @@ func TestWithLogRelay_DataLikeUntrustedToolResult(t *testing.T) {
 		got, _ := logData(t, policy("spotlight", func(c *config.OutputSanitisationConfig) { c.SpotlightUntrusted = true }), long)
 		assert.Equal(t, security.SpotlightUntrusted(long[:logrelay.MaxDataBytes], "srv", logSpotlightLabel), got)
 	})
+	t.Run("a secret JSON encoding hides from the policy is not forwarded", func(t *testing.T) {
+		// Structured data is forwarded as its JSON text, where the newline
+		// is \n: the decoded strings are checked too.
+		raw := "AWS_SECRET_ACCESS_KEY:\nwJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+		b, err := json.Marshal(map[string]any{"cfg": raw})
+		require.NoError(t, err)
+		for _, mode := range []string{"block", "redact"} {
+			got, ok := logData(t, policy(mode), string(b))
+			assert.False(t, ok, "%s: %s", mode, got)
+		}
+		got, ok := logData(t, policy("spotlight"), string(b))
+		assert.True(t, ok, "spotlight alone changes nothing")
+		assert.Equal(t, string(b), got)
+		got, ok = logData(t, policy("block"), `{"cfg":"plain\nlines"}`)
+		assert.True(t, ok, "nothing hidden: forwarded")
+		assert.Equal(t, `{"cfg":"plain\nlines"}`, got)
+	})
 	t.Run("a secret across the cut is redacted first", func(t *testing.T) {
 		msg := strings.Repeat("a", logrelay.MaxDataBytes-10) + " " + progressTestSecret
 		got, _ := logData(t, policy("redact"), msg)
