@@ -45,7 +45,7 @@ A leaf package with no mcpproxy imports (only mcp-go `mcp` types and the stdlib)
 - **Response classifiers**, both returning `KindResult` / `KindTask` / `KindOther` (another 2026 result type such as MRTR): **`ParseToolCallResponse(era, raw)`** for a task-augmented call follows the era-specific rules below; **`ParseOrdinaryResponse(era, raw)`** for an ordinary call probes both handle shapes whatever the era, so any decodable handle, with or without `content`, comes back as `KindTask` (unsolicited), while the era still decides whether `resultType` means anything (a valid 2025 result with an unrelated `resultType` is `KindResult`). The era-specific rules of `ParseToolCallResponse`: a raw `tools/call` result received on a connection of `era` as a plain result or a task handle (2026: `resultType: "task"`; 2025: a non-null `task` member, `resultType` ignored; a version without tasks: either shape; a handle of the other era without `content` is an error); a response that claims to be a task but does not decode is an error. FR-014 builds on it.
 - **`DetectSupport(caps, protocolVersion) Support`**: `Support{Era, ToolCalls, Cancel, List}`; each era reads only its own declaration.
 - **`ToolSupport`** and `ParseToolSupport`: the Spec 137 stored values.
-- **`Decide(RouteInput) Route`**: the whole route rule as one pure function. `TaskRequested` means the client sent an explicit `params.task` **and** the session is task-capable (FR-002). The rows are in precedence order: disabled, then ineligible, then `forbidden`, then `required`, then the rest. "Enabled" is read twice: here, and again at the single locked decision point that every task-dependent disposition goes through (public task, awaited call, `-32601`, the FR-012 error); a disable that wins there turns an opted-in route into the `-32601` refusal and any other route, a non-opted-in `required` call's FR-012 error included, into `sync` without a second charge (FR-004, D15). Route refusals (`refuse`) are applied after admission, so the rate refusal comes first. `Tool` is the resolved target's stored value. The 2026 opt-in (per-request capability, which signals support, not a request) gets its own input and rows in the 2026 addendum (FR-027); PR-1 models only the 2025 rule.
+- **`Decide(RouteInput) Route`**: the whole route rule as one pure function. `TaskRequested` means the client sent an explicit `params.task` **and** the session is task-capable (FR-002). The rows are in precedence order: disabled, then ineligible built-in, then ineligible transport, then `forbidden`, then `required`, then the rest; every row after the transport rows applies to a task-eligible transport only. "Enabled" is read twice: here, and again at the single locked decision point that every task-dependent disposition goes through (public task, awaited call, `-32601`, the FR-012 error); a disable that wins there turns an opted-in route into the `-32601` refusal and any other route, a non-opted-in `required` call's FR-012 error included, into `sync` without a second charge (FR-004, D15). Route refusals (`refuse`) are applied after admission, so the rate refusal comes first. `Tool` is the resolved target's stored value. The 2026 opt-in (per-request capability, which signals support, not a request) gets its own input and rows in the 2026 addendum (FR-027); PR-1 models only the 2025 rule.
 
   | Enabled ∧ eligible | Tool support | Forwarding available | Upstream tool-call tasks | Task requested | Route |
   |---|---|---|---|---|---|
@@ -53,6 +53,9 @@ A leaf package with no mcpproxy imports (only mcp-go `mcp` types and the stdlib)
   | no: disabled | – | – | – | no | `sync` |
   | no: enabled, non-eligible built-in | – | – | – | yes | `refuse` protocol `-32601` (FR-007; the `refuseTaskOptIn` helper, D-C) |
   | no: enabled, non-eligible built-in | – | – | – | no | `sync` |
+  | yes, transport not task-eligible (D6) | any | – | – | yes | `refuse` protocol `-32601` |
+  | yes, transport not task-eligible (D6) | `required` | yes | – | no | `refuse` tool error (FR-012) |
+  | yes, transport not task-eligible (D6) | other, or `required` before PR-3 | – | – | no | `sync` |
   | yes | `forbidden` | – | – | yes | `refuse` protocol `-32601` |
   | yes | `forbidden` | – | – | no | `sync` |
   | yes | `required` | no (before PR-3) | – | yes | `refuse` protocol `-32601` |
@@ -61,9 +64,6 @@ A leaf package with no mcpproxy imports (only mcp-go `mcp` types and the stdlib)
   | yes | `required` | yes | yes | no | `await_upstream_task` (D9) |
   | yes | `required` | yes | no | yes | `refuse` protocol `-32601` (FR-012 with an opt-in) |
   | yes | `required` | yes | no | no | `refuse` tool error (FR-012) |
-  | yes, transport not task-eligible (D6) | any | – | – | yes | `refuse` protocol `-32601` |
-  | yes, transport not task-eligible (D6) | `required` | yes | – | no | `refuse` tool error (FR-012) |
-  | yes, transport not task-eligible (D6) | other, or `required` before PR-3 | – | – | no | `sync` |
   | yes | `optional` | yes | yes | yes | `upstream_task` |
   | yes | `optional` | – | – | no | `sync` |
   | yes | `optional` (no upstream tasks or no forwarding), `absent`, `unknown` | – | – | yes | `proxy_task` |
