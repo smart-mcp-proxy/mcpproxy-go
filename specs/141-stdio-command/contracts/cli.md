@@ -52,6 +52,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | ordinary request beyond the held/queued limit (FR-007) | -32603 | `mcpproxy stdio: too many pending requests; retry later` |
 | client reply that does not fit the control budget (sent to the core) | -32603 | `mcpproxy stdio: the reply was too large to queue` |
 | request reusing an id whose cancellation ended uncertain (this generation) | -32603 | `mcpproxy stdio: this request id is still being cancelled; use another id` |
+| second client `initialize` | -32600 | `mcpproxy stdio: already initialized` |
 | request before `initialize` | -32600 | `mcpproxy stdio: send initialize first` |
 | `server/discover` | -32601 | `Method not found` |
 | connection lost after delivery; any status-only answer from an untrusted target, 408, 5xx, empty / non-matching 2xx (status and text in `data`) | -32603 | `Connection to MCPProxy lost; the request may have been processed.` |
