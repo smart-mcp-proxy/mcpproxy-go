@@ -184,3 +184,13 @@ export function upstreamEventLabel(activity: ActivityRecord | undefined): string
 export function isRecoveryEvent(activity: ActivityRecord | undefined): boolean {
   return activity?.metadata?.kind === 'connection_restored'
 }
+
+/**
+ * A tool name cut into the parts it may wrap between: each part but the last
+ * ends with a ":" or a "_". Joined, the parts are the name again. A narrow
+ * cell then breaks `time:get_current_time` after `time:` or `get_`, and not
+ * in the middle of a word.
+ */
+export function softBreakSegments(name: string): string[] {
+  return name.match(/[^:_]*[:_]|[^:_]+/g) ?? []
+}

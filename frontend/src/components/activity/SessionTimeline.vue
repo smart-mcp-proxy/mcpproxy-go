@@ -252,10 +252,14 @@
                           <StateTag v-if="row.precedes_session" tone="off">before the session started</StateTag>
                         </div>
                         <div v-else class="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                          <!-- A name wraps after ":" and "_" (the <wbr> hints); a
+                               break inside a word is left to one word that is
+                               longer than the line. -->
                           <code
                             v-if="toolLabel(row)"
-                            class="text-sm bg-base-200 px-2 py-0.5 rounded min-w-0 max-w-full break-all"
-                          >{{ toolLabel(row) }}</code>
+                            class="text-sm bg-base-200 px-2 py-0.5 rounded min-w-0 max-w-full [overflow-wrap:anywhere]"
+                            data-test="timeline-tool"
+                          ><template v-for="(part, i) in softBreakSegments(toolLabel(row))" :key="i"><wbr v-if="i > 0" />{{ part }}</template></code>
                           <span v-if="kindLabel(row)" class="text-xs text-base-content/70">{{ kindLabel(row) }}</span>
                         </div>
                         <!-- An error on a row that is not the counted failure (the
@@ -274,7 +278,7 @@
                           data-test="timeline-message"
                         >
                           {{ rowMessage(row) }}
-                          <code v-if="eventCode(row)" class="ml-1 break-all" data-test="timeline-code">{{ eventCode(row) }}</code>
+                          <code v-if="eventCode(row)" class="ml-1 [overflow-wrap:anywhere]" data-test="timeline-code"><template v-for="(part, i) in softBreakSegments(eventCode(row))" :key="i"><wbr v-if="i > 0" />{{ part }}</template></code>
                         </div>
                         <div class="sm:hidden mt-1" data-test="timeline-result-narrow">
                           <StateTag v-if="resultTone(row)" :tone="resultTone(row)!">{{ resultLabel(row) }}</StateTag>
@@ -285,7 +289,7 @@
                         <StateTag v-if="resultTone(row)" :tone="resultTone(row)!">{{ resultLabel(row) }}</StateTag>
                         <span v-else class="text-sm text-base-content/70">{{ resultLabel(row) }}</span>
                       </td>
-                      <td class="hidden sm:table-cell whitespace-nowrap text-sm align-top">
+                      <td class="hidden sm:table-cell whitespace-nowrap text-sm align-top" data-test="timeline-duration">
                         {{ durationText(row) }}
                       </td>
                       <td class="align-top">
@@ -416,6 +420,7 @@ import {
   normalizeTimelineAt,
   sessionCallsPatch,
   sessionTokenName,
+  softBreakSegments,
   timelineCliCommand,
   upstreamEventLabel,
 } from '@/utils/workSessions'

@@ -779,6 +779,55 @@ test('390 px: list and timeline fit, controls are 44 px tall', async ({ page }) 
   await shot(page, 'timeline-fixture-390-light')
 })
 
+test('390 px: a tool name wraps after ":" and "_", and inside a word only when the word is longer than the line', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const LONG_WORD = 'averyverylongsingletoolnamewithnobreakpointanywhereinsideofitatall'
+  const names: [number, string, string][] = [
+    [0, 'time', 'get_current_time'],
+    [1, 'fetch-quarantined', 'fetch'],
+    [3, 'everything', 'get_resource_reference_links'],
+    [6, 'srv', LONG_WORD],
+  ]
+  await page.route(new RegExp(`/api/v1/work-sessions/${FIXTURE_WS}/timeline(\\?.*)?$`), async (route) => {
+    const data = fixtureBase(2)
+    for (const [row, server_name, tool_name] of names) Object.assign(data.rows[row].activity, { server_name, tool_name })
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) })
+  })
+  await open(page, `/activity?view=sessions&ws=${FIXTURE_WS}&at=failure:2`)
+  await expect(page.locator('[data-test="timeline-row"][data-position="true"]')).toBeVisible()
+
+  // Each part of a name between two break points is one text node. A part
+  // drawn in more than one box was broken inside a word.
+  const chips = await page.locator('[data-test="timeline-tool"], [data-test="timeline-code"]').evaluateAll((els) => els.map((el) => {
+    const boxes = (node: Node) => { const range = document.createRange(); range.selectNodeContents(node); return [...range.getClientRects()] }
+    const parts = [...el.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent)
+    return {
+      name: el.textContent || '',
+      parts: parts.map((node) => node.textContent),
+      lines: new Set(boxes(el).map((box) => Math.round(box.top))).size,
+      brokenParts: parts.filter((node) => boxes(node).length > 1).map((node) => node.textContent),
+      cut: el.scrollWidth - el.clientWidth,
+    }
+  }))
+  const chip = (name: string) => { const found = chips.find((c) => c.name === name); expect(found, `chip ${name}`).toBeTruthy(); return found! }
+
+  expect(chip('time:get_current_time').parts).toEqual(['time:', 'get_', 'current_', 'time'])
+  for (const [, server, tool] of names.slice(0, 3)) {
+    expect(chip(`${server}:${tool}`).brokenParts, `${server}:${tool} is broken inside a word`).toEqual([])
+  }
+  // The error code of a row follows the same rule.
+  expect(chip('MCPX_OAUTH_REFRESH_FAILED').brokenParts, 'the error code is broken inside a word').toEqual([])
+  // The check above means something only where a name did not fit one line.
+  expect(chip('everything:get_resource_reference_links').lines, 'the long name takes more than one line at 390 px').toBeGreaterThan(1)
+  // One word longer than the line still wraps: it is not cut and widens nothing.
+  expect(chip(`srv:${LONG_WORD}`).brokenParts).toEqual([LONG_WORD])
+  expect(chips.filter((c) => c.cut > 1).map((c) => c.name), 'a tool name is cut off').toEqual([])
+  expect(await sidewaysScroll(page), 'timeline: page scrolls sideways').toBeLessThanOrEqual(0)
+  const wrap = await page.locator('[data-test="timeline-row"][data-position="true"]').evaluate((tr) => { const el = tr.closest('table')!.parentElement!; return el.scrollWidth - el.clientWidth })
+  expect(wrap, 'timeline table scrolls sideways at 390 px').toBeLessThanOrEqual(0)
+  await shot(page, 'timeline-tool-names-390-light')
+})
+
 test('dark theme: list and timeline', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await mockTimeline(page)
