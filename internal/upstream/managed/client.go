@@ -62,8 +62,12 @@ type Client struct {
 	// instance the manager no longer serves back online. Spec 116 PR4
 	// extends this to a byte-level retirement barrier (dial gate).
 	unregistered atomic.Bool
-	logger       *zap.Logger
-	StateManager *types.StateManager // Public field for callback access
+	// connectionBroken marks the connection as one that already failed
+	// although the client still reports Ready (MarkConnectionBroken). The
+	// next Disconnect then records a lost connection, not a requested one.
+	connectionBroken atomic.Bool
+	logger           *zap.Logger
+	StateManager     *types.StateManager // Public field for callback access
 
 	// Configuration for creating fresh connections
 	logConfig *config.LogConfig
@@ -839,6 +843,15 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	return nil
 }
 
+// MarkConnectionBroken says whether the client's connection is known to have
+// failed while the client still reports Ready (a frozen or stopped Docker
+// container). While set, the next Disconnect records the move out of Ready as
+// a lost connection rather than one MCPProxy closed on purpose; Disconnect
+// clears it.
+func (mc *Client) MarkConnectionBroken(broken bool) {
+	mc.connectionBroken.Store(broken)
+}
+
 // Disconnect closes the connection and stops monitoring
 func (mc *Client) Disconnect() error {
 	mc.cancelInFlightListTools()
@@ -886,8 +899,14 @@ func (mc *Client) Disconnect() error {
 	// (quarantine, disable, removal, a replaced client, shutdown, logout), so
 	// the transition says so and the activity log does not record a lost
 	// connection (Spec 124; QA of v0.76.0-rc.2). The reconnect paths after a
-	// failure reset through teardownForReconnect, not here.
-	mc.StateManager.ResetOnRequest()
+	// failure reset through teardownForReconnect, not here. A connection that
+	// was found broken before this disconnect (MarkConnectionBroken) is a
+	// real loss.
+	if mc.connectionBroken.Swap(false) {
+		mc.StateManager.Reset()
+	} else {
+		mc.StateManager.ResetOnRequest()
+	}
 
 	mc.listToolsMu.Lock()
 	listToolsInProgress := mc.listToolsInProgress

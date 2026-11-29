@@ -2695,6 +2695,10 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 			continue
 		}
 
+		// brokenWhileConnected: the client reports Ready over a container
+		// that is stopped or frozen, so its connection is already lost.
+		brokenWhileConnected := false
+
 		// CRITICAL: For Docker servers, verify container health even if connected
 		// This catches frozen containers when Docker is paused/resumed
 		if client.IsConnected() {
@@ -2704,6 +2708,7 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 					m.logger.Warn("Container unhealthy despite active connection - forcing reconnect",
 						zap.String("server", id),
 						zap.Error(err))
+					brokenWhileConnected = true
 					// Fall through to reconnect logic
 				} else {
 					result.SkippedServers[id] = "container healthy"
@@ -2763,6 +2768,13 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 		// it installs the latest committed config.
 		var fresh *managed.Client
 		var err error
+		// The replacement disconnects this instance. Its connection is
+		// already broken, so that disconnect is a lost connection in the
+		// activity log, not one MCPProxy closed on purpose. Cleared below
+		// when the instance was not replaced.
+		if brokenWhileConnected {
+			client.MarkConnectionBroken(true)
+		}
 		for attempt := 0; ; attempt++ {
 			if hook := m.forceReconnectBeforeReplace.Load(); hook != nil {
 				(*hook)(id)
@@ -2778,6 +2790,11 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 			if cfg = cloneServerConfig(capturedCfg); cfg == nil || !cfg.Enabled {
 				break
 			}
+		}
+		if fresh == nil {
+			// Not replaced: a later Disconnect of this instance is whatever
+			// it is then, not this broken connection.
+			client.MarkConnectionBroken(false)
 		}
 		if errors.Is(err, ErrStaleGeneration) || cfg == nil || !cfg.Enabled {
 			result.AttemptedServers--

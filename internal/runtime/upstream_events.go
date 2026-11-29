@@ -189,20 +189,27 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 		}
 	}
 	lost, restored, login := t.FoldedLost, t.FoldedRestored, t.FoldedLogin
-	// Of the hidden moves out of Ready, the requested ones are no loss. Which
-	// of them were requested is not kept, only how many: the real ones are
-	// replayed first. The alternation below still counts every move, since
-	// each one left Ready.
-	realLost := lost - t.FoldedRequested
-	if realLost < 0 {
-		realLost = 0
-	}
-	addLost := func(count int) {
-		if count > realLost {
-			count = realLost
+	// Of the hidden moves out of Ready, the requested ones are no loss. The
+	// first hidden move is replayed on its own and the others as one weight
+	// (below), so the real ones are shared between the two. Which of them
+	// were requested is kept only for the last one, and only when the record
+	// shows no move out of Ready itself (Requested then names the last hidden
+	// one): a real last move is given a loss first, so the replay ends with
+	// the server down, as it is. Otherwise the earliest moves are taken first.
+	firstLost, restLost := 0, 0
+	if lost > 0 {
+		budget := lost - t.FoldedRequested
+		if budget < 0 {
+			budget = 0
 		}
-		realLost -= count
-		add(UpstreamConnectionLost, "", count)
+		shownMove := t.From == types.StateReady && t.To != types.StateReady
+		if !shownMove && !t.Requested {
+			restLost = min(lost-1, budget)
+			firstLost = min(1, budget-restLost)
+		} else {
+			firstLost = min(1, budget)
+			restLost = min(lost-1, budget-firstLost)
+		}
 	}
 	loginLast := login > 0 && (t.FoldedLoginLast || restored == 0)
 	// Starting in Ready the hidden sequence is loss, recovery, loss, ...;
@@ -220,7 +227,7 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 	// replayed apart, it takes none of the later recoveries with it.
 	if t.From == types.StateReady {
 		if lost > 0 {
-			addLost(1)
+			add(UpstreamConnectionLost, "", firstLost)
 			lost--
 		}
 		if restored > 0 {
@@ -233,16 +240,16 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 			restored--
 		}
 		if lost > 0 {
-			addLost(1)
+			add(UpstreamConnectionLost, "", firstLost)
 			lost--
 		}
 	}
 	if recoveryLast {
-		addLost(lost)
+		add(UpstreamConnectionLost, "", restLost)
 		add(UpstreamConnectionRestored, "", restored)
 	} else {
 		add(UpstreamConnectionRestored, "", restored)
-		addLost(lost)
+		add(UpstreamConnectionLost, "", restLost)
 	}
 	if loginLast {
 		add(UpstreamLoginRequired, string(diagnostics.OAuthLoginRequired), login)
