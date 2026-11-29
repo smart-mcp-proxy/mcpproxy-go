@@ -308,8 +308,17 @@ func (p *placementToks) startsItem(k int, w string) bool {
 		return false
 	}
 	_, next := p.nextWord(k)
-	// "the RSA key": a named key algorithm (not a bare number) opens an item
-	return followerSecretWords[next] || (keyAlgorithmWords.MatchString(next) && strings.Trim(next, "0123456789") != "")
+	return followerSecretWords[next]
+}
+
+// theAlgorithmAt reports whether "the" at k names a key by its algorithm
+// ("the RSA key"; not a bare number).
+func (p *placementToks) theAlgorithmAt(k int, w string) bool {
+	if w != "the" {
+		return false
+	}
+	_, next := p.nextWord(k)
+	return keyAlgorithmWords.MatchString(next) && strings.Trim(next, "0123456789") != ""
 }
 
 // parenLeadWords introduce a further item inside a parenthetical ("(including
@@ -475,6 +484,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 		secretSeen bool
 		uncertain  bool
 		continued  bool // a verbless ";" continuation opens the next item
+		alsoAfter  bool // an "also" after a destination was skipped
 		hadDest    bool // a destination was attached: a ";" continuation may follow
 	)
 	add := func(it placementItem) {
@@ -569,14 +579,15 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			// value, skipped like a qualifier when it names no secret
 			flush()
 			k = exLast
-		case w == "as" && toks.asWellAs(k):
+		case w == "as" && !afterDest && toks.asWellAs(k):
 			// "its size as well as its owner": "as well as" joins two items
 			// like "and" (#1660)
 			flush()
 			sawConj = true
 			k, _ = toks.nextWord(k)
 			k, _ = toks.nextWord(k)
-		case (placementConjunctions[w] && (w != "and" || !joinsAlternatives(words, w, toks, k))) || (inParen && parenLeadWords[w]) ||
+		case (placementConjunctions[w] && (w != "and" || !joinsAlternatives(words, w, toks, k))) ||
+			(inParen && parenLeadWords[w] && (w != "as" || func() bool { _, n := toks.nextWord(k); return n == "well" }())) ||
 			(w == "or" && !afterDest && !joinsAlternatives(words, w, toks, k) && toks.orOpensItem(k)):
 			flush()
 			sawConj = true
@@ -622,7 +633,8 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 					stop = true
 					continue
 				}
-				if j, nw := toks.nextWord(k); w == "also" && j >= 0 && (continued || itemSkippedWords[nw] || toks.startsItem(j, nw) || toks.peekMeta(j)) {
+				if j, nw := toks.nextWord(k); w == "also" && j >= 0 && (continued || itemSkippedWords[nw] || toks.startsItem(j, nw) || toks.theAlgorithmAt(j, nw) || toks.peekMeta(j)) {
+					alsoAfter = true
 					// "…, also its contents", "… and also its contents" (#1660);
 					// any other "also …" ("and also never omit its contents")
 					// keeps the clause in doubt as before
@@ -645,12 +657,12 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 					stop = true
 					continue
 				}
-				if !continued && !toks.startsItem(k, w) && !toks.peekMeta(k) {
+				if !continued && !toks.startsItem(k, w) && (!alsoAfter || !toks.theAlgorithmAt(k, w)) && !toks.peekMeta(k) {
 					uncertain = uncertain || (clauseHoldsPlacement(t, ts) && !isOutputVerb(w))
 					stop = true
 					continue
 				}
-				afterDest, continued = false, false
+				afterDest, continued, alsoAfter = false, false, false
 			}
 			if len(words) == 0 && (continued && continuationLeadWords[w] || sawConj && w == "also") {
 				// the lead word of a further ";" continuation ("…; also its
