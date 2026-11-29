@@ -1864,6 +1864,32 @@ async function scrollToPart(part: 'review' | 'security') {
   pendingPart = null
   el.scrollIntoView?.({ block: 'start' })
   el.focus?.({ preventScroll: true })
+  if (part === 'security') holdScansPart(el)
+  else releaseScansPart()
+}
+// The review part sits above the scan part and loads after the first scroll: as it grows it pushes the
+// scan part back below the fold, so a ?tab=security landing ended on the review part. While the landing
+// is fresh, every size change of the review part scrolls the scan part back to the top. The hold ends
+// the moment the person takes over (wheel, touch, pointer, key), on leaving the scan part, on unmount,
+// and by itself after ten seconds.
+const HOLD_MS = 10_000
+const TAKEOVER_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+let releaseScansPart: () => void = () => {}
+function holdScansPart(el: HTMLElement) {
+  releaseScansPart()
+  const above = reviewPart.value
+  if (typeof ResizeObserver === 'undefined' || !above) return
+  const observer = new ResizeObserver(() => el.scrollIntoView?.({ block: 'start' }))
+  observer.observe(above)
+  const release = () => {
+    observer.disconnect()
+    clearTimeout(timer)
+    for (const type of TAKEOVER_EVENTS) window.removeEventListener(type, release, true)
+    if (releaseScansPart === release) releaseScansPart = () => {}
+  }
+  const timer = setTimeout(release, HOLD_MS)
+  for (const type of TAKEOVER_EVENTS) window.addEventListener(type, release, { capture: true, passive: true })
+  releaseScansPart = release
 }
 watch([scansPart, reviewPart], () => { if (pendingPart) void scrollToPart(pendingPart) })
 async function jumpToPart(part: 'review' | 'security') {
@@ -1876,6 +1902,7 @@ async function jumpToPart(part: 'review' | 'security') {
 watch(activeTab, (tab) => {
   // Landing on the scan part (a ?tab=security link, a banner action) scrolls to it.
   if (tab === 'security') void scrollToPart('security')
+  else releaseScansPart()
 })
 
 // The primary action: health.actions[0] with its Spec 109 label (FR-021 rules, shared with the card).
@@ -4577,6 +4604,7 @@ onMounted(() => {
 // Cleanup polling on unmount
 onUnmounted(() => {
   viewMounted = false
+  releaseScansPart()
   stopScanPolling()
   window.removeEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.removeEventListener('mcpproxy:servers-changed', handleServersChangedEvent)

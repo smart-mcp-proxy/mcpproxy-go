@@ -35,6 +35,41 @@ describe('serverReason', () => {
     expect(serverReason(noArgs)).toBe('npx needs a package to run')
   })
 
+  // rc.2 QA: the core launches a stdio command through the user's shell, so a
+  // missing command is the SHELL exiting (MCPX_STDIO_EXIT_BEFORE_INITIALIZE)
+  // with its own "not found" line on stderr.
+  const exited = (stderr: string) => `server process exited before completing the MCP initialize handshake; recent stderr:\n${stderr}: transport closed`
+  it.each([
+    ['zsh, a missing path', '/nonexistent/mcp-binary', 'zsh:1: no such file or directory: /nonexistent/mcp-binary'],
+    ['zsh, a missing name', 'mcp-binary', 'zsh:1: command not found: mcp-binary'],
+    ['bash, a missing path', '/nonexistent/mcp-binary', 'bash: line 1: /nonexistent/mcp-binary: No such file or directory'],
+    ['bash, a missing name', 'mcp-binary', 'bash: line 1: mcp-binary: command not found'],
+    ['bash by path, no line number', 'mcp-binary', '/bin/bash: mcp-binary: command not found'],
+    ['dash', 'mcp-binary', 'sh: 1: mcp-binary: not found'],
+    ['sh exec', 'mcp-binary', '/bin/sh: 1: exec: mcp-binary: not found'],
+    ['after other stderr lines', 'mcp-binary', 'warming up\nzsh:1: command not found: mcp-binary'],
+  ])('the shell could not find the configured command (%s)', (_name, command, stderr) => {
+    const s = srv({ status: 'error', command, last_error: exited(stderr), diagnostic: { code: 'MCPX_STDIO_EXIT_BEFORE_INITIALIZE', severity: 'error', cause: exited(stderr) } as any })
+    expect(serverReason(s)).toBe(`Command not found: ${command}`)
+  })
+
+  it.each([
+    ['the shell names something other than the command', 'npx', 'zsh:1: command not found: node'],
+    ['the server itself reports a missing file', 'my-server', 'my-server: config.json: No such file or directory'],
+    ['a log line that only mentions the words', 'my-server', 'ERROR profile production: not found'],
+    ['the name is only part of the missing one', 'mcp', 'zsh:1: command not found: mcp-binary'],
+    ['no command configured', undefined, 'zsh:1: command not found: mcp-binary'],
+    ['no stderr', 'my-server', ''],
+  ])('an exit during startup stays "Server exited during startup" (%s)', (_name, command, stderr) => {
+    const s = srv({ status: 'error', command, last_error: exited(stderr), diagnostic: { code: 'MCPX_STDIO_EXIT_BEFORE_INITIALIZE', severity: 'error', cause: exited(stderr) } as any })
+    expect(serverReason(s)).toBe('Server exited during startup')
+  })
+
+  it('the shell line is read without a diagnostic code too', () => {
+    const s = srv({ status: 'error', command: '/nonexistent/mcp-binary', last_error: exited('zsh:1: no such file or directory: /nonexistent/mcp-binary') })
+    expect(serverReason(s)).toBe('Command not found: /nonexistent/mcp-binary')
+  })
+
   it('token refresh pending is not "Sign-in expired"', () => {
     const s = srv({ status: 'connecting', summary: 'Token refresh pending', health: undefined } as any)
     s.health = { level: 'degraded', admin_state: 'enabled', summary: 'Token refresh pending', detail: 'access token expired; refresh retrying', status: 'connecting', usable: false, actions: ['view_logs'] } as any

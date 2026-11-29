@@ -880,6 +880,17 @@ test('server detail: Review and scans parts, first-screen facts and keyboard [sp
   await expect(page).toHaveURL(/tab=security/)
   await expect(page.locator('[data-test="scans-part"]')).toBeFocused()
   await expect(page.locator('[data-test="scan-button"]')).toBeVisible()
+  // rc.2 QA: a direct ?tab=security load ends on the scan part, at desktop and phone width, even though the
+  // review part above it finishes loading (and grows) after the first scroll.
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size)
+    await goto(page, `/servers/${encodeURIComponent(DETAIL_SERVER)}?tab=security`)
+    await expect(page.locator('[data-test="review-part"] [data-test="review-screen"]')).toBeAttached()
+    await expect(page.locator('#scans-heading')).toBeInViewport()
+    await expect(page.locator('[data-test="scans-part"]')).toBeFocused()
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await goto(page, `/servers/${encodeURIComponent(DETAIL_SERVER)}?tab=review`)
   // The complete diagnostic opens from the first screen, on a tab other than Tools, and Escape returns focus.
   // The fixture upstream is healthy: its whole diagnostic is the summary line the header already shows, so the
   // "Full diagnostic" button is not offered. Opening the dialog by keyboard and the return of focus are covered

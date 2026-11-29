@@ -244,6 +244,54 @@ describe('Clients table and Manage panel (Spec 134 FR-060)', () => {
     wrapper.unmount()
   })
 
+  // rc.2 QA: "1 active session" stood directly above "No sessions recorded."
+  it('never says "No sessions recorded." beside a count of active sessions', async () => {
+    const live = makeClient('qa-agent', { kind: 'custom', state: 'connected_seen', credential_state: 'client', active_sessions: 1, sessions: undefined })
+    const { wrapper } = await mountClients([live])
+    await wrapper.get('[data-test="client-manage-qa-agent"]').trigger('click')
+    await flushPromises()
+    const top = wrapper.get('[data-test="client-manage-top-qa-agent"]')
+    expect(top.get('[data-test="client-active-sessions-qa-agent"]').text()).toBe('1 active session')
+    expect(top.text()).not.toContain('No sessions recorded')
+    expect(top.find('[data-test="client-sessions-label-qa-agent"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('says "No sessions recorded." only with no active session and no list, and labels the list', async () => {
+    const none = makeClient('claude-code', { active_sessions: 0, sessions: undefined })
+    const { wrapper } = await mountClients([none, { ...cursor, active_sessions: 0 }])
+    await wrapper.get('[data-test="client-manage-claude-code"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="client-no-sessions-claude-code"]').text()).toBe('No sessions recorded.')
+    await wrapper.get('[data-test="client-manage-close"]').trigger('click')
+    await wrapper.get('[data-test="client-manage-cursor"]').trigger('click')
+    await flushPromises()
+    const top = wrapper.get('[data-test="client-manage-top-cursor"]')
+    expect(top.get('[data-test="client-sessions-label-cursor"]').text()).toBe('Recent sessions')
+    expect(top.text()).toContain('Session w1')
+    expect(top.text()).not.toContain('No sessions recorded')
+    wrapper.unmount()
+  })
+
+  // rc.2 QA: the panel printed 11/29/2026, 3:50:04 PM; the house stamp is 2026-11-29 15:50:04.
+  it('prints Last seen in the house format, in the panel and in the table', async () => {
+    const seen = { ...cursor, last_seen: '2026-11-29T15:50:04' }
+    const { wrapper } = await mountClients([seen])
+    expect(wrapper.get('[data-test="client-last-seen-cursor"]').text()).toBe('Last seen 2026-11-29 15:50:04')
+    await wrapper.get('[data-test="client-manage-cursor"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="client-manage-last-seen-cursor"]').text()).toBe('Last seen 2026-11-29 15:50:04')
+    wrapper.unmount()
+  })
+
+  it('a client never seen reads "Last seen Never"', async () => {
+    const { wrapper } = await mountClients([{ ...cursor, last_seen: null }])
+    await wrapper.get('[data-test="client-manage-cursor"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="client-manage-last-seen-cursor"]').text()).toBe('Last seen Never')
+    wrapper.unmount()
+  })
+
   it('keeps the active-session count, and Disconnect only for a connected supported client', async () => {
     const idle = makeClient('claude-code', { connected: false, state: 'installed', active_sessions: 0, credential_state: 'none' })
     const { wrapper } = await mountClients([{ ...cursor, active_sessions: 3 }, idle])

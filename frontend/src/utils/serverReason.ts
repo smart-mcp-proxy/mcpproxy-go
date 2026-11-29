@@ -57,6 +57,32 @@ const PATTERNS: Pattern[] = [
   },
 ]
 
+// The core launches a stdio command through the user's shell. When the command
+// does not exist the shell starts, prints its own "not found" line and exits,
+// so the core classifies the failure as an exit during startup
+// (MCPX_STDIO_EXIT_BEFORE_INITIALIZE), not a failed spawn. This reads that line.
+//
+// It answers yes only for a line that begins with a shell's own prefix and
+// names exactly the configured command:
+//
+//   zsh:1: command not found: NAME          zsh:1: no such file or directory: PATH
+//   bash: line 1: NAME: command not found   bash: line 1: PATH: No such file or directory
+//   sh: 1: NAME: not found                  /bin/sh: 1: exec: NAME: not found
+//
+// A missing file the server itself reports, or a shell line naming another
+// program (npx could not find node), is not the configured command missing.
+const SHELL_PREFIX = String.raw`^\s*(?:/[\w./-]*/)?(?:zsh|bash|sh|dash|ash|ksh)(?::\s?(?:line\s)?\d+)?:\s`
+const MAX_SHELL_LINE = 1024
+
+function shellMissedCommand(command: string | undefined, text: string): boolean {
+  if (!command || !text || command.length > 512) return false
+  const name = command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const end = '(?=$|: )'
+  const nameLast = new RegExp(`${SHELL_PREFIX}(?:no such file or directory|command not found): ${name}${end}`, 'i')
+  const nameFirst = new RegExp(`${SHELL_PREFIX}(?:exec: )?${name}: (?:no such file or directory|command not found|not found)${end}`, 'i')
+  return text.split(/\r?\n/).some(line => line.length <= MAX_SHELL_LINE && (nameLast.test(line) || nameFirst.test(line)))
+}
+
 function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
@@ -72,6 +98,11 @@ export function failurePattern(server: Server): string {
   const haystack = [server.diagnostic?.user_message, server.diagnostic?.cause, server.last_error, server.health?.detail]
     .filter((v): v is string => !!v)
     .join('\n')
+  // An exit during startup (or an unclassified failure) whose stderr is the
+  // shell saying it could not find the configured command is that command missing.
+  if ((!code || code === 'MCPX_UNKNOWN_UNCLASSIFIED' || code === 'MCPX_STDIO_EXIT_BEFORE_INITIALIZE') && shellMissedCommand(server.command, haystack)) {
+    return `Command not found: ${server.command}`
+  }
   // A classified code is authoritative: check every pattern's codes first, and
   // fall to free text only when the core attached no code (or an unclassified one).
   for (const p of PATTERNS) {

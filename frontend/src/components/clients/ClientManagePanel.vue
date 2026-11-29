@@ -33,7 +33,11 @@
             <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`clients-row-link-usage-${client.id}`" :aria-label="`Usage for ${client.display_name}`" :to="scopeQuery.linkTo('usage', { client: client.id, token: '' })">Usage</router-link>
           </div>
           <p class="text-sm" :data-test="`client-active-sessions-${client.id}`">{{ client.active_sessions ?? 0 }} active session{{ (client.active_sessions ?? 0) === 1 ? '' : 's' }}</p>
-          <p v-if="!client.sessions?.length" class="text-sm text-base-content/70">No sessions recorded.</p>
+          <!-- The count comes from the presence poll, the list from the detail read. The list can be absent
+               while a count is shown (the detail is being re-read after the presence changed), so "No sessions
+               recorded." is said only when both agree there is none, and the list is labelled as what it is. -->
+          <p v-if="client.sessions?.length" class="text-sm text-base-content/70" :data-test="`client-sessions-label-${client.id}`">Recent sessions</p>
+          <p v-else-if="!(client.active_sessions ?? 0)" class="text-sm text-base-content/70" :data-test="`client-no-sessions-${client.id}`">No sessions recorded.</p>
           <router-link v-for="session in client.sessions" :key="session.id" :to="`/activity?view=sessions&session=${encodeURIComponent(session.work_session_id || session.id)}`" class="link block text-sm">Session {{ session.work_session_id || session.id }}</router-link>
         </section>
 
@@ -108,6 +112,7 @@ import CredentialLifecycle from '@/components/clients/CredentialLifecycle.vue'
 import { useClientBindingsStore } from '@/stores/clientBindings'
 import { useScopeQuery, isScopeParamAvailable } from '@/composables/useScopeQuery'
 import { describeError, isGuardRefusal } from '@/utils/profiles'
+import { formatDateTime } from '@/utils/datetime'
 import { clientStateLabel } from '@/utils/clientReach'
 import type { ClientPresence } from '@/types/api'
 
@@ -194,5 +199,6 @@ function onKeydown(event: KeyboardEvent) {
   if (event.shiftKey && (active === first || active === titleEl.value)) { event.preventDefault(); last.focus() }
   else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus() }
 }
-function relative(value?: string | null) { return value ? new Date(value).toLocaleString() : 'Never' }
+// The house stamp (2026-11-29 15:50:04), as everywhere else in the Web UI.
+function relative(value?: string | null) { return formatDateTime(value, 'Never') }
 </script>
