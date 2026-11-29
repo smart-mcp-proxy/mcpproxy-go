@@ -616,7 +616,7 @@ func TestMaskAllSpans_BoundedOnRepeatedPrefixes(t *testing.T) {
 	in := tokenRotateInput()
 	in.ClientName = s
 	_, _ = audit.NewAdminAction(in)
-	if time.Since(start) > 2*time.Second {
+	if time.Since(start) > 2*raceSlowdown*time.Second {
 		t.Fatal("masking a label of repeated prefixes must stay bounded")
 	}
 }
