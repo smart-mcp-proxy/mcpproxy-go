@@ -38,8 +38,11 @@ export function normalizeTimelineAt(raw: string | null | undefined): string {
   if (value === 'end' || value === TIMELINE_AT_DEFAULT) return value
   // The door and the CLI read the ordinal as a number, so `failure:02` is the
   // second failure; the address keeps the plain form.
-  const ordinal = /^failure:0*([1-9][0-9]{0,8})$/.exec(value)
-  if (ordinal) return `failure:${ordinal[1]}`
+  // An ordinal past the session's failures stays what it is: the door answers
+  // that there is no such failure, which is what the address asked for. (Past
+  // 18 digits the door could not read it as a number; it is no failure either.)
+  const ordinal = /^failure:0*([1-9][0-9]*)$/.exec(value)
+  if (ordinal) return `failure:${ordinal[1].length > 18 ? '9'.repeat(18) : ordinal[1]}`
   if (/^row:.+$/.test(value)) return value
   return TIMELINE_AT_DEFAULT
 }

@@ -62,6 +62,8 @@ describe('Session timeline (Spec 124 FR-062)', () => {
   beforeEach(async () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    // A test may advertise the page filters; every test starts without them.
+    setAvailableFeatures([])
     // A test may replace the door's answer; every test starts from the default.
     ;((await import('@/services/api')).default as any).getWorkSessionTimeline.mockImplementation(answer)
     door.page = timelinePage()
@@ -382,7 +384,7 @@ describe('Session timeline (Spec 124 FR-062)', () => {
       index: 15,
       kind: 'internal_call',
       at: '2026-11-26T22:40:00.251Z',
-      activity: { ...(page.rows[4] as any).activity, id: 'a14w', type: 'internal_call', tool_name: 'call_tool_read', error_message: text, metadata: { error_code: 'MCPX_OAUTH_LOGIN_REQUIRED' } },
+      activity: { ...(page.rows[4] as any).activity, id: 'a14w', type: 'internal_tool_call', tool_name: 'call_tool_read', error_message: text, metadata: { error_code: 'MCPX_OAUTH_LOGIN_REQUIRED' } },
     }
     ;(page.rows[4] as any).activity.error_message = text
     page.rows.splice(5, 2, wrapperRow as any, { index: 16, kind: 'session_end', at: '2026-11-26T22:41:05.000Z' })
@@ -570,7 +572,18 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(wrapper.get('[data-test="timeline-cli"]').text()).not.toContain('--include-bodies')
   })
 
+  it('an ordinal past the failures of the session is asked for as it is written, and the door says there is none', async () => {
+    door.fail = Object.assign(new Error('Invalid at. No such failure or row in this session'), { status: 400 })
+    const { wrapper, api } = await mountTimeline(`/activity?view=sessions&ws=${WS_FAILED.id}&at=failure:1000000000`)
+    expect(api.getWorkSessionTimeline).toHaveBeenLastCalledWith(WS_FAILED.id, { at: 'failure:1000000000', before: 20, after: 20 })
+    expect(wrapper.get('[data-test="timeline-error"]').text()).toContain('No such failure')
+    expect(wrapper.find('[data-test="timeline-open-first-failure"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('the token and the client facts link to their subject only, and not at all to a roster a signed-in user cannot load', async () => {
+    // The build advertises the page filters: only then does a link carry one along.
+    setAvailableFeatures(['profile', 'client', 'token'])
     const { wrapper } = await mountTimeline(`/activity?view=sessions&ws=${WS_FAILED.id}&profile=work-readonly`)
     const links = () => wrapper.get('[data-test="timeline-facts"]').findAll('a').map(a => a.attributes('href')!)
     const query = (href: string) => Object.fromEntries(new URL(href, 'http://x').searchParams)
@@ -1155,6 +1168,12 @@ describe('work-session helpers', () => {
     expect(normalizeTimelineAt('failure:00')).toBe('first_failure')
     expect(normalizeTimelineAt('failure:0000000002')).toBe('failure:2')
     expect(normalizeTimelineAt('failure:000000000000')).toBe('first_failure')
+    // A large ordinal is a number the door reads too: it names a failure that
+    // is not there, and must not quietly become the first one.
+    expect(normalizeTimelineAt('failure:1000000000')).toBe('failure:1000000000')
+    expect(normalizeTimelineAt('failure:123456789012345678')).toBe('failure:123456789012345678')
+    // Past what the door can read as a number: still "no such failure".
+    expect(normalizeTimelineAt('failure:123456789012345678901234567890')).toBe('failure:999999999999999999')
     expect(normalizeTimelineAt('row:01JABC')).toBe('row:01JABC')
     expect(normalizeTimelineAt('row:')).toBe('first_failure')
     expect(normalizeTimelineAt('sideways')).toBe('first_failure')

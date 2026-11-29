@@ -230,6 +230,8 @@ test('two actions from the list to the first failure: "Failed only", then the ro
   const landed = page.locator('[data-test="timeline-row"][data-position="true"]')
   await expect(landed).toHaveAttribute('data-failed', 'true')
   await expect(landed).toContainText(`${SERVER}:${FIRST_FAILURE}`)
+  // Two actions means two: the failure is on screen without a scroll.
+  await expect(landed).toBeInViewport()
   await expect(page.locator('[data-test="timeline-failure-label"]')).toHaveText('failure 1 of 2')
   // Coming back reads the list again: the rows on screen are that answer's,
   // not the one from before the timeline was opened.
@@ -394,6 +396,13 @@ test('a session row keeps its link to the Tool calls view filtered by the sessio
   await expect(page.locator('[data-test="activity-row"]').first()).toBeVisible()
   expect(seen.length, 'no activity request was issued').toBeGreaterThan(0)
   for (const request of seen) expect(new URL(request).searchParams.get('work_session_id'), request).toBe(seeded)
+  // The calls MCPProxy refused are stored as decisions, which the Tool calls
+  // view leaves out by default: the link must bring them along, and the first
+  // refused call of the run must be a row of the view it opens.
+  const refused = (await getJSON(`/activity?work_session_id=${seeded}&type=policy_decision&limit=100`)).data.activities as any[]
+  const refusedId = refused.find((a) => a.tool_name === FIRST_FAILURE)?.id
+  expect(refusedId, 'the first refused call is recorded as a decision').toBeTruthy()
+  await expect(page.locator(`[data-test="activity-open-${refusedId}"]`)).toBeVisible()
 
   // And the way back: a call's detail opens its session timeline at that row.
   // The call made after both failures: not where a dropped position would land.
@@ -581,13 +590,29 @@ test('Back from the Tool calls of a session, and a reload, open the list page th
 
 test('the connections table is still there, one level down', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
+  // The REST seed opens no MCP connection, and an empty table proves nothing:
+  // one known connection is fulfilled, and its row and its action must be there.
+  const connection = {
+    id: 'conn-sweep-124', client_name: 'Sweep Agent', status: 'active',
+    start_time: at(-600_000), last_activity: at(0), tool_call_count: 3, total_tokens: 1200, has_roots: true,
+  }
+  await page.route(/\/api\/v1\/sessions(\?.*)?$/, async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { sessions: [connection], total: 1, limit: 10, offset: 0 } }) })
+  })
   await open(page, '/activity?view=sessions')
   const section = page.locator('[data-test="sessions-connections"]')
-  await expect(section.locator('summary')).toContainText('Client connections')
-  await expect(section.locator('[data-test="sessions-table"], [data-test="sessions-empty"]')).toBeHidden()
+  await expect(section.locator('summary')).toContainText('Client connections (1)')
+  await expect(section.locator('[data-test="sessions-table"]')).toBeHidden()
   await section.locator('summary').focus()
   await page.keyboard.press('Enter')
-  await expect(section.locator('[data-test="sessions-table"], [data-test="sessions-empty"]')).toBeVisible()
+  await expect(section.locator('[data-test="sessions-table"]')).toBeVisible()
+  const row = section.locator('[data-test="sessions-row"]')
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('Sweep Agent')
+  // Its action leads to the calls of that connection.
+  const action = row.locator('[data-test="session-view-activity"]')
+  await expect(action).toBeVisible()
+  await expect(action).toHaveAttribute('href', /[?&]session=conn-sweep-124/)
 })
 
 for (const width of [390, 1024, 1280, 1440]) {
