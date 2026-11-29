@@ -117,11 +117,33 @@ func hasPayload(t Task) bool {
 	return len(t.Result) > 0 || t.Error != nil || t.InputRequests != nil
 }
 
-// isCallToolResult reports whether raw is an object with a content array, the
-// shape of a CallToolResult. The raw payload itself is kept unchanged.
+// isCallToolResult reports whether raw has the shape of a CallToolResult: an
+// object with a content array of objects, a boolean isError and an object
+// structuredContent when present. The raw payload itself is kept unchanged.
 func isCallToolResult(raw json.RawMessage) bool {
 	f, err := decodeObject(raw)
-	return err == nil && isJSONArray(f["content"])
+	if err != nil || !isJSONArray(f["content"]) {
+		return false
+	}
+	var items []json.RawMessage
+	if json.Unmarshal(f["content"], &items) != nil {
+		return false
+	}
+	for _, it := range items {
+		if !isJSONObject(it) {
+			return false
+		}
+	}
+	if v, ok := f["isError"]; ok {
+		var b bool
+		if isNull(v) || json.Unmarshal(v, &b) != nil {
+			return false
+		}
+	}
+	if v, ok := f["structuredContent"]; ok && !isJSONObject(v) {
+		return false
+	}
+	return true
 }
 
 func isJSONObject(raw json.RawMessage) bool {

@@ -507,7 +507,7 @@ func TestLegacyOutcomeRoundTripThrough2026(t *testing.T) {
 func TestCompletedOutcomeMustBeCallToolResult(t *testing.T) {
 	done := workingTask()
 	done.Status = StatusCompleted
-	for _, r := range []string{`{"isError":true}`, `{"content":{}}`, `{"content":null}`} {
+	for _, r := range []string{`{"isError":true}`, `{"content":{}}`, `{"content":null}`, `{"content":[],"isError":"true"}`, `{"content":[],"isError":null}`, `{"content":[1]}`, `{"content":[],"structuredContent":[]}`} {
 		_, err := AttachLegacyOutcome(done, json.RawMessage(r), nil)
 		assert.Error(t, err, r)
 		bad := done

@@ -26,6 +26,9 @@ func TestParseToolCallResponseOrdinaryResults(t *testing.T) {
 		`{"content":[],"Task":{"taskId":"x"}}`,
 	} {
 		for _, era := range []Era{EraNone, EraExtension2026} {
+			if era == EraNone && strings.Contains(raw, `"input_required"`) {
+				continue // MRTR exists only on the 2026 era (see TestParseLegacyEraNone)
+			}
 			got, err := ParseToolCallResponse(era, json.RawMessage(raw))
 			require.NoError(t, err, raw)
 			assert.Nil(t, got.Task, raw)
@@ -187,8 +190,8 @@ func TestParseToolCallResponseRound5(t *testing.T) {
 			assert.Error(t, err, "%v %s", era, raw)
 		}
 	}
-	// MRTR stays ordinary off the 2025 era.
-	for _, era := range []Era{EraNone, EraExtension2026} {
+	// MRTR stays ordinary on the 2026 era.
+	for _, era := range []Era{EraExtension2026} {
 		got, err := ParseToolCallResponse(era, json.RawMessage(`{"resultType":"input_required","inputRequests":{}}`))
 		require.NoError(t, err)
 		assert.Nil(t, got.Task)
@@ -203,8 +206,8 @@ func TestParseToolCallResponseRound5(t *testing.T) {
 }
 
 func TestParseToolCallResponseRound6(t *testing.T) {
-	// MRTR with a stray task member stays ordinary.
-	for _, era := range []Era{EraNone, EraExtension2026} {
+	// MRTR with a stray task member stays ordinary on the 2026 era.
+	for _, era := range []Era{EraExtension2026} {
 		got, err := ParseToolCallResponse(era, json.RawMessage(`{"resultType":"input_required","inputRequests":{},"task":"extra"}`))
 		require.NoError(t, err, era)
 		assert.Nil(t, got.Task)
@@ -283,12 +286,24 @@ func TestParseWrongEraHandleSentinel(t *testing.T) {
 }
 
 func TestParseOrdinaryResponseMalformedModernClaim(t *testing.T) {
-	for _, era := range []Era{EraExtension2026, EraNone} {
-		_, err := ParseOrdinaryResponse(era, json.RawMessage(`{"resultType":"task","content":[]}`))
-		assert.Error(t, err, era)
+	_, err := ParseOrdinaryResponse(EraExtension2026, json.RawMessage(`{"resultType":"task","content":[]}`))
+	assert.Error(t, err)
+	// On 2025 and older a stray resultType is not a discriminator.
+	for _, era := range []Era{EraCore2025, EraNone} {
+		got, err := ParseOrdinaryResponse(era, json.RawMessage(`{"resultType":"task","content":[]}`))
+		require.NoError(t, err, era)
+		assert.Equal(t, KindResult, got.Kind)
 	}
-	// On 2025 a stray resultType is not a discriminator.
-	got, err := ParseOrdinaryResponse(EraCore2025, json.RawMessage(`{"resultType":"task","content":[]}`))
-	require.NoError(t, err)
-	assert.Equal(t, KindResult, got.Kind)
+}
+
+// EraNone is a legacy connection (a version without tasks): resultType is a
+// stray member there, while both handle shapes are still probed.
+func TestParseLegacyEraNone(t *testing.T) {
+	for _, raw := range []string{`{"content":[],"resultType":null}`, `{"content":[],"resultType":"whatever"}`, `{"content":[],"resultType":7}`} {
+		got, err := ParseOrdinaryResponse(EraNone, json.RawMessage(raw))
+		require.NoError(t, err, raw)
+		assert.Equal(t, KindResult, got.Kind, raw)
+	}
+	_, err := ParseOrdinaryResponse(EraNone, json.RawMessage(`{"resultType":"input_required","inputRequests":{}}`))
+	assert.Error(t, err, "no MRTR before 2026")
 }

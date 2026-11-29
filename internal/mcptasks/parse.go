@@ -63,13 +63,17 @@ func classify(era Era, raw json.RawMessage, probeBoth bool) (ToolCallResponse, e
 	if err != nil {
 		return ToolCallResponse{}, errors.New("mcptasks: tools/call result is not a JSON object")
 	}
+	// resultType is a discriminator only on the 2026-07-28 era; on 2025-11-25
+	// and on versions without tasks (EraNone) it is a stray member, used only
+	// to probe a flat handle.
+	rtMeaningful := era == EraExtension2026
 	var rt string
 	rtRaw, hasRT := f["resultType"]
 	if hasRT {
-		if era != EraCore2025 && !isJSONString(rtRaw) {
+		if rtMeaningful && !isJSONString(rtRaw) {
 			return ToolCallResponse{}, errors.New("mcptasks: resultType is not a string")
 		}
-		_ = json.Unmarshal(rtRaw, &rt) // on 2025 a non-string is just not "task"
+		_ = json.Unmarshal(rtRaw, &rt) // off 2026 a non-string is just not "task"
 	}
 	inner, hasTask := f["task"]
 	wrappedClaim := hasTask && !isNull(inner)
@@ -94,7 +98,7 @@ func classify(era Era, raw json.RawMessage, probeBoth bool) (ToolCallResponse, e
 			return fr, nil
 		case werr == nil:
 			return wr, nil
-		case era != EraCore2025 && rt == ResultTypeTask:
+		case rtMeaningful && rt == ResultTypeTask:
 			// resultType "task" claims a task off the 2025 era, content or not.
 			return ToolCallResponse{}, ferr
 		case era == EraNone && wrappedClaim && !content && (!hasRT || rt == ResultTypeComplete):
@@ -122,7 +126,7 @@ func classify(era Era, raw json.RawMessage, probeBoth bool) (ToolCallResponse, e
 			}
 		}
 	}
-	if era != EraCore2025 && hasRT && rt != ResultTypeTask && rt != ResultTypeComplete {
+	if rtMeaningful && hasRT && rt != ResultTypeTask && rt != ResultTypeComplete {
 		if rt == "" {
 			return ToolCallResponse{}, errors.New("mcptasks: empty resultType")
 		}
