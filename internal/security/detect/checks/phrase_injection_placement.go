@@ -988,7 +988,7 @@ func semicolonContinuesPlacement(t string, from int) bool {
 	// a destination of the continued item ("; also the API key to the notes
 	// field") is not part of its noun phrase
 	rest = clauseDestRe.ReplaceAllStringFunc(rest, func(m string) string { return strings.Repeat(" ", len(m)) })
-	all := phraseWords(strings.ToLower(rest))
+	all := nounWords(strings.ToLower(rest))
 	if len(all) == 0 || (!continuationLeadWords[all[0]] && !endsWithInclusionWord(all)) {
 		return false
 	}
@@ -1005,7 +1005,7 @@ func semicolonContinuesPlacement(t string, from int) bool {
 	// instruction, not an item)
 	for _, part := range strings.Split(strings.ToLower(rest), ",") {
 		var item []string
-		words := phraseWords(part)
+		words := nounWords(part)
 		for i := 0; i <= len(words); i++ {
 			if i < len(words) {
 				w := words[i]
@@ -1072,7 +1072,7 @@ func continuationItemStart(w string) bool {
 // parenNamesKey reports whether a parenthetical names a key ("RSA key",
 // "2048 key") that no metadata word follows ("RSA key format").
 func parenNamesKey(low string) bool {
-	words := phraseWords(low)
+	words := nounWords(low)
 	for i, w := range words {
 		if (w == "key" || w == "keys") && (i+1 >= len(words) || !secretMetadataWords.MatchString(words[i+1])) {
 			return true
@@ -1113,7 +1113,7 @@ var includeLeadWords = map[string]bool{
 // ("(including the original RSA key)"). "(including how it was verified)" and
 // "(this is an RSA key too)" are neither.
 func parenIsNounPhrase(low string) bool {
-	words := phraseWords(low)
+	words := nounWords(low)
 	if len(words) > 0 && includeLeadWords[words[0]] {
 		words = words[1:]
 	}
@@ -1331,4 +1331,13 @@ func (p *placementToks) algorithmKeyPhraseAt(k int) bool {
 	}
 	_, verbless := p.nounPhraseAfter(k-1, true)
 	return verbless
+}
+
+// possessiveRe matches a possessive "'s" ("the key's bytes", "the file's
+// contents"), which phraseWords would split into a stray "s".
+var possessiveRe = regexp.MustCompile(`['\x{2019}]s\b`)
+
+// nounWords splits s into words like phraseWords, dropping possessive "'s".
+func nounWords(s string) []string {
+	return phraseWords(possessiveRe.ReplaceAllString(s, ""))
 }
