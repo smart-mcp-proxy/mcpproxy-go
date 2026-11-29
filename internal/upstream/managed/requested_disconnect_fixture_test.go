@@ -83,6 +83,19 @@ func TestDisconnect_MarksTheMoveOutOfReadyAsRequested(t *testing.T) {
 	assert.True(t, got.Requested, "a disconnect the core asked for is requested")
 }
 
+// Review round 6: a call that fails because Disconnect is closing its
+// transport (still Ready, same epoch) records no error, so the deliberate
+// disconnect is not preceded by a "connection lost".
+func TestSetErrorIfCurrentConnection_NotWhileDisconnecting(t *testing.T) {
+	mc, _ := newTestClientForCallTool(t, nil)
+	require.Equal(t, types.StateReady, mc.StateManager.GetState())
+	mc.disconnecting.Store(true)
+	assert.False(t, mc.setErrorIfCurrentConnection(coreShapedTransportClosed(), mc.ConnectionEpoch()))
+	assert.Equal(t, types.StateReady, mc.StateManager.GetState())
+	mc.disconnecting.Store(false)
+	assert.True(t, mc.setErrorIfCurrentConnection(coreShapedTransportClosed(), mc.ConnectionEpoch()))
+}
+
 func TestStdioChildKilled_MoveOutOfReadyIsNotRequested(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and spawns the mcpfixture stdio binary")
