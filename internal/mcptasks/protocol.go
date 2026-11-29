@@ -1,5 +1,7 @@
 package mcptasks
 
+import "github.com/mark3labs/mcp-go/mcp"
+
 // Identifiers and wire names of both task protocol eras.
 const (
 	// ExtensionID names the 2026-07-28 Tasks extension, in
@@ -45,6 +47,22 @@ const (
 	// protocol 2026-07-28.
 	EraExtension2026
 )
+
+// EraOf returns the task protocol era of a negotiated protocol version,
+// whatever the peer advertised: 2026-07-28 and later are the extension era,
+// 2025-11-25 is the core era, anything else (a version without tasks) is
+// EraNone. Response classification uses this era; DetectSupport says what the
+// peer supports on it.
+func EraOf(protocolVersion string) Era {
+	switch {
+	case mcp.IsModernProtocol(protocolVersion):
+		return EraExtension2026
+	case protocolVersion == mcp.ProtocolVersion20251125:
+		return EraCore2025
+	default:
+		return EraNone
+	}
+}
 
 // String returns the protocol revision of the era, or "none".
 func (e Era) String() string {

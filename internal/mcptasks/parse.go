@@ -10,7 +10,10 @@ import (
 type ResponseKind int
 
 const (
-	// KindResult is an ordinary CallToolResult (it has a content array).
+	// KindResult is an ordinary CallToolResult: a content array of objects, a
+	// boolean isError and an object structuredContent when present. (A bare
+	// content array only marks a response result-shaped for the wrong-era
+	// handle rules.)
 	KindResult ResponseKind = iota
 	// KindTask is a CreateTaskResult; Task and Era are set.
 	KindTask
@@ -32,7 +35,8 @@ type ToolCallResponse struct {
 var ErrWrongEraHandle = errors.New("mcptasks: task handle of the other protocol era")
 
 // ParseToolCallResponse classifies the response to a task-augmented
-// tools/call on a connection of the given era, by exact member names. A shape
+// tools/call on a connection of the given era (EraOf of the negotiated
+// version, not the advertised support), by exact member names. A shape
 // counts as a handle only when it decodes as one:
 //
 //   - EraCore2025: a non-null "task" member is the handle and must decode;
