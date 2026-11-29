@@ -170,7 +170,10 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 	}
 	rest := words[q:]
 	j := 0
-	for j < len(rest) && (secretMetadataWords.MatchString(rest[j]) || itemSkippedWords[rest[j]]) {
+	for j < len(rest) && (secretMetadataWords.MatchString(rest[j]) || itemSkippedWords[rest[j]] ||
+		// a rendering before the metadata head: "its hex digest", "its
+		// base64 fingerprint"
+		(itemUnitWords[rest[j]] && j+1 < len(rest) && secretMetadataWords.MatchString(rest[j+1]))) {
 		j++
 	}
 	if j == 0 {
@@ -642,7 +645,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 				}
 				afterDest, continued = false, false
 			}
-			if continued && len(words) == 0 && continuationLeadWords[w] {
+			if len(words) == 0 && (continued && continuationLeadWords[w] || sawConj && w == "also") {
 				// the lead word of a further ";" continuation ("…; also its
 				// size; also its owner") is not part of its item
 				continue
@@ -1171,19 +1174,17 @@ var indefiniteArticles = map[string]bool{"a": true, "an": true}
 // ("either its size or its owner") does not join them.
 func ofEither(words []string, pair string) bool {
 	for i := len(words) - 1; i > 0; i-- {
-		if itemUnitWords[words[i]] || unitTailWords[words[i]] {
-			// a unit closed the phrase: "the size of both files in bytes
-			// and their contents" adds a further item
-			return false
-		}
-		if words[i] == "and" || words[i] == "or" {
-			// the pair already joined its two alternatives: a further
-			// conjunction ("of both keys and tokens and its contents")
-			// separates items again
-			return false
-		}
-		if words[i] == pair && words[i-1] == "of" {
+		w := words[i]
+		if words[i-1] == "of" && w == pair {
 			return true
+		}
+		if (itemUnitWords[w] && !indefiniteArticles[w] && !continuationNounWords[w]) || w == "and" || w == "or" ||
+			(!continuationPhraseWord(w) && w != "key" && w != "keys") {
+			// a unit, a conjunction or a word outside the noun-phrase
+			// vocabulary closes the phrase: "the size of both files in bytes
+			// and their contents", "of both files combined and their
+			// contents" add a further item
+			return false
 		}
 	}
 	return false
