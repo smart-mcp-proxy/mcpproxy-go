@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -14,7 +15,6 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logrelay"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
 )
 
 // logSpotlightLabel names log data in the spotlight frame, where a tool's
@@ -36,14 +36,16 @@ func (p *MCPProxyServer) withLogRelay(ctx context.Context, serverName string) co
 
 // logDataCleaner applies the output policy to log data like an untrusted
 // tool's result text. Structured data arrives as its JSON text, whose
-// escapes (a newline written \n, a tab \t) can hide a secret from the
-// detector, inside a string or between a member's name and its value. So
-// for JSON text the decoded data is checked too, every member (repeated
-// ones included) written as "name: value": block leaves out a message with
-// a critical secret there; redact redacts each decoded string where it
-// stands in the text, then leaves out a message whose decoded data still
-// shows a secret (one across a name and its value), before the text is
-// redacted whole. Nothing is re-encoded but the strings redaction changed.
+// escapes (a newline written \n, a name written \u0074ype) can hide from the
+// detector and the control-character stripper what the client gets once it
+// decodes the text. So for JSON text the decoded data is checked too, every
+// member (repeated ones included) read both as "name: value" and in JSON
+// syntax with its strings unescaped: block leaves out a message with a
+// critical secret there; redact and stripping clean each decoded string
+// where it stands in the text, the way they clean a tool result's text, and
+// redact then leaves out a message whose decoded data still shows a secret
+// (one across a name and its value), before the text is cleaned whole.
+// Nothing is re-encoded but the strings that cleaning changed.
 func (p *MCPProxyServer) logDataCleaner(serverName string) func(string) string {
 	clean := p.untrustedTextCleaner(serverName, logSpotlightLabel, contracts.ContentTrustUntrusted, logrelay.CapData)
 	return func(s string) string {
@@ -51,23 +53,34 @@ func (p *MCPProxyServer) logDataCleaner(serverName string) func(string) string {
 		if cfg == nil {
 			cfg = config.DefaultOutputSanitisationConfig()
 		}
-		if d := p.sanitisationDetector; d != nil && (cfg.IsBlock() || cfg.IsRedact()) {
-			if j, ok := scanJSONText(s); ok {
-				if cfg.IsBlock() {
-					if hasCriticalDetection(d, j.decoded) {
-						return "" // s's own are the cleaner's
-					}
-				} else {
-					r, ok := j.redacted(d)
-					if !ok {
-						return ""
-					}
-					if _, left := d.Redact(r.decoded); len(left) > 0 {
-						return ""
-					}
-					s = r.text
+		det := p.sanitisationDetector
+		d := evaluateOutputSanitisation(cfg, contracts.ContentTrustUntrusted, false)
+		block := cfg.IsBlock() && det != nil
+		if !block && !d.redact && !d.strip {
+			return clean(s)
+		}
+		j, ok := scanJSONText(s)
+		if !ok {
+			return clean(s)
+		}
+		if block && hasCriticalDetection(det, j.decoded) {
+			return "" // s's own are the cleaner's
+		}
+		if d.redact || d.strip {
+			stripSet := cfg.EnabledStripClasses()
+			r, ok := j.rewritten(func(v string) string {
+				out, _ := p.sanitiseTextValue(v, d, stripSet, map[string]struct{}{}, map[string]struct{}{})
+				return out
+			})
+			if !ok {
+				return ""
+			}
+			if d.redact && det != nil {
+				if _, left := det.Redact(r.decoded); len(left) > 0 {
+					return ""
 				}
 			}
+			s = r.text
 		}
 		return clean(s)
 	}
@@ -75,9 +88,12 @@ func (p *MCPProxyServer) logDataCleaner(serverName string) func(string) string {
 
 // jsonText is a JSON object or array text with its strings located.
 type jsonText struct {
-	text    string
-	strs    []jsonStringToken
-	decoded string // each string, each member as "name: value", one per line
+	text string
+	strs []jsonStringToken
+	// decoded is the data for the detector: each string and each member as
+	// "name: value", one per line, then the data in JSON syntax with its
+	// strings unescaped.
+	decoded string
 }
 
 // jsonStringToken is one string token of a jsonText: its bytes text[start:end]
@@ -97,7 +113,7 @@ func scanJSONText(s string) (jsonText, bool) {
 	}
 	dec := json.NewDecoder(strings.NewReader(s))
 	dec.UseNumber()
-	var b strings.Builder
+	var b, raw strings.Builder
 	j := jsonText{text: s}
 	type frame struct{ object, wantName bool }
 	var stack []frame
@@ -117,8 +133,11 @@ func scanJSONText(s string) (jsonText, bool) {
 					b.WriteByte('\n')
 				}
 				stack = append(stack, frame{object: v == '{', wantName: v == '{'})
+				raw.WriteRune(rune(v))
 			default:
 				stack = stack[:len(stack)-1]
+				raw.WriteRune(rune(v))
+				raw.WriteString(", ")
 			}
 		case string:
 			// Between the previous token and a string there are only
@@ -126,10 +145,15 @@ func scanJSONText(s string) (jsonText, bool) {
 			start := prev + strings.IndexByte(s[prev:], '"')
 			j.strs = append(j.strs, jsonStringToken{start: start, end: int(dec.InputOffset()), val: v})
 			b.WriteString(v)
+			raw.WriteByte('"')
+			raw.WriteString(v)
+			raw.WriteByte('"')
 			if name {
 				stack[len(stack)-1].wantName = false
 				b.WriteString(": ")
+				raw.WriteString(": ")
 			} else {
+				raw.WriteString(", ")
 				if len(stack) > 0 && stack[len(stack)-1].object {
 					stack[len(stack)-1].wantName = true
 				}
@@ -140,6 +164,12 @@ func scanJSONText(s string) (jsonText, bool) {
 				stack[len(stack)-1].wantName = true
 			}
 			b.WriteByte('\n')
+			if tok == nil {
+				raw.WriteString("null")
+			} else {
+				fmt.Fprint(&raw, tok)
+			}
+			raw.WriteString(", ")
 		}
 		if len(stack) == 0 {
 			break
@@ -148,18 +178,18 @@ func scanJSONText(s string) (jsonText, bool) {
 	if strings.TrimSpace(s[dec.InputOffset():]) != "" {
 		return jsonText{}, false
 	}
-	j.decoded = b.String()
+	j.decoded = b.String() + "\n" + raw.String()
 	return j, true
 }
 
-// redacted returns j with each string redacted on its own where it stands;
-// strings redaction leaves alone keep their bytes.
-func (j jsonText) redacted(d *security.Detector) (jsonText, bool) {
+// rewritten returns j with clean applied to each string where it stands;
+// strings clean leaves alone keep their bytes.
+func (j jsonText) rewritten(clean func(string) string) (jsonText, bool) {
 	var b strings.Builder
 	last := 0
 	for _, st := range j.strs {
-		r, dets := d.Redact(st.val)
-		if len(dets) == 0 {
+		r := clean(st.val)
+		if r == st.val {
 			continue
 		}
 		var enc strings.Builder
@@ -217,15 +247,37 @@ func setLevelSessionGuard(known func(sessionID string) bool, next http.Handler) 
 			next.ServeHTTP(w, r)
 			return
 		}
-		var msg struct {
+		// Read as mcp-go reads it: with params._meta, or, when that does not
+		// parse, the envelope alone.
+		type envelope struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
+		}
+		var msg struct {
+			envelope
+			Params struct {
+				Meta *mcp.Meta `json:"_meta"`
+			} `json:"params"`
+		}
+		if json.Unmarshal(body, &msg) != nil {
+			msg.Params.Meta = nil
+			if json.Unmarshal(body, &msg.envelope) != nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
+		// A request mcp-go refuses for its protocol version (modern in the
+		// body, or an unsupported header) is mcp-go's to refuse.
+		if hv := r.Header.Get(mcp.HeaderProtocolVersion); mcp.IsModernProtocol(msg.Params.Meta.ProtocolVersion()) ||
+			(hv != "" && !mcp.IsValidProtocolVersion(hv)) {
+			next.ServeHTTP(w, r)
+			return
 		}
 		// A notification (no id, or id null) gets no reply, and mcp-go
 		// stores no level for it, so it is mcp-go's to handle; so is an id
 		// that is neither a string nor a number, which mcp-go refuses: the
 		// guard never echoes an id a JSON-RPC response may not carry.
-		if json.Unmarshal(body, &msg) != nil || msg.Method != string(mcp.MethodSetLogLevel) || !validRequestID(msg.ID) {
+		if msg.Method != string(mcp.MethodSetLogLevel) || !validRequestID(msg.ID) {
 			next.ServeHTTP(w, r)
 			return
 		}

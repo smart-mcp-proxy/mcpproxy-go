@@ -79,6 +79,13 @@ func TestWithLogRelay_DataLikeUntrustedToolResult(t *testing.T) {
 		assert.True(t, ok)
 		assert.Equal(t, "plain", got)
 	})
+	t.Run("control characters inside JSON data stripped", func(t *testing.T) {
+		got, ok := logData(t, policy("spotlight", func(c *config.OutputSanitisationConfig) { c.StripControlChars = true; c.SpotlightUntrusted = false }), `{"m":"\u001b[31mred\u001b[0m"}`)
+		require.True(t, ok)
+		var v map[string]string
+		require.NoError(t, json.Unmarshal([]byte(got), &v), got)
+		assert.Equal(t, "red", v["m"])
+	})
 	t.Run("control characters stripped", func(t *testing.T) {
 		got, _ := logData(t, policy("spotlight", func(c *config.OutputSanitisationConfig) { c.StripControlChars = true }), "\x1b[31mred\x1b[0m")
 		assert.Equal(t, "red", got)
@@ -144,6 +151,10 @@ func TestWithLogRelay_DataLikeUntrustedToolResult(t *testing.T) {
 		require.True(t, ok, "redact, trailing text")
 		assert.NotContains(t, got, k1)
 		assert.Contains(t, got, "] retry scheduled")
+		// A secret a pattern finds only in JSON syntax, its name escaped.
+		gcp := `{"\u0074ype":"service_account","project_id":"p"}`
+		got, ok = logData(t, policy("block"), gcp)
+		assert.False(t, ok, "block, escaped JSON-syntax secret: %s", got)
 		got, ok = logData(t, policy("spotlight"), string(b))
 		assert.True(t, ok, "spotlight alone changes nothing")
 		assert.Equal(t, string(b), got)
@@ -237,6 +248,21 @@ func TestSetLevelSessionGuard(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), rq)
 	assert.Equal(t, 0, reached, "a JSON media type with parameters is still guarded")
 
+	// A request mcp-go refuses for its protocol version (modern in _meta, or
+	// an unsupported header) is mcp-go's to refuse.
+	modernMeta := `{"jsonrpc":"2.0","id":7,"method":"logging/setLevel","params":{"level":"debug","_meta":{"` + mcp.MetaKeyProtocolVersion + `":"` + mcp.ProtocolVersion20260728 + `"}}}`
+	reached = 0
+	post("forged", "", modernMeta)
+	assert.Equal(t, 1, reached, "modern _meta is mcp-go's")
+	reached = 0
+	post("forged", "1999-01-01", setLevel)
+	assert.Equal(t, 1, reached, "an unsupported version header is mcp-go's")
+	// _meta mcp-go cannot read: it reads the envelope alone and would store
+	// the level, so the guard refuses it.
+	reached = 0
+	post("forged", "", `{"jsonrpc":"2.0","id":7,"method":"logging/setLevel","params":{"level":"debug","_meta":5}}`)
+	assert.Equal(t, 0, reached, "unreadable _meta: still refused")
+
 	// A notification (no id, or id null) gets no reply, and mcp-go stores no
 	// level for it: passed on.
 	for _, body := range []string{
@@ -326,12 +352,14 @@ func TestScanJSONText(t *testing.T) {
 		vals = append(vals, v)
 	}
 	assert.Equal(t, []string{"a", "x\ty", "n", "k", "v", "z", "w", "a", "é\"q"}, vals)
-	assert.Equal(t, "a: x\ty\nn: \nk: \nv\n\n\n\nz: w\na: é\"q\n", j.decoded)
+	assert.Equal(t, "a: x\ty\nn: \nk: \nv\n\n\n\nz: w\na: é\"q\n"+
+		"\n"+`{"a": "x`+"\t"+`y", "n": {"k": ["v", 1, true, null, {"z": "w", }, ], }, "a": "é"q", }, `, j.decoded)
 	for _, bad := range []string{`{"a":1}x`, `{"a":1}]`, `{"a":1}{}`, `{"a":`, `"s"`, `1`, ``, `[1,]`} {
 		_, ok := scanJSONText(bad)
 		assert.False(t, ok, bad)
 	}
-	r, ok := j.redacted(security.NewDetector(config.DefaultSensitiveDataDetectionConfig()))
+	det := security.NewDetector(config.DefaultSensitiveDataDetectionConfig())
+	r, ok := j.rewritten(func(v string) string { out, _ := det.Redact(v); return out })
 	require.True(t, ok)
 	assert.Equal(t, in, r.text, "nothing to redact: bytes kept")
 }
