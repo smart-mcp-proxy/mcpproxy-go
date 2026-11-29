@@ -43,6 +43,7 @@
     <ClientManagePanel
       :key="panelClient?.id ?? 'none'"
       :client="panelClient"
+      :detail-loaded="!!panelClient && store.hasDetail(panelClient.id)"
       :move-request="moveRequest"
       @close="closePanel"
       @changed="refreshSilently"

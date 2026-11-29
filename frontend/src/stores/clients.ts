@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, onScopeDispose, ref } from 'vue'
+import { computed, onScopeDispose, reactive, ref } from 'vue'
 import api from '@/services/api'
 import type { ClientPresence, ClientWarning, RoutingInfo } from '@/types/api'
 
@@ -22,7 +22,8 @@ export const useClientsStore = defineStore('clients', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
   // Client ids whose detail-resolved fields must survive a metadata-only refresh.
-  const detailLoaded = new Set<string>()
+  // Reactive: the Manage panel says "No sessions recorded." only for a row whose detail has been read.
+  const detailLoaded = reactive(new Set<string>())
   // The credential_state each client had in the last applied roster. A change
   // between two rosters (revoked, lease ended, reissued) invalidates the
   // detail-derived presence fields even when active_sessions and last_seen are
@@ -214,6 +215,9 @@ export const useClientsStore = defineStore('clients', () => {
     stale.value = true
   }
 
+  /** Whether the row holds the answer of a detail read (its session list included) that is still current. */
+  function hasDetail(id: string): boolean { return detailLoaded.has(id) }
+
   async function loadDetail(id: string): Promise<void> {
     const generation = rosterGeneration
     const applied = rosterApplied
@@ -248,5 +252,5 @@ export const useClientsStore = defineStore('clients', () => {
     })
   }
 
-  return { clients, allClients, stale, warnings, routing, loading, error, liveCount, load, refreshPresence, loadDetail, replaceRow, clearScope }
+  return { clients, allClients, stale, warnings, routing, loading, error, liveCount, load, refreshPresence, loadDetail, hasDetail, replaceRow, clearScope }
 })
