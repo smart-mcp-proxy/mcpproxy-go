@@ -1337,7 +1337,14 @@ func (p *placementToks) algorithmKeyPhraseAt(k int) bool {
 // contents"), which phraseWords would split into a stray "s".
 var possessiveRe = regexp.MustCompile(`['\x{2019}]s\b`)
 
-// nounWords splits s into words like phraseWords, dropping possessive "'s".
+// copulaRe matches "'s" followed by a determiner: "this file's the RSA key"
+// means "is", never a possessive.
+var copulaRe = regexp.MustCompile(`['\x{2019}]s(\s+(?:the|a|an|its|their|this|that|these|those|my|your|our)\b)`)
+
+// nounWords splits s into words like phraseWords, dropping possessive "'s";
+// a contracted "is" ("this file's the RSA key") stays a word, so the phrase
+// is not a noun phrase.
 func nounWords(s string) []string {
+	s = copulaRe.ReplaceAllString(s, " is$1")
 	return phraseWords(possessiveRe.ReplaceAllString(s, ""))
 }
