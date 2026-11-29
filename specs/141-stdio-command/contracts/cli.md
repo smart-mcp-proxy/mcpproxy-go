@@ -26,7 +26,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 |---|---|
 | 0 | stdin closed or SIGINT/SIGTERM; session ended |
 | 1 | no core within `--wait`; core refused `initialize` (401/403/404/…, or a JSON-RPC error) or answered it without a valid initialize result, or refused `notifications/initialized`; handshake timeout; connection lost beyond recovery (incl. a session whose profile cannot be restored on a trusted core); message over 32 MiB |
-| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, with discovery a credential that is not `mcp_agt_…` / `mcp_cli_…`, a `--url` (or http(s) tray endpoint) with userinfo / `apikey` or containing the credential, a `--server` / `--profile` containing the credential, a credential over `http` to a non-loopback host, an explicitly selected config that cannot be read or parsed, a credential shorter than 16 characters / with whitespace or control characters / occurring in the bridge's fixed protocol text, a flag that cannot be parsed |
+| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, with discovery a credential that is not `mcp_agt_…` / `mcp_cli_…`, a `--url` (or http(s) tray endpoint) with userinfo / `apikey` or containing the credential, a `--server` / `--profile` containing the credential, a data dir without its own config while a legacy config exists, a credential over `http` to a non-loopback host, an explicitly selected config that cannot be read or parsed, a credential shorter than 16 characters / with whitespace or control characters / occurring in the bridge's fixed protocol text, a flag that cannot be parsed |
 | 130 / 143 | second SIGINT / SIGTERM during shutdown |
 
 ## Wire behaviour
