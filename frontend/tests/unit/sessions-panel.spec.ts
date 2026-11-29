@@ -392,6 +392,42 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     wrapper.unmount()
   })
 
+  it('Back from one list entry to another opens the page that entry was left on', async () => {
+    list.total = 80
+    // Page two of the unfiltered list ...
+    const { wrapper, router, api } = await mountPanel()
+    await wrapper.get('[data-test="work-sessions-next"]').trigger('click')
+    await flushPromises()
+    const unfilteredEntry = { wsList: { ...window.history.state.wsList } }
+    // ... then another list entry, with Failed only.
+    window.history.replaceState(null, '')
+    await router.push('/activity?view=sessions&failed=true')
+    await flushPromises()
+    expect(lastListParams(api)).toMatchObject({ offset: 0, failed: true })
+    // Back: the browser restores the unfiltered entry and its state.
+    window.history.replaceState(unfilteredEntry, '')
+    await router.push('/activity?view=sessions')
+    await flushPromises()
+    expect(lastListParams(api)).toMatchObject({ offset: 25 })
+    expect(lastListParams(api).failed).toBeUndefined()
+    expect(window.history.state.wsList).toEqual(unfilteredEntry.wsList)
+    wrapper.unmount()
+  })
+
+  it('tells a signed-in user that the counts are of the servers they can reach', async () => {
+    const admin = await mountPanel()
+    expect(admin.wrapper.get('[data-test="work-sessions-note"]').text()).toContain('Counts cover the whole session')
+    admin.wrapper.unmount()
+    const auth = useAuthStore()
+    auth.isTeamsEdition = true
+    auth.user = { id: 'u1', email: 'u@example.com', role: 'user' } as any
+    const { wrapper } = await mountPanel()
+    const note = wrapper.get('[data-test="work-sessions-note"]').text()
+    // The door counts only the calls to servers in this user's reach.
+    expect(note).not.toContain('Counts cover the whole session')
+    expect(note).toContain('only the calls to servers you can use')
+  })
+
   it('a filter change starts at the first page again', async () => {
     list.total = 80
     const { wrapper, api } = await mountPanel()

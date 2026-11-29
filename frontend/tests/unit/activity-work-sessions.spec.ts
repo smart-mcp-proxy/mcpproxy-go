@@ -471,6 +471,27 @@ describe('Activity Sessions view (Spec 124)', () => {
     wrapper.unmount()
   })
 
+  it('a row of a type that never joins a timeline offers no link into one', async () => {
+    // A client request carries the work session it happened in, but the
+    // timeline holds no row for it (an administrator-only type is not indexed):
+    // "open at this row" would answer that there is no such row.
+    const api = (await import('@/services/api')).default as any
+    const request = { ...CALL, id: 'act-cr', type: 'client_request', status: 'success', tool_name: '', error_message: undefined }
+    const usual = api.getActivities.getMockImplementation()
+    api.getActivities.mockImplementation(() => Promise.resolve({ success: true, data: { activities: [request, CALL], total: 2, limit: 200, offset: 0 } }))
+    const { wrapper } = await mountAt('/activity?view=all')
+    await wrapper.get('[data-test="activity-open-act-cr"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="activity-detail-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="activity-open-timeline"]').exists()).toBe(false)
+    // A call of the same session keeps its link.
+    await wrapper.get('[data-test="activity-open-act-1"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="activity-open-timeline"]').exists()).toBe(true)
+    wrapper.unmount()
+    api.getActivities.mockImplementation(usual)
+  })
+
   it('a row with no work session offers no timeline', async () => {
     const { wrapper } = await mountAt('/activity')
     await wrapper.get('[data-test="activity-open-act-2"]').trigger('click')

@@ -47,6 +47,19 @@ export function normalizeTimelineAt(raw: string | null | undefined): string {
   return TIMELINE_AT_DEFAULT
 }
 
+/**
+ * The row types that carry a work session but are never rows of its timeline:
+ * the administrator-only types are not indexed into a session
+ * (`IsAdminOnlyActivityType` in internal/storage/activity_models.go), so
+ * `at=row:<id>` has no such row for them.
+ */
+const NOT_IN_A_TIMELINE = new Set(['client_request', 'skill_access', 'skill_quarantine_change'])
+
+/** Whether "open the session timeline at this row" can find the row. */
+export function hasTimelineRow(activity: { work_session_id?: string; type?: string }): boolean {
+  return !!activity.work_session_id && !NOT_IN_A_TIMELINE.has(activity.type ?? '')
+}
+
 /** Quotes a word for a POSIX shell when it needs it. */
 function shellWord(word: string): string {
   if (/^[A-Za-z0-9_.:@/+=-]+$/.test(word)) return word

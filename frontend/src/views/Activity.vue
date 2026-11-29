@@ -1183,8 +1183,9 @@
                 </div>
               </div>
               <!-- Spec 124: this row in its session's timeline, with the rows
-                   and upstream events around it. -->
-              <div v-if="selectedActivity.work_session_id" class="flex gap-2 items-start">
+                   and upstream events around it. Not for a row of a type the
+                   timeline never holds (a client request, a skill row). -->
+              <div v-if="hasTimelineRow(selectedActivity)" class="flex gap-2 items-start">
                 <span class="text-sm text-base-content/60 w-24 shrink-0">Timeline:</span>
                 <router-link
                   data-test="activity-open-timeline"
@@ -1614,6 +1615,7 @@ import api from '@/services/api'
 import type { ActivityRecord, ActivitySummaryResponse, MCPSession } from '@/types/api'
 import { buildSessionLabels } from '@/utils/sessionLabel'
 import { splitScopeTool, useScopeQuery, resolveScopeTime, sessionRestParam } from '@/composables/useScopeQuery'
+import { hasTimelineRow } from '@/utils/workSessions'
 import SessionsPanel from '@/components/activity/SessionsPanel.vue'
 import AttributionChips from '@/components/activity/AttributionChips.vue'
 import ActivityFilterChips from '@/components/activity/ActivityFilterChips.vue'

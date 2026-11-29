@@ -293,7 +293,8 @@
 
         <p class="text-xs text-base-content/70 max-w-[68ch]" data-test="work-sessions-note">
           A work session is one agent's run of work: one credential, one client, one project, until it has been idle for 30 minutes.
-          Counts cover the whole session and are not reduced when retention removes rows. Three kinds of session count only the rows they
+          <template v-if="isTenant">Counts are of the whole session, but only the calls to servers you can use, and are not reduced when retention removes rows.</template>
+          <template v-else>Counts cover the whole session and are not reduced when retention removes rows.</template> Three kinds of session count only the rows they
           still know of: one marked "Rebuilt from rows", one that resumed after it had left this list, and one recorded before the upgrade
           that added this list, which was summarised then from the rows still in the log.
         </p>
@@ -576,12 +577,12 @@ let listedAddress = addressKey()
  * (The list key also changes when the build says which filters it accepts;
  * the address is the same then, and so is the page.)
  */
-function followAddress(): void {
+function followAddress(): boolean {
   const now = addressKey()
-  if (now !== listedAddress) {
-    listedAddress = now
-    offset.value = 0
-  }
+  if (now === listedAddress) return false
+  listedAddress = now
+  offset.value = 0
+  return true
 }
 void load()
 /** Another filter, order or page was asked for and has not arrived. */
@@ -604,7 +605,7 @@ function focusFirst(selectors: string[]): void {
 // listed, and whether a timeline is shown instead of the list. The browser's
 // Back can change both at once, and the list is then read once.
 watch([listKey, timelineId], async ([, id], [, before]) => {
-  followAddress()
+  const moved = followAddress()
   if (id) {
     // A filter that changed under an open timeline reads nothing.
     if (id === before) return
@@ -622,6 +623,11 @@ watch([listKey, timelineId], async ([, id], [, before]) => {
     return
   }
   if (!before) {
+    // From one list to another. A filter switched on this entry starts at the
+    // first page; the browser's Back to another list entry opens the page
+    // that entry was left on, which its record names.
+    const saved = moved ? rememberedOffset() : null
+    if (saved !== null) offset.value = saved
     void load()
     return
   }
