@@ -308,6 +308,30 @@ describe('Review and scans (FR-031)', () => {
       } finally { (api.getServers as any).mockImplementation(original) }
     })
 
+    it('a landing that was still waiting for its part is dropped when the person goes to another server', async () => {
+      const api = (await import('@/services/api')).default
+      const original = (api.getServers as any).getMockImplementation()
+      const row = (name: string) => ({ name, protocol: 'stdio', enabled: true, connected: true, quarantined: false, tool_count: 1 })
+      let answer: (v: any) => void = () => {}
+      ;(api.getServers as any).mockImplementation(() => new Promise(resolve => { answer = resolve }))
+      try {
+        // The server list has not answered: no part is mounted, the landing waits.
+        const { wrapper, router } = await mountDetail('?tab=security')
+        expect(wrapper.find('[data-test="scans-part"]').exists()).toBe(false)
+        ;(api.getServers as any).mockImplementation(() => Promise.resolve({ success: true, data: { servers: [row('github'), row('gitlab')] } }))
+        await router.push('/servers/gitlab')
+        await wrapper.setProps({ serverName: 'gitlab' })
+        answer({ success: true, data: { servers: [row('github'), row('gitlab')] } })
+        await flushPromises(); await flushPromises()
+        // Opening Review and scans on the new server lands on the review part, with no hold.
+        await wrapper.get('[data-test="review-tab"]').trigger('click'); await flushPromises()
+        expect(wrapper.find('[data-test="scans-part"]').exists()).toBe(true)
+        expect(document.activeElement).not.toBe(wrapper.get('[data-test="scans-part"]').element)
+        expect(live()).toHaveLength(0)
+        wrapper.unmount()
+      } finally { (api.getServers as any).mockImplementation(original) }
+    })
+
     it('lets go by itself after ten seconds', async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       try {

@@ -75,6 +75,9 @@ const PATTERNS: Pattern[] = [
 //
 // A missing file the server itself reports, or a shell line naming another
 // program (npx could not find node), is not the configured command missing.
+// A server that started and then ran its own command name through a shell that
+// could not find it prints the same line; the reason is true there as well
+// (a shell could not find that command), and the full stderr is one click away.
 const SHELL_PREFIX = String.raw`^\s*(?:\|\s)?(?:/[\w./-]*/)?(?:zsh|bash|sh|dash|ash|ksh)(?::\s?(?:line\s)?\d+)?:\s`
 const SHELL_LINE_END = String.raw`(?=$|: | \(repeated \d+×\))`
 const NO_FILE = '[Nn]o such file or directory'

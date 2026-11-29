@@ -1902,7 +1902,11 @@ async function jumpToPart(part: 'review' | 'security') {
 watch(activeTab, (tab) => {
   // Landing on the scan part (a ?tab=security link, a banner action) scrolls to it.
   if (tab === 'security') void scrollToPart('security')
-  else releaseScansPart()
+  else {
+    releaseScansPart()
+    // A landing on the scan part that never happened (its part had not mounted) is dropped with the tab.
+    if (pendingPart === 'security') pendingPart = null
+  }
 })
 
 // The primary action: health.actions[0] with its Spec 109 label (FR-021 rules, shared with the card).
@@ -2601,8 +2605,10 @@ watch(
   () => props.serverName,
   (next, prev) => {
     if (next === prev) return
-    // The hold on the scan part belonged to the previous server's page.
+    // The hold on the scan part, and a landing still waiting for its part to mount,
+    // belonged to the previous server's page.
     releaseScansPart()
+    pendingPart = null
     // Issue #2008: a command draft belongs to the server it was opened for.
     resetProcessEditor()
     serverTools.value = []
