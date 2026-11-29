@@ -61,12 +61,12 @@ Published under one mutex before the SDK `SetResources` / `SetResourceTemplates`
 | `metadata.mime_types` | distinct MIME types |
 | `response` | result body under the tool-call truncation and detection rules |
 
-Validation: exactly one row per read that passes the read gate (none for a gate refusal); not counted by `AttemptRoleOf`; a blocking policy decision of the same read is its companion and not counted either.
+Validation: exactly one row per read that was sent to the upstream (body-free when a check after the send refused it; none for a read refused before it was sent); not counted by `AttemptRoleOf`; a blocking policy decision of the same read is its companion and not counted either.
 
 ## Upstream subscription (PR-3)
 
 | Field | Type | Notes |
 |-------|------|-------|
 | key | `(server, originalURI)` | One upstream subscription. |
-| sessions | set of session ids → proxied address | Refcount; release on last unsubscribe or session end. |
+| listeners | set of listener identities (route, principal, session) → proxied address | Refcount; release on last unsubscribe or session end. The same session id on another route or under another credential is another listener. |
 | state | `pending` / `active` / `failed` | Re-established on upstream reconnect. |

@@ -30,6 +30,7 @@ Errors on read (client-visible):
 | Case | Code (2025-11-25 era) | Code (2026-07-28 era) | Message |
 |------|------|------|---------|
 | unknown, malformed, unreachable, quarantined, disabled, opted out, disconnected, excluded, withheld; the upstream answers "not found"; a returned item is excluded or withheld | `-32002` | `-32602` | `handler not found for resource URI '<address>': resource not found` |
-| response over cap | `-32603` | `-32603` | `resource response exceeds the 8 MiB limit` |
+| upstream response over the read cap (8 MiB) | `-32603` | `-32603` | `resource response exceeds the 8 MiB limit` |
+| result grown past twice the cap by the output policy or namespacing (16 MiB, FR-019) | `-32603` | `-32603` | `resource response exceeds the 16 MiB limit` |
 | blocked by output policy (including text over the scan limit) | `-32603` | `-32603` | `resource content blocked by output sanitisation policy` |
 | other upstream or transport error | `-32603` | `-32603` | `upstream <server>: <error>` |
