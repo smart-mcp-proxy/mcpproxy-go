@@ -694,6 +694,33 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     await flushPromises()
     expect(writeText).toHaveBeenCalledWith(`mcpproxy activity session ${WS_FAILED.id} --at failure:2 --before 70`)
     expect(wrapper.get('[data-test="timeline-copy-cli"]').text()).toContain('Copied')
+    // Another command on screen is not the one in the clipboard: "Copied" goes.
+    door.page = timelinePage({ failure_index: 3, position: 15 })
+    await wrapper.get('[data-test="timeline-next-failure"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="timeline-cli"]').text()).toContain('--at failure:3')
+    expect(wrapper.get('[data-test="timeline-copy-cli"]').text()).toBe('Copy as CLI command')
+  })
+
+  it('a decision stored by an old version with the status "block" reads "Blocked", in the row and in its details', async () => {
+    const page = timelinePage()
+    // A companion decision is not the counted failure, so nothing but its own
+    // status says what it is; a standalone one is a policy block.
+    const companion = page.rows[5] as any
+    companion.activity.status = 'block'
+    companion.policy_block = false
+    companion.failed = false
+    door.page = page
+    door.bodies = { ...page, rows: [companion] }
+    const { wrapper } = await mountTimeline()
+    const row = rowAt(wrapper, companion.index)
+    expect(row.text()).toContain('Blocked')
+    expect(row.text()).not.toMatch(/\bblock\b/)
+    await wrapper.get(`[data-test="timeline-expand-${companion.index}"]`).trigger('click')
+    await flushPromises()
+    const detail = wrapper.get(`[data-test="timeline-detail-${companion.index}"]`).text()
+    expect(detail).toContain('Status: Blocked')
+    wrapper.unmount()
   })
 
   it('the copied command carries the later rows that were loaded (FR-064)', async () => {

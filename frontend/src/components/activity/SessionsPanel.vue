@@ -577,10 +577,17 @@ let listedAddress = addressKey()
  * (The list key also changes when the build says which filters it accepts;
  * the address is the same then, and so is the page.)
  */
-function followAddress(): boolean {
+function followAddress(listChanged: boolean): boolean {
   const now = addressKey()
   if (now === listedAddress) return false
   listedAddress = now
+  if (!listChanged) {
+    // A filter this list does not apply ("unattributed", a profile for a
+    // signed-in user) came or went: the same list under another address. The
+    // page stays, and its record is written again under the address as it is.
+    if (!timelineId.value && loaded.value) rememberOffset(offset.value)
+    return false
+  }
   offset.value = 0
   return true
 }
@@ -604,8 +611,10 @@ function focusFirst(selectors: string[]): void {
 // One watcher for the two things the address decides: WHICH sessions are
 // listed, and whether a timeline is shown instead of the list. The browser's
 // Back can change both at once, and the list is then read once.
-watch([listKey, timelineId], async ([, id], [, before]) => {
-  const moved = followAddress()
+watch([listKey, timelineId, () => addressKey()], async ([key, id], [keyBefore, before]) => {
+  const moved = followAddress(key !== keyBefore)
+  // Only the address changed: the list on screen is the list it names.
+  if (key === keyBefore && id === before) return
   if (id) {
     // A filter that changed under an open timeline reads nothing.
     if (id === before) return

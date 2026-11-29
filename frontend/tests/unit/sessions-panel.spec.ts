@@ -428,6 +428,26 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     expect(note).toContain('only the calls to servers you can use')
   })
 
+  it('a filter the list does not apply changes the address, not the list: the page and its record stay', async () => {
+    list.total = 80
+    const { wrapper, router, api } = await mountPanel()
+    await wrapper.get('[data-test="work-sessions-next"]').trigger('click')
+    await flushPromises()
+    const reads = api.getWorkSessions.mock.calls.length
+    // "Unattributed" has no meaning for work sessions: the list is the same one.
+    await router.replace('/activity?view=sessions&client=-')
+    await flushPromises()
+    expect(api.getWorkSessions.mock.calls.length).toBe(reads)
+    expect(wrapper.get('[data-test="work-sessions-range"]').text()).toBe('26–27 of 80')
+    expect(window.history.state.wsList.o).toBe(25)
+    // The record names the address as it is now: a reload of it opens the same page.
+    wrapper.unmount()
+    const reloaded = await mountPanel('/activity?view=sessions&client=-')
+    expect(lastListParams(reloaded.api)).toMatchObject({ offset: 25 })
+    expect(lastListParams(reloaded.api).client).toBeUndefined()
+    reloaded.wrapper.unmount()
+  })
+
   it('a filter change starts at the first page again', async () => {
     list.total = 80
     const { wrapper, api } = await mountPanel()

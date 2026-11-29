@@ -829,7 +829,7 @@ function rowMessage(row: WorkSessionTimelineRow): string {
   // no error, carries it in the metadata.
   if (row.kind === 'upstream_event') return a.error_message || (typeof a.metadata?.message === 'string' ? a.metadata.message : '')
   // A refusal by MCPProxy keeps its explanation as the decision's reason.
-  if (row.failed || a.status === 'error' || a.status === 'blocked') return a.error_message || decisionReason(row)
+  if (row.failed || a.status === 'error' || rowStatus(a) === 'blocked') return a.error_message || decisionReason(row)
   return ''
 }
 
@@ -847,19 +847,28 @@ function decisionReason(row: WorkSessionTimelineRow): string {
   return typeof reason === 'string' ? reason : ''
 }
 
+/**
+ * The status of a row as every reader takes it: a decision stored by an old
+ * version says `block`, which storage counts as `blocked` (isBlockingDecision).
+ */
+function rowStatus(a: ActivityRecord | undefined | null): string {
+  if (!a) return ''
+  return a.type === 'policy_decision' && (a.status as string) === 'block' ? 'blocked' : a.status
+}
+
 function resultLabel(row: WorkSessionTimelineRow): string {
   if (row.kind === 'upstream_event') return isRecoveryEvent(row.activity) ? 'Recovered' : 'Event'
   // A call shed by a limit is counted with the policy blocks, but its
   // recorded result is "rejected": the row says what its details say.
   if (row.policy_block && row.activity?.status !== 'rejected') return 'Blocked'
-  return row.activity ? statusPresentation(row.activity.status).label : ''
+  return row.activity ? statusPresentation(rowStatus(row.activity)).label : ''
 }
 
 /** Colour is spent on what needs attention: a success is plain text. */
 function resultTone(row: WorkSessionTimelineRow): StatusTone | undefined {
   if (row.kind === 'upstream_event') return isRecoveryEvent(row.activity) ? 'ok' : 'review'
   if (row.policy_block) return 'review'
-  const tone = row.activity ? statusPresentation(row.activity.status).tone : 'muted'
+  const tone = row.activity ? statusPresentation(rowStatus(row.activity)).tone : 'muted'
   if (tone === 'error') return 'error'
   if (tone === 'warning') return 'review'
   if (tone === 'neutral') return 'off'
@@ -884,7 +893,7 @@ function detailFacts(row: WorkSessionTimelineRow): { label: string; value: strin
   const out: { label: string; value: string }[] = [
     { label: 'Time', value: formatDateTimeMillis(row.at) },
     { label: 'Type', value: formatType(a.type) },
-    { label: 'Status', value: statusPresentation(a.status).label },
+    { label: 'Status', value: statusPresentation(rowStatus(a)).label },
   ]
   // A refused call has no class of its own in the stored row; the session
   // summary files it under proxy_policy, so the row carries that name too.
@@ -986,6 +995,13 @@ const cliCommand = computed(() => timelineCliCommand({
 /** '' until the button is used; then whether the browser took the text. */
 const copied = ref<'' | 'yes' | 'no'>('')
 let copiedTimer: ReturnType<typeof setTimeout> | null = null
+// "Copied" is about the command that was copied: another one on screen (a
+// step, more rows, a row opened) is not the one in the clipboard.
+watch(cliCommand, () => {
+  if (copiedTimer) clearTimeout(copiedTimer)
+  copiedTimer = null
+  copied.value = ''
+})
 async function copyCli(): Promise<void> {
   try {
     await navigator.clipboard.writeText(cliCommand.value)
