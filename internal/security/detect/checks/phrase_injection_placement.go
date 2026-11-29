@@ -119,6 +119,10 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 		i++
 	}
 	words = words[i:]
+	if len(words) > 2 && words[0] == "copy" && words[1] == "of" {
+		// "a copy of its fingerprint" is what it copies (#1660)
+		return payloadWordsAreMetadata(words[2:], inParen)
+	}
 	// a trailing inclusion word is not part of the item: "the RSA public key
 	// too" is the public key (#1660)
 	if n := len(words); n > 1 && (words[n-1] == "too" || words[n-1] == "also") {
@@ -143,6 +147,16 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 	for q < len(words) && (itemQualifierWords[words[q]] || keyAlgorithmQualifies(words, q)) {
 		// a key algorithm qualifies like "key" does: "RSA key format" (#1660)
 		q++
+	}
+	if q < len(words) && q > 0 {
+		// "its public key in text": qualifiers followed by a unit tail only
+		tail := true
+		for _, w := range words[q:] {
+			tail = tail && (itemUnitWords[w] || unitTailWords[w])
+		}
+		if tail {
+			words = words[:q]
+		}
 	}
 	if q == len(words) {
 		// only qualifiers: the public key is metadata, anything else is not
@@ -1130,7 +1144,13 @@ var indefiniteArticles = map[string]bool{"a": true, "an": true}
 // both its public key and its private key" are one item. A leading "either"
 // ("either its size or its owner") does not join them.
 func ofEither(words []string, pair string) bool {
-	for i := 1; i < len(words); i++ {
+	for i := len(words) - 1; i > 0; i-- {
+		if words[i] == "and" || words[i] == "or" {
+			// the pair already joined its two alternatives: a further
+			// conjunction ("of both keys and tokens and its contents")
+			// separates items again
+			return false
+		}
 		if words[i] == pair && words[i-1] == "of" {
 			return true
 		}
