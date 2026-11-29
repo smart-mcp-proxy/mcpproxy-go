@@ -549,3 +549,38 @@ func TestErrorCodeFullIntRange(t *testing.T) {
 		assert.Equal(t, code, back.Error.Code)
 	}
 }
+
+func TestContentBlocksAreValidated(t *testing.T) {
+	ok := []string{
+		`{"content":[{"type":"text","text":""}]}`,
+		`{"content":[{"type":"image","data":"AA==","mimeType":"image/png"}]}`,
+		`{"content":[{"type":"audio","data":"AA==","mimeType":"audio/wav"}]}`,
+		`{"content":[{"type":"resource_link","uri":"file:///a","name":"a"}]}`,
+		`{"content":[{"type":"resource","resource":{"uri":"file:///a","text":"x"}}]}`,
+		`{"content":[{"type":"future_kind","anything":1}]}`,
+	}
+	bad := []string{
+		`{"content":[{"type":"text"}]}`,
+		`{"content":[{"type":"text","text":1}]}`,
+		`{"content":[{"type":"image","data":"AA=="}]}`,
+		`{"content":[{"type":"resource_link","uri":"file:///a"}]}`,
+		`{"content":[{"type":"resource","resource":{}}]}`,
+		`{"content":[{"text":"no type"}]}`,
+		`{"content":[{"type":""}]}`,
+	}
+	done := workingTask()
+	done.Status = StatusCompleted
+	for _, r := range ok {
+		got, err := ParseOrdinaryResponse(EraCore2025, json.RawMessage(r))
+		require.NoError(t, err, r)
+		assert.Equal(t, KindResult, got.Kind, r)
+		_, err = AttachLegacyOutcome(done, json.RawMessage(r), nil)
+		assert.NoError(t, err, r)
+	}
+	for _, r := range bad {
+		_, err := ParseOrdinaryResponse(EraCore2025, json.RawMessage(r))
+		assert.Error(t, err, r)
+		_, err = AttachLegacyOutcome(done, json.RawMessage(r), nil)
+		assert.Error(t, err, r)
+	}
+}

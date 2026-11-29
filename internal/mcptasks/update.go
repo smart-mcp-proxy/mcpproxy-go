@@ -75,13 +75,27 @@ func (u UpdateParams) validate() error {
 // and tasks/cancel.
 func EncodeAck() []byte { return []byte(`{"resultType":"complete"}`) }
 
-// DecodeAck checks a 2026-07-28 tasks/update or tasks/cancel result: an
-// object with resultType "complete" (other members, such as _meta, are
-// allowed).
+// DecodeAck checks a 2026-07-28 tasks/update or tasks/cancel result: the empty
+// acknowledgement, an object with resultType "complete" and nothing else but
+// an optional _meta object (a tasks/get-shaped result is not an ack).
 func DecodeAck(raw []byte) error {
 	f, err := decodeObject(raw)
 	if err != nil {
 		return err
 	}
-	return expectResultType(f, ResultTypeComplete)
+	if err := expectResultType(f, ResultTypeComplete); err != nil {
+		return err
+	}
+	for k, v := range f {
+		switch k {
+		case "resultType":
+		case "_meta":
+			if !isJSONObject(v) {
+				return errors.New("mcptasks: ack _meta is not an object")
+			}
+		default:
+			return fmt.Errorf("mcptasks: an acknowledgement carries no %s", k)
+		}
+	}
+	return nil
 }

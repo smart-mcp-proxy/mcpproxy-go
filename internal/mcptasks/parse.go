@@ -17,8 +17,9 @@ const (
 	KindResult ResponseKind = iota
 	// KindTask is a CreateTaskResult; Task and Era are set.
 	KindTask
-	// KindOther is another 2026-07-28 result type (ResultType is set, for
-	// example an MRTR "input_required" result); its consumer validates it.
+	// KindOther is another result type of the 2026 extension era (ResultType
+	// is set, for example an MRTR "input_required" result); its consumer
+	// validates it.
 	KindOther
 )
 

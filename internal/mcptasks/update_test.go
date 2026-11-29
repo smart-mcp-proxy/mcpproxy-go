@@ -47,7 +47,8 @@ func TestAck(t *testing.T) {
 	assert.JSONEq(t, `{"resultType":"complete"}`, string(EncodeAck()))
 	assert.NoError(t, DecodeAck(EncodeAck()))
 	assert.NoError(t, DecodeAck([]byte(`{"resultType":"complete","_meta":{"x":1}}`)))
-	for _, raw := range []string{`{}`, `{"resultType":"task"}`, `{"resultType":null}`, `[]`} {
+	for _, raw := range []string{`{}`, `{"resultType":"task"}`, `{"resultType":null}`, `[]`, `{"resultType":"complete","_meta":1}`,
+		`{"resultType":"complete","taskId":"t","status":"completed","createdAt":"2025-11-25T10:30:00Z","lastUpdatedAt":"2025-11-25T10:30:00Z","ttlMs":1,"result":{"content":[]}}`} {
 		assert.Error(t, DecodeAck([]byte(raw)), raw)
 	}
 }

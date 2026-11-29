@@ -130,7 +130,7 @@ func isCallToolResult(raw json.RawMessage) bool {
 		return false
 	}
 	for _, it := range items {
-		if !isJSONObject(it) {
+		if !isContentBlock(it) {
 			return false
 		}
 	}
@@ -144,6 +144,47 @@ func isCallToolResult(raw json.RawMessage) bool {
 		return false
 	}
 	return true
+}
+
+// isContentBlock checks an MCP content block: an object with a string type
+// and, for the known types, their required members (text: text; image and
+// audio: data and mimeType; resource_link: uri and name; resource: a resource
+// object with a uri). A block of an unknown type only needs its type, so a
+// later protocol's types pass through.
+func isContentBlock(raw json.RawMessage) bool {
+	f, err := decodeObject(raw)
+	if err != nil {
+		return false
+	}
+	typ, ok, err := f.str("type")
+	if err != nil || !ok || typ == "" {
+		return false
+	}
+	need := func(keys ...string) bool {
+		for _, k := range keys {
+			if s, ok, err := f.str(k); err != nil || !ok || (k != "text" && s == "") {
+				return false
+			}
+		}
+		return true
+	}
+	switch typ {
+	case "text":
+		return need("text")
+	case "image", "audio":
+		return need("data", "mimeType")
+	case "resource_link":
+		return need("uri", "name")
+	case "resource":
+		r, err := decodeObject(f["resource"])
+		if err != nil {
+			return false
+		}
+		uri, ok, err := r.str("uri")
+		return err == nil && ok && uri != ""
+	default:
+		return true
+	}
 }
 
 func isJSONObject(raw json.RawMessage) bool {
