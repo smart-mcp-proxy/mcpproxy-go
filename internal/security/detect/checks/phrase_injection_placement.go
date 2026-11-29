@@ -1323,6 +1323,12 @@ func (p *placementToks) nounPhraseAfter(k int, throughConj bool) (string, bool) 
 // phrase ending in "key"/"keys" ("and also the RSA key"; not "and also the
 // RSA key will remain on disk").
 func (p *placementToks) algorithmKeyPhraseAt(k int) bool {
-	last, ok := p.nounPhraseAfter(k-1, true)
-	return ok && (last == "key" || last == "keys")
+	// the first item ends in the key ("the RSA key and its fingerprint"),
+	// and the whole run stays verbless past any conjunction
+	last, ok := p.nounPhraseAfter(k-1, false)
+	if !ok || (last != "key" && last != "keys") {
+		return false
+	}
+	_, verbless := p.nounPhraseAfter(k-1, true)
+	return verbless
 }
