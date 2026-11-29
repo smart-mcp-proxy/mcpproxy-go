@@ -26,7 +26,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 |---|---|
 | 0 | stdin closed or SIGINT/SIGTERM; session ended |
 | 1 | no core within `--wait`; core refused `initialize` (401/403/404/…, or a JSON-RPC error) or answered it without a valid initialize result, or refused `notifications/initialized`; handshake timeout; connection lost beyond recovery (incl. a session whose profile cannot be restored on a trusted core); message over 32 MiB |
-| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, with discovery a credential that is not `mcp_agt_…` / `mcp_cli_…`, a `--url` with userinfo / `apikey`, a credential over `http` to a non-loopback host, an explicitly selected config that cannot be read or parsed, a credential shorter than 16 characters / with whitespace or control characters / occurring in the bridge's fixed protocol text, a flag that cannot be parsed |
+| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, with discovery a credential that is not `mcp_agt_…` / `mcp_cli_…`, a `--url` (or http(s) tray endpoint) with userinfo / `apikey` or containing the credential, a credential over `http` to a non-loopback host, an explicitly selected config that cannot be read or parsed, a credential shorter than 16 characters / with whitespace or control characters / occurring in the bridge's fixed protocol text, a flag that cannot be parsed |
 | 130 / 143 | second SIGINT / SIGTERM during shutdown |
 
 ## Wire behaviour
@@ -41,8 +41,8 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | Case | code | message |
 |---|---|---|
 | no core within `--wait` | -32603 | `MCPProxy is not running (waited <d>). Open the MCPProxy app or run 'mcpproxy serve'.` |
-| status-only 3xx/4xx (not 404/408) from a trusted core, or any non-2xx to the first `initialize` | -32603 | `MCPProxy refused the request (HTTP <status>): <core text, ≤1 KiB, credential redacted>` |
-| a 404 from a trusted core twice around a successful re-open | -32603 | `MCPProxy restarted while the request was being sent; it was not delivered.` |
+| status-only 3xx/4xx (not 404/408) from a trusted core, or a non-2xx to the first `initialize` without a matching JSON-RPC error (a matching error is relayed, then exit 1) | -32603 | `MCPProxy refused the request (HTTP <status>): <core text, ≤1 KiB, credential redacted>` |
+| the second send after a successful re-open is undelivered too (dial failure, peer/instance check before any byte was written, or a 404 from a trusted core) | -32603 | `MCPProxy restarted while the request was being sent; it was not delivered.` |
 | response withheld by redaction (FR-005) | -32603 | `mcpproxy stdio: the response was withheld because it contained the credential` |
 | re-open after restart refused | -32603 | the core's refusal, then exit 1 |
 | `notifications/initialized` refused or timed out | -32603 | `MCPProxy did not complete the session start: <reason>` (held requests), then exit 1 |
