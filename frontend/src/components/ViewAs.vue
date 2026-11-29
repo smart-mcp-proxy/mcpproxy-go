@@ -131,7 +131,7 @@ const visible = computed(() => {
 const ariaLabel = computed(() => {
   if (!hasValue.value) return 'View as: everyone. Filters what this page shows'
   const raw = [profileValue.value ? profileLabel.value : '', clientValue.value ? clientLabel.value : ''].filter(Boolean).join(' · ')
-  return `View as: ${raw}. Filters what this page shows`
+  return props.notApplied ? `View as: ${raw}. ${NOT_APPLIED}` : `View as: ${raw}. Filters what this page shows`
 })
 // Only the filters this page actually applies count as narrowing ("-" is the
 // unattributed marker, not a view-as subject).

@@ -460,9 +460,9 @@ test('timeline rows: an upstream event above the failure it explains, retention 
   await expect(row(47)).toContainText('Session ended')
   await expect(page.locator('[data-test="timeline-expand-47"]')).toHaveCount(0)
 
-  await expect(page.locator('[data-test="timeline-truncated-start"]')).toContainText('removed by retention')
+  await expect(page.locator('[data-test="timeline-truncated-start"]')).toContainText('no longer in this timeline')
   await expect(page.locator('[data-test="timeline-earlier-failures"]')).toContainText('7 failures')
-  await expect(page.locator('[data-test="timeline-earlier-failures"]')).toContainText('5 are still in the log')
+  await expect(page.locator('[data-test="timeline-earlier-failures"]')).toContainText('5 are still in this timeline')
   await expect(page.locator('[data-test="timeline-facts"]')).toContainText('nightly-bot')
   await expect(page.locator('[data-test="timeline-facts"]')).toContainText('3 connections')
 
@@ -547,10 +547,35 @@ test('Back from the Tool calls of a session, and a reload, open the list page th
   await expect(page.locator('[data-test="work-sessions-row"][data-session="ws-page-30"]')).toBeVisible()
   await page.reload()
   await expect(range).toHaveText('26–50 of 60')
-  // Another filter is another list, and a new visit has no page to return to.
-  await page.locator('[data-test="work-sessions-failed-toggle"]').check()
-  await expect(range).toHaveText('1–25 of 60')
+  // A timeline opened from that page and reloaded there: the browser's Back
+  // returns to the page of the list entry, and the timeline's own link to the
+  // list (a new entry) opens the same page. (The session is not in the core:
+  // the timeline says so, which is a timeline all the same.)
+  await page.locator('[data-test="ws-open-ws-page-30"]').click()
+  await expect(page).toHaveURL(/[?&]ws=ws-page-30/)
+  await expect(page.locator('[data-test="session-timeline"]')).toBeVisible()
+  await page.reload()
+  await expect(page.locator('[data-test="session-timeline"]')).toBeVisible()
+  await page.goBack()
+  await expect(page).not.toHaveURL(/[?&]ws=/)
+  await expect(range).toHaveText('26–50 of 60')
+  await page.goForward()
+  await expect(page).toHaveURL(/[?&]ws=ws-page-30/)
+  await page.reload()
+  await page.locator('[data-test="timeline-back"]').click()
+  await expect(page).not.toHaveURL(/[?&]ws=/)
+  await expect(range).toHaveText('26–50 of 60')
+  // A new visit to the SAME list in this tab has no page to return to: the
+  // page belongs to the history entry, not to the tab. (Checked while the
+  // entry before it still holds page two of this very address.)
   await open(page, '/activity?view=sessions')
+  await expect(range).toHaveText('1–25 of 60')
+  expect(offsets.at(-1)).toBe(0)
+  // And the entry that was left still has its own page.
+  await page.goBack()
+  await expect(range).toHaveText('26–50 of 60')
+  // Another filter is another list.
+  await page.locator('[data-test="work-sessions-failed-toggle"]').check()
   await expect(range).toHaveText('1–25 of 60')
 })
 

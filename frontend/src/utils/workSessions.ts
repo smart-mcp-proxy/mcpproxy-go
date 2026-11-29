@@ -18,6 +18,14 @@ export const TIMELINE_CONTEXT_STEP = 50
  */
 export const WORK_SESSION_CONNECTIONS_COUNTED = 4096
 
+/**
+ * What "No single owner" means, in the list and in the timeline alike. The
+ * flag is set when the rows do not all name one credential or user: rows of
+ * two credentials, or rows that name none (FR-014).
+ */
+export const OWNERLESS_NOTE =
+  'Recorded before every row carried its credential: the rows of this session do not all name one credential or user, the token shown is at most one of them, and the counts are of all the rows'
+
 export const TIMELINE_AT_DEFAULT = 'first_failure'
 
 /**

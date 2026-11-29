@@ -6,6 +6,7 @@ import SessionTimeline from '@/components/activity/SessionTimeline.vue'
 import { setAvailableFeatures } from '@/composables/useScopeQuery'
 import { useAuthStore } from '@/stores/auth'
 import {
+  OWNERLESS_NOTE,
   failureNavigation,
   formatSessionDuration,
   normalizeTimelineAt,
@@ -282,9 +283,14 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     const { wrapper, router, api } = await mountTimeline(`/activity?view=sessions&ws=${WS_FAILED.id}&at=end`)
     await wrapper.get('[data-test="timeline-load-earlier"]').trigger('click')
     await flushPromises()
-    const at = String(router.currentRoute.value.query.at)
-    expect(at).toMatch(/^row:/)
-    expect(api.getWorkSessionTimeline).toHaveBeenLastCalledWith(WS_FAILED.id, { at, before: 70, after: 20 })
+    // The row at the position is the "Session ended" marker, which is not a
+    // stored row: the anchor is the LAST stored row, next to it. The first
+    // one would move the page away from the latest activity.
+    const stored = door.page.rows.filter((row: any) => row.activity?.id)
+    expect(stored.length).toBeGreaterThan(1)
+    const lastStored = `row:${stored.at(-1).activity.id}`
+    expect(router.currentRoute.value.query.at).toBe(lastStored)
+    expect(api.getWorkSessionTimeline).toHaveBeenLastCalledWith(WS_FAILED.id, { at: lastStored, before: 70, after: 20 })
   })
 
   it('says that the timeline is loading', async () => {
@@ -787,10 +793,59 @@ describe('Session timeline (Spec 124 FR-062)', () => {
       const note = wrapper.get(`[data-test="${id}"]`).element
       expect(note.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING, `${id} is above the rows`).toBeTruthy()
     }
-    expect(wrapper.get('[data-test="timeline-truncated-start"]').text()).toContain('removed by retention')
+    // What retention took is the place of the rows in this timeline. A row can
+    // still be stored (and shown in Tool calls) after the session let go of
+    // it, so neither note says the row is gone from the log.
+    const start = wrapper.get('[data-test="timeline-truncated-start"]').text()
+    expect(start).toContain('no longer in this timeline')
     const notice = wrapper.get('[data-test="timeline-earlier-failures"]')
     expect(notice.text()).toContain('7 failures')
-    expect(notice.text()).toContain('5 are still in the log')
+    expect(notice.text()).toContain('5 are still in this timeline')
+    for (const text of [start, notice.text()]) {
+      expect(text).not.toContain('in the log')
+      expect(text).not.toContain('were removed')
+    }
+  })
+
+  it('"No single owner" is explained as in the list: the rows do not all name one credential', async () => {
+    door.page = timelinePage({ session: { ...WS_FAILED, ownerless: true } })
+    const { wrapper } = await mountTimeline()
+    const title = wrapper.get('[data-test="timeline-ownerless"]').attributes('title')!
+    expect(title).toBe(OWNERLESS_NOTE)
+    expect(title).toContain('do not all name one credential or user')
+  })
+
+  it('loading the last earlier or later rows moves the focus into the table when the button goes away', async () => {
+    door.page = timelinePage({ has_before: true, has_after: true })
+    const { wrapper } = await mountTimeline()
+    const earlier = wrapper.get('[data-test="timeline-load-earlier"]')
+    ;(earlier.element as HTMLButtonElement).focus()
+    door.page = timelinePage({ has_before: false, has_after: true })
+    await earlier.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="timeline-load-earlier"]').exists()).toBe(false)
+    // The earliest row that can take it: the rows that were asked for start there.
+    const buttons = () => wrapper.findAll('[data-test^="timeline-expand-"]')
+    expect(document.activeElement).toBe(buttons()[0].element)
+    const later = wrapper.get('[data-test="timeline-load-later"]')
+    ;(later.element as HTMLButtonElement).focus()
+    door.page = timelinePage({ has_before: false, has_after: false })
+    await later.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="timeline-load-later"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(buttons().at(-1)!.element)
+    wrapper.unmount()
+  })
+
+  it('a button that stays after its rows were read keeps the focus', async () => {
+    door.page = timelinePage({ has_before: true })
+    const { wrapper } = await mountTimeline()
+    const earlier = wrapper.get('[data-test="timeline-load-earlier"]')
+    ;(earlier.element as HTMLButtonElement).focus()
+    await earlier.trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-test="timeline-load-earlier"]').element)
+    wrapper.unmount()
   })
 
   it('tells a trimmed start from failures that were removed: each note has its own cause', async () => {

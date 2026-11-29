@@ -288,6 +288,63 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     expect(lastListParams(other.api)).toMatchObject({ offset: 0 })
   })
 
+  it('the status says which page was read, so two full pages are not announced alike', async () => {
+    list.total = 60
+    const { wrapper } = await mountPanel()
+    expect(wrapper.get('[role="status"]').text()).toBe('Showing sessions 1–2 of 60')
+    await wrapper.get('[data-test="work-sessions-next"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toBe('Showing sessions 26–27 of 60')
+    list.rows = []
+    list.total = 0
+    await wrapper.get('[data-test="work-sessions-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toBe('No sessions to show')
+  })
+
+  it('opening a timeline keeps the list page with the timeline entry, so a reload there does not forget it', async () => {
+    list.total = 80
+    const { wrapper, router, api } = await mountPanel()
+    await wrapper.get('[data-test="work-sessions-next"]').trigger('click')
+    await flushPromises()
+    const listRecord = window.history.state.wsList
+    expect(listRecord.o).toBe(25)
+    // The timeline is another history entry: it starts with no record.
+    window.history.replaceState(null, '')
+    await router.push(`/activity?view=sessions&ws=${WS_FAILED.id}`)
+    await flushPromises()
+    expect(window.history.state.wsList).toEqual(listRecord)
+    // Reloaded at the timeline: the panel is new, the entry has the record.
+    wrapper.unmount()
+    const reloaded = await mountPanel(`/activity?view=sessions&ws=${WS_FAILED.id}`, [], true)
+    expect(api.getWorkSessions).toHaveBeenCalledTimes(2)
+    await reloaded.router.push('/activity?view=sessions')
+    await flushPromises()
+    expect(lastListParams(reloaded.api)).toMatchObject({ offset: 25 })
+    // Focus goes to the row the timeline belongs to, as without the reload.
+    expect(document.activeElement).toBe(reloaded.wrapper.get(`[data-test="ws-open-${WS_FAILED.id}"]`).element)
+    reloaded.wrapper.unmount()
+  })
+
+  it('Back from a timeline reads the page of the list entry it returns to, not the page of the panel', async () => {
+    list.total = 80
+    const first = await mountPanel()
+    await first.wrapper.get('[data-test="work-sessions-next"]').trigger('click')
+    await flushPromises()
+    const listRecord = window.history.state
+    first.wrapper.unmount()
+    // A timeline opened in a new tab, or by a link: its entry knows no page.
+    window.history.replaceState(null, '')
+    const { wrapper, router, api } = await mountPanel(`/activity?view=sessions&ws=${WS_FAILED.id}`)
+    // Back: the browser restores the state of the list entry.
+    window.history.replaceState(listRecord, '')
+    await router.push('/activity?view=sessions')
+    await flushPromises()
+    expect(lastListParams(api)).toMatchObject({ offset: 25 })
+    expect(window.history.state.wsList.o).toBe(25)
+    wrapper.unmount()
+  })
+
   it('a filter change starts at the first page again', async () => {
     list.total = 80
     const { wrapper, api } = await mountPanel()
@@ -444,13 +501,17 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     expect(wrapper.get('[role="status"]').text()).toBe('Loading sessions')
     await useSystemStore().fetchScopeFilterFeatures()
     await flushPromises()
-    expect(wrapper.get('[role="status"]').text()).toBe('Showing 2 of 2 sessions')
+    expect(wrapper.get('[role="status"]').text()).toBe('Showing sessions 1–2 of 2')
   })
 
   it('says so on the row when the start of a session was trimmed (FR-061)', async () => {
     const { wrapper } = await mountPanel()
     const rows = wrapper.findAll('[data-test="work-sessions-row"]')
     expect(rows[0].get('[data-test="ws-truncated"]').text()).toContain('Start trimmed')
+    // The rows left the timeline; they may still be stored (Tool calls shows them).
+    const title = rows[0].get('[data-test="ws-truncated"]').attributes('title')!
+    expect(title).toContain('are no longer in the timeline of this session')
+    expect(title).not.toContain('removed')
     expect(rows[1].find('[data-test="ws-truncated"]').exists()).toBe(false)
   })
 
@@ -586,11 +647,17 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     expect(narrow.text()).toContain('auth · github:list_issues')
     expect(narrow.text()).toMatch(/first failure 2026-11-2\d \d{2}:\d{2}:00\.000/)
     // One failure: nothing to add to the time of the last one.
-    list.rows = [{ ...WS_FAILED, first_failure_at: WS_FAILED.last_failure.at }]
+    list.rows = [{ ...WS_FAILED, failures: 1, policy_blocks: 0, first_failure_at: WS_FAILED.last_failure.at }]
     await wrapper.get('[data-test="work-sessions-refresh"]').trigger('click')
     await flushPromises()
     expect(wrapper.findAll('[data-test="work-sessions-row"]')).toHaveLength(1)
     expect(wrapper.find('[data-test="ws-first-failure"]').exists()).toBe(false)
+    // More than one failure at the same instant: there was a first one, and
+    // the line says so, as the guide does ("when there was more than one").
+    list.rows = [{ ...WS_FAILED, failures: 2, policy_blocks: 0, first_failure_at: WS_FAILED.last_failure.at }]
+    await wrapper.get('[data-test="work-sessions-refresh"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="ws-first-failure"]').text()).toMatch(/first failure 2026-11-2\d \d{2}:\d{2}:00\.250/)
   })
 
   it('rows of the previous page cannot be opened while the next one is on its way', async () => {

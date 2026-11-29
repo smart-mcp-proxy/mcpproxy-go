@@ -59,7 +59,7 @@
          control says its values are not applied while one is open. -->
     <div class="empty:hidden" data-test="activity-view-as"><ViewAs :not-applied="timelineOpen" /></div>
     <div v-if="scopeChipsVisible" data-test="activity-scope-chips">
-      <ScopeChips page="activity" :scope-query="scopeQuery" :unavailable="scopeUnavailableNames" />
+      <ScopeChips page="activity" :scope-query="scopeQuery" :disabled="timelineOpen ? TIMELINE_SCOPE_NOT_APPLIED : undefined" :unavailable="scopeUnavailableNames" />
     </div>
 
     <!-- Spec 124: the work-session list, or one session's failure timeline
@@ -2240,6 +2240,12 @@ function resetUnaddressedCallFilters(session: string): void {
 const sessionsFailedOnly = computed(() => activeView.value === 'sessions' && scopeQuery.state.failed === 'true')
 // One session's timeline is open (the Sessions view with `ws` in the address).
 const timelineOpen = computed(() => activeView.value === 'sessions' && !!scopeQuery.state.ws)
+/** Why the chips of the page filters are marked "not applied" while a timeline is open. */
+const TIMELINE_SCOPE_NOT_APPLIED: Record<string, string> = {
+  profile: 'a timeline shows one whole session',
+  client: 'a timeline shows one whole session',
+  token: 'a timeline shows one whole session',
+}
 
 const hasActiveFilters = computed(() => {
   return sessionsFailedOnly.value || selectedTypes.value.length > 0 || filterServer.value || filterTool.value || filterSession.value || filterStatus.value || filterSensitiveData.value || filterSeverity.value || filterAuthType.value || filterAgentName.value || filterStartDate.value || filterEndDate.value || filterParentId.value

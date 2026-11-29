@@ -129,6 +129,25 @@ describe('Activity Sessions view (Spec 124)', () => {
     wrapper.unmount()
   })
 
+  it('while a timeline is open the scope chips and "View as" say the filters are not applied', async () => {
+    const { wrapper } = await mountAt(`/activity?view=sessions&ws=${WS_FAILED.id}&at=failure:2&client=cursor&token=nightly-bot`, { scopeFilters: true })
+    for (const name of ['client', 'token']) {
+      const chip = wrapper.get(`[data-test="scope-chip-${name}"]`)
+      expect(chip.attributes('data-not-applied')).toBe('true')
+      expect(chip.get('[data-test="scope-chip-note"]').text()).toContain('not applied on this page')
+      // It can still be removed from here.
+      expect(chip.find(`[data-test="scope-chip-remove-${name}"]`).exists()).toBe(true)
+    }
+    expect(wrapper.find('[data-test="view-as-note"]').exists()).toBe(false)
+    // Back on the list the same filters narrow it, and say so.
+    await wrapper.get('[data-test="activity-view-tab-sessions"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="scope-chip-client"]').attributes('data-not-applied')).toBeUndefined()
+    expect(wrapper.find('[data-test="scope-chip-note"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="view-as-note"]').text()).toContain('Viewing as')
+    wrapper.unmount()
+  })
+
   it('switching to Tool calls from a timeline drops the session from the address', async () => {
     const { wrapper, router } = await mountAt(`/activity?view=sessions&ws=${WS_FAILED.id}&at=end`)
     await wrapper.get('[data-test="activity-view-tab-calls"]').trigger('click')

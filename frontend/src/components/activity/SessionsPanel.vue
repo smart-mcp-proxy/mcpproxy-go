@@ -76,7 +76,7 @@
         </p>
 
         <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {{ (loading || (!loaded && !error)) ? 'Loading sessions' : error ? `Could not load the sessions: ${error}` : `Showing ${sessions.length} of ${total} sessions` }}
+          {{ (loading || (!loaded && !error)) ? 'Loading sessions' : error ? `Could not load the sessions: ${error}` : sessions.length === 0 ? 'No sessions to show' : `Showing sessions ${rangeText}` }}
         </p>
 
         <div v-if="error" class="alert alert-error" data-test="work-sessions-error">
@@ -192,7 +192,7 @@
                     <StateTag
                       tone="review"
                       data-test="ws-truncated"
-                      :title="`Rows before ${formatDateTime(ws.truncated_start_at)} were removed by retention`"
+                      :title="`Rows before ${formatDateTime(ws.truncated_start_at)} are no longer in the timeline of this session: retention dropped them from it`"
                     >Start trimmed</StateTag>
                   </div>
                   <!-- FR-014: the token above is one of several on this id. -->
@@ -200,7 +200,7 @@
                     <StateTag
                       tone="off"
                       data-test="ws-ownerless"
-                      title="Recorded before every row carried its credential: the rows of this session do not all name one credential or user, the token shown is at most one of them, and the counts are of all the rows"
+                      :title="OWNERLESS_NOTE"
                     >No single owner</StateTag>
                   </div>
                   <!-- The one case where the counts are not lifetime facts. -->
@@ -321,7 +321,7 @@ import { useScopeLabels, type ScopeName } from '@/composables/useScopeLabels'
 import { useAuthStore } from '@/stores/auth'
 import { useSystemStore } from '@/stores/system'
 import { formatDateTime, formatDateTimeMillis, formatRelative } from '@/utils/datetime'
-import { formatSessionDuration, sessionCallsPatch, sessionTokenName } from '@/utils/workSessions'
+import { OWNERLESS_NOTE, formatSessionDuration, sessionCallsPatch, sessionTokenName } from '@/utils/workSessions'
 import SessionConnections from '@/components/activity/SessionConnections.vue'
 import SessionTimeline from '@/components/activity/SessionTimeline.vue'
 import StateTag from '@/components/StateTag.vue'
@@ -436,7 +436,9 @@ const total = ref(0)
 // that is ordered by time names other sessions a minute later). It is kept
 // with the browser's history entry instead, so that coming back to the list
 // (Back from the Tool calls of a session, a reload) opens the page that was
-// left. A new visit has no such record and starts at the first page.
+// left. The entry of a timeline opened from the list gets the same record, so
+// a reload there does not forget the page either. A new visit has no such
+// record and starts at the first page.
 /** What the address says about WHICH sessions are listed, as it is written. */
 function addressKey(): string {
   return JSON.stringify(['failed', 'include_blocked', 'sort', 'profile', 'client', 'token'].map(name => {
@@ -445,12 +447,13 @@ function addressKey(): string {
     return typeof value === 'string' ? value : ''
   }))
 }
-function rememberedOffset(): number {
+/** The page this history entry has for the list its address names, if any. */
+function rememberedOffset(): number | null {
   try {
     const saved = window.history.state?.wsList
-    if (saved && saved.k === addressKey() && Number.isInteger(saved.o) && saved.o > 0) return saved.o
-  } catch { /* no history state to read: the first page */ }
-  return 0
+    if (saved && saved.k === addressKey() && Number.isInteger(saved.o) && saved.o >= 0) return saved.o
+  } catch { /* no history state to read */ }
+  return null
 }
 function rememberOffset(value: number): void {
   try {
@@ -459,7 +462,7 @@ function rememberOffset(value: number): void {
 }
 
 /** The page asked for, and the page the rows on screen belong to. */
-const offset = ref(rememberedOffset())
+const offset = ref(rememberedOffset() ?? 0)
 const shownOffset = ref(0)
 const shownKey = ref('')
 /** The empty-state text of the answer on screen. */
@@ -577,7 +580,7 @@ const stale = computed(() => loading.value && (shownKey.value !== listKey.value 
 // Opening a timeline replaces the list, and with it the link that had the
 // focus. Focus follows: to the timeline's heading, and on the way back to the
 // row the timeline was opened from (or to the first control of the list).
-let lastOpened = ''
+let lastOpened = timelineId.value // a page reloaded at a timeline returns to that row too
 function focusFirst(selectors: string[]): void {
   for (const selector of selectors) {
     const el = document.querySelector<HTMLElement>(selector)
@@ -591,14 +594,21 @@ watch(timelineId, async (id, before) => {
   if (id) {
     loadSeq++ // a list answer still on its way belongs to a view that is gone
     lastOpened = id
+    // The timeline is a history entry of its own: it keeps the list page too.
+    if (!before && loaded.value) rememberOffset(offset.value)
     await nextTick()
     focusFirst(['[data-test="timeline-heading"]'])
     return
   }
   if (!before) return
-  // Back from a timeline: the same page of the list, read again. Focus goes
+  // Back from a timeline: the same page of the list, read again. The entry
+  // returned to says which page that is, when it has a record (the browser's
+  // Back to the list entry); the panel may be a new one that never showed it
+  // (the timeline was reloaded, or opened in a tab of its own). Focus goes
   // to the row that was opened, unless the user has put it somewhere else
   // while the answer was on its way.
+  const saved = rememberedOffset()
+  if (saved !== null) offset.value = saved
   const held = document.activeElement
   await load()
   await nextTick()
@@ -681,9 +691,9 @@ function sessionLabel(ws: WorkSession): string {
   return parts.join(', ')
 }
 
-/** When the first failure happened, if it is not also the last one. */
+/** When the first failure happened, if the session had more than one. */
 function firstFailure(ws: WorkSession): string {
-  if (!ws.first_failure_at || !ws.last_failure || ws.first_failure_at === ws.last_failure.at) return ''
+  if (!ws.first_failure_at || !ws.last_failure || ws.failures <= 1) return ''
   return formatDateTimeMillis(ws.first_failure_at)
 }
 

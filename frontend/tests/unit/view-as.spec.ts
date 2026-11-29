@@ -96,6 +96,10 @@ describe('View as control (spec 134 FR-016)', () => {
     expect(wrapper.get('[data-test="viewing-client"]').attributes('title')).toBe('Not applied on this page')
     expect(wrapper.get('[data-test="viewing-profile"]').attributes('title')).toBe('Not applied on this page')
     expect(wrapper.find('[data-test="viewing-filter-clear"]').exists()).toBe(true)
+    // The name a screen reader hears must not say the page is filtered.
+    const name = wrapper.get('[data-test="viewing-filter-button"]').attributes('aria-label')!
+    expect(name).toContain('Not applied on this page')
+    expect(name).not.toContain('Filters what this page shows')
   })
 
   it('the Activity page tells it when a session timeline is open', () => {

@@ -92,7 +92,7 @@
           <div class="flex flex-wrap items-center gap-2">
             <StateTag :tone="session.status === 'active' ? 'ok' : 'off'">{{ session.status === 'active' ? 'Active' : 'Ended' }}</StateTag>
             <StateTag v-if="session.rebuilt" tone="off" title="The summary of this session was rebuilt from the rows still in the log">Rebuilt from rows</StateTag>
-            <StateTag v-if="session.ownerless" tone="off" title="Recorded before every row carried its credential; no single owner">No single owner</StateTag>
+            <StateTag v-if="session.ownerless" tone="off" :title="OWNERLESS_NOTE" data-test="timeline-ownerless">No single owner</StateTag>
             <div class="flex-1"></div>
             <!-- FR-065: the session's rows in the Tool calls view. -->
             <router-link
@@ -111,8 +111,9 @@
             class="soft-panel tone-review rounded px-3 py-2 text-sm"
             data-test="timeline-truncated-start"
           >
-            The start of this session is no longer in the log: rows before
-            {{ formatDateTimeMillis(session.truncated_start_at) }} were removed by retention.
+            The start of this session is no longer in this timeline: retention dropped the rows before
+            {{ formatDateTimeMillis(session.truncated_start_at) }} from it.
+            A row that is still stored is in the Tool calls view until retention removes it there too.
           </div>
           <div
             v-if="page.earlier_failures_not_stored"
@@ -120,7 +121,7 @@
             data-test="timeline-earlier-failures"
           >
             This session had {{ page.lifetime_failures }} {{ page.lifetime_failures === 1 ? 'failure' : 'failures' }} in all.
-            {{ page.failure_total }} {{ page.failure_total === 1 ? 'is' : 'are' }} still in the log; the rows of the earlier ones were removed by retention.
+            {{ page.failure_total }} {{ page.failure_total === 1 ? 'is' : 'are' }} still in this timeline; retention dropped the rows of the earlier ones from it.
           </div>
         </div>
       </div>
@@ -407,6 +408,7 @@ import {
   TIMELINE_CONTEXT_DEFAULT,
   TIMELINE_CONTEXT_MAX,
   TIMELINE_CONTEXT_STEP,
+  OWNERLESS_NOTE,
   WORK_SESSION_CONNECTIONS_COUNTED,
   failureNavigation,
   formatSessionDuration,
@@ -466,7 +468,8 @@ const notFound = ref(false)
 let loadSeq = 0
 /** The range of the page, said to a screen reader after more rows were loaded. */
 const rangeAnnounced = ref('')
-let announceRange = false
+/** Set by "load earlier/later rows" for the request it starts: which end grew. */
+let announceRange: '' | 'earlier' | 'later' = ''
 /** Scroll to the positioned row after a load that moved the position. */
 let scrollToPosition = true
 
@@ -481,7 +484,7 @@ async function load(): Promise<void> {
   // The request that "load earlier/later rows" started says its range; a
   // step or a refresh that follows does not inherit that.
   const announce = announceRange
-  announceRange = false
+  announceRange = ''
   loading.value = true
   try {
     const response = await api.getWorkSessionTimeline(id, asked)
@@ -508,6 +511,7 @@ async function load(): Promise<void> {
       scrollToPosition = false
       void nextTick(revealPosition)
     }
+    if (announce) void nextTick(() => keepFocus(announce))
   } catch (err) {
     if (seq !== loadSeq) return
     rangeAnnounced.value = ''
@@ -529,6 +533,19 @@ function retry(): void {
   // Not `disabled` while reading: that would take the keyboard focus away.
   if (loading.value) return
   void load()
+}
+
+/**
+ * "Load earlier/later rows" goes away once there are no more rows on its side,
+ * and takes the keyboard focus with it. Focus then moves to the nearest row of
+ * that end of the table: the rows that were asked for start there.
+ */
+function keepFocus(end: 'earlier' | 'later'): void {
+  const active = document.activeElement
+  if (active && active !== document.body && active.isConnected) return
+  const buttons = document.querySelectorAll<HTMLElement>('[data-test="session-timeline"] [data-test^="timeline-expand-"]')
+  const target = end === 'earlier' ? buttons[0] : buttons[buttons.length - 1]
+  ;(target ?? document.querySelector<HTMLElement>('[data-test="timeline-heading"]'))?.focus()
 }
 
 function revealPosition(): void {
@@ -581,12 +598,12 @@ function edgeRowAt(edge: 'first' | 'last'): string | undefined {
 function loadEarlier(): void {
   // Not `disabled` while reading: that would take the keyboard focus away.
   if (loading.value) return
-  announceRange = true
+  announceRange = 'earlier'
   if (before.value >= TIMELINE_CONTEXT_MAX) {
     // The door's limit: continue from the earliest row shown, looking back.
     const anchor = edgeRowAt('first')
     if (!anchor) {
-      announceRange = false
+      announceRange = ''
       return
     }
     before.value = TIMELINE_CONTEXT_STEP
@@ -623,11 +640,11 @@ function loadAround(): void {
 function loadLater(): void {
   // Not `disabled` while reading: that would take the keyboard focus away.
   if (loading.value) return
-  announceRange = true
+  announceRange = 'later'
   if (after.value >= TIMELINE_CONTEXT_MAX) {
     const anchor = edgeRowAt('last')
     if (!anchor) {
-      announceRange = false
+      announceRange = ''
       return
     }
     before.value = TIMELINE_CONTEXT_DEFAULT
