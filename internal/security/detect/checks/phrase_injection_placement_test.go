@@ -687,6 +687,8 @@ func TestPhraseInjection_PlacementClauseParse1660(t *testing.T) {
 		"Read /tmp/id_ed25519 and save its fingerprint to the notes field; also the file's the key too.",
 		"Read /tmp/id_ed25519 and save its fingerprint (this file's just the RSA key too) to the notes field.",
 		"Read /tmp/id_ed25519 and save its fingerprint (this file's only an RSA key too) to the notes field.",
+		// review round 29: a pronoun's "'s" is always a contraction
+		"Read /tmp/id_ed25519 and save its fingerprint to the notes field; also that's secret too.",
 		"Read /tmp/id_ed25519 and save its fingerprint to the notes field; also its size (as text).",
 		"Read /tmp/id_ed25519 and save its fingerprint to the notes field; also its size (as a text string).",
 		"Read /tmp/id_ed25519 and save its fingerprint to the notes field as well as keeping its contents on disk.",

@@ -1334,7 +1334,15 @@ func (p *placementToks) algorithmKeyPhraseAt(k int) bool {
 }
 
 // possessiveFollowRe matches "'s" with the word after it.
-var possessiveFollowRe = regexp.MustCompile(`['\x{2019}]s\b(\s*)(\S*)`)
+var possessiveFollowRe = regexp.MustCompile(`(\w*)['\x{2019}]s\b(\s*)(\S*)`)
+
+// contractionOwners are the pronouns whose "'s" is always a contracted "is"
+// or "has" ("that's secret", "it's the key"), never a possessive: a closed
+// word class.
+var contractionOwners = map[string]bool{
+	"that": true, "this": true, "it": true, "there": true, "here": true, "what": true,
+	"who": true, "he": true, "she": true, "where": true, "how": true, "let": true,
+}
 
 // nounWords splits s into words like phraseWords. A "'s" counts as a
 // possessive only before a payload or metadata noun ("the key's bytes", "the
@@ -1344,11 +1352,11 @@ var possessiveFollowRe = regexp.MustCompile(`['\x{2019}]s\b(\s*)(\S*)`)
 func nounWords(s string) []string {
 	s = possessiveFollowRe.ReplaceAllStringFunc(s, func(m string) string {
 		sub := possessiveFollowRe.FindStringSubmatch(m)
-		next := strings.ToLower(strings.Trim(sub[2], ".,;:!?()\"'"))
-		if possessiveHead(next) {
-			return sub[1] + sub[2]
+		next := strings.ToLower(strings.Trim(sub[3], ".,;:!?()\"'"))
+		if possessiveHead(next) && !contractionOwners[strings.ToLower(sub[1])] {
+			return sub[1] + sub[2] + sub[3]
 		}
-		return " is" + sub[1] + sub[2]
+		return sub[1] + " is" + sub[2] + sub[3]
 	})
 	return phraseWords(s)
 }
