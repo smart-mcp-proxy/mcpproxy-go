@@ -12,7 +12,7 @@
 - [ ] T005 [P] Failing table test for `Decide` in `internal/mcptasks/route_test.go`: every row of the plan's route table plus `absent` and `unknown`
 - [ ] T006a [P] Failing tests for `EraOf`, `EncodeUpdateParams`/`DecodeUpdateParams`, `EncodeAck`/`DecodeAck` in `internal/mcptasks/update_test.go`
 - [ ] T006 [P] Failing tests for `NewTaskID`, `ValidTaskID`, `TaskRef`, `ClampTTL`, `ClampPollInterval` in `internal/mcptasks/ids_test.go`
-- [ ] T007 Implement `protocol.go`, `task.go`, `parse.go`, `support.go`, `route.go`, `ids.go`, `doc.go` until T001–T006 pass
+- [ ] T007 Implement `protocol.go`, `task.go`, `parse.go`, `support.go`, `route.go`, `ids.go`, `update.go`, `doc.go` until T001–T006a pass
 - [ ] T008 `go test -race ./internal/mcptasks/...`, both golangci-lint v2 runs, CLAUDE.md Recent Changes line
 
 ## Phase 2: PR-2 proxy-run tasks for clients (needs Spec 137 PR-1)
@@ -32,7 +32,7 @@
 ## Phase 3: PR-3 upstream tasks (needs PR-2)
 
 - [ ] T019 Write `addendum-upstream.md` (plan D-D) and run its review to clean, then failing tests with a fixture upstream built on mcp-go task tools: the PR-3 list in plan.md "PR breakdown" and the addendum's
-- [ ] T020 Implement `internal/upstream/core/tasks.go` (support captured with the session generation, raw-decode `CallTool`, `CallToolTask` with TTL and tuple checked at send, get/result/cancel under the session gate with tuple checks at send and no retry, claim reservations before the create and claims held until the upstream task is confirmed terminal and every control exchange has ended, stored upstream auth context, response limits on task responses, result consistency, raw `tasks/result`, `ResetUpstream` on invalidation), `internal/upstream/managed/tasks.go`, and `internal/server/mcp_tasks_upstream.go` (closure, related-task metadata removed before history/cache/logs and added only when served, awaited route with internal cancel and settle, listing refresh on support change); extend the trace bypass to creates and control exchanges; the era gate; the isolated-credential gate in routing and the `required` listing projection; set "forwarding available"
+- [ ] T020 Implement `internal/upstream/core/tasks.go` (support captured with the session generation, raw-decode `CallTool`, `CallToolTask` with TTL and tuple checked at send, get/result/cancel under the session gate with tuple checks at send and no retry, claim reservations before the create and claims held until the upstream task is confirmed terminal and every control exchange has ended, stored upstream auth context, response limits on task responses, result consistency, raw `tasks/result`, `ResetUpstream` on invalidation), `internal/upstream/managed/tasks.go`, and `internal/server/mcp_tasks_upstream.go` (closure, related-task metadata removed before history/cache/logs and added only when served, awaited route with internal cancel and settle, listing refresh on support change); extend the trace bypass to creates and control exchanges; the era gate; the per-server `upstream_tasks` attestation (config) and the isolation gate in routing and the `required` listing projection; proxy-id redaction of captured stderr; set "forwarding available"
 - [ ] T021 Docs
 
 ## Phase 4: PR-4 input during a task (`closes #2043`)
