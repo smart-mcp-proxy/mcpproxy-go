@@ -51,9 +51,10 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | server→client request beyond 1,024 outstanding (sent to the core, not stdout) | -32603 | `mcpproxy stdio: too many outstanding server requests` |
 | ordinary request beyond the held/queued limit (FR-007) | -32603 | `mcpproxy stdio: too many pending requests; retry later` |
 | client reply that does not fit the control budget (sent to the core) | -32603 | `mcpproxy stdio: the reply was too large to queue` |
+| request reusing an id whose cancellation ended uncertain (this generation) | -32603 | `mcpproxy stdio: this request id is still being cancelled; use another id` |
 | request before `initialize` | -32600 | `mcpproxy stdio: send initialize first` |
 | `server/discover` | -32601 | `Method not found` |
 | connection lost after delivery; any status-only answer from an untrusted target, 408, 5xx, empty / non-matching 2xx (status and text in `data`) | -32603 | `Connection to MCPProxy lost; the request may have been processed.` |
 | invalid JSON line | -32700 | `Parse error` (`id: null`) |
-| invalid envelope (id not string/number/null, duplicate top-level member, `jsonrpc` ≠ `2.0`) | -32600 | `Invalid Request` (`id: null`) |
+| invalid envelope (request id not string/number, ambiguous shape, duplicate member name at any depth, `jsonrpc` ≠ `2.0`) | -32600 | `Invalid Request` (`id: null`) |
 | batch array | -32600 | `Batches are not supported` (`id: null`) |
