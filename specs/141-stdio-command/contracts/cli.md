@@ -26,7 +26,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 |---|---|
 | 0 | stdin closed or SIGINT/SIGTERM; session ended |
 | 1 | no core within `--wait`; core refused `initialize` (401/403/404/…, or a JSON-RPC error) or answered it without a valid initialize result, or refused `notifications/initialized`; handshake timeout; connection lost beyond recovery (incl. a session whose profile cannot be restored on a trusted core); message over 32 MiB |
-| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, with discovery a credential that is not `mcp_agt_…` / `mcp_cli_…`, a `--url` (or http(s) tray endpoint) with userinfo / `apikey` or containing the credential, a credential over `http` to a non-loopback host, an explicitly selected config that cannot be read or parsed, a credential shorter than 16 characters / with whitespace or control characters / occurring in the bridge's fixed protocol text, a flag that cannot be parsed |
+| 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, with discovery a credential that is not `mcp_agt_…` / `mcp_cli_…`, a `--url` (or http(s) tray endpoint) with userinfo / `apikey` or containing the credential, a `--server` / `--profile` containing the credential, a credential over `http` to a non-loopback host, an explicitly selected config that cannot be read or parsed, a credential shorter than 16 characters / with whitespace or control characters / occurring in the bridge's fixed protocol text, a flag that cannot be parsed |
 | 130 / 143 | second SIGINT / SIGTERM during shutdown |
 
 ## Wire behaviour
@@ -46,6 +46,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | response withheld by redaction (FR-005) | -32603 | `mcpproxy stdio: the response was withheld because it contained the credential` |
 | re-open after restart refused | -32603 | the core's refusal, then exit 1 |
 | `notifications/initialized` refused or timed out | -32603 | `MCPProxy did not complete the session start: <reason>` (held requests), then exit 1 |
+| state change queued behind an uncertain one (FR-009) | -32603 | `MCPProxy may still be applying an earlier change; this change was not sent.` |
 | request before `initialize` | -32600 | `mcpproxy stdio: send initialize first` |
 | `server/discover` | -32601 | `Method not found` |
 | connection lost after delivery; any status-only answer from an untrusted target, 408, 5xx, empty / non-matching 2xx (status and text in `data`) | -32603 | `Connection to MCPProxy lost; the request may have been processed.` |
