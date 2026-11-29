@@ -100,6 +100,30 @@ func TestTransitionEvents_FoldedReconnectsAfterRequestedDisconnectsAreNotRecover
 	assert.Equal(t, 1, total[string(UpstreamConnectionRestored)])
 }
 
+// Review round 3: first connect, two real loss/recovery cycles, then a
+// requested disconnect, folded. Both real losses and their recoveries are
+// recorded, and the replay leaves the server up.
+func TestTransitionEvents_FoldedEndingInARequestedDisconnectLeavesTheServerUp(t *testing.T) {
+	svc, store := eventService(t)
+	for _, ev := range transitionEvents("srv", "http", types.Transition{
+		From: types.StateConnecting, To: types.StateDisconnected, At: evBase, Folded: 6,
+		FoldedLost: 3, FoldedRestored: 3, Requested: true, FoldedRequested: 1,
+	}) {
+		svc.RecordUpstreamEvent(ev)
+	}
+	rows := upstreamEventRows(t, store, "srv")
+	require.NotEmpty(t, rows)
+	assert.Equal(t, string(UpstreamConnectionRestored), rows[len(rows)-1].Metadata[UpstreamEventMetaKind],
+		"the replay ends with the server up")
+
+	// The next ordinary connect is not a recovery.
+	before := len(rows)
+	for _, ev := range transitionEvents("srv", "http", types.Transition{From: types.StateConnecting, To: types.StateReady, At: evBase.Add(time.Minute)}) {
+		svc.RecordUpstreamEvent(ev)
+	}
+	assert.Len(t, upstreamEventRows(t, store, "srv"), before)
+}
+
 // Review round 1: connect, requested disconnect, reconnect, real loss, all
 // folded into one record that shows no move out of Ready. The replay must end
 // with the server down, so the genuine recovery after it is recorded.

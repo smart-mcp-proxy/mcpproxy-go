@@ -218,6 +218,12 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 	if t.From == types.StateReady {
 		recoveryLast = restored >= lost
 	}
+	// The last hidden move out of Ready was a requested one (the record shows
+	// none itself): the server was not lost after it, so the replay must not
+	// end with a loss (review round 3).
+	if lost > 0 && t.Requested && !(t.From == types.StateReady && t.To != types.StateReady) {
+		recoveryLast = true
+	}
 	if !loginLast {
 		add(UpstreamLoginRequired, string(diagnostics.OAuthLoginRequired), login)
 	}

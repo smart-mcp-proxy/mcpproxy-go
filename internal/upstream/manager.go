@@ -616,11 +616,25 @@ func (m *Manager) wireTransitionObserverLocked(client *managed.Client, serverNam
 		// A superseded instance's transitions (the Disconnect of an instance
 		// a commit replaced) are not events of the server that now runs
 		// under the same name.
-		if client.Unregistered() {
+		if !deliverTransitionOf(client.Unregistered(), t) {
 			return
 		}
 		observer(serverName, transport, t)
 	})
+}
+
+// deliverTransitionOf says whether a client's transition reaches the
+// observer. A superseded instance's transitions are dropped, with one
+// exception: a move out of Ready that was not requested. That is a replaced
+// instance whose connection had already broken (ForceReconnectAll replacing
+// a Docker server over a stopped container, Client.MarkConnectionBroken): the
+// server did lose its connection, and the instance that replaces it starts
+// from there.
+func deliverTransitionOf(unregistered bool, t types.Transition) bool {
+	if !unregistered {
+		return true
+	}
+	return t.From == types.StateReady && t.To != types.StateReady && !t.Requested
 }
 
 // serverTransport names a server's transport for the transition observer.
