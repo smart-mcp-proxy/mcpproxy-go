@@ -882,8 +882,12 @@ func (mc *Client) Disconnect() error {
 	mc.connectionEpoch.Store(nextConnectionEpoch())
 	mc.epochMu.Unlock()
 
-	// Reset state
-	mc.StateManager.Reset()
+	// Reset state. Disconnect is the core closing the connection on purpose
+	// (quarantine, disable, removal, a replaced client, shutdown, logout), so
+	// the transition says so and the activity log does not record a lost
+	// connection (Spec 124; QA of v0.76.0-rc.2). The reconnect paths after a
+	// failure reset through teardownForReconnect, not here.
+	mc.StateManager.ResetOnRequest()
 
 	mc.listToolsMu.Lock()
 	listToolsInProgress := mc.listToolsInProgress

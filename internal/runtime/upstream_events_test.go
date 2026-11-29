@@ -59,7 +59,7 @@ func TestTransitionEvent_Classification(t *testing.T) {
 		{"parking for login", types.Transition{From: types.StateConnecting, To: types.StatePendingAuth, At: at, Err: errors.New("login")}, UpstreamLoginRequired, string(diagnostics.OAuthLoginRequired), false, ""},
 		{"a reconnect attempt that fails again is not an event", types.Transition{From: types.StateConnecting, To: types.StateError, At: at, Err: errors.New("refused")}, "", "", true, ""},
 		{"an established stdio connection that fails is its process going away", types.Transition{From: types.StateReady, To: types.StateError, At: at, Err: errors.New("transport closed")}, UpstreamProcessExited, "", false, "stdio"},
-		{"a stdio server disconnected on purpose is a closed connection", types.Transition{From: types.StateReady, To: types.StateDisconnected, At: at}, UpstreamConnectionLost, "", false, "stdio"},
+		{"a stdio connection closed with no error by a reconnect path is a closed connection", types.Transition{From: types.StateReady, To: types.StateDisconnected, At: at}, UpstreamConnectionLost, "", false, "stdio"},
 		{"an established connection never exited before initialize", types.Transition{From: types.StateReady, To: types.StateError, At: at, Err: errors.New("x"), TerminalCode: string(diagnostics.STDIOExitBeforeInitialize)}, UpstreamProcessExited, "", false, "stdio"},
 		{"the same error over http is a lost connection", types.Transition{From: types.StateReady, To: types.StateError, At: at, Err: errors.New("transport closed")}, UpstreamConnectionLost, "", false, "http"},
 		{"connecting is not an event", types.Transition{From: types.StateDisconnected, To: types.StateConnecting, At: at}, "", "", true, ""},

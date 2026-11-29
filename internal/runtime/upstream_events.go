@@ -135,6 +135,12 @@ func transitionEvent(server, transport string, t types.Transition) (UpstreamEven
 		}
 		return ev, true
 
+	case t.From == types.StateReady && t.To != types.StateReady && t.Requested:
+		// MCPProxy closed the connection on purpose (quarantine, disable,
+		// removal, a replaced client, shutdown): nothing was lost, and the
+		// server is not down, so its next connect is not a recovery either.
+		return UpstreamEvent{}, false
+
 	case t.From == types.StateReady && t.To != types.StateReady:
 		ev.Code = code
 		switch {
@@ -146,8 +152,9 @@ func transitionEvent(server, transport string, t types.Transition) (UpstreamEven
 			// closed", which carries no exit code.
 			ev.Kind = UpstreamProcessExited
 		default:
-			// Any other transport, and a stdio server that was disconnected
-			// on purpose (no error): a lost or closed connection.
+			// Any other transport, and a stdio server whose connection was
+			// closed with no error by a path other than a requested
+			// disconnect: a lost or closed connection.
 			ev.Kind = UpstreamConnectionLost
 		}
 		return ev, true
@@ -182,6 +189,21 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 		}
 	}
 	lost, restored, login := t.FoldedLost, t.FoldedRestored, t.FoldedLogin
+	// Of the hidden moves out of Ready, the requested ones are no loss. Which
+	// of them were requested is not kept, only how many: the real ones are
+	// replayed first. The alternation below still counts every move, since
+	// each one left Ready.
+	realLost := lost - t.FoldedRequested
+	if realLost < 0 {
+		realLost = 0
+	}
+	addLost := func(count int) {
+		if count > realLost {
+			count = realLost
+		}
+		realLost -= count
+		add(UpstreamConnectionLost, "", count)
+	}
 	loginLast := login > 0 && (t.FoldedLoginLast || restored == 0)
 	// Starting in Ready the hidden sequence is loss, recovery, loss, ...;
 	// otherwise recovery, loss, recovery, ...
@@ -198,7 +220,7 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 	// replayed apart, it takes none of the later recoveries with it.
 	if t.From == types.StateReady {
 		if lost > 0 {
-			add(UpstreamConnectionLost, "", 1)
+			addLost(1)
 			lost--
 		}
 		if restored > 0 {
@@ -211,16 +233,16 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 			restored--
 		}
 		if lost > 0 {
-			add(UpstreamConnectionLost, "", 1)
+			addLost(1)
 			lost--
 		}
 	}
 	if recoveryLast {
-		add(UpstreamConnectionLost, "", lost)
+		addLost(lost)
 		add(UpstreamConnectionRestored, "", restored)
 	} else {
 		add(UpstreamConnectionRestored, "", restored)
-		add(UpstreamConnectionLost, "", lost)
+		addLost(lost)
 	}
 	if loginLast {
 		add(UpstreamLoginRequired, string(diagnostics.OAuthLoginRequired), login)

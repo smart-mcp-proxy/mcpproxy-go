@@ -1,0 +1,76 @@
+package runtime
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
+)
+
+// QA of v0.76.0-rc.2 (defect A): a connection MCPProxy closed on purpose
+// (quarantine, disable, removal, a replaced client, shutdown) is not a lost
+// connection. It gets no row, and the server is not marked down, so its next
+// connect is not reported as a recovery either.
+func TestUpstreamEvent_RequestedDisconnectIsNotALoss(t *testing.T) {
+	for _, transport := range []string{"stdio", "http"} {
+		_, ok := transitionEvent("srv", transport, types.Transition{
+			From: types.StateReady, To: types.StateDisconnected, At: evBase, Requested: true,
+		})
+		assert.False(t, ok, "%s: a requested disconnect is not an event", transport)
+	}
+
+	svc, store := eventService(t)
+	record := func(tr types.Transition) {
+		for _, ev := range transitionEvents("srv", "stdio", tr) {
+			svc.RecordUpstreamEvent(ev)
+		}
+	}
+	record(types.Transition{From: types.StateConnecting, To: types.StateReady, At: evBase})
+	record(types.Transition{From: types.StateReady, To: types.StateDisconnected, At: evBase.Add(30 * time.Second), Requested: true})
+	record(types.Transition{From: types.StateConnecting, To: types.StateReady, At: evBase.Add(40 * time.Second)})
+	assert.Empty(t, upstreamEventRows(t, store, "srv"), "a quarantine disconnect and the next connect leave no rows")
+
+	// A real loss still is one.
+	record(types.Transition{From: types.StateReady, To: types.StateError, At: evBase.Add(time.Minute), Err: errors.New("transport closed")})
+	rows := upstreamEventRows(t, store, "srv")
+	require.Len(t, rows, 1)
+	assert.Equal(t, string(UpstreamProcessExited), rows[0].Metadata[UpstreamEventMetaKind])
+}
+
+// A logout's disconnect is requested too, and is still a login requirement.
+func TestUpstreamEvent_RequestedLogoutDisconnectIsStillALoginRequirement(t *testing.T) {
+	ev, ok := transitionEvent("srv", "http", types.Transition{
+		From: types.StateReady, To: types.StateDisconnected, At: evBase, Requested: true, LoggedOut: true, Login: true,
+	})
+	require.True(t, ok)
+	assert.Equal(t, UpstreamLoginRequired, ev.Kind)
+}
+
+// A folded record replays only the hidden losses that were not requested.
+func TestTransitionEvents_FoldedRequestedDisconnectsAreNotReplayed(t *testing.T) {
+	// Requested disconnect and reconnect, folded: nothing was lost.
+	got := transitionEvents("srv", "http", types.Transition{
+		From: types.StateReady, To: types.StateReady, At: evBase, Folded: 2,
+		FoldedLost: 1, FoldedRestored: 1, Requested: true, FoldedRequested: 1,
+	})
+	for _, ev := range got {
+		assert.NotEqual(t, UpstreamConnectionLost, ev.Kind)
+	}
+
+	// Two hidden losses, one of them requested, and a shown requested one.
+	got = transitionEvents("srv", "http", types.Transition{
+		From: types.StateReady, To: types.StateDisconnected, At: evBase, Folded: 4,
+		FoldedLost: 2, FoldedRestored: 2, Requested: true, FoldedRequested: 1,
+	})
+	lost := 0
+	for _, ev := range got {
+		if ev.Kind == UpstreamConnectionLost {
+			lost += ev.occurrences()
+		}
+	}
+	assert.Equal(t, 1, lost, "only the real hidden loss is replayed")
+}
