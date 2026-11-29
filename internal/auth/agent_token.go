@@ -134,6 +134,23 @@ type AgentToken struct {
 	PendingPrefix     string     `json:"pending_prefix,omitempty"`
 	RotationStartedAt *time.Time `json:"rotation_started_at,omitempty"`
 
+	// AuditRef is the token's opaque audit identifier (Spec 133 §Target):
+	// assigned at create, kept across rotation, never derived from the name.
+	// An admin_action line names the token by it, so two names that look
+	// alike once capped stay distinguishable. A legacy record gets one the
+	// first time a transaction that a line reports touches it. Additive and
+	// omitempty.
+	AuditRef string `json:"audit_ref,omitempty"`
+	// RotatedAt is when the token's secret was last regenerated (UTC),
+	// stamped inside the rotating transaction, so the token.rotate audit line
+	// carries the commit time (Spec 133 FR-016b). Additive and omitempty.
+	RotatedAt *time.Time `json:"rotated_at,omitempty"`
+	// CommittedAt is the time a storage report stamped right after its
+	// transaction committed, still under the store's write lock (create,
+	// rotate, revoke and delete reports), for the audit line's commit time
+	// (Spec 133 FR-016b). Never stored.
+	CommittedAt time.Time `json:"-"`
+
 	// MatchedPrefix is the display prefix of the secret that authenticated
 	// this request. It is set by validation, never stored. It differs from
 	// TokenPrefix only while a staged rotation is open and the PENDING secret

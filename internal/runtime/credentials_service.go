@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"regexp"
 	"sort"
 	"strings"
@@ -46,6 +47,9 @@ type CredentialsService struct {
 	generate func() (string, error)
 	// oauth revokes one browser login (Spec 132). Nil in tests that do not wire it.
 	oauth *OAuthLoginService
+	// adminAudit receives one record per committed token effect (Spec 133).
+	// Nil = audit off.
+	adminAudit *adminAuditHolder
 }
 
 // CredentialTokenStore is the token-store surface the service needs. Every
@@ -72,6 +76,27 @@ type tokenRegenerator interface {
 	RegenerateAgentToken(name string, newRawToken string, hmacKey []byte) (*auth.AgentToken, error)
 }
 
+// tokenRegenerateReporter is the optional store method that reports the
+// record as the rotating transaction read it and as it wrote it
+// (*storage.Manager), so the audit line's old prefix is the transaction's,
+// not a read before it (Spec 133 plan D-3).
+type tokenRegenerateReporter interface {
+	RegenerateAgentTokenReport(userID, name string, newRawToken string, hmacKey []byte, narrowScope func([]string) []string) (before, after *auth.AgentToken, err error)
+}
+
+// tokenCreateReporter is the optional store method that reports the record
+// as the minting transaction stored it, with the commit time stamped inside
+// that transaction (*storage.Manager).
+type tokenCreateReporter interface {
+	CreateAgentTokenReport(token auth.AgentToken, rawToken string, hmacKey []byte) (*auth.AgentToken, error)
+}
+
+// tokenDeleteReporter is the store method behind DeleteToken: it permanently
+// deletes the ownerless token called name and returns the deleted record.
+type tokenDeleteReporter interface {
+	DeleteAgentTokenReport(userID, name string) (*auth.AgentToken, error)
+}
+
 // RegenerateResult is a Regenerate outcome: the rotated record's view and the
 // new secret, shown once.
 type RegenerateResult struct {
@@ -96,6 +121,10 @@ type CredentialsServiceDeps struct {
 	Logger   *zap.Logger
 	// Generate mints a raw agent-token secret (tests inject a spy).
 	Generate func() (string, error)
+	// AdminAuditor, when set, receives the service's admin_action records
+	// (Spec 133). The runtime passes its own late-bound holder instead.
+	AdminAuditor AdminAuditor
+	adminAudit   *adminAuditHolder
 }
 
 // NewCredentialsService builds the service from its dependencies.
@@ -103,6 +132,11 @@ func NewCredentialsService(d CredentialsServiceDeps) *CredentialsService {
 	s := &CredentialsService{
 		tokens: d.Tokens, clients: d.Clients, hmacKey: d.HMACKey, cfg: d.Config, guard: d.Guard,
 		activity: d.Activity, publish: d.Publish, now: d.Now, mu: d.Mu, logger: d.Logger, generate: d.Generate,
+		adminAudit: d.adminAudit,
+	}
+	if s.adminAudit == nil && d.AdminAuditor != nil {
+		s.adminAudit = &adminAuditHolder{}
+		s.adminAudit.set(d.AdminAuditor)
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -550,6 +584,11 @@ func (s *CredentialsService) IssueToken(ctx context.Context, a Actor, req IssueT
 	if s == nil || s.tokens == nil {
 		return nil, ErrCredentialsUnavailable
 	}
+	// Spec 133: admin_action records are collected under the lock and
+	// written after it is released (deferred calls run last-in first-out), so
+	// a slow audit write never extends the critical section.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mcp := req.RequireProfile
@@ -715,6 +754,9 @@ func (s *CredentialsService) IssueToken(ctx context.Context, a Actor, req IssueT
 		Name: req.Name, AllowedServers: allowed, Permissions: perms, ExpiresAt: expiresAt, CreatedAt: now,
 		ProfilePin: pin, Issuer: issuerOf(a), Purpose: req.Purpose, GuardBound: req.EnforceGuard,
 		RateLimit: req.RateLimit,
+		// Spec 133: the audit ref is assigned here so the line names exactly
+		// what the store persisted (the store keeps a valid ref as given).
+		AuditRef: auth.NewAuditRef(auth.AuditRefKindAgentToken),
 	}
 	if n := utf8.RuneCountInString(req.Purpose); n > auth.MaxCredentialPurpose {
 		return nil, credErr(profile.CredentialErrorCodeInvalidArgument, "purpose",
@@ -745,15 +787,79 @@ func (s *CredentialsService) IssueToken(ctx context.Context, a Actor, req IssueT
 		s.logger.Error("failed to get HMAC key", zap.Error(err))
 		return nil, credErr("", "", "Failed to initialize token security", 500)
 	}
-	if err := s.tokens.CreateAgentToken(candidate, raw, key); err != nil {
+	// Spec 133 FR-016b: ts is the commit time, which the store stamps right
+	// after the minting transaction commits, under its write lock (the same
+	// for rotate, revoke and delete).
+	committedAt := now
+	var stored *auth.AgentToken
+	if rep, ok := s.tokens.(tokenCreateReporter); ok {
+		var err error
+		stored, err = rep.CreateAgentTokenReport(candidate, raw, key)
+		if err != nil {
+			return nil, s.classifyCreateError(req.Name, mcp, err, now)
+		}
+		committedAt = stored.CommittedAt
+	} else if err := s.tokens.CreateAgentToken(candidate, raw, key); err != nil {
 		return nil, s.classifyCreateError(req.Name, mcp, err, now)
 	}
 
 	// Post-commit: project from the committed record; nothing below can fail.
+	// With a reporting store that is the record the transaction persisted
+	// (FR-016c: the line describes what persisted, not the request).
 	committed := candidate
+	if stored != nil {
+		committed = *stored
+	}
 	committed.TokenPrefix = auth.TokenPrefix(raw)
 	view := ViewOf(&committed, cfg, now)
 	s.writeLifecycle(ctx, a, profile.ChangeIssue, view, nil)
+	if s.adminAudit.active() {
+		changes := []audit.Change{audit.Literal(audit.FieldTokenPrefix, nil, audit.TokenPrefix(committed.TokenPrefix))}
+		// Round 35: the mint persists its creation stamp and revoked=false.
+		if !committed.CreatedAt.IsZero() {
+			changes = append(changes, audit.Literal(audit.Path("created_at"), nil, audit.Timestamp(committed.CreatedAt)))
+		}
+		changes = append(changes, audit.Literal(audit.Path("revoked"), nil, audit.Bool(false)))
+		if !committed.ExpiresAt.IsZero() {
+			changes = append(changes, audit.Literal(audit.FieldExpiresAt, nil, audit.Timestamp(committed.ExpiresAt)))
+		} else {
+			// "never": the zero-time sentinel is not a timestamp literal, but
+			// the field was set and is named.
+			changes = append(changes, audit.Withheld(audit.FieldExpiresAt, audit.WithheldValue))
+		}
+		// FR-015: every field the mint set is named; values that are not on the
+		// literal list are withheld (scope, pin, purpose, call budget).
+		// A grant to every server is the documented "*" sentinel and is shown;
+		// a list of server names is withheld until server-name provenance
+		// exists (Spec 133 PR-1b).
+		if containsWildcard(committed.AllowedServers) {
+			// "*" grants every server whatever else is listed: show it, and
+			// count the other entries without naming them.
+			changes = append(changes, audit.AllServersGrantedAmong(audit.Path("allowed_servers"), len(committed.AllowedServers)))
+		} else {
+			changes = append(changes, audit.Withheld(audit.Path("allowed_servers"), audit.WithheldValue))
+		}
+		changes = append(changes, audit.Withheld(audit.Path("permissions"), audit.WithheldValue))
+		if committed.GuardBound {
+			changes = append(changes, audit.Literal(audit.Path("guard_bound"), nil, audit.Bool(true)))
+		}
+		if committed.ProfilePin != "" {
+			changes = append(changes, audit.Withheld(audit.Path("profile_pin"), audit.WithheldValue))
+		}
+		if committed.Purpose != "" {
+			changes = append(changes, audit.Withheld(audit.Path("purpose"), audit.WithheldValue))
+		}
+		if committed.Issuer != nil {
+			changes = append(changes, audit.Withheld(audit.Path("issuer"), audit.WithheldValue))
+		}
+		if rl := committed.RateLimit; rl != nil {
+			changes = append(changes, audit.Literal(audit.Path("rate_limit", "per_minute"), nil, audit.RateLimitValue(rl.PerMinute)))
+			if rl.Burst > 0 {
+				changes = append(changes, audit.Literal(audit.Path("rate_limit", "burst"), nil, audit.RateLimitValue(rl.Burst)))
+			}
+		}
+		s.recordTokenEffect(&out, audit.ActionTokenCreate, &committed, changes, committedAt)
+	}
 	s.announce(view, profile.ChangeIssue)
 	return &IssuedCredentialResult{View: view, Secret: raw, record: &committed}, nil
 }
@@ -1016,6 +1122,11 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 	if ref.Grant != "" && ref.Client == "" {
 		return nil, credErr(profile.CredentialErrorCodeInvalidArgument, "grant", "a grant is revoked together with its client", 400)
 	}
+	// Spec 133: admin_action records are collected under the lock and
+	// written after it is released (deferred calls run last-in first-out), so
+	// a slow audit write never extends the critical section.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.writeGateError(ref.EnforceWriteGates); err != nil {
@@ -1074,15 +1185,33 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 	if before.Revoked {
 		return &RevokeResult{View: ViewOf(before, cfg, s.now())}, nil
 	}
-	after, err := s.revokeTokenStore(ref.Token)
+	prior, after, err := s.revokeTokenStore(ref.Token)
 	if err != nil {
 		if errors.Is(err, storage.ErrAgentTokenNotFound) {
 			return nil, s.notFound("token", ref.Token)
 		}
 		return nil, err
 	}
+	revokedAt := s.now()
+	if !after.CommittedAt.IsZero() {
+		revokedAt = after.CommittedAt // stamped by the store right after its commit
+	}
 	view := ViewOf(after, cfg, s.now())
 	s.writeLifecycle(ctx, a, profile.ChangeRevoke, view, map[string]interface{}{"changed": true})
+	// The line follows the transaction's own before-image: if another
+	// writer revoked the token between the read above and this transaction,
+	// nothing changed here and no line is written. The revoked key's display
+	// prefix is `before`.
+	if prior != nil && !prior.Revoked {
+		revChanges := []audit.Change{
+			audit.Literal(audit.FieldTokenPrefix, audit.TokenPrefix(after.TokenPrefix), nil),
+			audit.Literal(audit.Path("revoked"), audit.Bool(false), audit.Bool(true)),
+		}
+		if after.RevokedAt != nil {
+			revChanges = append(revChanges, audit.Literal(audit.Path("revoked_at"), nil, audit.Timestamp(*after.RevokedAt)))
+		}
+		s.recordTokenEffect(&out, audit.ActionTokenRevoke, after, revChanges, revokedAt)
+	}
 	s.announce(view, profile.ChangeRevoke)
 	if s.clients != nil && s.clients.notifier != nil {
 		s.clients.notifier.NotifyBindingChanged(after.Name)
@@ -1104,18 +1233,13 @@ func (s *CredentialsService) Regenerate(ctx context.Context, a Actor, name strin
 	if !ok {
 		return nil, ErrCredentialsUnavailable
 	}
+	// Spec 133: admin_action records are collected under the lock and
+	// written after it is released (deferred calls run last-in first-out), so
+	// a slow audit write never extends the critical section.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// The read is for the old prefix only; existence is the store's call, so
-	// its refusal (not found, revoked, client credential) decides the answer.
-	before, err := s.tokens.GetAgentTokenByName(name)
-	if err != nil {
-		return nil, fmt.Errorf("cannot read credentials: %w", err)
-	}
-	oldPrefix := ""
-	if before != nil {
-		oldPrefix = before.TokenPrefix
-	}
 	secret, err := s.generate()
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate token: %w", err)
@@ -1124,35 +1248,138 @@ func (s *CredentialsService) Regenerate(ctx context.Context, a Actor, name strin
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize token security: %w", err)
 	}
-	after, err := regen.RegenerateAgentToken(name, secret, key)
+	// The old prefix comes from the rotating transaction itself when the
+	// store can report it (Spec 133); otherwise from a read just before it.
+	var before, after *auth.AgentToken
+	if rep, ok := s.tokens.(tokenRegenerateReporter); ok {
+		before, after, err = rep.RegenerateAgentTokenReport("", name, secret, key, nil)
+	} else {
+		before, err = s.tokens.GetAgentTokenByName(name)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read credentials: %w", err)
+		}
+		after, err = regen.RegenerateAgentToken(name, secret, key)
+	}
 	if err != nil {
 		if errors.Is(err, storage.ErrAgentTokenNotFound) {
 			return nil, s.notFound("token", name)
 		}
 		return nil, err
 	}
+	rotatedAt := s.now()
+	if !after.CommittedAt.IsZero() {
+		rotatedAt = after.CommittedAt // stamped by the store right after its commit
+	}
+	oldPrefix := ""
+	if before != nil {
+		oldPrefix = before.TokenPrefix
+	}
 	view := ViewOf(after, s.cfg(), s.now())
 	s.writeLifecycle(ctx, a, profile.ChangeRotate, view, map[string]interface{}{
 		"old_token_prefix": oldPrefix,
 		"new_token_prefix": after.TokenPrefix,
 	})
+	var oldP audit.LiteralValue
+	if oldPrefix != "" {
+		oldP = audit.TokenPrefix(oldPrefix)
+	}
+	rotChanges := []audit.Change{audit.Literal(audit.FieldTokenPrefix, oldP, audit.TokenPrefix(after.TokenPrefix))}
+	if after.RotatedAt != nil {
+		var prev audit.LiteralValue
+		if before != nil && before.RotatedAt != nil {
+			prev = audit.Timestamp(*before.RotatedAt)
+		}
+		rotChanges = append(rotChanges, audit.Literal(audit.Path("rotated_at"), prev, audit.Timestamp(*after.RotatedAt)))
+	}
+	s.recordTokenEffect(&out, audit.ActionTokenRotate, after, rotChanges, rotatedAt)
 	s.announce(view, profile.ChangeRotate)
 	return &RegenerateResult{View: view, Secret: secret}, nil
 }
 
-func (s *CredentialsService) revokeTokenStore(name string) (*auth.AgentToken, error) {
-	if rep, ok := s.tokens.(tokenRevokeReporter); ok {
-		_, after, err := rep.RevokeAgentTokenReport("", name)
-		return after, err
+// DeleteToken permanently deletes the ownerless token record called name
+// (REST DELETE /tokens/{name}/permanent, CLI `token delete`), freeing the
+// name. It writes the token.delete audit line from the deleted record. A
+// client credential's record (client-<id>) is deleted the same way; its line
+// (target.kind client) lands with the client lines (Spec 133 PR-1b) and is
+// not written yet.
+func (s *CredentialsService) DeleteToken(ctx context.Context, a Actor, name string) (*auth.AgentToken, error) {
+	if s == nil || s.tokens == nil {
+		return nil, ErrCredentialsUnavailable
 	}
-	if err := s.tokens.RevokeAgentToken(name); err != nil {
+	del, ok := s.tokens.(tokenDeleteReporter)
+	if !ok {
+		return nil, ErrCredentialsUnavailable
+	}
+	// Spec 133: admin_action records are collected under the lock and
+	// written after it is released (deferred calls run last-in first-out), so
+	// a slow audit write never extends the critical section.
+	out := adminOutbox{}
+	defer out.flush(ctx, s.adminAudit)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	deleted, err := del.DeleteAgentTokenReport("", name)
+	if err != nil {
+		if errors.Is(err, storage.ErrAgentTokenNotFound) {
+			return nil, s.notFound("token", name)
+		}
 		return nil, err
 	}
-	after, err := s.tokens.GetAgentTokenByName(name)
-	if err != nil || after == nil {
-		return nil, storage.ErrAgentTokenNotFound
+	_ = a // the caller is derived from ctx by the auditor (Spec 133 FR-008)
+	if deleted.Kind != auth.KindClient {
+		var changes []audit.Change
+		if deleted.TokenPrefix != "" {
+			changes = []audit.Change{audit.Literal(audit.FieldTokenPrefix, audit.TokenPrefix(deleted.TokenPrefix), nil)}
+		}
+		// CommittedAt is stamped by the store right after the commit.
+		s.recordTokenEffect(&out, audit.ActionTokenDelete, deleted, changes, deleted.CommittedAt)
 	}
-	return after, nil
+	return deleted, nil
+}
+
+// recordTokenEffect hands one committed agent-token effect to the auditor.
+// rec is the record the storage transaction reported; its audit ref is the
+// stored one (a store that cannot report a ref gets one assigned on this copy).
+func (s *CredentialsService) recordTokenEffect(out *adminOutbox, action string, rec *auth.AgentToken, changes []audit.Change, at time.Time) {
+	if s == nil || !s.adminAudit.active() || rec == nil || out == nil {
+		return
+	}
+	// A client credential's record (client-<id>, reached through the legacy
+	// token-name doors) is a `client` target, which needs the client ref and
+	// id origin of PR-1b; it is never written as an agent_token. Pending in
+	// the door registry until then.
+	if rec.Kind == auth.KindClient {
+		return
+	}
+	cp := *rec
+	// The ref must be the stored one: inventing a fresh ref here (a store
+	// that cannot report or persist one) would give the same token a
+	// different ref on every line. Such a record is counted and skipped.
+	if !auth.ValidAuditRef(cp.AuditRef) {
+		audit.NoteBuildFailure()
+		s.logger.Warn("audit: token record has no stored audit ref; admin_action line not written", zap.String("action", action))
+		return
+	}
+	out.add(AdminRecord{
+		At: at, Action: action, Target: agentTokenTarget(cp.Name, cp.AuditRef, cp.UserID), Changes: changes,
+	})
+}
+
+// revokeTokenStore revokes the ownerless token called name and returns the
+// record as the revoking transaction read it (nil from a store that cannot
+// report it) and as it wrote it.
+func (s *CredentialsService) revokeTokenStore(name string) (prior, after *auth.AgentToken, err error) {
+	if rep, ok := s.tokens.(tokenRevokeReporter); ok {
+		return rep.RevokeAgentTokenReport("", name)
+	}
+	if err := s.tokens.RevokeAgentToken(name); err != nil {
+		return nil, nil, err
+	}
+	after, err = s.tokens.GetAgentTokenByName(name)
+	if err != nil || after == nil {
+		return nil, nil, storage.ErrAgentTokenNotFound
+	}
+	// No transactional before-image: the pre-read (not revoked) stands in.
+	return &auth.AgentToken{}, after, nil
 }
 
 func (s *CredentialsService) notFound(kind, name string) error {
@@ -1314,4 +1541,13 @@ func (s *CredentialsService) Get(ref CredentialRef) (*CredentialView, error) {
 	}
 	v := ViewOf(rec, s.cfg(), s.now())
 	return &v, nil
+}
+
+func containsWildcard(list []string) bool {
+	for _, v := range list {
+		if v == "*" {
+			return true
+		}
+	}
+	return false
 }

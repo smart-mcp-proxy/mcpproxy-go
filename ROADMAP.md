@@ -1418,7 +1418,7 @@ Spec: [130-skills-review-ux](./specs/130-skills-review-ux/) · PR: #1987 #1988
 | Spec 109 navigation, scope filters and cross-surface UX consistency | In progress | P1 | 257/258 (100%) | [109-ux-navigation-consistency](./specs/109-ux-navigation-consistency/) |  |
 | Spec 124 work sessions and the failure timeline | In progress | P1 | 64/74 (86%) | [124-session-failure-timeline](./specs/124-session-failure-timeline/) |  |
 | Spec 132 browser login for MCP clients: MCPProxy as an OAuth 2.1 authorization server | In progress | P1 | 65/72 (90%) | [132-client-oauth-login](./specs/132-client-oauth-login/) |  |
-| Spec 133 admin_action audit events: who changed the rules, on the JSONL audit line | In progress | P1 | — | [133-admin-action-audit](./specs/133-admin-action-audit/) |  |
+| Spec 133 admin_action audit events: who changed the rules, on the JSONL audit line | In progress | P1 | 26/66 (39%) | [133-admin-action-audit](./specs/133-admin-action-audit/) |  |
 | Spec 134 Web UI simplification: problems first, no function lost | In progress | P1 | — | [134-webui-simplify](./specs/134-webui-simplify/) |  |
 | Spec 135 OAuth client hardening: issuer checks on upstream sign-in (mix-up defence) | In progress | P1 | 18/39 (46%) | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) |  |
 | Planning/docs truth automation | In progress | P2 | — |  |  |
@@ -1607,7 +1607,7 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [130-skills-review-ux](./specs/130-skills-review-ux/) | `shipped` | 9/9 (100%) |
 | [131-skills-card-ux](./specs/131-skills-card-ux/) | `shipped` | 7/7 (100%) |
 | [132-client-oauth-login](./specs/132-client-oauth-login/) | `in-flight` | 65/72 (90%) |
-| [133-admin-action-audit](./specs/133-admin-action-audit/) | — | — |
+| [133-admin-action-audit](./specs/133-admin-action-audit/) | `in-flight` | 26/66 (39%) |
 | [134-webui-simplify](./specs/134-webui-simplify/) | — | — |
 | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) | `in-flight` | 18/39 (46%) |
 | [137-tool-listing-fields](./specs/137-tool-listing-fields/) | — | — |

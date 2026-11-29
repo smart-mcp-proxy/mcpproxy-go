@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"sort"
 	"strings"
 	"time"
@@ -162,7 +163,8 @@ func (p *MCPProxyServer) handleCredentials(ctx context.Context, request mcp.Call
 	// Defence in depth (FR-011): the filter hides the tool, the handler refuses
 	// the same way. Only an administrator credential hidden by its profile is
 	// recorded, exactly as for `profiles`.
-	if admin, visible := p.adminToolAccess(ctx); !visible {
+	admin, visible, admittedProfile := p.adminToolAccessProfile(ctx)
+	if !visible {
 		if admin {
 			p.recordProfileManagementRefusal(ctx, credentialsToolName)
 		}
@@ -171,7 +173,24 @@ func (p *MCPProxyServer) handleCredentials(ctx context.Context, request mcp.Call
 
 	start := time.Now()
 	sessionID := sessionIDFromContext(ctx)
-	requestID := mintCorrelationID(credentialsToolName)
+	// Spec 133: the profile the access decision above admitted the call
+	// under (not a second resolution), so the admin_action line names it
+	// whatever the session selects later.
+	ctx = withAdminProfile(ctx, admittedProfile)
+	// ... and the session's clientInfo as it is now, as authz lines carry it.
+	if sid := sessionIDFromContext(ctx); sid != "" && p.sessionStore != nil {
+		if sess := p.sessionStore.GetSession(sid); sess != nil {
+			ctx = withAdminClient(ctx, sess.ClientName, sess.ClientVersion)
+		}
+	}
+	// Spec 133 rule 3: reuse the request id already on the context, mint one
+	// only at an ingress that has none, and install it so the mutation — and
+	// its admin_action line — carries the wrapper row's id.
+	requestID := reqcontext.GetRequestID(ctx)
+	if requestID == "" {
+		requestID = mintCorrelationID(credentialsToolName)
+		ctx = reqcontext.WithRequestID(ctx, requestID)
+	}
 	args := request.GetArguments()
 	if args == nil {
 		args = map[string]any{}
