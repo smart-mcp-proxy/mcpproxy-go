@@ -55,4 +55,5 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | `server/discover` | -32601 | `Method not found` |
 | connection lost after delivery; any status-only answer from an untrusted target, 408, 5xx, empty / non-matching 2xx (status and text in `data`) | -32603 | `Connection to MCPProxy lost; the request may have been processed.` |
 | invalid JSON line | -32700 | `Parse error` (`id: null`) |
+| invalid envelope (id not string/number/null, duplicate top-level member, `jsonrpc` ≠ `2.0`) | -32600 | `Invalid Request` (`id: null`) |
 | batch array | -32600 | `Batches are not supported` (`id: null`) |
