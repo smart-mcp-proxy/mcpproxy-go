@@ -285,6 +285,29 @@ describe('Review and scans (FR-031)', () => {
       expect(live()).toHaveLength(0)
     })
 
+    it('from one server\'s scan part to another\'s: the old hold ends and the new page lands on its scan part', async () => {
+      const api = (await import('@/services/api')).default
+      const original = (api.getServers as any).getMockImplementation()
+      const row = (name: string) => ({ name, protocol: 'stdio', enabled: true, connected: true, quarantined: false, tool_count: 1 })
+      ;(api.getServers as any).mockImplementation(() => Promise.resolve({ success: true, data: { servers: [row('github'), row('gitlab')] } }))
+      try {
+        const { wrapper, router } = await mountDetail('?tab=security')
+        const first = live()[0]
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        const before = scrolled.length
+        await router.push('/servers/gitlab?tab=security')
+        await wrapper.setProps({ serverName: 'gitlab' })
+        await flushPromises(); await flushPromises()
+        expect(first.disconnected).toBe(true)
+        const scans = wrapper.get('[data-test="scans-part"]').element
+        expect(scrolled.slice(before)).toContain(scans)
+        expect(document.activeElement).toBe(scans)
+        expect(live()).toHaveLength(1)
+        expect(live()[0].observed).toContain(wrapper.get('[data-test="review-part"]').element)
+        wrapper.unmount()
+      } finally { (api.getServers as any).mockImplementation(original) }
+    })
+
     it('lets go by itself after ten seconds', async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       try {

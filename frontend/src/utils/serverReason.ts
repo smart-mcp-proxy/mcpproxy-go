@@ -63,23 +63,29 @@ const PATTERNS: Pattern[] = [
 // (MCPX_STDIO_EXIT_BEFORE_INITIALIZE), not a failed spawn. This reads that line.
 //
 // It answers yes only for a line that begins with a shell's own prefix and
-// names exactly the configured command:
+// names exactly the configured command (same case):
 //
 //   zsh:1: command not found: NAME          zsh:1: no such file or directory: PATH
 //   bash: line 1: NAME: command not found   bash: line 1: PATH: No such file or directory
 //   sh: 1: NAME: not found                  /bin/sh: 1: exec: NAME: not found
 //
+// The core embeds the child's stderr one line each, as `  | <line>`, a run of
+// equal lines as `  | <line> (repeated N×)`, and appends `: <cause>` to the
+// last one (formatRecentStderr, enrichTransportClosedError).
+//
 // A missing file the server itself reports, or a shell line naming another
 // program (npx could not find node), is not the configured command missing.
-const SHELL_PREFIX = String.raw`^\s*(?:/[\w./-]*/)?(?:zsh|bash|sh|dash|ash|ksh)(?::\s?(?:line\s)?\d+)?:\s`
+const SHELL_PREFIX = String.raw`^\s*(?:\|\s)?(?:/[\w./-]*/)?(?:zsh|bash|sh|dash|ash|ksh)(?::\s?(?:line\s)?\d+)?:\s`
+const SHELL_LINE_END = String.raw`(?=$|: | \(repeated \d+×\))`
+const NO_FILE = '[Nn]o such file or directory'
 const MAX_SHELL_LINE = 1024
 
 function shellMissedCommand(command: string | undefined, text: string): boolean {
   if (!command || !text || command.length > 512) return false
+  // No `i` flag: the command is compared as written.
   const name = command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const end = '(?=$|: )'
-  const nameLast = new RegExp(`${SHELL_PREFIX}(?:no such file or directory|command not found): ${name}${end}`, 'i')
-  const nameFirst = new RegExp(`${SHELL_PREFIX}(?:exec: )?${name}: (?:no such file or directory|command not found|not found)${end}`, 'i')
+  const nameLast = new RegExp(`${SHELL_PREFIX}(?:${NO_FILE}|command not found): ${name}${SHELL_LINE_END}`)
+  const nameFirst = new RegExp(`${SHELL_PREFIX}(?:exec: )?${name}: (?:${NO_FILE}|command not found|not found)${SHELL_LINE_END}`)
   return text.split(/\r?\n/).some(line => line.length <= MAX_SHELL_LINE && (nameLast.test(line) || nameFirst.test(line)))
 }
 

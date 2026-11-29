@@ -273,6 +273,22 @@ describe('Clients table and Manage panel (Spec 134 FR-060)', () => {
     wrapper.unmount()
   })
 
+  it('does not say "No sessions recorded." before the detail read has answered', async () => {
+    const idle = makeClient('claude-code', { active_sessions: 0, sessions: undefined })
+    const { wrapper } = await mountClients([idle])
+    let answer: (v: any) => void = () => {}
+    ;(api.getClient as any).mockImplementation(() => new Promise(resolve => { answer = resolve }))
+    await wrapper.get('[data-test="client-manage-claude-code"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="client-manage-top-claude-code"]').text()).not.toContain('No sessions recorded')
+    answer({ success: true, data: { ...idle, sessions: [{ id: 's9', work_session_id: 'w9', started_at: '', last_activity: '' }] } })
+    await flushPromises()
+    const top = wrapper.get('[data-test="client-manage-top-claude-code"]')
+    expect(top.text()).toContain('Session w9')
+    expect(top.text()).not.toContain('No sessions recorded')
+    wrapper.unmount()
+  })
+
   // rc.2 QA: the panel printed 11/29/2026, 3:50:04 PM; the house stamp is 2026-11-29 15:50:04.
   it('prints Last seen in the house format, in the panel and in the table', async () => {
     const seen = { ...cursor, last_seen: '2026-11-29T15:50:04' }

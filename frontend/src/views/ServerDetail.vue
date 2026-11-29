@@ -2601,6 +2601,8 @@ watch(
   () => props.serverName,
   (next, prev) => {
     if (next === prev) return
+    // The hold on the scan part belonged to the previous server's page.
+    releaseScansPart()
     // Issue #2008: a command draft belongs to the server it was opened for.
     resetProcessEditor()
     serverTools.value = []
@@ -2631,6 +2633,9 @@ watch(
     if (reviewScansActive.value) {
       loadScannerNames()
     }
+    // From one server's ?tab=security to another's the tab does not change, so its
+    // watcher does not run: land on the new server's scan part here.
+    if (activeTab.value === 'security') void scrollToPart('security')
     void loadServerDetails().then(() => {
       // Same reasons as onMounted: banner (US3) + hold-evidence report links
       // (US2) need the latest report's job id on every tab — onMounted does

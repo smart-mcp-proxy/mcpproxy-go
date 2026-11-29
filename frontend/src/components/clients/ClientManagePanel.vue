@@ -33,11 +33,11 @@
             <router-link class="link inline-flex min-h-11 items-center sm:min-h-0" :data-test="`clients-row-link-usage-${client.id}`" :aria-label="`Usage for ${client.display_name}`" :to="scopeQuery.linkTo('usage', { client: client.id, token: '' })">Usage</router-link>
           </div>
           <p class="text-sm" :data-test="`client-active-sessions-${client.id}`">{{ client.active_sessions ?? 0 }} active session{{ (client.active_sessions ?? 0) === 1 ? '' : 's' }}</p>
-          <!-- The count comes from the presence poll, the list from the detail read. The list can be absent
-               while a count is shown (the detail is being re-read after the presence changed), so "No sessions
-               recorded." is said only when both agree there is none, and the list is labelled as what it is. -->
+          <!-- The count comes from the presence poll, the list from the detail read, and the core leaves the
+               list out when it is empty. So an absent list means "none" only once the detail has been read:
+               "No sessions recorded." is said then, and only when the count agrees. The list is labelled. -->
           <p v-if="client.sessions?.length" class="text-sm text-base-content/70" :data-test="`client-sessions-label-${client.id}`">Recent sessions</p>
-          <p v-else-if="!(client.active_sessions ?? 0)" class="text-sm text-base-content/70" :data-test="`client-no-sessions-${client.id}`">No sessions recorded.</p>
+          <p v-else-if="detailLoaded && !(client.active_sessions ?? 0)" class="text-sm text-base-content/70" :data-test="`client-no-sessions-${client.id}`">No sessions recorded.</p>
           <router-link v-for="session in client.sessions" :key="session.id" :to="`/activity?view=sessions&session=${encodeURIComponent(session.work_session_id || session.id)}`" class="link block text-sm">Session {{ session.work_session_id || session.id }}</router-link>
         </section>
 
@@ -120,7 +120,7 @@ import type { ClientPresence } from '@/types/api'
 // it can use, how it connects, key, and a closed "Disconnect or remove". The page
 // owns every dialog that must outlive the row (Forget result, one-time credential)
 // and the shared connect list; the panel only asks for them.
-const props = defineProps<{ client: ClientPresence | null; moveRequest?: string }>()
+const props = defineProps<{ client: ClientPresence | null; detailLoaded?: boolean; moveRequest?: string }>()
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'changed'): void

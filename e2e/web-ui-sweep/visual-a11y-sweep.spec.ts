@@ -884,10 +884,19 @@ test('server detail: Review and scans parts, first-screen facts and keyboard [sp
   // review part above it finishes loading (and grows) after the first scroll.
   for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(size)
+    // The review answer is held back so the first scroll happens while the review part is still its spinner.
+    const reviewAnswered = { done: false }
+    await page.route('**/api/v1/servers/*/review', async (route) => {
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      reviewAnswered.done = true
+      await route.continue()
+    })
     await goto(page, `/servers/${encodeURIComponent(DETAIL_SERVER)}?tab=security`)
-    await expect(page.locator('[data-test="review-part"] [data-test="review-screen"]')).toBeAttached()
-    await expect(page.locator('#scans-heading')).toBeInViewport()
     await expect(page.locator('[data-test="scans-part"]')).toBeFocused()
+    await expect(page.locator('[data-test="review-part"] [data-test="review-heading"]')).toBeVisible()
+    expect(reviewAnswered.done).toBe(true)
+    await expect(page.locator('#scans-heading')).toBeInViewport()
+    await page.unroute('**/api/v1/servers/*/review')
   }
   await page.setViewportSize({ width: 1440, height: 900 })
   await goto(page, `/servers/${encodeURIComponent(DETAIL_SERVER)}?tab=review`)
