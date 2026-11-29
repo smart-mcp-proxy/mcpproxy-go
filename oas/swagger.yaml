@@ -105,6 +105,14 @@ components:
             prompts + the prompts capability; this flag gates ONLY the upstream
             aggregation performed by RefreshPrompts. Hot-reloadable.
           type: boolean
+        aggregate_upstream_resources:
+          description: |-
+            AggregateUpstreamResources, when true, aggregates every eligible upstream
+            server's MCP resources and resource templates into mcpproxy's own
+            resources/list and resources/templates/list under
+            "mcpproxy://upstream/<server>/<uri>" addresses, and proxies
+            resources/read (Spec 139). OFF by default. Hot-reloadable.
+          type: boolean
         allow_private_registry_fetch:
           description: |-
             AllowPrivateRegistryFetch opts out of the registry SSRF guard (MCP-1076,
@@ -200,9 +208,10 @@ components:
         enable_skills:
           description: |-
             EnableSkills, when true, makes mcpproxy read the skills that upstream
-            servers expose through the MCP skills extension. OFF by default. Unlike
-            EnablePrompts this is hot-reloadable. No CLI flag, no environment
-            variable.
+            servers expose through the MCP skills extension and offer the approved
+            ones to agents. ON by default (a config that omits the key has it on);
+            false turns it off. Unlike EnablePrompts this is hot-reloadable. No CLI
+            flag, no environment variable.
           type: boolean
         enable_socket:
           description: 'Enable Unix socket/named pipe for local IPC (default: true)'
@@ -852,6 +861,14 @@ components:
             type: string
           type: array
           uniqueItems: false
+        skip_issuer_validation:
+          description: |-
+            SkipIssuerValidation (Spec 135 FR-014) accepts an authorization
+            response whose RFC 9207 iss is wrong or missing, with a WARN, for a
+            provider known to misreport it. Such a login is not mix-up protected.
+            The strict callback parse is never skipped. Request policy, not
+            credential identity: toggling it never clears a grant.
+          type: boolean
         token_endpoint:
           type: string
       type: object
@@ -1308,6 +1325,13 @@ components:
             default-aggregate behavior (included if the server advertises
             Capabilities.Prompts); false excludes it regardless of capability.
           type: boolean
+        expose_resources:
+          description: |-
+            ExposeResources overrides whether this server's MCP resources and
+            resource templates are aggregated when Config.AggregateUpstreamResources
+            is on (Spec 139). nil (default) includes them when the server advertises
+            Capabilities.Resources; false excludes the server.
+          type: boolean
         expose_skills:
           description: |-
             ExposeSkills overrides whether this server's skills (MCP skills
@@ -1715,11 +1739,18 @@ components:
       type: object
     contracts.ActivityPerServer:
       properties:
+        blocked:
+          description: |-
+            Blocked is how many of those calls MCPProxy's own policy refused
+            (quarantine, a profile, a token, a limit, an output policy), by the rule
+            the work sessions use (storage.IsPolicyBlock). Errors + Blocked is every
+            failed call. A call whose arguments failed validation is an error.
+          type: integer
         calls:
           description: Calls counted per storage.CountsAsCall
           type: integer
         errors:
-          description: Of those calls, how many failed
+          description: Errors is how many of those calls failed, policy blocks excepted.
           type: integer
         last_call_at:
           description: |-
@@ -2741,6 +2772,8 @@ components:
             type: string
           type: array
           uniqueItems: false
+        skip_issuer_validation:
+          type: boolean
         token_endpoint:
           type: string
         token_expires_at:
@@ -3311,6 +3344,11 @@ components:
             default aggregation". Surfaced on GET so a caller that PATCHed the override
             can read it back; PATCH/POST accept it via AddServerRequest.
           type: boolean
+        expose_resources:
+          description: |-
+            ExposeResources mirrors config.ServerConfig.ExposeResources (Spec 139):
+            the per-server resource-aggregation override. nil/omitted = inherit.
+          type: boolean
         expose_skills:
           description: |-
             ExposeSkills mirrors config.ServerConfig.ExposeSkills: the per-server
@@ -3804,12 +3842,17 @@ components:
           $ref: '#/components/schemas/contracts.ToolAccess'
         annotations:
           $ref: '#/components/schemas/contracts.ToolAnnotation'
+        annotations_title_invalid:
+          $ref: '#/components/schemas/contracts.ToolTitleInvalid'
         approval_status:
           type: string
         config_denied:
           description: |-
             ConfigDenied is true when the tool is denied by the server's static
             enabled_tools / disabled_tools config. The user cannot override this toggle.
+          type: boolean
+        defer_loading:
+          description: DeferLoading is the upstream's defer_loading hint.
           type: boolean
         description:
           type: string
@@ -3849,9 +3892,32 @@ components:
           uniqueItems: false
         held_verdict:
           type: string
+        icons:
+          description: |-
+            Icons are the validated icons (https or image data: URIs, never fetched
+            by mcpproxy); IconsDropped records why others were dropped (src never
+            kept).
+          items:
+            $ref: '#/components/schemas/contracts.ToolIcon'
+          type: array
+          uniqueItems: false
+        icons_dropped:
+          $ref: '#/components/schemas/contracts.ToolIconsDropped'
         last_used:
           type: string
+        meta:
+          description: |-
+            Meta is the upstream _meta object minus progressToken (at most 16 KiB);
+            MetaDropped is too_large or server_budget when it was not stored.
+          type: object
+        meta_dropped:
+          type: string
         name:
+          type: string
+        pending_title:
+          description: |-
+            PendingTitle is the captured, valid top-level title that no review has
+            approved yet. Upstream-controlled text: never shown to agents.
           type: string
         profile_tier:
           description: |-
@@ -3879,8 +3945,15 @@ components:
           type: integer
         server_name:
           type: string
+        task_support:
+          description: |-
+            TaskSupport is execution.taskSupport: forbidden, optional, required or
+            unknown (any other value). Shown, never forwarded (#2043).
+          type: string
         tier:
           $ref: '#/components/schemas/contracts.Tier'
+        title_invalid:
+          $ref: '#/components/schemas/contracts.ToolTitleInvalid'
         usage:
           type: integer
       type: object
@@ -3979,6 +4052,48 @@ components:
           type: string
         tool_name:
           description: Tool name (without server prefix)
+          type: string
+      type: object
+    contracts.ToolIcon:
+      properties:
+        mime_type:
+          type: string
+        sizes:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        src:
+          type: string
+        theme:
+          type: string
+      type: object
+    contracts.ToolIconDrop:
+      properties:
+        index:
+          type: integer
+        reason:
+          type: string
+      type: object
+    contracts.ToolIconsDropped:
+      properties:
+        count:
+          type: integer
+        items:
+          items:
+            $ref: '#/components/schemas/contracts.ToolIconDrop'
+          type: array
+          uniqueItems: false
+      type: object
+    contracts.ToolTitleInvalid:
+      description: |-
+        TitleInvalid / AnnotationsTitleInvalid report a live title that failed
+        validation (too long, control or bidi character): the reason and an
+        escaped preview of at most 64 characters, never the raw value.
+      properties:
+        preview:
+          type: string
+        reason:
           type: string
       type: object
     contracts.UpdateInfo:
@@ -4528,6 +4643,12 @@ components:
             prompts/list. Tri-state *bool mirroring config.ServerConfig.ExposePrompts —
             a nil pointer means "leave unchanged" on PATCH (and "inherit the default
             aggregate behavior" on create); a present value (including false) is applied.
+          type: boolean
+        expose_resources:
+          description: |-
+            ExposeResources is the per-server override for resource aggregation
+            (Spec 139). Tri-state *bool: nil = leave unchanged on PATCH / inherit on
+            create; a present value (including false) is applied.
           type: boolean
         expose_skills:
           description: |-
@@ -6847,6 +6968,7 @@ paths:
           - config_change
           - preflight
           - prompt_get
+          - resource_read
           - profile_change
           - upstream_event
           - client_request

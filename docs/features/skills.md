@@ -3,7 +3,7 @@ id: skills
 title: Skills over MCP
 sidebar_label: Skills over MCP
 sidebar_position: 14
-description: Read the agent skills that upstream MCP servers serve through the skills extension, verify and scan every file, review, approve or block each skill, and offer the approved ones to agents in any MCP client through three built-in tools. Off by default.
+description: Read the agent skills that upstream MCP servers serve through the skills extension, verify and scan every file, review, approve or block each skill, and offer the approved ones to agents in any MCP client through three built-in tools. On by default.
 keywords: [skills, agent skills, SKILL.md, skill://, enable_skills, expose_skills, retrieve_skills, load_skill, read_skill_file, digest, sha256, approve, block, review, trust mode, cli, rest]
 ---
 
@@ -15,21 +15,30 @@ Some MCP servers serve **agent skills**: folders with a `SKILL.md` file and supp
 A skill is instruction text that goes into the model, so MCPProxy treats it like a tool description: nothing reaches an agent before it is approved, and what an agent receives is always the approved copy, never a fresh read from the server. Everything about a skill that is not approved is visible to administrators only.
 :::
 
-## Turn it on
+## Turn it on or off
 
-Skills over MCP is **off by default**. Turn it on in `~/.mcpproxy/mcp_config.json`:
+Skills over MCP is **on by default**: a configuration without an `enable_skills` key has it on. Skills still go through the approval gate of the server's trust mode (see [Who approves](#reviewing-skills)): with the default `scan` mode a new skill is approved only after a clean and complete scan and a changed skill is always held for you; `manual` holds both; `auto`, or quarantine turned off, approves both. Only approved skills reach agents.
+
+To turn it off, use the **Skills over MCP** switch in the Web UI under **Settings → General** (also in the macOS app's Settings), or set the key to `false` in `~/.mcpproxy/mcp_config.json`:
 
 ```json
 {
-  "enable_skills": true
+  "enable_skills": false
 }
 ```
+
+An explicit `false` stays off across upgrades. Like every other setting, the value is written into the file the next time MCPProxy saves the configuration.
+
+:::note Upgrading from v0.74 or v0.75
+Those versions wrote `"enable_skills": false` into the configuration file on every save, without anyone choosing it. On the first start of this version, an existing install (one whose core has started before) whose configuration says `"enable_skills": false` gets Skills over MCP turned on once: MCPProxy changes that one key in the file to `true` (nothing else in the file is rewritten), logs one warning naming the setting, and records a `config_change` row in the activity log.
+
+What decides is a marker MCPProxy writes into `config.db` the first time this version starts, not which version wrote the value and not what you meant by it: an install that already has the marker is never changed, so a `false` you set after the upgrade stays. To keep skills off, turn the switch off (or set `"enable_skills": false`) after the upgrade. A new install, and an install whose configuration already has skills on, only get the marker. If the configuration file cannot be written (a read-only file, for example), skills are on for that one run, an error in the log says the file was not updated, and the marker is still written: on the next start skills are off again unless `"enable_skills": true` gets saved. Any configuration save during that run (changing any setting) saves it, and then skills stay on.
+:::
 
 To keep one server out, set `expose_skills` to `false` on it:
 
 ```json
 {
-  "enable_skills": true,
   "mcpServers": [
     { "name": "hf", "url": "https://huggingface.co/mcp", "protocol": "http", "enabled": true },
     { "name": "internal", "url": "https://mcp.internal.example/mcp", "protocol": "http", "enabled": true, "expose_skills": false }
@@ -272,7 +281,7 @@ Every search, load and file read is recorded as `skill_access` with the action (
 mcpproxy activity list --type skill_access
 ```
 
-While the tools are offered, the instructions MCPProxy sends to every client name them, and `mcpproxy agent-instructions` adds a skills line to its snippet; see [Agent Instructions](agent-instructions.md).
+While the tools are offered, the initialize instructions on the endpoints that offer `retrieve_tools` name them (unless you set custom `instructions`); the direct endpoint (`/mcp/all`) keeps its fixed instructions. `mcpproxy agent-instructions` adds a skills line to its snippet; see [Agent Instructions](agent-instructions.md).
 
 ## Native skills on single-server endpoints {#native-skills}
 
@@ -375,7 +384,7 @@ Approve, block, unblock and refresh require administrator credentials (the API k
 
 **The list is empty and `supported` is `false`.** The server does not announce the skills extension. `mcpproxy skills refresh <server>` answers `skills_not_supported` in that case. Check that the server is enabled and not quarantined, and that it is a server that serves skills.
 
-**The command prints that skills are off.** Set `enable_skills: true` in the configuration. REST answers `{"enabled": false, "skills": []}`, and refresh answers `409 skills_disabled`.
+**The command prints that skills are off.** The configuration has `enable_skills: false`. Turn on the **Skills over MCP** switch in Settings → General, or set `enable_skills: true` (or remove the key). REST answers `{"enabled": false, "skills": []}`, and refresh answers `409 skills_disabled`.
 
 **`truncated` is `true`.** The server listed more skills, or a larger listing, than the limits above allow, and MCPProxy stopped reading. The skills it did read are kept.
 

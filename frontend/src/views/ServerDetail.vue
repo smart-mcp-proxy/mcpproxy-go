@@ -1864,6 +1864,32 @@ async function scrollToPart(part: 'review' | 'security') {
   pendingPart = null
   el.scrollIntoView?.({ block: 'start' })
   el.focus?.({ preventScroll: true })
+  if (part === 'security') holdScansPart(el)
+  else releaseScansPart()
+}
+// The review part sits above the scan part and loads after the first scroll: as it grows it pushes the
+// scan part back below the fold, so a ?tab=security landing ended on the review part. While the landing
+// is fresh, every size change of the review part scrolls the scan part back to the top. The hold ends
+// the moment the person takes over (wheel, touch, pointer, key), on leaving the scan part, on unmount,
+// and by itself after ten seconds.
+const HOLD_MS = 10_000
+const TAKEOVER_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+let releaseScansPart: () => void = () => {}
+function holdScansPart(el: HTMLElement) {
+  releaseScansPart()
+  const above = reviewPart.value
+  if (typeof ResizeObserver === 'undefined' || !above) return
+  const observer = new ResizeObserver(() => el.scrollIntoView?.({ block: 'start' }))
+  observer.observe(above)
+  const release = () => {
+    observer.disconnect()
+    clearTimeout(timer)
+    for (const type of TAKEOVER_EVENTS) window.removeEventListener(type, release, true)
+    if (releaseScansPart === release) releaseScansPart = () => {}
+  }
+  const timer = setTimeout(release, HOLD_MS)
+  for (const type of TAKEOVER_EVENTS) window.addEventListener(type, release, { capture: true, passive: true })
+  releaseScansPart = release
 }
 watch([scansPart, reviewPart], () => { if (pendingPart) void scrollToPart(pendingPart) })
 async function jumpToPart(part: 'review' | 'security') {
@@ -1876,6 +1902,11 @@ async function jumpToPart(part: 'review' | 'security') {
 watch(activeTab, (tab) => {
   // Landing on the scan part (a ?tab=security link, a banner action) scrolls to it.
   if (tab === 'security') void scrollToPart('security')
+  else {
+    releaseScansPart()
+    // A landing on the scan part that never happened (its part had not mounted) is dropped with the tab.
+    if (pendingPart === 'security') pendingPart = null
+  }
 })
 
 // The primary action: health.actions[0] with its Spec 109 label (FR-021 rules, shared with the card).
@@ -2574,6 +2605,10 @@ watch(
   () => props.serverName,
   (next, prev) => {
     if (next === prev) return
+    // The hold on the scan part, and a landing still waiting for its part to mount,
+    // belonged to the previous server's page.
+    releaseScansPart()
+    pendingPart = null
     // Issue #2008: a command draft belongs to the server it was opened for.
     resetProcessEditor()
     serverTools.value = []
@@ -2604,6 +2639,9 @@ watch(
     if (reviewScansActive.value) {
       loadScannerNames()
     }
+    // From one server's ?tab=security to another's the tab does not change, so its
+    // watcher does not run: land on the new server's scan part here.
+    if (activeTab.value === 'security') void scrollToPart('security')
     void loadServerDetails().then(() => {
       // Same reasons as onMounted: banner (US3) + hold-evidence report links
       // (US2) need the latest report's job id on every tab — onMounted does
@@ -4577,6 +4615,7 @@ onMounted(() => {
 // Cleanup polling on unmount
 onUnmounted(() => {
   viewMounted = false
+  releaseScansPart()
   stopScanPolling()
   window.removeEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.removeEventListener('mcpproxy:servers-changed', handleServersChangedEvent)

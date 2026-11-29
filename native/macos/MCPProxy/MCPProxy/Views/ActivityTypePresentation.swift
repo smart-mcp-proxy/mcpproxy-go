@@ -23,6 +23,7 @@ enum ActivityTypePresentation {
         case "credential_broker": return "Credential Broker"
         case "preflight": return "Preflight"
         case "prompt_get": return "Prompt Fetch"
+        case "resource_read": return "Resource Read"
         case "profile_change": return "Profile Change"
         case "upstream_event": return "Upstream Event"
         // Spec 125: administrator-only skill rows.
@@ -48,6 +49,7 @@ enum ActivityTypePresentation {
         case "credential_broker": return "key.fill"
         case "preflight": return "airplane.departure"
         case "prompt_get": return "text.bubble.fill"
+        case "resource_read": return "doc.text.fill"
         case "profile_change": return "person.text.rectangle.fill"
         case "upstream_event": return "powerplug.fill"
         case "skill_quarantine_change": return "books.vertical.fill"
@@ -72,6 +74,7 @@ enum ActivityTypePresentation {
         case "credential_broker": return .yellow
         case "preflight": return .mint
         case "prompt_get": return .blue
+        case "resource_read": return .blue
         case "profile_change": return .purple
         case "upstream_event": return .teal
         case "skill_quarantine_change": return .orange

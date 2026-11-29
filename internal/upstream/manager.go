@@ -220,6 +220,12 @@ type Manager struct {
 	// Prompts-changed callback for notifications/prompts/list_changed handling (F13)
 	promptsChangedCallback func(serverName string)
 
+	// sessionReinitializedCallback runs after an in-place session
+	// re-initialize succeeded (Spec 139).
+	sessionReinitializedCallback func(serverName string)
+	// skillsAnnouncedHook persists that a server announced skills (Spec 139).
+	skillsAnnouncedHook func(serverName string) error
+
 	// clientRequestObserver records every request an upstream sends to a
 	// client: elicitation, sampling, roots (#1964).
 	clientRequestObserver func(clientrelay.Event)
@@ -259,6 +265,10 @@ func cloneServerConfig(cfg *config.ServerConfig) *config.ServerConfig {
 		if cfg.OAuth.RefreshReplayEnabled != nil {
 			enabled := *cfg.OAuth.RefreshReplayEnabled
 			o.RefreshReplayEnabled = &enabled
+		}
+		if cfg.OAuth.SkipIssuerValidation != nil {
+			skip := *cfg.OAuth.SkipIssuerValidation
+			o.SkipIssuerValidation = &skip
 		}
 		if cfg.OAuth.Scopes != nil {
 			o.Scopes = slices.Clone(cfg.OAuth.Scopes)

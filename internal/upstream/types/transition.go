@@ -56,6 +56,17 @@ type Transition struct {
 	// error itself is a network failure.
 	LoggedOut  bool
 	OAuthError bool
+	// Requested says that MCPProxy itself closed the connection on purpose
+	// (StateManager.ResetOnRequest: quarantine, disable, removal, a client
+	// replaced on a config change, shutdown), so the move out of Ready is not
+	// a lost connection. It is set only on a record that leaves Ready. On a
+	// folded record it describes the LAST move out of Ready the record
+	// contains: the one it shows, or, when it shows none, the last one it
+	// hid.
+	Requested bool
+	// FoldedRequested is how many of the FoldedLost moves out of Ready were
+	// requested ones.
+	FoldedRequested int
 }
 
 // lastLoginOrRecovery reports which came last among the record's hidden
@@ -107,6 +118,25 @@ func foldPair(a, b Transition) (Transition, bool) {
 	f.FoldedLost = a.FoldedLost + b.FoldedLost + hl
 	f.FoldedRestored = a.FoldedRestored + b.FoldedRestored + hr
 	f.FoldedLogin = a.FoldedLogin + b.FoldedLogin + hg
+	// The last move out of Ready is b's if b has one, else a's. Every
+	// requested move is either the one the folded record shows or one it
+	// hid.
+	if bl > 0 || b.FoldedLost > 0 {
+		f.Requested = b.Requested
+	} else if al > 0 || a.FoldedLost > 0 {
+		f.Requested = a.Requested
+	}
+	requested := a.FoldedRequested + b.FoldedRequested
+	if al > 0 && a.Requested {
+		requested++
+	}
+	if bl > 0 && b.Requested {
+		requested++
+	}
+	if fl > 0 && f.Requested {
+		requested--
+	}
+	f.FoldedRequested = requested
 	last := b.lastLoginOrRecovery()
 	if last == 0 {
 		last = a.lastLoginOrRecovery()
@@ -147,6 +177,12 @@ func (sm *StateManager) SetTransitionObserver(observer TransitionObserver) {
 // captureLocked records the change from oldState to the current state. Caller
 // holds sm.mu.
 func (sm *StateManager) captureLocked(oldState ConnectionState) {
+	sm.captureRequestedLocked(oldState, false)
+}
+
+// captureRequestedLocked is captureLocked for a change MCPProxy may have
+// asked for itself (requested). Caller holds sm.mu.
+func (sm *StateManager) captureRequestedLocked(oldState ConnectionState, requested bool) {
 	if sm.transitionObserver == nil {
 		return
 	}
@@ -161,6 +197,7 @@ func (sm *StateManager) captureLocked(oldState ConnectionState) {
 		TerminalCode: sm.terminalCode,
 		LoggedOut:    sm.userLoggedOut,
 		OAuthError:   sm.isOAuthError,
+		Requested:    requested && oldState == StateReady && sm.currentState != StateReady,
 	}
 	// A change into the error state may be a login requirement, and so is a
 	// logout's disconnect (release QA F1); the classifier decides.

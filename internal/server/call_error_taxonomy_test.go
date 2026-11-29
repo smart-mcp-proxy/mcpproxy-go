@@ -157,6 +157,14 @@ func TestCallErrorTaxonomy_PersistedAndREST(t *testing.T) {
 				// FR-048: every failure keeps status "error", isError included.
 				assert.Equal(t, storage.ActivityStatusError, rec.Status)
 			}
+			// QA of v0.76.0-rc.2 (defect B): the persisted validation refusal
+			// is a failure of its work session, not a policy block. The other
+			// failures here are the upstream's, not blocks either.
+			if tc.wantClass != "" {
+				role := storage.AttemptRoleOf(rec)
+				assert.True(t, role.Failed, "a failed call is a failed attempt")
+				assert.False(t, role.Block, "%s/%s is not a refusal by MCPProxy's policy", tc.wantClass, tc.wantDomain)
+			}
 
 			// REST: GET /api/v1/activity carries the same fields.
 			row := restActivityRow(t, env, tc.server, tc.tool, "")

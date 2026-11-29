@@ -163,3 +163,14 @@ func TestRemoteCallbackKeepsDCRWhenPrivatePortChanges(t *testing.T) {
 	callback, _ := GetCallbackServer(name)
 	require.NotEqual(t, port, callback.Port)
 }
+
+// A reserved state (a flow still building its authorization URL) holds the
+// remote route like a waiter does (review round 18), and releasing it frees
+// the route again.
+func TestRemoteCallbackRouteHeldByReservedState(t *testing.T) {
+	_, c := remoteCallbackFixture(t, "linear")
+	c.ReserveState("building")
+	require.Error(t, c.configureRemoteCallback("https://another.example/oauth/callback/linear"))
+	c.UnregisterState("building")
+	require.NoError(t, c.configureRemoteCallback("https://another.example/oauth/callback/linear"))
+}

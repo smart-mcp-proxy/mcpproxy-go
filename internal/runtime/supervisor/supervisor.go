@@ -1225,6 +1225,7 @@ func toolInfosFromMetadata(tools []*config.ToolMetadata) []stateview.ToolInfo {
 			InputSchema:      inputSchema,
 			Annotations:      tool.Annotations,
 			OutputSchemaJSON: tool.OutputSchemaJSON,
+			Listing:          tool.Listing,
 		}
 	}
 	return infos
