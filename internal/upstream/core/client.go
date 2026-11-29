@@ -145,6 +145,9 @@ type Client struct {
 	// progress maps the progress tokens this client minted for its calls in
 	// flight to the MCP client sessions that asked for progress (GH #1967).
 	progress progressrelay.Registry
+	// logs is the log relay state of the current connection (GH #1968,
+	// log_relay.go); nil while there is none.
+	logs atomic.Pointer[connLogs]
 	// requestObserver records every relayed request (activity log).
 	requestObserver atomic.Pointer[func(clientrelay.Event)]
 
@@ -772,6 +775,15 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	// deadline passes.
 	progressToken, endProgress := c.progress.Begin(callCtx)
 	defer endProgress()
+	// GH #1968: while this call is in flight upstream its MCP client session
+	// receives the log messages of the connection it runs on, registered just
+	// before the request is handed upstream (below). See log_relay.go.
+	logs := c.logsOf(client)
+	endLogs := func() {}
+	defer func() { endLogs() }()
+	if !outbound.IsEmpty() && logs != nil {
+		logs.headersForwarded.Store(true)
+	}
 	if progressToken != nil {
 		request.Params.Meta = &mcp.Meta{ProgressToken: progressToken}
 	}
@@ -796,7 +808,11 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	// when ctx carries no call recorder.
 	proxytransport.MarkDispatched(ctx)
 	defer c.beginCall(callCtx)()
+	if logs != nil && outbound.IsEmpty() && !c.forwardsClientHeaders() {
+		endLogs = logs.reg.Begin(callCtx)
+	}
 	result, err := client.CallTool(callCtx, request)
+	endLogs() // the upstream answered: the call is no longer in flight there
 	if err != nil {
 		// Spec 112 FR-016.1: scrub echoed forwarded values before this error
 		// reaches any sink (managed classification, health, activity, logs).
@@ -891,6 +907,13 @@ func (c *Client) httpTransportConfig(serverConfig *config.ServerConfig, oauthCon
 		return nil
 	}
 	return cfg
+}
+
+// forwardsClientHeaders reports whether the live policy names any client
+// header to forward to this server (Spec 112), whatever this call carries.
+func (c *Client) forwardsClientHeaders() bool {
+	pp := c.forwardPolicy.Load()
+	return pp != nil && len((*pp)().Allow) > 0
 }
 
 // SetForwardPolicyProvider installs the live forwarding policy provider

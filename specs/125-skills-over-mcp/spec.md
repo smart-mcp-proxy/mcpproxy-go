@@ -210,7 +210,7 @@ A developer uses a client that consumes the skills extension itself. They connec
 
 **Control**
 
-- **FR-026**: The feature MUST be controlled by one global switch, off by default, applied without a restart. With it off, no skill tool is offered and no skill request is sent upstream; stored approvals are kept.
+- **FR-026**: The feature MUST be controlled by one global switch, off by default, applied without a restart. *(Superseded for the default: the switch, `enable_skills`, is on by default since the release after v0.76.0-rc.1, with a one-time turn-on for configurations that older versions saved with `false`; see `docs/features/skills.md` "Turn it on or off". The rest of this requirement stands.)* With it off, no skill tool is offered and no skill request is sent upstream; stored approvals are kept.
 - **FR-027**: Each server MUST have its own setting to include or exclude it from skills, defaulting to "follow the global switch".
 - **FR-028**: Skills MUST be refreshed on connect and reconnect, on the periodic discovery pass, and on an explicit request; refreshes of one server MUST be applied in the order they were captured.
 

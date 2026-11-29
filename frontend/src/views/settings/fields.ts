@@ -359,6 +359,13 @@ export const GENERAL_FIELDS: SettingField[] = [
     },
   },
   { key: 'enable_prompts', label: 'Expose MCP prompts to clients', help: 'Advertises mcpproxy’s built-in guided prompts to connected AI clients: “setup-new-mcp-server” (add a server) and “troubleshoot-mcp-server” (diagnose connection issues).', control: 'toggle' },
+  {
+    key: 'enable_skills',
+    docs: '/features/skills',
+    label: 'Skills over MCP',
+    help: 'Reads the skills that upstream servers publish and offers the approved ones to AI clients (retrieve_skills, load_skill, read_skill_file). Whether a new or changed skill waits for your review depends on the server’s trust mode and the quarantine setting; held skills are listed on the server’s Skills tab. Turn it off to stop reading skills and withdraw the skill tools; a server can opt out on its own with expose_skills: false.',
+    control: 'toggle',
+  },
 ]
 
 // ---- Server edition (multi-user) section ----

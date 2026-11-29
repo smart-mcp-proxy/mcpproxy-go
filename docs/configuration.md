@@ -405,7 +405,7 @@ the error names the field.
 | `debug_search` | boolean | `false` | Enable debug logging for search operations |
 | `enable_prompts` | boolean | `true` | Enable mcpproxy's built-in prompts (setup / troubleshoot workflows) and advertise the MCP `prompts` capability. Governs only the built-ins; upstream aggregation is controlled separately by `aggregate_upstream_prompts`. |
 | `aggregate_upstream_prompts` | boolean | `false` | **Opt-in.** When `true`, aggregate every connected upstream server's MCP prompts into mcpproxy's own `prompts/list` (exposed as `<server>__<prompt>`). Off by default so users are safe until they deliberately enable it. Requires `enable_prompts: true` (the default) to have any effect. Hot-reloadable. The per-server [`expose_prompts`](#per-server-settings) override further filters which servers contribute once this is on. |
-| `enable_skills` | boolean | `false` | **Opt-in.** When `true`, mcpproxy reads the skills that upstream servers expose through the MCP skills extension. In this release they are visible to administrators only and are not offered to agents. Hot-reloadable. The per-server `expose_skills` override further filters which servers contribute once this is on. See [Skills over MCP](features/skills.md). |
+| `enable_skills` | boolean | `true` (when omitted) | mcpproxy reads the skills that upstream servers expose through the MCP skills extension, holds them for approval by the server's trust mode, and offers the approved ones to agents (`retrieve_skills`, `load_skill`, `read_skill_file`). On when the key is omitted; `false` turns it off (also the **Skills over MCP** switch in Settings → General). On the first start of this version an existing install's `"enable_skills": false` (written by v0.74/v0.75 on every save) is turned on once; a marker in `config.db` records this, so a `false` set afterwards stays (see [Skills over MCP](features/skills.md)). Hot-reloadable. The per-server `expose_skills` override further filters which servers contribute once this is on. See [Skills over MCP](features/skills.md). |
 | `enable_client_features` | boolean | `true` | Kill switch for the per-server `client_features`. `false` offers the calling MCP client's elicitation, sampling and roots to no server. Takes effect after a restart. See [Upstream requests to the client](features/client-requests.md). |
 | `check_server_repo` | boolean | `true` | Enable repository detection for MCP servers (shows install commands) |
 
@@ -760,11 +760,24 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   final answer) under the same `flight`. For a client registered on the fly
   (dynamic client registration), a followed redirect shares one line, and a
   redirect that cannot be followed shows as a `network` failure.
+- `OAuth token save finished`: written when a token response that was read is
+  stored or dropped, with `result` (`saved`; `superseded` when the stored
+  refresh token or client ID no longer matches the one the refresh flight
+  started with, or the record is gone, for example after a sign-in, another
+  flight, a sign-out or connection recovery; `instance_replaced` when the server was removed or reconfigured
+  meanwhile; `cancelled` when the request's context ended before the answer
+  could be stored, such as the refresh flight's deadline; `failed` when
+  reading or writing the stored record failed), the `flight` and `trigger`
+  (`0` and `none` for a sign-in) and `refresh_token_changed` (on `saved`: the
+  saved refresh token is non-empty and differs from the one stored before,
+  which may have been empty, as on a first sign-in).
+  After a server instance is retired its lines may reach only the main log.
 - `OAuth refresh flight finished`: the same `flight` with its `outcome` class.
 
 With `refresh_replay_enabled` a flight can send two token requests; both carry
-the flight's number. None of these lines contain URLs, tokens, codes or error
-text.
+the flight's number, and so do its `OAuth refresh attempt finished` and
+`OAuth quick retry skipped` lines. None of these lines contain URLs, tokens,
+codes or error text.
 
 #### Discovery caching
 

@@ -41,6 +41,10 @@ func newToolsListProxy(t *testing.T, configure func(*config.Config)) *MCPProxySe
 	cfg.ToolsLimit = 20
 	cfg.AllowServerAdd = true
 	cfg.AllowServerRemove = true
+	// Skills over MCP is on by default; this fixture starts from it off so
+	// the tools/list goldens and the off->on switch tests keep their baseline.
+	// TestSkillTools_OnByDefaultOnEverySurface pins the default.
+	cfg.EnableSkills = false
 	if configure != nil {
 		configure(cfg)
 	}

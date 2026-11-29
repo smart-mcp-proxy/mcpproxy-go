@@ -120,7 +120,7 @@ func runAgentInstructions(cmd *cobra.Command, _ []string) error {
 	}
 	mode := ""
 	management := true
-	skillsOn := false
+	skillsOn := true // enable_skills is on unless the config turns it off
 	cfg, err := loadUpstreamConfig()
 	if err != nil || cfg == nil {
 		// Same warning --with-servers gives: without the config the

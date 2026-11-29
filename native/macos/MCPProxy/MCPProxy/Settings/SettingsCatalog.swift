@@ -269,6 +269,13 @@ enum SettingsCatalog {
             help: "Advertises mcpproxy\u{2019}s built-in guided prompts to connected AI clients: \u{201C}setup-new-mcp-server\u{201D} (add a server) and \u{201C}troubleshoot-mcp-server\u{201D} (diagnose connection issues).",
             control: .toggle
         ),
+        ConfigField(
+            key: "enable_skills",
+            label: "Skills over MCP",
+            help: "Reads the skills that upstream servers publish and offers the approved ones to AI clients (retrieve_skills, load_skill, read_skill_file). Whether a new or changed skill waits for your review depends on the server\u{2019}s trust mode and the quarantine setting; held skills are listed on the server\u{2019}s Skills tab. Turn it off to stop reading skills and withdraw the skill tools; a server can opt out on its own with expose_skills: false.",
+            control: .toggle,
+            docs: "/features/skills"
+        ),
     ]
 
     // ---- Section 3: Advanced (subsystem accordions) ----
