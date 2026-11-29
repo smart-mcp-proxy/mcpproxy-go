@@ -43,7 +43,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | Case | code | message |
 |---|---|---|
 | no core within `--wait` | -32603 | `MCPProxy is not running (waited <d>). Open the MCPProxy app or run 'mcpproxy serve'.` |
-| status-only 3xx/4xx (not 404/408) from a trusted core, or a non-2xx to the first `initialize` without a matching JSON-RPC error (a matching error is relayed, then exit 1) | -32603 | `MCPProxy refused the request (HTTP <status>): <core text, ≤1 KiB, credential redacted>` |
+| status-only 3xx/4xx (not 404/408) from a trusted core, or a non-2xx to the first `initialize` without a matching JSON-RPC error (a matching error is relayed, then exit 1) | -32603 | `MCPProxy refused the request (HTTP <status>): <core text, ≤1 KiB; `(refusal text withheld)` when it contains the credential or a backslash>` |
 | the second send after a successful re-open is undelivered too (dial failure, peer/instance check before any byte was written, or a 404 from a trusted core) | -32603 | `MCPProxy restarted while the request was being sent; it was not delivered.` |
 | response withheld by redaction (FR-005) | -32603 | `mcpproxy stdio: the response was withheld because it contained the credential` |
 | re-open after restart refused | -32603 | the core's refusal, then exit 1 |
@@ -53,7 +53,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | server→client request beyond 1,024 outstanding (sent to the core, not stdout) | -32603 | `mcpproxy stdio: too many outstanding server requests` |
 | ordinary request beyond the held/queued limit (FR-007) | -32603 | `mcpproxy stdio: too many pending requests; retry later` |
 | client reply that does not fit the control budget (sent to the core) | -32603 | `mcpproxy stdio: the reply was too large to queue` |
-| request reusing an id whose cancellation ended uncertain (this generation) | -32603 | `mcpproxy stdio: this request id is still being cancelled; use another id` |
+| request reusing an id cancelled after it was sent (this generation) | -32603 | `mcpproxy stdio: this request id was cancelled earlier in this session; use another id` |
 | second client `initialize` | -32600 | `mcpproxy stdio: already initialized` |
 | request before `initialize` | -32600 | `mcpproxy stdio: send initialize first` |
 | `server/discover` | -32601 | `Method not found` |
