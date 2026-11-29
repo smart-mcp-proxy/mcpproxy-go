@@ -570,6 +570,13 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	// a new store without an anchor. Whatever the telemetry opt-out setting.
 	ensureInstallAnchor(storageManager, logger)
 
+	// One-time: turn Skills over MCP on for an existing install whose config
+	// holds the "enable_skills": false that v0.74/v0.75 wrote on every save.
+	// Before anything reads the setting (config service, MCP surfaces, skills
+	// catalog). A known previous shutdown outcome means a core ran on this
+	// config.db before.
+	migrateSkillsDefaultOnce(storageManager, cfg, cfgPath, previousShutdown != telemetry.PreviousShutdownUnknown, logger)
+
 	// Close any stale sessions from previous runs
 	if err := storageManager.CloseAllActiveSessions(); err != nil {
 		logger.Warn("Failed to close stale sessions on startup", zap.Error(err))
@@ -3103,6 +3110,9 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 				if enabled := serverStatus.Config.OAuth.RefreshReplayEnabled; enabled != nil {
 					oauthConfig["refresh_replay_enabled"] = *enabled
 				}
+				if skip := serverStatus.Config.OAuth.SkipIssuerValidation; skip != nil {
+					oauthConfig["skip_issuer_validation"] = *skip
+				}
 			}
 
 			// GH #1172: a token record left behind by an earlier OAuth login
@@ -3757,6 +3767,13 @@ func (r *Runtime) GetServerTools(serverName string) ([]map[string]interface{}, e
 		}
 		if tool.Annotations != nil {
 			toolMap["annotations"] = tool.Annotations
+		}
+		// Spec 137 PR-1: the captured listing extras, for the REST layer to
+		// project. They carry upstream-controlled text (a pending title,
+		// _meta), so the generic converter never copies them; only the
+		// administrator branch of enrichServerTools reads this key.
+		if tool.Listing != nil {
+			toolMap["listing"] = tool.Listing
 		}
 		tools = append(tools, toolMap)
 	}

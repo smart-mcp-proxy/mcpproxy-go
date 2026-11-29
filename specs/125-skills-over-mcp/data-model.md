@@ -68,7 +68,7 @@ Text files only. Referenced by `Current.Files[*].Digest` and `Approved.Files[*].
 
 | Field | Where | Type | Default | Reload |
 |---|---|---|---|---|
-| `enable_skills` | top level | bool | false | hot |
+| `enable_skills` | top level | bool | true (an omitted key is on); `false` turns it off | hot |
 | `expose_skills` | per server | bool, optional | follow global | hot |
 
 ## Activity types

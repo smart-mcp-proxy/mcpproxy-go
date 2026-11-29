@@ -10,12 +10,14 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secureenv"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
 
 const (
@@ -481,9 +483,10 @@ type Config struct {
 	AggregateUpstreamPrompts bool `json:"aggregate_upstream_prompts" mapstructure:"aggregate-upstream-prompts"`
 
 	// EnableSkills, when true, makes mcpproxy read the skills that upstream
-	// servers expose through the MCP skills extension. OFF by default. Unlike
-	// EnablePrompts this is hot-reloadable. No CLI flag, no environment
-	// variable.
+	// servers expose through the MCP skills extension and offer the approved
+	// ones to agents. ON by default (a config that omits the key has it on);
+	// false turns it off. Unlike EnablePrompts this is hot-reloadable. No CLI
+	// flag, no environment variable.
 	EnableSkills bool `json:"enable_skills" mapstructure:"enable-skills"`
 
 	// EnableClientFeatures is the kill switch for the per-server
@@ -897,14 +900,20 @@ type ServerConfig struct {
 
 // OAuthConfig represents OAuth configuration for a server
 type OAuthConfig struct {
-	ClientID             string            `json:"client_id,omitempty" mapstructure:"client_id"`
-	ClientSecret         string            `json:"client_secret,omitempty" mapstructure:"client_secret"`
-	RedirectURI          string            `json:"redirect_uri,omitempty" mapstructure:"redirect_uri"`
-	CallbackBaseURL      string            `json:"callback_base_url,omitempty" mapstructure:"callback_base_url"`
-	Scopes               []string          `json:"scopes,omitempty" mapstructure:"scopes"`
-	PKCEEnabled          bool              `json:"pkce_enabled,omitempty" mapstructure:"pkce_enabled"`
-	RefreshReplayEnabled *bool             `json:"refresh_replay_enabled,omitempty" mapstructure:"refresh_replay_enabled"` // Opt in only when token_endpoint supports idempotent refresh replay for at least 30 seconds.
-	ExtraParams          map[string]string `json:"extra_params,omitempty" mapstructure:"extra_params"`                     // Additional OAuth parameters (e.g., RFC 8707 resource)
+	ClientID             string   `json:"client_id,omitempty" mapstructure:"client_id"`
+	ClientSecret         string   `json:"client_secret,omitempty" mapstructure:"client_secret"`
+	RedirectURI          string   `json:"redirect_uri,omitempty" mapstructure:"redirect_uri"`
+	CallbackBaseURL      string   `json:"callback_base_url,omitempty" mapstructure:"callback_base_url"`
+	Scopes               []string `json:"scopes,omitempty" mapstructure:"scopes"`
+	PKCEEnabled          bool     `json:"pkce_enabled,omitempty" mapstructure:"pkce_enabled"`
+	RefreshReplayEnabled *bool    `json:"refresh_replay_enabled,omitempty" mapstructure:"refresh_replay_enabled"` // Opt in only when token_endpoint supports idempotent refresh replay for at least 30 seconds.
+	// SkipIssuerValidation (Spec 135 FR-014) accepts an authorization
+	// response whose RFC 9207 iss is wrong or missing, with a WARN, for a
+	// provider known to misreport it. Such a login is not mix-up protected.
+	// The strict callback parse is never skipped. Request policy, not
+	// credential identity: toggling it never clears a grant.
+	SkipIssuerValidation *bool             `json:"skip_issuer_validation,omitempty" mapstructure:"skip_issuer_validation"`
+	ExtraParams          map[string]string `json:"extra_params,omitempty" mapstructure:"extra_params"` // Additional OAuth parameters (e.g., RFC 8707 resource)
 
 	// Spec 113-b: optional per-server discovery overrides. Each is an absolute
 	// https URL (http only on a loopback host) with no query, fragment or
@@ -1539,7 +1548,18 @@ type ToolMetadata struct {
 	Created          time.Time        `json:"created"`
 	Updated          time.Time        `json:"updated"`
 	Annotations      *ToolAnnotations `json:"annotations,omitempty"`
+	// Listing holds the listing fields beyond the contract (Spec 137):
+	// validated top-level title, icons, _meta, defer_loading and
+	// execution.taskSupport, plus their drop diagnostics. nil when the tool
+	// carries none. Never part of Hash or the approval hash (FR-006, FR-011).
+	Listing *ToolListingExtras `json:"listing,omitempty"`
+	// ListingDigest is toollisting.ListingDigest(Listing): every stored extra
+	// except titles, for index change detection only (FR-006a).
+	ListingDigest string `json:"listing_digest,omitempty"`
 }
+
+// ToolListingExtras is the captured, validated listing extras (Spec 137).
+type ToolListingExtras = toollisting.Extras
 
 // ToolAnnotations represents MCP tool behavior hints
 type ToolAnnotations struct {
@@ -1922,8 +1942,8 @@ func DefaultConfig() *Config {
 		// Upstream prompt aggregation OFF by default (opt-in) — see field doc.
 		AggregateUpstreamPrompts: false,
 
-		// Upstream skills OFF by default (opt-in).
-		EnableSkills: false,
+		// Upstream skills ON by default; "enable_skills": false turns them off.
+		EnableSkills: true,
 
 		// Repository detection enabled by default
 		CheckServerRepo: true,
@@ -3419,19 +3439,57 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 
 // OAuthConfigChanged checks if OAuth configuration has changed between two configs.
 // Returns true if any OAuth field differs (ClientID, Scopes, ExtraParams, etc.)
+// oauthBlockIsPolicyOnly reports whether o sets nothing but request-policy
+// fields (RefreshReplayEnabled, SkipIssuerValidation): such a block names the
+// same credentials as no oauth block at all.
+// A block that sets no policy field either (`"oauth": {}`) is not policy-only:
+// adding or removing it stays an identity change, as before.
+// OAuthBlockOnlySkipsIssuerValidation reports whether o sets nothing but
+// skip_issuer_validation (Spec 135 FR-015). Such a block is request policy
+// and must not change a server's identity: callers that hash a server treat
+// it as no block. Blocks that also set refresh_replay_enabled keep their
+// existing identity, so no server's stored history moves.
+func OAuthBlockOnlySkipsIssuerValidation(o *OAuthConfig) bool {
+	return o != nil && o.SkipIssuerValidation != nil && o.RefreshReplayEnabled == nil && oauthBlockIsPolicyOnly(o)
+}
+
+func oauthBlockIsPolicyOnly(o *OAuthConfig) bool {
+	if o.RefreshReplayEnabled == nil && o.SkipIssuerValidation == nil {
+		return false
+	}
+	c := *o
+	c.RefreshReplayEnabled = nil
+	c.SkipIssuerValidation = nil
+	// An empty list or map is no setting, as the field compare below treats it.
+	if len(c.Scopes) == 0 {
+		c.Scopes = nil
+	}
+	if len(c.ExtraParams) == 0 {
+		c.ExtraParams = nil
+	}
+	return reflect.ValueOf(c).IsZero()
+}
+
 func OAuthConfigChanged(old, new *OAuthConfig) bool {
 	// Both nil - no change
 	if old == nil && new == nil {
 		return false
 	}
 
-	// One nil, one not - changed
+	// One nil, one not - changed, unless the present block holds only
+	// policy fields.
 	if (old == nil) != (new == nil) {
-		return true
+		present := old
+		if present == nil {
+			present = new
+		}
+		return !oauthBlockIsPolicyOnly(present)
 	}
 
-	// RefreshReplayEnabled is request policy, not credential identity. Changing
-	// it replaces the connection (ConnectionEquivalent) without clearing a grant.
+	// RefreshReplayEnabled and SkipIssuerValidation are request policy, not
+	// credential identity. Changing them replaces the connection
+	// (ConnectionEquivalent) without clearing a grant. An oauth block that
+	// holds only policy fields is therefore the same identity as no block.
 	// Compare the credential/discovery fields below.
 	if old.ClientID != new.ClientID ||
 		old.ClientSecret != new.ClientSecret ||
@@ -4027,4 +4085,36 @@ func (c *Config) clientFeaturesErrors() []ValidationError {
 		}
 	}
 	return errors
+}
+
+// ApplyDocumentDefaultTrueBools sets the top-level plain bools that default to
+// true (enable_prompts, enable_skills) on cfg to what decoding the first JSON
+// value of raw, a submitted whole configuration document, over DefaultConfig
+// gives: the same answer a config file holding that object loads to. A missing
+// key and a JSON null keep the default (true); keys match case-insensitively
+// and the last duplicate wins, exactly as encoding/json decodes them; a nested
+// object's key of the same name is not the top-level setting. (The server
+// edition's file loader can answer differently for a document that also holds
+// a removed server_edition key, because it drops that key and re-encodes the
+// map; the apply handler refuses such a document before calling this.) It never fails
+// a request: when the first value is not an object, or cannot be decoded into
+// the two fields, cfg is left exactly as the caller's own decode set it.
+func ApplyDocumentDefaultTrueBools(raw []byte, cfg *Config) {
+	if cfg == nil {
+		return
+	}
+	trimmed := bytes.TrimLeft(raw, " \t\r\n")
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return
+	}
+	defaults := DefaultConfig()
+	v := struct {
+		EnablePrompts bool `json:"enable_prompts"`
+		EnableSkills  bool `json:"enable_skills"`
+	}{EnablePrompts: defaults.EnablePrompts, EnableSkills: defaults.EnableSkills}
+	if err := json.NewDecoder(bytes.NewReader(trimmed)).Decode(&v); err != nil {
+		return
+	}
+	cfg.EnablePrompts = v.EnablePrompts
+	cfg.EnableSkills = v.EnableSkills
 }
