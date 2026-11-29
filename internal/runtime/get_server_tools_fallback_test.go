@@ -117,3 +117,30 @@ func TestGetServerTools_EmptyStateViewAndIndexReturnsEmpty(t *testing.T) {
 		t.Fatalf("expected empty result for a server with no tools, got %d: %#v", len(tools), tools)
 	}
 }
+
+// Spec 137 PR-1: the StateView renderer hands the captured listing extras to
+// the REST layer under "listing", which fills them for administrators only.
+// A tool without extras carries no "listing" key at all.
+func TestGetServerTools_CarriesListingExtras(t *testing.T) {
+	rt := newTestRuntime(t)
+	const server = "srv"
+	extras := &config.ToolListingExtras{Title: "Create issue", DeferLoading: true}
+	seedStateViewServer(t, rt, server, true, []stateview.ToolInfo{
+		{Name: "with_extras", Listing: extras},
+		{Name: "plain"},
+	})
+	tools, err := rt.GetServerTools(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]map[string]interface{}{}
+	for _, tm := range tools {
+		byName[tm["name"].(string)] = tm
+	}
+	if got, _ := byName["with_extras"]["listing"].(*config.ToolListingExtras); got != extras {
+		t.Fatalf("listing = %#v, want the StateView extras", byName["with_extras"]["listing"])
+	}
+	if _, ok := byName["plain"]["listing"]; ok {
+		t.Fatal("a tool without extras must not carry a listing key")
+	}
+}
