@@ -47,19 +47,15 @@ import (
 // before it reaches a surface (FR-027).
 var ErrRetired = errors.New("upstream instance retired (removed, replaced or quarantined)")
 
-// ErrNotSent is joined to ErrRetired when the gate refused an operation
-// before any of it reached the network: a request refused by a gated
-// transport, or a dial refused or cancelled by retirement. A write or read
-// interrupted by retirement mid-flight never carries it, since part of the
-// request may already be out.
+// ErrNotSent is joined to ErrRetired when a gated transport refused a request
+// before handing it on, so none of it reached the network. Dial, write and
+// read errors never carry it: an HTTP client may dial again for a retry of a
+// request whose first attempt already reached the server.
 var ErrNotSent = errors.New("refused before anything was sent")
 
-// retiredNotSent is ErrRetired for an operation refused before it sent anything.
-func retiredNotSent(cause error) error {
-	if cause == nil {
-		return fmt.Errorf("%w (%w)", ErrRetired, ErrNotSent)
-	}
-	return fmt.Errorf("%w (%w): %w", ErrRetired, ErrNotSent, cause)
+// retiredNotSent is ErrRetired for a request refused before it was handed on.
+func retiredNotSent() error {
+	return fmt.Errorf("%w (%w)", ErrRetired, ErrNotSent)
 }
 
 // retireWarnAfter is the Retire duration above which a warning is logged
@@ -188,9 +184,6 @@ func (g *Gate) DialContext(next DialFunc) DialFunc {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		release, err := g.Admit(ctx)
 		if err != nil {
-			if errors.Is(err, ErrRetired) {
-				return nil, retiredNotSent(nil)
-			}
 			return nil, err
 		}
 		defer release()
@@ -202,7 +195,7 @@ func (g *Gate) DialContext(next DialFunc) DialFunc {
 		cancel()
 		if err != nil {
 			if g.retired.Load() {
-				return nil, retiredNotSent(err)
+				return nil, fmt.Errorf("%w: %w", ErrRetired, err)
 			}
 			return nil, err
 		}

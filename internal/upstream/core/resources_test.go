@@ -436,6 +436,12 @@ func TestClient_SkillsAnnouncedLatch(t *testing.T) {
 		if hookErr != nil {
 			require.ErrorIs(t, err, hookErr)
 			assert.True(t, c.capsUnknown.Load(), "the unrecorded session is not published")
+			// The next handshake no longer announces skills, but the write
+			// is still owed: it is retried, and the handshake fails again.
+			err = c.ReinitializeSession(context.Background())
+			require.ErrorIs(t, err, hookErr)
+			assert.EqualValues(t, 2, calls.Load())
+			hookErr = nil // the store recovers
 		} else {
 			require.NoError(t, err)
 		}

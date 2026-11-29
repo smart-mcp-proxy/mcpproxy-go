@@ -229,6 +229,10 @@ type Client struct {
 	// even if a later session drops the extension, whatever the persisted
 	// marker says.
 	skillsSeen atomic.Bool
+	// skillsUndurable is set while a handshake announced skills but the
+	// marker could not be written: every later handshake retries the write,
+	// whatever it announces, and fails until it succeeds.
+	skillsUndurable atomic.Bool
 
 	// gate is the instance's retirement barrier (Spec 116 PR4, FR-022). It is
 	// created with the client and shared by every transport, OAuth helper and
@@ -1232,10 +1236,11 @@ func (c *Client) SetOnSkillsAnnouncedHook(hook func(serverName string) error) {
 // session is not published until the history is durable, so a restart can
 // never forget it (the next connect retries the write).
 func (c *Client) latchSkillsAnnounced(info *mcp.InitializeResult, hook func(string) error) error {
-	if info == nil {
-		return nil
+	announced := false
+	if info != nil {
+		_, announced = info.Capabilities.Extensions[skills.ExtensionKey]
 	}
-	if _, ok := info.Capabilities.Extensions[skills.ExtensionKey]; !ok {
+	if !announced && !c.skillsUndurable.Load() {
 		return nil
 	}
 	c.skillsSeen.Store(true)
@@ -1243,10 +1248,12 @@ func (c *Client) latchSkillsAnnounced(info *mcp.InitializeResult, hook func(stri
 		return nil
 	}
 	if err := hook(c.config.Name); err != nil {
+		c.skillsUndurable.Store(true)
 		c.logger.Error("could not record that the server announced skills; the handshake is refused until it can be",
 			zap.String("server", c.config.Name), zap.Error(err))
 		return fmt.Errorf("recording that the server announced skills: %w", err)
 	}
+	c.skillsUndurable.Store(false)
 	return nil
 }
 
