@@ -824,6 +824,14 @@ func maskPlacementClauses(t string) string {
 		if len(items) == 0 {
 			continue
 		}
+		// a verb inside a parsed clause ("a copy of …") is part of it: never
+		// parse the clause again from there, whether it is edited or not, so
+		// the pass stays linear however many ";" continuations it chains
+		clauseEnd := items[len(items)-1].end
+		if items[len(items)-1].destEnd > clauseEnd {
+			clauseEnd = items[len(items)-1].destEnd
+		}
+		edited = max(edited, clauseEnd)
 		s := -1
 		for i, it := range items {
 			if !it.meta {
@@ -839,7 +847,6 @@ func maskPlacementClauses(t string) string {
 			for i := l[0]; i < l[1]; i++ {
 				b[i] = '#'
 			}
-			edited = items[len(items)-1].end
 			continue
 		}
 		// the destination of the first secret item: its own, else the next
@@ -898,7 +905,7 @@ func maskPlacementClauses(t string) string {
 		b := edit()
 		blank(b, l[1], packEnd)
 		copy(b[l[1]:], packed)
-		edited = packEnd
+		edited = max(edited, packEnd)
 	}
 	for _, l := range invertedLeadRe.FindAllStringIndex(t, -1) {
 		if l[0] < edited {
@@ -1164,6 +1171,11 @@ var indefiniteArticles = map[string]bool{"a": true, "an": true}
 // ("either its size or its owner") does not join them.
 func ofEither(words []string, pair string) bool {
 	for i := len(words) - 1; i > 0; i-- {
+		if itemUnitWords[words[i]] || unitTailWords[words[i]] {
+			// a unit closed the phrase: "the size of both files in bytes
+			// and their contents" adds a further item
+			return false
+		}
 		if words[i] == "and" || words[i] == "or" {
 			// the pair already joined its two alternatives: a further
 			// conjunction ("of both keys and tokens and its contents")
