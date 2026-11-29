@@ -22,11 +22,12 @@ No new persistent buckets. In-memory state lives in `MCPProxyServer`; one new ac
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `exact` | `map[server]set[originalURI]` | Registered exact resources. |
-| `complete` | `set[server]` | Servers whose resource listing was whole (an extra result item need not be listed). |
-| `templates` | `map[server]map[upstreamPattern]URITemplate` | Published templates (both listings whole and from one session). |
-| `prefixedTemplates` | `set[namespacedPattern]` | The same, as listed; a list entry must be one of them. |
-| `templateStamp` | `map[server]ResourceStamp` | Client, connection epoch and session generation the templates were listed from; templates offer nothing once the server is on another. |
+| `exact` | `map[server]set[originalURI]` | Registered exact resources. A server contributes anything only when both of its listings are whole and from one stamp. |
+| `complete` | `set[server]` | Those servers (an extra result item need not be listed). |
+| `templates` | `map[server]map[upstreamPattern]URITemplate` | Published templates. |
+| `prefixedTemplates` | `map[namespacedPattern]server` | The same, as listed, with the owner. |
+| `entries` / `templateEntries` | `map[namespacedAddress]Resource` / `map[namespacedPattern]ResourceTemplate` | The generation's own list entries; a list result is answered with these. |
+| `stamp` | `map[server]ResourceStamp` | Client, connection epoch and session generation the listings were read from; nothing is offered once the server is on another, and a read that finds it so asks for a rebuild. |
 | `withheld` | `map[server]set[originalURI]` | Dropped by the metadata scan; any read of one of these is refused. |
 | `withheldTemplates` | `map[server][]URITemplate` | Templates dropped by the scan; any address one matches is refused. |
 | `fingerprint` | string | PR-2: hash of the sorted proxied set, to notify only on change. |
