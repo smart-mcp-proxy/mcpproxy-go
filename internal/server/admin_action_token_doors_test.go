@@ -176,9 +176,15 @@ func TestAdminActionDoors_RESTTokenDoors(t *testing.T) {
 	require.Equal(t, "local", lines[0]["origin"])
 	require.Equal(t, "api", lines[0]["source"])
 	require.Equal(t, "cli", lines[0]["client"].(map[string]interface{})["surface"], "the CLI client header classifies the surface")
-	ch := lines[0]["changes"].([]interface{})[0].(map[string]interface{})
+	var ch map[string]interface{}
+	for _, c := range lines[0]["changes"].([]interface{}) {
+		if m := c.(map[string]interface{}); m["field"] == "/token_prefix" {
+			ch = m
+		}
+	}
+	require.NotNil(t, ch, "the rotation names /token_prefix")
 	require.Equal(t, "/token_prefix", ch["field"])
-	createdPrefix := l["changes"].([]interface{})[0].(map[string]interface{})["after"]
+	var createdPrefix interface{}
 	for _, c := range l["changes"].([]interface{}) {
 		if m := c.(map[string]interface{}); m["field"] == "/token_prefix" {
 			createdPrefix = m["after"]

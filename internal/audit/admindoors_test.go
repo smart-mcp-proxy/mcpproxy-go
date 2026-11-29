@@ -234,6 +234,11 @@ func TestAdminDoorRegistry_FollowOnEffectsAccounted(t *testing.T) {
 				}
 			}
 		}
+		// Round 34: a server added in quarantine under trust_mode scan is
+		// released by its first clean admission scan.
+		if set["server.add"] && !set["server.unquarantine"] {
+			t.Errorf("%s adds servers but accounts for no admission server.unquarantine", door)
+		}
 		// Any discovery pass emits servers.changed when it completes, whose
 		// listener runs RefreshPrompts.
 		if set["tool.hold"] && !set["prompt.hold"] {
@@ -247,7 +252,7 @@ func TestAdminDoorRegistry_FollowOnEffectsAccounted(t *testing.T) {
 		}
 	}
 	for _, door := range []string{"CLI mcpproxy", "CLI mcpproxy serve"} {
-		for _, startup := range []string{"scanner.enable", "server.quarantine"} {
+		for _, startup := range []string{"scanner.enable", "server.quarantine", "tool.approve", "server.baseline_set", "prompt.hold", "skill.hold"} {
 			if !acts[door][startup] {
 				t.Errorf("%s does not account for the startup %s", door, startup)
 			}

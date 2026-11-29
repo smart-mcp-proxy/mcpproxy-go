@@ -94,7 +94,13 @@ func TestAdminAudit_TokenLifecycle(t *testing.T) {
 	require.Equal(t, audit.ActionTokenRotate, recs[0].Action)
 	rl := lineOf(t, recs[0])
 	require.Equal(t, ref, rl["target"].(map[string]interface{})["ref"])
-	ch := rl["changes"].([]interface{})[0].(map[string]interface{})
+	var ch map[string]interface{}
+	for _, c := range rl["changes"].([]interface{}) {
+		if m := c.(map[string]interface{}); m["field"] == "/token_prefix" {
+			ch = m
+		}
+	}
+	require.NotNil(t, ch, "the rotation names /token_prefix")
 	require.Equal(t, "/token_prefix", ch["field"])
 	require.Equal(t, res.View.TokenPrefix, ch["before"])
 	require.Equal(t, rot.View.TokenPrefix, ch["after"])
@@ -331,4 +337,40 @@ func TestAdminAudit_RevokeLinesWithEveryEventQueueSaturated(t *testing.T) {
 		require.NoError(t, err)
 		_ = rec.take()
 	}
+}
+
+// Round 34: FR-015 names every persisted field a lifecycle change set — the
+// issuer on create, rotated_at on rotation, revoked_at on revoke.
+func TestAdminAudit_LifecycleFieldsNamed(t *testing.T) {
+	ctx := context.Background()
+	h, rec := newAuditedCredHarness(t)
+	a := Actor{Kind: "api_key", Surface: profile.SurfaceCLI}
+	fields := func(r AdminRecord) map[string]map[string]interface{} {
+		out := map[string]map[string]interface{}{}
+		for _, c := range lineOf(t, r)["changes"].([]interface{}) {
+			m := c.(map[string]interface{})
+			out[m["field"].(string)] = m
+		}
+		return out
+	}
+	_, err := h.cs.IssueToken(ctx, a, restTokenReq("life"))
+	require.NoError(t, err)
+	stored, _ := h.sm.GetAgentTokenByName("life")
+	created := fields(rec.take()[0])
+	if stored.Issuer != nil {
+		require.Equal(t, "value", created["/issuer"]["withheld"], "the issuer is named, its value withheld")
+	}
+	_, err = h.cs.Regenerate(ctx, a, "life")
+	require.NoError(t, err)
+	stored, _ = h.sm.GetAgentTokenByName("life")
+	require.NotNil(t, stored.RotatedAt)
+	rotated := fields(rec.take()[0])
+	require.Equal(t, stored.RotatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z"), rotated["/rotated_at"]["after"])
+	_, err = h.cs.Revoke(ctx, a, CredentialRef{Token: "life"}, true)
+	require.NoError(t, err)
+	stored, _ = h.sm.GetAgentTokenByName("life")
+	require.NotNil(t, stored.RevokedAt)
+	revoked := fields(rec.take()[0])
+	require.Equal(t, stored.RevokedAt.UTC().Format("2006-01-02T15:04:05.000000000Z"), revoked["/revoked_at"]["after"])
+	require.NotContains(t, revoked["/revoked_at"], "before")
 }

@@ -755,3 +755,67 @@ func TestOpenTail_FileRenamedAwayIsRecreated(t *testing.T) {
 		t.Fatalf("a new file is clean and readable: torn=%v readable=%v", torn, readable)
 	}
 }
+
+// growingTail reports a size that moves between calls, as a file being
+// appended to while it is checked.
+type growingTail struct {
+	data  []byte
+	stats int
+}
+
+func (g *growingTail) Size() (int64, error) {
+	g.stats++
+	if g.stats == 2 {
+		// An append lands between the first Stat and the read.
+		g.data = append(g.data, []byte(`{"seq":"torn`)...)
+	}
+	return int64(len(g.data)), nil
+}
+
+func (g *growingTail) ReadAt(p []byte, off int64) (int, error) {
+	return copy(p, g.data[off:]), nil
+}
+
+// Round 34: a tail that grows between Stat and ReadAt is not read as the
+// old newline; the check re-reads until the size holds.
+func TestTailCheck_AppendDuringTheCheckIsSeen(t *testing.T) {
+	g := &growingTail{data: []byte("{\"seq\":0}\n")}
+	torn, err := tailOf(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !torn {
+		t.Fatal("an append during the check is seen as a torn tail")
+	}
+}
+
+// Round 34: a repair that fails at open installs the held-handle retry
+// (heldRepair), and the first Write repairs through it.
+func TestNewFileSink_FailedOpenRepairInstallsTheHeldRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	if err := os.WriteFile(path, []byte(`{"seq":"torn`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repairAtOpen = func(*os.File) error { return errors.New("disk full") }
+	defer func() { repairAtOpen = writeNewline }()
+	sink, err := NewFileSink(path, 10, 1, 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	ws := sink.(*writerSink)
+	if !ws.torn || ws.openRepair == nil || ws.closeRepair == nil {
+		t.Fatalf("a failed open repair installs the held retry: torn=%v repair=%v", ws.torn, ws.openRepair != nil)
+	}
+	if err := sink.Write([]byte(`{"seq":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if ws.openRepair != nil || ws.closeRepair != nil || ws.torn {
+		t.Fatal("the retry ran and was cleared")
+	}
+	raw, _ := os.ReadFile(path)
+	recs := assertWellDelimited(t, raw)
+	if len(recs) != 1 || recs[0] != `{"seq":1}` {
+		t.Fatalf("want the record on its own line, got %q", raw)
+	}
+}

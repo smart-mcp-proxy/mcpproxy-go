@@ -95,6 +95,8 @@ var maxDepth = map[string]int{"env": 2, "headers": 2, "oauth": 2, "rate_limit": 
 var knownFieldRoots = map[string]bool{
 	// agent-token record fields (token.create)
 	"allowed_servers": true, "permissions": true, "profile_pin": true, "purpose": true, "rate_limit": true, "guard_bound": true,
+	// who issued the credential (an actor record: withheld as a value)
+	"issuer": true,
 	// upstream server fields (PR-1b and PR-3 extend this list)
 	"url": true, "command": true, "args": true, "working_dir": true, "protocol": true, "quarantined": true,
 }
@@ -253,9 +255,12 @@ var literalFields = map[string]literalKind{
 	"token_prefix":         kindTokenPrefix,
 	"pending_token_prefix": kindTokenPrefix,
 	"expires_at":           kindTimestamp,
-	"logins":               kindCount,
-	"guard_bound":          kindBool,
-	"revoked":              kindBool,
+	// Lifecycle stamps the store sets (Spec 115; round 34).
+	"rotated_at":  kindTimestamp,
+	"revoked_at":  kindTimestamp,
+	"logins":      kindCount,
+	"guard_bound": kindBool,
+	"revoked":     kindBool,
 	// Bounded integers, keyed by their full path (segments joined by '/').
 	"rate_limit/per_minute": kindRateLimit,
 	"rate_limit/burst":      kindRateLimit,

@@ -844,6 +844,9 @@ func (s *CredentialsService) IssueToken(ctx context.Context, a Actor, req IssueT
 		if committed.Purpose != "" {
 			changes = append(changes, audit.Withheld(audit.Path("purpose"), audit.WithheldValue))
 		}
+		if committed.Issuer != nil {
+			changes = append(changes, audit.Withheld(audit.Path("issuer"), audit.WithheldValue))
+		}
 		if rl := committed.RateLimit; rl != nil {
 			changes = append(changes, audit.Literal(audit.Path("rate_limit", "per_minute"), nil, audit.RateLimitValue(rl.PerMinute)))
 			if rl.Burst > 0 {
@@ -1195,11 +1198,14 @@ func (s *CredentialsService) Revoke(ctx context.Context, a Actor, ref Credential
 	// nothing changed here and no line is written. The revoked key's display
 	// prefix is `before`.
 	if prior != nil && !prior.Revoked {
-		s.recordTokenEffect(&out, audit.ActionTokenRevoke, after,
-			[]audit.Change{
-				audit.Literal(audit.FieldTokenPrefix, audit.TokenPrefix(after.TokenPrefix), nil),
-				audit.Literal(audit.Path("revoked"), audit.Bool(false), audit.Bool(true)),
-			}, revokedAt)
+		revChanges := []audit.Change{
+			audit.Literal(audit.FieldTokenPrefix, audit.TokenPrefix(after.TokenPrefix), nil),
+			audit.Literal(audit.Path("revoked"), audit.Bool(false), audit.Bool(true)),
+		}
+		if after.RevokedAt != nil {
+			revChanges = append(revChanges, audit.Literal(audit.Path("revoked_at"), nil, audit.Timestamp(*after.RevokedAt)))
+		}
+		s.recordTokenEffect(&out, audit.ActionTokenRevoke, after, revChanges, revokedAt)
 	}
 	s.announce(view, profile.ChangeRevoke)
 	if s.clients != nil && s.clients.notifier != nil {
@@ -1272,8 +1278,15 @@ func (s *CredentialsService) Regenerate(ctx context.Context, a Actor, name strin
 	if oldPrefix != "" {
 		oldP = audit.TokenPrefix(oldPrefix)
 	}
-	s.recordTokenEffect(&out, audit.ActionTokenRotate, after,
-		[]audit.Change{audit.Literal(audit.FieldTokenPrefix, oldP, audit.TokenPrefix(after.TokenPrefix))}, rotatedAt)
+	rotChanges := []audit.Change{audit.Literal(audit.FieldTokenPrefix, oldP, audit.TokenPrefix(after.TokenPrefix))}
+	if after.RotatedAt != nil {
+		var prev audit.LiteralValue
+		if before != nil && before.RotatedAt != nil {
+			prev = audit.Timestamp(*before.RotatedAt)
+		}
+		rotChanges = append(rotChanges, audit.Literal(audit.Path("rotated_at"), prev, audit.Timestamp(*after.RotatedAt)))
+	}
+	s.recordTokenEffect(&out, audit.ActionTokenRotate, after, rotChanges, rotatedAt)
 	s.announce(view, profile.ChangeRotate)
 	return &RegenerateResult{View: view, Secret: secret}, nil
 }

@@ -438,19 +438,56 @@ var recheckTail = tailIsTorn
 
 // tailIsTorn reports whether the file f holds is non-empty and does not end in
 // a newline.
-func tailIsTorn(f *os.File) (bool, error) {
-	st, err := f.Stat()
+func tailIsTorn(f *os.File) (bool, error) { return tailOf(fileTail{f}) }
+
+// tailReader is the part of a file the tail check reads.
+type tailReader interface {
+	Size() (int64, error)
+	ReadAt(p []byte, off int64) (int, error)
+}
+
+type fileTail struct{ f *os.File }
+
+func (t fileTail) Size() (int64, error) {
+	st, err := t.f.Stat()
 	if err != nil {
-		return false, err
+		return 0, err
 	}
-	if st.Size() == 0 {
-		return false, nil
+	return st.Size(), nil
+}
+
+func (t fileTail) ReadAt(p []byte, off int64) (int, error) { return t.f.ReadAt(p, off) }
+
+// maxTailReads bounds how often the tail check re-reads a file whose size
+// moved while it was read.
+const maxTailReads = 3
+
+// tailOf reads the last byte and checks the size did not move while it did
+// (round 34: an append landing between Stat and ReadAt would otherwise be
+// read as the old newline). A size that keeps moving reads as torn, so the
+// caller repairs it.
+func tailOf(t tailReader) (bool, error) {
+	for i := 0; i < maxTailReads; i++ {
+		size, err := t.Size()
+		if err != nil {
+			return false, err
+		}
+		if size == 0 {
+			return false, nil
+		}
+		last := make([]byte, 1)
+		if _, err := t.ReadAt(last, size-1); err != nil {
+			return false, err
+		}
+		after, err := t.Size()
+		if err != nil {
+			return false, err
+		}
+		if after == size {
+			return last[0] != '\n', nil
+		}
 	}
-	last := make([]byte, 1)
-	if _, err := f.ReadAt(last, st.Size()-1); err != nil {
-		return false, err
-	}
-	return last[0] != '\n', nil
+	return true, nil
 }
 
 func probeWritable(path string) error {
