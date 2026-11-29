@@ -34,7 +34,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 ## Wire behaviour
 
 - stdin: one JSON-RPC message per line (`\n` or `\r\n`), ≤32 MiB; blank or whitespace-only lines are ignored.
-- stdout: one compact JSON-RPC message per line, `\n`-terminated; nothing else. A frame containing the credential is withheld (replaced by the fixed error), never rewritten. A forced shutdown or a broken stdout may leave the last frame truncated.
+- stdout: one compact JSON-RPC message per line, `\n`-terminated; nothing else. A frame containing the credential is never rewritten: a response is replaced by the withheld error, a notification is dropped, a server request is answered toward the core with the withheld error and not written. A forced shutdown or a broken stdout may leave the last frame truncated.
 - No redirect is followed. Probes by candidate kind: IPC and discovered TCP (`listen`) candidates are probed with `GET /ready` (no credential, 200 = ready); explicit targets (`--url`, http(s) `MCPPROXY_TRAY_ENDPOINT`), loopback or not, are not probed. Discovered TCP carries no credential; the API key is never read. Plain `http` and IPC never use a proxy. Server→client request ids (and core cancellations naming them) are rewritten to `mcpproxy-stdio-s<gen>-<n>` on stdout and restored on the reply; their progress tokens are rewritten to `mcpproxy-stdio-p<gen>-<n>` and restored on the client's progress notifications, which are dropped for an expired or unknown token (FR-001, FR-009). The credential is redacted from every frame and stderr line (FR-005). `server/discover` is answered by the bridge with `-32601`.
 - HTTP: `POST <endpoint>` per client message with `Accept: application/json, text/event-stream`, `Content-Type: application/json`, `X-API-Key` (if any), `User-Agent: mcpproxy-stdio/<version>`; after `initialize` also `Mcp-Session-Id`, `MCP-Protocol-Version` and `X-MCPProxy-Instance` (when the core sent one, FR-009c); `GET <endpoint>` (standalone stream, `Accept: text/event-stream`, never `Last-Event-ID`) and `DELETE <endpoint>` at shutdown carry the same session headers.
 
@@ -42,6 +42,10 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 
 | Case | code | message |
 |---|---|---|
+| the core selected an unsupported protocol version (exit 1) | -32603 | `mcpproxy stdio: the core selected an unsupported protocol version` |
+| scoped credential, `initialize` answer without `X-MCPProxy-Instance` (exit 1) | -32603 | `mcpproxy stdio: this MCPProxy cannot enforce a scoped credential; upgrade it` |
+| server request with a progress token over 1 KiB (sent to the core) | -32602 | `progress token too large` |
+| client request id starting with `mcpproxy-stdio-` | -32600 | `mcpproxy stdio: request ids starting with mcpproxy-stdio- are reserved` |
 | no core within `--wait` | -32603 | `MCPProxy is not running (waited <d>). Open the MCPProxy app or run 'mcpproxy serve'.` |
 | status-only 3xx/4xx (not 404/408) from a trusted core, or a non-2xx to the first `initialize` without a matching JSON-RPC error (a matching error is relayed, then exit 1) | -32603 | `MCPProxy refused the request (HTTP <status>): <core text, ≤1 KiB; `(refusal text withheld)` when it contains the credential or a backslash>` |
 | the second send after a successful re-open is undelivered too (dial failure, peer/instance check before any byte was written, or a 404 from a trusted core) | -32603 | `MCPProxy restarted while the request was being sent; it was not delivered.` |
