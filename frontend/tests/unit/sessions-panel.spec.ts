@@ -306,6 +306,52 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     expect(rows[1].find('[data-test="ws-ownerless"]').exists()).toBe(false)
   })
 
+  it('the "No single owner" tag does not claim more than the log established', async () => {
+    // The flag is also set when a row names no credential or user at all.
+    list.rows = [{ ...WS_FAILED, ownerless: true }]
+    const { wrapper } = await mountPanel()
+    const title = wrapper.get('[data-test="ws-ownerless"]').attributes('title')!
+    expect(title).toContain('do not all name one credential')
+    expect(title).not.toContain('rows of more than one credential share')
+  })
+
+  it('the Tool calls link of a "No single owner" session is not narrowed by the token filter', async () => {
+    // Its count is of every credential's calls: the token filter of the page
+    // would hide the calls of the others in the Tool calls view.
+    list.rows = [{ ...WS_FAILED, ownerless: true }, { ...WS_FAILED, id: 'ws-owned' }]
+    const { wrapper } = await mountPanel('/activity?view=sessions&token=nightly-bot&client=cursor')
+    const query = (selector: string) => new URL(wrapper.get(selector).attributes('href')!, 'http://x').searchParams
+    for (const selector of [`[data-test="ws-calls-link-${WS_FAILED.id}"]`, `[data-test="ws-narrow-calls-link-${WS_FAILED.id}"]`]) {
+      expect(query(selector).has('token')).toBe(false)
+      expect(query(selector).get('client')).toBe('cursor')
+      expect(query(selector).get('session')).toBe(WS_FAILED.id)
+    }
+    expect(query('[data-test="ws-calls-link-ws-owned"]').get('token')).toBe('nightly-bot')
+  })
+
+  it('two runs of one token have links a screen reader can tell apart', async () => {
+    list.rows = [
+      { ...WS_FAILED, id: 'ws-night-1', run_name: undefined, started_at: '2026-11-25T22:00:00.000Z' },
+      { ...WS_FAILED, id: 'ws-night-2', run_name: undefined, started_at: '2026-11-26T22:00:00.000Z' },
+    ]
+    const { wrapper } = await mountPanel()
+    for (const prefix of ['ws-open-', 'ws-calls-link-', 'ws-narrow-calls-link-']) {
+      const first = wrapper.get(`[data-test="${prefix}ws-night-1"]`).attributes('aria-label')!
+      const second = wrapper.get(`[data-test="${prefix}ws-night-2"]`).attributes('aria-label')!
+      expect(first).toContain('nightly-bot')
+      expect(first).toContain(formatDateTime('2026-11-25T22:00:00.000Z'))
+      expect(first).not.toBe(second)
+    }
+  })
+
+  it('the note under the list names every kind of session whose counts cover surviving rows only', async () => {
+    const { wrapper } = await mountPanel()
+    const note = wrapper.get('[data-test="work-sessions-note"]').text()
+    expect(note).toContain('Rebuilt from rows')
+    expect(note).toContain('resumed after it had left this list')
+    expect(note).toContain('recorded before the upgrade')
+  })
+
   it('a client name with no known client behind it is marked as reported', async () => {
     list.rows = [{ ...WS_OK, client_name: 'Cursor' }, WS_OK]
     const { wrapper } = await mountPanel()

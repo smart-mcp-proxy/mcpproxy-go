@@ -606,10 +606,15 @@ describe('Session timeline (Spec 124 FR-062)', () => {
 
     // Collapsing and opening again does not ask twice.
     const calls = api.getWorkSessionTimeline.mock.calls.length
+    expect(wrapper.get('[data-test="timeline-cli"]').text()).toContain('--include-bodies')
     await wrapper.get('[data-test="timeline-expand-14"]').trigger('click')
+    // With every detail closed the command prints no bodies either.
+    expect(wrapper.find('[data-test="timeline-detail-14"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="timeline-cli"]').text()).not.toContain('--include-bodies')
     await wrapper.get('[data-test="timeline-expand-14"]').trigger('click')
     await flushPromises()
     expect(api.getWorkSessionTimeline.mock.calls.length).toBe(calls)
+    expect(wrapper.get('[data-test="timeline-cli"]').text()).toContain('--include-bodies')
   })
 
   it('says when retention removed the bodies, and asks for nothing', async () => {
@@ -965,6 +970,63 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(api.getWorkSessionTimeline).toHaveBeenLastCalledWith(WS_FAILED.id, { at: 'first_failure', before: 20, after: 20 })
     expect(wrapper.findAll('[data-test="timeline-row"][data-position="true"]').map(r => r.attributes('data-index'))).toEqual(['12'])
     expect(wrapper.get('[data-test="timeline-failure-label"]').text()).toBe('failure 1 of 5')
+  })
+
+  it('a call shed by a limit keeps its recorded result: it is not printed as a policy block', async () => {
+    // Storage counts a shed call with the policy blocks; its status is "rejected".
+    const page = timelinePage()
+    const rows = structuredClone(page.rows) as any[]
+    rows[5] = {
+      index: 15, kind: 'call', at: '2026-11-26T22:40:01.000Z', failed: true, policy_block: true,
+      activity: { ...rows[5].activity, type: 'tool_call', status: 'rejected' },
+    }
+    door.page = { ...page, rows }
+    const { wrapper } = await mountTimeline()
+    expect(rowAt(wrapper, 15).get('[data-test="timeline-result-narrow"]').text()).toBe('Rejected')
+    // Still a call MCPProxy refused: the same amber row.
+    expect(rowAt(wrapper, 15).classes()).toContain('timeline-row-blocked')
+  })
+
+  it('Retry says that it is reading, and a second press asks for nothing', async () => {
+    door.fail = Object.assign(new Error('The core did not answer'), { status: 502 })
+    const { wrapper, api } = await mountTimeline()
+    expect(wrapper.get('[data-test="timeline-error"]').text()).toContain('The core did not answer')
+    door.fail = null
+    let release: (page: unknown) => void = () => {}
+    api.getWorkSessionTimeline.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    const calls = api.getWorkSessionTimeline.mock.calls.length
+    const retry = wrapper.get('[data-test="timeline-retry"]')
+    await retry.trigger('click')
+    expect(api.getWorkSessionTimeline.mock.calls.length).toBe(calls + 1)
+    // Not disabled, which would drop the focus; it says it is busy instead.
+    expect((retry.element as HTMLButtonElement).disabled).toBe(false)
+    expect(retry.attributes('aria-disabled')).toBe('true')
+    expect(wrapper.get('[data-test="timeline-error"]').find('.loading').exists()).toBe(true)
+    await retry.trigger('click')
+    expect(api.getWorkSessionTimeline.mock.calls.length).toBe(calls + 1)
+    // The answer of the one request is the page shown.
+    release(timelinePage())
+    await flushPromises()
+    expect(wrapper.find('[data-test="timeline-error"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-test="timeline-row"]')).toHaveLength(7)
+  })
+
+  it('announces the new range when more rows were loaded, and only then', async () => {
+    const { wrapper } = await mountTimeline()
+    const announced = () => wrapper.get('[data-test="timeline-range-announce"]')
+    expect(announced().attributes('role')).toBe('status')
+    expect(announced().text()).toBe('')
+    const wider = timelinePage()
+    wider.rows = [{ index: 2, kind: 'call', at: '2026-11-26T22:05:00.000Z', activity: wider.rows[1].activity }, ...wider.rows] as any
+    door.page = wider
+    await wrapper.get('[data-test="timeline-load-earlier"]').trigger('click')
+    await flushPromises()
+    expect(announced().text()).toBe('Now showing rows 3–17 of 17')
+    // A step to another failure is announced by its own label.
+    door.page = timelinePage({ failure_index: 3 })
+    await wrapper.get('[data-test="timeline-next-failure"]').trigger('click')
+    await flushPromises()
+    expect(announced().text()).toBe('')
   })
 
   it('never sends a malformed position to the door', async () => {

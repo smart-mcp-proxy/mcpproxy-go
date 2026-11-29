@@ -162,10 +162,10 @@
                        The count stays the FR-065 link to the session's calls. -->
                   <div class="sm:hidden text-xs flex flex-wrap items-center gap-x-3" data-test="ws-counts-narrow">
                     <router-link
-                      :to="callsLink(ws.id)"
+                      :to="callsLink(ws)"
                       @click="onCallsClick($event, ws.id)"
                       class="link inline-flex min-h-11 items-center whitespace-nowrap"
-                      :aria-label="`${ws.attempts} calls: open the Tool calls of session ${sessionName(ws)}`"
+                      :aria-label="`${ws.attempts} calls: open the Tool calls of session ${sessionLabel(ws)}`"
                       :data-test="`ws-narrow-calls-link-${ws.id}`"
                     >{{ ws.attempts }} {{ ws.attempts === 1 ? 'call' : 'calls' }}</router-link>
                     <span class="whitespace-nowrap" data-test="ws-failures-narrow"><span :class="failureClass(ws)">{{ ws.failures }} {{ ws.failures === 1 ? 'failure' : 'failures' }}</span><template v-if="ws.policy_blocks > 0"> · {{ ws.policy_blocks }} blocked</template></span>
@@ -190,7 +190,7 @@
                     <StateTag
                       tone="off"
                       data-test="ws-ownerless"
-                      title="Recorded before every row carried its credential: rows of more than one credential share this session, and its counts are of all of them"
+                      title="Recorded before every row carried its credential: the rows of this session do not all name one credential or user, the token shown is at most one of them, and the counts are of all the rows"
                     >No single owner</StateTag>
                   </div>
                   <!-- The one case where the counts are not lifetime facts. -->
@@ -213,11 +213,11 @@
                      Tool calls view, at every width. -->
                 <td class="hidden sm:table-cell text-right">
                   <router-link
-                    :to="callsLink(ws.id)"
+                    :to="callsLink(ws)"
                     @click="onCallsClick($event, ws.id)"
                     class="link font-mono"
                     :title="`Tool calls of this session`"
-                    :aria-label="`${ws.attempts} calls: open the Tool calls of session ${sessionName(ws)}`"
+                    :aria-label="`${ws.attempts} calls: open the Tool calls of session ${sessionLabel(ws)}`"
                     :data-test="`ws-calls-link-${ws.id}`"
                   ><span data-test="ws-calls">{{ ws.attempts }}</span></router-link>
                 </td>
@@ -250,7 +250,7 @@
                   <router-link
                     :to="timelineLink(ws)"
                     class="btn btn-sm btn-primary whitespace-nowrap max-sm:min-h-11"
-                    :aria-label="`Open the timeline of session ${sessionName(ws)}`"
+                    :aria-label="`Open the timeline of session ${sessionLabel(ws)}`"
                     :data-test="`ws-open-${ws.id}`"
                   >Timeline</router-link>
                 </td>
@@ -285,8 +285,9 @@
 
         <p class="text-xs text-base-content/70 max-w-[68ch]" data-test="work-sessions-note">
           A work session is one agent's run of work: one credential, one client, one project, until it has been idle for 30 minutes.
-          Counts cover the whole session and are not reduced when retention removes rows. A session marked "Rebuilt from rows", or one that
-          resumed after it had left this list, counts only what happened in the rows it still knows of.
+          Counts cover the whole session and are not reduced when retention removes rows. Three kinds of session count only the rows they
+          still know of: one marked "Rebuilt from rows", one that resumed after it had left this list, and one recorded before the upgrade
+          that added this list, which was summarised then from the rows still in the log.
         </p>
       </div>
     </div>
@@ -615,6 +616,10 @@ function clientNote(ws: WorkSession): string {
 function sessionName(ws: WorkSession): string {
   return ws.run_name || sessionTokenName(ws) || (ws.client_id ? clientLabel(ws.client_id) : '') || ws.client_name || ws.surface || ws.id
 }
+/** The name a link carries: two runs of one token differ by when they started. */
+function sessionLabel(ws: WorkSession): string {
+  return `${sessionName(ws)}, started ${formatDateTime(ws.started_at)}`
+}
 
 /** When the first failure happened, if it is not also the last one. */
 function firstFailure(ws: WorkSession): string {
@@ -635,10 +640,13 @@ const isTenant = computed(() => authStore.principalKind === 'tenant')
  * list did not apply is not carried along: the list showed the session without
  * it, and the calls view would apply it and could come up empty.
  */
-function callsLink(id: string): RouteLocationRaw {
+function callsLink(ws: WorkSession): RouteLocationRaw {
   // The profile is the session's latest one, not a fact of each call: the
   // list counts the whole session, so the calls are not narrowed by it.
-  const patch: Record<string, string> = { ...sessionCallsPatch(id), profile: '' }
+  const patch: Record<string, string> = { ...sessionCallsPatch(ws.id), profile: '' }
+  // FR-014: a session with no single owner counts the calls of every
+  // credential in it, and the token filter would hide all but one's.
+  if (ws.ownerless) patch.token = ''
   for (const chip of scopeChips.value) if (notApplied(chip)) patch[chip.name] = ''
   return scopeQuery.linkTo('activity', patch)
 }

@@ -224,9 +224,15 @@ test('two actions from the list to the first failure: "Failed only", then the ro
   await expect(landed).toHaveAttribute('data-failed', 'true')
   await expect(landed).toContainText(`${SERVER}:${FIRST_FAILURE}`)
   await expect(page.locator('[data-test="timeline-failure-label"]')).toHaveText('failure 1 of 2')
+  // Coming back reads the list again: the rows on screen are that answer's,
+  // not the one from before the timeline was opened.
+  const listAnswer = (match: string) => page.waitForResponse((response) => /\/api\/v1\/work-sessions\?/.test(response.url()) && response.url().includes('failed=true') && response.url().includes(match))
+  const returned = listAnswer('sort=last_failure')
   await page.goBack()
   await expect(page).not.toHaveURL(/[?&]ws=/)
   await expect(page).toHaveURL(/[?&]failed=true/)
+  const returnedAnswer = await returned
+  expect(returnedAnswer.status()).toBe(200)
   await expect(row).toBeVisible()
   await expect(page.locator('[data-test="work-sessions-table-wrap"]')).not.toHaveAttribute('aria-busy', 'true')
   // The rows are the door's, in the door's order: each list is compared with
@@ -234,8 +240,7 @@ test('two actions from the list to the first failure: "Failed only", then the ro
   // last, so the two orders put the two runs the other way round.
   const shownIds = () => page.locator('[data-test="work-sessions-row"]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-session')))
   const answerIds = async (response: { json(): Promise<any> }) => ((await response.json()).data.sessions as any[]).map((session) => session.id as string)
-  const listAnswer = (match: string) => page.waitForResponse((response) => /\/api\/v1\/work-sessions\?/.test(response.url()) && response.url().includes('failed=true') && response.url().includes(match))
-  const byFailure = await answerIds(filteredAnswer)
+  const byFailure = await answerIds(returnedAnswer)
   await expect.poll(shownIds).toEqual(byFailure)
   // The two runs were made a moment ago, so they are on the first page of 25
   // in either order unless the instance is recording other failed sessions

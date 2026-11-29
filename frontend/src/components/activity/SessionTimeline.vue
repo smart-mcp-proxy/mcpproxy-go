@@ -55,7 +55,17 @@
           data-test="timeline-open-first-failure"
           @click="goTo(TIMELINE_AT_DEFAULT)"
         >Open at the first failure</button>
-        <button type="button" class="btn btn-sm btn-ghost max-sm:min-h-11" data-test="timeline-retry" @click="load()">Retry</button>
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost gap-2 max-sm:min-h-11"
+          data-test="timeline-retry"
+          :aria-disabled="loading ? 'true' : undefined"
+          :class="{ 'btn-disabled': loading }"
+          @click="retry()"
+        >
+          <span v-if="loading" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+          {{ loading ? 'Retrying' : 'Retry' }}
+        </button>
       </div>
     </div>
 
@@ -148,6 +158,10 @@
             <span v-if="loading" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
             <div class="flex-1"></div>
             <span class="text-xs text-base-content/70" data-test="timeline-range">{{ rangeText }}</span>
+            <!-- "Load earlier/later rows" changes the range and nothing else
+                 that is announced: say it. A step to another failure has the
+                 label above. -->
+            <span class="sr-only" role="status" aria-live="polite" data-test="timeline-range-announce">{{ rangeAnnounced }}</span>
             <!-- An active session grows: read the same page again. -->
             <button
               type="button"
@@ -443,6 +457,9 @@ const loading = ref(false)
 const error = ref('')
 const notFound = ref(false)
 let loadSeq = 0
+/** The range of the page, said to a screen reader after more rows were loaded. */
+const rangeAnnounced = ref('')
+let announceRange = false
 /** Scroll to the positioned row after a load that moved the position. */
 let scrollToPosition = true
 
@@ -454,6 +471,10 @@ async function load(): Promise<void> {
   if (!id) return
   const seq = ++loadSeq
   const asked = { at: at.value, before: before.value, after: after.value }
+  // The request that "load earlier/later rows" started says its range; a
+  // step or a refresh that follows does not inherit that.
+  const announce = announceRange
+  announceRange = false
   loading.value = true
   try {
     const response = await api.getWorkSessionTimeline(id, asked)
@@ -470,6 +491,7 @@ async function load(): Promise<void> {
     shown.value = asked
     error.value = ''
     notFound.value = false
+    rangeAnnounced.value = announce ? `Now showing ${rangeText.value}` : ''
     // Bodies belong to the answer they were read with: the core may have
     // masked a response since. The rows that are open are read again.
     bodiesEpoch++
@@ -481,6 +503,7 @@ async function load(): Promise<void> {
     }
   } catch (err) {
     if (seq !== loadSeq) return
+    rangeAnnounced.value = ''
     page.value = null
     if (statusOf(err) === 404) {
       notFound.value = true
@@ -492,6 +515,13 @@ async function load(): Promise<void> {
   } finally {
     if (seq === loadSeq) loading.value = false
   }
+}
+
+/** Retry reads the same page once: a second press while it is read asks for nothing. */
+function retry(): void {
+  // Not `disabled` while reading: that would take the keyboard focus away.
+  if (loading.value) return
+  void load()
 }
 
 function revealPosition(): void {
@@ -544,10 +574,14 @@ function edgeRowAt(edge: 'first' | 'last'): string | undefined {
 function loadEarlier(): void {
   // Not `disabled` while reading: that would take the keyboard focus away.
   if (loading.value) return
+  announceRange = true
   if (before.value >= TIMELINE_CONTEXT_MAX) {
     // The door's limit: continue from the earliest row shown, looking back.
     const anchor = edgeRowAt('first')
-    if (!anchor) return
+    if (!anchor) {
+      announceRange = false
+      return
+    }
     before.value = TIMELINE_CONTEXT_STEP
     after.value = TIMELINE_CONTEXT_DEFAULT
     goTo(anchor)
@@ -581,9 +615,13 @@ function loadAround(): void {
 function loadLater(): void {
   // Not `disabled` while reading: that would take the keyboard focus away.
   if (loading.value) return
+  announceRange = true
   if (after.value >= TIMELINE_CONTEXT_MAX) {
     const anchor = edgeRowAt('last')
-    if (!anchor) return
+    if (!anchor) {
+      announceRange = false
+      return
+    }
     before.value = TIMELINE_CONTEXT_DEFAULT
     after.value = TIMELINE_CONTEXT_STEP
     goTo(anchor)
@@ -772,7 +810,9 @@ function decisionReason(row: WorkSessionTimelineRow): string {
 
 function resultLabel(row: WorkSessionTimelineRow): string {
   if (row.kind === 'upstream_event') return isRecoveryEvent(row.activity) ? 'Recovered' : 'Event'
-  if (row.policy_block) return 'Blocked'
+  // A call shed by a limit is counted with the policy blocks, but its
+  // recorded result is "rejected": the row says what its details say.
+  if (row.policy_block && row.activity?.status !== 'rejected') return 'Blocked'
   return row.activity ? statusPresentation(row.activity.status).label : ''
 }
 
