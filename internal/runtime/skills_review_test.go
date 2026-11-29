@@ -439,7 +439,8 @@ func TestSkillsExposureChangeWithNothingHeldRefreshesTabsOnly(t *testing.T) {
 			Name: fmt.Sprintf("srv-%d", i), URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true,
 		}))
 	}
-	rt, _ := newSpec116Runtime(t, nil, servers...)
+	// Start with the feature off explicitly (the default is on).
+	rt, _ := newSpec116Runtime(t, func(c *config.Config) { c.EnableSkills = false }, servers...)
 	rt.skills.noAutoTrigger.Store(true)
 	saveHeldSkill(t, rt, "srv-0", "ok", storage.SkillStatusApproved)
 	saveHeldSkill(t, rt, "srv-1", "blocked", storage.SkillStatusPending, func(r *storage.SkillApprovalRecord) { r.Blocked = true })
@@ -472,7 +473,8 @@ func TestSkillsExposureChangeOnALargeFleetDoesNotStarveTheCommitEvents(t *testin
 			Name: fmt.Sprintf("srv-%03d", i), URL: "http://127.0.0.1:9/mcp", Protocol: "http", Enabled: true,
 		}))
 	}
-	rt, _ := newSpec116Runtime(t, nil, servers...)
+	// Start with the feature off explicitly (the default is on).
+	rt, _ := newSpec116Runtime(t, func(c *config.Config) { c.EnableSkills = false }, servers...)
 	rt.skills.noAutoTrigger.Store(true)
 	saveHeldSkill(t, rt, "srv-007", "held", storage.SkillStatusPending)
 	saveHeldSkill(t, rt, "srv-123", "ok", storage.SkillStatusApproved)

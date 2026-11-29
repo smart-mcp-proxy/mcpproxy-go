@@ -483,9 +483,10 @@ type Config struct {
 	AggregateUpstreamPrompts bool `json:"aggregate_upstream_prompts" mapstructure:"aggregate-upstream-prompts"`
 
 	// EnableSkills, when true, makes mcpproxy read the skills that upstream
-	// servers expose through the MCP skills extension. OFF by default. Unlike
-	// EnablePrompts this is hot-reloadable. No CLI flag, no environment
-	// variable.
+	// servers expose through the MCP skills extension and offer the approved
+	// ones to agents. ON by default (a config that omits the key has it on);
+	// false turns it off. Unlike EnablePrompts this is hot-reloadable. No CLI
+	// flag, no environment variable.
 	EnableSkills bool `json:"enable_skills" mapstructure:"enable-skills"`
 
 	// EnableClientFeatures is the kill switch for the per-server
@@ -1941,8 +1942,8 @@ func DefaultConfig() *Config {
 		// Upstream prompt aggregation OFF by default (opt-in) — see field doc.
 		AggregateUpstreamPrompts: false,
 
-		// Upstream skills OFF by default (opt-in).
-		EnableSkills: false,
+		// Upstream skills ON by default; "enable_skills": false turns them off.
+		EnableSkills: true,
 
 		// Repository detection enabled by default
 		CheckServerRepo: true,
@@ -4084,4 +4085,36 @@ func (c *Config) clientFeaturesErrors() []ValidationError {
 		}
 	}
 	return errors
+}
+
+// ApplyDocumentDefaultTrueBools sets the top-level plain bools that default to
+// true (enable_prompts, enable_skills) on cfg to what decoding the first JSON
+// value of raw, a submitted whole configuration document, over DefaultConfig
+// gives: the same answer a config file holding that object loads to. A missing
+// key and a JSON null keep the default (true); keys match case-insensitively
+// and the last duplicate wins, exactly as encoding/json decodes them; a nested
+// object's key of the same name is not the top-level setting. (The server
+// edition's file loader can answer differently for a document that also holds
+// a removed server_edition key, because it drops that key and re-encodes the
+// map; the apply handler refuses such a document before calling this.) It never fails
+// a request: when the first value is not an object, or cannot be decoded into
+// the two fields, cfg is left exactly as the caller's own decode set it.
+func ApplyDocumentDefaultTrueBools(raw []byte, cfg *Config) {
+	if cfg == nil {
+		return
+	}
+	trimmed := bytes.TrimLeft(raw, " \t\r\n")
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return
+	}
+	defaults := DefaultConfig()
+	v := struct {
+		EnablePrompts bool `json:"enable_prompts"`
+		EnableSkills  bool `json:"enable_skills"`
+	}{EnablePrompts: defaults.EnablePrompts, EnableSkills: defaults.EnableSkills}
+	if err := json.NewDecoder(bytes.NewReader(trimmed)).Decode(&v); err != nil {
+		return
+	}
+	cfg.EnablePrompts = v.EnablePrompts
+	cfg.EnableSkills = v.EnableSkills
 }

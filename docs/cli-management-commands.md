@@ -590,7 +590,7 @@ mcpproxy connect --all --profile all           # Every supported client, all ser
 
 ### `mcpproxy skills`
 
-Inspect and approve the agent skills that upstream servers serve through the MCP skills extension (Spec 125). Daemon-only and administrator-only. Off unless `enable_skills: true` is set; in this release skills are not offered to agents. See [Skills over MCP](features/skills.md).
+Inspect and approve the agent skills that upstream servers serve through the MCP skills extension (Spec 125). Daemon-only and administrator-only. On unless `enable_skills: false` is set; only approved skills are offered to agents. See [Skills over MCP](features/skills.md).
 
 ```bash
 mcpproxy skills list [--server <name>]                      # SERVER, SKILL, STATUS, FILES, SIZE, SCAN
