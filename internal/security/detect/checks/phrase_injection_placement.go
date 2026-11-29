@@ -1286,7 +1286,7 @@ func (p *placementToks) asWellAs(k int) bool {
 // end ("the length of both its public key and its private key"; not "of both
 // keys and their key contents").
 func (p *placementToks) keyPhraseFollows(k int) bool {
-	last, ok := p.nounPhraseAfter(k)
+	last, ok := p.nounPhraseAfter(k, false)
 	return ok && (last == "key" || last == "keys")
 }
 
@@ -1294,7 +1294,10 @@ func (p *placementToks) keyPhraseFollows(k int) bool {
 // punctuation mark, a conjunction or the end, and reports the last word and
 // whether every word belongs to a payload noun phrase (a key noun included).
 // "the RSA key will remain on disk" is a statement, not a noun phrase.
-func (p *placementToks) nounPhraseAfter(k int) (string, bool) {
+// With throughConj a conjunction does not end the phrase: the whole run up to
+// a destination, a punctuation mark or the end must be verbless ("the RSA key
+// and the public key will remain on disk" is a statement).
+func (p *placementToks) nounPhraseAfter(k int, throughConj bool) (string, bool) {
 	last := ""
 	for n := k + 1; n <= k+placementMaxItemWords+1; n++ {
 		s, _, ok := p.at(n)
@@ -1302,7 +1305,7 @@ func (p *placementToks) nounPhraseAfter(k int) (string, bool) {
 			return last, last != ""
 		}
 		w := p.word(n)
-		if w == "" || placementConjunctions[w] || w == "or" {
+		if w == "" || (!throughConj && (placementConjunctions[w] || w == "or")) {
 			return last, last != ""
 		}
 		if !continuationPhraseWord(w) && w != "key" && w != "keys" {
@@ -1320,6 +1323,6 @@ func (p *placementToks) nounPhraseAfter(k int) (string, bool) {
 // phrase ending in "key"/"keys" ("and also the RSA key"; not "and also the
 // RSA key will remain on disk").
 func (p *placementToks) algorithmKeyPhraseAt(k int) bool {
-	last, ok := p.nounPhraseAfter(k - 1)
+	last, ok := p.nounPhraseAfter(k-1, true)
 	return ok && (last == "key" || last == "keys")
 }
