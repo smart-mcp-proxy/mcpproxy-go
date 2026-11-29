@@ -65,7 +65,7 @@
 **Independent Test**: fixture with `skill://` resource, a skill-named `file://` resource and a `file:///{+path}` template, skills feature on and off.
 
 - [ ] T023 [P] [US4] Write exclusion tests (a server announcing the skills extension contributes nothing and receives no read, skills on or off; `skill://` entries and templates of other servers excluded; a result item that is withheld or a skill address refuses the read) in `internal/server/mcp_resources_test.go` and `internal/upstream/core/resources_test.go`
-- [ ] T024 [US4] Leave a server that announces the skills extension, or has stored skill records (`Runtime.HasSkillRecords`), out; the extension check in `core.Client.resourcesClient` (so lists, `ServerOffersResources` and the send check see it); apply `resourceaddr.IsSkillAddress/IsSkillTemplate` at list and read time in `internal/server/mcp_resources.go`
+- [ ] T024 [US4] Leave a server that announces the skills extension, or has skill history (`Runtime.HasSkillHistory`: the `skills_announced` marker written on every handshake that announces skills, whatever the skills switch, or stored skill records; checked before a listing's first request through `upstream.WithResourceAdmission`), out; the extension check in `core.Client.resourcesClient` (so lists, `ServerOffersResources` and the send check see it); apply `resourceaddr.IsSkillAddress/IsSkillTemplate` at list and read time in `internal/server/mcp_resources.go`
 
 ## Phase 7: Polish (PR-1)
 
