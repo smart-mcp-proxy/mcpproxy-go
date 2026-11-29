@@ -18,6 +18,10 @@ type ToolInfo struct {
 	// OutputSchemaJSON is the tool's declared output schema (raw JSON), empty
 	// when the tool declares none. Used for output-schema validation (Spec 056).
 	OutputSchemaJSON string
+	// Listing is the tool's captured listing extras (Spec 137), shared with
+	// the discovery metadata it was built from; nil when it has none.
+	// Read-only: never mutate through it.
+	Listing *config.ToolListingExtras
 }
 
 // ServerStatus represents the runtime status of an upstream server.

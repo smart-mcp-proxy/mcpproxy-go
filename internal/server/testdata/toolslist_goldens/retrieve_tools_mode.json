@@ -746,6 +746,10 @@
           "description": "Per-server prompt-aggregation override (F9): true = include this server's MCP prompts in mcpproxy's aggregated prompts/list; false = exclude them regardless of capability. Omit to leave unchanged (patch) / inherit the default (aggregate if advertised). Only meaningful when aggregate_upstream_prompts is enabled globally. Used with add/update/patch.",
           "type": "boolean"
         },
+        "expose_resources": {
+          "description": "Per-server resource-aggregation override (Spec 139): true = include this server's MCP resources and resource templates in mcpproxy's aggregated resources/list; false = exclude them. Omit to leave unchanged (patch) / inherit the default (aggregate if advertised). Only meaningful when aggregate_upstream_resources is enabled globally. Used with add/update/patch.",
+          "type": "boolean"
+        },
         "expose_skills": {
           "description": "Per-server skills override: true = read this server's skills (MCP skills extension) when enable_skills is on globally; false = exclude it. Omit to leave unchanged (patch) / inherit the default. Used with add/update/patch.",
           "type": "boolean"

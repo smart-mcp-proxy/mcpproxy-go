@@ -116,3 +116,23 @@ func TestManagedSetConfigPushesExposeSkills(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
 }
+
+// The core client runs the hook with its own mutex held, and Disconnect takes
+// mc.mu before that mutex: the hook must complete while mc.mu is held.
+func TestSkillsAnnouncedHookTakesNoManagedLock(t *testing.T) {
+	mc := newTestDisconnectedClient(t)
+	var called bool
+	mc.SetSkillsAnnouncedHook(func(string) error { called = true; return nil })
+	mc.mu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- mc.runSkillsAnnouncedHook("x") }()
+	select {
+	case err := <-done:
+		mc.mu.Unlock()
+		require.NoError(t, err)
+		assert.True(t, called)
+	case <-time.After(2 * time.Second):
+		mc.mu.Unlock()
+		t.Fatal("the skills-announced hook waited for the managed mutex")
+	}
+}

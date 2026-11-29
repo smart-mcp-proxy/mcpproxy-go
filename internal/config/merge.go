@@ -374,6 +374,15 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 		merged.ExposePrompts = &v
 	}
 
+	// ExposeResources (Spec 139): same tri-state patch semantics as ExposePrompts.
+	if patch.ExposeResources != nil {
+		v := *patch.ExposeResources
+		if diff != nil && (base.ExposeResources == nil || *base.ExposeResources != v) {
+			diff.Modified["expose_resources"] = FieldChange{Path: "expose_resources", From: base.ExposeResources, To: patch.ExposeResources}
+		}
+		merged.ExposeResources = &v
+	}
+
 	// ExposeSkills: same tri-state patch semantics as ExposePrompts.
 	if patch.ExposeSkills != nil {
 		v := *patch.ExposeSkills
@@ -629,6 +638,10 @@ func MergeOAuthConfig(base, patch *OAuthConfig, removeIfNil bool) *OAuthConfig {
 		enabled := *patch.RefreshReplayEnabled
 		result.RefreshReplayEnabled = &enabled
 	}
+	if patch.SkipIssuerValidation != nil {
+		skip := *patch.SkipIssuerValidation
+		result.SkipIssuerValidation = &skip
+	}
 
 	// Boolean - always take patch value
 	result.PKCEEnabled = patch.PKCEEnabled
@@ -753,6 +766,10 @@ func CopyServerConfig(src *ServerConfig) *ServerConfig {
 		exposePrompts := *src.ExposePrompts
 		dst.ExposePrompts = &exposePrompts
 	}
+	if src.ExposeResources != nil {
+		exposeResources := *src.ExposeResources
+		dst.ExposeResources = &exposeResources
+	}
 	if src.ExposeSkills != nil {
 		exposeSkills := *src.ExposeSkills
 		dst.ExposeSkills = &exposeSkills
@@ -837,6 +854,10 @@ func copyOAuthConfig(src *OAuthConfig) *OAuthConfig {
 	if src.RefreshReplayEnabled != nil {
 		enabled := *src.RefreshReplayEnabled
 		dst.RefreshReplayEnabled = &enabled
+	}
+	if src.SkipIssuerValidation != nil {
+		skip := *src.SkipIssuerValidation
+		dst.SkipIssuerValidation = &skip
 	}
 
 	if src.Scopes != nil {

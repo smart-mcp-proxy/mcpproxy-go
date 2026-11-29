@@ -116,3 +116,30 @@ func TestNormalizeAttributesOAuthScopesOrder(t *testing.T) {
 	assert.Equal(t, "read", attrs.OAuth.Scopes[1], "Original scopes should not be modified")
 	assert.Equal(t, "admin", attrs.OAuth.Scopes[2], "Original scopes should not be modified")
 }
+
+// Spec 135 FR-015 (review round 21): an oauth block that only sets
+// skip_issuer_validation is request policy, so adding it keeps the server's
+// identity (and its tool-call history). Any other block, including one that
+// also sets refresh_replay_enabled, keeps its existing identity.
+func TestGenerateServerID_SkipIssuerValidationOnlyIsNotIdentity(t *testing.T) {
+	on, off := true, false
+	base := &config.ServerConfig{Name: "remote", Protocol: "http", URL: "https://mcp.example.com/mcp"}
+	plain := GenerateServerID(base)
+
+	for _, v := range []*bool{&on, &off} {
+		withSkip := *base
+		withSkip.OAuth = &config.OAuthConfig{SkipIssuerValidation: v, Scopes: []string{}}
+		assert.Equal(t, plain, GenerateServerID(&withSkip))
+	}
+
+	replayOnly := *base
+	replayOnly.OAuth = &config.OAuthConfig{RefreshReplayEnabled: &on}
+	replayAndSkip := *base
+	replayAndSkip.OAuth = &config.OAuthConfig{RefreshReplayEnabled: &on, SkipIssuerValidation: &on}
+	assert.NotEqual(t, plain, GenerateServerID(&replayOnly), "existing identity of a refresh-replay block is unchanged")
+	assert.Equal(t, GenerateServerID(&replayOnly), GenerateServerID(&replayAndSkip))
+
+	withClient := *base
+	withClient.OAuth = &config.OAuthConfig{ClientID: "c", SkipIssuerValidation: &on}
+	assert.NotEqual(t, plain, GenerateServerID(&withClient))
+}

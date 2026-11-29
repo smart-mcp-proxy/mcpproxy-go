@@ -60,6 +60,7 @@ import StateTag from '@/components/StateTag.vue'
 import GuardRefusal from '@/components/GuardRefusal.vue'
 import { useProfilesStore } from '@/stores/profiles'
 import { describeError, isGuardRefusal } from '@/utils/profiles'
+import { formatDateTime } from '@/utils/datetime'
 import { clientReach, clientStateLabel } from '@/utils/clientReach'
 import type { StatusTone } from '@/utils/healthTone'
 import type { ClientPresence } from '@/types/api'
@@ -84,7 +85,8 @@ function onRowClick(event: MouseEvent, id: string) {
 }
 function reachOf(client: ClientPresence) { return clientReach(client, name => profiles.byName.get(name) as never) }
 function errorFor(id: string): unknown { return id === props.hideErrorFor ? undefined : props.errors?.[id] }
-function relative(value?: string | null) { return value ? new Date(value).toLocaleString() : 'Never' }
+// The house stamp (2026-11-29 15:50:04), as everywhere else in the Web UI.
+function relative(value?: string | null) { return formatDateTime(value, 'Never') }
 function stateTone(client: ClientPresence): StatusTone {
   switch (client.state) {
     case 'connected_seen': return 'ok'

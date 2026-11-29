@@ -824,6 +824,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		dispatchCtx = callerr.BeginDispatch(dispatchCtx) // Spec 113-c FR-042
 		dispatchCtx = p.withReviewDirtyRecheck(dispatchCtx, serverName)
 		dispatchCtx = p.withProgressRelay(dispatchCtx, request, serverName, toolName, contracts.ContentTrustForTool(annotations)) // GH #1967
+		dispatchCtx = p.withLogRelay(dispatchCtx, serverName)                                                                     // GH #1968
 		// Spec 126 FR-037: the incarnation the call is dispatched against, read
 		// BEFORE the dispatch so a remove + re-add while the call is in flight
 		// cannot reclassify its outcome against the replacement.
@@ -1397,6 +1398,9 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	opts := []mcpserver.ServerOption{
 		mcpserver.WithToolCapabilities(true),
 		mcpserver.WithRecovery(),
+		// GH #1968: upstream log messages reach the sessions calling that
+		// upstream, filtered by each session's own logging/setLevel.
+		mcpserver.WithLogging(),
 	}
 	// Spec 058 FR-019: private short-lived cache hints on every routing-mode
 	// server (shared opts, so directOpts inherits them too).

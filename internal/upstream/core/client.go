@@ -25,7 +25,9 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secureenv"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 	proxytransport "github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/dialgate"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/launcher"
@@ -49,6 +51,9 @@ type Client struct {
 	// connection was created even after a config hot-reload. Updated via
 	// SetExposePrompts, mirroring managed.Client's cfg pointer swap.
 	exposePrompts atomic.Pointer[bool]
+	// exposeResources mirrors config.ExposeResources (Spec 139), pushed with
+	// SetExposeResources like exposePrompts.
+	exposeResources atomic.Pointer[bool]
 	// exposeSkills is the live per-server expose_skills value (Spec 125),
 	// pushed with SetExposeSkills like exposePrompts.
 	exposeSkills atomic.Pointer[bool]
@@ -108,6 +113,11 @@ type Client struct {
 	sessionGate sessionGate
 	// sessionGen counts session re-initializes (see SessionGeneration).
 	sessionGen atomic.Uint64
+	// capsUnknown is set when a session re-initialize failed or was refused
+	// after it had already changed the session: serverInfo then describes a
+	// session that no longer exists, so resource requests are refused until
+	// a connect or re-initialize publishes the current capabilities.
+	capsUnknown atomic.Bool
 
 	// retryAfter collects the `Retry-After` hints this upstream's HTTP/SSE
 	// responses carry. mcp-go flattens a 429 into an error string long before
@@ -144,6 +154,9 @@ type Client struct {
 	// progress maps the progress tokens this client minted for its calls in
 	// flight to the MCP client sessions that asked for progress (GH #1967).
 	progress progressrelay.Registry
+	// logs is the log relay state of the current connection (GH #1968,
+	// log_relay.go); nil while there is none.
+	logs atomic.Pointer[connLogs]
 	// requestObserver records every relayed request (activity log).
 	requestObserver atomic.Pointer[func(clientrelay.Event)]
 
@@ -206,6 +219,24 @@ type Client struct {
 
 	// Notification callback for prompts/list_changed (F13)
 	onPromptsChanged func(serverName string)
+	// onSessionReinitialized runs after a session re-initialize succeeded on
+	// the current connection (Spec 139: the resource inventory is rebuilt for
+	// the new session).
+	onSessionReinitialized func(serverName string)
+	// onSkillsAnnounced records, synchronously and before the handshake that
+	// announced the skills extension is published, that this server served
+	// skills (Spec 139 FR-017). It must not call back into this client: on
+	// connect it runs with c.mu held.
+	onSkillsAnnounced func(serverName string) error
+	// skillsSeen latches, for this client's lifetime, that some handshake
+	// announced the skills extension: the server's plain resources stay out
+	// even if a later session drops the extension, whatever the persisted
+	// marker says.
+	skillsSeen atomic.Bool
+	// skillsUndurable is set while a handshake announced skills but the
+	// marker could not be written: every later handshake retries the write,
+	// whatever it announces, and fails until it succeeds.
+	skillsUndurable atomic.Bool
 
 	// gate is the instance's retirement barrier (Spec 116 PR4, FR-022). It is
 	// created with the client and shared by every transport, OAuth helper and
@@ -321,6 +352,7 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 		),
 	}
 	c.exposePrompts.Store(resolvedServerConfig.ExposePrompts)
+	c.exposeResources.Store(resolvedServerConfig.ExposeResources)
 	c.exposeSkills.Store(resolvedServerConfig.ExposeSkills)
 	c.retryAfter.Store(proxytransport.NewRetryAfterRecorder())
 	g := dialgate.New()
@@ -504,10 +536,23 @@ func (c *Client) ListTools(ctx context.Context) ([]*config.ToolMetadata, error) 
 		return nil, fmt.Errorf("failed to list tools: %w", err)
 	}
 
-	// Convert to our format
-	tools := []*config.ToolMetadata{}
-	for i := range toolsResult.Tools {
-		tool := &toolsResult.Tools[i]
+	tools := toolsFromWire(c.config.Name, toolsResult.Tools, c.logger)
+
+	c.logger.Info("Successfully retrieved tools via direct call to upstream server",
+		zap.String("server", c.config.Name),
+		zap.Int("tool_count", len(tools)))
+
+	return tools, nil
+}
+
+// toolsFromWire converts one server's tools/list result into ToolMetadata,
+// capturing the listing extras (Spec 137 FR-001 - FR-007) and applying the
+// per-server budget (FR-004a) in upstream order.
+func toolsFromWire(serverName string, wire []mcp.Tool, logger *zap.Logger) []*config.ToolMetadata {
+	tools := make([]*config.ToolMetadata, 0, len(wire))
+	extras := make([]*config.ToolListingExtras, 0, len(wire))
+	for i := range wire {
+		tool := &wire[i]
 		var paramsJSON string
 		// The v1.0.0 encoding of the decoded schema (legacySchema): stored,
 		// scanned and hashed, so it must not move with the library version.
@@ -530,7 +575,7 @@ func (c *Client) ListTools(ctx context.Context) ([]*config.ToolMetadata, error) 
 		// prefix, and every producer downstream (approval records, index
 		// docIDs) keys on it via config.RawToolName.
 		toolMeta := &config.ToolMetadata{
-			ServerName:       c.config.Name,
+			ServerName:       serverName,
 			Name:             tool.Name,
 			RawName:          tool.Name,
 			Description:      tool.Description,
@@ -543,34 +588,81 @@ func (c *Client) ListTools(ctx context.Context) ([]*config.ToolMetadata, error) 
 		// nil record is reserved for legacy records written before capture existed.
 		// This makes an upstream annotations:{} record tier "unannotated", not
 		// "unknown", in the informed review payload.
-		hasAnnotations := tool.Annotations.Title != "" ||
-			tool.Annotations.ReadOnlyHint != nil ||
-			tool.Annotations.DestructiveHint != nil ||
-			tool.Annotations.IdempotentHint != nil ||
-			tool.Annotations.OpenWorldHint != nil
-
-		// Log tool annotations at debug level for troubleshooting
-		if hasAnnotations {
-			c.logger.Debug("Tool with annotations from server",
-				zap.String("server", c.config.Name),
-				zap.String("tool", tool.Name),
-				zap.String("title", tool.Annotations.Title))
-		}
-
 		toolMeta.Annotations = toolAnnotationsFromWire(tool.Annotations)
+
+		// Spec 137: the listing extras. annotations.title goes through the
+		// same title rule as the top-level title (FR-002): an invalid one is
+		// cleared and only its reason and escaped preview are kept.
+		listing := listingExtrasFromWire(tool)
+		annTitle, annInvalid := toollisting.NormalizeTitle(tool.Annotations.Title, tool.Name)
+		toolMeta.Annotations.Title = annTitle
+		listing.AnnotationsTitleInvalid = annInvalid
+		extras = append(extras, listing)
 
 		// Compute hash for tool change detection.
 		// Hash is based on serverName + toolName + description + inputSchema + outputSchema.
-		toolMeta.Hash = hash.ComputeToolHashWithOutputSchema(c.config.Name, tool.Name, tool.Description, inputSchema, outputSchemaJSON)
+		// Spec 137 FR-006: never the listing extras.
+		toolMeta.Hash = hash.ComputeToolHashWithOutputSchema(serverName, tool.Name, tool.Description, inputSchema, outputSchemaJSON)
 
 		tools = append(tools, toolMeta)
 	}
 
-	c.logger.Info("Successfully retrieved tools via direct call to upstream server",
-		zap.String("server", c.config.Name),
-		zap.Int("tool_count", len(tools)))
+	toollisting.ApplyServerBudget(extras)
+	for i, tm := range tools {
+		e := extras[i]
+		if e.IsZero() {
+			continue
+		}
+		tm.Listing = e
+		tm.ListingDigest = toollisting.ListingDigest(e)
+		logListingDiagnostics(logger, serverName, tm.Name, e)
+	}
+	return tools
+}
 
-	return tools, nil
+// listingExtrasFromWire validates the wire listing fields of one tool
+// (FR-002 - FR-005). The per-server budget is applied by the caller.
+func listingExtrasFromWire(tool *mcp.Tool) *config.ToolListingExtras {
+	e := &config.ToolListingExtras{}
+	e.Title, e.TitleInvalid = toollisting.NormalizeTitle(tool.Title, tool.Name)
+	if len(tool.Icons) > 0 {
+		in := make([]toollisting.Icon, len(tool.Icons))
+		for i, ic := range tool.Icons {
+			in[i] = toollisting.Icon{Src: ic.Src, MIMEType: ic.MIMEType, Sizes: ic.Sizes, Theme: string(ic.Theme)}
+		}
+		e.CaptureIcons(in)
+	}
+	if tool.Meta != nil {
+		e.Meta, e.MetaDropped = toollisting.CapMeta(tool.Meta.AdditionalFields)
+	}
+	e.DeferLoading = tool.DeferLoading
+	if tool.Execution != nil {
+		e.TaskSupport = toollisting.NormalizeTaskSupport(string(tool.Execution.TaskSupport))
+	}
+	return e
+}
+
+// logListingDiagnostics logs dropped or invalid listing fields at debug level
+// with reasons and counts only, never a value (FR-007): the title, icon src
+// and _meta are upstream-controlled text.
+func logListingDiagnostics(logger *zap.Logger, server, tool string, e *config.ToolListingExtras) {
+	if logger == nil || (e.TitleInvalid == nil && e.AnnotationsTitleInvalid == nil && e.IconsDropped == nil && e.MetaDropped == "") {
+		return
+	}
+	fields := []zap.Field{zap.String("server", server), zap.String("tool", tool)}
+	if e.TitleInvalid != nil {
+		fields = append(fields, zap.String("title_invalid", e.TitleInvalid.Reason))
+	}
+	if e.AnnotationsTitleInvalid != nil {
+		fields = append(fields, zap.String("annotations_title_invalid", e.AnnotationsTitleInvalid.Reason))
+	}
+	if e.IconsDropped != nil {
+		fields = append(fields, zap.Int("icons_kept", len(e.Icons)), zap.Int("icons_dropped", e.IconsDropped.Count))
+	}
+	if e.MetaDropped != "" {
+		fields = append(fields, zap.String("meta_dropped", e.MetaDropped))
+	}
+	logger.Debug("Tool listing fields dropped or invalid", fields...)
 }
 
 func toolAnnotationsFromWire(annotation mcp.ToolAnnotation) *config.ToolAnnotations {
@@ -711,6 +803,15 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	// deadline passes.
 	progressToken, endProgress := c.progress.Begin(callCtx)
 	defer endProgress()
+	// GH #1968: while this call is in flight upstream its MCP client session
+	// receives the log messages of the connection it runs on, registered just
+	// before the request is handed upstream (below). See log_relay.go.
+	logs := c.logsOf(client)
+	endLogs := func() {}
+	defer func() { endLogs() }()
+	if !outbound.IsEmpty() && logs != nil {
+		logs.headersForwarded.Store(true)
+	}
 	if progressToken != nil {
 		request.Params.Meta = &mcp.Meta{ProgressToken: progressToken}
 	}
@@ -735,7 +836,11 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 	// when ctx carries no call recorder.
 	proxytransport.MarkDispatched(ctx)
 	defer c.beginCall(callCtx)()
+	if logs != nil && outbound.IsEmpty() && !c.forwardsClientHeaders() {
+		endLogs = logs.reg.Begin(callCtx)
+	}
 	result, err := client.CallTool(callCtx, request)
+	endLogs() // the upstream answered: the call is no longer in flight there
 	if err != nil {
 		// Spec 112 FR-016.1: scrub echoed forwarded values before this error
 		// reaches any sink (managed classification, health, activity, logs).
@@ -830,6 +935,13 @@ func (c *Client) httpTransportConfig(serverConfig *config.ServerConfig, oauthCon
 		return nil
 	}
 	return cfg
+}
+
+// forwardsClientHeaders reports whether the live policy names any client
+// header to forward to this server (Spec 112), whatever this call carries.
+func (c *Client) forwardsClientHeaders() bool {
+	pp := c.forwardPolicy.Load()
+	return pp != nil && len((*pp)().Allow) > 0
 }
 
 // SetForwardPolicyProvider installs the live forwarding policy provider
@@ -1154,6 +1266,12 @@ func (c *Client) GetConfig() *config.ServerConfig {
 	return c.config
 }
 
+// SetExposeResources updates the ExposeResources override (Spec 139) without
+// a reconnect, like SetExposePrompts.
+func (c *Client) SetExposeResources(exposeResources *bool) {
+	c.exposeResources.Store(exposeResources)
+}
+
 // SetExposePrompts updates the ExposePrompts override without requiring a
 // reconnect (PR #973 review, P2). Call this whenever the owning
 // managed.Client's config is refreshed so a hot-reloaded expose_prompts
@@ -1178,6 +1296,49 @@ func (c *Client) SetOnPromptsChangedCallback(callback func(serverName string)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onPromptsChanged = callback
+}
+
+// SetOnSessionReinitializedCallback sets the callback invoked after a session
+// re-initialize succeeded on the current connection.
+func (c *Client) SetOnSessionReinitializedCallback(callback func(serverName string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onSessionReinitialized = callback
+}
+
+// SetOnSkillsAnnouncedHook sets the hook run synchronously on every
+// handshake that announces the skills extension (Spec 139 FR-017).
+func (c *Client) SetOnSkillsAnnouncedHook(hook func(serverName string) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onSkillsAnnounced = hook
+}
+
+// latchSkillsAnnounced records a handshake whose answer announced the skills
+// extension, before that answer is published: the in-memory latch first, then
+// the hook (the persisted marker). A failed hook fails the handshake: the
+// session is not published until the history is durable, so a restart can
+// never forget it (the next connect retries the write).
+func (c *Client) latchSkillsAnnounced(info *mcp.InitializeResult, hook func(string) error) error {
+	announced := false
+	if info != nil {
+		_, announced = info.Capabilities.Extensions[skills.ExtensionKey]
+	}
+	if !announced && !c.skillsUndurable.Load() {
+		return nil
+	}
+	c.skillsSeen.Store(true)
+	if hook == nil {
+		return nil
+	}
+	if err := hook(c.config.Name); err != nil {
+		c.skillsUndurable.Store(true)
+		c.logger.Error("could not record that the server announced skills; the handshake is refused until it can be",
+			zap.String("server", c.config.Name), zap.Error(err))
+		return fmt.Errorf("recording that the server announced skills: %w", err)
+	}
+	c.skillsUndurable.Store(false)
+	return nil
 }
 
 // Helper methods

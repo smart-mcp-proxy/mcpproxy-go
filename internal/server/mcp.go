@@ -250,6 +250,9 @@ type MCPProxyServer struct {
 	// Hooks shared across all routing mode servers
 	hooks *mcpserver.Hooks
 
+	// resourceAgg is the Spec 139 aggregated-resources state (mcp_resources.go).
+	resourceAgg resourceAggregation
+
 	// directCatalogPtr holds the immutable directCatalog snapshot (Spec 102
 	// FR-017): the single source for direct-surface listing, describe_tool
 	// resolution, signature lookup and pre-dispatch validation.
@@ -891,6 +894,7 @@ func NewMCPProxyServer(
 		mcpserver.WithToolCapabilities(true),
 		mcpserver.WithRecovery(),
 		mcpserver.WithHooks(hooks),
+		mcpserver.WithLogging(), // GH #1968
 	}
 
 	// Add prompts capability if enabled
@@ -1009,8 +1013,15 @@ func NewMCPProxyServer(
 		proxy.registerPrompts()
 	}
 
+	// Spec 139: per-caller filters on the aggregated resource lists (shared
+	// hooks, so every routing-mode server gets them).
+	proxy.registerResourceHooks()
+
 	// Initialize routing mode server instances (Spec 031)
 	proxy.initRoutingModeServers()
+	// Spec 139: announce the resources capability from the first handshake
+	// when aggregate_upstream_resources is on at start.
+	proxy.announceResourcesCapability()
 	proxy.seedInventoryKey()
 
 	// Spec 124: rows the runtime writes itself (limiter sheds) take their work
@@ -1844,6 +1855,9 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 			),
 			mcp.WithBoolean("expose_prompts",
 				mcp.Description("Per-server prompt-aggregation override (F9): true = include this server's MCP prompts in mcpproxy's aggregated prompts/list; false = exclude them regardless of capability. Omit to leave unchanged (patch) / inherit the default (aggregate if advertised). Only meaningful when aggregate_upstream_prompts is enabled globally. Used with add/update/patch."),
+			),
+			mcp.WithBoolean("expose_resources",
+				mcp.Description("Per-server resource-aggregation override (Spec 139): true = include this server's MCP resources and resource templates in mcpproxy's aggregated resources/list; false = exclude them. Omit to leave unchanged (patch) / inherit the default (aggregate if advertised). Only meaningful when aggregate_upstream_resources is enabled globally. Used with add/update/patch."),
 			),
 			mcp.WithBoolean("expose_skills",
 				mcp.Description("Per-server skills override: true = read this server's skills (MCP skills extension) when enable_skills is on globally; false = exclude it. Omit to leave unchanged (patch) / inherit the default. Used with add/update/patch."),
@@ -3791,6 +3805,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	dispatchCtx = callerr.BeginDispatch(dispatchCtx) // Spec 113-c FR-042
 	dispatchCtx = p.withReviewDirtyRecheck(dispatchCtx, serverName)
 	dispatchCtx = p.withProgressRelay(dispatchCtx, request, serverName, actualToolName, contentTrust) // GH #1967
+	dispatchCtx = p.withLogRelay(dispatchCtx, serverName)                                             // GH #1968
 	result, err := p.dispatchOnEpoch(dispatchCtx, certified, toolName, args)
 	p.noteUpstreamDispatched(dispatchCtx) // one attempt per request that reached the transport
 	outcome := p.beginUpstreamOutcome(dispatchCtx, serverName, callInc)
@@ -6479,6 +6494,15 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 				serverConfig.ExposePrompts = &b
 			}
 		}
+		if raw, ok := rawArgs["expose_resources"]; ok {
+			// An opt-out that is not a boolean is refused, not dropped: dropping
+			// it would add a server that contributes resources (Spec 139).
+			b, ok := raw.(bool)
+			if !ok {
+				return mcp.NewToolResultError(fmt.Sprintf("invalid expose_resources: must be a boolean, got %T", raw)), nil
+			}
+			serverConfig.ExposeResources = &b
+		}
 		if raw, ok := rawArgs["expose_skills"]; ok {
 			if b, ok := raw.(bool); ok {
 				serverConfig.ExposeSkills = &b
@@ -7042,6 +7066,13 @@ func (p *MCPProxyServer) buildPatchConfigFromRequest(request mcp.CallToolRequest
 				return nil, opts, fmt.Errorf("invalid expose_prompts: must be a boolean, got %T", raw)
 			}
 			patch.ExposePrompts = &b
+		}
+		if raw, ok := args["expose_resources"]; ok {
+			b, ok := raw.(bool)
+			if !ok {
+				return nil, opts, fmt.Errorf("invalid expose_resources: must be a boolean, got %T", raw)
+			}
+			patch.ExposeResources = &b
 		}
 		if raw, ok := args["expose_skills"]; ok {
 			b, ok := raw.(bool)

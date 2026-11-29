@@ -511,7 +511,7 @@ With `require_mcp_auth` off, a change that would let a client bound to a profile
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `enable_skills` | boolean | `false` | Read the skills that upstream servers expose through the MCP skills extension. In this release they are shown to administrators only and are not offered to agents. Hot-reloaded. |
+| `enable_skills` | boolean | `true` (when omitted) | Read the skills that upstream servers expose through the MCP skills extension, hold them for approval and offer the approved ones to agents. `false` turns it off. Settings → General → Skills over MCP. Hot-reloaded. |
 | `mcpServers[].expose_skills` | boolean | follows `enable_skills` | Per-server override. `false` excludes the server: it is not asked for skills. Hot-reloaded. |
 
 See [Skills over MCP](/features/skills).

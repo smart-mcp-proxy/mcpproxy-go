@@ -325,6 +325,11 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 	if oldCfg.AggregateUpstreamPrompts != newCfg.AggregateUpstreamPrompts {
 		result.ChangedFields = append(result.ChangedFields, "aggregate_upstream_prompts")
 	}
+	// Spec 139: aggregate_upstream_resources is hot-reloadable; a lone toggle
+	// must reach config.reloaded so RefreshResources re-runs.
+	if oldCfg.AggregateUpstreamResources != newCfg.AggregateUpstreamResources {
+		result.ChangedFields = append(result.ChangedFields, "aggregate_upstream_resources")
+	}
 
 	// Upstream skills (spec 125 - hot-reloadable, opt-in). A lone enable_skills
 	// toggle must be reported as a hot-applied change, not swallowed as "no

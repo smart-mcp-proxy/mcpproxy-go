@@ -268,6 +268,8 @@ func (c *Client) Connect(ctx context.Context) error {
 		// GH #1910: the old connection's GET stream goes with it. No wait:
 		// c.mu is held and the listener's dispatch takes it.
 		c.stopListChangedStream(false)
+		// GH #1968: the old connection's log messages end with it too.
+		c.clearCallRelays()
 		if c.client != nil {
 			c.client.Close()
 			c.client = nil
@@ -457,6 +459,8 @@ func (c *Client) Connect(ctx context.Context) error {
 	// both client.Start() AND c.initialize() to ensure OAuth errors are properly detected
 
 	c.connected = true
+	// GH #1968: the new connection's log messages, with a state of its own.
+	c.beginConnLogs(c.client)
 
 	// The upstream answered, so any rate-limit window we were holding is spent.
 	// Dropping it here keeps a stale hint from parking a future reconnect (#1040).

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createWebHistory } from 'vue-router'
@@ -139,6 +139,19 @@ describe('error server: reason, launch line, labels, soft panel (second visual r
     expect(b.wrapper.get('[data-test="fact-activity-link"]').text()).toBe('Calls in Activity')
   })
 
+  // QA of v0.76.0-rc.2: a call MCPProxy's policy refused (a quarantined
+  // server) is counted as blocked, not as an error.
+  it('names policy blocks apart from errors', async () => {
+    const api = (await import('@/services/api')).default as any
+    api.getActivitySummary = vi.fn(() => Promise.resolve({ success: true, data: { per_server: [{ name: 'github', calls: 1, errors: 0, blocked: 1, last_call_at: '' }] } }))
+    const { wrapper } = await mountDetail()
+    expect(wrapper.get('[data-test="fact-activity-link"]').text()).toBe('Last 24 h: 1 call, 0 errors, 1 blocked')
+    api.getActivitySummary = vi.fn(() => Promise.resolve({ success: true, data: { per_server: [{ name: 'github', calls: 3, errors: 1, blocked: 2, last_call_at: '' }] } }))
+    const b = await mountDetail()
+    expect(b.wrapper.get('[data-test="fact-activity-link"]').text()).toBe('Last 24 h: 3 calls, 1 error, 2 blocked')
+    delete api.getActivitySummary
+  })
+
   it('the diagnostic panel uses the soft error tone and the summary line reads "How to fix this"', async () => {
     serverExtra = errServer()
     const { wrapper } = await mountDetail()
@@ -219,6 +232,135 @@ describe('Review and scans (FR-031)', () => {
   it('a direct ?tab=security load focuses the scan part once the server has loaded', async () => {
     const { wrapper } = await mountDetail('?tab=security')
     expect(document.activeElement).toBe(wrapper.get('[data-test="scans-part"]').element)
+  })
+
+  // rc.2 QA: the review part above loads after the first scroll and grows, which
+  // pushed the scan part back below the fold. The landing holds its place until
+  // the person takes over.
+  describe('a landing on the scan part stays there while the review part grows', () => {
+    let observers: { cb: () => void; observed: Element[]; disconnected: boolean }[] = []
+    let scrolled: Element[] = []
+    const originalRO = (globalThis as any).ResizeObserver
+    const originalScroll = (Element.prototype as any).scrollIntoView
+    beforeEach(() => {
+      observers = []; scrolled = []
+      ;(globalThis as any).ResizeObserver = class {
+        entry: { cb: () => void; observed: Element[]; disconnected: boolean }
+        constructor(cb: () => void) { this.entry = { cb, observed: [], disconnected: false }; observers.push(this.entry) }
+        observe(el: Element) { this.entry.observed.push(el) }
+        unobserve() {}
+        disconnect() { this.entry.disconnected = true }
+      }
+      ;(Element.prototype as any).scrollIntoView = function (this: Element) { scrolled.push(this) }
+    })
+    afterEach(() => {
+      ;(globalThis as any).ResizeObserver = originalRO
+      ;(Element.prototype as any).scrollIntoView = originalScroll
+    })
+    const live = () => observers.filter(o => !o.disconnected)
+
+    it('scrolls to the scan part again when the review part changes size', async () => {
+      const { wrapper } = await mountDetail('?tab=security')
+      const scans = wrapper.get('[data-test="scans-part"]').element
+      expect(scrolled).toContain(scans)
+      expect(live()).toHaveLength(1)
+      expect(live()[0].observed).toContain(wrapper.get('[data-test="review-part"]').element)
+      const before = scrolled.length
+      live()[0].cb()
+      expect(scrolled.length).toBe(before + 1)
+      expect(scrolled[scrolled.length - 1]).toBe(scans)
+      wrapper.unmount()
+    })
+
+    it.each(['wheel', 'touchstart', 'pointerdown', 'keydown'])('lets go on the first %s', async (type) => {
+      const { wrapper } = await mountDetail('?tab=security')
+      expect(live()).toHaveLength(1)
+      const held = live()[0]
+      window.dispatchEvent(new Event(type))
+      expect(held.disconnected).toBe(true)
+      expect(live()).toHaveLength(0)
+      wrapper.unmount()
+    })
+
+    it('lets go when the person moves to the review part or another tab, and on unmount', async () => {
+      const a = await mountDetail('?tab=security')
+      await a.wrapper.get('[data-test="review-part-link"]').trigger('click'); await flushPromises()
+      expect(live()).toHaveLength(0)
+      a.wrapper.unmount()
+      const b = await mountDetail('?tab=security')
+      expect(live()).toHaveLength(1)
+      await b.wrapper.findAll('[role="tab"]')[0].trigger('click'); await flushPromises()
+      expect(live()).toHaveLength(0)
+      b.wrapper.unmount()
+      const c = await mountDetail('?tab=security')
+      expect(live()).toHaveLength(1)
+      c.wrapper.unmount()
+      expect(live()).toHaveLength(0)
+    })
+
+    it('from one server\'s scan part to another\'s: the old hold ends and the new page lands on its scan part', async () => {
+      const api = (await import('@/services/api')).default
+      const original = (api.getServers as any).getMockImplementation()
+      const row = (name: string) => ({ name, protocol: 'stdio', enabled: true, connected: true, quarantined: false, tool_count: 1 })
+      ;(api.getServers as any).mockImplementation(() => Promise.resolve({ success: true, data: { servers: [row('github'), row('gitlab')] } }))
+      try {
+        const { wrapper, router } = await mountDetail('?tab=security')
+        const first = live()[0]
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        const before = scrolled.length
+        await router.push('/servers/gitlab?tab=security')
+        await wrapper.setProps({ serverName: 'gitlab' })
+        await flushPromises(); await flushPromises()
+        expect(first.disconnected).toBe(true)
+        const scans = wrapper.get('[data-test="scans-part"]').element
+        expect(scrolled.slice(before)).toContain(scans)
+        expect(document.activeElement).toBe(scans)
+        expect(live()).toHaveLength(1)
+        expect(live()[0].observed).toContain(wrapper.get('[data-test="review-part"]').element)
+        wrapper.unmount()
+      } finally { (api.getServers as any).mockImplementation(original) }
+    })
+
+    it('a landing that was still waiting for its part is dropped when the person goes to another server', async () => {
+      const api = (await import('@/services/api')).default
+      const original = (api.getServers as any).getMockImplementation()
+      const row = (name: string) => ({ name, protocol: 'stdio', enabled: true, connected: true, quarantined: false, tool_count: 1 })
+      let answer: (v: any) => void = () => {}
+      ;(api.getServers as any).mockImplementation(() => new Promise(resolve => { answer = resolve }))
+      try {
+        // The server list has not answered: no part is mounted, the landing waits.
+        const { wrapper, router } = await mountDetail('?tab=security')
+        expect(wrapper.find('[data-test="scans-part"]').exists()).toBe(false)
+        ;(api.getServers as any).mockImplementation(() => Promise.resolve({ success: true, data: { servers: [row('github'), row('gitlab')] } }))
+        await router.push('/servers/gitlab')
+        await wrapper.setProps({ serverName: 'gitlab' })
+        answer({ success: true, data: { servers: [row('github'), row('gitlab')] } })
+        await flushPromises(); await flushPromises()
+        // Opening Review and scans on the new server lands on the review part, with no hold.
+        await wrapper.get('[data-test="review-tab"]').trigger('click'); await flushPromises()
+        expect(wrapper.find('[data-test="scans-part"]').exists()).toBe(true)
+        expect(document.activeElement).not.toBe(wrapper.get('[data-test="scans-part"]').element)
+        expect(live()).toHaveLength(0)
+        wrapper.unmount()
+      } finally { (api.getServers as any).mockImplementation(original) }
+    })
+
+    it('lets go by itself after ten seconds', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const { wrapper } = await mountDetail('?tab=security')
+        expect(live()).toHaveLength(1)
+        vi.advanceTimersByTime(10_000)
+        expect(live()).toHaveLength(0)
+        wrapper.unmount()
+      } finally { vi.useRealTimers() }
+    })
+
+    it('a landing on the review part holds nothing', async () => {
+      const { wrapper } = await mountDetail('?tab=review')
+      expect(live()).toHaveLength(0)
+      wrapper.unmount()
+    })
   })
 
   it('the Review link moves focus into the review part, the Scans link into the scan part', async () => {

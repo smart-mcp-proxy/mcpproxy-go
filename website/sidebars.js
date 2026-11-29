@@ -111,6 +111,7 @@ const sidebars = {
         'features/connect-clients',
         'features/clients-that-defer-tools',
         'features/skills',
+        'features/upstream-resources',
         'features/agent-instructions',
         'features/config-import',
         'features/registry-add',
@@ -218,6 +219,7 @@ const sidebars = {
             'errors/MCPX_OAUTH_LOGIN_REQUIRED',
             'errors/MCPX_OAUTH_REAUTH_REQUIRED',
             'errors/MCPX_OAUTH_TOKEN_UNDECRYPTABLE',
+            'errors/MCPX_OAUTH_ISSUER_MISMATCH',
           ],
         },
         {
