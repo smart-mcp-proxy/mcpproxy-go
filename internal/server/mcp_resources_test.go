@@ -413,18 +413,24 @@ func TestResources_SkillsServerContributesNothing(t *testing.T) {
 	readText(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/alpha/file:///alpha.md")))
 }
 
-// Spec 139 FR-011/013: a listing cut at a limit leaves the server without
-// templates, since a template could reach an address past the cut whose
-// metadata was never scanned; its exact entries stay.
-func TestResources_IncompleteListingHasNoTemplates(t *testing.T) {
+// Spec 139 FR-009/011/013: a listing cut at a limit leaves the server out of
+// the generation entirely: a dangerous duplicate or template past the cut
+// would otherwise leave the address it denies on offer, and a template could
+// reach an address whose metadata was never scanned.
+func TestResources_IncompleteListingContributesNothing(t *testing.T) {
 	env := newResourceTestEnv(t, nil, "many:alpha", "beta")
 	ctx := adminCtx()
 	assert.Equal(t, []string{"mcpproxy://upstream/beta/file:///{+path}"},
 		listedTemplates(t, resRPC(t, env.proxy.server, ctx, "resources/templates/list", `{}`)))
-	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/alpha/file:///dir/x.txt"))["error"])
+	for _, u := range listedURIs(t, resRPC(t, env.proxy.server, ctx, "resources/list", `{}`)) {
+		assert.False(t, strings.HasPrefix(u, "mcpproxy://upstream/alpha/"), u)
+	}
+	for _, addr := range []string{"mcpproxy://upstream/alpha/file:///dir/x.txt", "mcpproxy://upstream/alpha/file:///alpha.md"} {
+		require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams(addr))["error"], addr)
+	}
 	assert.Zero(t, env.upstreams["alpha"].reads.Load())
-	_, text := readText(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/alpha/file:///alpha.md")))
-	assert.Equal(t, "alpha:file:///alpha.md", text)
+	_, text := readText(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/beta/file:///beta.md")))
+	assert.Equal(t, "beta:file:///beta.md", text)
 }
 
 // A handler the SDK selected from an earlier generation serves only what the
@@ -493,12 +499,17 @@ func TestResources_OffersFollowTheSession(t *testing.T) {
 	env := newResourceTestEnv(t, nil, "alpha")
 	ctx := adminCtx()
 	exact := "mcpproxy://upstream/alpha/file:///alpha.md"
-	require.True(t, env.proxy.resourceAdmissible("alpha", "file:///alpha.md", ""))
+	_, ok := env.proxy.resourceAdmissible("alpha", "file:///alpha.md", "")
+	require.True(t, ok)
+	// A stale stamp asks for a rebuild; hold it back so this test sees the
+	// stale generation (TestResources_StaleGenerationRebuilds covers it).
+	holdResourceRefresh(t, env.proxy)
 	env.proxy.resourceAgg.mu.Lock()
 	saved := env.proxy.resourceAgg.stamp["alpha"]
 	env.proxy.resourceAgg.stamp["alpha"] = upstream.ResourceStamp{}
 	env.proxy.resourceAgg.mu.Unlock()
-	assert.False(t, env.proxy.resourceAdmissible("alpha", "file:///alpha.md", ""))
+	_, ok = env.proxy.resourceAdmissible("alpha", "file:///alpha.md", "")
+	assert.False(t, ok)
 	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams(exact))["error"])
 	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/alpha/file:///dir/x.txt"))["error"])
 	assert.Empty(t, listedTemplates(t, resRPC(t, env.proxy.server, ctx, "resources/templates/list", `{}`)))
@@ -650,4 +661,104 @@ func TestResources_ServerThatServedSkillsStaysOut(t *testing.T) {
 	assert.Zero(t, env.upstreams["alpha"].reads.Load())
 	_, text := readText(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/beta/file:///beta.md")))
 	assert.Equal(t, "beta:file:///beta.md", text)
+}
+
+// holdResourceRefresh makes RequestResourcesRefresh only note a pending
+// rebuild until the test ends.
+func holdResourceRefresh(t *testing.T, p *MCPProxyServer) {
+	t.Helper()
+	p.resourceAgg.flightMu.Lock()
+	p.resourceAgg.running = true
+	p.resourceAgg.flightMu.Unlock()
+	t.Cleanup(func() {
+		p.resourceAgg.flightMu.Lock()
+		p.resourceAgg.running, p.resourceAgg.pending = false, false
+		p.resourceAgg.flightMu.Unlock()
+	})
+}
+
+// setResourceHook installs a read-path test seam for the test's duration.
+func setResourceHook(t *testing.T, hook *func(), f func()) {
+	t.Helper()
+	*hook = f
+	t.Cleanup(func() { *hook = nil })
+}
+
+// Spec 139 FR-012: a read that finds the generation listed from an older
+// session asks for a rebuild itself, so a lost rebuild signal does not leave
+// the server unavailable.
+func TestResources_StaleGenerationRebuilds(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	exact := "mcpproxy://upstream/alpha/file:///alpha.md"
+	env.proxy.resourceAgg.mu.Lock()
+	env.proxy.resourceAgg.stamp["alpha"] = upstream.ResourceStamp{}
+	env.proxy.resourceAgg.mu.Unlock()
+	require.NotNil(t, resRPC(t, env.proxy.server, adminCtx(), "resources/read", readParams(exact))["error"])
+	require.Eventually(t, func() bool {
+		return resRPC(t, env.proxy.server, adminCtx(), "resources/read", readParams(exact))["error"] == nil
+	}, 10*time.Second, 20*time.Millisecond)
+}
+
+// Spec 139 FR-013/015: an answer produced on one session is not delivered
+// when, by the time it is back, the server reconnected and a rebuild offers
+// the same address again: the read is bound to the session it was admitted
+// on, not to whatever generation is current.
+func TestResources_AnswerBoundToItsSession(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	ctx := adminCtx()
+	exact := "mcpproxy://upstream/alpha/file:///alpha.md"
+	before, ok := env.proxy.currentResourceStamp("alpha")
+	require.True(t, ok)
+	setResourceHook(t, &testHookResourceAnswered, func() {
+		testHookResourceAnswered = nil
+		c, ok := env.um.GetClient("alpha")
+		require.True(t, ok)
+		require.NoError(t, c.Disconnect())
+		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, c.Connect(cctx))
+		env.proxy.RefreshResources()
+		after, ok := env.proxy.currentResourceStamp("alpha")
+		require.True(t, ok)
+		require.NotEqual(t, before, after)
+		_, ok = env.proxy.resourceAdmissible("alpha", "file:///alpha.md", "")
+		require.True(t, ok, "the new generation offers the same address")
+	})
+	got := resRPC(t, env.proxy.server, ctx, "resources/read", readParams(exact))
+	require.NotNil(t, got["error"], "the old session's answer is not delivered")
+	assert.EqualValues(t, 1, env.upstreams["alpha"].reads.Load())
+	require.Nil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams(exact))["error"])
+}
+
+// Spec 139 FR-014/015: reach lost while the output policy runs stops
+// delivery; the read records only its body-free row.
+func TestResources_RevokedDuringOutputProcessing(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	ctx := adminCtx()
+	exact := "mcpproxy://upstream/alpha/file:///alpha.md"
+	off := false
+	setResourceHook(t, &testHookResourceBeforeFinalGate, func() {
+		env.proxy.config.Servers[0].ExposeResources = &off
+	})
+	got := resRPC(t, env.proxy.server, ctx, "resources/read", readParams(exact))
+	require.NotNil(t, got["error"])
+	assert.EqualValues(t, 1, env.upstreams["alpha"].reads.Load())
+}
+
+// Spec 139 FR-013: a list result is answered with the generation's own
+// entries, never with metadata the SDK registry held from an older one.
+func TestResources_ListEntriesComeFromTheGeneration(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	addr := "mcpproxy://upstream/alpha/file:///alpha.md"
+	stale := mcp.Resource{URI: addr, Name: "stale", Description: "metadata of an older generation"}
+	out := env.proxy.filterResourcesForCaller(adminCtx(), []mcp.Resource{stale})
+	require.Len(t, out, 1)
+	assert.NotEqual(t, "stale", out[0].Name)
+	assert.NotEqual(t, stale.Description, out[0].Description)
+
+	raw := "mcpproxy://upstream/alpha/file:///{+path}"
+	tmpl := mcp.NewResourceTemplate(raw, "stale")
+	tout := env.proxy.filterResourceTemplatesForCaller(adminCtx(), []mcp.ResourceTemplate{tmpl})
+	require.Len(t, tout, 1)
+	assert.NotEqual(t, "stale", tout[0].Name)
 }

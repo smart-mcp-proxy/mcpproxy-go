@@ -13,6 +13,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
 	mptransport "github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/dialgate"
 )
 
 // Spec 139 safety ceilings for upstream resources. Constants, not
@@ -151,7 +152,7 @@ func (c *Client) resourcesClient() (cl *client.Client, transportType string, ok 
 	if serverInfo == nil {
 		return nil, "", false, fmt.Errorf("server info not available")
 	}
-	if capsUnknown || serverInfo.Capabilities.Resources == nil {
+	if capsUnknown || serverInfo.Capabilities.Resources == nil || c.skillsSeen.Load() {
 		return nil, "", false, nil
 	}
 	if v := c.exposeResources.Load(); v != nil && !*v {
@@ -205,11 +206,22 @@ func (c *Client) ListResourceTemplates(ctx context.Context) ([]mcp.ResourceTempl
 			req := mcp.ListResourceTemplatesRequest{}
 			req.Params.Cursor = cursor
 			res, err := cl.ListResourceTemplatesByPage(ctx, req)
+			if templatesUnsupported(cursor, err) {
+				return nil, "", nil
+			}
 			if err != nil {
 				return nil, "", err
 			}
 			return res.ResourceTemplates, res.NextCursor, nil
 		})
+}
+
+// templatesUnsupported reports a server that answered the first page of
+// resources/templates/list with "method not found": it has no templates, so
+// its template listing is whole and empty (a server contributes resources
+// only when both of its listings are whole, Spec 139 FR-009).
+func templatesUnsupported(cursor mcp.Cursor, err error) bool {
+	return cursor == "" && err != nil && errors.Is(err, mcp.ErrMethodNotFound)
 }
 
 // listResourcePages is the pager of both listings. Every page is sent under
@@ -337,11 +349,16 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourc
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
 	}
-	markResourceSent(ctx)
-
 	req := mcp.ReadResourceRequest{}
 	req.Params.URI = uri
 	res, err := cl.ReadResource(mptransport.WithResponseLimit(ctx, MaxResourceResponseBytes), req)
+	// The read counts as sent once it was handed to the transport, unless the
+	// connection's retirement gate refused it there without passing it on
+	// (dialgate.ErrRetired): that read reached nobody.
+	if errors.Is(err, dialgate.ErrRetired) {
+		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
+	}
+	markResourceSent(ctx)
 	if err != nil {
 		if errors.Is(err, mptransport.ErrResponseTooLarge) {
 			return nil, &ResourceTooLargeError{URI: uri, Limit: MaxResourceResponseBytes}

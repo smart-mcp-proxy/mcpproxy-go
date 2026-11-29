@@ -375,21 +375,19 @@ func (m *Manager) SetSessionReinitializedCallback(callback func(serverName strin
 	}
 }
 
-// ServerAnnouncesSkills reports whether the named server's current session
-// announces the skills extension, whatever its configuration (Spec 139
-// FR-017: the runtime remembers every such server).
-func (m *Manager) ServerAnnouncesSkills(serverName string) bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	for _, c := range m.clients {
-		if c == nil {
-			continue
-		}
-		if cfg := c.GetConfig(); cfg != nil && cfg.Name == serverName {
-			return c.SupportsSkills()
+// SetSkillsAnnouncedHook sets the hook every client runs synchronously on a
+// handshake that announces the skills extension, before that handshake is
+// published (Spec 139 FR-017). It is applied to existing clients and to all
+// clients created later; it must not call back into the manager.
+func (m *Manager) SetSkillsAnnouncedHook(hook func(serverName string) error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.skillsAnnouncedHook = hook
+	for _, client := range m.clients {
+		if client != nil {
+			client.SetSkillsAnnouncedHook(hook)
 		}
 	}
-	return false
 }
 
 type resourceAdmissionKey struct{}

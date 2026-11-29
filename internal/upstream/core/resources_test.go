@@ -36,6 +36,9 @@ type resourceFixture struct {
 	// skillsFromInit announces the skills extension from the n-th initialize
 	// on (0: never), so a session re-initialize can start announcing it.
 	skillsFromInit int32
+	// skillsOnlyInit announces the skills extension on the n-th initialize
+	// only (0: never), so a later re-initialize drops it again.
+	skillsOnlyInit int32
 	inits          atomic.Int32
 	// onInit runs inside the upstream's answer to the n-th initialize.
 	onInit func(n int32)
@@ -55,7 +58,7 @@ func (f *resourceFixture) server(t *testing.T) *mcpserver.MCPServer {
 	hooks.AddBeforeReadResource(func(context.Context, any, *mcp.ReadResourceRequest) { f.readCalls.Add(1) })
 	hooks.AddAfterInitialize(func(_ context.Context, _ any, _ *mcp.InitializeRequest, res *mcp.InitializeResult) {
 		n := f.inits.Add(1)
-		if f.skillsFromInit > 0 && n >= f.skillsFromInit {
+		if (f.skillsFromInit > 0 && n >= f.skillsFromInit) || (f.skillsOnlyInit > 0 && n == f.skillsOnlyInit) {
 			res.Capabilities.Extensions = map[string]any{skills.ExtensionKey: map[string]any{}}
 		}
 		if f.onInit != nil {
@@ -406,4 +409,50 @@ func TestClient_ReinitializeSession_Callback(t *testing.T) {
 	c.client = orig
 	c.mu.Unlock()
 	assert.EqualValues(t, 1, calls.Load(), "a retired connection's re-initialize reports nothing")
+}
+
+// Spec 139 FR-017: a handshake that announces skills is recorded by the
+// handshake itself, before it is published, and the server's plain resources
+// stay out for the client's lifetime even after a later session drops the
+// extension again, also when recording it failed.
+func TestClient_SkillsAnnouncedLatch(t *testing.T) {
+	for _, hookErr := range []error{nil, errors.New("disk full")} {
+		f := &resourceFixture{resources: 1, skillsOnlyInit: 2}
+		c := connectResourceClient(t, f, nil)
+		var calls atomic.Int32
+		c.SetOnSkillsAnnouncedHook(func(string) error { calls.Add(1); return hookErr })
+		require.True(t, c.SupportsResources())
+
+		require.NoError(t, c.ReinitializeSession(context.Background()))
+		assert.EqualValues(t, 1, calls.Load(), "the announcing handshake ran the hook")
+		require.NoError(t, c.ReinitializeSession(context.Background()))
+		assert.False(t, c.SupportsSkills(), "the third session dropped the extension")
+		assert.False(t, c.SupportsResources(), "a server that announced skills stays out")
+		_, listing, err := c.ListResources(context.Background())
+		require.NoError(t, err)
+		assert.True(t, listing.Complete)
+		assert.Zero(t, f.listCalls.Load(), "nothing was asked of it")
+	}
+}
+
+// A read the connection's retirement gate refuses at the transport reached
+// nobody: it does not count as sent.
+func TestClient_ReadResource_RetiredAtTransportIsNotSent(t *testing.T) {
+	f := &resourceFixture{resources: 1}
+	c := connectResourceClient(t, f, nil)
+	ctx := WithResourceSendCheck(context.Background(), func() error { c.Gate().Retire(); return nil })
+	ctx, sent := WithResourceSentRecorder(ctx)
+	_, err := c.ReadResource(ctx, "file:///r0000.txt")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrResourceReadRefused), "got %v", err)
+	assert.False(t, sent())
+	assert.Zero(t, f.readCalls.Load())
+}
+
+func TestTemplatesUnsupported(t *testing.T) {
+	notFound := fmt.Errorf("wrapped: %w", mcp.ErrMethodNotFound)
+	assert.True(t, templatesUnsupported("", notFound))
+	assert.False(t, templatesUnsupported("next", notFound), "only the first page")
+	assert.False(t, templatesUnsupported("", errors.New("boom")))
+	assert.False(t, templatesUnsupported("", nil))
 }

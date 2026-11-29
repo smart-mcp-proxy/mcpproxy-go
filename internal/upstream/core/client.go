@@ -25,6 +25,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secureenv"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	proxytransport "github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/dialgate"
@@ -218,6 +219,16 @@ type Client struct {
 	// the current connection (Spec 139: the resource inventory is rebuilt for
 	// the new session).
 	onSessionReinitialized func(serverName string)
+	// onSkillsAnnounced records, synchronously and before the handshake that
+	// announced the skills extension is published, that this server served
+	// skills (Spec 139 FR-017). It must not call back into this client: on
+	// connect it runs with c.mu held.
+	onSkillsAnnounced func(serverName string) error
+	// skillsSeen latches, for this client's lifetime, that some handshake
+	// announced the skills extension: the server's plain resources stay out
+	// even if a later session drops the extension, whatever the persisted
+	// marker says.
+	skillsSeen atomic.Bool
 
 	// gate is the instance's retirement barrier (Spec 116 PR4, FR-022). It is
 	// created with the client and shared by every transport, OAuth helper and
@@ -1205,6 +1216,35 @@ func (c *Client) SetOnSessionReinitializedCallback(callback func(serverName stri
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onSessionReinitialized = callback
+}
+
+// SetOnSkillsAnnouncedHook sets the hook run synchronously on every
+// handshake that announces the skills extension (Spec 139 FR-017).
+func (c *Client) SetOnSkillsAnnouncedHook(hook func(serverName string) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onSkillsAnnounced = hook
+}
+
+// latchSkillsAnnounced records a handshake whose answer announced the skills
+// extension, before that answer is published: the in-memory latch first, then
+// the hook (the persisted marker). A failed hook is logged; the latch keeps
+// the server's plain resources out for this process either way.
+func (c *Client) latchSkillsAnnounced(info *mcp.InitializeResult, hook func(string) error) {
+	if info == nil {
+		return
+	}
+	if _, ok := info.Capabilities.Extensions[skills.ExtensionKey]; !ok {
+		return
+	}
+	c.skillsSeen.Store(true)
+	if hook == nil {
+		return
+	}
+	if err := hook(c.config.Name); err != nil {
+		c.logger.Error("could not record that the server announced skills; its resources stay out for this process",
+			zap.String("server", c.config.Name), zap.Error(err))
+	}
 }
 
 // Helper methods

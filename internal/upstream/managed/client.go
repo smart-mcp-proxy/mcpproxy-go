@@ -146,6 +146,7 @@ type Client struct {
 	// Prompts-changed callback for notifications/prompts/list_changed handling (F13)
 	promptsChangedCallback       func(serverName string)
 	sessionReinitializedCallback func(serverName string)
+	skillsAnnouncedHook          func(serverName string) error
 
 	// consecutiveHealthFailures counts back-to-back transient health-check
 	// failures. The state-machine only flips to Error once it reaches
@@ -507,6 +508,16 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 			return
 		}
 		callback(serverName)
+	})
+
+	coreClient.SetOnSkillsAnnouncedHook(func(serverName string) error {
+		mc.mu.RLock()
+		hook := mc.skillsAnnouncedHook
+		mc.mu.RUnlock()
+		if hook == nil {
+			return nil
+		}
+		return hook(serverName)
 	})
 
 	coreClient.SetOnSessionReinitializedCallback(func(serverName string) {
@@ -1230,6 +1241,15 @@ func (mc *Client) SetSessionReinitializedCallback(callback func(serverName strin
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
 	mc.sessionReinitializedCallback = callback
+}
+
+// SetSkillsAnnouncedHook sets the hook run synchronously on every handshake
+// that announces the skills extension (Spec 139 FR-017). It must not call
+// back into this client.
+func (mc *Client) SetSkillsAnnouncedHook(hook func(serverName string) error) {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	mc.skillsAnnouncedHook = hook
 }
 
 // SetClientRequestObserver installs the sink every request this upstream sends

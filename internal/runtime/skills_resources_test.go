@@ -10,19 +10,14 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills/skillstest"
 )
 
-// Spec 139 FR-017: a server whose session announced skills is remembered
-// whatever the skills switch, through the connect path and an in-place
-// session re-initialize alike.
+// Spec 139 FR-017: a server whose handshake announced skills is remembered
+// whatever the skills switch, by the handshake itself: the marker is there
+// as soon as the connection is up, with no discovery callback run.
 func TestHasSkillHistory_AnnouncedWithSkillsOff(t *testing.T) {
 	g := newSkillsRig(t, skillsRigOpts{enable: false})
 	has, err := g.rt.HasSkillHistory(skillsSrv)
 	require.NoError(t, err)
-	assert.False(t, has)
-
-	g.rt.onServerConnectedDiscovery(skillsSrv)
-	has, err = g.rt.HasSkillHistory(skillsSrv)
-	require.NoError(t, err)
-	assert.True(t, has, "the marker is written with enable_skills off and no records")
+	assert.True(t, has, "the marker is written by the handshake, with enable_skills off and no records")
 	assert.Empty(t, g.records(t))
 }
 

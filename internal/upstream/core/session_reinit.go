@@ -179,6 +179,12 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 	// Both are published only while cl is still the current connection, and
 	// together under c.mu: a late answer on a retired connection (success or
 	// failure) never overwrites the handshake of the one that replaced it.
+	if err == nil {
+		c.mu.RLock()
+		hook := c.onSkillsAnnounced
+		c.mu.RUnlock()
+		c.latchSkillsAnnounced(res, hook)
+	}
 	c.mu.Lock()
 	current := c.client == cl
 	onReinit := c.onSessionReinitialized

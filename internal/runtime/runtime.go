@@ -772,6 +772,11 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Logger:   logger,
 	})
 
+	// Spec 139 FR-017: wired before any server can connect, so every
+	// handshake that announces skills is recorded before it is published,
+	// whatever the skills switch.
+	upstreamManager.SetSkillsAnnouncedHook(rt.markSkillsAnnounced)
+
 	// Spec 115: one issuance and revocation path for client credentials and
 	// agent tokens (MCP, REST, CLI). Same mutex as the clients service.
 	rt.credentialsService = NewCredentialsService(CredentialsServiceDeps{

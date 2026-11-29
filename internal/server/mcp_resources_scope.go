@@ -104,7 +104,8 @@ func (p *MCPProxyServer) resourceServerLive(server string) bool {
 
 // filterResourcesForCaller keeps the resources of servers the caller may
 // reach that the published generation still offers (a withheld address is
-// never listed, even when a clean duplicate of it was registered). An entry
+// never listed, even when a clean duplicate of it was registered), each as
+// the generation's own entry. An entry
 // whose address does not decode has no owner to authorize against and is
 // dropped for every caller (fail closed).
 func (p *MCPProxyServer) filterResourcesForCaller(ctx context.Context, in []mcp.Resource) []mcp.Resource {
@@ -121,10 +122,18 @@ func (p *MCPProxyServer) filterResourcesForCaller(ctx context.Context, in []mcp.
 			allow = allowed(server)
 			decided[server] = allow
 		}
-		if !allow || !p.resourceAdmissible(server, uri, "") {
+		if !allow {
 			continue
 		}
-		out = append(out, r)
+		cur, ok := p.currentResourceStamp(server)
+		if !ok {
+			continue
+		}
+		e, ok := p.resourceAgg.listedResource(r.URI, server, uri, cur)
+		if !ok || resourceaddr.IsSkillAddress(uri) {
+			continue
+		}
+		out = append(out, e)
 	}
 	return out
 }
@@ -148,7 +157,7 @@ func (p *MCPProxyServer) filterResourceTemplatesForCaller(ctx context.Context, i
 		// for a server still on the session it was listed from, read from
 		// one generation: a list result the SDK took before a refresh cannot
 		// hand out a template the refresh removed.
-		owner, published := p.resourceAgg.offersTemplate(raw, p.currentResourceStamp)
+		e, owner, published := p.resourceAgg.listedTemplate(raw, p.currentResourceStamp)
 		if !published || owner != server {
 			continue
 		}
@@ -160,7 +169,7 @@ func (p *MCPProxyServer) filterResourceTemplatesForCaller(ctx context.Context, i
 		if !allow {
 			continue
 		}
-		out = append(out, t)
+		out = append(out, e)
 	}
 	return out
 }

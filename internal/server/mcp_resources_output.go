@@ -80,7 +80,17 @@ const resourceUncheckableReason = "resource text larger than the sensitive-data 
 func (p *MCPProxyServer) applyResourceResultSanitisation(
 	ctx context.Context, server, uri, requestID string, result *mcp.ReadResourceResult,
 ) (*mcp.ReadResourceResult, bool, error) {
-	out, blocked, err := p.sanitiseResourceResult(ctx, server, uri, requestID, result)
+	return p.applyResourceResultSanitisationDeferred(ctx, server, uri, requestID, result, func(emit func()) { emit() })
+}
+
+// applyResourceResultSanitisationDeferred is applyResourceResultSanitisation
+// with the policy's companion decision rows handed to record instead of
+// emitted: the read path emits them only once its last reach check passed, so
+// a caller who lost reach while the policy ran leaves no policy row either.
+func (p *MCPProxyServer) applyResourceResultSanitisationDeferred(
+	ctx context.Context, server, uri, requestID string, result *mcp.ReadResourceResult, record func(func()),
+) (*mcp.ReadResourceResult, bool, error) {
+	out, blocked, err := p.sanitiseResourceResult(ctx, server, uri, requestID, result, record)
 	if err != nil || blocked || out == nil {
 		return out, blocked, err
 	}
@@ -105,7 +115,7 @@ func resourceOutputSize(server string, result *mcp.ReadResourceResult) int {
 }
 
 func (p *MCPProxyServer) sanitiseResourceResult(
-	ctx context.Context, server, uri, requestID string, result *mcp.ReadResourceResult,
+	ctx context.Context, server, uri, requestID string, result *mcp.ReadResourceResult, record func(func()),
 ) (*mcp.ReadResourceResult, bool, error) {
 	if result == nil {
 		return result, false, nil
@@ -134,6 +144,12 @@ func (p *MCPProxyServer) sanitiseResourceResult(
 	if sess := mcpserver.ClientSessionFromContext(ctx); sess != nil {
 		sessionID = sess.SessionID()
 	}
+	emit := func(decision, reason string) {
+		record(func() {
+			p.emitActivityCompanionDecision(ctx, server, auditResourceURI(uri), sessionID, requestID,
+				decision, reason, telemetry.BlockReasonOutputSanitisation)
+		})
+	}
 
 	criticalDetected := false
 	if cfg.IsBlock() && detector != nil {
@@ -145,8 +161,7 @@ func (p *MCPProxyServer) sanitiseResourceResult(
 		if total > resourceScanLimit(live) {
 			// The detector would stop at its limit and the rest would pass
 			// unchecked: refuse instead.
-			p.emitActivityCompanionDecision(ctx, server, auditResourceURI(uri), sessionID, requestID,
-				"blocked", resourceUncheckableReason, telemetry.BlockReasonOutputSanitisation)
+			emit("blocked", resourceUncheckableReason)
 			return nil, true, nil
 		}
 		for _, txt := range texts {
@@ -159,8 +174,7 @@ func (p *MCPProxyServer) sanitiseResourceResult(
 	d := evaluateOutputSanitisation(cfg, contracts.ContentTrustUntrusted, criticalDetected)
 
 	if d.block {
-		p.emitActivityCompanionDecision(ctx, server, auditResourceURI(uri), sessionID, requestID,
-			"blocked", d.reason, telemetry.BlockReasonOutputSanitisation)
+		emit("blocked", d.reason)
 		return nil, true, nil
 	}
 	if !d.redact && !d.strip && !d.spotlight {
@@ -241,8 +255,7 @@ func (p *MCPProxyServer) sanitiseResourceResult(
 	}
 	if redactedCount > 0 || len(strippedClasses) > 0 {
 		action, reason := summariseSanitisation(redactedCount, redactedCats, strippedClasses)
-		p.emitActivityCompanionDecision(ctx, server, auditResourceURI(uri), sessionID, requestID,
-			action, reason, telemetry.BlockReasonOutputSanitisation)
+		emit(action, reason)
 	}
 	return result, false, nil
 }
