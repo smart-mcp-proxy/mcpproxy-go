@@ -10,6 +10,7 @@ import {
   failureNavigation,
   formatSessionDuration,
   normalizeTimelineAt,
+  softBreakSegments,
   timelineCliCommand,
 } from '@/utils/workSessions'
 import { formatDateTimeMillis, formatTimeMillis } from '@/utils/datetime'
@@ -373,6 +374,54 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(detail).toContain('Error class: auth')
     expect(detail).toContain('Duration: 42ms')
     expect(detail).toContain('Request id: req-a14')
+  })
+
+  it('prints a duration of 0 ms, and nothing for a row whose duration the door left out', async () => {
+    // The door leaves `duration_ms` out of a call that took under a
+    // millisecond. The timeline prints what it is given and invents nothing.
+    const page = timelinePage()
+    ;(page.rows[1] as any).activity.duration_ms = 0
+    delete (page.rows[2] as any).activity.duration_ms
+    door.page = page
+    door.bodies = { ...page, rows: [page.rows[1], page.rows[2]] }
+    const { wrapper } = await mountTimeline()
+    expect(rowAt(wrapper, 11).get('[data-test="timeline-duration"]').text()).toBe('0ms')
+    expect(rowAt(wrapper, 12).get('[data-test="timeline-duration"]').text()).toBe('')
+    expect(rowAt(wrapper, 14).get('[data-test="timeline-duration"]').text()).toBe('42ms')
+    await wrapper.get('[data-test="timeline-expand-11"]').trigger('click')
+    await wrapper.get('[data-test="timeline-expand-12"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="timeline-detail-11"]').text()).toContain('Duration: 0ms')
+    expect(wrapper.get('[data-test="timeline-detail-12"]').text()).not.toContain('Duration')
+  })
+
+  it('a tool name may wrap after ":" and "_", and nowhere else by its own markup', async () => {
+    const page = timelinePage()
+    Object.assign((page.rows[1] as any).activity, { server_name: 'time', tool_name: 'get_current_time' })
+    Object.assign((page.rows[2] as any).activity, { server_name: 'fetch-quarantined', tool_name: 'fetch' })
+    door.page = page
+    const { wrapper } = await mountTimeline()
+    const chip = rowAt(wrapper, 11).get('[data-test="timeline-tool"]')
+    // The text is whole (a copy gets the name), with a break opportunity
+    // after each ":" and "_".
+    expect(chip.text()).toBe('time:get_current_time')
+    // The child nodes in order: text as it is, an element as its tag. Vue's
+    // comment anchors and scoped-style attribute are not markup of ours.
+    const markup = (el: Element) => Array.from(el.childNodes, (node) => {
+      if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ''
+      return node.nodeType === Node.ELEMENT_NODE ? `<${(node as Element).localName}>` : ''
+    }).join('')
+    expect(markup(chip.element)).toBe('time:<wbr>get_<wbr>current_<wbr>time')
+    expect(markup(rowAt(wrapper, 12).get('[data-test="timeline-tool"]').element)).toBe('fetch-quarantined:<wbr>fetch')
+    // A break inside a word is the last resort of one word too long for the
+    // line, never the rule.
+    expect(chip.classes()).not.toContain('break-all')
+    expect(chip.classes()).toContain('[overflow-wrap:anywhere]')
+    // The error code of a row is written the same way.
+    const code = rowAt(wrapper, 13).get('[data-test="timeline-code"]')
+    expect(code.text()).toBe('MCPX_OAUTH_REFRESH_FAILED')
+    expect(markup(code.element)).toBe('MCPX_<wbr>OAUTH_<wbr>REFRESH_<wbr>FAILED')
+    expect(code.classes()).not.toContain('break-all')
   })
 
   it('an error on a row that is not the counted failure takes one line; the details keep it whole', async () => {
@@ -1253,6 +1302,20 @@ describe('work-session helpers', () => {
     expect(timelineCliCommand({ id: "ws it's", at: 'first_failure', before: 20, after: 20 })).toBe(
       "mcpproxy activity session 'ws it'\\''s'",
     )
+  })
+
+  it('splits a tool name after ":" and "_" so it can wrap there', () => {
+    expect(softBreakSegments('time:get_current_time')).toEqual(['time:', 'get_', 'current_', 'time'])
+    expect(softBreakSegments('fetch-quarantined:fetch')).toEqual(['fetch-quarantined:', 'fetch'])
+    expect(softBreakSegments('call_tool_read')).toEqual(['call_', 'tool_', 'read'])
+    expect(softBreakSegments('echo')).toEqual(['echo'])
+    expect(softBreakSegments('')).toEqual([])
+    // Nothing is lost or added, whatever the name holds.
+    for (const name of ['a__b', ':lead', 'trail_', 'ns::tool', 'srv:a_b:c_', 'пошук:знайти_все']) {
+      expect(softBreakSegments(name).join('')).toBe(name)
+      expect(softBreakSegments(name).every((part) => part.length > 0)).toBe(true)
+    }
+    expect(softBreakSegments('a__b')).toEqual(['a_', '_', 'b'])
   })
 
   it('formats a duration', () => {
