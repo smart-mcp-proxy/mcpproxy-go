@@ -72,6 +72,7 @@
 - [ ] T015l Test + implement `TestBridge_StderrControlCharsEscaped`, `TestStdioLANListenNotDiscovered`, `TestStdioServerNameWithSlash`, `TestStdioEnvOverridesListen`, `TestImport_StdioNonDefaultCoreKept`; extend `TestStdioCredentialShape` with backslash and all-digit values (FR-002/003/004/005/006/017).
 - [ ] T015m Test + implement inbound bounds and SSE parsing: `TestBridge_OversizedJSONResponseUncertain`, `_OversizedSSEEventPOSTUncertain`, `_OversizedGETEventStops`, `_EndlessRefusalBodyBounded`, `TestSSE_MultiLineDataCRLFComments`, `TestSSE_ContentTypeParams` (FR-009a/013/014).
 - [ ] T015o Test + implement `TestBridge_DuplicateKeysTokenScan` (client bodies and every core-to-client frame type), `_RefusalBodyStallCut` (headers then stall below 64 KiB → cut at 5 s, status-only classification) (FR-005/014).
+- [ ] T015p Test + implement `TestBridge_FloodBackpressure`, `_BlockedStdoutBackpressure`, `_CursorClearedAtCutover`, `TestStdioLogFileFlagsRefused`, `TestImport_StdioExecutableAliases`, `TestImport_StdioTLSOverrideKept` (FR-002/007/009a/017).
 - [ ] T015n Test `TestStdioSignals` (subprocess helper, Unix): first SIGINT/SIGTERM → orderly shutdown, DELETE seen, exit 0; second signal during shutdown → exit 130/143 at once (FR-015, Story 6.3); then T026 is complete.
 
 ## Phase 9: Import guard, binary check, docs
@@ -83,7 +84,7 @@
 
 ## Phase 10: Polish
 
-- [ ] T031 Both golangci-lint v2 runs (bare and `--build-tags server`), `go test -race ./internal/stdiobridge/... ./internal/configimport/... ./cmd/mcpproxy/...`, `go test -race -tags server` of `./internal/server/...` with the CI `-skip` regex (instance guard), `./scripts/test-api-e2e.sh`, Windows builds `GOOS=windows go build ./cmd/mcpproxy` and `GOOS=windows go build -tags server ./cmd/mcpproxy`; the `windows`-tagged named-pipe tests (`TestPipe_RoundTrip`, `TestPipe_PeerCheckEveryConnection`, `TestPipe_ReconnectAfterServerRestart`) pass in the Windows CI job.
+- [ ] T031 Both golangci-lint v2 runs (bare and `--build-tags server`), `go test -race ./internal/stdiobridge/... ./internal/configimport/... ./internal/httpapi/... ./cmd/mcpproxy/...`, `go test -race -tags server` of `./internal/server/...` with the CI `-skip` regex (instance guard), `./scripts/test-api-e2e.sh`, Windows builds `GOOS=windows go build ./cmd/mcpproxy` and `GOOS=windows go build -tags server ./cmd/mcpproxy`; the `windows`-tagged named-pipe tests (`TestPipe_RoundTrip`, `TestPipe_PeerCheckEveryConnection`, `TestPipe_ReconnectAfterServerRestart`) pass in the Windows CI job.
 - [ ] T032 File follow-up issues: Connect wizard writes `mcpproxy stdio` for Claude Desktop (+ status/disconnect/undo recognition); runtime loop guard for a hand-added `mcpproxy stdio` upstream; `mcp_oat_` support; slash-containing names on `/mcp/s/` (core route change).
 - [ ] T033 CLAUDE.md "Recent Changes" entry at merge.
 
