@@ -115,6 +115,20 @@ func TestTransitionEvents_FoldedEndingInARequestedDisconnectLeavesTheServerUp(t 
 	require.NotEmpty(t, rows)
 	assert.Equal(t, string(UpstreamConnectionRestored), rows[len(rows)-1].Metadata[UpstreamEventMetaKind],
 		"the replay ends with the server up")
+	// Review round 4: both real recoveries are counted; the final requested
+	// disconnect had none to take away.
+	total := map[string]int{}
+	for _, r := range rows {
+		kind, _ := r.Metadata[UpstreamEventMetaKind].(string)
+		switch n := r.Metadata[UpstreamEventMetaCount].(type) {
+		case int:
+			total[kind] += n
+		case float64:
+			total[kind] += int(n)
+		}
+	}
+	assert.Equal(t, 2, total[string(UpstreamConnectionLost)])
+	assert.Equal(t, 2, total[string(UpstreamConnectionRestored)])
 
 	// The next ordinary connect is not a recovery.
 	before := len(rows)

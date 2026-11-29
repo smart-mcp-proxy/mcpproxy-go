@@ -104,6 +104,14 @@ func TestDisconnect_BrokenConnectionIsNotRequested(t *testing.T) {
 	got := sink.snapshot()
 	assert.False(t, got[0].Requested, "a connection found broken is a real loss")
 	assert.True(t, got[1].Requested, "the mark is used once")
+
+	// Review round 4: a mark set on one connection does not outlive it.
+	mc.StateManager.TransitionTo(types.StateReady)
+	mc.MarkConnectionBroken(true)
+	mc.connectionEpoch.Store(mc.connectionEpoch.Load() + 1) // reconnected meanwhile
+	require.NoError(t, mc.Disconnect())
+	require.Eventually(t, func() bool { return len(sink.snapshot()) == 3 }, 5*time.Second, 10*time.Millisecond)
+	assert.True(t, sink.snapshot()[2].Requested, "the newer connection was closed on purpose")
 }
 
 func TestStdioChildKilled_MoveOutOfReadyIsNotRequested(t *testing.T) {

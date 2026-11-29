@@ -634,7 +634,11 @@ func deliverTransitionOf(unregistered bool, t types.Transition) bool {
 	if !unregistered {
 		return true
 	}
-	return t.From == types.StateReady && t.To != types.StateReady && !t.Requested
+	if t.From == types.StateReady && t.To != types.StateReady && !t.Requested {
+		return true
+	}
+	// A folded record (the observer stalled) can hide such a move.
+	return t.FoldedLost > t.FoldedRequested
 }
 
 // serverTransport names a server's transport for the transition observer.

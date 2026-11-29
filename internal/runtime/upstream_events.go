@@ -255,7 +255,13 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 	// number of requested moves, but never to nothing: the last recovery is
 	// what leaves the server up when the record says so.
 	if restored > 1 {
-		restored = max(1, restored-t.FoldedRequested)
+		// A last hidden requested move with no recovery after it (the
+		// record ends outside Ready) took no recovery with it.
+		followed := t.FoldedRequested
+		if t.Requested && t.From != types.StateReady && t.To != types.StateReady {
+			followed--
+		}
+		restored = max(1, restored-max(0, followed))
 	}
 	if recoveryLast {
 		add(UpstreamConnectionLost, "", restLost)
