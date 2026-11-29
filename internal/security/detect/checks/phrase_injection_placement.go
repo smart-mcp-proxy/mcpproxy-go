@@ -540,7 +540,7 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			// value, skipped like a qualifier when it names no secret
 			flush()
 			k = exLast
-		case (placementConjunctions[w] && !(w == "and" && joinsAlternatives(words, w, toks, k))) || (inParen && parenLeadWords[w]) ||
+		case (placementConjunctions[w] && (w != "and" || !joinsAlternatives(words, w, toks, k))) || (inParen && parenLeadWords[w]) ||
 			(w == "or" && !joinsAlternatives(words, w, toks, k) && toks.orOpensItem(k)):
 			flush()
 			sawConj = true
