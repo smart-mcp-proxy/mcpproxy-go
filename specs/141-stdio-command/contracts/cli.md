@@ -49,6 +49,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | state change queued behind an uncertain one (FR-009) | -32603 | `MCPProxy may still be applying an earlier change; this change was not sent.` |
 | client message containing the credential (FR-005) | -32600 | `mcpproxy stdio: the request contained the credential and was not sent` |
 | server→client request beyond 1,024 outstanding (sent to the core, not stdout) | -32603 | `mcpproxy stdio: too many outstanding server requests` |
+| ordinary request beyond the held/queued limit (FR-007) | -32603 | `mcpproxy stdio: too many pending requests; retry later` |
 | request before `initialize` | -32600 | `mcpproxy stdio: send initialize first` |
 | `server/discover` | -32601 | `Method not found` |
 | connection lost after delivery; any status-only answer from an untrusted target, 408, 5xx, empty / non-matching 2xx (status and text in `data`) | -32603 | `Connection to MCPProxy lost; the request may have been processed.` |
