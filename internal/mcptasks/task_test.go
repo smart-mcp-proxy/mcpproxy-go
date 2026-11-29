@@ -558,6 +558,8 @@ func TestContentBlocksAreValidated(t *testing.T) {
 		`{"content":[{"type":"resource_link","uri":"file:///a","name":"a"}]}`,
 		`{"content":[{"type":"resource","resource":{"uri":"file:///a","text":"x"}}]}`,
 		`{"content":[{"type":"future_kind","anything":1}]}`,
+		`{"content":[{"type":"image","data":"","mimeType":"image/png"}]}`,
+		`{"content":[{"type":"resource","resource":{"uri":"file:///a","blob":"AA=="}}]}`,
 	}
 	bad := []string{
 		`{"content":[{"type":"text"}]}`,
@@ -565,6 +567,10 @@ func TestContentBlocksAreValidated(t *testing.T) {
 		`{"content":[{"type":"image","data":"AA=="}]}`,
 		`{"content":[{"type":"resource_link","uri":"file:///a"}]}`,
 		`{"content":[{"type":"resource","resource":{}}]}`,
+		`{"content":[{"type":"resource","resource":{"uri":"file:///a"}}]}`,
+		`{"content":[{"type":"resource","resource":{"uri":"file:///a","text":1}}]}`,
+		`{"content":[{"type":"resource","resource":{"uri":"file:///a","blob":null}}]}`,
+		`{"content":[{"type":"resource","resource":{"uri":"file:///a","text":"x","blob":"AA=="}}]}`,
 		`{"content":[{"text":"no type"}]}`,
 		`{"content":[{"type":""}]}`,
 	}

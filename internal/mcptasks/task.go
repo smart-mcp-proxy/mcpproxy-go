@@ -160,9 +160,10 @@ func isContentBlock(raw json.RawMessage) bool {
 	if err != nil || !ok || typ == "" {
 		return false
 	}
-	need := func(keys ...string) bool {
+	// need requires string members; those in nonEmpty may not be "".
+	need := func(nonEmpty map[string]bool, keys ...string) bool {
 		for _, k := range keys {
-			if s, ok, err := f.str(k); err != nil || !ok || (k != "text" && s == "") {
+			if s, ok, err := f.str(k); err != nil || !ok || (nonEmpty[k] && s == "") {
 				return false
 			}
 		}
@@ -170,18 +171,23 @@ func isContentBlock(raw json.RawMessage) bool {
 	}
 	switch typ {
 	case "text":
-		return need("text")
+		return need(nil, "text")
 	case "image", "audio":
-		return need("data", "mimeType")
+		return need(map[string]bool{"mimeType": true}, "data", "mimeType") // "" is valid (empty) base64
 	case "resource_link":
-		return need("uri", "name")
+		return need(map[string]bool{"uri": true, "name": true}, "uri", "name")
 	case "resource":
+		// Text resource contents (uri, text) or blob resource contents (uri, blob).
 		r, err := decodeObject(f["resource"])
 		if err != nil {
 			return false
 		}
-		uri, ok, err := r.str("uri")
-		return err == nil && ok && uri != ""
+		if uri, ok, err := r.str("uri"); err != nil || !ok || uri == "" {
+			return false
+		}
+		_, hasText, terr := r.str("text")
+		_, hasBlob, berr := r.str("blob")
+		return terr == nil && berr == nil && hasText != hasBlob
 	default:
 		return true
 	}
