@@ -3,17 +3,17 @@
 **Input**: [spec.md](spec.md), [plan.md](plan.md)
 **Tests**: required (TDD). Each test task comes before the code it covers and must fail first.
 
-## Phase 1: PR-1 protocol model (`internal/mcptasks`, no behaviour change)
+## Phase 1: PR-1 protocol model (`internal/mcptasks`, no behaviour change) — merged in #2099
 
-- [ ] T001 [P] Failing tests for constants, `Era`, `Status.Valid`/`IsTerminal` in `internal/mcptasks/protocol_test.go`
-- [ ] T002 [P] Failing codec tests in `internal/mcptasks/task_test.go`: `AttachLegacyOutcome` / `LegacyOutcome` (successful, `isError`, failed with data, cancelled), 2025 create (wrapped) and get (flat), 2026 create and get (flat, `resultType`, `ttlMs`, `pollIntervalMs`, `result`/`error`/`inputRequests`), nil TTL, `FromLegacy`/`ToLegacy`, the ext-tasks spec examples decoded verbatim, round trips 2025 → neutral → 2026 → neutral for statuses both eras carry without input (`working`, `completed`, `failed`, `cancelled`), and `input_required` covered per era on its own (cross-era input translation is T022/T025)
-- [ ] T003 [P] Failing tests for `ParseToolCallResponse` and `ParseOrdinaryResponse` in `internal/mcptasks/parse_test.go` (pre-2025 `EraNone` cases with stray `resultType` included): plain result, `isError` result, 2025 task, 2026 task, `resultType: "complete"`, `task: null`, task without id, malformed JSON, wrong-era handles, MRTR, and for ordinary responses either handle shape next to `content` and a valid 2025 result with an unrelated `resultType`
-- [ ] T004 [P] Failing tests for `DetectSupport` and `ParseToolSupport` in `internal/mcptasks/support_test.go`
-- [ ] T005 [P] Failing table test for `Decide` in `internal/mcptasks/route_test.go`: every row of the plan's route table plus `absent` and `unknown`
-- [ ] T006a [P] Failing tests for `EraOf`, `EncodeUpdateParams`/`DecodeUpdateParams`, `EncodeAck`/`DecodeAck` in `internal/mcptasks/update_test.go`
-- [ ] T006 [P] Failing tests for `NewTaskID`, `ValidTaskID`, `TaskRef`, `ClampTTL`, `ClampPollInterval` in `internal/mcptasks/ids_test.go`
-- [ ] T007 Implement `protocol.go`, `task.go`, `parse.go`, `support.go`, `route.go`, `ids.go`, `update.go`, `doc.go` until T001–T006a pass
-- [ ] T008 `go test -race ./internal/mcptasks/...`, both golangci-lint v2 runs, CLAUDE.md Recent Changes line
+- [x] T001 [P] Failing tests for constants, `Era`, `Status.Valid`/`IsTerminal` in `internal/mcptasks/protocol_test.go`
+- [x] T002 [P] Failing codec tests in `internal/mcptasks/task_test.go`: `AttachLegacyOutcome` / `LegacyOutcome` (successful, `isError`, failed with data, cancelled), 2025 create (wrapped) and get (flat), 2026 create and get (flat, `resultType`, `ttlMs`, `pollIntervalMs`, `result`/`error`/`inputRequests`), nil TTL, `FromLegacy`/`ToLegacy`, the ext-tasks spec examples decoded verbatim, round trips 2025 → neutral → 2026 → neutral for statuses both eras carry without input (`working`, `completed`, `failed`, `cancelled`), and `input_required` covered per era on its own (cross-era input translation is T022/T025)
+- [x] T003 [P] Failing tests for `ParseToolCallResponse` and `ParseOrdinaryResponse` in `internal/mcptasks/parse_test.go` (pre-2025 `EraNone` cases with stray `resultType` included): plain result, `isError` result, 2025 task, 2026 task, `resultType: "complete"`, `task: null`, task without id, malformed JSON, wrong-era handles, MRTR, and for ordinary responses either handle shape next to `content` and a valid 2025 result with an unrelated `resultType`
+- [x] T004 [P] Failing tests for `DetectSupport` and `ParseToolSupport` in `internal/mcptasks/support_test.go`
+- [x] T005 [P] Failing table test for `Decide` in `internal/mcptasks/route_test.go`: every row of the plan's route table plus `absent` and `unknown`
+- [x] T006a [P] Failing tests for `EraOf`, `EncodeUpdateParams`/`DecodeUpdateParams`, `EncodeAck`/`DecodeAck` in `internal/mcptasks/update_test.go`
+- [x] T006 [P] Failing tests for `NewTaskID`, `ValidTaskID`, `TaskRef`, `ClampTTL`, `ClampPollInterval` in `internal/mcptasks/ids_test.go`
+- [x] T007 Implement `protocol.go`, `task.go`, `parse.go`, `support.go`, `route.go`, `ids.go`, `update.go`, `doc.go` until T001–T006a pass
+- [x] T008 `go test -race ./internal/mcptasks/...`, both golangci-lint v2 runs, CLAUDE.md Recent Changes line
 
 ## Phase 2: PR-2 proxy-run tasks for clients (needs Spec 137 PR-1)
 
