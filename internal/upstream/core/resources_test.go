@@ -42,6 +42,8 @@ type resourceFixture struct {
 	inits          atomic.Int32
 	// onInit runs inside the upstream's answer to the n-th initialize.
 	onInit func(n int32)
+	// onRead runs inside the upstream's handling of every resources/read.
+	onRead func()
 }
 
 func (f *resourceFixture) server(t *testing.T) *mcpserver.MCPServer {
@@ -55,7 +57,12 @@ func (f *resourceFixture) server(t *testing.T) *mcpserver.MCPServer {
 	}
 	hooks := &mcpserver.Hooks{}
 	hooks.AddBeforeListResources(func(context.Context, any, *mcp.ListResourcesRequest) { f.listCalls.Add(1) })
-	hooks.AddBeforeReadResource(func(context.Context, any, *mcp.ReadResourceRequest) { f.readCalls.Add(1) })
+	hooks.AddBeforeReadResource(func(context.Context, any, *mcp.ReadResourceRequest) {
+		f.readCalls.Add(1)
+		if f.onRead != nil {
+			f.onRead()
+		}
+	})
 	hooks.AddAfterInitialize(func(_ context.Context, _ any, _ *mcp.InitializeRequest, res *mcp.InitializeResult) {
 		n := f.inits.Add(1)
 		if (f.skillsFromInit > 0 && n >= f.skillsFromInit) || (f.skillsOnlyInit > 0 && n == f.skillsOnlyInit) {
@@ -414,7 +421,8 @@ func TestClient_ReinitializeSession_Callback(t *testing.T) {
 // Spec 139 FR-017: a handshake that announces skills is recorded by the
 // handshake itself, before it is published, and the server's plain resources
 // stay out for the client's lifetime even after a later session drops the
-// extension again, also when recording it failed.
+// extension again. A handshake whose history cannot be recorded fails, so
+// its session is never published.
 func TestClient_SkillsAnnouncedLatch(t *testing.T) {
 	for _, hookErr := range []error{nil, errors.New("disk full")} {
 		f := &resourceFixture{resources: 1, skillsOnlyInit: 2}
@@ -423,8 +431,14 @@ func TestClient_SkillsAnnouncedLatch(t *testing.T) {
 		c.SetOnSkillsAnnouncedHook(func(string) error { calls.Add(1); return hookErr })
 		require.True(t, c.SupportsResources())
 
-		require.NoError(t, c.ReinitializeSession(context.Background()))
+		err := c.ReinitializeSession(context.Background())
 		assert.EqualValues(t, 1, calls.Load(), "the announcing handshake ran the hook")
+		if hookErr != nil {
+			require.ErrorIs(t, err, hookErr)
+			assert.True(t, c.capsUnknown.Load(), "the unrecorded session is not published")
+		} else {
+			require.NoError(t, err)
+		}
 		require.NoError(t, c.ReinitializeSession(context.Background()))
 		assert.False(t, c.SupportsSkills(), "the third session dropped the extension")
 		assert.False(t, c.SupportsResources(), "a server that announced skills stays out")
@@ -435,8 +449,9 @@ func TestClient_SkillsAnnouncedLatch(t *testing.T) {
 	}
 }
 
-// A read the connection's retirement gate refuses at the transport reached
-// nobody: it does not count as sent.
+// A read the connection's retirement gate refuses before anything reached the
+// network does not count as sent; one interrupted by retirement while the
+// upstream was answering does.
 func TestClient_ReadResource_RetiredAtTransportIsNotSent(t *testing.T) {
 	f := &resourceFixture{resources: 1}
 	c := connectResourceClient(t, f, nil)
@@ -447,6 +462,18 @@ func TestClient_ReadResource_RetiredAtTransportIsNotSent(t *testing.T) {
 	assert.True(t, errors.Is(err, ErrResourceReadRefused), "got %v", err)
 	assert.False(t, sent())
 	assert.Zero(t, f.readCalls.Load())
+}
+
+func TestClient_ReadResource_RetiredMidResponseIsSent(t *testing.T) {
+	f := &resourceFixture{resources: 1}
+	var c *Client
+	f.onRead = func() { c.Gate().Retire() }
+	c = connectResourceClient(t, f, nil)
+	ctx, sent := WithResourceSentRecorder(context.Background())
+	_, err := c.ReadResource(ctx, "file:///r0000.txt")
+	require.Error(t, err)
+	assert.EqualValues(t, 1, f.readCalls.Load())
+	assert.True(t, sent(), "the upstream had the read: it counts as sent")
 }
 
 func TestTemplatesUnsupported(t *testing.T) {

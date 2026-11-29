@@ -1228,23 +1228,26 @@ func (c *Client) SetOnSkillsAnnouncedHook(hook func(serverName string) error) {
 
 // latchSkillsAnnounced records a handshake whose answer announced the skills
 // extension, before that answer is published: the in-memory latch first, then
-// the hook (the persisted marker). A failed hook is logged; the latch keeps
-// the server's plain resources out for this process either way.
-func (c *Client) latchSkillsAnnounced(info *mcp.InitializeResult, hook func(string) error) {
+// the hook (the persisted marker). A failed hook fails the handshake: the
+// session is not published until the history is durable, so a restart can
+// never forget it (the next connect retries the write).
+func (c *Client) latchSkillsAnnounced(info *mcp.InitializeResult, hook func(string) error) error {
 	if info == nil {
-		return
+		return nil
 	}
 	if _, ok := info.Capabilities.Extensions[skills.ExtensionKey]; !ok {
-		return
+		return nil
 	}
 	c.skillsSeen.Store(true)
 	if hook == nil {
-		return
+		return nil
 	}
 	if err := hook(c.config.Name); err != nil {
-		c.logger.Error("could not record that the server announced skills; its resources stay out for this process",
+		c.logger.Error("could not record that the server announced skills; the handshake is refused until it can be",
 			zap.String("server", c.config.Name), zap.Error(err))
+		return fmt.Errorf("recording that the server announced skills: %w", err)
 	}
+	return nil
 }
 
 // Helper methods

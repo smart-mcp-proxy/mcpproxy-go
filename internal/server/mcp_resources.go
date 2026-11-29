@@ -703,18 +703,14 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	}
 
 	var decisions []func()
-	result, blocked, err := p.applyResourceResultSanitisationDeferred(ctx, server, uri, requestID, result,
+	result, blocked, perr := p.applyResourceResultSanitisationDeferred(ctx, server, uri, requestID, result,
 		func(emit func()) { decisions = append(decisions, emit) })
-	if err != nil {
-		finish(storage.ActivityStatusError, err.Error(), nil)
-		return nil, err
-	}
-	if !blocked {
+	if perr == nil && !blocked {
 		rewriteResourceContentURIs(result, server, uri, proxied)
 	}
 	// Scanning and rewriting can take a while: reach and the offer are
-	// checked once more right before anything derived from the answer is
-	// recorded or returned (FR-014/015). A refusal here records only the
+	// checked once more right before anything derived from the answer
+	// (content, a block, a policy error) is recorded or returned (FR-014/015). A refusal here records only the
 	// body-free row, and the policy's decision rows are dropped with it.
 	if testHookResourceBeforeFinalGate != nil {
 		testHookResourceBeforeFinalGate()
@@ -725,6 +721,10 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	}
 	for _, emit := range decisions {
 		emit()
+	}
+	if perr != nil {
+		finish(storage.ActivityStatusError, perr.Error(), nil)
+		return nil, perr
 	}
 	if blocked {
 		finish(storage.ActivityStatusBlocked, errResourceBlocked.Error(), nil)

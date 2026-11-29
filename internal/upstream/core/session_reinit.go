@@ -183,7 +183,9 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 		c.mu.RLock()
 		hook := c.onSkillsAnnounced
 		c.mu.RUnlock()
-		c.latchSkillsAnnounced(res, hook)
+		// A session whose skill history could not be recorded is treated as
+		// a failed re-initialize: its capabilities stay unknown.
+		err = c.latchSkillsAnnounced(res, hook)
 	}
 	c.mu.Lock()
 	current := c.client == cl

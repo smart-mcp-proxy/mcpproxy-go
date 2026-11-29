@@ -730,19 +730,54 @@ func TestResources_AnswerBoundToItsSession(t *testing.T) {
 	require.Nil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams(exact))["error"])
 }
 
-// Spec 139 FR-014/015: reach lost while the output policy runs stops
-// delivery; the read records only its body-free row.
+// Spec 139 FR-014/015/019: reach lost while the output policy runs stops
+// delivery; the read records only its body-free row and the policy's
+// decision row is dropped with it. With reach kept, the same read records
+// the decision row and a success row.
 func TestResources_RevokedDuringOutputProcessing(t *testing.T) {
-	env := newResourceTestEnv(t, nil, "alpha")
-	ctx := adminCtx()
-	exact := "mcpproxy://upstream/alpha/file:///alpha.md"
-	off := false
-	setResourceHook(t, &testHookResourceBeforeFinalGate, func() {
-		env.proxy.config.Servers[0].ExposeResources = &off
-	})
-	got := resRPC(t, env.proxy.server, ctx, "resources/read", readParams(exact))
-	require.NotNil(t, got["error"])
-	assert.EqualValues(t, 1, env.upstreams["alpha"].reads.Load())
+	collect := func(env *resourceTestEnv, events <-chan runtime.Event) (reads, decisions []map[string]any) {
+		deadline := time.After(2 * time.Second)
+		for {
+			select {
+			case evt := <-events:
+				switch evt.Type {
+				case runtime.EventTypeActivityResourceRead:
+					reads = append(reads, evt.Payload)
+				case runtime.EventTypeActivityPolicyDecision:
+					decisions = append(decisions, evt.Payload)
+				}
+			case <-deadline:
+				return reads, decisions
+			}
+		}
+	}
+	for _, revoke := range []bool{false, true} {
+		env := newResourceTestEnv(t, func(c *config.Config) {
+			c.OutputSanitisation = promptRedactCfg()
+		}, "alpha")
+		env.upstreams["alpha"].body = "key " + awsKeyFixture + " ok"
+		events := env.rt.SubscribeEvents()
+		off := false
+		if revoke {
+			setResourceHook(t, &testHookResourceBeforeFinalGate, func() {
+				env.proxy.config.Servers[0].ExposeResources = &off
+			})
+		}
+		got := resRPC(t, env.proxy.server, adminCtx(), "resources/read", readParams("mcpproxy://upstream/alpha/file:///same.md"))
+		reads, decisions := collect(env, events)
+		env.rt.UnsubscribeEvents(events)
+		assert.EqualValues(t, 1, env.upstreams["alpha"].reads.Load())
+		require.Len(t, reads, 1, "revoke=%v: one row for the sent read", revoke)
+		if revoke {
+			require.NotNil(t, got["error"])
+			assert.Equal(t, "resource is no longer available", reads[0]["error_message"])
+			assert.Nil(t, reads[0]["response"], "no body on the refused row")
+			assert.Empty(t, decisions, "the policy's decision row is dropped")
+		} else {
+			require.Nil(t, got["error"])
+			assert.NotEmpty(t, decisions, "the redaction is recorded")
+		}
+	}
 }
 
 // Spec 139 FR-013: a list result is answered with the generation's own

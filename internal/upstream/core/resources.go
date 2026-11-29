@@ -353,9 +353,11 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourc
 	req.Params.URI = uri
 	res, err := cl.ReadResource(mptransport.WithResponseLimit(ctx, MaxResourceResponseBytes), req)
 	// The read counts as sent once it was handed to the transport, unless the
-	// connection's retirement gate refused it there without passing it on
-	// (dialgate.ErrRetired): that read reached nobody.
-	if errors.Is(err, dialgate.ErrRetired) {
+	// connection's retirement gate refused it before any of it reached the
+	// network (dialgate.ErrNotSent): that read reached nobody. Retirement
+	// mid-write or mid-response is a sent read. When it cannot be told
+	// whether anything went out, the read counts as sent.
+	if errors.Is(err, dialgate.ErrNotSent) {
 		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
 	}
 	markResourceSent(ctx)

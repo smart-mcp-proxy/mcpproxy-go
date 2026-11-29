@@ -9,6 +9,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills/skillstest"
 )
@@ -115,4 +119,71 @@ func TestManagedSetConfigPushesExposeSkills(t *testing.T) {
 	entries, _, _, err = mc.ListSkillsCaptured(context.Background())
 	require.NoError(t, err)
 	assert.Len(t, entries, 1)
+}
+
+// Spec 139 FR-017: the skills-announced hook runs inside the core client's
+// Connect with the core mutex held; a Disconnect holding the managed mutex
+// meanwhile (and waiting for the core one) must not deadlock with it.
+func TestSkillsAnnouncedHookDoesNotDeadlockWithDisconnect(t *testing.T) {
+	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
+	fx := skillstest.New(t)
+	cfg := &config.ServerConfig{Name: "skills-server", Protocol: "streamable-http", URL: fx.URL(), Enabled: true}
+	mc, err := NewClient("skills-client", cfg, zap.NewNop(), nil, nil, nil, secret.NewTestWildcardResolver())
+	require.NoError(t, err)
+	disconnected := make(chan struct{})
+	var called, held bool
+	mc.SetSkillsAnnouncedHook(func(string) error {
+		called = true
+		go func() { _ = mc.Disconnect(); close(disconnected) }()
+		// Wait until Disconnect holds (or waits for) the managed mutex.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if !mc.mu.TryRLock() {
+				held = true
+				break
+			}
+			mc.mu.RUnlock()
+			time.Sleep(time.Millisecond)
+		}
+		return nil
+	})
+	done := make(chan struct{})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = mc.Connect(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Connect deadlocked with Disconnect through the skills-announced hook")
+	}
+	select {
+	case <-disconnected:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Disconnect never finished")
+	}
+	require.True(t, called, "the handshake ran the hook")
+	require.True(t, held, "Disconnect held the managed mutex while the hook ran")
+}
+
+// The core client runs the hook with its own mutex held, and Disconnect takes
+// mc.mu before that mutex: the hook must complete while mc.mu is held.
+func TestSkillsAnnouncedHookTakesNoManagedLock(t *testing.T) {
+	mc := newTestDisconnectedClient(t)
+	var called bool
+	mc.SetSkillsAnnouncedHook(func(string) error { called = true; return nil })
+	mc.mu.Lock()
+	done := make(chan error, 1)
+	go func() { done <- mc.runSkillsAnnouncedHook("x") }()
+	select {
+	case err := <-done:
+		mc.mu.Unlock()
+		require.NoError(t, err)
+		assert.True(t, called)
+	case <-time.After(2 * time.Second):
+		mc.mu.Unlock()
+		t.Fatal("the skills-announced hook waited for the managed mutex")
+	}
 }
