@@ -69,7 +69,7 @@ const PATTERNS: Pattern[] = [
 //   bash: line 1: NAME: command not found   bash: line 1: PATH: No such file or directory
 //   sh: 1: NAME: not found                  /bin/sh: 1: exec: NAME: not found
 //   fish: Unknown command: NAME             fish: Unknown command 'NAME'
-//   'NAME' is not recognized as an internal or external command,   (cmd.exe, Windows)
+//   'NAME' is not recognized as an internal or external command,   (cmd.exe; '"NAME"' for a quoted path)
 //
 // The core embeds the child's stderr one line each, as `  | <line>`, a run of
 // equal lines as `  | <line> (repeated N×)`, and appends `: <cause>` to the
@@ -93,7 +93,8 @@ function shellMissedCommand(command: string | undefined, text: string): boolean 
   const nameLast = new RegExp(`${SHELL_PREFIX}(?:${NO_FILE}|command not found): ${name}${SHELL_LINE_END}`)
   const nameFirst = new RegExp(`${SHELL_PREFIX}(?:exec: )?${name}: (?:${NO_FILE}|command not found|not found)${SHELL_LINE_END}`)
   const fish = new RegExp(`${LINE_START}fish: Unknown command(?:: ${name}| '${name}')${SHELL_LINE_END}`)
-  const cmdExe = new RegExp(`${LINE_START}'${name}' is not recognized as an internal or external command`)
+  // cmd.exe echoes the command as it was passed: a path with spaces arrives in double quotes.
+  const cmdExe = new RegExp(`${LINE_START}'(?:${name}|"${name}")' is not recognized as an internal or external command`)
   const forms = [nameLast, nameFirst, fish, cmdExe]
   return text.split(/\r?\n/).some(line => line.length <= MAX_SHELL_LINE && forms.some(form => form.test(line)))
 }
