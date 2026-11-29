@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
 )
@@ -129,7 +130,12 @@ func (c *Client) initialize(ctx context.Context) error {
 			negotiated, initRequest.Params.ProtocolVersion)
 	}
 
+	// Connect holds c.mu here, so the hook field is read directly.
+	if err := c.latchSkillsAnnounced(serverInfo, c.onSkillsAnnounced); err != nil {
+		return err
+	}
 	c.serverInfo = serverInfo
+	c.capsUnknown.Store(false)
 	c.logger.Info("MCP initialization successful",
 		zap.String("server_name", serverInfo.ServerInfo.Name),
 		zap.String("server_version", serverInfo.ServerInfo.Version))
@@ -228,6 +234,19 @@ func isTransportClosedErr(err error) bool {
 		strings.Contains(lmsg, "use of closed")
 }
 
+// notificationHandler handles the notifications of connection cl. GH #1968:
+// log messages are bound to cl, the connection that received them, never to
+// whichever connection is current when a delayed callback runs.
+func (c *Client) notificationHandler(cl *client.Client) func(mcp.JSONRPCNotification) {
+	return func(n mcp.JSONRPCNotification) {
+		if n.Method == string(mcp.MethodNotificationMessage) {
+			c.dispatchLog(cl, n)
+			return
+		}
+		c.dispatchNotification(n)
+	}
+}
+
 // registerNotificationHandler registers a handler for MCP notifications.
 // This should be called after client.Start() and initialize() succeed.
 // It handles notifications/tools/list_changed to trigger reactive tool discovery.
@@ -238,7 +257,7 @@ func (c *Client) registerNotificationHandler() {
 		return
 	}
 
-	c.client.OnNotification(c.dispatchNotification)
+	c.client.OnNotification(c.notificationHandler(c.client))
 
 	// Log capability status after registration
 	if c.serverInfo != nil && c.serverInfo.Capabilities.Tools != nil && c.serverInfo.Capabilities.Tools.ListChanged {
@@ -264,12 +283,17 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 	case string(mcp.MethodNotificationProgress):
 		c.progress.Dispatch(notification) // GH #1967
 	default:
-		// Ignore all other notifications (logging, resources, ...).
+		// Ignore all other notifications (resources, ...).
 	}
 }
 
-// clearProgressCalls forgets the progress tokens of every call in flight.
-func (c *Client) clearProgressCalls() { c.progress.Clear() }
+// clearCallRelays forgets the progress tokens and log receivers of every
+// call in flight. The connection's log messages stop first, so its teardown
+// neither registers new receivers nor uses the next connection's budget.
+func (c *Client) clearCallRelays() {
+	c.endConnLogs()
+	c.progress.Clear()
+}
 
 // handleToolsListChangedNotification forwards a notifications/tools/list_changed
 // signal to the onToolsChanged callback. serverInfo and the callback are read
@@ -352,10 +376,11 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 	c.logger.Info("Disconnecting from upstream MCP server",
 		zap.Bool("was_connected", wasConnected))
 
-	// GH #1967: forget the progress tokens of the calls in flight now. A
+	// GH #1967, #1968: forget the progress tokens and log receivers of the
+	// calls in flight now. A
 	// call that registers while the teardown runs is removed when its
 	// CallTool returns, like any other.
-	c.clearProgressCalls()
+	c.clearCallRelays()
 
 	// GH #1910: end the standalone GET stream before the transport closes.
 	// c.mu is not held here, so the wait cannot block the listener's dispatch.

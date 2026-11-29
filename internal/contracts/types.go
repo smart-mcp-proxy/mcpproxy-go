@@ -107,6 +107,9 @@ type Server struct {
 	// default aggregation". Surfaced on GET so a caller that PATCHed the override
 	// can read it back; PATCH/POST accept it via AddServerRequest.
 	ExposePrompts *bool `json:"expose_prompts,omitempty"`
+	// ExposeResources mirrors config.ServerConfig.ExposeResources (Spec 139):
+	// the per-server resource-aggregation override. nil/omitted = inherit.
+	ExposeResources *bool `json:"expose_resources,omitempty"`
 	// ExposeSkills mirrors config.ServerConfig.ExposeSkills: the per-server
 	// skills override. Tri-state *bool; nil/omitted means "inherit".
 	ExposeSkills *bool `json:"expose_skills,omitempty"`
