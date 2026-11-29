@@ -38,11 +38,12 @@ func (p *MCPProxyServer) withLogRelay(ctx context.Context, serverName string) co
 // tool's result text. Structured data arrives as its JSON text, whose
 // escapes (a newline written \n, a tab \t) can hide a secret from the
 // detector, inside a string or between a member's name and its value. So
-// for JSON text the decoded data is checked too, each member written as
-// "name: value": block leaves out a message with a critical secret there;
-// redact redacts each decoded string, then leaves out a message whose
-// decoded data still shows a secret (one across a name and its value),
-// before the text is redacted whole.
+// for JSON text the decoded data is checked too, every member (repeated
+// ones included) written as "name: value": block leaves out a message with
+// a critical secret there; redact redacts each decoded string where it
+// stands in the text, then leaves out a message whose decoded data still
+// shows a secret (one across a name and its value), before the text is
+// redacted whole. Nothing is re-encoded but the strings redaction changed.
 func (p *MCPProxyServer) logDataCleaner(serverName string) func(string) string {
 	clean := p.untrustedTextCleaner(serverName, logSpotlightLabel, contracts.ContentTrustUntrusted, logrelay.CapData)
 	return func(s string) string {
@@ -51,23 +52,20 @@ func (p *MCPProxyServer) logDataCleaner(serverName string) func(string) string {
 			cfg = config.DefaultOutputSanitisationConfig()
 		}
 		if d := p.sanitisationDetector; d != nil && (cfg.IsBlock() || cfg.IsRedact()) {
-			if v, ok := decodeJSONText(s); ok {
+			if j, ok := scanJSONText(s); ok {
 				if cfg.IsBlock() {
-					if hasCriticalDetection(d, decodedText(v)) {
+					if hasCriticalDetection(d, j.decoded) {
 						return "" // s's own are the cleaner's
 					}
 				} else {
-					out, changed := redactJSONStrings(d, v)
-					if _, left := d.Redact(decodedText(out)); len(left) > 0 {
+					r, ok := j.redacted(d)
+					if !ok {
 						return ""
 					}
-					if changed {
-						b, err := json.Marshal(out)
-						if err != nil {
-							return ""
-						}
-						s = string(b)
+					if _, left := d.Redact(r.decoded); len(left) > 0 {
+						return ""
 					}
+					s = r.text
 				}
 			}
 		}
@@ -75,78 +73,107 @@ func (p *MCPProxyServer) logDataCleaner(serverName string) func(string) string {
 	}
 }
 
-// decodeJSONText decodes s when it is a JSON object or array.
-func decodeJSONText(s string) (any, bool) {
+// jsonText is a JSON object or array text with its strings located.
+type jsonText struct {
+	text    string
+	strs    []jsonStringToken
+	decoded string // each string, each member as "name: value", one per line
+}
+
+// jsonStringToken is one string token of a jsonText: its bytes text[start:end]
+// and its decoded value.
+type jsonStringToken struct {
+	start, end int
+	val        string
+}
+
+// scanJSONText reads s when it is exactly one JSON object or array, with
+// nothing but whitespace after it. Tokens are read one by one, so every
+// member counts, repeated names included.
+func scanJSONText(s string) (jsonText, bool) {
 	t := strings.TrimSpace(s)
 	if t == "" || (t[0] != '{' && t[0] != '[') {
-		return nil, false
+		return jsonText{}, false
 	}
-	dec := json.NewDecoder(strings.NewReader(t))
+	dec := json.NewDecoder(strings.NewReader(s))
 	dec.UseNumber()
-	var v any
-	if dec.Decode(&v) != nil || dec.More() {
-		return nil, false
-	}
-	return v, true
-}
-
-// decodedText writes decoded JSON data v as text the detector can read: each
-// string as it is, each object member as "name: value", one per line.
-func decodedText(v any) string {
 	var b strings.Builder
-	writeDecoded(&b, v)
-	return b.String()
-}
-
-func writeDecoded(b *strings.Builder, v any) {
-	switch x := v.(type) {
-	case string:
-		b.WriteString(x)
-		b.WriteByte('\n')
-	case []any:
-		for _, e := range x {
-			writeDecoded(b, e)
+	j := jsonText{text: s}
+	type frame struct{ object, wantName bool }
+	var stack []frame
+	for {
+		prev := int(dec.InputOffset())
+		tok, err := dec.Token()
+		if err != nil {
+			return jsonText{}, false
 		}
-	case map[string]any:
-		for k, e := range x {
-			b.WriteString(k)
-			b.WriteString(": ")
-			if _, ok := e.(string); !ok {
+		name := len(stack) > 0 && stack[len(stack)-1].object && stack[len(stack)-1].wantName
+		switch v := tok.(type) {
+		case json.Delim:
+			switch v {
+			case '{', '[':
+				if len(stack) > 0 && stack[len(stack)-1].object {
+					stack[len(stack)-1].wantName = true
+					b.WriteByte('\n')
+				}
+				stack = append(stack, frame{object: v == '{', wantName: v == '{'})
+			default:
+				stack = stack[:len(stack)-1]
+			}
+		case string:
+			// Between the previous token and a string there are only
+			// whitespace, commas and colons: its opening quote is the first.
+			start := prev + strings.IndexByte(s[prev:], '"')
+			j.strs = append(j.strs, jsonStringToken{start: start, end: int(dec.InputOffset()), val: v})
+			b.WriteString(v)
+			if name {
+				stack[len(stack)-1].wantName = false
+				b.WriteString(": ")
+			} else {
+				if len(stack) > 0 && stack[len(stack)-1].object {
+					stack[len(stack)-1].wantName = true
+				}
 				b.WriteByte('\n')
 			}
-			writeDecoded(b, e)
+		default:
+			if len(stack) > 0 && stack[len(stack)-1].object {
+				stack[len(stack)-1].wantName = true
+			}
+			b.WriteByte('\n')
+		}
+		if len(stack) == 0 {
+			break
 		}
 	}
+	if strings.TrimSpace(s[dec.InputOffset():]) != "" {
+		return jsonText{}, false
+	}
+	j.decoded = b.String()
+	return j, true
 }
 
-// redactJSONStrings returns v with every member name and string value
-// redacted on its own, and whether anything changed.
-func redactJSONStrings(d *security.Detector, v any) (any, bool) {
-	switch x := v.(type) {
-	case string:
-		r, dets := d.Redact(x)
-		return r, len(dets) > 0
-	case []any:
-		changed := false
-		out := make([]any, len(x))
-		for i, e := range x {
-			var c bool
-			out[i], c = redactJSONStrings(d, e)
-			changed = changed || c
+// redacted returns j with each string redacted on its own where it stands;
+// strings redaction leaves alone keep their bytes.
+func (j jsonText) redacted(d *security.Detector) (jsonText, bool) {
+	var b strings.Builder
+	last := 0
+	for _, st := range j.strs {
+		r, dets := d.Redact(st.val)
+		if len(dets) == 0 {
+			continue
 		}
-		return out, changed
-	case map[string]any:
-		changed := false
-		out := make(map[string]any, len(x))
-		for k, e := range x {
-			rk, ck := redactJSONStrings(d, k)
-			re, ce := redactJSONStrings(d, e)
-			out[rk.(string)] = re
-			changed = changed || ck || ce
+		var enc strings.Builder
+		e := json.NewEncoder(&enc)
+		e.SetEscapeHTML(false)
+		if e.Encode(r) != nil {
+			return jsonText{}, false
 		}
-		return out, changed
+		b.WriteString(j.text[last:st.start])
+		b.WriteString(strings.TrimSuffix(enc.String(), "\n"))
+		last = st.end
 	}
-	return v, false
+	b.WriteString(j.text[last:])
+	return scanJSONText(b.String())
 }
 
 // knownSession reports whether this proxy initialized sessionID and has not

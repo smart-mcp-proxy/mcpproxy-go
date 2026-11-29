@@ -121,6 +121,29 @@ func TestWithLogRelay_DataLikeUntrustedToolResult(t *testing.T) {
 		if ok {
 			assert.NotContains(t, got, k3, "redact, secret across name and value")
 		}
+		// A repeated member: the first value holds the secret, the second
+		// is harmless. Each one is checked.
+		dup := `{"cfg":"AWS_SECRET_ACCESS_KEY:\n` + k3 + `","cfg":"ok"}`
+		got, ok = logData(t, policy("block"), dup)
+		assert.False(t, ok, "block, repeated member: %s", got)
+		got, ok = logData(t, policy("redact"), dup)
+		if ok {
+			assert.NotContains(t, got, k3, "redact, repeated member")
+		}
+		// Two names that redact alike keep both of their values.
+		twoNames := `{"AWS_SECRET_ACCESS_KEY=` + k1 + `":"one","AWS_SECRET_ACCESS_KEY=` + k2 + `":"two"}`
+		got, ok = logData(t, policy("redact"), twoNames)
+		require.True(t, ok, "redact, two secret names")
+		assert.NotContains(t, got, k1)
+		assert.NotContains(t, got, k2)
+		assert.Contains(t, got, `"one"`)
+		assert.Contains(t, got, `"two"`)
+		// Text after the object is not JSON: nothing of it is lost.
+		tail := `{"a":"AWS_SECRET_ACCESS_KEY=` + k1 + `"}] retry scheduled`
+		got, ok = logData(t, policy("redact"), tail)
+		require.True(t, ok, "redact, trailing text")
+		assert.NotContains(t, got, k1)
+		assert.Contains(t, got, "] retry scheduled")
 		got, ok = logData(t, policy("spotlight"), string(b))
 		assert.True(t, ok, "spotlight alone changes nothing")
 		assert.Equal(t, string(b), got)
@@ -288,3 +311,27 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 func (c *countingReader) Close() error { return nil }
+
+// scanJSONText locates every string token exactly, renders members as
+// "name: value", and takes only one object or array with nothing after it.
+func TestScanJSONText(t *testing.T) {
+	in := ` {"a" : "x\ty", "n":{"k":["v", 1, true, null, {"z":"w"}]}, "a":"é\"q"} `
+	j, ok := scanJSONText(in)
+	require.True(t, ok)
+	var vals []string
+	for _, st := range j.strs {
+		var v string
+		require.NoError(t, json.Unmarshal([]byte(in[st.start:st.end]), &v), in[st.start:st.end])
+		assert.Equal(t, st.val, v)
+		vals = append(vals, v)
+	}
+	assert.Equal(t, []string{"a", "x\ty", "n", "k", "v", "z", "w", "a", "é\"q"}, vals)
+	assert.Equal(t, "a: x\ty\nn: \nk: \nv\n\n\n\nz: w\na: é\"q\n", j.decoded)
+	for _, bad := range []string{`{"a":1}x`, `{"a":1}]`, `{"a":1}{}`, `{"a":`, `"s"`, `1`, ``, `[1,]`} {
+		_, ok := scanJSONText(bad)
+		assert.False(t, ok, bad)
+	}
+	r, ok := j.redacted(security.NewDetector(config.DefaultSensitiveDataDetectionConfig()))
+	require.True(t, ok)
+	assert.Equal(t, in, r.text, "nothing to redact: bytes kept")
+}
