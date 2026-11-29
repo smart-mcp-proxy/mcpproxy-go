@@ -110,12 +110,26 @@ func TestWithLogRelay_DataLikeUntrustedToolResult(t *testing.T) {
 			assert.NotContains(t, got, k1)
 			assert.NotContains(t, got, k2)
 		}
+		// A secret whose context is a member's name: the name ends in a tab,
+		// which JSON writes \t between the name and its colon.
+		k3 := "Pq8Rs6Tu4Vw2Xy0Za9Bc7De5Fg3Hi1Jk8Lm6No4P"
+		named, err := json.Marshal(map[string]any{"AWS_SECRET_ACCESS_KEY\t": k3})
+		require.NoError(t, err)
+		got, ok = logData(t, policy("block"), string(named))
+		assert.False(t, ok, "block, secret across name and value: %s", got)
+		got, ok = logData(t, policy("redact"), string(named))
+		if ok {
+			assert.NotContains(t, got, k3, "redact, secret across name and value")
+		}
 		got, ok = logData(t, policy("spotlight"), string(b))
 		assert.True(t, ok, "spotlight alone changes nothing")
 		assert.Equal(t, string(b), got)
 		got, ok = logData(t, policy("block"), `{"cfg":"plain\nlines"}`)
 		assert.True(t, ok, "nothing hidden: forwarded")
 		assert.Equal(t, `{"cfg":"plain\nlines"}`, got)
+		got, ok = logData(t, policy("redact"), `{"cfg":"plain\nlines","n":{"k":"v"}}`)
+		assert.True(t, ok, "redact, nothing hidden: forwarded")
+		assert.JSONEq(t, `{"cfg":"plain\nlines","n":{"k":"v"}}`, got)
 	})
 	t.Run("a secret across the cut is redacted first", func(t *testing.T) {
 		msg := strings.Repeat("a", logrelay.MaxDataBytes-10) + " " + progressTestSecret
@@ -179,6 +193,27 @@ func TestSetLevelSessionGuard(t *testing.T) {
 	assert.Equal(t, 0, reached, "a string id is refused with that id")
 	assert.Contains(t, w.Body.String(), `"id":"a-7"`)
 
+	// A body the transport refuses by its media type is the transport's to
+	// refuse: the guard does not answer it first.
+	for _, ct := range []string{"", "text/plain", "application/json-seq", "application/json;;"} {
+		r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(setLevel))
+		if ct != "" {
+			r.Header.Set("Content-Type", ct)
+		}
+		r.Header.Set(mcpserver.HeaderKeySessionID, "forged")
+		reached = 0
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		assert.Equal(t, 1, reached, "content type %q is the transport's", ct)
+		assert.Equal(t, setLevel, w.Body.String())
+	}
+	rq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(setLevel))
+	rq.Header.Set("Content-Type", "Application/JSON; charset=utf-8")
+	rq.Header.Set(mcpserver.HeaderKeySessionID, "forged")
+	reached = 0
+	h.ServeHTTP(httptest.NewRecorder(), rq)
+	assert.Equal(t, 0, reached, "a JSON media type with parameters is still guarded")
+
 	// A notification (no id, or id null) gets no reply, and mcp-go stores no
 	// level for it: passed on.
 	for _, body := range []string{
@@ -215,6 +250,7 @@ func TestSetLevelSessionGuard(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 	r.Body = &countingReader{r: strings.NewReader(big)}
 	r.ContentLength = int64(len(big))
+	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set(mcpserver.HeaderKeySessionID, "forged")
 	h2.ServeHTTP(httptest.NewRecorder(), r)
 	assert.Equal(t, int64(0), readBytes, "passed on unread")
@@ -228,6 +264,7 @@ func TestSetLevelSessionGuard(t *testing.T) {
 	}))
 	send := func(h http.Handler, path string) int {
 		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(setLevel))
+		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set(mcpserver.HeaderKeySessionID, "forged")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

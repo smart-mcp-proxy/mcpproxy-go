@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -35,9 +36,13 @@ func (p *MCPProxyServer) withLogRelay(ctx context.Context, serverName string) co
 
 // logDataCleaner applies the output policy to log data like an untrusted
 // tool's result text. Structured data arrives as its JSON text, whose
-// escapes (a newline written \n) can hide a secret from the detector. So for
-// JSON text, block also looks for a critical secret in the decoded strings,
-// and redact redacts each decoded string before the text is redacted whole.
+// escapes (a newline written \n, a tab \t) can hide a secret from the
+// detector, inside a string or between a member's name and its value. So
+// for JSON text the decoded data is checked too, each member written as
+// "name: value": block leaves out a message with a critical secret there;
+// redact redacts each decoded string, then leaves out a message whose
+// decoded data still shows a secret (one across a name and its value),
+// before the text is redacted whole.
 func (p *MCPProxyServer) logDataCleaner(serverName string) func(string) string {
 	clean := p.untrustedTextCleaner(serverName, logSpotlightLabel, contracts.ContentTrustUntrusted, logrelay.CapData)
 	return func(s string) string {
@@ -48,15 +53,21 @@ func (p *MCPProxyServer) logDataCleaner(serverName string) func(string) string {
 		if d := p.sanitisationDetector; d != nil && (cfg.IsBlock() || cfg.IsRedact()) {
 			if v, ok := decodeJSONText(s); ok {
 				if cfg.IsBlock() {
-					if hasCriticalDetection(d, strings.Join(jsonStrings(v, nil), "\n")) {
+					if hasCriticalDetection(d, decodedText(v)) {
 						return "" // s's own are the cleaner's
 					}
-				} else if out, changed := redactJSONStrings(d, v); changed {
-					b, err := json.Marshal(out)
-					if err != nil {
+				} else {
+					out, changed := redactJSONStrings(d, v)
+					if _, left := d.Redact(decodedText(out)); len(left) > 0 {
 						return ""
 					}
-					s = string(b)
+					if changed {
+						b, err := json.Marshal(out)
+						if err != nil {
+							return ""
+						}
+						s = string(b)
+					}
 				}
 			}
 		}
@@ -79,21 +90,33 @@ func decodeJSONText(s string) (any, bool) {
 	return v, true
 }
 
-// jsonStrings appends the member names and string values of v to out.
-func jsonStrings(v any, out []string) []string {
+// decodedText writes decoded JSON data v as text the detector can read: each
+// string as it is, each object member as "name: value", one per line.
+func decodedText(v any) string {
+	var b strings.Builder
+	writeDecoded(&b, v)
+	return b.String()
+}
+
+func writeDecoded(b *strings.Builder, v any) {
 	switch x := v.(type) {
 	case string:
-		out = append(out, x)
+		b.WriteString(x)
+		b.WriteByte('\n')
 	case []any:
 		for _, e := range x {
-			out = jsonStrings(e, out)
+			writeDecoded(b, e)
 		}
 	case map[string]any:
 		for k, e := range x {
-			out = jsonStrings(e, append(out, k))
+			b.WriteString(k)
+			b.WriteString(": ")
+			if _, ok := e.(string); !ok {
+				b.WriteByte('\n')
+			}
+			writeDecoded(b, e)
 		}
 	}
-	return out
 }
 
 // redactJSONStrings returns v with every member name and string value
@@ -144,7 +167,11 @@ func (p *MCPProxyServer) knownSession(sessionID string) bool {
 func setLevelSessionGuard(known func(sessionID string) bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get(mcpserver.HeaderKeySessionID)
+		// A body that is not JSON by its media type is the transport's to
+		// refuse, checked the way mcp-go checks it, before any body is read.
+		mediaType, _, mtErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if r.Method != http.MethodPost || r.Body == nil || id == "" || known == nil || known(id) ||
+			mtErr != nil || mediaType != "application/json" ||
 			mcp.IsModernProtocol(r.Header.Get(mcp.HeaderProtocolVersion)) {
 			next.ServeHTTP(w, r)
 			return
