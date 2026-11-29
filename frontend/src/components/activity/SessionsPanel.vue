@@ -522,6 +522,8 @@ async function load(): Promise<void> {
       void load()
       return
     }
+    // Retry goes away with the error, and the keyboard focus with it.
+    const recovered = !!error.value
     sessions.value = rows
     total.value = count
     // The door clamps an offset past the end; follow it so the range is true.
@@ -532,6 +534,12 @@ async function load(): Promise<void> {
     shownEmpty.value = empty
     error.value = ''
     loaded.value = true
+    if (recovered) {
+      void nextTick(() => {
+        const active = document.activeElement
+        if (!active || active === document.body || !active.isConnected) focusFirst(['[data-test="work-sessions-refresh"]'])
+      })
+    }
   } catch (err) {
     if (seq !== loadSeq) return
     error.value = err instanceof Error && err.message ? err.message : 'Failed to load sessions'
@@ -563,17 +571,19 @@ const listKey = computed(() => JSON.stringify([
   scopeParams.value.profile ?? '', scopeParams.value.client ?? '', scopeParams.value.token ?? '',
 ]))
 let listedAddress = addressKey()
-watch(listKey, () => {
-  // Another filter or order in the address is another list: its first page.
-  // (The key also changes when the build says which filters it accepts; the
-  // address is the same then, and so is the page.)
+/**
+ * Another filter or order in the address is another list: its first page.
+ * (The list key also changes when the build says which filters it accepts;
+ * the address is the same then, and so is the page.)
+ */
+function followAddress(): void {
   const now = addressKey()
   if (now !== listedAddress) {
     listedAddress = now
     offset.value = 0
   }
-  void load()
-}, { immediate: true })
+}
+void load()
 /** Another filter, order or page was asked for and has not arrived. */
 const stale = computed(() => loading.value && (shownKey.value !== listKey.value || shownOffset.value !== offset.value))
 
@@ -590,17 +600,31 @@ function focusFirst(selectors: string[]): void {
     }
   }
 }
-watch(timelineId, async (id, before) => {
+// One watcher for the two things the address decides: WHICH sessions are
+// listed, and whether a timeline is shown instead of the list. The browser's
+// Back can change both at once, and the list is then read once.
+watch([listKey, timelineId], async ([, id], [, before]) => {
+  followAddress()
   if (id) {
+    // A filter that changed under an open timeline reads nothing.
+    if (id === before) return
     loadSeq++ // a list answer still on its way belongs to a view that is gone
     lastOpened = id
-    // The timeline is a history entry of its own: it keeps the list page too.
-    if (!before && loaded.value) rememberOffset(offset.value)
+    // A timeline is a history entry of its own, and it keeps the list page
+    // too. An entry that is come back to has its record: that one stands (the
+    // list on screen a moment ago may be another one). A timeline opened from
+    // the list gets the page of that list.
+    const saved = rememberedOffset()
+    if (saved !== null) offset.value = saved
+    else if (!before && loaded.value) rememberOffset(offset.value)
     await nextTick()
     focusFirst(['[data-test="timeline-heading"]'])
     return
   }
-  if (!before) return
+  if (!before) {
+    void load()
+    return
+  }
   // Back from a timeline: the same page of the list, read again. The entry
   // returned to says which page that is, when it has a record (the browser's
   // Back to the list entry); the panel may be a new one that never showed it

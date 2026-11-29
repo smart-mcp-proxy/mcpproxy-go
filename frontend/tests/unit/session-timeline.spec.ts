@@ -595,6 +595,13 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     await flushPromises()
     expect(wrapper.get('[data-test="timeline-bodies-14"]').text()).toContain('core said no')
     expect(wrapper.get('[data-test="timeline-cli"]').text()).not.toContain('--include-bodies')
+    // The door no longer has the row in this session (the session resumed
+    // under a new summary): that says nothing about the activity log.
+    api.getWorkSessionTimeline.mockImplementationOnce(() => Promise.reject(Object.assign(new Error('Invalid at'), { status: 400 })))
+    await wrapper.get('[data-test="timeline-bodies-14"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="timeline-bodies-14"]').text()).toContain('This row is no longer in this timeline.')
+    expect(wrapper.get('[data-test="timeline-bodies-14"]').text()).not.toContain('in the log')
     const page = timelinePage()
     const withBodies = structuredClone(page.rows[4]) as any
     withBodies.activity.arguments = { repo: 'octo/demo' }
@@ -1020,7 +1027,7 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(router.currentRoute.value.query.at).toBeUndefined()
     expect(api.getWorkSessionTimeline).toHaveBeenCalledTimes(1)
     expect(wrapper.findAll('[data-test="timeline-row"][data-position="true"]').map(r => r.attributes('data-index'))).toEqual(['0'])
-    expect(wrapper.get('[data-test="timeline-failure-label"]').text()).toBe('No failures left in the log')
+    expect(wrapper.get('[data-test="timeline-failure-label"]').text()).toBe('No failures left in this timeline')
     expect(wrapper.get('[data-test="timeline-earlier-failures"]').text()).toContain('4 failures')
   })
 
@@ -1093,6 +1100,7 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     api.getWorkSessionTimeline.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
     const calls = api.getWorkSessionTimeline.mock.calls.length
     const retry = wrapper.get('[data-test="timeline-retry"]')
+    ;(retry.element as HTMLButtonElement).focus()
     await retry.trigger('click')
     expect(api.getWorkSessionTimeline.mock.calls.length).toBe(calls + 1)
     // Not disabled, which would drop the focus; it says it is busy instead.
@@ -1106,6 +1114,8 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     await flushPromises()
     expect(wrapper.find('[data-test="timeline-error"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-test="timeline-row"]')).toHaveLength(7)
+    // The button that had the focus is gone with the error: the heading takes it.
+    expect(document.activeElement).toBe(wrapper.get('[data-test="timeline-heading"]').element)
   })
 
   it('announces the new range when more rows were loaded, and only then', async () => {
@@ -1194,7 +1204,7 @@ describe('work-session helpers', () => {
       label: 'No failures in this session', prev: undefined, next: undefined,
     })
     expect(failureNavigation(timelinePage({ position: 10, failure_index: 0, failure_total: 0 }) as any)).toEqual({
-      label: 'No failures left in the log', prev: undefined, next: undefined,
+      label: 'No failures left in this timeline', prev: undefined, next: undefined,
     })
     // The positioned row is missing from the page (removed between the door's
     // index pass and its read): a position asked for as a failure is that

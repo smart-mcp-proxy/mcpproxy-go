@@ -102,6 +102,23 @@ describe('View as control (spec 134 FR-016)', () => {
     expect(name).not.toContain('Filters what this page shows')
   })
 
+  it('with no value chosen it still does not say that it filters what such a page shows', async () => {
+    ;(api.getProfiles as any).mockResolvedValue({ profiles: [WORK_RO] })
+    const router = makeRouter()
+    await router.push('/activity?view=sessions&ws=ws-1')
+    await router.isReady()
+    const wrapper = mount(ViewAs, { props: { notApplied: true }, global: { plugins: [router] } })
+    useClientsStore().clients = [makeClient('cursor')] as any
+    await flushPromises()
+    const button = wrapper.get('[data-test="viewing-filter-button"]')
+    expect(button.attributes('aria-label')).toBe('View as: everyone. Not applied on this page')
+    expect(button.attributes('title')).not.toContain('Filters what this page shows')
+    expect(button.attributes('title')).toContain('Not applied')
+    await button.trigger('click')
+    expect(wrapper.get('[data-test="viewing-filter-help"]').text()).not.toContain('Filters what this page shows')
+    expect(wrapper.get('[data-test="viewing-filter-help"]').text()).toContain('does not change what any client or agent can access')
+  })
+
   it('the Activity page tells it when a session timeline is open', () => {
     const source = readFileSync(resolve(__dirname, '../../src/views/Activity.vue'), 'utf8')
     expect(source).toContain('<ViewAs :not-applied="timelineOpen" />')

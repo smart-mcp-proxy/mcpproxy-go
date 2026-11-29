@@ -117,7 +117,7 @@ export function failureNavigation(
   const index = page.failure_index
   if (total <= 0) {
     return {
-      label: page.lifetime_failures > 0 ? 'No failures left in the log' : 'No failures in this session',
+      label: page.lifetime_failures > 0 ? 'No failures left in this timeline' : 'No failures in this session',
       prev: undefined,
       next: undefined,
     }

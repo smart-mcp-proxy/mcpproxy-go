@@ -497,10 +497,14 @@ async function load(): Promise<void> {
       goTo('end')
       return
     }
+    // The button that asked (Retry, "Open at the first failure") goes away
+    // with the error it belongs to, and the keyboard focus with it.
+    const recovered = !!error.value || notFound.value
     page.value = response
     shown.value = asked
     error.value = ''
     notFound.value = false
+    if (recovered) void nextTick(() => { if (focusLost()) document.querySelector<HTMLElement>('[data-test="timeline-heading"]')?.focus() })
     rangeAnnounced.value = announce ? `Now showing ${rangeText.value}` : ''
     // Bodies belong to the answer they were read with: the core may have
     // masked a response since. The rows that are open are read again.
@@ -540,9 +544,12 @@ function retry(): void {
  * and takes the keyboard focus with it. Focus then moves to the nearest row of
  * that end of the table: the rows that were asked for start there.
  */
-function keepFocus(end: 'earlier' | 'later'): void {
+function focusLost(): boolean {
   const active = document.activeElement
-  if (active && active !== document.body && active.isConnected) return
+  return !active || active === document.body || !active.isConnected
+}
+function keepFocus(end: 'earlier' | 'later'): void {
+  if (!focusLost()) return
   const buttons = document.querySelectorAll<HTMLElement>('[data-test="session-timeline"] [data-test^="timeline-expand-"]')
   const target = end === 'earlier' ? buttons[0] : buttons[buttons.length - 1]
   ;(target ?? document.querySelector<HTMLElement>('[data-test="timeline-heading"]'))?.focus()
@@ -942,7 +949,7 @@ async function loadBodies(row: WorkSessionTimelineRow): Promise<void> {
     const response = await api.getWorkSessionTimeline(session, { at: `row:${id}`, before: 0, after: 0, include_bodies: true })
     if (!current()) return
     const fresh = response?.rows?.find(r => r.activity?.id === id)
-    if (!fresh?.activity) bodies.set(key, { loading: false, error: 'This row is no longer in the log.' })
+    if (!fresh?.activity) bodies.set(key, { loading: false, error: 'This row is no longer in this timeline.' })
     // Retention may have removed the bodies since the page was read.
     else if (fresh.bodies_removed) bodies.set(key, { loading: false, removed: true })
     else bodies.set(key, { loading: false, record: fresh.activity })
@@ -951,7 +958,7 @@ async function loadBodies(row: WorkSessionTimelineRow): Promise<void> {
     bodies.set(key, {
       loading: false,
       error: statusOf(err) === 400 || statusOf(err) === 404
-        ? 'This row is no longer in the log.'
+        ? 'This row is no longer in this timeline.'
         : (err instanceof Error && err.message ? err.message : 'Failed to load the arguments and response'),
     })
   }

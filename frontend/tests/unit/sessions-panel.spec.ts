@@ -345,6 +345,53 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     wrapper.unmount()
   })
 
+  it('returning to a timeline entry does not replace the list page that entry keeps', async () => {
+    list.total = 80
+    // The timeline was opened from page two of the unfiltered list.
+    const unfiltered = await mountPanel()
+    await unfiltered.wrapper.get('[data-test="work-sessions-next"]').trigger('click')
+    await flushPromises()
+    const timelineEntry = { wsList: { ...window.history.state.wsList } }
+    expect(timelineEntry.wsList.o).toBe(25)
+    unfiltered.wrapper.unmount()
+    // Later, on page three of the failed-only list ...
+    window.history.replaceState(null, '')
+    const { wrapper, router, api } = await mountPanel('/activity?view=sessions&failed=true')
+    await wrapper.get('[data-test="work-sessions-next"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="work-sessions-next"]').trigger('click')
+    await flushPromises()
+    expect(lastListParams(api)).toMatchObject({ offset: 50, failed: true })
+    // ... the browser goes Back to that timeline entry.
+    window.history.replaceState(timelineEntry, '')
+    await router.push(`/activity?view=sessions&ws=${WS_FAILED.id}`)
+    await flushPromises()
+    expect(window.history.state.wsList).toEqual(timelineEntry.wsList)
+    // Its Sessions link (a new entry) opens the list the timeline came from.
+    window.history.replaceState(null, '')
+    await router.push('/activity?view=sessions')
+    await flushPromises()
+    expect(lastListParams(api)).toMatchObject({ offset: 25 })
+    expect(lastListParams(api).failed).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('leaving a timeline for a list with another filter reads that list once', async () => {
+    const { wrapper, router, api } = await mountPanel('/activity?view=sessions&client=cursor')
+    expect(api.getWorkSessions).toHaveBeenCalledTimes(1)
+    // A timeline is opened and the client chip is removed there.
+    await router.push(`/activity?view=sessions&ws=${WS_FAILED.id}`)
+    await flushPromises()
+    expect(api.getWorkSessions).toHaveBeenCalledTimes(1)
+    // Back to the list entry: its address has the client filter again. Two
+    // things changed at once (the filter, and the timeline closed): one read.
+    await router.push('/activity?view=sessions&client=cursor')
+    await flushPromises()
+    expect(api.getWorkSessions).toHaveBeenCalledTimes(2)
+    expect(lastListParams(api)).toMatchObject({ client: 'cursor', offset: 0 })
+    wrapper.unmount()
+  })
+
   it('a filter change starts at the first page again', async () => {
     list.total = 80
     const { wrapper, api } = await mountPanel()
@@ -849,6 +896,8 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     release({ sessions: list.rows, total: 2, limit: 25, offset: 0 })
     await flushPromises()
     expect(wrapper.findAll('[data-test="work-sessions-row"]')).toHaveLength(2)
+    // Retry went away with the error: Refresh, which does the same, takes the focus.
+    expect(document.activeElement).toBe(wrapper.get('[data-test="work-sessions-refresh"]').element)
     wrapper.unmount()
   })
 
