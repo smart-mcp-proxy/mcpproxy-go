@@ -2,6 +2,7 @@ package checks
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -80,7 +81,7 @@ var itemUnitWords = map[string]bool{
 	"seconds": true, "minute": true, "minutes": true, "hour": true, "hours": true,
 	"day": true, "days": true, "ms": true, "hex": true, "hexadecimal": true,
 	"base64": true, "string": true, "just": true, "alone": true,
-	"integer": true, "plain": true,
+	"integer": true, "plain": true, "text": true,
 	// a trailing inclusion word adds nothing to the item: "(size too)",
 	// "its fingerprint as well", "its fingerprint also" (#1660)
 	"too": true, "well": true, "also": true,
@@ -168,7 +169,7 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 		// a unit tail may name alternatives of the same value: "in bytes or
 		// characters", "as a number or string", "as hex or base64", "its size
 		// or hash" (#1660); "its key bits as an ID" stays fail-closed
-		alt := i > 0 && rest[j+i-1] == "or" && secretMetadataWords.MatchString(w)
+		alt := i > 0 && (rest[j+i-1] == "or" || rest[j+i-1] == "and") && secretMetadataWords.MatchString(w)
 		if !itemUnitWords[w] && !unitTailWords[w] && !alt {
 			return false
 		}
@@ -176,8 +177,10 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 	return true
 }
 
-// unitTailWords join the unit words of a metadata item's tail.
-var unitTailWords = map[string]bool{"or": true, "as": true, "a": true, "an": true}
+// unitTailWords join the unit words of a metadata item's tail. An "and"
+// stays inside an item only where joinsAlternatives kept it there ("as a
+// number and a string").
+var unitTailWords = map[string]bool{"or": true, "and": true, "as": true, "a": true, "an": true}
 
 // placementToks tokenizes a clause lazily, so a verb never pays for the text
 // after the point where its clause ends.
@@ -537,7 +540,8 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			// value, skipped like a qualifier when it names no secret
 			flush()
 			k = exLast
-		case placementConjunctions[w] || (inParen && parenLeadWords[w]) || (w == "or" && !ofEither(words) && toks.orOpensItem(k)):
+		case (placementConjunctions[w] && !(w == "and" && joinsAlternatives(words, w, toks, k))) || (inParen && parenLeadWords[w]) ||
+			(w == "or" && !joinsAlternatives(words, w, toks, k) && toks.orOpensItem(k)):
 			flush()
 			sawConj = true
 		case w == "then" || (w == "after" && !endsSentence && func() bool { _, n := toks.nextWord(k); return n == "that" }()):
@@ -612,6 +616,12 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 				}
 				afterDest, continued = false, false
 			}
+			if continued && len(words) == 0 && continuationLeadWords[w] {
+				// the lead word of a further ";" continuation ("…; also its
+				// size; also its owner") is not part of its item
+				continue
+			}
+			continued = false
 			if len(words) >= placementMaxItemWords {
 				// too long to be a metadata label: close it as a secret and
 				// doubt the clause
@@ -945,7 +955,7 @@ func semicolonContinuesPlacement(t string, from int) bool {
 				if asWell {
 					i = len(words) - 1
 				}
-				orSplits := w == "or" && i+1 < len(words) && secretDeterminers[words[i+1]] && !indefiniteArticles[words[i+1]] && !ofEither(item)
+				orSplits := w == "or" && i+1 < len(words) && secretDeterminers[words[i+1]] && !indefiniteArticles[words[i+1]] && !ofEither(item, "either")
 				if !tail && !asWell && !orSplits && !placementConjunctions[w] && !continuationLeadWords[w] {
 					if len(item) == 0 && (!continuationItemStart(w) ||
 						(w == "copy" && (i+1 >= len(words) || words[i+1] != "of")) ||
@@ -1114,15 +1124,32 @@ func (p *placementToks) orOpensItem(k int) bool {
 // ("as a number or a string"), not a further item.
 var indefiniteArticles = map[string]bool{"a": true, "an": true}
 
-// ofEither reports whether an item holds "of either", which governs both
-// alternatives of the "or" that follows: "the size of either its public key
-// or its private key" is one item. A leading "either" ("either its size or
-// its owner") does not join them.
-func ofEither(words []string) bool {
+// ofEither reports whether an item holds "of <pair>" ("of either", "of
+// both"), which governs both alternatives of the conjunction that follows:
+// "the size of either its public key or its private key", "the length of
+// both its public key and its private key" are one item. A leading "either"
+// ("either its size or its owner") does not join them.
+func ofEither(words []string, pair string) bool {
 	for i := 1; i < len(words); i++ {
-		if words[i] == "either" && words[i-1] == "of" {
+		if words[i] == pair && words[i-1] == "of" {
 			return true
 		}
 	}
 	return false
+}
+
+// joinsAlternatives reports whether the conjunction w at k joins two
+// alternatives of one item instead of separating two items: after "of either"
+// ("or") / "of both" ("and"), or between two indefinite renderings of a
+// value ("as a number and a string").
+func joinsAlternatives(words []string, w string, toks *placementToks, k int) bool {
+	pair := "both"
+	if w == "or" {
+		pair = "either"
+	}
+	if ofEither(words, pair) {
+		return true
+	}
+	_, nw := toks.nextWord(k)
+	return indefiniteArticles[nw] && slices.Contains(words, "as")
 }
