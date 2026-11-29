@@ -16,10 +16,8 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 2,
     baseURL: process.env.MCPPROXY_BASE_URL || 'http://127.0.0.1:8080',
-    launchOptions: {
-      executablePath:
-        '/Users/user/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-    },
+    // Playwright's own Chromium by default; set DEMO_CHROME to use another build.
+    launchOptions: process.env.DEMO_CHROME ? { executablePath: process.env.DEMO_CHROME } : {},
     video: { mode: 'on', size: { width: 1440, height: 900 } },
   },
 });
