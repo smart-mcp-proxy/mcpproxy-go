@@ -1611,4 +1611,5 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [134-webui-simplify](./specs/134-webui-simplify/) | — | — |
 | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) | `in-flight` | 18/39 (46%) |
 | [137-tool-listing-fields](./specs/137-tool-listing-fields/) | — | — |
+| [138-tasks-extension](./specs/138-tasks-extension/) | `in-flight` | 9/32 (28%) |
 | [139-upstream-resources](./specs/139-upstream-resources/) | `drafted` | 0/31 (0%) |
