@@ -31,7 +31,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 
 ## Wire behaviour
 
-- stdin: one JSON-RPC message per line (`\n` or `\r\n`), ≤32 MiB.
+- stdin: one JSON-RPC message per line (`\n` or `\r\n`), ≤32 MiB; blank or whitespace-only lines are ignored.
 - stdout: one compact JSON-RPC message per line, `\n`-terminated; nothing else.
 - No redirect is followed. Probes by candidate kind: IPC and discovered TCP (`listen`) candidates are probed with `GET /ready` (no credential, 200 = ready); explicit targets (`--url`, http(s) `MCPPROXY_TRAY_ENDPOINT`), loopback or not, are not probed. Discovered TCP carries no credential; the API key is never read. Plain `http` and IPC never use a proxy. Server→client request ids (and core cancellations naming them) are rewritten to `mcpproxy-stdio-s<gen>-<n>` on stdout and restored on the reply (FR-001). The credential is redacted from every frame and stderr line (FR-005). `server/discover` is answered by the bridge with `-32601`.
 - HTTP: `POST <endpoint>` per client message with `Accept: application/json, text/event-stream`, `Content-Type: application/json`, `X-API-Key` (if any), `User-Agent: mcpproxy-stdio/<version>`; after `initialize` also `Mcp-Session-Id`, `MCP-Protocol-Version` and `X-MCPProxy-Instance` (when the core sent one, FR-009c); `GET <endpoint>` (standalone stream, `Accept: text/event-stream`, `Last-Event-ID` on resume) and `DELETE <endpoint>` at shutdown carry the same session headers.

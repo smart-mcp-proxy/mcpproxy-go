@@ -38,6 +38,7 @@
 - [ ] T015g Test + implement `TestBridge_SelectorCredentialRefused`, `_SessionIDCarriesCredential`, `_StderrRebuiltCredential`, `_StateFIFOOrder`, `_CancelRightAfterRequest`, `_UncertainStateBlocksQueue`, `_TCPGuardedDowngradeUncertain`, `_CutoverDuringPartialWrite`, `_ResumeAfterPrimingEvent`, `_ShutdownLetsCallFinishAndDeletes`, `_UntrustedRedirectUncertain`, `TestStdioDataDirEnvSelectsConfig`, `TestStdioFlagErrorNoEcho` (FR-002/005/009/009a/015/019).
 - [ ] T015h Test + implement `TestBridge_StateFIFOResendKeepsSlot`, `_ServerRequestIDCarriesCredential`, `_InitializeConnResetUncertain`, `_GETRedirectAnd204Stop`, `_ShutdownInitializeAtGraceBoundary`, `_ExplicitHTTPSViaProxyReady`, `TestStdioDataDirLegacyAmbiguous` (FR-002/005/007/009/009a/015); `stdio` sets `SilenceUsage`.
 - [ ] T015i Test + implement `TestBridge_OutboundCredentialRefused`, `_CancelledStateChangeKeepsSlot`, `_GETInstanceMismatchDiscarded`, `_ShutdownUnobservedSession`, `_InitializeResultWithheld`, `TestStdioDataDirReference` (FR-002/005/009/009a/015).
+- [ ] T015j Test + implement `TestBridge_WithheldErrorIDFallback`, `_InstanceCheckBeforeTable`, `_SSEIDInvalidDiscarded`, `_ReplayCausalOrder`, `TestStdioTCPFallbackOnlyWhenSocketDisabled`, `TestStdioCredentialQuoteRefused`, and the `windows`-tagged `TestPipe_*` tests (FR-003/004/005/009/009a/009b/014/016).
 - [ ] T015a [US2] Test `TestStdioFailClosed`: with discovery an unprefixed credential (a typo, and the API key itself) → exit 4; `mcp_agt_`/`mcp_cli_` are left to the core; with `--url` an unprefixed credential is sent (FR-005a). `TestStdioCredentialPinned`. Test `TestBridge_CredentialRedacted`, `_JSONRPCErrorBodyRelayed`, `_RedirectNotFollowed`, `_JSONRPCErrorRedacted`, `_SuccessRedacted` (also JSON-escaped), `_SSERedacted`, `_KeyInMemberName` (incl. a nested `id`), `_KeyInClientID`, `_RefusalTrimBoundary` (FR-005, FR-013, FR-005b).
 - [ ] T016 [US2] Implement credential resolution, the prefix rule, redaction at the writer and error mapping.
 
@@ -74,8 +75,8 @@
 
 ## Phase 10: Polish
 
-- [ ] T031 Both golangci-lint v2 runs (bare and `--build-tags server`), `go test -race ./internal/stdiobridge/... ./internal/configimport/... ./cmd/mcpproxy/...`, `./scripts/test-api-e2e.sh`, Windows build `GOOS=windows go build ./cmd/mcpproxy`.
-- [ ] T032 File follow-up issues: Connect wizard writes `mcpproxy stdio` for Claude Desktop (+ status/disconnect/undo recognition); runtime loop guard for a hand-added `mcpproxy stdio` upstream; `mcp_oat_` support; Windows named-pipe runtime smoke test if the CI leg cannot host it.
+- [ ] T031 Both golangci-lint v2 runs (bare and `--build-tags server`), `go test -race ./internal/stdiobridge/... ./internal/configimport/... ./cmd/mcpproxy/...`, `./scripts/test-api-e2e.sh`, Windows build `GOOS=windows go build ./cmd/mcpproxy`; the `windows`-tagged named-pipe tests (`TestPipe_RoundTrip`, `TestPipe_PeerCheckEveryConnection`, `TestPipe_ReconnectAfterServerRestart`) pass in the Windows CI job.
+- [ ] T032 File follow-up issues: Connect wizard writes `mcpproxy stdio` for Claude Desktop (+ status/disconnect/undo recognition); runtime loop guard for a hand-added `mcpproxy stdio` upstream; `mcp_oat_` support.
 - [ ] T033 CLAUDE.md "Recent Changes" entry at merge.
 
 ## Dependencies
