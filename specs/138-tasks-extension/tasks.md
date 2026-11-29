@@ -7,7 +7,7 @@
 
 - [ ] T001 [P] Failing tests for constants, `Era`, `Status.Valid`/`IsTerminal` in `internal/mcptasks/protocol_test.go`
 - [ ] T002 [P] Failing codec tests in `internal/mcptasks/task_test.go`: 2025 create (wrapped) and get (flat), 2026 create and get (flat, `resultType`, `ttlMs`, `pollIntervalMs`, `result`/`error`/`inputRequests`), nil TTL, `FromLegacy`/`ToLegacy`, the ext-tasks spec examples decoded verbatim, round trips 2025 → neutral → 2026 → neutral
-- [ ] T003 [P] Failing tests for `ParseToolCallResponse` in `internal/mcptasks/parse_test.go`: plain result, `isError` result, 2025 task, 2026 task, `resultType: "complete"`, `task: null`, task without id, malformed JSON
+- [ ] T003 [P] Failing tests for `ParseToolCallResponse` and `ParseOrdinaryResponse` in `internal/mcptasks/parse_test.go`: plain result, `isError` result, 2025 task, 2026 task, `resultType: "complete"`, `task: null`, task without id, malformed JSON, wrong-era handles, MRTR, and for ordinary responses either handle shape next to `content` and a valid 2025 result with an unrelated `resultType`
 - [ ] T004 [P] Failing tests for `DetectSupport` and `ParseToolSupport` in `internal/mcptasks/support_test.go`
 - [ ] T005 [P] Failing table test for `Decide` in `internal/mcptasks/route_test.go`: every row of the plan's route table plus `absent` and `unknown`
 - [ ] T006 [P] Failing tests for `NewTaskID`, `ValidTaskID`, `TaskRef`, `ClampTTL`, `ClampPollInterval` in `internal/mcptasks/ids_test.go`
@@ -16,7 +16,7 @@
 
 ## Phase 2: PR-2 proxy-run tasks for clients (needs Spec 137 PR-1)
 
-- [ ] T009 Failing registry tests in `internal/mcptasks/registry_test.go`: create/get/wait/cancel; binding mismatch and malformed id = not found; per-principal (shared across surfaces) and global limits, with slots released only when the worker has returned and the create response has settled, in both orders (worker first, settle first); `max_retained` / record slots without early eviction and one-time byte charges; TTL expiry and expired answer only for the owner's binding; tombstone bound; cancel of an ended task; races of cancel against completion, TTL and `CancelServer` with exactly one `OnEnd`; late worker return discarded; panic → `failed`; waiter limit and `Wait` on caller cancel; `Close`
+- [ ] T009 Write `addendum-proxy-run.md` (plan "PR-2 design addendum") and run its review to clean, then failing registry tests in `internal/mcptasks/registry_test.go`: create/get/wait/cancel; binding mismatch and malformed id = not found; per-principal (shared across surfaces) and global limits, with slots released only when the worker has returned and the create response has settled, in both orders (worker first, settle first); `max_retained` / record slots without early eviction and one-time byte charges; TTL expiry and expired answer only for the owner's binding; tombstone bound; cancel of an ended task; races of cancel against completion, TTL and `CancelServer` with exactly one `OnEnd`; late worker return discarded; panic → `failed`; waiter limit and `Wait` on caller cancel; `Close`
 - [ ] T010 Implement `internal/mcptasks/registry.go`
 - [ ] T011 Failing config tests: `tasks.*` defaults, validation (`max_retained` below `max_active`, `max_retained_bytes` below the largest response limit and non-positive TTLs rejected), env `MCPPROXY_TASKS_ENABLED`, hot reload (`internal/config`)
 - [ ] T012 Implement the `tasks` config object (all wiring points)
