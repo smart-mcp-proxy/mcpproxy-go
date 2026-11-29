@@ -1179,10 +1179,10 @@ var indefiniteArticles = map[string]bool{"a": true, "an": true}
 func ofEither(words []string, pair string) bool {
 	for i := len(words) - 1; i > 0; i-- {
 		w := words[i]
-		if words[i-1] == "of" && w == pair {
+		if (words[i-1] == "of" || words[i-1] == "for") && w == pair {
 			return true
 		}
-		if pair == "either" && w == "of" && secretMetadataWords.MatchString(words[i-1]) {
+		if pair == "either" && (w == "of" || w == "for") && secretMetadataWords.MatchString(words[i-1]) {
 			// "the size of the public or the private key": "or" after
 			// "<metadata> of" names alternatives of the same value, as it did
 			// before "or" split items; "and" needs "both"
