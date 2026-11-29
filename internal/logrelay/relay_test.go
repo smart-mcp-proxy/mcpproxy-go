@@ -462,6 +462,25 @@ func (s *fakeSession) SetLogLevel(l mcp.LoggingLevel)                      { s.l
 func (s *fakeSession) GetLogLevel() mcp.LoggingLevel                       { return s.level }
 
 // plainSession cannot keep a log level.
+// upgradingSession is a Streamable HTTP session whose upgrade runs onUpgrade.
+type upgradingSession struct {
+	fakeSession
+	onUpgrade func()
+}
+
+func (s *upgradingSession) UpgradeToSSEWhenReceiveNotification() { s.onUpgrade() }
+
+// A call that ends while the session is upgraded to a stream gets nothing:
+// the last checks come after the upgrade.
+func TestSessionSink_CheckedAfterTheUpgrade(t *testing.T) {
+	ended := false
+	s := &upgradingSession{fakeSession: fakeSession{id: "u", notes: make(chan mcp.JSONRPCNotification, 1), level: mcp.LoggingLevelDebug}}
+	s.onUpgrade = func() { ended = true }
+	sink := SessionSink(mcpserver.NewMCPServer("down", "1").WithContext(context.Background(), s), "up", nil, nil)
+	assert.False(t, sink.Send(mcp.LoggingLevelError, "late", func() bool { return !ended }))
+	assert.Empty(t, s.notes)
+}
+
 type plainSession struct{ notes chan mcp.JSONRPCNotification }
 
 func (s *plainSession) SessionID() string                                   { return "p" }

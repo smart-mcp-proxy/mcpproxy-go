@@ -13,6 +13,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logrelay"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
 )
 
 // logSpotlightLabel names log data in the spotlight frame, where a tool's
@@ -34,77 +35,95 @@ func (p *MCPProxyServer) withLogRelay(ctx context.Context, serverName string) co
 
 // logDataCleaner applies the output policy to log data like an untrusted
 // tool's result text. Structured data arrives as its JSON text, whose
-// escapes (a newline written \n) can hide a secret from the detector, so
-// when the policy blocks or redacts, the decoded strings of JSON text are
-// checked too: a message whose decoded strings show a secret its JSON text
-// does not is left out.
+// escapes (a newline written \n) can hide a secret from the detector. So for
+// JSON text, block also looks for a critical secret in the decoded strings,
+// and redact redacts each decoded string before the text is redacted whole.
 func (p *MCPProxyServer) logDataCleaner(serverName string) func(string) string {
 	clean := p.untrustedTextCleaner(serverName, logSpotlightLabel, contracts.ContentTrustUntrusted, logrelay.CapData)
 	return func(s string) string {
-		if p.secretHiddenByEncoding(s) {
-			return ""
+		cfg := p.config.OutputSanitisation
+		if cfg == nil {
+			cfg = config.DefaultOutputSanitisationConfig()
+		}
+		if d := p.sanitisationDetector; d != nil && (cfg.IsBlock() || cfg.IsRedact()) {
+			if v, ok := decodeJSONText(s); ok {
+				if cfg.IsBlock() {
+					if hasCriticalDetection(d, strings.Join(jsonStrings(v, nil), "\n")) {
+						return "" // s's own are the cleaner's
+					}
+				} else if out, changed := redactJSONStrings(d, v); changed {
+					b, err := json.Marshal(out)
+					if err != nil {
+						return ""
+					}
+					s = string(b)
+				}
+			}
 		}
 		return clean(s)
 	}
 }
 
-// secretHiddenByEncoding reports whether s is JSON text whose decoded strings
-// hold a secret the active policy acts on that s itself does not show.
-func (p *MCPProxyServer) secretHiddenByEncoding(s string) bool {
-	cfg := p.config.OutputSanitisation
-	if cfg == nil {
-		cfg = config.DefaultOutputSanitisationConfig()
-	}
-	d := p.sanitisationDetector
-	if d == nil || (!cfg.IsBlock() && !cfg.IsRedact()) {
-		return false
-	}
-	decoded, ok := jsonStrings(s)
-	if !ok {
-		return false
-	}
-	if cfg.IsBlock() {
-		return hasCriticalDetection(d, decoded) // s's own are the cleaner's
-	}
-	_, inDecoded := d.Redact(decoded)
-	_, inText := d.Redact(s)
-	return len(inDecoded) > len(inText)
-}
-
-// jsonStrings returns the decoded member names and string values of JSON
-// text s, one per line, and false when s is not a JSON object or array or
-// holds no string.
-func jsonStrings(s string) (string, bool) {
+// decodeJSONText decodes s when it is a JSON object or array.
+func decodeJSONText(s string) (any, bool) {
 	t := strings.TrimSpace(s)
 	if t == "" || (t[0] != '{' && t[0] != '[') {
-		return "", false
+		return nil, false
 	}
+	dec := json.NewDecoder(strings.NewReader(t))
+	dec.UseNumber()
 	var v any
-	if json.Unmarshal([]byte(t), &v) != nil {
-		return "", false
+	if dec.Decode(&v) != nil || dec.More() {
+		return nil, false
 	}
-	var parts []string
-	var walk func(any)
-	walk = func(x any) {
-		switch x := x.(type) {
-		case string:
-			parts = append(parts, x)
-		case []any:
-			for _, e := range x {
-				walk(e)
-			}
-		case map[string]any:
-			for k, e := range x {
-				parts = append(parts, k)
-				walk(e)
-			}
+	return v, true
+}
+
+// jsonStrings appends the member names and string values of v to out.
+func jsonStrings(v any, out []string) []string {
+	switch x := v.(type) {
+	case string:
+		out = append(out, x)
+	case []any:
+		for _, e := range x {
+			out = jsonStrings(e, out)
+		}
+	case map[string]any:
+		for k, e := range x {
+			out = jsonStrings(e, append(out, k))
 		}
 	}
-	walk(v)
-	if len(parts) == 0 {
-		return "", false
+	return out
+}
+
+// redactJSONStrings returns v with every member name and string value
+// redacted on its own, and whether anything changed.
+func redactJSONStrings(d *security.Detector, v any) (any, bool) {
+	switch x := v.(type) {
+	case string:
+		r, dets := d.Redact(x)
+		return r, len(dets) > 0
+	case []any:
+		changed := false
+		out := make([]any, len(x))
+		for i, e := range x {
+			var c bool
+			out[i], c = redactJSONStrings(d, e)
+			changed = changed || c
+		}
+		return out, changed
+	case map[string]any:
+		changed := false
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			rk, ck := redactJSONStrings(d, k)
+			re, ce := redactJSONStrings(d, e)
+			out[rk.(string)] = re
+			changed = changed || ck || ce
+		}
+		return out, changed
 	}
-	return strings.Join(parts, "\n"), true
+	return v, false
 }
 
 // knownSession reports whether this proxy initialized sessionID and has not

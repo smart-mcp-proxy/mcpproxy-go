@@ -116,17 +116,20 @@ func SessionSink(ctx context.Context, serverName string, clean func(string) stri
 				}},
 			},
 		}
+		// The session's own calls come first, so nothing but the send follows
+		// the last checks.
+		if up, ok := session.(mcpserver.SessionWithStreamableHTTPConfig); ok {
+			up.UpgradeToSSEWhenReceiveNotification()
+		}
+		ch := session.NotificationChannel()
 		// Checked again right before the send: the session may have raised
 		// its level, or the call ended, while the data was cleaned. Liveness
 		// goes last, after the level lookup (which can wait on a lock).
 		if !level.ShouldSendTo(minLevel()) || (live != nil && !live()) {
 			return false
 		}
-		if up, ok := session.(mcpserver.SessionWithStreamableHTTPConfig); ok {
-			up.UpgradeToSSEWhenReceiveNotification()
-		}
 		select {
-		case session.NotificationChannel() <- n:
+		case ch <- n:
 			return true
 		default:
 			return false

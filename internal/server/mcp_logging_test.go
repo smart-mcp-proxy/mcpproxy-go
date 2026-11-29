@@ -94,11 +94,23 @@ func TestWithLogRelay_DataLikeUntrustedToolResult(t *testing.T) {
 		raw := "AWS_SECRET_ACCESS_KEY:\nwJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 		b, err := json.Marshal(map[string]any{"cfg": raw})
 		require.NoError(t, err)
-		for _, mode := range []string{"block", "redact"} {
-			got, ok := logData(t, policy(mode), string(b))
-			assert.False(t, ok, "%s: %s", mode, got)
+		got, ok := logData(t, policy("block"), string(b))
+		assert.False(t, ok, "block: %s", got)
+		got, ok = logData(t, policy("redact"), string(b))
+		if ok {
+			assert.NotContains(t, got, "wJalrXUtnFEMI", "redact: %s", got)
 		}
-		got, ok := logData(t, policy("spotlight"), string(b))
+		// Redact: each decoded string is redacted, so a secret beside one
+		// the JSON text shows plainly is removed too.
+		k1, k2 := "Zx9Kq2LmN8pR4tV6wY1aB3cD5eF7gH0iJ2kL4mN6", "Qw3Er5Ty7Ui9Op1As3Df5Gh7Jk9Lz1Xc3Vb5Nm7Q"
+		mixed, err := json.Marshal(map[string]any{"a": "AWS_SECRET_ACCESS_KEY=" + k1, "b": "AWS_SECRET_ACCESS_KEY:\n" + k2})
+		require.NoError(t, err)
+		got, ok = logData(t, policy("redact"), string(mixed))
+		if ok {
+			assert.NotContains(t, got, k1)
+			assert.NotContains(t, got, k2)
+		}
+		got, ok = logData(t, policy("spotlight"), string(b))
 		assert.True(t, ok, "spotlight alone changes nothing")
 		assert.Equal(t, string(b), got)
 		got, ok = logData(t, policy("block"), `{"cfg":"plain\nlines"}`)
