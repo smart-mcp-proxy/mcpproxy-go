@@ -702,6 +702,34 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(wrapper.get('[data-test="timeline-copy-cli"]').text()).toBe('Copy as CLI command')
   })
 
+  it('a clipboard write that ends after the command changed does not mark the new command "Copied"', async () => {
+    // A permission prompt can hold the write for seconds.
+    let done: () => void = () => {}
+    const writeText = vi.fn(() => new Promise<void>((resolve) => { done = resolve }))
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const { wrapper } = await mountTimeline()
+    await wrapper.get('[data-test="timeline-copy-cli"]').trigger('click')
+    door.page = timelinePage({ failure_index: 3, position: 15 })
+    await wrapper.get('[data-test="timeline-next-failure"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="timeline-cli"]').text()).toContain('--at failure:3')
+    done()
+    await flushPromises()
+    // The clipboard holds the command of failure 2; the one on screen is not it.
+    expect(wrapper.get('[data-test="timeline-copy-cli"]').text()).toBe('Copy as CLI command')
+    // The same for a write that is refused late.
+    let refuse: (err: Error) => void = () => {}
+    writeText.mockImplementationOnce(() => new Promise<void>((_, reject) => { refuse = reject }))
+    await wrapper.get('[data-test="timeline-copy-cli"]').trigger('click')
+    door.page = timelinePage({ failure_index: 4, position: 15 })
+    await wrapper.get('[data-test="timeline-next-failure"]').trigger('click')
+    await flushPromises()
+    refuse(new Error('denied'))
+    await flushPromises()
+    expect(wrapper.get('[data-test="timeline-copy-cli"]').text()).toBe('Copy as CLI command')
+    wrapper.unmount()
+  })
+
   it('a decision stored by an old version with the status "block" reads "Blocked", in the row and in its details', async () => {
     const page = timelinePage()
     // A companion decision is not the counted failure, so nothing but its own

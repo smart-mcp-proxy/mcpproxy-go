@@ -1002,11 +1002,20 @@ watch(cliCommand, () => {
   copiedTimer = null
   copied.value = ''
 })
+let copySeq = 0
 async function copyCli(): Promise<void> {
+  // The write can end late (a permission prompt). Its outcome is about the
+  // command it was given: when another one is on screen by then, or a newer
+  // copy was started, it says nothing.
+  const command = cliCommand.value
+  const seq = ++copySeq
+  const current = (): boolean => seq === copySeq && command === cliCommand.value
   try {
-    await navigator.clipboard.writeText(cliCommand.value)
+    await navigator.clipboard.writeText(command)
+    if (!current()) return
     copied.value = 'yes'
   } catch {
+    if (!current()) return
     // The browser refused (no permission, not a secure context): the command
     // is selectable next to the button, and the button says so.
     copied.value = 'no'
@@ -1017,6 +1026,7 @@ async function copyCli(): Promise<void> {
 
 onUnmounted(() => {
   loadSeq++
+  copySeq++
   if (copiedTimer) clearTimeout(copiedTimer)
   media?.removeEventListener?.('change', onMedia)
 })
