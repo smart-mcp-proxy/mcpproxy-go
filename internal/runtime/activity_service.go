@@ -423,6 +423,8 @@ func (s *ActivityService) reapWorkSessions() {
 //   - A summary that is missing while its index entries remain is rebuilt
 //     (FR-013).
 //   - Rows written before Spec 124 are indexed and summarised, once.
+//   - Validation refusals counted as policy blocks before v0.76.0 are
+//     corrected, once.
 func (s *ActivityService) prepareWorkSessions(ctx context.Context) {
 	// Only sessions of the previous process: writers are already admitted,
 	// and a session this process opened meanwhile must stay open.
@@ -443,6 +445,14 @@ func (s *ActivityService) prepareWorkSessions(ctx context.Context) {
 	}
 	if _, err := s.storage.BackfillWorkSessions(ctx.Done()); err != nil {
 		s.logger.Warn("Failed to build work-session summaries for existing rows", zap.Error(err))
+	}
+	// Once, after the repair and the backfill so that what they built is
+	// corrected too: summaries written before v0.76.0 counted a validation
+	// refusal (invalid arguments) as a policy block.
+	if n, err := s.storage.CorrectValidationRefusalBlocks(); err != nil {
+		s.logger.Warn("Failed to correct work-session counts of validation refusals", zap.Error(err))
+	} else if n > 0 {
+		s.logger.Info("Corrected work-session counts of validation refusals", zap.Int("rows", n))
 	}
 	// The summaries the repair and the backfill just built belong to the
 	// previous process too, and were not there for the first closing.

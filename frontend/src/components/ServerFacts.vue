@@ -123,7 +123,8 @@ async function copyLaunch() {
 }
 
 // The 24 h numbers come from the same summary the Servers list reads; until they load the link says so plainly.
-const calls24h = ref<{ calls: number; errors: number } | null>(null)
+// A call MCPProxy's own policy refused (a quarantined server, a profile) is counted as blocked, apart from the errors.
+const calls24h = ref<{ calls: number; errors: number; blocked: number } | null>(null)
 let statsSeq = 0
 async function loadActivityStats() {
   const seq = ++statsSeq
@@ -133,13 +134,18 @@ async function loadActivityStats() {
     const res = await api.getActivitySummary('24h')
     if (seq !== statsSeq || !res?.success) return
     const entry = (res.data?.per_server ?? []).find(e => e.name === props.server.name)
-    calls24h.value = { calls: entry?.calls ?? 0, errors: entry?.errors ?? 0 }
+    calls24h.value = { calls: entry?.calls ?? 0, errors: entry?.errors ?? 0, blocked: entry?.blocked ?? 0 }
   } catch { /* the fallback label stays */ }
 }
 onMounted(loadActivityStats)
 watch(() => props.server.name, loadActivityStats)
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
-const activityText = computed(() => calls24h.value ? `Last 24 h: ${plural(calls24h.value.calls, 'call')}, ${plural(calls24h.value.errors, 'error')}` : 'Calls in Activity')
+const activityText = computed(() => {
+  const c = calls24h.value
+  if (!c) return 'Calls in Activity'
+  const blocked = c.blocked > 0 ? `, ${c.blocked} blocked` : ''
+  return `Last 24 h: ${plural(c.calls, 'call')}, ${plural(c.errors, 'error')}${blocked}`
+})
 const activityLink = computed(() => {
   const base = `/activity?server=${encodeURIComponent(props.server.name)}&from=-24h`
   return (calls24h.value?.errors ?? 0) > 0 ? `${base}&status=error` : base

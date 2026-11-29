@@ -62,8 +62,14 @@ type Client struct {
 	// instance the manager no longer serves back online. Spec 116 PR4
 	// extends this to a byte-level retirement barrier (dial gate).
 	unregistered atomic.Bool
-	logger       *zap.Logger
-	StateManager *types.StateManager // Public field for callback access
+	// disconnecting is set, under epochMu, while Disconnect closes the
+	// transport of the current connection. A call or probe that fails
+	// because of that close records no error: the core closed it on purpose,
+	// and an error recorded from Ready would be a "connection lost" row in
+	// the activity log (Spec 124; QA of v0.76.0-rc.2, review round 6).
+	disconnecting atomic.Bool
+	logger        *zap.Logger
+	StateManager  *types.StateManager // Public field for callback access
 
 	// Configuration for creating fresh connections
 	logConfig *config.LogConfig
@@ -864,6 +870,11 @@ func (mc *Client) Disconnect() error {
 	// Stop background monitoring
 	mc.stopBackgroundMonitoring()
 
+	mc.epochMu.Lock()
+	mc.disconnecting.Store(true)
+	mc.epochMu.Unlock()
+	defer mc.disconnecting.Store(false)
+
 	// Disconnect core client. Nil only for hand-constructed test clients —
 	// the same fallback contract as toolInvoker/healthProbe.
 	if mc.coreClient != nil {
@@ -882,8 +893,12 @@ func (mc *Client) Disconnect() error {
 	mc.connectionEpoch.Store(nextConnectionEpoch())
 	mc.epochMu.Unlock()
 
-	// Reset state
-	mc.StateManager.Reset()
+	// Reset state. Disconnect is the core closing the connection on purpose
+	// (quarantine, disable, removal, a replaced client, shutdown, logout), so
+	// the transition says so and the activity log does not record a lost
+	// connection (Spec 124; QA of v0.76.0-rc.2). The reconnect paths after a
+	// failure reset through teardownForReconnect, not here.
+	mc.StateManager.ResetOnRequest()
 
 	mc.listToolsMu.Lock()
 	listToolsInProgress := mc.listToolsInProgress
@@ -1781,7 +1796,7 @@ func (mc *Client) setErrorIfCurrentConnection(err error, epoch int64) bool {
 	// A retired instance's failure says nothing about the server (Spec 116
 	// PR4, FR-026; review round 2): retirement kills its transport under any
 	// request in flight, and the epoch does not move until a teardown runs.
-	if mc.retired.Load() || !mc.IsConnected() || mc.connectionEpoch.Load() != epoch {
+	if mc.retired.Load() || mc.disconnecting.Load() || !mc.IsConnected() || mc.connectionEpoch.Load() != epoch {
 		return false
 	}
 	if mc.isRemoteNetworkFailure(err) {
@@ -1949,7 +1964,7 @@ func (mc *Client) probeAfterAmbiguousCallError(cause error) {
 		defer mc.epochMu.Unlock()
 		// A retirement while the probe was in flight (Spec 116 PR4,
 		// FR-026; review round 2) closed its transport: no verdict.
-		if mc.retired.Load() || !mc.IsConnected() || mc.connectionEpoch.Load() != epoch {
+		if mc.retired.Load() || mc.disconnecting.Load() || !mc.IsConnected() || mc.connectionEpoch.Load() != epoch {
 			mc.logger.Debug("Liveness probe after canceled tool call failed, but the connection it observed is gone; skipping",
 				zap.String("server", mc.GetConfig().Name),
 				zap.Error(err))

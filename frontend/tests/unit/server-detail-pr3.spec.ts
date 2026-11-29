@@ -139,6 +139,19 @@ describe('error server: reason, launch line, labels, soft panel (second visual r
     expect(b.wrapper.get('[data-test="fact-activity-link"]').text()).toBe('Calls in Activity')
   })
 
+  // QA of v0.76.0-rc.2: a call MCPProxy's policy refused (a quarantined
+  // server) is counted as blocked, not as an error.
+  it('names policy blocks apart from errors', async () => {
+    const api = (await import('@/services/api')).default as any
+    api.getActivitySummary = vi.fn(() => Promise.resolve({ success: true, data: { per_server: [{ name: 'github', calls: 1, errors: 0, blocked: 1, last_call_at: '' }] } }))
+    const { wrapper } = await mountDetail()
+    expect(wrapper.get('[data-test="fact-activity-link"]').text()).toBe('Last 24 h: 1 call, 0 errors, 1 blocked')
+    api.getActivitySummary = vi.fn(() => Promise.resolve({ success: true, data: { per_server: [{ name: 'github', calls: 3, errors: 1, blocked: 2, last_call_at: '' }] } }))
+    const b = await mountDetail()
+    expect(b.wrapper.get('[data-test="fact-activity-link"]').text()).toBe('Last 24 h: 3 calls, 1 error, 2 blocked')
+    delete api.getActivitySummary
+  })
+
   it('the diagnostic panel uses the soft error tone and the summary line reads "How to fix this"', async () => {
     serverExtra = errServer()
     const { wrapper } = await mountDetail()

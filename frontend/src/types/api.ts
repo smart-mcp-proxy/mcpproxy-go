@@ -1255,7 +1255,11 @@ export interface ActivityTopTool {
 export interface ActivityPerServer {
   name: string
   calls: number
+  // Failed calls, policy blocks excepted.
   errors: number
+  // Calls MCPProxy's own policy refused (quarantine, a profile, a token, a
+  // limit). Absent from cores older than v0.76.0.
+  blocked?: number
   last_call_at: string
 }
 

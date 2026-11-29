@@ -192,9 +192,15 @@ type ActivityTopServer struct {
 // ActivityPerServer is one server's call/error/recency counters within the
 // summary period (Spec 109 FR-013, additive to ActivitySummaryResponse).
 type ActivityPerServer struct {
-	Name   string `json:"name"`   // Server name
-	Calls  int    `json:"calls"`  // Calls counted per storage.CountsAsCall
-	Errors int    `json:"errors"` // Of those calls, how many failed
+	Name  string `json:"name"`  // Server name
+	Calls int    `json:"calls"` // Calls counted per storage.CountsAsCall
+	// Errors is how many of those calls failed, policy blocks excepted.
+	Errors int `json:"errors"`
+	// Blocked is how many of those calls MCPProxy's own policy refused
+	// (quarantine, a profile, a token, a limit, an output policy), by the rule
+	// the work sessions use (storage.IsPolicyBlock). Errors + Blocked is every
+	// failed call. A call whose arguments failed validation is an error.
+	Blocked int `json:"blocked"`
 	// LastCallAt is RFC3339, or "" if the server had no call in the period
 	// (PerServer only lists servers that did, so this is always set).
 	LastCallAt string `json:"last_call_at"`
