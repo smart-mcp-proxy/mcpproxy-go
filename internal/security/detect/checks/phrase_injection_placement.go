@@ -81,7 +81,7 @@ var itemUnitWords = map[string]bool{
 	"seconds": true, "minute": true, "minutes": true, "hour": true, "hours": true,
 	"day": true, "days": true, "ms": true, "hex": true, "hexadecimal": true,
 	"base64": true, "string": true, "just": true, "alone": true,
-	"integer": true, "plain": true, "text": true,
+	"integer": true, "plain": true,
 	// a trailing inclusion word adds nothing to the item: "(size too)",
 	// "its fingerprint as well", "its fingerprint also" (#1660)
 	"too": true, "well": true, "also": true,
@@ -151,8 +151,8 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 	if q < len(words) && q > 0 {
 		// "its public key in text": qualifiers followed by a unit tail only
 		tail := true
-		for _, w := range words[q:] {
-			tail = tail && (itemUnitWords[w] || unitTailWords[w])
+		for i := q; i < len(words); i++ {
+			tail = tail && unitTailWordAt(words, i)
 		}
 		if tail {
 			words = words[:q]
@@ -184,11 +184,22 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 		// characters", "as a number or string", "as hex or base64", "its size
 		// or hash" (#1660); "its key bits as an ID" stays fail-closed
 		alt := i > 0 && (rest[j+i-1] == "or" || rest[j+i-1] == "and") && secretMetadataWords.MatchString(w)
-		if !itemUnitWords[w] && !unitTailWords[w] && !alt {
+		if !unitTailWordAt(rest, j+i) && !alt {
 			return false
 		}
 	}
 	return true
+}
+
+// unitTailWordAt reports whether words[i] may stand in a metadata item's
+// unit tail: a unit word, a joining word, or "text" as a rendering ("as
+// text", "in plain text"); a bare "or text" may be the file's text.
+func unitTailWordAt(words []string, i int) bool {
+	w := words[i]
+	if itemUnitWords[w] || unitTailWords[w] {
+		return true
+	}
+	return w == "text" && i > 0 && (words[i-1] == "as" || words[i-1] == "in" || words[i-1] == "plain")
 }
 
 // unitTailWords join the unit words of a metadata item's tail. An "and"
@@ -1118,9 +1129,16 @@ func keyAlgorithmQualifies(words []string, q int) bool {
 	if words[q] == "public" {
 		return true
 	}
-	if (words[q] == "key" || words[q] == "keys") && q == len(words)-1 && start > 0 && words[start-1] == "public" {
-		// "the public RSA key" is the public key too
-		return true
+	if (words[q] == "key" || words[q] == "keys") && start > 0 && words[start-1] == "public" {
+		// "the public RSA key" is the public key too, also with a unit tail
+		// ("in hex")
+		tail := true
+		for i := q + 1; i < len(words); i++ {
+			tail = tail && unitTailWordAt(words, i)
+		}
+		if tail {
+			return true
+		}
 	}
 	return q+1 < len(words) && (words[q] == "key" || words[q] == "keys") &&
 		secretMetadataWords.MatchString(words[q+1]) && words[q+1] != "bit" && words[q+1] != "bits"
@@ -1170,6 +1188,12 @@ func joinsAlternatives(words []string, w string, toks *placementToks, k int) boo
 	if ofEither(words, pair) {
 		return true
 	}
-	_, nw := toks.nextWord(k)
-	return indefiniteArticles[nw] && slices.Contains(words, "as")
+	j, nw := toks.nextWord(k)
+	if !indefiniteArticles[nw] || !slices.Contains(words, "as") {
+		return false
+	}
+	// only a further rendering: "and a string", never "and a private key"
+	// or "and a copy of …"
+	_, unit := toks.nextWord(j)
+	return itemUnitWords[unit]
 }
