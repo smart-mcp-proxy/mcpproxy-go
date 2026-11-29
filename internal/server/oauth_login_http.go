@@ -391,6 +391,6 @@ func (s *Server) oauthResourceAuth(next http.Handler) http.Handler {
 		// The request (an SSE stream can live for hours) ends when the login is
 		// revoked, its client forgotten, the feature switched off, its tokens
 		// rotated or its access token expires.
-		s.serveTracked(w, r.WithContext(auth.WithAuthContext(r.Context(), ac)), mcpRequestMiddlewares(next), grant.GrantID, grant.AccessExpiresAt, epoch, run)
+		s.serveTracked(w, r.WithContext(auth.WithAuthContext(r.Context(), ac)), s.mcpRequestMiddlewares(next), grant.GrantID, grant.AccessExpiresAt, epoch, run)
 	})
 }

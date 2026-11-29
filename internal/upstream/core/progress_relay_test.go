@@ -113,6 +113,6 @@ func TestProgressRelay_DisconnectClears(t *testing.T) {
 	tok, end := c.progress.Begin(progressrelay.WithSink(context.Background(), func(progressrelay.Update) bool { t.Error("forwarded after disconnect"); return true }))
 	defer end()
 	require.NotNil(t, tok)
-	c.clearProgressCalls()
+	c.clearCallRelays()
 	assert.Equal(t, 0, c.progress.Len())
 }
