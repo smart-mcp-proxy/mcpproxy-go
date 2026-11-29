@@ -319,3 +319,40 @@ func TestLogRelay_FreshBudgetAndGatePerConnection(t *testing.T) {
 	assert.Empty(t, got, "the second session gets nothing once the policy names headers")
 	assert.True(t, st.headersForwarded.Load())
 }
+
+// The callback a connection registered keeps that connection: one that runs
+// late, after a reconnect, never reaches the calls on its replacement.
+func TestLogRelay_CallbackKeepsItsConnection(t *testing.T) {
+	var c Client
+	old := connected(&c)
+	oldHandler := c.notificationHandler(old)
+	cur := connected(&c)
+	got := make(chan string, 4)
+	end := c.logsOf(cur).reg.Begin(logrelay.WithSink(context.Background(), recordingSink(got)))
+	defer end()
+	oldHandler(logMessage("late, from the old connection"))
+	assert.Empty(t, got)
+	c.notificationHandler(cur)(logMessage("current"))
+	assert.Equal(t, "current", <-got)
+}
+
+// Malformed messages arriving from the upstream spend the connection's
+// budget like any other.
+func TestLogRelay_MalformedMessagesSpendTheBudget(t *testing.T) {
+	var c Client
+	cl := connected(&c)
+	got := make(chan string, logrelay.Burst+4)
+	end := c.logsOf(cl).reg.Begin(logrelay.WithSink(context.Background(), recordingSink(got)))
+	defer end()
+	bad := mcp.JSONRPCNotification{Notification: mcp.Notification{
+		Method: string(mcp.MethodNotificationMessage),
+		Params: mcp.NotificationParams{AdditionalFields: map[string]any{"level": "bogus", "data": "x"}},
+	}}
+	for i := 0; i < logrelay.Burst; i++ {
+		c.notificationHandler(cl)(bad)
+	}
+	assert.Empty(t, got, "malformed: not forwarded")
+	c.notificationHandler(cl)(logMessage("valid"))
+	time.Sleep(20 * time.Millisecond)
+	assert.Empty(t, got, "the malformed burst spent the budget")
+}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
 )
@@ -228,6 +229,19 @@ func isTransportClosedErr(err error) bool {
 		strings.Contains(lmsg, "use of closed")
 }
 
+// notificationHandler handles the notifications of connection cl. GH #1968:
+// log messages are bound to cl, the connection that received them, never to
+// whichever connection is current when a delayed callback runs.
+func (c *Client) notificationHandler(cl *client.Client) func(mcp.JSONRPCNotification) {
+	return func(n mcp.JSONRPCNotification) {
+		if n.Method == string(mcp.MethodNotificationMessage) {
+			c.dispatchLog(cl, n)
+			return
+		}
+		c.dispatchNotification(n)
+	}
+}
+
 // registerNotificationHandler registers a handler for MCP notifications.
 // This should be called after client.Start() and initialize() succeed.
 // It handles notifications/tools/list_changed to trigger reactive tool discovery.
@@ -238,15 +252,7 @@ func (c *Client) registerNotificationHandler() {
 		return
 	}
 
-	// GH #1968: log messages are bound to the connection that received them.
-	cl := c.client
-	c.client.OnNotification(func(n mcp.JSONRPCNotification) {
-		if n.Method == string(mcp.MethodNotificationMessage) {
-			c.dispatchLog(cl, n)
-			return
-		}
-		c.dispatchNotification(n)
-	})
+	c.client.OnNotification(c.notificationHandler(c.client))
 
 	// Log capability status after registration
 	if c.serverInfo != nil && c.serverInfo.Capabilities.Tools != nil && c.serverInfo.Capabilities.Tools.ListChanged {

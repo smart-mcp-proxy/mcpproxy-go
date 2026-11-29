@@ -75,7 +75,8 @@ func newLogUpstream(t *testing.T, name string) string {
 			return mcp.NewToolResultText("done"), nil
 		})
 	// "shout": the first call waits for a second; the second, with both in
-	// flight, logs one "<name> shout" at error, then both return.
+	// flight, logs one "<name> shout" at error, then both return. Each pair
+	// of calls does so once.
 	var shoutMu sync.Mutex
 	shoutN := 0
 	both := make(chan struct{})
@@ -84,13 +85,18 @@ func newLogUpstream(t *testing.T, name string) string {
 			shoutMu.Lock()
 			shoutN++
 			second := shoutN == 2
+			pair := both
+			if second { // the next pair starts afresh
+				shoutN = 0
+				both = make(chan struct{})
+			}
 			shoutMu.Unlock()
 			if second {
 				send(ctx, "error", name+" shout")
-				close(both)
+				close(pair)
 			} else {
 				select {
-				case <-both:
+				case <-pair:
 				case <-time.After(10 * time.Second):
 					return mcp.NewToolResultError("no second call"), nil
 				}
@@ -185,9 +191,13 @@ func logCall(t *testing.T, c *client.Client, name string, args map[string]any) {
 }
 
 func logWrapperArgs(server, tool, who string) map[string]any {
+	return logWrapperArgsOp(server, tool, who, "read")
+}
+
+func logWrapperArgsOp(server, tool, who, op string) map[string]any {
 	return map[string]any{
 		"name": server + ":" + tool, "args": map[string]any{"who": who},
-		"intent": map[string]any{"operation_type": "read"},
+		"intent": map[string]any{"operation_type": op},
 	}
 }
 
@@ -219,6 +229,10 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		args             func(who string) map[string]any
 	}{
 		{"call_tool_read", "/mcp", "call_tool_read", func(who string) map[string]any { return logWrapperArgs("slow", "work", who) }},
+		{"call_tool_write", "/mcp", "call_tool_write", func(who string) map[string]any { return logWrapperArgsOp("slow", "work", who, "write") }},
+		{"call_tool_destructive", "/mcp", "call_tool_destructive", func(who string) map[string]any {
+			return logWrapperArgsOp("slow", "work", who, "destructive")
+		}},
 		{"direct", "/mcp/all", "slow__work", func(who string) map[string]any { return map[string]any{"who": who} }},
 		{"single_server", "/mcp/s/slow", "work", func(who string) map[string]any { return map[string]any{"who": who} }},
 	}
@@ -281,9 +295,11 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 	t.Run("each session keeps its own level", func(t *testing.T) {
 		ca, _, la := env.logClient("/mcp", nil)
 		cb, _, lb := env.logClient("/mcp", nil)
-		setLogLevel(t, ca, mcp.LoggingLevelDebug) // b keeps the default, error
+		cc, _, lc := env.logClient("/mcp", nil)
+		setLogLevel(t, ca, mcp.LoggingLevelDebug)   // b keeps the default, error
+		setLogLevel(t, cc, mcp.LoggingLevelWarning) // set last: a keeps debug
 		var wg sync.WaitGroup
-		for who, c := range map[string]*client.Client{"la": ca, "lb": cb} {
+		for who, c := range map[string]*client.Client{"la": ca, "lb": cb, "lc": cc} {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -302,6 +318,19 @@ func TestLogRelay_ReachesTheCallingClient(t *testing.T) {
 		}
 		assert.True(t, levelsOf(gotA)["info"], "a, at debug, gets info: %v", gotA)
 		assert.Equal(t, map[any]bool{"error": true}, levelsOf(gotB), "b, at the default, gets error only: %v", gotB)
+		gotC := waitDone(t, lc, "slow", "lc")
+		assert.Equal(t, map[any]bool{"error": true}, levelsOf(gotC), "c, at warning, gets no info: %v", gotC)
+	})
+
+	t.Run("one session with two calls in flight gets one copy", func(t *testing.T) {
+		c, _, ln := env.logClient("/mcp", nil)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); logCall(t, c, "call_tool_read", logWrapperArgs("slow", "shout", "")) }()
+		go func() { defer wg.Done(); logCall(t, c, "call_tool_read", logWrapperArgs("slow", "shout", "")) }()
+		wg.Wait()
+		time.Sleep(100 * time.Millisecond)
+		assert.Equal(t, []map[string]any{{"level": "error", "logger": "slow", "data": "slow shout"}}, ln.take())
 	})
 
 	t.Run("one message reaches every session calling the server, once each", func(t *testing.T) {

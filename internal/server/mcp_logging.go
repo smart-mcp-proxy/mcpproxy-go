@@ -40,8 +40,8 @@ func (p *MCPProxyServer) withLogRelay(ctx context.Context, serverName string) co
 // detector and the control-character stripper what the client gets once it
 // decodes the text. So for JSON text the decoded data is checked too, every
 // member (repeated ones included) read both as "name: value" and in JSON
-// syntax with its strings unescaped: block leaves out a message with a
-// critical secret there; redact and stripping clean each decoded string
+// syntax with its strings unescaped, and each decoded string on its own:
+// block leaves out a message with a critical secret there; redact and stripping clean each decoded string
 // where it stands in the text, the way they clean a tool result's text, and
 // redact then leaves out a message whose decoded data still shows a secret
 // (one across a name and its value), before the text is cleaned whole.
@@ -63,8 +63,15 @@ func (p *MCPProxyServer) logDataCleaner(serverName string) func(string) string {
 		if !ok {
 			return clean(s)
 		}
-		if block && hasCriticalDetection(det, j.decoded) {
-			return "" // s's own are the cleaner's
+		if block {
+			if hasCriticalDetection(det, j.decoded) {
+				return "" // s's own are the cleaner's
+			}
+			for _, st := range j.strs {
+				if hasCriticalDetection(det, st.val) {
+					return ""
+				}
+			}
 		}
 		if d.redact || d.strip {
 			stripSet := cfg.EnabledStripClasses()

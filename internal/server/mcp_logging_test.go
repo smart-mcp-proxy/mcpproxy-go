@@ -42,9 +42,14 @@ func TestWithLogRelay_NeedsALoggingSession(t *testing.T) {
 // forwarded data, or "" when nothing was sent.
 func logData(t *testing.T, cfg *config.OutputSanitisationConfig, data string) (string, bool) {
 	t.Helper()
+	return logDataWith(t, cfg, config.DefaultSensitiveDataDetectionConfig(), data)
+}
+
+func logDataWith(t *testing.T, cfg *config.OutputSanitisationConfig, detCfg *config.SensitiveDataDetectionConfig, data string) (string, bool) {
+	t.Helper()
 	p := &MCPProxyServer{config: &config.Config{OutputSanitisation: cfg}, sessionStore: NewSessionStore(zap.NewNop())}
 	p.sessionStore.SetSession("s1", "log-test", "1", false, false, nil) // the session the proxy initialized
-	p.sanitisationDetector = security.NewDetector(config.DefaultSensitiveDataDetectionConfig())
+	p.sanitisationDetector = security.NewDetector(detCfg)
 	sess := &logSession{progressSession: progressSession{notes: make(chan mcp.JSONRPCNotification, 4)}, level: mcp.LoggingLevelDebug}
 	sctx := mcpserver.NewMCPServer("t", "1").WithContext(context.Background(), sess)
 	sink := logrelay.SinkFrom(p.withLogRelay(sctx, "srv"))
@@ -155,6 +160,18 @@ func TestWithLogRelay_DataLikeUntrustedToolResult(t *testing.T) {
 		gcp := `{"\u0074ype":"service_account","project_id":"p"}`
 		got, ok = logData(t, policy("block"), gcp)
 		assert.False(t, ok, "block, escaped JSON-syntax secret: %s", got)
+		// A critical rule anchored to a whole value sees each decoded
+		// string on its own.
+		anchored := config.DefaultSensitiveDataDetectionConfig()
+		anchored.CustomPatterns = []config.CustomPattern{{Name: "corp-id", Regex: `^CORP-[0-9]{8}$`, Severity: "critical"}}
+		got, ok = logDataWith(t, policy("block"), anchored, "CORP-12345678")
+		require.False(t, ok, "block, plain text: %s", got)
+		got, ok = logDataWith(t, policy("block"), anchored, `["\u0043ORP-12345678"]`)
+		assert.False(t, ok, "block, escaped whole value: %s", got)
+		got, ok = logDataWith(t, policy("redact"), anchored, `["\u0043ORP-12345678"]`)
+		if ok {
+			assert.NotContains(t, got, "12345678", "redact, escaped whole value")
+		}
 		got, ok = logData(t, policy("spotlight"), string(b))
 		assert.True(t, ok, "spotlight alone changes nothing")
 		assert.Equal(t, string(b), got)
