@@ -760,11 +760,24 @@ file, so a rejection seen by the provider can be matched to one client attempt:
   final answer) under the same `flight`. For a client registered on the fly
   (dynamic client registration), a followed redirect shares one line, and a
   redirect that cannot be followed shows as a `network` failure.
+- `OAuth token save finished`: written when a token response that was read is
+  stored or dropped, with `result` (`saved`; `superseded` when the stored
+  refresh token or client ID no longer matches the one the refresh flight
+  started with, or the record is gone, for example after a sign-in, another
+  flight, a sign-out or connection recovery; `instance_replaced` when the server was removed or reconfigured
+  meanwhile; `cancelled` when the request's context ended before the answer
+  could be stored, such as the refresh flight's deadline; `failed` when
+  reading or writing the stored record failed), the `flight` and `trigger`
+  (`0` and `none` for a sign-in) and `refresh_token_changed` (on `saved`: the
+  saved refresh token is non-empty and differs from the one stored before,
+  which may have been empty, as on a first sign-in).
+  After a server instance is retired its lines may reach only the main log.
 - `OAuth refresh flight finished`: the same `flight` with its `outcome` class.
 
 With `refresh_replay_enabled` a flight can send two token requests; both carry
-the flight's number. None of these lines contain URLs, tokens, codes or error
-text.
+the flight's number, and so do its `OAuth refresh attempt finished` and
+`OAuth quick retry skipped` lines. None of these lines contain URLs, tokens,
+codes or error text.
 
 #### Discovery caching
 
