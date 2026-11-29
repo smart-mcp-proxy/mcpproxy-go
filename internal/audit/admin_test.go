@@ -886,3 +886,24 @@ func TestNewAdminAction_EmptySegmentCollapsesToParent(t *testing.T) {
 		t.Fatalf("got %v", ch)
 	}
 }
+
+// Round 36: the envelope profile and a caller's profile_pin have no withheld
+// shape, so a label that cannot be serialized there rejects the record
+// (contract §Target: a label that fits no position is a rejected record).
+func TestNewAdminAction_PrivateKeyProfileLabelsRejected(t *testing.T) {
+	const pem = "-----BEGIN PRIVATE KEY-----MIIEsecretbody"
+	in := tokenRotateInput()
+	in.Profile = pem
+	if _, err := audit.NewAdminAction(in); err == nil {
+		t.Fatal("a private-key envelope profile is rejected, not omitted")
+	}
+	in = tokenRotateInput()
+	in.Caller = audit.Caller{Kind: "agent_token", TokenName: "ci", TokenPrefix: "mcp_agt_9f8e", ProfilePin: pem}
+	if _, err := audit.NewAdminAction(in); err == nil {
+		t.Fatal("a private-key profile_pin is rejected, not omitted")
+	}
+	in.Caller.ProfilePin = "dev"
+	if _, err := audit.NewAdminAction(in); err != nil {
+		t.Fatalf("a plain pin is kept: %v", err)
+	}
+}

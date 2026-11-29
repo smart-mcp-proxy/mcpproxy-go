@@ -355,9 +355,13 @@ func NewAdminAction(in AdminActionInput) (Line, error) {
 	setOptString(f, "trigger", in.Trigger)
 	setOptString(f, "policy", in.Policy)
 	if in.Profile != "" {
-		if p, ok := renderLabel(in.Profile); ok {
-			f["profile"] = p
+		// No withheld shape exists for the envelope profile: a label that
+		// cannot be serialized rejects the record (round 36).
+		p, ok := renderLabel(in.Profile)
+		if !ok {
+			return Line{}, fmt.Errorf("audit.NewAdminAction: profile label cannot be serialized")
 		}
+		f["profile"] = p
 	}
 	client := map[string]interface{}{}
 	if v, ok := renderMetaLabel(in.ClientName); ok {
@@ -542,7 +546,12 @@ func buildAdminCaller(c Caller) (map[string]interface{}, error) {
 			m["token_name_withheld"] = true
 			m["ref"] = c.Ref
 		}
-		if pin, ok := renderLabel(c.ProfilePin); ok {
+		if c.ProfilePin != "" {
+			// Same rule as the envelope profile (round 36).
+			pin, ok := renderLabel(c.ProfilePin)
+			if !ok {
+				return nil, fmt.Errorf("audit.NewAdminAction: caller.profile_pin label cannot be serialized")
+			}
 			m["profile_pin"] = pin
 		}
 	case "session_admin", "session_user":
