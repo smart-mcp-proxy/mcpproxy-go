@@ -269,7 +269,7 @@ var AdminDoors = []AdminDoor{
 	{Door: "CLI mcpproxy tui", Branch: "triggered refresh", Status: DoorPending, Slice: "PR-2", Actions: []string{"prompt.approve", "prompt.hold", "skill.approve", "skill.hold"}, Reason: "prompt and skill refreshes the server commit triggers (rule 1a)"},
 	{Door: "CLI mcpproxy update", Status: DoorExempt, Reason: "binary self-update, not a rule"},
 	{Door: "CLI mcpproxy upstream", Status: DoorExempt, Reason: "read-only: no committed effect"},
-	{Door: "CLI mcpproxy upstream add", Status: DoorPending, Slice: "PR-3", Actions: []string{"server.add"}, Reason: "server config, incl. offline writes"},
+	{Door: "CLI mcpproxy upstream add", Status: DoorPending, Slice: "PR-3", Actions: []string{"server.add", "server.quarantine"}, Reason: "server config, incl. offline writes"},
 	{Door: "CLI mcpproxy upstream add", Branch: "--secret-env / --secret-header", Status: DoorPending, Slice: "PR-1b", Actions: []string{"secret.set", "secret.delete"}, Reason: "keyring writes before the add and their compensating deletes"},
 	{Door: "CLI mcpproxy upstream add", Branch: "admission scan release", Status: DoorPending, Slice: "PR-2", Actions: []string{"server.unquarantine", "server.baseline_set", "tool.approve"}, Reason: "a server added in quarantine under trust_mode scan gets its first admission scan from the servers.changed listener; a clean verdict releases it (policy scan_clean, rule 1a)"},
 	{Door: "CLI mcpproxy upstream add", Branch: "discovery pass", Status: DoorPending, Slice: "PR-2", Actions: []string{"tool.approve", "tool.hold", "server.baseline_set"}, Reason: "approval transitions and the first baseline marker of the discovery sweep the added server starts (rule 1a)"},

@@ -145,6 +145,7 @@ var AdminDoorsFrozenPending = []string{
 	"CLI mcpproxy tui#triggered refresh#skill.approve",
 	"CLI mcpproxy tui#triggered refresh#skill.hold",
 	"CLI mcpproxy upstream add##server.add",
+	"CLI mcpproxy upstream add##server.quarantine",
 	"CLI mcpproxy upstream add#--secret-env / --secret-header#secret.set",
 	"CLI mcpproxy upstream add#--secret-env / --secret-header#secret.delete",
 	"CLI mcpproxy upstream add#triggered refresh#prompt.approve",

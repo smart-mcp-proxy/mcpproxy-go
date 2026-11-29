@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"net"
 	"net/mail"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -439,14 +438,30 @@ func fitAdminBudget(f map[string]interface{}, fullChanges int) error {
 }
 
 // containsPrivateKey reports a private-key block header anywhere in s
-// (contract §Target: no byte of such a label is serialized).
+// (contract §Target: no byte of such a label is serialized): a PEM
+// private-key header (RSA, EC, OPENSSH, ENCRYPTED, PKCS#8, hyphenated labels
+// …) or a PGP private-key block header. Each "-----BEGIN " is closed by the
+// first "-----" after it, so a match never spans an unrelated header such as
+// "-----BEGIN CERTIFICATE----- note PRIVATE KEY-----" (round 35).
 func containsPrivateKey(s string) bool {
-	return privateKeyHeader.MatchString(s)
+	const begin, dashes = "-----BEGIN ", "-----"
+	for rest := s; ; {
+		i := strings.Index(rest, begin)
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+len(begin):]
+		j := strings.Index(rest, dashes)
+		if j < 0 {
+			return false
+		}
+		label := rest[:j]
+		if !strings.ContainsAny(label, "\r\n") &&
+			(strings.HasSuffix(label, "PRIVATE KEY") || strings.HasSuffix(label, "PRIVATE KEY BLOCK")) {
+			return true
+		}
+	}
 }
-
-// privateKeyHeader is a PEM private-key block header (RSA, EC, OPENSSH,
-// ENCRYPTED, PKCS#8 …) or a PGP private-key block header.
-var privateKeyHeader = regexp.MustCompile(`-----BEGIN [^\r\n]*PRIVATE KEY( BLOCK)?-----`)
 
 // renderLabel applies the label order: private-key check on the original,
 // mask, then the 64-rune cap. ok=false means the label must not be

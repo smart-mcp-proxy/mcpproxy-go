@@ -256,6 +256,7 @@ var literalFields = map[string]literalKind{
 	"pending_token_prefix": kindTokenPrefix,
 	"expires_at":           kindTimestamp,
 	// Lifecycle stamps the store sets (Spec 115; round 34).
+	"created_at":  kindTimestamp,
 	"rotated_at":  kindTimestamp,
 	"revoked_at":  kindTimestamp,
 	"logins":      kindCount,

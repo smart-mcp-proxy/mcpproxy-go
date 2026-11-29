@@ -815,6 +815,11 @@ func (s *CredentialsService) IssueToken(ctx context.Context, a Actor, req IssueT
 	s.writeLifecycle(ctx, a, profile.ChangeIssue, view, nil)
 	if s.adminAudit.active() {
 		changes := []audit.Change{audit.Literal(audit.FieldTokenPrefix, nil, audit.TokenPrefix(committed.TokenPrefix))}
+		// Round 35: the mint persists its creation stamp and revoked=false.
+		if !committed.CreatedAt.IsZero() {
+			changes = append(changes, audit.Literal(audit.Path("created_at"), nil, audit.Timestamp(committed.CreatedAt)))
+		}
+		changes = append(changes, audit.Literal(audit.Path("revoked"), nil, audit.Bool(false)))
 		if !committed.ExpiresAt.IsZero() {
 			changes = append(changes, audit.Literal(audit.FieldExpiresAt, nil, audit.Timestamp(committed.ExpiresAt)))
 		} else {

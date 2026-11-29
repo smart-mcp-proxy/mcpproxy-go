@@ -360,6 +360,11 @@ func TestAdminAudit_LifecycleFieldsNamed(t *testing.T) {
 	if stored.Issuer != nil {
 		require.Equal(t, "value", created["/issuer"]["withheld"], "the issuer is named, its value withheld")
 	}
+	// Round 35: the mint persists created_at and the initial revoked=false.
+	require.Equal(t, stored.CreatedAt.UTC().Format("2006-01-02T15:04:05.000000000Z"), created["/created_at"]["after"])
+	require.NotContains(t, created["/created_at"], "before")
+	require.Equal(t, false, created["/revoked"]["after"])
+	require.NotContains(t, created["/revoked"], "before")
 	_, err = h.cs.Regenerate(ctx, a, "life")
 	require.NoError(t, err)
 	stored, _ = h.sm.GetAgentTokenByName("life")

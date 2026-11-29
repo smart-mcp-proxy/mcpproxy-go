@@ -159,3 +159,27 @@ func TestMaskCredential_LiteralBackslashIsNotAnEscape(t *testing.T) {
 		t.Fatalf("a short bearer body after a literal backslash keeps no tail: %q", got)
 	}
 }
+
+// Round 35: the private-key check matches one PEM/PGP header, never a span
+// that starts at an unrelated header and ends at a later "PRIVATE KEY-----".
+func TestContainsPrivateKey_OneHeaderOnly(t *testing.T) {
+	for _, s := range []string{
+		"-----BEGIN PRIVATE KEY-----",
+		"x -----BEGIN RSA PRIVATE KEY----- y",
+		"-----BEGIN OPENSSH PRIVATE KEY-----",
+		"-----BEGIN ENCRYPTED PRIVATE KEY-----",
+		"-----BEGIN PGP PRIVATE KEY BLOCK-----",
+	} {
+		if !containsPrivateKey(s) {
+			t.Errorf("containsPrivateKey(%q) = false, want true", s)
+		}
+	}
+	for _, s := range []string{
+		"-----BEGIN CERTIFICATE----- note PRIVATE KEY-----",
+		"-----BEGIN PUBLIC KEY-----",
+	} {
+		if containsPrivateKey(s) {
+			t.Errorf("containsPrivateKey(%q) = true, want false", s)
+		}
+	}
+}

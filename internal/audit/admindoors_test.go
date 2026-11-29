@@ -239,6 +239,12 @@ func TestAdminDoorRegistry_FollowOnEffectsAccounted(t *testing.T) {
 		if set["server.add"] && !set["server.unquarantine"] {
 			t.Errorf("%s adds servers but accounts for no admission server.unquarantine", door)
 		}
+		// Round 35: an add can quarantine a different, existing server (the
+		// REST door POST /api/v1/servers lists it); every door that adds
+		// servers inherits it.
+		if set["server.add"] && !set["server.quarantine"] {
+			t.Errorf("%s adds servers but accounts for no server.quarantine", door)
+		}
 		// Any discovery pass emits servers.changed when it completes, whose
 		// listener runs RefreshPrompts.
 		if set["tool.hold"] && !set["prompt.hold"] {
