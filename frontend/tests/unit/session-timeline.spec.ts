@@ -193,18 +193,48 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(router.currentRoute.value.query.at).toBe('failure:1')
     expect(wrapper.get('[data-test="timeline-failure-label"]').text()).toBe('failure 1 of 5')
     expect(positioned()).toEqual(['12'])
-    expect(wrapper.get('[data-test="timeline-prev-failure"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="timeline-prev-failure"]').attributes('aria-disabled')).toBe('true')
   })
 
-  it('disables the step that does not exist', async () => {
+  it('marks the step that does not exist as unavailable', async () => {
     door.page = timelinePage({ failure_index: 1, position: 12 })
     const first = await mountTimeline(`/activity?view=sessions&ws=${WS_FAILED.id}`)
-    expect(first.wrapper.get('[data-test="timeline-prev-failure"]').attributes('disabled')).toBeDefined()
-    expect(first.wrapper.get('[data-test="timeline-next-failure"]').attributes('disabled')).toBeUndefined()
+    expect(first.wrapper.get('[data-test="timeline-prev-failure"]').attributes('aria-disabled')).toBe('true')
+    expect(first.wrapper.get('[data-test="timeline-next-failure"]').attributes('aria-disabled')).toBeUndefined()
 
     door.page = timelinePage({ failure_index: 5, failure_total: 5 })
     const last = await mountTimeline(`/activity?view=sessions&ws=${WS_FAILED.id}&at=failure:5`)
-    expect(last.wrapper.get('[data-test="timeline-next-failure"]').attributes('disabled')).toBeDefined()
+    expect(last.wrapper.get('[data-test="timeline-next-failure"]').attributes('aria-disabled')).toBe('true')
+  })
+
+  it('the step to the last failure leaves the keyboard focus on the button that made it', async () => {
+    door.page = timelinePage({ failure_index: 4, failure_total: 5, position: 14 })
+    const { wrapper, router, api } = await mountTimeline(`/activity?view=sessions&ws=${WS_FAILED.id}&at=failure:4`)
+    const next = wrapper.get('[data-test="timeline-next-failure"]')
+    ;(next.element as HTMLButtonElement).focus()
+    door.page = timelinePage({ failure_index: 5, failure_total: 5, position: 15 })
+    await next.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.at).toBe('failure:5')
+    // No next failure now: `disabled` would drop the focus to the document.
+    expect((next.element as HTMLButtonElement).disabled).toBe(false)
+    expect(next.attributes('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(next.element)
+    const calls = api.getWorkSessionTimeline.mock.calls.length
+    await next.trigger('click')
+    await flushPromises()
+    expect(api.getWorkSessionTimeline.mock.calls.length).toBe(calls)
+    expect(router.currentRoute.value.query.at).toBe('failure:5')
+    // "Latest rows" is the same kind of button: at the end it has nothing to do.
+    const latest = wrapper.get('[data-test="timeline-open-end"]')
+    ;(latest.element as HTMLButtonElement).focus()
+    await latest.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.at).toBe('end')
+    expect((latest.element as HTMLButtonElement).disabled).toBe(false)
+    expect(latest.attributes('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(latest.element)
+    wrapper.unmount()
   })
 
   it('loads earlier and later rows around the same position', async () => {
@@ -245,14 +275,16 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(wrapper.get('[data-test="timeline-detail-14"]').text()).toContain('acme/app')
   })
 
-  it('a page at the end of a session that has ended stays at the end when it is widened', async () => {
-    // WS_FAILED has ended: its end does not move, and the selection must not either.
+  it('a page at the end of a session that has ended is widened around a row too: the session can resume', async () => {
+    // WS_FAILED had ended when this page was read. A later call on the same
+    // connection resumes it (FR-015), and "end" is then another row.
     door.page = timelinePage({ position: 16, failure_index: 5, has_before: true })
     const { wrapper, router, api } = await mountTimeline(`/activity?view=sessions&ws=${WS_FAILED.id}&at=end`)
     await wrapper.get('[data-test="timeline-load-earlier"]').trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.query.at).toBe('end')
-    expect(api.getWorkSessionTimeline).toHaveBeenLastCalledWith(WS_FAILED.id, { at: 'end', before: 70, after: 20 })
+    const at = String(router.currentRoute.value.query.at)
+    expect(at).toMatch(/^row:/)
+    expect(api.getWorkSessionTimeline).toHaveBeenLastCalledWith(WS_FAILED.id, { at, before: 70, after: 20 })
   })
 
   it('says that the timeline is loading', async () => {
@@ -784,6 +816,16 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     const { wrapper } = await mountTimeline()
     expect(wrapper.find('[data-test="timeline-truncated-start"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="timeline-earlier-failures"]').exists()).toBe(false)
+  })
+
+  it('says "or more" at the number of connections the summary stops counting at', async () => {
+    door.page = timelinePage({ session: { ...WS_FAILED, connection_count: 4096 } })
+    const capped = await mountTimeline()
+    expect(capped.wrapper.get('[data-test="timeline-facts"]').text()).toContain('4096 or more connections')
+    door.page = timelinePage({ session: { ...WS_FAILED, connection_count: 4095 } })
+    const exact = await mountTimeline()
+    expect(exact.wrapper.get('[data-test="timeline-facts"]').text()).toContain('4095 connections')
+    expect(exact.wrapper.get('[data-test="timeline-facts"]').text()).not.toContain('or more')
   })
 
   it('shows the session facts and keeps the link to its tool calls (FR-065)', async () => {

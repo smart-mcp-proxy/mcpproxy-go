@@ -11,6 +11,13 @@ export const TIMELINE_PAGE_MAX = 500
 /** Rows one "load earlier / later" adds. */
 export const TIMELINE_CONTEXT_STEP = 50
 
+/**
+ * A session summary tells this many distinct MCP connections apart and stops
+ * counting there (`maxSummaryConnections` in internal/storage/work_sessions.go),
+ * so a `connection_count` of this value means "this many or more".
+ */
+export const WORK_SESSION_CONNECTIONS_COUNTED = 4096
+
 export const TIMELINE_AT_DEFAULT = 'first_failure'
 
 /**

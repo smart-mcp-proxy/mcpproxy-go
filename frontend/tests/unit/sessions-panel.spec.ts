@@ -77,6 +77,7 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     list.rows = [WS_FAILED, WS_OK]
     list.total = undefined
     list.fail = null
+    window.history.replaceState(null, '')
   })
 
   afterEach(() => setAvailableFeatures([]))
@@ -203,7 +204,7 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     list.total = 60
     const { wrapper, api } = await mountPanel()
     expect(wrapper.get('[data-test="work-sessions-range"]').text()).toBe('1–2 of 60')
-    expect(wrapper.get('[data-test="work-sessions-prev"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="work-sessions-prev"]').attributes('aria-disabled')).toBe('true')
     await wrapper.get('[data-test="work-sessions-next"]').trigger('click')
     await flushPromises()
     expect(lastListParams(api)).toMatchObject({ limit: 25, offset: 25 })
@@ -232,11 +233,70 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     await flushPromises()
     expect(document.activeElement).toBe(wrapper.get('[data-test="work-sessions-next"]').element)
     expect(wrapper.get('[data-test="work-sessions-next"]').attributes('aria-disabled')).toBeUndefined()
-    // The first page has no previous one: that button is really disabled.
-    await wrapper.get('[data-test="work-sessions-prev"]').trigger('click')
+    // Back on the first page there is no previous one. The button that was
+    // pressed says so and keeps the focus: `disabled` would drop it.
+    const prev = wrapper.get('[data-test="work-sessions-prev"]')
+    ;(prev.element as HTMLButtonElement).focus()
+    await prev.trigger('click')
     await flushPromises()
-    expect((wrapper.get('[data-test="work-sessions-prev"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(lastListParams(api)).toMatchObject({ offset: 0 })
+    expect((prev.element as HTMLButtonElement).disabled).toBe(false)
+    expect(prev.attributes('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(prev.element)
+    const before = api.getWorkSessions.mock.calls.length
+    await prev.trigger('click')
+    await flushPromises()
+    expect(api.getWorkSessions.mock.calls.length).toBe(before)
     wrapper.unmount()
+  })
+
+  it('the last page has no next one: Next says so, keeps the focus and asks for nothing', async () => {
+    list.total = 27
+    const { wrapper, api } = await mountPanel('/activity?view=sessions', [], true)
+    const next = wrapper.get('[data-test="work-sessions-next"]')
+    ;(next.element as HTMLButtonElement).focus()
+    await next.trigger('click')
+    await flushPromises()
+    expect(lastListParams(api)).toMatchObject({ offset: 25 })
+    expect((next.element as HTMLButtonElement).disabled).toBe(false)
+    expect(next.attributes('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(next.element)
+    const before = api.getWorkSessions.mock.calls.length
+    await next.trigger('click')
+    await flushPromises()
+    expect(api.getWorkSessions.mock.calls.length).toBe(before)
+    wrapper.unmount()
+  })
+
+  it('coming back to the list by the browser history opens the page that was left', async () => {
+    list.total = 80
+    const first = await mountPanel('/activity?view=sessions&failed=true')
+    await first.wrapper.get('[data-test="work-sessions-next"]').trigger('click')
+    await flushPromises()
+    await first.wrapper.get('[data-test="work-sessions-next"]').trigger('click')
+    await flushPromises()
+    expect(lastListParams(first.api)).toMatchObject({ offset: 50 })
+    // The Calls link leaves the Sessions view: the panel is gone. The history
+    // entry of the list keeps its page, and Back mounts the panel again there.
+    first.wrapper.unmount()
+    const back = await mountPanel('/activity?view=sessions&failed=true')
+    expect(lastListParams(back.api)).toMatchObject({ offset: 50 })
+    expect(back.wrapper.get('[data-test="work-sessions-range"]').text()).toBe('51–52 of 80')
+    back.wrapper.unmount()
+    // The same entry with another filter in its address is another list.
+    const other = await mountPanel('/activity?view=sessions')
+    expect(lastListParams(other.api)).toMatchObject({ offset: 0 })
+  })
+
+  it('a filter change starts at the first page again', async () => {
+    list.total = 80
+    const { wrapper, api } = await mountPanel()
+    await wrapper.get('[data-test="work-sessions-next"]').trigger('click')
+    await flushPromises()
+    expect(lastListParams(api)).toMatchObject({ offset: 25 })
+    await wrapper.get('[data-test="work-sessions-failed-toggle"]').setValue(true)
+    await flushPromises()
+    expect(lastListParams(api)).toMatchObject({ offset: 0, failed: true })
   })
 
   it('shows the last page that exists when the open page is past the end', async () => {
@@ -341,6 +401,21 @@ describe('Work-session list (Spec 124 FR-060)', () => {
       expect(first).toContain('nightly-bot')
       expect(first).toContain(formatDateTime('2026-11-25T22:00:00.000Z'))
       expect(first).not.toBe(second)
+    }
+  })
+
+  it('two runs of one token that started in the same second in two projects have distinct link names', async () => {
+    list.rows = [
+      { ...WS_FAILED, id: 'ws-par-1', run_name: undefined, project_name: 'payments', started_at: '2026-11-25T22:00:00.100Z' },
+      { ...WS_FAILED, id: 'ws-par-2', run_name: undefined, project_name: 'billing', started_at: '2026-11-25T22:00:00.100Z' },
+      { ...WS_FAILED, id: 'ws-par-3', run_name: undefined, project_name: 'billing', started_at: '2026-11-25T22:00:00.700Z' },
+    ]
+    const { wrapper } = await mountPanel()
+    for (const prefix of ['ws-open-', 'ws-calls-link-', 'ws-narrow-calls-link-']) {
+      const names = ['ws-par-1', 'ws-par-2', 'ws-par-3'].map(id => wrapper.get(`[data-test="${prefix}${id}"]`).attributes('aria-label')!)
+      expect(new Set(names).size, names.join(' | ')).toBe(3)
+      expect(names[0]).toContain('project payments')
+      expect(names[1]).toContain('project billing')
     }
   })
 
@@ -685,6 +760,29 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     await flushPromises()
     expect(api.getWorkSessions).toHaveBeenCalledTimes(2)
     expect(wrapper.findAll('[data-test="work-sessions-row"]')).toHaveLength(2)
+  })
+
+  it('Retry reads once: a second press while it is read asks for nothing, and the status says it is loading', async () => {
+    list.fail = new Error('core said no')
+    const { wrapper, api } = await mountPanel('/activity?view=sessions', [], true)
+    list.fail = null
+    let release: (answer: unknown) => void = () => {}
+    api.getWorkSessions.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    const retry = wrapper.get('[data-test="work-sessions-retry"]')
+    ;(retry.element as HTMLButtonElement).focus()
+    await retry.trigger('click')
+    await retry.trigger('click')
+    expect(api.getWorkSessions).toHaveBeenCalledTimes(2)
+    // Not `disabled`, which would drop the focus; it says it is busy instead.
+    expect((retry.element as HTMLButtonElement).disabled).toBe(false)
+    expect(retry.attributes('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(retry.element)
+    // The error of the attempt before is not announced as if it were this one's.
+    expect(wrapper.get('[role="status"]').text()).toBe('Loading sessions')
+    release({ sessions: list.rows, total: 2, limit: 25, offset: 0 })
+    await flushPromises()
+    expect(wrapper.findAll('[data-test="work-sessions-row"]')).toHaveLength(2)
+    wrapper.unmount()
   })
 
   it('with a session in the address it shows that timeline, not the list', async () => {

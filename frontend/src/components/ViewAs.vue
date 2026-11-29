@@ -84,7 +84,10 @@ import { isScopeParamAvailable, pageIdForRouteName, scopeParamAppliesToPage, use
 // shows; it never changes what any client or agent can access, and it calls no
 // binding route. It reads and writes the URL filter contract (Spec 109-k) and
 // replaces the v2 "Profile:" switcher, which looked like agent scoping.
-const props = defineProps<{ conflict?: boolean }>()
+// `notApplied`: the page is showing one thing the filters do not narrow (the
+// Activity page with a session timeline open). The values stay, dimmed, so
+// they can be cleared; the note must not claim a narrowing.
+const props = defineProps<{ conflict?: boolean; notApplied?: boolean }>()
 const TOOLTIP = 'Filters what this page shows. It does not change what any client or agent can access.'
 const NOT_APPLIED = 'Not applied on this page'
 
@@ -111,8 +114,8 @@ function queryValue(name: string): string {
 const profileValue = computed(() => (isScopeParamAvailable('profile') ? queryValue('profile') : ''))
 const clientValue = computed(() => (isScopeParamAvailable('client') ? queryValue('client') : ''))
 const hasValue = computed(() => Boolean(profileValue.value || clientValue.value))
-const profileApplies = computed(() => scopeParamAppliesToPage('profile', page.value))
-const clientApplies = computed(() => scopeParamAppliesToPage('client', page.value))
+const profileApplies = computed(() => !props.notApplied && scopeParamAppliesToPage('profile', page.value))
+const clientApplies = computed(() => !props.notApplied && scopeParamAppliesToPage('client', page.value))
 
 const profileLabel = computed(() => (profileValue.value === '-' ? 'unattributed' : profiles.titleFor(profileValue.value)))
 const clientLabel = computed(() => (clientValue.value === '-' ? 'unattributed' : clients.clients.find(client => client.id === clientValue.value)?.display_name ?? clientValue.value))

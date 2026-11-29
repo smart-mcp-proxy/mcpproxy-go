@@ -55,7 +55,9 @@
     <!-- Spec 108-j J4/J5 (FR-031, rules 5, 7, 8): the profile/client/token
          filters of the page as removable chips, in every view (the Sessions
          view is narrowed by the same three). -->
-    <div class="empty:hidden" data-test="activity-view-as"><ViewAs /></div>
+    <!-- Spec 124: a session timeline is one session, whoever made it; the
+         control says its values are not applied while one is open. -->
+    <div class="empty:hidden" data-test="activity-view-as"><ViewAs :not-applied="timelineOpen" /></div>
     <div v-if="scopeChipsVisible" data-test="activity-scope-chips">
       <ScopeChips page="activity" :scope-query="scopeQuery" :unavailable="scopeUnavailableNames" />
     </div>

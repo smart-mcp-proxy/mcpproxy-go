@@ -128,12 +128,16 @@
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body py-3 gap-3 max-sm:p-3">
           <div class="flex flex-wrap items-center gap-2">
+            <!-- A step that does not exist is `aria-disabled`, not `disabled`:
+                 the step to the first or the last failure would otherwise take
+                 the keyboard focus away from the button that made it. -->
             <div class="join">
               <button
                 type="button"
                 class="btn btn-sm join-item max-sm:min-h-11"
                 data-test="timeline-prev-failure"
-                :disabled="!navigation.prev"
+                :aria-disabled="navigation.prev ? undefined : 'true'"
+                :class="{ 'btn-disabled': !navigation.prev }"
                 @click="navigation.prev && goTo(navigation.prev)"
               >
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -145,7 +149,8 @@
                 type="button"
                 class="btn btn-sm join-item max-sm:min-h-11"
                 data-test="timeline-next-failure"
-                :disabled="!navigation.next"
+                :aria-disabled="navigation.next ? undefined : 'true'"
+                :class="{ 'btn-disabled': !navigation.next }"
                 @click="navigation.next && goTo(navigation.next)"
               >
                 Next failure
@@ -178,8 +183,9 @@
               type="button"
               class="btn btn-sm btn-outline max-sm:min-h-11 border-[var(--ds-border)]"
               data-test="timeline-open-end"
-              :disabled="at === 'end'"
-              @click="goTo('end')"
+              :aria-disabled="at === 'end' ? 'true' : undefined"
+              :class="{ 'btn-disabled': at === 'end' }"
+              @click="at === 'end' || goTo('end')"
             >Latest rows</button>
           </div>
 
@@ -401,6 +407,7 @@ import {
   TIMELINE_CONTEXT_DEFAULT,
   TIMELINE_CONTEXT_MAX,
   TIMELINE_CONTEXT_STEP,
+  WORK_SESSION_CONNECTIONS_COUNTED,
   failureNavigation,
   formatSessionDuration,
   isRecoveryEvent,
@@ -592,14 +599,15 @@ function loadEarlier(): void {
 }
 
 /**
- * Reads the wider page. `end` moves while a session is running, so a page
- * opened there in an active session is widened around the row it shows: the rows the operator is
- * reading stay, whatever has arrived since.
+ * Reads the wider page. `end` is not a fixed row: it moves while a session is
+ * running, and a session that had ended when this page was read resumes when
+ * its connection makes another call (FR-015). So a page opened there is
+ * widened around the row it shows: the rows the operator is reading stay,
+ * whatever has arrived since.
  */
 function loadAround(): void {
   const current = page.value
-  // The end of a session that has ended does not move: nothing to anchor.
-  if (shown.value.at === 'end' && current && current.session.status === 'active') {
+  if (shown.value.at === 'end' && current) {
     const positioned = current.rows.find(row => row.index === current.position)
     const anchor = positioned?.activity?.id ? `row:${positioned.activity.id}` : edgeRowAt('last')
     if (anchor) {
@@ -646,6 +654,13 @@ const rangeText = computed(() => {
 
 interface Fact { label: string; value: string; note?: string; to?: RouteLocationRaw }
 
+/** The summary tells this many connections apart and stops counting there. */
+function connectionsText(count: number | undefined): string | undefined {
+  if (!count) return undefined
+  if (count >= WORK_SESSION_CONNECTIONS_COUNTED) return `${WORK_SESSION_CONNECTIONS_COUNTED} or more connections`
+  return `${count} ${count === 1 ? 'connection' : 'connections'}`
+}
+
 const facts = computed<Fact[]>(() => {
   const s = session.value
   const out: Fact[] = []
@@ -684,7 +699,7 @@ const facts = computed<Fact[]>(() => {
   out.push({
     label: 'Duration',
     value: formatSessionDuration(s.duration_ms),
-    note: s.connection_count ? `${s.connection_count} ${s.connection_count === 1 ? 'connection' : 'connections'}` : undefined,
+    note: connectionsText(s.connection_count),
   })
   out.push({ label: 'Calls', value: String(s.attempts) })
   out.push({

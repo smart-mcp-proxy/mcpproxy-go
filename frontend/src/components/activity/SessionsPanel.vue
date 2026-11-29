@@ -76,13 +76,23 @@
         </p>
 
         <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {{ error ? `Could not load the sessions: ${error}` : (loading || !loaded) ? 'Loading sessions' : `Showing ${sessions.length} of ${total} sessions` }}
+          {{ (loading || (!loaded && !error)) ? 'Loading sessions' : error ? `Could not load the sessions: ${error}` : `Showing ${sessions.length} of ${total} sessions` }}
         </p>
 
         <div v-if="error" class="alert alert-error" data-test="work-sessions-error">
           <UiIcon name="alert" class="w-5 h-5" />
           <span>{{ error }}</span>
-          <button type="button" class="btn btn-sm btn-ghost max-sm:min-h-11" data-test="work-sessions-retry" @click="load()">Retry</button>
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost gap-2 max-sm:min-h-11"
+            data-test="work-sessions-retry"
+            :aria-disabled="loading ? 'true' : undefined"
+            :class="{ 'btn-disabled': loading }"
+            @click="refresh()"
+          >
+            <span v-if="loading" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+            {{ loading ? 'Retrying' : 'Retry' }}
+          </button>
         </div>
 
         <div v-else-if="!loaded" class="flex justify-center py-12" data-test="work-sessions-loading">
@@ -266,19 +276,17 @@
               type="button"
               class="btn btn-sm join-item max-sm:min-h-11"
               data-test="work-sessions-prev"
-              :disabled="shownOffset === 0"
-              :aria-disabled="loading ? 'true' : undefined"
-              :class="{ 'btn-disabled': loading }"
-              @click="goTo(shownOffset - PAGE_SIZE)"
+              :aria-disabled="loading || atFirstPage ? 'true' : undefined"
+              :class="{ 'btn-disabled': loading || atFirstPage }"
+              @click="atFirstPage || goTo(shownOffset - PAGE_SIZE)"
             >Previous</button>
             <button
               type="button"
               class="btn btn-sm join-item max-sm:min-h-11"
               data-test="work-sessions-next"
-              :disabled="shownOffset + sessions.length >= total"
-              :aria-disabled="loading ? 'true' : undefined"
-              :class="{ 'btn-disabled': loading }"
-              @click="goTo(shownOffset + PAGE_SIZE)"
+              :aria-disabled="loading || atLastPage ? 'true' : undefined"
+              :class="{ 'btn-disabled': loading || atLastPage }"
+              @click="atLastPage || goTo(shownOffset + PAGE_SIZE)"
             >Next</button>
           </div>
         </div>
@@ -424,8 +432,34 @@ const scopeSummary = computed(() =>
 
 const sessions = ref<WorkSession[]>([])
 const total = ref(0)
+// The page of the list is not part of the address (a page number of a list
+// that is ordered by time names other sessions a minute later). It is kept
+// with the browser's history entry instead, so that coming back to the list
+// (Back from the Tool calls of a session, a reload) opens the page that was
+// left. A new visit has no such record and starts at the first page.
+/** What the address says about WHICH sessions are listed, as it is written. */
+function addressKey(): string {
+  return JSON.stringify(['failed', 'include_blocked', 'sort', 'profile', 'client', 'token'].map(name => {
+    const raw = route.query[name]
+    const value = Array.isArray(raw) ? raw[0] : raw
+    return typeof value === 'string' ? value : ''
+  }))
+}
+function rememberedOffset(): number {
+  try {
+    const saved = window.history.state?.wsList
+    if (saved && saved.k === addressKey() && Number.isInteger(saved.o) && saved.o > 0) return saved.o
+  } catch { /* no history state to read: the first page */ }
+  return 0
+}
+function rememberOffset(value: number): void {
+  try {
+    window.history.replaceState({ ...window.history.state, wsList: { k: addressKey(), o: value } }, '')
+  } catch { /* the page still works without the record */ }
+}
+
 /** The page asked for, and the page the rows on screen belong to. */
-const offset = ref(0)
+const offset = ref(rememberedOffset())
 const shownOffset = ref(0)
 const shownKey = ref('')
 /** The empty-state text of the answer on screen. */
@@ -490,6 +524,7 @@ async function load(): Promise<void> {
     // The door clamps an offset past the end; follow it so the range is true.
     offset.value = response?.offset ?? offset.value
     shownOffset.value = offset.value
+    rememberOffset(offset.value)
     shownKey.value = key
     shownEmpty.value = empty
     error.value = ''
@@ -502,8 +537,12 @@ async function load(): Promise<void> {
   }
 }
 
-// The paging buttons and Refresh are not `disabled` while a page is read:
-// that would take the keyboard focus away. A press then asks for nothing.
+// The paging buttons, Refresh and Retry are never `disabled`: that would take
+// the keyboard focus away from the button that was just pressed (while its
+// page is read, or when the page it opened is the first or the last one).
+// They say `aria-disabled`, and a press then asks for nothing.
+const atFirstPage = computed(() => shownOffset.value === 0)
+const atLastPage = computed(() => shownOffset.value + sessions.value.length >= total.value)
 function goTo(next: number): void {
   if (loading.value) return
   offset.value = Math.max(0, next)
@@ -520,8 +559,16 @@ const listKey = computed(() => JSON.stringify([
   failedOnly.value, includeBlocked.value, sortBy.value,
   scopeParams.value.profile ?? '', scopeParams.value.client ?? '', scopeParams.value.token ?? '',
 ]))
+let listedAddress = addressKey()
 watch(listKey, () => {
-  offset.value = 0
+  // Another filter or order in the address is another list: its first page.
+  // (The key also changes when the build says which filters it accepts; the
+  // address is the same then, and so is the page.)
+  const now = addressKey()
+  if (now !== listedAddress) {
+    listedAddress = now
+    offset.value = 0
+  }
   void load()
 }, { immediate: true })
 /** Another filter, order or page was asked for and has not arrived. */
@@ -616,9 +663,22 @@ function clientNote(ws: WorkSession): string {
 function sessionName(ws: WorkSession): string {
   return ws.run_name || sessionTokenName(ws) || (ws.client_id ? clientLabel(ws.client_id) : '') || ws.client_name || ws.surface || ws.id
 }
-/** The name a link carries: two runs of one token differ by when they started. */
+/**
+ * The name a link carries. A work session is one credential, one client and
+ * one project from one start, so the name says all four: two runs of one token
+ * differ by the project or the client, or by when they started (to the
+ * millisecond: parallel runs start within the same second).
+ */
 function sessionLabel(ws: WorkSession): string {
-  return `${sessionName(ws)}, started ${formatDateTime(ws.started_at)}`
+  const name = sessionName(ws)
+  const token = sessionTokenName(ws)
+  const client = ws.client_id ? clientLabel(ws.client_id) : (ws.client_name || '')
+  const parts = [name]
+  if (token && token !== name) parts.push(`token ${token}`)
+  if (client && client !== name) parts.push(`client ${client}`)
+  if (ws.project_name) parts.push(`project ${ws.project_name}`)
+  parts.push(`started ${formatDateTimeMillis(ws.started_at)}`)
+  return parts.join(', ')
 }
 
 /** When the first failure happened, if it is not also the last one. */

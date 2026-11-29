@@ -207,6 +207,13 @@ test('two actions from the list to the first failure: "Failed only", then the ro
   const filteredURL = new URL(filteredAnswer.url())
   expect(filteredAnswer.status()).toBe(200)
   await expect(page.locator('[data-test="work-sessions-table-wrap"]')).not.toHaveAttribute('aria-busy', 'true')
+  // The rows are the door's, in the door's order: each list is compared with
+  // the answer that filled it, this first filtered one included (the order
+  // must not wait for a second read).
+  const shownIds = () => page.locator('[data-test="work-sessions-row"]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-session')))
+  const answerIds = async (response: { json(): Promise<any> }) => ((await response.json()).data.sessions as any[]).map((session) => session.id as string)
+  const firstFiltered = await answerIds(filteredAnswer)
+  await expect.poll(shownIds).toEqual(firstFiltered)
   // Failed sessions read newest failure first: the control says so, the door
   // was asked for it, and the rows are in that order.
   await expect(page.locator('[data-test="work-sessions-sort"]')).toHaveValue('last_failure')
@@ -235,11 +242,8 @@ test('two actions from the list to the first failure: "Failed only", then the ro
   expect(returnedAnswer.status()).toBe(200)
   await expect(row).toBeVisible()
   await expect(page.locator('[data-test="work-sessions-table-wrap"]')).not.toHaveAttribute('aria-busy', 'true')
-  // The rows are the door's, in the door's order: each list is compared with
-  // the answer that filled it. The second run failed first and was active
-  // last, so the two orders put the two runs the other way round.
-  const shownIds = () => page.locator('[data-test="work-sessions-row"]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-session')))
-  const answerIds = async (response: { json(): Promise<any> }) => ((await response.json()).data.sessions as any[]).map((session) => session.id as string)
+  // The second run failed first and was active last, so the two orders put
+  // the two runs the other way round.
   const byFailure = await answerIds(returnedAnswer)
   await expect.poll(shownIds).toEqual(byFailure)
   // The two runs were made a moment ago, so they are on the first page of 25
@@ -514,6 +518,40 @@ test('an unknown session shows "Session not found" and a way back', async ({ pag
   await expect(page).not.toHaveURL(/[?&]ws=/)
   await expect(page).toHaveURL(/[?&]failed=true/)
   await expect(page.locator('[data-test="work-sessions"]')).toBeVisible()
+})
+
+test('Back from the Tool calls of a session, and a reload, open the list page that was left', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  // Sixty sessions cannot be made on a throwaway instance on demand: the door's
+  // answers are fulfilled from data, the router and the browser history are real.
+  const offsets: number[] = []
+  await page.route(/\/api\/v1\/work-sessions\?/, async (route) => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset') ?? 0)
+    offsets.push(offset)
+    const sessions = Array.from({ length: Math.min(25, 60 - offset) }, (_, i) => ({ ...fixtureBase(2).session, id: `ws-page-${offset + i}`, run_name: `run ${offset + i}` }))
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { sessions, total: 60, limit: 25, offset } }) })
+  })
+  await open(page, '/activity?view=sessions')
+  const range = page.locator('[data-test="work-sessions-range"]')
+  await expect(range).toHaveText('1–25 of 60')
+  // The first page has no previous one: the button says so and is not `disabled`.
+  await expect(page.locator('[data-test="work-sessions-prev"]')).toHaveAttribute('aria-disabled', 'true')
+  await page.locator('[data-test="work-sessions-next"]').click()
+  await expect(range).toHaveText('26–50 of 60')
+  await page.locator('[data-test="ws-calls-link-ws-page-30"]').click()
+  await expect(page).toHaveURL(/[?&]session=ws-page-30/)
+  await page.goBack()
+  await expect(page).not.toHaveURL(/[?&]session=/)
+  await expect(range).toHaveText('26–50 of 60')
+  expect(offsets.at(-1)).toBe(25)
+  await expect(page.locator('[data-test="work-sessions-row"][data-session="ws-page-30"]')).toBeVisible()
+  await page.reload()
+  await expect(range).toHaveText('26–50 of 60')
+  // Another filter is another list, and a new visit has no page to return to.
+  await page.locator('[data-test="work-sessions-failed-toggle"]').check()
+  await expect(range).toHaveText('1–25 of 60')
+  await open(page, '/activity?view=sessions')
+  await expect(range).toHaveText('1–25 of 60')
 })
 
 test('the connections table is still there, one level down', async ({ page }) => {
