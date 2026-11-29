@@ -41,6 +41,9 @@ func (s *departureSink) snapshot() []types.Transition {
 func buildFixture(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "mcpfixture-requested")
+	if runtime.GOOS == "windows" {
+		bin += ".exe" // cmd.exe runs only a name with an executable suffix
+	}
 	out, err := exec.Command("go", "build", "-o", bin, "github.com/smart-mcp-proxy/mcpproxy-go/cmd/mcpfixture").CombinedOutput()
 	require.NoError(t, err, "build mcpfixture: %s", out)
 	return bin
