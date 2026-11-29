@@ -807,7 +807,8 @@ func maskPlacementClauses(t string) string {
 	t = abbreviationDotRe.ReplaceAllStringFunc(t, func(m string) string { return strings.ReplaceAll(m, ".", " ") })
 	t = rewriteChainedOutputVerbs(t)
 	var out []byte
-	edited := 0 // nothing before this offset is edited again
+	edited := 0   // nothing before this offset is edited again
+	parsedTo := 0 // the forward pass never re-parses a clause before this offset
 	edit := func() []byte {
 		if out == nil {
 			out = []byte(t)
@@ -820,7 +821,7 @@ func maskPlacementClauses(t string) string {
 		}
 	}
 	for _, l := range placementVerbRe.FindAllStringIndex(t, -1) {
-		if l[0] < edited {
+		if l[0] < edited || l[0] < parsedTo {
 			continue
 		}
 		items, proven := parsePlacementItems(t, l[1], false)
@@ -829,12 +830,14 @@ func maskPlacementClauses(t string) string {
 		}
 		// a verb inside a parsed clause ("a copy of …") is part of it: never
 		// parse the clause again from there, whether it is edited or not, so
-		// the pass stays linear however many ";" continuations it chains
+		// the pass stays linear however many ";" continuations it chains.
+		// Only this pass skips it: the inverted pass below still sees an
+		// earlier clause that was not edited.
 		clauseEnd := items[len(items)-1].end
 		if items[len(items)-1].destEnd > clauseEnd {
 			clauseEnd = items[len(items)-1].destEnd
 		}
-		edited = max(edited, clauseEnd)
+		parsedTo = max(parsedTo, clauseEnd)
 		s := -1
 		for i, it := range items {
 			if !it.meta {
@@ -850,6 +853,7 @@ func maskPlacementClauses(t string) string {
 			for i := l[0]; i < l[1]; i++ {
 				b[i] = '#'
 			}
+			edited = max(edited, items[len(items)-1].end)
 			continue
 		}
 		// the destination of the first secret item: its own, else the next
@@ -1178,7 +1182,21 @@ func ofEither(words []string, pair string) bool {
 		if words[i-1] == "of" && w == pair {
 			return true
 		}
-		if (itemUnitWords[w] && !indefiniteArticles[w] && !continuationNounWords[w]) || w == "and" || w == "or" ||
+		if pair == "either" && w == "of" && secretMetadataWords.MatchString(words[i-1]) {
+			// "the size of the public or the private key": "or" after
+			// "<metadata> of" names alternatives of the same value, as it did
+			// before "or" split items; "and" needs "both"
+			return true
+		}
+		if w == "and" || w == "or" {
+			return false
+		}
+		if pair == "either" {
+			// "or" never split an item before #1660: inside "of either" /
+			// "<metadata> of" it keeps joining across any words
+			continue
+		}
+		if (itemUnitWords[w] && !indefiniteArticles[w] && !continuationNounWords[w]) ||
 			(!continuationPhraseWord(w) && w != "key" && w != "keys") {
 			// a unit, a conjunction or a word outside the noun-phrase
 			// vocabulary closes the phrase: "the size of both files in bytes
