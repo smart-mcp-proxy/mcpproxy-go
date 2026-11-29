@@ -616,29 +616,11 @@ func (m *Manager) wireTransitionObserverLocked(client *managed.Client, serverNam
 		// A superseded instance's transitions (the Disconnect of an instance
 		// a commit replaced) are not events of the server that now runs
 		// under the same name.
-		if !deliverTransitionOf(client.Unregistered(), t) {
+		if client.Unregistered() {
 			return
 		}
 		observer(serverName, transport, t)
 	})
-}
-
-// deliverTransitionOf says whether a client's transition reaches the
-// observer. A superseded instance's transitions are dropped, with one
-// exception: a move out of Ready that was not requested. That is a replaced
-// instance whose connection had already broken (ForceReconnectAll replacing
-// a Docker server over a stopped container, Client.MarkConnectionBroken): the
-// server did lose its connection, and the instance that replaces it starts
-// from there.
-func deliverTransitionOf(unregistered bool, t types.Transition) bool {
-	if !unregistered {
-		return true
-	}
-	if t.From == types.StateReady && t.To != types.StateReady && !t.Requested {
-		return true
-	}
-	// A folded record (the observer stalled) can hide such a move.
-	return t.FoldedLost > t.FoldedRequested
 }
 
 // serverTransport names a server's transport for the transition observer.
@@ -2713,10 +2695,6 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 			continue
 		}
 
-		// brokenWhileConnected: the client reports Ready over a container
-		// that is stopped or frozen, so its connection is already lost.
-		brokenWhileConnected := false
-
 		// CRITICAL: For Docker servers, verify container health even if connected
 		// This catches frozen containers when Docker is paused/resumed
 		if client.IsConnected() {
@@ -2726,7 +2704,6 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 					m.logger.Warn("Container unhealthy despite active connection - forcing reconnect",
 						zap.String("server", id),
 						zap.Error(err))
-					brokenWhileConnected = true
 					// Fall through to reconnect logic
 				} else {
 					result.SkippedServers[id] = "container healthy"
@@ -2786,13 +2763,6 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 		// it installs the latest committed config.
 		var fresh *managed.Client
 		var err error
-		// The replacement disconnects this instance. Its connection is
-		// already broken, so that disconnect is a lost connection in the
-		// activity log, not one MCPProxy closed on purpose. The next
-		// Disconnect of this instance consumes the mark.
-		if brokenWhileConnected {
-			client.MarkConnectionBroken(true)
-		}
 		for attempt := 0; ; attempt++ {
 			if hook := m.forceReconnectBeforeReplace.Load(); hook != nil {
 				(*hook)(id)
@@ -2809,10 +2779,6 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 				break
 			}
 		}
-		// The mark is not cleared when this call did not replace the
-		// instance: another replacement may be disconnecting it right now,
-		// and whoever disconnects it later still closes the connection
-		// found broken here (review round 2).
 		if errors.Is(err, ErrStaleGeneration) || cfg == nil || !cfg.Enabled {
 			result.AttemptedServers--
 			result.SkippedServers[id] = "replaced or removed since the reconnect started"

@@ -62,14 +62,8 @@ type Client struct {
 	// instance the manager no longer serves back online. Spec 116 PR4
 	// extends this to a byte-level retirement barrier (dial gate).
 	unregistered atomic.Bool
-	// connectionBroken marks the connection of epoch brokenEpoch as one that
-	// already failed although the client still reports Ready
-	// (MarkConnectionBroken). The next Disconnect of that same connection
-	// then records a lost connection, not a requested one.
-	connectionBroken atomic.Bool
-	brokenEpoch      atomic.Int64
-	logger           *zap.Logger
-	StateManager     *types.StateManager // Public field for callback access
+	logger       *zap.Logger
+	StateManager *types.StateManager // Public field for callback access
 
 	// Configuration for creating fresh connections
 	logConfig *config.LogConfig
@@ -845,17 +839,6 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	return nil
 }
 
-// MarkConnectionBroken says whether the client's connection is known to have
-// failed while the client still reports Ready (a frozen or stopped Docker
-// container). While set, the next Disconnect records the move out of Ready as
-// a lost connection rather than one MCPProxy closed on purpose; Disconnect
-// clears it. The mark is bound to the current connection: if the client has
-// reconnected by the time it is disconnected, the mark does not apply.
-func (mc *Client) MarkConnectionBroken(broken bool) {
-	mc.brokenEpoch.Store(mc.connectionEpoch.Load())
-	mc.connectionBroken.Store(broken)
-}
-
 // Disconnect closes the connection and stops monitoring
 func (mc *Client) Disconnect() error {
 	mc.cancelInFlightListTools()
@@ -865,10 +848,6 @@ func (mc *Client) Disconnect() error {
 	defer mc.mu.Unlock()
 
 	mc.logger.Info("Disconnecting managed client", zap.String("server", mc.GetConfig().Name))
-
-	// Read before the epoch is bumped below: the mark counts only for the
-	// connection it was set on.
-	broken := mc.connectionBroken.Swap(false) && mc.brokenEpoch.Load() == mc.connectionEpoch.Load()
 
 	// Supersede any connect attempt still dialing (see connectSeq).
 	mc.connectSeq++
@@ -907,14 +886,8 @@ func (mc *Client) Disconnect() error {
 	// (quarantine, disable, removal, a replaced client, shutdown, logout), so
 	// the transition says so and the activity log does not record a lost
 	// connection (Spec 124; QA of v0.76.0-rc.2). The reconnect paths after a
-	// failure reset through teardownForReconnect, not here. A connection that
-	// was found broken before this disconnect (MarkConnectionBroken) is a
-	// real loss.
-	if broken {
-		mc.StateManager.Reset()
-	} else {
-		mc.StateManager.ResetOnRequest()
-	}
+	// failure reset through teardownForReconnect, not here.
+	mc.StateManager.ResetOnRequest()
 
 	mc.listToolsMu.Lock()
 	listToolsInProgress := mc.listToolsInProgress

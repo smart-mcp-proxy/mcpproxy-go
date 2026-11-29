@@ -138,6 +138,29 @@ func TestTransitionEvents_FoldedEndingInARequestedDisconnectLeavesTheServerUp(t 
 	assert.Len(t, upstreamEventRows(t, store, "srv"), before)
 }
 
+// Review round 5: from connecting, three hidden moves out of Ready of which
+// one was requested and the last was real. Every ordering has a recovery
+// after a real loss, so one is recorded, and the server ends down.
+func TestTransitionEvents_FoldedRealLossesKeepARecoveryBetweenThem(t *testing.T) {
+	svc, store := eventService(t)
+	for _, ev := range transitionEvents("srv", "http", types.Transition{
+		From: types.StateConnecting, To: types.StateError, At: evBase, Err: errors.New("x"), Folded: 6,
+		FoldedLost: 3, FoldedRestored: 3, Requested: false, FoldedRequested: 1,
+	}) {
+		svc.RecordUpstreamEvent(ev)
+	}
+	rows := upstreamEventRows(t, store, "srv")
+	kinds := map[string]bool{}
+	for _, r := range rows {
+		kind, _ := r.Metadata[UpstreamEventMetaKind].(string)
+		kinds[kind] = true
+	}
+	assert.True(t, kinds[string(UpstreamConnectionRestored)], "a recovery after a real loss is recorded")
+	// The server ends down: the next connect is a recovery. (Same-minute
+	// repeats merge into one row, so the row order does not show it.)
+	assert.True(t, svc.upstreamEvents.down["srv"], "the server ends down")
+}
+
 // Review round 1: connect, requested disconnect, reconnect, real loss, all
 // folded into one record that shows no move out of Ready. The replay must end
 // with the server down, so the genuine recovery after it is recorded.

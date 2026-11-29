@@ -206,6 +206,12 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 		if !shownMove && !t.Requested {
 			restLost = min(lost-1, budget)
 			firstLost = min(1, budget-restLost)
+			// With two real moves or more, the first hidden one gets one
+			// too: a recovery came after it (review round 5).
+			if firstLost == 0 && restLost > 1 {
+				restLost--
+				firstLost = 1
+			}
 		} else {
 			firstLost = min(1, budget)
 			restLost = min(lost-1, budget-firstLost)

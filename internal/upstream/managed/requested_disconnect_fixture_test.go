@@ -83,37 +83,6 @@ func TestDisconnect_MarksTheMoveOutOfReadyAsRequested(t *testing.T) {
 	assert.True(t, got.Requested, "a disconnect the core asked for is requested")
 }
 
-// Review round 1: ForceReconnectAll replaces a Docker server that reports
-// Ready over a stopped or frozen container. That connection is already lost,
-// so the disconnect of the replaced instance is not a requested one. The mark
-// is used once.
-func TestDisconnect_BrokenConnectionIsNotRequested(t *testing.T) {
-	cfg := &config.ServerConfig{Name: "marked-broken", Command: "true", Protocol: "stdio", Enabled: true}
-	mc, err := NewClient(cfg.Name, cfg, zap.NewNop(), nil, &config.Config{}, nil, secret.NewTestWildcardResolver())
-	require.NoError(t, err)
-	sink := &departureSink{}
-	mc.StateManager.SetTransitionObserver(sink.observe)
-
-	mc.StateManager.TransitionTo(types.StateReady)
-	mc.MarkConnectionBroken(true)
-	require.NoError(t, mc.Disconnect())
-	mc.StateManager.TransitionTo(types.StateReady)
-	require.NoError(t, mc.Disconnect())
-
-	require.Eventually(t, func() bool { return len(sink.snapshot()) == 2 }, 5*time.Second, 10*time.Millisecond)
-	got := sink.snapshot()
-	assert.False(t, got[0].Requested, "a connection found broken is a real loss")
-	assert.True(t, got[1].Requested, "the mark is used once")
-
-	// Review round 4: a mark set on one connection does not outlive it.
-	mc.StateManager.TransitionTo(types.StateReady)
-	mc.MarkConnectionBroken(true)
-	mc.connectionEpoch.Store(mc.connectionEpoch.Load() + 1) // reconnected meanwhile
-	require.NoError(t, mc.Disconnect())
-	require.Eventually(t, func() bool { return len(sink.snapshot()) == 3 }, 5*time.Second, 10*time.Millisecond)
-	assert.True(t, sink.snapshot()[2].Requested, "the newer connection was closed on purpose")
-}
-
 func TestStdioChildKilled_MoveOutOfReadyIsNotRequested(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and spawns the mcpfixture stdio binary")
