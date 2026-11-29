@@ -111,6 +111,11 @@ type Client struct {
 	sessionGate sessionGate
 	// sessionGen counts session re-initializes (see SessionGeneration).
 	sessionGen atomic.Uint64
+	// capsUnknown is set when a session re-initialize failed or was refused
+	// after it had already changed the session: serverInfo then describes a
+	// session that no longer exists, so resource requests are refused until
+	// a connect or re-initialize publishes the current capabilities.
+	capsUnknown atomic.Bool
 
 	// retryAfter collects the `Retry-After` hints this upstream's HTTP/SSE
 	// responses carry. mcp-go flattens a 429 into an error string long before

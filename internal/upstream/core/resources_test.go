@@ -19,6 +19,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
+	mptransport "github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
 type resourceFixture struct {
@@ -31,6 +32,10 @@ type resourceFixture struct {
 	readCalls atomic.Int32
 	noCap     bool
 	skills    bool // announce the skills extension
+	// skillsFromInit announces the skills extension from the n-th initialize
+	// on (0: never), so a session re-initialize can start announcing it.
+	skillsFromInit int32
+	inits          atomic.Int32
 }
 
 func (f *resourceFixture) server(t *testing.T) *mcpserver.MCPServer {
@@ -45,6 +50,11 @@ func (f *resourceFixture) server(t *testing.T) *mcpserver.MCPServer {
 	hooks := &mcpserver.Hooks{}
 	hooks.AddBeforeListResources(func(context.Context, any, *mcp.ListResourcesRequest) { f.listCalls.Add(1) })
 	hooks.AddBeforeReadResource(func(context.Context, any, *mcp.ReadResourceRequest) { f.readCalls.Add(1) })
+	hooks.AddAfterInitialize(func(_ context.Context, _ any, _ *mcp.InitializeRequest, res *mcp.InitializeResult) {
+		if n := f.inits.Add(1); f.skillsFromInit > 0 && n >= f.skillsFromInit {
+			res.Capabilities.Extensions = map[string]any{skills.ExtensionKey: map[string]any{}}
+		}
+	})
 	if f.skills {
 		opts = append(opts, mcpserver.WithExtensions(map[string]any{skills.ExtensionKey: map[string]any{}}))
 	}
@@ -97,11 +107,11 @@ func TestClient_ListResources_AllPages(t *testing.T) {
 	res, complete, err := c.ListResources(context.Background())
 	require.NoError(t, err)
 	assert.Len(t, res, 25)
-	assert.True(t, complete)
+	assert.True(t, complete.Complete)
 	tmpl, complete, err := c.ListResourceTemplates(context.Background())
 	require.NoError(t, err)
 	assert.Len(t, tmpl, 3)
-	assert.True(t, complete)
+	assert.True(t, complete.Complete)
 }
 
 func TestClient_ListResources_ItemCap(t *testing.T) {
@@ -110,7 +120,7 @@ func TestClient_ListResources_ItemCap(t *testing.T) {
 	res, complete, err := c.ListResources(context.Background())
 	require.NoError(t, err)
 	assert.Len(t, res, MaxResourcesPerServer)
-	assert.False(t, complete, "a listing cut at the item cap is incomplete")
+	assert.False(t, complete.Complete, "a listing cut at the item cap is incomplete")
 }
 
 // A listing that stops at the page cap below the item cap is incomplete
@@ -121,7 +131,7 @@ func TestClient_ListResources_PageCap(t *testing.T) {
 	res, complete, err := c.ListResources(context.Background())
 	require.NoError(t, err)
 	assert.Len(t, res, maxListResourcePages)
-	assert.False(t, complete)
+	assert.False(t, complete.Complete)
 	assert.EqualValues(t, maxListResourcePages, f.listCalls.Load())
 }
 
@@ -132,7 +142,7 @@ func TestClient_ListResources_RetainedByteBudget(t *testing.T) {
 	c := connectResourceClient(t, f, nil)
 	res, complete, err := c.ListResources(context.Background())
 	require.NoError(t, err)
-	assert.False(t, complete)
+	assert.False(t, complete.Complete)
 	assert.Less(t, len(res), 8)
 }
 
@@ -167,7 +177,7 @@ func TestClient_SkillsServerOffersNoResources(t *testing.T) {
 	res, complete, err := c.ListResources(context.Background())
 	require.NoError(t, err)
 	assert.Nil(t, res)
-	assert.True(t, complete)
+	assert.True(t, complete.Complete)
 	_, err = c.ReadResource(context.Background(), "file:///r0000.txt")
 	require.ErrorIs(t, err, ErrResourceReadRefused)
 	assert.Zero(t, f.listCalls.Load())
@@ -213,6 +223,92 @@ func TestClient_ReadResource_TooLarge(t *testing.T) {
 func TestClient_ListResources_PageByteLimit(t *testing.T) {
 	f := &resourceFixture{resources: 5, bigName: MaxResourceListPageBytes}
 	c := connectResourceClient(t, f, nil)
-	_, _, err := c.ListResources(context.Background())
+	res, listing, err := c.ListResources(context.Background())
 	require.Error(t, err)
+	assert.True(t, errors.Is(err, mptransport.ErrResponseTooLarge), "the page limit refused it: %v", err)
+	assert.Empty(t, res)
+	assert.False(t, listing.Complete)
+	assert.Positive(t, f.listCalls.Load(), "the listing request reached the fixture")
+}
+
+// Spec 139 FR-017: a read queued behind a session re-initialize sees the new
+// session's capabilities before it is sent. Here the new session announces
+// the skills extension, so the queued read is refused and never sent.
+func TestClient_ReadResource_QueuedBehindReinitSeesNewCapabilities(t *testing.T) {
+	f := &resourceFixture{resources: 1, skillsFromInit: 2}
+	c := connectResourceClient(t, f, nil)
+	require.True(t, c.SupportsResources())
+
+	inflight, err := c.sessionGate.acquireShared(context.Background())
+	require.NoError(t, err)
+	reinitDone := make(chan error, 1)
+	go func() { reinitDone <- c.ReinitializeSession(context.Background()) }()
+	time.Sleep(50 * time.Millisecond) // the re-initialize waits for the in-flight request
+
+	readDone := make(chan error, 1)
+	go func() {
+		_, err := c.ReadResource(context.Background(), "file:///r0000.txt")
+		readDone <- err
+	}()
+	time.Sleep(50 * time.Millisecond) // the read passed its first check and queues behind the re-initialize
+	inflight()
+
+	require.NoError(t, <-reinitDone)
+	err = <-readDone
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrResourceReadRefused), "got %v", err)
+	assert.Zero(t, f.readCalls.Load(), "nothing is sent to a session that announces skills")
+	assert.False(t, c.SupportsResources())
+}
+
+// A session whose capabilities are unknown (a re-initialize failed after it
+// changed the session) offers no resources.
+func TestClient_ResourcesRefusedWhileCapabilitiesUnknown(t *testing.T) {
+	f := &resourceFixture{resources: 1}
+	c := connectResourceClient(t, f, nil)
+	c.capsUnknown.Store(true)
+	assert.False(t, c.SupportsResources())
+	_, err := c.ReadResource(context.Background(), "file:///r0000.txt")
+	assert.True(t, errors.Is(err, ErrResourceReadRefused), "got %v", err)
+	assert.Zero(t, f.readCalls.Load())
+}
+
+// The send checks a listing's context carries run before every page, so a
+// server that became ineligible mid-listing is not asked for the next page.
+func TestClient_ListResources_SendCheckBeforeEveryPage(t *testing.T) {
+	f := &resourceFixture{resources: 25, pageSize: 10}
+	c := connectResourceClient(t, f, nil)
+	var checks atomic.Int32
+	ctx := WithResourceSendCheck(context.Background(), func() error {
+		if checks.Add(1) > 1 {
+			return errors.New("quarantined")
+		}
+		return nil
+	})
+	_, _, err := c.ListResources(ctx)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrResourceReadRefused), "got %v", err)
+	assert.EqualValues(t, 1, f.listCalls.Load(), "only the first page was requested")
+}
+
+// Send checks compose, and the sent recorder tells a sent read from a
+// refused one.
+func TestClient_ReadResource_SentRecorder(t *testing.T) {
+	f := &resourceFixture{resources: 1}
+	c := connectResourceClient(t, f, nil)
+
+	ctx, sent := WithResourceSentRecorder(context.Background())
+	_, err := c.ReadResource(ctx, "file:///r0000.txt")
+	require.NoError(t, err)
+	assert.True(t, sent())
+
+	var order []string
+	ctx = WithResourceSendCheck(context.Background(), func() error { order = append(order, "outer"); return nil })
+	ctx = WithResourceSendCheck(ctx, func() error { order = append(order, "inner"); return errors.New("no") })
+	ctx, sent = WithResourceSentRecorder(ctx)
+	_, err = c.ReadResource(ctx, "file:///r0000.txt")
+	assert.True(t, errors.Is(err, ErrResourceReadRefused))
+	assert.False(t, sent())
+	assert.Equal(t, []string{"outer", "inner"}, order)
+	assert.EqualValues(t, 1, f.readCalls.Load())
 }

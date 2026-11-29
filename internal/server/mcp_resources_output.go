@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/resourceaddr"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
@@ -27,9 +29,8 @@ type resourceDetectorCache struct {
 	detector *security.Detector
 }
 
-func (p *MCPProxyServer) resourceSecretDetector() *security.Detector {
+func (p *MCPProxyServer) resourceSecretDetector(live *config.Config) *security.Detector {
 	c := &p.resourceAgg.detector
-	live := p.currentConfig()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.detector != nil && c.cfg == live {
@@ -47,9 +48,9 @@ func (p *MCPProxyServer) resourceSecretDetector() *security.Detector {
 // the detector's own payload limit (max_payload_size_kb, 1 MiB by default).
 // Scanning costs seconds per MiB, so the limit is not raised for resources;
 // text beyond it is refused under a blocking policy instead (fail closed).
-func (p *MCPProxyServer) resourceScanLimit() int {
+func resourceScanLimit(live *config.Config) int {
 	var detection *config.SensitiveDataDetectionConfig
-	if live := p.currentConfig(); live != nil {
+	if live != nil {
 		detection = live.SensitiveDataDetection
 	}
 	return detection.GetMaxPayloadSize()
@@ -77,8 +78,12 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 	if result == nil {
 		return result, false, nil
 	}
+	// One configuration snapshot decides the whole read: policy, detector
+	// and scan limit, so a reload landing meanwhile cannot pair a new limit
+	// with a detector built for the old one.
+	live := p.currentConfig()
 	var cfg *config.OutputSanitisationConfig
-	if live := p.currentConfig(); live != nil {
+	if live != nil {
 		cfg = live.OutputSanitisation
 	}
 	if cfg == nil {
@@ -90,7 +95,7 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 
 	var detector *security.Detector
 	if cfg.IsBlock() || cfg.IsRedact() {
-		detector = p.resourceSecretDetector()
+		detector = p.resourceSecretDetector(live)
 	}
 
 	sessionID := ""
@@ -105,10 +110,10 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 		for _, txt := range texts {
 			total += len(txt)
 		}
-		if total > p.resourceScanLimit() {
+		if total > resourceScanLimit(live) {
 			// The detector would stop at its limit and the rest would pass
 			// unchecked: refuse instead.
-			p.emitActivityCompanionDecision(ctx, server, uri, sessionID, requestID,
+			p.emitActivityCompanionDecision(ctx, server, auditResourceURI(uri), sessionID, requestID,
 				"blocked", resourceUncheckableReason, telemetry.BlockReasonOutputSanitisation)
 			return nil, true, nil
 		}
@@ -122,7 +127,7 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 	d := evaluateOutputSanitisation(cfg, contracts.ContentTrustUntrusted, criticalDetected)
 
 	if d.block {
-		p.emitActivityCompanionDecision(ctx, server, uri, sessionID, requestID,
+		p.emitActivityCompanionDecision(ctx, server, auditResourceURI(uri), sessionID, requestID,
 			"blocked", d.reason, telemetry.BlockReasonOutputSanitisation)
 		return nil, true, nil
 	}
@@ -153,38 +158,69 @@ func (p *MCPProxyServer) applyResourceResultSanitisation(
 				strippedClasses[cl] = struct{}{}
 			}
 		}
-		if d.spotlight {
-			txt = security.SpotlightUntrusted(txt, labelServer, label)
-		}
 		return txt
 	}
-	// The output is measured as it is built: spotlight adds a fence per item,
-	// so a result of many small items could otherwise grow far past the
-	// response limit it was read under.
+	// The output is measured as it is built: spotlight adds a fence per item
+	// and escapes every guillemet, so a result of many small items, or one
+	// item full of guillemets, could otherwise grow far past the response
+	// limit it was read under. The size spotlight will produce is computed
+	// before it runs, so an oversized item is refused without being built.
+	// Item addresses count at their namespaced length and MIME types as
+	// sent; JSON escaping is not counted.
 	total := 0
+	over := func(n int) bool { return total+n > maxResourceOutputBytes }
+	tooLarge := &core.ResourceTooLargeError{URI: uri, Limit: maxResourceOutputBytes}
+	rewrite := func(txt string) (string, bool) {
+		txt = apply(txt)
+		if d.spotlight {
+			if over(spotlightSize(txt, labelServer, label)) {
+				return "", false
+			}
+			txt = security.SpotlightUntrusted(txt, labelServer, label)
+		}
+		return txt, true
+	}
 	for i, c := range result.Contents {
 		switch item := c.(type) {
 		case mcp.TextResourceContents:
-			item.Text = apply(item.Text)
+			txt, ok := rewrite(item.Text)
+			if !ok {
+				return nil, false, tooLarge
+			}
+			item.Text = txt
 			result.Contents[i] = item
-			total += len(item.Text)
+			total += len(item.Text) + len(item.MIMEType) + len(resourceaddr.Encode(server, item.URI))
 		case mcp.BlobResourceContents:
-			if txt, ok := blobText(item); ok {
-				item.Blob = base64.StdEncoding.EncodeToString([]byte(apply(txt)))
+			if raw, ok := blobText(item); ok {
+				txt, ok := rewrite(raw)
+				if !ok || over(base64.StdEncoding.EncodedLen(len(txt))) {
+					return nil, false, tooLarge
+				}
+				item.Blob = base64.StdEncoding.EncodeToString([]byte(txt))
 				result.Contents[i] = item
 			}
-			total += len(item.Blob)
+			total += len(item.Blob) + len(item.MIMEType) + len(resourceaddr.Encode(server, item.URI))
 		}
 		if total > maxResourceOutputBytes {
-			return nil, false, &core.ResourceTooLargeError{URI: uri, Limit: maxResourceOutputBytes}
+			return nil, false, tooLarge
 		}
 	}
 	if redactedCount > 0 || len(strippedClasses) > 0 {
 		action, reason := summariseSanitisation(redactedCount, redactedCats, strippedClasses)
-		p.emitActivityCompanionDecision(ctx, server, uri, sessionID, requestID,
+		p.emitActivityCompanionDecision(ctx, server, auditResourceURI(uri), sessionID, requestID,
 			action, reason, telemetry.BlockReasonOutputSanitisation)
 	}
 	return result, false, nil
+}
+
+// spotlightSize is the length security.SpotlightUntrusted(txt, server, label)
+// returns, computed without building it.
+func spotlightSize(txt, server, label string) int {
+	if txt == "" {
+		return 0
+	}
+	n := len(txt) + 5*(strings.Count(txt, "«")+strings.Count(txt, "»"))
+	return n + len("«untrusted:/»\n") + len("\n«/untrusted:/»") + 2*(len(server)+len(label))
 }
 
 // maxResourceOutputBytes bounds a result after the output policy rewrote it:

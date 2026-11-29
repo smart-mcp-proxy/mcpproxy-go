@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -59,11 +60,51 @@ type resourceSendCheckKey struct{}
 // read with ErrResourceReadRefused and nothing is sent. The proxy uses it to
 // re-run its whole admission (switch, admin state, caller reach) at the send
 // boundary, so a revocation that lands while the read waits is honoured.
+//
+// Checks compose: a check added to a context that already carries one runs
+// after it, so the upstream manager's eligibility check and the proxy's
+// admission both hold at every send. Listings run the same checks before
+// every page.
 func WithResourceSendCheck(ctx context.Context, check func() error) context.Context {
+	if prev, _ := ctx.Value(resourceSendCheckKey{}).(func() error); prev != nil {
+		inner := check
+		check = func() error {
+			if err := prev(); err != nil {
+				return err
+			}
+			return inner()
+		}
+	}
 	return context.WithValue(ctx, resourceSendCheckKey{}, check)
 }
 
-// RunResourceSendCheck runs the check ctx carries, if any.
+type resourceSentKey struct{}
+
+// resourceSent is one recorder; a nested recorder also marks its parent.
+type resourceSent struct {
+	sent   atomic.Bool
+	parent *resourceSent
+}
+
+// WithResourceSentRecorder returns a context on which ReadResource records
+// that a resources/read was handed to the transport, and a function that
+// reports whether one was. Session recovery can send a read, get an expired
+// session, and then refuse the retry: the caller still learns that the
+// first attempt reached the upstream. Recorders nest: a read marks every
+// recorder of its context.
+func WithResourceSentRecorder(ctx context.Context) (context.Context, func() bool) {
+	parent, _ := ctx.Value(resourceSentKey{}).(*resourceSent)
+	r := &resourceSent{parent: parent}
+	return context.WithValue(ctx, resourceSentKey{}, r), r.sent.Load
+}
+
+func markResourceSent(ctx context.Context) {
+	for r, _ := ctx.Value(resourceSentKey{}).(*resourceSent); r != nil; r = r.parent {
+		r.sent.Store(true)
+	}
+}
+
+// RunResourceSendCheck runs the checks ctx carries, if any.
 func RunResourceSendCheck(ctx context.Context) error {
 	check, _ := ctx.Value(resourceSendCheckKey{}).(func() error)
 	if check == nil {
@@ -109,7 +150,7 @@ func (c *Client) resourcesClient() (cl *client.Client, transportType string, ok 
 	if serverInfo == nil {
 		return nil, "", false, fmt.Errorf("server info not available")
 	}
-	if serverInfo.Capabilities.Resources == nil {
+	if c.capsUnknown.Load() || serverInfo.Capabilities.Resources == nil {
 		return nil, "", false, nil
 	}
 	if v := c.exposeResources.Load(); v != nil && !*v {
@@ -128,12 +169,21 @@ func (c *Client) SupportsResources() bool {
 	return ok && err == nil
 }
 
+// ResourceListing describes one listing: Complete is false when a limit
+// stopped it before the server's last page, and Session is the session
+// generation it was read from (the session gate is held for the whole
+// listing, so every page comes from that one session).
+type ResourceListing struct {
+	Complete bool
+	Session  uint64
+}
+
 // ListResources returns the server's resources, following pagination up to
 // maxListResourcePages pages, MaxResourcesPerServer items and
 // MaxResourceListRetainedBytes of metadata. complete is false when a limit
-// stopped the listing before the server's last page. It returns
-// (nil, true, nil) when the server offers no resources (FR-003).
-func (c *Client) ListResources(ctx context.Context) (out []mcp.Resource, complete bool, err error) {
+// stopped the listing before the server's last page. A server that offers no
+// resources (FR-003) returns no items and a complete listing.
+func (c *Client) ListResources(ctx context.Context) ([]mcp.Resource, ResourceListing, error) {
 	return listResourcePages(ctx, c, string(mcp.MethodResourcesList), "resources", MaxResourcesPerServer,
 		func(ctx context.Context, cl *client.Client, cursor mcp.Cursor) ([]mcp.Resource, mcp.Cursor, error) {
 			req := mcp.ListResourcesRequest{}
@@ -148,7 +198,7 @@ func (c *Client) ListResources(ctx context.Context) (out []mcp.Resource, complet
 
 // ListResourceTemplates is ListResources for resources/templates/list, capped
 // at MaxResourceTemplatesPerServer.
-func (c *Client) ListResourceTemplates(ctx context.Context) (out []mcp.ResourceTemplate, complete bool, err error) {
+func (c *Client) ListResourceTemplates(ctx context.Context) ([]mcp.ResourceTemplate, ResourceListing, error) {
 	return listResourcePages(ctx, c, string(mcp.MethodResourcesTemplatesList), "resource templates", MaxResourceTemplatesPerServer,
 		func(ctx context.Context, cl *client.Client, cursor mcp.Cursor) ([]mcp.ResourceTemplate, mcp.Cursor, error) {
 			req := mcp.ListResourceTemplatesRequest{}
@@ -162,18 +212,21 @@ func (c *Client) ListResourceTemplates(ctx context.Context) (out []mcp.ResourceT
 }
 
 // listResourcePages is the pager of both listings. Every page is sent under
-// the per-page response limit, and every item is measured against the
-// retained-metadata budget before it is kept.
+// the per-page response limit, after the send checks the context carries
+// (WithResourceSendCheck) have passed, so a server disabled, quarantined or
+// opted out while its listing runs is not asked for the next page; every item
+// is measured against the retained-metadata budget before it is kept.
 func listResourcePages[T any](
 	ctx context.Context, c *Client, method, what string, maxItems int,
 	page func(context.Context, *client.Client, mcp.Cursor) ([]T, mcp.Cursor, error),
-) ([]T, bool, error) {
+) ([]T, ResourceListing, error) {
+	none := ResourceListing{Complete: true, Session: c.SessionGeneration()}
 	cl, transportType, ok, err := c.resourcesClient()
 	if err != nil {
-		return nil, false, err
+		return nil, ResourceListing{}, err
 	}
 	if !ok {
-		return nil, true, nil
+		return nil, none, nil
 	}
 	if transportType == "sse" {
 		c.sseRequestMu.Lock()
@@ -181,14 +234,19 @@ func listResourcePages[T any](
 	}
 	release, err := c.beginRequest(ctx, method)
 	if err != nil {
-		return nil, false, err
+		return nil, ResourceListing{}, err
 	}
 	defer release()
+	listing := ResourceListing{Session: c.SessionGeneration()}
 	// Waiting for the SSE lock or the session gate can take a while: a server
 	// that stopped offering resources meanwhile (opt-out, or a re-initialized
 	// session that now announces skills) is not asked.
 	if _, _, ok, err := c.resourcesClient(); err != nil || !ok {
-		return nil, err == nil, err
+		if err != nil {
+			return nil, ResourceListing{}, err
+		}
+		listing.Complete = true
+		return nil, listing, nil
 	}
 
 	stop := func(reason string) {
@@ -200,35 +258,39 @@ func listResourcePages[T any](
 	var cursor mcp.Cursor
 	for n := 1; ; n++ {
 		if err := ctx.Err(); err != nil {
-			return nil, false, fmt.Errorf("failed to list %s: %w", what, err)
+			return nil, ResourceListing{}, fmt.Errorf("failed to list %s: %w", what, err)
+		}
+		if err := RunResourceSendCheck(ctx); err != nil {
+			return nil, ResourceListing{}, fmt.Errorf("failed to list %s: %w", what, err)
 		}
 		items, next, err := page(mptransport.WithResponseLimit(ctx, MaxResourceListPageBytes), cl, cursor)
 		if err != nil {
-			return nil, false, fmt.Errorf("failed to list %s: %w", what, err)
+			return nil, ResourceListing{}, fmt.Errorf("failed to list %s: %w", what, err)
 		}
 		for _, item := range items {
 			if len(out) >= maxItems {
 				stop("items")
-				return out, false, nil
+				return out, listing, nil
 			}
 			b, err := json.Marshal(item)
 			if err != nil || retained+len(b) > MaxResourceListRetainedBytes {
 				stop("bytes")
-				return out, false, nil
+				return out, listing, nil
 			}
 			retained += len(b)
 			out = append(out, item)
 		}
 		if next == "" {
-			return out, true, nil
+			listing.Complete = true
+			return out, listing, nil
 		}
 		if len(out) >= maxItems {
 			stop("items")
-			return out, false, nil
+			return out, listing, nil
 		}
 		if n >= maxListResourcePages {
 			stop("pages")
-			return out, false, nil
+			return out, listing, nil
 		}
 		cursor = next
 	}
@@ -236,9 +298,13 @@ func listResourcePages[T any](
 
 // ReadResource reads one upstream URI, bounded by MaxResourceResponseBytes.
 func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourceResult, error) {
+	// Everything up to the send is admission: a disconnect, a missing
+	// session or a wait that ends before the read is sent refuses it with
+	// ErrResourceReadRefused (nothing was sent), so the caller answers it
+	// like an address that matches nothing.
 	cl, transportType, ok, err := c.resourcesClient()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
 	}
 	if !ok {
 		return nil, fmt.Errorf("%w: server %s offers no resources", ErrResourceReadRefused, c.config.Name)
@@ -249,7 +315,7 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourc
 	}
 	release, err := c.beginRequest(ctx, string(mcp.MethodResourcesRead))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
 	}
 	defer release()
 	// Waiting for the SSE lock or for admission can take a while: ask again
@@ -258,13 +324,14 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourc
 	// admission (WithResourceSendCheck) at the same boundary.
 	if _, _, ok, err := c.resourcesClient(); err != nil || !ok {
 		if err == nil {
-			err = fmt.Errorf("%w: server %s offers no resources", ErrResourceReadRefused, c.config.Name)
+			return nil, fmt.Errorf("%w: server %s offers no resources", ErrResourceReadRefused, c.config.Name)
 		}
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrResourceReadRefused, err)
 	}
 	if err := RunResourceSendCheck(ctx); err != nil {
 		return nil, err
 	}
+	markResourceSent(ctx)
 
 	req := mcp.ReadResourceRequest{}
 	req.Params.URI = uri

@@ -130,6 +130,7 @@ func (c *Client) initialize(ctx context.Context) error {
 	}
 
 	c.serverInfo = serverInfo
+	c.capsUnknown.Store(false)
 	c.logger.Info("MCP initialization successful",
 		zap.String("server_name", serverInfo.ServerInfo.Name),
 		zap.String("server_version", serverInfo.ServerInfo.Version))

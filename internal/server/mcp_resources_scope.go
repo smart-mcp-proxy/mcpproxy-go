@@ -99,7 +99,7 @@ func (p *MCPProxyServer) resourceServerLive(server string) bool {
 	if sc == nil || !sc.Enabled || sc.Quarantined || (sc.ExposeResources != nil && !*sc.ExposeResources) {
 		return false
 	}
-	return p.upstreamManager.ServerOffersResources(server)
+	return p.upstreamManager.ServerOffersResources(server) && !p.resourceServerServedSkills(server)
 }
 
 // filterResourcesForCaller keeps the resources of servers the caller may
@@ -121,7 +121,7 @@ func (p *MCPProxyServer) filterResourcesForCaller(ctx context.Context, in []mcp.
 			allow = allowed(server)
 			decided[server] = allow
 		}
-		if !allow || !p.resourceAdmissible(server, uri, false) {
+		if !allow || !p.resourceAdmissible(server, uri, "") {
 			continue
 		}
 		out = append(out, r)
@@ -139,16 +139,23 @@ func (p *MCPProxyServer) filterResourceTemplatesForCaller(ctx context.Context, i
 		if t.URITemplate == nil || t.URITemplate.Template == nil {
 			continue
 		}
-		server, _, ok := resourceaddr.Decode(t.URITemplate.Raw())
+		raw := t.URITemplate.Raw()
+		server, _, ok := resourceaddr.Decode(raw)
 		if !ok {
+			continue
+		}
+		// The template itself must be one the published generation offers,
+		// so a list result the SDK took before a refresh cannot hand out a
+		// template the refresh removed.
+		p.resourceAgg.mu.RLock()
+		_, published := p.resourceAgg.prefixedTemplates[raw]
+		p.resourceAgg.mu.RUnlock()
+		if !published {
 			continue
 		}
 		allow, seen := decided[server]
 		if !seen {
-			p.resourceAgg.mu.RLock()
-			published := p.resourceAgg.templateServers[server]
-			p.resourceAgg.mu.RUnlock()
-			allow = published && allowed(server)
+			allow = allowed(server) && p.templatesCurrent(server)
 			decided[server] = allow
 		}
 		if !allow {

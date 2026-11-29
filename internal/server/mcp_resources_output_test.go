@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 )
 
@@ -90,5 +91,17 @@ func TestApplyResourceResultSanitisation(t *testing.T) {
 			resourceResult(items...))
 		var tooLarge *core.ResourceTooLargeError
 		require.ErrorAs(t, err, &tooLarge, "fences may not grow a result past the output cap")
+
+		// One item full of guillemets: spotlight would escape each to seven
+		// bytes, so the item is refused before the escaped text is built.
+		_, _, err = p.applyResourceResultSanitisation(context.Background(), "srv", "x://g", "r",
+			resourceResult(mcp.TextResourceContents{URI: "x://g", Text: strings.Repeat("«", 3<<20)}))
+		require.ErrorAs(t, err, &tooLarge, "one expanding item may not pass the output cap")
+	})
+
+	t.Run("spotlightSize matches the fence", func(t *testing.T) {
+		for _, txt := range []string{"a", "«x»", strings.Repeat("»", 10) + "\n"} {
+			assert.Equal(t, len(security.SpotlightUntrusted(txt, "srv", "lab")), spotlightSize(txt, "srv", "lab"), txt)
+		}
 	})
 }

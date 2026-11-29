@@ -156,6 +156,20 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 	// generation moves either way.
 	c.sessionGen.Add(1)
 	res, err := cl.Initialize(ctx, req)
+	// The new session's capabilities are published before the gate is
+	// released, so a request queued behind the re-initialize (a resource read
+	// checks them right before it sends, Spec 139 FR-017) never sees the old
+	// session's capabilities while it sends on the new one. A failed or
+	// refused initialize leaves the session's capabilities unknown: resource
+	// requests are refused until a later initialize succeeds.
+	if err == nil && !mcp.IsModernProtocol(res.ProtocolVersion) {
+		c.mu.Lock()
+		c.serverInfo = res
+		c.mu.Unlock()
+		c.capsUnknown.Store(false)
+	} else {
+		c.capsUnknown.Store(true)
+	}
 	release()
 	if err != nil {
 		// GH #1910: the old session's GET stream is useless; a later
@@ -169,9 +183,6 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 		return fmt.Errorf("upstream answered MCP protocol version %s on session re-initialize (spec 058 FR-027)", res.ProtocolVersion)
 	}
 
-	c.mu.Lock()
-	c.serverInfo = res
-	c.mu.Unlock()
 	// GH #1910: move the GET stream to the new session (or drop it if the
 	// upstream no longer advertises tools.listChanged). The previous listener
 	// is waited for first, so this never ends with two, and nothing starts

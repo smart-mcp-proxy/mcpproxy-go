@@ -6493,9 +6493,13 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 			}
 		}
 		if raw, ok := rawArgs["expose_resources"]; ok {
-			if b, ok := raw.(bool); ok {
-				serverConfig.ExposeResources = &b
+			// An opt-out that is not a boolean is refused, not dropped: dropping
+			// it would add a server that contributes resources (Spec 139).
+			b, ok := raw.(bool)
+			if !ok {
+				return mcp.NewToolResultError(fmt.Sprintf("invalid expose_resources: must be a boolean, got %T", raw)), nil
 			}
+			serverConfig.ExposeResources = &b
 		}
 		if raw, ok := rawArgs["expose_skills"]; ok {
 			if b, ok := raw.(bool); ok {

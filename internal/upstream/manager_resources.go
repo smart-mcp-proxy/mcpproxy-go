@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 )
 
@@ -91,7 +92,17 @@ var maxAggregatedListingBytes = 16 << 20
 type listOutcome[T any] struct {
 	items    []T
 	complete bool
+	stamp    ResourceStamp
 	ok       bool // the listing succeeded (possibly incomplete)
+}
+
+// ResourceStamp identifies what a listing was read from: the client, its
+// connection epoch and its session generation. Two listings with equal stamps
+// describe one session of one connection.
+type ResourceStamp struct {
+	client  *managed.Client
+	epoch   int64
+	session uint64
 }
 
 // listEach calls list for every eligible server, at most resourceListParallel
@@ -103,7 +114,7 @@ type listOutcome[T any] struct {
 // done, whichever is first: a listing still running then (session recovery
 // can outlast its deadline) is abandoned and its result discarded.
 func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, what string,
-	list func(context.Context, *managed.Client) ([]T, bool, error), size func(T) int,
+	list func(context.Context, *managed.Client) ([]T, managed.StampedListing, error), size func(T) int,
 ) []listOutcome[T] {
 	out := make([]listOutcome[T], len(clients))
 	var mu sync.Mutex
@@ -123,7 +134,11 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 			defer func() { <-sem }()
 			sctx, cancel := context.WithTimeout(ctx, resourceListTimeout)
 			defer cancel()
-			items, complete, err := list(sctx, c)
+			// The server may be disabled, quarantined, opted out or replaced
+			// while its listing waits or pages: it is checked again before
+			// session recovery and before every page.
+			sctx = core.WithResourceSendCheck(sctx, func() error { return m.resourceListLive(name, c) })
+			items, listing, err := list(sctx, c)
 			if err != nil {
 				m.logger.Warn("Failed to list "+what+" from server", zap.String("server", name), zap.Error(err))
 				return
@@ -144,7 +159,8 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 				return
 			}
 			budget -= n
-			out[i] = listOutcome[T]{items: items, complete: complete, ok: true}
+			out[i] = listOutcome[T]{items: items, complete: listing.Complete, ok: true,
+				stamp: ResourceStamp{client: c, epoch: listing.Epoch, session: listing.Session}}
 		}(i, e.name, e.client)
 	}
 	done := make(chan struct{})
@@ -164,12 +180,27 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 // Complete names the servers whose whole listing is in Resources (or
 // Templates): one that failed, stopped at a limit or was cut by the total
 // cap or the byte budget is absent. Listed names every server whose listing
-// succeeded, complete or not.
+// succeeded, complete or not, and Stamp what each was read from.
 type ResourceInventory struct {
 	Resources []ServerResource
 	Templates []ServerResourceTemplate
 	Complete  map[string]bool
 	Listed    map[string]bool
+	Stamp     map[string]ResourceStamp
+}
+
+// resourceListLive is the check a listing runs before session recovery and
+// before every page: the server is still registered with this client,
+// enabled, not quarantined and not opted out.
+func (m *Manager) resourceListLive(name string, c *managed.Client) error {
+	cur, err := m.resourceClient(name)
+	if err != nil {
+		return err
+	}
+	if cur != c {
+		return fmt.Errorf("server %s was replaced: %w", name, ErrResourceServerUnavailable)
+	}
+	return nil
 }
 
 func metadataSize(v any) int {
@@ -185,10 +216,10 @@ func metadataSize(v any) int {
 // not complete.
 func (m *Manager) ListResources(ctx context.Context) (ResourceInventory, error) {
 	clients := m.resourceEligibleClients()
-	per := listEach(ctx, m, clients, "resources", func(c context.Context, mc *managed.Client) ([]mcp.Resource, bool, error) {
+	per := listEach(ctx, m, clients, "resources", func(c context.Context, mc *managed.Client) ([]mcp.Resource, managed.StampedListing, error) {
 		return mc.ListResources(c)
 	}, func(r mcp.Resource) int { return metadataSize(r) })
-	inv := ResourceInventory{Complete: map[string]bool{}, Listed: map[string]bool{}}
+	inv := ResourceInventory{Complete: map[string]bool{}, Listed: map[string]bool{}, Stamp: map[string]ResourceStamp{}}
 	dropped := 0
 	for i, o := range per {
 		if !o.ok {
@@ -196,6 +227,7 @@ func (m *Manager) ListResources(ctx context.Context) (ResourceInventory, error) 
 		}
 		name := clients[i].name
 		inv.Listed[name] = true
+		inv.Stamp[name] = o.stamp
 		complete := o.complete
 		for _, r := range o.items {
 			if len(inv.Resources) >= maxAggregatedResources {
@@ -219,10 +251,10 @@ func (m *Manager) ListResources(ctx context.Context) (ResourceInventory, error) 
 // ListResourceTemplates aggregates the templates of every eligible server.
 func (m *Manager) ListResourceTemplates(ctx context.Context) (ResourceInventory, error) {
 	clients := m.resourceEligibleClients()
-	per := listEach(ctx, m, clients, "resource templates", func(c context.Context, mc *managed.Client) ([]mcp.ResourceTemplate, bool, error) {
+	per := listEach(ctx, m, clients, "resource templates", func(c context.Context, mc *managed.Client) ([]mcp.ResourceTemplate, managed.StampedListing, error) {
 		return mc.ListResourceTemplates(c)
 	}, func(t mcp.ResourceTemplate) int { return metadataSize(t) })
-	inv := ResourceInventory{Complete: map[string]bool{}, Listed: map[string]bool{}}
+	inv := ResourceInventory{Complete: map[string]bool{}, Listed: map[string]bool{}, Stamp: map[string]ResourceStamp{}}
 	dropped := 0
 	for i, o := range per {
 		if !o.ok {
@@ -230,6 +262,7 @@ func (m *Manager) ListResourceTemplates(ctx context.Context) (ResourceInventory,
 		}
 		name := clients[i].name
 		inv.Listed[name] = true
+		inv.Stamp[name] = o.stamp
 		complete := o.complete
 		for _, t := range o.items {
 			if len(inv.Templates) >= maxAggregatedResourceTemplates {
@@ -248,6 +281,16 @@ func (m *Manager) ListResourceTemplates(ctx context.Context) (ResourceInventory,
 			zap.Int("cap", maxAggregatedResourceTemplates), zap.Int("dropped", dropped))
 	}
 	return inv, nil
+}
+
+// CurrentResourceStamp reports what a listing of the named server would be
+// read from now. ok is false when the server has no eligible client.
+func (m *Manager) CurrentResourceStamp(serverName string) (ResourceStamp, bool) {
+	c, err := m.resourceClient(serverName)
+	if err != nil || c == nil {
+		return ResourceStamp{}, false
+	}
+	return ResourceStamp{client: c, epoch: c.ConnectionEpoch(), session: c.SessionGeneration()}, true
 }
 
 // ServerOffersResources reports whether the named server is enabled, not

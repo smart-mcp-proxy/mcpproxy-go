@@ -134,3 +134,30 @@ func TestManager_ReadResource_RefusesQuarantinedAndDisabled(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "disabled")
 }
+
+// Both listings of one session carry the same stamp, and it is the server's
+// current one; a server quarantined or replaced is no longer live for a
+// listing that is still running.
+func TestManager_ListResources_StampsAndLiveness(t *testing.T) {
+	m := newTestManager(t)
+	addConnectedResourceServer(t, m, "a", &config.ServerConfig{Name: "alpha", Enabled: true}, 1)
+
+	inv, err := m.ListResources(context.Background())
+	require.NoError(t, err)
+	tinv, err := m.ListResourceTemplates(context.Background())
+	require.NoError(t, err)
+	require.Contains(t, inv.Stamp, "alpha")
+	assert.Equal(t, inv.Stamp["alpha"], tinv.Stamp["alpha"])
+	cur, ok := m.CurrentResourceStamp("alpha")
+	require.True(t, ok)
+	assert.Equal(t, inv.Stamp["alpha"], cur)
+
+	c, _ := m.GetClient("a")
+	require.NoError(t, m.resourceListLive("alpha", c))
+	cfg := *c.GetConfig()
+	cfg.Quarantined = true
+	c.SetConfig(&cfg)
+	assert.ErrorIs(t, m.resourceListLive("alpha", c), ErrResourceServerUnavailable)
+	_, ok = m.CurrentResourceStamp("alpha")
+	assert.False(t, ok)
+}

@@ -18,6 +18,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
@@ -37,6 +38,7 @@ type resourceUpstream struct {
 	reads  atomic.Int32
 	body   string // override the text of file:///same.md
 	many   int    // extra resources, listed one per page
+	onRead func(uri string)
 }
 
 func (f *resourceUpstream) server() *mcpserver.MCPServer {
@@ -56,6 +58,19 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 	}
 	read := func(_ context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
 		f.reads.Add(1)
+		if f.onRead != nil {
+			f.onRead(req.Params.URI)
+		}
+		switch req.Params.URI {
+		case "file:///error.md":
+			return nil, fmt.Errorf("backend failed for AKIAIOSFODNN7EXAMPLE: document text")
+		case "file:///bundle-many.md":
+			// Carries an address past the cut of a listing that was not whole.
+			return []mcp.ResourceContents{
+				mcp.TextResourceContents{URI: req.Params.URI, Text: "bundle"},
+				mcp.TextResourceContents{URI: "file:///many/059", Text: "unlisted"},
+			}, nil
+		}
 		if req.Params.URI == "file:///bundle.md" {
 			// Carries a withheld resource along as an extra item.
 			return []mcp.ResourceContents{
@@ -73,6 +88,8 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 		srv.AddResource(mcp.NewResource(fmt.Sprintf("file:///many/%03d", i), fmt.Sprintf("many%03d", i)), read)
 	}
 	srv.AddResource(mcp.NewResource("file:///bundle.md", "bundle"), read)
+	srv.AddResource(mcp.NewResource("file:///bundle-many.md", "bundle of many"), read)
+	srv.AddResource(mcp.NewResource("file:///error.md", "fails"), read)
 	srv.AddResource(mcp.NewResource("file:///poison.md", "poison", mcp.WithResourceDescription(resourcePoison)), read)
 	srv.AddResourceTemplate(mcp.NewResourceTemplate("file:///{+path}", "files"), read)
 	// A poisoned template that overlaps the clean one: its addresses must
@@ -199,10 +216,14 @@ func TestResources_ListAndReadAcrossServers(t *testing.T) {
 		got := listedURIs(t, resRPC(t, srv, ctx, "resources/list", `{}`))
 		assert.Equal(t, []string{
 			"mcpproxy://upstream/alpha/file:///alpha.md",
+			"mcpproxy://upstream/alpha/file:///bundle-many.md",
 			"mcpproxy://upstream/alpha/file:///bundle.md",
+			"mcpproxy://upstream/alpha/file:///error.md",
 			"mcpproxy://upstream/alpha/file:///same.md",
 			"mcpproxy://upstream/beta/file:///beta.md",
+			"mcpproxy://upstream/beta/file:///bundle-many.md",
 			"mcpproxy://upstream/beta/file:///bundle.md",
+			"mcpproxy://upstream/beta/file:///error.md",
 			"mcpproxy://upstream/beta/file:///same.md",
 		}, got, "skill addresses and withheld entries are excluded; same URI stays distinct")
 
@@ -424,4 +445,149 @@ func TestResources_LiveEligibility(t *testing.T) {
 	env.proxy.config.Servers[0].ExposeResources = &off
 	assert.Empty(t, listedURIs(t, resRPC(t, env.proxy.server, ctx, "resources/list", `{}`)))
 	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams(addr))["error"])
+}
+
+// Spec 139 FR-010/013/015: the published generation tracks which templates it
+// offers. A template a refresh removed serves nothing through a handler the
+// SDK still holds, and a list result taken before the refresh does not hand
+// it out, even though the server keeps another template.
+func TestResources_RemovedTemplateServesNothing(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	ctx := adminCtx()
+	h := env.proxy.aggregatedTemplateHandler("alpha", "file:///{+path}")
+	other, err := prefixedURITemplate("alpha", "other:///{name}")
+	require.NoError(t, err)
+	env.proxy.resourceAgg.mu.Lock()
+	env.proxy.resourceAgg.templates["alpha"] = map[string]*mcp.URITemplate{"other:///{name}": mustUpstreamTemplate(t, "other:///{name}")}
+	env.proxy.resourceAgg.prefixedTemplates = map[string]struct{}{other.Raw(): {}}
+	env.proxy.resourceAgg.mu.Unlock()
+
+	req := mcp.ReadResourceRequest{}
+	req.Params.URI = "mcpproxy://upstream/alpha/file:///dir/x.txt"
+	_, err = h(ctx, req)
+	require.Error(t, err)
+	assert.Zero(t, env.upstreams["alpha"].reads.Load())
+	assert.Empty(t, listedTemplates(t, resRPC(t, env.proxy.server, ctx, "resources/templates/list", `{}`)))
+}
+
+func mustUpstreamTemplate(t *testing.T, raw string) *mcp.URITemplate {
+	t.Helper()
+	tmpl := mcp.NewResourceTemplate(raw, "t")
+	return tmpl.URITemplate
+}
+
+// Templates offer nothing once the server is on another session than the one
+// they were listed from.
+func TestResources_TemplatesFollowTheSession(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	require.True(t, env.proxy.templatesCurrent("alpha"))
+	env.proxy.resourceAgg.mu.Lock()
+	env.proxy.resourceAgg.templateStamp["alpha"] = upstream.ResourceStamp{}
+	env.proxy.resourceAgg.mu.Unlock()
+	assert.False(t, env.proxy.templatesCurrent("alpha"))
+	ctx := adminCtx()
+	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/alpha/file:///dir/x.txt"))["error"])
+	assert.Empty(t, listedTemplates(t, resRPC(t, env.proxy.server, ctx, "resources/templates/list", `{}`)))
+	assert.Zero(t, env.upstreams["alpha"].reads.Load())
+}
+
+// Spec 139 FR-009/011: a result may carry an address the listing never
+// reached only when the server's listing was whole.
+func TestResources_BundlePastAListingCutIsRefused(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "many:alpha", "beta")
+	ctx := adminCtx()
+	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/alpha/file:///bundle-many.md"))["error"])
+	envB := resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/beta/file:///bundle-many.md"))
+	require.Nil(t, envB["error"], "a whole listing admits an unlisted, non-withheld item")
+}
+
+// Spec 139 FR-015/022: an upstream error after the caller lost reach is
+// answered like an unknown address, and its text never reaches the client or
+// the activity row; for a caller who keeps reach it is scrubbed.
+func TestResources_UpstreamErrorAfterRevocation(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	events := env.rt.SubscribeEvents()
+	defer env.rt.UnsubscribeEvents(events)
+	ctx := adminCtx()
+	addr := "mcpproxy://upstream/alpha/file:///error.md"
+
+	got := resRPC(t, env.proxy.server, ctx, "resources/read", readParams(addr))
+	require.NotNil(t, got["error"])
+	b, _ := json.Marshal(got["error"])
+	assert.NotContains(t, string(b), "AKIAIOSFODNN7EXAMPLE", "upstream error text is scrubbed")
+
+	off := false
+	env.upstreams["alpha"].onRead = func(string) { env.proxy.config.Servers[0].ExposeResources = &off }
+	got = resRPC(t, env.proxy.server, ctx, "resources/read", readParams(addr))
+	require.NotNil(t, got["error"])
+	b, _ = json.Marshal(got["error"])
+	assert.NotContains(t, string(b), "backend failed")
+
+	var rows []map[string]any
+	deadline := time.After(2 * time.Second)
+collect:
+	for {
+		select {
+		case evt := <-events:
+			if evt.Type == runtime.EventTypeActivityResourceRead {
+				rows = append(rows, evt.Payload)
+			}
+		case <-deadline:
+			break collect
+		}
+	}
+	require.Len(t, rows, 2, "both reads were sent, so both have a row")
+	assert.NotContains(t, fmt.Sprint(rows[0]["error_message"]), "AKIAIOSFODNN7EXAMPLE")
+	assert.Equal(t, "resource is no longer available", rows[1]["error_message"])
+}
+
+// Spec 139 FR-014/015: a profile URL read checks the profile as it is now,
+// not as it was when the request was admitted.
+func TestResources_FreshProfileScope(t *testing.T) {
+	env := newResourceTestEnv(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{{Name: "research", Servers: []string{"alpha"}}}
+	}, "alpha")
+	p := env.proxy
+	idx := p.profileIndexFor(p.currentConfig())
+	ctx := withProfileRequestIndex(profile.WithProfileScope(adminCtx(), profile.NewProfileScope("research", []string{"alpha"})), idx)
+	assert.True(t, profile.ProfileScopeFromContext(p.freshResourceContext(ctx)).Allows("alpha"))
+
+	next := *p.currentConfig()
+	next.Profiles = []config.ProfileConfig{{Name: "research", Servers: []string{}}}
+	env.rt.UpdateConfig(&next, "")
+	assert.False(t, profile.ProfileScopeFromContext(p.freshResourceContext(ctx)).Allows("alpha"), "a server removed from the profile is out")
+	next2 := *p.currentConfig()
+	next2.Profiles = nil
+	env.rt.UpdateConfig(&next2, "")
+	assert.False(t, profile.ProfileScopeFromContext(p.freshResourceContext(ctx)).Allows("alpha"), "a deleted profile is deny-all")
+}
+
+// The activity copies of an address mask a signed URL's credential.
+func TestResources_AuditAddressesAreScrubbed(t *testing.T) {
+	uri := "https://files.example.com/doc.pdf?X-Amz-Signature=abcdef0123456789abcdef&sig=deadbeefcafebabe1234"
+	got := auditResourceURI(uri)
+	assert.NotContains(t, got, "abcdef0123456789abcdef")
+	assert.NotContains(t, got, "deadbeefcafebabe1234")
+	addr := auditResourceAddress("mcpproxy://upstream/alpha/" + uri)
+	assert.NotContains(t, addr, "deadbeefcafebabe1234")
+	assert.True(t, strings.HasPrefix(addr, "mcpproxy://upstream/alpha/"))
+}
+
+// Spec 139 FR-017: a server that once served skills (it has skill records)
+// stays out after it stops announcing the extension, so a file it offered in
+// an unapproved skill does not become a plain resource.
+func TestResources_ServerThatServedSkillsStaysOut(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha", "beta")
+	require.NoError(t, env.rt.StorageManager().SaveSkillApproval(&storage.SkillApprovalRecord{
+		ServerName: "alpha", SkillURI: "skill://demo/SKILL.md", SkillPath: "demo",
+	}))
+	env.proxy.RefreshResources()
+	ctx := adminCtx()
+	for _, u := range listedURIs(t, resRPC(t, env.proxy.server, ctx, "resources/list", `{}`)) {
+		assert.False(t, strings.HasPrefix(u, "mcpproxy://upstream/alpha/"), u)
+	}
+	require.NotNil(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/alpha/file:///alpha.md"))["error"])
+	assert.Zero(t, env.upstreams["alpha"].reads.Load())
+	_, text := readText(t, resRPC(t, env.proxy.server, ctx, "resources/read", readParams("mcpproxy://upstream/beta/file:///beta.md")))
+	assert.Equal(t, "beta:file:///beta.md", text)
 }

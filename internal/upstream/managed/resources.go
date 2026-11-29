@@ -12,49 +12,60 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 )
 
-// ListResources returns the upstream server's resources (Spec 139) and
-// whether the listing reached the server's last page. A server that offers
-// no resources (no capability, opted out, announcing skills) is not asked at
-// all, so a refresh never starts session recovery on it.
-func (mc *Client) ListResources(ctx context.Context) ([]mcp.Resource, bool, error) {
-	if !mc.IsConnected() {
-		return nil, false, fmt.Errorf("client not connected (state: %s)", mc.StateManager.GetState().String())
-	}
-	if !mc.SupportsResources() {
-		return nil, true, nil
-	}
-	var out []mcp.Resource
-	complete := false
-	err := mc.withSession(ctx, string(mcp.MethodResourcesList), func() (e error) {
-		out, complete, e = mc.coreClient.ListResources(ctx)
-		return e
-	})
-	if err != nil {
-		mc.logger.Warn("Failed to list resources", zap.String("server", mc.GetConfig().Name), zap.Error(err))
-		return nil, false, err
-	}
-	return out, complete, nil
+// ListResources returns the upstream server's resources (Spec 139) and how
+// they were listed. A server that offers no resources (no capability, opted
+// out, announcing skills) is not asked at all, so a refresh never starts
+// session recovery on it. The send checks the context carries run before
+// session recovery starts and before every page. Listing.Session names the
+// connection and session the listing was read from (StampedListing).
+func (mc *Client) ListResources(ctx context.Context) ([]mcp.Resource, StampedListing, error) {
+	return listStamped(ctx, mc, string(mcp.MethodResourcesList), "resources", mc.coreClient.ListResources)
 }
 
 // ListResourceTemplates returns the upstream server's resource templates.
-func (mc *Client) ListResourceTemplates(ctx context.Context) ([]mcp.ResourceTemplate, bool, error) {
+func (mc *Client) ListResourceTemplates(ctx context.Context) ([]mcp.ResourceTemplate, StampedListing, error) {
+	return listStamped(ctx, mc, string(mcp.MethodResourcesTemplatesList), "resource templates", mc.coreClient.ListResourceTemplates)
+}
+
+// StampedListing is core.ResourceListing plus the connection epoch it was
+// read on. Two listings with equal stamps come from one session of one
+// connection.
+type StampedListing struct {
+	Complete bool
+	Epoch    int64
+	Session  uint64
+}
+
+func listStamped[T any](ctx context.Context, mc *Client, method, what string,
+	list func(context.Context) ([]T, core.ResourceListing, error),
+) ([]T, StampedListing, error) {
 	if !mc.IsConnected() {
-		return nil, false, fmt.Errorf("client not connected (state: %s)", mc.StateManager.GetState().String())
+		return nil, StampedListing{}, fmt.Errorf("client not connected (state: %s)", mc.StateManager.GetState().String())
 	}
+	epoch := mc.connectionEpoch.Load()
 	if !mc.SupportsResources() {
-		return nil, true, nil
+		return nil, StampedListing{Complete: true, Epoch: epoch, Session: mc.coreClient.SessionGeneration()}, nil
 	}
-	var out []mcp.ResourceTemplate
-	complete := false
-	err := mc.withSession(ctx, string(mcp.MethodResourcesTemplatesList), func() (e error) {
-		out, complete, e = mc.coreClient.ListResourceTemplates(ctx)
+	if err := core.RunResourceSendCheck(ctx); err != nil {
+		return nil, StampedListing{}, err
+	}
+	var out []T
+	var listing core.ResourceListing
+	err := mc.withSession(ctx, method, func() (e error) {
+		out, listing, e = list(ctx)
 		return e
 	})
 	if err != nil {
-		mc.logger.Warn("Failed to list resource templates", zap.String("server", mc.GetConfig().Name), zap.Error(err))
-		return nil, false, err
+		mc.logger.Warn("Failed to list "+what, zap.String("server", mc.GetConfig().Name), zap.Error(err))
+		return nil, StampedListing{}, err
 	}
-	return out, complete, nil
+	stamp := StampedListing{Complete: listing.Complete, Epoch: epoch, Session: listing.Session}
+	// A reconnect while the listing ran: the items may come from either
+	// connection, so the listing is not whole for any one of them.
+	if mc.connectionEpoch.Load() != epoch {
+		stamp.Complete = false
+	}
+	return out, stamp, nil
 }
 
 // SupportsResources reports whether the connected server offers resources.
@@ -68,7 +79,7 @@ func (mc *Client) SupportsResources() bool {
 // session included, so nothing reaches a session the proxy has not admitted.
 func (mc *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResourceResult, error) {
 	if !mc.IsConnected() {
-		return nil, fmt.Errorf("client not connected (state: %s)", mc.StateManager.GetState().String())
+		return nil, fmt.Errorf("%w: client not connected (state: %s)", core.ErrResourceReadRefused, mc.StateManager.GetState().String())
 	}
 	if !mc.SupportsResources() {
 		return nil, fmt.Errorf("%w: server offers no resources", core.ErrResourceReadRefused)
@@ -76,6 +87,7 @@ func (mc *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResour
 	if err := core.RunResourceSendCheck(ctx); err != nil {
 		return nil, err
 	}
+	ctx, sent := core.WithResourceSentRecorder(ctx)
 	epoch := mc.connectionEpoch.Load()
 	var res *mcp.ReadResourceResult
 	err := mc.withSession(ctx, string(mcp.MethodResourcesRead), func() (e error) {
@@ -83,6 +95,15 @@ func (mc *Client) ReadResource(ctx context.Context, uri string) (*mcp.ReadResour
 		return e
 	})
 	if err != nil {
+		// Nothing reached the upstream (recovery failed before any send, or
+		// every attempt was refused at its send boundary): the error says
+		// nothing about the connection the read would have used.
+		if !sent() {
+			if !errors.Is(err, core.ErrResourceReadRefused) {
+				err = fmt.Errorf("%w: %w", core.ErrResourceReadRefused, err)
+			}
+			return nil, err
+		}
 		mc.classifyResourceReadError(ctx, err, epoch)
 		mc.logger.Warn("ReadResource failed", zap.String("server", mc.GetConfig().Name), zap.Error(err))
 		return nil, err
@@ -108,4 +129,12 @@ func (mc *Client) classifyResourceReadError(ctx context.Context, err error, epoc
 	default:
 		mc.setErrorIfCurrentConnection(err, epoch)
 	}
+}
+
+// SessionGeneration is the core client's session generation (0 without one).
+func (mc *Client) SessionGeneration() uint64 {
+	if mc.coreClient == nil {
+		return 0
+	}
+	return mc.coreClient.SessionGeneration()
 }
