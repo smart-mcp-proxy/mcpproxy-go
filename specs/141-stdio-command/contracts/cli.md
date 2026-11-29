@@ -44,7 +44,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 |---|---|---|
 | the core selected an unsupported protocol version (exit 1) | -32603 | `mcpproxy stdio: the core selected an unsupported protocol version` |
 | scoped credential, `initialize` answer without `X-MCPProxy-Instance` (exit 1) | -32603 | `mcpproxy stdio: this MCPProxy cannot enforce a scoped credential; upgrade it` |
-| server request with a progress token over 1 KiB (sent to the core) | -32602 | `progress token too large` |
+| server request with a progress token over 1 KiB (sent to the core) | -32602 | `mcpproxy stdio: progress token too large` |
 | client request id starting with `mcpproxy-stdio-` | -32600 | `mcpproxy stdio: request ids starting with mcpproxy-stdio- are reserved` |
 | no core within `--wait` | -32603 | `MCPProxy is not running (waited <d>). Open the MCPProxy app or run 'mcpproxy serve'.` |
 | status-only 3xx/4xx (not 404/408) from a trusted core, or a non-2xx to the first `initialize` without a matching JSON-RPC error (a matching error is relayed, then exit 1) | -32603 | `MCPProxy refused the request (HTTP <status>): <core text, ≤1 KiB; `(refusal text withheld)` when it contains the credential or a backslash>` |
