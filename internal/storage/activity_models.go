@@ -68,6 +68,11 @@ const (
 	// the prompt name, Arguments are the prompt arguments (scanned for sensitive
 	// data like tool args), RequestID is the correlation handle.
 	ActivityTypePromptGet ActivityType = "prompt_get"
+	// ActivityTypeResourceRead represents an upstream resources/read made
+	// through mcpproxy's aggregated resources (Spec 139). ServerName is the
+	// upstream server; Metadata carries uri (original), proxied_uri,
+	// content_bytes, content_count and mime_types. Not a work-session attempt.
+	ActivityTypeResourceRead ActivityType = "resource_read"
 	// ActivityTypeProfileChange represents a Profiles v3 change: a client
 	// binding, credential rotation or forget (Spec 108, FR-030). Metadata:
 	// actor_kind, actor_name, surface, change, profile, previous_profile,
@@ -105,6 +110,7 @@ var ValidActivityTypes = []string{
 	string(ActivityTypeCredentialBroker),
 	string(ActivityTypePreflight),
 	string(ActivityTypePromptGet),
+	string(ActivityTypeResourceRead),
 	string(ActivityTypeProfileChange),
 	string(ActivityTypeUpstreamEvent),
 	string(ActivityTypeClientRequest),

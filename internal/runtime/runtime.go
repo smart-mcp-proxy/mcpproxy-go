@@ -779,6 +779,11 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Logger:   logger,
 	})
 
+	// Spec 139 FR-017: wired before any server can connect, so every
+	// handshake that announces skills is recorded before it is published,
+	// whatever the skills switch.
+	upstreamManager.SetSkillsAnnouncedHook(rt.markSkillsAnnounced)
+
 	// Spec 115: one issuance and revocation path for client credentials and
 	// agent tokens (MCP, REST, CLI). Same mutex as the clients service.
 	rt.credentialsService = NewCredentialsService(CredentialsServiceDeps{
@@ -3319,6 +3324,9 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		if serverStatus.Config != nil && serverStatus.Config.ExposePrompts != nil {
 			serverMap["expose_prompts"] = *serverStatus.Config.ExposePrompts
 		}
+		if serverStatus.Config != nil && serverStatus.Config.ExposeResources != nil {
+			serverMap["expose_resources"] = *serverStatus.Config.ExposeResources
+		}
 		if serverStatus.Config != nil && serverStatus.Config.ExposeSkills != nil {
 			serverMap["expose_skills"] = *serverStatus.Config.ExposeSkills
 		}
@@ -3669,6 +3677,9 @@ func (r *Runtime) getAllServersLegacy() ([]map[string]interface{}, error) {
 		// path. Tri-state *bool — only emit when set.
 		if srv.ExposePrompts != nil {
 			serverInfo["expose_prompts"] = *srv.ExposePrompts
+		}
+		if srv.ExposeResources != nil {
+			serverInfo["expose_resources"] = *srv.ExposeResources
 		}
 		if srv.ExposeSkills != nil {
 			serverInfo["expose_skills"] = *srv.ExposeSkills

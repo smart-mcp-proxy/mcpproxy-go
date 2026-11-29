@@ -1026,6 +1026,8 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 				s.mcpProxy.RefreshDirectModeTools()
 				s.mcpProxy.RefreshCodeExecModeTools()
 				s.mcpProxy.RefreshPrompts()
+				// Spec 139: rebuild the aggregated upstream resources.
+				s.mcpProxy.RequestResourcesRefresh()
 				// retrieve_tools' description names the reachable servers;
 				// re-list clients when that set changes.
 				s.mcpProxy.NotifyUpstreamInventoryChanged()
@@ -1053,6 +1055,8 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 			// prompts in its own case; config.reloaded fires for a config-only edit.)
 			if s.mcpProxy != nil {
 				s.mcpProxy.RefreshPrompts()
+				// Spec 139: aggregate_upstream_resources is hot-reloadable.
+				s.mcpProxy.RequestResourcesRefresh()
 				// UX audit F16: enable_code_execution is hot-reloadable. The
 				// routing-mode tool surfaces build their code_execution entry
 				// (live tool or "disabled" stub) from the live config snapshot,
@@ -1076,6 +1080,12 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 				// advertise_upstream_servers is hot-reloadable: re-list
 				// retrieve_tools clients when it flips (guarded on change).
 				s.mcpProxy.NotifyUpstreamInventoryChanged()
+			}
+		case runtime.EventTypeUpstreamResourcesChanged:
+			// Spec 139: a session re-initialized in place; the aggregated
+			// resources listed on the old session are rebuilt.
+			if s.mcpProxy != nil {
+				s.mcpProxy.RequestResourcesRefresh()
 			}
 		case runtime.EventTypeUpstreamPromptsChanged:
 			// F13: an upstream added/removed a prompt at runtime (debounced
@@ -2527,6 +2537,9 @@ func applyServerUpdates(existing, updates *config.ServerConfig) {
 	// existing server; nil means "leave unchanged".
 	if updates.ExposePrompts != nil {
 		existing.ExposePrompts = updates.ExposePrompts
+	}
+	if updates.ExposeResources != nil {
+		existing.ExposeResources = updates.ExposeResources
 	}
 	if updates.ExposeSkills != nil {
 		existing.ExposeSkills = updates.ExposeSkills

@@ -327,6 +327,9 @@ type UpstreamRecord struct {
 	// ExposeSkills is the per-server override for reading the server's skills
 	// (Spec 125): nil follows enable_skills, false excludes the server.
 	ExposeSkills *bool `json:"expose_skills,omitempty"`
+	// ExposeResources is the per-server override for aggregating upstream
+	// resources (Spec 139): nil follows the capability, false excludes.
+	ExposeResources *bool `json:"expose_resources,omitempty"`
 	// ClientFeatures lists which of the calling client's elicitation, sampling
 	// and roots this server may use (#1964).
 	ClientFeatures []string `json:"client_features,omitempty"`

@@ -25,6 +25,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secureenv"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/skills"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 	proxytransport "github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
@@ -50,6 +51,9 @@ type Client struct {
 	// connection was created even after a config hot-reload. Updated via
 	// SetExposePrompts, mirroring managed.Client's cfg pointer swap.
 	exposePrompts atomic.Pointer[bool]
+	// exposeResources mirrors config.ExposeResources (Spec 139), pushed with
+	// SetExposeResources like exposePrompts.
+	exposeResources atomic.Pointer[bool]
 	// exposeSkills is the live per-server expose_skills value (Spec 125),
 	// pushed with SetExposeSkills like exposePrompts.
 	exposeSkills atomic.Pointer[bool]
@@ -109,6 +113,11 @@ type Client struct {
 	sessionGate sessionGate
 	// sessionGen counts session re-initializes (see SessionGeneration).
 	sessionGen atomic.Uint64
+	// capsUnknown is set when a session re-initialize failed or was refused
+	// after it had already changed the session: serverInfo then describes a
+	// session that no longer exists, so resource requests are refused until
+	// a connect or re-initialize publishes the current capabilities.
+	capsUnknown atomic.Bool
 
 	// retryAfter collects the `Retry-After` hints this upstream's HTTP/SSE
 	// responses carry. mcp-go flattens a 429 into an error string long before
@@ -210,6 +219,24 @@ type Client struct {
 
 	// Notification callback for prompts/list_changed (F13)
 	onPromptsChanged func(serverName string)
+	// onSessionReinitialized runs after a session re-initialize succeeded on
+	// the current connection (Spec 139: the resource inventory is rebuilt for
+	// the new session).
+	onSessionReinitialized func(serverName string)
+	// onSkillsAnnounced records, synchronously and before the handshake that
+	// announced the skills extension is published, that this server served
+	// skills (Spec 139 FR-017). It must not call back into this client: on
+	// connect it runs with c.mu held.
+	onSkillsAnnounced func(serverName string) error
+	// skillsSeen latches, for this client's lifetime, that some handshake
+	// announced the skills extension: the server's plain resources stay out
+	// even if a later session drops the extension, whatever the persisted
+	// marker says.
+	skillsSeen atomic.Bool
+	// skillsUndurable is set while a handshake announced skills but the
+	// marker could not be written: every later handshake retries the write,
+	// whatever it announces, and fails until it succeeds.
+	skillsUndurable atomic.Bool
 
 	// gate is the instance's retirement barrier (Spec 116 PR4, FR-022). It is
 	// created with the client and shared by every transport, OAuth helper and
@@ -325,6 +352,7 @@ func NewClientWithOptions(id string, serverConfig *config.ServerConfig, logger *
 		),
 	}
 	c.exposePrompts.Store(resolvedServerConfig.ExposePrompts)
+	c.exposeResources.Store(resolvedServerConfig.ExposeResources)
 	c.exposeSkills.Store(resolvedServerConfig.ExposeSkills)
 	c.retryAfter.Store(proxytransport.NewRetryAfterRecorder())
 	g := dialgate.New()
@@ -1238,6 +1266,12 @@ func (c *Client) GetConfig() *config.ServerConfig {
 	return c.config
 }
 
+// SetExposeResources updates the ExposeResources override (Spec 139) without
+// a reconnect, like SetExposePrompts.
+func (c *Client) SetExposeResources(exposeResources *bool) {
+	c.exposeResources.Store(exposeResources)
+}
+
 // SetExposePrompts updates the ExposePrompts override without requiring a
 // reconnect (PR #973 review, P2). Call this whenever the owning
 // managed.Client's config is refreshed so a hot-reloaded expose_prompts
@@ -1262,6 +1296,49 @@ func (c *Client) SetOnPromptsChangedCallback(callback func(serverName string)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onPromptsChanged = callback
+}
+
+// SetOnSessionReinitializedCallback sets the callback invoked after a session
+// re-initialize succeeded on the current connection.
+func (c *Client) SetOnSessionReinitializedCallback(callback func(serverName string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onSessionReinitialized = callback
+}
+
+// SetOnSkillsAnnouncedHook sets the hook run synchronously on every
+// handshake that announces the skills extension (Spec 139 FR-017).
+func (c *Client) SetOnSkillsAnnouncedHook(hook func(serverName string) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onSkillsAnnounced = hook
+}
+
+// latchSkillsAnnounced records a handshake whose answer announced the skills
+// extension, before that answer is published: the in-memory latch first, then
+// the hook (the persisted marker). A failed hook fails the handshake: the
+// session is not published until the history is durable, so a restart can
+// never forget it (the next connect retries the write).
+func (c *Client) latchSkillsAnnounced(info *mcp.InitializeResult, hook func(string) error) error {
+	announced := false
+	if info != nil {
+		_, announced = info.Capabilities.Extensions[skills.ExtensionKey]
+	}
+	if !announced && !c.skillsUndurable.Load() {
+		return nil
+	}
+	c.skillsSeen.Store(true)
+	if hook == nil {
+		return nil
+	}
+	if err := hook(c.config.Name); err != nil {
+		c.skillsUndurable.Store(true)
+		c.logger.Error("could not record that the server announced skills; the handshake is refused until it can be",
+			zap.String("server", c.config.Name), zap.Error(err))
+		return fmt.Errorf("recording that the server announced skills: %w", err)
+	}
+	c.skillsUndurable.Store(false)
+	return nil
 }
 
 // Helper methods

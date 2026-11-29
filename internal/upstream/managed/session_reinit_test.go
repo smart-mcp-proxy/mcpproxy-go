@@ -19,6 +19,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 )
 
 // sessUpstream is a legacy-era Streamable HTTP upstream with real session
@@ -584,4 +585,26 @@ func TestSessionReinit_StaleListingDoesNotReplaceVerifiedBaseline(t *testing.T) 
 	require.True(t, ok)
 	assert.Equal(t, newID.hash, got.hash, "the verified baseline must survive the stale listing")
 	assert.True(t, mc.sessionVerified(gen1))
+}
+
+// Spec 139: a resource request whose admission was revoked while its first
+// attempt was in flight starts no recovery: the upstream gets no initialize.
+func TestSessionReinit_RevokedResourceRequestStartsNoRecovery(t *testing.T) {
+	mc, up := newSessionClient(t)
+	up.forget()
+	revoked := false
+	ctx := core.WithResourceSendCheck(tctx(t), func() error {
+		if revoked {
+			return errors.New("quarantined")
+		}
+		return nil
+	})
+	err := mc.withSession(ctx, "resources/read", func() error {
+		revoked = true // revoked while the request was in flight
+		return mc.coreClient.Ping(ctx)
+	})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, core.ErrResourceReadRefused)
+	inits, _, _ := up.snapshot()
+	assert.Equal(t, 1, inits, "no re-initialize was sent")
 }

@@ -2305,6 +2305,10 @@ type AddServerRequest struct {
 	// a nil pointer means "leave unchanged" on PATCH (and "inherit the default
 	// aggregate behavior" on create); a present value (including false) is applied.
 	ExposePrompts *bool `json:"expose_prompts,omitempty"`
+	// ExposeResources is the per-server override for resource aggregation
+	// (Spec 139). Tri-state *bool: nil = leave unchanged on PATCH / inherit on
+	// create; a present value (including false) is applied.
+	ExposeResources *bool `json:"expose_resources,omitempty"`
 	// ExposeSkills is the per-server skills override (MCP skills extension).
 	// Tri-state *bool mirroring config.ServerConfig.ExposeSkills: nil means
 	// "leave unchanged" on PATCH and "inherit" on create.
@@ -2697,6 +2701,9 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 	if req.ExposePrompts != nil {
 		serverConfig.ExposePrompts = req.ExposePrompts
 	}
+	if req.ExposeResources != nil {
+		serverConfig.ExposeResources = req.ExposeResources
+	}
 	if req.ExposeSkills != nil {
 		serverConfig.ExposeSkills = req.ExposeSkills
 	}
@@ -3010,6 +3017,13 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 		hasUpdates = true
 	} else if existingSrv != nil {
 		updates.ExposePrompts = existingSrv.ExposePrompts
+	}
+	// expose_resources (Spec 139): same tri-state preserve-the-existing-pointer rule.
+	if req.ExposeResources != nil {
+		updates.ExposeResources = req.ExposeResources
+		hasUpdates = true
+	} else if existingSrv != nil {
+		updates.ExposeResources = existingSrv.ExposeResources
 	}
 	// expose_skills: same tri-state preserve-the-existing-pointer rule.
 	if req.ExposeSkills != nil {
