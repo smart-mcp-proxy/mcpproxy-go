@@ -244,6 +244,13 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 			lost--
 		}
 	}
+	// A reconnect after a requested disconnect is no recovery either. Which
+	// hidden recoveries followed one is not kept, so the weight drops by the
+	// number of requested moves, but never to nothing: the last recovery is
+	// what leaves the server up when the record says so.
+	if restored > 1 {
+		restored = max(1, restored-t.FoldedRequested)
+	}
 	if recoveryLast {
 		add(UpstreamConnectionLost, "", restLost)
 		add(UpstreamConnectionRestored, "", restored)

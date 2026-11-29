@@ -75,6 +75,31 @@ func TestTransitionEvents_FoldedRequestedDisconnectsAreNotReplayed(t *testing.T)
 	assert.Equal(t, 1, lost, "only the real hidden loss is replayed")
 }
 
+// Review round 2: two requested disconnect/reconnect cycles and one real
+// loss and recovery, folded. The reconnects after the requested disconnects
+// are not counted as recoveries.
+func TestTransitionEvents_FoldedReconnectsAfterRequestedDisconnectsAreNotRecoveries(t *testing.T) {
+	svc, store := eventService(t)
+	for _, ev := range transitionEvents("srv", "http", types.Transition{
+		From: types.StateReady, To: types.StateReady, At: evBase, Folded: 6,
+		FoldedLost: 3, FoldedRestored: 3, Requested: false, FoldedRequested: 2,
+	}) {
+		svc.RecordUpstreamEvent(ev)
+	}
+	total := map[string]int{}
+	for _, r := range upstreamEventRows(t, store, "srv") {
+		kind, _ := r.Metadata[UpstreamEventMetaKind].(string)
+		switch n := r.Metadata[UpstreamEventMetaCount].(type) {
+		case int:
+			total[kind] += n
+		case float64:
+			total[kind] += int(n)
+		}
+	}
+	assert.Equal(t, 1, total[string(UpstreamConnectionLost)])
+	assert.Equal(t, 1, total[string(UpstreamConnectionRestored)])
+}
+
 // Review round 1: connect, requested disconnect, reconnect, real loss, all
 // folded into one record that shows no move out of Ready. The replay must end
 // with the server down, so the genuine recovery after it is recorded.

@@ -2770,8 +2770,8 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 		var err error
 		// The replacement disconnects this instance. Its connection is
 		// already broken, so that disconnect is a lost connection in the
-		// activity log, not one MCPProxy closed on purpose. Cleared below
-		// when the instance was not replaced.
+		// activity log, not one MCPProxy closed on purpose. The next
+		// Disconnect of this instance consumes the mark.
 		if brokenWhileConnected {
 			client.MarkConnectionBroken(true)
 		}
@@ -2791,11 +2791,10 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 				break
 			}
 		}
-		if fresh == nil {
-			// Not replaced: a later Disconnect of this instance is whatever
-			// it is then, not this broken connection.
-			client.MarkConnectionBroken(false)
-		}
+		// The mark is not cleared when this call did not replace the
+		// instance: another replacement may be disconnecting it right now,
+		// and whoever disconnects it later still closes the connection
+		// found broken here (review round 2).
 		if errors.Is(err, ErrStaleGeneration) || cfg == nil || !cfg.Enabled {
 			result.AttemptedServers--
 			result.SkippedServers[id] = "replaced or removed since the reconnect started"
