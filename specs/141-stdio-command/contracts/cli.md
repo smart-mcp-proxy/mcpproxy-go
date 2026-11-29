@@ -18,6 +18,8 @@ Credential (optional; at most one of --key / --key-file):
 
 Connection:
       --wait <duration>     how long to wait for a core (default 15s; 0 = one sweep of the candidates)
+      --tcp-fallback        also try the config's loopback listen address (unauthenticated; only with
+                            enable_socket:false or the packaged service; carries no credential)
 
 Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), --system. Refused (exit 4) and hidden: --log-to-file, --log-dir, --output/-o, --json
 ```
@@ -25,7 +27,7 @@ Inherited: --config, --data-dir, --log-level (default warn; logs go to stderr), 
 | Exit code | Meaning |
 |---|---|
 | 0 | stdin closed or SIGINT/SIGTERM; session ended |
-| 1 | no core within `--wait`; core refused `initialize` (401/403/404/…, or a JSON-RPC error) or answered it without a valid initialize result, or refused `notifications/initialized`; handshake timeout; connection lost beyond recovery (incl. a session whose profile cannot be restored on a trusted core); no core found because the only TCP `listen` is not loopback (not discovered, FR-008 message points to `--url`); message over 32 MiB; stdout write error |
+| 1 | no core within `--wait`; core refused `initialize` (401/403/404/…, or a JSON-RPC error) or answered it without a valid initialize result, or refused `notifications/initialized`; handshake timeout; connection lost beyond recovery (incl. a session with a recorded profile when no trusted core is available to restore it); no core found because the only TCP `listen` is not loopback (not discovered, FR-008 message points to `--url`); message over 32 MiB; stdout write error |
 | 4 | invalid flag combination, unreadable/empty `--key-file`, `mcp_oat_` credential, with discovery a credential that is not `mcp_agt_…` / `mcp_cli_…`, a `--url` (or http(s) tray endpoint) with userinfo / `apikey` or containing the credential, a `--server` / `--profile` containing the credential, a data dir without its own config while a legacy config exists, a config `data_dir` reference without `--data-dir` / `MCPPROXY_DATA_DIR`, a credential over `http` to a non-loopback host, an explicitly selected config that cannot be read or parsed, a credential shorter than 16 characters / with whitespace, control characters, `"` or `\` / made only of digits / occurring in the bridge's fixed protocol text, a `--server` name containing `/`, a flag that cannot be parsed |
 | 130 / 143 | second SIGINT / SIGTERM during shutdown |
 
