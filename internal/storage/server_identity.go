@@ -159,8 +159,10 @@ func extractServerAttributes(server *config.ServerConfig) ServerAttributes {
 		}
 	}
 
-	// Convert OAuth config if present
-	if server.OAuth != nil {
+	// Convert OAuth config if present. A block that only sets
+	// skip_issuer_validation is request policy, not identity (Spec 135
+	// FR-015): adding it must not split the server's stored history.
+	if server.OAuth != nil && !config.OAuthBlockOnlySkipsIssuerValidation(server.OAuth) {
 		attrs.OAuth = &OAuthAttributes{
 			ClientID:     server.OAuth.ClientID,
 			ClientSecret: server.OAuth.ClientSecret,
