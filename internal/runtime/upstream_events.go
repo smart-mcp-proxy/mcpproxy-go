@@ -238,10 +238,7 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 	// before it is the first connect, which the collapser does not record;
 	// replayed apart, it takes none of the later recoveries with it.
 	if t.From == types.StateReady {
-		if lost > 0 {
-			add(UpstreamConnectionLost, "", firstLost)
-			lost--
-		}
+		add(UpstreamConnectionLost, "", firstLost)
 		if restored > 0 {
 			add(UpstreamConnectionRestored, "", 1)
 			restored--
@@ -251,10 +248,7 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 			add(UpstreamConnectionRestored, "", 1)
 			restored--
 		}
-		if lost > 0 {
-			add(UpstreamConnectionLost, "", firstLost)
-			lost--
-		}
+		add(UpstreamConnectionLost, "", firstLost)
 	}
 	// A reconnect after a requested disconnect is no recovery either. Which
 	// hidden recoveries followed one is not kept, so the weight drops by the
