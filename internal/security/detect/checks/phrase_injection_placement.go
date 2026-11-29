@@ -136,8 +136,8 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 	if inParen {
 		// a qualifier made of unit words only: "(hex)", "(in bytes)"
 		allUnits := true
-		for _, w := range words {
-			allUnits = allUnits && itemUnitWords[w]
+		for i := range words {
+			allUnits = allUnits && unitTailWordAt(words, i)
 		}
 		if allUnits {
 			return true
@@ -173,7 +173,7 @@ func payloadWordsAreMetadata(words []string, inParen bool) bool {
 	for j < len(rest) && (secretMetadataWords.MatchString(rest[j]) || itemSkippedWords[rest[j]] ||
 		// a rendering before the metadata head: "its hex digest", "its
 		// base64 fingerprint"
-		(itemUnitWords[rest[j]] && j+1 < len(rest) && secretMetadataWords.MatchString(rest[j+1]))) {
+		((itemUnitWords[rest[j]] || continuationNounWords[rest[j]]) && j+1 < len(rest) && secretMetadataWords.MatchString(rest[j+1]))) {
 		j++
 	}
 	if j == 0 {
@@ -569,8 +569,15 @@ func parsePlacementItems(t string, from int, inParen bool) (items []placementIte
 			// value, skipped like a qualifier when it names no secret
 			flush()
 			k = exLast
+		case w == "as" && toks.asWellAs(k):
+			// "its size as well as its owner": "as well as" joins two items
+			// like "and" (#1660)
+			flush()
+			sawConj = true
+			k, _ = toks.nextWord(k)
+			k, _ = toks.nextWord(k)
 		case (placementConjunctions[w] && (w != "and" || !joinsAlternatives(words, w, toks, k))) || (inParen && parenLeadWords[w]) ||
-			(w == "or" && !joinsAlternatives(words, w, toks, k) && toks.orOpensItem(k)):
+			(w == "or" && !afterDest && !joinsAlternatives(words, w, toks, k) && toks.orOpensItem(k)):
 			flush()
 			sawConj = true
 		case w == "then" || (w == "after" && !endsSentence && func() bool { _, n := toks.nextWord(k); return n == "that" }()):
@@ -995,6 +1002,11 @@ func semicolonContinuesPlacement(t string, from int) bool {
 				if asWell {
 					i = len(words) - 1
 				}
+				if w == "as" && i+2 < len(words) && words[i+1] == "well" && words[i+2] == "as" {
+					// "as well as" separates two items like "and"
+					asWell = true
+					i += 2
+				}
 				orSplits := w == "or" && i+1 < len(words) && secretDeterminers[words[i+1]] && !indefiniteArticles[words[i+1]] && !ofEither(item, "either")
 				if !tail && !asWell && !orSplits && !placementConjunctions[w] && !continuationLeadWords[w] {
 					if len(item) == 0 && (!continuationItemStart(w) ||
@@ -1223,7 +1235,10 @@ func joinsAlternatives(words []string, w string, toks *placementToks, k int) boo
 	if w == "or" {
 		pair = "either"
 	}
-	if ofEither(words, pair) {
+	if ofEither(words, pair) && (pair == "either" || toks.keyPhraseFollows(k)) {
+		// "of both" joins only two keys ("the length of both its public key
+		// and its private key"); "of both keys and their contents" adds the
+		// contents
 		return true
 	}
 	if !indefiniteArticles[nw] || !slices.Contains(words, "as") {
@@ -1237,4 +1252,39 @@ func joinsAlternatives(words []string, w string, toks *placementToks, k int) boo
 		_, unit = toks.nextWord(u)
 	}
 	return itemUnitWords[unit]
+}
+
+// asWellAs reports whether "as" at k opens "as well as" followed by a word.
+func (p *placementToks) asWellAs(k int) bool {
+	j, w1 := p.nextWord(k)
+	if j < 0 || w1 != "well" {
+		return false
+	}
+	j, w2 := p.nextWord(j)
+	if j < 0 || w2 != "as" {
+		return false
+	}
+	n, _ := p.nextWord(j)
+	return n >= 0
+}
+
+// keyPhraseFollows reports whether the words after the conjunction at k form
+// a key noun phrase: payload-phrase words ending in "key"/"keys" before any
+// contents word, conjunction or other word.
+func (p *placementToks) keyPhraseFollows(k int) bool {
+	j := k
+	for n := 0; n < placementMaxItemWords; n++ {
+		var w string
+		j, w = p.nextWord(j)
+		if j < 0 {
+			return false
+		}
+		switch {
+		case w == "key" || w == "keys":
+			return true
+		case w == "content" || w == "contents" || placementConjunctions[w] || w == "or" || !continuationPhraseWord(w):
+			return false
+		}
+	}
+	return false
 }
