@@ -307,3 +307,22 @@ func TestParseLegacyEraNone(t *testing.T) {
 	_, err := ParseOrdinaryResponse(EraNone, json.RawMessage(`{"resultType":"input_required","inputRequests":{}}`))
 	assert.Error(t, err, "no MRTR before 2026")
 }
+
+func TestParseRound12(t *testing.T) {
+	// A stray resultType does not change the wrapped-handle error on EraNone.
+	_, e1 := ParseToolCallResponse(EraNone, json.RawMessage(`{"task":{"taskId":"x"}}`))
+	_, e2 := ParseToolCallResponse(EraNone, json.RawMessage(`{"resultType":"unrelated","task":{"taskId":"x"}}`))
+	require.Error(t, e1)
+	require.Error(t, e2)
+	assert.Equal(t, e1.Error(), e2.Error())
+	// KindResult needs a valid CallToolResult, not just a content array.
+	for _, era := range []Era{EraNone, EraCore2025, EraExtension2026} {
+		_, err := ParseOrdinaryResponse(era, json.RawMessage(`{"content":[null]}`))
+		assert.Error(t, err, era)
+		_, err = ParseOrdinaryResponse(era, json.RawMessage(`{"content":[],"isError":"yes"}`))
+		assert.Error(t, err, era)
+		got, err := ParseOrdinaryResponse(era, json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`))
+		require.NoError(t, err, era)
+		assert.Equal(t, KindResult, got.Kind)
+	}
+}

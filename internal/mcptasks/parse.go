@@ -78,6 +78,10 @@ func classify(era Era, raw json.RawMessage, probeBoth bool) (ToolCallResponse, e
 	inner, hasTask := f["task"]
 	wrappedClaim := hasTask && !isNull(inner)
 	content := isJSONArray(f["content"])
+	// An ordinary result must have the full CallToolResult shape; a content
+	// array alone only marks the response as result-shaped for the handle
+	// rules above.
+	validResult := isCallToolResult(raw)
 
 	flat := func() (ToolCallResponse, error) { return decodeHandle(EraExtension2026, raw) }
 	wrapped := func() (ToolCallResponse, error) { return decodeWrapped(raw, inner) }
@@ -101,7 +105,7 @@ func classify(era Era, raw json.RawMessage, probeBoth bool) (ToolCallResponse, e
 		case rtMeaningful && rt == ResultTypeTask:
 			// resultType "task" claims a task off the 2025 era, content or not.
 			return ToolCallResponse{}, ferr
-		case era == EraNone && wrappedClaim && !content && (!hasRT || rt == ResultTypeComplete):
+		case era == EraNone && wrappedClaim && !content:
 			return ToolCallResponse{}, werr
 		}
 	} else {
@@ -132,7 +136,7 @@ func classify(era Era, raw json.RawMessage, probeBoth bool) (ToolCallResponse, e
 		}
 		return ToolCallResponse{Kind: KindOther, ResultType: rt}, nil
 	}
-	if content {
+	if validResult {
 		return ToolCallResponse{Kind: KindResult}, nil
 	}
 	return ToolCallResponse{}, errors.New("mcptasks: tools/call result is neither a task handle nor a CallToolResult")

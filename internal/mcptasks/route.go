@@ -55,7 +55,10 @@ type RouteInput struct {
 	// Tool is the stored execution.taskSupport of the resolved target tool
 	// (for a call_tool_* wrapper, the tool it calls).
 	Tool ToolSupport
-	// Upstream is the upstream's declared task support on its connection.
+	// Upstream is the upstream's effective task support for this call: its
+	// declaration on the connection snapshot used for the send, with ToolCalls
+	// false when mcpproxy has no isolated authorization context for that
+	// upstream (Spec 138 D8). The caller computes it.
 	Upstream Support
 	// ForwardingAvailable: this build carries upstream tasks (Spec 138 PR-3).
 	ForwardingAvailable bool
