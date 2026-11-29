@@ -144,7 +144,12 @@ type Client struct {
 	toolDiscoveryCallback func(ctx context.Context, serverName string) error
 
 	// Prompts-changed callback for notifications/prompts/list_changed handling (F13)
-	promptsChangedCallback func(serverName string)
+	promptsChangedCallback       func(serverName string)
+	sessionReinitializedCallback func(serverName string)
+	// skillsAnnouncedHook is read without mc.mu: the core client runs it
+	// inside Connect with its own mutex held, and Disconnect takes mc.mu
+	// before the core mutex, so taking mc.mu there would invert the order.
+	skillsAnnouncedHook atomic.Pointer[func(serverName string) error]
 
 	// consecutiveHealthFailures counts back-to-back transient health-check
 	// failures. The state-machine only flips to Error once it reaches
@@ -506,6 +511,17 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 			return
 		}
 		callback(serverName)
+	})
+
+	coreClient.SetOnSkillsAnnouncedHook(mc.runSkillsAnnouncedHook)
+
+	coreClient.SetOnSessionReinitializedCallback(func(serverName string) {
+		mc.mu.RLock()
+		callback := mc.sessionReinitializedCallback
+		mc.mu.RUnlock()
+		if callback != nil {
+			callback(serverName)
+		}
 	})
 
 	return mc, nil
@@ -1033,6 +1049,7 @@ func (mc *Client) SetConfig(config *config.ServerConfig) {
 func (mc *Client) applyConfigSideEffects(config *config.ServerConfig) {
 	if mc.coreClient != nil && config != nil {
 		mc.coreClient.SetExposePrompts(config.ExposePrompts)
+		mc.coreClient.SetExposeResources(config.ExposeResources)
 		mc.coreClient.SetExposeSkills(config.ExposeSkills)
 	}
 	mc.warnForwardHeaders()
@@ -1211,6 +1228,31 @@ func (mc *Client) SetPromptsChangedCallback(callback func(serverName string)) {
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
 	mc.promptsChangedCallback = callback
+}
+
+// SetSessionReinitializedCallback sets the callback invoked after an in-place
+// session re-initialize succeeded (Spec 139).
+func (mc *Client) SetSessionReinitializedCallback(callback func(serverName string)) {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	mc.sessionReinitializedCallback = callback
+}
+
+// runSkillsAnnouncedHook is what the core client calls on a handshake that
+// announces skills. It must never take mc.mu (see skillsAnnouncedHook).
+func (mc *Client) runSkillsAnnouncedHook(serverName string) error {
+	hook := mc.skillsAnnouncedHook.Load()
+	if hook == nil || *hook == nil {
+		return nil
+	}
+	return (*hook)(serverName)
+}
+
+// SetSkillsAnnouncedHook sets the hook run synchronously on every handshake
+// that announces the skills extension (Spec 139 FR-017). It must not call
+// back into this client.
+func (mc *Client) SetSkillsAnnouncedHook(hook func(serverName string) error) {
+	mc.skillsAnnouncedHook.Store(&hook)
 }
 
 // SetClientRequestObserver installs the sink every request this upstream sends

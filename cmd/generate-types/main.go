@@ -357,6 +357,7 @@ export interface PreflightResponse {
   user_logged_out?: boolean; // True if user explicitly logged out (prevents auto-reconnection)
   health?: HealthStatus; // Unified health status calculated by the backend
   trust_mode?: string; // Per-server approval trust mode (spec 086): 'auto' | 'scan' | 'manual'; raw configured value, absent when unset (effective default: scan, spec 119)
+  expose_resources?: boolean; // Spec 139 per-server resource-aggregation override; absent = inherit, false = exclude this server's resources
   expose_skills?: boolean; // Per-server skills override (MCP skills extension); absent = inherit, false = exclude this server's skills
   client_features?: string[]; // Which of the calling client's features this server may use: 'elicitation' | 'sampling' | 'roots'; absent = none
   expose_prompts?: boolean; // F9 per-server prompt-aggregation override; absent = inherit default aggregation, false = exclude this server's prompts

@@ -1134,6 +1134,8 @@ export type ActivityType =
   /** Spec 074, server edition only. */
   | 'credential_broker'
   | 'prompt_get'
+  /** Spec 139: an aggregated upstream resources/read. */
+  | 'resource_read'
   /** Spec 108: a client binding, credential rotation or forget. */
   | 'profile_change'
   /** Spec 124: an upstream server's connection was lost or restored, its process exited, its OAuth refresh failed or it needs a new login. */

@@ -313,6 +313,12 @@ func (mc *Client) withSession(ctx context.Context, method string, fn func() erro
 	if err == nil || !ok || stale == "" || !errors.Is(err, transport.ErrSessionTerminated) {
 		return err
 	}
+	// A resource request's admission (Spec 139) is checked again before it
+	// starts a recovery: a server revoked while the first attempt was in
+	// flight is sent no initialize on its behalf.
+	if cerr := core.RunResourceSendCheck(ctx); cerr != nil {
+		return errors.Join(err, cerr)
+	}
 	if rerr := mc.reinitSession(ctx, stale, method); rerr != nil {
 		// Keep the original 404 (so the existing connection-error path still
 		// matches) and surface why recovery failed (e.g. an auth error).

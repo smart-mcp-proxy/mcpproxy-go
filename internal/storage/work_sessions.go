@@ -449,7 +449,8 @@ func (s *WorkSessionSummary) applyRow(r *ActivityRecord, role AttemptRole) {
 	// order) was written by an unknown caller: only rows from before Spec 124
 	// can do that, and the session then belongs to no credential.
 	requestRow := r.Type == ActivityTypeToolCall || r.Type == ActivityTypeInternalToolCall ||
-		r.Type == ActivityTypePolicyDecision || r.Type == ActivityTypePromptGet
+		r.Type == ActivityTypePolicyDecision || r.Type == ActivityTypePromptGet ||
+		r.Type == ActivityTypeResourceRead
 	nameOnlyRow := requestRow && rowName != "" && rowPrefix == "" && r.UserID == ""
 	if nameOnlyRow {
 		s.NameOnly = true

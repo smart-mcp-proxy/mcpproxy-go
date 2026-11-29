@@ -482,6 +482,13 @@ type Config struct {
 	// aggregation performed by RefreshPrompts. Hot-reloadable.
 	AggregateUpstreamPrompts bool `json:"aggregate_upstream_prompts" mapstructure:"aggregate-upstream-prompts"`
 
+	// AggregateUpstreamResources, when true, aggregates every eligible upstream
+	// server's MCP resources and resource templates into mcpproxy's own
+	// resources/list and resources/templates/list under
+	// "mcpproxy://upstream/<server>/<uri>" addresses, and proxies
+	// resources/read (Spec 139). OFF by default. Hot-reloadable.
+	AggregateUpstreamResources bool `json:"aggregate_upstream_resources" mapstructure:"aggregate-upstream-resources"`
+
 	// EnableSkills, when true, makes mcpproxy read the skills that upstream
 	// servers expose through the MCP skills extension and offer the approved
 	// ones to agents. ON by default (a config that omits the key has it on);
@@ -810,6 +817,12 @@ type ServerConfig struct {
 	// default-aggregate behavior (included if the server advertises
 	// Capabilities.Prompts); false excludes it regardless of capability.
 	ExposePrompts *bool `json:"expose_prompts,omitempty" mapstructure:"expose-prompts"`
+
+	// ExposeResources overrides whether this server's MCP resources and
+	// resource templates are aggregated when Config.AggregateUpstreamResources
+	// is on (Spec 139). nil (default) includes them when the server advertises
+	// Capabilities.Resources; false excludes the server.
+	ExposeResources *bool `json:"expose_resources,omitempty" mapstructure:"expose-resources"`
 
 	// ExposeSkills overrides whether this server's skills (MCP skills
 	// extension) are read when Config.EnableSkills is on. nil (default)

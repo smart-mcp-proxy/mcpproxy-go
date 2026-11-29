@@ -105,6 +105,14 @@ components:
             prompts + the prompts capability; this flag gates ONLY the upstream
             aggregation performed by RefreshPrompts. Hot-reloadable.
           type: boolean
+        aggregate_upstream_resources:
+          description: |-
+            AggregateUpstreamResources, when true, aggregates every eligible upstream
+            server's MCP resources and resource templates into mcpproxy's own
+            resources/list and resources/templates/list under
+            "mcpproxy://upstream/<server>/<uri>" addresses, and proxies
+            resources/read (Spec 139). OFF by default. Hot-reloadable.
+          type: boolean
         allow_private_registry_fetch:
           description: |-
             AllowPrivateRegistryFetch opts out of the registry SSRF guard (MCP-1076,
@@ -1316,6 +1324,13 @@ components:
             aggregated into mcpproxy's prompts/list. nil (default) inherits the
             default-aggregate behavior (included if the server advertises
             Capabilities.Prompts); false excludes it regardless of capability.
+          type: boolean
+        expose_resources:
+          description: |-
+            ExposeResources overrides whether this server's MCP resources and
+            resource templates are aggregated when Config.AggregateUpstreamResources
+            is on (Spec 139). nil (default) includes them when the server advertises
+            Capabilities.Resources; false excludes the server.
           type: boolean
         expose_skills:
           description: |-
@@ -3322,6 +3337,11 @@ components:
             default aggregation". Surfaced on GET so a caller that PATCHed the override
             can read it back; PATCH/POST accept it via AddServerRequest.
           type: boolean
+        expose_resources:
+          description: |-
+            ExposeResources mirrors config.ServerConfig.ExposeResources (Spec 139):
+            the per-server resource-aggregation override. nil/omitted = inherit.
+          type: boolean
         expose_skills:
           description: |-
             ExposeSkills mirrors config.ServerConfig.ExposeSkills: the per-server
@@ -4616,6 +4636,12 @@ components:
             prompts/list. Tri-state *bool mirroring config.ServerConfig.ExposePrompts —
             a nil pointer means "leave unchanged" on PATCH (and "inherit the default
             aggregate behavior" on create); a present value (including false) is applied.
+          type: boolean
+        expose_resources:
+          description: |-
+            ExposeResources is the per-server override for resource aggregation
+            (Spec 139). Tri-state *bool: nil = leave unchanged on PATCH / inherit on
+            create; a present value (including false) is applied.
           type: boolean
         expose_skills:
           description: |-
@@ -6935,6 +6961,7 @@ paths:
           - config_change
           - preflight
           - prompt_get
+          - resource_read
           - profile_change
           - upstream_event
           - client_request

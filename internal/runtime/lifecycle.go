@@ -174,6 +174,9 @@ func (r *Runtime) StartBackgroundInitialization() {
 
 		// #1964: record every request an upstream sends to a client.
 		r.upstreamManager.SetClientRequestObserver(r.EmitActivityClientRequest)
+		// Spec 139: an in-place session re-initialize invalidates the resource
+		// inventory listed on the old session.
+		r.upstreamManager.SetSessionReinitializedCallback(r.onUpstreamSessionReinitialized)
 	}
 
 	// Spec 113-d FR-068: a rolling call-failure-rate flip changes a server's

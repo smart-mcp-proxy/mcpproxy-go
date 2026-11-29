@@ -82,6 +82,12 @@ func purgeServerTx(tx *bbolt.Tx, name string) (PurgeReport, error) {
 		}
 		note(UpstreamsBucket, 1)
 	}
+	if b := tx.Bucket([]byte(SkillsAnnouncedBucket)); b != nil && b.Get([]byte(name)) != nil {
+		if err := b.Delete([]byte(name)); err != nil {
+			return rep, err
+		}
+		note(SkillsAnnouncedBucket, 1)
+	}
 
 	identities, buckets, err := purgeToolCallHistoryTx(tx, name)
 	if err != nil {
@@ -282,6 +288,7 @@ func (m *Manager) PurgeSetCounts(name string) (map[string]int, error) {
 		count(PromptApprovalBucket, hasPrefix)
 		count(ToolHashBucket, hasPrefix)
 		count(SkillApprovalBucket, func(k, v []byte) bool { return skillRecordBelongsTo(k, v, name) })
+		count(SkillsAnnouncedBucket, exact)
 		count(SkillFileBucket, func(k, _ []byte) bool { _, ok := skillFileKeyDigest(k, name); return ok })
 		count(OAuthTokenBucket, func(k, _ []byte) bool { return oauthKeyBelongsTo(string(k), name) })
 		count(OAuthCompletionBucket, func(_, v []byte) bool {

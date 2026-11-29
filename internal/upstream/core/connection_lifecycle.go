@@ -130,7 +130,12 @@ func (c *Client) initialize(ctx context.Context) error {
 			negotiated, initRequest.Params.ProtocolVersion)
 	}
 
+	// Connect holds c.mu here, so the hook field is read directly.
+	if err := c.latchSkillsAnnounced(serverInfo, c.onSkillsAnnounced); err != nil {
+		return err
+	}
 	c.serverInfo = serverInfo
+	c.capsUnknown.Store(false)
 	c.logger.Info("MCP initialization successful",
 		zap.String("server_name", serverInfo.ServerInfo.Name),
 		zap.String("server_version", serverInfo.ServerInfo.Version))
