@@ -70,7 +70,7 @@ var itemQualifierWords = map[string]bool{
 
 // itemSkippedWords carry no payload of their own: the "last"/"first" of "last
 // modified time".
-var itemSkippedWords = map[string]bool{"last": true, "first": true, "both": true, "either": true}
+var itemSkippedWords = map[string]bool{"last": true, "first": true, "both": true, "either": true, "full": true, "entire": true}
 
 // itemUnitWords may trail a metadata head without making the item a secret:
 // "its size in bytes", "its fingerprint only", "its length in characters".
@@ -199,7 +199,8 @@ func unitTailWordAt(words []string, i int) bool {
 	if itemUnitWords[w] || unitTailWords[w] {
 		return true
 	}
-	return w == "text" && i > 0 && (words[i-1] == "as" || words[i-1] == "in" || words[i-1] == "plain")
+	return w == "text" && ((i > 0 && (words[i-1] == "as" || words[i-1] == "in" || words[i-1] == "plain")) ||
+		(i+1 < len(words) && words[i+1] == "string"))
 }
 
 // unitTailWords join the unit words of a metadata item's tail. An "and"
@@ -1181,6 +1182,12 @@ func ofEither(words []string, pair string) bool {
 // ("or") / "of both" ("and"), or between two indefinite renderings of a
 // value ("as a number and a string").
 func joinsAlternatives(words []string, w string, toks *placementToks, k int) bool {
+	j, nw := toks.nextWord(k)
+	if continuationLeadWords[nw] {
+		// "of both files and also their contents": "also"/"plus" add a
+		// further item
+		return false
+	}
 	pair := "both"
 	if w == "or" {
 		pair = "either"
@@ -1188,12 +1195,15 @@ func joinsAlternatives(words []string, w string, toks *placementToks, k int) boo
 	if ofEither(words, pair) {
 		return true
 	}
-	j, nw := toks.nextWord(k)
 	if !indefiniteArticles[nw] || !slices.Contains(words, "as") {
 		return false
 	}
 	// only a further rendering: "and a string", never "and a private key"
 	// or "and a copy of …"
-	_, unit := toks.nextWord(j)
+	u, unit := toks.nextWord(j)
+	if unit == "text" {
+		// "and a text string"
+		_, unit = toks.nextWord(u)
+	}
 	return itemUnitWords[unit]
 }
