@@ -7,7 +7,8 @@
       </p>
       <p class="text-sm opacity-80">
         Agents will see its tools as <code class="font-mono">{{ previewName }}:&lt;tool&gt;</code>; a running server
-        reconnects. Past activity keeps the old name.
+        reconnects. The Activity log keeps past calls under the old name, but the
+        server's own tool-call history is cleared.
       </p>
       <div class="form-control">
         <label class="label" for="server-new-name"><span class="label-text font-medium">New name</span></label>

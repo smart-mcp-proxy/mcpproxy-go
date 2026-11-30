@@ -19,7 +19,8 @@ mcpproxy upstream rename gh github
 The same operation is available as `POST /api/v1/servers/{name}/rename` with
 `{"new_name": "github"}`, as the `upstream_servers` MCP tool's `rename` operation
 (`name` and `new_name`), and as **Actions → Rename…** on the server's page in the
-Web UI. Agent tokens cannot rename servers.
+Web UI. Agent tokens cannot rename servers, and the MCP operation is refused
+unless both `allow_server_add` and `allow_server_remove` are on.
 
 ## Do not edit the name by hand
 
@@ -57,7 +58,8 @@ and rewrites every reference in the configuration:
 - The server reconnects under the new name (its process or container is
   restarted). Agents see its tools as `<new>:<tool>`, and clients configured with
   the single-server address `/mcp/s/<old>` must be pointed at `/mcp/s/<new>`.
-- Tool-call history is keyed by an identity derived from the name; it is purged
+- **The server's own tool-call history is cleared.** It is the one thing a rename
+  loses: that history is keyed by an identity hashed from the name, so it is purged
   with the old name, as on removal.
 - Activity rows recorded before the rename keep the name they were recorded under.
   A `config_change` row with action `server_renamed` on the new name carries the

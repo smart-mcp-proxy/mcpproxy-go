@@ -44,8 +44,9 @@ func renameFixture(t *testing.T, mutate func(*config.Config)) *Runtime {
 func TestRenameServer_KeepsStateAndRewritesReferences(t *testing.T) {
 	rt := renameFixture(t, nil)
 
-	res, err := rt.RenameServer("alpha", "beta")
+	res, err := rt.RenameServer("alpha", "  beta ")
 	require.NoError(t, err)
+	assert.Equal(t, "beta", res.To, "the result names the trimmed name the server got")
 	assert.Equal(t, []string{"p1"}, res.Profiles)
 	assert.Equal(t, 2, res.Moved[storage.ToolApprovalBucket])
 

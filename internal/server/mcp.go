@@ -4870,6 +4870,13 @@ func (p *MCPProxyServer) handleUpstreamServers(ctx context.Context, request mcp.
 			p.emitActivityInternalToolCall(withPolicyRefusal(ctx), "upstream_servers", targetServer, "", "", sessionID, requestID, "error", "Removing servers is not allowed", time.Since(startTime).Milliseconds(), args, nil, nil, "")
 			return mcp.NewToolResultError("Removing servers is not allowed"), nil
 		}
+	case "rename":
+		// A rename removes the old name (and purges its call history) and adds
+		// the new one, so it needs both settings.
+		if !p.config.AllowServerRemove || !p.config.AllowServerAdd {
+			p.emitActivityInternalToolCall(withPolicyRefusal(ctx), "upstream_servers", targetServer, "", "", sessionID, requestID, "error", "Renaming servers is not allowed", time.Since(startTime).Milliseconds(), args, nil, nil, "")
+			return mcp.NewToolResultError("Renaming servers is not allowed"), nil
+		}
 	}
 
 	// Spec 028: Agent tokens can only list servers (filtered to allowed) — block

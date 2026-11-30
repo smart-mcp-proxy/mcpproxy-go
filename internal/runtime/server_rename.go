@@ -39,6 +39,7 @@ type RenameServerResult struct {
 // its approvals, quarantine state and OAuth login; its instance is replaced,
 // so a running server reconnects under the new name.
 func (r *Runtime) RenameServer(from, to string) (*RenameServerResult, error) {
+	to = strings.TrimSpace(to)
 	res := &RenameServerResult{From: from, To: to, Moved: map[string]int{}, Purged: map[string]int{}, Profiles: []string{}}
 	committed, err := r.Commit("rename_server", func(tx *CommitTx) error {
 		profiles, err := tx.RenameServer(from, to)

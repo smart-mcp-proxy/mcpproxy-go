@@ -127,7 +127,8 @@ Examples:
 state and OAuth login. Every reference follows in the same write: profile
 server lists and tool rules, and the scope of agent tokens that name it.
 A running server reconnects under the new name; agents see its tools as
-<new-name>:<tool>. Activity recorded before the rename keeps the old name.
+<new-name>:<tool>. The activity log keeps past calls under the old name;
+the server's own tool-call history is cleared.
 
 The rename needs the running daemon: editing the name in mcp_config.json by
 hand is a removal plus an add, which drops the server's approvals and login.
