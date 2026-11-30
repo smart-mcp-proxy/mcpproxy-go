@@ -34,6 +34,7 @@ func awsAccessKeyPattern() *Pattern {
 			"AKIAI44QH8DHBEXAMPLE",    // AWS documentation example
 			"AKIAIOSFODNN7EXAMPLEKEY", // Another AWS example
 		).
+		WithIdentifierBoundary().
 		Build()
 }
 
@@ -61,6 +62,7 @@ func gcpAPIKeyPattern() *Pattern {
 		WithCategory(CategoryCloudCredentials).
 		WithSeverity(SeverityHigh).
 		WithDescription("Google Cloud Platform API key").
+		WithIdentifierBoundary().
 		Build()
 }
 
