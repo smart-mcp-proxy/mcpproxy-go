@@ -580,6 +580,9 @@ func (s *service) ListServers(ctx context.Context) ([]*contracts.Server, *contra
 			if tokenValid, ok := oauthRaw["token_valid"].(bool); ok {
 				oauthCfg.TokenValid = tokenValid
 			}
+			if v, ok := oauthRaw["autodiscovery"].(bool); ok {
+				oauthCfg.Autodiscovery = v
+			}
 			srv.OAuth = oauthCfg
 		}
 

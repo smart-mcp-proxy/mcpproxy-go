@@ -275,6 +275,9 @@ export interface ServerOAuthConfig {
   token_url?: string
   token_expires_at?: string
   token_valid?: boolean
+  // True when the server has no oauth block and this object only reports
+  // OAuth detected at runtime. A configured block, even an empty one, is not.
+  autodiscovery?: boolean
 }
 
 export interface Server {

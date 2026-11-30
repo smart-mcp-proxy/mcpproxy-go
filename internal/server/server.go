@@ -2597,8 +2597,11 @@ func applyServerUpdates(existing, updates *config.ServerConfig) {
 	}
 
 	// OAuth is PATCH-semantic like isolation: nil leaves it unchanged, a
-	// present block (resolved and validated by the REST handler) REPLACES it.
-	if updates.OAuth != nil {
+	// present block (resolved and validated by the REST handler) REPLACES it,
+	// and a removal mark deletes it.
+	if updates.OAuthRemoved() {
+		existing.OAuth = nil
+	} else if updates.OAuth != nil {
 		o := *updates.OAuth
 		existing.OAuth = &o
 	}

@@ -2355,6 +2355,9 @@ type AddServerRequest struct {
 	// explicitly (`"enabled": null`, `"image": ""`).
 	Isolation *IsolationRequest   `json:"isolation,omitempty"`
 	OAuth     *config.OAuthConfig `json:"oauth,omitempty"`
+	// RemoveOAuth is set by the PATCH handler when the body carries
+	// `"oauth": null`, which decodes to the same nil OAuth as an omitted key.
+	RemoveOAuth bool `json:"-"`
 }
 
 // IsolationRequest is the request-body representation of
@@ -3111,7 +3114,7 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 		hasUpdates = true
 	}
 	// A present oauth block REPLACES the stored one, so a field can be
-	// cleared; omitted leaves it unchanged. Masks echoed from a read
+	// cleared; `null` deletes it; omitted leaves it unchanged. Masks echoed from a read
 	// (client_secret, …) are reverted to the stored values first, then the
 	// block is validated as on create. A change to the credential fields
 	// clears the stored tokens and DCR client in the commit
@@ -3132,6 +3135,9 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 			return nil, &patchError{status: http.StatusBadRequest, msg: err.Error()}
 		}
 		updates.OAuth = &o
+		hasUpdates = true
+	} else if req.RemoveOAuth {
+		updates.MarkOAuthRemoved()
 		hasUpdates = true
 	}
 
@@ -3156,7 +3162,7 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 
 // handlePatchServer godoc
 // @Summary Partially update an upstream server
-// @Description Update specific fields of an existing upstream MCP server configuration. Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override` (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override` is rejected with 400. A present `oauth` object replaces the stored block (send the whole block; masked values echoed from a read keep the stored secret); changing its credential fields clears the stored OAuth tokens and dynamic client registration.
+// @Description Update specific fields of an existing upstream MCP server configuration. Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override` (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override` is rejected with 400. A present `oauth` object replaces the stored block (send the whole block; masked values echoed from a read keep the stored secret) and `null` deletes it; changing its credential fields clears the stored OAuth tokens and dynamic client registration.
 // @Tags servers
 // @Accept json
 // @Produce json
@@ -3178,9 +3184,16 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req AddServerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	rawBody, readErr := io.ReadAll(r.Body)
+	if readErr != nil || json.Unmarshal(rawBody, &req) != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid request body")
 		return
+	}
+	var nullable struct {
+		OAuth json.RawMessage `json:"oauth"`
+	}
+	if json.Unmarshal(rawBody, &nullable) == nil && string(nullable.OAuth) == "null" {
+		req.RemoveOAuth = true
 	}
 	if err := config.ValidateToolArgumentErrorMode(req.ToolArgumentErrorMode); err != nil {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())

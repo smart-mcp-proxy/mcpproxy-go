@@ -68,13 +68,21 @@
         </details>
         <p v-if="error" class="text-error text-xs" role="alert" data-test="server-oauth-error">{{ error }}</p>
         <p v-else class="text-base-content/60 text-xs" data-test="server-oauth-hint">
-          Leave a field empty for discovery and dynamic client registration to fill it in. Changing anything
-          but the two switches signs this server out: its stored tokens and registered client are cleared,
-          and you sign in again.
+          Leave a field empty for discovery and dynamic client registration to fill it in; clear every field
+          to remove the settings. Changing anything but the two switches signs this server out: its stored
+          tokens and registered client are cleared, and you sign in again.
         </p>
         <div class="flex gap-2">
           <button type="submit" class="btn btn-primary btn-sm" :disabled="saving" data-test="server-oauth-save">Save</button>
           <button type="button" class="btn btn-ghost btn-sm" :disabled="saving" data-test="server-oauth-cancel" @click="cancel">Cancel</button>
+          <button
+            v-if="configured"
+            type="button"
+            class="btn btn-ghost btn-sm text-error ml-auto"
+            :disabled="saving"
+            data-test="server-oauth-remove"
+            @click="send(null)"
+          >Remove settings</button>
         </div>
       </form>
 
@@ -82,6 +90,10 @@
         <p v-if="!configured" class="text-sm text-base-content/60 mt-1" data-test="server-oauth-empty">
           No OAuth settings. If the server asks for sign-in, mcpproxy discovers its authorization server and
           registers a client by itself.
+        </p>
+        <p v-else-if="!rows.length" class="text-sm text-base-content/60 mt-1" data-test="server-oauth-empty-block">
+          OAuth is required, with no settings: mcpproxy discovers the authorization server and registers a
+          client when you sign in.
         </p>
         <dl v-else class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm" data-test="server-oauth-view">
           <template v-for="row in rows" :key="row.label">
@@ -99,7 +111,7 @@ import { computed, ref } from 'vue'
 import type { Server } from '@/types'
 import api from '@/services/api'
 import { useSystemStore } from '@/stores/system'
-import { buildOAuthBlock, draftFromOAuth, oauthDraftChanged, type OAuthDraft } from '@/utils/oauthConfigDraft'
+import { draftFromOAuth, oauthSaveValue, type OAuthDraft } from '@/utils/oauthConfigDraft'
 
 const props = defineProps<{ server: Server }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -132,7 +144,9 @@ const switches: { key: SwitchKey; label: string; hint: string }[] = [
 ]
 
 const oauth = computed(() => props.server.oauth)
-const configured = computed(() => !!oauth.value && oauthDraftChanged(undefined, draftFromOAuth(oauth.value)))
+// A configured block, even an empty one, forces OAuth on the server; an object
+// marked autodiscovery only reports OAuth found at runtime.
+const configured = computed(() => !!oauth.value && !oauth.value.autodiscovery)
 
 const rows = computed(() => {
   const o = oauth.value
@@ -191,30 +205,37 @@ function describeError(message?: string): string {
 async function save() {
   const snap = snapshot
   if (!snap || saving.value) return
+  const result = oauthSaveValue(snap.oauth, configured.value, draft.value)
+  if (result.error) {
+    error.value = result.error
+    return
+  }
+  if (result.value === undefined) {
+    cancel()
+    return
+  }
+  await send(result.value)
+}
+
+// send writes the block, or null to remove it.
+async function send(value: Server['oauth'] | null) {
+  const snap = snapshot
+  if (!snap || saving.value) return
   // Two different secrets render as the same mask, so the committed
   // generation decides whether the server changed while the editor was open.
   if (props.server.generation !== snap.generation || props.server.incarnation !== snap.incarnation) {
     error.value = 'The configuration of this server was changed somewhere else while you were editing. Cancel and open the editor again.'
     return
   }
-  const built = buildOAuthBlock(snap.oauth, draft.value)
-  if (built.error) {
-    error.value = built.error
-    return
-  }
-  if (!oauthDraftChanged(snap.oauth, draft.value)) {
-    cancel()
-    return
-  }
   error.value = ''
   saving.value = true
   try {
-    const resp = await api.patchServer(props.server.name, { oauth: built.block })
+    const resp = await api.patchServer(props.server.name, { oauth: value })
     if (!resp.success) {
       error.value = describeError(resp.error)
       return
     }
-    systemStore.addToast({ type: 'success', title: 'Updated OAuth settings', message: '' })
+    systemStore.addToast({ type: 'success', title: value === null ? 'Removed OAuth settings' : 'Updated OAuth settings', message: '' })
     editing.value = false
     snapshot = null
     emit('saved')

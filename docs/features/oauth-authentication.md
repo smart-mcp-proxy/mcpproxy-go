@@ -80,10 +80,12 @@ masked, or as its `${keyring:…}` reference) and **Edit** / **Configure** opens
 form for the client ID, secret, scopes, redirect URI and extra parameters, with
 the callback base URL, endpoint overrides, PKCE and the two policy switches
 under **Advanced**. Leave the masked secret as it is to keep it; clear the
-field to remove it.
+field to remove it. Clearing every field (or **Remove settings**) deletes the
+`oauth` block. An empty block is not the same as no block: it still makes the
+server use OAuth, and the card says so.
 
 Saving writes the whole block through `PATCH /api/v1/servers/{name}` (see the
-[REST API](../api/rest-api.md#patch-apiv1serversname)). Changing anything but
+[REST API](../api/rest-api.md#patch-apiv1serversname)). Removing the block, or changing anything but
 **Refresh replay** and **Skip issuer validation** signs the server out: its
 stored tokens and dynamic client registration are cleared, and you sign in
 again. An edit made in `mcp_config.json` while mcpproxy runs (or while it is

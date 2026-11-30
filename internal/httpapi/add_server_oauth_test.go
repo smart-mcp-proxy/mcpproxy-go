@@ -114,6 +114,23 @@ func TestHandlePatchServer_OAuth(t *testing.T) {
 		assert.Nil(t, mockCtrl.capturedUpdates)
 	})
 
+	t.Run("null deletes the block", func(t *testing.T) {
+		mockCtrl := &mockPatchServerController{apiKey: "test-key", existingServer: stored()}
+		w := serveJSON(t, NewServer(mockCtrl, zap.NewNop().Sugar(), nil), http.MethodPatch, "/api/v1/servers/ha", map[string]any{"oauth": nil})
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		require.NotNil(t, mockCtrl.capturedUpdates)
+		assert.True(t, mockCtrl.capturedUpdates.OAuthRemoved())
+		assert.Nil(t, mockCtrl.capturedUpdates.OAuth)
+	})
+
+	t.Run("an omitted block is left alone", func(t *testing.T) {
+		mockCtrl := &mockPatchServerController{apiKey: "test-key", existingServer: stored()}
+		w := serveJSON(t, NewServer(mockCtrl, zap.NewNop().Sugar(), nil), http.MethodPatch, "/api/v1/servers/ha", map[string]any{"enabled": true})
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		assert.False(t, mockCtrl.capturedUpdates.OAuthRemoved())
+		assert.Nil(t, mockCtrl.capturedUpdates.OAuth)
+	})
+
 	t.Run("an invalid block is refused", func(t *testing.T) {
 		mockCtrl, w := patch(t, map[string]any{"redirect_uri": "https://example.com/callback"})
 		require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
@@ -138,6 +155,9 @@ func TestHandleGetServers_OAuthSecretMasked(t *testing.T) {
 			"redirect_uri":      "http://127.0.0.1:8765/oauth/callback",
 			"callback_base_url": "https://proxy.example.com",
 		},
+	}, {
+		"id": "found", "name": "found", "enabled": true,
+		"oauth": map[string]interface{}{"autodiscovery": true},
 	}}}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/servers", http.NoBody)
 	req.Header.Set("X-API-Key", "test-key")
@@ -155,8 +175,11 @@ func TestHandleGetServers_OAuthSecretMasked(t *testing.T) {
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Len(t, resp.Data.Servers, 1)
+	require.Len(t, resp.Data.Servers, 2)
 	o := resp.Data.Servers[0].OAuth
+	assert.Nil(t, o["autodiscovery"], "a configured block is not marked")
+	assert.Equal(t, true, resp.Data.Servers[1].OAuth["autodiscovery"], "OAuth found at runtime is marked, so a client can tell it from an empty block")
+	assert.NotContains(t, resp.Data.Servers[1].OAuth, "client_secret", "no secret stays absent (the leaf rule renders \"\" as \"(empty)\")")
 	assert.Equal(t, oauth.LiveRedaction.Leaf("client_secret", secret), o["client_secret"])
 	assert.Equal(t, "http://127.0.0.1:8765/oauth/callback", o["redirect_uri"])
 	assert.Equal(t, "https://proxy.example.com", o["callback_base_url"])

@@ -102,3 +102,29 @@ test('a mask typed over with a different mask is refused and nothing is saved', 
   const after = await storedOAuth()
   expect(after.client_secret).not.toBe('••••zz (9 chars)')
 })
+
+test('emptying the form removes the block, so the server no longer forces OAuth', async ({ page }) => {
+  await page.goto(url(`/servers/${NAME}?tab=config`))
+  await page.waitForLoadState('domcontentloaded')
+  const card = page.locator('[data-test="server-oauth-card"]')
+  await card.locator('[data-test="server-oauth-edit"]').click()
+  for (const field of ['client_id', 'client_secret', 'scopes', 'extra_params']) {
+    await card.locator(`[data-test="server-oauth-${field}"]`).fill('')
+  }
+  await card.locator('[data-test="server-oauth-save"]').click()
+  await expect(card.locator('[data-test="server-oauth-empty"]')).toBeVisible()
+  expect(await storedOAuth(), 'null deleted the block instead of storing an empty one').toBeUndefined()
+})
+
+test('an empty block reads as OAuth required and Remove deletes it', async ({ page }) => {
+  expect((await api('PATCH', `/servers/${NAME}`, { oauth: {} })).status).toBe(200)
+  await page.goto(url(`/servers/${NAME}?tab=config`))
+  await page.waitForLoadState('domcontentloaded')
+  const card = page.locator('[data-test="server-oauth-card"]')
+  await expect(card.locator('[data-test="server-oauth-empty-block"]')).toBeVisible()
+  await card.screenshot({ path: path.join(REPORT_DIR, 'server-oauth-card-6-empty-block.png') })
+  await card.locator('[data-test="server-oauth-edit"]').click()
+  await card.locator('[data-test="server-oauth-remove"]').click()
+  await expect(card.locator('[data-test="server-oauth-empty"]')).toBeVisible()
+  expect(await storedOAuth()).toBeUndefined()
+})

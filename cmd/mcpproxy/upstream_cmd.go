@@ -184,6 +184,9 @@ Examples:
   # replace the OAuth block (send all of it; changing credentials signs the server out)
   mcpproxy upstream patch ha --oauth-json '{"client_id":"my-client","scopes":["read","write"]}'
 
+  # remove the OAuth block (the server signs in only if it asks for it)
+  mcpproxy upstream patch ha --oauth-json null
+
 Flags are repeatable. The corresponding null in the JSON Merge Patch body
 is constructed automatically — you never have to think about wire format.`,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -428,7 +431,7 @@ func init() {
 	upstreamPatchCmd.Flags().StringVar(&upstreamPatchCommand, "command", "", "New command for a stdio server (the program to start); arguments are kept unless --arg / --clear-args is given")
 	upstreamPatchCmd.Flags().StringArrayVar(&upstreamPatchArgs, "arg", nil, "Argument for a stdio server's command (repeatable, in order); REPLACES all stored arguments. Use --arg=--flag for values that start with a dash")
 	upstreamPatchCmd.Flags().BoolVar(&upstreamPatchClearArgs, "clear-args", false, "Remove all arguments from a stdio server's command")
-	upstreamPatchCmd.Flags().StringVar(&upstreamPatchOAuthJSON, "oauth-json", "", "OAuth block as a JSON object; REPLACES the stored block (fields it omits are cleared). The masked client_secret shown by the API keeps the stored secret")
+	upstreamPatchCmd.Flags().StringVar(&upstreamPatchOAuthJSON, "oauth-json", "", "OAuth block as a JSON object; REPLACES the stored block (fields it omits are cleared), or null to remove it. The masked client_secret shown by the API keeps the stored secret")
 	upstreamPatchCmd.Flags().StringVar(&upstreamPatchInitTimeout, "init-timeout", "", "MCP initialize handshake deadline as a duration (e.g. '120s', '3m'); raise for upstreams that warm up before responding to initialize")
 
 	// Inspect command flags
@@ -2864,10 +2867,13 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 	if initTimeout != "" {
 		body["init_timeout"] = initTimeout
 	}
-	if in.OAuthJSON != "" {
+	if strings.TrimSpace(in.OAuthJSON) == "null" {
+		body["oauth"] = nil // the backend deletes the block
+		summary = append(summary, "oauth removed")
+	} else if in.OAuthJSON != "" {
 		var oauthBlock map[string]interface{}
 		if err := json.Unmarshal([]byte(in.OAuthJSON), &oauthBlock); err != nil || oauthBlock == nil {
-			return nil, nil, fmt.Errorf("invalid --oauth-json: expected a JSON object")
+			return nil, nil, fmt.Errorf("invalid --oauth-json: expected a JSON object, or null to remove the block")
 		}
 		body["oauth"] = oauthBlock
 		summary = append(summary, "oauth replaced")

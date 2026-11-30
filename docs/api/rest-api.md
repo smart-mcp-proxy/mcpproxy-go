@@ -358,16 +358,26 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   it back whole. `GET` returns `client_secret` masked (`••••<last2> (<N>
   chars)`, or the `${keyring:…}` reference as written); sending that mask back
   unchanged keeps the stored secret, and any other mask is refused with `400`.
-  The block is validated as on create. Changing a credential field
-  (`client_id`, `client_secret`, `scopes`, `redirect_uri`, `extra_params`,
-  `callback_base_url`, `pkce_enabled` or an endpoint override) clears the
-  server's stored tokens and dynamic client registration in the same commit,
-  so it has to sign in again; `refresh_replay_enabled` and
-  `skip_issuer_validation` are request policy and keep the login. Omitting
-  `oauth` leaves the block unchanged.
+  The block is validated as on create. `"oauth": null` deletes the block; an
+  empty object `{}` is kept, and any `oauth` block, even an empty one, makes
+  the server use OAuth. Omitting `oauth` leaves the block unchanged. Changing a
+  credential field (`client_id`, `client_secret`, `scopes`, `redirect_uri`,
+  `extra_params`, `callback_base_url`, `pkce_enabled` or an endpoint override)
+  or deleting the block clears the server's stored tokens and dynamic client
+  registration in the same commit, so it has to sign in again;
+  `refresh_replay_enabled` and `skip_issuer_validation` are request policy and
+  keep the login. On `GET`, an `oauth` object with `"autodiscovery": true`
+  means the server has no block configured and OAuth was found at runtime.
 
   ```bash
-  curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json"     -d '{"oauth":{"client_id":"my-client","client_secret":"••••ef (19 chars)","scopes":["read","write"]}}'     http://127.0.0.1:8080/api/v1/servers/my-server
+  curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+    -d '{"oauth":{"client_id":"my-client","client_secret":"••••ef (19 chars)","scopes":["read","write"]}}' \
+    http://127.0.0.1:8080/api/v1/servers/my-server
+
+  # Remove the oauth block
+  curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+    -d '{"oauth":null}' \
+    http://127.0.0.1:8080/api/v1/servers/my-server
   ```
 
 #### POST /api/v1/servers/{name}/config-to-secret

@@ -155,7 +155,10 @@ func TestBuildUpstreamPatchBody_OAuthJSON(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"oauth replaced"}, summary, "the summary never repeats a value")
 
-	for _, bad := range []string{`null`, `[]`, `"x"`, `{`} {
+	got = patchBodyJSON(t, upstreamPatchInput{OAuthJSON: `null`})
+	assert.JSONEq(t, `{"oauth":null}`, got, "null removes the block")
+
+	for _, bad := range []string{`[]`, `"x"`, `{`} {
 		_, _, err := buildUpstreamPatchBody(upstreamPatchInput{OAuthJSON: bad})
 		assert.Error(t, err, bad)
 	}
