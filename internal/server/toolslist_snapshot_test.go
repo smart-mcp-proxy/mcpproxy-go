@@ -469,8 +469,16 @@ func TestCodeExecutionDescriptions_EnumerationIsAdminOnly(t *testing.T) {
 					// moved when update/patch began replacing the OAuth block.
 					var preOAuth map[string]interface{}
 					require.NoError(t, json.Unmarshal(pre, &preOAuth))
-					props["oauth_json"] = schemaProps(preOAuth)["oauth_json"]
-					postM["description"] = preOAuth["description"]
+					if prop, ok := props["oauth_json"].(map[string]interface{}); ok {
+						preProp, _ := schemaProps(preOAuth)["oauth_json"].(map[string]interface{})
+						prop["description"] = preProp["description"]
+					}
+					preDesc, _ := preOAuth["description"].(string)
+					curDesc, _ := postM["description"].(string)
+					const oauthNote = "\n\nOAUTH (update/patch): "
+					require.True(t, strings.HasPrefix(curDesc, preDesc+oauthNote),
+						"surface %s: the OAUTH note is appended to the frozen description", surface)
+					postM["description"] = preDesc
 					assert.Contains(t, props, "forward_headers_json",
 						"surface %s: upstream_servers carries the Spec 112 parameter", surface)
 					assertArgumentErrorModeSchema(t, surface, postM)

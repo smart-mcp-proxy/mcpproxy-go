@@ -1841,7 +1841,7 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 				mcp.Description("Docker isolation config as JSON object. MERGES with existing settings - only provided fields change. Use 'null' to remove isolation entirely. Example: '{\"image\": \"python:3.12\"}' updates only the image."),
 			),
 			mcp.WithString("oauth_json",
-				mcp.Description("OAuth config as JSON object. For update/patch it REPLACES the whole stored OAuth block, unlike the other *_json parameters: any field you leave out is cleared. To change one field, read the block from 'list' and send it back whole with that field changed. A masked value copied from 'list' (such as client_secret) keeps the stored value; any other mask is refused. Use 'null' to remove OAuth entirely. Changing client_id, client_secret, scopes, redirect_uri, extra_params, pkce_enabled or an endpoint signs the server out (its stored tokens and registered client are cleared). Fields: client_id, client_secret, scopes, redirect_uri, callback_base_url, extra_params, pkce_enabled, authorization_endpoint, token_endpoint, registration_endpoint, auth_server_metadata_url, refresh_replay_enabled, skip_issuer_validation."),
+				mcp.Description("OAuth config as JSON object. For update/patch it REPLACES the whole stored OAuth block, unlike the other *_json parameters: any field you leave out is cleared. To change one field, read the block from 'list' and send it back whole with that field changed. A masked value copied from 'list' (such as client_secret) keeps the stored value; any other mask is refused. Use 'null' to remove OAuth entirely. Changing client_id, client_secret, scopes, redirect_uri, callback_base_url, extra_params, pkce_enabled, an endpoint or auth_server_metadata_url signs the server out (its stored tokens and registered client are cleared), and so does adding or removing the block; refresh_replay_enabled and skip_issuer_validation do not. Fields: client_id, client_secret, scopes, redirect_uri, callback_base_url, extra_params, pkce_enabled, authorization_endpoint, token_endpoint, registration_endpoint, auth_server_metadata_url, refresh_replay_enabled, skip_issuer_validation."),
 			),
 			mcp.WithBoolean("enabled",
 				mcp.Description("Whether server should be enabled (default: true)"),
@@ -7095,8 +7095,9 @@ func (p *MCPProxyServer) buildPatchConfigFromRequest(request mcp.CallToolRequest
 	// oauth_json REPLACES the stored block, as REST PATCH does (MergeServerConfig
 	// copies it whole); 'null' removes it.
 	if oauthJSON := request.GetString("oauth_json", ""); oauthJSON != "" {
-		// Check for explicit null removal
-		if oauthJSON == "null" {
+		// Check for explicit null removal. Decoding a padded null into the
+		// struct would succeed and REPLACE the block with an empty one.
+		if strings.TrimSpace(oauthJSON) == "null" {
 			opts = opts.WithRemoveMarker("oauth")
 		} else {
 			var o config.OAuthConfig

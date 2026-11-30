@@ -22,7 +22,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // Finding 1: oauth_json REPLACES the whole oauth block, and the live view masks
-// extra_params values (and can mask a scope) — but unmaskLiveOAuth reverted
+// extra_params values (and can mask a scope) — but oauth.UnmaskLiveOAuth reverted
 // ONLY client_secret.
 // ---------------------------------------------------------------------------
 

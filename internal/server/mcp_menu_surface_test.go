@@ -384,11 +384,13 @@ func assertUpstreamServersDelta(t *testing.T, surface string, preM, curM map[str
 				desc, _ := prop["description"].(string)
 				assert.Contains(t, desc, "REPLACES the whole stored OAuth block",
 					"surface %s: oauth_json must tell agents it replaces the block", surface)
-				if preSchema, ok := preM["inputSchema"].(map[string]interface{}); ok {
-					if preProps, ok := preSchema["properties"].(map[string]interface{}); ok {
-						np["oauth_json"] = preProps["oauth_json"]
-					}
+				preProp, _ := schemaProps(preM)["oauth_json"].(map[string]interface{})
+				onlyDesc := make(map[string]interface{}, len(prop))
+				for k, v := range prop {
+					onlyDesc[k] = v
 				}
+				onlyDesc["description"] = preProp["description"]
+				np["oauth_json"] = onlyDesc
 			}
 			trimmed["properties"] = np
 		}

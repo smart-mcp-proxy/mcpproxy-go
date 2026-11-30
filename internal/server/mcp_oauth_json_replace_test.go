@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 )
@@ -125,4 +126,22 @@ func TestUpstreamServers_ListShowsOAuthForRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, secret, sc.OAuth.ClientSecret)
 	assert.Equal(t, []string{"read", "write"}, sc.OAuth.Scopes)
+}
+
+// list never shows the oauth secret, even under reveal_secret_headers for an
+// authenticated admin: the block exists for a read-modify-write, and the
+// echoed mask keeps the stored secret.
+func TestUpstreamServers_ListMasksOAuthUnderReveal(t *testing.T) {
+	const secret = "stored-client-secret-value"
+	p := createTestMCPProxyServer(t)
+	p.config.RevealSecretHeaders = true
+	require.NoError(t, p.storage.SaveUpstreamServer(&config.ServerConfig{
+		Name: "oauthsrv", URL: "https://127.0.0.1:1/mcp", Protocol: "streamable-http", Enabled: true,
+		OAuth: &config.OAuthConfig{ClientID: "abc", ClientSecret: secret},
+	}))
+	listed, err := p.handleListUpstreams(auth.WithAuthContext(context.Background(), auth.AdminContext()))
+	require.NoError(t, err)
+	text := fwdResultText(t, listed)
+	assert.Contains(t, text, `"oauth"`)
+	assert.NotContains(t, text, secret)
 }
