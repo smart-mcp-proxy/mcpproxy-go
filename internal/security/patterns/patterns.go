@@ -43,6 +43,19 @@ type Pattern struct {
 	normalizer    func(match string) string // Normalizes match before known example lookup
 	knownExamples map[string]bool
 	confidence    float64 // explicit per-pattern confidence; 0 = derive from Severity
+
+	// identifierBoundary marks a pattern whose regex starts with a fixed
+	// credential prefix (fw_, hf_, sk-, AKIA, …). Match ignores it and stays
+	// fail-closed; only the reporting path (Detector.Scan) uses it to tell a
+	// key from an identifier that merely contains the prefix.
+	identifierBoundary bool
+}
+
+// IdentifierBoundary reports whether the pattern starts with a fixed
+// credential prefix, so a match that continues an identifier (x.hf_download…,
+// get_fw_version…) is reported as a likely example rather than a key.
+func (p *Pattern) IdentifierBoundary() bool {
+	return p.identifierBoundary
 }
 
 // confidenceExample is the confidence assigned to a documented example/placeholder
@@ -111,6 +124,26 @@ func (p *Pattern) Match(content string) []string {
 	}
 
 	return matches
+}
+
+// MatchIndex is Match with positions: the [start, end) byte offsets of each
+// regex match that passes the validator. A keyword pattern has no positions
+// and returns nil; callers needing positions must fall back to Match.
+func (p *Pattern) MatchIndex(content string) [][]int {
+	if p.regex == nil {
+		return nil
+	}
+	locs := p.regex.FindAllStringIndex(content, -1)
+	if p.validator == nil {
+		return locs
+	}
+	valid := locs[:0]
+	for _, loc := range locs {
+		if p.validator(content[loc[0]:loc[1]]) {
+			valid = append(valid, loc)
+		}
+	}
+	return valid
 }
 
 // IsValid validates a match using the pattern's validator
@@ -206,6 +239,13 @@ func (b *PatternBuilder) WithNormalizer(normalizer func(string) string) *Pattern
 // as high and broad/generic matchers as low (Spec 076 T015).
 func (b *PatternBuilder) WithConfidence(c float64) *PatternBuilder {
 	b.pattern.confidence = c
+	return b
+}
+
+// WithIdentifierBoundary marks the pattern as starting with a fixed
+// credential prefix (see Pattern.IdentifierBoundary).
+func (b *PatternBuilder) WithIdentifierBoundary() *PatternBuilder {
+	b.pattern.identifierBoundary = true
 	return b
 }
 
