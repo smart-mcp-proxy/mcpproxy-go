@@ -17,7 +17,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="MCPProxy web UI demo: server dashboard, tool discovery, activity log, and security quarantine" width="900" />
+  <img src="docs/demo.gif" alt="MCPProxy web UI demo: Home with what needs attention, the Servers table, tools grouped by server, an agent run's failure timeline, and the review of a quarantined server" width="900" />
 </p>
 
 <p align="center">
