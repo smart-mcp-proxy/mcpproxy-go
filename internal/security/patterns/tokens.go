@@ -78,6 +78,7 @@ func githubPATPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("GitHub Personal Access Token").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -88,6 +89,7 @@ func githubOAuthPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityHigh).
 		WithDescription("GitHub OAuth access token").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -98,6 +100,7 @@ func githubAppPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityHigh).
 		WithDescription("GitHub App installation access token").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -108,6 +111,7 @@ func githubRefreshPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityHigh).
 		WithDescription("GitHub App refresh token").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -118,6 +122,7 @@ func gitlabPATPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("GitLab Personal Access Token").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -129,6 +134,7 @@ func stripeKeyPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("Stripe API key").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -140,6 +146,7 @@ func slackTokenPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityHigh).
 		WithDescription("Slack token or webhook URL").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -150,6 +157,7 @@ func sendgridKeyPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityHigh).
 		WithDescription("SendGrid API key").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -162,6 +170,7 @@ func openaiKeyPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("OpenAI API key").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -173,6 +182,7 @@ func anthropicKeyPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("Anthropic API key").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -184,6 +194,7 @@ func googleAIKeyPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("Google AI/Gemini API key").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -195,6 +206,7 @@ func xaiKeyPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("xAI/Grok API key").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -206,6 +218,7 @@ func groqKeyPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("Groq API key").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -217,6 +230,7 @@ func huggingFaceTokenPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("Hugging Face access token").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -228,6 +242,7 @@ func huggingFaceOrgTokenPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("Hugging Face organization API token").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -239,6 +254,7 @@ func replicateKeyPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("Replicate API token").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -250,6 +266,7 @@ func perplexityKeyPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("Perplexity API key").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -261,6 +278,7 @@ func fireworksKeyPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("Fireworks AI API key").
+		WithTokenBoundary().
 		Build()
 }
 
@@ -272,6 +290,7 @@ func anyscaleKeyPattern() *Pattern {
 		WithCategory(CategoryAPIToken).
 		WithSeverity(SeverityCritical).
 		WithDescription("Anyscale API key").
+		WithTokenBoundary().
 		Build()
 }
 
