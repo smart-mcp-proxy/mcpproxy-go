@@ -800,6 +800,130 @@ export interface GetSessionDetailResponse {
   session: MCPSession
 }
 
+// Spec 124: work sessions and their failure timeline. Field for field the
+// shapes of internal/contracts/work_sessions.go.
+
+/** The last failure of a work session. */
+export interface WorkSessionFailure {
+  at: string  // RFC 3339
+  error_class?: string
+  error_code?: string
+  server?: string
+  tool?: string
+  /** At most 200 characters; never argument or response bodies. */
+  reason?: string
+  /** True when the failure was a refusal by MCPProxy itself. */
+  policy_block?: boolean
+}
+
+/** One agent's run of work, as the caller is allowed to see it. */
+export interface WorkSession {
+  id: string
+  token_name?: string
+  client_id?: string
+  client_name?: string
+  /** Basename of the client's workspace, when it disclosed one. */
+  project_name?: string
+  surface?: string
+  run_name?: string
+  /** Administrators only. */
+  profile?: string
+  profile_source?: ProfileSource
+  status: 'active' | 'ended'
+  started_at: string
+  last_activity_at: string
+  ended_at?: string
+  duration_ms: number
+  /** Lifetime counts. `policy_blocks` are included in `failures`. */
+  attempts: number
+  failures: number
+  policy_blocks: number
+  /** Failures whose rows are still in the log: what the timeline can navigate. */
+  stored_failures: number
+  first_failure_at?: string
+  last_failure?: WorkSessionFailure
+  /** Administrators only. */
+  connection_count?: number
+  truncated_start_at?: string
+  rebuilt?: boolean
+  ownerless?: boolean
+}
+
+export interface WorkSessionListResponse {
+  sessions: WorkSession[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export type WorkSessionTimelineKind =
+  | 'call'
+  | 'internal_call'
+  | 'policy_decision'
+  | 'prompt'
+  | 'upstream_event'
+  // Synthetic rows derived from the session: they carry `at` and no activity.
+  | 'session_start'
+  | 'session_end'
+  | 'other'
+
+export interface WorkSessionTimelineRow {
+  /** Position in the caller's view of the timeline. */
+  index: number
+  kind: WorkSessionTimelineKind
+  at: string
+  /** The counted row of a failed attempt. */
+  failed?: boolean
+  /** A refusal by MCPProxy itself. */
+  policy_block?: boolean
+  /** Retention removed the argument and response bodies to keep the row. */
+  bodies_removed?: boolean
+  /** An upstream event from before the session started, still unresolved then. */
+  precedes_session?: boolean
+  /** The stored row; absent on a session_start or session_end row. */
+  activity?: ActivityRecord
+}
+
+export interface WorkSessionTimelineResponse {
+  session: WorkSession
+  rows: WorkSessionTimelineRow[]
+  /** Index of the row the page is positioned at. */
+  position: number
+  total_rows: number
+  /** 1-based number of the failure at or before the position (0 when none). */
+  failure_index: number
+  failure_total: number
+  lifetime_failures: number
+  earlier_failures_not_stored?: boolean
+  has_before: boolean
+  has_after: boolean
+}
+
+/** Query of GET /api/v1/work-sessions. */
+export interface WorkSessionListParams {
+  failed?: boolean
+  include_blocked?: boolean
+  token?: string
+  client?: string
+  profile?: string
+  run?: string
+  error_class?: string
+  since?: string
+  until?: string
+  sort?: 'last_activity' | 'last_failure'
+  limit?: number
+  offset?: number
+}
+
+/** Query of GET /api/v1/work-sessions/{id}/timeline. */
+export interface WorkSessionTimelineParams {
+  /** `first_failure` (default), `failure:<n>`, `row:<activity id>` or `end`. */
+  at?: string
+  before?: number
+  after?: number
+  include_bodies?: boolean
+}
+
 // Configuration management types
 export interface ValidationError {
   field: string
@@ -1010,6 +1134,8 @@ export type ActivityType =
   /** Spec 074, server edition only. */
   | 'credential_broker'
   | 'prompt_get'
+  /** Spec 139: an aggregated upstream resources/read. */
+  | 'resource_read'
   /** Spec 108: a client binding, credential rotation or forget. */
   | 'profile_change'
   /** Spec 124: an upstream server's connection was lost or restored, its process exited, its OAuth refresh failed or it needs a new login. */
@@ -1018,6 +1144,8 @@ export type ActivityType =
   | 'skill_quarantine_change'
   /** Spec 125: an agent searched, loaded or read a skill (never carries the skill text). */
   | 'skill_access'
+  /** #1964: an upstream server asked the calling client for elicitation, sampling or roots. */
+  | 'client_request'
 
 export type ActivitySource = 'mcp' | 'cli' | 'api'
 
@@ -1127,7 +1255,11 @@ export interface ActivityTopTool {
 export interface ActivityPerServer {
   name: string
   calls: number
+  // Failed calls, policy blocks excepted.
   errors: number
+  // Calls MCPProxy's own policy refused (quarantine, a profile, a token, a
+  // limit). Absent from cores older than v0.76.0.
+  blocked?: number
   last_call_at: string
 }
 
@@ -1286,7 +1418,27 @@ export interface ClientSessionPresence { id: string; work_session_id?: string; s
 // Spec 108-f: a Clients row is Spec 109's presence fields plus the credential
 // and binding fields. The 108 fields are optional here so code written against
 // the 109 shape (and its fixtures) keeps compiling.
+// Spec 132: one credential of a client. A browser login carries what the client
+// reported about itself, so every string in it is untrusted text.
+export interface ClientCredential {
+  kind: 'api_key' | 'browser_login'
+  prefix?: string
+  grant_id?: string
+  state: string // api_key: active|expired|revoked; browser_login: active|lapsed|revoked
+  expires_at?: string | null
+  approved_at?: string | null
+  last_used_at?: string | null
+  reported_name?: string
+  redirect_host?: string
+  observed_name?: string
+  name_mismatch?: boolean
+}
+export interface RevokeCredentialResponse { changed: boolean }
+
 export type ClientPresence = Omit<ClientView, 'credential_state' | 'blocked_24h' | 'last_seen'> & {
+  // Spec 132: present only once browser login was used on this install.
+  credentials?: ClientCredential[]
+  browser_login_disabled?: boolean
   last_seen?: string | null
   credential_state?: CredentialState
   blocked_24h?: number
@@ -1334,6 +1486,14 @@ export interface ClientStatus {
   // This instance's own MCP endpoint. Config-derived, so it is present on both
   // the stat-only listing and the on-demand per-client read.
   proxy_url?: string
+  // Spec 132: the client passed a real-client check of the browser login flow
+  // (registry property), and whether Connect would accept auth=oauth right now
+  // (supported AND mcp_oauth_enabled on AND personal edition). A UI offers the
+  // choice only for `browser_login_available`. `auth` is 'oauth' when the
+  // client's existing entry holds the sign-in address.
+  supports_browser_login?: boolean
+  browser_login_available?: boolean
+  auth?: 'oauth'
   // The endpoint the client's existing entry actually points at, projected
   // through the same sanitizer as a connect preview's entry summary: scheme,
   // host and path only (query — the ?apikey= carrier — userinfo and fragment
@@ -1355,6 +1515,9 @@ export interface ConnectOptions {
   profile?: string
   mode?: 'locked' | 'switchable'
   keyless?: boolean
+  // Spec 132: 'oauth' writes only the client's browser sign-in address. Omitted
+  // (never 'key') for the default, so an API-key connect sends what it always sent.
+  auth?: 'oauth'
   precondition_token?: string
 }
 
@@ -1380,6 +1543,8 @@ export interface ConnectResult {
   profile?: string
   mode?: 'locked' | 'switchable'
   keyless?: boolean
+  auth?: 'oauth'
+  auth_note?: string
   rotation?: string
   credential_revoked?: string
   credential_revoke_error?: string
@@ -1411,6 +1576,11 @@ export interface ConnectPreview {
   precondition_token?: string
   bridge?: boolean
   access_state?: AccessState
+  // Spec 132: 'oauth' when this preview shows the browser sign-in address (no
+  // credential); `auth_note` says what the write leaves alone (an existing API key).
+  auth?: 'oauth'
+  auth_note?: string
+  browser_login_available?: boolean
 }
 
 // Onboarding wizard types (Spec 046)
@@ -1544,6 +1714,8 @@ export interface ProfileConfig {
   code_execution?: boolean
   management_tools?: boolean
   switchable_to?: string[]
+  /** Response limit in characters for calls under the profile; absent = inherit the global limit, 0 = no limit. */
+  tool_response_limit?: number
 }
 
 export type ProfileMoved = { clients: string[]; tokens: string[] }
@@ -1568,6 +1740,64 @@ export interface TryProfileResponse {
 export interface BindingRef { client_id: string; token_name: string; profile: string; mode: string }
 /** One fix of a binding-guard refusal (`require_mcp_auth` | `set_anonymous_profile`). */
 export interface GuardFix { kind: string; target?: string }
+
+// --- Spec 132: browser login for MCP clients (consent page) ----------------------
+// Everything named by the app (`reported_name`, `suggested_new_client`) is
+// untrusted text: render it with mustaches, never as HTML.
+
+export interface OAuthBindingView { profile: string; mode: string; revision: string }
+
+export interface OAuthAuthorizationClient {
+  id: string
+  display_name: string
+  exists: boolean
+  has_api_key: boolean
+  logins: number
+  binding?: OAuthBindingView
+}
+
+/** `builtin`: a supported built-in client with no API key or login yet; its record is created when the login is exchanged. */
+export interface OAuthExistingClient { id: string; display_name: string; binding?: OAuthBindingView; builtin?: boolean }
+
+export interface OAuthGuardVerdict { code: string; bindings: BindingRef[]; fixes: GuardFix[] }
+
+export interface OAuthAuthorization {
+  id: string
+  status: string
+  expires_at: string
+  reported_name: string
+  redirect_uri: string
+  resource: string
+  address_kind: 'client' | 'generic'
+  client?: OAuthAuthorizationClient
+  existing_clients?: OAuthExistingClient[]
+  suggested_new_client?: { id: string; display_name: string }
+  /** Advice only; present on the generic address when the reported name matches one client (a tie between known client names is broken by recent presence, then the registry's preferred client). */
+  suggested_client?: { id: string; matched: 'id' | 'display_name' | 'known_name' }
+  profiles: Array<{ name: string }>
+  profile_required: boolean
+  previous_login?: { grant_id: string; client_id: string; approved_at: string }
+  /** The newest live login of this registration under each client. */
+  previous_logins?: Array<{ grant_id: string; client_id: string; approved_at: string }>
+  guard: OAuthGuardVerdict | null
+}
+
+export interface OAuthApprovalBody {
+  client?: { id?: string; new?: { id: string; display_name?: string } }
+  /** Omitted = not chosen; '' = All servers. */
+  profile?: string
+  mode?: 'locked' | 'switchable'
+  binding_revision?: string
+  replace_grant?: string
+}
+
+export interface OAuthPreview {
+  complete: boolean
+  access?: { client: string; profile: string; mode: string; same_access_as_existing_client: boolean }
+  guard: OAuthGuardVerdict | null
+}
+
+export interface OAuthDecision { redirect_url: string }
 
 export interface BulkAssignResponse {
   moved: string[]

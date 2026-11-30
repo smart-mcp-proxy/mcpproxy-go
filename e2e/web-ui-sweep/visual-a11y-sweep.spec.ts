@@ -11,7 +11,7 @@
 //
 // Launcher: scripts/run-web-smoke.sh (see docs/development/web-ui-verification.md).
 import { test, expect, Page } from '@playwright/test'
-import { CLIENT_ID, RO_PROFILE, SERVER, cleanupProfiles, openMcpSession, seedMissingProfile, seedProfiles } from './profiles-seed'
+import { CLIENT_ID, RO_PROFILE, SERVER, cleanupProfiles, openMcpSession, seedMissingProfile, seedProfiles, openManagePanel } from './profiles-seed'
 
 const BASE = process.env.MCPPROXY_BASE_URL || 'http://127.0.0.1:18080'
 const KEY = process.env.MCPPROXY_API_KEY || ''
@@ -25,7 +25,7 @@ const VIEWPORTS = [
   { name: 'mobile', width: 390, height: 844 },
 ] as const
 
-const ROUTES = ['/', '/servers', '/activity', '/tools', '/sessions'] as const
+const ROUTES = ['/', '/servers', '/activity', '/tools', '/sessions', '/review', '/secrets', '/usage', '/clients?tab=tokens'] as const
 
 function url(route: string): string {
   const sep = route.includes('?') ? '&' : '?'
@@ -99,30 +99,36 @@ for (const theme of THEMES) {
         })
       })
       await goto(page, '/clients', theme)
-      const badges = page.locator('[data-test^="client-credential-badge-"]')
-      await expect(badges).toHaveCount(2)
-      await expect(badges).toHaveText(['No credential', 'No credential'])
-      // The rotation badge sits in the same narrow column and wraps the same way.
-      const rotationBadges = page.locator('[data-test^="client-rotation-badge-"]')
-      await expect(rotationBadges).toHaveCount(2)
-      await expect(badges.first()).toBeVisible()
-      await badges.first().scrollIntoViewIfNeeded()
-      await page.screenshot({ path: testInfo.outputPath('credential-badges.png'), fullPage: true })
-      for (const badge of [...await badges.all(), ...await rotationBadges.all()]) {
-        const overflow = await badge.evaluate(el => {
-          const box = el.getBoundingClientRect()
-          const range = document.createRange()
-          range.selectNodeContents(el)
-          return Array.from(range.getClientRects()).map(text => ({
-            above: box.top - text.top,
-            below: text.bottom - box.bottom,
-            left: box.left - text.left,
-            right: text.right - box.right,
-          }))
-        })
-        for (const line of overflow) {
-          for (const amount of Object.values(line)) expect(amount).toBeLessThanOrEqual(1)
+      // Spec 134 FR-060: the credential and rotation badges sit in the Manage panel (the
+      // profile column is gone), one client at a time.
+      for (const id of ['badge-layout-0', 'badge-layout-1']) {
+        await page.locator(`[data-test="client-manage-${id}"]`).click()
+        const badges = page.locator('[data-test^="client-credential-badge-"]')
+        await expect(badges).toHaveCount(1)
+        await expect(badges).toHaveText('No credential')
+        const rotationBadges = page.locator('[data-test^="client-rotation-badge-"]')
+        await expect(rotationBadges).toHaveCount(1)
+        await expect(badges.first()).toBeVisible()
+        await badges.first().scrollIntoViewIfNeeded()
+        await page.screenshot({ path: testInfo.outputPath(`credential-badges-${id}.png`), fullPage: true })
+        for (const badge of [...await badges.all(), ...await rotationBadges.all()]) {
+          const overflow = await badge.evaluate(el => {
+            const box = el.getBoundingClientRect()
+            const range = document.createRange()
+            range.selectNodeContents(el)
+            return Array.from(range.getClientRects()).map(text => ({
+              above: box.top - text.top,
+              below: text.bottom - box.bottom,
+              left: box.left - text.left,
+              right: text.right - box.right,
+            }))
+          })
+          for (const line of overflow) {
+            for (const amount of Object.values(line)) expect(amount).toBeLessThanOrEqual(1)
+          }
         }
+        await page.keyboard.press('Escape')
+        await expect(page.locator(`[data-test="client-manage-panel-${id}"]`)).toHaveCount(0)
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     })
@@ -309,7 +315,12 @@ for (const theme of THEMES) {
   test(`contrast AA: / with a live MCP client (${theme})`, async ({ page }) => {
     const session = await openMcpSession(KEY, [], 'e2e-home-client', true)
     try {
+      // The live clients sit in the topology section, collapsed by default
+      // (spec 134 FR-040); open it the way a user does and keep its state.
       await goto(page, '/', theme)
+      await page.evaluate(() => localStorage.setItem('mcpproxy.home.topology', 'open'))
+      await page.reload()
+      await page.locator('main').first().waitFor({ state: 'visible' })
       const age = page.locator('[data-test="dashboard-live-client-age"]').first()
       await expect(age).toBeVisible()
       const failures = await contrastFailures(page)
@@ -387,7 +398,7 @@ test('contrast AA: buttons and links on a coloured alert, hovered', async ({ pag
   const measured: Record<string, number> = {}
   for (const theme of THEMES) {
     measured[theme] = 0
-    for (const route of ['/', '/servers'] as const) {
+    for (const route of ['/', '/servers', '/clients', '/tools', '/activity', '/settings', '/review'] as const) {
       await goto(page, route, theme)
       const targets = page.locator(
         ':is(.alert-info, .alert-success, .alert-warning, .alert-error) :is(.btn-ghost, a.link, .btn-link)',
@@ -434,6 +445,14 @@ test('contrast AA: buttons and links on a coloured alert, hovered', async ({ pag
         ).toBeGreaterThanOrEqual(4.5 - 0.005)
       }
     }
+  }
+  // Spec 134 PR 4: Home's notices are no longer daisyUI coloured alerts, so on
+  // a clean instance no swept route may show one. Say so instead of failing;
+  // when one is on screen (update notice from another page, a refusal) it is
+  // still measured above, and must then be measured in both themes.
+  if (THEMES.every((t) => measured[t] === 0)) {
+    test.info().annotations.push({ type: 'skip-part', description: 'no hovered .btn-ghost inside a coloured alert on the swept routes' })
+    return
   }
   // Per theme, and specifically a ghost button — the variant daisyUI repaints
   // on hover. An ordinary link passing in one theme is not coverage.
@@ -554,7 +573,7 @@ test('mobile drawer sidebar paints above the sticky header, not under it (H4)', 
   )
   expect(beforeOpen, 'test point does not land on the header before the drawer opens').toBe(true)
 
-  await page.locator('label[for="sidebar-drawer"][aria-label="Open navigation menu"]').click()
+  await page.locator('[data-test="header-drawer-toggle"]').click()
   await expect(page.locator('#sidebar-drawer')).toBeChecked()
 
   // daisyUI's drawer opens via a `visibility`/`opacity` CSS transition
@@ -729,8 +748,7 @@ test.describe('Profiles v3 screens (Spec 108-i)', () => {
         await goto(page, route, theme)
         // The chip, the credential badges and the danger text must be on screen when measured.
         if (route === '/clients') {
-          await expect(page.locator('[data-test^="client-profile-chip-"]').first()).toBeVisible()
-          await expect(page.locator('[data-test="client-profile-chip-e2e-orphan"]')).toContainText('missing')
+          await expect(page.locator('[data-test="client-reach-e2e-orphan"]')).toContainText('missing')
           await expect(page.locator('[data-test="clients-warnings-banner"]')).toBeVisible()
         }
         if (route.startsWith('/profiles/')) await expect(page.locator('[data-test="profile-editor"]')).toBeVisible()
@@ -740,6 +758,13 @@ test.describe('Profiles v3 screens (Spec 108-i)', () => {
         }
         if (route.startsWith('/activity?client=')) await expect(page.locator('[data-test="scope-chip-client"]')).toBeVisible()
         const failures = await contrastFailures(page)
+        if (route === '/clients') {
+          // The Manage panel with its chip, badges and danger text.
+          await page.locator('[data-test="client-manage-e2e-orphan"]').click()
+          await expect(page.locator('[data-test="client-profile-chip-e2e-orphan"]')).toContainText('missing')
+          await page.locator('[data-test="client-manage-remove-e2e-orphan"] summary').click()
+          failures.push(...await contrastFailures(page))
+        }
         expect(
           failures,
           `WCAG AA contrast failures on ${route} (${theme}):\n` +
@@ -793,4 +818,92 @@ test.describe('Profiles v3 screens (Spec 108-i)', () => {
       expect(unnamed, `unnamed form controls on ${route}`).toEqual([])
     }
   })
+})
+
+// ---------------------------------------------------------------------------
+// Spec 134 PR 3: server detail tabs (FR-030/FR-031), contrast, layout, 44 px buttons.
+// ---------------------------------------------------------------------------
+const DETAIL_SERVER = process.env.SWEEP_SERVER_NAME || ''
+const DETAIL_ROUTES = DETAIL_SERVER
+  ? (['tools', 'review', 'security', 'logs', 'config'] as const).map((t) => `/servers/${encodeURIComponent(DETAIL_SERVER)}?tab=${t}`)
+  : []
+
+for (const theme of THEMES) {
+  for (const route of DETAIL_ROUTES) {
+    test(`contrast AA: ${route} (${theme}) [spec 134 PR 3]`, async ({ page }) => {
+      await goto(page, route, theme)
+      await page.locator('[data-test="server-facts"]').waitFor({ state: 'visible' })
+      const failures = await contrastFailures(page)
+      expect(
+        failures,
+        `WCAG AA contrast failures on ${route} (${theme}):\n` +
+          failures.map((f) => `  ${f.ratio}:1  ${f.selector}  ${f.fg} on ${f.bg}  "${f.text}"`).join('\n'),
+      ).toEqual([])
+    })
+  }
+}
+
+for (const vp of VIEWPORTS) {
+  test(`server detail layout holds at ${vp.width}px [spec 134 PR 3]`, async ({ page }) => {
+    test.skip(!DETAIL_SERVER, 'no fixture upstream registered for this sweep')
+    await page.setViewportSize({ width: vp.width, height: vp.height })
+    for (const route of DETAIL_ROUTES) {
+      await goto(page, route)
+      await page.locator('[data-test="server-facts"]').waitFor({ state: 'visible' })
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      )
+      expect(overflow, `horizontal page overflow on ${route} at ${vp.width}px`).toBeLessThanOrEqual(1)
+      if (vp.width < 768) {
+        const small = await page.evaluate(() =>
+          Array.from(document.querySelectorAll('main .btn, main .tab'))
+            .filter((el) => (el as HTMLElement).offsetParent !== null && !el.closest('dialog:not([open])'))
+            .map((el) => ({ el: (el as HTMLElement).dataset.test || el.textContent?.trim().slice(0, 30) || el.className, h: el.getBoundingClientRect().height }))
+            .filter((b) => b.h < 43.5),
+        )
+        expect(small, `body buttons under 44 px on ${route} at ${vp.width}px`).toEqual([])
+      }
+    }
+  })
+}
+
+test('server detail: Review and scans parts, first-screen facts and keyboard [spec 134 PR 3]', async ({ page }) => {
+  test.skip(!DETAIL_SERVER, 'no fixture upstream registered for this sweep')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await goto(page, `/servers/${encodeURIComponent(DETAIL_SERVER)}?tab=review`)
+  await expect(page.locator('[data-test="server-facts"]')).toBeVisible()
+  await expect(page.locator('[data-test="review-part"]')).toBeVisible()
+  await expect(page.locator('[data-test="scans-part"]')).toBeVisible()
+  // The scan part keeps Scan Now; the Scans link by keyboard moves focus into it.
+  await page.locator('[data-test="scans-part-link"]').focus()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/tab=security/)
+  await expect(page.locator('[data-test="scans-part"]')).toBeFocused()
+  await expect(page.locator('[data-test="scan-button"]')).toBeVisible()
+  // rc.2 QA: a direct ?tab=security load ends on the scan part, at desktop and phone width, even though the
+  // review part above it finishes loading (and grows) after the first scroll.
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size)
+    // The review answer is held back so the first scroll happens while the review part is still its spinner.
+    const reviewAnswered = { done: false }
+    await page.route('**/api/v1/servers/*/review', async (route) => {
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      reviewAnswered.done = true
+      await route.continue()
+    })
+    await goto(page, `/servers/${encodeURIComponent(DETAIL_SERVER)}?tab=security`)
+    await expect(page.locator('[data-test="scans-part"]')).toBeFocused()
+    await expect(page.locator('[data-test="review-part"] [data-test="review-heading"]')).toBeVisible()
+    expect(reviewAnswered.done).toBe(true)
+    await expect(page.locator('#scans-heading')).toBeInViewport()
+    await page.unroute('**/api/v1/servers/*/review')
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await goto(page, `/servers/${encodeURIComponent(DETAIL_SERVER)}?tab=review`)
+  // The complete diagnostic opens from the first screen, on a tab other than Tools, and Escape returns focus.
+  // The fixture upstream is healthy: its whole diagnostic is the summary line the header already shows, so the
+  // "Full diagnostic" button is not offered. Opening the dialog by keyboard and the return of focus are covered
+  // by frontend/tests/unit/server-detail-pr3.spec.ts on a failing server.
+  await expect(page.locator('[data-test="server-status-pill"], [data-test="status-pill"]').first()).toBeVisible()
+  await expect(page.locator('[data-test="open-diagnostic"]')).toHaveCount(0)
 })

@@ -823,6 +823,8 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		dispatchCtx, fwdSink := headerfwd.WithSink(ctx)
 		dispatchCtx = callerr.BeginDispatch(dispatchCtx) // Spec 113-c FR-042
 		dispatchCtx = p.withReviewDirtyRecheck(dispatchCtx, serverName)
+		dispatchCtx = p.withProgressRelay(dispatchCtx, request, serverName, toolName, contracts.ContentTrustForTool(annotations)) // GH #1967
+		dispatchCtx = p.withLogRelay(dispatchCtx, serverName)                                                                     // GH #1968
 		// Spec 126 FR-037: the incarnation the call is dispatched against, read
 		// BEFORE the dispatch so a remove + re-add while the call is in flight
 		// cannot reclassify its outcome against the replacement.
@@ -897,9 +899,11 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		// sanitisation (see withholdOversizeStructured) — except for a tool whose
 		// listing carries an outputSchema: MCP clients require such a tool to
 		// return structured content.
+		// Issue #2027: the effective profile may carry its own limit.
+		responseLimit := responseLimitForProfile(profileIndex, profileSlug, p.config.ToolResponseLimit)
 		var withheld withheldStructured
 		if !entry.OutputSchemaListed {
-			withheld = withholdOversizeStructured(result, p.config.ToolResponseLimit, p.logger, toolName)
+			withheld = withholdOversizeStructured(result, structuredWithholdLimit(responseLimit, p.config.ToolResponseLimit, p.outputSanitisationRewrites()), p.logger, toolName)
 		}
 		if blockResult := p.applyOutputSanitisation(ctx, serverName, toolName, requestID, directContentTrust, result); blockResult != nil {
 			// The upstream ran, so the started record is closed with the block
@@ -931,7 +935,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		if ctr, ok := result.(*mcp.CallToolResult); ok && ctr != nil {
 			newContent := make([]mcp.Content, 0, len(ctr.Content))
 			var parts []string
-			limit := p.config.ToolResponseLimit
+			limit := responseLimit
 			for _, c := range ctr.Content {
 				switch tc := c.(type) {
 				case mcp.TextContent:
@@ -976,8 +980,8 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 					responseText = string(responseBytes)
 				}
 			}
-			if p.config.ToolResponseLimit > 0 && len(responseText) > p.config.ToolResponseLimit {
-				responseText = responseText[:p.config.ToolResponseLimit]
+			if responseLimit > 0 && len(responseText) > responseLimit {
+				responseText = responseText[:responseLimit]
 				truncated = true
 			}
 			forwarded = mcp.NewToolResultText(responseText)
@@ -1394,6 +1398,9 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	opts := []mcpserver.ServerOption{
 		mcpserver.WithToolCapabilities(true),
 		mcpserver.WithRecovery(),
+		// GH #1968: upstream log messages reach the sessions calling that
+		// upstream, filtered by each session's own logging/setLevel.
+		mcpserver.WithLogging(),
 	}
 	// Spec 058 FR-019: private short-lived cache hints on every routing-mode
 	// server (shared opts, so directOpts inherits them too).
@@ -1475,6 +1482,7 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 		mcpServerVersion(),
 		directOpts...,
 	)
+	watchClientRoots(p.directServer, p.upstreamManager)
 
 	// Single-server surfaces (/mcp/s/<server>) run the SAME discovery filter
 	// chain as the direct server, in the same order with the stamp strip last,
@@ -1509,6 +1517,8 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 		mcpServerVersion(),
 		append(append([]mcpserver.ServerOption{}, opts...), sharedInstructions)...,
 	)
+	watchClientRoots(p.codeExecServer, p.upstreamManager)
+	watchClientRoots(p.callToolServer, p.upstreamManager)
 
 	// Register tools for code execution mode (static tools that don't change)
 	codeExecTools := p.buildCodeExecModeTools()

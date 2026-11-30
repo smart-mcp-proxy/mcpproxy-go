@@ -72,7 +72,7 @@ func (b *base) Start(ctx context.Context) error {
 
 func (b *base) SendRequest(ctx context.Context, request transport.JSONRPCRequest) (*transport.JSONRPCResponse, error) {
 	if b.g.Retired() {
-		return nil, ErrRetired
+		return nil, retiredNotSent()
 	}
 	return b.inner.SendRequest(ctx, request)
 }

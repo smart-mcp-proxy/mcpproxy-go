@@ -718,6 +718,19 @@ func (sm *StateManager) ValidateTransition(from, to ConnectionState) error {
 
 // Reset resets the state manager to disconnected state
 func (sm *StateManager) Reset() {
+	sm.reset(false)
+}
+
+// ResetOnRequest is Reset for a disconnect MCPProxy itself asked for: the
+// server was quarantined, disabled, removed or replaced, or the core is
+// shutting down. The recorded transition says so (Transition.Requested), so
+// the activity log does not report a connection the core closed on purpose
+// as a lost one.
+func (sm *StateManager) ResetOnRequest() {
+	sm.reset(true)
+}
+
+func (sm *StateManager) reset(requested bool) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	sm.networkFailure = false
@@ -754,7 +767,7 @@ func (sm *StateManager) Reset() {
 		TerminalCode:     sm.terminalCode,
 	}
 
-	sm.captureLocked(oldState)
+	sm.captureRequestedLocked(oldState, requested)
 	callback := sm.onStateChange
 
 	// Call the callback outside the lock to avoid deadlocks

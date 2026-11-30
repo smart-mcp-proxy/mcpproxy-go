@@ -36,7 +36,7 @@
           <div class="flex items-center justify-between p-3">
             <div class="flex items-center gap-3 min-w-0 flex-1">
               <div class="w-8 h-8 flex items-center justify-center text-lg shrink-0" :title="client.name" :data-test="`client-icon-${client.id}`">
-                {{ clientIcon(client) }}
+                <UiIcon :name="clientIcon(client)" class="w-5 h-5" />
               </div>
               <div class="min-w-0 flex-1">
                 <div class="font-medium text-sm truncate">{{ client.name }} <span v-if="client.connected" class="badge badge-success badge-xs align-middle">Connected</span></div>
@@ -121,7 +121,7 @@
               </button>
               <span
                 v-if="client.connected && client.endpoint_match === 'other'"
-                class="text-[0.7rem] text-warning"
+                class="text-xs text-warning"
                 :data-test="`connect-other-instance-${client.id}`"
               >Connected to another instance</span>
               <!-- Spec 075 US1: explicit, no-eager-read access check. The stat-only
@@ -135,7 +135,7 @@
                 v-if="client.exists && accessState(client) === 'unknown' && !client.endpoint_match"
                 data-test="connect-check-access"
                 @click="checkAccess(client.id)"
-                class="btn btn-ghost btn-2xs h-auto min-h-0 py-0.5 text-[0.7rem] opacity-60 hover:opacity-100"
+                class="btn btn-ghost btn-2xs h-auto min-h-0 py-0.5 text-xs opacity-60 hover:opacity-100"
                 :disabled="checking[client.id]"
                 :title="client.connected
                   ? `Read this client's config now to see which MCPProxy endpoint it points at (may prompt on macOS)`
@@ -181,7 +181,7 @@
           >
             <p class="text-xs opacity-70 leading-relaxed">
               Only this entry is added to
-              <code class="font-mono text-[11px] break-all" :title="previews[client.id]!.config_path">{{ previews[client.id]!.config_path }}</code>.
+              <code class="font-mono text-xs break-all" :title="previews[client.id]!.config_path">{{ previews[client.id]!.config_path }}</code>.
               Everything else in the file stays untouched, and a timestamped backup is created first.
             </p>
             <!-- Overwrite warning (FR-003): an entry with this name already exists. -->
@@ -210,16 +210,52 @@
               This file will be created; there is no prior file to back up.
             </p>
             <div>
-              <div class="text-[11px] font-semibold uppercase tracking-wider text-success/80 mb-1">+ will be added</div>
+              <div class="text-xs font-semibold uppercase tracking-wider text-success/80 mb-1">+ will be added</div>
               <pre
                 :data-test="`client-preview-entry-${client.id}`"
-                class="text-[11px] font-mono whitespace-pre-wrap break-all rounded bg-base-300/60 border-l-2 border-success px-2 py-1.5 leading-relaxed"
+                class="text-xs font-mono whitespace-pre-wrap break-all rounded bg-base-300/60 border-l-2 border-success px-2 py-1.5 leading-relaxed"
               >{{ previews[client.id]!.entry_text }}</pre>
+            </div>
+            <!-- Spec 132: how the client signs in. Offered only while browser
+                 login is on and this client passed a real-client check; it sits
+                 after the diff and backup notice, before the Connect button. -->
+            <fieldset v-if="client.browser_login_available" class="space-y-1" :data-test="`connect-auth-choice-${client.id}`">
+              <legend class="text-xs font-medium mb-1">How {{ client.name }} signs in</legend>
+              <label class="label cursor-pointer justify-start gap-2 py-0">
+                <input
+                  v-model="formFor(client.id).auth"
+                  type="radio"
+                  value="key"
+                  class="radio radio-xs"
+                  :name="`connect-auth-${client.id}`"
+                  :data-test="`connect-auth-key-${client.id}`"
+                  @change="onAuthChange(client.id)"
+                />
+                <span class="label-text text-xs">API key</span>
+              </label>
+              <label class="label cursor-pointer justify-start gap-2 py-0">
+                <input
+                  v-model="formFor(client.id).auth"
+                  type="radio"
+                  value="oauth"
+                  class="radio radio-xs"
+                  :name="`connect-auth-${client.id}`"
+                  :data-test="`connect-auth-oauth-${client.id}`"
+                  @change="onAuthChange(client.id)"
+                />
+                <span class="label-text text-xs">Sign in with browser</span>
+              </label>
+            </fieldset>
+            <div v-if="formFor(client.id).auth === 'oauth'" class="space-y-1" :data-test="`connect-auth-oauth-notice-${client.id}`">
+              <p class="text-xs leading-relaxed">
+                No credential is written. {{ client.name }} gets only the sign-in address; the first time it connects, your browser opens a page where you approve it.
+              </p>
+              <p v-if="previews[client.id]!.auth_note" class="text-xs opacity-70 leading-relaxed" :data-test="`connect-auth-note-${client.id}`">{{ previews[client.id]!.auth_note }}</p>
             </div>
             <!-- Spec 108-i I15 (T042w): every connect mints the client its OWN
                  credential, bound to a profile. The admin API key is never
                  written, so there is no API-key notice any more. -->
-            <div v-if="!formFor(client.id).keyless" class="space-y-2" :data-test="`client-preview-credential-${client.id}`">
+            <div v-if="!formFor(client.id).keyless && formFor(client.id).auth !== 'oauth'" class="space-y-2" :data-test="`client-preview-credential-${client.id}`">
               <p class="text-xs leading-relaxed" :data-test="`connect-credential-notice-${client.id}`">
                 MCPProxy writes a client credential for {{ client.name }}. The admin API key is never written.
               </p>
@@ -254,7 +290,7 @@
                   <span class="label-text text-xs">Locked</span>
                 </label>
               </div>
-              <p class="text-[11px] opacity-70" :data-test="`connect-binding-summary-${client.id}`">
+              <p class="text-xs opacity-70" :data-test="`connect-binding-summary-${client.id}`">
                 Profile: {{ formFor(client.id).profile ? profilesStore.titleFor(formFor(client.id).profile) : 'All servers' }} &middot; Mode: {{ previews[client.id]!.mode || (formFor(client.id).profile && formFor(client.id).locked ? 'locked' : 'switchable') }}
               </p>
               <p
@@ -264,7 +300,7 @@
               >{{ MGMT_NOTICE }}</p>
             </div>
             <!-- Keyless (unidentified client): only while authentication is off. -->
-            <details v-if="requireMcpAuth === false" class="text-xs" :data-test="`connect-advanced-${client.id}`">
+            <details v-if="requireMcpAuth === false && formFor(client.id).auth !== 'oauth'" class="text-xs" :data-test="`connect-advanced-${client.id}`">
               <summary class="cursor-pointer opacity-70">Advanced</summary>
               <label class="label cursor-pointer justify-start gap-2">
                 <input v-model="formFor(client.id).keyless" type="checkbox" class="checkbox checkbox-xs" :data-test="`connect-keyless-${client.id}`" @change="onBindingToggle(client.id)" />
@@ -288,7 +324,7 @@
                 :data-test="`client-preview-confirm-${client.id}`"
                 @click="confirmConnect(client.id)"
                 class="btn btn-primary btn-xs"
-                :disabled="loading.clients[client.id] || previewRefreshing[client.id] || previewStale[client.id] || previews[client.id]!.access_state === 'malformed'"
+                :disabled="loading.clients[client.id] || previewLoading[client.id] || previewRefreshing[client.id] || previewStale[client.id] || previews[client.id]!.access_state === 'malformed'"
               >
                 <span v-if="loading.clients[client.id]" class="loading loading-spinner loading-xs"></span>
                 <span v-else>Connect</span>
@@ -337,7 +373,7 @@
         >
           <span class="text-xs leading-relaxed min-w-0">
             A backup of your previous config was saved to
-            <code class="font-mono text-[11px] break-all" :title="resultBackupPath">{{ resultBackupPath }}</code>
+            <code class="font-mono text-xs break-all" :title="resultBackupPath">{{ resultBackupPath }}</code>
           </span>
           <button
             data-test="connect-copy-backup"
@@ -382,20 +418,20 @@
           <p class="text-xs opacity-70 leading-relaxed">
             <template v-if="lastConnect.backupPath">
               Undo restores
-              <code class="font-mono text-[11px] break-all">{{ lastConnect.configPath }}</code>
+              <code class="font-mono text-xs break-all">{{ lastConnect.configPath }}</code>
               to its exact pre-connect state from the backup (a safety copy of the current file is saved first).
             </template>
             <template v-else>
               Undo removes
-              <code class="font-mono text-[11px] break-all">{{ lastConnect.configPath }}</code>
+              <code class="font-mono text-xs break-all">{{ lastConnect.configPath }}</code>
               — it did not exist before mcpproxy connected (a safety copy is saved first).
             </template>
           </p>
           <div v-if="lastConnect.preview">
-            <div class="text-[11px] font-semibold uppercase tracking-wider text-error/80 mb-1">− will be reverted</div>
+            <div class="text-xs font-semibold uppercase tracking-wider text-error/80 mb-1">− will be reverted</div>
             <pre
               data-test="connect-undo-entry"
-              class="text-[11px] font-mono whitespace-pre-wrap break-all rounded bg-base-300/60 border-l-2 border-error px-2 py-1.5 leading-relaxed"
+              class="text-xs font-mono whitespace-pre-wrap break-all rounded bg-base-300/60 border-l-2 border-error px-2 py-1.5 leading-relaxed"
             >{{ lastConnect.preview.entry_text }}</pre>
           </div>
           <div class="flex items-center gap-2 pt-0.5">
@@ -441,7 +477,7 @@
               <span class="font-medium">{{ b.name }}:</span>
               <template v-if="b.backupPath">
                 a backup of your previous config was saved to
-                <code class="font-mono text-[11px] break-all" :title="b.backupPath">{{ b.backupPath }}</code>
+                <code class="font-mono text-xs break-all" :title="b.backupPath">{{ b.backupPath }}</code>
               </template>
               <template v-else>
                 No prior config file existed, so no backup was needed.
@@ -565,6 +601,8 @@
 </template>
 
 <script setup lang="ts">
+import UiIcon from '@/components/UiIcon.vue'
+import type { UiIconName } from '@/utils/uiIcons'
 import { ref, reactive, computed, nextTick, watch } from 'vue'
 import api from '@/services/api'
 import { useSystemStore } from '@/stores/system'
@@ -584,6 +622,9 @@ interface Props {
   // client credential" / "Reconnect" call to action): its preview opens at
   // once, so the profile picker is in front of the operator.
   focusClient?: string
+  // Spec 134 FR-060: the Manage panel opens the list on one client WITHOUT starting
+  // a preview: the row is scrolled into view and nothing is fetched or written.
+  revealClient?: string
 }
 
 interface Emits {
@@ -606,7 +647,8 @@ const requireMcpAuth = ref<boolean | null>(null)
 // `touched` is set once the operator changes a binding control. Until then the
 // request carries no profile/mode/keyless at all, so a fresh connect is All
 // servers and a reconnect keeps the credential's current binding (Spec 108-c2).
-interface ConnectForm { profile: string; locked: boolean; keyless: boolean; touched: boolean }
+// `auth` is Spec 132's choice of how the client signs in; 'key' is today's connect.
+interface ConnectForm { profile: string; locked: boolean; keyless: boolean; touched: boolean; auth: 'key' | 'oauth' }
 const forms = reactive<Record<string, ConnectForm>>({})
 const connectRefusal = ref<Record<string, ApiError>>({})
 const bulkForm = reactive({ profile: '', locked: false, touched: false })
@@ -746,25 +788,25 @@ async function confirmDisconnect() {
   disconnectTarget.value = null
 }
 
-function clientIcon(client: ClientStatus): string {
+function clientIcon(client: ClientStatus): UiIconName {
   // Map client icons based on id/name
-  const iconMap: Record<string, string> = {
-    'claude-desktop': '\u2728',
-    'claude-code': '\u{1F4BB}',
-    'cursor': '\u{1F4DD}',
-    'vscode': '\u{1F4D0}',
-    'windsurf': '\u{1F3C4}',
-    'opencode': '\u26A1',
-    'gemini': '\u264A',
-    'codex': '\u2318',
-    'zed': '\u26A1',
-    'cline': '\u{1F916}',
-    'continue': '\u27A1\uFE0F',
-    'zcode': '\u{1F9BE}',
+  const iconMap: Record<string, UiIconName> = {
+    'claude-desktop': 'sparkles',
+    'claude-code': 'bot',
+    'cursor': 'pencil',
+    'vscode': 'puzzle',
+    'windsurf': 'signal',
+    'opencode': 'bolt',
+    'gemini': 'sparkles',
+    'codex': 'cog',
+    'zed': 'bolt',
+    'cline': 'bot',
+    'continue': 'arrowRight',
+    'zcode': 'plug',
   }
   // client.icon is the id of the glyph to reuse (Copilot reuses VS Code's), never
   // a glyph itself: resolve it through the table rather than printing it.
-  return iconMap[client.id] || (client.icon && iconMap[client.icon]) || '\u{1F527}'
+  return iconMap[client.id] || (client.icon && iconMap[client.icon]) || 'wrench'
 }
 
 async function fetchClients() {
@@ -793,7 +835,7 @@ async function fetchClients() {
 function initialForm(clientId: string): ConnectForm {
   const row = clientsStore.clients.find(c => c.id === clientId)
   const bound = row?.credential_state === 'client'
-  return { profile: bound ? (row?.profile ?? '') : '', locked: bound ? row?.profile_mode === 'locked' : false, keyless: false, touched: false }
+  return { profile: bound ? (row?.profile ?? '') : '', locked: bound ? row?.profile_mode === 'locked' : false, keyless: false, touched: false, auth: 'key' }
 }
 
 function formFor(clientId: string): ConnectForm {
@@ -801,9 +843,11 @@ function formFor(clientId: string): ConnectForm {
   return forms[clientId]
 }
 
-type Intent = { profile?: string; mode?: 'locked' | 'switchable'; keyless?: boolean }
+type Intent = { profile?: string; mode?: 'locked' | 'switchable'; keyless?: boolean; auth?: 'oauth' }
 function intentFor(clientId: string): Intent {
   const form = formFor(clientId)
+  // A browser login carries no binding: the access is chosen on the consent page.
+  if (form.auth === 'oauth') return { auth: 'oauth' }
   if (!form.touched) return {}
   if (form.keyless) return { keyless: true }
   return { profile: form.profile, mode: form.profile && form.locked ? 'locked' : 'switchable' }
@@ -851,6 +895,12 @@ function setRefusal(clientId: string, err: ApiError | null) {
 // The preview is fetched with the intent only when there is one.
 function fetchPreview(clientId: string, intent: Intent) {
   return Object.keys(intent).length ? api.getConnectPreview(clientId, intent) : api.getConnectPreview(clientId)
+}
+
+// Spec 132: the sign-in choice changes what would be written, so the preview and
+// its precondition token are fetched again for it.
+async function onAuthChange(clientId: string) {
+  await refreshPreview(clientId)
 }
 
 // Lock and keyless toggles come through here; they are binding changes.
@@ -909,9 +959,18 @@ async function startConnect(clientId: string) {
   const ticket = (previewTickets[clientId] = (previewTickets[clientId] ?? 0) + 1)
   setRefreshing(clientId, false)
   setStale(clientId, false)
+  // Restarting a row sends the form back to its defaults. A preview shown for
+  // another sign-in choice (the browser) is dropped at once, because its token
+  // binds that choice and the form no longer says so; a key preview stays up,
+  // disabled, until the new one arrives (confirmConnect also refuses it).
+  if (forms[clientId]?.auth === 'oauth') {
+    const nextPreviews = { ...previews.value }
+    delete nextPreviews[clientId]
+    previews.value = nextPreviews
+  }
+  delete forms[clientId]
   // The row's current binding lives in the clients store; make sure it is there.
   if (!clientsStore.clients.some(c => c.id === clientId)) await clientsStore.refreshPresence()
-  delete forms[clientId]
   try {
     const response = await fetchPreview(clientId, intentFor(clientId))
     if (ticket !== previewTickets[clientId]) return
@@ -959,6 +1018,11 @@ function clearPreview(clientId: string) {
 // implies force=true (the user saw the overwrite warning in the preview).
 async function confirmConnect(clientId: string) {
   const preview = previews.value[clientId]
+  // Only a settled preview for the choice on screen may be written: never one
+  // that is being replaced, failed to refresh, or was fetched for another
+  // sign-in choice (its token binds that choice).
+  if (!preview || previewLoading[clientId] || previewRefreshing.value[clientId] || previewStale.value[clientId]) return
+  if ((preview.auth === 'oauth') !== (formFor(clientId).auth === 'oauth')) return
   const force = preview?.entry_exists === true
   bulkBackups.value = []
   copiedBulkClient.value = null
@@ -1355,6 +1419,16 @@ async function loadRequireMcpAuth() {
 
 async function openSequence() {
   await fetchClients()
+  const reveal = props.revealClient
+  if (reveal && !props.focusClient && clients.value.some(c => c.id === reveal)) {
+    void nextTick(() => {
+      // This list's own row (the header's Connect dialog may hold a hidden copy), with focus on its first control.
+      const row = (dialogEl.value as HTMLElement | null)?.querySelector(`[data-test="client-row-${reveal}"]`)
+      row?.scrollIntoView?.({ block: 'center' })
+      row?.querySelector<HTMLElement>('button:not([disabled])')?.focus()
+    })
+    return
+  }
   const id = props.focusClient
   if (!id || !clients.value.some(c => c.id === id)) return
   await startConnect(id)

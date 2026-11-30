@@ -10,6 +10,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
 // newSSECallerContextRefresher revalidates an agent token before each
@@ -178,6 +179,10 @@ var adminConfigEventTypes = map[internalRuntime.EventType]struct{}{
 	// A credential lifecycle invalidation names identities and their
 	// profiles (Spec 115 FR-024): administrator-only, like the binding event.
 	internalRuntime.EventTypeCredentialsChanged: {},
+	// A browser sign-in request names a client and the label it reported
+	// (Spec 132): administrator-only, like the credential invalidation.
+	internalRuntime.EventTypeOAuthAuthorizationPending: {},
+	internalRuntime.EventTypeOAuthAuthorizationDecided: {},
 	// A skills catalog change carries per-state counts of every skill of a
 	// server, available or not (Spec 125 FR-019a): until agents are offered
 	// skills it is an administrator-only invalidation.
@@ -189,6 +194,9 @@ var adminConfigEventTypes = map[internalRuntime.EventType]struct{}{
 	// A skill access names the id its caller asked for, which may be a held
 	// skill: administrator-only for the same reason.
 	internalRuntime.EventTypeActivitySkillAccess: {},
+	// A client request row is about another caller's client (#1964):
+	// administrator-only, like the stored row.
+	internalRuntime.EventTypeActivityClientRequest: {},
 }
 
 // identityBearingEventTypes are the event types whose payload is ABOUT one
@@ -234,6 +242,7 @@ var identityBearingEventTypes = map[internalRuntime.EventType]struct{}{
 	internalRuntime.EventTypeActivityQuarantineChange:     {},
 	internalRuntime.EventTypeActivityToolQuarantineChange: {},
 	internalRuntime.EventTypeActivityPromptGet:            {},
+	internalRuntime.EventTypeActivityResourceRead:         {},
 	internalRuntime.EventTypeOAuthTokenRefreshed:          {},
 	internalRuntime.EventTypeOAuthRefreshFailed:           {},
 	internalRuntime.EventTypeSecurityScanSettled:          {},
@@ -285,6 +294,13 @@ func eventVisibleToCaller(ctx context.Context, evt internalRuntime.Event) bool {
 	if _, adminOnly := adminConfigEventTypes[evt.Type]; adminOnly {
 		return false
 	}
+	// A detection names the activity row it was found in. A row a scoped
+	// caller cannot read (storage.IsAdminOnlyActivityType) must not reach it
+	// through this derived event either; a detection whose row type is not
+	// stated is undecidable and fails closed.
+	if evt.Type == internalRuntime.EventTypeSensitiveDataDetected && !detectionRowReadable(evt.Payload) {
+		return false
+	}
 	// Spec 125 FR-019a: a review change caused by skills tells of held skills
 	// by its timing alone, even on a server the caller can see.
 	if isSkillsReviewChange(evt) && !skillVisibleTo(ctx) {
@@ -314,6 +330,13 @@ func eventVisibleToCaller(ctx context.Context, evt internalRuntime.Event) bool {
 		return false
 	}
 	return true
+}
+
+// detectionRowReadable reports whether a non-admin caller may read the
+// activity row a sensitive_data.detected event names.
+func detectionRowReadable(payload map[string]any) bool {
+	activityType, _ := payload["activity_type"].(string)
+	return activityType != "" && !storage.IsAdminOnlyActivityType(storage.ActivityType(activityType))
 }
 
 func canSeeReviewServer(ctx context.Context, name string) bool {

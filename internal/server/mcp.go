@@ -250,6 +250,9 @@ type MCPProxyServer struct {
 	// Hooks shared across all routing mode servers
 	hooks *mcpserver.Hooks
 
+	// resourceAgg is the Spec 139 aggregated-resources state (mcp_resources.go).
+	resourceAgg resourceAggregation
+
 	// directCatalogPtr holds the immutable directCatalog snapshot (Spec 102
 	// FR-017): the single source for direct-surface listing, describe_tool
 	// resolution, signature lookup and pre-dispatch validation.
@@ -818,6 +821,16 @@ func NewMCPProxyServer(
 		if ac := auth.AuthContextFromContext(ctx); ac != nil && ac.AgentName != "" {
 			sessionStore.SetSessionIdentity(sessionID, ac.AgentName, ac.ClientID)
 			sessionStore.SetSessionTokenPrefix(sessionID, ac.TokenPrefix)
+			if ac.GrantID != "" {
+				sessionStore.SetSessionGrantID(sessionID, ac.GrantID)
+				// Spec 132 R14: the name the client sends here is stored on its
+				// login, off the request path, to flag a mismatch advisorily.
+				if mainServer != nil && mainServer.runtime != nil {
+					if svc := mainServer.runtime.OAuthLoginService(); svc != nil {
+						svc.Touch(ac.GrantID, clientName)
+					}
+				}
+			}
 		}
 		sessionStore.SetSessionServer(sessionID, mcpserver.ServerFromContext(ctx))
 		// Spec 108-f F10: a session that presented no credential has
@@ -881,6 +894,7 @@ func NewMCPProxyServer(
 		mcpserver.WithToolCapabilities(true),
 		mcpserver.WithRecovery(),
 		mcpserver.WithHooks(hooks),
+		mcpserver.WithLogging(), // GH #1968
 	}
 
 	// Add prompts capability if enabled
@@ -903,6 +917,7 @@ func NewMCPProxyServer(
 	// Publish the server to the hooks, which need it to ask the client for its
 	// workspace roots (Spec 082). Set before the server ever serves a request.
 	mcpSrvRef.Store(mcpServer)
+	watchClientRoots(mcpServer, upstreamManager)
 
 	// Initialize JavaScript runtime pool if code execution is enabled
 	var jsPool *jsruntime.Pool
@@ -998,8 +1013,15 @@ func NewMCPProxyServer(
 		proxy.registerPrompts()
 	}
 
+	// Spec 139: per-caller filters on the aggregated resource lists (shared
+	// hooks, so every routing-mode server gets them).
+	proxy.registerResourceHooks()
+
 	// Initialize routing mode server instances (Spec 031)
 	proxy.initRoutingModeServers()
+	// Spec 139: announce the resources capability from the first handshake
+	// when aggregate_upstream_resources is on at start.
+	proxy.announceResourcesCapability()
 	proxy.seedInventoryKey()
 
 	// Spec 124: rows the runtime writes itself (limiter sheds) take their work
@@ -1833,6 +1855,9 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 			),
 			mcp.WithBoolean("expose_prompts",
 				mcp.Description("Per-server prompt-aggregation override (F9): true = include this server's MCP prompts in mcpproxy's aggregated prompts/list; false = exclude them regardless of capability. Omit to leave unchanged (patch) / inherit the default (aggregate if advertised). Only meaningful when aggregate_upstream_prompts is enabled globally. Used with add/update/patch."),
+			),
+			mcp.WithBoolean("expose_resources",
+				mcp.Description("Per-server resource-aggregation override (Spec 139): true = include this server's MCP resources and resource templates in mcpproxy's aggregated resources/list; false = exclude them. Omit to leave unchanged (patch) / inherit the default (aggregate if advertised). Only meaningful when aggregate_upstream_resources is enabled globally. Used with add/update/patch."),
 			),
 			mcp.WithBoolean("expose_skills",
 				mcp.Description("Per-server skills override: true = read this server's skills (MCP skills extension) when enable_skills is on globally; false = exclude it. Omit to leave unchanged (patch) / inherit the default. Used with add/update/patch."),
@@ -3078,7 +3103,7 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 			args,
 			len(mcpTools),
 			"tools",
-			p.currentTruncator(),
+			p.truncatorForProfile(profileIdx, profileName),
 			p.cacheStoreAs(producer),
 			p.logger,
 		)
@@ -3779,6 +3804,8 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	dispatchCtx, fwdSink := headerfwd.WithSink(callCtx)
 	dispatchCtx = callerr.BeginDispatch(dispatchCtx) // Spec 113-c FR-042
 	dispatchCtx = p.withReviewDirtyRecheck(dispatchCtx, serverName)
+	dispatchCtx = p.withProgressRelay(dispatchCtx, request, serverName, actualToolName, contentTrust) // GH #1967
+	dispatchCtx = p.withLogRelay(dispatchCtx, serverName)                                             // GH #1968
 	result, err := p.dispatchOnEpoch(dispatchCtx, certified, toolName, args)
 	p.noteUpstreamDispatched(dispatchCtx) // one attempt per request that reached the transport
 	outcome := p.beginUpstreamOutcome(dispatchCtx, serverName, callInc)
@@ -4005,7 +4032,11 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	// Issue #1932: tool_response_limit bounds structuredContent too. An oversize
 	// structured result becomes a text block here, before sanitisation, so it
 	// is redacted, scanned, truncated and cached like any other text block.
-	structuredWithheld := withholdOversizeStructured(result, p.currentTruncator().Limit(), p.logger, toolName)
+	// Issue #2027: the effective profile may carry its own limit; resolved
+	// once so withholding, encoding and truncation agree.
+	truncator := p.truncatorForProfile(profileIdx, profileSlug)
+	withholdLimit := structuredWithholdLimit(truncator.Limit(), p.currentTruncator().Limit(), p.outputSanitisationRewrites())
+	structuredWithheld := withholdOversizeStructured(result, withholdLimit, p.logger, toolName)
 	if blockResult := p.applyOutputSanitisation(ctx, serverName, actualToolName, requestID, contentTrust, result); blockResult != nil {
 		// The upstream ran, so the started record is closed: history and the
 		// tool_call completion carry the block message, never the response.
@@ -4042,10 +4073,10 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	var toonDetectionText string
 	var toonDecisions []toonenc.Decision
 	if ctr, ok := result.(*mcp.CallToolResult); ok {
-		toonDetectionText, toonDecisions = p.encodeToonBlocks(serverName, actualToolName, contentTrust, args, ctr)
+		toonDetectionText, toonDecisions = p.encodeToonBlocksWith(serverName, actualToolName, contentTrust, args, ctr, truncator)
 	}
 
-	forwarded, response, wasTruncated := forwardContentResult(result, p.currentTruncator(), p.cacheStoreAsForwarded(producer, fwdOut, serverName), p.logger, toolName, args)
+	forwarded, response, wasTruncated := forwardContentResult(result, truncator, p.cacheStoreAsForwarded(producer, fwdOut, serverName), p.logger, toolName, args)
 
 	// Spec 056: output-schema validation. Strict mode blocks a violating result
 	// (returns an error); warn mode forwards unchanged after recording a
@@ -4514,7 +4545,9 @@ func (p *MCPProxyServer) handleCallTool(ctx context.Context, request mcp.CallToo
 	// Issue #1932: tool_response_limit bounds structuredContent too. An oversize
 	// structured result becomes a text block here, before sanitisation, so it
 	// is redacted, scanned, truncated and cached like any other text block.
-	structuredWithheld := withholdOversizeStructured(result, p.currentTruncator().Limit(), p.logger, toolName)
+	truncator := p.truncatorForRequest(ctx)
+	withholdLimit := structuredWithholdLimit(truncator.Limit(), p.currentTruncator().Limit(), p.outputSanitisationRewrites())
+	structuredWithheld := withholdOversizeStructured(result, withholdLimit, p.logger, toolName)
 	if blockResult := p.applyOutputSanitisation(ctx, serverName, actualToolName, requestID, contentTrust, result); blockResult != nil {
 		// The upstream ran: close the started record (see handleCallToolVariant).
 		blockMsg := p.recordOutputBlocked(ctx, toolCallRecord, callInc, blockResult)
@@ -4533,7 +4566,7 @@ func (p *MCPProxyServer) handleCallTool(ctx context.Context, request mcp.CallToo
 	legacyResponseBytes := rawByteSize(upstreamSizeView(result, structuredWithheld))
 	legacyRequestBytes := rawByteSize(activityArgs)
 
-	forwarded, response, wasTruncated := forwardContentResult(result, p.currentTruncator(), p.cacheStoreAsForwarded(producer, fwdOut, serverName), p.logger, toolName, args)
+	forwarded, response, wasTruncated := forwardContentResult(result, truncator, p.cacheStoreAsForwarded(producer, fwdOut, serverName), p.logger, toolName, args)
 
 	// Spec 056: output-schema validation. Strict mode blocks a violating result
 	// (returns an error); warn mode forwards unchanged after recording a
@@ -6461,6 +6494,15 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 				serverConfig.ExposePrompts = &b
 			}
 		}
+		if raw, ok := rawArgs["expose_resources"]; ok {
+			// An opt-out that is not a boolean is refused, not dropped: dropping
+			// it would add a server that contributes resources (Spec 139).
+			b, ok := raw.(bool)
+			if !ok {
+				return mcp.NewToolResultError(fmt.Sprintf("invalid expose_resources: must be a boolean, got %T", raw)), nil
+			}
+			serverConfig.ExposeResources = &b
+		}
 		if raw, ok := rawArgs["expose_skills"]; ok {
 			if b, ok := raw.(bool); ok {
 				serverConfig.ExposeSkills = &b
@@ -6500,6 +6542,10 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 		var exists *ServerExistsError
 		if errors.As(createErr, &exists) {
 			return mcp.NewToolResultError(fmt.Sprintf("%v; use operation 'update' or 'patch' to modify it, or choose another name", exists)), nil
+		}
+		var verr *config.InvalidServerUpdateError
+		if errors.As(createErr, &verr) {
+			return mcp.NewToolResultError(joinMCPSecretPolicyMessages(verr.Errors)), nil
 		}
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to add upstream: %v", createErr)), nil
 	}
@@ -6692,9 +6738,12 @@ func (p *MCPProxyServer) mergeUpstreamPatch(name string, request mcp.CallToolReq
 	})
 	if err != nil {
 		var userErr *mcpUserError
+		var verr *config.InvalidServerUpdateError
 		switch {
 		case errors.As(err, &userErr):
 			return nil, nil, 0, mcp.NewToolResultError(userErr.msg)
+		case errors.As(err, &verr):
+			return nil, nil, 0, mcp.NewToolResultError(joinMCPSecretPolicyMessages(verr.Errors))
 		case errors.Is(err, errUpstreamNotFound):
 			return nil, nil, 0, mcp.NewToolResultError(fmt.Sprintf("Server '%s' not found", name))
 		default:
@@ -7018,6 +7067,13 @@ func (p *MCPProxyServer) buildPatchConfigFromRequest(request mcp.CallToolRequest
 			}
 			patch.ExposePrompts = &b
 		}
+		if raw, ok := args["expose_resources"]; ok {
+			b, ok := raw.(bool)
+			if !ok {
+				return nil, opts, fmt.Errorf("invalid expose_resources: must be a boolean, got %T", raw)
+			}
+			patch.ExposeResources = &b
+		}
 		if raw, ok := args["expose_skills"]; ok {
 			b, ok := raw.(bool)
 			if !ok {
@@ -7264,7 +7320,7 @@ func (p *MCPProxyServer) handleReadCache(ctx context.Context, request mcp.CallTo
 		"read_cache",
 		args,
 		len(response.Records),
-		p.currentTruncator(),
+		p.truncatorForRequest(ctx),
 		p.cacheStoreAsChildPage(childPageProducer(response, reader), response),
 		p.logger,
 	)

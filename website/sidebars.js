@@ -101,6 +101,7 @@ const sidebars = {
       items: [
         'features/routing-modes',
         'features/single-server-endpoints',
+        'features/client-requests',
         'features/schema-deferred-direct-mode',
         'features/search-discovery',
         'features/tools-preflight',
@@ -108,7 +109,9 @@ const sidebars = {
         'features/profiles',
         'features/mcp-credential-lifecycle',
         'features/connect-clients',
+        'features/clients-that-defer-tools',
         'features/skills',
+        'features/upstream-resources',
         'features/agent-instructions',
         'features/config-import',
         'features/registry-add',
@@ -150,6 +153,7 @@ const sidebars = {
           items: [
             'features/oauth-authentication',
             'features/oauth-token-encryption',
+            'features/client-oauth-login',
             'features/auth-broker',
             'features/idp-token-storage',
           ],
@@ -215,6 +219,7 @@ const sidebars = {
             'errors/MCPX_OAUTH_LOGIN_REQUIRED',
             'errors/MCPX_OAUTH_REAUTH_REQUIRED',
             'errors/MCPX_OAUTH_TOKEN_UNDECRYPTABLE',
+            'errors/MCPX_OAUTH_ISSUER_MISMATCH',
           ],
         },
         {

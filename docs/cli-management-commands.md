@@ -225,7 +225,11 @@ mcpproxy upstream add-json <name> '<json>'
 - `headers` - HTTP headers (object)
 - `env` - Environment variables (object)
 - `working_dir` - Working directory (for stdio)
-- `protocol` - Transport type (auto-detected if not specified)
+- `protocol` - Transport type (auto-detected if not specified); `type` is accepted as an alias, so configs copied from Claude Desktop or VS Code work as-is
+- `trust_mode` - Per-server trust tier: `auto`, `scan` or `manual`
+- `oauth` - OAuth settings, the same block as in `mcp_config.json` (`client_id`, `client_secret`, `redirect_uri`, `scopes`, `extra_params`, …), validated before the server is added
+
+Any other top-level key is not applied: the command prints a warning on stderr that lists those keys and the accepted ones, and still adds the server (a later release will refuse them). An unknown key inside `oauth` is refused with an error that names it.
 
 **Examples:**
 ```bash
@@ -241,6 +245,16 @@ mcpproxy upstream add-json complex-server '{
   "args": ["./server.js"],
   "env": {"NODE_ENV": "production", "PORT": "3000"},
   "working_dir": "/opt/mcp-server"
+}'
+
+# OAuth provider without Dynamic Client Registration (e.g. Home Assistant,
+# where the client_id is a URL and the redirect must share its host and port)
+mcpproxy upstream add-json home-assistant '{
+  "url": "https://ha.example.com/api/mcp",
+  "oauth": {
+    "client_id": "http://127.0.0.1:8765/",
+    "redirect_uri": "http://127.0.0.1:8765/oauth/callback"
+  }
 }'
 ```
 
@@ -531,6 +545,13 @@ credential is valid on MCP endpoints only, so it cannot open the REST API.
 - `--keyless` - write an entry with no credential; only possible while
   `require_mcp_auth` is off, and the client is then unidentified. It cannot be
   combined with `--profile`, `--lock` or `--switchable`
+- `--auth key|oauth` - how the client signs in (default `key`). `oauth` writes
+  only the client's browser sign-in address (`<mcp-url>/oauth/<client-id>`),
+  no header and no credential; it needs `mcp_oauth_enabled` and a client that
+  passed a real-client check (today `claude-code`), is refused in the server
+  edition and together with `--profile`, `--lock`, `--switchable` or
+  `--keyless`, and never revokes the client's existing API key. See
+  [Browser Login for MCP Clients](features/client-oauth-login.md#connecting-a-client-to-browser-login)
 - `--force` - overwrite an existing entry; `--name` - server name in the client
   config; `--all` - connect every supported client with the same options
   (a refusal for one client is reported and never aborts the others)
@@ -569,7 +590,7 @@ mcpproxy connect --all --profile all           # Every supported client, all ser
 
 ### `mcpproxy skills`
 
-Inspect and approve the agent skills that upstream servers serve through the MCP skills extension (Spec 125). Daemon-only and administrator-only. Off unless `enable_skills: true` is set; in this release skills are not offered to agents. See [Skills over MCP](features/skills.md).
+Inspect and approve the agent skills that upstream servers serve through the MCP skills extension (Spec 125). Daemon-only and administrator-only. On unless `enable_skills: false` is set; only approved skills are offered to agents. See [Skills over MCP](features/skills.md).
 
 ```bash
 mcpproxy skills list [--server <name>]                      # SERVER, SKILL, STATUS, FILES, SIZE, SCAN

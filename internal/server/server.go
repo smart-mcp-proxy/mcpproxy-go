@@ -10,6 +10,7 @@ import (
 	"net/http"
 	httppprof "net/http/pprof"
 	"os"
+	"path"
 	"path/filepath"
 	gruntime "runtime"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/httpapi"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/management"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/observability"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
@@ -40,6 +42,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shutdown"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/tlslocal"
@@ -122,6 +125,26 @@ type Server struct {
 	// mcp_reject_query_apikey warning, so a client retrying in a loop logs
 	// once per queryAPIKeyRejectLogInterval, not once per request.
 	queryAPIKeyRejectLogged atomic.Int64
+	// oauthLoginEverUsed reports whether browser login was ever used on this
+	// install (Spec 132). nil means never; tests inject it.
+	oauthLoginEverUsed func() bool
+	// oauthLimiter rate limits the public browser-login endpoints (Spec 132);
+	// built on first use so a default-off install never allocates it.
+	// oauthStreams tracks authenticated browser-login requests so a revoke or
+	// a switch-off ends what is already open (oauth_login_streams.go); nil
+	// until the first one.
+	oauthStreams         atomic.Pointer[oauthStreamRegistry]
+	oauthStreamsMu       sync.Mutex // guards oauthStreamsStopping and the registry's creation
+	oauthStreamsRun      uint64     // server-run generation, bumped by resetOAuthStreams
+	oauthStreamsStopping bool       // set by stopOAuthStreamsOfRun, cleared by a new run
+	// testHookAfterEpochCapture pauses oauthResourceAuth between the switch-off
+	// epoch capture and the authentication (tests only; nil in production).
+	testHookAfterEpochCapture func()
+	// testHookRunWatcher pauses the context watcher of a server run right after
+	// its context was cancelled (tests only; nil in production).
+	testHookRunWatcher func()
+	oauthLimiterOnce   sync.Once
+	oauthLimiter       *mcplogin.Limiter
 	// createAfterConfigRead is a Spec 116 test seam (nil in production): it
 	// runs in the create path after the runtime configuration was read and
 	// before the new server is published.
@@ -148,6 +171,10 @@ type Server struct {
 	// routingEventsCh is listenForRoutingModeRefresh's event subscription.
 	// Shutdown unsubscribes it, which closes it and ends the listener.
 	routingEventsCh chan runtime.Event
+	// routingListenerDone is closed when listenForRoutingModeRefresh returns.
+	// Shutdown waits for it, so no handler (config.reloaded re-applies the
+	// process-global TPA bundle) runs after Shutdown returns.
+	routingListenerDone chan struct{}
 	// listenersDone is closed by Shutdown to stop forwardRuntimeStatus. The
 	// runtime's status channel is never closed (its senders outlive no
 	// shutdown step that could close it safely), so the forwarder cannot end
@@ -229,6 +256,8 @@ type Server struct {
 	// auditSink is the Spec 107 audit line writer (WithAuditSink); nil in the
 	// personal-edition default and whenever audit_log is off.
 	auditSink audit.Sink
+	// adminAuditor writes Spec 133 admin_action lines (nil = audit off).
+	adminAuditor *sinkAdminAuditor
 }
 
 // ServerOption customises a Server at construction time (Spec 107 T103).
@@ -357,13 +386,12 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 	}
 
 	// Initialize management service and set it on runtime
-	secretResolver := secret.NewResolver()
 	mgmtService := management.NewService(
-		rt,              // RuntimeOperations
-		cfg,             // Config
-		rt.ConfigPath(), // Config file path for deprecation checks
-		rt,              // EventEmitter
-		secretResolver,  // SecretResolver
+		rt,                     // RuntimeOperations
+		cfg,                    // Config
+		rt.ConfigPath(),        // Config file path for deprecation checks
+		rt,                     // EventEmitter
+		rt.GetSecretResolver(), // SecretResolver
 		logger.Sugar(),
 	)
 	rt.SetManagementService(mgmtService)
@@ -408,12 +436,15 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 		}
 	}
 
+	// Spec 133 FR-019: every audit counter is administrator-only in Doctor —
+	// they now also move with administrators' admin_action writes, which a
+	// scoped caller must not be able to observe.
 	// Spec 107 T109: the audit sink's always-on write-failure counter, mirrored
 	// to both `mcpproxy doctor` (works with metrics disabled) and Prometheus
 	// (metrics enabled only). Registered only when a sink exists - nil means
 	// audit_log is off, so there is nothing to report.
 	if server.auditSink != nil {
-		mgmtService.AddRuntimeWarningSource(func() []string {
+		mgmtService.AddAdminRuntimeWarningSource(func() []string {
 			if n := server.auditSink.WriteFailures(); n > 0 {
 				return []string{fmt.Sprintf("audit_log: %d write failures since start", n)}
 			}
@@ -423,7 +454,7 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 		// counter, mirrored the same way as the write-failure counter above -
 		// a nonzero count means a builder bug let a credential-shaped string
 		// past per-field masking (the pass still masked and wrote the line).
-		mgmtService.AddRuntimeWarningSource(func() []string {
+		mgmtService.AddAdminRuntimeWarningSource(func() []string {
 			if n := server.auditSink.SanitizerHits(); n > 0 {
 				return []string{fmt.Sprintf("audit_log: %d defence-in-depth sanitizer hits since start (a builder bug may be leaking credential-shaped values into audit lines)", n)}
 			}
@@ -433,6 +464,26 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 			obsManager.Metrics().RegisterAuditSink(server.auditSink)
 			obsManager.Metrics().RegisterAuditSanitizer(server.auditSink)
 		}
+		// Spec 133 FR-017: builder rejections and per-field mask hits are
+		// counted apart from write failures and sanitizer hits.
+		// Administrator-only: a scoped caller must not learn new process-wide
+		// facts from Doctor (FR-019).
+		mgmtService.AddAdminRuntimeWarningSource(func() []string {
+			if n := audit.BuildFailures(); n > 0 {
+				return []string{fmt.Sprintf("audit_log: %d lines rejected by the builder since start (not written; see the log)", n)}
+			}
+			return nil
+		})
+		mgmtService.AddAdminRuntimeWarningSource(func() []string {
+			if n := audit.FieldMaskHits(); n > 0 {
+				return []string{fmt.Sprintf("audit_log: %d credential-shaped labels masked on audit lines since start (a name or request id looked like a secret)", n)}
+			}
+			return nil
+		})
+		// Spec 133: committed administrative effects reach the audit stream
+		// as admin_action lines through this writer.
+		server.adminAuditor = newSinkAdminAuditor(server.auditSink, logger)
+		rt.SetAdminAuditor(server.adminAuditor)
 	}
 
 	// Record the servers this process started with: they are the baseline
@@ -511,6 +562,7 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 	// direct surface stays blank until an unrelated reconcile. Subscribing here
 	// closes the window rather than depending on goroutine scheduling.
 	server.routingEventsCh = server.runtime.SubscribeEvents()
+	server.routingListenerDone = make(chan struct{})
 	go server.listenForRoutingModeRefresh(server.routingEventsCh)
 
 	// Spec 105 FR-004: index every config snapshot before it is published —
@@ -588,6 +640,21 @@ func (s *Server) logQueryAPIKeyRejection(r *http.Request) {
 		zap.String("path", r.URL.Path))
 }
 
+// mcpRequestMiddlewares wraps next in the per-request middlewares every MCP
+// route shares, whichever way the request authenticated (mcpAuthMiddleware and
+// the browser-login resource chain, Spec 132, both use it).
+func (s *Server) mcpRequestMiddlewares(next http.Handler) http.Handler {
+	// GH #1968: no log level stored for a session id this proxy never issued.
+	next = unlessOwnGuard(func(h http.Handler) http.Handler { return setLevelSessionGuard(s.knownMCPSession, h) }, next)
+	next = directRequestKindMiddleware(next)
+	// Spec 124 FR-003: the run name header, for MCP over HTTP.
+	next = runNameMiddleware(next)
+	// Spec 058 US3 (R1): drop a modern client's separately posted
+	// notifications/cancelled before mcp-go can match it against another
+	// client's in-flight request — every modern request shares session id "".
+	return modernCancellationGuard(next)
+}
+
 // mcpAuthMiddleware wraps the MCP endpoint handler to inject AuthContext into the
 // request context. The MCP endpoint is not behind the REST API key middleware, so
 // this middleware extracts tokens from the request and creates the appropriate
@@ -615,13 +682,7 @@ func (s *Server) mcpAuthMiddleware(next http.Handler) http.Handler {
 	// automatically, on top of whatever AuthContext that branch attaches.
 	// Harmless on every endpoint but /mcp/all, whose filters are the only
 	// consumers.
-	next = directRequestKindMiddleware(next)
-	// Spec 124 FR-003: the run name header, for MCP over HTTP.
-	next = runNameMiddleware(next)
-	// Spec 058 US3 (R1): drop a modern client's separately posted
-	// notifications/cancelled before mcp-go can match it against another
-	// client's in-flight request — every modern request shares session id "".
-	next = modernCancellationGuard(next)
+	next = s.mcpRequestMiddlewares(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// mcp_reject_query_apikey: refuse a URL-borne credential outright. It
 		// must be a 401 and not "no token": with require_mcp_auth off a request
@@ -667,6 +728,15 @@ func (s *Server) mcpAuthMiddleware(next http.Handler) http.Handler {
 			// two apart.
 			ctx := auth.WithAuthContext(r.Context(), credentialKindContext(auth.AnonymousContext(), auth.CredentialKindAnonymous))
 			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+
+		// Spec 132: a browser-login access token is valid only on its own
+		// /mcp/oauth address (audience binding). Anywhere else it is refused,
+		// also with require_mcp_auth off, but only while the feature is on or
+		// was used: with it off and never used every answer is the previous one.
+		if mcplogin.IsAccessToken(strings.TrimSpace(token)) && s.oauthLoginLive() {
+			http.Error(w, `{"error":"This token is not valid for this endpoint."}`, http.StatusUnauthorized)
 			return
 		}
 
@@ -772,9 +842,18 @@ func credentialKindContext(ac *auth.AuthContext, kind auth.CredentialKind) *auth
 // that should be served without authentication to allow the SPA to work properly.
 // API endpoints are protected separately by the httpAPIServer middleware.
 func (s *Server) createSelectiveWebUIProtectedHandler(handler http.Handler) http.Handler {
-	// Simply pass through all requests without authentication
-	// The handler is only mounted on /ui/* so it won't receive API requests
-	return handler
+	// No authentication here; the handler is only mounted on /ui/* so it won't
+	// receive API requests. The one addition: the sign-in consent page (Spec 132)
+	// is never framed, so a hostile page cannot overlay its Approve button.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Vue Router matches case-insensitively and the SPA answers unknown
+		// paths, so compare the cleaned path without regard to case.
+		if p := strings.ToLower(path.Clean("/" + r.URL.Path)); p == "/ui/authorize" || strings.HasPrefix(p, "/ui/authorize/") {
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+			w.Header().Set("X-Frame-Options", "DENY")
+		}
+		handler.ServeHTTP(w, r)
+	})
 }
 
 // GetStatus returns the current server status
@@ -922,13 +1001,32 @@ func (s *Server) forwardRuntimeStatus() {
 	}
 }
 
+// routingListenerBeforeEvent is a test seam: it runs in the routing listener
+// before each event is handled. Nil in production.
+var routingListenerBeforeEvent func(runtime.Event)
+
 // listenForRoutingModeRefresh subscribes to server events and refreshes routing
 // mode tool sets when upstream servers change (Spec 031), and re-applies the
 // security scanner's opt-in deep-scan gate on config hot-reload (Spec 077 US3).
 func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
+	if s.routingListenerDone != nil { // nil for fixtures that start the listener by hand
+		defer close(s.routingListenerDone)
+	}
 	defer s.runtime.UnsubscribeEvents(eventCh)
 
 	for evt := range eventCh {
+		if routingListenerBeforeEvent != nil {
+			routingListenerBeforeEvent(evt)
+		}
+		// Unsubscribing closes the channel but leaves its buffered events to be
+		// delivered; a handler for one of them must not run once Shutdown has
+		// begun (config.reloaded re-applies process-global scanner state).
+		s.mu.RLock()
+		down := s.shutdown
+		s.mu.RUnlock()
+		if down {
+			continue
+		}
 		// Every config event follows a snapshot publication (config.saved,
 		// config.reloaded and servers.changed are all emitted after the new
 		// *Config is current), so index the new snapshot here rather than in
@@ -953,6 +1051,8 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 				s.mcpProxy.RefreshDirectModeTools()
 				s.mcpProxy.RefreshCodeExecModeTools()
 				s.mcpProxy.RefreshPrompts()
+				// Spec 139: rebuild the aggregated upstream resources.
+				s.mcpProxy.RequestResourcesRefresh()
 				// retrieve_tools' description names the reachable servers;
 				// re-list clients when that set changes.
 				s.mcpProxy.NotifyUpstreamInventoryChanged()
@@ -980,6 +1080,8 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 			// prompts in its own case; config.reloaded fires for a config-only edit.)
 			if s.mcpProxy != nil {
 				s.mcpProxy.RefreshPrompts()
+				// Spec 139: aggregate_upstream_resources is hot-reloadable.
+				s.mcpProxy.RequestResourcesRefresh()
 				// UX audit F16: enable_code_execution is hot-reloadable. The
 				// routing-mode tool surfaces build their code_execution entry
 				// (live tool or "disabled" stub) from the live config snapshot,
@@ -1003,6 +1105,12 @@ func (s *Server) listenForRoutingModeRefresh(eventCh chan runtime.Event) {
 				// advertise_upstream_servers is hot-reloadable: re-list
 				// retrieve_tools clients when it flips (guarded on change).
 				s.mcpProxy.NotifyUpstreamInventoryChanged()
+			}
+		case runtime.EventTypeUpstreamResourcesChanged:
+			// Spec 139: a session re-initialized in place; the aggregated
+			// resources listed on the old session are rebuilt.
+			if s.mcpProxy != nil {
+				s.mcpProxy.RequestResourcesRefresh()
 			}
 		case runtime.EventTypeUpstreamPromptsChanged:
 			// F13: an upstream added/removed a prompt at runtime (debounced
@@ -1360,9 +1468,14 @@ func (s *Server) Start(ctx context.Context) error {
 	// Handle graceful shutdown when context is cancelled (for full application shutdown only)
 	go func() {
 		<-ctx.Done()
+		if h := s.testHookRunWatcher; h != nil {
+			h()
+		}
 		s.logger.Info("Main context cancelled, shutting down server")
-		// First shutdown the HTTP server
-		if err := s.StopServer(); err != nil {
+		// First shutdown the HTTP server. Bound to this run: after StopServer
+		// and a new StartServer in the same process, "the server" is a newer
+		// run with its own context and its own watcher, and is left alone.
+		if err := s.stopServer(&serverRun{ctx: ctx}); err != nil {
 			s.logger.Error("Error stopping server during context cancellation", zap.Error(err))
 		}
 		// Then shutdown the rest (only for full application shutdown, not server restarts)
@@ -1536,6 +1649,9 @@ func (s *Server) Shutdown() error {
 	}
 	s.shutdown = true
 	httpServer := s.httpServer
+	// The run whose browser-login watcher is joined after the HTTP shutdown,
+	// read with httpServer: StartServer resets it under s.mu.
+	oauthRun := s.oauthRunGen()
 	startTime := s.startTime
 	reason := s.shutdownReason
 	signal := s.shutdownSignal
@@ -1560,6 +1676,15 @@ func (s *Server) Shutdown() error {
 	if s.routingEventsCh != nil {
 		s.runtime.UnsubscribeEvents(s.routingEventsCh)
 	}
+	// Join the routing listener so none of its handlers runs after Shutdown
+	// returns. Bounded: a handler stuck on upstream work must not hang shutdown.
+	if s.routingListenerDone != nil {
+		select {
+		case <-s.routingListenerDone:
+		case <-time.After(10 * time.Second):
+			s.logger.Warn("Routing-mode listener did not stop within 10s of shutdown")
+		}
+	}
 	if s.listenersDone != nil {
 		close(s.listenersDone)
 	}
@@ -1579,7 +1704,7 @@ func (s *Server) Shutdown() error {
 	// Gracefully shutdown HTTP server first to stop accepting new connections
 	if httpServer != nil {
 		s.logger.Info("Gracefully shutting down HTTP server...")
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), shutdown.HTTPServer)
 		defer cancel()
 
 		if err := httpServer.Shutdown(ctx); err != nil {
@@ -1590,6 +1715,10 @@ func (s *Server) Shutdown() error {
 			s.logger.Info("HTTP server shutdown completed gracefully")
 		}
 	}
+
+	// Spec 132: join the browser-login watcher. Only now: the HTTP shutdown
+	// above lets their calls finish and ends their streams like any other.
+	s.stopOAuthStreamsOfRun(oauthRun)
 
 	// Spec 101 US3 (B17): unsubscribe the activation observer and join any
 	// running re-protection sweep BEFORE the runtime closes, so no sweep
@@ -2434,8 +2563,14 @@ func applyServerUpdates(existing, updates *config.ServerConfig) {
 	if updates.ExposePrompts != nil {
 		existing.ExposePrompts = updates.ExposePrompts
 	}
+	if updates.ExposeResources != nil {
+		existing.ExposeResources = updates.ExposeResources
+	}
 	if updates.ExposeSkills != nil {
 		existing.ExposeSkills = updates.ExposeSkills
+	}
+	if updates.ClientFeatures != nil {
+		existing.ClientFeatures = append([]string{}, updates.ClientFeatures...)
 	}
 	if updates.MaxConcurrentRequests != nil {
 		existing.MaxConcurrentRequests = updates.MaxConcurrentRequests
@@ -2688,17 +2823,27 @@ func (s *Server) StartServer(ctx context.Context) error {
 	}
 
 	s.serverCtx, s.serverCancel = context.WithCancel(ctx)
+	// Spec 132: a fresh browser-login stream-tracking lifecycle for this run.
+	s.resetOAuthStreams()
 
 	// MCP-32: project runtime events onto Prometheus metrics while running.
 	if s.observability != nil && s.observability.Metrics() != nil {
 		go s.runMetricsBridge(s.serverCtx, s.observability.Metrics())
 	}
 
+	runCtx := s.serverCtx
 	go func() {
 		var serverError error
 
 		defer func() {
+			// After StopServer and a new StartServer in the same process this
+			// run can finish after the next one has started. The state below
+			// then belongs to that newer run: leave it alone.
 			s.mu.Lock()
+			if s.serverCtx != runCtx {
+				s.mu.Unlock()
+				return
+			}
 			s.running = false
 			s.listenAddr = ""
 			s.mu.Unlock()
@@ -2721,7 +2866,7 @@ func (s *Server) StartServer(ctx context.Context) error {
 		// Notify about server start
 		s.updateStatus(runtime.PhaseStarting, "Server is starting...")
 
-		serverError = s.Start(s.serverCtx)
+		serverError = s.Start(runCtx)
 		if serverError != nil && !errors.Is(serverError, context.Canceled) {
 			s.logger.Error("Server error during background start", zap.Error(serverError))
 			s.updateStatus(runtime.PhaseError, fmt.Sprintf("Server error: %v", serverError))
@@ -2748,6 +2893,15 @@ func (s *Server) ServeErr() <-chan error {
 
 // StopServer stops the server if it's running
 func (s *Server) StopServer() error {
+	return s.stopServer(nil)
+}
+
+// serverRun names one StartServer run by the context it was started with.
+type serverRun struct{ ctx context.Context }
+
+// stopServer stops the server. With a non-nil run it stops only that run and
+// does nothing when a newer run is current.
+func (s *Server) stopServer(run *serverRun) error {
 	s.logger.Info("STOPSERVER CALLED - STARTING SHUTDOWN SEQUENCE")
 	_ = s.logger.Sync()
 
@@ -2758,6 +2912,11 @@ func (s *Server) StopServer() error {
 		s.logger.Debug("Server shutdown already in progress via Shutdown(), skipping StopServer")
 		return nil
 	}
+	if run != nil && s.serverCtx != run.ctx {
+		s.mu.Unlock()
+		s.logger.Debug("Server stop requested for a previous run, a newer run is current")
+		return nil
+	}
 	if !s.running {
 		s.mu.Unlock()
 		// Return nil instead of error to prevent race condition logs
@@ -2765,8 +2924,14 @@ func (s *Server) StopServer() error {
 		return nil
 	}
 
-	// Capture httpServer reference while holding the lock
+	// Capture httpServer reference while holding the lock, and the run being
+	// stopped: a StartServer that lands while this stop is still cleaning up
+	// installs a new context, which the tail below must not cancel or unmark.
 	httpServer := s.httpServer
+	stoppingCtx, stoppingCancel := s.serverCtx, s.serverCancel
+	// The run whose browser-login watcher is joined after the HTTP shutdown,
+	// read with httpServer: StartServer resets it under s.mu.
+	oauthRun := s.oauthRunGen()
 	s.mu.Unlock()
 
 	// Notify about server stopping
@@ -2781,7 +2946,7 @@ func (s *Server) StopServer() error {
 		s.logger.Info("STOPSERVER - Shutting down HTTP server gracefully")
 		_ = s.logger.Sync()
 
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdown.HTTPServer)
 		defer cancel()
 
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
@@ -2795,6 +2960,10 @@ func (s *Server) StopServer() error {
 		}
 		_ = s.logger.Sync()
 	}
+
+	// Spec 132: join the browser-login watcher. Only now: the HTTP shutdown
+	// above lets their calls finish and ends their streams like any other.
+	s.stopOAuthStreamsOfRun(oauthRun)
 
 	// STEP 2: Disconnect upstream servers AFTER HTTP server is shut down
 	// This ensures no new requests can come in while we're disconnecting
@@ -2831,9 +3000,16 @@ func (s *Server) StopServer() error {
 	// STEP 3: Cancel the server context to signal other components
 	s.logger.Info("STOPSERVER - Cancelling server context")
 	_ = s.logger.Sync()
+	if stoppingCancel != nil {
+		stoppingCancel()
+	}
 	s.mu.Lock()
-	if s.serverCancel != nil {
-		s.serverCancel()
+	if s.serverCtx != stoppingCtx {
+		// A newer run started while this one was being stopped; its state is
+		// not this stop's to clear.
+		s.mu.Unlock()
+		s.logger.Info("STOPSERVER - A newer run started during the stop, leaving its state alone")
+		return nil
 	}
 
 	// Set running to false immediately after server is shut down
@@ -3261,6 +3437,49 @@ func (s *Server) extendedDeadline(d time.Duration, next http.Handler) http.Handl
 	})
 }
 
+// requestShutdownGrace is how long http.Server.Shutdown lets in-flight requests finish before
+// their context is cancelled.
+const requestShutdownGrace = shutdown.CallGrace
+
+// cancelRequestsOnShutdown makes srv.Shutdown cancel the requests still open once only event
+// streams are left, and after grace at the latest. Event streams never end on their own, so
+// Shutdown would wait for them; while a call is running they stay open, since they can carry
+// messages for it. This applies on every OS. Tool calls run on the request context, so one still
+// running when grace expires is cancelled too (Docker cleanup in runtime.Close is not on this
+// context and still runs afterwards).
+func cancelRequestsOnShutdown(srv *http.Server, grace time.Duration) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var (
+		mu       sync.Mutex
+		calls    int // requests in progress, event streams excluded
+		stopping bool
+	)
+	update := func(delta int, stop bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls += delta
+		stopping = stopping || stop
+		if stopping && calls == 0 {
+			cancel()
+		}
+	}
+
+	next := srv.Handler
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// MCP POSTs accept text/event-stream too, but they are calls.
+		if r.Method != http.MethodGet || !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+			update(1, false)
+			defer update(-1, false)
+		}
+		next.ServeHTTP(w, r)
+	})
+	srv.BaseContext = func(net.Listener) context.Context { return ctx }
+	srv.RegisterOnShutdown(func() {
+		time.AfterFunc(grace, cancel)
+		update(0, true)
+	})
+}
+
 // httpServerTimeouts resolves the Read/Write/Idle deadlines applied to the
 // main http.Server (GH #965). Extracted as a pure function so the policy is
 // unit-testable without binding a socket. A nil config yields the built-in
@@ -3444,7 +3663,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// Spec 107 T050: tag every MCP-mount request with {ClientIP, Mount: mcp}
 	// for the audit line (the mount is fixed here, never by a header).
 	tagMCP := httpapi.TagRequestMeta(reqcontext.MountMCP, s.trustedProxiesProvider())
-	mcpHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(streamableServer)))))
+	mcpHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(streamableServer))))))
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/mcp/", mcpHandler) // Handle trailing slash
 
@@ -3453,21 +3672,21 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// /mcp/all → direct mode (all tools with serverName__toolName naming)
 	directStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeDirect),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	directHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(directStreamable)))))
+	directHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(directStreamable))))))
 	mux.Handle("/mcp/all", directHandler)
 	mux.Handle("/mcp/all/", directHandler)
 
 	// /mcp/code → code_execution mode (JS orchestration)
 	codeExecStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeCodeExecution),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	codeExecHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(codeExecStreamable)))))
+	codeExecHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(codeExecStreamable))))))
 	mux.Handle("/mcp/code", codeExecHandler)
 	mux.Handle("/mcp/code/", codeExecHandler)
 
 	// /mcp/call → retrieve_tools mode (focused: retrieve_tools + call_tool_read/write/destructive)
 	callToolStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeRetrieveTools),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	callToolHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(callToolStreamable)))))
+	callToolHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(callToolStreamable))))))
 	mux.Handle("/mcp/call", callToolHandler)
 	mux.Handle("/mcp/call/", callToolHandler)
 
@@ -3476,14 +3695,14 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// so that agent-token scope can compose downstream with the profile scope.
 	profileStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeRetrieveTools),
 		clientFacingStreamableOptions(s.liveConfig)...)
-	profileHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(s.profileMiddleware(loggingHandler(profileStreamable))))))
+	profileHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(s.profileMiddleware(setLevelSessionGuard(s.knownMCPSession, loggingHandler(clientFacingEraGuard(profileStreamable)))))))))
 	mux.Handle("/mcp/p/", profileHandler)
 	mux.Handle("/mcp/p", profileHandler)
 
 	// /mcp/s/<server> → one upstream's tools under their own names, with the
 	// upstream's own instructions (mcp_single_server.go). The same auth,
 	// host-validation and streaming wrappers as every other MCP route.
-	singleServerHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(http.HandlerFunc(s.serveSingleServer))))))
+	singleServerHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(loggingHandler(http.HandlerFunc(s.serveSingleServer)))))))
 	mux.Handle("/mcp/s/", singleServerHandler)
 
 	s.logger.Info("Registered routing mode MCP endpoints",
@@ -3563,6 +3782,16 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 					return "", "", false
 				}
 				return c.Listen, c.APIKey, config.EffectiveRequireMCPAuth(c)
+			}).
+			// Spec 132: Connect offers the browser-login address only while the
+			// switch is on, read live like the rest.
+			WithMCPOAuthEnabled(func() bool {
+				c := s.runtime.Config()
+				return c != nil && c.MCPOAuthEnabled
+			}).
+			WithTLSEnabled(func() bool {
+				c := s.runtime.Config()
+				return c != nil && c.TLS != nil && c.TLS.Enabled
 			})
 		// Spec 108 FR-024: connect never writes the admin API key. Every write
 		// embeds a per-client `mcp_cli_` credential minted by the runtime's
@@ -3572,6 +3801,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 			connectSvc.WithCredentialMinter(clients.ConnectMinter())
 			clients.SetConfigReader(connectSvc)
 			httpAPIServer.SetClientsService(clients)
+			httpAPIServer.SetOAuthLoginService(s.runtime.OAuthLoginService())
 			go func() {
 				if err := clients.Reconcile(s.runtime.AppContext()); err != nil {
 					s.logger.Warn("client rotation reconcile failed", zap.Error(err))
@@ -3660,7 +3890,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 				secService.InvalidateServerState(name)
 			}
 		})
-		secService.SetSecretStore(&keyringSecretStore{resolver: secret.NewResolver()})
+		secService.SetSecretStore(&keyringSecretStore{resolver: s.runtime.GetSecretResolver()})
 		secService.CleanupStaleJobs()
 		httpAPIServer.SetSecurityController(secService)
 		// Plumb scan summaries through management.ListServers so the SSE
@@ -3751,7 +3981,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	selectiveProtectedWebUIHandler := s.createSelectiveWebUIProtectedHandler(http.StripPrefix("/ui", webUIHandler))
 	mux.Handle("/ui/", selectiveProtectedWebUIHandler)
 	// Redirect root to web UI
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			http.Redirect(w, r, "/ui/", http.StatusFound)
 			return
@@ -3765,6 +3995,11 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 		}
 		http.NotFound(w, r)
 	})
+	mux.Handle("/", rootHandler)
+	// Spec 132: opt-in browser login. Behaves exactly like the handlers above
+	// until mcp_oauth_enabled is switched on (or the feature has been used).
+	oauthMCPHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.oauthResourceAuth(loggingHandler(clientFacingEraGuard(streamableServer))))))
+	s.registerOAuthLoginRoutes(mux, mcpHandler, rootHandler, oauthMCPHandler)
 	s.logger.Info("Registered Web UI endpoints", zap.Strings("ui_endpoints", []string{"/ui/", "/"}))
 
 	// Determine actual TCP address for logging
@@ -3819,6 +4054,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 		// Tag connections with their source (TCP vs Tray)
 		ConnContext: taggedConnContext,
 	}
+	cancelRequestsOnShutdown(s.httpServer, requestShutdownGrace)
 	s.running = true
 	s.runtime.SetRunning(true)
 	s.listenAddr = displayAddr
@@ -5902,5 +6138,9 @@ func (s *Server) serveSingleServer(w http.ResponseWriter, r *http.Request) {
 	if ep.native {
 		next = s.mcpProxy.nativeSkillsInterceptor(ep, next)
 	}
-	singleServerSessionGuard(name, ep.gen, next).ServeHTTP(w, r.WithContext(ctx))
+	// The era guard runs after admission and the session check, so an
+	// unknown or out-of-scope server still answers 404 (Spec 135 R1a).
+	// GH #1968: setLevel's session check, after the endpoint's own.
+	next = setLevelSessionGuard(s.knownMCPSession, next)
+	singleServerSessionGuard(name, ep.gen, clientFacingEraGuard(next)).ServeHTTP(w, r.WithContext(ctx))
 }

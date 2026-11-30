@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -27,7 +28,6 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 )
 
 var (
@@ -125,43 +125,68 @@ Examples:
 		Short: "Add an upstream server using JSON configuration",
 		Long: `Add a new upstream MCP server using a JSON configuration object.
 
+Accepted keys: url, command, args, env, headers, working_dir, protocol
+(or its alias type), trust_mode, oauth. Any other top-level key is ignored
+with a warning on stderr; an unknown key inside oauth is refused.
+
 Examples:
   mcpproxy upstream add-json weather '{"url":"https://api.weather.com/mcp","headers":{"Authorization":"Bearer token"}}'
-  mcpproxy upstream add-json sqlite '{"command":"uvx","args":["mcp-server-sqlite","--db","mydb.db"]}'`,
+  mcpproxy upstream add-json sqlite '{"command":"uvx","args":["mcp-server-sqlite","--db","mydb.db"]}'
+  mcpproxy upstream add-json ha '{"url":"https://ha.example.com/api/mcp","oauth":{"client_id":"http://127.0.0.1:8765/","redirect_uri":"http://127.0.0.1:8765/oauth/callback"}}'`,
 		Args: cobra.ExactArgs(2),
 		RunE: runUpstreamAddJSON,
 	}
 
 	upstreamPatchCmd = &cobra.Command{
-		Use:   "patch <name>",
-		Short: "Update headers / env on an existing upstream server",
-		Long: `Update HTTP headers and stdio environment variables on an existing upstream server.
+		Use:   "patch <name> [-- command args...]",
+		Short: "Update command, args, headers or env on an existing upstream server",
+		Long: `Update the command and arguments of a stdio server, HTTP headers, and
+environment variables on an existing upstream server.
 
-The PATCH endpoint uses JSON Merge Patch semantics: keys you specify are
-upserted, keys you delete with -remove flags are explicitly removed, and
-every other key on the stored config is preserved. So you can safely
-rotate a single header without seeing or touching the rest — including
+The PATCH endpoint uses JSON Merge Patch semantics for headers and env: keys
+you specify are upserted, keys you delete with -remove flags are explicitly
+removed, and every other key on the stored config is preserved. So you can
+safely rotate a single header without seeing or touching the rest — including
 sensitive values the backend redacts from list / inspect responses.
 
+The command is replaced as a single value. Arguments are replaced as a whole
+list: give every argument you want to keep. Changing either restarts the
+server with the new command line.
+
 Examples:
-  # rotate the Authorization header on the synapbus server
-  mcpproxy upstream patch synapbus --header "Authorization: Bearer new-token"
+  # replace the whole command line of a stdio server
+  mcpproxy upstream patch sqlite -- uvx mcp-server-sqlite --db-path /data/new.db
+
+  # change only the program, keep the stored arguments
+  mcpproxy upstream patch sqlite --command /usr/local/bin/uvx
+
+  # replace only the arguments (repeat --arg, in order)
+  mcpproxy upstream patch sqlite --arg mcp-server-sqlite --arg=--db-path --arg /data/new.db
+
+  # remove all arguments
+  mcpproxy upstream patch sqlite --clear-args
+
+  # rotate the Authorization header on the my-server server
+  mcpproxy upstream patch my-server --header "Authorization: Bearer new-token"
 
   # add a custom header without disturbing existing ones
-  mcpproxy upstream patch synapbus --header "X-Trace: on"
+  mcpproxy upstream patch my-server --header "X-Trace: on"
 
   # remove a header
-  mcpproxy upstream patch synapbus --header-remove "X-Stale"
+  mcpproxy upstream patch my-server --header-remove "X-Stale"
 
   # set + remove in a single round-trip
-  mcpproxy upstream patch synapbus --header "X-New: v" --header-remove "X-Old"
+  mcpproxy upstream patch my-server --header "X-New: v" --header-remove "X-Old"
 
   # update env vars on a stdio server
   mcpproxy upstream patch obsidian-pilot --env "LOG_LEVEL=debug" --env-remove "OLD_VAR"
 
 Flags are repeatable. The corresponding null in the JSON Merge Patch body
 is constructed automatically — you never have to think about wire format.`,
-		Args: cobra.ExactArgs(1),
+		Args: func(cmd *cobra.Command, args []string) error {
+			_, _, err := splitUpstreamPatchArgs(args, cmd.ArgsLenAtDash())
+			return err
+		},
 		RunE: runUpstreamPatch,
 	}
 
@@ -311,6 +336,9 @@ Examples:
 	upstreamPatchEnvs         []string
 	upstreamPatchEnvRemove    []string
 	upstreamPatchInitTimeout  string
+	upstreamPatchCommand      string
+	upstreamPatchArgs         []string
+	upstreamPatchClearArgs    bool
 
 	// Import command flags
 	upstreamImportServer       string
@@ -393,6 +421,9 @@ func init() {
 	upstreamPatchCmd.Flags().StringArrayVar(&upstreamPatchHeaderRemove, "header-remove", nil, "HTTP header name to delete (repeatable)")
 	upstreamPatchCmd.Flags().StringArrayVar(&upstreamPatchEnvs, "env", nil, "Environment variable to upsert in KEY=value format (repeatable)")
 	upstreamPatchCmd.Flags().StringArrayVar(&upstreamPatchEnvRemove, "env-remove", nil, "Environment variable name to delete (repeatable)")
+	upstreamPatchCmd.Flags().StringVar(&upstreamPatchCommand, "command", "", "New command for a stdio server (the program to start); arguments are kept unless --arg / --clear-args is given")
+	upstreamPatchCmd.Flags().StringArrayVar(&upstreamPatchArgs, "arg", nil, "Argument for a stdio server's command (repeatable, in order); REPLACES all stored arguments. Use --arg=--flag for values that start with a dash")
+	upstreamPatchCmd.Flags().BoolVar(&upstreamPatchClearArgs, "clear-args", false, "Remove all arguments from a stdio server's command")
 	upstreamPatchCmd.Flags().StringVar(&upstreamPatchInitTimeout, "init-timeout", "", "MCP initialize handshake deadline as a duration (e.g. '120s', '3m'); raise for upstreams that warm up before responding to initialize")
 
 	// Inspect command flags
@@ -400,7 +431,7 @@ func init() {
 
 	// Import command flags
 	upstreamImportCmd.Flags().StringVarP(&upstreamImportServer, "server", "s", "", "Import only a specific server by name")
-	upstreamImportCmd.Flags().StringVar(&upstreamImportFormat, "format", "", "Force format (claude-desktop, claude-code, cursor, codex, gemini)")
+	upstreamImportCmd.Flags().StringVar(&upstreamImportFormat, "format", "", "Force format (claude-desktop, claude-code, cursor, codex, gemini, mcpproxy)")
 	upstreamImportCmd.Flags().BoolVar(&upstreamImportDryRun, "dry-run", false, "Preview import without making changes")
 	upstreamImportCmd.Flags().BoolVar(&upstreamImportNoQuarantine, "no-quarantine", false, "Don't quarantine imported servers (use with caution)")
 }
@@ -1554,7 +1585,7 @@ func runUpstreamAdd(cmd *cobra.Command, args []string) error {
 	// FR-065: --secret-env/--secret-header write to the OS keyring instead
 	// of the config, under the shared per-kind ref name, and merge
 	// ${keyring:<ref>} into the same env/headers maps above.
-	resolver := secret.NewResolver()
+	resolver := config.BuildSecretResolverForKeyringCLI()
 	var writtenSecretRefs []string
 	if len(upstreamAddSecretEnvs) > 0 || len(upstreamAddSecretHeaders) > 0 {
 		var err error
@@ -1793,6 +1824,7 @@ func runUpstreamAddConfigMode(req *cliclient.AddServerRequest, globalConfig *con
 		Enabled:     true,
 		Quarantined: quarantined,
 		TrustMode:   req.TrustMode,
+		OAuth:       req.OAuth,
 	}
 	if req.Quarantined != nil {
 		// A stated --quarantine/--no-quarantine is written to the file as an
@@ -1931,52 +1963,51 @@ func runUpstreamRemoveConfigMode(serverName string, globalConfig *config.Config)
 // — the operator believed the tier had been applied. A bogus value is refused
 // with the same vocabulary every other write seam uses instead of being
 // silently downgraded.
+//
+// The same happened to oauth, and to every other key the struct did not name,
+// so any key outside addJSONKeys is now reported on stderr (the server is still
+// added: refusing would break payloads that used to succeed), while an unknown
+// key inside oauth is refused (oauth was never carried before). "type" (the Claude Desktop / VS Code spelling) is accepted as
+// an alias for protocol so configs pasted from those clients still work.
 func parseAddJSONRequest(serverName, jsonStr string) (*cliclient.AddServerRequest, error) {
-	var jsonConfig struct {
-		URL        string            `json:"url"`
-		Command    string            `json:"command"`
-		Args       []string          `json:"args"`
-		Env        map[string]string `json:"env"`
-		Headers    map[string]string `json:"headers"`
-		WorkingDir string            `json:"working_dir"`
-		Protocol   string            `json:"protocol"`
-		TrustMode  string            `json:"trust_mode"`
-	}
+	req, _, err := parseAddJSON(serverName, jsonStr)
+	return req, err
+}
 
-	if err := json.Unmarshal([]byte(jsonStr), &jsonConfig); err != nil {
-		return nil, fmt.Errorf("invalid JSON: %w", err)
+// parseAddJSON is parseAddJSONRequest plus the sorted top-level keys it did not
+// apply, so the caller can warn about them.
+func parseAddJSON(serverName, jsonStr string) (*cliclient.AddServerRequest, []string, error) {
+	s, unknown, err := configimport.ParseNativeServer([]byte(jsonStr), validateTrustModeFlag)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	// Auto-detect protocol
-	protocol := jsonConfig.Protocol
-	if protocol == "" {
-		if jsonConfig.Command != "" {
-			protocol = "stdio"
-		} else if jsonConfig.URL != "" {
-			protocol = "streamable-http"
-		}
-	}
-
-	// Validate
-	if jsonConfig.URL == "" && jsonConfig.Command == "" {
-		return nil, fmt.Errorf("JSON must contain either 'url' or 'command'")
-	}
-	if err := validateTrustModeFlag(jsonConfig.TrustMode); err != nil {
-		return nil, err
-	}
-
 	return &cliclient.AddServerRequest{
 		Name:       serverName,
-		URL:        jsonConfig.URL,
-		Command:    jsonConfig.Command,
-		Args:       jsonConfig.Args,
-		Headers:    jsonConfig.Headers,
-		Env:        jsonConfig.Env,
-		WorkingDir: jsonConfig.WorkingDir,
-		Protocol:   protocol,
-		TrustMode:  jsonConfig.TrustMode,
-	}, nil
+		URL:        s.URL,
+		Command:    s.Command,
+		Args:       s.Args,
+		Headers:    s.Headers,
+		Env:        s.Env,
+		WorkingDir: s.WorkingDir,
+		Protocol:   s.Protocol,
+		TrustMode:  s.TrustMode,
+		OAuth:      s.OAuth,
+	}, unknown, nil
 }
+
+// addJSONUnknownKeysWarning is the stderr line for top-level keys add-json did
+// not apply.
+func addJSONUnknownKeysWarning(unknown []string) string {
+	quoted := make([]string, len(unknown))
+	for i, k := range unknown {
+		quoted[i] = strconv.Quote(k)
+	}
+	return fmt.Sprintf("warning: ignored unsupported key(s) %s: add-json accepts only %s",
+		strings.Join(quoted, ", "), strings.Join(addJSONKeys, ", "))
+}
+
+// addJSONKeys are the top-level keys `upstream add-json` understands.
+var addJSONKeys = configimport.NativeServerKeys
 
 // runUpstreamAddJSON handles the 'upstream add-json' command
 func runUpstreamAddJSON(cmd *cobra.Command, args []string) error {
@@ -1988,9 +2019,12 @@ func runUpstreamAddJSON(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	req, err := parseAddJSONRequest(serverName, jsonStr)
+	req, unknown, err := parseAddJSON(serverName, jsonStr)
 	if err != nil {
 		return err
+	}
+	if len(unknown) > 0 {
+		fmt.Fprintln(os.Stderr, addJSONUnknownKeysWarning(unknown))
 	}
 
 	// Create context
@@ -2074,7 +2108,7 @@ func runUpstreamImport(_ *cobra.Command, args []string) error {
 		format := parseImportFormat(upstreamImportFormat)
 		if format == configimport.FormatUnknown {
 			return outputError(output.NewStructuredError(output.ErrCodeInvalidInput, fmt.Sprintf("unknown format: %s", upstreamImportFormat)).
-				WithGuidance("Valid formats: claude-desktop, claude-code, cursor, codex, gemini"), output.ErrCodeInvalidInput)
+				WithGuidance("Valid formats: claude-desktop, claude-code, cursor, codex, gemini, mcpproxy"), output.ErrCodeInvalidInput)
 		}
 		opts.FormatHint = format
 	}
@@ -2190,6 +2224,8 @@ func parseImportFormat(format string) configimport.ConfigFormat {
 		return configimport.FormatCodex
 	case "gemini":
 		return configimport.FormatGemini
+	case "mcpproxy":
+		return configimport.FormatMCPProxy
 	default:
 		return configimport.FormatUnknown
 	}
@@ -2420,6 +2456,7 @@ func applyImportedServersDaemonMode(ctx context.Context, client *cliclient.Clien
 			Headers:    s.Server.Headers,
 			WorkingDir: s.Server.WorkingDir,
 			Protocol:   s.Server.Protocol,
+			OAuth:      s.Server.OAuth,
 		}
 
 		// Use the quarantine state from the import result (controlled by --no-quarantine flag)
@@ -2649,75 +2686,167 @@ func applyImportedServersConfigMode(imported []*configimport.ImportedServer, glo
 // {"headers": {"X-Stale": null}}. Both shapes go through encoding/json
 // (`map[string]*string`) where a nil pointer renders as the literal
 // `null` token — verified by the backend's PATCH tests.
-func runUpstreamPatch(_ *cobra.Command, args []string) error {
-	serverName := strings.TrimSpace(args[0])
-	if serverName == "" {
-		return fmt.Errorf("server name is required")
-	}
+// upstreamPatchInput is everything `upstream patch` reads from the command
+// line, kept apart from the cobra globals so the body can be built and tested
+// without a daemon.
+type upstreamPatchInput struct {
+	Headers      []string
+	HeaderRemove []string
+	Envs         []string
+	EnvRemove    []string
+	InitTimeout  string
+	// Command is --command; CommandSet tells an explicit empty value (an
+	// error) from an omitted flag.
+	Command    string
+	CommandSet bool
+	// Args is --arg (repeatable); ClearArgs is --clear-args.
+	Args      []string
+	ClearArgs bool
+	// CommandLine is everything after `--`: the new command and its arguments.
+	CommandLine []string
+}
 
-	initTimeout := strings.TrimSpace(upstreamPatchInitTimeout)
-	if len(upstreamPatchHeaders) == 0 && len(upstreamPatchHeaderRemove) == 0 &&
-		len(upstreamPatchEnvs) == 0 && len(upstreamPatchEnvRemove) == 0 && initTimeout == "" {
-		return fmt.Errorf("at least one of --header / --header-remove / --env / --env-remove / --init-timeout must be specified")
+// splitUpstreamPatchArgs separates the server name from the optional command
+// line after `--`. dash is cobra's ArgsLenAtDash: -1 when `--` was not used.
+//
+// A server name may start with a dash, and the only way to pass one is behind
+// `--` (`upstream patch --env A=b -- -name`). That form predates the command
+// line and keeps its meaning: a single argument after a leading `--` is the
+// name, never a command.
+func splitUpstreamPatchArgs(args []string, dash int) (name string, commandLine []string, err error) {
+	before := args
+	switch {
+	case dash == 0 && len(args) == 1:
+		// `-- <name>`: the name alone.
+	case dash >= 0:
+		before = args[:dash]
+		commandLine = args[dash:]
+	}
+	if len(before) != 1 {
+		return "", nil, fmt.Errorf("exactly one server name is required before any `--` (got %d)", len(before))
+	}
+	name = strings.TrimSpace(before[0])
+	if name == "" {
+		return "", nil, fmt.Errorf("server name is required")
+	}
+	if dash > 0 && len(commandLine) == 0 {
+		return "", nil, fmt.Errorf("a command is required after --")
+	}
+	return name, commandLine, nil
+}
+
+// buildUpstreamPatchBody turns the flags into the PATCH /api/v1/servers/{id}
+// body and a short summary of what it changes. The summary never repeats a
+// value: headers, env values and arguments can all carry credentials.
+func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{}, summary []string, err error) {
+	initTimeout := strings.TrimSpace(in.InitTimeout)
+	if len(in.Headers) == 0 && len(in.HeaderRemove) == 0 &&
+		len(in.Envs) == 0 && len(in.EnvRemove) == 0 && initTimeout == "" &&
+		!in.CommandSet && len(in.Args) == 0 && !in.ClearArgs && len(in.CommandLine) == 0 {
+		return nil, nil, fmt.Errorf("at least one of --command / --arg / --clear-args / `-- command args...` / --header / --header-remove / --env / --env-remove / --init-timeout must be specified")
 	}
 
 	// Validate --init-timeout locally so we fail fast with a clear message
 	// before hitting the daemon (the backend re-validates the bounds).
 	if initTimeout != "" {
 		if _, perr := time.ParseDuration(initTimeout); perr != nil {
-			return fmt.Errorf("invalid --init-timeout %q: %v (expected a duration like '120s' or '3m')", initTimeout, perr)
+			return nil, nil, fmt.Errorf("invalid --init-timeout %q: %v (expected a duration like '120s' or '3m')", initTimeout, perr)
+		}
+	}
+
+	body = map[string]interface{}{}
+
+	// Command and arguments (issue #2008). `args` REPLACES the stored vector,
+	// so it is sent only when the caller asked for it; an explicit empty array
+	// clears it, while an omitted key leaves it alone.
+	switch {
+	case len(in.CommandLine) > 0:
+		if in.CommandSet || len(in.Args) > 0 || in.ClearArgs {
+			return nil, nil, fmt.Errorf("`-- command args...` cannot be combined with --command, --arg or --clear-args; use one form")
+		}
+		// The command is stored as given: a path is not ours to trim.
+		command := in.CommandLine[0]
+		if strings.TrimSpace(command) == "" {
+			return nil, nil, fmt.Errorf("command after -- must not be empty")
+		}
+		rest := append([]string{}, in.CommandLine[1:]...)
+		body["command"] = command
+		body["args"] = rest
+		summary = append(summary, "command set")
+		if len(rest) > 0 {
+			summary = append(summary, fmt.Sprintf("%d arg(s) set", len(rest)))
+		} else {
+			summary = append(summary, "args cleared")
+		}
+	default:
+		if in.CommandSet {
+			if strings.TrimSpace(in.Command) == "" {
+				return nil, nil, fmt.Errorf("--command must not be empty")
+			}
+			body["command"] = in.Command
+			summary = append(summary, "command set")
+		}
+		if len(in.Args) > 0 && in.ClearArgs {
+			return nil, nil, fmt.Errorf("--arg and --clear-args conflict; pick one")
+		}
+		if len(in.Args) > 0 {
+			body["args"] = append([]string{}, in.Args...)
+			summary = append(summary, fmt.Sprintf("%d arg(s) set", len(in.Args)))
+		}
+		if in.ClearArgs {
+			body["args"] = []string{}
+			summary = append(summary, "args cleared")
 		}
 	}
 
 	headers := map[string]*string{}
-	for _, h := range upstreamPatchHeaders {
+	for _, h := range in.Headers {
 		parts := strings.SplitN(h, ":", 2)
 		if len(parts) != 2 {
-			return fmt.Errorf("invalid --header format: %q (expected 'Name: value')", h)
+			return nil, nil, fmt.Errorf("invalid --header format: %q (expected 'Name: value')", h)
 		}
 		key := strings.TrimSpace(parts[0])
 		val := strings.TrimSpace(parts[1])
 		if key == "" {
-			return fmt.Errorf("invalid --header: empty header name in %q", h)
+			return nil, nil, fmt.Errorf("invalid --header: empty header name in %q", h)
 		}
 		headers[key] = &val
 	}
-	for _, k := range upstreamPatchHeaderRemove {
+	for _, k := range in.HeaderRemove {
 		key := strings.TrimSpace(k)
 		if key == "" {
-			return fmt.Errorf("invalid --header-remove: empty name")
+			return nil, nil, fmt.Errorf("invalid --header-remove: empty name")
 		}
 		if _, dupe := headers[key]; dupe {
-			return fmt.Errorf("--header and --header-remove for %q conflict; pick one", key)
+			return nil, nil, fmt.Errorf("--header and --header-remove for %q conflict; pick one", key)
 		}
 		headers[key] = nil // JSON Merge Patch: null = delete
 	}
 
 	envs := map[string]*string{}
-	for _, e := range upstreamPatchEnvs {
+	for _, e := range in.Envs {
 		parts := strings.SplitN(e, "=", 2)
 		if len(parts) != 2 {
-			return fmt.Errorf("invalid --env format: %q (expected 'KEY=value')", e)
+			return nil, nil, fmt.Errorf("invalid --env format: %q (expected 'KEY=value')", e)
 		}
 		key := strings.TrimSpace(parts[0])
 		val := parts[1]
 		if key == "" {
-			return fmt.Errorf("invalid --env: empty key in %q", e)
+			return nil, nil, fmt.Errorf("invalid --env: empty key in %q", e)
 		}
 		envs[key] = &val
 	}
-	for _, k := range upstreamPatchEnvRemove {
+	for _, k := range in.EnvRemove {
 		key := strings.TrimSpace(k)
 		if key == "" {
-			return fmt.Errorf("invalid --env-remove: empty name")
+			return nil, nil, fmt.Errorf("invalid --env-remove: empty name")
 		}
 		if _, dupe := envs[key]; dupe {
-			return fmt.Errorf("--env and --env-remove for %q conflict; pick one", key)
+			return nil, nil, fmt.Errorf("--env and --env-remove for %q conflict; pick one", key)
 		}
 		envs[key] = nil
 	}
 
-	body := map[string]interface{}{}
 	if len(headers) > 0 {
 		body["headers"] = headers
 	}
@@ -2726,6 +2855,46 @@ func runUpstreamPatch(_ *cobra.Command, args []string) error {
 	}
 	if initTimeout != "" {
 		body["init_timeout"] = initTimeout
+	}
+
+	if n := len(in.Headers); n > 0 {
+		summary = append(summary, fmt.Sprintf("%d header(s) set", n))
+	}
+	if n := len(in.HeaderRemove); n > 0 {
+		summary = append(summary, fmt.Sprintf("%d header(s) removed", n))
+	}
+	if n := len(in.Envs); n > 0 {
+		summary = append(summary, fmt.Sprintf("%d env var(s) set", n))
+	}
+	if n := len(in.EnvRemove); n > 0 {
+		summary = append(summary, fmt.Sprintf("%d env var(s) removed", n))
+	}
+	if initTimeout != "" {
+		summary = append(summary, fmt.Sprintf("init_timeout=%s", initTimeout))
+	}
+	return body, summary, nil
+}
+
+func runUpstreamPatch(cmd *cobra.Command, args []string) error {
+	serverName, commandLine, err := splitUpstreamPatchArgs(args, cmd.ArgsLenAtDash())
+	if err != nil {
+		return err
+	}
+
+	body, summary, err := buildUpstreamPatchBody(upstreamPatchInput{
+		Headers:      upstreamPatchHeaders,
+		HeaderRemove: upstreamPatchHeaderRemove,
+		Envs:         upstreamPatchEnvs,
+		EnvRemove:    upstreamPatchEnvRemove,
+		InitTimeout:  upstreamPatchInitTimeout,
+		Command:      upstreamPatchCommand,
+		CommandSet:   cmd.Flags().Changed("command"),
+		Args:         upstreamPatchArgs,
+		ClearArgs:    upstreamPatchClearArgs,
+		CommandLine:  commandLine,
+	})
+	if err != nil {
+		return err
 	}
 
 	bodyBytes, err := json.Marshal(body)
@@ -2754,24 +2923,8 @@ func runUpstreamPatch(_ *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("✅ Patched %s", serverName)
-	parts := []string{}
-	if n := len(upstreamPatchHeaders); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d header(s) set", n))
-	}
-	if n := len(upstreamPatchHeaderRemove); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d header(s) removed", n))
-	}
-	if n := len(upstreamPatchEnvs); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d env var(s) set", n))
-	}
-	if n := len(upstreamPatchEnvRemove); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d env var(s) removed", n))
-	}
-	if initTimeout != "" {
-		parts = append(parts, fmt.Sprintf("init_timeout=%s", initTimeout))
-	}
-	if len(parts) > 0 {
-		fmt.Printf(": %s", strings.Join(parts, ", "))
+	if len(summary) > 0 {
+		fmt.Printf(": %s", strings.Join(summary, ", "))
 	}
 	fmt.Println()
 	return nil

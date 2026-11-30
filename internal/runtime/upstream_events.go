@@ -135,6 +135,12 @@ func transitionEvent(server, transport string, t types.Transition) (UpstreamEven
 		}
 		return ev, true
 
+	case t.From == types.StateReady && t.To != types.StateReady && t.Requested:
+		// MCPProxy closed the connection on purpose (quarantine, disable,
+		// removal, a replaced client, shutdown): nothing was lost, and the
+		// server is not down, so its next connect is not a recovery either.
+		return UpstreamEvent{}, false
+
 	case t.From == types.StateReady && t.To != types.StateReady:
 		ev.Code = code
 		switch {
@@ -146,8 +152,9 @@ func transitionEvent(server, transport string, t types.Transition) (UpstreamEven
 			// closed", which carries no exit code.
 			ev.Kind = UpstreamProcessExited
 		default:
-			// Any other transport, and a stdio server that was disconnected
-			// on purpose (no error): a lost or closed connection.
+			// Any other transport, and a stdio server whose connection was
+			// closed with no error by a path other than a requested
+			// disconnect: a lost or closed connection.
 			ev.Kind = UpstreamConnectionLost
 		}
 		return ev, true
@@ -182,12 +189,46 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 		}
 	}
 	lost, restored, login := t.FoldedLost, t.FoldedRestored, t.FoldedLogin
+	// Of the hidden moves out of Ready, the requested ones are no loss. The
+	// first hidden move is replayed on its own and the others as one weight
+	// (below), so the real ones are shared between the two. Which of them
+	// were requested is kept only for the last one, and only when the record
+	// shows no move out of Ready itself (Requested then names the last hidden
+	// one): a real last move is given a loss first, so the replay ends with
+	// the server down, as it is. Otherwise the earliest moves are taken first.
+	firstLost, restLost := 0, 0
+	if lost > 0 {
+		budget := lost - t.FoldedRequested
+		if budget < 0 {
+			budget = 0
+		}
+		shownMove := t.From == types.StateReady && t.To != types.StateReady
+		if !shownMove && !t.Requested {
+			restLost = min(lost-1, budget)
+			firstLost = min(1, budget-restLost)
+			// With two real moves or more, the first hidden one gets one
+			// too: a recovery came after it (review round 5).
+			if firstLost == 0 && restLost > 1 {
+				restLost--
+				firstLost = 1
+			}
+		} else {
+			firstLost = min(1, budget)
+			restLost = min(lost-1, budget-firstLost)
+		}
+	}
 	loginLast := login > 0 && (t.FoldedLoginLast || restored == 0)
 	// Starting in Ready the hidden sequence is loss, recovery, loss, ...;
 	// otherwise recovery, loss, recovery, ...
 	recoveryLast := restored > lost
 	if t.From == types.StateReady {
 		recoveryLast = restored >= lost
+	}
+	// The last hidden move out of Ready was a requested one (the record shows
+	// none itself): the server was not lost after it, so the replay must not
+	// end with a loss (review round 3).
+	if lost > 0 && t.Requested && (t.From != types.StateReady || t.To == types.StateReady) {
+		recoveryLast = true
 	}
 	if !loginLast {
 		add(UpstreamLoginRequired, string(diagnostics.OAuthLoginRequired), login)
@@ -197,10 +238,7 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 	// before it is the first connect, which the collapser does not record;
 	// replayed apart, it takes none of the later recoveries with it.
 	if t.From == types.StateReady {
-		if lost > 0 {
-			add(UpstreamConnectionLost, "", 1)
-			lost--
-		}
+		add(UpstreamConnectionLost, "", firstLost)
 		if restored > 0 {
 			add(UpstreamConnectionRestored, "", 1)
 			restored--
@@ -210,17 +248,27 @@ func transitionEvents(server, transport string, t types.Transition) []UpstreamEv
 			add(UpstreamConnectionRestored, "", 1)
 			restored--
 		}
-		if lost > 0 {
-			add(UpstreamConnectionLost, "", 1)
-			lost--
+		add(UpstreamConnectionLost, "", firstLost)
+	}
+	// A reconnect after a requested disconnect is no recovery either. Which
+	// hidden recoveries followed one is not kept, so the weight drops by the
+	// number of requested moves, but never to nothing: the last recovery is
+	// what leaves the server up when the record says so.
+	if restored > 1 {
+		// A last hidden requested move with no recovery after it (the
+		// record ends outside Ready) took no recovery with it.
+		followed := t.FoldedRequested
+		if t.Requested && t.From != types.StateReady && t.To != types.StateReady {
+			followed--
 		}
+		restored = max(1, restored-max(0, followed))
 	}
 	if recoveryLast {
-		add(UpstreamConnectionLost, "", lost)
+		add(UpstreamConnectionLost, "", restLost)
 		add(UpstreamConnectionRestored, "", restored)
 	} else {
 		add(UpstreamConnectionRestored, "", restored)
-		add(UpstreamConnectionLost, "", lost)
+		add(UpstreamConnectionLost, "", restLost)
 	}
 	if loginLast {
 		add(UpstreamLoginRequired, string(diagnostics.OAuthLoginRequired), login)

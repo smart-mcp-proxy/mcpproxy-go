@@ -293,6 +293,79 @@ func TestApplyImportedServersConfigModeFailureReportsNoWrites(t *testing.T) {
 	require.Equal(t, "sentinel", string(contents))
 }
 
+func TestApplyImportedServersDaemonModeCarriesOauth(t *testing.T) {
+	var gotOAuth *config.OAuthConfig
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req cliclient.AddServerRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		gotOAuth = req.OAuth
+		_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+	}))
+	defer server.Close()
+	client := cliclient.NewClientWithAPIKey(server.URL, "scratch-key", nil)
+	oauth := &config.OAuthConfig{
+		ClientID:              "example-client",
+		Scopes:                []string{"example-scope"},
+		AuthServerMetadataURL: "https://auth.example.com/.well-known/oauth-authorization-server",
+	}
+	items := []*configimport.ImportedServer{{Server: &config.ServerConfig{Name: "example", Protocol: "http", URL: "https://example.com/mcp", OAuth: oauth}}}
+	applied, failed, err := applyImportedServersDaemonMode(context.Background(), client, items)
+	require.NoError(t, err)
+	require.Empty(t, failed)
+	require.Len(t, applied, 1)
+	require.NotNil(t, gotOAuth)
+	require.Equal(t, "example-client", gotOAuth.ClientID)
+	require.Equal(t, []string{"example-scope"}, gotOAuth.Scopes)
+	require.Equal(t, "https://auth.example.com/.well-known/oauth-authorization-server", gotOAuth.AuthServerMetadataURL)
+}
+
+// The whole reason #1972 carried oauth on this path: a Claude Code import
+// against a running daemon must reach REST with the mapped block, not print
+// "OAuth credentials imported" while the daemon drops it.
+func TestUpstreamImportDaemonModeCarriesClaudeCodeOauth(t *testing.T) {
+	var gotOAuth *config.OAuthConfig
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req cliclient.AddServerRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		gotOAuth = req.OAuth
+		_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+	}))
+	defer server.Close()
+
+	content := []byte(`{
+		"mcpServers": {
+			"figma": {
+				"type": "http",
+				"url": "https://mcp.figma.com/mcp",
+				"oauth": {
+					"clientId": "6a0c2f8e-9c1d-4a5a-bd3d-0a4b9a2b1c44",
+					"scopes": "profile email",
+					"callbackPort": 54545,
+					"authServerMetadataUrl": "https://auth.figma.com/.well-known/oauth-authorization-server"
+				}
+			}
+		}
+	}`)
+	result, err := configimport.Import(content, &configimport.ImportOptions{})
+	require.NoError(t, err)
+	require.Len(t, result.Failed, 0)
+	require.Len(t, result.Imported, 1)
+	require.False(t, result.Imported[0].Server.OAuth == nil, "the import must map the oauth block onto the server")
+
+	client := cliclient.NewClientWithAPIKey(server.URL, "scratch-key", nil)
+	applied, failed, err := applyImportedServersDaemonMode(context.Background(), client, result.Imported)
+	require.NoError(t, err)
+	require.Empty(t, failed)
+	require.Len(t, applied, 1)
+
+	require.NotNil(t, gotOAuth, "the daemon request must carry the oauth block")
+	require.Equal(t, "6a0c2f8e-9c1d-4a5a-bd3d-0a4b9a2b1c44", gotOAuth.ClientID)
+	require.Equal(t, []string{"profile", "email"}, gotOAuth.Scopes, "Claude Code scopes are space-separated and must arrive split")
+	require.Equal(t, "https://auth.figma.com/.well-known/oauth-authorization-server", gotOAuth.AuthServerMetadataURL)
+	require.Empty(t, gotOAuth.RedirectURI, "callbackPort has no mcpproxy equivalent, so nothing pins the callback URL")
+	require.Contains(t, strings.Join(result.Imported[0].Warnings, "\n"), "oauth.callbackPort 54545")
+}
+
 func TestApplyImportedServersDaemonModeContinuesAfterFailure(t *testing.T) {
 	var added []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -318,4 +391,66 @@ func TestApplyImportedServersDaemonModeContinuesAfterFailure(t *testing.T) {
 	require.Len(t, failed, 1)
 	require.Equal(t, "bad", failed[0].Name)
 	require.True(t, strings.Contains(failed[0].Details, "already exists"))
+}
+
+// GH #2060: a pack in mcpproxy's own shape keeps its oauth block, as written,
+// in both standalone and daemon mode.
+const nativeImportPack = `{"mcpServers":{
+	"local": {"command":"echo","args":["hi"]},
+	"ha": {
+		"url":"https://ha.example.com/api/mcp",
+		"oauth":{"client_id":"http://127.0.0.1:8765/","client_secret":"pack-secret","redirect_uri":"http://127.0.0.1:8765/oauth/callback","scopes":["read","write"]}
+	}
+}}`
+
+func requireNativePackOAuth(t *testing.T, got *config.OAuthConfig) {
+	t.Helper()
+	require.NotNil(t, got, "the oauth block must be stored")
+	require.Equal(t, &config.OAuthConfig{
+		ClientID:     "http://127.0.0.1:8765/",
+		ClientSecret: "pack-secret",
+		RedirectURI:  "http://127.0.0.1:8765/oauth/callback",
+		Scopes:       []string{"read", "write"},
+	}, got)
+}
+
+func TestUpstreamImportNativeFormatStandaloneKeepsOauth(t *testing.T) {
+	setOutputGlobals(t, "json", false)
+	configPath, sourcePath := importScratch(t, nativeImportPack)
+	_, err := captureImport(t, sourcePath)
+	require.NoError(t, err)
+	cfg, err := config.LoadFromFile(configPath)
+	require.NoError(t, err)
+	require.Len(t, cfg.Servers, 2)
+	for _, s := range cfg.Servers {
+		if s.Name == "local" {
+			require.Nil(t, s.OAuth)
+		} else {
+			require.Equal(t, "ha", s.Name)
+			requireNativePackOAuth(t, s.OAuth)
+		}
+	}
+}
+
+func TestUpstreamImportNativeFormatDaemonModeKeepsOauth(t *testing.T) {
+	got := map[string]*config.OAuthConfig{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req cliclient.AddServerRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		got[req.Name] = req.OAuth
+		_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+	}))
+	defer server.Close()
+
+	result, err := configimport.Import([]byte(nativeImportPack), &configimport.ImportOptions{})
+	require.NoError(t, err)
+	require.Equal(t, configimport.FormatMCPProxy, result.Format)
+	client := cliclient.NewClientWithAPIKey(server.URL, "scratch-key", nil)
+	applied, failed, err := applyImportedServersDaemonMode(context.Background(), client, result.Imported)
+	require.NoError(t, err)
+	require.Empty(t, failed)
+	require.Len(t, applied, 2)
+	require.Contains(t, got, "local")
+	require.Nil(t, got["local"])
+	requireNativePackOAuth(t, got["ha"])
 }

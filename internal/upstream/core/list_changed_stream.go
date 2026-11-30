@@ -214,11 +214,40 @@ func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeRes
 	opts := listChangedStreamOptions
 	opts.ProtocolVersion = info.ProtocolVersion
 	opts.Logger = c.logger
-	opts.OnNotification = queue.push
+	opts.OnNotification = func(n mcp.JSONRPCNotification) { c.onStreamNotification(cl, queue, n) }
+	if len(c.relayFeatures()) > 0 {
+		opts.OnRequest = c.relayHandler().Answer
+	}
 	ls := cfg.NewListenStream(sh, opts)
 
 	ctx, cancel := context.WithCancel(c.Gate().Context())
 	return &listChangedStream{cancel: cancel, done: make(chan struct{}), run: ls.Run, ctx: ctx, queue: queue}
+}
+
+// onStreamNotification handles one notification from the standalone GET
+// stream of cl's connection.
+func (c *Client) onStreamNotification(cl *client.Client, queue *notificationQueue, n mcp.JSONRPCNotification) {
+	// Not through the queue: it coalesces per method, and each completion
+	// is for a different elicitation. Complete never blocks.
+	if n.Method == string(mcp.MethodNotificationElicitationComplete) {
+		c.urlElicitations.Complete(n)
+		return
+	}
+	// GH #1967: an upstream whose server library hands one session's
+	// notifications to whichever stream reads first (mcp-go does) sends a
+	// call's progress here too. Each carries its call's own token, so it
+	// must not be coalesced either; Dispatch never blocks.
+	if n.Method == string(mcp.MethodNotificationProgress) {
+		c.progress.Dispatch(n)
+		return
+	}
+	// GH #1968: log messages are not tied to a request and may arrive on
+	// the GET stream; each is its own event, never coalesced.
+	if n.Method == string(mcp.MethodNotificationMessage) {
+		c.dispatchLog(cl, n)
+		return
+	}
+	queue.push(n)
 }
 
 // runListChangedStream starts s's goroutine. A nil s is a no-op.

@@ -378,7 +378,9 @@ func TestSaveServerSyncFieldCoverage(t *testing.T) {
 		// the operator stated anything.
 		"quarantineExplicitlySet": true,
 		"ExposePrompts":           true, // persisted to BBolt so the per-server override survives restarts
+		"ExposeResources":         true, // Spec 139: persisted to BBolt so excluding a server from resources survives restarts
 		"ExposeSkills":            true, // Spec 125: persisted to BBolt so excluding a server from skills survives restarts
+		"ClientFeatures":          true, // #1964: persisted to BBolt so a server's granted client features survive restarts
 		"ForwardHeaders":          true, // Spec 112: persisted to BBolt so the header-forwarding allowlist survives restarts and SaveConfiguration rebuilds
 	}
 

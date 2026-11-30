@@ -297,7 +297,9 @@ export interface Server {
   user_logged_out?: boolean; // True if user explicitly logged out (prevents auto-reconnection)
   health?: HealthStatus; // Unified health status calculated by the backend
   trust_mode?: string; // Per-server approval trust mode (spec 086): 'auto' | 'scan' | 'manual'; raw configured value, absent when unset (effective default: scan, spec 119)
+  expose_resources?: boolean; // Spec 139 per-server resource-aggregation override; absent = inherit, false = exclude this server's resources
   expose_skills?: boolean; // Per-server skills override (MCP skills extension); absent = inherit, false = exclude this server's skills
+  client_features?: string[]; // Which of the calling client's features this server may use: 'elicitation' | 'sampling' | 'roots'; absent = none
   expose_prompts?: boolean; // F9 per-server prompt-aggregation override; absent = inherit default aggregation, false = exclude this server's prompts
   forward_headers?: string[]; // Spec 112 allowlist of inbound MCP client header names forwarded to this server on tools/call (names only, never values)
   security_scan?: SecurityScanSummary; // Latest scan summary (spec 086); ABSENT when no scan has ever run
@@ -868,6 +870,9 @@ export const ProfileChangeRotate = 'rotate' as const;
 export const ProfileChangeAnonymous = 'anonymous' as const;
 export const ProfileChangeIssue = 'issue' as const;
 export const ProfileChangeRevoke = 'revoke' as const;
+export const ProfileChangeApprove = 'approve' as const;
+export const ProfileChangeDeny = 'deny' as const;
+export const ProfileChangeReplayRevoke = 'replay_revoke' as const;
 export type ProfileChangeKind =
   | typeof ProfileChangeCreate
   | typeof ProfileChangeUpdate
@@ -881,7 +886,10 @@ export type ProfileChangeKind =
   | typeof ProfileChangeRotate
   | typeof ProfileChangeAnonymous
   | typeof ProfileChangeIssue
-  | typeof ProfileChangeRevoke;
+  | typeof ProfileChangeRevoke
+  | typeof ProfileChangeApprove
+  | typeof ProfileChangeDeny
+  | typeof ProfileChangeReplayRevoke;
 
 export const RotationFinalized = 'finalized' as const;
 export const RotationRolledBack = 'rolled_back' as const;
@@ -984,6 +992,7 @@ export interface ProfileView {
   code_execution?: boolean;
   management_tools?: boolean;
   switchable_to?: string[];
+  tool_response_limit?: number;
   effective_servers: string[];
   effective_unannotated: string;
   effective_code_execution: boolean;

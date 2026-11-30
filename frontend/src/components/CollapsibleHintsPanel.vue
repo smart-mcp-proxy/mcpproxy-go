@@ -1,30 +1,33 @@
 <template>
-  <div v-if="hints.length > 0" class="hints-panel-wrapper">
+  <div v-if="hints.length > 0" ref="root" class="hints-panel-wrapper">
     <!-- Collapsed State: Single Line with Bulb Icon -->
-    <div
+    <button
       v-if="!isExpanded"
+      type="button"
+      aria-expanded="false"
+      data-test="hints-toggle"
       @click="toggleExpanded"
       class="hints-collapsed"
     >
-      <span class="bulb-icon">💡</span>
+      <UiIcon name="lightbulb" class="w-4 h-4 bulb-icon" />
       <span class="hints-title">Hints: {{ getSummaryText() }}</span>
       <svg class="expand-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
       </svg>
-    </div>
+    </button>
 
     <!-- Expanded State: Full Hints Content -->
     <div v-else class="hints-expanded">
       <!-- Header with Collapse Button -->
-      <div class="hints-header" @click="toggleExpanded">
+      <button type="button" class="hints-header" aria-expanded="true" data-test="hints-toggle" @click="toggleExpanded">
         <div class="hints-header-left">
-          <span class="bulb-icon">💡</span>
+          <UiIcon name="lightbulb" class="w-4 h-4 bulb-icon" />
           <span class="hints-title">Hints</span>
         </div>
         <svg class="collapse-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7" />
         </svg>
-      </div>
+      </button>
 
       <!-- Hints Content -->
       <div class="hints-content">
@@ -34,7 +37,7 @@
           class="hint-section"
         >
           <div class="hint-section-header">
-            <span class="hint-icon">{{ hint.icon }}</span>
+            <UiIcon :name="hint.icon" class="w-5 h-5 hint-icon" />
             <h3 class="hint-section-title">{{ hint.title }}</h3>
           </div>
 
@@ -55,7 +58,7 @@
                   class="copy-button"
                   title="Copy to clipboard"
                 >
-                  📋 Copy
+                  <UiIcon name="copy" class="w-4 h-4" /> Copy
                 </button>
               </div>
               <pre class="code-block"><code>{{ section.codeBlock.code }}</code></pre>
@@ -78,7 +81,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import UiIcon from '@/components/UiIcon.vue'
+import type { UiIconName } from '@/utils/uiIcons'
+import { ref, nextTick } from 'vue'
 
 export interface HintSection {
   title?: string
@@ -92,7 +97,7 @@ export interface HintSection {
 }
 
 export interface Hint {
-  icon: string
+  icon: UiIconName
   title: string
   description?: string
   sections: HintSection[]
@@ -109,8 +114,13 @@ const props = withDefaults(defineProps<Props>(), {
 
 const isExpanded = ref(props.defaultExpanded)
 
+const root = ref<HTMLElement | null>(null)
 const toggleExpanded = () => {
+  const hadFocus = !!root.value?.contains(document.activeElement)
   isExpanded.value = !isExpanded.value
+  // The button is replaced by its other state: hand focus to the new one so a
+  // second Space/Enter collapses again.
+  if (hadFocus) void nextTick(() => root.value?.querySelector<HTMLElement>('[data-test="hints-toggle"]')?.focus())
 }
 
 const getSummaryText = () => {
@@ -150,6 +160,10 @@ const copyToClipboard = async (text: string) => {
 
 /* Collapsed State */
 .hints-collapsed {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -211,6 +225,11 @@ const copyToClipboard = async (text: string) => {
 }
 
 .hints-header {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  border-width: 0 0 1px;
   display: flex;
   align-items: center;
   justify-content: space-between;

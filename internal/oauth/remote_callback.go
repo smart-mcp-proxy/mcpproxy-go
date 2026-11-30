@@ -11,11 +11,12 @@ import (
 
 // configureRemoteCallback retains the loopback listener for local callers, but
 // makes the same single-use state dispatcher reachable from the main HTTP mux.
-// A config reload must not move a callback while a sign-in is waiting for it.
+// A config reload must not move a callback while a sign-in is waiting for it,
+// including one that has reserved its state and is still building its URL.
 func (c *CallbackServer) configureRemoteCallback(callbackURL string) error {
 	c.waitersMu.Lock()
 	defer c.waitersMu.Unlock()
-	if c.remoteCallbackURL != callbackURL && len(c.waiters) > 0 {
+	if c.remoteCallbackURL != callbackURL && len(c.waiters)+len(c.reserved) > 0 {
 		return fmt.Errorf("cannot change oauth.callback_base_url while a sign-in is waiting; finish or cancel that sign-in first")
 	}
 	c.remoteCallbackURL = callbackURL
@@ -64,13 +65,14 @@ func (m *CallbackServerManager) RemoteCallbackHandler(w http.ResponseWriter, r *
 		http.NotFound(w, r)
 		return
 	}
-	// Reject missing/duplicate parameters before they can consume a waiter.
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(query["state"]) != 1 || query.Get("state") == "" || len(query["code"]) > 1 || len(query["error"]) > 1 || (query.Get("code") == "" && query.Get("error") == "") || (query.Get("code") != "" && query.Get("error") != "") {
+	// Spec 135 FR-001: reject malformed, missing or repeated parameters
+	// before they can consume a waiter. Invalid public requests must not mark
+	// an otherwise healthy upstream as failed; delivery still atomically
+	// consumes the matching waiter once.
+	query, err := ParseCallbackQuery(r.URL.RawQuery)
+	if err != nil {
 		http.Error(w, "invalid OAuth callback", http.StatusBadRequest)
 		return
 	}
-	// Invalid public requests must not mark an otherwise healthy upstream as
-	// failed. Delivery still atomically consumes the matching waiter once.
-	c.handleCallbackWithFailureNotification(w, r, false)
+	c.handleParsedCallback(w, query, false)
 }

@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-6">
+  <div class="space-y-6 touch-44">
     <!-- Loading State -->
     <div v-if="loading" class="text-center py-12">
       <span class="loading loading-spinner loading-lg"></span>
@@ -36,28 +36,40 @@
 
     <!-- Server Details -->
     <div v-else>
-      <!-- Header -->
+      <!-- Header (Spec 134 FR-030): the persistent summary, once: name, status,
+           reason, primary action; every other action lives in Actions. -->
       <div class="flex flex-col lg:flex-row lg:justify-between lg:items-start gap-4">
-        <div>
-          <div class="breadcrumbs text-sm mb-2">
+        <div class="min-w-0">
+          <div class="breadcrumbs text-sm mb-2 overflow-y-visible">
             <ul>
               <li><router-link to="/servers">Servers</router-link></li>
               <li>{{ displayName }}</li>
             </ul>
           </div>
-          <h1 class="text-3xl font-bold" :title="server.name">{{ displayName }}</h1>
-          <p class="text-base-content/70 mt-1">{{ server.protocol }} • {{ server.url || server.command || 'No endpoint' }}</p>
+          <h1 class="text-3xl font-bold break-words" :title="server.name">{{ displayName }}</h1>
+          <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span data-test="server-status-badge">
+              <StatusPill v-if="server.health?.status" :status="server.health.status" />
+              <span v-else :class="['badge badge-lg', statusBadgeClass]">{{ statusBadgeText }}</span>
+            </span>
+            <span v-if="reasonLine" class="text-sm text-base-content/80 min-w-0 [overflow-wrap:anywhere]" data-test="server-detail-reason">{{ reasonLine }}</span>
+          </div>
         </div>
 
-        <div class="flex items-center space-x-2">
-          <div
-            :class="['badge badge-lg', statusBadgeClass]"
-            data-test="server-status-badge"
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            v-if="primaryAction && primaryKind"
+            type="button"
+            class="btn btn-primary min-h-11"
+            :disabled="actionLoading"
+            data-test="server-detail-primary-action"
+            @click="runPrimaryAction"
           >
-            {{ statusBadgeText }}
-          </div>
-          <div class="dropdown dropdown-end">
-            <div tabindex="0" role="button" class="btn btn-outline">
+            <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
+            {{ primaryLabel }}
+          </button>
+          <div class="dropdown lg:dropdown-end">
+            <div tabindex="0" role="button" class="btn btn-outline min-h-11" data-test="server-actions-menu">
               Actions
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
@@ -105,79 +117,10 @@
         </div>
       </div>
 
-      <!-- Status Cards -->
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div class="stats shadow bg-base-100">
-          <div class="stat">
-            <div class="stat-figure text-primary">
-              <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-              </svg>
-            </div>
-            <div class="stat-title">Tools</div>
-            <div class="stat-value">{{ serverTools.length }}</div>
-            <div
-              class="stat-desc"
-              :class="blockedToolCount > 0 ? 'text-error' : ''"
-            >
-              {{ blockedToolCount > 0 ? `${blockedToolCount} disabled` : 'available tools' }}
-            </div>
-          </div>
-        </div>
-
-        <!-- Audit F11: this row used to speak three vocabularies at once
-             (Enabled/Active + Online/Offline + the Disconnected badge), one of
-             them green on a server that was down. It now carries exactly two
-             axes: the admin state you set, and the health we observe. -->
-        <div class="stats shadow bg-base-100">
-          <div class="stat">
-            <!-- A power symbol, not the Tools tile's gear: this is the on/off
-                 decision you made, not a configuration detail. -->
-            <div class="stat-figure" :class="adminStateTone">
-              <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.636 5.636a9 9 0 1012.728 0M12 3v9" />
-              </svg>
-            </div>
-            <div class="stat-title">Admin state</div>
-            <div class="stat-value text-sm" data-test="server-admin-state">{{ adminStateLabel }}</div>
-            <!-- Audit F10: quarantine-on-add is the DEFAULT for a newly added
-                 server, so "set by you" was false in exactly the case where the
-                 user most needs to know why their client cannot reach it. -->
-            <div class="stat-desc" data-test="server-admin-state-desc">{{ adminStateDesc }}</div>
-          </div>
-        </div>
-
-        <div class="stats shadow bg-base-100">
-          <div class="stat">
-            <div class="stat-figure text-info">
-              <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-              </svg>
-            </div>
-            <div class="stat-title">Protocol</div>
-            <div class="stat-value text-sm">{{ server.protocol }}</div>
-            <div class="stat-desc">communication type</div>
-          </div>
-        </div>
-
-        <div class="stats shadow bg-base-100">
-          <div class="stat">
-            <div class="stat-figure" :class="healthLevelTone">
-              <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-            </div>
-            <div class="stat-title">Health</div>
-            <div class="stat-value text-sm" :class="healthLevelTone" data-test="server-health-level">
-              {{ healthLevelLabel }}
-            </div>
-            <div class="stat-desc [overflow-wrap:anywhere]" data-test="server-health-summary">{{ statusBadgeText }}</div>
-          </div>
-        </div>
-      </div>
+      <ServerFacts :server="server" :admin-state="adminStateLabel" :admin-state-desc="adminStateDesc" :admin-tone="adminStateTone" :tool-count="serverTools.length" :disabled-tools="blockedToolCount" :primary-action="alertsRegionHasContent ? primaryAction : ''" :primary-label="primaryLabel" @go="goToAttention" />
 
       <!-- Alerts -->
-      <div class="space-y-4">
+      <div class="space-y-4" id="server-alerts" ref="alertsRegion" tabindex="-1" data-test="server-alerts">
         <!-- MCP-1821 — calm OAuth Sign-in CTA. Takes precedence over the red
              ErrorPanel whenever the server simply needs the user to sign in
              (health.action==='login' or an MCPX_OAUTH_* code). -->
@@ -229,7 +172,7 @@
         <div
           v-if="quarantineBanner"
           data-test="security-quarantine-banner"
-          class="alert"
+          class="soft-banner-wrap flex flex-col sm:flex-row sm:items-center gap-3 rounded px-4 py-3"
           :class="quarantineBannerAlertClass"
         >
           <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -299,7 +242,7 @@
               data-test="quarantine-action-approve"
               @click="handleApproveClick"
               :disabled="actionLoading"
-              class="btn btn-sm btn-warning"
+              class="btn btn-sm btn-outline"
             >
               <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
               Review &amp; approve
@@ -308,37 +251,23 @@
         </div>
       </div>
 
-      <!-- Tabs -->
-      <div class="tabs tabs-border">
+      <!-- Tabs (Spec 134 FR-030): Tools, Review and scans, Skills, Logs, Configuration. -->
+      <div class="tabs tabs-border overflow-x-auto" role="tablist" aria-label="Server sections">
         <button
-          :class="['tab tab-lg', activeTab === 'tools' ? 'tab-active' : '']"
+          role="tab" :aria-selected="activeTab === 'tools'"
+          :class="['tab tab-lg min-h-11', activeTab === 'tools' ? 'tab-active' : '']"
           @click="activeTab = 'tools'"
         >
           Tools ({{ serverTools.length }})
         </button>
-        <button data-test="review-tab" :class="['tab tab-lg', activeTab === 'review' ? 'tab-active' : '']" @click="activeTab = 'review'">Review</button>
-        <!-- Spec 125: shown when skills are on and the server supports them (or has records); never for a tenant. -->
-        <button v-if="skillsTabVisible" data-test="skills-tab" :class="['tab tab-lg', activeTab === 'skills' ? 'tab-active' : '']" @click="activeTab = 'skills'">Skills</button>
+        <!-- Spec 088 US4 (FR-016): the deterministic offline baseline scanner always runs, so the scan part is
+             always present. Spec 134: Review and the scan part (the former Security tab) share this tab; the
+             dot and the spinner of the scan state stay on it. -->
         <button
-          :class="['tab tab-lg', activeTab === 'logs' ? 'tab-active' : '']"
-          @click="activeTab = 'logs'"
-        >
-          Logs
-        </button>
-        <button
-          :class="['tab tab-lg', activeTab === 'config' ? 'tab-active' : '']"
-          @click="activeTab = 'config'"
-        >
-          Configuration
-        </button>
-        <!-- Spec 088 US4 (FR-016): the deterministic offline baseline scanner
-             always runs, so the Security tab is always present. It used to be
-             hidden unless an OPTIONAL Docker deep scanner was enabled, which
-             made a real capability unreachable on every default install. -->
-        <button
-          data-test="security-tab"
-          :class="['tab tab-lg', activeTab === 'security' ? 'tab-active' : '']"
-          @click="activeTab = 'security'; loadScannerNames(); loadScanReport()"
+          role="tab" :aria-selected="reviewScansActive"
+          data-test="review-tab"
+          :class="['tab tab-lg min-h-11', reviewScansActive ? 'tab-active' : '']"
+          @click="openReviewScans"
         >
           <span class="flex items-center gap-2">
             <span
@@ -351,8 +280,24 @@
               class="inline-block w-2.5 h-2.5 rounded-full"
               :class="securityDotClass"
             ></span>
-            Security{{ securityTabSuffix }}
+            Review and scans{{ securityTabSuffix }}
           </span>
+        </button>
+        <!-- Spec 125: shown when skills are on and the server supports them (or has records); never for a tenant. -->
+        <button v-if="skillsTabVisible" role="tab" :aria-selected="activeTab === 'skills'" data-test="skills-tab" :class="['tab tab-lg min-h-11', activeTab === 'skills' ? 'tab-active' : '']" @click="activeTab = 'skills'">Skills</button>
+        <button
+          role="tab" :aria-selected="activeTab === 'logs'"
+          :class="['tab tab-lg min-h-11', activeTab === 'logs' ? 'tab-active' : '']"
+          @click="activeTab = 'logs'"
+        >
+          Logs
+        </button>
+        <button
+          role="tab" :aria-selected="activeTab === 'config'"
+          :class="['tab tab-lg min-h-11', activeTab === 'config' ? 'tab-active' : '']"
+          @click="activeTab = 'config'"
+        >
+          Configuration
         </button>
       </div>
 
@@ -408,7 +353,7 @@
             />
 
             <!-- Tool Quarantine Panel (Spec 032) -->
-            <div v-if="quarantinedTools.length > 0" data-test="tool-quarantine-banner" class="alert alert-warning shadow-lg mb-4">
+            <div v-if="quarantinedTools.length > 0" data-test="tool-quarantine-banner" class="soft-banner-wrap tone-review flex flex-col sm:flex-row sm:items-center gap-3 rounded px-4 py-3 mb-4">
               <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
               </svg>
@@ -467,7 +412,7 @@
                   data-test="quarantine-approve-all"
                   @click="approveAllTools"
                   :disabled="approvalLoading"
-                  class="btn btn-sm btn-warning"
+                  class="btn btn-sm btn-outline"
                 >
                   <span v-if="approvalLoading" class="loading loading-spinner loading-xs"></span>
                   Review all tools
@@ -536,11 +481,11 @@
                           :key="section.key"
                           :data-test="'tool-diff-' + section.key"
                         >
-                          <div class="text-[11px] font-semibold text-base-content/80 mb-0.5">{{ section.label }}</div>
-                          <div v-if="section.hint" class="text-[10px] text-base-content/50 mb-1">{{ section.hint }}</div>
+                          <div class="text-xs font-semibold text-base-content/80 mb-0.5">{{ section.label }}</div>
+                          <div v-if="section.hint" class="text-xs text-base-content/50 mb-1">{{ section.hint }}</div>
                           <div class="space-y-2">
                             <div>
-                              <div class="text-[10px] font-semibold uppercase tracking-wide text-base-content/60 mb-1">Before (approved)</div>
+                              <div class="text-xs font-semibold uppercase tracking-wide text-base-content/60 mb-1">Before (approved)</div>
                               <div class="bg-error/5 border border-error/20 px-2 py-1.5 rounded font-mono leading-relaxed whitespace-pre-wrap">
                                 <template v-for="(part, i) in computeWordDiff(section.before, section.after)" :key="'b'+i">
                                   <span v-if="part.type === 'removed'" class="bg-error/20 text-error font-semibold px-0.5 rounded">{{ part.text }}</span>
@@ -549,7 +494,7 @@
                               </div>
                             </div>
                             <div>
-                              <div class="text-[10px] font-semibold uppercase tracking-wide text-base-content/60 mb-1">After (current)</div>
+                              <div class="text-xs font-semibold uppercase tracking-wide text-base-content/60 mb-1">After (current)</div>
                               <div class="bg-success/5 border border-success/20 px-2 py-1.5 rounded font-mono leading-relaxed whitespace-pre-wrap">
                                 <template v-for="(part, i) in computeWordDiff(section.before, section.after)" :key="'a'+i">
                                   <span v-if="part.type === 'added'" class="bg-success/20 text-success font-semibold px-0.5 rounded">{{ part.text }}</span>
@@ -565,7 +510,7 @@
                       <span
                         class="badge badge-neutral badge-sm ml-4 self-center"
                         title="Tool is denied by mcp_config.json; approval has no effect while the config lock is active"
-                      >🔒 locked by config</span>
+                      ><UiIcon name="lock" class="w-3 h-3 inline" /> locked by config</span>
                     </template>
                     <div v-else class="flex items-center gap-2 ml-4 self-center">
                       <button
@@ -616,7 +561,7 @@
                 </button>
                 <button
                   v-if="hasEnabledTool"
-                  class="btn btn-sm btn-warning"
+                  class="btn btn-sm btn-outline"
                   :disabled="bulkToolToggleLoading"
                   @click="bulkToggleAllTools(false)"
                   data-test="tools-disable-all"
@@ -685,7 +630,7 @@
                         v-if="isToolConfigDenied(tool.name)"
                         class="badge badge-neutral badge-sm"
                         title="Disabled by mcp_config.json (enabled_tools / disabled_tools)"
-                      >🔒 locked by config</span>
+                      ><UiIcon name="lock" class="w-3 h-3 inline" /> locked by config</span>
                       <!-- Scan status. Absent (renders nothing) for every tool
                            the scan did not flag — never a "safe" badge. -->
                       <FindingChip
@@ -714,7 +659,7 @@
                       v-else-if="isToolConfigDenied(tool.name)"
                       class="text-xs text-base-content/40 shrink-0 italic"
                       title="Remove from disabled_tools or add to enabled_tools in mcp_config.json to unlock"
-                    >🔒 locked by config</span>
+                    ><UiIcon name="lock" class="w-3 h-3 inline" /> locked by config</span>
                   </div>
                   <div
                     class="transition-opacity"
@@ -758,9 +703,6 @@
         </div>
         <div v-else-if="activeTab === 'skills' && !skillsTabChecked" class="text-center py-8" data-test="skills-tab-checking">
           <span class="loading loading-spinner"></span>
-        </div>
-        <div v-if="activeTab === 'review'">
-          <ReviewScreen :server-name="server.name" @approved="refreshData" />
         </div>
 
         <!-- Logs Tab -->
@@ -972,11 +914,83 @@
               </div>
             </div>
 
-            <!-- Process (stdio) -->
-            <div v-if="server.command" class="card bg-base-100 shadow-sm">
+            <!-- Process (stdio). Issue #2008: the command and its arguments are
+                 editable here; before, changing them meant a REST call or a
+                 hand-edited config file. -->
+            <div v-if="server.command" class="card bg-base-100 shadow-sm" data-test="server-process-card">
               <div class="card-body py-4">
-                <h3 class="card-title text-base">Process</h3>
-                <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="card-title text-base">Process</h3>
+                  <button
+                    v-if="!editingProcess"
+                    type="button"
+                    class="btn btn-ghost btn-xs"
+                    data-test="server-process-edit"
+                    @click="startEditProcess"
+                  >Edit</button>
+                </div>
+                <form
+                  v-if="editingProcess"
+                  class="mt-2 space-y-3 text-sm"
+                  data-test="server-process-form"
+                  @submit.prevent="saveProcess"
+                  @keyup.escape="cancelEditProcess"
+                >
+                  <label class="form-control w-full max-w-xl">
+                    <span class="label-text text-base-content/60 mb-1">Command</span>
+                    <input
+                      ref="commandInputRef"
+                      v-model="commandDraft"
+                      type="text"
+                      class="input input-bordered input-sm font-mono w-full"
+                      :disabled="processSaving"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck="false"
+                      data-test="server-command-input"
+                    />
+                  </label>
+                  <label class="form-control w-full max-w-xl">
+                    <span class="label-text text-base-content/60 mb-1">Arguments, one per line</span>
+                    <textarea
+                      v-model="argsDraft"
+                      class="textarea textarea-bordered textarea-sm font-mono w-full leading-snug"
+                      :rows="Math.min(Math.max(argsDraft.split('\n').length, 3), 12)"
+                      :disabled="argsNotLineEditable || processSaving"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck="false"
+                      data-test="server-args-input"
+                    ></textarea>
+                  </label>
+                  <p v-if="argsNotLineEditable" class="text-base-content/60 text-xs" data-test="server-args-multiline-note">
+                    An argument of this server is empty, contains a line break, or starts or ends with a space,
+                    so the arguments cannot be edited one per line. Use <code>mcpproxy upstream patch</code> to change them.
+                  </p>
+                  <p v-if="processDraftError" class="text-error text-xs" role="alert" data-test="server-process-error">{{ processDraftError }}</p>
+                  <p v-else class="text-base-content/60 text-xs" data-test="server-process-hint">
+                    Blank lines and spaces around a line are ignored; for an empty argument or one that starts or
+                    ends with a space, use <code>mcpproxy upstream patch</code>. Saving restarts the server with
+                    the new command line. A value shown masked is a hidden credential: if you change the
+                    arguments, type its real value again.
+                  </p>
+                  <div class="flex gap-2">
+                    <button
+                      type="submit"
+                      class="btn btn-primary btn-sm"
+                      :disabled="processSaving || !commandDraft.trim()"
+                      data-test="server-process-save"
+                    >Save</button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      :disabled="processSaving"
+                      data-test="server-process-cancel"
+                      @click="cancelEditProcess"
+                    >Cancel</button>
+                  </div>
+                </form>
+                <dl v-else class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
                   <dt class="text-base-content/60">Command</dt>
                   <dd><code class="bg-base-200 px-1.5 py-0.5 rounded text-xs">{{ server.command }}</code></dd>
                   <template v-if="server.args && server.args.length">
@@ -1251,7 +1265,16 @@
         </div>
 
         <!-- Security Tab (Spec 039) -->
-        <div v-if="activeTab === 'security'">
+        <div v-if="reviewScansActive" class="space-y-10" data-test="review-and-scans">
+          <nav class="part-nav" aria-label="Review and scans sections" data-test="review-scans-nav">
+            <button type="button" class="part-nav__link" :aria-current="activeTab === 'review' ? 'true' : undefined" data-test="review-part-link" @click="jumpToPart('review')">Review</button>
+            <button type="button" class="part-nav__link" :aria-current="activeTab === 'security' ? 'true' : undefined" data-test="scans-part-link" @click="jumpToPart('security')">Scans</button>
+          </nav>
+          <section id="review-part" ref="reviewPart" tabindex="-1" class="focus:outline-none" aria-label="Review" data-test="review-part">
+            <ReviewScreen ref="reviewScreen" :server-name="server.name" @approved="refreshData" />
+          </section>
+          <section id="scans-part" ref="scansPart" tabindex="-1" class="focus:outline-none" aria-labelledby="scans-heading" data-test="scans-part">
+          <h2 id="scans-heading" class="text-xl font-semibold mb-4">Scans for {{ displayName }}</h2>
           <div class="space-y-6">
             <!-- Header: Scan button + Risk Score -->
             <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
@@ -1540,6 +1563,7 @@
               </div>
             </template>
           </div>
+          </section>
         </div>
       </div>
     </div>
@@ -1596,6 +1620,7 @@
 </template>
 
 <script setup lang="ts">
+import UiIcon from '@/components/UiIcon.vue'
 import { ref, computed, nextTick, onMounted, onUnmounted, watch, toRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useServersStore } from '@/stores/servers'
@@ -1612,6 +1637,10 @@ import ToolDescription from '@/components/ToolDescription.vue'
 import FindingChip from '@/components/FindingChip.vue'
 import FlaggedToolsPanel from '@/components/FlaggedToolsPanel.vue'
 import ReviewScreen from '@/components/ReviewScreen.vue'
+import StatusPill from '@/components/StatusPill.vue'
+import { serverReason } from '@/utils/serverReason'
+import ServerFacts from '@/components/ServerFacts.vue'
+import type { AttentionTarget } from '@/utils/serverDetailFacts'
 import SkillsPanel from '@/components/skills/SkillsPanel.vue'
 import { useAuthStore } from '@/stores/auth'
 import { skillsChangeIncludesServer, skillsTabVisible as listingOffersSkills } from '@/utils/skills'
@@ -1806,6 +1835,164 @@ function readTabFromQuery() {
   leaveSkillsTabIfNotOffered()
 }
 const actionLoading = ref(false)
+
+// ---- Spec 134 PR 3: Review and scans, primary action, first-screen links ----
+// "Review and scans" is one tab with two anchored parts. activeTab keeps its two
+// values so ?tab=review lands on the review part and ?tab=security on the scan part.
+const reviewScansActive = computed(() => activeTab.value === 'review' || activeTab.value === 'security')
+const reviewScreen = ref<InstanceType<typeof ReviewScreen> | null>(null)
+const reviewPart = ref<HTMLElement | null>(null)
+const scansPart = ref<HTMLElement | null>(null)
+const alertsRegion = ref<HTMLElement | null>(null)
+
+// A click on the tab keeps the part already open (a ?tab=security visit stays on the scans). Entering from
+// another tab loads the scanner names and the report, as the former Security tab did on click.
+function openReviewScans() {
+  if (!reviewScansActive.value) {
+    activeTab.value = 'review'
+    void loadScannerNames()
+    void loadScanReport()
+  } else void scrollToPart(activeTab.value === 'security' ? 'security' : 'review')
+}
+// A part that is not on screen yet (the server is still loading, a direct ?tab=security load) is
+// scrolled to and focused as soon as it mounts.
+let pendingPart: 'review' | 'security' | null = null
+async function scrollToPart(part: 'review' | 'security') {
+  await nextTick()
+  const el = part === 'security' ? scansPart.value : reviewPart.value
+  if (!el) { pendingPart = part; return }
+  pendingPart = null
+  el.scrollIntoView?.({ block: 'start' })
+  el.focus?.({ preventScroll: true })
+  if (part === 'security') holdScansPart(el)
+  else releaseScansPart()
+}
+// The review part sits above the scan part and loads after the first scroll: as it grows it pushes the
+// scan part back below the fold, so a ?tab=security landing ended on the review part. While the landing
+// is fresh, every size change of the review part scrolls the scan part back to the top. The hold ends
+// the moment the person takes over (wheel, touch, pointer, key), on leaving the scan part, on unmount,
+// and by itself after ten seconds.
+const HOLD_MS = 10_000
+const TAKEOVER_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+let releaseScansPart: () => void = () => {}
+function holdScansPart(el: HTMLElement) {
+  releaseScansPart()
+  const above = reviewPart.value
+  if (typeof ResizeObserver === 'undefined' || !above) return
+  const observer = new ResizeObserver(() => el.scrollIntoView?.({ block: 'start' }))
+  observer.observe(above)
+  const release = () => {
+    observer.disconnect()
+    clearTimeout(timer)
+    for (const type of TAKEOVER_EVENTS) window.removeEventListener(type, release, true)
+    if (releaseScansPart === release) releaseScansPart = () => {}
+  }
+  const timer = setTimeout(release, HOLD_MS)
+  for (const type of TAKEOVER_EVENTS) window.addEventListener(type, release, { capture: true, passive: true })
+  releaseScansPart = release
+}
+watch([scansPart, reviewPart], () => { if (pendingPart) void scrollToPart(pendingPart) })
+async function jumpToPart(part: 'review' | 'security') {
+  if (activeTab.value !== part) {
+    activeTab.value = part
+    if (part === 'security') { void loadScannerNames(); void loadScanReport() }
+  }
+  await scrollToPart(part)
+}
+watch(activeTab, (tab) => {
+  // Landing on the scan part (a ?tab=security link, a banner action) scrolls to it.
+  if (tab === 'security') void scrollToPart('security')
+  else {
+    releaseScansPart()
+    // A landing on the scan part that never happened (its part had not mounted) is dropped with the tab.
+    if (pendingPart === 'security') pendingPart = null
+  }
+})
+
+// The primary action: health.actions[0] with its Spec 109 label (FR-021 rules, shared with the card).
+const primaryAction = computed<string>(() => {
+  const s = server.value
+  if (!s) return ''
+  const health = s.health
+  let action = ''
+  if (health) {
+    if (health.actions && health.actions.length > 0) action = health.actions[0]
+    else if (health.action) action = health.action
+  } else if (signInState.value) {
+    action = 'login'
+  }
+  // Stale-login guard: a disable lands before `health` catches up.
+  if (action === 'login' && !s.enabled) return 'enable'
+  return action
+})
+const primaryLabel = computed(() => healthActionLabel(primaryAction.value))
+const primaryKind = computed(() => {
+  switch (primaryAction.value) {
+    case 'login': case 'restart': case 'enable': case 'approve':
+    case 'set_secret': case 'configure': case 'edit_url': case 'view_logs':
+      return primaryAction.value
+    default:
+      return ''
+  }
+})
+async function runPrimaryAction() {
+  const s = server.value
+  if (!s) return
+  switch (primaryAction.value) {
+    case 'login': await triggerOAuth(); break
+    case 'restart': await restartServer(); break
+    case 'enable': await toggleEnabled(); break
+    case 'approve': handleApproveClick(); break
+    case 'set_secret': void router.push('/secrets'); break
+    case 'configure': activeTab.value = 'config'; break
+    case 'edit_url': {
+      // The endpoint editor opens in place (the same action as ?focus=endpoint on a fresh load).
+      activeTab.value = 'config'
+      await nextTick()
+      if (server.value?.url && !editingUrl.value) { endpointHighlighted.value = true; startEditUrl() }
+      break
+    }
+    case 'view_logs': activeTab.value = 'logs'; break
+    default: break
+  }
+}
+
+// One-line reason beside the status pill (FR-030): the health summary, else the diagnostic message,
+// else the raw error's first line. Never the full text; the Full diagnostic control has it.
+const reasonLine = computed(() => {
+  const s = server.value
+  if (!s) return ''
+  // The same pure function as the Servers table (FR-022): a short plain sentence, never the raw error.
+  const label = s.health?.status ? healthStatusLabel(s.health.status) : statusBadgeText.value
+  // A quarantined server's connection fault is by design (the page suppresses it): its reason is the core's summary.
+  const line = quarantineSuppressesFaultAlerts.value ? (s.health?.summary || label) : serverReason(s)
+  return line && line.toLowerCase() !== label.toLowerCase() ? line : ''
+})
+
+const alertsRegionHasContent = computed(() => {
+  const s = server.value
+  if (!s) return false
+  return !!signInState.value || showDiagnosticPanel.value || (!!s.last_error && !quarantineSuppressesFaultAlerts.value)
+})
+
+// FR-035: a summary line in the first screen reveals and focuses what is below it, even where a filter hid it.
+async function goToAttention(target: AttentionTarget) {
+  if (target === 'held-tools') {
+    if (activeTab.value !== 'review' && activeTab.value !== 'security') activeTab.value = 'review'
+    await nextTick()
+    await reviewScreen.value?.revealHeld?.()
+    return
+  }
+  if (target === 'scan') {
+    await jumpToPart('security')
+    return
+  }
+  await nextTick()
+  const el = alertsRegion.value
+  el?.scrollIntoView?.({ block: 'start' })
+  const focusable = el?.querySelector<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"])')
+  ;(focusable ?? el)?.focus?.({ preventScroll: true })
+}
 
 // Tools
 const serverTools = ref<Tool[]>([])
@@ -2048,9 +2235,9 @@ const adminStateTone = computed(() => {
     case 'Quarantined':
       return 'text-warning'
     case 'Disabled':
-      return 'text-base-content/50'
+      return 'text-base-content/60'
     default:
-      return 'text-secondary'
+      return ''
   }
 })
 
@@ -2288,12 +2475,12 @@ function quarantineBannerHas(action: QuarantineBannerAction): boolean {
 
 const quarantineBannerAlertClass = computed(() => {
   switch (quarantineBanner.value?.tone) {
-    case 'info': return 'alert-info'
-    case 'threat': return 'alert-error'
-    // A failed scan is a precaution, not a verdict: warning tone, never error.
+    case 'info': return 'tone-busy'
+    case 'threat': return 'tone-error'
+    // A failed scan is a precaution, not a verdict: review tone, never error.
     case 'precaution':
     case 'warning':
-    default: return 'alert-warning'
+    default: return 'tone-review'
   }
 })
 
@@ -2418,6 +2605,12 @@ watch(
   () => props.serverName,
   (next, prev) => {
     if (next === prev) return
+    // The hold on the scan part, and a landing still waiting for its part to mount,
+    // belonged to the previous server's page.
+    releaseScansPart()
+    pendingPart = null
+    // Issue #2008: a command draft belongs to the server it was opened for.
+    resetProcessEditor()
     serverTools.value = []
     toolsIncarnation.value = undefined
     approvalsIncarnation.value = undefined
@@ -2443,9 +2636,12 @@ watch(
     // synchronously, so readTabFromQuery never judges ?tab=skills by it.
     void checkSkillsTab()
     readTabFromQuery()
-    if (activeTab.value === 'security') {
+    if (reviewScansActive.value) {
       loadScannerNames()
     }
+    // From one server's ?tab=security to another's the tab does not change, so its
+    // watcher does not run: land on the new server's scan part here.
+    if (activeTab.value === 'security') void scrollToPart('security')
     void loadServerDetails().then(() => {
       // Same reasons as onMounted: banner (US3) + hold-evidence report links
       // (US2) need the latest report's job id on every tab — onMounted does
@@ -3648,6 +3844,182 @@ async function deleteKv(scope: 'header' | 'env', k: string) {
   await patchServerDiff({ [scopeKey(scope)]: { [k]: null } }, `Deleted ${k}`)
 }
 
+// --- Process editing (issue #2008) ----------------------------------------
+// The command and its arguments of a stdio server. The rules that shape a save:
+//
+//  * Only what the user changed is sent, judged against a snapshot taken when
+//    the editor opened — not against the live server object, which SSE keeps
+//    refreshing underneath an open editor. The read path masks
+//    credential-shaped command and argv tokens, and the backend refuses a mask
+//    echoed back at a write (an argv slot has no key to bind the stored secret
+//    to). A field left out of the PATCH keeps its stored value, masks included.
+//  * `args` replaces the whole vector, so a changed list is sent complete —
+//    and a list the user did not touch is never re-parsed and sent.
+//  * If the server's configuration changed elsewhere while the editor was
+//    open, the save is refused rather than writing over the newer value.
+//  * The draft belongs to one server: it is dropped when the view moves to
+//    another one.
+//
+// A backend refusal is shown beside the fields and the editor stays open, so
+// the user can fix the value instead of retyping everything.
+const editingProcess = ref(false)
+const commandDraft = ref('')
+const argsDraft = ref('')
+const processDraftError = ref('')
+const processSaving = ref(false)
+const commandInputRef = ref<HTMLInputElement | null>(null)
+
+interface ProcessSnapshot {
+  name: string
+  command: string
+  args: string[]
+  argsText: string
+  // Committed config generation and incarnation of the server when the editor
+  // opened (Spec 116 FR-017); undefined when the core does not report them.
+  generation?: number
+  incarnation?: number
+}
+let processSnapshot: ProcessSnapshot | null = null
+
+// One trimmed argument per line cannot represent an argument that contains a
+// line break, is empty, or starts or ends with white space. Such a vector is
+// left to the CLI rather than silently rewritten.
+function argsLineEditable(args: string[]): boolean {
+  return args.every((a) => a !== '' && a === a.trim() && !/[\r\n]/.test(a))
+}
+const argsNotLineEditable = computed(() => !argsLineEditable(server.value?.args ?? []))
+
+// parseArgsDraft returns the arguments and, for each, the 1-based line of the
+// text box it came from (blank lines are skipped, so the two differ).
+function parseArgsDraft(text: string): { args: string[]; lines: number[] } {
+  const args: string[] = []
+  const lines: number[] = []
+  text.split('\n').forEach((line, i) => {
+    const value = line.trim()
+    if (value === '') return
+    args.push(value)
+    lines.push(i + 1)
+  })
+  return { args, lines }
+}
+
+function sameArgs(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i])
+}
+
+// The backend names a refused masked argument by its zero-based index and in
+// REST terms ("omit args"). Here the arguments are lines of a text box, so say
+// which line and what to do with it.
+function describeProcessSaveError(error: string | undefined, argLines: number[]): string {
+  if (!error) return 'The command could not be saved'
+  if (error.includes('redaction placeholder')) {
+    const match = /\bargs\[(\d+)\]/.exec(error)
+    const line = match ? argLines[Number(match[1])] : undefined
+    const where = line !== undefined ? `Argument line ${line}` : 'One of the values'
+    return `${where} is a masked credential, not its real value. Type the real value there, then save.`
+  }
+  return error
+}
+
+function startEditProcess() {
+  if (!server.value) return
+  const args = [...(server.value.args ?? [])]
+  processSnapshot = {
+    name: server.value.name,
+    command: server.value.command ?? '',
+    args,
+    argsText: args.join('\n'),
+    generation: server.value.generation,
+    incarnation: server.value.incarnation,
+  }
+  commandDraft.value = processSnapshot.command
+  argsDraft.value = processSnapshot.argsText
+  processDraftError.value = ''
+  editingProcess.value = true
+  void nextTick(() => commandInputRef.value?.focus())
+}
+
+function resetProcessEditor() {
+  editingProcess.value = false
+  processDraftError.value = ''
+  processSnapshot = null
+}
+
+function cancelEditProcess() {
+  if (processSaving.value) return
+  resetProcessEditor()
+}
+
+async function saveProcess() {
+  const snapshot = processSnapshot
+  if (!server.value || !snapshot || processSaving.value) return
+  if (server.value.name !== snapshot.name) {
+    resetProcessEditor()
+    return
+  }
+  // The displayed values alone cannot tell that the server changed: two
+  // different credentials render as the same mask. The committed generation
+  // can, so it decides when the core reports it; the values still cover a core
+  // that does not.
+  const changedElsewhere =
+    server.value.generation !== snapshot.generation ||
+    server.value.incarnation !== snapshot.incarnation ||
+    (server.value.command ?? '') !== snapshot.command ||
+    !sameArgs(server.value.args ?? [], snapshot.args)
+  if (changedElsewhere) {
+    processDraftError.value =
+      'The configuration of this server was changed somewhere else while you were editing. Cancel and open the editor again.'
+    return
+  }
+
+  const patch: Record<string, unknown> = {}
+  let argLines: number[] = []
+  if (commandDraft.value !== snapshot.command) {
+    const command = commandDraft.value.trim()
+    if (!command) {
+      processDraftError.value = 'Enter a command'
+      return
+    }
+    if (command !== snapshot.command) patch.command = command
+  }
+  if (argsLineEditable(snapshot.args) && argsDraft.value !== snapshot.argsText) {
+    const parsed = parseArgsDraft(argsDraft.value)
+    argLines = parsed.lines
+    if (!sameArgs(parsed.args, snapshot.args)) patch.args = parsed.args
+  }
+  if (Object.keys(patch).length === 0) {
+    resetProcessEditor()
+    return
+  }
+
+  processDraftError.value = ''
+  processSaving.value = true
+  try {
+    const resp = await api.patchServer(snapshot.name, patch)
+    // The view may have moved to another server, with its own draft, while
+    // the request was in flight. Only the editor this save belongs to is
+    // closed or shown the error; elsewhere the outcome becomes a toast.
+    const mine = () => processSnapshot === snapshot
+    if (!resp.success) {
+      const message = describeProcessSaveError(resp.error, argLines)
+      if (mine()) processDraftError.value = message
+      else systemStore.addToast({ type: 'error', title: `Updating the command of ${snapshot.name} failed`, message })
+      return
+    }
+    await serversStore.fetchServers(true)
+    systemStore.addToast({ type: 'success', title: 'Updated command', message: '' })
+    if (!mine()) return
+    resetProcessEditor()
+    await loadServerDetails()
+  } catch (e: any) {
+    const message = e?.message || String(e)
+    if (processSnapshot === snapshot) processDraftError.value = message
+    else systemStore.addToast({ type: 'error', title: `Updating the command of ${snapshot.name} failed`, message })
+  } finally {
+    processSaving.value = false
+  }
+}
+
 async function commitNewHeader() {
   if (!newHeaderKey.value || !newHeaderValue.value) return
   const ok = await patchServerDiff(
@@ -4129,7 +4501,7 @@ function handleServersChangedEvent(event: Event) {
 const serverDetailHints = computed<Hint[]>(() => {
   const hints: Hint[] = [
     {
-      icon: '🔧',
+      icon: 'wrench',
       title: 'Server Management',
       description: 'Control and monitor this MCP server',
       sections: [
@@ -4150,7 +4522,7 @@ const serverDetailHints = computed<Hint[]>(() => {
       ]
     },
     {
-      icon: '🛠️',
+      icon: 'cog',
       title: 'Working with Tools',
       description: 'Use tools provided by this server',
       sections: [
@@ -4172,7 +4544,7 @@ const serverDetailHints = computed<Hint[]>(() => {
       ]
     },
     {
-      icon: '💡',
+      icon: 'lightbulb',
       title: 'Troubleshooting',
       description: 'Common issues and solutions',
       sections: [
@@ -4224,7 +4596,7 @@ onMounted(() => {
     // whose description carries the flagged words.
     applyToolFocus()
     // Pre-load scanner names if opening security tab
-    if (activeTab.value === 'security') {
+    if (reviewScansActive.value) {
       loadScannerNames()
     }
     // Spec 088: the quarantine banner (US3) and every hold-evidence report link
@@ -4243,6 +4615,7 @@ onMounted(() => {
 // Cleanup polling on unmount
 onUnmounted(() => {
   viewMounted = false
+  releaseScansPart()
   stopScanPolling()
   window.removeEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.removeEventListener('mcpproxy:servers-changed', handleServersChangedEvent)

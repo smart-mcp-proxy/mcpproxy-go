@@ -36,12 +36,16 @@ func createTestMCPProxyServer(t *testing.T) *MCPProxyServer {
 	require.NoError(t, err)
 	t.Cleanup(func() { idx.Close() })
 
-	secretResolver := secret.NewResolver()
+	secretResolver := secret.NewTestWildcardResolver()
 	cfg := config.DefaultConfig()
 	cfg.DataDir = tmpDir
 	cfg.ToolsLimit = 20
 	cfg.AllowServerAdd = true
 	cfg.AllowServerRemove = true
+	// Skills over MCP is on by default; this fixture starts from it off so
+	// the tools/list goldens and the off->on switch tests keep their baseline.
+	// TestSkillTools_OnByDefaultOnEverySurface pins the default.
+	cfg.EnableSkills = false
 
 	um := newTestUpstreamManager(t, logger, cfg, nil, secretResolver, nil)
 

@@ -230,26 +230,75 @@ describe('Activity Log — row treatment', () => {
     // The marker survives as a quiet glyph beside the Details text.
     const marker = parentRow.find('[data-test="activity-parent-badge"]')
     expect(marker.exists()).toBe(true)
-    expect(marker.text()).toBe('🧩')
+    expect(marker.find('[data-icon="puzzle"]').exists()).toBe(true)
+    expect(marker.text()).toBe('')
     expect(marker.classes().join(' ')).not.toContain('badge-accent')
   })
 
-  it('shows the intent reason inline, glyph first, no coloured pill', async () => {
+  it('moves the intent into the row detail in the calls view (Spec 134 FR-049)', async () => {
     const wrapper = await mountActivity()
 
-    const intent = rowFor(wrapper, 'list_repos').find('[data-test="activity-intent"]')
-    expect(intent.exists()).toBe(true)
-    expect(intent.attributes('title')).toBe('read — enumerate repositories for the release notes')
-    expect(intent.text()).toContain('enumerate repositories for the release notes')
-    expect(intent.classes().join(' ')).not.toContain('badge')
-    expect(intent.find('[data-test="activity-intent-reason"]').classes()).toContain('truncate')
+    // The calls table no longer has an Intent column; the declared reason is in the detail.
+    expect(rowFor(wrapper, 'list_repos').find('[data-test="activity-intent"]').exists()).toBe(false)
+    await rowFor(wrapper, 'list_repos').find('[data-test="activity-open-act-ok"]').trigger('click')
+    await flushPromises()
+    const panel = wrapper.find('[data-test="activity-detail-panel"]')
+    expect(panel.text()).toContain('Intent Declaration')
+    expect(panel.text()).toContain('enumerate repositories for the release notes')
+    expect(panel.text()).toContain('read')
 
-    // Declared operation with no reason: glyph only, no dangling text node.
-    const noReason = rowFor(wrapper, 'post_message').find('[data-test="activity-intent"]')
-    expect(noReason.attributes('title')).toBe('write')
-    expect(noReason.find('[data-test="activity-intent-reason"]').exists()).toBe(false)
+    // Declared operation with no reason: the operation, no empty "Reason:" row.
+    await wrapper.find('[data-test="activity-detail-panel"] button.btn-circle').trigger('click')
+    await rowFor(wrapper, 'post_message').find('[data-test="activity-open-act-bad"]').trigger('click')
+    await flushPromises()
+    const noReason = wrapper.find('[data-test="activity-detail-panel"]').text()
+    expect(noReason).toContain('Intent Declaration')
+    expect(noReason).toContain('write')
+    expect(noReason).not.toContain('Reason:')
 
-    // No intent at all: a muted dash, not a "❓" chip.
-    expect(rowFor(wrapper, 'code_execution').find('[data-test="activity-intent"]').exists()).toBe(false)
+    // No intent at all: no Intent Declaration section.
+    await wrapper.find('[data-test="activity-detail-panel"] button.btn-circle').trigger('click')
+    await rowFor(wrapper, 'code_execution').find('[data-test="activity-open-act-parent"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="activity-detail-panel"]').text()).not.toContain('Intent Declaration')
+  })
+
+})
+
+// Home lists approvals and system events; the default Tool calls view hides
+// them. The view says so and offers the way to every event (rc.1 feedback).
+describe('Activity Log — events that are not tool calls stay reachable', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    window.localStorage.clear()
+  })
+
+  it('the Tool calls view offers "Show all events"; it opens the All view, asks for every type and moves focus to the tab', async () => {
+    const api = (await import('@/services/api')).default as any
+    const Activity = (await import('@/views/Activity.vue')).default
+    const router = createRouter({ history: createWebHistory(), routes: [{ path: '/activity', component: { template: '<div/>' } }, { path: '/servers/:serverName', component: { template: '<div/>' } }] })
+    await router.push('/activity'); await router.isReady()
+    const wrapper = mount(Activity, { attachTo: document.body, global: { plugins: [createPinia(), router] } })
+    await flushPromises()
+    const callsRequest = api.getActivities.mock.calls.at(-1)[0]
+    expect(callsRequest.type).toBeTruthy() // the Tool calls view asks for call types only
+    const link = wrapper.get('[data-test="activity-show-all-events"]')
+    expect(link.text()).toBe('Show all events')
+    expect(link.attributes('title')).toContain('approvals')
+    await link.trigger('click')
+    await flushPromises()
+    expect(wrapper.vm.$route.query.view).toBe('all')
+    expect(api.getActivities.mock.calls.at(-1)[0].type).toBeFalsy() // no type filter: every event
+    expect(wrapper.find('[data-test="activity-show-all-events"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('[data-test="activity-view-tab-all"]').element)
+    wrapper.unmount()
+  })
+
+  it('is not offered while a status filter is on: the All view would still hide those events', async () => {
+    const wrapper = await mountActivity()
+    await wrapper.find('[data-test="activity-compact-error"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="activity-show-all-events"]').exists()).toBe(false)
   })
 })

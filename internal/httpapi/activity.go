@@ -193,7 +193,7 @@ func activityEventViewer(ctx context.Context) *storage.ActivityEventViewer {
 // @Tags Activity
 // @Accept json
 // @Produce json
-// @Param type query string false "Filter by activity type(s), comma-separated for multiple (Spec 024)" Enums(tool_call, policy_decision, quarantine_change, server_change, system_start, system_stop, internal_tool_call, config_change, preflight, prompt_get, profile_change, upstream_event)
+// @Param type query string false "Filter by activity type(s), comma-separated for multiple (Spec 024)" Enums(tool_call, policy_decision, quarantine_change, server_change, system_start, system_stop, internal_tool_call, config_change, preflight, prompt_get, resource_read, profile_change, upstream_event, client_request)
 // @Param server query string false "Filter by server name"
 // @Param tool query string false "Filter by tool name"
 // @Param session_id query string false "Filter by MCP transport session ID"
@@ -987,7 +987,7 @@ func (s *Server) handleActivitySummary(w http.ResponseWriter, r *http.Request) {
 		// lost or restored connection. That is not the outcome of a call and
 		// not traffic to the server, and Usage never counts it, so it stays out
 		// of the call tiles and the top lists (Usage errors = errors + blocked
-		// here, F1). The administrator-only skill rows (Spec 125) are not
+		// here, F1). The administrator-only rows (Spec 125, #1964) are not
 		// tool calls either: a skill access stores the outcome of a search,
 		// load or read, and a skill approval change stores its action
 		// ("blocked" when an administrator blocks a skill).
@@ -1045,8 +1045,16 @@ func (s *Server) handleActivitySummary(w http.ResponseWriter, r *http.Request) {
 					perServer[a.ServerName] = agg
 				}
 				agg.calls++
+				// A refusal by MCPProxy's own policy is counted apart from
+				// the errors, by the rule the work sessions use (spec 124
+				// FR-016), so a quarantined server's refused call does not
+				// read as "1 error".
 				if isError {
-					agg.errors++
+					if storage.IsPolicyBlock(a) {
+						agg.blocked++
+					} else {
+						agg.errors++
+					}
 				}
 				if agg.lastCallAt.IsZero() || a.Timestamp.After(agg.lastCallAt) {
 					agg.lastCallAt = a.Timestamp
@@ -1093,6 +1101,7 @@ func (s *Server) handleActivitySummary(w http.ResponseWriter, r *http.Request) {
 type perServerAccumulator struct {
 	calls      int
 	errors     int
+	blocked    int
 	lastCallAt time.Time
 }
 
@@ -1118,6 +1127,7 @@ func buildPerServerSummary(agg map[string]*perServerAccumulator) []contracts.Act
 			Name:       name,
 			Calls:      a.calls,
 			Errors:     a.errors,
+			Blocked:    a.blocked,
 			LastCallAt: a.lastCallAt.Format(time.RFC3339),
 		})
 	}

@@ -194,6 +194,26 @@ func (tx *CommitTx) Base() *config.Config { return tx.base.Config }
 // it only through the CommitTx operations (or MutateGlobal for global fields).
 func (tx *CommitTx) Config() *config.Config { return tx.next }
 
+func (tx *CommitTx) commitConfigPath() string {
+	if tx.path != "" {
+		return tx.path
+	}
+	if tx.r != nil {
+		return tx.r.cfgPath
+	}
+	return ""
+}
+
+func (tx *CommitTx) validateServerSecretPolicy(sc *config.ServerConfig) error {
+	if sc == nil {
+		return nil
+	}
+	if errs := config.ServerSecretPolicyErrors(tx.next, tx.commitConfigPath(), sc); len(errs) > 0 {
+		return &config.InvalidServerUpdateError{Server: sc.Name, Errors: errs}
+	}
+	return nil
+}
+
 func (tx *CommitTx) entry(name string) *config.ServerConfig {
 	for _, sc := range tx.next.Servers {
 		if sc != nil && sc.Name == name {
@@ -247,6 +267,9 @@ func (tx *CommitTx) CreateServer(sc *config.ServerConfig) error {
 			return &ServerExistsError{Name: sc.Name}
 		}
 	}
+	if err := tx.validateServerSecretPolicy(sc); err != nil {
+		return err
+	}
 	tx.next.Servers = append(tx.next.Servers, config.CopyServerConfig(sc))
 	if tx.removed[sc.Name] {
 		delete(tx.removed, sc.Name)
@@ -270,6 +293,9 @@ func (tx *CommitTx) UpdateServer(name string, fn func(cur *config.ServerConfig) 
 	}
 	if cp.Name != name {
 		return fmt.Errorf("%w: UpdateServer cannot rename %q to %q", ErrCommitInvariant, name, cp.Name)
+	}
+	if err := tx.validateServerSecretPolicy(cp); err != nil {
+		return err
 	}
 	if cp.Quarantined && cp.QuarantineExplicitlySet() {
 		if tx.quarantineDecided == nil {
@@ -956,6 +982,22 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		h(reason)
 	}
 
+	// Spec 132 R15: a commit in which browser login goes from on to off cancels
+	// every pending and approved sign-in request BEFORE the new configuration
+	// becomes visible, on the API update path and the file-reload path alike
+	// (both end here). It does not depend on config.reloaded, which is
+	// asynchronous and may be dropped. The lifecycle lock taken here is held until
+	// the function returns, that is, past the publish below and the r.cfg swap, so
+	// a BeginAuthorization either created its request before this ran or sees the
+	// switch off. See the lock-order note on OAuthLoginService.
+	disablePublished := func() {}
+	if base.Config != nil && base.Config.MCPOAuthEnabled && !tx.next.MCPOAuthEnabled && r.oauthLoginService != nil {
+		defer r.oauthLoginService.beginDisable("feature_disabled")()
+		// The disable epoch counts the switch-off only after a successful
+		// publish (below); the lock above is released either way.
+		disablePublished = r.oauthLoginService.disablePublished
+	}
+
 	// Step 8: publish.
 	snap, perr := r.configSvc.Publish(prepared)
 	if perr != nil {
@@ -978,6 +1020,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		fn(oldCfg, tx.next)
 	}
 	r.mu.Unlock()
+	disablePublished()
 	if r.upstreamManager != nil {
 		r.upstreamManager.SetGlobalConfig(tx.next)
 	}

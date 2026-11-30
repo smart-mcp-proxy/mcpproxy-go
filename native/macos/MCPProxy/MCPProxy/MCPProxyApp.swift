@@ -41,6 +41,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var updateService = UpdateService()
     var coreManager: CoreProcessManager?
 
+    /// The single-tray lock descriptor (`TrayInstanceLock`), held for the life
+    /// of the process and handed over on a relaunch into a replaced bundle.
+    private var trayLockDescriptor: Int32?
+
     private var statusItem: NSStatusItem?
     /// The corner severity dot overlaid on the status item button, when a
     /// server severity is being badged. Held so `updateStatusIcon()` can reuse
@@ -141,6 +145,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // One tray per instance root, checked before anything is set up or
+        // recorded. exit(), not terminate(): this process owns no core, and
+        // applicationWillTerminate would journal a termination for it.
+        switch TrayInstanceLock.acquire(at: InstancePaths.trayLockURL) {
+        case .acquired(let descriptor):
+            trayLockDescriptor = descriptor
+        case .heldByAnotherTray:
+            NSLog("[MCPProxy] Another MCPProxy tray is already running for %@ - exiting",
+                  InstancePaths.root.path)
+            exit(0)
+        case .unavailable(let reason):
+            NSLog("[MCPProxy] Cannot check for another running tray (%@) - starting anyway", reason)
+        }
+
         // Prevent focus steal on launch — no Dock icon, no Cmd+Tab entry
         NSApp.setActivationPolicy(.prohibited)
 
@@ -1245,6 +1263,38 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             menu.addItem(.separator())
         }
 
+        // Browser sign-in requests (Spec 132): one "Approve sign-in for <client>…"
+        // row per waiting request, newest first, folded into a submenu past
+        // `maxMenuRows`. Absent while the feature is off or nothing waits. The
+        // row only opens the consent page in the Web UI (admin key as for
+        // "Open Web UI in Browser"); the tray never decides a request.
+        let signInRows = SignInPresentation.menuRows(appState.signInRequests)
+        if appState.coreState == .connected, !signInRows.shown.isEmpty {
+            for request in signInRows.shown {
+                let item = NSMenuItem(title: SignInPresentation.menuTitle(for: request),
+                                      action: #selector(approveSignInFromMenu(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = request.id
+                item.image = NSImage(systemSymbolName: "person.badge.key", accessibilityDescription: "sign-in request")
+                menu.addItem(item)
+            }
+            let rest = signInRows.overflow
+            if !rest.isEmpty {
+                let more = NSMenuItem(title: "\(rest.count) more sign-in \(rest.count == 1 ? "request" : "requests")", action: nil, keyEquivalent: "")
+                let sub = NSMenu(title: "Sign-in requests")
+                for request in rest {
+                    let item = NSMenuItem(title: SignInPresentation.menuTitle(for: request),
+                                          action: #selector(approveSignInFromMenu(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = request.id
+                    sub.addItem(item)
+                }
+                more.submenu = sub
+                menu.addItem(more)
+            }
+            menu.addItem(.separator())
+        }
+
         let reviewCount = appState.reviewQueueCount
         if reviewCount > 0 {
             let item = NSMenuItem(
@@ -1711,29 +1761,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         NSLog("[MCPProxy] stopCore: ownership=%@", ownsCore ? "tray-managed" : "external-attached")
         appState.isStopped = true
 
-        // Kill the core process directly — most reliable method
-        let proc = ownsCore ? coreManager?.managedProcess : nil
-        NSLog("[MCPProxy] stopCore: managedProcess=%@, isRunning=%@",
-              proc != nil ? "exists" : "nil",
-              proc?.isRunning == true ? "yes" : "no")
-
-        if let process = proc, process.isRunning {
-            NSLog("[MCPProxy] stopCore: sending SIGTERM to PID %d", process.processIdentifier)
-            kill(process.processIdentifier, SIGTERM)
-
-            // Wait up to 5s then SIGKILL
-            DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
-                if process.isRunning {
-                    NSLog("[MCPProxy] stopCore: SIGKILL after 5s timeout")
-                    kill(process.processIdentifier, SIGKILL)
-                }
-            }
-        }
-
-        // Also call shutdown for cleanup (SSE, API client, etc.)
-        Task {
-            await coreManager?.shutdown()
+        // Signals the core once and waits for it. Signalling it here as well
+        // would be the second signal the core takes as "force quit".
+        let manager = coreManager
+        let earlierStop = stopTask
+        stopTask = Task {
+            await manager?.shutdown()
             await MainActor.run {
+                // "Start" during the stop put another manager in charge of this state.
+                guard coreManager === manager else { return }
                 appState.coreState = .idle
                 appState.servers = []
                 appState.connectedCount = 0
@@ -1748,8 +1784,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 updateStatusIcon()
                 rebuildMenu()
             }
+            await earlierStop?.value
         }
     }
+
+    /// The last "Stop Core", and those before it that are still running. "Start" replaces
+    /// `coreManager` without waiting for them.
+    private var stopTask: Task<Void, Never>?
 
     @objc private func startCoreAction() {
         Task {
@@ -1818,12 +1859,35 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 launcher.executableURL = URL(fileURLWithPath: "/usr/bin/open")
                 launcher.arguments = ["-n", bundlePath]
                 do {
-                    try launcher.run()
+                    // The new tray checks the single-tray lock at launch, while
+                    // this one is still running: release it first, or the new
+                    // tray exits and none is left.
+                    if let descriptor = self.trayLockDescriptor {
+                        self.trayLockDescriptor = nil
+                        switch TrayInstanceLock.handOver(
+                            descriptor, at: InstancePaths.trayLockURL,
+                            launch: { try TrayInstanceLock.runSuccessorLauncher(launcher) }) {
+                        case .launched:
+                            break
+                        case .failed(_, .heldByAnotherTray):
+                            // Another tray started in the gap and owns the lock;
+                            // it is the one tray now, so this one steps aside.
+                            NSLog("[MCPProxy] Another MCPProxy tray took over during the relaunch - quitting")
+                            NSApp.terminate(nil)
+                            return
+                        case .failed(let error, let relock):
+                            if case .acquired(let again) = relock { self.trayLockDescriptor = again }
+                            throw error
+                        }
+                    } else {
+                        try TrayInstanceLock.runSuccessorLauncher(launcher)
+                    }
                 } catch {
                     NSLog("[MCPProxy] Could not launch %@: %@", bundlePath, error.localizedDescription)
                     self.presentAlert(
                         title: "Could not start the new version",
-                        message: "Open \(bundlePath) manually to finish the upgrade.\n\n"
+                        message: "Quit MCPProxy from its menu, then open \(bundlePath) to finish the upgrade. "
+                            + "While this copy runs, the new one stops at launch.\n\n"
                             + error.localizedDescription
                     )
                     return
@@ -1937,6 +2001,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             NotificationCenter.default.post(name: .showReview, object: serverName)
         }
+    }
+
+    /// Open the consent page of one sign-in request (Spec 132) through the same
+    /// Web UI link path the other deep links use.
+    @objc private func approveSignInFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String,
+              let path = appState.signInPath(forRequest: id) else { return }
+        NotificationCenter.default.post(name: .openWebUIPath, object: path)
     }
 
     @objc private func showReviewQueueFromMenu(_ sender: NSMenuItem) {
@@ -2274,6 +2346,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         AppLifecycle.shared.note("user chose Quit in the tray menu")
         Task {
             await coreManager?.shutdown()
+            // Quitting now would lose the SIGKILL of a stop that is still running.
+            await stopTask?.value
             try? await Task.sleep(nanoseconds: 200_000_000)
             NSApplication.shared.terminate(nil)
         }

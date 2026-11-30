@@ -50,8 +50,10 @@ func ConvertServerConfig(cfg *config.ServerConfig, globalIsolation *config.Docke
 		InitTimeout: cfg.InitTimeout,
 		// F9: surface the per-server prompt-aggregation override so a caller that
 		// PATCHed it can read it back.
-		ExposePrompts: cfg.ExposePrompts,
-		ExposeSkills:  cfg.ExposeSkills,
+		ExposePrompts:   cfg.ExposePrompts,
+		ExposeResources: cfg.ExposeResources,
+		ExposeSkills:    cfg.ExposeSkills,
+		ClientFeatures:  append([]string(nil), cfg.ClientFeatures...),
 		// Spec 112: allowlist of forwarded client header names (no values).
 		ForwardHeaders: append([]string(nil), cfg.ForwardHeaders...),
 		// Spec 093: surface the per-server concurrency overrides (tri-state) so a
@@ -73,6 +75,10 @@ func ConvertServerConfig(cfg *config.ServerConfig, globalIsolation *config.Docke
 		if cfg.OAuth.RefreshReplayEnabled != nil {
 			enabled := *cfg.OAuth.RefreshReplayEnabled
 			server.OAuth.RefreshReplayEnabled = &enabled
+		}
+		if cfg.OAuth.SkipIssuerValidation != nil {
+			skip := *cfg.OAuth.SkipIssuerValidation
+			server.OAuth.SkipIssuerValidation = &skip
 		}
 	}
 
@@ -304,10 +310,15 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 			v := exposePrompts
 			server.ExposePrompts = &v
 		}
+		if exposeResources, ok := generic["expose_resources"].(bool); ok {
+			v := exposeResources
+			server.ExposeResources = &v
+		}
 		if exposeSkills, ok := generic["expose_skills"].(bool); ok {
 			v := exposeSkills
 			server.ExposeSkills = &v
 		}
+		server.ClientFeatures = stringListFromAny(generic["client_features"])
 		// Spec 112: forward_headers is a list of header names. The generic map
 		// carries []string from the runtime projection or []interface{} after a
 		// JSON round-trip.
@@ -460,6 +471,9 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 			if enabled, ok := oauth["refresh_replay_enabled"].(bool); ok {
 				server.OAuth.RefreshReplayEnabled = &enabled
 			}
+			if skip, ok := oauth["skip_issuer_validation"].(bool); ok {
+				server.OAuth.SkipIssuerValidation = &skip
+			}
 			if pkceEnabled, ok := oauth["pkce_enabled"].(bool); ok {
 				server.OAuth.PKCEEnabled = pkceEnabled
 			}
@@ -593,6 +607,44 @@ func ConvertGenericToolsToTyped(genericTools []map[string]interface{}) []Tool {
 	}
 
 	return tools
+}
+
+// ApplyToolListingAdminFields copies the captured listing extras (Spec 137)
+// onto tool. It is the ADMINISTRATOR projection: the caller must have decided
+// that the request is positively authenticated as an administrator
+// (FR-020); ConvertGenericToolsToTyped never copies these fields. nil extras
+// leave tool untouched. Slices are copied, never shared with the stored
+// extras.
+func ApplyToolListingAdminFields(tool *Tool, e *config.ToolListingExtras) {
+	if tool == nil || e == nil {
+		return
+	}
+	if len(e.Icons) > 0 {
+		tool.Icons = make([]ToolIcon, len(e.Icons))
+		for i, ic := range e.Icons {
+			tool.Icons[i] = ToolIcon{Src: ic.Src, MIMEType: ic.MIMEType, Sizes: append([]string(nil), ic.Sizes...), Theme: ic.Theme}
+		}
+	}
+	if e.IconsDropped != nil {
+		d := &ToolIconsDropped{Count: e.IconsDropped.Count}
+		for _, it := range e.IconsDropped.Items {
+			d.Items = append(d.Items, ToolIconDrop{Index: it.Index, Reason: it.Reason})
+		}
+		tool.IconsDropped = d
+	}
+	tool.DeferLoading = e.DeferLoading
+	tool.TaskSupport = e.TaskSupport
+	if len(e.Meta) > 0 {
+		tool.Meta = append([]byte(nil), e.Meta...)
+	}
+	tool.MetaDropped = e.MetaDropped
+	tool.PendingTitle = e.Title
+	if e.TitleInvalid != nil {
+		tool.TitleInvalid = &ToolTitleInvalid{Reason: e.TitleInvalid.Reason, Preview: e.TitleInvalid.Preview}
+	}
+	if e.AnnotationsTitleInvalid != nil {
+		tool.AnnotationsTitleInvalid = &ToolTitleInvalid{Reason: e.AnnotationsTitleInvalid.Reason, Preview: e.AnnotationsTitleInvalid.Preview}
+	}
 }
 
 // ConvertGenericSearchResultsToTyped converts []map[string]interface{} to []SearchResult

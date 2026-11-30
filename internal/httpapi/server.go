@@ -30,6 +30,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/launch"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/management"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/observability"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/preflight"
@@ -342,6 +343,8 @@ type Server struct {
 	feedbackSubmitter FeedbackSubmitter               // Feedback submission (Spec 036)
 	connectService    *connect.Service                // Client connect/disconnect operations
 	clientsService    *internalRuntime.ClientsService // Client credentials and bindings (Spec 108 FR-026)
+	// oauthLoginService is the Spec 132 browser-login service (admin REST).
+	oauthLoginService *internalRuntime.OAuthLoginService
 	// credentialsService is the Spec 115 issue/revoke path shared with the
 	// MCP `credentials` tool (tokens and custom clients).
 	credentialsService *internalRuntime.CredentialsService
@@ -528,6 +531,12 @@ func (s *Server) SetClientsService(svc *internalRuntime.ClientsService) {
 	s.wireClientsService()
 }
 
+// SetOAuthLoginService configures the Spec 132 browser-login service behind the
+// /oauth/authorizations routes and the per-login revoke (personal edition).
+func (s *Server) SetOAuthLoginService(svc *internalRuntime.OAuthLoginService) {
+	s.oauthLoginService = svc
+}
+
 // wireClientsService connects the clients service to the REST server's
 // on-demand credential observations and, when the connect service is set, to
 // the connect port behind the admin-key upgrade (Spec 108-f F11, F22). Either
@@ -674,6 +683,10 @@ func (s *Server) authenticateWithPrecedence(w http.ResponseWriter, r *http.Reque
 // sources never resolve a session principal (only Authorization: Bearer and
 // the cookie do).
 func (s *Server) authenticateExplicitToken(w http.ResponseWriter, r *http.Request, next http.Handler, cfg *config.Config, token string) {
+	if token != "" && s.isLiveOAuthAccessToken(token) {
+		s.rejectClientCredentialOnREST(w, r)
+		return
+	}
 	if token != "" && strings.HasPrefix(token, auth.ClientTokenPrefixStr) {
 		s.rejectClientCredentialOnREST(w, r)
 		return
@@ -704,6 +717,10 @@ func (s *Server) authenticateExplicitToken(w http.ResponseWriter, r *http.Reques
 func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, next http.Handler, cfg *config.Config, authHeader string) {
 	token := bearerToken(authHeader)
 
+	if token != "" && s.isLiveOAuthAccessToken(token) {
+		s.rejectClientCredentialOnREST(w, r)
+		return
+	}
 	if token != "" && strings.HasPrefix(token, auth.ClientTokenPrefixStr) {
 		s.rejectClientCredentialOnREST(w, r)
 		return
@@ -731,6 +748,18 @@ func (s *Server) authenticateBearer(w http.ResponseWriter, r *http.Request, next
 		zap.String("path", oauth.LogSafeRequestPath(r.URL.Path, cfg.APIKey)),
 		zap.String("remote_addr", r.RemoteAddr))
 	s.writeError(w, r, http.StatusUnauthorized, "Invalid or missing API key")
+}
+
+// isLiveOAuthAccessToken reports whether token is a browser-login access token
+// (mcp_oat_) while browser login is on or was used (Spec 132): like a client
+// credential it is valid on MCP endpoints only. With the feature off and never
+// used the prefix means nothing and the request is handled as before.
+func (s *Server) isLiveOAuthAccessToken(token string) bool {
+	if !strings.HasPrefix(strings.TrimSpace(token), mcplogin.AccessTokenPrefix) {
+		return false
+	}
+	svc := s.oauthLoginService
+	return svc != nil && (svc.Enabled() || svc.EverUsed())
 }
 
 // rejectClientCredentialOnREST is the FR-023 refusal: a Spec 108-c client
@@ -2276,10 +2305,18 @@ type AddServerRequest struct {
 	// a nil pointer means "leave unchanged" on PATCH (and "inherit the default
 	// aggregate behavior" on create); a present value (including false) is applied.
 	ExposePrompts *bool `json:"expose_prompts,omitempty"`
+	// ExposeResources is the per-server override for resource aggregation
+	// (Spec 139). Tri-state *bool: nil = leave unchanged on PATCH / inherit on
+	// create; a present value (including false) is applied.
+	ExposeResources *bool `json:"expose_resources,omitempty"`
 	// ExposeSkills is the per-server skills override (MCP skills extension).
 	// Tri-state *bool mirroring config.ServerConfig.ExposeSkills: nil means
 	// "leave unchanged" on PATCH and "inherit" on create.
 	ExposeSkills *bool `json:"expose_skills,omitempty"`
+	// ClientFeatures lists which of the calling client's features this server
+	// may use: elicitation, sampling, roots. On PATCH a nil slice (field
+	// omitted) leaves the stored list unchanged and [] clears it.
+	ClientFeatures []string `json:"client_features,omitempty"`
 	// ForwardHeaders is the per-server allowlist of inbound MCP client header
 	// NAMES forwarded to this server on tools/call (Spec 112). Names only, never
 	// values. On PATCH a nil slice (field omitted) leaves the stored allowlist
@@ -2316,8 +2353,17 @@ type AddServerRequest struct {
 	// applied field-by-field ON TOP of the persisted overrides, so omitting a
 	// field leaves it alone; clear an individual override by sending it
 	// explicitly (`"enabled": null`, `"image": ""`).
-	Isolation *IsolationRequest `json:"isolation,omitempty"`
+	Isolation *IsolationRequest   `json:"isolation,omitempty"`
+	OAuth     *config.OAuthConfig `json:"oauth,omitempty"`
 }
+
+// oauthPatchUnsupportedMessage is the 400 body for a PATCH that carries `oauth`.
+// The block is accepted on create only (validated with OAuthConfig.Validate);
+// PATCH has no oauth merge (replacing a stored client_secret needs the mask
+// reverts the MCP `upstream_servers update` door runs), so without this refusal
+// the field would be decoded and then silently ignored.
+const oauthPatchUnsupportedMessage = "oauth cannot be changed with PATCH: remove and re-add the server with the new oauth block, " +
+	"or use the upstream_servers MCP tool (oauth_json)"
 
 // IsolationRequest is the request-body representation of
 // config.IsolationConfig, using pointer fields for PATCH semantics:
@@ -2567,6 +2613,16 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := req.OAuth.Validate(); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	// Same check the MCP upstream_servers door runs: refresh_replay_enabled
+	// without an explicit token_endpoint fails config validation on next load.
+	if err := req.OAuth.ValidateRefreshReplay(); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	// Auto-detect protocol if not specified
 	protocol := req.Protocol
@@ -2623,6 +2679,7 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 		Protocol:              protocol,
 		Enabled:               enabled,
 		Quarantined:           quarantined,
+		OAuth:                 req.OAuth,
 	}
 	if req.Quarantined != nil {
 		// The caller stated the value: record it as an operator statement so
@@ -2644,9 +2701,17 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 	if req.ExposePrompts != nil {
 		serverConfig.ExposePrompts = req.ExposePrompts
 	}
+	if req.ExposeResources != nil {
+		serverConfig.ExposeResources = req.ExposeResources
+	}
 	if req.ExposeSkills != nil {
 		serverConfig.ExposeSkills = req.ExposeSkills
 	}
+	if errs := config.ClientFeaturesValidationErrors("client_features", req.ClientFeatures); len(errs) > 0 {
+		s.writeError(w, r, http.StatusBadRequest, joinValidationMessages(errs))
+		return
+	}
+	serverConfig.ClientFeatures = append([]string(nil), req.ClientFeatures...)
 	// Spec 112: carry the forward_headers allowlist through on create, after
 	// validating the names (write-time layer of FR-005).
 	if len(req.ForwardHeaders) > 0 {
@@ -2704,6 +2769,11 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 	// Add server via controller
 	logger := s.getRequestLogger(r) // T019: Use request-scoped logger
 	if err := s.controller.AddServer(r.Context(), serverConfig); err != nil {
+		var verr *config.InvalidServerUpdateError
+		if errors.As(err, &verr) {
+			s.writeError(w, r, http.StatusBadRequest, joinValidationMessages(verr.Errors))
+			return
+		}
 		// Check if it's a duplicate name error
 		if strings.Contains(err.Error(), "already exists") {
 			s.writeError(w, r, http.StatusConflict, err.Error())
@@ -2948,12 +3018,29 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 	} else if existingSrv != nil {
 		updates.ExposePrompts = existingSrv.ExposePrompts
 	}
+	// expose_resources (Spec 139): same tri-state preserve-the-existing-pointer rule.
+	if req.ExposeResources != nil {
+		updates.ExposeResources = req.ExposeResources
+		hasUpdates = true
+	} else if existingSrv != nil {
+		updates.ExposeResources = existingSrv.ExposeResources
+	}
 	// expose_skills: same tri-state preserve-the-existing-pointer rule.
 	if req.ExposeSkills != nil {
 		updates.ExposeSkills = req.ExposeSkills
 		hasUpdates = true
 	} else if existingSrv != nil {
 		updates.ExposeSkills = existingSrv.ExposeSkills
+	}
+	// client_features: nil preserves the existing list, [] clears it.
+	if req.ClientFeatures != nil {
+		if errs := config.ClientFeaturesValidationErrors("client_features", req.ClientFeatures); len(errs) > 0 {
+			return nil, &patchError{status: http.StatusBadRequest, msg: joinValidationMessages(errs)}
+		}
+		updates.ClientFeatures = append([]string{}, req.ClientFeatures...)
+		hasUpdates = true
+	} else if existingSrv != nil {
+		updates.ClientFeatures = existingSrv.ClientFeatures
 	}
 	// Spec 112: forward_headers preserves the existing allowlist when the
 	// request omits it (nil slice); a non-nil slice replaces it and an empty
@@ -3053,7 +3140,7 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 
 // handlePatchServer godoc
 // @Summary Partially update an upstream server
-// @Description Update specific fields of an existing upstream MCP server configuration. Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override` (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override` is rejected with 400.
+// @Description Update specific fields of an existing upstream MCP server configuration. Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override` (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override` is rejected with 400. `oauth` is accepted on create only and is rejected with 400 here.
 // @Tags servers
 // @Accept json
 // @Produce json
@@ -3096,6 +3183,10 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 	// isolation mode BEFORE anything is persisted.
 	if err := req.Isolation.validate(); err != nil {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.OAuth != nil {
+		s.writeError(w, r, http.StatusBadRequest, oauthPatchUnsupportedMessage)
 		return
 	}
 
@@ -3162,7 +3253,7 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 // needs to see the real value — useful when the API redacts sensitive
 // header values on the GET path. The body is:
 //
-//	{"scope": "header" | "env", "key": "Authorization", "secret_name": "synapbus-auth"}
+//	{"scope": "header" | "env", "key": "Authorization", "secret_name": "my-server-auth"}
 //
 // On success the server config is updated with the reference string
 // `${keyring:<secret_name>}` and the response carries the same reference
@@ -4165,12 +4256,29 @@ func (s *Server) handleGetServerTools(w http.ResponseWriter, r *http.Request) {
 // (spec 050). ServerName is forced to serverID so the global merge can attribute
 // every tool to its server even if the upstream payload omits server_name.
 //
-// discloseHash (Spec 098 T020) additionally publishes the approval record's
-// current hash as a preflight pin. Callers derive it from the request's
+// admin is true only for a request positively authenticated as an
+// administrator (disclosureTier == TierOperator). It (Spec 098 T020)
+// publishes the approval record's current hash as a preflight pin and (Spec
+// 137 FR-020) the captured listing fields: icons, _meta, flags, the pending
+// title and drop/invalid diagnostics. Callers derive it from the request's
 // disclosure tier — never pass true unconditionally: the agent-token tier must
-// not receive hashes (FR-013).
-func (s *Server) enrichServerTools(serverID string, tools []map[string]interface{}, discloseHash bool) []contracts.Tool {
+// not receive hashes (Spec 098 FR-013) or upstream text no review has
+// approved (Spec 137 FR-013a).
+func (s *Server) enrichServerTools(serverID string, tools []map[string]interface{}, admin bool) []contracts.Tool {
+	discloseHash := admin
 	typedTools := contracts.ConvertGenericToolsToTyped(tools)
+	if admin {
+		// ConvertGenericToolsToTyped emits exactly one typed tool per generic
+		// row, in order.
+		for i := range typedTools {
+			if i >= len(tools) {
+				break
+			}
+			if extras, ok := tools[i]["listing"].(*config.ToolListingExtras); ok {
+				contracts.ApplyToolListingAdminFields(&typedTools[i], extras)
+			}
+		}
+	}
 
 	type configDeniedChecker interface {
 		IsToolConfigDenied(serverName, toolName string) bool
@@ -6076,7 +6184,12 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 	// from GET /api/v1/config can be resolved BEFORE anything is typed or
 	// persisted (issue #1148, round 9). UseNumber keeps integers exact through
 	// the round trip instead of degrading them to float64.
-	decoder := json.NewDecoder(r.Body)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		s.writeError(w, r, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var document map[string]interface{}
 	if err := decoder.Decode(&document); err != nil {
@@ -6104,8 +6217,18 @@ func (s *Server) handleApplyConfig(w http.ResponseWriter, r *http.Request) {
 			s.logger.Warnw("Refused a configuration write carrying an unbindable mask", "error", err)
 			return &configMutationRefusal{status: http.StatusBadRequest, msg: err.Error()}
 		}
+		// enable_prompts / enable_skills read as a config file with these
+		// bytes would: a missing or null key is on (the default).
+		config.ApplyDocumentDefaultTrueBools(body, resolved)
 		if err := refuseLockedTelemetryChange(stored, resolved); err != nil {
 			return err
+		}
+		cfgPath := s.controller.GetConfigPath()
+		if cfgPath != "" && config.SecretFileDirsManagementEditRefused(cfgPath, resolved) {
+			return &configMutationRefusal{
+				status: http.StatusBadRequest,
+				msg:    config.ErrSecretFileDirsNotWritable.Error(),
+			}
 		}
 		*stored = *resolved
 		return nil
@@ -6322,6 +6445,12 @@ func (s *Server) mergeConfigPatch(base *config.Config, patchMap map[string]inter
 	var merged config.Config
 	if err := json.Unmarshal(mergedBytes, &merged); err != nil {
 		return nil, &configMutationRefusal{status: http.StatusBadRequest, msg: fmt.Sprintf("Invalid configuration patch: %v", err)}
+	}
+	if config.SecretFileDirsChanged(base, &merged) {
+		return nil, &configMutationRefusal{
+			status: http.StatusBadRequest,
+			msg:    config.ErrSecretFileDirsNotWritable.Error(),
+		}
 	}
 	return &merged, nil
 }

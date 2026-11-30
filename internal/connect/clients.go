@@ -45,6 +45,23 @@ type ClientDef struct {
 	// a live client in this environment); see the per-client comment for its
 	// source.
 	ReloadHint string
+	// SupportsBrowserLogin marks a client that Connect may point at its
+	// per-client browser login address (`/mcp/oauth/<client-id>`, Spec 132).
+	// A client is added here only after a recorded real-client check of its
+	// login flow (specs/132-client-oauth-login/verification/real-clients.md);
+	// the MCP SDK passing is not enough. Every other client stays false.
+	SupportsBrowserLogin bool
+	// OAuthRegistrationNames lists extra names this client is known to report
+	// as its OAuth dynamic-registration `client_name` (Spec 132 consent page).
+	// They are separate from ClientInfoNames on purpose: the registration name
+	// and the MCP `clientInfo.name` are different signals, and presence
+	// matching must keep using only ClientInfoNames. The consent page matches a
+	// reported name against both lists.
+	OAuthRegistrationNames []string
+	// PreferredForRegistration breaks a tie when one reported name matches
+	// several clients and no other evidence separates them (the VS Code
+	// default harness).
+	PreferredForRegistration bool
 }
 
 // allClients defines all known MCP client applications.
@@ -59,6 +76,9 @@ var allClients = []ClientDef{
 		// clientInfo.name observed from Claude Code's own MCP client.
 		ClientInfoNames: []string{"claude-code"},
 		ReloadHint:      "Run /mcp in Claude Code (or restart it) to load MCPProxy",
+		// Claude Code CLI 2.1.318 completed the login flow over plain HTTP
+		// loopback (real-clients.md). The only client that has.
+		SupportsBrowserLogin: true,
 	},
 	{
 		ID:        "claude-desktop",
@@ -103,7 +123,7 @@ var allClients = []ClientDef{
 		ServerKey:       "servers",
 		Supported:       true,
 		Icon:            "vscode",
-		ClientInfoNames: []string{"Visual Studio Code", "visual-studio-code", "vscode"},
+		ClientInfoNames: []string{"Visual Studio Code", "Visual Studio Code - Insiders", "visual-studio-code", "vscode"},
 		ReloadHint:      "Run \"MCP: List Servers\" → Restart (or reload the window) in VS Code to load MCPProxy",
 	},
 	{
@@ -119,9 +139,16 @@ var allClients = []ClientDef{
 		// Local harness, which the "vscode" client above still serves (#1896).
 		//
 		// Presence is matched exactly against clientInfo.name: the Copilot CLI
-		// sends "copilot-cli", other Copilot hosts "github-copilot-developer".
-		ClientInfoNames: []string{"copilot-cli", "github-copilot-developer", "copilot"},
-		ReloadHint:      "Reload the VS Code window (or restart Copilot CLI) to load MCPProxy",
+		// sends "copilot-cli", VS Code's agent host "vscode-agent-host" (#1959),
+		// other Copilot hosts "github-copilot-developer".
+		ClientInfoNames: []string{"copilot-cli", "vscode-agent-host", "github-copilot-developer", "copilot"},
+		// VS Code registers as "Visual Studio Code" over OAuth on this harness
+		// too (reported in #1971; the Local harness's name is unverified), so
+		// the name is shared with the "vscode" client above. The Copilot harness
+		// is VS Code's default, hence the preferred tie-break.
+		OAuthRegistrationNames:   []string{"Visual Studio Code"},
+		PreferredForRegistration: true,
+		ReloadHint:               "Reload the VS Code window (or restart Copilot CLI) to load MCPProxy",
 	},
 	{
 		ID:        "codex",
@@ -191,6 +218,9 @@ func GetAllClients() []ClientDef {
 func cloneClientDef(c ClientDef) ClientDef {
 	if c.ClientInfoNames != nil {
 		c.ClientInfoNames = append([]string(nil), c.ClientInfoNames...)
+	}
+	if c.OAuthRegistrationNames != nil {
+		c.OAuthRegistrationNames = append([]string(nil), c.OAuthRegistrationNames...)
 	}
 	return c
 }

@@ -640,6 +640,10 @@ actor CoreProcessManager {
         attachWatchTask = nil
     }
 
+    /// How long a user-requested stop waits before SIGKILL: above the core's own
+    /// 60s hard deadline, so that it only catches a wedged core. Same as the Go tray.
+    private static let shutdownGrace: TimeInterval = 65.0
+
     /// Gracefully shut down the core process and all connections.
     ///
     /// A core we merely ATTACHED to is left running: we disconnect from it and
@@ -686,12 +690,9 @@ actor CoreProcessManager {
             return
         }
 
-        // Terminate the process if we own it
-        if let process, process.isRunning {
-            // SIGINT first: Go handles it gracefully.
-            process.interrupt()
-        }
-        await terminateManagedProcess(reason: "shutdown")
+        // Terminate the process if we own it. Exactly one signal: the core takes
+        // a second one as "force quit" and skips its cleanup.
+        await terminateManagedProcess(reason: "shutdown", grace: Self.shutdownGrace)
 
         // A launch may have been in flight when we set the flag: it checks the
         // flag before running the binary, but if it got past that check we sweep
@@ -700,6 +701,9 @@ actor CoreProcessManager {
             await terminateManagedProcess(reason: "shutdown sweep")
         }
 
+        // "Start" during the wait above put a new manager in charge of the
+        // shared state: leave it alone.
+        guard !superseded else { return }
         await transitionState(to: .idle)
     }
 
@@ -804,8 +808,15 @@ actor CoreProcessManager {
     /// gone. Bumping the generation first means its termination callback — which
     /// lands asynchronously — is recognised as belonging to a launch we have
     /// already abandoned, so it cannot drive a relaunch.
-    private func terminateManagedProcess(reason: String) async {
-        guard let proc = process else { return }
+    ///
+    /// `process` is cleared before the wait, so a caller that finds none joins a
+    /// stop that is still running: Quit during "Stop Core" must not terminate
+    /// the app, and lose the SIGKILL below, while the core is still draining.
+    private func terminateManagedProcess(reason: String, grace: TimeInterval = 5.0) async {
+        guard let proc = process else {
+            await runningStop?.value
+            return
+        }
         launchGeneration += 1
         process = nil
 
@@ -814,16 +825,24 @@ actor CoreProcessManager {
         AppLifecycle.shared.recordCoreTerminated(pid: proc.processIdentifier, reason: reason)
         kill(proc.processIdentifier, SIGTERM)
 
-        let deadline = Date().addingTimeInterval(5.0)
-        while proc.isRunning && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        let stop = Task {
+            let deadline = Date().addingTimeInterval(grace)
+            while proc.isRunning && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            if proc.isRunning {
+                NSLog("[MCPProxy] PID %d ignored SIGTERM — SIGKILL", proc.processIdentifier)
+                kill(proc.processIdentifier, SIGKILL)
+                proc.waitUntilExit()
+            }
         }
-        if proc.isRunning {
-            NSLog("[MCPProxy] PID %d ignored SIGTERM — SIGKILL", proc.processIdentifier)
-            kill(proc.processIdentifier, SIGKILL)
-            proc.waitUntilExit()
-        }
+        runningStop = stop
+        await stop.value
     }
+
+    /// The last stop `terminateManagedProcess` began. Awaiting a finished one
+    /// returns at once.
+    private var runningStop: Task<Void, Never>?
 
     /// Start the clock on a core that holds the socket but will not answer.
     ///
@@ -1425,8 +1444,8 @@ actor CoreProcessManager {
         // parent is this app (not launchd, so not login_item) and it has no TTY
         // (so not cli), leaving launch_source "unknown".
         //
-        // The DMG installer launches this app with MCPPROXY_LAUNCHED_BY=installer
-        // (packaging/macos/postinstall.sh); that first-run attribution outranks
+        // The PKG installer launches this app with MCPPROXY_LAUNCHED_BY=installer
+        // (scripts/postinstall.sh); that first-run attribution outranks
         // "tray", so do not overwrite it.
         if env["MCPPROXY_LAUNCHED_BY"] != "installer" {
             env["MCPPROXY_LAUNCHED_BY"] = "tray"
@@ -1782,6 +1801,26 @@ actor CoreProcessManager {
             // Spec 108-f: a client's binding, credential or lock changed.
             scheduleClientsRefresh()
 
+        case "oauth.authorization_pending":
+            // Spec 132: an MCP client asked to sign in. The tray lists it and
+            // notifies once; approval happens on the Web UI page.
+            guard let pending = SignInWire.decodePending(event.data) else { break }
+            let label = SignInPresentation.sanitizedLabel(pending.clientLabel)
+            let isNew = await MainActor.run {
+                // An event of an earlier stream belongs to a core we left.
+                appState.isCurrentConnection(generation)
+                    && appState.addSignInRequest(id: pending.requestID, rawLabel: pending.clientLabel)
+            }
+            if isNew {
+                await notificationService.sendSignInRequest(requestId: pending.requestID, clientLabel: label)
+            }
+
+        case "oauth.authorization_decided":
+            guard let decided = SignInWire.decodeDecided(event.data) else { break }
+            await MainActor.run {
+                if appState.isCurrentConnection(generation) { appState.removeSignInRequest(id: decided.requestID) }
+            }
+
         case "ping":
             // Keepalive; no action needed
             break
@@ -1961,6 +2000,7 @@ actor CoreProcessManager {
         await refreshClients()
         await refreshAttention()
         await refreshReviewQueue()
+        await refreshSignInRequests()
         // Bump activityVersion so ActivityView reloads. Still needed after the
         // glance's SSE work: the bus emits `activity.tool_call.completed` and
         // `activity.internal_tool_call.completed` (internal/runtime/events.go),
@@ -2041,6 +2081,41 @@ actor CoreProcessManager {
             }
         } catch {
             // Non-fatal; we'll retry on the next refresh or SSE event.
+        }
+    }
+
+    /// Reload the pending browser sign-in requests (Spec 132): on connect and
+    /// reconnect, so a request made while the tray was not listening still
+    /// shows, and on the periodic tick, which also drops expired ones. A core
+    /// with the feature off (404) leaves nothing listed.
+    /// Test seam: replaces the GET (nil = use `apiClient`).
+    private var signInRequestsFetcher: (@Sendable () async throws -> [SignInWire.Summary]?)?
+
+    func setSignInRequestsFetcher(_ fetcher: (@Sendable () async throws -> [SignInWire.Summary]?)?) {
+        signInRequestsFetcher = fetcher
+    }
+
+    func refreshSignInRequests() async {
+        // An SSE event that lands while the GET is in flight, or a reconnect,
+        // makes the answer stale (see `AppState.applySignInReload`): fetch again.
+        for _ in 0..<3 {
+            let ticket = await MainActor.run { appState.signInReloadTicket() }
+            let fetched: [SignInWire.Summary]?
+            do {
+                if let fetcher = signInRequestsFetcher {
+                    fetched = try await fetcher()
+                } else if let apiClient {
+                    fetched = try await apiClient.signInRequests()
+                } else {
+                    return
+                }
+            } catch {
+                // Non-fatal; keep what is listed but drop what has expired.
+                await MainActor.run { appState.expireSignInRequests() }
+                return
+            }
+            let result = await MainActor.run { appState.applySignInReload(fetched, ticket: ticket) }
+            if result == .applied { return }
         }
     }
 

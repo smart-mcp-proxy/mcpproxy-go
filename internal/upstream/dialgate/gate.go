@@ -47,6 +47,17 @@ import (
 // before it reaches a surface (FR-027).
 var ErrRetired = errors.New("upstream instance retired (removed, replaced or quarantined)")
 
+// ErrNotSent is joined to ErrRetired when a gated transport refused a request
+// before handing it on, so none of it reached the network. Dial, write and
+// read errors never carry it: an HTTP client may dial again for a retry of a
+// request whose first attempt already reached the server.
+var ErrNotSent = errors.New("refused before anything was sent")
+
+// retiredNotSent is ErrRetired for a request refused before it was handed on.
+func retiredNotSent() error {
+	return fmt.Errorf("%w (%w)", ErrRetired, ErrNotSent)
+}
+
 // retireWarnAfter is the Retire duration above which a warning is logged
 // (FR-025).
 const retireWarnAfter = time.Second

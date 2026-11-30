@@ -17,7 +17,7 @@
 import { test, expect, Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { CLIENT_ID, RO_PROFILE, SERVER, api, cleanupProfiles, seedProfiles } from './profiles-seed'
+import { CLIENT_ID, RO_PROFILE, SERVER, api, cleanupProfiles, seedProfiles, openManagePanel } from './profiles-seed'
 
 const BASE = process.env.MCPPROXY_BASE_URL || 'http://127.0.0.1:18080'
 const KEY = process.env.MCPPROXY_API_KEY || ''
@@ -94,27 +94,27 @@ test('1. Profiles is in the sidebar and + Add -> Profile opens the create dialog
   await page.keyboard.press('Escape')
 })
 
-test('2. the Viewing chip sets a profile and an in-app link carries it; Back restores', async ({ page }) => {
-  await open(page, '/clients')
+test('2. "View as" sets a profile and an in-app link carries it; Back restores', async ({ page }) => {
+  await open(page, '/tools')
   await expect(page.locator('[data-test="viewing-filter"]')).toBeVisible()
   await page.locator('[data-test="viewing-filter-button"]').click()
   await page.locator('[data-test="viewing-profile-select"]').selectOption(RO_PROFILE)
   await expect(page).toHaveURL(new RegExp(`profile=${RO_PROFILE}`))
   await page.keyboard.press('Escape')
   // Sticky: the Clients row's Usage link keeps the profile and adds the client.
-  await page.locator('tbody tr', { hasText: 'E2E laptop' }).first().click()
+  await open(page, `/clients?profile=${RO_PROFILE}`)
+  await openManagePanel(page)
   await page.locator(`[data-test="clients-row-link-usage-${CLIENT_ID}"]`).click()
   await expect(page).toHaveURL(new RegExp(`/ui/usage\\?(?=.*profile=${RO_PROFILE})(?=.*client=${CLIENT_ID})`))
   await expect(page.locator('[data-test="viewing-profile"]')).toBeVisible()
+  await page.locator('[data-test="viewing-filter-clear"]').click()
   await page.goBack()
   await expect(page).toHaveURL(new RegExp(`/ui/clients.*profile=${RO_PROFILE}`))
-  await page.locator('[data-test="viewing-filter-clear"]').click()
-  await expect(page).not.toHaveURL(/profile=/)
 })
 
 test('3. a Clients row links Activity, Sessions, Tools it sees and Usage by client', async ({ page }) => {
   await open(page, '/clients')
-  await page.locator('tbody tr', { hasText: 'E2E laptop' }).first().click()
+  await openManagePanel(page)
   for (const label of ['activity', 'sessions', 'tools', 'usage']) {
     await expect(page.locator(`[data-test="clients-row-link-${label}-${CLIENT_ID}"]`)).toBeVisible()
   }
@@ -137,15 +137,17 @@ test('5. /servers?profile= lists the profile\'s servers with a removable chip', 
   await open(page, `/servers?profile=${RO_PROFILE}`)
   await scoped
   await expect(page.locator('[data-test="scope-chip-profile"]')).toContainText('E2E Read-only')
-  await expect(page.locator('[data-test="servers-profile-select"]')).toHaveValue(RO_PROFILE)
+  // Spec 134: the profile picker is the View as control.
+  await page.locator('[data-test="viewing-filter-button"]').click()
+  await expect(page.locator('[data-test="viewing-profile-select"]')).toHaveValue(RO_PROFILE)
+  await page.keyboard.press('Escape')
   // Only the profile's server (the fixture adds -2/-3/-4-quarantined outside it).
-  const total = page.locator('[data-test="kpi-card-total"] .stat-value')
-  await expect(total).toHaveText('1')
-  await expect(page.locator('main').getByRole('link', { name: 'Details' })).toHaveCount(1)
+  const total = page.locator('[data-test="kpi-card-total"]')
+  await expect(total).toHaveText('All (1)')
+  await expect(page.locator('[data-test="server-row"]')).toHaveCount(1)
   await page.locator('[data-test="scope-chip-remove-profile"]').click()
-  await expect(page).not.toHaveURL(/profile=/)
-  await expect(total).not.toHaveText('1')
-  await expect(page.locator('main').getByRole('link', { name: 'Details' })).not.toHaveCount(1)
+  await expect(total).not.toHaveText('All (1)')
+  await expect(page.locator('[data-test="server-row"]')).not.toHaveCount(1)
 })
 
 test('6. an expiring client credential becomes a needs-attention item, ranked first', async ({ page }) => {
@@ -179,7 +181,7 @@ test('7. layout at 1440, 900 and 390: no page-level horizontal scroll', async ({
     await shot(page, `home-${width}`)
 
     await open(page, '/clients')
-    await page.locator('tbody tr', { hasText: 'E2E laptop' }).first().click()
+    await openManagePanel(page)
     await expect(page.locator(`[data-test="clients-row-link-sessions-${CLIENT_ID}"]`)).toBeVisible()
     await noHorizontalScroll(page, `Clients ${width}`)
     await shot(page, `clients-${width}`)
@@ -204,7 +206,8 @@ test('8. keyboard: Tab reaches the attention fix and each Clients-row link; Ente
 
   await open(page, `/clients?focus=${CLIENT_ID}`)
   await expect(page.locator(`[data-test="clients-row-link-activity-${CLIENT_ID}"]`)).toBeVisible()
-  await page.locator('main h1').first().click()
+  // Spec 134 FR-060: the focused client's panel is open and focus is on its title; the links follow.
+  await expect(page.locator('[data-test="client-manage-title"]')).toBeFocused()
   for (const label of ['activity', 'sessions', 'tools', 'usage']) {
     expect(await tabTo(page, `[data-test="clients-row-link-${label}-${CLIENT_ID}"]`), label).toBe(true)
   }

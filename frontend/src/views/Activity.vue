@@ -22,7 +22,7 @@
           </div>
         </div>
         <!-- Manual Refresh -->
-        <button v-if="!autoRefresh" @click="loadActivities" class="btn btn-sm btn-ghost" :disabled="loading">
+        <button v-if="!autoRefresh" @click="loadActivities" class="btn btn-sm max-sm:min-h-11 btn-ghost" :disabled="loading">
           <svg class="w-4 h-4" :class="{ 'animate-spin': loading }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
           </svg>
@@ -44,7 +44,7 @@
         type="button"
         role="tab"
         :aria-selected="activeView === tab.id"
-        :class="['tab', activeView === tab.id ? 'tab-active' : '']"
+        :class="['tab max-sm:h-11', activeView === tab.id ? 'tab-active' : '']"
         :data-test="`activity-view-tab-${tab.id}`"
         @click="setView(tab.id)"
       >
@@ -55,11 +55,16 @@
     <!-- Spec 108-j J4/J5 (FR-031, rules 5, 7, 8): the profile/client/token
          filters of the page as removable chips, in every view (the Sessions
          view is narrowed by the same three). -->
+    <!-- Spec 124: a session timeline is one session, whoever made it; the
+         control says its values are not applied while one is open. -->
+    <div class="empty:hidden" data-test="activity-view-as"><ViewAs :not-applied="timelineOpen" /></div>
     <div v-if="scopeChipsVisible" data-test="activity-scope-chips">
-      <ScopeChips page="activity" :scope-query="scopeQuery" :unavailable="scopeUnavailableNames" />
+      <ScopeChips page="activity" :scope-query="scopeQuery" :disabled="timelineOpen ? TIMELINE_SCOPE_NOT_APPLIED : undefined" :unavailable="scopeUnavailableNames" />
     </div>
 
-    <SessionsPanel v-if="activeView === 'sessions'" :sessions="sessionsRaw" />
+    <!-- Spec 124: the work-session list, or one session's failure timeline
+         when the address names one (`ws`, `at`). -->
+    <SessionsPanel v-if="activeView === 'sessions'" :sessions="sessionsRaw" :auto-refresh="autoRefresh" @open-calls="resetUnaddressedCallFilters" />
 
     <!-- Rule 5 (zcode review round 1, F4): from/to/server/tool/status/type/
          auth_type are "not applicable here" in Sessions — shown as disabled
@@ -89,12 +94,14 @@
       toggle. Active filters stay visible as dismissable chips even collapsed,
       so the list is never silently narrowed.
     -->
-    <div v-show="activeView !== 'sessions'" class="card bg-base-100 shadow-sm">
-      <div class="card-body py-3 gap-3">
+    <!-- Spec 124: nothing on the strip narrows one session's timeline, so it
+         is put away while one is open; the Sessions list has it. -->
+    <div v-show="!timelineOpen" ref="filterStripEl" class="card bg-base-100 shadow-sm relative" data-test="activity-filter-strip">
+      <div class="card-body py-3 gap-1">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
           <!-- Counts: total muted; only non-zero error/blocked/rejected speak up. -->
           <div
-            v-if="summaryParts.length > 0"
+            v-if="summaryParts.length > 0 && activeView !== 'sessions'"
             data-test="activity-compact-summary"
             class="flex flex-wrap items-center gap-x-2 gap-y-1"
           >
@@ -105,7 +112,7 @@
                 type="button"
                 :data-test="`activity-compact-${part.key}`"
                 :class="[
-                  'text-sm hover:underline underline-offset-2 transition-colors',
+                  'text-sm hover:underline underline-offset-2 transition-colors max-sm:min-h-11 max-sm:inline-flex max-sm:items-center',
                   summaryToneClass(part.tone),
                   filterStatus === part.status && part.status !== '' ? 'font-semibold underline' : '',
                 ]"
@@ -125,6 +132,16 @@
                 {{ part.label }}
               </span>
             </template>
+            <!-- The Tool calls view leaves out approvals, scans and system events. Say so, one click from all of them. -->
+            <button
+              v-if="hiddenEventCount > 0"
+              type="button"
+              class="link link-hover text-sm max-sm:min-h-11 max-sm:inline-flex max-sm:items-center"
+              style="color: var(--ds-brand-text)"
+              data-test="activity-show-all-events"
+              title="This view lists tool calls. Tool approvals, security scans and system events from the same period are in the All view."
+              @click="showAllEvents"
+            >Show all events</button>
           </div>
 
           <div class="flex-1"></div>
@@ -138,8 +155,9 @@
           -->
           <button
             type="button"
+            v-show="activeView !== 'sessions'"
             data-test="activity-group-toggle"
-            class="btn btn-sm btn-ghost gap-2"
+            class="btn btn-sm btn-outline gap-2 max-sm:min-h-11 border-[var(--ds-border)]"
             :disabled="!groupingApplies"
             :aria-pressed="groupRepeats && groupingApplies"
             :title="groupingApplies
@@ -161,13 +179,18 @@
             </span>
           </button>
 
-          <!-- Filters toggle — the expanded cards + controls hang off this. -->
+          <ActivitySortControl v-show="activeView !== 'sessions'" :column="sortColumn" :direction="sortDirection" @update="setSort" />
+
+          <!-- Filters toggle — opens ONE popover with every filter setter. -->
           <button
             type="button"
             data-test="activity-filters-toggle"
-            class="btn btn-sm btn-ghost gap-2"
+            ref="filtersToggleEl"
+            class="btn btn-sm btn-outline gap-2 max-sm:min-h-11 border-[var(--ds-border)]"
+            aria-haspopup="dialog"
+            aria-controls="activity-filter-popover"
             :aria-expanded="showFilterPanel"
-            @click="showFilterPanel = !showFilterPanel"
+            @click="toggleFilterPopover"
           >
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
@@ -194,8 +217,8 @@
           <!-- Export is not a filter — it belongs on the strip, not inside the grid.
                Spec 107 FR-041/T088: /activity/export is the core (admin-only)
                door; a tenant principal has no export target yet. -->
-          <div v-if="authStore.principalKind !== 'tenant'" class="dropdown dropdown-end">
-            <div tabindex="0" role="button" class="btn btn-sm btn-outline">
+          <div v-if="authStore.principalKind !== 'tenant' && activeView !== 'sessions'" class="dropdown dropdown-end">
+            <div tabindex="0" role="button" class="btn btn-sm btn-outline max-sm:min-h-11 border-[var(--ds-border)]">
               <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
               </svg>
@@ -208,48 +231,32 @@
           </div>
         </div>
 
-        <!-- Active filters — always shown, collapsed or not. -->
-        <div
-          v-if="activeChips.length > 0"
-          data-test="activity-active-filters"
-          class="flex flex-wrap items-center gap-2 pt-2 border-t border-base-300"
-        >
-          <span class="text-xs text-base-content/50">Filters:</span>
-          <button
-            v-for="chip in activeChips"
-            :key="chip.key"
-            type="button"
-            :data-test="chipTestId(chip)"
-            class="badge badge-sm badge-ghost gap-1 hover:bg-base-300"
-            :title="chip.title || chip.label"
-            @click="clearChip(chip)"
-          >
-            {{ chip.label }}
-            <svg class="w-3 h-3 opacity-60" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-          <button type="button" class="btn btn-xs btn-ghost" @click="clearFilters">Clear all</button>
-        </div>
+        <!-- Active filters: one row of removable chips, fixed height, with an
+             overflow list (Spec 134 FR-047). -->
+        <ActivityFilterChips v-show="activeView !== 'sessions'" :scope-active="scopeChipsVisible" :chips="activeChips" @remove="clearChip" @clear-all="clearFilters" />
       </div>
-    </div>
 
-    <!--
-      Summary Stats — clickable, drive the Status filter (issue #436).
-
-      The tiles are a PARTITION of the denominator they sit under: every row in
-      the window lands in exactly one of them, with "Other / internal" holding
-      the rows whose status is not a tool-call outcome (a quarantine action, a
-      policy verdict). They used to add up to less than the total printed beside
-      them — 15+4+0+0 under a 42 (audit finding F2, #1046) — which is the fastest
-      way to make a dashboard untrustworthy. statusBucketTiles owns the list, and
-      a unit test asserts the sum.
-    -->
-    <div v-if="showFilterPanel && summary" class="stats shadow bg-base-100 w-full">
+      <!--
+        The filter popover (Spec 134 FR-047). It opens OVER the page: nothing
+        below it moves. Summary tiles, every filter setter and the legend are
+        inside, unchanged from the inline panel it replaces.
+      -->
+      <div
+        v-if="showFilterPanel"
+        id="activity-filter-popover"
+        ref="filterPopoverEl"
+        role="dialog"
+        aria-label="Activity filters"
+        tabindex="-1"
+        data-test="activity-filter-popover"
+        @focusout="onPopoverFocusOut"
+        class="absolute left-0 right-0 top-full mt-1 z-[var(--z-dropdown)] bg-base-100 border border-[var(--ds-border)] rounded-box shadow-lg max-h-[75vh] overflow-y-auto p-4 space-y-4"
+      >
+        <div v-if="summary" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2" data-test="activity-tiles">
       <button
         type="button"
         data-test="kpi-card-total"
-        :class="['stat text-left transition-colors cursor-pointer hover:bg-base-200/60', filterStatus === '' ? 'bg-base-200 ring-2 ring-inset ring-primary/40' : '']"
+        :class="['stat text-left transition-colors cursor-pointer hover:bg-base-200/60 rounded-box border border-[var(--ds-border)] px-3 py-2 max-sm:min-h-11', filterStatus === '' ? 'bg-base-200 ring-2 ring-inset ring-primary/40' : '']"
         :aria-pressed="filterStatus === ''"
         title="Every row in the last 24h. The tiles to the right split this number; the sub-count is how many of these rows are calls the user made — the figure the Usage tab reports."
         @click="filterStatus = ''"
@@ -268,7 +275,7 @@
         :key="tile.status"
         type="button"
         :data-test="`kpi-card-${tile.status}`"
-        :class="['stat text-left transition-colors cursor-pointer hover:bg-base-200/60', filterStatus === tile.status ? 'bg-base-200 ring-2 ring-inset ring-primary/40' : '']"
+        :class="['stat text-left transition-colors cursor-pointer hover:bg-base-200/60 rounded-box border border-[var(--ds-border)] px-3 py-2 max-sm:min-h-11', filterStatus === tile.status ? 'bg-base-200 ring-2 ring-inset ring-primary/40' : '']"
         :aria-pressed="filterStatus === tile.status"
         :title="tile.title"
         @click="filterStatus = filterStatus === tile.status ? '' : tile.status"
@@ -277,11 +284,9 @@
         <!-- Only error and blocked spend colour; success is the norm. -->
         <div class="stat-value text-2xl" :class="statTileValueClass(tile.tone)">{{ tile.count }}</div>
       </button>
-    </div>
+        </div>
 
-    <!-- Filters — rendered only when the compact strip's toggle asks for them. -->
-    <div v-if="showFilterPanel" data-test="activity-filter-panel" class="card bg-base-100 shadow-md">
-      <div class="card-body py-4">
+        <div data-test="activity-filter-panel">
         <div class="flex flex-wrap gap-4 items-end">
           <!-- Type Filter (Multi-select dropdown) -->
           <div class="form-control min-w-[180px]">
@@ -307,7 +312,7 @@
                   <button
                     v-if="selectedTypes.length > 0"
                     @click.stop="clearTypeFilter"
-                    class="btn btn-xs btn-ghost"
+                    class="btn btn-xs max-sm:min-h-11 btn-ghost"
                   >
                     Clear
                   </button>
@@ -320,7 +325,7 @@
                       @change="toggleTypeFilter(type.value)"
                       class="checkbox checkbox-sm"
                     />
-                    <span class="text-lg">{{ type.icon }}</span>
+                    <UiIcon :name="type.icon" class="w-5 h-5" />
                     <span>{{ type.label }}</span>
                   </label>
                 </li>
@@ -368,8 +373,8 @@
             </label>
             <select v-model="filterAuthType" class="select select-bordered select-sm" aria-label="Filter by authentication type">
               <option value="">All</option>
-              <option value="admin">🔑 Admin</option>
-              <option value="agent">🤖 Agent</option>
+              <option value="admin">Admin</option>
+              <option value="agent">Agent</option>
             </select>
           </div>
 
@@ -393,7 +398,7 @@
             </label>
             <select v-model="filterSensitiveData" class="select select-bordered select-sm" aria-label="Filter by sensitive data">
               <option value="">All</option>
-              <option value="true">⚠️ Detected</option>
+              <option value="true">Detected</option>
               <option value="false">Clean</option>
             </select>
           </div>
@@ -405,10 +410,10 @@
             </label>
             <select v-model="filterSeverity" class="select select-bordered select-sm" aria-label="Filter by severity">
               <option value="">All</option>
-              <option value="critical">☢️ Critical</option>
-              <option value="high">⚠️ High</option>
-              <option value="medium">⚡ Medium</option>
-              <option value="low">ℹ️ Low</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
             </select>
           </div>
 
@@ -463,7 +468,7 @@
           <button
             v-if="hasActiveFilters"
             @click="clearFilters"
-            class="btn btn-sm btn-ghost"
+            class="btn btn-sm max-sm:min-h-11 btn-ghost"
           >
             Clear Filters
           </button>
@@ -483,23 +488,29 @@
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span class="font-medium text-base-content/70">Intent:</span>
             <span v-for="entry in INTENT_LEGEND" :key="entry.term" :title="entry.description">
-              <span aria-hidden="true">{{ entry.icon }}</span> {{ entry.term }}
+              <UiIcon :name="entry.icon" class="w-4 h-4 inline" /> {{ entry.term }}
             </span>
           </div>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span class="font-medium text-base-content/70">Sensitive data:</span>
             <span v-for="entry in SENSITIVE_LEGEND" :key="entry.term" :title="entry.description">
-              <span aria-hidden="true">{{ entry.icon }}</span> {{ entry.term }}
+              <UiIcon :name="entry.icon" class="w-4 h-4 inline" /> {{ entry.term }}
             </span>
             <span class="opacity-70">— the number is how many detections that row carries.</span>
           </div>
         </div>
+        </div>
+
+        <div class="flex justify-end">
+          <button type="button" class="btn btn-sm max-sm:min-h-11 btn-primary max-sm:min-h-11" data-test="activity-filters-close" @click="closeFilterPopover(true)">Done</button>
+        </div>
       </div>
     </div>
 
+
     <!-- Activity Table -->
-    <div v-show="activeView !== 'sessions'" class="card bg-base-100 shadow-md">
-      <div class="card-body">
+    <div v-show="activeView !== 'sessions'" class="card bg-base-100 shadow-md" data-test="activity-results-card">
+      <div class="card-body max-sm:p-3">
         <!-- UX audit F30: the table auto-refreshes, so a screen reader is told
              how many rows it now holds. Rendered in every state — including the
              empty one — so "no records" is announced too. -->
@@ -520,7 +531,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <span>Server and tool filters don't match — <code>server={{ filterServer }}</code> and <code>tool={{ filterTool }}</code> name different servers. Remove one to continue.</span>
-          <button class="btn btn-sm btn-ghost" data-test="activity-scope-conflict-clear" @click="clearFilters">Clear filters</button>
+          <button class="btn btn-sm max-sm:min-h-11 btn-ghost" data-test="activity-scope-conflict-clear" @click="clearFilters">Clear filters</button>
         </div>
 
         <!-- Loading State -->
@@ -534,7 +545,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <span>{{ error }}</span>
-          <button @click="loadActivities" class="btn btn-sm btn-ghost">Retry</button>
+          <button @click="loadActivities" class="btn btn-sm max-sm:min-h-11 btn-ghost">Retry</button>
         </div>
 
         <!-- Empty State -->
@@ -551,7 +562,7 @@
             <p class="text-sm">Refused attempts are not tool calls that ran; they are listed under Blocked.</p>
             <button
               type="button"
-              class="btn btn-sm btn-outline mt-2"
+              class="btn btn-sm max-sm:min-h-11 btn-outline mt-2"
               data-test="activity-empty-show-blocked"
               @click="showBlockedAttempts"
             >
@@ -569,15 +580,28 @@
           <!-- table-fixed below sm: with only Time/Details/Status left, fixed columns
                guarantee the row fits a 390px viewport instead of letting one long
                tool name push Status off the edge (F14). -->
-          <table class="table table-sm w-full table-fixed sm:table-auto">
+          <table class="table table-sm w-full" :class="isCalls ? 'table-fixed max-sm:[&_td]:px-1.5 max-sm:[&_th]:px-1.5' : 'table-fixed sm:table-auto'" data-test="activity-table">
             <caption class="sr-only">
               Activity log — one row per proxied call, newest first. Updates automatically.
             </caption>
             <thead>
               <tr>
-                <th class="cursor-pointer hover:bg-base-200" @click="sortBy('timestamp')">
+                <th class="cursor-pointer hover:bg-base-200" :class="isCalls ? 'w-[4.75rem] sm:w-[9.5rem]' : ''" @click="sortBy('timestamp')">
                   Time {{ getSortIndicator('timestamp') }}
                 </th>
+                <!-- Calls view (Spec 134 FR-045): time, tool, result, client, duration
+                     and the row-open action. Everything else is in the row detail. -->
+                <template v-if="isCalls">
+                  <th data-test="activity-col-tool">Tool</th>
+                  <th class="cursor-pointer hover:bg-base-200 w-[5rem] sm:w-24 xl:w-32" data-test="activity-col-result" @click="sortBy('status')">
+                    Result {{ getSortIndicator('status') }}
+                  </th>
+                  <th class="hidden md:table-cell md:w-44 xl:w-56" data-test="activity-col-client">Client</th>
+                  <th class="hidden sm:table-cell sm:w-28 cursor-pointer hover:bg-base-200 whitespace-nowrap" data-test="activity-col-duration" @click="sortBy('duration_ms')">
+                    Duration {{ getSortIndicator('duration_ms') }}
+                  </th>
+                </template>
+                <template v-else>
                 <th class="cursor-pointer hover:bg-base-200" :class="typeColumnClass" @click="sortBy('type')">
                   Type {{ getSortIndicator('type') }}
                 </th>
@@ -594,33 +618,19 @@
                 <th v-if="hasSensitiveColumn" class="hidden lg:table-cell">Sensitive</th>
                 <!-- Intent carries the declared reason, not a 52px icon slot. -->
                 <th v-if="hasIntentColumn" class="hidden lg:table-cell min-w-[11rem]">Intent</th>
-                <!--
-                  F14 follow-up: at <640px the table is `table-fixed`, so every
-                  visible column takes an equal share — too narrow for the
-                  status badge, which is `whitespace-nowrap` and so overflowed
-                  its own cell. The committed sweep never caught it because a
-                  `success` row renders an `sr-only` label (zero width), and a
-                  success row is ~90% of traffic: the assertion only became
-                  real once a run put an error row first. Floor the column at
-                  the widest pill, like the Intent column above.
-                -->
+                <!-- A `success` row renders an sr-only label (zero width); floor the
+                     column at the widest pill (F14 follow-up). -->
                 <th class="cursor-pointer hover:bg-base-200 min-w-[5.5rem]" @click="sortBy('status')">
                   Status {{ getSortIndicator('status') }}
                 </th>
-                <!--
-                  Acceptance scenario 6 (Spec 109-k): a `table-fixed` layout
-                  gives every visible column an equal share, and this one had
-                  no floor — a run's span ("120ms – 4.2s") or "System events"'
-                  longer values wrapped onto two lines and clipped, the same
-                  bug the Status column's min-width above already works
-                  around.
-                -->
+                <!-- A run's span ("120ms – 4.2s") must not wrap and clip (109-k scenario 6). -->
                 <th class="cursor-pointer hover:bg-base-200 min-w-[4.5rem] whitespace-nowrap" :class="durationColumnClass" @click="sortBy('duration_ms')">
                   Duration {{ getSortIndicator('duration_ms') }}
                 </th>
+                </template>
                 <!-- Row-open chevron. Kept at every width: it is the actual
                      named, keyboard-operable control for the row (F30). -->
-                <th class="w-8"></th>
+                <th class="w-12 max-sm:w-14"><span class="sr-only">Open details</span></th>
               </tr>
             </thead>
             <!--
@@ -653,13 +663,76 @@
                   <div class="text-sm sm:hidden">{{ formatTimeOfDay(row.activity.timestamp) }}</div>
                   <div class="text-xs text-base-content/60">
                     {{ formatRelativeTime(row.activity.timestamp) }}
-                    <span v-if="row.runSpan" class="opacity-70">· {{ row.runSpan }}</span>
+                    <span v-if="row.runSpan">· {{ row.runSpan }}</span>
                   </div>
                 </td>
+                <!-- Calls view: the tool as `server:tool`, with the run marker, the
+                     code_execution marker and the same fallbacks the Details
+                     column printed for a record with no tool. -->
+                <td v-if="isCalls" class="max-w-0 w-full" data-test="activity-cell-tool">
+                  <div class="flex items-center gap-1.5 min-w-0 max-sm:flex-wrap">
+                    <span
+                      v-if="isChildCall(row.activity)"
+                      data-test="activity-child-badge"
+                      class="badge badge-xs badge-ghost shrink-0 font-normal text-base-content/60"
+                      title="Sub-call dispatched by a code_execution run"
+                    >↳ via code_execution</span>
+                    <span
+                      v-if="isCodeExecutionActivity(row.activity)"
+                      data-test="activity-parent-badge"
+                      class="text-sm opacity-60 shrink-0"
+                      title="Sandboxed script run — may have dispatched sub-calls"
+                    ><UiIcon name="puzzle" class="w-4 h-4" label="Sandboxed script run" /></span>
+                    <span
+                      v-if="row.activity.type === 'tool_quarantine_change' && row.runCount > 1"
+                      class="text-sm truncate"
+                      :title="quarantineBatchSummary(row.activity, row.runCount)"
+                      data-test="activity-quarantine-batch-summary"
+                    >{{ quarantineBatchSummary(row.activity, row.runCount) }}</span>
+                    <code v-else-if="row.activity.tool_name" class="text-sm bg-base-200 px-2 py-1 rounded min-w-0 max-w-full break-all" :title="toolLabel(row.activity)" data-test="activity-tool-label">{{ toolLabel(row.activity) }}</code>
+                    <span
+                      v-else-if="isPreflightActivity(row.activity) && formatPreflightSummary(row.activity.metadata)"
+                      class="text-sm truncate"
+                      :title="formatPreflightSummary(row.activity.metadata)"
+                    >{{ formatPreflightSummary(row.activity.metadata) }}</span>
+                    <span
+                      v-else-if="row.activity.type === 'profile_change' && credentialLifecycleSummary(row.activity.metadata)"
+                      class="text-sm truncate"
+                      :title="credentialLifecycleSummary(row.activity.metadata)"
+                      data-test="activity-credential-lifecycle"
+                    >{{ credentialLifecycleSummary(row.activity.metadata) }}</span>
+                    <span v-else-if="row.activity.metadata?.action" class="text-sm truncate">{{ row.activity.metadata.action }}</span>
+                    <span v-else-if="!isCallType(row.activity)" class="text-sm truncate" data-test="activity-tool-type">{{ formatType(row.activity.type) }}</span>
+                    <code v-else-if="isCodeExecutionActivity(row.activity)" class="text-sm bg-base-200 px-2 py-1 rounded truncate">code_execution</code>
+                    <span v-else class="text-base-content/40">-</span>
+                    <button
+                      v-if="row.runCount > 1"
+                      type="button"
+                      data-test="activity-run-count"
+                      class="badge badge-sm badge-ghost shrink-0 gap-1 hover:bg-base-300 max-sm:min-h-11 max-sm:px-3"
+                      :aria-expanded="isRunExpanded(row.key)"
+                      :title="isRunExpanded(row.key)
+                        ? 'Collapse these repeated calls'
+                        : `${row.runCount} consecutive identical calls — click to expand`"
+                      @click.stop="toggleRun(row.key)"
+                    >
+                      ×{{ row.runCount }}
+                      <span aria-hidden="true">{{ isRunExpanded(row.key) ? '▾' : '▸' }}</span>
+                    </button>
+                    <!-- A folded run shows the LEAD's reason; say when members differ. -->
+                    <span
+                      v-if="row.reasonsVary"
+                      data-test="activity-run-reasons-vary"
+                      class="text-xs text-base-content/40 shrink-0"
+                      title="Calls in this run declared different reasons — expand the run and open a call to read them"
+                    >+…</span>
+                  </div>
+                </td>
+                <template v-if="!isCalls">
                 <td :class="typeColumnClass">
                   <div class="flex flex-col gap-1">
                     <div class="flex items-center gap-2">
-                      <span class="text-lg">{{ getTypeIcon(row.activity.type) }}</span>
+                      <UiIcon :name="getTypeIcon(row.activity.type)" class="w-5 h-5" />
                       <span class="text-sm">{{ formatType(row.activity.type) }}</span>
                     </div>
                     <!--
@@ -685,7 +758,7 @@
                       class="badge badge-xs badge-ghost w-fit font-normal text-base-content/60"
                       title="Sandboxed script run — may have dispatched sub-calls"
                     >
-                      🧩 code_execution
+                      <UiIcon name="puzzle" class="w-3 h-3 inline" /> code_execution
                     </span>
                   </div>
                 </td>
@@ -712,7 +785,7 @@
                       class="text-sm shrink-0"
                       :class="typeGlyphClass"
                       :title="formatType(row.activity.type)"
-                    >{{ getTypeIcon(row.activity.type) }}</span>
+                    ><UiIcon :name="getTypeIcon(row.activity.type)" class="w-4 h-4" /></span>
                     <!--
                       The parent marker, when the Details text already says
                       "code_execution": a quiet glyph instead of a second copy of
@@ -724,7 +797,7 @@
                       class="text-sm opacity-50 shrink-0"
                       title="Sandboxed script run — may have dispatched sub-calls"
                     >
-                      🧩
+                      <UiIcon name="puzzle" class="w-4 h-4" label="Sandboxed script run" />
                     </span>
                     <!--
                       Acceptance scenario 6 (Spec 109-k): a folded
@@ -796,7 +869,7 @@
                     :data-tip="(row.activity.detection_types || []).join(', ')"
                   >
                     <span class="badge badge-sm gap-1" :class="getSeverityBadgeClass(row.activity.max_severity)">
-                      <span aria-hidden="true">{{ getSeverityIcon(row.activity.max_severity) }}</span>
+                      <UiIcon :name="getSeverityIcon(row.activity.max_severity)" class="w-4 h-4" />
                       {{ row.activity.detection_types?.length || 0 }}
                       <!--
                         The badge is a glyph and a number; without this the column
@@ -824,7 +897,7 @@
                     class="flex items-center gap-1.5 min-w-0"
                     :title="intentOf(row.activity).title"
                   >
-                    <span class="text-sm leading-none shrink-0" aria-hidden="true">{{ intentOf(row.activity).icon }}</span>
+                    <UiIcon v-if="intentOf(row.activity).icon" :name="intentOf(row.activity).icon as UiIconName" class="w-4 h-4 shrink-0" />
                     <span data-test="activity-intent-label" class="text-xs font-medium shrink-0">
                       {{ intentOf(row.activity).label }}
                     </span>
@@ -851,6 +924,7 @@
                   </div>
                   <span v-else class="text-base-content/40">-</span>
                 </td>
+                </template>
                 <!--
                   Status: success is the norm — ~90% of rows — and gets NO mark at
                   all, so the two rows that need a human are the only marked ones
@@ -899,8 +973,23 @@
                     :aria-label="`Why was ${row.activity.tool_name} blocked?`"
                     @click.stop="openExplain(row.activity)"
                   >Why?</button>
+                  <!-- The Sensitive column's at-a-glance mark; the detail has the rest. -->
+                  <span
+                    v-if="isCalls && row.activity.has_sensitive_data"
+                    data-test="activity-sensitive-mark"
+                    class="inline-flex align-middle ml-1"
+                    :class="row.activity.max_severity === 'critical' ? 'text-error' : 'text-warning'"
+                    :title="`${row.activity.max_severity || 'unknown'}-severity sensitive data detected`"
+                  >
+                    <UiIcon :name="getSeverityIcon(row.activity.max_severity)" class="w-4 h-4" />
+                    <span class="text-xs ml-0.5" aria-hidden="true">{{ row.activity.detection_types?.length || 0 }}</span>
+                    <span class="sr-only">{{ row.activity.max_severity || 'unknown' }}-severity sensitive data detected, {{ row.activity.detection_types?.length || 0 }} detection types</span>
+                  </span>
                 </td>
-                <td class="whitespace-nowrap" :class="durationColumnClass">
+                <td v-if="isCalls" class="hidden md:table-cell" data-test="activity-cell-client">
+                  <AttributionChips :record="row.activity" :test-id="row.activity.id" client-only stacked />
+                </td>
+                <td class="whitespace-nowrap" :class="isCalls ? 'hidden sm:table-cell' : durationColumnClass">
                   <!-- A run reports the SPAN its members took, not one member's. -->
                   <span v-if="row.runDuration" class="text-sm whitespace-nowrap" :title="`${row.runCount} calls`">
                     {{ row.runDuration }}
@@ -910,9 +999,9 @@
                   </span>
                   <span v-else class="text-base-content/40">-</span>
                 </td>
-                <td class="w-8">
+                <td class="w-12 max-sm:w-14">
                   <button
-                    class="btn btn-xs btn-ghost"
+                    class="btn btn-xs max-sm:min-h-11 btn-ghost max-sm:min-h-11 max-sm:min-w-11"
                     :aria-label="`Open details for ${formatType(row.activity.type)} at ${formatTimestamp(row.activity.timestamp)}`"
                     :data-test="`activity-open-${row.activity.id}`"
                     @click.stop="selectActivity(row.activity)"
@@ -944,31 +1033,31 @@
               <button
                 @click="currentPage = 1"
                 :disabled="currentPage === 1"
-                class="join-item btn btn-sm"
+                class="join-item btn btn-sm max-sm:min-h-11"
               >
                 «
               </button>
               <button
                 @click="currentPage = Math.max(1, currentPage - 1)"
                 :disabled="currentPage === 1"
-                class="join-item btn btn-sm"
+                class="join-item btn btn-sm max-sm:min-h-11"
               >
                 ‹
               </button>
-              <button class="join-item btn btn-sm">
+              <button class="join-item btn btn-sm max-sm:min-h-11">
                 {{ currentPage }} / {{ totalPages }}
               </button>
               <button
                 @click="currentPage = Math.min(totalPages, currentPage + 1)"
                 :disabled="currentPage === totalPages"
-                class="join-item btn btn-sm"
+                class="join-item btn btn-sm max-sm:min-h-11"
               >
                 ›
               </button>
               <button
                 @click="currentPage = totalPages"
                 :disabled="currentPage === totalPages"
-                class="join-item btn btn-sm"
+                class="join-item btn btn-sm max-sm:min-h-11"
               >
                 »
               </button>
@@ -1006,18 +1095,18 @@
       <input id="activity-detail-drawer" type="checkbox" class="drawer-toggle" v-model="showDetailDrawer" />
       <div class="drawer-side z-50">
         <label for="activity-detail-drawer" aria-label="close sidebar" class="drawer-overlay"></label>
-        <div class="bg-base-100 w-full max-w-[500px] min-h-full p-6" data-test="activity-detail-panel">
+        <div ref="detailPanelEl" tabindex="-1" class="bg-base-100 w-full max-w-[500px] min-h-full p-6 focus:outline-none" data-test="activity-detail-panel">
           <div v-if="selectedActivity" class="space-y-4">
             <!-- Header -->
             <div class="flex justify-between items-start">
               <div>
                 <h3 class="text-lg font-bold flex items-center gap-2">
-                  <span class="text-2xl">{{ getTypeIcon(selectedActivity.type) }}</span>
+                  <UiIcon :name="getTypeIcon(selectedActivity.type)" class="w-6 h-6" />
                   {{ formatType(selectedActivity.type) }}
                 </h3>
                 <p class="text-sm text-base-content/60">{{ formatTimestamp(selectedActivity.timestamp) }}</p>
               </div>
-              <button @click="closeDetailDrawer" class="btn btn-sm btn-circle btn-ghost">
+              <button @click="closeDetailDrawer" class="btn btn-sm max-sm:min-h-11 btn-circle btn-ghost">
                 <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                 </svg>
@@ -1040,6 +1129,17 @@
               <div v-if="selectedActivity.id" class="flex gap-2">
                 <span class="text-sm text-base-content/60 w-24 shrink-0">ID:</span>
                 <code class="text-xs bg-base-200 px-2 py-1 rounded break-all">{{ selectedActivity.id }}</code>
+              </div>
+              <!-- Spec 134 FR-049: the cells the calls table no longer has. -->
+              <div class="flex gap-2" data-test="activity-detail-type">
+                <span class="text-sm text-base-content/60 w-24 shrink-0">Type:</span>
+                <span class="text-sm flex items-center gap-1.5">
+                  <UiIcon :name="getTypeIcon(selectedActivity.type)" class="w-4 h-4" />{{ formatType(selectedActivity.type) }}
+                </span>
+              </div>
+              <div v-if="detailsSummary(selectedActivity)" class="flex gap-2" data-test="activity-detail-details">
+                <span class="text-sm text-base-content/60 w-24 shrink-0">Details:</span>
+                <span class="text-sm break-words min-w-0">{{ detailsSummary(selectedActivity) }}</span>
               </div>
               <div v-if="selectedActivity.server_name" class="flex gap-2">
                 <span class="text-sm text-base-content/60 w-24 shrink-0">Server:</span>
@@ -1068,19 +1168,33 @@
                   <button
                     type="button"
                     data-test="activity-filter-by-session"
-                    class="btn btn-xs btn-outline"
+                    class="btn btn-xs max-sm:min-h-11 btn-outline"
                     @click="filterBySession(selectedActivity)"
                   >
                     Filter this log
                   </button>
                   <router-link
                     data-test="activity-view-session"
-                    class="btn btn-xs btn-outline"
+                    class="btn btn-xs max-sm:min-h-11 btn-outline"
                     :to="{ name: 'sessions' }"
                   >
                     Open Sessions
                   </router-link>
                 </div>
+              </div>
+              <!-- Spec 124: this row in its session's timeline, with the rows
+                   and upstream events around it. Not for a row of a type the
+                   timeline never holds (a client request, a skill row). -->
+              <div v-if="hasTimelineRow(selectedActivity)" class="flex gap-2 items-start">
+                <span class="text-sm text-base-content/60 w-24 shrink-0">Timeline:</span>
+                <router-link
+                  data-test="activity-open-timeline"
+                  class="btn btn-xs max-sm:min-h-11 btn-outline"
+                  :to="timelineLinkFor(selectedActivity)"
+                  @click="onOpenTimelineClick"
+                >
+                  Open in session timeline
+                </router-link>
               </div>
               <div v-if="selectedActivity.source" class="flex gap-2">
                 <span class="text-sm text-base-content/60 w-24 shrink-0">Source:</span>
@@ -1099,14 +1213,14 @@
             <!-- Spec 108-j J10/J8/J9: who made the call, under which profile, and
                  for a blocked call the two ways forward. Below md this is the
                  only place the chips and the actions appear. -->
-            <div v-if="hasAttribution(selectedActivity) || canExplain(selectedActivity)" class="space-y-2" data-test="activity-drawer-attribution">
+            <div class="space-y-2" data-test="activity-drawer-attribution">
               <h4 class="text-sm font-semibold text-base-content/70">Attribution</h4>
               <AttributionChips :record="selectedActivity" :test-id="`drawer-${selectedActivity.id}`" />
               <div v-if="canExplain(selectedActivity) || profileAction(selectedActivity)" class="flex flex-wrap items-center gap-2">
                 <router-link
                   v-if="profileAction(selectedActivity)"
                   :to="profileAction(selectedActivity)!.to"
-                  class="btn btn-sm btn-outline"
+                  class="btn btn-sm max-sm:min-h-11 btn-outline"
                   :data-test="`activity-allow-in-profile-${selectedActivity.id}`"
                 >{{ profileAction(selectedActivity)!.label }}</router-link>
                 <span
@@ -1117,7 +1231,7 @@
                 <button
                   v-if="canExplain(selectedActivity)"
                   type="button"
-                  class="btn btn-sm btn-outline"
+                  class="btn btn-sm max-sm:min-h-11 btn-outline"
                   :data-test="`activity-why-${selectedActivity.id}`"
                   @click="openExplain(selectedActivity)"
                 >Why?</button>
@@ -1136,7 +1250,7 @@
               <button
                 v-if="isCodeExecutionActivity(selectedActivity) && selectedActivity.request_id"
                 data-test="activity-view-subcalls"
-                class="btn btn-sm btn-outline"
+                class="btn btn-sm max-sm:min-h-11 btn-outline"
                 @click="viewSubCalls(selectedActivity)"
               >
                 ↳ View sub-calls ({{ subCallCount(selectedActivity) }})
@@ -1144,7 +1258,7 @@
               <button
                 v-if="isChildCall(selectedActivity)"
                 data-test="activity-view-parent"
-                class="btn btn-sm btn-outline"
+                class="btn btn-sm max-sm:min-h-11 btn-outline"
                 @click="viewParentCall(selectedActivity)"
               >
                 ↰ View parent call
@@ -1154,7 +1268,7 @@
             <!-- Sensitive Data Detection (Spec 026) -->
             <div v-if="selectedActivity.has_sensitive_data">
               <h4 class="font-semibold mb-2 text-warning flex items-center gap-2">
-                <span>{{ getSeverityIcon(selectedActivity.max_severity) }}</span>
+                <UiIcon :name="getSeverityIcon(selectedActivity.max_severity)" class="w-4 h-4" />
                 Sensitive Data Detected
               </h4>
               <div class="alert" :class="selectedActivity.max_severity === 'critical' ? 'alert-error' : 'alert-warning'">
@@ -1162,8 +1276,12 @@
                   <div class="flex items-center gap-2">
                     <span class="font-semibold">Severity:</span>
                     <span class="badge" :class="getSeverityBadgeClass(selectedActivity.max_severity)">
-                      {{ getSeverityIcon(selectedActivity.max_severity) }} {{ selectedActivity.max_severity || 'unknown' }}
+                      <UiIcon :name="getSeverityIcon(selectedActivity.max_severity)" class="w-3 h-3 inline" /> {{ selectedActivity.max_severity || 'unknown' }}
                     </span>
+                  </div>
+                  <div class="flex items-center gap-2" data-test="activity-detail-sensitive-count">
+                    <span class="font-semibold">Detections on this row:</span>
+                    <span>{{ selectedActivity.detection_types?.length || 0 }}</span>
                   </div>
                   <div v-if="selectedActivity.detection_types && selectedActivity.detection_types.length > 0" class="flex flex-col gap-1">
                     <span class="font-semibold">Detection Types:</span>
@@ -1217,7 +1335,7 @@
             -->
             <div v-if="isSecurityScanActivity(selectedActivity)" data-test="activity-scan-verdict">
               <h4 class="font-semibold mb-2 flex items-center gap-2">
-                <span aria-hidden="true">🛡️</span>
+                <UiIcon name="shield" class="w-4 h-4" />
                 Scan Verdict
               </h4>
               <div class="bg-base-200 rounded p-3 space-y-3">
@@ -1294,15 +1412,15 @@
                   <router-link
                     v-if="selectedActivity.server_name"
                     data-test="activity-scan-open-server"
-                    class="btn btn-sm btn-outline"
+                    class="btn btn-sm max-sm:min-h-11 btn-outline"
                     :to="serverDetailPath(selectedActivity.server_name)"
                   >
                     Open {{ selectedActivity.server_name }}
                   </router-link>
                   <router-link
                     data-test="activity-scan-open-security"
-                    class="btn btn-sm btn-outline"
-                    :to="{ name: 'security' }"
+                    class="btn btn-sm max-sm:min-h-11 btn-outline"
+                    to="/security"
                   >
                     Security &amp; scan reports
                   </router-link>
@@ -1313,7 +1431,7 @@
             <!-- Preflight verdict (Spec 098) -->
             <div v-if="isPreflightActivity(selectedActivity)">
               <h4 class="font-semibold mb-2 flex items-center gap-2">
-                <span>🛫</span>
+                <UiIcon name="send" class="w-4 h-4" />
                 Preflight Verdict
               </h4>
               <div class="bg-base-200 rounded p-3 space-y-3">
@@ -1455,7 +1573,7 @@
                 <div v-if="selectedActivity.metadata.intent.operation_type" class="flex gap-2">
                   <span class="text-sm text-base-content/60">Operation:</span>
                   <span class="badge badge-sm" :class="getIntentBadgeClass(selectedActivity.metadata.intent.operation_type)">
-                    {{ getIntentIcon(selectedActivity.metadata.intent.operation_type) }} {{ selectedActivity.metadata.intent.operation_type }}
+                    <UiIcon :name="getIntentIcon(selectedActivity.metadata.intent.operation_type)" class="w-3 h-3 inline" /> {{ selectedActivity.metadata.intent.operation_type }}
                   </span>
                 </div>
                 <div v-if="selectedActivity.metadata.intent.data_sensitivity" class="flex gap-2">
@@ -1485,9 +1603,11 @@
 </template>
 
 <script setup lang="ts">
+import UiIcon from '@/components/UiIcon.vue'
+import type { UiIconName } from '@/utils/uiIcons'
 import { activityColumnClasses } from '@/utils/activityColumns'
 import { serverDetailPath } from '@/utils/serverRoute'
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
@@ -1495,10 +1615,15 @@ import api from '@/services/api'
 import type { ActivityRecord, ActivitySummaryResponse, MCPSession } from '@/types/api'
 import { buildSessionLabels } from '@/utils/sessionLabel'
 import { splitScopeTool, useScopeQuery, resolveScopeTime, sessionRestParam } from '@/composables/useScopeQuery'
+import { hasTimelineRow } from '@/utils/workSessions'
 import SessionsPanel from '@/components/activity/SessionsPanel.vue'
 import AttributionChips from '@/components/activity/AttributionChips.vue'
+import ActivityFilterChips from '@/components/activity/ActivityFilterChips.vue'
+import ActivitySortControl from '@/components/activity/ActivitySortControl.vue'
+import type { ActivitySortColumn, ActivitySortDirection } from '@/utils/activitySort'
 import AccessExplainer from '@/components/AccessExplainer.vue'
 import ScopeChips from '@/components/scope/ScopeChips.vue'
+import ViewAs from '@/components/ViewAs.vue'
 import ScopeFilterSelects from '@/components/scope/ScopeFilterSelects.vue'
 import { useProfilesStore } from '@/stores/profiles'
 import { isScopeParamAvailable } from '@/composables/useScopeQuery'
@@ -1585,6 +1710,29 @@ const activeView = computed<ActivityViewId>(() => {
   return (ACTIVITY_VIEW_IDS as string[]).includes(value) ? (value as ActivityViewId) : 'calls'
 })
 
+/** The calls view has the five-column table (Spec 134 FR-045); System and All keep theirs. */
+const isCalls = computed(() => activeView.value === 'calls')
+
+/** `server:tool`, the form every other surface uses; a tool with no server is just its name. */
+const toolLabel = (a: ActivityRecord): string => (a.server_name && a.tool_name ? `${a.server_name}:${a.tool_name}` : (a.tool_name ?? ''))
+
+const CALL_TYPES = new Set(['tool_call', 'internal_tool_call', 'policy_decision', 'prompt_get'])
+const isCallType = (a: ActivityRecord | null): boolean => Boolean(a && CALL_TYPES.has(a.type))
+
+/** What the Details cell printed, for the row detail (Spec 134 FR-049). */
+function detailsSummary(a: ActivityRecord): string {
+  if (a.tool_name) return a.tool_name
+  if (isPreflightActivity(a)) {
+    const summary = formatPreflightSummary(a.metadata)
+    if (summary) return summary
+  }
+  if (a.type === 'profile_change') {
+    const life = credentialLifecycleSummary(a.metadata)
+    if (life) return life
+  }
+  return a.metadata?.action ? String(a.metadata.action) : ''
+}
+
 /** Tab click: `router.replace` (FR-080), never a local-only assignment —
  * `calls` is the default so it clears the param instead of writing it back,
  * keeping a bare `/activity` the canonical "Tool calls" URL. Switching views
@@ -1602,7 +1750,9 @@ function setView(id: ActivityViewId): void {
   // `type` mapping to override in the first place. Only calls/system/all
   // clear it, where an explicit override left behind really would make the
   // tab a no-op.
-  const patch: Record<string, string | undefined> = { view: id === 'calls' ? undefined : id }
+  // Spec 124: a tab click also leaves an open session timeline (`ws`, `at`),
+  // so "Sessions" always answers with the list.
+  const patch: Record<string, string | undefined> = { view: id === 'calls' ? undefined : id, ws: undefined, at: undefined }
   if (id !== 'sessions') {
     selectedTypes.value = []
     patch.type = undefined
@@ -1613,6 +1763,16 @@ function setView(id: ActivityViewId): void {
 // State
 const activities = ref<ActivityRecord[]>([])
 const summary = ref<ActivitySummaryResponse | null>(null)
+// Whether the summary window holds events that are not calls (approvals, scans, system events). A hint, not a row count.
+// Offered only when no filter is on: the summary is not narrowed by the table's filters, and a filter that
+// stays on in the All view (status, server, tool, ...) could still hide what the link promises.
+const hiddenEventCount = computed(() => (activeView.value === 'calls' && !hasActiveFilters.value && summary.value ? Math.max(0, (summary.value.total_count ?? 0) - (summary.value.call_count ?? 0)) : 0))
+// The link removes itself when the view changes, so focus moves to the tab it selected.
+async function showAllEvents(): Promise<void> {
+  setView('all')
+  await nextTick()
+  document.querySelector<HTMLElement>('[data-test="activity-view-tab-all"]')?.focus()
+}
 const loading = ref(false)
 const error = ref<string | null>(null)
 const selectedActivity = ref<ActivityRecord | null>(null)
@@ -1700,9 +1860,12 @@ function dateTimeLocalToISO(value: string): string | undefined {
 // converge rather than loop: re-applying the query re-sets refs to the
 // values they already have as soon as a round trip settles, which triggers
 // nothing further.
+/** The session the calls views showed last (the Sessions view has its own address). */
+let lastCallsSession = ''
 function applyRouteFilters(): void {
   const q = route.query
   const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+  if (str(q.view) !== 'sessions') lastCallsSession = str(q.session)
 
   filterSession.value = str(q.session)
   filterStatus.value = str(q.status)
@@ -1762,7 +1925,22 @@ applyRouteFilters()
 // already ran once during setup (immediately above), so the initial values
 // it just set never trigger this watch — only a later, genuine URL change
 // does.
-watch(() => route.query, () => applyRouteFilters(), { deep: true })
+watch(() => route.query, (query, previous) => {
+  applyRouteFilters()
+  // Spec 124: a session's Tool calls link was followed, or the Sessions view
+  // was left through history (Back or Forward, no click). The new address can
+  // differ from the one before in nothing the refetch below watches (two
+  // sessions' links carry the same `type`; after a reload only `view`
+  // changes), so the calls are read here unless a watch has already started a
+  // request.
+  const leftSessions = previous?.view === 'sessions' && query.view !== 'sessions'
+  if (callsLinkLoadSeq === null && !leftSessions) return
+  const before = callsLinkLoadSeq ?? activitiesLoadSeq
+  callsLinkLoadSeq = null
+  void nextTick(() => { if (activitiesLoadSeq === before && activeView.value !== 'sessions') void loadActivities() })
+}, { deep: true })
+/** The request counter when a session's Tool calls link was clicked; null otherwise. */
+let callsLinkLoadSeq: number | null = null
 
 // Activity types configuration. Derived from the single label map in
 // utils/activity so the filter dropdown cannot drift from the Type column
@@ -1805,8 +1983,8 @@ const currentPage = ref(1)
 const pageSize = ref(25)
 
 // Sorting (Spec 024: US6)
-type SortColumn = 'timestamp' | 'type' | 'server_name' | 'status' | 'duration_ms'
-type SortDirection = 'asc' | 'desc'
+type SortColumn = ActivitySortColumn
+type SortDirection = ActivitySortDirection
 const sortColumn = ref<SortColumn>('timestamp')
 const sortDirection = ref<SortDirection>('desc') // Default: newest first
 
@@ -2054,17 +2232,53 @@ const getSessionLabel = (sessionId: string): string => {
   return session?.label || `...${sessionId.slice(-5)}`
 }
 
+/** Spec 124: the Sessions list's own filter. It is in the address, so the
+ * Filters count and "Clear Filters" account for it in that view. */
+/**
+ * Spec 124: a session's "Tool calls" link was followed from the Sessions view.
+ * "Sensitive data" (with its severity) and "View sub-calls" are not in the
+ * address and have no chip in Sessions, so one left from earlier would narrow
+ * that session's calls unseen. Only the link does this, and only for a session
+ * other than the one the calls view already shows: the tabs, Back, a bookmark
+ * and the way back to the same session leave the filters as the user set them.
+ * The click also arms the read of that session's calls (see the route watch).
+ * "The same session" is the one the calls views showed last: a timeline opened
+ * from a call's details has no `session` in its address.
+ */
+/** The details close when the timeline replaces this view, not when it opens in another tab. */
+function onOpenTimelineClick(event: MouseEvent): void {
+  if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) closeDetailDrawer()
+}
+
+function resetUnaddressedCallFilters(session: string): void {
+  callsLinkLoadSeq = activitiesLoadSeq
+  if (session === lastCallsSession) return
+  filterParentId.value = ''
+  filterSensitiveData.value = ''
+  filterSeverity.value = ''
+}
+
+// Read as the panel reads them: the first value of a repeated parameter.
+const sessionsFailedOnly = computed(() => activeView.value === 'sessions' && scopeQuery.state.failed === 'true')
+// One session's timeline is open (the Sessions view with `ws` in the address).
+const timelineOpen = computed(() => activeView.value === 'sessions' && !!scopeQuery.state.ws)
+/** Why the chips of the page filters are marked "not applied" while a timeline is open. */
+const TIMELINE_SCOPE_NOT_APPLIED: Record<string, string> = {
+  profile: 'a timeline shows one whole session',
+  client: 'a timeline shows one whole session',
+  token: 'a timeline shows one whole session',
+}
+
 const hasActiveFilters = computed(() => {
-  return selectedTypes.value.length > 0 || filterServer.value || filterTool.value || filterSession.value || filterStatus.value || filterSensitiveData.value || filterSeverity.value || filterAuthType.value || filterAgentName.value || filterStartDate.value || filterEndDate.value || filterParentId.value
+  return sessionsFailedOnly.value || selectedTypes.value.length > 0 || filterServer.value || filterTool.value || filterSession.value || filterStatus.value || filterSensitiveData.value || filterSeverity.value || filterAuthType.value || filterAgentName.value || filterStartDate.value || filterEndDate.value || filterParentId.value
 })
 
 // --- compact header ---------------------------------------------------------
 
 /**
- * Whether the stat cards + full filter grid are shown. Persisted per browser so
- * an operator who wants the controls open keeps them open, while a first visit
- * lands on the compact strip. localStorage can throw outright (private windows,
- * blocked site data), so every touch is guarded and falls back to collapsed.
+ * Whether the filter popover is open (Spec 134 FR-047). The stored choice of
+ * the inline panel it replaces is kept: it is per browser, and a storage
+ * failure falls back to closed.
  */
 const FILTER_PANEL_STORAGE_KEY = 'mcpproxy.activity.filtersExpanded'
 
@@ -2078,13 +2292,47 @@ const readFilterPanelPref = (): boolean => {
 
 const showFilterPanel = ref(readFilterPanelPref())
 
-watch(showFilterPanel, expanded => {
+/** Written only when the user opens or closes the popover on purpose (toggle,
+ * Done, Escape), never by a light dismissal such as an outside click. */
+function persistFilterPanelPref(expanded: boolean) {
   try {
     window.localStorage.setItem(FILTER_PANEL_STORAGE_KEY, expanded ? 'true' : 'false')
   } catch {
     // Preference is a convenience; never let a storage failure break the page.
   }
-})
+}
+
+const filtersToggleEl = ref<HTMLElement | null>(null)
+const filterPopoverEl = ref<HTMLElement | null>(null)
+const filterStripEl = ref<HTMLElement | null>(null)
+
+function closeFilterPopover(returnFocus = false) {
+  showFilterPanel.value = false
+  persistFilterPanelPref(false)
+  if (returnFocus) void nextTick(() => filtersToggleEl.value?.focus())
+}
+
+// Focus moves into the popover when the user opens it (not when a stored
+// choice reopens it on load), so Tab continues through its controls.
+function toggleFilterPopover() {
+  showFilterPanel.value = !showFilterPanel.value
+  persistFilterPanelPref(showFilterPanel.value)
+  if (showFilterPanel.value) void nextTick(() => filterPopoverEl.value?.focus())
+}
+
+/** Tabbing out of the popover dismisses it (no focus move): it must not stay open over the results focus enters. */
+function onPopoverFocusOut(event: FocusEvent) {
+  const next = event.relatedTarget as Node | null
+  if (next && filterPopoverEl.value && !filterPopoverEl.value.contains(next) && next !== filtersToggleEl.value) {
+    showFilterPanel.value = false
+  }
+}
+
+function onDocumentClick(event: MouseEvent) {
+  if (showFilterPanel.value && filterStripEl.value && !filterStripEl.value.contains(event.target as Node)) {
+    showFilterPanel.value = false
+  }
+}
 
 /** "54 calls · 6 errors · 1 blocked" — zeros omitted. */
 const summaryParts = computed(() => compactSummaryParts(summary.value))
@@ -2167,10 +2415,6 @@ const activeChips = computed(() =>
     endDate: filterEndDate.value,
   })
 )
-
-/** The sub-call chip keeps its own hook — it is the code_execution exit door. */
-const chipTestId = (chip: ActiveFilterChip): string =>
-  chip.kind === 'parent' ? 'activity-parent-filter-chip' : `activity-filter-chip-${chip.kind}`
 
 const clearChip = (chip: ActiveFilterChip) => {
   switch (chip.kind) {
@@ -2496,7 +2740,8 @@ const scopeChipsVisible = computed(() =>
   scopeUnavailableNames.value.length > 0
 )
 const filterBadgeCount = computed(() =>
-  activeChips.value.length + scopeQuery.chips.value.filter(chip => (SCOPE_URL_NAMES as readonly string[]).includes(chip.name)).length
+  activeChips.value.length + scopeQuery.chips.value.filter(chip => (SCOPE_URL_NAMES as readonly string[]).includes(chip.name)).length +
+  (sessionsFailedOnly.value ? 1 : 0)
 )
 
 // Rule-1 ready gate (F2.1/F3.1/F4.1): every loader waits for the startup
@@ -2525,8 +2770,19 @@ async function firstLoad() {
 watch(scopeKey, () => {
   if (!scopeWatchArmed) return
   currentPage.value = 1
-  void loadActivities()
+  loadFromWatch()
 })
+
+// One address change can move a scope filter and a REST filter at once (a
+// session's Tool calls link drops `profile` and sets `type`): the two watches
+// then fire in the same flush, for the same request. The first one reads.
+let watchLoadStarted = false
+function loadFromWatch(): void {
+  if (watchLoadStarted) return
+  watchLoadStarted = true
+  void nextTick(() => { watchLoadStarted = false })
+  void loadActivities()
+}
 
 const hasScopeColumn = computed(() =>
   SCOPE_URL_NAMES.some(name => isScopeParamAvailable(name)) || activities.value.some(hasAttribution)
@@ -2720,7 +2976,11 @@ const clearFilters = () => {
   // `type` is its own explicit override (see toggleTypeFilter) and is cleared
   // here too so "Clear Filters" removes it from the URL as well as the table —
   // `view` is left alone, since clearing filters should not also leave the tab.
-  scopeQuery.set({ type: undefined })
+  // Spec 124: in the Sessions view the list's "Failed only" (with its
+  // "Include blocked") is a filter too. The order (`sort`) is not one.
+  scopeQuery.set(activeView.value === 'sessions'
+    ? { type: undefined, failed: undefined, include_blocked: undefined }
+    : { type: undefined })
 
   // The parent filter is the only one narrowed on the SERVER too, so leaving it
   // needs a refetch — the loaded rows are just this run's sub-calls.
@@ -2842,20 +3102,46 @@ const sortBy = (column: SortColumn) => {
 }
 
 // Get sort indicator for column header
+/** The Sort control: any key, either direction (Spec 134 FR-046). */
+const setSort = (column: ActivitySortColumn, direction: ActivitySortDirection) => {
+  sortColumn.value = column
+  sortDirection.value = direction
+}
+
 const getSortIndicator = (column: SortColumn): string => {
   if (sortColumn.value !== column) return ''
   return sortDirection.value === 'asc' ? '↑' : '↓'
 }
 
 // Select activity for detail view
+let detailOpener: HTMLElement | null = null
+const detailPanelEl = ref<HTMLElement | null>(null)
 const selectActivity = (activity: ActivityRecord) => {
+  // Remember the control that opened the detail, so closing returns focus to it
+  // and, opening, focus enters the panel (the server, session and profile links
+  // now live there, so the keyboard path must reach them).
+  const active = document.activeElement
+  if (active instanceof HTMLElement && active !== document.body) detailOpener = active
   selectedActivity.value = activity
   showDetailDrawer.value = true
+  // The drawer reveals itself with a visibility transition, and a hidden
+  // element cannot take focus: retry until it can.
+  let attempts = 0
+  const focusPanel = () => {
+    const panel = detailPanelEl.value
+    if (!panel || !showDetailDrawer.value) return
+    panel.focus()
+    if (document.activeElement !== panel && ++attempts < 12) setTimeout(focusPanel, 50)
+  }
+  void nextTick(focusPanel)
 }
 
 const closeDetailDrawer = () => {
   showDetailDrawer.value = false
   selectedActivity.value = null
+  const opener = detailOpener
+  detailOpener = null
+  if (opener && opener.isConnected) void nextTick(() => opener.focus())
 }
 
 /**
@@ -2864,6 +3150,20 @@ const closeDetailDrawer = () => {
  * text and offered nothing (F25, #1046). Prefer the work session (Spec 082) and
  * fall back to the transport id, exactly as the filter itself accepts both.
  */
+// Spec 124: a session timeline opened from inside the page (a call's detail,
+// a list row) replaces what had the focus. Focus follows, to its heading. Not
+// on a page load: `ws` already in the address is not a change.
+watch(() => route.query.ws, async (id, before) => {
+  if (!id || before) return
+  await nextTick()
+  await nextTick()
+  document.querySelector<HTMLElement>('[data-test="timeline-heading"]')?.focus()
+})
+
+/** Spec 124: the row's work session, opened at this row. */
+const timelineLinkFor = (activity: ActivityRecord) =>
+  scopeQuery.linkTo('activity', { view: 'sessions', ws: activity.work_session_id ?? '', at: `row:${activity.id}` })
+
 const filterBySession = (activity: ActivityRecord) => {
   const sessionId = activity.work_session_id || activity.session_id
   if (!sessionId) return
@@ -2979,14 +3279,14 @@ const parseResponseData = (response: string | object): unknown => {
 }
 
 // Spec 026: Sensitive data severity helpers
-const getSeverityIcon = (severity?: string): string => {
-  const icons: Record<string, string> = {
-    'critical': '☢️',
-    'high': '⚠️',
-    'medium': '⚡',
-    'low': 'ℹ️'
+const getSeverityIcon = (severity?: string): UiIconName => {
+  const icons: Record<string, UiIconName> = {
+    'critical': 'alertOctagon',
+    'high': 'alert',
+    'medium': 'bolt',
+    'low': 'info'
   }
-  return icons[severity || ''] || '⚠️'
+  return icons[severity || ''] || 'alert'
 }
 
 const getSeverityBadgeClass = (severity?: string): string => {
@@ -3050,7 +3350,7 @@ watch([effectiveTypes, filterServer, filterTool, filterStatus, filterSensitiveDa
 // filter ref changing (a URL edit, or "Clear filters" setting everything in one
 // tick) must refetch, and a callback runs once per flush so it never doubles up.
 watch([effectiveTypes, filterServer, filterTool, filterStatus, filterStartDate, filterEndDate, scopeConflict], () => {
-  void loadActivities()
+  loadFromWatch()
 }, { deep: true })
 
 // Live QA fix (Spec 109-k, FR-080 "router.replace on change"): every filter
@@ -3117,6 +3417,10 @@ const handleKeydown = (event: KeyboardEvent) => {
   // The access explainer opened from the drawer owns Escape while it is open:
   // closing the drawer too would unmount the "Why?" button the dialog returns
   // focus to and drop focus on <body> (Spec 108-j live QA).
+  if (event.key === 'Escape' && showFilterPanel.value && !showDetailDrawer.value && explain.value === null) {
+    closeFilterPopover(true)
+    return
+  }
   if (event.key === 'Escape' && showDetailDrawer.value && explain.value === null) {
     closeDetailDrawer()
   }
@@ -3146,6 +3450,7 @@ onMounted(() => {
   window.addEventListener('mcpproxy:activity-completed', handleActivityCompleted as EventListener)
   window.addEventListener('mcpproxy:activity-policy', handleActivityEvent as EventListener)
   window.addEventListener('keydown', handleKeydown)
+  document.addEventListener('click', onDocumentClick)
 })
 
 onUnmounted(() => {
@@ -3154,5 +3459,6 @@ onUnmounted(() => {
   window.removeEventListener('mcpproxy:activity-completed', handleActivityCompleted as EventListener)
   window.removeEventListener('mcpproxy:activity-policy', handleActivityEvent as EventListener)
   window.removeEventListener('keydown', handleKeydown)
+  document.removeEventListener('click', onDocumentClick)
 })
 </script>

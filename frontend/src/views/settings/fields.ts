@@ -76,6 +76,8 @@ export interface SettingField {
   defaultFor?: (cfg: any, ctx: DefaultContext) => unknown
   // Set for a textarea that edits a []string key (see ListKind).
   listKind?: ListKind
+  // Short label shown beside the field name (e.g. "Experimental").
+  badge?: string
 }
 
 export interface SettingsAccordion {
@@ -186,6 +188,13 @@ export const SECURITY_FIELDS: SettingField[] = [
     key: 'require_mcp_auth',
     label: 'Require API key for MCP clients',
     help: 'When on, AI clients connecting to the /mcp endpoint must send the API key above (as an "Authorization: Bearer <key>" header). Use “Connect a client” to configure this automatically. When off, any local client can connect without a key.',
+    control: 'toggle',
+  },
+  {
+    key: 'mcp_oauth_enabled',
+    badge: 'Experimental',
+    label: 'Browser login for MCP clients',
+    help: 'Lets an MCP client that supports it sign in through your browser: you approve each request on a consent page in this UI, and the approval can be revoked later. Off by default; turning it on or off needs no restart, and existing logins stay listed either way.',
     control: 'toggle',
   },
   {
@@ -350,6 +359,13 @@ export const GENERAL_FIELDS: SettingField[] = [
     },
   },
   { key: 'enable_prompts', label: 'Expose MCP prompts to clients', help: 'Advertises mcpproxy’s built-in guided prompts to connected AI clients: “setup-new-mcp-server” (add a server) and “troubleshoot-mcp-server” (diagnose connection issues).', control: 'toggle' },
+  {
+    key: 'enable_skills',
+    docs: '/features/skills',
+    label: 'Skills over MCP',
+    help: 'Reads the skills that upstream servers publish and offers the approved ones to AI clients (retrieve_skills, load_skill, read_skill_file). Whether a new or changed skill waits for your review depends on the server’s trust mode and the quarantine setting; held skills are listed on the server’s Skills tab. Turn it off to stop reading skills and withdraw the skill tools; a server can opt out on its own with expose_skills: false.',
+    control: 'toggle',
+  },
 ]
 
 // ---- Server edition (multi-user) section ----
@@ -517,7 +533,7 @@ export const ADVANCED_ACCORDIONS: SettingsAccordion[] = [
     id: 'code-execution',
     docs: '/features/code-execution',
     title: 'Code execution',
-    description: 'Limits for the sandboxed JavaScript tool (enable it in Security & Access).',
+    description: 'Limits for the sandboxed JavaScript tool (enable it in Access and keys).',
     fields: [
       { key: 'code_execution_timeout_ms', label: 'Max run time per execution (ms)', control: 'number', min: 1, max: 600000 },
       { key: 'code_execution_max_tool_calls', label: 'Max tool calls per execution', help: '0 = unlimited.', control: 'number', min: 0 },
@@ -532,7 +548,7 @@ export const ADVANCED_ACCORDIONS: SettingsAccordion[] = [
     id: 'docker-isolation',
     docs: '/features/docker-isolation',
     title: 'Docker isolation',
-    description: 'Defaults for containerised stdio servers (turn isolation on in Security & Access). The per-runtime image map and extra docker args are edited in the Raw JSON tab.',
+    description: 'Defaults for containerised stdio servers (turn isolation on in Access and keys). The per-runtime image map and extra docker args are edited in the Edit as JSON section.',
     fields: [
       { key: 'docker_isolation.network_mode', label: 'Container network', help: 'none = no network (most secure), bridge = NAT, host = share host network.', control: 'select', options: ['bridge', 'none', 'host'].map((v) => ({ value: v, label: v })) },
       { key: 'docker_isolation.memory_limit', label: 'Memory limit per container', control: 'text', placeholder: '512m', valueKind: 'bytesize', optional: true },
@@ -545,7 +561,7 @@ export const ADVANCED_ACCORDIONS: SettingsAccordion[] = [
     id: 'sensitive-data',
     docs: '/features/sensitive-data-detection',
     title: 'Secret detection',
-    description: 'Tuning for the secret scanner (turn it on in Security & Access). Per-category toggles and custom patterns are edited in the Raw JSON tab.',
+    description: 'Tuning for the secret scanner (turn it on in Access and keys). Per-category toggles and custom patterns are edited in the Edit as JSON section.',
     fields: [
       { key: 'sensitive_data_detection.scan_requests', label: 'Scan tool arguments', control: 'toggle' },
       { key: 'sensitive_data_detection.scan_responses', label: 'Scan tool responses', control: 'toggle' },
@@ -705,7 +721,7 @@ export function aliasServerEdition(cfg: any): any {
  *
  *  - `working` and `original` BOTH get the resolved defaults, so a field nobody
  *    touched never counts as an unsaved change.
- *  - `raw` is the untouched response. The Raw JSON tab must show server truth,
+ *  - `raw` is the untouched response. The Edit as JSON section must show server truth,
  *    and both helpers above MUTATE their argument, so the clones matter.
  */
 export function hydrateConfigState(

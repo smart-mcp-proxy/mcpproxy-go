@@ -33,7 +33,9 @@ const (
 // This interface is implemented by Runtime to enable event emission from ActivityService.
 type SensitiveDataEventEmitter interface {
 	// EmitSensitiveDataDetected emits an event when sensitive data is detected.
-	EmitSensitiveDataDetected(activityID string, detectionCount int, maxSeverity string, detectionTypes []string, serverName string)
+	// activityType is the type of the scanned row, so subscribers that may not
+	// read rows of that type can be denied the event.
+	EmitSensitiveDataDetected(activityID string, activityType storage.ActivityType, detectionCount int, maxSeverity string, detectionTypes []string, serverName string)
 }
 
 // SessionClientResolver maps an MCP session id to the client that opened it
@@ -421,6 +423,8 @@ func (s *ActivityService) reapWorkSessions() {
 //   - A summary that is missing while its index entries remain is rebuilt
 //     (FR-013).
 //   - Rows written before Spec 124 are indexed and summarised, once.
+//   - Validation refusals counted as policy blocks before v0.76.0 are
+//     corrected, once.
 func (s *ActivityService) prepareWorkSessions(ctx context.Context) {
 	// Only sessions of the previous process: writers are already admitted,
 	// and a session this process opened meanwhile must stay open.
@@ -441,6 +445,14 @@ func (s *ActivityService) prepareWorkSessions(ctx context.Context) {
 	}
 	if _, err := s.storage.BackfillWorkSessions(ctx.Done()); err != nil {
 		s.logger.Warn("Failed to build work-session summaries for existing rows", zap.Error(err))
+	}
+	// Once, after the repair and the backfill so that what they built is
+	// corrected too: summaries written before v0.76.0 counted a validation
+	// refusal (invalid arguments) as a policy block.
+	if n, err := s.storage.CorrectValidationRefusalBlocks(); err != nil {
+		s.logger.Warn("Failed to correct work-session counts of validation refusals", zap.Error(err))
+	} else if n > 0 {
+		s.logger.Info("Corrected work-session counts of validation refusals", zap.Int("rows", n))
 	}
 	// The summaries the repair and the backfill just built belong to the
 	// previous process too, and were not there for the first closing.
@@ -574,6 +586,10 @@ func (s *ActivityService) handleEvent(evt Event) {
 		s.handleConfigChange(evt)
 	case EventTypeActivityPromptGet:
 		s.handlePromptGet(evt)
+	case EventTypeActivityResourceRead:
+		s.handleResourceRead(evt)
+	case EventTypeActivityClientRequest:
+		s.handleClientRequest(evt)
 	// Spec 032: Tool-level quarantine events
 	case EventTypeActivityToolQuarantineChange:
 		s.handleToolQuarantineChange(evt)
@@ -847,7 +863,7 @@ func (s *ActivityService) handleToolCallCompleted(evt Event) {
 			s.workersWG.Add(1)
 			go func() {
 				defer s.workersWG.Done()
-				s.runAsyncDetection(record.ID, arguments, scanText, record.ServerName)
+				s.runAsyncDetection(record, arguments, scanText)
 			}()
 		}
 	}
@@ -1140,7 +1156,7 @@ func (s *ActivityService) handleInternalToolCall(evt Event) {
 			s.workersWG.Add(1)
 			go func() {
 				defer s.workersWG.Done()
-				s.runAsyncDetection(record.ID, arguments, detectionSource, record.ServerName)
+				s.runAsyncDetection(record, arguments, detectionSource)
 			}()
 		}
 	}
@@ -1230,7 +1246,7 @@ func (s *ActivityService) handlePromptGet(evt Event) {
 		s.workersWG.Add(1)
 		go func() {
 			defer s.workersWG.Done()
-			s.runAsyncDetection(record.ID, arguments, detectionSource, record.ServerName)
+			s.runAsyncDetection(record, arguments, detectionSource)
 		}()
 	}
 }
@@ -1411,10 +1427,11 @@ func getSlicePayload(payload map[string]any, key string) []string {
 // runAsyncDetection performs sensitive data detection asynchronously (Spec 026).
 // It scans tool call arguments and responses for sensitive data, then updates
 // the activity record metadata with the detection results and emits an event.
-func (s *ActivityService) runAsyncDetection(recordID string, arguments map[string]interface{}, response, serverName string) {
+func (s *ActivityService) runAsyncDetection(record *storage.ActivityRecord, arguments map[string]interface{}, response string) {
 	if s.detector == nil {
 		return
 	}
+	recordID := record.ID
 
 	// Convert arguments to JSON string for scanning
 	var argsStr string
@@ -1460,10 +1477,11 @@ func (s *ActivityService) runAsyncDetection(recordID string, arguments map[strin
 
 			s.eventEmitter.EmitSensitiveDataDetected(
 				recordID,
+				record.Type,
 				len(result.Detections),
 				maxSeverity,
 				detectionTypes,
-				serverName,
+				record.ServerName,
 			)
 		}
 	} else {

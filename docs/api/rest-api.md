@@ -329,12 +329,12 @@ mask string.
 # Rotate a Bearer token without touching anything else on the server
 curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   -d '{"headers":{"Authorization":"Bearer new-token"}}' \
-  http://127.0.0.1:8080/api/v1/servers/synapbus
+  http://127.0.0.1:8080/api/v1/servers/my-server
 
 # Remove a stale header (the JSON null is the delete signal)
 curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   -d '{"headers":{"X-Stale":null}}' \
-  http://127.0.0.1:8080/api/v1/servers/synapbus
+  http://127.0.0.1:8080/api/v1/servers/my-server
 
 # Upsert one env var and delete another in a single round-trip
 curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
@@ -366,7 +366,7 @@ it in the keyring under `secret_name`, and rewrites the config field with
 {
   "scope": "header",
   "key": "Authorization",
-  "secret_name": "synapbus-auth"
+  "secret_name": "my-server-auth"
 }
 ```
 
@@ -382,8 +382,8 @@ it in the keyring under `secret_name`, and rewrites the config field with
 {
   "success": true,
   "data": {
-    "message": "header \"Authorization\" on \"synapbus\" now references keyring secret \"synapbus-auth\"",
-    "reference": "${keyring:synapbus-auth}"
+    "message": "header \"Authorization\" on \"my-server\" now references keyring secret \"my-server-auth\"",
+    "reference": "${keyring:my-server-auth}"
   }
 }
 ```
@@ -833,10 +833,35 @@ receive each approved tool's current schema-hash pin in `hash`
 (`sha256/v{N}:{hex}`) — the authoring surface for `POST /api/v1/preflight`
 pins. Agent tokens never receive hashes.
 
+**Tool listing fields (administrators only).** Newer MCP servers list tools
+with fields beyond `annotations`: a top-level `title`, `icons`, `_meta`,
+`defer_loading` and `execution.taskSupport`. mcpproxy captures them at
+discovery, validates and caps them, and shows them to administrators on both
+tool listings. Agent tokens do not receive any of these fields yet. Each field
+is omitted when the upstream does not set it.
+
+| Field | Meaning |
+|-------|---------|
+| `icons` | Up to 8 validated icons (`src`, `mime_type`, `sizes`, `theme`). A `src` is an `https` URL (at most 2048 bytes, no user info, the host an ASCII name (an IDN in punycode) or a bracketed IPv6 address, only URI characters, so non-ASCII must be percent-encoded) or an image `data:` URI (`png`, `jpeg`, `gif`, `webp`, `svg+xml`, at most 32 KiB, valid base64). mcpproxy never fetches an icon. |
+| `icons_dropped` | `{count, items[{index, reason}]}` for icons that failed a check, with at most 8 items. The reason is `scheme`, `too_long`, `bad_data_uri`, `mime`, `mime_mismatch`, `sizes`, `theme`, `count`, `tool_budget` (more than 64 KiB of icons on one tool) or `server_budget`. A dropped `src` is never stored. |
+| `meta` | The upstream `_meta` object without `progressToken`. |
+| `meta_dropped` | `too_large` (over 16 KiB) or `server_budget`. One server's icons and `_meta` together are capped at 2 MiB per discovery. The first tool over the cap, and every tool after it, loses both. |
+| `defer_loading` | The upstream's `defer_loading` hint. |
+| `task_support` | `forbidden`, `optional`, `required`, or `unknown` for any other value. mcpproxy does not support tasks yet, so it never forwards the value. |
+| `pending_title` | The captured top-level `title`. It is upstream text that no review has approved yet. |
+| `title_invalid`, `annotations_title_invalid` | `{reason, preview}` for a title that failed validation. The reason is `too_long` (over 256 characters), `control_char` or `bidi_control`. The preview has at most 64 characters, with control characters written as `\u{XXXX}`. The raw value is not kept. |
+
+A title is trimmed of leading and trailing spaces. A title that is empty, or
+equal to the tool's name, counts as absent. The same rule now applies to
+`annotations.title`: an invalid one (too long, or containing a control, line
+break or bidirectional character) is no longer passed on anywhere, and is shown
+to administrators only as `annotations_title_invalid`. None of these fields
+changes a tool's approval hash, so upgrading holds no tool for review.
+
 #### GET /api/v1/servers/{name}/tools
 
 List tools for a specific server. Carries the same operator-tier `hash` pin
-field as the global listing.
+field and administrator-only tool listing fields as the global listing.
 
 #### POST /api/v1/preflight
 
@@ -1304,6 +1329,8 @@ another port. Consumers that need the stronger claim must check
 `endpoint_match == "this"`; a UI showing a bare "Connected" on
 `endpoint_match == "other"` is reporting someone else's link as its own.
 
+The name `localhost` is treated as the loopback address for this comparison: an entry written as `http://localhost:8080/mcp` is `"this"` on an instance listening on `127.0.0.1:8080` (or `[::1]:8080`). Scheme, port and path must still be equal. Two different loopback addresses (`127.0.0.1` and `127.0.0.2`, or `127.0.0.1` and `[::1]`) are not the same endpoint. An entry that matches exactly always wins over one that matches through the alias, wherever it stands in the file. The alias decides which entry MCPProxy treats as its own when none matches exactly: this status and the `server_name` it returns (which the Web UI passes to Disconnect), and the entry whose credential is read when client credentials are reconciled. Disconnect itself removes by name, and Connect writes the requested name, adopting a differently named entry only on an exact address match.
+
 #### GET /api/v1/connect/{client}
 
 On-demand single-client status. Reads the one client's config **at request
@@ -1379,6 +1406,15 @@ profile; `409 binding_bypassable_without_auth` (`bindings`, `fixes`) when the
 binding would be bypassable while `require_mcp_auth` is off; `409` with
 `conflicting_token` when `client-<id>` is held by a regular agent token.
 
+**Browser login (Spec 132).** The body also accepts `auth`: `"key"` (default) or
+`"oauth"`. `"oauth"` writes only the client's sign-in address
+(`http://127.0.0.1:8080/mcp/oauth/<client>`), no header and no credential, and never calls the
+credential store; the result carries `auth: "oauth"` and an `auth_note` saying the client's
+existing API key is not revoked. Refused with `400` and nothing written while `mcp_oauth_enabled`
+is off, for a client without `supports_browser_login`, in the server edition, with an unknown
+value, and together with `keyless`, `profile` or `mode`. See
+[Browser Login for MCP Clients](../features/client-oauth-login.md#connecting-a-client-to-browser-login).
+
 #### PUT /api/v1/clients/{client}/binding
 
 Reassigns a client's profile and/or mode (personal edition, administrator
@@ -1410,6 +1446,13 @@ an overwrite of a same-named entry. Reads the config on demand to classify creat
 so on macOS this may raise an App-Data prompt; a denial returns `403` +
 remediation. Optional `?server_name=` mirrors the name a subsequent connect
 would use.
+
+`?auth=oauth` previews the browser-login entry (Spec 132): `auth: "oauth"`, no `credential`,
+`auth_note`, and `browser_login_available`; the same refusals as the write answer `400`. The
+`precondition_token` binds the choice. `GET /api/v1/connect` and `GET /api/v1/connect/{client}`
+carry `supports_browser_login` and `browser_login_available` (the client passed a real-client
+check and the feature is available: on, personal edition, loopback or wildcard listener); the per-client read adds
+`auth: "oauth"` when the entry holds the sign-in address. All three are omitted when false.
 
 Spec 091 adds three response fields:
 
@@ -1446,8 +1489,44 @@ component and cannot escape the config dir (defense against path injection).
 Safety semantics:
 
 - Undo **refuses with `409 Conflict`** when the config changed since the
-  connect (it verifies the current file is byte-identical to what that connect
-  wrote) — it never clobbers later edits. Fall back to
+  connect (a browser-login connect records the SHA-256 of the file it wrote in a
+  small sidecar `<config>.undo.<timestamp>`, or `<config>.undo.new.<random>` when
+  it created the file, beside the backup. Two browser-login connects that race
+  to create the same file each keep their own record and the file is untouched
+  if it matches either, never otherwise: connect takes no lock across read,
+  backup and write, so a racing pair is resolved fail-closed, not serialised; the file counts as untouched only if its
+  digest still equals it, and the sidecar is removed when the undo succeeds or
+  the entry is disconnected) — it never clobbers later edits. A record that is
+  malformed, unreadable or bound to another client, entry or backup is also a
+  conflict. A browser-login connect stages its record, marks the config's undo state
+  pending, writes the config, then commits a new generation, publishes the record
+  and retires the older records of that entry. The state lives in
+  `<config>.undo.state` (`current` generation id, `pending` flag); a created-file
+  record authorises an Undo only while the state is readable, not pending and
+  names the generation the record carries (and is strictly well formed), so a
+  record that outlives its retirement, or a crash mid-write, can never authorise
+  a replaced file (Undo answers conflict). Every writer of one config (connect,
+  disconnect and undo; each OpenCode candidate file under its own lock) holds a
+  process-wide mutex keyed by the symlink-resolved path and, on Unix, an
+  exclusive advisory lock on the config's directory (no file is created; a
+  writer waits at most about 10 seconds and then fails with nothing written), so
+  no two writers interleave their state steps. On Windows only the in-process
+  mutex applies. A pending state carries its writer's owner token as defence in
+  depth: a commit or rollback that finds another owner changes nothing (a writer
+  that already wrote the config then leaves the state pending), and a pending
+  state found at the start of a write is a crashed writer's and is taken over.
+  The state is parsed strictly (exact fields and types, a single JSON value). The
+  state and record files are fsynced before their rename and the directory after
+  it. A failure before the write restores the previous state
+  exactly. An API-key connect, a disconnect or an undo moves the state along only
+  if the file already exists; an install that never used browser login gets no
+  new file. A problem after a successful write is reported as `cleanup_error`; a
+  post-write verification error names the backup and the record note. A connect that cannot list the config's directory (a browser-login connect refuses before writing
+  anything; an API-key connect proceeds as before) or an Undo that cannot (it answers conflict)
+  fails closed; a disconnect reports `cleanup_error` and still succeeds. A backup name that
+  already has another entry's or client's record is skipped, like a name that exists.
+  An API-key connect writes no sidecar and, like a backup that has
+  none, is checked by replaying the key-path write, exactly as before. Fall back to
   `DELETE /connect/{client}` for a surgical entry removal.
 - A vanished backup returns `404`; a `backup_name` that is a path (contains a
   directory separator) or does not match `<config>.bak.*` for that client
@@ -1606,7 +1685,7 @@ binding_bypassable_without_auth` (personal edition) and writes nothing.
 `{profiles: ProfileView[], anonymous_profile?}`. A `ProfileView` has the config
 fields as stored (`name`, `title`, `description`, `servers`, `max_tier`,
 `unannotated`, `tools {allow, deny, classify}`, `code_execution`,
-`management_tools`, `switchable_to`), the derived `effective_servers`,
+`management_tools`, `switchable_to`, `tool_response_limit`), the derived `effective_servers`,
 `effective_unannotated`, `effective_code_execution`, `is_legacy`,
 `tool_counts {read, write, destructive, unannotated_hidden}` (visible tools by
 the tier the profile gives them), the deprecated v2 `tool_count`, `calls_24h`,
@@ -1686,6 +1765,52 @@ target, label}`. The chain is the one every discovery and dispatch path walks, s
 profile, anonymous is required`, `400 use client=<id> for a client credential`
 (a `client-` token name), `400 access/explain covers upstream tools (server:tool)
 only`, `404` for an unknown client, token or profile.
+
+### Browser login for MCP clients (personal edition, opt-in)
+
+Off by default (`mcp_oauth_enabled`). With it off and never used none of this
+exists and every payload is unchanged. All routes are administrator-only (an
+agent token or a client credential gets `403`); with the feature off the
+sign-in request routes answer `404` with `code: feature_disabled`. Full
+reference: the Spec 132 contracts.
+
+- `GET /api/v1/oauth/authorizations`, `GET /api/v1/oauth/authorizations/{id}`:
+  pending sign-in requests and the data the consent view needs. One uniform `404`
+  for an unknown, expired, decided or cancelled id. On the generic address the view
+  may carry `suggested_client` (`{id, matched}`, `matched` is `id`, `display_name` or
+  `known_name`): present only when the sanitised reported name (trimmed, any case; a
+  trailing parenthesised suffix is also tried without it) equals exactly one existing
+  client's id, display name or known client name, absent otherwise and never on a
+  per-client address. It is advice for the page, computed on read and never stored: preview
+  without a `client` answers `200 {"complete": false}` (no `access`, no `guard`) and
+  approve without one answers `422 client_required`. `previous_login` is
+  `{grant_id, client_id, approved_at}`: `client_id` is the client that owns that
+  login (the newest live login of this registration overall). `previous_logins` lists
+  the newest live login of this registration under each client, so the page can offer
+  replacement for whichever client is selected on the generic address. Names a client
+  reports are stripped of Unicode format characters (bidi controls, zero-width
+  characters) at registration and in a new client's display name. Preview and approve refuse (`422`, field `replace_grant`) a `replace_grant`
+  that is a live login of this registration owned by another client than the one
+  chosen; the page offers replacement only for the owning client.
+- `POST /api/v1/oauth/authorizations/{id}/preview`: read-only verdict for a
+  proposed client, profile and mode. `POST .../approve` and `POST .../deny` answer
+  `{redirect_url}`; approve refuses with `409 already_decided`, `409 binding_changed`,
+  `409 binding_bypassable_without_auth`, `422 client_required`, `profile_required`, `client_fixed`,
+  `identity_exists`, `reserved_identity` and `404 profile_not_found`.
+- `GET /api/v1/clients` and `GET /api/v1/clients/{client}` gain `credentials[]`
+  (the API key and each browser login: `kind`, `prefix`, `grant_id`, `state`,
+  times, `reported_name`, `redirect_host`, `observed_name`, `name_mismatch`) and
+  `browser_login_disabled` once browser login was used. Both reads are
+  administrator-only (an agent token or client credential gets `403`), so the
+  reported names and redirect hosts never reach a scoped caller. The strings a
+  client reported are untrusted text: render them as text.
+- `DELETE /api/v1/clients/{client}/logins/{grant_id}` revokes one login (also
+  while the feature is off after use); `DELETE /api/v1/clients/{client}/api-key`
+  revokes the API key alone.
+
+The public OAuth endpoints (`/oauth/register`, `/oauth/authorize`,
+`/oauth/token`, `/.well-known/oauth-*`, `/mcp/oauth[/<client>]`) are loopback-only
+and are not part of the `/api/v1` API.
 
 ### Tokens
 
@@ -1841,7 +1966,8 @@ read door uses):
 | `active_profile.changed` | **Yes**, but the slug is rendered per subscriber exactly as `GET /api/v1/profiles/active` answers it: `""` unless the profile is one the caller may select (a pinned token: its own pin; an unpinned scoped token: a profile its `allowed_servers` reaches). |
 | `config.reloaded`, `config.saved`, `secrets.changed` | **No.** They announce mutations of the admin config document, which `GET /api/v1/config` already answers `403` for this caller. |
 | `profiles.changed`, `client.binding_changed`, `credentials.changed` | **No.** They name profiles, clients and bindings a scoped caller may not reach. `profiles.changed {name, change: create|update|delete|anonymous, previous_name?}` is an invalidation, not a log: refetch `GET /api/v1/profiles`. One event per changed profile, published after the new configuration is live, for service writes and hand edits alike. |
-| Everything else (`activity.system.*`, `sensitive_data.detected`, `security.scanner_changed`, …) | **Yes**, unchanged: no server identity to scope. |
+| `sensitive_data.detected` (`{server_name, activity_id, activity_type, detection_count, max_severity, detection_types}`) | **Only** when the server is in scope **and** the scanned row is one the caller may read. A detection on an administrator-only row (`skill_access`, `client_request`, `skill_quarantine_change`) or one whose `activity_type` is missing is dropped, so the event never names a row the activity endpoints hide. |
+| Everything else (`activity.system.*`, `security.scanner_changed`, …) | **Yes**, unchanged: no server identity to scope. |
 
 ## Error Responses
 

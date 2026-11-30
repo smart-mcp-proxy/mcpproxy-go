@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientrelay"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics"
@@ -61,8 +62,14 @@ type Client struct {
 	// instance the manager no longer serves back online. Spec 116 PR4
 	// extends this to a byte-level retirement barrier (dial gate).
 	unregistered atomic.Bool
-	logger       *zap.Logger
-	StateManager *types.StateManager // Public field for callback access
+	// disconnecting is set, under epochMu, while Disconnect closes the
+	// transport of the current connection. A call or probe that fails
+	// because of that close records no error: the core closed it on purpose,
+	// and an error recorded from Ready would be a "connection lost" row in
+	// the activity log (Spec 124; QA of v0.76.0-rc.2, review round 6).
+	disconnecting atomic.Bool
+	logger        *zap.Logger
+	StateManager  *types.StateManager // Public field for callback access
 
 	// Configuration for creating fresh connections
 	logConfig *config.LogConfig
@@ -143,7 +150,12 @@ type Client struct {
 	toolDiscoveryCallback func(ctx context.Context, serverName string) error
 
 	// Prompts-changed callback for notifications/prompts/list_changed handling (F13)
-	promptsChangedCallback func(serverName string)
+	promptsChangedCallback       func(serverName string)
+	sessionReinitializedCallback func(serverName string)
+	// skillsAnnouncedHook is read without mc.mu: the core client runs it
+	// inside Connect with its own mutex held, and Disconnect takes mc.mu
+	// before the core mutex, so taking mc.mu there would invert the order.
+	skillsAnnouncedHook atomic.Pointer[func(serverName string) error]
 
 	// consecutiveHealthFailures counts back-to-back transient health-check
 	// failures. The state-machine only flips to Error once it reaches
@@ -507,6 +519,17 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 		callback(serverName)
 	})
 
+	coreClient.SetOnSkillsAnnouncedHook(mc.runSkillsAnnouncedHook)
+
+	coreClient.SetOnSessionReinitializedCallback(func(serverName string) {
+		mc.mu.RLock()
+		callback := mc.sessionReinitializedCallback
+		mc.mu.RUnlock()
+		if callback != nil {
+			callback(serverName)
+		}
+	})
+
 	return mc, nil
 }
 
@@ -847,6 +870,11 @@ func (mc *Client) Disconnect() error {
 	// Stop background monitoring
 	mc.stopBackgroundMonitoring()
 
+	mc.epochMu.Lock()
+	mc.disconnecting.Store(true)
+	mc.epochMu.Unlock()
+	defer mc.disconnecting.Store(false)
+
 	// Disconnect core client. Nil only for hand-constructed test clients —
 	// the same fallback contract as toolInvoker/healthProbe.
 	if mc.coreClient != nil {
@@ -865,8 +893,12 @@ func (mc *Client) Disconnect() error {
 	mc.connectionEpoch.Store(nextConnectionEpoch())
 	mc.epochMu.Unlock()
 
-	// Reset state
-	mc.StateManager.Reset()
+	// Reset state. Disconnect is the core closing the connection on purpose
+	// (quarantine, disable, removal, a replaced client, shutdown, logout), so
+	// the transition says so and the activity log does not record a lost
+	// connection (Spec 124; QA of v0.76.0-rc.2). The reconnect paths after a
+	// failure reset through teardownForReconnect, not here.
+	mc.StateManager.ResetOnRequest()
 
 	mc.listToolsMu.Lock()
 	listToolsInProgress := mc.listToolsInProgress
@@ -1032,6 +1064,7 @@ func (mc *Client) SetConfig(config *config.ServerConfig) {
 func (mc *Client) applyConfigSideEffects(config *config.ServerConfig) {
 	if mc.coreClient != nil && config != nil {
 		mc.coreClient.SetExposePrompts(config.ExposePrompts)
+		mc.coreClient.SetExposeResources(config.ExposeResources)
 		mc.coreClient.SetExposeSkills(config.ExposeSkills)
 	}
 	mc.warnForwardHeaders()
@@ -1210,6 +1243,44 @@ func (mc *Client) SetPromptsChangedCallback(callback func(serverName string)) {
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
 	mc.promptsChangedCallback = callback
+}
+
+// SetSessionReinitializedCallback sets the callback invoked after an in-place
+// session re-initialize succeeded (Spec 139).
+func (mc *Client) SetSessionReinitializedCallback(callback func(serverName string)) {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	mc.sessionReinitializedCallback = callback
+}
+
+// runSkillsAnnouncedHook is what the core client calls on a handshake that
+// announces skills. It must never take mc.mu (see skillsAnnouncedHook).
+func (mc *Client) runSkillsAnnouncedHook(serverName string) error {
+	hook := mc.skillsAnnouncedHook.Load()
+	if hook == nil || *hook == nil {
+		return nil
+	}
+	return (*hook)(serverName)
+}
+
+// SetSkillsAnnouncedHook sets the hook run synchronously on every handshake
+// that announces the skills extension (Spec 139 FR-017). It must not call
+// back into this client.
+func (mc *Client) SetSkillsAnnouncedHook(hook func(serverName string) error) {
+	mc.skillsAnnouncedHook.Store(&hook)
+}
+
+// SetClientRequestObserver installs the sink every request this upstream sends
+// to a client (elicitation, sampling, roots) is reported to. The core client
+// is created once, so this covers every reconnect.
+func (mc *Client) SetClientRequestObserver(fn func(clientrelay.Event)) {
+	mc.coreClient.SetClientRequestObserver(fn)
+}
+
+// NotifyClientRootsChanged forwards a client's roots change to this upstream
+// when that client is the last one that called it (#1966).
+func (mc *Client) NotifyClientRootsChanged(sessionID string) {
+	mc.coreClient.NotifyClientRootsChanged(sessionID)
 }
 
 // ListToolsEvent reports one step of ListTools coalescing to a test observer:
@@ -1725,7 +1796,7 @@ func (mc *Client) setErrorIfCurrentConnection(err error, epoch int64) bool {
 	// A retired instance's failure says nothing about the server (Spec 116
 	// PR4, FR-026; review round 2): retirement kills its transport under any
 	// request in flight, and the epoch does not move until a teardown runs.
-	if mc.retired.Load() || !mc.IsConnected() || mc.connectionEpoch.Load() != epoch {
+	if mc.retired.Load() || mc.disconnecting.Load() || !mc.IsConnected() || mc.connectionEpoch.Load() != epoch {
 		return false
 	}
 	if mc.isRemoteNetworkFailure(err) {
@@ -1893,7 +1964,7 @@ func (mc *Client) probeAfterAmbiguousCallError(cause error) {
 		defer mc.epochMu.Unlock()
 		// A retirement while the probe was in flight (Spec 116 PR4,
 		// FR-026; review round 2) closed its transport: no verdict.
-		if mc.retired.Load() || !mc.IsConnected() || mc.connectionEpoch.Load() != epoch {
+		if mc.retired.Load() || mc.disconnecting.Load() || !mc.IsConnected() || mc.connectionEpoch.Load() != epoch {
 			mc.logger.Debug("Liveness probe after canceled tool call failed, but the connection it observed is gone; skipping",
 				zap.String("server", mc.GetConfig().Name),
 				zap.Error(err))

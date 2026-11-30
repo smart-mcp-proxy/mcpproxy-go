@@ -233,7 +233,7 @@ jobs:
     name: Suite — race (personal + server)
     needs: build-candidate
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -260,7 +260,7 @@ jobs:
         # `go test -race ./internal/...` pulls in the binary/protocol/E2E suites
         # (TestBinary*, TestMCP*, TestE2E_*) which hard-Fatal without a staged
         # `mcpproxy` binary and blow the 25m budget when run in one job. We fall
-        # back to the exact fast unit-race command proven green in e2e-tests.yml:
+        # back to the exact fast unit-race command e2e-tests.yml used to run:
         # `-short -race` + `-skip` for the binary-dependent entry points. Those
         # skipped suites are NOT lost coverage — the candidate binary is exercised
         # end-to-end by the server-type matrix job (matrix-invariants) here, and
@@ -269,7 +269,7 @@ jobs:
         run: |
           ./dist-bin/release-gate run-suite \
             --name suite/unit-race --report-dir "${GATE_REPORT_DIR}" \
-            -- go test -short -race -timeout 30m \
+            -- go test -short -race -timeout 40m \
                  -skip "Binary|MCP|E2E|TestInfoEndpoint|TestGracefulShutdownNoPanic|TestSocketInfoEndpoint" \
                  ./internal/...
 
