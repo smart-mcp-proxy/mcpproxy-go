@@ -70,7 +70,8 @@
         <p v-else class="text-base-content/60 text-xs" data-test="server-oauth-hint">
           Leave a field empty for discovery and dynamic client registration to fill it in; clear every field
           to remove the settings. Changing anything but the two switches signs this server out: its stored
-          tokens and registered client are cleared, and you sign in again.
+          tokens and registered client are cleared, and you sign in again. Replacing the secret with a
+          reference that resolves to the same value keeps the sign-in.
         </p>
         <div class="flex gap-2">
           <button type="submit" class="btn btn-primary btn-sm" :disabled="saving" data-test="server-oauth-save">Save</button>
@@ -162,8 +163,10 @@ const oauth = computed(() => props.server.oauth)
 // marked autodiscovery only reports OAuth found at runtime.
 const configured = computed(() => !!oauth.value && !oauth.value.autodiscovery)
 
-// A literal secret (shown masked) can move to the keyring; a ${type:name}
-// reference, as the Go secret parser matches it, already lives elsewhere.
+// The read path shows a whole ${keyring:…} or ${env:…} reference as itself and
+// masks everything else, so anything else is offered for conversion. A masked
+// ${file:…} reference is offered too, and the server refuses it with a clear
+// error.
 const secretIsLiteral = computed(() => {
   const v = oauth.value?.client_secret
   return !!v && !/\$\{[^:}]+:[^}]+\}/.test(v)

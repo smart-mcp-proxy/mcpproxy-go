@@ -3272,6 +3272,10 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// errOAuthSecretChanged refuses a config-to-secret whose OAuth client secret
+// changed between the read and the commit.
+var errOAuthSecretChanged = errors.New("oauth client secret changed concurrently")
+
 // handleConvertConfigToSecret moves a literal header / env value, or the
 // OAuth client secret, out of `mcp_config.json` and into the OS keyring,
 // atomically. The client never needs to see the real value — useful when the
@@ -3298,6 +3302,7 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} map[string]interface{} "Secret stored, config updated with reference"
 // @Failure 400 {object} contracts.ErrorResponse "Bad scope/key/secret_name, or value is already a reference / empty"
 // @Failure 404 {object} contracts.ErrorResponse "Server or key not found"
+// @Failure 409 {object} contracts.ErrorResponse "The OAuth client secret changed while it was being stored"
 // @Failure 500 {object} contracts.ErrorResponse "Secret resolver or config update failed"
 // @Failure 403 {object} contracts.ErrorResponse "Forbidden (agent tokens cannot mutate servers)"
 // @Router /api/v1/servers/{id}/config-to-secret [post]
@@ -3443,10 +3448,20 @@ func (s *Server) handleConvertConfigToSecret(w http.ResponseWriter, r *http.Requ
 		// Spec 116: merged inside the config commit, on the live entry, so a
 		// concurrent edit of another header or env key is not reverted.
 		updateErr = patcher.PatchServer(ctx, serverName, func(cur *config.ServerConfig) (*config.ServerConfig, error) {
+			// The keyring now holds the secret read before the commit; if the
+			// live block changed since, referencing it would replace a newer
+			// secret (or answer for a block that is gone).
+			if req.Scope == "oauth" && (cur.OAuth == nil || cur.OAuth.ClientSecret != value) {
+				return nil, errOAuthSecretChanged
+			}
 			return buildUpdates(cur), nil
 		})
 	} else {
 		updateErr = s.controller.UpdateServer(ctx, serverName, buildUpdates(sc))
+	}
+	if errors.Is(updateErr, errOAuthSecretChanged) {
+		s.writeError(w, r, http.StatusConflict, fmt.Sprintf("the OAuth client secret of %q changed while it was being stored; nothing was changed in the config, and keyring secret %q is not referenced", serverName, req.SecretName))
+		return
 	}
 	if err := updateErr; err != nil {
 		s.logger.Errorw("config-to-secret: keyring write succeeded but config update failed; secret is stored but not referenced",

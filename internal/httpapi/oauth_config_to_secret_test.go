@@ -104,3 +104,42 @@ func TestHandleConvertConfigToSecret_OAuthValidation(t *testing.T) {
 		})
 	}
 }
+
+// racingPatchController applies the patch to an entry whose secret changed
+// after the handler read it.
+type racingPatchController struct {
+	*keyringPatchController
+	patched bool
+}
+
+func (c *racingPatchController) PatchServer(_ context.Context, _ string, resolve func(cur *config.ServerConfig) (*config.ServerConfig, error)) error {
+	cur := config.CopyServerConfig(c.existingServer)
+	cur.OAuth.ClientSecret = "rotated-meanwhile"
+	if _, err := resolve(cur); err != nil {
+		return err
+	}
+	c.patched = true
+	return nil
+}
+
+func TestHandleConvertConfigToSecret_OAuthSecretChangedMeanwhile(t *testing.T) {
+	resolver := secret.NewTestWildcardResolver()
+	resolver.RegisterProvider(secret.SecretTypeKeyring, memoryKeyring{})
+	ctrl := &racingPatchController{keyringPatchController: &keyringPatchController{
+		mockPatchServerController: &mockPatchServerController{apiKey: "test-key", existingServer: &config.ServerConfig{
+			Name: "synapbus", URL: "https://mcp.example.com/mcp", Protocol: "http", Enabled: true,
+			OAuth: &config.OAuthConfig{ClientID: "client", ClientSecret: "s3cret"},
+		}},
+		resolver: resolver,
+	}}
+	srv := NewServer(ctrl, zap.NewNop().Sugar(), nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/servers/synapbus/config-to-secret",
+		bytes.NewReader([]byte(`{"scope": "oauth", "key": "client_secret", "secret_name": "n"}`)))
+	req.Header.Set("X-API-Key", "test-key")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.False(t, ctrl.patched)
+	assert.NotContains(t, w.Body.String(), "s3cret")
+}
