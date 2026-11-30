@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
@@ -50,4 +51,47 @@ func TestGetAllServers_ReportsOAuthRegistrationWithoutSecrets(t *testing.T) {
 	for _, secret := range []string{"access-token-value", "refresh-token-value", "dcr-client-secret-value"} {
 		assert.NotContains(t, string(raw), secret)
 	}
+}
+
+// oauthView returns the oauth object GetAllServers reports for sc after the
+// given record is stored.
+func oauthView(t *testing.T, sc *config.ServerConfig, rec *storage.OAuthTokenRecord) map[string]interface{} {
+	t.Helper()
+	rt, _ := newSpec116Runtime(t, nil, sc)
+	rec.ServerName, rec.DisplayName = oauth.GenerateServerKey(sc.Name, sc.URL), sc.Name
+	require.NoError(t, rt.storageManager.GetBoltDB().SaveOAuthToken(rec))
+	rt.Supervisor().StateView().UpdateServer(sc.Name, func(st *stateview.ServerStatus) {
+		st.Name = sc.Name
+		st.Config = rt.ConfigSnapshot().GetServer(sc.Name)
+	})
+	rows, err := rt.GetAllServers()
+	require.NoError(t, err)
+	for _, row := range rows {
+		if row["name"] == sc.Name {
+			o, _ := row["oauth"].(map[string]interface{})
+			return o
+		}
+	}
+	t.Fatalf("server %s not listed: %v", sc.Name, rows)
+	return nil
+}
+
+// A registration left by a sign-in that never finished is reported, so it can
+// be forgotten; a client configured in the oauth block is not a registration.
+func TestGetAllServers_OAuthRegistrationCases(t *testing.T) {
+	dcrOnly := oauthView(t, oauthHTTP("o", "read"), &storage.OAuthTokenRecord{
+		ClientID: "dcr-client-id", ClientSecret: "dcr-client-secret-value", RedirectURI: "http://127.0.0.1:43123/oauth/callback",
+	})
+	require.NotNil(t, dcrOnly)
+	assert.Equal(t, "dcr-client-id", dcrOnly["registered_client_id"])
+	assert.NotContains(t, dcrOnly, "has_refresh_token")
+
+	sc := oauthHTTP("s", "read")
+	sc.OAuth.ClientID = "${env:OAUTHVIEW_TEST_CLIENT_ID}"
+	t.Setenv("OAUTHVIEW_TEST_CLIENT_ID", "static-client")
+	static := oauthView(t, sc, &storage.OAuthTokenRecord{
+		AccessToken: "access-token-value", TokenType: "Bearer", ExpiresAt: time.Now().Add(time.Hour), ClientID: "static-client",
+	})
+	require.NotNil(t, static)
+	assert.NotContains(t, static, "registered_client_id", "a configured client is not a registration, even through a reference")
 }

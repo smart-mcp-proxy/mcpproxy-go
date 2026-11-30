@@ -244,12 +244,13 @@ const stateRows = computed(() => {
   }
   add('Registered client ID', o.registered_client_id)
   add('Registered redirect URI', o.registered_redirect_uri)
+  // As discovered; an endpoint override in the settings above wins at sign-in.
   const d = o.discovery
   add('Issuer', d?.issuer)
-  add('Authorization endpoint', d?.authorization_endpoint)
-  add('Token endpoint', d?.token_endpoint)
-  add('Registration endpoint', d?.registration_endpoint)
-  add('Metadata URL', d?.metadata_url)
+  add('Discovered authorization endpoint', d?.authorization_endpoint)
+  add('Discovered token endpoint', d?.token_endpoint)
+  add('Discovered registration endpoint', d?.registration_endpoint)
+  add('Discovered metadata URL', d?.metadata_url)
   return out
 })
 

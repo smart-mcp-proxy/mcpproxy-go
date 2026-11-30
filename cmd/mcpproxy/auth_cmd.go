@@ -576,10 +576,14 @@ func displayAuthStatusPretty(servers []map[string]interface{}) error {
 				fmt.Printf("  Registered Client ID: %s\n", id)
 			}
 			if d, ok := oauth["discovery"].(map[string]interface{}); ok {
-				for _, f := range [][2]string{{"Issuer", "issuer"}, {"Authorization Endpoint", "authorization_endpoint"}, {"Token Endpoint", "token_endpoint"}} {
-					if v, _ := d[f[1]].(string); v != "" {
-						fmt.Printf("  %s: %s\n", f[0], v)
-					}
+				if v, _ := d["issuer"].(string); v != "" {
+					fmt.Printf("  Issuer: %s\n", v)
+				}
+				if v, _ := d["authorization_endpoint"].(string); v != "" {
+					fmt.Printf("  Authorization Endpoint: %s\n", v)
+				}
+				if v, _ := d["token_endpoint"].(string); v != "" {
+					fmt.Printf("  Token Endpoint: %s\n", v)
 				}
 			}
 		}

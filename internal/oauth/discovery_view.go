@@ -3,13 +3,14 @@ package oauth
 import "github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 
 // LastDiscovery returns the authorization server metadata that the last
-// connection or sign-in of sc found in this process, and the URL it was read
-// from. It sends no request: it reads the discovery cache, expired entries
-// included, since they are still what was last seen. ok is false when nothing
-// was discovered for sc's URL and overrides, or the last attempt failed.
-func LastDiscovery(sc *config.ServerConfig) (metadataURL string, meta OAuthServerMetadata, ok bool) {
+// connection or sign-in of sc found in this process, as the `discovery` object
+// of the server's oauth view (metadata_url, issuer and the three endpoints).
+// It sends no request: it reads the discovery cache, expired entries included,
+// since they are still what was last seen. It is nil when nothing was
+// discovered for sc's URL and overrides, or the last attempt failed.
+func LastDiscovery(sc *config.ServerConfig) map[string]interface{} {
 	if sc == nil || sc.URL == "" {
-		return "", OAuthServerMetadata{}, false
+		return nil
 	}
 	ov := overridesFromConfig(sc)
 	c := globalDiscoveryCache
@@ -17,6 +18,7 @@ func LastDiscovery(sc *config.ServerConfig) (metadataURL string, meta OAuthServe
 	defer c.mu.Unlock()
 
 	var doc *asMetadataDoc
+	var metadataURL string
 	if ov.metadataURL != "" {
 		// A configured metadata URL replaces discovery (Spec 113 FR-024).
 		metadataURL = ov.metadataURL
@@ -29,7 +31,13 @@ func LastDiscovery(sc *config.ServerConfig) (metadataURL string, meta OAuthServe
 		}
 	}
 	if doc == nil || doc.meta == nil {
-		return "", OAuthServerMetadata{}, false
+		return nil
 	}
-	return metadataURL, *doc.meta, true
+	return map[string]interface{}{
+		"metadata_url":           metadataURL,
+		"issuer":                 doc.meta.Issuer,
+		"authorization_endpoint": doc.meta.AuthorizationEndpoint,
+		"token_endpoint":         doc.meta.TokenEndpoint,
+		"registration_endpoint":  doc.meta.RegistrationEndpoint,
+	}
 }

@@ -3250,25 +3250,19 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		// dynamic registration stored and what discovery last found. Never a
 		// token or a secret.
 		if oauthConfig != nil {
-			var configuredClientID string
-			if serverStatus.Config != nil && serverStatus.Config.OAuth != nil {
-				configuredClientID = serverStatus.Config.OAuth.ClientID
-			}
-			if registration != nil && registration.ClientID != "" && registration.ClientID != configuredClientID {
+			// A configured client_id (even a ${…} reference, stored resolved)
+			// means no dynamic registration happens, so only report one when
+			// none is configured.
+			staticClient := serverStatus.Config != nil && serverStatus.Config.OAuth != nil && serverStatus.Config.OAuth.ClientID != ""
+			if registration != nil && registration.ClientID != "" && !staticClient {
 				oauthConfig["registered_client_id"] = registration.ClientID
 				oauthConfig["registered_redirect_uri"] = registration.RedirectURI
 			}
 			if hasRefreshToken {
 				oauthConfig["has_refresh_token"] = true
 			}
-			if metadataURL, meta, ok := oauth.LastDiscovery(serverStatus.Config); ok {
-				oauthConfig["discovery"] = map[string]interface{}{
-					"metadata_url":           metadataURL,
-					"issuer":                 meta.Issuer,
-					"authorization_endpoint": meta.AuthorizationEndpoint,
-					"token_endpoint":         meta.TokenEndpoint,
-					"registration_endpoint":  meta.RegistrationEndpoint,
-				}
+			if d := oauth.LastDiscovery(serverStatus.Config); d != nil {
+				oauthConfig["discovery"] = d
 			}
 		}
 
