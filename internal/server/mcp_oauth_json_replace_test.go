@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -80,4 +81,48 @@ func TestUpstreamServers_OAuthJSONReplacesBlock(t *testing.T) {
 			assert.Nil(t, stored(t, p))
 		})
 	}
+}
+
+// list shows the oauth block masked, and sending it back unedited through
+// patch keeps the stored secret: the read-modify-write an agent needs now
+// that oauth_json replaces the block.
+func TestUpstreamServers_ListShowsOAuthForRoundTrip(t *testing.T) {
+	const secret = "stored-client-secret-value"
+	p := createTestMCPProxyServer(t)
+	res, err := p.handleAddUpstream(context.Background(), fwdRequest(map[string]interface{}{
+		"name": "oauthsrv", "url": "https://127.0.0.1:1/mcp", "protocol": "streamable-http",
+		"oauth_json": `{"client_id":"abc","client_secret":"` + secret + `","scopes":["read"]}`,
+	}))
+	require.NoError(t, err)
+	require.False(t, res.IsError, fwdResultText(t, res))
+
+	listed, err := p.handleListUpstreams(context.Background())
+	require.NoError(t, err)
+	text := fwdResultText(t, listed)
+	require.NotContains(t, text, secret)
+	var out struct {
+		Servers []map[string]interface{} `json:"servers"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text), &out))
+	var block map[string]interface{}
+	for _, s := range out.Servers {
+		if s["name"] == "oauthsrv" {
+			block, _ = s["oauth"].(map[string]interface{})
+		}
+	}
+	require.NotNil(t, block, "list must show the oauth block")
+	assert.Equal(t, "abc", block["client_id"])
+
+	block["scopes"] = []string{"read", "write"}
+	echo, err := json.Marshal(block)
+	require.NoError(t, err)
+	r, _, err := p.handlePatchUpstream(context.Background(), fwdRequest(map[string]interface{}{
+		"operation": "patch", "name": "oauthsrv", "oauth_json": string(echo),
+	}))
+	require.NoError(t, err)
+	require.False(t, r.IsError, fwdResultText(t, r))
+	sc, err := p.storage.GetUpstreamServer("oauthsrv")
+	require.NoError(t, err)
+	assert.Equal(t, secret, sc.OAuth.ClientSecret)
+	assert.Equal(t, []string{"read", "write"}, sc.OAuth.Scopes)
 }

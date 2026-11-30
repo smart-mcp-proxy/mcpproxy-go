@@ -5409,6 +5409,11 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 		if server.ToolArgumentErrorMode != "" {
 			serverMap["tool_argument_error_mode"] = server.ToolArgumentErrorMode
 		}
+		// update/patch replace the oauth block, so an agent reads it here
+		// (masked; an unedited mask sent back keeps the stored value).
+		if server.OAuth != nil {
+			serverMap["oauth"] = viewField(view, "oauth", map[string]interface{}{})
+		}
 
 		// Add connection status information and calculate health
 		var connState string
