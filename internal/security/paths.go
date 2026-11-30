@@ -6,8 +6,6 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
-
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/patterns"
 )
 
 // ExpandPath expands environment variables and home directory in a path
@@ -346,7 +344,7 @@ func escapeAt(content string, i int) (b byte, width int, ok bool) {
 	case '"', '\'', '/':
 		return c, 2, true
 	case 'u':
-		if r, ok := patterns.DecodeJSONUnicodeEscape(content, i); ok {
+		if r, ok := decodeJSONUnicodeEscape(content, i); ok {
 			return asciiOrZero(r), 6, true
 		}
 	}
@@ -356,7 +354,7 @@ func escapeAt(content string, i int) (b byte, width int, ok bool) {
 // escapeEndingAt decodes a JSON escape that ends right before content[i]:
 // a two-byte \n \r \t, or a \uXXXX of an ASCII byte.
 func escapeEndingAt(content string, i int) (byte, bool) {
-	if r, ok := patterns.DecodeJSONUnicodeEscape(content, i-6); ok {
+	if r, ok := decodeJSONUnicodeEscape(content, i-6); ok {
 		return asciiOrZero(r), true
 	}
 	if i >= 2 && content[i-2] == '\\' {
@@ -374,6 +372,29 @@ func asciiOrZero(r rune) byte {
 		return 0
 	}
 	return byte(r)
+}
+
+// decodeJSONUnicodeEscape decodes a \uXXXX escape starting at content[i].
+func decodeJSONUnicodeEscape(content string, i int) (rune, bool) {
+	if i < 0 || i > len(content)-6 || content[i] != '\\' || content[i+1] != 'u' {
+		return 0, false
+	}
+	var v rune
+	for _, h := range []byte(content[i+2 : i+6]) {
+		var d rune
+		switch {
+		case h >= '0' && h <= '9':
+			d = rune(h - '0')
+		case h >= 'a' && h <= 'f':
+			d = rune(h-'a') + 10
+		case h >= 'A' && h <= 'F':
+			d = rune(h-'A') + 10
+		default:
+			return 0, false
+		}
+		v = v*16 + d
+	}
+	return v, true
 }
 
 func isBlank(c byte) bool {

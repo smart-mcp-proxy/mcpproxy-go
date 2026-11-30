@@ -175,3 +175,14 @@ func TestExtractPaths_EscapedNewlineNotInName(t *testing.T) {
 		t.Errorf("ExtractPaths = %v, want [server.key]", got)
 	}
 }
+
+func TestDecodeJSONUnicodeEscape_Bounds(t *testing.T) {
+	for _, i := range []int{-1, 1, 6, int(^uint(0) >> 1)} {
+		if _, ok := decodeJSONUnicodeEscape(`\u0041`, i); ok {
+			t.Errorf("index %d decoded", i)
+		}
+	}
+	if r, ok := decodeJSONUnicodeEscape(`x\u00A0`, 1); !ok || r != 0xa0 {
+		t.Errorf("got %v %v, want 0xa0", r, ok)
+	}
+}

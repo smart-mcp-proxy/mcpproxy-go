@@ -43,9 +43,6 @@ type Pattern struct {
 	normalizer    func(match string) string // Normalizes match before known example lookup
 	knownExamples map[string]bool
 	confidence    float64 // explicit per-pattern confidence; 0 = derive from Severity
-	// tokenBoundary drops matches glued to a longer identifier (see
-	// WithTokenBoundary).
-	tokenBoundary bool
 }
 
 // confidenceExample is the confidence assigned to a documented example/placeholder
@@ -91,13 +88,7 @@ func (p *Pattern) ConfidenceFor(match string) float64 {
 func (p *Pattern) Match(content string) []string {
 	var matches []string
 
-	if p.regex != nil && p.tokenBoundary {
-		for _, loc := range p.regex.FindAllStringIndex(content, -1) {
-			if standaloneToken(content, loc[0], loc[1]) {
-				matches = append(matches, content[loc[0]:loc[1]])
-			}
-		}
-	} else if p.regex != nil {
+	if p.regex != nil {
 		matches = p.regex.FindAllString(content, -1)
 	} else if len(p.keywords) > 0 {
 		contentLower := strings.ToLower(content)
@@ -216,88 +207,6 @@ func (b *PatternBuilder) WithNormalizer(normalizer func(string) string) *Pattern
 func (b *PatternBuilder) WithConfidence(c float64) *PatternBuilder {
 	b.pattern.confidence = c
 	return b
-}
-
-// WithTokenBoundary keeps only matches that stand as their own token: the
-// byte before the match is not an identifier character, '.', '$' or '-',
-// and the byte after it is not an identifier character or '$'. Prefix-anchored
-// credential patterns (fw_, hf_, sk-, sk_live_ ...) use it so a prefix inside
-// a longer name in source code (get_fw_version..., check-disk-usage-...,
-// x.hf_download...) is not reported as a key (issue #2113 follow-up). A
-// JSON escape (\n, \t, \u003c ...) before the match counts as a boundary, so a key at
-// the start of a line in JSON-encoded arguments is still found. Checked on
-// the raw bytes around each match, one pass, no lookaround.
-func (b *PatternBuilder) WithTokenBoundary() *PatternBuilder {
-	b.pattern.tokenBoundary = true
-	return b
-}
-
-func isIdentByte(c byte) bool {
-	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-}
-
-// afterJSONEscape reports whether content[:i] ends with a JSON escape that
-// decodes to a byte that cannot continue an identifier: \n \r \t \b \f, or
-// a \uXXXX escape of such a character (Go's encoding/json writes <, > and & as
-// \u003c, \u003e and \u0026).
-func afterJSONEscape(content string, i int) bool {
-	if i >= 2 && content[i-2] == '\\' {
-		switch content[i-1] {
-		case 'n', 'r', 't', 'b', 'f':
-			return true
-		}
-	}
-	if r, ok := DecodeJSONUnicodeEscape(content, i-6); ok {
-		// Non-ASCII (e.g. \u00a0) cannot continue an ASCII identifier.
-		return r >= 0x80 || (!continuesIdentifier(r) && r != '.' && r != '-')
-	}
-	return false
-}
-
-// DecodeJSONUnicodeEscape decodes a \uXXXX escape starting at content[i].
-func DecodeJSONUnicodeEscape(content string, i int) (rune, bool) {
-	if i < 0 || i > len(content)-6 || content[i] != '\\' || content[i+1] != 'u' {
-		return 0, false
-	}
-	var v rune
-	for _, h := range []byte(content[i+2 : i+6]) {
-		var d rune
-		switch {
-		case h >= '0' && h <= '9':
-			d = rune(h - '0')
-		case h >= 'a' && h <= 'f':
-			d = rune(h-'a') + 10
-		case h >= 'A' && h <= 'F':
-			d = rune(h-'A') + 10
-		default:
-			return 0, false
-		}
-		v = v*16 + d
-	}
-	return v, true
-}
-
-// continuesIdentifier reports whether r (a decoded escape) would continue an
-// identifier glued to a token: an ASCII identifier byte or '$'.
-func continuesIdentifier(r rune) bool {
-	return r < 0x80 && (isIdentByte(byte(r)) || r == '$')
-}
-
-// standaloneToken implements the WithTokenBoundary check for content[start:end].
-func standaloneToken(content string, start, end int) bool {
-	if start > 0 {
-		c := content[start-1]
-		if !afterJSONEscape(content, start) && (isIdentByte(c) || c == '.' || c == '$' || c == '-') {
-			return false
-		}
-	}
-	if end < len(content) && (isIdentByte(content[end]) || content[end] == '$') {
-		return false
-	}
-	if r, ok := DecodeJSONUnicodeEscape(content, end); ok && continuesIdentifier(r) {
-		return false
-	}
-	return true
 }
 
 // Build creates the Pattern
