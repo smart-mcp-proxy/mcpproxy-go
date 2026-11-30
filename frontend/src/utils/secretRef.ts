@@ -34,7 +34,7 @@ function normalizeRefComponent(s: string): string {
  */
 export function refName(
   server: string,
-  kind: 'env' | 'header',
+  kind: 'env' | 'header' | 'oauth',
   key: string,
   taken?: (name: string) => boolean
 ): string {

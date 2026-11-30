@@ -7,6 +7,8 @@
 // that the card shows the block with the client secret masked, that an edit
 // is saved through PATCH, and that the stored secret survives the round trip
 // (GET renders the same mask, and the secret itself never reaches the page).
+// "Convert to secret" sends the literal client secret to config-to-secret, and
+// a secret that is already a reference offers no conversion.
 //
 // Launcher: scripts/run-web-smoke.sh (docs/development/web-ui-verification.md).
 import { test, expect, Page } from '@playwright/test'
@@ -101,6 +103,36 @@ test('a mask typed over with a different mask is refused and nothing is saved', 
   await card.screenshot({ path: path.join(REPORT_DIR, 'server-oauth-card-5-refused.png') })
   const after = await storedOAuth()
   expect(after.client_secret).not.toBe('••••zz (9 chars)')
+})
+
+test('Convert to secret moves a literal client secret to the keyring', async ({ page }) => {
+  // The sweep instance has no OS keyring, so the request is answered here and
+  // the test checks what the card sends; the Go tests of config-to-secret
+  // cover the store, the rewrite and that the server stays signed in.
+  let sent: any
+  await page.route('**/config-to-secret*', async (route) => {
+    sent = route.request().postDataJSON()
+    await route.fulfill({ json: { success: true, data: { reference: `\${keyring:${NAME}-oauth-client-secret}` } } })
+  })
+  await page.goto(url(`/servers/${NAME}?tab=config`))
+  await page.waitForLoadState('domcontentloaded')
+  const card = page.locator('[data-test="server-oauth-card"]')
+  await card.screenshot({ path: path.join(REPORT_DIR, 'server-oauth-card-5a-literal-secret.png') })
+  await card.locator('[data-test="server-oauth-convert-secret"]').click()
+  const modal = page.locator('.modal-open')
+  await expect(modal.locator('input')).toHaveValue(`${NAME}-oauth-client-secret`)
+  await modal.screenshot({ path: path.join(REPORT_DIR, 'server-oauth-card-5b-convert.png') })
+  await modal.getByRole('button', { name: 'Convert' }).click()
+  await expect(modal).toHaveCount(0)
+  expect(sent).toEqual({ scope: 'oauth', key: 'client_secret', secret_name: `${NAME}-oauth-client-secret` })
+
+  // A reference is shown as itself, with nothing to convert.
+  const ref = `\${keyring:${NAME}-oauth-client-secret}`
+  const patched = await api('PATCH', `/servers/${NAME}`, { oauth: { ...(await storedOAuth()), client_secret: ref } })
+  expect(patched.status, JSON.stringify(patched.data)).toBe(200)
+  await page.reload()
+  await expect(card.locator('[data-test="server-oauth-view"]')).toContainText(ref)
+  await expect(card.locator('[data-test="server-oauth-convert-secret"]')).toHaveCount(0)
 })
 
 test('emptying the form removes the block, so the server no longer forces OAuth', async ({ page }) => {

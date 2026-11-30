@@ -169,8 +169,10 @@ page disagree):
   and labels unsaved edits.
 - `server-oauth-card.spec.ts`: the OAuth card of Server Detail → Configuration:
   a seeded HTTP server's `oauth` block is shown with the client secret masked,
-  an edit is saved through PATCH, the stored secret survives the round trip, and
-  a foreign mask is refused. Needs no fixture upstream.
+  an edit is saved through PATCH, the stored secret survives the round trip, a
+  foreign mask is refused, and "Convert to secret" sends the literal client
+  secret to `config-to-secret` (answered by the test: the sweep has no keyring).
+  Needs no fixture upstream.
 - `client-oauth-consent.spec.ts` (spec 132): the browser-login consent page.
   The sweep core runs with `MCPPROXY_MCP_OAUTH_ENABLED=true`; a scripted public
   client registers and authorizes, then the page is approved on the per-client
