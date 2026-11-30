@@ -18,4 +18,9 @@ func TestApplyServerUpdates_OAuth(t *testing.T) {
 
 	applyServerUpdates(existing, &config.ServerConfig{Name: "ha", OAuth: &config.OAuthConfig{ClientID: "b"}})
 	assert.Equal(t, &config.OAuthConfig{ClientID: "b"}, existing.OAuth, "a present block replaces the stored one")
+
+	removal := &config.ServerConfig{Name: "ha"}
+	removal.MarkOAuthRemoved()
+	applyServerUpdates(existing, removal)
+	assert.Nil(t, existing.OAuth, "a removal mark deletes the block")
 }

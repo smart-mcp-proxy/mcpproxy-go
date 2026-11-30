@@ -458,6 +458,9 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 			if v, ok := oauth["callback_base_url"].(string); ok {
 				server.OAuth.CallbackBaseURL = v
 			}
+			if v, ok := oauth["autodiscovery"].(bool); ok {
+				server.OAuth.Autodiscovery = v
+			}
 			if scopes, ok := oauth["scopes"].([]interface{}); ok {
 				server.OAuth.Scopes = make([]string, len(scopes))
 				for i, scope := range scopes {

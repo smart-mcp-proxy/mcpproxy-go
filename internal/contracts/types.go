@@ -257,6 +257,10 @@ type OAuthConfig struct {
 	AuthServerMetadataURL string     `json:"auth_server_metadata_url,omitempty"`
 	TokenExpiresAt        *time.Time `json:"token_expires_at,omitempty"` // When the OAuth token expires
 	TokenValid            bool       `json:"token_valid,omitempty"`      // Whether token is currently valid
+	// Autodiscovery is true when the server has no oauth block in its config
+	// and this object only reports OAuth detected at runtime; false means
+	// the block is configured (possibly empty, which still forces OAuth).
+	Autodiscovery bool `json:"autodiscovery,omitempty"`
 }
 
 // IsolationConfig represents Docker isolation configuration as it is

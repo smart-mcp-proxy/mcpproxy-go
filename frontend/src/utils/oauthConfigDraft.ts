@@ -64,7 +64,9 @@ export function buildOAuthBlock(
     const v = d[f].trim()
     if (v) block[f] = v
   }
-  const scopes = d.scopes.split(/[\s,]+/).filter(Boolean)
+  // RFC 6749 §3.3: scopes are space separated, and a scope token may itself
+  // contain a comma.
+  const scopes = d.scopes.split(/\s+/).filter(Boolean)
   if (scopes.length) block.scopes = scopes
 
   const params: Record<string, string> = {}
@@ -96,4 +98,22 @@ export function oauthDraftChanged(base: ServerOAuthConfig | undefined, d: OAuthD
   const before = buildOAuthBlock(base, draftFromOAuth(base)).block
   const after = buildOAuthBlock(base, d)
   return after.error !== undefined || JSON.stringify(before) !== JSON.stringify(after.block)
+}
+
+// oauthSaveValue decides what saving the draft sends as `oauth`: the block,
+// `null` to delete a configured block the user emptied (an empty block would
+// still force OAuth on the server), or `undefined` when nothing changes.
+// `configured` is whether the server has an oauth block in its config.
+export function oauthSaveValue(
+  base: ServerOAuthConfig | undefined,
+  configured: boolean,
+  d: OAuthDraft,
+): { value?: ServerOAuthConfig | null; error?: string } {
+  const built = buildOAuthBlock(base, d)
+  if (built.error) return { error: built.error }
+  const block = built.block ?? {}
+  // A switch left off is no setting; only a value or a switch turned on is.
+  const empty = Object.values(block).every((v) => v === false)
+  if (empty) return configured && oauthDraftChanged(base, d) ? { value: null } : {}
+  return oauthDraftChanged(base, d) ? { value: block } : {}
 }

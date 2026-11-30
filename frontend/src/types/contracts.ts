@@ -357,6 +357,7 @@ export interface OAuthConfig {
   auth_server_metadata_url?: string;
   token_expires_at?: string;
   token_valid?: boolean;
+  autodiscovery?: boolean; // no oauth block configured; OAuth found at runtime
 }
 
 export interface IsolationConfig {

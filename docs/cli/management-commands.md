@@ -191,6 +191,9 @@ the stored secret.
 
 ```bash
 mcpproxy upstream patch ha --oauth-json '{"client_id":"my-client","client_secret":"••••ef (19 chars)","scopes":["read","write"]}'
+
+# Remove the block (an empty one, '{}', still makes the server use OAuth)
+mcpproxy upstream patch ha --oauth-json null
 ```
 
 Changing a credential field (anything but `refresh_replay_enabled` and

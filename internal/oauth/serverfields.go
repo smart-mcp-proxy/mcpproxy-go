@@ -90,7 +90,10 @@ func RedactServerSecretFields(server *contracts.Server) {
 		// The same leaf rendering UnmaskLiveOAuth binds an echo back to, so a
 		// client that PATCHes the block back unedited keeps the stored secret
 		// (and a ${keyring:…} reference reads as itself).
-		masked.ClientSecret = LiveRedaction.Leaf("client_secret", masked.ClientSecret)
+		// The name rule renders an empty value as "(empty)"; no secret stays absent.
+		if masked.ClientSecret != "" {
+			masked.ClientSecret = LiveRedaction.Leaf("client_secret", masked.ClientSecret)
+		}
 		masked.RedirectURI = LiveRedaction.Leaf("redirect_uri", masked.RedirectURI)
 		masked.CallbackBaseURL = LiveRedaction.Leaf("callback_base_url", masked.CallbackBaseURL)
 		if len(masked.ExtraParams) > 0 {
@@ -303,12 +306,12 @@ var ServerFieldMaskDecisions = map[string]MaskDecision{
 	"isolation.log_max_files": MaskDecisionRefuse,
 
 	// oauth, leaf by leaf. UnmaskLiveOAuth binds a revert to the field NAME for
-	// the four leaves that have one; everything else — including any leaf added
+	// the leaves that have one; everything else — including any leaf added
 	// later — is refused by the residual net that closes UnmaskLiveOAuth.
 	"oauth.client_secret":     MaskDecisionRevertByKey,
 	"oauth.client_id":         MaskDecisionRevertByKey,
 	"oauth.redirect_uri":      MaskDecisionRevertByKey,
-	"oauth.callback_base_url": MaskDecisionRefuse,
+	"oauth.callback_base_url": MaskDecisionRevertByKey,
 	"oauth.extra_params":      MaskDecisionRevertByKey, // bound per parameter name
 	"oauth.scopes":            MaskDecisionRefuse,      // a scope slot has no key, exactly as an argv slot has none
 	// auth_url / token_url are DISCOVERED endpoints that exist only on the

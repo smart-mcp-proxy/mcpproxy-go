@@ -141,6 +141,7 @@ func UnmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
 		incoming.ClientSecret = UnmaskLiveField("client_secret", incoming.ClientSecret, stored.ClientSecret)
 		incoming.ClientID = UnmaskLiveField("client_id", incoming.ClientID, stored.ClientID)
 		incoming.RedirectURI = UnmaskLiveField("redirect_uri", incoming.RedirectURI, stored.RedirectURI)
+		incoming.CallbackBaseURL = UnmaskLiveField("callback_base_url", incoming.CallbackBaseURL, stored.CallbackBaseURL)
 		incoming.AuthorizationEndpoint = UnmaskLiveField("authorization_endpoint", incoming.AuthorizationEndpoint, stored.AuthorizationEndpoint)
 		incoming.TokenEndpoint = UnmaskLiveField("token_endpoint", incoming.TokenEndpoint, stored.TokenEndpoint)
 		incoming.RegistrationEndpoint = UnmaskLiveField("registration_endpoint", incoming.RegistrationEndpoint, stored.RegistrationEndpoint)
