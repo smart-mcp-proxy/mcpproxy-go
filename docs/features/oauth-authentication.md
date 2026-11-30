@@ -84,19 +84,19 @@ field to remove it. Clearing every field (or **Remove settings**) deletes the
 `oauth` block. An empty block is not the same as no block: it still makes the
 server use OAuth, and the card says so.
 
+Agents edit the same block through the `upstream_servers` MCP tool. On `update`
+and `patch`, `oauth_json` replaces the whole block, so a field left out is
+cleared; read the block with `list` and send it back whole. A masked value
+copied from `list` keeps the stored secret, any other mask is refused, and
+`oauth_json: "null"` removes the block. A credential change signs the server
+out, exactly as described next for the Web UI.
+
 Saving writes the whole block through `PATCH /api/v1/servers/{name}` (see the
 [REST API](../api/rest-api.md#patch-apiv1serversname)). Removing the block, or changing anything but
 **Refresh replay** and **Skip issuer validation** signs the server out: its
 stored tokens and dynamic client registration are cleared, and you sign in
 again. An edit made in `mcp_config.json` while mcpproxy runs (or while it is
 stopped) is applied the same way when the file is reloaded.
-
-Agents edit the same block through the `upstream_servers` MCP tool, with the
-same rules. On `update` and `patch`, `oauth_json` replaces the whole block, so a
-field left out is cleared; read the block with `list` and send it back whole.
-A masked value copied from `list` keeps the stored secret, any other mask is
-refused, and `oauth_json: "null"` removes the block. Changing a credential field
-signs the server out, as above.
 
 ## Authentication Flow
 
