@@ -173,6 +173,11 @@ page disagree):
   foreign mask is refused, and "Convert to secret" sends the literal client
   secret to `config-to-secret` (answered by the test: the sweep has no keyring).
   Needs no fixture upstream.
+- `server-oauth-state.spec.ts`: the Sign-in section of the same card: what
+  discovery found and the registered client are listed (the runtime state is
+  added to the GET responses in the browser, since the sweep has no upstream
+  that signs in), Forget registration asks first and then calls logout, and a
+  server without OAuth shows no section.
 - `client-oauth-consent.spec.ts` (spec 132): the browser-login consent page.
   The sweep core runs with `MCPPROXY_MCP_OAUTH_ENABLED=true`; a scripted public
   client registers and authorizes, then the page is approved on the per-client

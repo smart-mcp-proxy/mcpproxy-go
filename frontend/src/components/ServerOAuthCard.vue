@@ -114,6 +114,38 @@
             </dd>
           </template>
         </dl>
+
+        <!-- What the runtime knows: discovery and the stored sign-in. Read only;
+             never a token or a secret. -->
+        <div v-if="oauth" class="mt-4 pt-3 border-t border-base-200" data-test="server-oauth-state">
+          <h4 class="text-sm font-semibold">Sign-in</h4>
+          <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
+            <template v-for="row in stateRows" :key="row.label">
+              <dt class="text-base-content/60">{{ row.label }}</dt>
+              <dd><code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">{{ row.value }}</code></dd>
+            </template>
+          </dl>
+          <p v-if="!oauth.discovery" class="text-xs text-base-content/60 mt-2" data-test="server-oauth-not-discovered">
+            The authorization server is not discovered yet in this session. mcpproxy finds it when the server
+            connects or you sign in.
+          </p>
+          <template v-if="oauth.registered_client_id">
+            <div v-if="!confirmingForget" class="mt-3">
+              <button
+                type="button"
+                class="btn btn-ghost btn-xs text-error"
+                :disabled="forgetting"
+                data-test="server-oauth-forget"
+                @click="confirmingForget = true"
+              >Forget registration</button>
+            </div>
+            <div v-else class="mt-3 flex flex-wrap items-center gap-2 text-sm" role="alert" data-test="server-oauth-forget-confirm">
+              <span>Forget the registered client and sign out? The next sign-in registers a new client.</span>
+              <button type="button" class="btn btn-error btn-xs" :disabled="forgetting" data-test="server-oauth-forget-yes" @click="forget">Forget</button>
+              <button type="button" class="btn btn-ghost btn-xs" :disabled="forgetting" @click="confirmingForget = false">Cancel</button>
+            </div>
+          </template>
+        </div>
       </template>
     </div>
   </div>
@@ -124,6 +156,7 @@ import { computed, ref } from 'vue'
 import type { Server } from '@/types'
 import api from '@/services/api'
 import UiIcon from '@/components/UiIcon.vue'
+import { formatDateTime } from '@/utils/datetime'
 import { useSystemStore } from '@/stores/system'
 import { draftFromOAuth, oauthSaveValue, type OAuthDraft } from '@/utils/oauthConfigDraft'
 
@@ -191,6 +224,54 @@ const rows = computed(() => {
   add('Skip issuer validation', o.skip_issuer_validation)
   return out
 })
+
+const stateRows = computed(() => {
+  const o = oauth.value
+  if (!o) return []
+  const out: { label: string; value: string }[] = []
+  const add = (label: string, value?: string) => {
+    if (value) out.push({ label, value })
+  }
+  if (!props.server.authenticated) add('Status', 'Not signed in')
+  else if (o.token_valid === false) add('Status', 'Expired')
+  else add('Status', 'Signed in')
+  if (props.server.authenticated) {
+    add('Expires', o.token_expires_at ? formatDateTime(o.token_expires_at) : 'never')
+    add('Refresh token', o.has_refresh_token ? 'yes' : 'no')
+  }
+  add('Registered client ID', o.registered_client_id)
+  add('Registered redirect URI', o.registered_redirect_uri)
+  const d = o.discovery
+  add('Issuer', d?.issuer)
+  add('Authorization endpoint', d?.authorization_endpoint)
+  add('Token endpoint', d?.token_endpoint)
+  add('Registration endpoint', d?.registration_endpoint)
+  add('Metadata URL', d?.metadata_url)
+  return out
+})
+
+const confirmingForget = ref(false)
+const forgetting = ref(false)
+
+// Forget registration signs the server out through the logout door, which
+// deletes the stored record: tokens and the registered client alike.
+async function forget() {
+  forgetting.value = true
+  try {
+    const resp = await api.triggerOAuthLogout(props.server.name)
+    if (!resp.success) {
+      systemStore.addToast({ type: 'error', title: 'Could not forget the registration', message: resp.error || '' })
+      return
+    }
+    systemStore.addToast({ type: 'success', title: 'Forgot the registration', message: 'The next sign-in registers a new client.' })
+    confirmingForget.value = false
+    emit('saved')
+  } catch (e: any) {
+    systemStore.addToast({ type: 'error', title: 'Could not forget the registration', message: e?.message || String(e) })
+  } finally {
+    forgetting.value = false
+  }
+}
 
 const editing = ref(false)
 const saving = ref(false)

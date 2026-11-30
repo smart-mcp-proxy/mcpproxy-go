@@ -3092,6 +3092,9 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		var oauthStatus string // OAuth status: "authenticated", "expired", "error", "none"
 		var tokenExpiresAt time.Time
 		var hasRefreshToken bool
+		// registration is the server's stored OAuth record (a sign-in, or a
+		// dynamic client registration without one), nil otherwise.
+		var registration *storage.OAuthTokenRecord
 		// oauthUndecryptable is the coded error for a stored OAuth row the
 		// configured key cannot decrypt (Spec 123 FR-031), nil otherwise.
 		var oauthUndecryptable error
@@ -3117,9 +3120,6 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					"token_endpoint":           serverStatus.Config.OAuth.TokenEndpoint,
 					"registration_endpoint":    serverStatus.Config.OAuth.RegistrationEndpoint,
 					"auth_server_metadata_url": serverStatus.Config.OAuth.AuthServerMetadataURL,
-					// auth_url, token_url will be populated from OAuth runtime state if available
-					"auth_url":  "",
-					"token_url": "",
 				}
 				if enabled := serverStatus.Config.OAuth.RefreshReplayEnabled; enabled != nil {
 					oauthConfig["refresh_replay_enabled"] = *enabled
@@ -3181,6 +3181,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					authenticated = true
 					tokenExpiresAt = token.ExpiresAt
 					hasRefreshToken = token.RefreshToken != ""
+					registration = token
 					r.logger.Info("OAuth token found for server",
 						zap.String("server", serverStatus.Name),
 						zap.String("server_key", serverKey),
@@ -3216,6 +3217,9 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					if err == nil && token != nil && oauthConfig == nil {
 						oauthConfig = map[string]interface{}{"autodiscovery": true}
 					}
+					if err == nil && token != nil {
+						registration = token
+					}
 					// No access token - check if OAuth config exists to determine status
 					if oauthConfig != nil {
 						oauthStatus = string(oauth.OAuthStatusNone)
@@ -3238,6 +3242,32 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 				} else {
 					// Has config but error - token might be invalid
 					oauthStatus = string(oauth.OAuthStatusError)
+				}
+			}
+		}
+
+		// Read-only OAuth state next to the configured block: the client a
+		// dynamic registration stored and what discovery last found. Never a
+		// token or a secret.
+		if oauthConfig != nil {
+			var configuredClientID string
+			if serverStatus.Config != nil && serverStatus.Config.OAuth != nil {
+				configuredClientID = serverStatus.Config.OAuth.ClientID
+			}
+			if registration != nil && registration.ClientID != "" && registration.ClientID != configuredClientID {
+				oauthConfig["registered_client_id"] = registration.ClientID
+				oauthConfig["registered_redirect_uri"] = registration.RedirectURI
+			}
+			if hasRefreshToken {
+				oauthConfig["has_refresh_token"] = true
+			}
+			if metadataURL, meta, ok := oauth.LastDiscovery(serverStatus.Config); ok {
+				oauthConfig["discovery"] = map[string]interface{}{
+					"metadata_url":           metadataURL,
+					"issuer":                 meta.Issuer,
+					"authorization_endpoint": meta.AuthorizationEndpoint,
+					"token_endpoint":         meta.TokenEndpoint,
+					"registration_endpoint":  meta.RegistrationEndpoint,
 				}
 			}
 		}

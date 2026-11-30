@@ -4074,7 +4074,7 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 
 // handleServerLogout godoc
 // @Summary Clear OAuth token and disconnect server
-// @Description Clear OAuth authentication token and disconnect a specific upstream MCP server. The server will need to re-authenticate before tools can be used again.
+// @Description Clear OAuth authentication token and disconnect a specific upstream MCP server. The server will need to re-authenticate before tools can be used again. The whole stored OAuth record goes, including a dynamically registered client, so the next sign-in registers a new one; this also works when no sign-in was completed.
 // @Tags servers
 // @Produce json
 // @Security ApiKeyAuth

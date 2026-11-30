@@ -234,8 +234,6 @@ type QuarantineStats struct {
 
 // OAuthConfig represents OAuth configuration for a server
 type OAuthConfig struct {
-	AuthURL  string `json:"auth_url"`
-	TokenURL string `json:"token_url"`
 	ClientID string `json:"client_id"`
 	// ClientSecret is the configured secret as the read door renders it:
 	// masked (or a ${keyring:…} reference) unless the caller may reveal
@@ -261,6 +259,29 @@ type OAuthConfig struct {
 	// and this object only reports OAuth detected at runtime; false means
 	// the block is configured (possibly empty, which still forces OAuth).
 	Autodiscovery bool `json:"autodiscovery,omitempty"`
+
+	// The fields below are read-only state the runtime reports next to the
+	// configured block. A write ignores them.
+
+	// Discovery is the authorization server the last connection or sign-in
+	// of this process found; absent until one ran.
+	Discovery *OAuthDiscovery `json:"discovery,omitempty"`
+	// RegisteredClientID and RegisteredRedirectURI are the client a dynamic
+	// client registration stored; the registration's secret is never shown.
+	RegisteredClientID    string `json:"registered_client_id,omitempty"`
+	RegisteredRedirectURI string `json:"registered_redirect_uri,omitempty"`
+	// HasRefreshToken reports whether the stored sign-in can be refreshed.
+	HasRefreshToken bool `json:"has_refresh_token,omitempty"`
+}
+
+// OAuthDiscovery is the authorization server metadata OAuth discovery found
+// for a server (RFC 8414), and the URL it was read from.
+type OAuthDiscovery struct {
+	MetadataURL           string `json:"metadata_url,omitempty"`
+	Issuer                string `json:"issuer,omitempty"`
+	AuthorizationEndpoint string `json:"authorization_endpoint,omitempty"`
+	TokenEndpoint         string `json:"token_endpoint,omitempty"`
+	RegistrationEndpoint  string `json:"registration_endpoint,omitempty"`
 }
 
 // IsolationConfig represents Docker isolation configuration as it is

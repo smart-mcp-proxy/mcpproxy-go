@@ -368,6 +368,13 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   `refresh_replay_enabled` and `skip_issuer_validation` are request policy and
   keep the login. On `GET`, an `oauth` object with `"autodiscovery": true`
   means the server has no block configured and OAuth was found at runtime.
+  `GET` also reports read-only runtime state, which a write ignores:
+  `discovery` (`metadata_url`, `issuer`, `authorization_endpoint`,
+  `token_endpoint`, `registration_endpoint`: what the last connection or
+  sign-in of this process discovered, absent until one ran),
+  `registered_client_id` and `registered_redirect_uri` (the client a dynamic
+  registration stored, never its secret), `has_refresh_token`,
+  `token_expires_at` and `token_valid`. No token is ever returned.
 
   ```bash
   curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
@@ -526,7 +533,10 @@ OAuth errors return structured error responses for better debugging:
 
 #### POST /api/v1/servers/{name}/logout
 
-Clear OAuth tokens and disconnect a server.
+Clear OAuth tokens and disconnect a server. This deletes the server's whole
+stored OAuth record, including a dynamically registered client, so the next
+sign-in registers a new client. It works without a completed sign-in too, which
+clears a registration left over from a sign-in that never finished.
 
 #### Removal and incarnation
 
