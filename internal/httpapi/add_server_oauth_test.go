@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -62,19 +63,103 @@ func TestHandleAddServer_OAuth(t *testing.T) {
 	})
 }
 
-// TestHandlePatchServer_RefusesOAuth: PATCH shares the request type but has no
-// oauth merge, so the field must be refused rather than decoded and ignored.
-func TestHandlePatchServer_RefusesOAuth(t *testing.T) {
-	mockCtrl := &mockPatchServerController{
-		apiKey:         "test-key",
-		existingServer: &config.ServerConfig{Name: "ha", Protocol: "http"},
+// TestHandlePatchServer_OAuth: PATCH used to refuse `oauth` outright, so the
+// only ways to change a server's OAuth settings were remove + re-add, the MCP
+// tool or a hand-edited config file. A present block now replaces the stored
+// one, with masks echoed from a read bound back to the stored values.
+func TestHandlePatchServer_OAuth(t *testing.T) {
+	const secret = "s3cr3t-value-abcdef"
+	stored := func() *config.ServerConfig {
+		return &config.ServerConfig{Name: "ha", Protocol: "http", URL: "https://ha.example.com/mcp", OAuth: &config.OAuthConfig{
+			ClientID:     "old-client",
+			ClientSecret: secret,
+			RedirectURI:  "http://127.0.0.1:8765/oauth/callback",
+			Scopes:       []string{"read"},
+		}}
 	}
-	w := serveJSON(t, NewServer(mockCtrl, zap.NewNop().Sugar(), nil), http.MethodPatch, "/api/v1/servers/ha", map[string]any{
-		"oauth": map[string]any{"client_id": "x"},
+	patch := func(t *testing.T, oauthBlock map[string]any) (*mockPatchServerController, *httptest.ResponseRecorder) {
+		t.Helper()
+		mockCtrl := &mockPatchServerController{apiKey: "test-key", existingServer: stored()}
+		w := serveJSON(t, NewServer(mockCtrl, zap.NewNop().Sugar(), nil), http.MethodPatch, "/api/v1/servers/ha", map[string]any{"oauth": oauthBlock})
+		return mockCtrl, w
+	}
+
+	t.Run("replaces the block and keeps an echoed secret", func(t *testing.T) {
+		masked := oauth.LiveRedaction.Leaf("client_secret", secret)
+		require.NotEqual(t, secret, masked)
+		mockCtrl, w := patch(t, map[string]any{
+			"client_id":     "new-client",
+			"client_secret": masked,
+			"scopes":        []string{"read", "write"},
+		})
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		got := mockCtrl.capturedUpdates.OAuth
+		require.NotNil(t, got)
+		assert.Equal(t, "new-client", got.ClientID)
+		assert.Equal(t, secret, got.ClientSecret, "the echoed mask must resolve to the stored secret")
+		assert.Equal(t, []string{"read", "write"}, got.Scopes)
+		assert.Empty(t, got.RedirectURI, "a field the block omits is cleared: the block replaces")
 	})
-	require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
-	assert.Contains(t, w.Body.String(), "oauth cannot be changed with PATCH")
-	assert.Nil(t, mockCtrl.capturedUpdates)
+
+	t.Run("an empty secret clears it", func(t *testing.T) {
+		mockCtrl, w := patch(t, map[string]any{"client_id": "old-client"})
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		assert.Empty(t, mockCtrl.capturedUpdates.OAuth.ClientSecret)
+	})
+
+	t.Run("a mask that does not bind to the stored secret is refused", func(t *testing.T) {
+		mockCtrl, w := patch(t, map[string]any{"client_id": "x", "client_secret": "••••zz (12 chars)"})
+		require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+		assert.Contains(t, w.Body.String(), "oauth.client_secret")
+		assert.Nil(t, mockCtrl.capturedUpdates)
+	})
+
+	t.Run("an invalid block is refused", func(t *testing.T) {
+		mockCtrl, w := patch(t, map[string]any{"redirect_uri": "https://example.com/callback"})
+		require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+		assert.Nil(t, mockCtrl.capturedUpdates)
+
+		mockCtrl, w = patch(t, map[string]any{"client_id": "x", "refresh_replay_enabled": true})
+		require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+		assert.Nil(t, mockCtrl.capturedUpdates)
+	})
+}
+
+// TestHandleGetServers_OAuthSecretMasked: GET now carries client_secret,
+// redirect_uri and callback_base_url so a client can show and round-trip the
+// whole block; the secret is masked with the rendering PATCH binds back.
+func TestHandleGetServers_OAuthSecretMasked(t *testing.T) {
+	const secret = "s3cr3t-value-abcdef"
+	mockCtrl := &mockPatchServerController{apiKey: "test-key", allServers: []map[string]interface{}{{
+		"id": "ha", "name": "ha", "enabled": true,
+		"oauth": map[string]interface{}{
+			"client_id":         "my-client",
+			"client_secret":     secret,
+			"redirect_uri":      "http://127.0.0.1:8765/oauth/callback",
+			"callback_base_url": "https://proxy.example.com",
+		},
+	}}}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/servers", http.NoBody)
+	req.Header.Set("X-API-Key", "test-key")
+	w := httptest.NewRecorder()
+	NewServer(mockCtrl, zap.NewNop().Sugar(), nil).ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+
+	body := w.Body.String()
+	assert.NotContains(t, body, secret)
+	var resp struct {
+		Data struct {
+			Servers []struct {
+				OAuth map[string]any `json:"oauth"`
+			} `json:"servers"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.Len(t, resp.Data.Servers, 1)
+	o := resp.Data.Servers[0].OAuth
+	assert.Equal(t, oauth.LiveRedaction.Leaf("client_secret", secret), o["client_secret"])
+	assert.Equal(t, "http://127.0.0.1:8765/oauth/callback", o["redirect_uri"])
+	assert.Equal(t, "https://proxy.example.com", o["callback_base_url"])
 }
 
 // TestHandleAddServer_OAuthMaskedSecretRefused: a client_secret that is a

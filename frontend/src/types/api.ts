@@ -253,6 +253,30 @@ export interface ServerIsolationDefaults {
   working_dir?: string
 }
 
+// The per-server `oauth` block as GET /api/v1/servers returns it. PATCH takes
+// the same shape and replaces the stored block with it; echoing the masked
+// client_secret back keeps the stored secret.
+export interface ServerOAuthConfig {
+  client_id?: string
+  client_secret?: string
+  redirect_uri?: string
+  callback_base_url?: string
+  scopes?: string[]
+  extra_params?: Record<string, string>
+  pkce_enabled?: boolean
+  refresh_replay_enabled?: boolean
+  skip_issuer_validation?: boolean
+  authorization_endpoint?: string
+  token_endpoint?: string
+  registration_endpoint?: string
+  auth_server_metadata_url?: string
+  // Discovered endpoints; currently always empty.
+  auth_url?: string
+  token_url?: string
+  token_expires_at?: string
+  token_valid?: boolean
+}
+
 export interface Server {
   name: string
   /**
@@ -306,11 +330,7 @@ export interface Server {
   isolation?: ServerIsolationConfig // Per-server Docker isolation override
   isolation_defaults?: ServerIsolationDefaults // Resolved baseline values (read-only)
   isolation_effective?: ServerIsolationEffective // Resolved isolation state + why (read-only)
-  oauth?: {
-    client_id: string
-    auth_url: string
-    token_url: string
-  }
+  oauth?: ServerOAuthConfig // Configured OAuth block (client_secret arrives masked)
   oauth_status?: 'authenticated' | 'expired' | 'error' | 'none'
   token_expires_at?: string
   user_logged_out?: boolean // True if user explicitly logged out (prevents auto-reconnection)

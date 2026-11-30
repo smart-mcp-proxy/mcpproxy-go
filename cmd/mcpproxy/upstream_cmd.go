@@ -181,6 +181,9 @@ Examples:
   # update env vars on a stdio server
   mcpproxy upstream patch obsidian-pilot --env "LOG_LEVEL=debug" --env-remove "OLD_VAR"
 
+  # replace the OAuth block (send all of it; changing credentials signs the server out)
+  mcpproxy upstream patch ha --oauth-json '{"client_id":"my-client","scopes":["read","write"]}'
+
 Flags are repeatable. The corresponding null in the JSON Merge Patch body
 is constructed automatically — you never have to think about wire format.`,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -339,6 +342,7 @@ Examples:
 	upstreamPatchCommand      string
 	upstreamPatchArgs         []string
 	upstreamPatchClearArgs    bool
+	upstreamPatchOAuthJSON    string
 
 	// Import command flags
 	upstreamImportServer       string
@@ -424,6 +428,7 @@ func init() {
 	upstreamPatchCmd.Flags().StringVar(&upstreamPatchCommand, "command", "", "New command for a stdio server (the program to start); arguments are kept unless --arg / --clear-args is given")
 	upstreamPatchCmd.Flags().StringArrayVar(&upstreamPatchArgs, "arg", nil, "Argument for a stdio server's command (repeatable, in order); REPLACES all stored arguments. Use --arg=--flag for values that start with a dash")
 	upstreamPatchCmd.Flags().BoolVar(&upstreamPatchClearArgs, "clear-args", false, "Remove all arguments from a stdio server's command")
+	upstreamPatchCmd.Flags().StringVar(&upstreamPatchOAuthJSON, "oauth-json", "", "OAuth block as a JSON object; REPLACES the stored block (fields it omits are cleared). The masked client_secret shown by the API keeps the stored secret")
 	upstreamPatchCmd.Flags().StringVar(&upstreamPatchInitTimeout, "init-timeout", "", "MCP initialize handshake deadline as a duration (e.g. '120s', '3m'); raise for upstreams that warm up before responding to initialize")
 
 	// Inspect command flags
@@ -2704,6 +2709,9 @@ type upstreamPatchInput struct {
 	ClearArgs bool
 	// CommandLine is everything after `--`: the new command and its arguments.
 	CommandLine []string
+	// OAuthJSON is --oauth-json: the whole oauth block, which replaces the
+	// stored one.
+	OAuthJSON string
 }
 
 // splitUpstreamPatchArgs separates the server name from the optional command
@@ -2742,8 +2750,8 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 	initTimeout := strings.TrimSpace(in.InitTimeout)
 	if len(in.Headers) == 0 && len(in.HeaderRemove) == 0 &&
 		len(in.Envs) == 0 && len(in.EnvRemove) == 0 && initTimeout == "" &&
-		!in.CommandSet && len(in.Args) == 0 && !in.ClearArgs && len(in.CommandLine) == 0 {
-		return nil, nil, fmt.Errorf("at least one of --command / --arg / --clear-args / `-- command args...` / --header / --header-remove / --env / --env-remove / --init-timeout must be specified")
+		!in.CommandSet && len(in.Args) == 0 && !in.ClearArgs && len(in.CommandLine) == 0 && in.OAuthJSON == "" {
+		return nil, nil, fmt.Errorf("at least one of --command / --arg / --clear-args / `-- command args...` / --header / --header-remove / --env / --env-remove / --init-timeout / --oauth-json must be specified")
 	}
 
 	// Validate --init-timeout locally so we fail fast with a clear message
@@ -2856,6 +2864,14 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 	if initTimeout != "" {
 		body["init_timeout"] = initTimeout
 	}
+	if in.OAuthJSON != "" {
+		var oauthBlock map[string]interface{}
+		if err := json.Unmarshal([]byte(in.OAuthJSON), &oauthBlock); err != nil || oauthBlock == nil {
+			return nil, nil, fmt.Errorf("invalid --oauth-json: expected a JSON object")
+		}
+		body["oauth"] = oauthBlock
+		summary = append(summary, "oauth replaced")
+	}
 
 	if n := len(in.Headers); n > 0 {
 		summary = append(summary, fmt.Sprintf("%d header(s) set", n))
@@ -2892,6 +2908,7 @@ func runUpstreamPatch(cmd *cobra.Command, args []string) error {
 		Args:         upstreamPatchArgs,
 		ClearArgs:    upstreamPatchClearArgs,
 		CommandLine:  commandLine,
+		OAuthJSON:    upstreamPatchOAuthJSON,
 	})
 	if err != nil {
 		return err

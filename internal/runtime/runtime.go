@@ -3104,10 +3104,14 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			// Serialize OAuth config if present (explicit config)
 			if serverStatus.Config.OAuth != nil {
 				oauthConfig = map[string]interface{}{
-					"client_id":    serverStatus.Config.OAuth.ClientID,
-					"scopes":       serverStatus.Config.OAuth.Scopes,
-					"extra_params": serverStatus.Config.OAuth.ExtraParams,
-					"pkce_enabled": serverStatus.Config.OAuth.PKCEEnabled,
+					"client_id": serverStatus.Config.OAuth.ClientID,
+					// Raw here; every read door masks it (oauth.RedactServerSecretFields).
+					"client_secret":     serverStatus.Config.OAuth.ClientSecret,
+					"redirect_uri":      serverStatus.Config.OAuth.RedirectURI,
+					"callback_base_url": serverStatus.Config.OAuth.CallbackBaseURL,
+					"scopes":            serverStatus.Config.OAuth.Scopes,
+					"extra_params":      serverStatus.Config.OAuth.ExtraParams,
+					"pkce_enabled":      serverStatus.Config.OAuth.PKCEEnabled,
 					// Spec 113-b discovery overrides (not secret; omitted when empty by the contracts projection)
 					"authorization_endpoint":   serverStatus.Config.OAuth.AuthorizationEndpoint,
 					"token_endpoint":           serverStatus.Config.OAuth.TokenEndpoint,

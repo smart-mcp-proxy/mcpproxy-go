@@ -234,9 +234,15 @@ type QuarantineStats struct {
 
 // OAuthConfig represents OAuth configuration for a server
 type OAuthConfig struct {
-	AuthURL              string            `json:"auth_url"`
-	TokenURL             string            `json:"token_url"`
-	ClientID             string            `json:"client_id"`
+	AuthURL  string `json:"auth_url"`
+	TokenURL string `json:"token_url"`
+	ClientID string `json:"client_id"`
+	// ClientSecret is the configured secret as the read door renders it:
+	// masked (or a ${keyring:…} reference) unless the caller may reveal
+	// secrets. Echoing the masked value back on PATCH keeps the stored one.
+	ClientSecret         string            `json:"client_secret,omitempty"`
+	RedirectURI          string            `json:"redirect_uri,omitempty"`
+	CallbackBaseURL      string            `json:"callback_base_url,omitempty"`
 	Scopes               []string          `json:"scopes,omitempty"`
 	ExtraParams          map[string]string `json:"extra_params,omitempty"`
 	RedirectPort         int               `json:"redirect_port,omitempty"`
