@@ -476,6 +476,12 @@ func TestCodeExecutionDescriptions_EnumerationIsAdminOnly(t *testing.T) {
 					assert.Contains(t, props, "expose_resources",
 						"surface %s: upstream_servers carries the spec 139 parameter", surface)
 					delete(props, "expose_resources")
+					// oauth_json's description and the appended OAUTH note
+					// moved when update/patch began replacing the OAuth block.
+					var preM map[string]interface{}
+					require.NoError(t, json.Unmarshal(pre, &preM))
+					props["oauth_json"] = schemaProps(preM)["oauth_json"]
+					postM["description"] = preM["description"]
 					trimmed, err := json.Marshal(postM)
 					require.NoError(t, err)
 					assert.JSONEq(t, string(pre), string(trimmed),
