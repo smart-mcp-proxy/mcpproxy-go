@@ -2358,14 +2358,6 @@ type AddServerRequest struct {
 	OAuth     *config.OAuthConfig `json:"oauth,omitempty"`
 }
 
-// oauthPatchUnsupportedMessage is the 400 body for a PATCH that carries `oauth`.
-// The block is accepted on create only (validated with OAuthConfig.Validate);
-// PATCH has no oauth merge (replacing a stored client_secret needs the mask
-// reverts the MCP `upstream_servers update` door runs), so without this refusal
-// the field would be decoded and then silently ignored.
-const oauthPatchUnsupportedMessage = "oauth cannot be changed with PATCH: remove and re-add the server with the new oauth block, " +
-	"or use the upstream_servers MCP tool (oauth_json)"
-
 // IsolationRequest is the request-body representation of
 // config.IsolationConfig, using pointer fields for PATCH semantics:
 // a nil pointer means "leave this field alone", a present value
@@ -3119,6 +3111,30 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 		updates.Isolation = req.Isolation.resolve(existingIso)
 		hasUpdates = true
 	}
+	// A present oauth block REPLACES the stored one, so a field can be
+	// cleared; omitted leaves it unchanged. Masks echoed from a read
+	// (client_secret, …) are reverted to the stored values first, then the
+	// block is validated as on create. A change to the credential fields
+	// clears the stored tokens and DCR client in the commit
+	// (commitOAuthClearSet); policy-only fields do not.
+	if req.OAuth != nil {
+		o := *req.OAuth
+		var storedOAuth *config.OAuthConfig
+		if existingSrv != nil {
+			storedOAuth = existingSrv.OAuth
+		}
+		if err := oauth.UnmaskLiveOAuth(&o, storedOAuth); err != nil {
+			return nil, &patchError{status: http.StatusBadRequest, msg: err.Error()}
+		}
+		if err := o.Validate(); err != nil {
+			return nil, &patchError{status: http.StatusBadRequest, msg: err.Error()}
+		}
+		if err := o.ValidateRefreshReplay(); err != nil {
+			return nil, &patchError{status: http.StatusBadRequest, msg: err.Error()}
+		}
+		updates.OAuth = &o
+		hasUpdates = true
+	}
 
 	if !hasUpdates {
 		return nil, &patchError{status: http.StatusBadRequest, msg: "No fields to update"}
@@ -3141,7 +3157,7 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 
 // handlePatchServer godoc
 // @Summary Partially update an upstream server
-// @Description Update specific fields of an existing upstream MCP server configuration. Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override` (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override` is rejected with 400. `oauth` is accepted on create only and is rejected with 400 here.
+// @Description Update specific fields of an existing upstream MCP server configuration. Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override` (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override` is rejected with 400. A present `oauth` object replaces the stored block (send the whole block; masked values echoed from a read keep the stored secret); changing its credential fields clears the stored OAuth tokens and dynamic client registration.
 // @Tags servers
 // @Accept json
 // @Produce json
@@ -3186,11 +3202,6 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.OAuth != nil {
-		s.writeError(w, r, http.StatusBadRequest, oauthPatchUnsupportedMessage)
-		return
-	}
-
 	if h := s.patchAfterParse; h != nil {
 		h(serverName)
 	}

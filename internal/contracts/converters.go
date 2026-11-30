@@ -449,6 +449,15 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 			if clientID, ok := oauth["client_id"].(string); ok {
 				server.OAuth.ClientID = clientID
 			}
+			if v, ok := oauth["client_secret"].(string); ok {
+				server.OAuth.ClientSecret = v
+			}
+			if v, ok := oauth["redirect_uri"].(string); ok {
+				server.OAuth.RedirectURI = v
+			}
+			if v, ok := oauth["callback_base_url"].(string); ok {
+				server.OAuth.CallbackBaseURL = v
+			}
 			if scopes, ok := oauth["scopes"].([]interface{}); ok {
 				server.OAuth.Scopes = make([]string, len(scopes))
 				for i, scope := range scopes {

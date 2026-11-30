@@ -87,6 +87,12 @@ func RedactServerSecretFields(server *contracts.Server) {
 		// config.OAuthConfig.client_id — readable unless the value itself is
 		// credential-shaped.
 		masked.ClientID = LiveRedaction.Leaf("client_id", masked.ClientID)
+		// The same leaf rendering UnmaskLiveOAuth binds an echo back to, so a
+		// client that PATCHes the block back unedited keeps the stored secret
+		// (and a ${keyring:…} reference reads as itself).
+		masked.ClientSecret = LiveRedaction.Leaf("client_secret", masked.ClientSecret)
+		masked.RedirectURI = LiveRedaction.Leaf("redirect_uri", masked.RedirectURI)
+		masked.CallbackBaseURL = LiveRedaction.Leaf("callback_base_url", masked.CallbackBaseURL)
 		if len(masked.ExtraParams) > 0 {
 			params := make(map[string]string, len(masked.ExtraParams))
 			for k, v := range masked.ExtraParams {

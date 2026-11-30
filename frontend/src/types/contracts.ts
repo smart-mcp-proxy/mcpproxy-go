@@ -342,9 +342,21 @@ export interface OAuthConfig {
   auth_url?: string;
   token_url?: string;
   client_id: string;
+  client_secret?: string; // masked unless the caller may reveal secrets
+  redirect_uri?: string;
+  callback_base_url?: string;
   scopes?: string[];
   extra_params?: Record<string, string>;
   redirect_port?: number;
+  pkce_enabled?: boolean;
+  refresh_replay_enabled?: boolean;
+  skip_issuer_validation?: boolean;
+  authorization_endpoint?: string;
+  token_endpoint?: string;
+  registration_endpoint?: string;
+  auth_server_metadata_url?: string;
+  token_expires_at?: string;
+  token_valid?: boolean;
 }
 
 export interface IsolationConfig {

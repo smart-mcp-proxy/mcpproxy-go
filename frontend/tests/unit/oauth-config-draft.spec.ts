@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest'
+import { buildOAuthBlock, draftFromOAuth, oauthDraftChanged } from '@/utils/oauthConfigDraft'
+
+describe('oauthConfigDraft', () => {
+  const stored = {
+    client_id: 'my-client',
+    client_secret: '••••ef (19 chars)',
+    scopes: ['read', 'write'],
+    extra_params: { resource: 'https://mcp.example.com' },
+    skip_issuer_validation: false,
+  }
+
+  it('round-trips an unedited block unchanged, echoing the masked secret', () => {
+    const d = draftFromOAuth(stored)
+    expect(oauthDraftChanged(stored, d)).toBe(false)
+    expect(buildOAuthBlock(stored, d).block).toEqual(stored)
+  })
+
+  it('never writes an empty block for a server that has none', () => {
+    expect(oauthDraftChanged(undefined, draftFromOAuth(undefined))).toBe(false)
+    expect(oauthDraftChanged({ auth_url: '', token_url: '' }, draftFromOAuth({ auth_url: '', token_url: '' }))).toBe(false)
+  })
+
+  it('parses scopes and extra params, and clears emptied fields', () => {
+    const d = { ...draftFromOAuth(stored), client_secret: '', scopes: 'a, b  c', extra_params: 'audience = api\n\nresource=x=y' }
+    expect(buildOAuthBlock(stored, d).block).toEqual({
+      client_id: 'my-client',
+      scopes: ['a', 'b', 'c'],
+      extra_params: { audience: 'api', resource: 'x=y' },
+      skip_issuer_validation: false,
+    })
+  })
+
+  it('refuses an extra param line without a name', () => {
+    const d = { ...draftFromOAuth(stored), extra_params: 'ok=1\nnovalue' }
+    expect(buildOAuthBlock(stored, d).error).toMatch(/line 2/)
+    expect(oauthDraftChanged(stored, d)).toBe(true)
+  })
+
+  it('keeps an untouched policy switch unset and writes a toggled one', () => {
+    const d = draftFromOAuth({ client_id: 'x' })
+    expect(buildOAuthBlock({ client_id: 'x' }, d).block).toEqual({ client_id: 'x' })
+    d.refresh_replay_enabled = true
+    expect(buildOAuthBlock({ client_id: 'x' }, d).block?.refresh_replay_enabled).toBe(true)
+  })
+})

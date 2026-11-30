@@ -72,6 +72,23 @@ For OAuth providers that require additional parameters (like RFC 8707 resource i
 }
 ```
 
+### Viewing and editing a server's OAuth settings
+
+The server detail page's **Configuration** tab has an **OAuth** card for every
+HTTP/SSE server. It shows the configured block (the client secret is shown
+masked, or as its `${keyring:…}` reference) and **Edit** / **Configure** opens a
+form for the client ID, secret, scopes, redirect URI and extra parameters, with
+the callback base URL, endpoint overrides, PKCE and the two policy switches
+under **Advanced**. Leave the masked secret as it is to keep it; clear the
+field to remove it.
+
+Saving writes the whole block through `PATCH /api/v1/servers/{name}` (see the
+[REST API](../api/rest-api.md#patch-apiv1serversname)). Changing anything but
+**Refresh replay** and **Skip issuer validation** signs the server out: its
+stored tokens and dynamic client registration are cleared, and you sign in
+again. An edit made in `mcp_config.json` while mcpproxy runs (or while it is
+stopped) is applied the same way when the file is reloaded.
+
 ## Authentication Flow
 
 ### Initial Authentication

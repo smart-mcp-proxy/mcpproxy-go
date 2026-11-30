@@ -235,16 +235,19 @@ func moveOAuthStateTx(tx *bbolt.Tx, k *tokenseal.Key, oldName, newName string, s
 	if sc != nil {
 		url = sc.URL
 	}
-	var keys []string
-	if err := b.ForEach(func(key, v []byte) error {
-		if v != nil && oauthKeyBelongsTo(string(key), oldName) {
-			keys = append(keys, string(key))
-		}
-		return nil
-	}); err != nil {
+	rows, err := collectOAuthRows(b)
+	if err != nil {
 		return 0, err
 	}
-	for _, oldKey := range keys {
+	keys := make(map[string]bool, len(rows))
+	var mine []string
+	for _, row := range rows {
+		keys[row.key] = true
+		if oauthKeyBelongsTo(row.key, oldName) {
+			mine = append(mine, row.key)
+		}
+	}
+	for _, oldKey := range mine {
 		rec, err := getOAuthRecordTx(b, k, oldKey)
 		if err != nil {
 			return 0, err
@@ -253,9 +256,10 @@ func moveOAuthStateTx(tx *bbolt.Tx, k *tokenseal.Key, oldName, newName string, s
 		if oldKey != oldName {
 			newKey = oauthServerKey(newName, url)
 		}
-		if b.Get([]byte(newKey)) != nil {
+		if keys[newKey] {
 			return 0, fmt.Errorf("key %q is already taken: %w", newKey, ErrRenameTargetReferenced)
 		}
+		keys[newKey] = true
 		rec.ServerName = newKey
 		rec.DisplayName = newName
 		rec.OAuthEpoch = stamp.OAuthEpoch
@@ -266,7 +270,7 @@ func moveOAuthStateTx(tx *bbolt.Tx, k *tokenseal.Key, oldName, newName string, s
 			return 0, err
 		}
 	}
-	return len(keys), nil
+	return len(mine), nil
 }
 
 // renameTokenScopesTx replaces oldName by newName in the allowed_servers of

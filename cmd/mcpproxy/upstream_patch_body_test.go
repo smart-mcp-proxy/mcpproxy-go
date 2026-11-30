@@ -146,3 +146,17 @@ func TestSplitUpstreamPatchArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildUpstreamPatchBody_OAuthJSON(t *testing.T) {
+	got := patchBodyJSON(t, upstreamPatchInput{OAuthJSON: `{"client_id":"c","scopes":["a"]}`})
+	assert.JSONEq(t, `{"oauth":{"client_id":"c","scopes":["a"]}}`, got)
+
+	_, summary, err := buildUpstreamPatchBody(upstreamPatchInput{OAuthJSON: `{"client_secret":"s3cr3t"}`})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"oauth replaced"}, summary, "the summary never repeats a value")
+
+	for _, bad := range []string{`null`, `[]`, `"x"`, `{`} {
+		_, _, err := buildUpstreamPatchBody(upstreamPatchInput{OAuthJSON: bad})
+		assert.Error(t, err, bad)
+	}
+}
