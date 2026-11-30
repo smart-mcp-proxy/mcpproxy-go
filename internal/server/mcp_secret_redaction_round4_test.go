@@ -10,6 +10,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 )
 
 // This file collects the round-4 review findings on issue #1148.
@@ -49,7 +50,7 @@ func TestOAuthJSON_ExtraParamMask_IsRevertedNotPersisted(t *testing.T) {
 
 	// A read-modify-write client echoes the rendered block straight back.
 	echoed := roundTripOAuthView(t, oauthView)
-	require.NoError(t, unmaskLiveOAuth(echoed, stored))
+	require.NoError(t, oauth.UnmaskLiveOAuth(echoed, stored))
 
 	assert.Equal(t, stored.ExtraParams["resource"], echoed.ExtraParams["resource"],
 		"an echoed extra_params mask must be reverted, never persisted over the credential")
@@ -73,7 +74,7 @@ func TestOAuthJSON_ResidualMask_IsRefused(t *testing.T) {
 	require.NotContains(t, scopes[1], round4GitHubToken, "precondition: the read path masks the token-shaped scope")
 
 	echoed := roundTripOAuthView(t, oauthView)
-	err := unmaskLiveOAuth(echoed, stored)
+	err := oauth.UnmaskLiveOAuth(echoed, stored)
 	require.Error(t, err, "a mask with no key to bind to must be refused, not written through")
 	assert.NotContains(t, err.Error(), round4GitHubToken)
 }
@@ -81,7 +82,7 @@ func TestOAuthJSON_ResidualMask_IsRefused(t *testing.T) {
 func TestOAuthJSON_UnmaskedBlock_IsAccepted(t *testing.T) {
 	stored := &config.OAuthConfig{ClientID: "client-abc", ClientSecret: leakySecrets["oauth"]}
 	incoming := &config.OAuthConfig{ClientID: "client-abc", ClientSecret: "brand-new-secret"}
-	require.NoError(t, unmaskLiveOAuth(incoming, stored))
+	require.NoError(t, oauth.UnmaskLiveOAuth(incoming, stored))
 	assert.Equal(t, "brand-new-secret", incoming.ClientSecret, "a rotated secret is written through")
 }
 

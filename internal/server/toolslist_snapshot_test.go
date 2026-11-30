@@ -190,7 +190,8 @@ func TestToolsListSnapshot_MatchesMergeBaseGoldens(t *testing.T) {
 //   - upstream_servers     — issue #1146: update/patch now mask secret-bearing
 //     values in the `changes` diff they return, which an agent reading the diff
 //     back can observe, so the description says so. Spec 112 additionally adds
-//     forward_headers_json; argument privacy adds tool_argument_error_mode.
+//     forward_headers_json; argument privacy adds tool_argument_error_mode;
+//     oauth_json's description says update/patch replace the OAuth block.
 //     assertUpstreamServersDelta in mcp_menu_surface_test.go pins these two
 //     optional inputs and every remaining schema field.
 //   - code_execution       — v0.66.0 ships enable_code_execution=true. The frozen

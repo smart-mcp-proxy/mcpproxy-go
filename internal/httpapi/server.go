@@ -3125,13 +3125,7 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 		if existingSrv != nil {
 			storedOAuth = existingSrv.OAuth
 		}
-		if err := oauth.UnmaskLiveOAuth(&o, storedOAuth); err != nil {
-			return nil, &patchError{status: http.StatusBadRequest, msg: err.Error()}
-		}
-		if err := o.Validate(); err != nil {
-			return nil, &patchError{status: http.StatusBadRequest, msg: err.Error()}
-		}
-		if err := o.ValidateRefreshReplay(); err != nil {
+		if err := oauth.ResolveOAuthWrite(&o, storedOAuth); err != nil {
 			return nil, &patchError{status: http.StatusBadRequest, msg: err.Error()}
 		}
 		updates.OAuth = &o

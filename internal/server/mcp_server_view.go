@@ -2,9 +2,7 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -253,16 +251,6 @@ func unmaskLiveHeaders(incoming, stored map[string]string) map[string]string {
 // when a mask it cannot bind survives.
 func unmaskLiveURL(incoming, stored string) (string, error) {
 	return oauth.UnmaskLiveURL(incoming, stored)
-}
-
-// unmaskLiveOAuth reverts masked oauth fields echoed back by a client, and
-// REFUSES the write when a mask it cannot bind survives. `oauth_json` is the
-// MCP surface's spelling of the parameter.
-func unmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
-	if err := oauth.UnmaskLiveOAuth(incoming, stored); err != nil {
-		return errors.New("oauth_json" + strings.TrimPrefix(err.Error(), "oauth"))
-	}
-	return nil
 }
 
 // checkServerWriteMasks is the fail-closed residual net every write door runs

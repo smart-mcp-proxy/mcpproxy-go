@@ -378,12 +378,24 @@ func assertUpstreamServersDelta(t *testing.T, surface string, preM, curM map[str
 					np[k] = v
 				}
 			}
+			// oauth_json's description moved when update/patch began replacing
+			// the whole OAuth block, as REST PATCH does; its type did not.
+			if prop, ok := np["oauth_json"].(map[string]interface{}); ok {
+				desc, _ := prop["description"].(string)
+				assert.Contains(t, desc, "REPLACES the whole stored OAuth block",
+					"surface %s: oauth_json must tell agents it replaces the block", surface)
+				if preSchema, ok := preM["inputSchema"].(map[string]interface{}); ok {
+					if preProps, ok := preSchema["properties"].(map[string]interface{}); ok {
+						np["oauth_json"] = preProps["oauth_json"]
+					}
+				}
+			}
 			trimmed["properties"] = np
 		}
 		curWithout["inputSchema"] = trimmed
 	}
 	assert.Equal(t, schemaWithout(preM, "description"), curWithout,
-		"surface %s: only upstream_servers' description, forward_headers_json, tool_argument_error_mode, expose_skills and expose_resources may move", surface)
+		"surface %s: only upstream_servers' description, oauth_json's description, forward_headers_json, tool_argument_error_mode, expose_skills and expose_resources may move", surface)
 
 	assert.Contains(t, curM["description"], upstreamServersRedactionMarker,
 		"surface %s: upstream_servers must document that update/patch mask secret values in the diff", surface)

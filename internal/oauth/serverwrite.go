@@ -241,3 +241,17 @@ func NormalizeForRedaction(v interface{}) interface{} {
 	}
 	return out
 }
+
+// ResolveOAuthWrite prepares an oauth block that a write door (REST PATCH,
+// MCP upstream_servers update/patch) received to REPLACE the stored block:
+// masks echoed from a read are reverted to the stored values, then the block
+// is validated as on create.
+func ResolveOAuthWrite(incoming, stored *config.OAuthConfig) error {
+	if err := UnmaskLiveOAuth(incoming, stored); err != nil {
+		return err
+	}
+	if err := incoming.Validate(); err != nil {
+		return err
+	}
+	return incoming.ValidateRefreshReplay()
+}

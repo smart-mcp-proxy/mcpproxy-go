@@ -787,7 +787,7 @@
           "type": "string"
         },
         "oauth_json": {
-          "description": "OAuth config as JSON object. MERGES with existing settings. Use 'null' to remove OAuth entirely. Fields: client_id, client_secret, scopes (array - replaces).",
+          "description": "OAuth config as JSON object. For update/patch it REPLACES the whole stored OAuth block, unlike the other *_json parameters: any field you leave out is cleared. To change one field, read the block from 'list' and send it back whole with that field changed. A masked value copied from 'list' (such as client_secret) keeps the stored value; any other mask is refused. Use 'null' to remove OAuth entirely. Changing client_id, client_secret, scopes, redirect_uri, extra_params, pkce_enabled or an endpoint signs the server out (its stored tokens and registered client are cleared). Fields: client_id, client_secret, scopes, redirect_uri, callback_base_url, extra_params, pkce_enabled, authorization_endpoint, token_endpoint, registration_endpoint, auth_server_metadata_url, refresh_replay_enabled, skip_issuer_validation.",
           "type": "string"
         },
         "operation": {
