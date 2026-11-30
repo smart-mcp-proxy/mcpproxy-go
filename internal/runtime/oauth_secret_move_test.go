@@ -17,18 +17,19 @@ func TestCommit_OAuthClientSecretMovedToReferenceKeepsGrant(t *testing.T) {
 	t.Setenv("OAUTHMOVE_TEST_OTHER_SECRET", "different")
 
 	for _, tc := range []struct {
-		name, secret string
-		keep         bool
+		name, from, secret string
+		keep               bool
 	}{
-		{"same value", "${env:OAUTHMOVE_TEST_OAUTH_SECRET}", true},
-		{"different value", "${env:OAUTHMOVE_TEST_OTHER_SECRET}", false},
-		{"unresolvable", "${env:OAUTHMOVE_TEST_MISSING_SECRET}", false},
-		{"different literal", "other-literal", false},
+		{"same value", "s3cret", "${env:OAUTHMOVE_TEST_OAUTH_SECRET}", true},
+		{"different value", "s3cret", "${env:OAUTHMOVE_TEST_OTHER_SECRET}", false},
+		{"unresolvable", "s3cret", "${env:OAUTHMOVE_TEST_MISSING_SECRET}", false},
+		{"no secret to an unresolvable one", "", "${env:OAUTHMOVE_TEST_MISSING_SECRET}", false},
+		{"different literal", "s3cret", "other-literal", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sc := oauthHTTP("o", "read")
 			sc.OAuth.ClientID = "static-client"
-			sc.OAuth.ClientSecret = "s3cret"
+			sc.OAuth.ClientSecret = tc.from
 			rt, _ := newSpec116Runtime(t, nil, sc)
 			seedOAuth(t, rt, "o")
 

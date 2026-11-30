@@ -22,7 +22,6 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qahooks"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/configsvc"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
@@ -1210,12 +1209,13 @@ func (r *Runtime) commitOAuthClearSet(tx *CommitTx, stored map[string]*storage.S
 			continue
 		}
 		name := next.Name
-		clear := false
-		if prev := baseEntry(tx.base.Config, name); prev != nil && r.oauthCredentialChanged(prev.OAuth, next.OAuth) {
-			clear = true
-		}
-		if row, ok := stored[name]; ok && row.Config != nil && r.oauthCredentialChanged(row.Config.OAuth, next.OAuth) {
-			clear = true
+		// The comparison can read a secret store under the commit lock, so a
+		// stored row that holds the base's own block is not compared again.
+		prev := baseEntry(tx.base.Config, name)
+		clear := prev != nil && r.oauthCredentialChanged(prev.OAuth, next.OAuth)
+		if row, ok := stored[name]; !clear && ok && row.Config != nil &&
+			(prev == nil || !reflect.DeepEqual(row.Config.OAuth, prev.OAuth)) {
+			clear = r.oauthCredentialChanged(row.Config.OAuth, next.OAuth)
 		}
 		if clear {
 			set[name] = true
@@ -1234,9 +1234,6 @@ func (r *Runtime) oauthCredentialChanged(old, next *config.OAuthConfig) bool {
 		return false
 	}
 	if old == nil || next == nil || old.ClientSecret == next.ClientSecret {
-		return true
-	}
-	if !secret.IsSecretRef(old.ClientSecret) && !secret.IsSecretRef(next.ClientSecret) {
 		return true
 	}
 	sameSecret := *old
