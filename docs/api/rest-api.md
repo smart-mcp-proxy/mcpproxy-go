@@ -498,6 +498,26 @@ OAuth errors return structured error responses for better debugging:
 
 Clear OAuth tokens and disconnect a server.
 
+#### POST /api/v1/servers/{name}/rename
+
+Rename a server, keeping its approvals, quarantine state and OAuth login. Body:
+`{"new_name": "github"}`. One config commit renames the entry and rewrites every
+reference (profile server lists, allow/deny/classify rules, server-edition access
+grants, the `allowed_servers` of ownerless agent tokens); in the same storage
+transaction the server's approvals, tool hashes, baseline marker, skill reviews,
+OAuth tokens and DCR client (re-sealed when encrypted), integrity baseline and scan
+evidence move to the new name. Tool-call history is purged with the old name.
+
+```json
+{"success": true, "data": {"from": "gh", "to": "github",
+  "moved": {"tool_approvals": 2, "oauth_tokens": 1, "agent_token_scopes": 1},
+  "purged": {"server_identities": 1, "upstreams": 1}, "profiles": ["work"]}}
+```
+
+`404` unknown server; `400` missing or invalid `new_name`; `409` when the new name
+is taken or already referenced, or a wildcard rule matches the two names
+differently; `403` for agent tokens. See [Renaming a server](../features/server-rename.md).
+
 #### Removal and incarnation
 
 Removing a server (`DELETE /api/v1/servers/{id}`, MCP `upstream_servers remove`,

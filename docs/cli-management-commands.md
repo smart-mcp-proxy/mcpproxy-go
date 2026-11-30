@@ -209,6 +209,22 @@ Remove server 'notion'? [y/N]: y
 
 ---
 
+### `mcpproxy upstream rename`
+
+Rename an upstream server, keeping its tool approvals, quarantine state and OAuth
+login. Profiles, tool rules and agent tokens that name it are updated in the same
+write. Needs the running daemon: editing the name in `mcp_config.json` by hand is a
+removal plus an add and drops that state.
+
+```bash
+mcpproxy upstream rename gh github
+mcpproxy upstream rename gh github -o json   # what moved, per store
+```
+
+See [Renaming a server](features/server-rename.md).
+
+---
+
 ### `mcpproxy upstream add-json`
 
 Add an upstream server using a JSON configuration object.
@@ -688,6 +704,7 @@ mcpproxy upstream list
 |---------|-------------|-----------------|-------|
 | `upstream add` | ✅ Via API | ✅ Config file | Both modes supported |
 | `upstream remove` | ✅ Via API | ✅ Config file | Both modes supported |
+| `upstream rename` | ✅ Via API | ❌ | Requires daemon (moves stored state) |
 | `upstream add-json` | ✅ Via API | ✅ Config file | Both modes supported |
 | `upstream list` | ✅ Full status | ✅ Config only | Standalone shows "unknown" |
 | `upstream logs` | ✅ Via API | ✅ File read | Follow requires daemon |

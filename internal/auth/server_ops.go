@@ -19,6 +19,7 @@ package auth
 const (
 	ServerOpAdd             = "add"
 	ServerOpRemove          = "remove"
+	ServerOpRename          = "rename"
 	ServerOpUpdate          = "update"
 	ServerOpPatch           = "patch"
 	ServerOpEnable          = "enable"
@@ -63,6 +64,7 @@ const (
 var agentDeniedServerOps = map[string]struct{}{
 	ServerOpAdd:             {},
 	ServerOpRemove:          {},
+	ServerOpRename:          {},
 	ServerOpUpdate:          {},
 	ServerOpPatch:           {},
 	ServerOpEnable:          {},

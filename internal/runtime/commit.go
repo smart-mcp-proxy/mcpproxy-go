@@ -126,9 +126,10 @@ type CommitTx struct {
 	next   *config.Config
 
 	baseNames map[string]bool
-	created   map[string]bool // created in this tx and absent from base
-	removed   map[string]bool // present in base and removed in this tx
-	replaced  map[string]bool // removed and re-created in this tx (review R8.2)
+	created   map[string]bool   // created in this tx and absent from base
+	removed   map[string]bool   // present in base and removed in this tx
+	replaced  map[string]bool   // removed and re-created in this tx (review R8.2)
+	renamed   map[string]string // old name -> new name (RenameServer); old is in removed, new in created
 	// quarantineDecided: servers an UpdateServer or SetQuarantined in this tx
 	// left explicitly quarantined (#1561): the index purge covers them even
 	// when the admission gate had quarantined the entry implicitly, and even
@@ -355,6 +356,7 @@ func (tx *CommitTx) ReplaceConfig(cfg *config.Config) {
 	tx.created = map[string]bool{}
 	tx.removed = map[string]bool{}
 	tx.replaced = map[string]bool{}
+	tx.renamed = nil
 	tx.quarantineDecided = nil
 }
 
@@ -681,6 +683,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		storedCfg[name] = s.Config
 	}
 	if r.storageManager != nil {
+		storedCfg = renamedStoredView(storedCfg, tx.renamed)
 		if gated, changed := r.applyConfigLoadAdmissionGate(tx.next, storedCfg, storageOK); changed {
 			tx.next = gated
 		}
@@ -761,6 +764,9 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		}
 		sort.Strings(batch.Removes)
 		sort.Strings(batch.Replaces)
+		if len(tx.renamed) > 0 {
+			batch.Renames = tx.renamed
+		}
 		// The boot-time empty-set guard (as in commitOrphanGC): a startup
 		// commit that loads no server at all deletes the stale rows but keeps
 		// their approvals and credentials, so a configuration that came up
