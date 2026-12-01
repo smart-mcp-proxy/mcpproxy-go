@@ -78,6 +78,8 @@ type resourceListenerRegistry struct {
 	// number of retries scheduled so far; armed sessions have one pending.
 	retry      map[mcpserver.ClientSession]int
 	retryArmed map[mcpserver.ClientSession]bool
+	// sessLocks serialise each session's evaluate-and-send.
+	sessLocks map[mcpserver.ClientSession]*sync.Mutex
 }
 
 // resourceListenerCount is how many listeners are registered (tests).
@@ -262,6 +264,7 @@ func (p *MCPProxyServer) unregisterResourceSession(sess mcpserver.ClientSession)
 	delete(reg.owner, sess)
 	delete(reg.retry, sess)
 	delete(reg.retryArmed, sess)
+	delete(reg.sessLocks, sess)
 	for k := range reg.m {
 		if k.sess == sess {
 			delete(reg.m, k)
@@ -360,25 +363,19 @@ func (p *MCPProxyServer) listenerContext(l *resourceListener) (context.Context, 
 	}
 }
 
-// notifyResourceListeners evaluates every listener after a rebuild
-// published its generation and registrations (notifyResourceListener). A
-// session that carries several listeners (one principal on two /mcp/p/<slug>
-// routes of one instance) is sent at most one frame per pass (FR-025): a
-// later listener of a session already told this pass only moves its
-// baseline.
+// notifyResourceListeners tells, after a rebuild published its generation
+// and registrations, every session one of whose listeners' view changed
+// (notifyResourceSession).
 func (p *MCPProxyServer) notifyResourceListeners() {
 	reg := &p.resourceListeners
 	reg.mu.Lock()
-	listeners := make([]*resourceListener, 0, len(reg.m))
-	for _, l := range reg.m {
-		listeners = append(listeners, l)
+	sessions := map[mcpserver.ClientSession]struct{}{}
+	for k := range reg.m {
+		sessions[k.sess] = struct{}{}
 	}
 	reg.mu.Unlock()
-	told := map[mcpserver.ClientSession]bool{}
-	for _, l := range listeners {
-		if p.evaluateResourceListener(l, told[l.key.sess]) {
-			told[l.key.sess] = true
-		}
+	for sess := range sessions {
+		p.notifyResourceSession(sess)
 	}
 }
 
@@ -413,95 +410,156 @@ func (p *MCPProxyServer) listenerView(l *resourceListener) (fpR, fpT, reach stri
 	return resourceListFingerprint(rs), resourceListFingerprint(ts), resourceReachKey(auth.AuthContextFromContext(ctx)), nil
 }
 
-// evaluateResourceListener sends one notifications/resources/list_changed to
-// l when its authorized view (either half) differs from the one it was last
-// given or told about, unless frameQueued says its session already got one
-// this pass (then only the baseline moves). The view is computed again right
-// before the write: a credential revoked meanwhile is not told, and a change
-// of reach meanwhile is decided on the view under the new reach. The frame
-// is written only while l is still registered for a live session, under the
-// registry lock, so a listener removed meanwhile (session ended, instance
-// retired) gets nothing. A frame that could not be queued leaves what the
-// listener was last told unchanged, so the next rebuild tries again. It
-// never blocks: delivery is a non-blocking channel write. It reports whether
-// a frame was queued.
-func (p *MCPProxyServer) evaluateResourceListener(l *resourceListener, frameQueued bool) bool {
-	if l == nil {
-		return false
-	}
+// resourceChange is a listener whose view differs from its baseline, with
+// the view it would be told about.
+type resourceChange struct {
+	l        *resourceListener
+	seq      uint64
+	fpR, fpT string
+}
+
+// evaluateResourceListener compares l's current view with its baseline. An
+// unchanged view moves the baseline's generation (so a slower list computed
+// from an older generation cannot overwrite it) and returns nil. The view is
+// computed again right before it is reported: a credential revoked meanwhile
+// drops the listener, and a change of reach meanwhile is decided on the view
+// under the new reach.
+func (p *MCPProxyServer) evaluateResourceListener(l *resourceListener) *resourceChange {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.key.sess.Initialized() {
-		return false
+		return nil
 	}
 	seq := p.resourceAgg.currentSeq()
 	if seq < l.seqR && seq < l.seqT {
-		return false
+		return nil
 	}
 	fpR, fpT, reach, err := p.listenerView(l)
 	if err != nil {
 		p.dropListenerForCredential(l)
-		return false
+		return nil
 	}
 	changed := func() bool {
 		return (seq >= l.seqR && fpR != l.fpR) || (seq >= l.seqT && fpT != l.fpT)
 	}
-	commit := func() {
-		l.seqR, l.fpR = max(l.seqR, seq), fpR
-		l.seqT, l.fpT = max(l.seqT, seq), fpT
-	}
-	if !changed() {
-		// Nothing to tell: the evaluation still moves the baseline, so a
-		// slower list computed from an older generation cannot overwrite it.
-		l.seqR, l.seqT = max(l.seqR, seq), max(l.seqT, seq)
-		return false
-	}
-	if testHookResourceNotifyBeforeSend != nil {
-		testHookResourceNotifyBeforeSend()
-	}
-	fpR2, fpT2, reach2, err := p.listenerView(l)
-	if err != nil {
-		p.dropListenerForCredential(l)
-		return false
-	}
-	if reach2 != reach || fpR2 != fpR || fpT2 != fpT {
-		fpR, fpT = fpR2, fpT2
-		if !changed() {
-			l.seqR, l.seqT = max(l.seqR, seq), max(l.seqT, seq)
-			return false
+	if changed() {
+		if testHookResourceNotifyBeforeSend != nil {
+			testHookResourceNotifyBeforeSend()
+		}
+		fpR2, fpT2, reach2, err := p.listenerView(l)
+		if err != nil {
+			p.dropListenerForCredential(l)
+			return nil
+		}
+		if reach2 != reach || fpR2 != fpR || fpT2 != fpT {
+			fpR, fpT = fpR2, fpT2
 		}
 	}
-	if frameQueued {
-		commit()
-		return false
+	if !changed() {
+		l.seqR, l.seqT = max(l.seqR, seq), max(l.seqT, seq)
+		return nil
 	}
+	return &resourceChange{l: l, seq: seq, fpR: fpR, fpT: fpT}
+}
+
+// commit records that l was told about the view of c.
+func (c *resourceChange) commit() {
+	l := c.l
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c.seq >= l.seqR {
+		l.seqR, l.fpR = c.seq, c.fpR
+	}
+	if c.seq >= l.seqT {
+		l.seqT, l.fpT = c.seq, c.fpT
+	}
+}
+
+// sessionLock is the lock that makes a session's evaluate-and-send one
+// operation: a rebuild's pass and a retry never interleave on one session.
+func (p *MCPProxyServer) sessionLock(sess mcpserver.ClientSession) *sync.Mutex {
 	reg := &p.resourceListeners
 	reg.mu.Lock()
-	_, live := reg.live[l.key.sess]
-	registered := reg.m[l.key] == l && live && reg.owner[l.key.sess] == l.key.principal
-	var sendErr error
-	if registered {
-		srv := l.key.srv
-		sendErr = srv.SendNotificationToClient(srv.WithContext(context.Background(), l.key.sess),
-			mcp.MethodNotificationResourcesListChanged, nil)
-		if sendErr == nil {
-			delete(reg.retry, l.key.sess)
+	defer reg.mu.Unlock()
+	if reg.sessLocks == nil {
+		reg.sessLocks = map[mcpserver.ClientSession]*sync.Mutex{}
+	}
+	mu, ok := reg.sessLocks[sess]
+	if !ok {
+		mu = &sync.Mutex{}
+		reg.sessLocks[sess] = mu
+	}
+	return mu
+}
+
+// notifyResourceSession evaluates every listener of sess and, when any view
+// changed, writes one notifications/resources/list_changed to the session
+// (FR-025: at most one per rebuild, even with listeners on several routes of
+// one instance). Only after that one write succeeds do the changed listeners
+// record the views they were told about; a write the session's channel could
+// not take is retried as a whole (armResourceNotifyRetry). The frame is
+// written only while the session is live and still owned by the principal
+// of a changed listener that is still registered, under the registry lock,
+// so a listener removed meanwhile (session ended, instance retired) gets
+// nothing. It never blocks on the client: delivery is a non-blocking write.
+func (p *MCPProxyServer) notifyResourceSession(sess mcpserver.ClientSession) {
+	mu := p.sessionLock(sess)
+	mu.Lock()
+	defer mu.Unlock()
+
+	reg := &p.resourceListeners
+	reg.mu.Lock()
+	var ls []*resourceListener
+	for k, l := range reg.m {
+		if k.sess == sess {
+			ls = append(ls, l)
 		}
 	}
 	reg.mu.Unlock()
-	if !registered {
-		return false
+
+	var changes []*resourceChange
+	for _, l := range ls {
+		if c := p.evaluateResourceListener(l); c != nil {
+			changes = append(changes, c)
+		}
+	}
+	if len(changes) == 0 {
+		return
+	}
+
+	reg.mu.Lock()
+	_, live := reg.live[sess]
+	var target *resourceListener
+	for _, c := range changes {
+		if reg.m[c.l.key] == c.l && reg.owner[sess] == c.l.key.principal {
+			target = c.l
+			break
+		}
+	}
+	var sendErr error
+	if live && target != nil {
+		srv := target.key.srv
+		sendErr = srv.SendNotificationToClient(srv.WithContext(context.Background(), sess),
+			mcp.MethodNotificationResourcesListChanged, nil)
+		if sendErr == nil {
+			delete(reg.retry, sess)
+		}
+	}
+	reg.mu.Unlock()
+	if !live || target == nil {
+		return
 	}
 	if sendErr != nil {
 		if p.logger != nil {
 			p.logger.Debug("resources/list_changed not delivered; retrying",
-				zap.String("session_id", l.key.sess.SessionID()), zap.Error(sendErr))
+				zap.String("session_id", sess.SessionID()), zap.Error(sendErr))
 		}
-		p.armResourceNotifyRetry(l.key.sess)
-		return false
+		p.armResourceNotifyRetry(sess)
+		return
 	}
-	commit()
-	return true
+	for _, c := range changes {
+		c.commit()
+	}
 }
 
 // resourceNotifyRetryDelay and maxResourceNotifyRetries bound the retries of
@@ -511,10 +569,9 @@ var resourceNotifyRetryDelay = time.Second
 
 const maxResourceNotifyRetries = 30
 
-// armResourceNotifyRetry schedules one more evaluation of the listeners of
-// sess, as one pass (at most one frame for the session, like a rebuild's
-// pass): one retry at a time per session, at most maxResourceNotifyRetries
-// in a row, none after shutdown. Callers may hold a listener's mu.
+// armResourceNotifyRetry schedules one more notifyResourceSession of sess:
+// one retry at a time per session, at most maxResourceNotifyRetries in a row,
+// none after the session ended or the server shut down.
 func (p *MCPProxyServer) armResourceNotifyRetry(sess mcpserver.ClientSession) {
 	reg := &p.resourceListeners
 	reg.mu.Lock()
@@ -531,34 +588,19 @@ func (p *MCPProxyServer) armResourceNotifyRetry(sess mcpserver.ClientSession) {
 	reg.mu.Unlock()
 	time.AfterFunc(resourceNotifyRetryDelay, func() {
 		reg.mu.Lock()
-		if _, live := reg.live[sess]; !live {
-			reg.mu.Unlock()
-			return
-		}
-		reg.retryArmed[sess] = false
-		var ls []*resourceListener
-		for k, l := range reg.m {
-			if k.sess == sess {
-				ls = append(ls, l)
-			}
+		_, live := reg.live[sess]
+		if live {
+			reg.retryArmed[sess] = false
 		}
 		reg.mu.Unlock()
+		if !live {
+			return
+		}
 		p.resourceAgg.flightMu.Lock()
 		closed := p.resourceAgg.closed
 		p.resourceAgg.flightMu.Unlock()
-		if closed {
-			return
-		}
-		told := false
-		for _, l := range ls {
-			if p.evaluateResourceListener(l, told) {
-				told = true
-			}
-		}
-		if told {
-			reg.mu.Lock()
-			delete(reg.retry, sess)
-			reg.mu.Unlock()
+		if !closed {
+			p.notifyResourceSession(sess)
 		}
 	})
 }

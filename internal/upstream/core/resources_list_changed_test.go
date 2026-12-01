@@ -41,7 +41,7 @@ func TestResourcesListChanged_ResourceOnlyUpstreamOpensStream(t *testing.T) {
 // with a retired session generation, or a replaced connection, is dropped.
 func TestResourcesListChanged_RetiredSessionDropped(t *testing.T) {
 	up := newListenUpstream(false, 0)
-	up.resourcesListChanged = true
+	// no GET stream: the dispatch is driven directly
 	srv := httptest.NewServer(up.handler())
 	t.Cleanup(srv.Close)
 
@@ -104,7 +104,7 @@ func TestAdvertisesListenCapabilities(t *testing.T) {
 // the session generation the replacement's notifications are stamped with.
 func TestAdvanceSessionGenIfCurrent(t *testing.T) {
 	up := newListenUpstream(false, 0)
-	up.resourcesListChanged = true
+	// no GET stream: the dispatch is driven directly
 	srv := httptest.NewServer(up.handler())
 	t.Cleanup(srv.Close)
 	c, _ := connectListenClient(t, srv.URL)
@@ -199,7 +199,7 @@ func TestListChangedStream_TeardownEndsTheDrain(t *testing.T) {
 // A retired instance asks for no rebuild, even with its connection in place.
 func TestResourcesListChanged_RetiredInstanceDropped(t *testing.T) {
 	up := newListenUpstream(false, 0)
-	up.resourcesListChanged = true
+	// no GET stream: the dispatch is driven directly
 	srv := httptest.NewServer(up.handler())
 	t.Cleanup(srv.Close)
 	c, _ := connectListenClient(t, srv.URL)
@@ -218,7 +218,7 @@ func TestResourcesListChanged_RetiredInstanceDropped(t *testing.T) {
 
 // A resource change sent while the GET stream was down is not replayed: a
 // re-opened stream asks for one rebuild itself.
-func TestResourcesListChanged_ReopenedStreamAsksForARebuild(t *testing.T) {
+func TestResourcesListChanged_OpenedStreamAsksForARebuild(t *testing.T) {
 	old := listChangedStreamOptions
 	listChangedStreamOptions.MinBackoff = 20 * time.Millisecond
 	listChangedStreamOptions.MaxBackoff = 50 * time.Millisecond
@@ -232,9 +232,9 @@ func TestResourcesListChanged_ReopenedStreamAsksForARebuild(t *testing.T) {
 	c.SetOnResourcesChangedCallback(func(name string) { changed <- name })
 	waitFor(t, "the GET stream", func() bool { return up.open.Load() == 1 })
 	select {
-	case <-changed:
-		t.Fatal("the first open asks for nothing")
-	case <-time.After(150 * time.Millisecond):
+	case <-changed: // the first open asks for one rebuild too
+	case <-time.After(3 * time.Second):
+		t.Fatal("an opened stream must ask for a rebuild")
 	}
 	up.push("") // the upstream ends the stream
 	waitFor(t, "a second GET", func() bool { return up.gets.Load() >= 2 && up.open.Load() == 1 })

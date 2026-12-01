@@ -98,11 +98,11 @@ type ListenStreamOptions struct {
 	// It runs on its own goroutine, at most maxListenRequests at a time; the
 	// rest are refused. nil answers method-not-found.
 	OnRequest func(ctx context.Context, method string, params json.RawMessage) (any, *mcp.JSONRPCErrorDetails)
-	// OnReopen runs on the stream's goroutine each time a stream opens after
-	// an earlier one of this Run ended: notifications sent while no stream
-	// was open are not replayed, so the caller may want to re-read state.
-	OnReopen func()
-	Logger   *zap.Logger
+	// OnOpen runs on the stream's goroutine each time a stream opens:
+	// notifications sent while no stream was open (before the first one, or
+	// between two) are not replayed, so the caller may want to re-read state.
+	OnOpen func()
+	Logger *zap.Logger
 
 	// MinBackoff is the first retry delay after a transient failure and the
 	// delay before re-opening a stream that ended after being healthy.
@@ -136,8 +136,7 @@ type ListenStream struct {
 	authorization   func(context.Context) (string, error)
 	protocolVersion string
 	onNotification  func(mcp.JSONRPCNotification)
-	onReopen        func()
-	opened          bool // a stream of this Run opened before (Run's goroutine only)
+	onOpen          func()
 	onRequest       func(context.Context, string, json.RawMessage) (any, *mcp.JSONRPCErrorDetails)
 	requestSlots    chan struct{}
 	logger          *zap.Logger
@@ -209,7 +208,7 @@ func (cfg *HTTPTransportConfig) NewListenStream(sh *mcptransport.StreamableHTTP,
 		sessionID:       sh.GetSessionId,
 		protocolVersion: opts.ProtocolVersion,
 		onNotification:  opts.OnNotification,
-		onReopen:        opts.OnReopen,
+		onOpen:          opts.OnOpen,
 		onRequest:       opts.OnRequest,
 		requestSlots:    make(chan struct{}, maxListenRequests),
 		logger:          logger,
@@ -342,10 +341,9 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 	}
 
 	s.logger.Debug("Upstream GET stream open")
-	if s.opened && s.onReopen != nil {
-		s.onReopen()
+	if s.onOpen != nil {
+		s.onOpen()
 	}
-	s.opened = true
 	s.read(ctx, resp.Body, sid)
 	if ctx.Err() != nil {
 		return attemptFinal, ListenEnd{Reason: ListenStopped}, 0

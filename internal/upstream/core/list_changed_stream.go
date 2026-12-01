@@ -259,11 +259,13 @@ func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeRes
 	opts.ProtocolVersion = info.ProtocolVersion
 	opts.Logger = c.logger
 	opts.OnNotification = func(n mcp.JSONRPCNotification) { c.onStreamNotification(cl, queue, n) }
-	// A resource change sent while the stream was down is not replayed: a
-	// re-opened stream of the same session asks for one rebuild itself
-	// (queued, so it carries this stream's stamp and is coalesced).
+	// A resource change sent while no stream was open (before the first one
+	// or between two) is not replayed: every stream that opens asks for one
+	// rebuild itself (queued, so it carries this stream's stamp and is
+	// coalesced; the runtime debounces it and drops it while the feature is
+	// off).
 	if info != nil && info.Capabilities.Resources != nil && info.Capabilities.Resources.ListChanged {
-		opts.OnReopen = func() {
+		opts.OnOpen = func() {
 			queue.push(mcp.JSONRPCNotification{JSONRPC: mcp.JSONRPC_VERSION,
 				Notification: mcp.Notification{Method: string(mcp.MethodNotificationResourcesListChanged)}})
 		}
