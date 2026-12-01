@@ -152,6 +152,9 @@ type Client struct {
 	// Prompts-changed callback for notifications/prompts/list_changed handling (F13)
 	promptsChangedCallback       func(serverName string)
 	sessionReinitializedCallback func(serverName string)
+	// resourcesChangedCallback runs for an upstream
+	// notifications/resources/list_changed (Spec 139 FR-025).
+	resourcesChangedCallback func(serverName string)
 	// skillsAnnouncedHook is read without mc.mu: the core client runs it
 	// inside Connect with its own mutex held, and Disconnect takes mc.mu
 	// before the core mutex, so taking mc.mu there would invert the order.
@@ -524,6 +527,17 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 	coreClient.SetOnSessionReinitializedCallback(func(serverName string) {
 		mc.mu.RLock()
 		callback := mc.sessionReinitializedCallback
+		mc.mu.RUnlock()
+		if callback != nil {
+			callback(serverName)
+		}
+	})
+
+	// Spec 139 FR-025: like prompts, the manager callback only schedules a
+	// debounced rebuild and never blocks the notification goroutine.
+	coreClient.SetOnResourcesChangedCallback(func(serverName string) {
+		mc.mu.RLock()
+		callback := mc.resourcesChangedCallback
 		mc.mu.RUnlock()
 		if callback != nil {
 			callback(serverName)
@@ -1251,6 +1265,14 @@ func (mc *Client) SetSessionReinitializedCallback(callback func(serverName strin
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
 	mc.sessionReinitializedCallback = callback
+}
+
+// SetResourcesChangedCallback sets the callback invoked when the upstream
+// sends notifications/resources/list_changed on its current session.
+func (mc *Client) SetResourcesChangedCallback(callback func(serverName string)) {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	mc.resourcesChangedCallback = callback
 }
 
 // runSkillsAnnouncedHook is what the core client calls on a handshake that

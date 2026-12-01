@@ -64,6 +64,14 @@ type resourceAggregation struct {
 	// metadata always comes from the generation it was checked against.
 	entries         map[string]mcp.Resource
 	templateEntries map[string]mcp.ResourceTemplate
+	// rawTemplateEntries holds, per server, the generation's template entries
+	// by their upstream pattern, as the upstream listed them: what
+	// /mcp/s/<server> lists (FR-008, FR-031).
+	rawTemplateEntries map[string]map[string]mcp.ResourceTemplate
+	// seq counts published generations (an off-clear included), so a list
+	// that computed its view from an older one never overwrites what a
+	// listener was last told about a newer one (mcp_resources_listeners.go).
+	seq uint64
 	// withheld holds, per server, the original URIs the metadata scan
 	// dropped. A read of one of them is refused, through a template too
 	// (FR-013).
@@ -275,8 +283,9 @@ func (p *MCPProxyServer) RefreshResources() {
 		agg.registered = false
 		agg.exact, agg.complete = nil, nil
 		agg.templates, agg.prefixedTemplates, agg.stamp = nil, nil, nil
-		agg.entries, agg.templateEntries = nil, nil
+		agg.entries, agg.templateEntries, agg.rawTemplateEntries = nil, nil, nil
 		agg.withheld, agg.withheldTemplates = nil, nil
+		agg.seq++
 		agg.mu.Unlock()
 		if wasRegistered {
 			for _, srv := range p.routingModeServers() {
@@ -284,6 +293,10 @@ func (p *MCPProxyServer) RefreshResources() {
 				srv.SetResourceTemplates()
 			}
 		}
+		// Every view is empty now: the listeners that saw resources are told
+		// (FR-025; hot off keeps the capability, edge case "Feature switched
+		// off at runtime").
+		p.notifyResourceListeners()
 		return
 	}
 
@@ -450,6 +463,7 @@ func (p *MCPProxyServer) RefreshResources() {
 	published := map[string]map[string]*mcp.URITemplate{}
 	prefixedSet := map[string]string{}
 	templateEntries := map[string]mcp.ResourceTemplate{}
+	rawTemplateEntries := map[string]map[string]mcp.ResourceTemplate{}
 	templates := make([]mcpserver.ServerResourceTemplate, 0, len(tinv.Templates))
 	for i, st := range tinv.Templates {
 		if !cleanTemplate[i] || !coveredMemo[st.Server] {
@@ -473,6 +487,10 @@ func (p *MCPProxyServer) RefreshResources() {
 			published[st.Server] = map[string]*mcp.URITemplate{}
 		}
 		published[st.Server][raw] = st.Template.URITemplate
+		if rawTemplateEntries[st.Server] == nil {
+			rawTemplateEntries[st.Server] = map[string]mcp.ResourceTemplate{}
+		}
+		rawTemplateEntries[st.Server][raw] = st.Template
 		prefixedSet[prefixed.Raw()] = st.Server
 		tmpl := st.Template
 		tmpl.URITemplate = prefixed
@@ -502,18 +520,26 @@ func (p *MCPProxyServer) RefreshResources() {
 	}
 	agg.exact, agg.complete = exact, complete
 	agg.templates, agg.prefixedTemplates, agg.stamp = published, prefixedSet, stamp
-	agg.entries, agg.templateEntries = entries, templateEntries
+	agg.entries, agg.templateEntries, agg.rawTemplateEntries = entries, templateEntries, rawTemplateEntries
 	agg.withheld, agg.withheldTemplates = withheld, withheldTemplates
 	agg.registered = true
+	agg.seq++
 	agg.mu.Unlock()
 
+	// The SDK registrations are only the read-dispatch table: mcp-go's own
+	// listChanged flag stays off, so replacing them broadcasts nothing
+	// (FR-025); list answers come from the generation (resourceViewFor).
 	for _, srv := range p.routingModeServers() {
 		srv.SetResources(resources...)
 		srv.SetResourceTemplates(templates...)
 	}
+	p.ensureSingleServerResourcesAll()
 	p.logger.Info("refreshed upstream resources",
 		zap.Int("resources", len(resources)),
 		zap.Int("templates", len(templates)))
+	// Only now, with the new view listable, are the listeners whose view
+	// changed told (SC-007: never before the next list returns it).
+	p.notifyResourceListeners()
 }
 
 // prefixedURITemplate parses the namespaced form of an upstream template. It
@@ -560,7 +586,7 @@ func (p *MCPProxyServer) resourceMetadataDangerous(server, uri, name, title, des
 
 func (p *MCPProxyServer) aggregatedResourceHandler(server, uri string) mcpserver.ResourceHandlerFunc {
 	return func(ctx context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
-		return p.readAggregatedResource(ctx, server, req.Params.URI, uri, "")
+		return p.readAggregatedResource(ctx, server, req.Params.URI, uri, "", true)
 	}
 }
 
@@ -573,7 +599,7 @@ func (p *MCPProxyServer) aggregatedTemplateHandler(server, tmpl string) mcpserve
 		if !ok || owner != server {
 			return nil, resourceNotFound(ctx, req.Params.URI)
 		}
-		return p.readAggregatedResource(ctx, server, req.Params.URI, uri, tmpl)
+		return p.readAggregatedResource(ctx, server, req.Params.URI, uri, tmpl, true)
 	}
 }
 
@@ -582,8 +608,10 @@ func (p *MCPProxyServer) aggregatedTemplateHandler(server, tmpl string) mcpserve
 // again at the send boundary, the gate once more when the answer is back
 // (result or error), admission of the result's items, output policy, content
 // address rewrite, one activity row. tmpl is the upstream template the
-// address was dispatched through ("" for an exact resource).
-func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, proxied, uri, tmpl string) ([]mcp.ResourceContents, error) {
+// address was dispatched through ("" for an exact resource). namespaced is
+// false on /mcp/s/<server>, where the client uses original URIs (FR-008):
+// proxied is then the original URI and the result's items keep theirs.
+func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, proxied, uri, tmpl string, namespaced bool) ([]mcp.ResourceContents, error) {
 	start := time.Now()
 	sessionID := ""
 	if sess := mcpserver.ClientSessionFromContext(ctx); sess != nil {
@@ -705,7 +733,7 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	var decisions []func()
 	result, blocked, perr := p.applyResourceResultSanitisationDeferred(ctx, server, uri, requestID, result,
 		func(emit func()) { decisions = append(decisions, emit) })
-	if perr == nil && !blocked {
+	if perr == nil && !blocked && namespaced {
 		rewriteResourceContentURIs(result, server, uri, proxied)
 	}
 	// Scanning and rewriting can take a while: reach and the offer are

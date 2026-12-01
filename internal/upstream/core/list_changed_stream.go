@@ -18,8 +18,9 @@ import (
 // internal/transport/listen_stream.go).
 //
 // One stream per connection, and only for an upstream whose initialize result
-// advertises tools.listChanged: any other upstream gets no GET and holds no
-// extra connection. Its context derives from the instance's gate, so a
+// advertises tools.listChanged, resources.listChanged or resources.subscribe
+// (Spec 139 FR-025): any other upstream gets no GET and holds no extra
+// connection. Its context derives from the instance's gate, so a
 // retirement (server removal) ends it. Disconnect and a reconnect end it and
 // release the connection (listenClient), so nothing can start another one for
 // that connection afterwards; a session re-initialize replaces it with one on
@@ -40,6 +41,17 @@ type listChangedStream struct {
 	run    func(context.Context) proxytransport.ListenEnd
 	ctx    context.Context
 	queue  *notificationQueue
+	// stamp is the connection and upstream session generation this stream
+	// was opened on: every notification it reads carries it (Spec 139 FR-025).
+	stamp notificationStamp
+}
+
+// notificationStamp is where an upstream notification arrived: the mcp-go
+// client of the connection and the upstream session generation (an in-place
+// re-initialize keeps the connection and advances the generation).
+type notificationStamp struct {
+	cl  *client.Client
+	gen uint64
 }
 
 // listChangedStreamStopTimeout bounds how long a stop waits for the listener
@@ -92,7 +104,8 @@ func (q *notificationQueue) push(n mcp.JSONRPCNotification) {
 // dispatchedNotification reports whether dispatchNotification acts on method.
 func dispatchedNotification(method string) bool {
 	switch method {
-	case string(mcp.MethodNotificationToolsListChanged), string(mcp.MethodNotificationPromptsListChanged):
+	case string(mcp.MethodNotificationToolsListChanged), string(mcp.MethodNotificationPromptsListChanged),
+		string(mcp.MethodNotificationResourcesListChanged):
 		return true
 	default:
 		return false
@@ -115,6 +128,19 @@ var listChangedStreamOptions = proxytransport.ListenStreamOptions{}
 // notifications/tools/list_changed.
 func advertisesToolsListChanged(info *mcp.InitializeResult) bool {
 	return info != nil && info.Capabilities.Tools != nil && info.Capabilities.Tools.ListChanged
+}
+
+// wantsListenStream reports whether initialize announced anything the
+// standalone GET stream carries: tool list changes, or resource list changes
+// or subscriptions (Spec 139 FR-025). The stream is opened whatever the
+// aggregate_upstream_resources switch says, so switching it on at runtime
+// needs no reconnect; the runtime drops resource notifications while it is off.
+func wantsListenStream(info *mcp.InitializeResult) bool {
+	if advertisesToolsListChanged(info) {
+		return true
+	}
+	return info != nil && info.Capabilities.Resources != nil &&
+		(info.Capabilities.Resources.ListChanged || info.Capabilities.Resources.Subscribe)
 }
 
 // startListChangedStream claims the connection cl just established (info is
@@ -200,7 +226,7 @@ func (c *Client) endListChangedStream(cl *client.Client) {
 // should have none. It does not start it.
 func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeResult) *listChangedStream {
 	sh, ok := innerTransport(cl).(*transport.StreamableHTTP)
-	if !ok || !advertisesToolsListChanged(info) {
+	if !ok || !wantsListenStream(info) {
 		return nil
 	}
 	cfg := c.httpTransportConfig(c.config, nil)
@@ -221,7 +247,10 @@ func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeRes
 	ls := cfg.NewListenStream(sh, opts)
 
 	ctx, cancel := context.WithCancel(c.Gate().Context())
-	return &listChangedStream{cancel: cancel, done: make(chan struct{}), run: ls.Run, ctx: ctx, queue: queue}
+	// The generation is read now: a connect builds the stream for the session
+	// it just initialized, a re-initialize after advancing the generation.
+	stamp := notificationStamp{cl: cl, gen: c.sessionGen.Load()}
+	return &listChangedStream{cancel: cancel, done: make(chan struct{}), run: ls.Run, ctx: ctx, queue: queue, stamp: stamp}
 }
 
 // onStreamNotification handles one notification from the standalone GET
@@ -256,7 +285,7 @@ func (c *Client) runListChangedStream(s *listChangedStream) {
 		return
 	}
 	serverName := c.config.Name
-	c.logger.Debug("Opening the upstream's standalone GET stream for tools/list_changed",
+	c.logger.Debug("Opening the upstream's standalone GET stream for list changes",
 		zap.String("server", serverName))
 	go c.dispatchListChangedNotifications(s)
 	go func() {
@@ -292,7 +321,7 @@ func (c *Client) dispatchListChangedNotifications(s *listChangedStream) {
 			if s.ctx.Err() != nil {
 				return
 			}
-			c.dispatchNotification(n)
+			c.dispatchStampedNotification(n, s.stamp)
 		}
 	}
 }

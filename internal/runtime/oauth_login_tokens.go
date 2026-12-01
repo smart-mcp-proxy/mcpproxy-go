@@ -174,6 +174,22 @@ func (s *OAuthLoginService) GrantLive(grantID string, accessExpiresAt time.Time)
 	return g.AccessExpiresAt.Equal(accessExpiresAt) && g.AccessExpiresAt.After(now) && g.RefreshExpiresAt.After(now)
 }
 
+// GrantActive reports whether the login grantID still exists, is not
+// revoked and its refresh lifetime has not run out, with the feature on. It
+// is GrantLive without the access-token binding: a long-lived listener
+// (Spec 139 PR-2) outlives access-token rotations of a login that stays
+// valid. Any read error answers false (fail closed).
+func (s *OAuthLoginService) GrantActive(grantID string) bool {
+	if s == nil || grantID == "" || !s.Enabled() {
+		return false
+	}
+	g, err := s.store.GetOAuthGrant(grantID)
+	if err != nil || g == nil || g.Revoked {
+		return false
+	}
+	return g.RefreshExpiresAt.After(s.now())
+}
+
 // touchInterval bounds how often a grant's last-used stamp is rewritten.
 const touchInterval = time.Minute
 

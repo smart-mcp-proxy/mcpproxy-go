@@ -30,7 +30,10 @@ import (
 // configurable answer to the standalone GET.
 type listenUpstream struct {
 	listChanged bool
-	getStatus   int // 0: open an event stream; otherwise answer with this status
+	// resourcesListChanged makes initialize announce resources.listChanged
+	// (Spec 139 PR-2).
+	resourcesListChanged bool
+	getStatus            int // 0: open an event stream; otherwise answer with this status
 
 	mu       sync.Mutex
 	seq      int
@@ -103,8 +106,12 @@ func (u *listenUpstream) handler() http.Handler {
 			if u.listChanged {
 				tools["listChanged"] = true
 			}
+			caps := map[string]any{"tools": tools}
+			if u.resourcesListChanged {
+				caps["resources"] = map[string]any{"listChanged": true}
+			}
 			write(map[string]any{"protocolVersion": req.Params.ProtocolVersion,
-				"capabilities": map[string]any{"tools": tools}, "serverInfo": map[string]any{"name": "listen", "version": "1"}})
+				"capabilities": caps, "serverInfo": map[string]any{"name": "listen", "version": "1"}})
 			return
 		}
 		u.mu.Lock()

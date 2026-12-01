@@ -58,6 +58,9 @@ type singleServerSurface struct {
 	gen       uint64
 	transport *mcpserver.StreamableHTTPServer
 	retired   chan struct{}
+	// resources: the plain resource path of Spec 139 is registered on the
+	// instance (mcp_resources_single.go).
+	resources bool
 }
 
 // singleServerEndpoint is what one request on /mcp/s/<server> uses, taken as
@@ -161,6 +164,7 @@ func (p *MCPProxyServer) singleServerSurfaceFor(name string) *singleServerSurfac
 	}
 	p.singleServers[name] = s
 	p.registerSingleServerTools(s, p.loadDirectCatalog())
+	p.ensureSingleServerResources(s)
 	return s
 }
 

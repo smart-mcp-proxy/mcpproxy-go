@@ -15,26 +15,55 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/resourceaddr"
 )
 
-// registerResourceHooks binds the per-caller list filters (Spec 139 FR-014).
-// mcp-go has no resource filter option, but its after-list hooks receive the
-// result before it is sent, and mcpproxy sets no pagination limit on its MCP
-// servers, so filtering the result in place filters the whole list. The
-// hooks are shared by every instance built with p.hooks; on an instance
-// without aggregated resources the result is empty and nothing changes.
+// registerResourceHooks binds the resource list answers (Spec 139 FR-010,
+// FR-014, FR-025). mcp-go has no resource filter option, but its after-list
+// hooks receive the result before it is sent, and mcpproxy sets no
+// pagination limit on its MCP servers, so the result is the whole list: it
+// is replaced by the caller's view of the published generation
+// (resourceViewFor), never what the SDK registry held. The list also
+// registers the caller as a listener with the view it was given. The hooks
+// are shared by every instance built with p.hooks; an instance that carries
+// none of this feature's resources answers what it did before.
 func (p *MCPProxyServer) registerResourceHooks() {
 	if p.hooks == nil {
 		return
 	}
 	p.hooks.AddAfterListResources(func(ctx context.Context, _ any, _ *mcp.ListResourcesRequest, result *mcp.ListResourcesResult) {
-		if result != nil && len(result.Resources) > 0 {
-			result.Resources = p.filterResourcesForCaller(ctx, result.Resources)
+		if result == nil {
+			return
+		}
+		rs, _ := p.answerResourceList(ctx)
+		if len(rs) > 0 || len(result.Resources) > 0 {
+			result.Resources = append([]mcp.Resource{}, rs...)
 		}
 	})
 	p.hooks.AddAfterListResourceTemplates(func(ctx context.Context, _ any, _ *mcp.ListResourceTemplatesRequest, result *mcp.ListResourceTemplatesResult) {
-		if result != nil && len(result.ResourceTemplates) > 0 {
-			result.ResourceTemplates = p.filterResourceTemplatesForCaller(ctx, result.ResourceTemplates)
+		if result == nil {
+			return
+		}
+		_, ts := p.answerResourceList(ctx)
+		if len(ts) > 0 || len(result.ResourceTemplates) > 0 {
+			result.ResourceTemplates = append([]mcp.ResourceTemplate{}, ts...)
 		}
 	})
+	p.hooks.AddAfterInitialize(func(ctx context.Context, _ any, _ *mcp.InitializeRequest, result *mcp.InitializeResult) {
+		p.announceResourcesListChanged(ctx, result)
+	})
+	p.hooks.AddOnUnregisterSession(func(_ context.Context, sess mcpserver.ClientSession) {
+		p.unregisterResourceListeners(sess)
+	})
+}
+
+// answerResourceList computes the caller's view for a list on the instance
+// serving ctx and registers the caller as a listener with it.
+func (p *MCPProxyServer) answerResourceList(ctx context.Context) ([]mcp.Resource, []mcp.ResourceTemplate) {
+	srv := mcpserver.ServerFromContext(ctx)
+	seq := p.resourceAgg.currentSeq()
+	rs, ts := p.resourceViewFor(ctx, srv)
+	if p.resourcesEnabled() && p.resourceBearing(srv) {
+		p.registerResourceListener(ctx, srv, seq, resourceViewFingerprint(rs, ts))
+	}
+	return rs, ts
 }
 
 // resourceProfileScope is the profile scope of a resource request, resolved
