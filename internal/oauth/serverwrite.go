@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -157,6 +158,53 @@ func UnmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
 	return nil
 }
 
+// ClearRestoredOAuthValues returns a copy of restored (sent after
+// UnmaskLiveOAuth) with every value the revert brought back from the stored
+// block cleared, and the names of those fields. A write door validates that
+// copy to explain a refusal: its errors can then quote only what the caller
+// sent, never a stored value the read door withheld.
+func ClearRestoredOAuthValues(sent, restored *config.OAuthConfig) (*config.OAuthConfig, []string) {
+	if sent == nil || restored == nil {
+		return restored, nil
+	}
+	out := *restored
+	var names []string
+	clear := func(name string, sentV string, field *string) {
+		if *field != "" && *field != sentV {
+			*field = ""
+			names = append(names, "oauth."+name)
+		}
+	}
+	clear("client_secret", sent.ClientSecret, &out.ClientSecret)
+	clear("client_id", sent.ClientID, &out.ClientID)
+	clear("redirect_uri", sent.RedirectURI, &out.RedirectURI)
+	clear("callback_base_url", sent.CallbackBaseURL, &out.CallbackBaseURL)
+	clear("authorization_endpoint", sent.AuthorizationEndpoint, &out.AuthorizationEndpoint)
+	clear("token_endpoint", sent.TokenEndpoint, &out.TokenEndpoint)
+	clear("registration_endpoint", sent.RegistrationEndpoint, &out.RegistrationEndpoint)
+	clear("auth_server_metadata_url", sent.AuthServerMetadataURL, &out.AuthServerMetadataURL)
+	if len(restored.ExtraParams) > 0 {
+		params := make(map[string]string, len(restored.ExtraParams))
+		keys := make([]string, 0, len(restored.ExtraParams))
+		for k := range restored.ExtraParams {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			v := restored.ExtraParams[k]
+			if v != sent.ExtraParams[k] {
+				// Keep the key: a rule about the key itself (a reserved
+				// parameter name) must still fire, but never with the value.
+				names = append(names, "oauth.extra_params."+k)
+				v = ""
+			}
+			params[k] = v
+		}
+		out.ExtraParams = params
+	}
+	return &out, names
+}
+
 // UnmaskLiveField reverts one scalar field echoed back exactly as a live read
 // door rendered it, bound to the field NAME the rendering was keyed on.
 func UnmaskLiveField(key, incoming, stored string) string {
@@ -245,13 +293,36 @@ func NormalizeForRedaction(v interface{}) interface{} {
 // ResolveOAuthWrite prepares an oauth block that a write door (REST PATCH,
 // MCP upstream_servers update/patch) received to REPLACE the stored block:
 // masks echoed from a read are reverted to the stored values, then the block
-// is validated as on create.
+// is validated as on create. Validation errors quote field values, and a
+// restored value is one the read door withheld (a hand-edited redirect_uri
+// with a token in its query is tolerated on load but refused here), so a
+// refusal is explained from the block with the restored values cleared: its
+// message can quote only what the caller sent.
 func ResolveOAuthWrite(incoming, stored *config.OAuthConfig) error {
+	sent := *incoming
 	if err := UnmaskLiveOAuth(incoming, stored); err != nil {
 		return err
 	}
-	if err := incoming.Validate(); err != nil {
+	validate := func(o *config.OAuthConfig) error {
+		if err := o.Validate(); err != nil {
+			return err
+		}
+		return o.ValidateRefreshReplay()
+	}
+	err := validate(incoming)
+	if err == nil {
+		return nil
+	}
+	cleared, names := ClearRestoredOAuthValues(&sent, incoming)
+	if len(names) == 0 {
 		return err
 	}
-	return incoming.ValidateRefreshReplay()
+	if cerr := validate(cleared); cerr != nil {
+		return cerr
+	}
+	if len(names) == 1 {
+		return fmt.Errorf("the stored value of %s is not valid; it is masked on read, so send a new value instead of the mask", names[0])
+	}
+	return fmt.Errorf("at least one stored value among %s is not valid; they are masked on read, so send a new value for the invalid one instead of its mask",
+		strings.Join(names, ", "))
 }

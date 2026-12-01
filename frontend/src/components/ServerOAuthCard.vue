@@ -19,21 +19,35 @@
       <form v-if="editing" class="mt-2 space-y-3 text-sm" data-test="server-oauth-form" @submit.prevent="save" @keyup.escape="cancel">
         <label v-for="f in mainFields" :key="f.key" class="form-control w-full max-w-xl">
           <span class="label-text text-base-content/60 mb-1">{{ f.label }}</span>
-          <input
-            v-model="draft[f.key]"
-            type="text"
-            class="input input-bordered input-sm font-mono w-full"
-            :placeholder="f.placeholder"
-            :disabled="saving"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            :data-test="`server-oauth-${f.key}`"
-          />
+          <div class="flex items-center gap-1">
+            <input
+              v-model="draft[f.key]"
+              :type="f.key === 'client_secret' && !secretShown ? 'password' : 'text'"
+              class="input input-bordered input-sm font-mono w-full"
+              :placeholder="f.placeholder"
+              :disabled="saving"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              :data-1p-ignore="f.key === 'client_secret' || undefined"
+              :data-lpignore="f.key === 'client_secret' ? 'true' : undefined"
+              :data-test="`server-oauth-${f.key}`"
+            />
+            <button
+              v-if="f.key === 'client_secret'"
+              type="button"
+              class="btn btn-ghost btn-xs shrink-0"
+              :aria-pressed="secretShown"
+              :aria-label="`${secretShown ? 'Hide' : 'Show'} client secret`"
+              data-test="server-oauth-client_secret-reveal"
+              @click="secretShown = !secretShown"
+            >{{ secretShown ? 'Hide' : 'Show' }}</button>
+          </div>
           <span v-if="f.hint" class="text-base-content/50 text-xs mt-1">{{ f.hint }}</span>
         </label>
         <label class="form-control w-full max-w-xl">
           <span class="label-text text-base-content/60 mb-1">Extra parameters, one name=value per line</span>
+          <span class="text-base-content/50 text-xs mb-1">Write a value with line breaks or edge spaces as a JSON string: <code>claims="{\n  ...}"</code></span>
           <textarea
             v-model="draft.extra_params"
             class="textarea textarea-bordered textarea-sm font-mono w-full leading-snug"
@@ -68,9 +82,9 @@
         </details>
         <p v-if="error" class="text-error text-xs" role="alert" data-test="server-oauth-error">{{ error }}</p>
         <p v-else class="text-base-content/60 text-xs" data-test="server-oauth-hint">
-          Leave a field empty for discovery and dynamic client registration to fill it in; clear every field
-          to remove the settings. Changing anything but the two switches signs this server out: its stored
-          tokens and registered client are cleared, and you sign in again.
+          Leave a field empty for discovery and dynamic client registration to fill it in. Changing anything
+          but the two switches signs this server out: its stored tokens and registered client are cleared, and
+          you sign in again.
         </p>
         <div class="flex gap-2">
           <button type="submit" class="btn btn-primary btn-sm" :disabled="saving" data-test="server-oauth-save">Save</button>
@@ -81,8 +95,8 @@
             class="btn btn-ghost btn-sm text-error ml-auto"
             :disabled="saving"
             data-test="server-oauth-remove"
-            @click="send(null)"
-          >Remove settings</button>
+            @click="removeOpen = true"
+          >Remove settings&hellip;</button>
         </div>
       </form>
 
@@ -102,6 +116,17 @@
           </template>
         </dl>
       </template>
+      <BaseDialog :open="removeOpen" :title="`Remove OAuth settings of ${server.name}?`" test-id="server-oauth-remove-dialog" @close="removeOpen = false">
+        <p class="text-sm">
+          The client ID, client secret and every other OAuth setting of this server are deleted, and the server is
+          signed out. If it still asks for sign-in, mcpproxy discovers its authorization server and registers a
+          client by itself.
+        </p>
+        <template #actions>
+          <button type="button" class="btn btn-sm" data-test="server-oauth-remove-cancel" @click="removeOpen = false">Cancel</button>
+          <button type="button" class="btn btn-sm btn-error" :disabled="saving" data-test="server-oauth-remove-confirm" @click="confirmRemove">Remove settings</button>
+        </template>
+      </BaseDialog>
     </div>
   </div>
 </template>
@@ -110,6 +135,7 @@
 import { computed, ref } from 'vue'
 import type { Server } from '@/types'
 import api from '@/services/api'
+import BaseDialog from '@/components/BaseDialog.vue'
 import { useSystemStore } from '@/stores/system'
 import { draftFromOAuth, oauthSaveValue, type OAuthDraft } from '@/utils/oauthConfigDraft'
 
@@ -175,6 +201,8 @@ const editing = ref(false)
 const saving = ref(false)
 const error = ref('')
 const draft = ref<OAuthDraft>(draftFromOAuth())
+const secretShown = ref(false)
+const removeOpen = ref(false)
 let snapshot: { oauth: Server['oauth']; generation?: number; incarnation?: number } | null = null
 
 const advancedSet = computed(() =>
@@ -184,6 +212,7 @@ const advancedSet = computed(() =>
 function startEdit() {
   snapshot = { oauth: oauth.value, generation: props.server.generation, incarnation: props.server.incarnation }
   draft.value = draftFromOAuth(oauth.value)
+  secretShown.value = false
   error.value = ''
   editing.value = true
 }
@@ -205,7 +234,7 @@ function describeError(message?: string): string {
 async function save() {
   const snap = snapshot
   if (!snap || saving.value) return
-  const result = oauthSaveValue(snap.oauth, configured.value, draft.value)
+  const result = oauthSaveValue(snap.oauth, draft.value)
   if (result.error) {
     error.value = result.error
     return
@@ -215,6 +244,11 @@ async function save() {
     return
   }
   await send(result.value)
+}
+
+async function confirmRemove() {
+  removeOpen.value = false
+  await send(null)
 }
 
 // send writes the block, or null to remove it.

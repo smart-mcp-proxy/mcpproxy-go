@@ -148,18 +148,27 @@ func TestSplitUpstreamPatchArgs(t *testing.T) {
 }
 
 func TestBuildUpstreamPatchBody_OAuthJSON(t *testing.T) {
-	got := patchBodyJSON(t, upstreamPatchInput{OAuthJSON: `{"client_id":"c","scopes":["a"]}`})
+	oauth := func(v string) upstreamPatchInput { return upstreamPatchInput{OAuthJSON: v, OAuthJSONSet: true} }
+
+	got := patchBodyJSON(t, oauth(`{"client_id":"c","scopes":["a"]}`))
 	assert.JSONEq(t, `{"oauth":{"client_id":"c","scopes":["a"]}}`, got)
 
-	_, summary, err := buildUpstreamPatchBody(upstreamPatchInput{OAuthJSON: `{"client_secret":"s3cr3t"}`})
+	_, summary, err := buildUpstreamPatchBody(oauth(`{"client_secret":"s3cr3t"}`))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"oauth replaced"}, summary, "the summary never repeats a value")
 
-	got = patchBodyJSON(t, upstreamPatchInput{OAuthJSON: `null`})
+	got = patchBodyJSON(t, oauth(`null`))
 	assert.JSONEq(t, `{"oauth":null}`, got, "null removes the block")
 
-	for _, bad := range []string{`[]`, `"x"`, `{`} {
-		_, _, err := buildUpstreamPatchBody(upstreamPatchInput{OAuthJSON: bad})
+	for _, bad := range []string{`[]`, `"x"`, `{`, ``, `  `} {
+		_, _, err := buildUpstreamPatchBody(oauth(bad))
 		assert.Error(t, err, bad)
 	}
+
+	// An empty value next to another flag (an unset shell variable) is
+	// refused, never turned into a patch that leaves OAuth alone.
+	in := oauth("")
+	in.InitTimeout = "30s"
+	_, _, err = buildUpstreamPatchBody(in)
+	assert.ErrorContains(t, err, "--oauth-json is empty")
 }
