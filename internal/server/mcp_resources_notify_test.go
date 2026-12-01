@@ -511,3 +511,41 @@ loop:
 	}
 	assert.Equal(t, 1, n)
 }
+
+// An instance that exposed resources keeps announcing listChanged after a
+// hot off: it still tells its listeners when the feature comes back.
+func TestResources_ListChangedAnnouncedAfterHotOff(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	env.proxy.config.AggregateUpstreamResources = false
+	env.proxy.RefreshResources()
+	init := resInitialize(t, env.proxy.server, adminCtx())
+	res := init["result"].(map[string]any)["capabilities"].(map[string]any)["resources"].(map[string]any)
+	assert.Equal(t, true, res["listChanged"])
+}
+
+// A revocation noticed during a session's pass ends every listener of the
+// session and sends nothing, whichever route noticed it.
+func TestResources_RevocationEndsTheSessionPass(t *testing.T) {
+	env := newResourceTestEnv(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{{Name: "p1", Servers: []string{"alpha"}}, {Name: "p2", Servers: []string{"alpha"}}}
+	}, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, resTokenCtx(t, env, "alpha"), "rev-2")
+	resInitialize(t, srv, l.ctx)
+	for _, name := range []string{"p1", "p2"} {
+		rctx := profile.WithProfileScope(l.ctx, profile.NewProfileScope(name, []string{"alpha"}))
+		listedURIs(t, resRPC(t, srv, rctx, "resources/list", `{}`))
+	}
+	require.Equal(t, 2, env.proxy.resourceListenerCount())
+	calls := 0
+	setResourceHook(t, &testHookResourceNotifyBeforeSend, func() {
+		calls++
+		if calls == 2 { // the first route passed; the second notices
+			require.NoError(t, env.proxy.storage.RevokeAgentToken("res-token"))
+		}
+	})
+	addFixtureResource(env, "alpha", "file:///rev-2.md")
+	env.proxy.RefreshResources()
+	assert.Zero(t, l.resourcesListChanged())
+	assert.Zero(t, env.proxy.resourceListenerCount())
+}

@@ -506,6 +506,10 @@ func (p *MCPProxyServer) notifyResourceSession(sess mcpserver.ClientSession) {
 	mu := p.sessionLock(sess)
 	mu.Lock()
 	defer mu.Unlock()
+	// The whole pass sees one generation: none is published between the
+	// evaluations of two listeners and the write (shared publication lock).
+	p.resourceAgg.publishMu.RLock()
+	defer p.resourceAgg.publishMu.RUnlock()
 
 	reg := &p.resourceListeners
 	reg.mu.Lock()
@@ -524,6 +528,20 @@ func (p *MCPProxyServer) notifyResourceSession(sess mcpserver.ClientSession) {
 		}
 	}
 	if len(changes) == 0 {
+		return
+	}
+
+	// The session's principal is checked once more right before the write:
+	// a revocation one listener's evaluation noticed, or one that landed
+	// after the evaluations, ends every listener of the session.
+	for _, c := range changes {
+		if _, err := p.listenerContext(c.l); err != nil {
+			p.dropSessionListeners(sess)
+			return
+		}
+	}
+	if p.sessionLostListener(sess, ls) {
+		p.dropSessionListeners(sess)
 		return
 	}
 
@@ -559,6 +577,40 @@ func (p *MCPProxyServer) notifyResourceSession(sess mcpserver.ClientSession) {
 	}
 	for _, c := range changes {
 		c.commit()
+	}
+}
+
+// sessionLostListener reports whether one of the listeners ls of sess that
+// were evaluated in this pass is no longer registered (its credential failed
+// during the evaluation).
+func (p *MCPProxyServer) sessionLostListener(sess mcpserver.ClientSession, ls []*resourceListener) bool {
+	reg := &p.resourceListeners
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	for _, l := range ls {
+		if reg.m[l.key] != l {
+			if _, live := reg.live[sess]; live {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// dropSessionListeners forgets every listener of sess (its principal's
+// credential no longer holds); the session itself stays live.
+func (p *MCPProxyServer) dropSessionListeners(sess mcpserver.ClientSession) {
+	reg := &p.resourceListeners
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	for k := range reg.m {
+		if k.sess == sess {
+			delete(reg.m, k)
+		}
+	}
+	if p.logger != nil {
+		p.logger.Debug("resource listeners of a session dropped: its credential no longer holds",
+			zap.String("session_id", sess.SessionID()))
 	}
 }
 
@@ -731,16 +783,19 @@ func (a *resourceAggregation) allEntries() ([]mcp.Resource, []mcp.ResourceTempla
 }
 
 // announceResourcesListChanged sets resources.listChanged in an initialize
-// answer of an instance that serves this feature's resources while the
-// feature is on (FR-026). mcp-go builds the capabilities afresh for every
+// answer of an instance that has served this feature's resources (FR-026),
+// also after a hot off. mcp-go builds the capabilities afresh for every
 // answer, so this changes nothing the SDK acts on: its own flag stays off
 // and it never broadcasts. With the feature off from start no instance
 // carries this feature and nothing changes (FR-004).
 func (p *MCPProxyServer) announceResourcesListChanged(ctx context.Context, result *mcp.InitializeResult) {
-	if result == nil || result.Capabilities.Resources == nil || !p.resourcesEnabled() {
+	if result == nil || result.Capabilities.Resources == nil {
 		return
 	}
-	if p.resourceBearing(mcpserver.ServerFromContext(ctx)) {
+	// An instance that exposed the feature keeps announcing it after a hot
+	// off: it still lists (nothing) and still tells its listeners when the
+	// feature comes back.
+	if p.resourceEverExposed(mcpserver.ServerFromContext(ctx)) {
 		result.Capabilities.Resources.ListChanged = true
 	}
 }
