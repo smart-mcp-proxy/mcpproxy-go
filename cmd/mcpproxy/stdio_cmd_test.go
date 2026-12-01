@@ -180,7 +180,7 @@ func TestStdioLogFileFlagsRefused(t *testing.T) {
 	} {
 		code, sinkOut, _ := runStdioRoot(t, args...)
 		assert.Equal(t, ExitCodeConfigError, code, args)
-		assert.Contains(t, sinkOut, "is not supported", args)
+		assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", sinkOut, args)
 	}
 }
 
@@ -259,3 +259,13 @@ func TestStdioSinkBoundedAndRedacts(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func TestStdioRootFlagSwallowsStdio(t *testing.T) {
+	oldArgs := os.Args
+	t.Cleanup(func() { os.Args = oldArgs })
+	os.Args = []string{"mcpproxy", "--secret-value-0123456", "stdio"}
+	code, sinkOut, rootErr := runStdioRoot(t, os.Args[1:]...)
+	assert.Equal(t, ExitCodeConfigError, code)
+	assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", sinkOut)
+	assert.NotContains(t, rootErr, "secret-value")
+}

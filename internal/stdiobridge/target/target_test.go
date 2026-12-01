@@ -227,6 +227,25 @@ func TestURLContains(t *testing.T) {
 	assert.True(t, URLContains("https://h/mcp/p/mcp%5Fagt_secretsecret12", cred))
 	assert.True(t, URLContains("https://h/mcp?x=mcp_agt_secretsecret12", cred))
 	assert.False(t, URLContains("https://h/mcp", cred))
+	assert.True(t, URLContains("https://core.example/mcp/s3cr3t bridge", "s3cr3t%20bridge"), "serialised escaping")
+}
+
+func TestExplicitURLApikeyRawQuery(t *testing.T) {
+	assert.Error(t, ValidateExplicitURL("https://core.example/mcp?apikey=legacy-secret;trace=1"))
+	assert.Error(t, ValidateExplicitURL("https://core.example/mcp?x=1&APIKEY=2"))
+	assert.NoError(t, ValidateExplicitURL("https://core.example/mcp?x=1"))
+	in := input(t, nil)
+	in.URLFlag = true
+	_, err := Resolve(in)
+	assert.Error(t, err, "an explicitly empty --url never falls back to discovery")
+}
+
+func TestStdioTrayEndpointBaseURL(t *testing.T) {
+	in := input(t, map[string]string{"MCPPROXY_TRAY_ENDPOINT": "https://core.example/base"})
+	in.Path = "/mcp/s/my%20server"
+	tg, err := Resolve(in)
+	require.NoError(t, err)
+	assert.Equal(t, "https://core.example/base/mcp/s/my%20server", tg.Candidates[0].URL)
 }
 
 func TestReadBoundedRejectsNonRegular(t *testing.T) {

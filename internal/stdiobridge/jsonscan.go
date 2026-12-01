@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -246,6 +247,15 @@ func (s *scanner) str() (string, error) {
 			}
 		case c < 0x20:
 			return "", errInvalidJSON
+		case c >= utf8.RuneSelf:
+			// Invalid UTF-8 is rejected: Go's decoder would read it as
+			// U+FFFD, so the bridge and the core could disagree on names.
+			r, size := utf8.DecodeRune(s.buf[s.pos:])
+			if r == utf8.RuneError && size <= 1 {
+				return "", errInvalidJSON
+			}
+			s.scratch = append(s.scratch, s.buf[s.pos:s.pos+size]...)
+			s.pos += size
 		default:
 			s.scratch = append(s.scratch, c)
 			s.pos++
@@ -376,19 +386,49 @@ func lookup(members []member, name string) []byte {
 // that way (FR-014): Go's default decoding matches names case-insensitively,
 // so the bridge and the core could otherwise read different members.
 func caseCollision(members []member, protocolNames ...string) bool {
-	for i, m := range members {
-		for _, p := range protocolNames {
-			if m.name != p && strings.EqualFold(m.name, p) {
-				return true
-			}
+	protocol := make(map[string]string, len(protocolNames))
+	for _, p := range protocolNames {
+		protocol[foldKey(p)] = p
+	}
+	seen := make(map[string]struct{}, len(members))
+	for _, m := range members {
+		k := foldKey(m.name)
+		if p, ok := protocol[k]; ok && p != m.name {
+			return true
 		}
-		for _, o := range members[i+1:] {
-			if strings.EqualFold(m.name, o.name) {
-				return true
-			}
+		if _, dup := seen[k]; dup {
+			return true
 		}
+		seen[k] = struct{}{}
 	}
 	return false
+}
+
+// foldKey maps a string to a canonical case-fold form: two strings have the
+// same key exactly when strings.EqualFold reports them equal (each rune is
+// replaced by the smallest rune of its simple-fold orbit). Linear in the
+// number of members, so a frame with many members cannot stall the reader.
+func foldKey(s string) string {
+	ascii := true
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		// For ASCII letters the smallest rune of the orbit is upper case.
+		return strings.ToUpper(s)
+	}
+	return strings.Map(func(r rune) rune {
+		lowest := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < lowest {
+				lowest = f
+			}
+		}
+		return lowest
+	}, s)
 }
 
 // valueKind classifies a raw JSON value by its first byte.

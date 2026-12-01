@@ -50,25 +50,37 @@ const (
 	msgStdoutFailedLine   = "mcpproxy stdio: stdout failed"
 )
 
+// contractMessages are the synthesised messages of the contract.
+var contractMessages = []string{
+	msgParseError, msgInvalidRequest, msgBatch, msgMethodNotFound,
+	msgInitializeFirst, msgAlreadyInitialized, msgReservedID, msgCredentialInBody,
+	msgWithheld, msgWithheldLine, msgUnsupportedVersion, msgScopedUnsupported,
+	msgProgressTooLarge, msgTooManyServerReqs, msgTooManyPending, msgCancelledEarlier,
+	msgUncertain, msgNotDelivered, msgRefusedPrefix, msgRefusalWithheld,
+	msgSessionStartPrefix, msgNotRunningPrefix, msgNotRunningSuffix, msgNotRunningFixed,
+	msgLostLine, msgTooLargeLine, msgStdoutFailedLine,
+}
+
 // FixedTexts returns every fixed text the bridge may print or send, for the
 // FR-004 startup check (a credential occurring in one of them is refused).
 func FixedTexts() []string {
-	return []string{
-		msgParseError, msgInvalidRequest, msgBatch, msgMethodNotFound,
-		msgInitializeFirst, msgAlreadyInitialized, msgReservedID, msgCredentialInBody,
-		msgWithheld, msgWithheldLine, msgUnsupportedVersion, msgScopedUnsupported,
-		msgProgressTooLarge, msgTooManyServerReqs, msgTooManyPending, msgCancelledEarlier,
-		msgUncertain, msgNotDelivered, msgRefusedPrefix, msgRefusalWithheld,
-		msgSessionStartPrefix, msgNotRunningPrefix, msgNotRunningSuffix, msgNotRunningFixed,
-		msgLostLine, msgTooLargeLine, msgStdoutFailedLine,
-		`{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"` + msgInvalidRequest + `"}}`,
-		`{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"` + msgParseError + `"}}`,
+	texts := append([]string(nil), contractMessages...)
+	texts = append(texts,
 		"jsonrpc", "2.0", "result", "error", "method", "params", "code", "message", "data",
 		"Error: ", "Accept", "Content-Type", "application/json", "text/event-stream",
 		"Mcp-Session-Id", "MCP-Protocol-Version", "X-MCPProxy-Instance", "X-API-Key",
 		"User-Agent", "Host", "Connection", "close", "Content-Length", "Transfer-Encoding",
 		"chunked", "GET", "POST", "DELETE", "HTTP/1.1", "/ready", "localhost",
+	)
+	// Every complete id:null error frame the bridge can synthesise.
+	msgs := append([]string(nil), contractMessages...)
+	msgs = append(msgs, fixedPart(msgNotRunningPrefix), fixedPart(msgRefusedPrefix), fixedPart(msgSessionStartPrefix))
+	for _, code := range []int{codeParseError, codeInvalidRequest, codeMethodNotFound, codeInvalidParams, codeInternal} {
+		for _, m := range msgs {
+			texts = append(texts, string(errorFrame(nil, code, m, nil)))
+		}
 	}
+	return texts
 }
 
 // errorFrame serialises a JSON-RPC error response. id is the raw id (nil →

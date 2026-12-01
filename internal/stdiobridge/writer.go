@@ -42,7 +42,8 @@ type writer struct {
 	busy        bool
 	closed      bool
 
-	lastProgress atomic.Int64
+	start        time.Time    // monotonic base for lastProgress
+	lastProgress atomic.Int64 // nanoseconds since start
 	failOnce     sync.Once
 	failed       chan struct{}
 	stopped      chan struct{}
@@ -52,7 +53,8 @@ func newWriter(out io.Writer, currentGen func() uint64, stallAfter time.Duration
 	w := &writer{out: out, currentGen: currentGen, stallAfter: stallAfter,
 		failed: make(chan struct{}), stopped: make(chan struct{})}
 	w.cond = sync.NewCond(&w.mu)
-	w.lastProgress.Store(time.Now().UnixNano())
+	w.start = time.Now()
+	w.lastProgress.Store(0)
 	go w.run()
 	go w.watchdog()
 	return w
@@ -68,6 +70,11 @@ func (w *writer) fail() {
 func (w *writer) enqueue(f outFrame, stop <-chan struct{}) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	select {
+	case <-stop:
+		return false
+	default:
+	}
 	for !w.closed && w.queued > 0 && w.queued+len(f.data) > stdoutQueueLimit {
 		// Wake up periodically to observe stop.
 		waitCond(w.cond, stop)
@@ -103,7 +110,7 @@ func (w *writer) enqueueReserve(data []byte) {
 
 func (w *writer) push(f outFrame) {
 	if len(w.queue) == 0 && !w.busy {
-		w.lastProgress.Store(time.Now().UnixNano())
+		w.lastProgress.Store(int64(time.Since(w.start)))
 	}
 	w.queue = append(w.queue, f)
 	if !f.reserve {
@@ -164,7 +171,7 @@ func (w *writer) write(data []byte) error {
 		if written != n {
 			return io.ErrShortWrite
 		}
-		w.lastProgress.Store(time.Now().UnixNano())
+		w.lastProgress.Store(int64(time.Since(w.start)))
 		line = line[n:]
 	}
 	return nil
@@ -186,7 +193,7 @@ func (w *writer) watchdog() {
 		w.mu.Lock()
 		pending := len(w.queue) > 0 || w.busy
 		w.mu.Unlock()
-		if pending && time.Since(time.Unix(0, w.lastProgress.Load())) > w.stallAfter {
+		if pending && time.Since(w.start)-time.Duration(w.lastProgress.Load()) > w.stallAfter {
 			w.fail()
 			return
 		}

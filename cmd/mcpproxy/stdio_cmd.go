@@ -122,6 +122,21 @@ func stdioFail(sink *stdioSink, e stdiobridge.ExitError) error {
 	return &silentExitError{code: e.Code}
 }
 
+// argsNameStdio reports whether the command line names the stdio command
+// among its arguments (used when Cobra could not select it, e.g. after an
+// unknown root flag swallowed the word).
+func argsNameStdio(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if a == "stdio" {
+			return true
+		}
+	}
+	return false
+}
+
 // stdioRootError writes the fixed flag-error line for an error the root
 // command produced on a stdio invocation and returns its exit code.
 func stdioRootError() int {
@@ -132,8 +147,7 @@ func stdioRootError() int {
 func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	for _, name := range stdioRefusedRootFlags {
 		if fl := cmd.Flags().Lookup(name); fl != nil && fl.Changed {
-			return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError,
-				Line: "mcpproxy stdio: --" + name + " is not supported: stdout carries only JSON-RPC and logs go to stderr"})
+			return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 		}
 	}
 	if f.wait < 0 {
@@ -157,6 +171,7 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	cwd, _ := os.Getwd()
 	in := target.Input{
 		URL:                f.url,
+		URLFlag:            cmd.Flags().Changed("url"),
 		ConfigPath:         configFile,
 		ConfigFlag:         cmd.Flags().Changed("config"),
 		DataDir:            dataDir,
@@ -168,7 +183,11 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		Home:               home,
 		Cwd:                cwd,
 	}
-	if systemMode {
+	// An exclusive target (--url, an http(s) MCPPROXY_TRAY_ENDPOINT) is
+	// selected first and skips the packaged-path resolution.
+	env := strings.TrimSpace(os.Getenv("MCPPROXY_TRAY_ENDPOINT"))
+	exclusive := in.URLFlag || strings.HasPrefix(env, "http://") || strings.HasPrefix(env, "https://")
+	if systemMode && !exclusive {
 		if packagedPaths.GOOS != "linux" {
 			return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: --system is only available on Linux"})
 		}
@@ -177,7 +196,7 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		}
 		in.System, in.SystemConfig, in.SystemDataDir = true, packagedPaths.ConfigPath, packagedPaths.DataDir
 	}
-	in.PackagedService = systemMode || packagedPaths.detected()
+	in.PackagedService = !exclusive && (systemMode || packagedPaths.detected())
 	tg, err := target.Resolve(in)
 	if err != nil {
 		return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: " + err.Error()})
@@ -191,7 +210,11 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	}
 
 	level := zapcore.WarnLevel
-	if logLevel != "" {
+	switch strings.ToLower(logLevel) {
+	case "":
+	case "trace":
+		level = zapcore.DebugLevel // zap has no trace level
+	default:
 		if l, err := zapcore.ParseLevel(logLevel); err == nil {
 			level = l
 		}
@@ -422,6 +445,9 @@ const stdioSinkLimit = 256 << 10
 var stdioSinkOut io.Writer = os.Stderr
 
 func newStdioSink(cred string) *stdioSink {
+	// A closed stderr must surface as a write error, not kill the process
+	// with SIGPIPE before the exit code is returned (FR-015).
+	ignoreSIGPIPE()
 	s := &stdioSink{cred: cred, out: stdioSinkOut, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	go s.run()
 	return s
@@ -463,7 +489,9 @@ func (s *stdioSink) run() {
 		s.mu.Lock()
 		if len(s.lines) == 0 {
 			if s.dropped > 0 && !s.closed {
-				s.lines = append(s.lines, fmt.Sprintf("mcpproxy stdio: %d lines dropped", s.dropped))
+				marker := fmt.Sprintf("mcpproxy stdio: %d lines dropped", s.dropped)
+				s.lines = append(s.lines, marker)
+				s.size += len(marker) + 1
 				s.dropped = 0
 			} else if s.closed {
 				s.mu.Unlock()
@@ -496,4 +524,12 @@ func (s *stdioSink) Close(timeout time.Duration) {
 	case <-s.done:
 	case <-time.After(timeout):
 	}
+}
+
+// rootArgs returns the process arguments the root command parsed.
+func rootArgs(*cobra.Command) []string {
+	if len(os.Args) < 2 {
+		return nil
+	}
+	return os.Args[1:]
 }

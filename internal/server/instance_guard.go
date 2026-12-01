@@ -48,7 +48,10 @@ func instanceGuard(id string, next http.Handler) http.Handler {
 			w.Header().Set(InstanceHeader, id)
 		}
 		if mcpPath {
-			if got := r.Header.Get(InstanceHeader); got != "" && got != id {
+			// Any value other than this run's id — an empty one or a second
+			// value included — is refused; only a request without the header
+			// is unaffected.
+			if vals, present := r.Header[http.CanonicalHeaderKey(InstanceHeader)]; present && (len(vals) != 1 || vals[0] != id) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(instanceRestartedBody))

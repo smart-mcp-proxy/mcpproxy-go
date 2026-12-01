@@ -18,7 +18,9 @@ var errFrameTooLarge = errors.New("message exceeds 32 MiB")
 // "\n", CRLF / LF / CR line endings are accepted and comments ignored. Event
 // ids are never used (the bridge never resumes a stream, FR-009a).
 type sseReader struct {
-	r *bufio.Reader
+	r       *bufio.Reader
+	started bool
+	skipLF  bool // the previous line ended in CR: a following LF belongs to it
 }
 
 func newSSEReader(r io.Reader) *sseReader {
@@ -66,7 +68,10 @@ func (s *sseReader) next() ([]byte, error) {
 	}
 }
 
-// readLine reads one line ending in CRLF, LF or CR, bounded by maxFrame.
+// readLine reads one line ending in CRLF, LF or CR, bounded by maxFrame. A
+// line ending in CR is returned at once (never waiting for the next byte);
+// an LF that follows it is skipped on the next call. A leading UTF-8 BOM of
+// the stream is ignored.
 func (s *sseReader) readLine() ([]byte, error) {
 	var line []byte
 	for {
@@ -77,13 +82,26 @@ func (s *sseReader) readLine() ([]byte, error) {
 			}
 			return nil, err
 		}
+		if !s.started {
+			s.started = true
+			if b == 0xEF {
+				if nb, err := s.r.Peek(2); err == nil && nb[0] == 0xBB && nb[1] == 0xBF {
+					_, _ = s.r.Discard(2)
+					continue
+				}
+			}
+		}
+		if s.skipLF {
+			s.skipLF = false
+			if b == '\n' {
+				continue
+			}
+		}
 		switch b {
 		case '\n':
 			return line, nil
 		case '\r':
-			if nb, err := s.r.Peek(1); err == nil && nb[0] == '\n' {
-				_, _ = s.r.ReadByte()
-			}
+			s.skipLF = true
 			return line, nil
 		}
 		if len(line) >= maxFrame+16 {

@@ -402,3 +402,42 @@ func TestBridge_StdoutOnlyJSONRPC(t *testing.T) {
 	}
 	assert.True(t, strings.HasSuffix(out, "\n"))
 }
+
+func TestBridge_InvalidFirstInitializeExits(t *testing.T) {
+	f := newFixture(t, fixtureOptions{instance: "inst-1"})
+	h := startBridge(t, defaultOptions(f.ipcCandidate("/mcp")))
+	h.send(`{"jsonrpc":"2.0","id":null,"method":"initialize","params":{}}`)
+	m := h.recv()
+	assert.Nil(t, m["id"])
+	var ee *ExitError
+	require.ErrorAs(t, h.wait(), &ee)
+	assert.Equal(t, 1, ee.Code)
+	assert.Empty(t, f.recorded())
+}
+
+func TestBridge_Notification202WithOpenBody(t *testing.T) {
+	f := newFixture(t, fixtureOptions{instance: "inst-1", wrap: func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost {
+				body, _ := io.ReadAll(r.Body)
+				if strings.Contains(string(body), "notifications/roots/list_changed") {
+					w.WriteHeader(http.StatusAccepted)
+					w.(http.Flusher).Flush()
+					<-r.Context().Done() // body never ends
+					return
+				}
+				r.Body = io.NopCloser(strings.NewReader(string(body)))
+			}
+			next.ServeHTTP(w, r)
+		})
+	}})
+	h := startBridge(t, defaultOptions(f.ipcCandidate("/mcp")))
+	h.initialize()
+	h.send(`{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`)
+	h.send(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	assert.NotNil(t, h.recvID(2)["result"])
+	start := time.Now()
+	require.NoError(t, h.in.Close())
+	require.NoError(t, h.wait())
+	assert.Less(t, time.Since(start), 3*time.Second, "a 2xx with an open body does not hold the notification slot")
+}

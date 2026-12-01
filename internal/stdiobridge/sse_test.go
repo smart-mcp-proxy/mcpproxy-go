@@ -4,6 +4,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,4 +38,29 @@ func TestSSE_ContentTypeParams(t *testing.T) {
 	assert.True(t, isEventStream("Text/Event-Stream"))
 	assert.False(t, isEventStream("application/json"))
 	assert.False(t, isEventStream(""))
+}
+
+func TestSSE_CRDispatchDoesNotWaitForNextByte(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+	go func() { _, _ = io.WriteString(pw, "data: ping\r\r") }()
+	r := newSSEReader(pr)
+	done := make(chan []byte, 1)
+	go func() {
+		ev, _ := r.next()
+		done <- ev
+	}()
+	select {
+	case ev := <-done:
+		assert.Equal(t, "ping", string(ev))
+	case <-time.After(2 * time.Second):
+		t.Fatal("a CR-terminated event waited for the next byte")
+	}
+}
+
+func TestSSE_LeadingBOM(t *testing.T) {
+	r := newSSEReader(strings.NewReader("\xEF\xBB\xBFdata: {\"a\":1}\n\n"))
+	ev, err := r.next()
+	require.NoError(t, err)
+	assert.Equal(t, `{"a":1}`, string(ev))
 }

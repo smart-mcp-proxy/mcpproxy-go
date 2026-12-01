@@ -82,13 +82,31 @@ type exchange struct {
 	mu      sync.Mutex
 	written bool
 	conn    net.Conn
-	fenced  bool // reserved for generation cutover (re-open, FR-009)
+	fenced  bool
 }
 
 func (e *exchange) possiblyWritten() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.written
+}
+
+// fenceIfUnwritten makes every later write of the exchange fail without a
+// byte. It returns false when a byte may already have been written.
+func (e *exchange) fenceIfUnwritten() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.written {
+		return false
+	}
+	e.fenced = true
+	return true
+}
+
+func (e *exchange) isFenced() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.fenced
 }
 
 type exchangeKey struct{}
@@ -176,7 +194,8 @@ func newTarget(c Candidate, o transportOptions) (*target, error) {
 			// same connection, to be a core that runs the instance guard
 			// (FR-003).
 			if o.credential != "" || o.sessionInstance() != "" {
-				if err := readyOnConn(conn, o.userAgent, o.sessionInstance()); err != nil {
+				deadline, _ := dctx.Deadline()
+				if err := readyOnConn(conn, o.userAgent, o.sessionInstance(), deadline); err != nil {
 					_ = conn.Close()
 					return nil, err
 				}
@@ -252,21 +271,27 @@ func exchangeFrom(ctx context.Context) *exchange {
 // readyOnConn sends a credential-free GET /ready on conn and requires a 200
 // carrying the instance id (equal to want when want is set), with a body of
 // at most 4 KiB read within 2 s (FR-003).
-func readyOnConn(conn net.Conn, userAgent, want string) error {
-	_ = conn.SetDeadline(time.Now().Add(attemptTimeout))
+func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) error {
+	if limit := time.Now().Add(attemptTimeout); deadline.IsZero() || deadline.After(limit) {
+		deadline = limit
+	}
+	_ = conn.SetDeadline(deadline)
 	defer func() { _ = conn.SetDeadline(time.Time{}) }()
 	req := "GET /ready HTTP/1.1\r\nHost: localhost\r\nUser-Agent: " + userAgent + "\r\n\r\n"
 	if _, err := io.WriteString(conn, req); err != nil {
 		return err
 	}
-	br := bufio.NewReaderSize(&limitedConnReader{r: conn, n: maxHeaderBytes + readyBodyLimit}, 4096)
+	lr := &limitedConnReader{r: conn, n: maxHeaderBytes + readyBodyLimit}
+	br := bufio.NewReaderSize(lr, 4096)
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil {
 		return err
 	}
+	// The header bound is separate from the body bound (FR-014).
+	headerBytes := (maxHeaderBytes + readyBodyLimit - lr.n) - br.Buffered()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, readyBodyLimit+1))
 	_ = resp.Body.Close()
-	if err != nil || len(body) > readyBodyLimit || br.Buffered() != 0 || resp.Close {
+	if headerBytes > maxHeaderBytes || err != nil || len(body) > readyBodyLimit || br.Buffered() != 0 || resp.Close {
 		return fmt.Errorf("malformed /ready answer")
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -360,7 +385,7 @@ func (t *target) ready(ctx context.Context, userAgent string) bool {
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, readyBodyLimit))
 	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	return resp.StatusCode == http.StatusOK && len(resp.Header.Get(headerInstance)) <= maxInstanceID
 }
 
 // readRefusalBody reads a non-2xx body through a 64 KiB bound within 5 s of

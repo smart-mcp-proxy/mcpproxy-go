@@ -1,8 +1,10 @@
 package stdiobridge
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -110,4 +112,28 @@ func TestProgressTokenSpan(t *testing.T) {
 	require.Equal(t, `"abc"`, string(tok))
 	out := replaceSpan(m.raw, off, len(tok), []byte(`"p1"`))
 	assert.Equal(t, `{"jsonrpc":"2.0","id":3,"method":"sampling/createMessage","params":{"x":1,"_meta":{"progressToken":"p1"}}}`, string(out))
+}
+
+func TestScanner_InvalidUTF8Rejected(t *testing.T) {
+	_, err := parseFrame([]byte("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"x\",\"params\":{\"a\":\"\xff\"}}"), "")
+	assert.ErrorIs(t, err, errInvalidJSON)
+}
+
+func TestCaseCollisionLinear(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"jsonrpc":"2.0","id":1,"method":"x","params":{`)
+	for i := 0; i < 200000; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `"k%d":0`, i)
+	}
+	b.WriteString(`}}`)
+	start := time.Now()
+	_, err := parseFrame([]byte(b.String()), "")
+	require.NoError(t, err)
+	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.True(t, caseCollision([]member{{name: "K"}, {name: "k"}}))
+	assert.True(t, caseCollision([]member{{name: "Name"}}, "name"))
+	assert.True(t, caseCollision([]member{{name: "\u212a"}}, "k"), "Kelvin sign folds to k")
 }

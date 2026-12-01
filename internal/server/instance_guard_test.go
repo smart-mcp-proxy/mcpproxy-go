@@ -59,6 +59,18 @@ func TestInstanceGuard(t *testing.T) {
 	}
 	assert.Equal(t, 8, calls)
 
+	// An empty value, or a matching value next to a stale one, is refused.
+	for _, vals := range [][]string{{""}, {"", id}, {id, "stale"}} {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		for _, v := range vals {
+			req.Header.Add(InstanceHeader, v)
+		}
+		h.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusNotFound, rec.Code, vals)
+	}
+	assert.Equal(t, 8, calls)
+
 	// /ready is never refused for a mismatching header (it is a probe).
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/ready", nil)

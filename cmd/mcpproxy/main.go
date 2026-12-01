@@ -306,6 +306,12 @@ func executeRoot(root *cobra.Command, stderr io.Writer) int {
 	if cmd != nil && cmd.Name() == "stdio" && cmd.HasParent() && !cmd.Parent().HasParent() {
 		return stdioRootError()
 	}
+	// Cobra could not select a subcommand (e.g. an unknown root flag took
+	// "stdio" as its value): a stdio invocation still gets only the fixed
+	// line, since the rejected text may hold the credential.
+	if (cmd == nil || cmd == root) && argsNameStdio(rootArgs(root)) {
+		return stdioRootError()
+	}
 	fmt.Fprintf(stderr, "Error: %v\n", err)
 	// Cobra appends this hint itself only when it prints the error.
 	if strings.HasPrefix(err.Error(), "unknown command") {

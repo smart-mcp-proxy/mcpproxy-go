@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strconv"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -31,8 +33,24 @@ func peerIsCurrentUser(conn net.Conn) error {
 	if credErr != nil {
 		return credErr
 	}
-	if int(cred.Uid) != os.Getuid() {
+	// An unmapped peer (another user namespace) is reported as the overflow
+	// uid; it proves nothing about the peer, so it is refused even when the
+	// bridge itself runs as that uid.
+	if cred.Uid == overflowUID() || int(cred.Uid) != os.Getuid() {
 		return errPeerRejected
 	}
 	return nil
+}
+
+// overflowUID reads the kernel's overflow uid (default 65534).
+func overflowUID() uint32 {
+	data, err := os.ReadFile("/proc/sys/kernel/overflowuid")
+	if err != nil {
+		return 65534
+	}
+	n, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 32)
+	if err != nil {
+		return 65534
+	}
+	return uint32(n)
 }

@@ -45,6 +45,7 @@ func errorf(format string, a ...any) error { return &Error{Msg: fmt.Sprintf(form
 // Input is everything the resolver may consult.
 type Input struct {
 	URL           string // --url
+	URLFlag       bool   // --url was given (an empty value is an error)
 	ConfigPath    string // --config
 	ConfigFlag    bool   // --config was given
 	DataDir       string // --data-dir, else MCPPROXY_DATA_DIR
@@ -97,6 +98,9 @@ func Resolve(in Input) (*Target, error) {
 		in.Path = "/mcp"
 	}
 	// Exclusive targets are selected before any implicit setting is read.
+	if in.URLFlag && strings.TrimSpace(in.URL) == "" {
+		return nil, errorf("--url is empty")
+	}
 	if in.URL != "" {
 		if in.ConfigFlag || in.DataDirFlag {
 			return nil, errorf("--url names the core; drop --config/--data-dir")
@@ -112,8 +116,12 @@ func Resolve(in Input) (*Target, error) {
 			return nil, err
 		}
 		u, _ := url.Parse(env)
-		u.Path = strings.TrimSuffix(u.Path, "/") + in.Path
-		u.RawPath = ""
+		// in.Path is already escaped: join it to the escaped base path.
+		joined, err := url.Parse(strings.TrimSuffix(u.EscapedPath(), "/") + in.Path)
+		if err != nil {
+			return nil, errorf("cannot build the MCP URL from MCPPROXY_TRAY_ENDPOINT")
+		}
+		u.Path, u.RawPath = joined.Path, joined.RawPath
 		return &Target{Exclusive: true, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: u.String()}}}, nil
 	}
 
@@ -363,8 +371,14 @@ func ValidateExplicitURL(raw string) error {
 	if u.User != nil {
 		return errorf("the target URL must not contain user info; use --key or --key-file")
 	}
-	for k := range u.Query() {
-		if strings.EqualFold(k, "apikey") {
+	// Scan the raw query: url.Query drops malformed pairs, which would let
+	// an apikey parameter through.
+	for _, pair := range strings.FieldsFunc(u.RawQuery, func(r rune) bool { return r == '&' || r == ';' }) {
+		name, _, _ := strings.Cut(pair, "=")
+		if dec, err := url.QueryUnescape(name); err == nil {
+			name = dec
+		}
+		if strings.EqualFold(strings.TrimSpace(name), "apikey") {
 			return errorf("the target URL must not carry an apikey parameter; use --key or --key-file")
 		}
 	}
@@ -390,7 +404,9 @@ func URLContains(raw, cred string) bool {
 	if err != nil {
 		return false
 	}
-	parts := []string{u.Host, u.Path, u.Fragment, u.Hostname()}
+	// The forms net/http actually serialises (escaping can build the
+	// credential, e.g. a space becoming %20).
+	parts := []string{u.Host, u.Path, u.Fragment, u.Hostname(), u.String(), u.RequestURI(), u.EscapedPath(), u.RawQuery}
 	for k, vs := range u.Query() {
 		parts = append(parts, k)
 		parts = append(parts, vs...)
