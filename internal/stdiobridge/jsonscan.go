@@ -28,6 +28,7 @@ type scanner struct {
 	pos       int
 	cred      []byte
 	credFound bool
+	dup       bool // a duplicate member name was seen; reported after syntax
 	depth     int
 	scratch   []byte
 }
@@ -44,6 +45,9 @@ func validateJSON(buf []byte, cred string) (credFound bool, err error) {
 	s.skipWS()
 	if s.pos != len(s.buf) {
 		return false, errInvalidJSON
+	}
+	if s.dup {
+		return s.credFound, errDuplicate
 	}
 	return s.credFound, nil
 }
@@ -118,7 +122,7 @@ func (s *scanner) object() error {
 			names = make(map[string]struct{}, 4)
 		}
 		if _, dup := names[name]; dup {
-			return errDuplicate
+			s.dup = true // syntax errors still take precedence (-32700)
 		}
 		names[name] = struct{}{}
 		s.skipWS()
@@ -429,6 +433,29 @@ func foldKey(s string) string {
 		}
 		return lowest
 	}, s)
+}
+
+// caseAlias reports whether a member name equals one of the protocol names
+// only when case is ignored, or two members both fold to a protocol name.
+// Used for objects the bridge does not otherwise interpret.
+func caseAlias(members []member, protocolNames ...string) bool {
+	protocol := make(map[string]string, len(protocolNames))
+	for _, p := range protocolNames {
+		protocol[foldKey(p)] = p
+	}
+	seen := map[string]bool{}
+	for _, m := range members {
+		k := foldKey(m.name)
+		p, ok := protocol[k]
+		if !ok {
+			continue
+		}
+		if p != m.name || seen[k] {
+			return true
+		}
+		seen[k] = true
+	}
+	return false
 }
 
 // valueKind classifies a raw JSON value by its first byte.

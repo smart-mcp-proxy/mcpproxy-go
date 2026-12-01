@@ -269,3 +269,10 @@ func TestStdioRootFlagSwallowsStdio(t *testing.T) {
 	assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", sinkOut)
 	assert.NotContains(t, rootErr, "secret-value")
 }
+
+func TestArgsNameStdio(t *testing.T) {
+	assert.True(t, argsNameStdio([]string{"--secret", "stdio"}))
+	assert.True(t, argsNameStdio([]string{"stdio", "--key", "x"}))
+	assert.False(t, argsNameStdio([]string{"upstream", "add", "x", "--protocol", "stdio"}))
+	assert.False(t, argsNameStdio([]string{"--", "stdio"}))
+}

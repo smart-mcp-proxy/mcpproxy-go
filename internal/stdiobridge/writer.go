@@ -41,6 +41,7 @@ type writer struct {
 	reserveUsed int
 	busy        bool
 	closed      bool
+	abandoned   bool // the drain deadline passed: nothing more is written
 
 	start        time.Time    // monotonic base for lastProgress
 	lastProgress atomic.Int64 // nanoseconds since start
@@ -126,7 +127,7 @@ func (w *writer) run() {
 		for len(w.queue) == 0 && !w.closed {
 			w.cond.Wait()
 		}
-		if len(w.queue) == 0 && w.closed {
+		if (len(w.queue) == 0 && w.closed) || w.abandoned {
 			w.mu.Unlock()
 			return
 		}
@@ -211,6 +212,10 @@ func (w *writer) drain(timeout time.Duration) {
 	case <-w.stopped:
 	case <-w.failed:
 	case <-time.After(timeout):
+		w.mu.Lock()
+		w.abandoned = true // a write that resumes later starts no new frame
+		w.queue = nil
+		w.mu.Unlock()
 	}
 }
 

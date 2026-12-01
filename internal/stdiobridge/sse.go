@@ -74,6 +74,7 @@ func (s *sseReader) next() ([]byte, error) {
 // the stream is ignored.
 func (s *sseReader) readLine() ([]byte, error) {
 	var line []byte
+	comment := false
 	for {
 		b, err := s.r.ReadByte()
 		if err != nil {
@@ -103,6 +104,15 @@ func (s *sseReader) readLine() ([]byte, error) {
 		case '\r':
 			s.skipLF = true
 			return line, nil
+		}
+		if len(line) == 0 && !comment && b == ':' {
+			comment = true // a comment line is discarded as it is read
+		}
+		if comment {
+			if len(line) == 0 {
+				line = append(line, ':')
+			}
+			continue
 		}
 		if len(line) >= maxFrame+16 {
 			return nil, errFrameTooLarge

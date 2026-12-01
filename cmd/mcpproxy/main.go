@@ -291,6 +291,11 @@ func newRootCmd() *cobra.Command {
 // once; usage output on flag errors is unchanged (SilenceUsage is untouched).
 func executeRoot(root *cobra.Command, stderr io.Writer) int {
 	root.SilenceErrors = true
+	if argsNameStdio(rootArgs(root)) {
+		// A stdio invocation never prints usage (FR-019), even when Cobra
+		// fails before it selected the command.
+		root.SilenceUsage = true
+	}
 	cmd, err := root.ExecuteC()
 	if err == nil {
 		return ExitCodeSuccess

@@ -117,11 +117,12 @@ func Resolve(in Input) (*Target, error) {
 		}
 		u, _ := url.Parse(env)
 		// in.Path is already escaped: join it to the escaped base path.
-		joined, err := url.Parse(strings.TrimSuffix(u.EscapedPath(), "/") + in.Path)
+		joinedEsc := strings.TrimSuffix(u.EscapedPath(), "/") + in.Path
+		joined, err := url.PathUnescape(joinedEsc)
 		if err != nil {
 			return nil, errorf("cannot build the MCP URL from MCPPROXY_TRAY_ENDPOINT")
 		}
-		u.Path, u.RawPath = joined.Path, joined.RawPath
+		u.Path, u.RawPath = joined, joinedEsc
 		return &Target{Exclusive: true, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: u.String()}}}, nil
 	}
 
@@ -371,6 +372,12 @@ func ValidateExplicitURL(raw string) error {
 	if u.User != nil {
 		return errorf("the target URL must not contain user info; use --key or --key-file")
 	}
+	for _, r := range u.Hostname() {
+		if r >= 0x80 {
+			// net/http would send the punycode form, which no check sees.
+			return errorf("the target host must be ASCII; write an internationalised name in its xn-- form")
+		}
+	}
 	// Scan the raw query: url.Query drops malformed pairs, which would let
 	// an apikey parameter through.
 	for _, pair := range strings.FieldsFunc(u.RawQuery, func(r rune) bool { return r == '&' || r == ';' }) {
@@ -400,6 +407,11 @@ func URLContains(raw, cred string) bool {
 	if dec, err := url.QueryUnescape(raw); err == nil && strings.Contains(dec, cred) {
 		return true
 	}
+	// A malformed escape elsewhere must not disable decoding: decode every
+	// valid %XX leniently, and each query pair on its own.
+	if strings.Contains(lenientUnescape(raw), cred) || strings.Contains(lenientUnescape(strings.ReplaceAll(raw, "+", " ")), cred) {
+		return true
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return false
@@ -417,6 +429,25 @@ func URLContains(raw, cred string) bool {
 		}
 	}
 	return false
+}
+
+// lenientUnescape decodes every valid %XX and keeps anything else as is.
+func lenientUnescape(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2]) {
+			v, _ := strconv.ParseUint(s[i+1:i+3], 16, 8)
+			b.WriteByte(byte(v))
+			i += 2
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isHex(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 // IsLoopbackURL reports whether an http URL's host is loopback.

@@ -214,10 +214,12 @@ func validParams(method string, params []byte) bool {
 		return false
 	}
 	names, interpreted := paramNames[method]
-	if !interpreted {
-		names = []string{"_meta"}
-	}
-	if caseCollision(members, names...) {
+	if interpreted {
+		if caseCollision(members, names...) {
+			return false
+		}
+	} else if caseAlias(members, "_meta") {
+		// Opaque params: only an alias of _meta, which the bridge reads.
 		return false
 	}
 	if meta := lookup(members, "_meta"); meta != nil && valueKind(meta) == 'o' {

@@ -240,6 +240,18 @@ func TestExplicitURLApikeyRawQuery(t *testing.T) {
 	assert.Error(t, err, "an explicitly empty --url never falls back to discovery")
 }
 
+func TestURLContainsMalformedEscape(t *testing.T) {
+	assert.True(t, URLContains("https://h/mcp?bad=%zz&x=mcp%5Fagt%5Fsecretsecret12;y=1", "mcp_agt_secretsecret12"))
+	assert.Error(t, ValidateExplicitURL("https://b\u00fccher.example/mcp"))
+}
+
+func TestStdioTrayEndpointDoubleSlashBase(t *testing.T) {
+	in := input(t, map[string]string{"MCPPROXY_TRAY_ENDPOINT": "https://core.example//proxy/"})
+	tg, err := Resolve(in)
+	require.NoError(t, err)
+	assert.Equal(t, "https://core.example//proxy/mcp", tg.Candidates[0].URL)
+}
+
 func TestStdioTrayEndpointBaseURL(t *testing.T) {
 	in := input(t, map[string]string{"MCPPROXY_TRAY_ENDPOINT": "https://core.example/base"})
 	in.Path = "/mcp/s/my%20server"

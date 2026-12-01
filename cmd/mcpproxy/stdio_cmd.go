@@ -122,17 +122,20 @@ func stdioFail(sink *stdioSink, e stdiobridge.ExitError) error {
 	return &silentExitError{code: e.Code}
 }
 
-// argsNameStdio reports whether the command line names the stdio command
-// among its arguments (used when Cobra could not select it, e.g. after an
-// unknown root flag swallowed the word).
+// argsNameStdio reports whether the first word of the command line that is
+// not a flag is "stdio" (used when Cobra could not select the command, e.g.
+// an unknown root flag took "stdio" as its value). Other commands that take
+// "stdio" as an argument value (upstream add --protocol stdio) are not
+// matched: their first word is their own name.
 func argsNameStdio(args []string) bool {
 	for _, a := range args {
 		if a == "--" {
 			return false
 		}
-		if a == "stdio" {
-			return true
+		if strings.HasPrefix(a, "-") {
+			continue
 		}
+		return a == "stdio"
 	}
 	return false
 }
@@ -148,6 +151,11 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	for _, name := range stdioRefusedRootFlags {
 		if fl := cmd.Flags().Lookup(name); fl != nil && fl.Changed {
 			return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+		}
+	}
+	for _, name := range []string{"server", "profile", "routing", "key-file"} {
+		if fl := cmd.Flags().Lookup(name); fl != nil && fl.Changed && strings.TrimSpace(fl.Value.String()) == "" {
+			return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: --" + name + " is empty"})
 		}
 	}
 	if f.wait < 0 {
@@ -488,7 +496,7 @@ func (s *stdioSink) run() {
 	for {
 		s.mu.Lock()
 		if len(s.lines) == 0 {
-			if s.dropped > 0 && !s.closed {
+			if s.dropped > 0 {
 				marker := fmt.Sprintf("mcpproxy stdio: %d lines dropped", s.dropped)
 				s.lines = append(s.lines, marker)
 				s.size += len(marker) + 1
