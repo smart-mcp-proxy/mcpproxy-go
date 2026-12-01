@@ -163,6 +163,9 @@ type transportOptions struct {
 	peerCheck       func(net.Conn) error
 	sessionInstance func() string
 	dialTimeout     time.Duration
+	// onTooOld is called when a same-connection /ready proves a core without
+	// the instance guard (FR-003: the candidate is skipped with a stderr line).
+	onTooOld func()
 }
 
 func newTarget(c Candidate, o transportOptions) (*target, error) {
@@ -205,6 +208,9 @@ func newTarget(c Candidate, o transportOptions) (*target, error) {
 				deadline, _ := dctx.Deadline()
 				if err := readyOnConn(conn, o.userAgent, o.sessionInstance(), deadline); err != nil {
 					_ = conn.Close()
+					if errors.Is(err, errCoreTooOld) && o.onTooOld != nil {
+						o.onTooOld()
+					}
 					return nil, err
 				}
 			}
@@ -401,8 +407,11 @@ func (t *target) ready(ctx context.Context, userAgent string) bool {
 }
 
 // readRefusalBody reads a non-2xx body through a 64 KiB bound within 5 s of
-// the headers (FR-014); a stalled body is cut at the deadline.
-func readRefusalBody(resp *http.Response) []byte {
+// the headers (FR-014); a stalled body is cut at the deadline. complete is
+// false when the body was cut (deadline or bound): its text may still be
+// shown, but it is never taken as a JSON-RPC answer.
+func readRefusalBody(resp *http.Response) (body []byte, complete bool) {
+	var eof bool
 	var mu sync.Mutex
 	var buf []byte
 	done := make(chan struct{})
@@ -420,6 +429,9 @@ func readRefusalBody(resp *http.Response) []byte {
 			n, err := resp.Body.Read(chunk[:min(len(chunk), room)])
 			mu.Lock()
 			buf = append(buf, chunk[:n]...)
+			if errors.Is(err, io.EOF) {
+				eof = true
+			}
 			mu.Unlock()
 			if err != nil {
 				return
@@ -435,5 +447,5 @@ func readRefusalBody(resp *http.Response) []byte {
 	_ = resp.Body.Close()
 	mu.Lock()
 	defer mu.Unlock()
-	return append([]byte(nil), buf...)
+	return append([]byte(nil), buf...), eof
 }

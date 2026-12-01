@@ -115,7 +115,7 @@ func Resolve(in Input) (*Target, error) {
 		return &Target{Exclusive: true, RawExplicit: in.URL, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: in.URL}}}, nil
 	}
 	env := strings.TrimSpace(in.Getenv(envTrayEndpoint))
-	if strings.HasPrefix(env, "http://") || strings.HasPrefix(env, "https://") {
+	if hasPrefixFold(env, "http://") || hasPrefixFold(env, "https://") {
 		if err := ValidateExplicitURL(env); err != nil {
 			return nil, err
 		}
@@ -130,6 +130,14 @@ func Resolve(in Input) (*Target, error) {
 		return &Target{Exclusive: true, RawExplicit: env, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: u.String()}}}, nil
 	}
 
+	// Implicit discovery needs the home directory: without it the default
+	// paths would silently become relative to the working directory.
+	if !in.System && !filepath.IsAbs(in.Home) {
+		if (!in.ConfigFlag && in.DataDir == "") || strings.HasPrefix(in.ConfigPath, "~") || strings.HasPrefix(in.DataDir, "~") {
+			return nil, errNoHome
+		}
+		in.Home = ""
+	}
 	cfgPath, dataDir, explicitCfg, err := selectConfig(in)
 	if err != nil {
 		return nil, err
@@ -157,6 +165,9 @@ func Resolve(in Input) (*Target, error) {
 			// Only --data-dir / MCPPROXY_DATA_DIR override a reference (FR-002).
 			return nil, errorf("the config's data_dir is a reference the bridge does not resolve; pass --data-dir or --url")
 		case legacy != "":
+			if in.Home == "" && strings.HasPrefix(legacy, "~") {
+				return nil, errNoHome
+			}
 			dataDir = absAgainst(expandHome(legacy, in.Home), in.Cwd)
 		case dc.DataDir != "":
 			d := expandHome(dc.DataDir, in.Home)
@@ -165,12 +176,15 @@ func Resolve(in Input) (*Target, error) {
 			}
 			dataDir = d
 		default:
+			if in.Home == "" {
+				return nil, errNoHome
+			}
 			dataDir = filepath.Join(in.Home, defaultDataDir)
 		}
 	}
 
 	listen := defaultListen
-	if dc.Listen != nil {
+	if dc.Listen != nil && *dc.Listen != "" { // the core applies the default to an empty listen
 		listen = *dc.Listen
 	}
 	if v := in.Getenv(envListen); v != "" {
@@ -304,6 +318,12 @@ func describe(err error) string {
 func quotePath(p string) string {
 	q := strconv.Quote(p)
 	return q[1 : len(q)-1]
+}
+
+var errNoHome = errorf("cannot determine the home directory; pass --config, --data-dir or --url")
+
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
 func expandHome(p, home string) string {

@@ -268,3 +268,35 @@ func TestReadBoundedRejectsNonRegular(t *testing.T) {
 	assert.False(t, found)
 	assert.NoError(t, err)
 }
+
+func TestStdioEmptyListenUsesCoreDefault(t *testing.T) {
+	in := input(t, nil)
+	writeConfig(t, filepath.Join(in.Home, ".mcpproxy"), `{"enable_socket":false,"listen":""}`)
+	in.TCPFallback = true
+	tg, err := Resolve(in)
+	require.NoError(t, err)
+	require.Len(t, tg.Candidates, 2)
+	assert.Contains(t, tg.Candidates[1].URL, "127.0.0.1:8080")
+}
+
+func TestStdioNoHomeFailsDiscovery(t *testing.T) {
+	in := input(t, nil)
+	writeConfig(t, filepath.Join(in.Cwd, ".mcpproxy"), `{}`)
+	in.Home = ""
+	_, err := Resolve(in)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "home directory")
+
+	// An absolute --config with an absolute data_dir needs no home.
+	in.ConfigFlag = true
+	dd := t.TempDir()
+	in.ConfigPath = writeConfig(t, t.TempDir(), `{"data_dir":"`+filepath.ToSlash(dd)+`"}`)
+	_, err = Resolve(in)
+	require.NoError(t, err)
+}
+
+func TestStdioTrayEndpointSchemeCaseInsensitive(t *testing.T) {
+	tg, err := Resolve(input(t, map[string]string{"MCPPROXY_TRAY_ENDPOINT": "HTTPS://core.example"}))
+	require.NoError(t, err)
+	assert.True(t, tg.Exclusive)
+}

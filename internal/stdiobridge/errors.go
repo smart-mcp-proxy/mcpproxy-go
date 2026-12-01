@@ -48,6 +48,12 @@ const (
 	msgLostLine           = "mcpproxy stdio: the connection to MCPProxy was lost; restart the MCP client to reconnect"
 	msgTooLargeLine       = "mcpproxy stdio: a stdin message exceeded 32 MiB"
 	msgStdoutFailedLine   = "mcpproxy stdio: stdout failed"
+	msgInitInvalidLine    = "mcpproxy stdio: the client's initialize was invalid"
+	msgNotifDroppedLine   = "mcpproxy stdio: a notification was dropped: too many pending messages"
+	msgNotifRejectedLine  = "mcpproxy stdio: a notification was not accepted by MCPProxy"
+	msgStreamTooLargeLine = "mcpproxy stdio: the server stream sent an event over 32 MiB; stream stopped"
+	msgInitRefusedLine    = "mcpproxy stdio: MCPProxy refused initialize"
+	msgCoreTooOldLine     = "mcpproxy stdio: the MCPProxy on the socket is too old for a scoped credential; upgrade it"
 )
 
 // contractMessages are the synthesised messages of the contract.
@@ -58,7 +64,8 @@ var contractMessages = []string{
 	msgProgressTooLarge, msgTooManyServerReqs, msgTooManyPending, msgCancelledEarlier,
 	msgUncertain, msgNotDelivered, msgRefusedPrefix, msgRefusalWithheld,
 	msgSessionStartPrefix, msgNotRunningPrefix, msgNotRunningSuffix, msgNotRunningFixed,
-	msgLostLine, msgTooLargeLine, msgStdoutFailedLine,
+	msgLostLine, msgTooLargeLine, msgStdoutFailedLine, msgCoreTooOldLine, msgInitRefusedLine,
+	msgInitInvalidLine, msgNotifDroppedLine, msgNotifRejectedLine, msgStreamTooLargeLine,
 }
 
 // FixedTexts returns every fixed text the bridge may print or send, for the

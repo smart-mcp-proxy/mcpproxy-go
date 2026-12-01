@@ -335,28 +335,37 @@ func resolveStdioCredential(key string, keySet bool, keyFile string, keyFileSet 
 		cred = strings.TrimSpace(v)
 	}
 	if cred == "" {
-		return "", errors.New("mcpproxy stdio: the credential is empty")
+		return "", credentialRejection(cred, "mcpproxy stdio: the credential is empty")
 	}
 	if strings.HasPrefix(cred, "mcp_oat_") {
-		return "", errors.New("mcpproxy stdio: browser-login tokens (mcp_oat_) work only on /mcp/oauth; use an agent token or client credential")
+		return "", credentialRejection(cred, "mcpproxy stdio: browser-login tokens (mcp_oat_) work only on /mcp/oauth; use an agent token or client credential")
 	}
 	for _, r := range cred {
 		if r < 0x21 || r > 0x7e || r == '"' || r == '\\' {
-			return "", errors.New("mcpproxy stdio: the credential must be printable ASCII without spaces, quotes or backslashes")
+			return "", credentialRejection(cred, "mcpproxy stdio: the credential must be printable ASCII without spaces, quotes or backslashes")
 		}
 	}
 	if strings.Trim(cred, "0123456789") == "" {
-		return "", errors.New("mcpproxy stdio: a credential made only of digits is not supported")
+		return "", credentialRejection(cred, "mcpproxy stdio: a credential made only of digits is not supported")
 	}
 	if strings.Contains(cred, "mcpproxy-stdio-") || inGeneratedID(cred) {
-		return "", errors.New("mcpproxy stdio: the credential collides with the bridge's own ids")
+		return "", credentialRejection(cred, "mcpproxy stdio: the credential collides with the bridge's own ids")
 	}
 	for _, fixed := range stdioFixedTexts() {
 		if strings.Contains(fixed, cred) {
-			return "", errors.New("mcpproxy stdio: the credential occurs in the bridge's fixed protocol text; use a longer credential")
+			return "", credentialRejection(cred, "mcpproxy stdio: the credential occurs in the bridge's fixed protocol text; use a longer credential")
 		}
 	}
 	return cred, nil
+}
+
+// credentialRejection builds a startup rejection that never prints the
+// credential (FR-005): a message that would contain it is replaced.
+func credentialRejection(cred, msg string) error {
+	if cred != "" && strings.Contains(msg, cred) {
+		return errors.New("mcpproxy stdio: the credential was rejected")
+	}
+	return errors.New(msg)
 }
 
 func stdioFixedTexts() []string {
@@ -373,6 +382,9 @@ var digitRun = regexp.MustCompile(`[0-9]+`)
 // inGeneratedID reports whether cred is a substring of some generated id or
 // token (FR-001): digit runs match any number in the templates.
 func inGeneratedID(cred string) bool {
+	if strings.Contains(cred, "#") {
+		return false // "#" is a placeholder in the templates; no generated id contains it
+	}
 	pat := digitRun.ReplaceAllString(cred, "#")
 	for _, t := range generatedIDTemplates {
 		if strings.Contains(t, pat) {

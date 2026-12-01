@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,10 +85,12 @@ type Bridge struct {
 	reqCancel context.CancelFunc
 	stopSend  chan struct{} // closed at the shutdown trigger: no new sends
 	stopOnce  sync.Once
-	exitOnce  sync.Once
-	exitCh    chan *ExitError // the first terminal cause (nil = clean)
-	inflight  tracker
-	ctlSem    chan struct{}
+	// tooOldOnce prints the FR-003 "core too old" stderr line once.
+	tooOldOnce sync.Once
+	exitOnce   sync.Once
+	exitCh     chan *ExitError // the first terminal cause (nil = clean)
+	inflight   tracker
+	ctlSem     chan struct{}
 
 	mu            sync.Mutex
 	gen           uint64
@@ -227,9 +230,18 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 		case fatal := <-b.exitCh: // a fatal cause recorded before EOF wins
 			cause = fatal
 		default:
+			select {
+			case <-b.w.failed: // so does a stdout failure
+				cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
+			case <-b.w.exhausted:
+				cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
+			default:
+			}
 		}
 	case cause = <-b.exitCh:
 	case <-b.w.failed:
+		cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
+	case <-b.w.exhausted:
 		cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
 	}
 	b.shutdown(cause)
@@ -396,7 +408,7 @@ func (b *Bridge) handleLine(line []byte) {
 			first := b.phase == phaseNew
 			b.mu.Unlock()
 			if first {
-				b.terminate(&ExitError{Code: 1, Line: "mcpproxy stdio: the client's initialize was invalid"})
+				b.terminate(&ExitError{Code: 1, Line: msgInitInvalidLine})
 			}
 		}
 		return
@@ -555,7 +567,7 @@ func (b *Bridge) enqueueOrdinary(p *pending) {
 		if p.request {
 			b.emitError(p.msg, codeInternal, msgTooManyPending, nil)
 		} else {
-			b.o.Diag("mcpproxy stdio: a notification was dropped: too many pending messages")
+			b.o.Diag(msgNotifDroppedLine)
 		}
 		return
 	}
@@ -654,7 +666,7 @@ func (b *Bridge) clientCancel(m *message) {
 		delete(b.pending, key)
 		for i, q := range b.queue {
 			if q == p {
-				b.queue = append(b.queue[:i], b.queue[i+1:]...)
+				b.queue = slices.Delete(b.queue, i, i+1) // clears the vacated slot
 				b.queueBytes -= len(p.msg.raw)
 				break
 			}
@@ -971,15 +983,15 @@ func (b *Bridge) sendOrdinary(p *pending) {
 	}
 	if !p.request {
 		if res.kind != resAccepted {
-			b.o.Diag("mcpproxy stdio: a notification was not accepted by MCPProxy")
+			b.o.Diag(msgNotifRejectedLine)
 		}
 		return
 	}
 	b.mu.Lock()
 	cancelled := p.cancelled
-	// An answer that arrives after its generation ended is not relayed:
-	// the client gets the uncertain error (FR-009 cutover rule).
-	if res.kind == resRelay && b.gen != gen {
+	// An answer or refusal that arrives after its generation ended is not
+	// relayed: the client gets the uncertain error (FR-009 cutover rule).
+	if (res.kind == resRelay || res.kind == resRefusal) && b.gen != gen {
 		res = exchangeResult{kind: resUncertain}
 	}
 	b.mu.Unlock()
@@ -1086,6 +1098,11 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 		}
 	}
 	status := resp.StatusCode
+	if len(resp.Header.Get(headerSession)) > maxSessionID {
+		// Headers over FR-014's bounds make a later answer uncertain.
+		_ = resp.Body.Close()
+		return exchangeResult{kind: resUncertain, status: status}
+	}
 	if status >= 200 && status < 300 {
 		if !isRequest {
 			// Any 2xx completes a notification or reply; the body is not
@@ -1097,8 +1114,8 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 		}
 		return b.readJSONAnswer(resp.Body, matchKey, status)
 	}
-	body := readRefusalBody(resp)
-	if m, err := parseFrame(body, b.o.Credential); err == nil && m.kind == kindResponse && matchKey != "" && m.idKey == matchKey {
+	body, complete := readRefusalBody(resp)
+	if m, err := parseFrame(body, b.o.Credential); complete && err == nil && m.kind == kindResponse && matchKey != "" && m.idKey == matchKey {
 		return exchangeResult{kind: resRelay, resp: m, status: status}
 	}
 	text := refusalText(body, b.o.Credential)
@@ -1341,6 +1358,9 @@ func (b *Bridge) handshake(p *pending) {
 				peerCheck:       b.o.PeerCheck,
 				sessionInstance: b.sessionInstance,
 				dialTimeout:     at,
+				onTooOld: func() {
+					b.tooOldOnce.Do(func() { b.o.Diag(msgCoreTooOldLine) })
+				},
 			})
 			if err != nil {
 				continue
@@ -1414,7 +1434,8 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 			tmu.Unlock()
 		},
 	}
-	ex := &exchange{}
+	// Shutdown fences an initialize that has not written a byte yet.
+	ex := &exchange{gate: func() bool { return !b.stopping() }}
 	req, err := t.newRequest(httptrace.WithClientTrace(withExchange(ctx, ex), trace), http.MethodPost, p.msg.raw, sessionHeaders{}, b.userAgent)
 	if err != nil {
 		return false
@@ -1462,8 +1483,8 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	case status >= 200 && status < 300:
 		res = b.readJSONAnswer(resp.Body, p.msg.idKey, status)
 	default:
-		body := readRefusalBody(resp)
-		if m, err := parseFrame(body, cred); err == nil && m.kind == kindResponse && m.idKey == p.msg.idKey && m.errorObj != nil {
+		body, complete := readRefusalBody(resp)
+		if m, err := parseFrame(body, cred); complete && err == nil && m.kind == kindResponse && m.idKey == p.msg.idKey && m.errorObj != nil {
 			res = exchangeResult{kind: resRelay, resp: m, status: status}
 		} else {
 			b.failInitialize(p, codeInternal, refusalMessage(status, refusalText(body, cred)), nil)
@@ -1481,7 +1502,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	if res.resp.errorObj != nil {
 		b.finish(p)
 		b.relayResponse(p, res.resp)
-		b.terminate(&ExitError{Code: 1, Line: "mcpproxy stdio: MCPProxy refused initialize"})
+		b.terminate(&ExitError{Code: 1, Line: msgInitRefusedLine})
 		return true
 	}
 	version, ok := validInitializeResult(res.resp.result)
@@ -1726,7 +1747,7 @@ func (b *Bridge) handleGETAnswer(resp *http.Response, gen uint64, sh sessionHead
 			data, err := sr.next()
 			if err != nil {
 				if errors.Is(err, errFrameTooLarge) {
-					b.o.Diag("mcpproxy stdio: the server stream sent an event over 32 MiB; stream stopped")
+					b.o.Diag(msgStreamTooLargeLine)
 					return true
 				}
 				return false // dropped: reopen without Last-Event-ID

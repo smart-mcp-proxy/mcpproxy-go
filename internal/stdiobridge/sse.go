@@ -72,13 +72,15 @@ func (s *sseReader) next() ([]byte, error) {
 	}
 }
 
-// readLine reads one line ending in CRLF, LF or CR, bounded by maxFrame. A
-// line ending in CR is returned at once (never waiting for the next byte);
-// an LF that follows it is skipped on the next call. A leading UTF-8 BOM of
-// the stream is ignored.
+// readLine reads one line ending in CRLF, LF or CR. A line ending in CR is
+// returned at once (never waiting for the next byte); an LF that follows it
+// is skipped on the next call. A leading UTF-8 BOM of the stream is ignored.
+// Only data lines are kept and bounded by limit: a comment or any other
+// field is discarded as it is read and returned as ":", so it never counts
+// against the event's payload budget.
 func (s *sseReader) readLine(limit int) ([]byte, error) {
 	var line []byte
-	comment := false
+	ignore := false
 	for {
 		b, err := s.r.ReadByte()
 		if err != nil {
@@ -103,19 +105,18 @@ func (s *sseReader) readLine(limit int) ([]byte, error) {
 			}
 		}
 		switch b {
-		case '\n':
-			return line, nil
-		case '\r':
-			s.skipLF = true
-			return line, nil
-		}
-		if len(line) == 0 && !comment && b == ':' {
-			comment = true // a comment line is discarded as it is read
-		}
-		if comment {
-			if len(line) == 0 {
-				line = append(line, ':')
+		case '\n', '\r':
+			s.skipLF = b == '\r'
+			if ignore {
+				return []byte{':'}, nil
 			}
+			return line, nil
+		}
+		if ignore {
+			continue
+		}
+		if (len(line) < len(sseData) && b != sseData[len(line)]) || (len(line) == len(sseData) && b != ':') {
+			ignore = true // a comment or a field other than data
 			continue
 		}
 		if len(line) >= limit {
@@ -124,6 +125,8 @@ func (s *sseReader) readLine(limit int) ([]byte, error) {
 		line = append(line, b)
 	}
 }
+
+const sseData = "data"
 
 // isEventStream reports whether a Content-Type is text/event-stream.
 func isEventStream(ct string) bool {

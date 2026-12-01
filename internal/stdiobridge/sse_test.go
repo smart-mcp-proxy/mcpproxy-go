@@ -64,3 +64,18 @@ func TestSSE_LeadingBOM(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `{"a":1}`, string(ev))
 }
+
+func TestSSE_IgnoredFieldsDoNotConsumePayloadBudget(t *testing.T) {
+	payload := strings.Repeat("a", maxFrame)
+	r := newSSEReader(strings.NewReader("data: " + payload + "\nid: 42\nevent: message\nretry: 10\n\n"))
+	ev, err := r.next()
+	require.NoError(t, err)
+	assert.Len(t, ev, maxFrame)
+}
+
+func TestSSE_FieldNamesMustBeExactlyData(t *testing.T) {
+	r := newSSEReader(strings.NewReader("dat: x\ndatax: y\nDATA: z\ndata\n\n"))
+	ev, err := r.next()
+	require.NoError(t, err)
+	assert.Equal(t, "", string(ev))
+}

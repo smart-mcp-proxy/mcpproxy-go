@@ -47,12 +47,17 @@ type writer struct {
 	lastProgress atomic.Int64 // nanoseconds since start
 	failOnce     sync.Once
 	failed       chan struct{}
-	stopped      chan struct{}
+	// exhausted is closed when the error reserve runs out: the bridge shuts
+	// down as for a failed stdout, but the bounded drain still writes what
+	// it can (FR-015).
+	exhaustOnce sync.Once
+	exhausted   chan struct{}
+	stopped     chan struct{}
 }
 
 func newWriter(out io.Writer, currentGen func() uint64, stallAfter time.Duration) *writer {
 	w := &writer{out: out, currentGen: currentGen, stallAfter: stallAfter,
-		failed: make(chan struct{}), stopped: make(chan struct{})}
+		failed: make(chan struct{}), exhausted: make(chan struct{}), stopped: make(chan struct{})}
 	w.cond = sync.NewCond(&w.mu)
 	w.start = time.Now()
 	w.lastProgress.Store(0)
@@ -93,8 +98,8 @@ func (w *writer) enqueue(f outFrame, stop <-chan struct{}) bool {
 }
 
 // enqueueReserve queues a bridge-generated error without ever blocking the
-// stdin reader. When the 1 MiB reserve is exhausted, stdout is taken to have
-// failed (FR-015).
+// stdin reader. When the 1 MiB reserve is exhausted the bridge shuts down
+// (FR-015) through the bounded drain.
 func (w *writer) enqueueReserve(data []byte) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -102,7 +107,7 @@ func (w *writer) enqueueReserve(data []byte) {
 		return
 	}
 	if w.reserveUsed+len(data) > errorReserve {
-		w.fail()
+		w.exhaustOnce.Do(func() { close(w.exhausted) })
 		return
 	}
 	w.reserveUsed += len(data)

@@ -285,3 +285,14 @@ func TestStdioRootFlagValueLeakFixedLine(t *testing.T) {
 	assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", sinkOut)
 	assert.NotContains(t, rootErr, "leakleak")
 }
+
+func TestStdioCredentialRejectionNeverEchoes(t *testing.T) {
+	_, err := resolveStdioCredential("mcp_oat_", true, "", false, noEnv)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "mcp_oat_")
+}
+
+func TestStdioGeneratedIDHashIsLiteral(t *testing.T) {
+	assert.False(t, inGeneratedID("s#-#"))
+	assert.True(t, inGeneratedID("s12-3"))
+}
