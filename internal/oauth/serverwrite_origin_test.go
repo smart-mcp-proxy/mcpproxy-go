@@ -101,3 +101,17 @@ func TestUnmaskLiveOAuth_OriginRuleEdges(t *testing.T) {
 	in = &config.OAuthConfig{TokenEndpoint: "https://other.example/token", ExtraParams: map[string]string{"api_key": "typed-new-key"}}
 	require.NoError(t, UnmaskLiveOAuth(in, stored))
 }
+
+// restoredMapKey: an empty key still reports a restore; an empty stored
+// value is no credential.
+func TestRestoredMapKey(t *testing.T) {
+	k, ok := restoredMapKey(map[string]string{"": "m1", "api_key": "m2"}, map[string]string{"": "v1", "api_key": "v2"})
+	assert.True(t, ok)
+	assert.Equal(t, "", k)
+
+	_, ok = restoredMapKey(map[string]string{"api_key": "(empty)"}, map[string]string{"api_key": ""})
+	assert.False(t, ok, "an empty stored value is not a credential")
+
+	_, ok = restoredMapKey(map[string]string{"a": "x"}, map[string]string{"a": "x"})
+	assert.False(t, ok)
+}

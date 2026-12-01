@@ -160,7 +160,7 @@ func UnmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
 		restored, label := "", ""
 		if restoredSecret {
 			restored, label = "oauth.client_secret is the masked stored secret", "the client secret"
-		} else if k := restoredMapKey(sentParams, incoming.ExtraParams); k != "" {
+		} else if k, ok := restoredMapKey(sentParams, incoming.ExtraParams); ok {
 			restored, label = "oauth.extra_params."+k+" is the masked stored value", "extra parameter "+k
 		}
 		if field := movedOAuthEndpoint(incoming, stored); restored != "" && field != "" {
@@ -196,19 +196,20 @@ func movedOAuthEndpoint(a, b *config.OAuthConfig) string {
 }
 
 // restoredMapKey returns the first key (sorted) whose value the revert
-// changed, or "".
-func restoredMapKey(sent, restored map[string]string) string {
+// changed to a non-empty stored value, and whether there is one. An empty
+// key is a key like any other; an empty stored value carries no credential.
+func restoredMapKey(sent, restored map[string]string) (string, bool) {
 	var keys []string
 	for k, v := range restored {
-		if sent[k] != v {
+		if v != "" && sent[k] != v {
 			keys = append(keys, k)
 		}
 	}
 	if len(keys) == 0 {
-		return ""
+		return "", false
 	}
 	sort.Strings(keys)
-	return keys[0]
+	return keys[0], true
 }
 
 // urlOrigin is scheme://host:port with ASCII-only lowercasing (Unicode case
