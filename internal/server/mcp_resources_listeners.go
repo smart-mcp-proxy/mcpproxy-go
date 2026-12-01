@@ -78,6 +78,9 @@ type resourceListenerRegistry struct {
 	// number of retries scheduled so far; armed sessions have one pending.
 	retry      map[mcpserver.ClientSession]int
 	retryArmed map[mcpserver.ClientSession]bool
+	// retrySeq is the generation the retry budget of a session belongs to:
+	// a newer generation starts a fresh budget.
+	retrySeq map[mcpserver.ClientSession]uint64
 	// sessLocks serialise each session's evaluate-and-send.
 	sessLocks map[mcpserver.ClientSession]*sync.Mutex
 }
@@ -264,6 +267,7 @@ func (p *MCPProxyServer) unregisterResourceSession(sess mcpserver.ClientSession)
 	delete(reg.owner, sess)
 	delete(reg.retry, sess)
 	delete(reg.retryArmed, sess)
+	delete(reg.retrySeq, sess)
 	delete(reg.sessLocks, sess)
 	for k := range reg.m {
 		if k.sess == sess {
@@ -379,6 +383,10 @@ func (p *MCPProxyServer) notifyResourceListeners() {
 	}
 }
 
+// testHookResourceSessionBeforeWrite runs after a session's listeners were
+// evaluated, before the last check and the write (tests). Nil outside tests.
+var testHookResourceSessionBeforeWrite func()
+
 // testHookResourceNotifyBeforeSend runs right before a notification's last
 // credential check (tests). Nil outside tests.
 var testHookResourceNotifyBeforeSend func()
@@ -462,6 +470,15 @@ func (p *MCPProxyServer) evaluateResourceListener(l *resourceListener) *resource
 	return &resourceChange{l: l, seq: seq, fpR: fpR, fpT: fpT}
 }
 
+// stillChanged reports whether c's view still differs from its listener's
+// baseline.
+func (c *resourceChange) stillChanged() bool {
+	l := c.l
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return (c.seq >= l.seqR && c.fpR != l.fpR) || (c.seq >= l.seqT && c.fpT != l.fpT)
+}
+
 // commit records that l was told about the view of c.
 func (c *resourceChange) commit() {
 	l := c.l
@@ -531,17 +548,31 @@ func (p *MCPProxyServer) notifyResourceSession(sess mcpserver.ClientSession) {
 		return
 	}
 
-	// The session's principal is checked once more right before the write:
-	// a revocation one listener's evaluation noticed, or one that landed
-	// after the evaluations, ends every listener of the session.
-	for _, c := range changes {
-		if _, err := p.listenerContext(c.l); err != nil {
-			p.dropSessionListeners(sess)
-			return
-		}
+	// Right before the write every candidate is computed once more under
+	// the current credential and reach: a revocation (noticed now or by
+	// another route's evaluation) ends every listener of the session, and a
+	// candidate whose view went back to its baseline meanwhile is dropped.
+	if testHookResourceSessionBeforeWrite != nil {
+		testHookResourceSessionBeforeWrite()
 	}
 	if p.sessionLostListener(sess, ls) {
 		p.dropSessionListeners(sess)
+		return
+	}
+	kept := changes[:0]
+	for _, c := range changes {
+		fpR, fpT, _, err := p.listenerView(c.l)
+		if err != nil {
+			p.dropSessionListeners(sess)
+			return
+		}
+		c.fpR, c.fpT = fpR, fpT
+		if c.stillChanged() {
+			kept = append(kept, c)
+		}
+	}
+	changes = kept
+	if len(changes) == 0 {
 		return
 	}
 
@@ -572,7 +603,7 @@ func (p *MCPProxyServer) notifyResourceSession(sess mcpserver.ClientSession) {
 			p.logger.Debug("resources/list_changed not delivered; retrying",
 				zap.String("session_id", sess.SessionID()), zap.Error(sendErr))
 		}
-		p.armResourceNotifyRetry(sess)
+		p.armResourceNotifyRetry(sess, changes[0].seq)
 		return
 	}
 	for _, c := range changes {
@@ -621,19 +652,25 @@ var resourceNotifyRetryDelay = time.Second
 
 const maxResourceNotifyRetries = 30
 
-// armResourceNotifyRetry schedules one more notifyResourceSession of sess:
-// one retry at a time per session, at most maxResourceNotifyRetries in a row,
-// none after the session ended or the server shut down.
-func (p *MCPProxyServer) armResourceNotifyRetry(sess mcpserver.ClientSession) {
+// armResourceNotifyRetry schedules one more notifyResourceSession of sess
+// for a write of generation seq: one retry at a time per session, at most
+// maxResourceNotifyRetries per generation (a newer one starts a fresh
+// budget), none after the session ended or the server shut down.
+func (p *MCPProxyServer) armResourceNotifyRetry(sess mcpserver.ClientSession, seq uint64) {
 	reg := &p.resourceListeners
 	reg.mu.Lock()
-	if reg.retryArmed[sess] || reg.retry[sess] >= maxResourceNotifyRetries {
-		reg.mu.Unlock()
-		return
-	}
 	if reg.retry == nil {
 		reg.retry = map[mcpserver.ClientSession]int{}
 		reg.retryArmed = map[mcpserver.ClientSession]bool{}
+		reg.retrySeq = map[mcpserver.ClientSession]uint64{}
+	}
+	if seq > reg.retrySeq[sess] {
+		reg.retrySeq[sess] = seq
+		reg.retry[sess] = 0
+	}
+	if reg.retryArmed[sess] || reg.retry[sess] >= maxResourceNotifyRetries {
+		reg.mu.Unlock()
+		return
 	}
 	reg.retryArmed[sess] = true
 	reg.retry[sess]++

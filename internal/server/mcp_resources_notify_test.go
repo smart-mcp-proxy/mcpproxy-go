@@ -549,3 +549,27 @@ func TestResources_RevocationEndsTheSessionPass(t *testing.T) {
 	assert.Zero(t, l.resourcesListChanged())
 	assert.Zero(t, env.proxy.resourceListenerCount())
 }
+
+// A candidate whose view went back to its baseline before the write (the
+// profile was edited meanwhile) sends nothing.
+func TestResources_CandidateBackToBaselineSendsNothing(t *testing.T) {
+	env := newResourceTestEnv(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{{Name: "p1", Servers: []string{"alpha"}}}
+	}, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, adminCtx(), "baseline-1")
+	resInitialize(t, srv, l.ctx)
+	rctx := profile.WithProfileScope(l.ctx, profile.NewProfileScope("p1", []string{"alpha"}))
+	listedURIs(t, resRPC(t, srv, rctx, "resources/list", `{}`))
+	setResourceHook(t, &testHookResourceSessionBeforeWrite, func() {
+		testHookResourceSessionBeforeWrite = nil
+		// The resource is removed again before the write.
+		env.upstreams["alpha"].srv.DeleteResources("file:///back.md")
+		env.proxy.resourceAgg.mu.Lock()
+		delete(env.proxy.resourceAgg.exact["alpha"], "file:///back.md")
+		env.proxy.resourceAgg.mu.Unlock()
+	})
+	addFixtureResource(env, "alpha", "file:///back.md")
+	env.proxy.RefreshResources()
+	assert.Zero(t, l.resourcesListChanged())
+}
