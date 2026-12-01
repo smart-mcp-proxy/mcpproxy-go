@@ -2772,6 +2772,9 @@ type upstreamPatchInput struct {
 	// OAuthJSON is --oauth-json: the whole oauth block, which replaces the
 	// stored one.
 	OAuthJSON string
+	// OAuthJSONSet is whether --oauth-json was given at all, so an empty
+	// value (an unset shell variable) is refused instead of ignored.
+	OAuthJSONSet bool
 }
 
 // splitUpstreamPatchArgs separates the server name from the optional command
@@ -2810,7 +2813,7 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 	initTimeout := strings.TrimSpace(in.InitTimeout)
 	if len(in.Headers) == 0 && len(in.HeaderRemove) == 0 &&
 		len(in.Envs) == 0 && len(in.EnvRemove) == 0 && initTimeout == "" &&
-		!in.CommandSet && len(in.Args) == 0 && !in.ClearArgs && len(in.CommandLine) == 0 && in.OAuthJSON == "" {
+		!in.CommandSet && len(in.Args) == 0 && !in.ClearArgs && len(in.CommandLine) == 0 && !in.OAuthJSONSet {
 		return nil, nil, fmt.Errorf("at least one of --command / --arg / --clear-args / `-- command args...` / --header / --header-remove / --env / --env-remove / --init-timeout / --oauth-json must be specified")
 	}
 
@@ -2924,10 +2927,14 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 	if initTimeout != "" {
 		body["init_timeout"] = initTimeout
 	}
-	if strings.TrimSpace(in.OAuthJSON) == "null" {
+	switch {
+	case !in.OAuthJSONSet:
+	case strings.TrimSpace(in.OAuthJSON) == "":
+		return nil, nil, fmt.Errorf("--oauth-json is empty: give a JSON object, or null to remove the block")
+	case strings.TrimSpace(in.OAuthJSON) == "null":
 		body["oauth"] = nil // the backend deletes the block
 		summary = append(summary, "oauth removed")
-	} else if in.OAuthJSON != "" {
+	default:
 		var oauthBlock map[string]interface{}
 		if err := json.Unmarshal([]byte(in.OAuthJSON), &oauthBlock); err != nil || oauthBlock == nil {
 			return nil, nil, fmt.Errorf("invalid --oauth-json: expected a JSON object, or null to remove the block")
@@ -2972,6 +2979,7 @@ func runUpstreamPatch(cmd *cobra.Command, args []string) error {
 		ClearArgs:    upstreamPatchClearArgs,
 		CommandLine:  commandLine,
 		OAuthJSON:    upstreamPatchOAuthJSON,
+		OAuthJSONSet: cmd.Flags().Changed("oauth-json"),
 	})
 	if err != nil {
 		return err

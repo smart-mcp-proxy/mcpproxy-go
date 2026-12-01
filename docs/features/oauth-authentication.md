@@ -79,10 +79,16 @@ HTTP/SSE server. It shows the configured block (the client secret is shown
 masked, or as its `${keyring:…}` reference) and **Edit** / **Configure** opens a
 form for the client ID, secret, scopes, redirect URI and extra parameters, with
 the callback base URL, endpoint overrides, PKCE and the two policy switches
-under **Advanced**. Leave the masked secret as it is to keep it; clear the
-field to remove it. Clearing every field (or **Remove settings**) deletes the
-`oauth` block. An empty block is not the same as no block: it still makes the
-server use OAuth, and the card says so.
+under **Advanced**. The secret field is a password input with a **Show**
+toggle. Leave the masked secret as it is to keep it; clear the field to remove
+it. Fields you don't touch are saved exactly as stored. An extra parameter whose
+value has line breaks or leading or trailing spaces is shown as a JSON string
+(`claims="{\n  ...}"`), and you can type one the same way.
+
+**Save** never deletes the block: clearing every field saves an empty block,
+and turning a switch off saves it as `false`. An empty block is not the same as
+no block: it still makes the server use OAuth, and the card says so. To delete
+the block, use **Remove settings**, which asks you to confirm first.
 
 Saving writes the whole block through `PATCH /api/v1/servers/{name}` (see the
 [REST API](../api/rest-api.md#patch-apiv1serversname)). Removing the block, or changing anything but
