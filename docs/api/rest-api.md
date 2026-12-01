@@ -422,6 +422,7 @@ it in the keyring under `secret_name`, and rewrites the config field with
 |---|---|
 | 400 | Missing `scope` / `key` / `secret_name`, invalid scope, a `key` other than `client_secret` for `oauth`, value is already a `${keyring:…}` or `${env:…}` reference, or value is empty |
 | 404 | Server or key not found (for `oauth`: the server has no `oauth` block) |
+| 409 | `oauth` only: the client secret changed between the read and the save; the config is unchanged and the stored keyring entry is not referenced |
 | 500 | Secret resolver unavailable, keyring store failed, or config update failed |
 
 This endpoint is what the Web UI and macOS tray "Convert to secret" button
