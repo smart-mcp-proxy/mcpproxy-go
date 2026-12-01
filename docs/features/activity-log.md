@@ -160,7 +160,9 @@ call was measured (it can be 0). A call that took under a millisecond has
 `duration_us` and no `duration_ms`; the Web UI and the CLI show it as `<1ms`.
 A row with neither field was not measured: the call was refused before it was
 sent (a blocking policy decision, an `invalid_params` refusal, a sandbox
-sub-call the policy gate blocked), the row is not a call, or it is a fast call
+sub-call the policy gate blocked), it failed before any request reached the
+upstream (cancelled while queued, server disconnected), the row is not a
+call, or it is a fast call
 stored before `duration_us` existed (old rows are not rewritten). The Web UI
 shows nothing for such a row.
 
