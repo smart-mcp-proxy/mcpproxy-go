@@ -170,11 +170,14 @@ func TestCheckActivityRequestIDs_RESTByHeader_MCPByRecordedID(t *testing.T) {
 }
 
 // A server that ignores ?request_id= and answers every query with the same
-// page must not pass: the REST row has to carry the header id itself.
+// recent page must not pass, even when the rows themselves are stamped right.
 func TestCheckActivityRequestIDs_FilterIgnored_Fails(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
-		recs := []activityRecord{{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-R"}}}
+		recs := []activityRecord{
+			{ID: "1", Type: "tool_call", RequestID: "core-id-1", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}},
+			{ID: "2", Type: "tool_call", RequestID: "core-id-2", Arguments: map[string]any{"text": "other"}},
+		}
 		writeEnvelope(w, activityListResponse{Activities: recs, Total: len(recs)})
 	})
 	srv := httptest.NewServer(mux)

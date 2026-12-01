@@ -58,7 +58,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		if err != nil {
 			return nil, err
 		}
-		if hit := findByNonce(recs, call.Nonce); hit != nil && carriesRequestID(hit, call.HeaderRequestID) {
+		if hit := findByNonce(recs, call.Nonce); hit != nil && carriesRequestID(hit, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) {
 			headerHits++
 			if call.Via == "rest" {
 				restHits++
@@ -114,7 +114,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				}
 				// The row must carry the header id as its transport id: a
 				// filter that ignored ?request_id= would return it anyway.
-				if hit := findByNonce(byHeader, call.Nonce); hit == nil || hit.TransportRequestID != call.HeaderRequestID {
+				if hit := findByNonce(byHeader, call.Nonce); hit == nil || hit.TransportRequestID != call.HeaderRequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST X-Request-Id %s: no activity record", call.HeaderRequestID))
 					continue
 				}
@@ -123,7 +123,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			if err != nil {
 				return nil, err
 			}
-			if !anyCarriesAttemptID(byID, rec.RequestID) {
+			if !anyCarriesAttemptID(byID, rec.RequestID) || !allCarryRequestID(byID, rec.RequestID) {
 				res.Unresolvable = append(res.Unresolvable, rec.RequestID)
 				continue
 			}
@@ -187,6 +187,18 @@ func anyCarriesAttemptID(recs []activityRecord, id string) bool {
 		}
 	}
 	return false
+}
+
+// allCarryRequestID reports whether every row ?request_id=<id> returned holds
+// id in one of the two fields the filter matches. A door that ignored the
+// filter would answer with unrelated rows too.
+func allCarryRequestID(recs []activityRecord, id string) bool {
+	for i := range recs {
+		if !carriesRequestID(&recs[i], id) {
+			return false
+		}
+	}
+	return true
 }
 
 func containsNonce(recs []activityRecord, nonce string) bool {

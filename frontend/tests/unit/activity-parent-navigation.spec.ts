@@ -103,7 +103,7 @@ vi.mock('@/services/api', () => {
     default: {
       // The mock behaves like the contract: parent_id narrows to sub-calls,
       // request_id resolves one record by correlation id.
-      getActivities: vi.fn((params?: { parent_id?: string; request_id?: string }) => {
+      getActivities: vi.fn((params?: { parent_id?: string; request_id?: string; limit?: number }) => {
         const listed: Array<Record<string, unknown>> = [PARENT, CHILD_A, CHILD_B, UNRELATED]
         if (state.withOrphan) listed.push(ORPHAN_CHILD)
         // Newest first, as the server orders them: the collider precedes the parent.
@@ -116,7 +116,9 @@ vi.mock('@/services/api', () => {
             a => a.request_id === params.request_id || a.transport_request_id === params.request_id
           )
         }
-        return ok({ activities, total: activities.length, limit: 200, offset: 0 })
+        const total = activities.length
+        if (params?.limit) activities = activities.slice(0, params.limit)
+        return ok({ activities, total, limit: params?.limit ?? 200, offset: 0 })
       }),
       getActivitySummary: vi.fn(() =>
         ok({
