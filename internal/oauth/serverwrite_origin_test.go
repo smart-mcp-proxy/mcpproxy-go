@@ -70,3 +70,34 @@ func TestCheckOAuthWriteKeys(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "oauth.autodiscovery")
 }
+
+// The origin rule also covers a masked extra parameter (an api_key the
+// transport sends with the token request), compares hosts byte for byte
+// after ASCII lowercasing (U+0130 lowercases to "i" under Unicode rules but
+// resolves to a different IDNA host), and treats an explicit default port as
+// the same origin.
+func TestUnmaskLiveOAuth_OriginRuleEdges(t *testing.T) {
+	const key = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	stored := &config.OAuthConfig{
+		TokenEndpoint: "https://i.example/token",
+		ExtraParams:   map[string]string{"api_key": key},
+	}
+	maskedKey := LiveRedaction.Leaf("api_key", key)
+	require.NotEqual(t, key, maskedKey)
+
+	in := &config.OAuthConfig{TokenEndpoint: "https://other.example/token", ExtraParams: map[string]string{"api_key": maskedKey}}
+	err := UnmaskLiveOAuth(in, stored)
+	require.Error(t, err, "a masked extra parameter must not follow the block to a new host")
+	assert.NotContains(t, err.Error(), key)
+
+	in = &config.OAuthConfig{TokenEndpoint: "https://İ.example/token", ExtraParams: map[string]string{"api_key": maskedKey}}
+	require.Error(t, UnmaskLiveOAuth(in, stored), "U+0130 is a different host, not i.example")
+
+	in = &config.OAuthConfig{TokenEndpoint: "https://i.example:443/token", ExtraParams: map[string]string{"api_key": maskedKey}}
+	require.NoError(t, UnmaskLiveOAuth(in, stored), "an explicit default port is the same origin")
+	assert.Equal(t, key, in.ExtraParams["api_key"])
+
+	// A new value the caller typed is its own choice: no refusal.
+	in = &config.OAuthConfig{TokenEndpoint: "https://other.example/token", ExtraParams: map[string]string{"api_key": "typed-new-key"}}
+	require.NoError(t, UnmaskLiveOAuth(in, stored))
+}

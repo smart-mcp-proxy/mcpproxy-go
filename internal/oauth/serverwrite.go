@@ -152,12 +152,20 @@ func UnmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
 		incoming.TokenEndpoint = UnmaskLiveField("token_endpoint", incoming.TokenEndpoint, stored.TokenEndpoint)
 		incoming.RegistrationEndpoint = UnmaskLiveField("registration_endpoint", incoming.RegistrationEndpoint, stored.RegistrationEndpoint)
 		incoming.AuthServerMetadataURL = UnmaskLiveField("auth_server_metadata_url", incoming.AuthServerMetadataURL, stored.AuthServerMetadataURL)
+		sentParams := incoming.ExtraParams
 		incoming.ExtraParams = unmaskLiveMapValues(incoming.ExtraParams, stored.ExtraParams, LiveRedaction.Leaf)
 		// The UnmaskURL authority rule: a stored secret never follows the
-		// block to a host the caller chose.
-		if field := movedOAuthEndpoint(incoming, stored); restoredSecret && field != "" {
-			return fmt.Errorf("oauth.client_secret is the masked stored secret, but oauth.%s now points to a different origin: "+
-				"the stored secret is never sent to a new host, so type the client secret again", field)
+		// block to a host the caller chose. Extra parameters count too: the
+		// transport sends them with the token request.
+		restored, label := "", ""
+		if restoredSecret {
+			restored, label = "oauth.client_secret is the masked stored secret", "the client secret"
+		} else if k := restoredMapKey(sentParams, incoming.ExtraParams); k != "" {
+			restored, label = "oauth.extra_params."+k+" is the masked stored value", "extra parameter "+k
+		}
+		if field := movedOAuthEndpoint(incoming, stored); restored != "" && field != "" {
+			return fmt.Errorf("%s, but oauth.%s now points to a different origin: "+
+				"the stored secret is never sent to a new host, so type %s again", restored, field, label)
 		}
 	}
 	if path, ok := FindMaskMarker("oauth", NormalizeForRedaction(incoming)); ok {
@@ -187,12 +195,51 @@ func movedOAuthEndpoint(a, b *config.OAuthConfig) string {
 	return ""
 }
 
+// restoredMapKey returns the first key (sorted) whose value the revert
+// changed, or "".
+func restoredMapKey(sent, restored map[string]string) string {
+	var keys []string
+	for k, v := range restored {
+		if sent[k] != v {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sort.Strings(keys)
+	return keys[0]
+}
+
+// urlOrigin is scheme://host:port with ASCII-only lowercasing (Unicode case
+// folding would equate hosts IDNA resolves differently, such as U+0130 and
+// "i") and the scheme's default port made explicit.
 func urlOrigin(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return raw
 	}
-	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+	scheme := asciiLower(u.Scheme)
+	port := u.Port()
+	if port == "" {
+		switch scheme {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	return scheme + "://" + asciiLower(u.Hostname()) + ":" + port
+}
+
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
 
 // CheckOAuthWriteKeys refuses an oauth block (a JSON object) that names a
