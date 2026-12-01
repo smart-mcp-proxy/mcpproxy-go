@@ -67,10 +67,14 @@ type resourceListener struct {
 	// revR/revT count the updates of each half's baseline, so a notification
 	// commits a half only if no list updated it since the final comparison.
 	revR, revT uint64
-	// memo is the last view computed for this listener and what it was
-	// computed under (generation, configuration snapshot, reach): a pass
-	// computes a view once per listener, not once per check.
+	// memo is the view computed for this listener in the current session
+	// pass and what it was computed under (pass, generation, configuration
+	// snapshot, reach): a pass computes a view once per listener, not once
+	// per check, and the next pass computes it afresh (live admission inputs
+	// such as upstream liveness are read again).
 	memo resourceViewMemo
+	// pass numbers the session passes that evaluated this listener.
+	pass uint64
 }
 
 // resourceListenerRegistry holds the listeners, the sessions that are live
@@ -418,17 +422,17 @@ func resourceReachKey(ac *auth.AuthContext) string {
 // profile re-resolved (a profile that is gone leaves it empty, FR-014), the
 // fingerprints of both halves and the reach key they were computed under.
 //
-// The credential is checked every time; the view itself is reused while the
-// generation, the configuration snapshot and the reach are the ones it was
-// computed under (memo). The caller holds l.mu.
+// The credential is checked every time; the view itself is reused within one
+// session pass while the generation, the configuration snapshot and the
+// reach are the ones it was computed under (memo). The caller holds l.mu.
 func (p *MCPProxyServer) listenerView(l *resourceListener) (fpR, fpT, reach string, err error) {
 	ctx, err := p.listenerContext(l)
 	if err != nil {
 		return "", "", "", err
 	}
 	reach = resourceReachKey(auth.AuthContextFromContext(ctx))
-	key := resourceViewMemo{seq: p.resourceAgg.currentSeq(), cfg: p.currentConfig(), reach: reach}
-	if l.memo.valid && l.memo.seq == key.seq && l.memo.cfg == key.cfg && l.memo.reach == key.reach {
+	key := resourceViewMemo{pass: l.pass, seq: p.resourceAgg.currentSeq(), cfg: p.currentConfig(), reach: reach}
+	if l.memo.valid && l.memo.pass == key.pass && l.memo.seq == key.seq && l.memo.cfg == key.cfg && l.memo.reach == key.reach {
 		return l.memo.fpR, l.memo.fpT, reach, nil
 	}
 	var rs []mcp.Resource
@@ -444,6 +448,7 @@ func (p *MCPProxyServer) listenerView(l *resourceListener) (fpR, fpT, reach stri
 // resourceViewMemo is a listener's last computed view and its inputs.
 type resourceViewMemo struct {
 	valid    bool
+	pass     uint64
 	seq      uint64
 	cfg      *config.Config
 	reach    string
@@ -468,6 +473,7 @@ type resourceChange struct {
 func (p *MCPProxyServer) evaluateResourceListener(l *resourceListener) *resourceChange {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.pass++ // a new pass: the view is computed afresh
 	if !l.key.sess.Initialized() {
 		return nil
 	}

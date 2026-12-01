@@ -629,3 +629,22 @@ func TestResources_FanOutIsFast(t *testing.T) {
 	}
 	assert.Less(t, elapsed, time.Second, "rebuild plus fan-out to %d listeners", n)
 }
+
+// A later pass reads live admission again: a server disabled in place (no
+// new generation, same configuration snapshot) changes the view.
+func TestResources_PassReadsLiveAdmissionAgain(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, adminCtx(), "live-1")
+	resInitialize(t, srv, l.ctx)
+	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	env.proxy.notifyResourceListeners() // a pass that finds nothing to tell
+	assert.Zero(t, l.resourcesListChanged())
+	for _, sc := range env.proxy.config.Servers {
+		if sc.Name == "alpha" {
+			sc.Enabled = false
+		}
+	}
+	env.proxy.notifyResourceListeners()
+	assert.Equal(t, 1, l.resourcesListChanged())
+}
