@@ -27,7 +27,7 @@ These flags are available for all commands:
 
 ## Execution Modes
 
-CLI commands like `tools list`, `call tool`, `code exec`, and `auth login` support two execution modes:
+CLI commands like `tools list`, `call tool-read`, `code exec`, and `auth login` support two execution modes:
 
 ### Daemon Mode (Default)
 
@@ -413,29 +413,9 @@ The `TIER` column is computed once by the core, so it agrees with the Web UI, ma
 
 `mcpproxy activity list --view calls|system|all` selects the same views as the Web UI and macOS Activity page: `calls` is tool calls only, `system` is system events, `all` is everything (the default, so scripts keep working). Sessions have their own commands: `mcpproxy activity sessions` lists work sessions with their failure facts, and `mcpproxy activity session <id>` prints one session's timeline around its failures (`--session <id>` on `activity list` still filters the list to one session). `--from` and `--to` take RFC 3339 or relative times (`-24h`). See [Activity Commands](/cli/activity-commands).
 
-### call tool
+### call tool (removed)
 
-Execute a tool:
-
-```bash
-mcpproxy call tool --tool-name=<server:tool> [flags]
-```
-
-| Flag | Description | Default |
-|------|-------------|---------|
-| `--tool-name` | Tool name in format `server:tool` or built-in tool name | - |
-| `--json_args, -j` | JSON arguments for the tool | `{}` |
-| `--output, -o` | Output format: pretty, json | `pretty` |
-
-**Examples:**
-```bash
-# Call a built-in tool
-mcpproxy call tool --tool-name=upstream_servers --json_args='{"operation":"list"}'
-
-# An upstream server tool needs an intent variant (see below);
-# `call tool` refuses server:tool names
-mcpproxy call tool-read --tool-name=github:list_repos --json_args='{"owner":"myorg"}'
-```
+The legacy `mcpproxy call tool` command has been removed and fails with a message naming the intent-based variants below. Use `mcpproxy call tool-read`, `tool-write` or `tool-destructive` for upstream tools, and the management commands (for example `mcpproxy upstream list`) instead of calling built-in tools.
 
 ### Intent-Based Tool Variants
 

@@ -339,8 +339,10 @@ whether a caller-supplied `X-Request-Id` finds the tool-call activity record.
 `internal/server/mcp.go` mints its own per-attempt request id for every tool
 call (Spec 124 D2), and a REST call's row also stores the `X-Request-Id` as
 `transport_request_id`, which `GET /api/v1/activity?request_id=` matches. So a
-REST call must be found by its header id; a miss fails the invariant. An MCP
-call carries no `X-Request-Id` (the `/mcp` chain installs none): the check
+REST call must be found by the `X-Request-Id` its response returned, every row
+that lookup returns must carry that id, and a miss fails the invariant. The gate
+also sends a probe header on MCP calls, but the `/mcp` chain does not record it
+(no `transport_request_id`): the check
 locates it by a unique argument **nonce** and proves the **core-recorded**
 request id resolves through `?request_id=`. The report records that as a
 `limitation` in the fragment `details` rather than hiding it.

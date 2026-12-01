@@ -243,7 +243,7 @@ CLI commands automatically detect and use Unix socket/named pipe communication w
 **Commands with socket support:**
 - `upstream list/logs/enable/disable/restart/patch`
 - `doctor` (requires daemon)
-- `call tool`
+- `call tool-read` / `tool-write` / `tool-destructive`
 - `code exec`
 - `tools list`
 - `auth login/status`

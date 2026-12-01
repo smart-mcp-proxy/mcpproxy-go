@@ -293,7 +293,7 @@ mcpproxy upstream logs -s github-server
 mcpproxy upstream logs github-server --tail=200
 
 # Follow logs (Ctrl+C to stop)
-mcpproxy upstream logs github-server --follow
+mcpproxy upstream logs github --follow
 ```
 
 **Behavior:**

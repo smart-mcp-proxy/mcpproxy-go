@@ -126,7 +126,7 @@ The operation type is **inferred from the variant you call** (`read`, `write` or
 
 **Validation:** `call_tool_read` and `call_tool_write` are rejected if the server marks the tool as `destructiveHint: true`; `call_tool_destructive` is the most permissive and is allowed regardless of server annotations.
 
-**Policy blocks are errors:** a call to a tool on a quarantined server, or to a tool that is pending approval or changed since approval, returns a result with `isError: true`. The text body is still JSON (`status` is `QUARANTINED_SERVER_BLOCKED` or `TOOL_QUARANTINED`, with `reason`, `message` and `action`), and the upstream tool is never invoked. Over REST (`POST /api/v1/tools/call`) and `mcpproxy tools call` the same block is answered with HTTP `403`.
+**Policy blocks are errors:** a call to a tool on a quarantined server, or to a tool that is pending approval or changed since approval, returns a result with `isError: true`. The text body is still JSON (`status` is `QUARANTINED_SERVER_BLOCKED` or `TOOL_QUARANTINED`, with `reason`, `message` and `action`), and the upstream tool is never invoked. Over REST (`POST /api/v1/tools/call`) the same block is answered with HTTP `403`, which `mcpproxy call tool-read` / `tool-write` / `tool-destructive` report as an error.
 
 :::tip Choosing the Right Tool Variant
 Use `retrieve_tools` to discover tools - each result includes a `call_with` field recommending the appropriate variant based on server annotations.

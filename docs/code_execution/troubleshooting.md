@@ -65,8 +65,8 @@ Error: code_execution is disabled in configuration. Set 'enable_code_execution: 
 
 **Verification**:
 ```bash
-# Check if code_execution tool is registered
-mcpproxy call tool --tool-name=retrieve_tools --json_args='{"query":"code execution"}'
+# Check that code_execution is enabled (the tool is listed by MCP tools/list)
+mcpproxy doctor
 ```
 
 ---
@@ -485,13 +485,12 @@ call_tool('github', 'get_user', {});  // Correct name
 
 2. **List available servers**:
 ```bash
-mcpproxy call tool --tool-name=upstream_servers --json_args='{"operation":"list"}'
+mcpproxy upstream list
 ```
 
 3. **Add server if missing**:
 ```bash
-mcpproxy call tool --tool-name=upstream_servers \
-  --json_args='{"operation":"add","name":"github","url":"https://api.github.com/mcp","protocol":"http","enabled":true}'
+mcpproxy upstream add github https://api.github.com/mcp
 ```
 
 ---

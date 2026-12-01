@@ -51,7 +51,7 @@ MCPPROXY_TRAY_ENDPOINT="" mcpproxy code exec --code="..." --input='{...}'
 
 ### `mcpproxy call tool-read` / `tool-write` / `tool-destructive`
 
-Call upstream tools (the legacy `mcpproxy call tool` refuses `server:tool` names):
+Call upstream tools (the legacy `mcpproxy call tool` has been removed):
 
 ```bash
 # Client mode if daemon running

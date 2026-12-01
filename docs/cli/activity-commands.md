@@ -323,6 +323,10 @@ Response:
   URL: https://github.com/owner/repo/issues/123
 ```
 
+**HTTP request:** a row written for a REST request prints an `HTTP request:`
+line with that request's `X-Request-Id` when it differs from `Request ID:` (the
+attempt id of a tool call). `--request-id` on `activity list` accepts either.
+
 **Code execution links:** when the record is a `code_execution` parent, the
 detail view prints a hint (`Use 'mcpproxy activity list --parent-id <request_id>'
 to see sub-calls`). When the record is one of those sub-calls, it prints a
@@ -523,6 +527,8 @@ mcpproxy activity export --parent-id a1b2c3d4-e5f6-7890-abcd-ef1234567890 --outp
 ```
 
 ### Output (CSV)
+
+The server's CSV export has the full column list `id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,transport_request_id`; the sample below is abbreviated.
 
 ```csv
 id,type,source,server_name,tool_name,status,duration_ms,timestamp,error_message

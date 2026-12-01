@@ -86,14 +86,14 @@ Error responses include the `request_id` in the JSON body for easy correlation:
 
 ### Log Correlation
 
-Use the request ID to find related activity logs. The filter matches a row's own `request_id` (for a tool call, the attempt id) and its `transport_request_id` (the `X-Request-Id` of the REST request that wrote it), so the header value of any REST response works:
+Use the request ID to find the activity a request wrote. The filter matches a row's own `request_id` (for a tool call, the attempt id) and its `transport_request_id` (the `X-Request-Id` of the REST request that wrote it), so the `X-Request-Id` of a REST tool call finds its rows. A request that wrote no activity (a plain read such as `GET /api/v1/status`) finds nothing. A non-administrator caller matches `transport_request_id` only on rows its own token wrote, and sees it blanked on other rows:
 
 ```bash
 # Via CLI
 mcpproxy activity list --request-id a1b2c3d4-e5f6-7890-abcd-ef1234567890
 
 # Via API
-curl "http://127.0.0.1:8080/api/v1/activity?request_id=a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+curl -H "X-API-Key: $KEY" "http://127.0.0.1:8080/api/v1/activity?request_id=a1b2c3d4-e5f6-7890-abcd-ef1234567890"
 ```
 
 ## Endpoints
@@ -2258,7 +2258,7 @@ List activity records with filtering and pagination.
 
 A non-administrator caller sees another token's `profile`, `profile_source`, `client_id` and `token_name` blanked, and its own `profile`, `client` and `token` filters evaluate that same view, so a filter cannot be used to learn what another token did.
 
-The same `profile`, `client` and `token` filters (and the `agent` alias) apply to `GET /api/v1/activity/summary`, `GET /api/v1/activity/usage` and `GET /api/v1/activity/export`; `client_name` is rejected on `/activity/summary` and `/activity/usage` with `400`. Under a scope filter `/activity/usage` is computed from the matching records of the requested window (per-tool figures are window-bounded rather than lifetime, and the global tokens-saved headline is omitted). Export CSV appends `profile,profile_source,client_id,client_name,token_name,block_reason` after `parent_id`.
+The same `profile`, `client` and `token` filters (and the `agent` alias) apply to `GET /api/v1/activity/summary`, `GET /api/v1/activity/usage` and `GET /api/v1/activity/export`; `client_name` is rejected on `/activity/summary` and `/activity/usage` with `400`. Under a scope filter `/activity/usage` is computed from the matching records of the requested window (per-tool figures are window-bounded rather than lifetime, and the global tokens-saved headline is omitted). Export CSV appends `profile,profile_source,client_id,client_name,token_name,block_reason,transport_request_id` after `parent_id` (`transport_request_id` is blanked, like the identity columns, on another token's rows for a non-administrator).
 
 **Response:**
 ```json
