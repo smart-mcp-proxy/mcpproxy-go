@@ -1203,7 +1203,7 @@ func (p *MCPProxyServer) emitActivityToolCallCompleted(ctx context.Context, serv
 // empty for everything else. It mirrors the emitActivityPolicyDecision /
 // emitActivityPolicyDecisionWithBlockReason pair, and keeps status at index 6.
 func (p *MCPProxyServer) emitActivityToolCallCompletedWithBlockReason(ctx context.Context, serverName, toolName, sessionID, requestID, source, status, errorMsg string, duration runtime.ActivityDuration, arguments map[string]interface{}, response string, responseTruncated bool, toolVariant string, intent map[string]interface{}, contentTrust, profile string, requestBytes, responseBytes int, detectionText string, toonDecisions []toonenc.Decision, parentID, blockReason string) {
-	p.auditToolCallFromStatus(ctx, status, duration.Milliseconds(), requestBytes, responseBytes)
+	p.auditToolCallFromStatus(ctx, status, duration.ElapsedMilliseconds(), requestBytes, responseBytes)
 	if p.mainServer != nil && p.mainServer.runtime != nil {
 		p.mainServer.runtime.EmitActivityToolCallCompletedAttributed(serverName, toolName, sessionID, requestID, source, status, errorMsg, duration, arguments, response, responseTruncated, toolVariant, intent, contentTrust, profile, requestBytes, responseBytes, detectionText, toonOutputMetadata(toonDecisions), parentID, blockReason, p.activityAttribution(ctx, sessionID), activityCallOutcome(ctx, status))
 	}

@@ -81,6 +81,7 @@ func TestActivityDuration_StoredRecordTellsMeasuredFromNotMeasured(t *testing.T)
 		{name: "measured 0 (coarse clock)", duration: MeasuredDuration(0), want: map[string]any{"duration_us": float64(0)}},
 		{name: "measured 4.2ms", duration: MeasuredDuration(4200 * time.Microsecond), want: map[string]any{"duration_ms": float64(4), "duration_us": float64(4200)}},
 		{name: "not measured", duration: NotMeasured(), want: map[string]any{}},
+		{name: "not measured after a 7ms wait", duration: NotMeasuredAfter(7 * time.Millisecond), want: map[string]any{}},
 	}
 	emitters := map[string]func(rt *Runtime, d ActivityDuration){
 		"tool_call": func(rt *Runtime, d ActivityDuration) {
@@ -117,4 +118,10 @@ func TestMeasuredDuration_NegativeReadingIsZero(t *testing.T) {
 	assert.True(t, d.Measured())
 	assert.Equal(t, int64(0), d.Milliseconds())
 	assert.False(t, NotMeasured().Measured())
+
+	// A refusal after a wait: no run time for the row, elapsed kept for audit.
+	after := NotMeasuredAfter(7 * time.Millisecond)
+	assert.False(t, after.Measured())
+	assert.Equal(t, int64(0), after.Milliseconds())
+	assert.Equal(t, int64(7), after.ElapsedMilliseconds())
 }

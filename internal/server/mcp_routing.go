@@ -788,7 +788,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 			// lines down, so the two are one series to a consumer.
 			p.emitActivityToolCallStarted(ctx, serverName, toolName, sessionID, requestID, "mcp", enrichedArgs)
 			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", errMsg,
-				runtime.NotMeasured(), enrichedArgs, "", false, "", nil,
+				runtime.NotMeasuredAfter(time.Since(startTime)), enrichedArgs, "", false, "", nil,
 				contracts.ContentTrustForTool(annotations), "", 0, 0, "", nil, "")
 
 			return invalidParamsErrorResultWithMode(entry.DisplayName, entry.ParamsJSON, detail, argumentMode), nil

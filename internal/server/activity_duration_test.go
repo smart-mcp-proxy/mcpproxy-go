@@ -25,7 +25,9 @@ func TestDispatchedDuration(t *testing.T) {
 	d := 3 * time.Millisecond
 
 	noSend, _ := transport.WithCallRecorder(context.Background())
-	assert.False(t, dispatchedDuration(noSend, d, boom).Measured(), "failed with zero sends: not measured")
+	none := dispatchedDuration(noSend, d, boom)
+	assert.False(t, none.Measured(), "failed with zero sends: not measured")
+	assert.Equal(t, int64(3), none.ElapsedMilliseconds(), "the audit line keeps the elapsed time")
 
 	sent, _ := transport.WithCallRecorder(context.Background())
 	transport.MarkDispatched(sent)
@@ -36,3 +38,8 @@ func TestDispatchedDuration(t *testing.T) {
 	assert.True(t, dispatchedDuration(noSend, d, nil).Measured(), "a call without an error stays measured")
 	assert.True(t, dispatchedDuration(context.Background(), d, boom).Measured(), "no recorder: measured, as before")
 }
+
+var (
+	startForShedTest         = time.Now()
+	notMeasuredAfterShedWait = runtime.NotMeasuredAfter(500 * time.Millisecond)
+)

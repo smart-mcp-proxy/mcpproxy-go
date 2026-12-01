@@ -1000,7 +1000,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 		u.storeToolCallInHistory(serverName, toolName, args, nil, err, startTime, duration, callInc)
 		auditNoteErrorClass(ctx, audit.ErrorClassUpstreamUnavailable)
 		callerr.NoteOutcome(ctx, callerr.UnavailableOutcome())
-		u.emitSubCallActivity(ctx, serverName, toolName, requestID, args, nil, err, startTime, runtime.NotMeasured())
+		u.emitSubCallActivity(ctx, serverName, toolName, requestID, args, nil, err, startTime, runtime.NotMeasuredAfter(duration))
 		return nil, err
 	}
 
@@ -1228,6 +1228,9 @@ const subCallActivityResponseLimit = 8 * 1024
 // nothing — started events are never persisted anyway.
 //
 // ctx is the sub-call's context carrying its audit.Attempt (Spec 107).
+// duration is what the activity row records (not measured when no request
+// reached the upstream); its ElapsedMilliseconds is the attempt's wall time,
+// which the audit line keeps, also for a shed.
 func (u *upstreamToolCaller) emitSubCallActivity(ctx context.Context, serverName, toolName, requestID string, args map[string]interface{}, result interface{}, callErr error, startTime time.Time, duration runtime.ActivityDuration) {
 	// nil in the unit tests that drive the caller directly (see the field
 	// comment on upstreamToolCaller.proxy) — there is no runtime to emit into.
@@ -1248,7 +1251,7 @@ func (u *upstreamToolCaller) emitSubCallActivity(ctx context.Context, serverName
 		// `tool_call outcome:rejected` (research.md D6).
 		var limitErr *limiter.LimitError
 		if errors.As(callErr, &limitErr) {
-			u.proxy.auditToolCallShed(ctx, limitErr, duration.Milliseconds())
+			u.proxy.auditToolCallShed(ctx, limitErr, duration.ElapsedMilliseconds())
 		}
 		return
 	}

@@ -26,16 +26,36 @@ func MeasuredDuration(d time.Duration) ActivityDuration {
 // before dispatch, or a row that is not a call.
 func NotMeasured() ActivityDuration { return ActivityDuration{} }
 
+// NotMeasuredAfter is NotMeasured for an attempt that took elapsed before it
+// was refused without sending anything upstream. The activity row shows no
+// duration; the audit line keeps the elapsed time it always had.
+func NotMeasuredAfter(elapsed time.Duration) ActivityDuration {
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	return ActivityDuration{d: elapsed}
+}
+
 // Measured reports whether the call was timed.
 func (a ActivityDuration) Measured() bool { return a.measured }
 
-// Milliseconds is the whole-millisecond duration; 0 when not measured.
-func (a ActivityDuration) Milliseconds() int64 { return a.d.Milliseconds() }
+// Milliseconds is the whole-millisecond run time of the activity row; 0 when
+// not measured.
+func (a ActivityDuration) Milliseconds() int64 {
+	if !a.measured {
+		return 0
+	}
+	return a.d.Milliseconds()
+}
+
+// ElapsedMilliseconds is the attempt's wall time in whole milliseconds, also
+// for a NotMeasuredAfter refusal. The audit line records this one.
+func (a ActivityDuration) ElapsedMilliseconds() int64 { return a.d.Milliseconds() }
 
 // putPayload writes the duration into an activity event payload:
 // duration_ms always (as before), duration_us only when measured.
 func (a ActivityDuration) putPayload(payload map[string]any) {
-	payload["duration_ms"] = a.d.Milliseconds()
+	payload["duration_ms"] = a.Milliseconds()
 	if a.measured {
 		payload[durationUsPayloadKey] = a.d.Microseconds()
 	}

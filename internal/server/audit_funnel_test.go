@@ -552,3 +552,45 @@ func TestAuditFunnel_StdioCallerAndSocketOrigin(t *testing.T) {
 	assert.Equal(t, "socket", lines[1]["origin"])
 	assert.Equal(t, false, lines[1]["disclosed"])
 }
+
+// A sandbox sub-call shed by the limiter sent nothing upstream, so its
+// activity duration is NotMeasured; its audit line still keeps the time the
+// attempt waited (review round 3 on the sub-millisecond duration fix).
+func TestAuditFunnel_SubCallShedKeepsWaitTimeWhenActivityNotMeasured(t *testing.T) {
+	proxy, _ := createTestProxyWithRuntime(t, nil)
+	sink := &recordingAuditSink{}
+	proxy.auditSink = sink
+	caller := &upstreamToolCaller{proxy: proxy}
+
+	ctx := proxy.installAuditAttempt(adminCtx(), auditAttemptSpec{
+		RequestID: "req-sub-shed", Server: "db", Tool: "query", Operation: "read", Surface: contracts.ToolVariantRead,
+	})
+	proxy.emitActivityToolCallStarted(ctx, "db", "query", "", "req-sub-shed", "mcp", nil)
+	shed := &limiter.LimitError{Scope: limiter.ScopeServer, Reason: limiter.ReasonQueueTimeout, Server: "db", Limit: 2}
+	caller.emitSubCallActivity(ctx, "db", "query", "req-sub-shed", nil, nil, shed, startForShedTest, notMeasuredAfterShedWait)
+
+	lines := sink.decoded(t)
+	require.Len(t, lines, 2)
+	assert.Equal(t, "rejected", lines[1]["outcome"])
+	assert.EqualValues(t, 500, lines[1]["duration_ms"])
+}
+
+// A tool call that failed before any request reached the upstream has no
+// activity duration, but its audit line keeps the elapsed time, as before.
+func TestAuditFunnel_UnmeasuredErrorKeepsElapsedTime(t *testing.T) {
+	proxy, _ := createTestProxyWithRuntime(t, nil)
+	sink := &recordingAuditSink{}
+	proxy.auditSink = sink
+
+	ctx := proxy.installAuditAttempt(adminCtx(), auditAttemptSpec{
+		RequestID: "req-unmeasured", Server: "db", Tool: "query", Operation: "read", Surface: contracts.ToolVariantRead,
+	})
+	proxy.emitActivityToolCallStarted(ctx, "db", "query", "", "req-unmeasured", "mcp", nil)
+	proxy.emitActivityToolCallCompleted(ctx, "db", "query", "", "req-unmeasured", "mcp", "error", "not connected",
+		notMeasuredAfterShedWait, nil, "", false, "", nil, "", "", 0, 0, "", nil, "")
+
+	lines := sink.decoded(t)
+	require.Len(t, lines, 2)
+	assert.Equal(t, "error", lines[1]["outcome"])
+	assert.EqualValues(t, 500, lines[1]["duration_ms"])
+}
