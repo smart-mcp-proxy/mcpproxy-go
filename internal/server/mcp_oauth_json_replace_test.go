@@ -145,3 +145,36 @@ func TestUpstreamServers_ListMasksOAuthUnderReveal(t *testing.T) {
 	assert.Contains(t, text, `"oauth"`)
 	assert.NotContains(t, text, secret)
 }
+
+// An echoed mask is restored to the stored value before validation, so a
+// refusal must not quote that stored value: a loopback redirect_uri carrying
+// a token in its query is tolerated on config load (hand-edited file) but
+// refused on write. Same rule as REST PATCH, through the shared resolve step.
+func TestUpstreamServers_OAuthJSONErrorNeverQuotesRestoredValue(t *testing.T) {
+	const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	storedURI := "http://127.0.0.1:8765/cb?access_token=" + token
+	p := createTestMCPProxyServer(t)
+	existing := &config.ServerConfig{
+		Name: "oauthsrv", Protocol: "http", URL: "https://127.0.0.1:1/mcp",
+		OAuth: &config.OAuthConfig{ClientID: "c", RedirectURI: storedURI},
+	}
+	masked := oauth.LiveRedaction.Leaf("redirect_uri", storedURI)
+	require.NotContains(t, masked, token, "the fixture must render masked")
+
+	build := func(oauthJSON string) error {
+		_, _, err := p.buildPatchConfigFromRequest(fwdRequest(map[string]interface{}{
+			"operation": "patch", "name": "oauthsrv", "oauth_json": oauthJSON,
+		}), existing)
+		return err
+	}
+
+	err := build(`{"client_id":"c","redirect_uri":"` + masked + `"}`)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), token, "the error must not hand back the stored value")
+	assert.Contains(t, err.Error(), "stored value of oauth.redirect_uri is not valid")
+
+	// A refusal of a value the caller sent itself still quotes that value.
+	err = build(`{"client_id":"c","redirect_uri":"https://example.test/cb"}`)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "https://example.test/cb")
+}
