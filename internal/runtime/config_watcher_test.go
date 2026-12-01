@@ -529,3 +529,34 @@ func TestConfigWatcher_ReloadReportsEvaluatedBytes(t *testing.T) {
 	require.NoError(t, os.Remove(cfgPath))
 	require.Nil(t, rt.reloadFromDiskIfChanged(cfgPath))
 }
+
+// A config symlinked into a dotfiles repository reloads on the event from the
+// target's directory, not only on the poll (set to an hour here).
+func TestConfigWatcher_SymlinkTargetEditReloads(t *testing.T) {
+	dotfiles, home := t.TempDir(), t.TempDir()
+	target := filepath.Join(dotfiles, "mcp_config.json")
+	cfgPath := filepath.Join(home, "mcp_config.json")
+	initialCfg := config.DefaultConfig()
+	initialCfg.Listen = "127.0.0.1:0"
+	initialCfg.DataDir = home
+	require.NoError(t, config.SaveConfig(initialCfg, target))
+	if err := os.Symlink(target, cfgPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	rt, err := New(initialCfg, cfgPath, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	watcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	require.NoError(t, watcher.Add(home))
+	require.NoError(t, watcher.Add(filepath.Dir(symlinkTarget(cfgPath)))) // as startConfigFileWatcher does
+	before, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	go rt.runConfigWatchLoop(rt.AppContext(), watcher, cfgPath, before, time.Hour)
+
+	require.NoError(t, config.SaveConfig(editedConfig(initialCfg, 13579), target))
+	require.Eventually(t, func() bool {
+		return rt.ConfigSnapshot().Config.ToolResponseLimit == 13579
+	}, 5*time.Second, 25*time.Millisecond, "an edit of the symlink target must reload")
+}

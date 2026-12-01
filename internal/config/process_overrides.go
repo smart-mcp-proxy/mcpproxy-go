@@ -57,6 +57,9 @@ const (
 	// flag it is never saved, so a file kept in a dotfiles repository is not
 	// changed by the first start on each machine.
 	OverrideSourceServeDefault OverrideSource = "serve-default"
+	// OverrideSourceExpanded is a ${env:}/${file:} reference in the file
+	// (data_dir) resolved for this process; a save keeps the reference.
+	OverrideSourceExpanded OverrideSource = "expanded"
 )
 
 // Field names a configuration value a process-only override can shadow. Set
@@ -429,15 +432,15 @@ func ReapplyFlagOverrides(cfg, live *Config) {
 }
 
 // effectiveOverridesLocked returns the one override that is in force per
-// field: a flag shadows an env override of the same field (the flag is
-// applied after the env value, so it is what the process actually runs with).
+// field: the one applied last, so a flag shadows an env override, which
+// shadows an expanded reference (that is the order the loader applies them).
 // Only the winner may decide whether the field was edited — the shadowed env
 // record would otherwise intercept an API edit that happens to equal the env
 // value. Caller must hold processOverridesMu (read or write).
 func effectiveOverridesLocked() []processOverride {
 	winners := make(map[string]processOverride, len(processOverrides))
 	for key, o := range processOverrides {
-		if prev, ok := winners[key.field]; ok && prev.source() == OverrideSourceFlag {
+		if prev, ok := winners[key.field]; ok && overrideRank(prev.source()) >= overrideRank(key.source) {
 			continue
 		}
 		winners[key.field] = o
@@ -447,6 +450,16 @@ func effectiveOverridesLocked() []processOverride {
 		out = append(out, o)
 	}
 	return out
+}
+
+func overrideRank(s OverrideSource) int {
+	switch s {
+	case OverrideSourceFlag:
+		return 2
+	case OverrideSourceEnv:
+		return 1
+	}
+	return 0
 }
 
 // ResetProcessOverrides forgets every recorded override. For tests.

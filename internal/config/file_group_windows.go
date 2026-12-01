@@ -10,5 +10,7 @@ import "os"
 func sameFileGroup(*os.File, os.FileInfo) bool { return true }
 
 // ownedByProcessUser: creating a symlink on Windows takes administrator rights
-// or Developer Mode, so a link is not something another account plants.
+// or Developer Mode, and the config lives in the user's own profile, so links
+// are followed. shortcut: no owner check here; add one (GetSecurityInfo) if a
+// shared, multi-user config location is ever supported on Windows.
 func ownedByProcessUser(os.FileInfo) bool { return true }

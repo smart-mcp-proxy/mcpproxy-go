@@ -62,9 +62,9 @@ func renderConfigFile(current, next []byte) ([]byte, error) {
 		}
 	}
 
-	// The loader fills an unset data_dir with ~/.mcpproxy; writing that back
+	// The loader fills an unset (or empty) data_dir with ~/.mcpproxy; writing that back
 	// would pin a machine-specific path into a file that never named one.
-	if raw.Find("/data_dir") == nil {
+	if d := raw.Find("/data_dir"); d == nil || d.Value.Kind() == '"' && d.Value.(hujson.Literal).String() == "" {
 		if v := nextDoc.Find("/data_dir"); v != nil && v.Value.Kind() == '"' &&
 			v.Value.(hujson.Literal).String() == defaultDataDirPath() {
 			v.Value = hujson.String("")
@@ -134,23 +134,15 @@ func stringMember(obj *hujson.Object, name string) (string, bool) {
 	return lit.String(), true
 }
 
-// matchLineEndings gives out the CRLF line endings of a file that uses them,
-// so lines a save inserts match the rest.
+// matchLineEndings gives out the CRLF line endings of a file that uses them
+// throughout, so lines a save inserts match the rest.
 func matchLineEndings(current, out []byte) []byte {
-	if !bytes.Contains(current, []byte{'\r', '\n'}) {
+	crlf := bytes.Count(current, []byte{'\r', '\n'})
+	if crlf == 0 || crlf != bytes.Count(current, []byte{'\n'}) {
 		return out
 	}
 	out = bytes.ReplaceAll(out, []byte{'\r', '\n'}, []byte{'\n'})
 	return bytes.ReplaceAll(out, []byte{'\n'}, []byte{'\r', '\n'})
-}
-
-// sameConfigDocument reports whether two config documents load to the same
-// configuration (server created stamps aside: the loader fills a missing one
-// with the time of the load).
-func sameConfigDocument(a, b []byte) bool {
-	ca, errA := canonicalConfig(a)
-	cb, errB := canonicalConfig(b)
-	return errA == nil && errB == nil && bytes.Equal(ca, cb)
 }
 
 func canonicalConfig(data []byte) ([]byte, error) {
@@ -170,10 +162,13 @@ func canonicalConfig(data []byte) ([]byte, error) {
 }
 
 // FileHoldsConfig reports whether the file bytes disk load to the config that
-// marshals to cfgJSON. The config watcher uses it to recognise its own saves,
-// whose bytes depend on what the file held before.
+// marshals to cfgJSON (server created stamps aside: the loader fills a missing
+// one with the time of the load). Saves use it to check a patched file, and
+// the config watcher to recognise its own saves.
 func FileHoldsConfig(disk, cfgJSON []byte) bool {
-	return sameConfigDocument(disk, cfgJSON)
+	ca, errA := canonicalConfig(disk)
+	cb, errB := canonicalConfig(cfgJSON)
+	return errA == nil && errB == nil && bytes.Equal(ca, cb)
 }
 
 func defaultDataDirPath() string {

@@ -64,12 +64,29 @@ func (r *Runtime) startConfigFileWatcher(ctx context.Context, cfgPath string) er
 		return err
 	}
 
+	// A config symlinked into a dotfiles repository changes in the target's
+	// directory; watch that too (the poll still covers a retargeted link).
+	if target := symlinkTarget(absPath); target != absPath {
+		if err := watcher.Add(filepath.Dir(target)); err != nil {
+			r.logger.Warn("Config file watcher cannot watch the symlink target; its edits reload within the poll interval",
+				zap.String("target", target), zap.Error(err))
+		}
+	}
+
 	r.logger.Info("Config file watcher started", zap.String("path", absPath))
 	// Snapshot the content synchronously, with the watch already armed, so an
 	// edit racing the goroutine start is seen by either the event or the poll.
 	initial, _ := os.ReadFile(absPath)
 	go r.runConfigWatchLoop(ctx, watcher, absPath, initial, configWatchPollInterval)
 	return nil
+}
+
+// symlinkTarget is the file path resolves to, or path itself.
+func symlinkTarget(path string) string {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		return target
+	}
+	return path
 }
 
 // runConfigWatchLoop is the watcher event loop: it filters events down to the
@@ -97,6 +114,7 @@ func (r *Runtime) runConfigWatchLoop(ctx context.Context, watcher *fsnotify.Watc
 	// Rename/Remove re-arm the debounce so the follow-up recreate isn't
 	// missed. Chmod is deliberately ignored.
 	const relevantOps = fsnotify.Create | fsnotify.Write | fsnotify.Rename | fsnotify.Remove
+	target := symlinkTarget(absPath)
 
 	for {
 		select {
@@ -113,7 +131,7 @@ func (r *Runtime) runConfigWatchLoop(ctx context.Context, watcher *fsnotify.Watc
 			if !ok {
 				return
 			}
-			if filepath.Clean(ev.Name) != absPath || ev.Op&relevantOps == 0 {
+			if name := filepath.Clean(ev.Name); name != absPath && name != target || ev.Op&relevantOps == 0 {
 				continue
 			}
 			debounce.Reset(configWatchDebounce)
@@ -173,9 +191,10 @@ func (e selfWriteEntry) matches(trimmedDisk []byte) bool {
 // the in-memory snapshot intentionally diverges from the file — the
 // restart-required ApplyConfig path saves to disk but defers the in-memory
 // apply until restart (`requires_restart` contract), and the watcher must not
-// hot-apply it behind the API's back. Marshals exactly as config.SaveConfig
-// does; a marshal failure just skips recording (the write itself would have
-// failed the same way). Recording an already-present payload refreshes its
+// hot-apply it behind the API's back. It records the config itself, not the
+// bytes the save writes (those depend on the file it patches); a marshal
+// failure just skips recording (the write itself would have failed the same
+// way). Recording an already-present payload refreshes its
 // timestamp; when full, the oldest entry is evicted.
 //
 // path is the file the save targets: the payload is the PERSISTABLE form of

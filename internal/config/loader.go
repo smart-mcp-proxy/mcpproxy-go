@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -625,7 +626,7 @@ func RestoreConfigFileBytes(path string, data []byte, perm os.FileMode) error {
 
 // writeConfigFile writes cfg exactly as given (see configFileBytes), atomically.
 func writeConfigFile(cfg *Config, path string) error {
-	data, err := configFileBytes(cfg, path)
+	data, current, err := configFileBytes(cfg, path)
 	if err != nil {
 		return err
 	}
@@ -636,9 +637,16 @@ func writeConfigFile(cfg *Config, path string) error {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
+	perm, keepGroupOf := configFileSaveMode(path)
+	// A save that changes nothing leaves the file (and its mtime) alone,
+	// unless its mode still needs tightening.
+	// (Windows maps no mode beyond read-only, so there is none to tighten.)
+	if info, err := os.Stat(path); err == nil && (runtime.GOOS == "windows" || info.Mode().Perm() == perm) && bytes.Equal(data, current) {
+		return nil
+	}
+
 	// Atomic write with fsync to prevent race conditions
 	// This ensures core never reads partially written config files
-	perm, keepGroupOf := configFileSaveMode(path)
 	if err := atomicWriteFileMode(path, data, perm, keepGroupOf != nil, keepGroupOf); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
@@ -646,28 +654,34 @@ func writeConfigFile(cfg *Config, path string) error {
 	return nil
 }
 
-// configFileBytes is what a save of cfg writes to path: the file as it is
-// with only the changed settings patched in (see renderConfigFile). When the
-// file cannot be patched, or the patched file would not load back to cfg, the
-// whole config is written instead, as before in-place saves.
-func configFileBytes(cfg *Config, path string) ([]byte, error) {
+// configFileBytes is what a save of cfg writes to path, and what path holds
+// now: the file with only the changed settings patched in (see
+// renderConfigFile). When the file cannot be patched, or the patched file
+// would not load back to cfg, the file is rewritten from scratch (still only
+// non-default settings) after a copy of it is kept in <path>.bak.
+func configFileBytes(cfg *Config, path string) (data, current []byte, err error) {
 	full, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal config: %w", err)
+		return nil, nil, fmt.Errorf("failed to marshal config: %w", err)
 	}
-	current, err := os.ReadFile(path)
+	current, err = os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return full, nil
+		return full, nil, nil
 	}
-	patched, err := renderConfigFile(current, full)
-	if err != nil || !sameConfigDocument(patched, full) {
-		if len(bytes.TrimSpace(current)) > 0 {
-			// Stderr like the loader's other WARN lines: it has no logger.
-			fmt.Fprintf(os.Stderr, "WARN: could not edit %s in place (for example, it repeats a key); rewrote it whole, without its comments\n", path)
+	if patched, err := renderConfigFile(current, full); err == nil && FileHoldsConfig(patched, full) {
+		return patched, current, nil
+	}
+	if len(bytes.TrimSpace(current)) > 0 {
+		backup := path + ".bak"
+		if err := os.WriteFile(backup, current, 0o600); err != nil {
+			return nil, nil, fmt.Errorf("failed to back up config file before rewriting it: %w", err)
 		}
-		return full, nil
+		emitLoadWarningVisible("the config file could not be edited in place (for example, it repeats a key), so it was rewritten without its comments; the old file is kept", "backup", backup)
 	}
-	return patched, nil
+	if fresh, err := renderConfigFile(nil, full); err == nil && FileHoldsConfig(fresh, full) {
+		return fresh, current, nil
+	}
+	return full, current, nil
 }
 
 // configFileSaveMode is the mode a config save writes: 0600, except that a
@@ -913,7 +927,10 @@ func expandDataDir(cfg *Config, configPath string) {
 		fmt.Fprintf(os.Stderr, "WARN: Failed to resolve secret ref in data_dir, using original value: reference=%s err=%v\n", cfg.DataDir, err)
 		return
 	}
-	cfg.DataDir = resolved
+	if resolved != cfg.DataDir {
+		// The file keeps the reference; only this process runs with the path.
+		OverrideForProcess(cfg, FieldDataDir, OverrideSourceExpanded, resolved)
+	}
 }
 
 // ApplyEnvOverrides applies the MCPPROXY_* environment overlay (listen, TLS,

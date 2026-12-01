@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -159,15 +160,68 @@ func TestLoadAcceptsJSONC(t *testing.T) {
 	assert.Equal(t, 7, cfg.ToolsLimit)
 }
 
-func TestSaveFallsBackToWholeFileWhenNotPatchable(t *testing.T) {
+// A file that cannot be edited in place (a repeated key here) is rewritten
+// from scratch, still sparse, after a copy of it is kept in .bak.
+func TestSaveRewritesSparseWhenNotPatchable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcp_config.json")
-	require.NoError(t, os.WriteFile(path, []byte(`[]`), 0o600))
+	original := "{\n  // mine\n  \"tools_limit\": 5,\n  \"tools_limit\": 7\n}\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 	cfg := DefaultConfig()
 	cfg.ToolsLimit = 9
+
 	got := saveAndRead(t, path, cfg)
-	var m map[string]any
-	require.NoError(t, json.Unmarshal([]byte(got), &m))
-	assert.EqualValues(t, 9, m["tools_limit"])
+	assert.Contains(t, got, `"$schema"`)
+	assert.Contains(t, got, `"tools_limit": 9`)
+	assert.NotContains(t, got, `"listen"`, "the rewrite holds only non-default settings")
+	assert.NotContains(t, got, `"data_dir"`)
+	backup, err := os.ReadFile(path + ".bak")
+	require.NoError(t, err)
+	assert.Equal(t, original, string(backup))
+}
+
+// data_dir stays as the file has it: an empty value, or a reference the
+// loader expands for this process only.
+func TestSaveKeepsDataDirAsWritten(t *testing.T) {
+	t.Cleanup(ResetProcessOverrides)
+	dir := t.TempDir()
+	t.Setenv("MCPX_TEST_DATA_DIR", filepath.Join(dir, "data"))
+	for _, value := range []string{`""`, `"${env:MCPX_TEST_DATA_DIR}"`} {
+		ResetProcessOverrides()
+		path := filepath.Join(dir, "mcp_config.json")
+		original := "{\n  \"data_dir\": " + value + "\n}\n"
+		require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+		cfg, err := LoadFromFile(path)
+		require.NoError(t, err)
+		require.NotEmpty(t, cfg.DataDir)
+		cfg.ToolsLimit = 9
+
+		got := saveAndRead(t, path, cfg)
+		assert.Contains(t, got, `"data_dir": `+value, got)
+	}
+}
+
+// Only a file with CRLF throughout gets CRLF on inserted lines.
+func TestSaveKeepsMixedLineEndingsAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	require.NoError(t, os.WriteFile(path, []byte("{\r\n  \"listen\": \"127.0.0.1:8080\"\n}\n"), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	cfg.ToolsLimit = 42
+	assert.Equal(t, 1, strings.Count(saveAndRead(t, path, cfg), "\r\n"))
+}
+
+// A save that changes nothing leaves the file and its mtime alone.
+func TestSaveWithoutChangesDoesNotRewrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	require.NoError(t, os.WriteFile(path, []byte("{\"tools_limit\": 9}\n"), 0o600))
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(path, old, old))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	require.NoError(t, SaveConfig(cfg, path))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.True(t, info.ModTime().Equal(old), "mtime moved to %v", info.ModTime())
 }
 
 func TestFileHoldsConfig(t *testing.T) {
