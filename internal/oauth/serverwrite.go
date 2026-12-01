@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -155,6 +156,53 @@ func UnmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
 			strings.TrimPrefix(path, "oauth"))
 	}
 	return nil
+}
+
+// ClearRestoredOAuthValues returns a copy of restored (sent after
+// UnmaskLiveOAuth) with every value the revert brought back from the stored
+// block cleared, and the names of those fields. A write door validates that
+// copy to explain a refusal: its errors can then quote only what the caller
+// sent, never a stored value the read door withheld.
+func ClearRestoredOAuthValues(sent, restored *config.OAuthConfig) (*config.OAuthConfig, []string) {
+	if sent == nil || restored == nil {
+		return restored, nil
+	}
+	out := *restored
+	var names []string
+	clear := func(name string, sentV string, field *string) {
+		if *field != "" && *field != sentV {
+			*field = ""
+			names = append(names, "oauth."+name)
+		}
+	}
+	clear("client_secret", sent.ClientSecret, &out.ClientSecret)
+	clear("client_id", sent.ClientID, &out.ClientID)
+	clear("redirect_uri", sent.RedirectURI, &out.RedirectURI)
+	clear("callback_base_url", sent.CallbackBaseURL, &out.CallbackBaseURL)
+	clear("authorization_endpoint", sent.AuthorizationEndpoint, &out.AuthorizationEndpoint)
+	clear("token_endpoint", sent.TokenEndpoint, &out.TokenEndpoint)
+	clear("registration_endpoint", sent.RegistrationEndpoint, &out.RegistrationEndpoint)
+	clear("auth_server_metadata_url", sent.AuthServerMetadataURL, &out.AuthServerMetadataURL)
+	if len(restored.ExtraParams) > 0 {
+		params := make(map[string]string, len(restored.ExtraParams))
+		keys := make([]string, 0, len(restored.ExtraParams))
+		for k := range restored.ExtraParams {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			v := restored.ExtraParams[k]
+			if v != sent.ExtraParams[k] {
+				// Keep the key: a rule about the key itself (a reserved
+				// parameter name) must still fire, but never with the value.
+				names = append(names, "oauth.extra_params."+k)
+				v = ""
+			}
+			params[k] = v
+		}
+		out.ExtraParams = params
+	}
+	return &out, names
 }
 
 // UnmaskLiveField reverts one scalar field echoed back exactly as a live read

@@ -142,6 +142,49 @@ func TestHandlePatchServer_OAuth(t *testing.T) {
 	})
 }
 
+// TestHandlePatchServer_OAuthValidationErrorKeepsMasks: an echoed mask is
+// restored to the stored value before validation, so a validation error that
+// quotes the field must quote the mask the caller sent, not the stored value
+// the read door withheld. A loopback redirect_uri carrying a token in its
+// query is tolerated on config load (hand-edited file) but refused on write.
+func TestHandlePatchServer_OAuthValidationErrorKeepsMasks(t *testing.T) {
+	const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	storedURI := "http://127.0.0.1:8765/cb?access_token=" + token
+	mockCtrl := &mockPatchServerController{apiKey: "test-key", existingServer: &config.ServerConfig{
+		Name: "ha", Protocol: "http", URL: "https://ha.example.com/mcp",
+		OAuth: &config.OAuthConfig{ClientID: "c", RedirectURI: storedURI},
+	}}
+	masked := oauth.LiveRedaction.Leaf("redirect_uri", storedURI)
+	require.NotContains(t, masked, token, "the fixture must render masked")
+
+	w := serveJSON(t, NewServer(mockCtrl, zap.NewNop().Sugar(), nil), http.MethodPatch, "/api/v1/servers/ha",
+		map[string]any{"oauth": map[string]any{"client_id": "c", "redirect_uri": masked}})
+	require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+	assert.NotContains(t, w.Body.String(), token, "the 400 must not hand back the stored value")
+	assert.Contains(t, w.Body.String(), "stored value of oauth.redirect_uri is not valid")
+	assert.Nil(t, mockCtrl.capturedUpdates)
+
+	// A rule about a restored key itself still names the key, never the value.
+	reserved := &mockPatchServerController{apiKey: "test-key", existingServer: &config.ServerConfig{
+		Name: "ha", Protocol: "http", URL: "https://ha.example.com/mcp",
+		OAuth: &config.OAuthConfig{ClientID: "c", ExtraParams: map[string]string{"refresh_token": token}},
+	}}
+	w = serveJSON(t, NewServer(reserved, zap.NewNop().Sugar(), nil), http.MethodPatch, "/api/v1/servers/ha",
+		map[string]any{"oauth": map[string]any{"client_id": "c", "extra_params": map[string]any{
+			"refresh_token": oauth.LiveRedaction.Leaf("refresh_token", token)}}})
+	require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+	assert.NotContains(t, w.Body.String(), token)
+	assert.Contains(t, w.Body.String(), "refresh_token")
+	assert.Nil(t, reserved.capturedUpdates)
+
+	// A refusal of a value the caller sent itself still quotes that value.
+	w = serveJSON(t, NewServer(mockCtrl, zap.NewNop().Sugar(), nil), http.MethodPatch, "/api/v1/servers/ha",
+		map[string]any{"oauth": map[string]any{"client_id": "c", "redirect_uri": "https://example.test/cb"}})
+	require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+	assert.Contains(t, w.Body.String(), "https://example.test/cb")
+	assert.Nil(t, mockCtrl.capturedUpdates)
+}
+
 // TestHandleGetServers_OAuthSecretMasked: GET now carries client_secret,
 // redirect_uri and callback_base_url so a client can show and round-trip the
 // whole block; the secret is masked with the rendering PATCH binds back.

@@ -2,7 +2,9 @@ import type { ServerOAuthConfig } from '@/types/api'
 
 // The editable form of a server's `oauth` block. Text fields hold what the
 // user types; scopes are space separated and extra parameters are one
-// `name=value` per line, as an operator would write them.
+// `name=value` per line, as an operator would write them. A parameter value
+// with a line break, edge spaces or a leading quote is shown as a JSON string
+// (`claims="{\n  ...}"`), so every value can be read and typed back exactly.
 export interface OAuthDraft {
   client_id: string
   client_secret: string
@@ -30,6 +32,20 @@ const TEXT_FIELDS = [
   'auth_server_metadata_url',
 ] as const
 
+function quoteParam(v: string): string {
+  return /[\r\n]/.test(v) || v !== v.trim() || v.startsWith('"') ? JSON.stringify(v) : v
+}
+
+function unquoteParam(v: string): string {
+  if (!v.startsWith('"')) return v
+  try {
+    const parsed = JSON.parse(v)
+    return typeof parsed === 'string' ? parsed : v
+  } catch {
+    return v
+  }
+}
+
 export function draftFromOAuth(o?: ServerOAuthConfig): OAuthDraft {
   return {
     client_id: o?.client_id ?? '',
@@ -38,7 +54,7 @@ export function draftFromOAuth(o?: ServerOAuthConfig): OAuthDraft {
     redirect_uri: o?.redirect_uri ?? '',
     callback_base_url: o?.callback_base_url ?? '',
     extra_params: Object.entries(o?.extra_params ?? {})
-      .map(([k, v]) => `${k}=${v}`)
+      .map(([k, v]) => `${k}=${quoteParam(v)}`)
       .join('\n'),
     authorization_endpoint: o?.authorization_endpoint ?? '',
     token_endpoint: o?.token_endpoint ?? '',
@@ -52,39 +68,45 @@ export function draftFromOAuth(o?: ServerOAuthConfig): OAuthDraft {
 
 // buildOAuthBlock turns a draft into the block PATCH stores. The block
 // replaces the stored one, so every field is carried; an empty field is left
-// out (cleared). The two policy switches are tri-state on the server (unset is
-// not the same as false for a server's identity), so an untouched switch keeps
-// the value it was read with.
+// out (cleared). A field the user did not touch is carried exactly as stored,
+// so saving one change never rewrites another value. The two policy switches
+// are tri-state on the server (unset is not the same as false for a server's
+// identity), so an untouched switch keeps the value it was read with.
 export function buildOAuthBlock(
   base: ServerOAuthConfig | undefined,
   d: OAuthDraft,
 ): { block?: ServerOAuthConfig; error?: string } {
+  const read = draftFromOAuth(base)
   const block: ServerOAuthConfig = {}
   for (const f of TEXT_FIELDS) {
-    const v = d[f].trim()
+    const v = d[f] === read[f] ? base?.[f] : d[f].trim()
     if (v) block[f] = v
   }
   // RFC 6749 §3.3: scopes are space separated, and a scope token may itself
   // contain a comma.
-  const scopes = d.scopes.split(/\s+/).filter(Boolean)
+  const scopes = d.scopes === read.scopes ? (base?.scopes ?? []) : d.scopes.split(/\s+/).filter(Boolean)
   if (scopes.length) block.scopes = scopes
 
-  const params: Record<string, string> = {}
-  const lines = d.extra_params.split('\n')
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim()
-    if (!line) continue
-    const eq = line.indexOf('=')
-    const key = eq > 0 ? line.slice(0, eq).trim() : ''
-    if (!key) return { error: `Extra parameter line ${i + 1}: write it as name=value` }
-    params[key] = line.slice(eq + 1).trim()
+  if (d.extra_params === read.extra_params) {
+    if (base?.extra_params && Object.keys(base.extra_params).length) block.extra_params = base.extra_params
+  } else {
+    const params: Record<string, string> = {}
+    const lines = d.extra_params.split('\n')
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim()
+      if (!line) continue
+      const eq = line.indexOf('=')
+      const key = eq > 0 ? line.slice(0, eq).trim() : ''
+      if (!key) return { error: `Extra parameter line ${i + 1}: write it as name=value` }
+      params[key] = unquoteParam(line.slice(eq + 1).trim())
+    }
+    if (Object.keys(params).length) block.extra_params = params
   }
-  if (Object.keys(params).length) block.extra_params = params
 
   if (d.pkce_enabled) block.pkce_enabled = true
   for (const f of ['refresh_replay_enabled', 'skip_issuer_validation'] as const) {
-    const read = base?.[f]
-    const value = d[f] === !!read ? read : d[f]
+    const was = base?.[f]
+    const value = d[f] === !!was ? was : d[f]
     if (value !== undefined) block[f] = value
   }
   return { block }
@@ -101,19 +123,15 @@ export function oauthDraftChanged(base: ServerOAuthConfig | undefined, d: OAuthD
 }
 
 // oauthSaveValue decides what saving the draft sends as `oauth`: the block,
-// `null` to delete a configured block the user emptied (an empty block would
-// still force OAuth on the server), or `undefined` when nothing changes.
-// `configured` is whether the server has an oauth block in its config.
+// or `undefined` when nothing changes. Save never deletes the block: an
+// emptied form saves an empty block (which still forces OAuth), and switching
+// a policy off saves an explicit false. Only Remove settings, behind its
+// confirm step, sends null, so one action deletes settings and it always asks.
 export function oauthSaveValue(
   base: ServerOAuthConfig | undefined,
-  configured: boolean,
   d: OAuthDraft,
-): { value?: ServerOAuthConfig | null; error?: string } {
+): { value?: ServerOAuthConfig; error?: string } {
   const built = buildOAuthBlock(base, d)
   if (built.error) return { error: built.error }
-  const block = built.block ?? {}
-  // A switch left off is no setting; only a value or a switch turned on is.
-  const empty = Object.values(block).every((v) => v === false)
-  if (empty) return configured && oauthDraftChanged(base, d) ? { value: null } : {}
-  return oauthDraftChanged(base, d) ? { value: block } : {}
+  return oauthDraftChanged(base, d) ? { value: built.block ?? {} } : {}
 }

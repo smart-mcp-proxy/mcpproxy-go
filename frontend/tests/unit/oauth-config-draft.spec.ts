@@ -46,21 +46,44 @@ describe('oauthConfigDraft', () => {
     expect(buildOAuthBlock({ client_id: 'x' }, d).block?.refresh_replay_enabled).toBe(true)
   })
 
+  it('carries untouched fields exactly as stored, edge spaces included', () => {
+    const base = { client_id: ' spaced ', redirect_uri: 'http://127.0.0.1:9/cb', scopes: ['a'] }
+    const d = { ...draftFromOAuth(base), redirect_uri: ' http://127.0.0.1:8/cb ' }
+    expect(buildOAuthBlock(base, d).block).toEqual({ client_id: ' spaced ', redirect_uri: 'http://127.0.0.1:8/cb', scopes: ['a'] })
+  })
+
+  it('round-trips a multi-line extra param and accepts one typed as a JSON string', () => {
+    const claims = '{\n  "id_token": {}\n}'
+    const base = { extra_params: { claims, padded: ' x ' } }
+    const d = draftFromOAuth(base)
+    expect(d.extra_params).toBe(`claims=${JSON.stringify(claims)}\npadded=" x "`)
+    expect(oauthDraftChanged(base, d)).toBe(false)
+    // Editing another line re-parses the text and still yields the same values.
+    const edited = { ...d, extra_params: d.extra_params + '\naudience=api' }
+    expect(buildOAuthBlock(base, edited).block?.extra_params).toEqual({ claims, padded: ' x ', audience: 'api' })
+    // A quote that is not a whole JSON string is kept as typed.
+    const odd = { ...d, extra_params: 'q="half' }
+    expect(buildOAuthBlock(base, odd).block?.extra_params).toEqual({ q: '"half' })
+  })
+
   describe('oauthSaveValue', () => {
     const empty = draftFromOAuth(undefined)
-    it('sends null when a configured block is emptied, so the server stops forcing OAuth', () => {
-      expect(oauthSaveValue(stored, true, empty)).toEqual({ value: null })
+    it('saves an empty block when a configured block is emptied; only Remove deletes it', () => {
+      expect(oauthSaveValue(stored, empty)).toEqual({ value: { skip_issuer_validation: false } })
+      expect(oauthSaveValue({ client_id: 'x' }, empty)).toEqual({ value: {} })
+    })
+    it('switching the only policy off saves an explicit false, never null', () => {
+      const base = { skip_issuer_validation: true }
+      const d = { ...draftFromOAuth(base), skip_issuer_validation: false }
+      expect(oauthSaveValue(base, d)).toEqual({ value: { skip_issuer_validation: false } })
     })
     it('sends nothing for an unchanged draft or an empty one on a server with no block', () => {
-      expect(oauthSaveValue(stored, true, draftFromOAuth(stored))).toEqual({})
-      expect(oauthSaveValue(undefined, false, empty)).toEqual({})
-      expect(oauthSaveValue({ autodiscovery: true }, false, empty)).toEqual({})
+      expect(oauthSaveValue(stored, draftFromOAuth(stored))).toEqual({})
+      expect(oauthSaveValue(undefined, empty)).toEqual({})
+      expect(oauthSaveValue({ autodiscovery: true }, empty)).toEqual({})
     })
     it('sends the block when something changed', () => {
-      expect(oauthSaveValue(undefined, false, { ...empty, client_id: 'x' })).toEqual({ value: { client_id: 'x' } })
-    })
-    it('keeps a block that only turns a switch on', () => {
-      expect(oauthSaveValue(stored, true, { ...empty, skip_issuer_validation: true })).toEqual({ value: { skip_issuer_validation: true } })
+      expect(oauthSaveValue(undefined, { ...empty, client_id: 'x' })).toEqual({ value: { client_id: 'x' } })
     })
   })
 })
