@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 )
 
 // Issue #1148, round 6. The WRITE half of the rule set lives here, next to the
@@ -194,13 +195,6 @@ func urlOrigin(raw string) string {
 	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 }
 
-// oauthReadOnlyKeys are the fields a read of the oauth block adds that a
-// write never stores: accepted and ignored, so a block read and sent back
-// as it is still saves.
-var oauthReadOnlyKeys = map[string]bool{
-	"auth_url": true, "token_url": true, "token_expires_at": true, "token_valid": true, "redirect_port": true,
-}
-
 // CheckOAuthWriteKeys refuses an oauth block (a JSON object) that names a
 // key config.OAuthConfig does not have. The block replaces the stored one,
 // so a misspelled key would otherwise save an empty block and sign the
@@ -211,7 +205,13 @@ func CheckOAuthWriteKeys(raw json.RawMessage) error {
 	if err := json.Unmarshal(raw, &block); err != nil || block == nil {
 		return nil // not an object: the typed decode reports it
 	}
-	known := oauthConfigKeys()
+	// The keys a read returns (contracts.OAuthConfig) are the stored ones
+	// plus read-only state, which a write accepts and ignores so a block
+	// read and sent back as it is still saves.
+	known := jsonKeys(reflect.TypeOf(contracts.OAuthConfig{}))
+	for k := range jsonKeys(reflect.TypeOf(config.OAuthConfig{})) {
+		known[k] = true
+	}
 	var unknown []string
 	for k, v := range block {
 		switch {
@@ -220,7 +220,7 @@ func CheckOAuthWriteKeys(raw json.RawMessage) error {
 				return errors.New("oauth.autodiscovery is true: this server's OAuth was found at runtime and has no settings to save. " +
 					"Send the settings to store without autodiscovery, or omit oauth to leave it unchanged")
 			}
-		case known[k], oauthReadOnlyKeys[k]:
+		case known[k]:
 		default:
 			unknown = append(unknown, "oauth."+k)
 		}
@@ -232,8 +232,7 @@ func CheckOAuthWriteKeys(raw json.RawMessage) error {
 	return nil
 }
 
-func oauthConfigKeys() map[string]bool {
-	t := reflect.TypeOf(config.OAuthConfig{})
+func jsonKeys(t reflect.Type) map[string]bool {
 	keys := make(map[string]bool, t.NumField())
 	for i := 0; i < t.NumField(); i++ {
 		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
