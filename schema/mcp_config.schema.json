@@ -159,7 +159,7 @@
                 "type": "string"
               }
             },
-            "description": "OAuth configuration (keep even when empty to signal OAuth requirement)."
+            "description": "OAuth configuration (an empty block is kept: it signals that OAuth is required)."
           },
           "enabled": {
             "type": "boolean",
@@ -171,18 +171,18 @@
           },
           "skip_quarantine": {
             "type": "boolean",
-            "description": "SkipQuarantine is DEPRECATED (MCP-2930): use AutoApproveToolChanges instead. Kept for back-compat parsing; on config load a legacy skip_quarantine:true is migrated to auto_approve_tool_changes:true only when the new field is unset (see normalizeServerQuarantineFlags)."
+            "description": "Deprecated: use auto_approve_tool_changes."
           },
           "auto_approve_tool_changes": {
             "type": [
               "null",
               "boolean"
             ],
-            "description": "AutoApproveToolChanges is the per-server intent to auto-approve tool changes/additions (disabling per-server rug-pull protection). Supersedes skip_quarantine. MCP-2930 only ACCEPTS, persists, and migrates this flag — it is NOT yet consulted at runtime; auto-approval is still governed by SkipQuarantine until the trust-baseline behavior change (MCP-2931) migrates the runtime consumers onto it. Tri-state pointer (mirrors QuarantineEnabled): nil = unset (inherit/migrate from legacy skip_quarantine), explicit true/false = honored as-is so an explicit auto_approve_tool_changes:false overrides a legacy skip_quarantine:true. Read via IsAutoApproveToolChanges()."
+            "description": "Per-server intent to auto-approve tool changes/additions. Accepted/persisted by MCP-2930; runtime enforcement lands in MCP-2931 (until then SkipQuarantine governs behavior)."
           },
           "trust_mode": {
             "type": "string",
-            "description": "TrustMode is the per-server trust tier: auto|scan|manual. Supersedes auto_approve_tool_changes (spec 086). An empty value is derived from the legacy fields at load via normalizeServerQuarantineFlags; the single resolution point is EffectiveTrustMode(), which treats an empty value as scan (DefaultTrustMode, spec 119) and an unrecognized value as manual (fail closed). Read via EffectiveTrustMode(), never the raw string."
+            "description": "Per-server trust tier: auto|scan|manual. Supersedes auto_approve_tool_changes (086)."
           },
           "tool_argument_error_mode": {
             "type": "string",
@@ -740,7 +740,7 @@
     },
     "api_key": {
       "type": "string",
-      "description": "Security settings."
+      "description": "API key for REST API authentication."
     },
     "require_mcp_auth": {
       "type": "boolean",
@@ -856,7 +856,7 @@
     },
     "enable_prompts": {
       "type": "boolean",
-      "description": "Prompts settings.",
+      "description": "Enable the built-in prompts and advertise the MCP prompts capability.",
       "default": true
     },
     "aggregate_upstream_prompts": {
@@ -883,7 +883,7 @@
     },
     "check_server_repo": {
       "type": "boolean",
-      "description": "Repository detection settings.",
+      "description": "Detect each server's package repository to show install commands.",
       "default": true
     },
     "docker_isolation": {
@@ -1226,7 +1226,7 @@
     },
     "enable_code_execution": {
       "type": "boolean",
-      "description": "Code execution settings.",
+      "description": "Enable JavaScript code execution tool (default: true since v0.66.0).",
       "default": true
     },
     "code_execution_timeout_ms": {
@@ -1254,11 +1254,11 @@
     },
     "oauth_expiry_warning_hours": {
       "type": "number",
-      "description": "Health status settings."
+      "description": "Hours before token expiry to show degraded status (default: 1.0)."
     },
     "activity_retention_days": {
       "type": "integer",
-      "description": "Activity logging settings (RFC-003).",
+      "description": "Max age before pruning (default: 90).",
       "default": 90
     },
     "activity_max_records": {
@@ -1290,7 +1290,7 @@
     },
     "tool_call_max_response_size": {
       "type": "integer",
-      "description": "Bounds for the per-server tool-call history behind GET /api/v1/tool-calls (#1176). It is a recent-debugging window, not an audit log — the activity log is the durable record — and it kept every upstream response whole, per server, forever. A non-positive value means \"use the default\", not \"disable\": this store must never be unbounded again, so there is deliberately no off switch.",
+      "description": "Cap on a stored response, in bytes (default: 65536).",
       "default": 65536
     },
     "tool_call_max_records_per_server": {
@@ -1490,7 +1490,7 @@
         },
         "anonymous_id_created_at": {
           "type": "string",
-          "description": "Spec 042 (Tier 2) additions — all default-zero, all backwards-compatible."
+          "description": "RFC3339; for annual rotation."
         },
         "last_reported_version": {
           "type": "string",

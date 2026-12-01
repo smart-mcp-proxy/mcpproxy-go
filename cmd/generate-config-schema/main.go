@@ -224,9 +224,11 @@ func fieldDocs(root string, t reflect.Type) (map[string]string, error) {
 					return true
 				}
 				for _, field := range st.Fields.List {
-					doc := field.Doc
+					// A trailing comment is always about its field; a comment
+					// above a field that has one heads a group of fields.
+					doc := field.Comment
 					if doc == nil {
-						doc = field.Comment
+						doc = field.Doc
 					}
 					text := firstParagraph(doc.Text())
 					for _, name := range field.Names {

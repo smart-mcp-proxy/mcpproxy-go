@@ -237,6 +237,8 @@ type processOverride interface {
 	loadedValue() any
 	// supersededBy reports whether live no longer carries the process value.
 	supersededBy(live *Config) bool
+	// movedFrom reports whether cfg no longer holds the recorded file value.
+	movedFrom(cfg *Config) bool
 	// movedBetween reports whether the field differs between base and next.
 	movedBetween(base, next *Config) bool
 	// reapply layers the process value back onto a freshly loaded cfg and
@@ -270,6 +272,10 @@ func (o typedOverride[T]) restore(out, base *Config) {
 // supersededBy reports whether live no longer carries the process value.
 func (o typedOverride[T]) supersededBy(live *Config) bool {
 	return !reflect.DeepEqual(o.field.Get(live), o.process)
+}
+
+func (o typedOverride[T]) movedFrom(cfg *Config) bool {
+	return !reflect.DeepEqual(o.field.Get(cfg), o.loaded)
 }
 
 // movedBetween reports whether the field differs between base and next.
@@ -379,7 +385,8 @@ func (b *envOverrideBatch) commit() {
 	}
 }
 
-// ReapplyFlagOverrides layers every flag-sourced override back onto cfg — a
+// ReapplyFlagOverrides layers every flag-sourced override (and every serve
+// default the file still leaves out) back onto cfg — a
 // config freshly loaded from the file, on which the loader has already
 // re-applied the env overrides but knows nothing about the serve flags — and
 // refreshes each record's file value. Without it a hot reload after an
@@ -395,7 +402,12 @@ func ReapplyFlagOverrides(cfg, live *Config) {
 	processOverridesMu.Lock()
 	defer processOverridesMu.Unlock()
 	for key, o := range processOverrides {
-		if key.source != OverrideSourceFlag {
+		if key.source != OverrideSourceFlag && key.source != OverrideSourceServeDefault {
+			continue
+		}
+		// A serve default stands in only while the file leaves the field
+		// where it was at startup; a value the file now sets wins.
+		if key.source == OverrideSourceServeDefault && o.movedFrom(cfg) {
 			continue
 		}
 		if live != nil && o.supersededBy(live) {

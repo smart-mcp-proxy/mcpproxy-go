@@ -47,7 +47,7 @@ func SetTopLevelBoolInFile(path, key string, value bool) error {
 	}
 
 	perm, keepGroupOf := configFileSaveMode(path)
-	if err := atomicWriteFileMode(path, doc.Pack(), perm, keepGroupOf != nil, keepGroupOf); err != nil {
+	if err := atomicWriteFileMode(path, matchLineEndings(data, doc.Pack()), perm, keepGroupOf != nil, keepGroupOf); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
 	return nil

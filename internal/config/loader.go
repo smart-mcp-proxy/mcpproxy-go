@@ -484,9 +484,11 @@ func atomicWriteFileMode(path string, data []byte, perm os.FileMode, exactMode b
 	suffix := hex.EncodeToString(randBytes)
 
 	// A config file kept in a dotfiles repository is often a symlink into it:
-	// replace the file it points to, not the link.
-	if target, err := filepath.EvalSymlinks(path); err == nil {
-		path = target
+	// replace the file it points to, not the link, when the link is ours.
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 && ownedByProcessUser(info) {
+		if target, err := filepath.EvalSymlinks(path); err == nil {
+			path = target
+		}
 	}
 
 	// Create temp file in same directory (required for atomic rename)
@@ -659,6 +661,10 @@ func configFileBytes(cfg *Config, path string) ([]byte, error) {
 	}
 	patched, err := renderConfigFile(current, full)
 	if err != nil || !sameConfigDocument(patched, full) {
+		if len(bytes.TrimSpace(current)) > 0 {
+			// Stderr like the loader's other WARN lines: it has no logger.
+			fmt.Fprintf(os.Stderr, "WARN: could not edit %s in place (for example, it repeats a key); rewrote it whole, without its comments\n", path)
+		}
 		return full, nil
 	}
 	return patched, nil

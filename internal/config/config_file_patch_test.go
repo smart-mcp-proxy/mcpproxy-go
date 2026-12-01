@@ -188,3 +188,68 @@ func TestFileSettingPaths(t *testing.T) {
 	assert.Equal(t, []string{"listen", "audit_log", "audit_log.enabled", "mcpServers"}, FileSettingPaths(path))
 	assert.Nil(t, FileSettingPaths(filepath.Join(t.TempDir(), "missing.json")))
 }
+
+// A hand-written server has no "created"; the loader stamps one in memory,
+// and a save must not write that stamp into the file.
+func TestSaveKeepsHandWrittenServersUnstamped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	original := "{\n  \"mcpServers\": [\n    {\"name\": \"gh\", \"url\": \"https://example.com/mcp\"}\n  ]\n}\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	require.False(t, cfg.Servers[0].Created.IsZero())
+	assert.Equal(t, original, saveAndRead(t, path, cfg))
+
+	cfg.Servers = append(cfg.Servers, &ServerConfig{Name: "new", URL: "https://example.org/mcp", Enabled: true})
+	got := saveAndRead(t, path, cfg)
+	assert.Equal(t, 0, strings.Count(got, `"created"`), "neither the hand-written nor the zero-stamped new server gets one")
+	assert.NotContains(t, got, `"updated"`)
+	assert.NotContains(t, got, `"oauth"`)
+}
+
+// Servers are matched by name, so removing one, adding one or reordering
+// them keeps each server's comments with it.
+func TestSaveKeepsServerCommentsWithTheirServer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{
+  "mcpServers": [
+    // A: work account
+    {"name": "a", "url": "https://a.example/mcp", "created": "2026-01-01T00:00:00Z"},
+    // B: personal
+    {"name": "b", "url": "https://b.example/mcp", "created": "2026-01-01T00:00:00Z"},
+    // C: tools
+    {"name": "c", "url": "https://c.example/mcp", "created": "2026-01-01T00:00:00Z"}
+  ]
+}
+`), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	b, c := cfg.Servers[1], cfg.Servers[2]
+	cfg.Servers = []*ServerConfig{c, b, {Name: "d", URL: "https://d.example/mcp", Enabled: true}}
+
+	got := saveAndRead(t, path, cfg)
+	assert.NotContains(t, got, "work account")
+	assert.Contains(t, got, "[\n    // C: tools\n    {\"name\": \"c\"", "the moved server keeps its comment, indented")
+	assert.Regexp(t, `// B: personal\s*\{"name": "b"`, got)
+	assert.Less(t, strings.Index(got, `"name": "c"`), strings.Index(got, `"name": "b"`))
+	assert.Less(t, strings.Index(got, `"name": "b"`), strings.Index(got, `"name": "d"`))
+
+	loaded, err := DecodeConfigFile(path)
+	require.NoError(t, err)
+	require.Len(t, loaded.Servers, 3)
+	assert.Equal(t, []string{"c", "b", "d"}, []string{loaded.Servers[0].Name, loaded.Servers[1].Name, loaded.Servers[2].Name})
+}
+
+// A file with CRLF line endings keeps them on the lines a save inserts.
+func TestSaveKeepsCRLF(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	require.NoError(t, os.WriteFile(path, []byte("{\r\n  \"listen\": \"127.0.0.1:8080\"\r\n}\r\n"), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	cfg.ToolsLimit = 42
+
+	got := saveAndRead(t, path, cfg)
+	assert.Contains(t, got, "\"tools_limit\": 42")
+	assert.Equal(t, strings.Count(got, "\n"), strings.Count(got, "\r\n"), "every line ends in CRLF: %q", got)
+}

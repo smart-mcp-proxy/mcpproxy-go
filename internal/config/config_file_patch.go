@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -72,12 +73,75 @@ func renderConfigFile(current, next []byte) ([]byte, error) {
 
 	pruneDefaults(&nextDoc, &defaults, &raw)
 	pruneDefaults(&base, &defaults, &raw)
+	// Likewise the loader stamps a server the file gives no "created" with
+	// the time of the load; that stamp is not the user's either.
+	for _, name := range serversWithoutCreated(&raw) {
+		dropCreated(&base, name)
+		dropCreated(&nextDoc, name)
+	}
 
 	e := &docEditor{doc: &raw, unit: indentUnit(&raw)}
 	if err := e.sync("", 0, &base, &nextDoc); err != nil {
 		return nil, err
 	}
-	return raw.Pack(), nil
+	return matchLineEndings(current, raw.Pack()), nil
+}
+
+// serversWithoutCreated names the servers the file lists without "created".
+func serversWithoutCreated(raw *hujson.Value) []string {
+	var names []string
+	if arr := asArray(raw.Find("/mcpServers")); arr != nil {
+		for i := range arr.Elements {
+			obj := asObject(&arr.Elements[i])
+			if name, ok := stringMember(obj, "name"); ok && findMember(obj, "created") == nil {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+// dropCreated removes "created" from the server named name in doc.
+func dropCreated(doc *hujson.Value, name string) {
+	arr := asArray(doc.Find("/mcpServers"))
+	if arr == nil {
+		return
+	}
+	for i := range arr.Elements {
+		obj := asObject(&arr.Elements[i])
+		if n, ok := stringMember(obj, "name"); !ok || n != name {
+			continue
+		}
+		kept := obj.Members[:0]
+		for _, m := range obj.Members {
+			if memberName(m) != "created" {
+				kept = append(kept, m)
+			}
+		}
+		obj.Members = kept
+	}
+}
+
+func stringMember(obj *hujson.Object, name string) (string, bool) {
+	v := findMember(obj, name)
+	if v == nil {
+		return "", false
+	}
+	lit, ok := v.Value.(hujson.Literal)
+	if !ok || lit.Kind() != '"' {
+		return "", false
+	}
+	return lit.String(), true
+}
+
+// matchLineEndings gives out the CRLF line endings of a file that uses them,
+// so lines a save inserts match the rest.
+func matchLineEndings(current, out []byte) []byte {
+	if !bytes.Contains(current, []byte{'\r', '\n'}) {
+		return out
+	}
+	out = bytes.ReplaceAll(out, []byte{'\r', '\n'}, []byte{'\n'})
+	return bytes.ReplaceAll(out, []byte{'\n'}, []byte{'\r', '\n'})
 }
 
 // sameConfigDocument reports whether two config documents load to the same
@@ -105,16 +169,11 @@ func canonicalConfig(data []byte) ([]byte, error) {
 	return json.Marshal(cfg)
 }
 
-// FileHoldsConfig reports whether saving the config that marshals to cfgJSON
-// over the file bytes disk would leave the file unchanged, i.e. the file
-// already holds that config. The config watcher uses it to recognise its own
-// saves, whose bytes depend on what the file held before.
+// FileHoldsConfig reports whether the file bytes disk load to the config that
+// marshals to cfgJSON. The config watcher uses it to recognise its own saves,
+// whose bytes depend on what the file held before.
 func FileHoldsConfig(disk, cfgJSON []byte) bool {
-	out, err := renderConfigFile(disk, cfgJSON)
-	if err != nil {
-		return bytes.Equal(bytes.TrimSpace(disk), bytes.TrimSpace(cfgJSON))
-	}
-	return bytes.Equal(out, disk)
+	return sameConfigDocument(disk, cfgJSON)
 }
 
 func defaultDataDirPath() string {
@@ -214,6 +273,9 @@ func (e *docEditor) sync(ptr string, depth int, base, next *hujson.Value) error 
 
 	if ba, na, ra := asArray(base), asArray(next), asArray(raw); ba != nil && na != nil && ra != nil && len(ra.Elements) == len(ba.Elements) {
 		b, n := ba.Elements, na.Elements
+		if bn, nn := elementNames(b), elementNames(n); bn != nil && nn != nil {
+			return e.syncByName(ptr, depth, b, bn, n, nn)
+		}
 		// Equal leading and trailing elements stay as they are; the middle is
 		// edited element by element, then shortened or extended at its end.
 		p := 0
@@ -245,6 +307,87 @@ func (e *docEditor) sync(ptr string, depth int, base, next *hujson.Value) error 
 	}
 
 	return e.replace(ptr, depth, next)
+}
+
+// syncByName edits an array of named objects (servers, profiles) matching
+// elements by name, so each element keeps its own comments when others are
+// added, removed or reordered.
+func (e *docEditor) syncByName(ptr string, depth int, b []hujson.Value, bn []string, n []hujson.Value, nn []string) error {
+	cur := slices.Clone(bn)
+	vals := make([]*hujson.Value, len(b))
+	for i := range b {
+		vals[i] = &b[i]
+	}
+	for i := len(cur) - 1; i >= 0; i-- {
+		if !slices.Contains(nn, cur[i]) {
+			if err := e.patch("remove", ptr+"/"+strconv.Itoa(i), nil); err != nil {
+				return err
+			}
+			cur, vals = slices.Delete(cur, i, i+1), slices.Delete(vals, i, i+1)
+		}
+	}
+	for i, name := range nn {
+		child := ptr + "/" + strconv.Itoa(i)
+		j := slices.Index(cur, name)
+		if j < 0 {
+			if err := e.insert(child, depth+1, &n[i]); err != nil {
+				return err
+			}
+			cur, vals = slices.Insert(cur, i, name), slices.Insert(vals, i, &n[i])
+			continue
+		}
+		if j != i { // j > i: everything before i is already in place
+			if err := e.move(ptr+"/"+strconv.Itoa(j), child, depth+1); err != nil {
+				return err
+			}
+			cur = slices.Insert(slices.Delete(cur, j, j+1), i, name)
+			v := vals[j]
+			vals = slices.Insert(slices.Delete(vals, j, j+1), i, v)
+		}
+		if err := e.sync(child, depth+1, vals[i], &n[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// elementNames returns the "name" of every element when all of them are
+// objects with distinct string names, else nil.
+func elementNames(elems []hujson.Value) []string {
+	names := make([]string, 0, len(elems))
+	for i := range elems {
+		name, ok := stringMember(asObject(&elems[i]), "name")
+		if !ok || slices.Contains(names, name) {
+			return nil
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// move moves the array element at from to to (both in one array) and lays
+// its comments out for its new place.
+func (e *docEditor) move(from, to string, depth int) error {
+	f, _ := json.Marshal(from)
+	t, _ := json.Marshal(to)
+	if err := e.doc.Patch([]byte(`[{"op":"move","from":` + string(f) + `,"path":` + string(t) + `}]`)); err != nil {
+		return fmt.Errorf("failed to move %q to %q in config file: %w", from, to, err)
+	}
+	parentPtr := to[:strings.LastIndexByte(to, '/')]
+	parent := e.doc.Find(parentPtr)
+	if _, multiline := compositeLayout(parent); !multiline {
+		return nil
+	}
+	v := e.doc.Find(to)
+	lead := "\n" + strings.Repeat(e.unit, depth)
+	var extra []byte
+	for _, line := range strings.Split(string(v.BeforeExtra), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			extra = append(extra, lead+line...)
+		}
+	}
+	v.BeforeExtra = append(extra, lead...)
+	return nil
 }
 
 func (e *docEditor) patch(op, ptr string, value []byte) error {

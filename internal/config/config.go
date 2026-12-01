@@ -472,7 +472,7 @@ type Config struct {
 	loadDiagnostics []LoadDiagnostic `json:"-"`
 
 	// Prompts settings
-	EnablePrompts bool `json:"enable_prompts" mapstructure:"enable-prompts"`
+	EnablePrompts bool `json:"enable_prompts" mapstructure:"enable-prompts"` // Enable the built-in prompts and advertise the MCP prompts capability
 
 	// AggregateUpstreamPrompts, when true, aggregates every connected upstream
 	// server's advertised MCP prompts into mcpproxy's own prompts/list
@@ -503,7 +503,7 @@ type Config struct {
 	EnableClientFeatures *bool `json:"enable_client_features,omitempty" mapstructure:"enable-client-features"`
 
 	// Repository detection settings
-	CheckServerRepo bool `json:"check_server_repo" mapstructure:"check-server-repo"`
+	CheckServerRepo bool `json:"check_server_repo" mapstructure:"check-server-repo"` // Detect each server's package repository to show install commands
 
 	// Docker isolation settings
 	DockerIsolation *DockerIsolationConfig `json:"docker_isolation,omitempty" mapstructure:"docker-isolation"`
@@ -768,7 +768,7 @@ type ServerConfig struct {
 	WorkingDir  string            `json:"working_dir,omitempty" mapstructure:"working_dir"` // Working directory for stdio servers
 	Env         map[string]string `json:"env,omitempty" mapstructure:"env"`                 // Environment for a stdio server; values may be ${env:NAME} or ${keyring:NAME} references
 	Headers     map[string]string `json:"headers,omitempty" mapstructure:"headers"`         // For HTTP servers
-	OAuth       *OAuthConfig      `json:"oauth" mapstructure:"oauth"`                       // OAuth configuration (keep even when empty to signal OAuth requirement)
+	OAuth       *OAuthConfig      `json:"oauth,omitempty" mapstructure:"oauth"`             // OAuth configuration (an empty block is kept: it signals that OAuth is required)
 	Enabled     bool              `json:"enabled" mapstructure:"enabled"`                   // Whether mcpproxy connects to the server
 	Quarantined bool              `json:"quarantined" mapstructure:"quarantined"`           // Security quarantine status
 	// quarantineExplicitlySet records whether the decoded JSON actually carried a
@@ -807,8 +807,8 @@ type ServerConfig struct {
 	// Updates omit/keep an empty value; detailed explicitly resets the policy.
 	ToolArgumentErrorMode string           `json:"tool_argument_error_mode,omitempty" mapstructure:"tool_argument_error_mode"`
 	Shared                bool             `json:"shared,omitempty" mapstructure:"shared"`                     // Server edition: shared with all users
-	Created               time.Time        `json:"created" mapstructure:"created"`                             // When the server was added (written by mcpproxy)
-	Updated               time.Time        `json:"updated,omitempty" mapstructure:"updated"`                   // When the server was last changed (written by mcpproxy)
+	Created               time.Time        `json:"created,omitzero" mapstructure:"created"`                    // When the server was added (written by mcpproxy)
+	Updated               time.Time        `json:"updated,omitzero" mapstructure:"updated"`                    // When the server was last changed (written by mcpproxy)
 	Isolation             *IsolationConfig `json:"isolation,omitempty" mapstructure:"isolation"`               // Per-server isolation settings
 	ReconnectOnUse        bool             `json:"reconnect_on_use,omitempty" mapstructure:"reconnect-on-use"` // Attempt reconnection when a tool call targets a disconnected server
 

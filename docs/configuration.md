@@ -68,10 +68,10 @@ The schema is generated from the configuration types (`go run ./cmd/generate-con
 
 Because the file holds only your choices and keeps its comments, it can live in a dotfiles repository. A few settings are written by MCPProxy itself and are specific to one machine; keep them out of the shared file:
 
-- `api_key`: generated on first start. Use a reference such as `"${keyring:mcpproxy_api_key}"` or the `MCPPROXY_API_KEY` environment variable instead of a literal key.
+- `api_key`: generated on first start. Use a reference such as `"${keyring:mcpproxy_api_key}"` or the `MCPPROXY_API_KEY` environment variable instead of a literal key. MCPProxy will not start while an `api_key` reference cannot be resolved, so store the key on each machine first (`mcpproxy secrets set mcpproxy_api_key`).
 - `data_dir`: leave it out to use `~/.mcpproxy` on every machine (MCPProxy does not write the default path back).
 - `telemetry`: MCPProxy keeps some state of its own in this block (`anonymous_id`, `notice_shown`, `last_startup_outcome`), so the first start on each machine adds those keys. Expect them as a local change to the shared file.
-- Secrets in `env` and `headers`: use `${env:NAME}` or `${keyring:NAME}` references. A reference that cannot be resolved on a machine shows as a missing secret on the server and on the Secrets page, until you store it there.
+- Secrets in `env` and `headers`: use `${env:NAME}` or `${keyring:NAME}` references. A reference that cannot be resolved on a machine is listed as missing on the Secrets page until you store it there; the server still starts.
 
 ---
 
