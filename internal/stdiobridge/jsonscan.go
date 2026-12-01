@@ -31,6 +31,7 @@ type scanner struct {
 	dup       bool // a duplicate member name was seen; reported after syntax
 	depth     int
 	scratch   []byte
+	lone      bool // an unpaired surrogate escape was decoded (as U+FFFD)
 }
 
 // validateJSON checks that buf holds exactly one JSON value (surrounding
@@ -242,6 +243,7 @@ func (s *scanner) str() (string, error) {
 						}
 						s.pos = save
 					}
+					s.lone = true
 					s.scratch = utf8.AppendRune(s.scratch, utf8.RuneError)
 					continue
 				}
@@ -481,6 +483,18 @@ func valueKind(v []byte) byte {
 }
 
 // decodeString decodes a raw JSON string token (already validated).
+// decodeStringExact decodes a JSON string; ok is false when it holds an
+// unpaired surrogate escape, which decoders map differently (Go to U+FFFD,
+// JavaScript keeps it), so two distinct values could compare equal.
+func decodeStringExact(v []byte) (string, bool) {
+	s := &scanner{buf: v}
+	str, err := s.str()
+	if err != nil || s.lone {
+		return "", false
+	}
+	return str, true
+}
+
 func decodeString(v []byte) string {
 	s := &scanner{buf: v}
 	str, err := s.str()

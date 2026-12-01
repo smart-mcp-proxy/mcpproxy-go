@@ -203,6 +203,7 @@ func (w *writer) watchdog() {
 		pending := len(w.queue) > 0 || w.busy
 		w.mu.Unlock()
 		if pending && time.Since(w.start)-time.Duration(w.lastProgress.Load()) > w.stallAfter {
+			w.abandoned.Store(true) // a write that resumes later writes nothing more
 			w.fail()
 			return
 		}

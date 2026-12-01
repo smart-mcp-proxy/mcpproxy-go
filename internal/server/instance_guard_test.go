@@ -56,6 +56,8 @@ func TestInstanceGuard(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, rec.Code, method)
 		assert.Equal(t, id, rec.Header().Get(InstanceHeader), method)
 		assert.JSONEq(t, `{"error":"MCPProxy restarted; start a new session"}`, rec.Body.String())
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"), method)
+		assert.Contains(t, rec.Header().Values("Vary"), InstanceHeader, method)
 	}
 	assert.Equal(t, 8, calls)
 

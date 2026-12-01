@@ -53,6 +53,10 @@ func instanceGuard(id string, next http.Handler) http.Handler {
 			// is unaffected.
 			if vals, present := r.Header[http.CanonicalHeaderKey(InstanceHeader)]; present && (len(vals) != 1 || vals[0] != id) {
 				w.Header().Set("Content-Type", "application/json")
+				// The refusal depends on the request's instance header and
+				// must never be served from a cache to another request.
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Add("Vary", InstanceHeader)
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(instanceRestartedBody))
 				return

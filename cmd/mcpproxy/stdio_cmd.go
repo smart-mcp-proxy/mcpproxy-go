@@ -165,6 +165,13 @@ func stdioRootError() int {
 }
 
 func runStdio(cmd *cobra.Command, f stdioFlags) error {
+	// Signals are handled from the start, so a signal during a startup
+	// failure's bounded stderr drain still takes the orderly path.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopSignals := installStdioSignals(cancel)
+	defer stopSignals()
+
 	for _, name := range stdioRefusedRootFlags {
 		if fl := cmd.Flags().Lookup(name); fl != nil && fl.Changed {
 			return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
@@ -176,6 +183,12 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		}
 	}
 	if f.wait < 0 {
+		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+	}
+	// An invalid --log-level is an error, never ignored: a missing value
+	// would otherwise swallow the next argument (such as --key=…).
+	level, ok := stdioLogLevel(logLevel)
+	if !ok {
 		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	}
 
@@ -211,7 +224,7 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	// An exclusive target (--url, an http(s) MCPPROXY_TRAY_ENDPOINT) is
 	// selected first and skips the packaged-path resolution.
 	env := strings.TrimSpace(os.Getenv("MCPPROXY_TRAY_ENDPOINT"))
-	exclusive := in.URLFlag || strings.HasPrefix(env, "http://") || strings.HasPrefix(env, "https://")
+	exclusive := in.URLFlag || target.IsHTTPEndpoint(env)
 	if systemMode && !exclusive {
 		if packagedPaths.GOOS != "linux" {
 			return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: --system is only available on Linux"})
@@ -234,24 +247,9 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		sink.Line(w)
 	}
 
-	level := zapcore.WarnLevel
-	switch strings.ToLower(logLevel) {
-	case "":
-	case "trace":
-		level = zapcore.DebugLevel // zap has no trace level
-	default:
-		if l, err := zapcore.ParseLevel(logLevel); err == nil {
-			level = l
-		}
-	}
 	logger := zap.New(zapcore.NewCore(
 		zapcore.NewConsoleEncoder(zap.NewDevelopmentEncoderConfig()),
 		zapcore.AddSync(sink), level))
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	stopSignals := installStdioSignals(cancel)
-	defer stopSignals()
 
 	candidates := tg.Candidates
 	b := stdiobridge.New(stdiobridge.Options{
@@ -366,6 +364,22 @@ func credentialRejection(cred, msg string) error {
 		return errors.New("mcpproxy stdio: the credential was rejected")
 	}
 	return errors.New(msg)
+}
+
+// stdioLogLevel maps --log-level to a zap level; ok is false for a value
+// that is not a level.
+func stdioLogLevel(v string) (zapcore.Level, bool) {
+	switch strings.ToLower(v) {
+	case "":
+		return zapcore.WarnLevel, true
+	case "trace":
+		return zapcore.DebugLevel, true // zap has no trace level
+	}
+	l, err := zapcore.ParseLevel(strings.ToLower(v))
+	if err != nil {
+		return 0, false
+	}
+	return l, true
 }
 
 func stdioFixedTexts() []string {

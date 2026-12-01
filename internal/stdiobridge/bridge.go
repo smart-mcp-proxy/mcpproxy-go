@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.uber.org/zap"
@@ -85,6 +86,9 @@ type Bridge struct {
 	reqCancel context.CancelFunc
 	stopSend  chan struct{} // closed at the shutdown trigger: no new sends
 	stopOnce  sync.Once
+	// terminated is set with the first fatal cause; stdin admits nothing
+	// after it.
+	terminated atomic.Bool
 	// tooOldOnce prints the FR-003 "core too old" stderr line once.
 	tooOldOnce sync.Once
 	exitOnce   sync.Once
@@ -245,6 +249,13 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 		cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
 	}
 	b.shutdown(cause)
+	if cause == nil {
+		select {
+		case <-b.w.failed: // a write during the drain failed
+			cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
+		default:
+		}
+	}
 	if cause != nil && cause.Code != 0 {
 		return cause
 	}
@@ -253,7 +264,10 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 
 // terminate records the first terminal cause and triggers shutdown.
 func (b *Bridge) terminate(e *ExitError) {
-	b.exitOnce.Do(func() { b.exitCh <- e })
+	b.exitOnce.Do(func() {
+		b.terminated.Store(true) // the stdin reader admits nothing more
+		b.exitCh <- e
+	})
 }
 
 func (b *Bridge) currentGen() uint64 {
@@ -353,10 +367,13 @@ func (b *Bridge) readLoop(stdin io.Reader) error {
 	for {
 		line, err := readLine(br)
 		if len(bytes.TrimSpace(line)) > 0 {
-			if b.stopping() {
+			if b.stopping() || b.terminated.Load() {
 				return nil
 			}
 			b.handleLine(line)
+			if b.terminated.Load() {
+				return nil
+			}
 		}
 		if err != nil {
 			if errors.Is(err, errFrameTooLarge) {
@@ -623,7 +640,7 @@ func (b *Bridge) genGate(gen uint64) func() bool {
 	return func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		return b.gen == gen && !b.lost
+		return b.gen == gen && !b.lost && !b.stopping() // FR-015: nothing new after shutdown starts
 	}
 }
 
@@ -1050,6 +1067,9 @@ func (b *Bridge) exchange(gen uint64, body []byte, matchKey string, isRequest bo
 		b.mu.Unlock()
 		return exchangeResult{kind: resUndelivered}
 	}
+	exCtx, exCancel := context.WithCancel(b.reqCtx)
+	defer exCancel()
+	ex.cancel = exCancel
 	b.live[ex] = struct{}{}
 	b.mu.Unlock()
 	defer func() {
@@ -1057,7 +1077,7 @@ func (b *Bridge) exchange(gen uint64, body []byte, matchKey string, isRequest bo
 		delete(b.live, ex)
 		b.mu.Unlock()
 	}()
-	ctx := withExchange(b.reqCtx, ex)
+	ctx := withExchange(exCtx, ex)
 	if p != nil {
 		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 			WroteRequest: func(info httptrace.WroteRequestInfo) {
@@ -1075,6 +1095,11 @@ func (b *Bridge) exchange(gen uint64, body []byte, matchKey string, isRequest bo
 	if err != nil {
 		if ex.isFenced() && !ex.possiblyWritten() {
 			return exchangeResult{kind: resUndelivered} // fenced by a cancellation or a cutover
+		}
+		if errors.Is(err, errInstanceChanged) && !ex.possiblyWritten() {
+			// The same-connection /ready proved a new core run: the session
+			// is gone and nothing was written.
+			return exchangeResult{kind: resUndelivered, endsGen: true, gone: true}
 		}
 		if !ex.possiblyWritten() {
 			return exchangeResult{kind: resUndelivered, endsGen: true}
@@ -1098,7 +1123,7 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 		}
 	}
 	status := resp.StatusCode
-	if len(resp.Header.Get(headerSession)) > maxSessionID {
+	if len(resp.Header.Get(headerSession)) > maxSessionID || len(resp.Header.Get(headerInstance)) > maxInstanceID {
 		// Headers over FR-014's bounds make a later answer uncertain.
 		_ = resp.Body.Close()
 		return exchangeResult{kind: resUncertain, status: status}
@@ -1305,7 +1330,11 @@ func (b *Bridge) sessionLost(gone bool) {
 	b.lost = true
 	b.gen++
 	for ex := range b.live {
-		ex.fenceIfUnwritten()
+		if !ex.fenceIfUnwritten() && ex.cancel != nil {
+			// Written and still unanswered: resolved as uncertain at the
+			// cutover, not when its exchange happens to return (FR-009).
+			ex.cancel()
+		}
 	}
 	b.queueCond.Broadcast()
 	b.mu.Unlock()
@@ -1711,7 +1740,8 @@ func (b *Bridge) getStream(gen uint64, opened func()) {
 				return
 			}
 			if !ex.possiblyWritten() {
-				b.sessionLost(false) // dial failure: the core went away
+				// Dial failure: the core went away (or a new run answered).
+				b.sessionLost(errors.Is(err, errInstanceChanged))
 				return
 			}
 		} else {
@@ -1736,6 +1766,12 @@ func (b *Bridge) getStream(gen uint64, opened func()) {
 func (b *Bridge) handleGETAnswer(resp *http.Response, gen uint64, sh sessionHeaders, trusted bool, opened func()) bool {
 	if sh.instance != "" && resp.Header.Get(headerInstance) != sh.instance {
 		b.sessionLost(true)
+		return true
+	}
+	if len(resp.Header.Get(headerSession)) > maxSessionID || len(resp.Header.Get(headerInstance)) > maxInstanceID {
+		// Headers over FR-014's bounds: nothing of this stream is used.
+		opened()
+		b.log.Warn("standalone server stream answer exceeded the header bounds; continuing without it")
 		return true
 	}
 	status := resp.StatusCode

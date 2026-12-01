@@ -75,6 +75,7 @@ func FixedTexts() []string {
 	texts = append(texts,
 		"jsonrpc", "2.0", "result", "error", "method", "params", "code", "message", "data",
 		"Error: ", "Accept", "Content-Type", "application/json", "text/event-stream",
+		"application/json, text/event-stream", // the Accept value as sent
 		"Mcp-Session-Id", "MCP-Protocol-Version", "X-MCPProxy-Instance", "X-API-Key",
 		"User-Agent", "Host", "Connection", "close", "Content-Length", "Transfer-Encoding",
 		"chunked", "GET", "POST", "DELETE", "HTTP/1.1", "/ready", "localhost",

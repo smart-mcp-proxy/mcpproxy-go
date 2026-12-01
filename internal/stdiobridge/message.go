@@ -153,7 +153,11 @@ func idKey(raw []byte, nullAllowed bool) (string, bool) {
 		if len(raw) > maxStringID {
 			return "", false
 		}
-		return "s:" + decodeString(raw), true
+		str, ok := decodeStringExact(raw)
+		if !ok {
+			return "", false // an unpaired surrogate makes the id invalid
+		}
+		return "s:" + str, true
 	case 'n':
 		c, ok := canonicalNumber(raw)
 		if !ok {

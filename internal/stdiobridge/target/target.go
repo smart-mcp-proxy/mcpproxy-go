@@ -115,7 +115,7 @@ func Resolve(in Input) (*Target, error) {
 		return &Target{Exclusive: true, RawExplicit: in.URL, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: in.URL}}}, nil
 	}
 	env := strings.TrimSpace(in.Getenv(envTrayEndpoint))
-	if hasPrefixFold(env, "http://") || hasPrefixFold(env, "https://") {
+	if IsHTTPEndpoint(env) {
 		if err := ValidateExplicitURL(env); err != nil {
 			return nil, err
 		}
@@ -322,6 +322,12 @@ func quotePath(p string) string {
 
 var errNoHome = errorf("cannot determine the home directory; pass --config, --data-dir or --url")
 
+// IsHTTPEndpoint reports whether a MCPPROXY_TRAY_ENDPOINT value names an
+// http(s) URL (an exclusive target); the scheme is case-insensitive.
+func IsHTTPEndpoint(env string) bool {
+	return hasPrefixFold(env, "http://") || hasPrefixFold(env, "https://")
+}
+
 func hasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
@@ -364,8 +370,11 @@ func validateIPC(ep, goos string) error {
 // rule); ok is false for a non-loopback host.
 func listenURL(listen string, tlsEnabled bool) (string, bool) {
 	host, port, err := net.SplitHostPort(listen)
-	if err != nil || port == "" {
+	if err != nil {
 		return "", false
+	}
+	if n, perr := strconv.Atoi(port); perr != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+		return "", false // only a plain decimal port can become part of the URL
 	}
 	switch host {
 	case "", "0.0.0.0", "::":

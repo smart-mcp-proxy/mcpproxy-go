@@ -86,6 +86,9 @@ type exchange struct {
 	// gate, when set, is checked right before the first byte: false fences
 	// the exchange (its generation ended, or the frame is no longer live).
 	gate func() bool
+	// cancel, when set (under the bridge lock), aborts the exchange: the
+	// cutover uses it for a written request that has no answer yet.
+	cancel context.CancelFunc
 }
 
 func (e *exchange) possiblyWritten() bool {
@@ -312,7 +315,7 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 		return fmt.Errorf("core not ready (HTTP %d)", resp.StatusCode)
 	}
 	ids := resp.Header.Values(headerInstance)
-	if len(ids) > 1 {
+	if len(ids) > 1 || len(resp.Header.Get(headerSession)) > maxSessionID {
 		return fmt.Errorf("malformed /ready answer")
 	}
 	id := resp.Header.Get(headerInstance)
@@ -403,14 +406,17 @@ func (t *target) ready(ctx context.Context, userAgent string) bool {
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, readyBodyLimit))
 	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK && len(resp.Header.Get(headerInstance)) <= maxInstanceID
+	ids := resp.Header.Values(headerInstance)
+	return resp.StatusCode == http.StatusOK && len(ids) <= 1 &&
+		len(resp.Header.Get(headerInstance)) <= maxInstanceID &&
+		len(resp.Header.Get(headerSession)) <= maxSessionID
 }
 
 // readRefusalBody reads a non-2xx body through a 64 KiB bound within 5 s of
 // the headers (FR-014); a stalled body is cut at the deadline. complete is
 // false when the body was cut (deadline or bound): its text may still be
 // shown, but it is never taken as a JSON-RPC answer.
-func readRefusalBody(resp *http.Response) (body []byte, complete bool) {
+func readRefusalBody(resp *http.Response) ([]byte, bool) {
 	var eof bool
 	var mu sync.Mutex
 	var buf []byte
@@ -447,5 +453,9 @@ func readRefusalBody(resp *http.Response) (body []byte, complete bool) {
 	_ = resp.Body.Close()
 	mu.Lock()
 	defer mu.Unlock()
-	return append([]byte(nil), buf...), eof
+	// A body that fills the bound exactly is complete when its declared
+	// length says so; a chunked one of exactly 64 KiB is not known to be
+	// complete (the bound is never read past) and is classified by status.
+	complete := eof || (resp.ContentLength >= 0 && int64(len(buf)) == resp.ContentLength)
+	return append([]byte(nil), buf...), complete
 }

@@ -137,3 +137,17 @@ func TestCaseCollisionLinear(t *testing.T) {
 	assert.True(t, caseCollision([]member{{name: "Name"}}, "name"))
 	assert.True(t, caseCollision([]member{{name: "\u212a"}}, "k"), "Kelvin sign folds to k")
 }
+
+func TestIDKey_UnpairedSurrogateInvalid(t *testing.T) {
+	_, ok := idKey([]byte(`"\ud800"`), false)
+	assert.False(t, ok)
+	k1, ok := idKey([]byte(`"�"`), false)
+	assert.True(t, ok)
+	k2, ok := idKey([]byte(`"😀"`), false)
+	assert.True(t, ok)
+	assert.NotEqual(t, k1, k2)
+}
+
+func TestFixedTexts_IncludeAcceptValue(t *testing.T) {
+	assert.Contains(t, FixedTexts(), "application/json, text/event-stream")
+}

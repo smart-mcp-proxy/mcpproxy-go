@@ -296,3 +296,10 @@ func TestStdioGeneratedIDHashIsLiteral(t *testing.T) {
 	assert.False(t, inGeneratedID("s#-#"))
 	assert.True(t, inGeneratedID("s12-3"))
 }
+
+func TestStdioInvalidLogLevelRefused(t *testing.T) {
+	code, sinkOut, _ := runStdioRoot(t, "stdio", "--log-level", "--key=mcp_cli_0123456789abcdef0123")
+	assert.Equal(t, ExitCodeConfigError, code)
+	assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", sinkOut)
+	assert.NotContains(t, sinkOut, "mcp_cli_")
+}

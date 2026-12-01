@@ -300,3 +300,13 @@ func TestStdioTrayEndpointSchemeCaseInsensitive(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, tg.Exclusive)
 }
+
+func TestListenURLRejectsOddPorts(t *testing.T) {
+	for _, l := range []string{"127.0.0.1:8080@127.0.0.1", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:99999", "127.0.0.1:+80", "127.0.0.1:080"} {
+		_, ok := listenURL(l, false)
+		assert.False(t, ok, l)
+	}
+	u, ok := listenURL("127.0.0.1:8080", false)
+	assert.True(t, ok)
+	assert.Equal(t, "http://127.0.0.1:8080", u)
+}
