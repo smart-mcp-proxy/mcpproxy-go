@@ -64,6 +64,9 @@ type resourceListener struct {
 	// the fingerprint of the half the client was last given or told about.
 	seqR, seqT uint64
 	fpR, fpT   string
+	// revR/revT count the updates of each half's baseline, so a notification
+	// commits a half only if no list updated it since the final comparison.
+	revR, revT uint64
 }
 
 // resourceListenerRegistry holds the listeners, the sessions that are live
@@ -247,9 +250,11 @@ func (p *MCPProxyServer) registerResourceListener(ctx context.Context, srv *mcps
 		l.mu.Lock()
 		if listedResources && seq >= l.seqR {
 			l.seqR, l.fpR = seq, fpR
+			l.revR++
 		}
 		if !listedResources && seq >= l.seqT {
 			l.seqT, l.fpT = seq, fpT
+			l.revT++
 		}
 		l.mu.Unlock()
 	}
@@ -424,9 +429,10 @@ func (p *MCPProxyServer) listenerView(l *resourceListener) (fpR, fpT, reach stri
 // resourceChange is a listener whose view differs from its baseline, with
 // the view it would be told about.
 type resourceChange struct {
-	l        *resourceListener
-	seq      uint64
-	fpR, fpT string
+	l          *resourceListener
+	seq        uint64
+	fpR, fpT   string
+	revR, revT uint64 // the baseline revisions the final comparison saw
 }
 
 // evaluateResourceListener compares l's current view with its baseline. An
@@ -479,6 +485,7 @@ func (c *resourceChange) stillChanged() bool {
 	l := c.l
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	c.revR, c.revT = l.revR, l.revT
 	return (c.seq >= l.seqR && c.fpR != l.fpR) || (c.seq >= l.seqT && c.fpT != l.fpT)
 }
 
@@ -487,11 +494,15 @@ func (c *resourceChange) commit() {
 	l := c.l
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if c.seq >= l.seqR {
+	// A half a list updated after the final comparison keeps what the list
+	// recorded: the client was given that answer.
+	if c.seq >= l.seqR && l.revR == c.revR {
 		l.seqR, l.fpR = c.seq, c.fpR
+		l.revR++
 	}
-	if c.seq >= l.seqT {
+	if c.seq >= l.seqT && l.revT == c.revT {
 		l.seqT, l.fpT = c.seq, c.fpT
+		l.revT++
 	}
 }
 
@@ -501,6 +512,10 @@ func (p *MCPProxyServer) sessionLock(sess mcpserver.ClientSession) *sync.Mutex {
 	reg := &p.resourceListeners
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
+	// A session that ended gets no lock: nothing would remove it again.
+	if _, live := reg.live[sess]; !live {
+		return nil
+	}
 	if reg.sessLocks == nil {
 		reg.sessLocks = map[mcpserver.ClientSession]*sync.Mutex{}
 	}
@@ -523,9 +538,22 @@ func (p *MCPProxyServer) sessionLock(sess mcpserver.ClientSession) *sync.Mutex {
 // so a listener removed meanwhile (session ended, instance retired) gets
 // nothing. It never blocks on the client: delivery is a non-blocking write.
 func (p *MCPProxyServer) notifyResourceSession(sess mcpserver.ClientSession) {
+	p.notifyResourceSessionIf(sess, nil)
+}
+
+// notifyResourceSessionIf is notifyResourceSession whose pass runs only when
+// proceed (checked under the session lock, before anything is evaluated)
+// allows it; nil always proceeds.
+func (p *MCPProxyServer) notifyResourceSessionIf(sess mcpserver.ClientSession, proceed func() bool) {
 	mu := p.sessionLock(sess)
+	if mu == nil {
+		return
+	}
 	mu.Lock()
 	defer mu.Unlock()
+	if proceed != nil && !proceed() {
+		return
+	}
 	// The whole pass sees one generation: none is published between the
 	// evaluations of two listeners and the write (shared publication lock).
 	p.resourceAgg.publishMu.RLock()
@@ -668,6 +696,10 @@ const maxResourceNotifyRetries = 30
 func (p *MCPProxyServer) armResourceNotifyRetry(sess mcpserver.ClientSession, seq uint64) {
 	reg := &p.resourceListeners
 	reg.mu.Lock()
+	if _, live := reg.live[sess]; !live {
+		reg.mu.Unlock()
+		return
+	}
 	if reg.retry == nil {
 		reg.retry = map[mcpserver.ClientSession]int{}
 		reg.retryArmed = map[mcpserver.ClientSession]bool{}
@@ -688,22 +720,23 @@ func (p *MCPProxyServer) armResourceNotifyRetry(sess mcpserver.ClientSession, se
 	ticket := reg.retryTicket[sess]
 	reg.mu.Unlock()
 	time.AfterFunc(resourceNotifyRetryDelay, func() {
-		reg.mu.Lock()
-		_, live := reg.live[sess]
-		current := reg.retryTicket[sess] == ticket
-		if live && current {
-			reg.retryArmed[sess] = false
-		}
-		reg.mu.Unlock()
-		if !live || !current {
-			return
-		}
 		p.resourceAgg.flightMu.Lock()
 		closed := p.resourceAgg.closed
 		p.resourceAgg.flightMu.Unlock()
-		if !closed {
-			p.notifyResourceSession(sess)
+		if closed {
+			return
 		}
+		// The ticket is checked and consumed under the session lock: a write
+		// that delivered while this retry waited for the lock invalidated it.
+		p.notifyResourceSessionIf(sess, func() bool {
+			reg.mu.Lock()
+			defer reg.mu.Unlock()
+			if _, live := reg.live[sess]; !live || reg.retryTicket[sess] != ticket {
+				return false
+			}
+			reg.retryArmed[sess] = false
+			return true
+		})
 	})
 }
 

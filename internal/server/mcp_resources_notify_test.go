@@ -573,3 +573,29 @@ func TestResources_CandidateBackToBaselineSendsNothing(t *testing.T) {
 	env.proxy.RefreshResources()
 	assert.Zero(t, l.resourcesListChanged())
 }
+
+// A session that ended before its turn in a pass leaves nothing behind.
+func TestResources_EndedSessionLeavesNoLock(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	sess := newNotifyingSession("gone-lock")
+	env.proxy.notifyResourceSession(sess)
+	env.proxy.armResourceNotifyRetry(sess, 1)
+	env.proxy.resourceListeners.mu.Lock()
+	defer env.proxy.resourceListeners.mu.Unlock()
+	assert.NotContains(t, env.proxy.resourceListeners.sessLocks, mcpserver.ClientSession(sess))
+	assert.NotContains(t, env.proxy.resourceListeners.retry, mcpserver.ClientSession(sess))
+}
+
+// A notification's commit does not overwrite a half a list updated after the
+// final comparison.
+func TestResources_CommitKeepsANewerListBaseline(t *testing.T) {
+	l := &resourceListener{seqR: 1, fpR: "old"}
+	c := &resourceChange{l: l, seq: 2, fpR: "B", fpT: "T"}
+	c.stillChanged()
+	l.mu.Lock()
+	l.seqR, l.fpR, l.revR = 2, "listed", l.revR+1 // a list answered meanwhile
+	l.mu.Unlock()
+	c.commit()
+	assert.Equal(t, "listed", l.fpR)
+	assert.Equal(t, "T", l.fpT)
+}
