@@ -134,7 +134,7 @@ Alternatives:
 - informational and auto-baseline scans (they skip, or use `StartScanFromCachedContracts`, which never connects);
 - network recovery (only network failures; unaffected);
 - Docker recovery `ForceReconnectAll`: it checks the open wake obligation before any teardown, replacement or dial. It skips `Sleeping`, and for a server whose wake failed it stands down until backoff allows the retry through `WakeServer`;
-- a keyring secret change (`NotifySecretsChanged`): it records a wake obligation for a sleeping server instead of calling `RestartServerCtx`. The obligation is marked "rebuild client", so whoever wakes it first rebuilds the core client with freshly expanded secrets before dialing (`core/client.go:295-345`, `manager_generation.go:435-451`);
+- a keyring secret change (`NotifySecretsChanged`): it skips a sleeping server instead of calling `RestartServerCtx`. Every wake rebuilds the core client with freshly expanded secrets before dialing (`core/client.go:295-345`, `manager_generation.go:435-451`), so the change is picked up then, as are CLI keyring writes the core never hears about;
 - the OAuth completion monitor's `RetryConnection` (`manager.go:2527-2561`, `:2879-2898`): it checks `Sleeping` and the obligation **before** its `Disconnect`, because the `Disconnect` would erase `Sleeping`;
 - supervisor reconciliation's own snapshot and StateView writes (ordering, decision O.2);
 - the OAuth refresh fallback `ForceReconnect` (no stdio server uses OAuth today; the check keeps it safe if that changes).
