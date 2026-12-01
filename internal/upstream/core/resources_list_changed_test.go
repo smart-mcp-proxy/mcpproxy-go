@@ -215,3 +215,32 @@ func TestResourcesListChanged_RetiredInstanceDropped(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 }
+
+// A resource change sent while the GET stream was down is not replayed: a
+// re-opened stream asks for one rebuild itself.
+func TestResourcesListChanged_ReopenedStreamAsksForARebuild(t *testing.T) {
+	old := listChangedStreamOptions
+	listChangedStreamOptions.MinBackoff = 20 * time.Millisecond
+	listChangedStreamOptions.MaxBackoff = 50 * time.Millisecond
+	t.Cleanup(func() { listChangedStreamOptions = old })
+	up := newListenUpstream(false, 0)
+	up.resourcesListChanged = true
+	srv := httptest.NewServer(up.handler())
+	t.Cleanup(srv.Close)
+	c, _ := connectListenClient(t, srv.URL)
+	changed := make(chan string, 8)
+	c.SetOnResourcesChangedCallback(func(name string) { changed <- name })
+	waitFor(t, "the GET stream", func() bool { return up.open.Load() == 1 })
+	select {
+	case <-changed:
+		t.Fatal("the first open asks for nothing")
+	case <-time.After(150 * time.Millisecond):
+	}
+	up.push("") // the upstream ends the stream
+	waitFor(t, "a second GET", func() bool { return up.gets.Load() >= 2 && up.open.Load() == 1 })
+	select {
+	case <-changed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a re-opened stream must ask for a rebuild")
+	}
+}

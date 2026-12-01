@@ -59,10 +59,7 @@ type resourceListener struct {
 
 	// mu serialises a list's update and a notification's evaluate-and-send.
 	mu sync.Mutex
-	// retryArmed: a frame could not be queued (the session's channel was
-	// full) and one retry is scheduled (armResourceNotifyRetry).
-	retryArmed bool
-	retries    int
+
 	// seqR/fpR and seqT/fpT: the generation each half was computed from and
 	// the fingerprint of the half the client was last given or told about.
 	seqR, seqT uint64
@@ -77,6 +74,10 @@ type resourceListenerRegistry struct {
 	m     map[resourceListenerKey]*resourceListener
 	live  map[mcpserver.ClientSession]struct{}
 	owner map[mcpserver.ClientSession]string
+	// retry holds, per session whose channel could not take a frame, the
+	// number of retries scheduled so far; armed sessions have one pending.
+	retry      map[mcpserver.ClientSession]int
+	retryArmed map[mcpserver.ClientSession]bool
 }
 
 // resourceListenerCount is how many listeners are registered (tests).
@@ -259,6 +260,8 @@ func (p *MCPProxyServer) unregisterResourceSession(sess mcpserver.ClientSession)
 	defer reg.mu.Unlock()
 	delete(reg.live, sess)
 	delete(reg.owner, sess)
+	delete(reg.retry, sess)
+	delete(reg.retryArmed, sess)
 	for k := range reg.m {
 		if k.sess == sess {
 			delete(reg.m, k)
@@ -481,6 +484,9 @@ func (p *MCPProxyServer) evaluateResourceListener(l *resourceListener, frameQueu
 		srv := l.key.srv
 		sendErr = srv.SendNotificationToClient(srv.WithContext(context.Background(), l.key.sess),
 			mcp.MethodNotificationResourcesListChanged, nil)
+		if sendErr == nil {
+			delete(reg.retry, l.key.sess)
+		}
 	}
 	reg.mu.Unlock()
 	if !registered {
@@ -491,10 +497,9 @@ func (p *MCPProxyServer) evaluateResourceListener(l *resourceListener, frameQueu
 			p.logger.Debug("resources/list_changed not delivered; retrying",
 				zap.String("session_id", l.key.sess.SessionID()), zap.Error(sendErr))
 		}
-		p.armResourceNotifyRetry(l)
+		p.armResourceNotifyRetry(l.key.sess)
 		return false
 	}
-	l.retries = 0
 	commit()
 	return true
 }
@@ -506,23 +511,54 @@ var resourceNotifyRetryDelay = time.Second
 
 const maxResourceNotifyRetries = 30
 
-// armResourceNotifyRetry schedules one more evaluation of l (one at a time;
-// the caller holds l.mu). It stops at shutdown and after the bound.
-func (p *MCPProxyServer) armResourceNotifyRetry(l *resourceListener) {
-	if l.retryArmed || l.retries >= maxResourceNotifyRetries {
+// armResourceNotifyRetry schedules one more evaluation of the listeners of
+// sess, as one pass (at most one frame for the session, like a rebuild's
+// pass): one retry at a time per session, at most maxResourceNotifyRetries
+// in a row, none after shutdown. Callers may hold a listener's mu.
+func (p *MCPProxyServer) armResourceNotifyRetry(sess mcpserver.ClientSession) {
+	reg := &p.resourceListeners
+	reg.mu.Lock()
+	if reg.retryArmed[sess] || reg.retry[sess] >= maxResourceNotifyRetries {
+		reg.mu.Unlock()
 		return
 	}
-	l.retryArmed = true
-	l.retries++
+	if reg.retry == nil {
+		reg.retry = map[mcpserver.ClientSession]int{}
+		reg.retryArmed = map[mcpserver.ClientSession]bool{}
+	}
+	reg.retryArmed[sess] = true
+	reg.retry[sess]++
+	reg.mu.Unlock()
 	time.AfterFunc(resourceNotifyRetryDelay, func() {
-		l.mu.Lock()
-		l.retryArmed = false
-		l.mu.Unlock()
+		reg.mu.Lock()
+		if _, live := reg.live[sess]; !live {
+			reg.mu.Unlock()
+			return
+		}
+		reg.retryArmed[sess] = false
+		var ls []*resourceListener
+		for k, l := range reg.m {
+			if k.sess == sess {
+				ls = append(ls, l)
+			}
+		}
+		reg.mu.Unlock()
 		p.resourceAgg.flightMu.Lock()
 		closed := p.resourceAgg.closed
 		p.resourceAgg.flightMu.Unlock()
-		if !closed {
-			p.evaluateResourceListener(l, false)
+		if closed {
+			return
+		}
+		told := false
+		for _, l := range ls {
+			if p.evaluateResourceListener(l, told) {
+				told = true
+			}
+		}
+		if told {
+			reg.mu.Lock()
+			delete(reg.retry, sess)
+			reg.mu.Unlock()
 		}
 	})
 }

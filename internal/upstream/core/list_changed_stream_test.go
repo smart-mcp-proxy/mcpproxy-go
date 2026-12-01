@@ -171,6 +171,9 @@ func (u *listenUpstream) serveGet(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case m := <-ch:
+			if m == "" { // end this stream (the client re-opens it)
+				return
+			}
 			_, _ = fmt.Fprintf(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":%q}\n\n", m)
 			w.(http.Flusher).Flush()
 		}

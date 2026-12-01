@@ -472,3 +472,42 @@ func TestResources_FullChannelIsRetried(t *testing.T) {
 		t.Fatal("the change was not delivered once the channel drained")
 	}
 }
+
+// Two listeners of one session whose frame could not be queued are retried as
+// one: still one frame for the rebuild.
+func TestResources_RetryIsOnePerSession(t *testing.T) {
+	old := resourceNotifyRetryDelay
+	resourceNotifyRetryDelay = 50 * time.Millisecond
+	t.Cleanup(func() { resourceNotifyRetryDelay = old })
+	env := newResourceTestEnv(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{{Name: "p1", Servers: []string{"alpha"}}, {Name: "p2", Servers: []string{"alpha"}}}
+	}, "alpha")
+	srv := env.proxy.server
+	sess := &notifyingSession{id: "full-2", ch: make(chan mcp.JSONRPCNotification, 1)}
+	require.NoError(t, srv.RegisterSession(adminCtx(), sess))
+	t.Cleanup(func() { srv.UnregisterSession(context.Background(), "full-2") })
+	ctx := srv.WithContext(adminCtx(), sess)
+	resInitialize(t, srv, ctx)
+	for _, name := range []string{"p1", "p2"} {
+		rctx := profile.WithProfileScope(ctx, profile.NewProfileScope(name, []string{"alpha"}))
+		listedURIs(t, resRPC(t, srv, rctx, "resources/list", `{}`))
+	}
+	sess.ch <- mcp.JSONRPCNotification{Notification: mcp.Notification{Method: "filler"}}
+	addFixtureResource(env, "alpha", "file:///retry-2.md")
+	env.proxy.RefreshResources()
+	<-sess.ch
+	n := 0
+	deadline := time.After(1 * time.Second)
+loop:
+	for {
+		select {
+		case got := <-sess.ch:
+			if got.Method == mcp.MethodNotificationResourcesListChanged {
+				n++
+			}
+		case <-deadline:
+			break loop
+		}
+	}
+	assert.Equal(t, 1, n)
+}
