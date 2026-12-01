@@ -38,7 +38,7 @@ Each decision gives the recommendation first, then the alternatives that were we
 
 ### A. Where the "sleeping" fact lives: a new connection state
 
-**Recommendation**: a new `types.StateSleeping`, reached only from `Ready` through a requested stop, and left only through `Connecting` (wake) or a requested disable/remove. `ShouldAutoReconnect` returns false for it. This one change stops the supervisor reconcile, `ConnectAll`, the health loop and the generic retry code from touching the server, because they already consult that function or the state.
+**Recommendation**: a new `types.StateSleeping`, reached only from `Ready`, set as a reservation before the process is stopped (decision F), never through `Disconnected`, and left only through `Connecting` (wake), `Error` (failed stop, decision P), or a requested disable/remove. `ShouldAutoReconnect` returns false for it. This one change stops the supervisor reconcile, `ConnectAll`, the health loop and the generic retry code from touching the server, because they already consult that function or the state.
 
 Alternatives:
 - A boolean flag on the managed client next to `userLoggedOut`. Every reconnector already checks `userLoggedOut`, so this would work too. But the state string feeds health, StateView, SSE, the tray and the CLI, and a flag would have to be threaded through each of them separately. Rejected.
@@ -64,52 +64,73 @@ Alternatives:
 
 ### D. How a sleeping server looks
 
-**Recommendation**: health `healthy` / `sleeping` / `usable: true` / no action. `connected: false` stays truthful. A new `sleep` object gives the details. No attention item. (FR-023, FR-024.)
+**Recommendation**: health `healthy` / `sleeping` / `usable: true` / no action. `connected: false` stays truthful. A new `sleep` object gives the details. No attention item. (FR-025, FR-026.)
 
 Alternatives:
 - `level: degraded`. That reads as "something is a bit wrong", and sleeping is the intended state. Rejected.
 - Report `connected: true` while sleeping, so that older clients see no change. Rejected: it is false, and `connected` drives the Web UI and tray fallbacks that decide whether a call can go through right now.
 - A health action `wake`. Restart already wakes a sleeping server, and a new action enum value ripples into the TS and Swift mirrors and the tray priority table for little gain. Rejected for now. The Web UI may label the Restart button "Start now" while the server sleeps.
 
-### E. The wake path: a new step in the server layer, not `reconnect_on_use`
+### E. The wake path: a front-door step, then run the request again through current registrations
 
-**Recommendation**: a `Runtime.WakeServer(ctx, name, reason)` entry point. It is called by every dispatch route at the point where it would otherwise refuse "not connected" (`mcp.go:3690`, `:4338`; `mcp_routing.go:833`; the `code_execution` bridge before `CallToolOnEpoch`; `manager_prompts.go:223`; `manager_resources.go:321`). After it returns, the route **restarts its gate** for the same request: identity resolution, approval, tier and permission. Then it dispatches pinned to the new connection epoch. The restart happens once per request. A request that finds the server not connected after a successful wake, because it slept again in between, gets the plain not-connected error. It does not loop.
+**Recommendation**: a `Runtime.WakeServer(ctx, name, reason)` entry point, called at the **front door** of every route. That is after the caller is authenticated and its reach to the server is checked, and before anything that reads the server's live tool list (identity resolution, `toolIdentity.Unresolved`, the sandbox's `ToolGateFunc`, the resources scope check `resourceServerLive`, prompt handler lookup). The wake sites:
+
+| Route | Wake site | Re-run after wake |
+|-------|-----------|-------------------|
+| `call_tool_read/write/destructive` | `handleCallToolVariant`, right after the server name is parsed and reach is checked (before `mcp.go:3491`) | The whole handler from the top, dispatch pinned (`dispatchOnEpoch`) |
+| legacy `call_tool` | `handleCallTool`, same place | Same. The woken request uses `CallToolOnEpoch` instead of the unpinned `Manager.CallTool` at `mcp.go:4372` |
+| direct mode, `/mcp/all`, `/mcp/s/<server>` | a wrapper around the registered handler (`makeDirectModeHandler`, `mcp_routing.go:595`; shared by `mcp_single_server.go:319`) | Looks up the **current** handler for the name in the republished catalog and calls it. Never the closure captured before the wake. A name no longer present gets "not offered" |
+| `code_execution` sub-call | the bridge, before `ToolGateFunc` (`mcp_code_execution.go:305`) | `ToolGateFunc` (persisted gate plus profile policy) is evaluated again for the pair. The bridge dispatches on that gate (`CallToolWithGate`). The sandbox's earlier decision is not reused |
+| `prompts/get` | a wrapper around the registered prompt handler | The current prompt registration is looked up again, then its handler runs (scope check, approval filter, pinned get) |
+| `resources/read` | before the scope and stamp checks (`mcp_resources_scope.go:87`, `mcp_resources.go:624`) | The read path runs again against the rebuilt resource catalog and its new stamp |
+
+A name that is not in the caller's view of the stored listing does not wake the server. Each request is re-run once. A re-run that finds the server not live gets the plain not-connected answer.
 
 `WakeServer`:
-1. Takes the per-server wake lock (single flight). Joiners wait on the same result.
-2. Waits for any in-progress stop to finish.
-3. Calls `Connect` through the normal path. That is the same timeouts, Docker floor and diagnostics as a restart.
-4. Waits for the discovery of the new connection epoch to be applied to the approvals (`applyInventoryGuarded` done for that epoch). That is the same completion signal the supervisor's `MarkServersToolsDiscovered` stamps.
-5. Writes the `server_woke` row and emits `servers.changed`.
+1. Joins or starts the per-server wake flight (single flight).
+2. Waits for any stop in progress to finish.
+3. Connects through the normal connect path, with the same timeouts, Docker floor and diagnostics as a restart.
+4. Runs the tool discovery for the new connection itself, as an **authoritative** pass: an empty result clears the old list (the path `MarkServersToolsDiscovered` uses for "discovered, nothing served"). It does not wait on the best-effort connect event (`supervisor.go:1724-1733`), so a dropped event cannot stall the wake.
+5. Waits until the inventory is applied to the approvals for that client and epoch, and the direct-mode, prompt and resource catalogs are republished for that epoch (decision O).
+6. Writes the `server_woke` row and emits `servers.changed`.
 
 Alternatives:
+- Wake at the "not connected" refusal (`mcp.go:3690`, `:4338`). This is too late. Identity resolution runs earlier and refuses a connected-but-undiscovered server. The sandbox and the resources scope check reject earlier still. And re-running only the remaining gate would reuse annotations and schemas captured before the wake. Rejected (review round 1).
 - Turn on `reconnect_on_use` for sleeping servers and route all calls through `Manager.CallTool`. It covers only direct mode today, it dispatches before discovery (spec fact 5), and pinned calls refuse it by design. Rejected.
 - Wake inside `managed.Client.CallTool`. The managed client cannot re-run the server-layer gate (approvals, tiers), so a changed tool could be dispatched. Rejected.
 
 ### F. Concurrency
 
-**Recommendation**: three pieces, all per server, on the managed client.
+**Recommendation**: four pieces, all per server, on the managed client.
 
-- **Admission counter** (`activeRequests`). Incremented before the route checks connection state, decremented when the request ends; at that point it also stamps `lastActivityAt`. The existing in-flight tool-call counter counts only tool calls, so it becomes one input to this counter rather than being replaced.
-- **Lifecycle lock**. Held by the sleep check while it re-checks `activeRequests == 0` and calls `Disconnect`. Held by `WakeServer` while it connects.
-- **Wake result**. A `wakeFlight` struct holding a done channel and an error, shared by joiners.
+- **Admission counter** (`activeRequests`). Incremented at the front door, before the wake check. Decremented when the request ends, at which point it also stamps `lastActivityAt`. The existing in-flight tool-call counter counts only tool calls, so it becomes one input to this counter rather than being replaced.
+- **Lifecycle lock**. Held by the sleep check while it re-checks `activeRequests == 0`, moves the state `Ready → Sleeping` (the reservation), and stops the process. Held by `WakeServer` while it connects. Held by every automatic dial and client replacement while it checks the state and acts: `ConnectAll`'s dial, the supervisor's `ActionConnect`/`ActionReconnect` execution, and Docker recovery's replace-and-start (`manager.go:2692-2770`, `manager_generation.go:623-651`). A decision made before the reservation therefore finds `Sleeping` at the point it would act, and stands down.
+- **Wake flight**. A `wakeFlight` struct holding a done channel, an error and the epoch it opened, shared by joiners. While a flight exists, the server reads as waking to every front door, even after the transport reports `Ready`, until decision O's publication is done.
+- **Failure memo**. After a failed wake, the flight's error is kept until the backoff (`RetryAfter`) passes. Every on-demand path returns it without dialing: front doors, `reconnect_on_use` in `Manager.callTool` and `tryReconnectOnUse` (both route through `WakeServer` for a server with sleep on), and the scanner's `EnsureConnected`.
 
-A request that is admitted during a stop waits for the lock, finds `Sleeping`, and wakes. A sleep check that loses the race finds `activeRequests > 0` and skips the round. Fifty callers produce one `Connect` (SC-003). A caller's context bounds only its own wait. The wake runs on a context derived from the runtime, bounded by the decision K limit.
+How the races resolve:
+- A request admitted during a stop waits for the lock, finds `Sleeping`, and wakes.
+- A sleep check that loses the race finds `activeRequests > 0` and skips the round.
+- Fifty callers produce one `Connect` (SC-003).
+- A caller's context bounds only its own wait. The wake runs on a context derived from the runtime, bounded by the decision K limit.
+- A flight that fails after the handshake closes the connection it opened (only its own epoch, checked against the client instance) before publishing the error and the `error` state.
 
 Alternatives:
 - One global sleep/wake mutex. It would serialise unrelated servers, so a slow Docker wake would block every other wake. Rejected.
+- Use `Disconnect` unchanged and then set `Sleeping`. That publishes the retryable `Disconnected` state in between, and any reconnector that looks in that window redials. Rejected (review round 1).
 
 ### G. Background work must not wake a sleeping server
 
-**Recommendation**: each of these checks `Sleeping` and skips the server:
-- supervisor reconcile (via `ShouldAutoReconnect`);
+**Recommendation**: each of these checks `Sleeping` under the lifecycle lock at the point it would dial (decision F), not only when it plans:
+- supervisor reconcile (also through `ShouldAutoReconnect`);
 - `ConnectAll`;
 - the managed health loop;
 - the periodic discovery sweep (it already skips non-connected servers);
 - skills, prompts and resources refreshes (they already skip non-connected servers; listings use stored lists instead, decision I);
 - informational and auto-baseline scans (they skip, or use `StartScanFromCachedContracts`, which never connects);
 - network recovery (only network failures; unaffected);
-- Docker recovery `ForceReconnectAll` (must skip `Sleeping`).
+- Docker recovery `ForceReconnectAll` (must skip `Sleeping`);
+- the OAuth refresh fallback `ForceReconnect` (no stdio server uses OAuth today; the check keeps it safe if that changes).
 
 Explicit person-driven actions do wake: restart, a scan started by a person, a quarantine inspection.
 
@@ -123,11 +144,13 @@ Alternatives:
 Alternatives:
 - Start eligible servers asleep from a persisted tool list ("lazy start", as in Hermes `lazy`). It saves the start-up memory spike, but it needs a persisted list, a staleness rule, and a first-wake rug-pull path with no in-process baseline. Out of scope. This is listed as an owner decision.
 
-### I. Listings while asleep
+### I. Listings and counts while asleep
 
-**Recommendation**: keep what is already held.
-- **Tools**: the Bleve index and the supervisor's retained `Tools` already survive a disconnect. Direct mode's catalog builder (`buildDirectModeTools` → `DiscoverToolsWithFailures`) gains a "use the retained list for `Sleeping` servers" branch.
-- **Prompts and resources**: the aggregated builders keep each server's last successful list in memory and reuse it while the server is `Sleeping`.
+**Recommendation**: a sleeping server is "live" for every listing, count and eligibility check. Each one reads the last list published before it slept:
+- **Tools**: the Bleve index and the supervisor's retained `Tools` already survive a disconnect. Direct mode's catalog builder (`buildDirectModeTools` → `DiscoverToolsWithFailures`) and `GetTotalToolCount` (`manager.go:2333-2358`) gain a "use the retained list for `Sleeping` servers" branch.
+- **Advertising**: upstream-name advertising (`mcp_agent_access.go:186-204`, `:416-443`) treats a sleeping server as reachable, so `server_slept` does not change the reachable-server key.
+- **Prompts and resources**: the aggregated builders keep each server's last published list and stamp in memory and reuse them while the server is `Sleeping`. `resourceServerLive` / `ServerOffersResources` answer from that stored state.
+- **No churn**: a `servers.changed` event with reason `server_slept` must not republish unchanged registrations or send `list_changed`. Each rebuild compares with what it last published, as the prompts and resources builders already do for their own lists. The tests assert notification counts.
 - **Skills**: already served from the stored approved copy.
 
 Alternatives:
@@ -135,17 +158,21 @@ Alternatives:
 
 ### J. Rug-pull and approvals on wake
 
-**Recommendation**: nothing special is needed beyond the order in decision E. A wake is a reconnect, so the full discovery, the hash comparison and the Spec 120 structural gate run before the request is re-gated. Held or removed tools are refused with today's answers.
+**Recommendation**: the order in decisions E and O is the protection. The full authoritative discovery, the hash comparison and the Spec 120 structural gate are applied and published before any waiting request is run again. Held, changed and removed tools are refused with today's answers. A wake gives exactly the verdict an ordinary reconnect would give. In `scan` trust mode, that means a clean description-only change can be auto-approved there too, as today.
 
-One regression test goes beyond a plain reconnect test: "changed while asleep, then called". That call is the first thing to touch the server after it changed, so the test checks that the call itself is the trigger and that the tool still gets held.
+The tests:
+- "Changed while asleep, then called" with a **structurally held** change (a new required parameter, `GATE-SCHEMA-SHAPE`). The call is refused with zero upstream calls under `manual`, `scan` and the default trust mode.
+- A clean description-only change gets the same verdict on wake as on an ordinary reconnect, in each trust mode.
+- The last tool is removed while asleep. The call gets "not offered", not "retry".
+- A tier change (read → write) that the trust mode auto-approves. A read-only agent token calling it after the wake is refused on `/mcp/all` and on `/mcp/s/<server>`.
 
 ### K. Wake timeout and what the agent sees
 
 **Recommendation**:
-- The wake limit is the server's resolved connect timeout (`init_timeout`, default 30 s, with the existing 3-minute floor for Docker), plus up to 30 s for the first discovery.
+- The wake limit is the server's resolved connect timeout (`init_timeout`, default 30 s, with the existing 3-minute floor for Docker), plus up to 30 s for discovery and publication.
 - Each caller also waits no longer than its own request deadline.
-- A failure gives the FR-020 text and moves the server to `error`, with today's backoff.
-- A progress notification is sent after 2 s when the caller sent a progress token (FR-022, PR-3).
+- A failure gives the FR-022 text and moves the server to `error`, with today's backoff.
+- A progress notification is sent after 2 s when the caller sent a progress token (FR-024, PR-3).
 
 Alternatives:
 - A separate `idle_wake_timeout` setting. It adds a knob before there is evidence it is needed. Rejected for now.
@@ -153,7 +180,11 @@ Alternatives:
 
 ### L. Config change while asleep
 
-**Recommendation**: a change that `config/connection_equivalent.go` treats as needing a redial wakes the server once (`reason: config_change`), so that its listings reflect the new command. Any other change leaves it asleep. Setting the effective timeout to `0s` wakes it.
+**Recommendation**, in order of precedence:
+1. Disable, removal or quarantine wins. The server stays stopped and takes that state, whatever else the same commit changed.
+2. Otherwise, a change that `config/connection_equivalent.go` says needs a redial (command, args, env, isolation and so on) is handled by the supervisor's existing `ActionReconnect`, which is its single owner. For a `Sleeping` server that action connects the replacement through `WakeServer` with reason `config_change`, so the listings reflect the new command. The server sleeps again after its timeout.
+3. Otherwise, if the effective timeout became `0s`, the supervisor wakes it (reason `config_change`).
+4. Anything else leaves it asleep.
 
 Alternatives:
 - Keep it asleep and apply the change at the next wake. The listings would keep showing the old command's tools until a call arrived, and that call would see them change under it. Rejected.
@@ -161,9 +192,9 @@ Alternatives:
 ### M. Activity rows and telemetry
 
 **Recommendation**:
-- Activity rows: the three `upstream_event` kinds of FR-028, plus the tool-call row fields of FR-029.
+- Activity rows: the three `upstream_event` kinds of FR-030, plus the tool-call row fields of FR-031.
 - A sleep is a requested disconnect, which today writes no row (`upstream_events.go:136`). The sleep path therefore writes its row explicitly instead of through `transitionEvent`.
-- Telemetry schema 18, as in FR-030.
+- Telemetry schema 18, as in FR-032.
 
 Alternatives:
 - No rows. The reporter explicitly asks to "log every sleep and wake". Rejected.
@@ -176,6 +207,24 @@ Alternatives:
 Alternatives:
 - `idle_timeout_minutes` (integer, as in the issue and mcp-hub). It is inconsistent with the other duration fields here. Rejected.
 - `sleep_after`. Shorter, but less searchable. This is listed as an owner decision.
+
+### O. When a wake is complete
+
+**Recommendation**: a wake completes when the new connection's results are **published**, not when the transport is up. That means:
+- the authoritative tool inventory has been applied to the approvals for that exact client instance and epoch, with the StateView stamped (`ToolsDiscovered`, `DiscoveryEpoch`);
+- the direct-mode catalog (if direct mode is in use), the prompt registrations, and the resource catalog (if resources are on) have been rebuilt from that epoch.
+
+Each catalog rebuild reports the epoch it was built from, so the flight can wait for "built from epoch ≥ mine".
+
+Alternatives:
+- Complete on `Ready`. Requests would then race identity resolution (connected but not discovered → "retry"), and prompt and resource handlers registered before the wake could forward a get or read that the fresh scan would withhold. Rejected (review round 1).
+
+### P. A sleep needs a confirmed stop
+
+**Recommendation**: the sleep path calls a teardown variant that reports the stop's outcome. That is either "process (or container) confirmed gone" or a failure. Today's `DisconnectWithContext` logs a failed Docker kill and still returns success (`connection_lifecycle.go:426-459`), so it needs a variant that reports the outcome. A confirmed stop publishes `Sleeping` and writes the `server_slept` row. A failed or unknown stop publishes `error` with the teardown's diagnostic code (`MCPX_DOCKER_DAEMON_DOWN` and so on) and keeps the container identity that Docker recovery needs. Recovery stays in charge, and nothing reads as calm while a process may still be alive.
+
+Alternatives:
+- Trust `Disconnect`'s return. A container can stay alive while the server reads "Sleeping" and is excluded from Docker recovery. Rejected (review round 1).
 
 ## Project Structure
 
@@ -213,10 +262,13 @@ docs/features/idle-sleep.md          # NEW
 - **Unit (types)**: `ShouldAutoReconnect(Sleeping) == false`, and the transitions are valid.
 - **Unit (health)**: `sleeping` produces healthy / usable / no action. Quarantined and disabled take precedence.
 - **Runtime**: a fixture stdio server with a 1-minute timeout (clock injected) sleeps, and a fake supervisor tick does not reconnect it. Docker recovery skips it. Informational scan skips it.
-- **Server (every route)**: a sleeping fixture plus a call through `call_tool_read`, `call_tool`, direct mode, `code_execution`, `prompts/get` and `resources/read` returns a result and writes one `server_woke` row.
-- **Rug-pull**: the fixture changes `t`'s description while asleep. The call to `t` is refused as held, with 0 upstream `t` calls, under `manual`, `scan` and the default trust modes.
-- **Concurrency**: 50 goroutines call a sleeping server. Exactly one process start (fixture counts its starts) and all succeed.
-- **Wake failure**: the fixture command is removed while asleep. Every waiter gets the FR-020 error, the state is `error` with the backoff set, and an immediate second call gets the error without a start.
+- **Rug-pull**: the four cases of decision J.
+- **Concurrency**: 50 goroutines call a sleeping server. Exactly one process start (the fixture counts its starts) and all succeed. Callers arrive during the dial, and again after `Ready` but before publication. One waiter's deadline expires while the others succeed.
+- **Paused background actions**: a `ConnectAll` dial, a supervisor `ActionConnect` and a Docker-recovery replacement are each paused (test hook) after deciding and before acting. The server sleeps, the action resumes, and it stands down.
+- **Wake failure**: (a) the fixture command is removed while asleep; (b) the handshake succeeds but discovery fails, with `reconnect_on_use: true`. Every waiter gets the FR-022 error, the opened connection is closed, the state is `error` with the backoff set, and a direct-mode call and a `prompts/get` during the backoff get the error without a start. (c) A config replacement during the failing wake does not let the failed flight touch the new client.
+- **Confirmed stop**: the Docker daemon is unavailable at sleep time (fake runner). The state is `error` with `MCPX_DOCKER_DAEMON_DOWN`, not `Sleeping`.
+- **No churn**: across a sleep, the `tools/list` answer, the tool count, the prompts and resources lists and the advertised servers are byte-identical, and no `list_changed` is sent.
+- **Front door per route**: a sleeping fixture answers through `call_tool_read`, `call_tool`, direct mode on `/mcp/all` and `/mcp/s/<server>`, a `code_execution` single call and batch, `prompts/get`, and `resources/read` for an exact resource and a template. One `server_woke` row per wake. A resource withheld by the fresh scan after the wake is refused.
 - **Default off**: existing golden payloads change only by the `sleep` field (SC-005).
 - **E2E**: `scripts/test-api-e2e.sh` gains one sleep/wake round trip on the stdio fixture.
 - **Web UI**: sweep screenshot of a sleeping server (PR-2).
