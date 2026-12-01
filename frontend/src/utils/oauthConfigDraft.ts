@@ -4,7 +4,8 @@ import type { ServerOAuthConfig } from '@/types/api'
 // user types; scopes are space separated and extra parameters are one
 // `name=value` per line, as an operator would write them. A parameter value
 // with a line break, edge spaces or a leading quote is shown as a JSON string
-// (`claims="{\n  ...}"`), so every value can be read and typed back exactly.
+// (`claims="{\n  ...}"`), and so is a name that has `=` or edge spaces, so
+// every parameter can be read and typed back exactly.
 export interface OAuthDraft {
   client_id: string
   client_secret: string
@@ -54,6 +55,33 @@ function quoteParam(v: string): string {
   return /[\r\n]/.test(v) || v !== v.trim() || v.startsWith('"') ? JSON.stringify(v) : v
 }
 
+function quoteName(k: string): string {
+  return !k || k.includes('=') ? JSON.stringify(k) : quoteParam(k)
+}
+
+// parseParamLine reads one trimmed `name=value` line, where the name may be a
+// JSON string. It returns undefined for a line it cannot read.
+function parseParamLine(line: string): [string, string] | undefined {
+  const quoted = /^"(?:[^"\\]|\\.)*"/.exec(line)
+  let name: string
+  let rest: string
+  if (quoted) {
+    try {
+      name = JSON.parse(quoted[0])
+    } catch {
+      return undefined
+    }
+    rest = line.slice(quoted[0].length).trimStart()
+  } else {
+    const eq = line.indexOf('=')
+    name = eq > 0 ? line.slice(0, eq).trim() : ''
+    if (!name) return undefined
+    rest = line.slice(eq)
+  }
+  if (!rest.startsWith('=')) return undefined
+  return [name, unquoteParam(rest.slice(1).trim())]
+}
+
 function unquoteParam(v: string): string {
   if (!v.startsWith('"')) return v
   try {
@@ -72,7 +100,7 @@ export function draftFromOAuth(o?: ServerOAuthConfig): OAuthDraft {
     redirect_uri: o?.redirect_uri ?? '',
     callback_base_url: o?.callback_base_url ?? '',
     extra_params: Object.entries(o?.extra_params ?? {})
-      .map(([k, v]) => `${k}=${quoteParam(v)}`)
+      .map(([k, v]) => `${quoteName(k)}=${quoteParam(v)}`)
       .join('\n'),
     authorization_endpoint: o?.authorization_endpoint ?? '',
     token_endpoint: o?.token_endpoint ?? '',
@@ -108,15 +136,19 @@ export function buildOAuthBlock(
   if (d.extra_params === read.extra_params) {
     if (base?.extra_params && Object.keys(base.extra_params).length) block.extra_params = base.extra_params
   } else {
-    const params: Record<string, string> = {}
+    // No prototype, so a parameter named __proto__ is kept like any other.
+    const params: Record<string, string> = Object.create(null)
     const lines = d.extra_params.split('\n')
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim()
       if (!line) continue
-      const eq = line.indexOf('=')
-      const key = eq > 0 ? line.slice(0, eq).trim() : ''
-      if (!key) return { error: `Extra parameter line ${i + 1}: write it as name=value` }
-      params[key] = unquoteParam(line.slice(eq + 1).trim())
+      const param = parseParamLine(line)
+      if (!param) {
+        return {
+          error: `Extra parameter line ${i + 1}: write it as name=value, and a name with = or edge spaces as a JSON string`,
+        }
+      }
+      params[param[0]] = param[1]
     }
     if (Object.keys(params).length) block.extra_params = params
   }

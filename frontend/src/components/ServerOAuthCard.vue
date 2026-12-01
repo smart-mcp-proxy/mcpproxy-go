@@ -47,7 +47,7 @@
         </label>
         <label class="form-control w-full max-w-xl">
           <span class="label-text text-base-content/60 mb-1">Extra parameters, one name=value per line</span>
-          <span class="text-base-content/50 text-xs mb-1">Write a value with line breaks or edge spaces as a JSON string: <code>claims="{\n  ...}"</code></span>
+          <span class="text-base-content/50 text-xs mb-1">Write a value with line breaks or edge spaces, or a name with <code>=</code> or edge spaces, as a JSON string: <code>claims="{\n  ...}"</code></span>
           <textarea
             v-model="draft.extra_params"
             class="textarea textarea-bordered textarea-sm font-mono w-full leading-snug"

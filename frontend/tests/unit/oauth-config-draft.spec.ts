@@ -64,6 +64,17 @@ describe('oauthConfigDraft', () => {
     expect(buildOAuthBlock(base, odd).block?.extra_params).toEqual({ q: '"half' })
   })
 
+  it('round-trips parameter names with =, edge spaces or __proto__', () => {
+    const base = { extra_params: { 'custom=name': 'v', ' api_key ': '••••ab (8 chars)', '': 'e' } }
+    const d = draftFromOAuth(base)
+    expect(d.extra_params).toBe('"custom=name"=v\n" api_key "=••••ab (8 chars)\n""=e')
+    const edited = { ...d, extra_params: d.extra_params + '\n__proto__=x' }
+    const params = buildOAuthBlock(base, edited).block?.extra_params ?? {}
+    expect(Object.hasOwn(params, '__proto__')).toBe(true)
+    expect(JSON.parse(JSON.stringify(params))).toEqual({ ...base.extra_params, ['__proto__']: 'x' })
+    expect(buildOAuthBlock(base, { ...d, extra_params: '"a" x=1' }).error).toMatch(/line 1/)
+  })
+
   it('asks for the secret again when an endpoint moves to another host', () => {
     const withToken = { ...stored, token_endpoint: 'https://auth.example.com/token' }
     const moved = { ...draftFromOAuth(withToken), token_endpoint: 'https://other.example/token' }
