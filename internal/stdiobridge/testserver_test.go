@@ -80,7 +80,7 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 	f.mcp = server.NewMCPServer("fixture", "1.0.0",
 		server.WithToolCapabilities(true),
 		server.WithHooks(hooks),
-		server.WithLegacyServerInitiatedRequests(),
+		server.WithLegacyServerInitiatedRequests(), //nolint:staticcheck // the core serves the session era, where server requests exist
 	)
 	f.mcp.AddTool(mcp.NewTool("echo", mcp.WithString("text")), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return mcp.NewToolResultText(req.GetString("text", "")), nil
@@ -97,7 +97,7 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 		return mcp.NewToolResultText("slow done"), nil
 	})
 	f.mcp.AddTool(mcp.NewTool("sample"), func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		res, err := f.mcp.RequestSampling(ctx, mcp.CreateMessageRequest{CreateMessageParams: mcp.CreateMessageParams{
+		res, err := f.mcp.RequestSampling(ctx, mcp.CreateMessageRequest{CreateMessageParams: mcp.CreateMessageParams{ //nolint:staticcheck // exercises a server→client request
 			Messages:  []mcp.SamplingMessage{{Role: mcp.RoleUser, Content: mcp.NewTextContent("hi")}},
 			MaxTokens: 5,
 		}})

@@ -82,20 +82,13 @@ type exchange struct {
 	mu      sync.Mutex
 	written bool
 	conn    net.Conn
-	fenced  bool
+	fenced  bool // reserved for generation cutover (re-open, FR-009)
 }
 
 func (e *exchange) possiblyWritten() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.written
-}
-
-// fence makes every later write of the exchange fail without a byte.
-func (e *exchange) fence() {
-	e.mu.Lock()
-	e.fenced = true
-	e.mu.Unlock()
 }
 
 type exchangeKey struct{}

@@ -397,16 +397,16 @@ func valueKind(v []byte) byte {
 	if len(v) == 0 {
 		return 0
 	}
-	switch c := v[0]; {
-	case c == '{':
+	switch v[0] {
+	case '{':
 		return 'o'
-	case c == '[':
+	case '[':
 		return 'a'
-	case c == '"':
+	case '"':
 		return 's'
-	case c == 't' || c == 'f':
+	case 't', 'f':
 		return 'b'
-	case c == 'n':
+	case 'n':
 		return 'z'
 	default:
 		return 'n'
