@@ -869,13 +869,13 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 					errMsg = reviewNotRecordedMessage(serverName)
 				}
 				auditNoteErrorClass(ctx, audit.ErrorClassUpstreamUnavailable)
-				p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", errMsg, runtime.MeasuredDuration(callDuration), enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
+				p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", errMsg, dispatchedDuration(dispatchCtx, callDuration, err), enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
 				p.emitActivityCompanionDecision(ctx, serverName, toolName, sessionID, requestID, "blocked", errMsg, telemetry.BlockReasonToolNotCallable)
 				return mcp.NewToolResultError(errMsg), nil
 			}
 			// Emit error activity
 			auditNoteError(ctx, err)
-			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", err.Error(), runtime.MeasuredDuration(callDuration), enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
+			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", err.Error(), dispatchedDuration(dispatchCtx, callDuration, err), enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
 			// Spec 085: the plain "Error calling <server>:<tool>: <err>" text
 			// carries the upstream message verbatim, so an explicit redacted
 			// policy renders an ELIGIBLE argument error through the same

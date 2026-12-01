@@ -1000,7 +1000,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 		u.storeToolCallInHistory(serverName, toolName, args, nil, err, startTime, duration, callInc)
 		auditNoteErrorClass(ctx, audit.ErrorClassUpstreamUnavailable)
 		callerr.NoteOutcome(ctx, callerr.UnavailableOutcome())
-		u.emitSubCallActivity(ctx, serverName, toolName, requestID, args, nil, err, startTime, duration)
+		u.emitSubCallActivity(ctx, serverName, toolName, requestID, args, nil, err, startTime, runtime.NotMeasured())
 		return nil, err
 	}
 
@@ -1108,7 +1108,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 		if u.proxy != nil {
 			u.proxy.auditToolCall(ctx, "error", "", "", duration.Milliseconds(), nil, nil)
 		}
-		u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, runtime.MeasuredDuration(duration), "")
+		u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, dispatchedDuration(dispatchCtx, duration, err), "")
 		return nil, refusal
 	}
 	if err == nil {
@@ -1145,7 +1145,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 	if err != nil {
 		auditNoteError(ctx, err)
 	}
-	u.emitSubCallActivity(ctx, serverName, toolName, requestID, args, recResult, err, startTime, duration)
+	u.emitSubCallActivity(ctx, serverName, toolName, requestID, args, recResult, err, startTime, dispatchedDuration(dispatchCtx, duration, err))
 
 	u.logger.Debug("upstream tool call completed",
 		zap.String("execution_id", u.executionID),
@@ -1228,7 +1228,7 @@ const subCallActivityResponseLimit = 8 * 1024
 // nothing — started events are never persisted anyway.
 //
 // ctx is the sub-call's context carrying its audit.Attempt (Spec 107).
-func (u *upstreamToolCaller) emitSubCallActivity(ctx context.Context, serverName, toolName, requestID string, args map[string]interface{}, result interface{}, callErr error, startTime time.Time, duration time.Duration) {
+func (u *upstreamToolCaller) emitSubCallActivity(ctx context.Context, serverName, toolName, requestID string, args map[string]interface{}, result interface{}, callErr error, startTime time.Time, duration runtime.ActivityDuration) {
 	// nil in the unit tests that drive the caller directly (see the field
 	// comment on upstreamToolCaller.proxy) — there is no runtime to emit into.
 	if u.proxy == nil {
@@ -1263,7 +1263,7 @@ func (u *upstreamToolCaller) emitSubCallActivity(ctx context.Context, serverName
 	requestBytes, responseBytes := subCallByteSizes(args, result)
 	u.proxy.emitActivityToolCallCompleted(ctx,
 		serverName, toolName, u.sessionID, requestID, string(storage.ActivitySourceInternal),
-		status, errMsg, runtime.MeasuredDuration(duration), args, responseText, truncated,
+		status, errMsg, duration, args, responseText, truncated,
 		"", nil, "", "", requestBytes, responseBytes, detectionText, nil, u.parentCallID)
 }
 

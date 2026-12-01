@@ -25,18 +25,26 @@ func storedDurationKeys(t *testing.T, emit func(rt *Runtime)) (record *storage.A
 	}
 	sub := rt.subscribeInternalEvents()
 	defer rt.UnsubscribeEvents(sub)
+	// The public channel is what the SSE door (/events) reads: the event after
+	// eventWithoutDetectorPayload, serialised as it is (masking only rewrites
+	// text). Its duration keys are what /events subscribers receive.
+	public := rt.SubscribeEvents()
+	defer rt.UnsubscribeEvents(public)
 
 	emit(rt)
 	event = map[string]any{}
 	select {
-	case evt := <-sub:
-		// The SSE door serialises this payload as it is (masking only rewrites
-		// text), so its duration keys are what /events subscribers receive.
+	case evt := <-public:
 		for _, k := range []string{"duration_ms", "duration_us"} {
 			if v, ok := evt.Payload[k]; ok {
 				event[k] = v
 			}
 		}
+	case <-time.After(time.Second):
+		t.Fatal("no public activity event published")
+	}
+	select {
+	case evt := <-sub:
 		svc.handleEvent(evt)
 	case <-time.After(time.Second):
 		t.Fatal("no activity event published")
