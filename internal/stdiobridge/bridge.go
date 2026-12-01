@@ -223,6 +223,11 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 		if err != nil {
 			cause = &ExitError{Code: 1, Line: msgTooLargeLine}
 		}
+		select {
+		case fatal := <-b.exitCh: // a fatal cause recorded before EOF wins
+			cause = fatal
+		default:
+		}
 	case cause = <-b.exitCh:
 	case <-b.w.failed:
 		cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
@@ -492,6 +497,14 @@ func (b *Bridge) terminateIfFirstInit() {
 }
 
 func (b *Bridge) clientNotification(m *message) {
+	if m.method == "notifications/initialized" {
+		b.mu.Lock()
+		later := b.phase == phaseNew || b.initializedIn
+		b.mu.Unlock()
+		if later {
+			return // only the first one is used (FR-009a)
+		}
+	}
 	if m.credFound {
 		b.o.Diag(msgWithheldLine)
 		if m.method == "notifications/initialized" {
@@ -560,11 +573,18 @@ func (b *Bridge) enqueueOrdinary(p *pending) {
 func (b *Bridge) dispatcher() {
 	slots := make(chan struct{}, maxInflightPOSTs)
 	for {
+		// A message stays queued (and charged to the held budget) until a
+		// POST slot is free.
+		select {
+		case slots <- struct{}{}:
+		case <-b.stopSend:
+			return
+		}
 		b.mu.Lock()
 		for !b.stopping() && !b.lost && (!b.gateOpen || len(b.queue) == 0) {
 			b.queueCond.Wait()
 		}
-		if b.stopping() || b.lost {
+		if b.stopping() || b.lost || !b.inflight.add() {
 			b.mu.Unlock()
 			return
 		}
@@ -572,36 +592,26 @@ func (b *Bridge) dispatcher() {
 		b.queue[0] = nil
 		b.queue = b.queue[1:]
 		b.queueBytes -= len(p.msg.raw)
-		skip := p.cancelled
-		b.mu.Unlock()
-		if skip {
-			continue
-		}
-		select {
-		case slots <- struct{}{}:
-		case <-b.stopSend:
-			return
-		}
-		b.mu.Lock()
-		if p.cancelled || b.stopping() || b.lost {
-			b.mu.Unlock()
-			<-slots
-			continue
-		}
-		if !b.inflight.add() {
-			b.mu.Unlock()
-			<-slots
-			return
-		}
 		p.sent = true
 		p.gen = b.gen
-		p.ex = &exchange{}
+		gen := b.gen
+		p.ex = &exchange{gate: b.genGate(gen)}
 		p.wrote = make(chan struct{})
 		b.mu.Unlock()
 		go func() {
 			defer func() { <-slots; b.inflight.Done() }()
 			b.sendOrdinary(p)
 		}()
+	}
+}
+
+// genGate returns a check, run right before an exchange's first byte, that
+// its generation is still current and nothing stopped the bridge.
+func (b *Bridge) genGate(gen uint64) func() bool {
+	return func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.gen == gen && !b.lost
 	}
 }
 
@@ -656,15 +666,17 @@ func (b *Bridge) clientCancel(m *message) {
 		b.mu.Unlock()
 		return
 	}
-	b.reserveID(key)
 	gen, ex, wrote := p.gen, p.ex, p.wrote
 	b.mu.Unlock()
 	// A request that has not written its first byte is fenced and dropped
-	// locally; no cancellation is sent. Otherwise the cancellation waits
-	// until the request body was written (FR-009).
+	// locally; no cancellation is sent and its id is not reserved. Otherwise
+	// the cancellation waits until the request body was written (FR-009).
 	if ex.fenceIfUnwritten() {
 		return
 	}
+	b.mu.Lock()
+	b.reserveID(key)
+	b.mu.Unlock()
 	if !b.inflight.add() {
 		return
 	}
@@ -842,12 +854,19 @@ func (b *Bridge) postControl(gen uint64, body []byte, live func() bool, q *seria
 			return
 		}
 		defer func() { <-b.ctlSem }()
-		if b.currentGen() != gen || (live != nil && !live()) {
+		if b.stopping() {
 			return
 		}
-		res := b.exchange(gen, body, "", false, nil)
-		if res.endsGen && res.status != 0 {
-			b.sessionLost(res.gone)
+		gate := b.genGate(gen)
+		check := func() bool { return gate() && (live == nil || live()) }
+		if !check() {
+			return
+		}
+		// The liveness of the mapping or request is checked again right
+		// before the first byte is written.
+		res := b.exchange(gen, body, "", false, &pending{ex: &exchange{gate: check}})
+		if res.gone {
+			b.sessionLost(true)
 		}
 		if res.kind != resAccepted {
 			b.log.Debug("control frame not accepted", zap.Int("status", res.status))
@@ -1029,7 +1048,11 @@ func (b *Bridge) exchange(gen uint64, body []byte, matchKey string, isRequest bo
 	ctx := withExchange(b.reqCtx, ex)
 	if p != nil {
 		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-			WroteRequest: func(httptrace.WroteRequestInfo) { p.closeWrote() },
+			WroteRequest: func(info httptrace.WroteRequestInfo) {
+				if info.Err == nil {
+					p.closeWrote()
+				}
+			},
 		})
 	}
 	req, err := t.newRequest(ctx, http.MethodPost, body, sh, b.userAgent)
@@ -1358,7 +1381,7 @@ func (b *Bridge) notRunning() {
 		line = msgNotRunningFixed
 	}
 	if b.o.NotRunningHint != "" {
-		b.o.Diag("mcpproxy stdio: " + b.o.NotRunningHint)
+		line += " " + b.o.NotRunningHint
 	}
 	b.terminate(&ExitError{Code: 1, Line: line})
 }
@@ -1448,6 +1471,9 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		}
 	}
 	stopTimer()
+	if res.kind == resRelay && b.currentGen() != gen {
+		res = exchangeResult{kind: resUncertain}
+	}
 	if res.kind != resRelay {
 		b.failInitialize(p, codeInternal, msgUncertain, uncertainData(res))
 		return true
@@ -1573,6 +1599,10 @@ func (b *Bridge) completeHandshake(m *message) {
 	b.mu.Unlock()
 
 	res := b.timedExchange(gen, m.raw, b.o.HandshakeTimeout)
+	if res.gone {
+		b.sessionLost(true)
+		return
+	}
 	if res.kind != resAccepted {
 		reason := "the core did not accept notifications/initialized"
 		if res.status != 0 {
@@ -1611,7 +1641,7 @@ func (b *Bridge) timedExchange(gen uint64, body []byte, timeout time.Duration) e
 			done <- exchangeResult{kind: resUndelivered}
 			return
 		}
-		ex := &exchange{}
+		ex := &exchange{gate: b.genGate(gen)}
 		req, err := t.newRequest(withExchange(ctx, ex), http.MethodPost, body, sh, b.userAgent)
 		if err != nil {
 			done <- exchangeResult{kind: resUndelivered}
@@ -1641,7 +1671,7 @@ func (b *Bridge) getStream(gen uint64, opened func()) {
 		b.mu.Lock()
 		t, sh, trusted := b.target, b.sess, b.trusted
 		b.mu.Unlock()
-		ex := &exchange{}
+		ex := &exchange{gate: b.genGate(gen)}
 		// A GET that sends no headers within the handshake timeout is closed
 		// and handled as a dropped stream (FR-009a).
 		ctx, cancel := context.WithCancel(b.reqCtx)

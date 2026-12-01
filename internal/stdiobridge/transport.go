@@ -83,6 +83,9 @@ type exchange struct {
 	written bool
 	conn    net.Conn
 	fenced  bool
+	// gate, when set, is checked right before the first byte: false fences
+	// the exchange (its generation ended, or the frame is no longer live).
+	gate func() bool
 }
 
 func (e *exchange) possiblyWritten() bool {
@@ -125,6 +128,11 @@ type trackedConn struct {
 
 func (c *trackedConn) Write(p []byte) (int, error) {
 	if ex := c.ex; ex != nil {
+		// The gate takes the bridge lock, so it runs before ex.mu (the
+		// bridge takes ex.mu while holding its own lock when it fences).
+		if ex.gate != nil && !ex.possiblyWritten() && !ex.gate() {
+			ex.fenceIfUnwritten()
+		}
 		ex.mu.Lock()
 		if ex.fenced || (ex.conn != nil && ex.conn != c) {
 			ex.mu.Unlock()
@@ -391,20 +399,32 @@ func (t *target) ready(ctx context.Context, userAgent string) bool {
 // readRefusalBody reads a non-2xx body through a 64 KiB bound within 5 s of
 // the headers (FR-014); a stalled body is cut at the deadline.
 func readRefusalBody(resp *http.Response) []byte {
-	type res struct{ b []byte }
-	ch := make(chan res, 1)
+	var mu sync.Mutex
+	var buf []byte
+	done := make(chan struct{})
 	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, io.LimitReader(resp.Body, maxRefusalBody))
-		ch <- res{buf.Bytes()}
+		defer close(done)
+		chunk := make([]byte, 4096)
+		for {
+			n, err := resp.Body.Read(chunk)
+			mu.Lock()
+			room := maxRefusalBody - len(buf)
+			buf = append(buf, chunk[:min(n, room)]...)
+			full := len(buf) >= maxRefusalBody
+			mu.Unlock()
+			if err != nil || full {
+				return
+			}
+		}
 	}()
 	select {
-	case r := <-ch:
-		_ = resp.Body.Close()
-		return r.b
+	case <-done:
 	case <-time.After(refusalBodyLimit):
-		_ = resp.Body.Close()
-		r := <-ch
-		return r.b
+		// Cut at the deadline: the part read so far is the text, the
+		// status alone classifies the answer. The reader is not waited for.
 	}
+	_ = resp.Body.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	return append([]byte(nil), buf...)
 }

@@ -36,21 +36,23 @@ func peerIsCurrentUser(conn net.Conn) error {
 	// An unmapped peer (another user namespace) is reported as the overflow
 	// uid; it proves nothing about the peer, so it is refused even when the
 	// bridge itself runs as that uid.
-	if cred.Uid == overflowUID() || int(cred.Uid) != os.Getuid() {
+	overflow, ok := overflowUID()
+	if !ok || cred.Uid == overflow || int(cred.Uid) != os.Getuid() {
 		return errPeerRejected
 	}
 	return nil
 }
 
-// overflowUID reads the kernel's overflow uid (default 65534).
-func overflowUID() uint32 {
+// overflowUID reads the kernel's overflow uid. When it cannot be read the
+// check fails closed: ok is false and every peer is refused.
+func overflowUID() (uint32, bool) {
 	data, err := os.ReadFile("/proc/sys/kernel/overflowuid")
 	if err != nil {
-		return 65534
+		return 0, false
 	}
 	n, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 32)
 	if err != nil {
-		return 65534
+		return 0, false
 	}
-	return uint32(n)
+	return uint32(n), true
 }
