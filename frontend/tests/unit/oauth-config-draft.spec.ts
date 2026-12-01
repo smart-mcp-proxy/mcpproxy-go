@@ -18,7 +18,9 @@ describe('oauthConfigDraft', () => {
 
   it('never writes an empty block for a server that has none', () => {
     expect(oauthDraftChanged(undefined, draftFromOAuth(undefined))).toBe(false)
-    expect(oauthDraftChanged({ auth_url: '', token_url: '' }, draftFromOAuth({ auth_url: '', token_url: '' }))).toBe(false)
+    // Runtime-only state (an autodiscovered server) is not a configured block.
+    const discovered = { autodiscovery: true, discovery: { issuer: 'https://as.example' }, registered_client_id: 'dcr' } as any
+    expect(oauthDraftChanged(discovered, draftFromOAuth(discovered))).toBe(false)
   })
 
   it('parses scopes and extra params, and clears emptied fields', () => {

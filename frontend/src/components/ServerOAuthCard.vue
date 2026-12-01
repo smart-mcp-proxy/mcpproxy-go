@@ -127,8 +127,8 @@
             </template>
           </dl>
           <p v-if="!oauth.discovery" class="text-xs text-base-content/60 mt-2" data-test="server-oauth-not-discovered">
-            The authorization server is not discovered yet in this session. mcpproxy finds it when the server
-            connects or you sign in.
+            No authorization server was discovered in this session yet, or the last attempt failed (the
+            server's log says why). mcpproxy discovers it when the server connects or you sign in.
           </p>
           <template v-if="oauth.registered_client_id">
             <div v-if="!confirmingForget" class="mt-3">
@@ -250,7 +250,7 @@ const stateRows = computed(() => {
   add('Discovered authorization endpoint', d?.authorization_endpoint)
   add('Discovered token endpoint', d?.token_endpoint)
   add('Discovered registration endpoint', d?.registration_endpoint)
-  add('Discovered metadata URL', d?.metadata_url)
+  add('Metadata URL', d?.metadata_url) // the configured one when auth_server_metadata_url is set
   return out
 })
 

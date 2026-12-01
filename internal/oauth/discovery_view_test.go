@@ -17,6 +17,7 @@ func TestLastDiscovery(t *testing.T) {
 	resetDiscoveryStateForTest(t)
 	now := time.Now()
 	globalDiscoveryCache = newDiscoveryCache(func() time.Time { return now })
+	t.Cleanup(func() { globalDiscoveryCache = newDiscoveryCache(nil) })
 	f := newDiscoveryFixture(t)
 	name := "view-srv"
 	stopCallbackServer(t, name)
@@ -42,4 +43,21 @@ func TestLastDiscovery(t *testing.T) {
 	// Other overrides are another discovery, not this one.
 	other := f.serverConfig(name, &config.OAuthConfig{TokenEndpoint: f.srv.URL + "/elsewhere/token"})
 	assert.Nil(t, LastDiscovery(other))
+}
+
+// A configured auth_server_metadata_url replaces discovery; the view reports
+// the document read from it.
+func TestLastDiscovery_ConfiguredMetadataURL(t *testing.T) {
+	resetDiscoveryStateForTest(t)
+	f := newDiscoveryFixture(t)
+	name := "view-configured"
+	stopCallbackServer(t, name)
+	sc := f.serverConfig(name, &config.OAuthConfig{AuthServerMetadataURL: f.srv.URL + f.asPath})
+
+	_, err := createOAuthConfigInternal(defaultEnv(), sc, setupTestStorage(t), nil, zap.NewNop())
+	require.NoError(t, err)
+	got := LastDiscovery(sc)
+	require.NotNil(t, got)
+	assert.Equal(t, f.srv.URL+f.asPath, got["metadata_url"])
+	assert.Equal(t, f.srv.URL+"/as/token", got["token_endpoint"])
 }

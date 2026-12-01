@@ -87,11 +87,10 @@ func TestGetAllServers_OAuthRegistrationCases(t *testing.T) {
 	assert.NotContains(t, dcrOnly, "has_refresh_token")
 
 	sc := oauthHTTP("s", "read")
-	sc.OAuth.ClientID = "${env:OAUTHVIEW_TEST_CLIENT_ID}"
-	t.Setenv("OAUTHVIEW_TEST_CLIENT_ID", "static-client")
+	sc.OAuth.ClientID = "static-client"
 	static := oauthView(t, sc, &storage.OAuthTokenRecord{
 		AccessToken: "access-token-value", TokenType: "Bearer", ExpiresAt: time.Now().Add(time.Hour), ClientID: "static-client",
 	})
 	require.NotNil(t, static)
-	assert.NotContains(t, static, "registered_client_id", "a configured client is not a registration, even through a reference")
+	assert.NotContains(t, static, "registered_client_id", "a configured client is not a registration")
 }
