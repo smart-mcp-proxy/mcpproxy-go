@@ -21,6 +21,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/jsruntime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
@@ -527,7 +528,7 @@ func (p *MCPProxyServer) handleCodeExecution(ctx context.Context, request mcp.Ca
 		}
 	}
 
-	p.emitActivityInternalToolCall(ctx, "code_execution", "", "", "", sessionID, parentCallID, status, errorMsg, executionDuration.Milliseconds(), codeExecArgs, scrubResultForRecord(result, execFwdOut), nil, codeExecContentTrust)
+	p.emitActivityInternalToolCall(ctx, "code_execution", "", "", "", sessionID, parentCallID, status, errorMsg, runtime.MeasuredDuration(executionDuration), codeExecArgs, scrubResultForRecord(result, execFwdOut), nil, codeExecContentTrust)
 
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{
@@ -1262,7 +1263,7 @@ func (u *upstreamToolCaller) emitSubCallActivity(ctx context.Context, serverName
 	requestBytes, responseBytes := subCallByteSizes(args, result)
 	u.proxy.emitActivityToolCallCompleted(ctx,
 		serverName, toolName, u.sessionID, requestID, string(storage.ActivitySourceInternal),
-		status, errMsg, duration.Milliseconds(), args, responseText, truncated,
+		status, errMsg, runtime.MeasuredDuration(duration), args, responseText, truncated,
 		"", nil, "", "", requestBytes, responseBytes, detectionText, nil, u.parentCallID)
 }
 
@@ -1327,10 +1328,11 @@ func (u *upstreamToolCaller) emitSubCallRefused(ctx context.Context, serverName,
 	}
 	u.proxy.emitActivityToolCallCompletedWithBlockReason(ctx,
 		serverName, toolName, u.sessionID, requestID, string(storage.ActivitySourceInternal),
-		storage.ActivityStatusBlocked, refusal.Error(), duration.Milliseconds(), args, "", false,
-		// The policy gate refused this before dispatch, so there IS no response
-		// and 0 response bytes is a true zero, not an unmeasured one. The
-		// request was still formed and is measured like any other.
+		storage.ActivityStatusBlocked, refusal.Error(), runtime.NotMeasured(), args, "", false,
+		// The policy gate refused this before dispatch: the upstream never ran
+		// it, so the row has no run time (NotMeasured, no duration shown), there
+		// IS no response and 0 response bytes is a true zero, not an unmeasured
+		// one. The request was still formed and is measured like any other.
 		"", nil, "", "", rawByteSize(args), 0, "", nil, u.parentCallID, blockReason)
 }
 
@@ -1835,5 +1837,5 @@ func tierForAnnotations(annotations *config.ToolAnnotations, found bool) string 
 // blocking policy decision is already the one counted row of that attempt.
 func (p *MCPProxyServer) emitCodeExecutionRefused(ctx context.Context, msg string) {
 	p.emitActivityInternalToolCall(ctx, "code_execution", "", "", "", sessionIDFromContext(ctx),
-		mintActivityRequestID("", "code_execution"), "error", msg, 0, nil, nil, nil, "")
+		mintActivityRequestID("", "code_execution"), "error", msg, runtime.NotMeasured(), nil, nil, nil, "")
 }

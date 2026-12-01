@@ -376,22 +376,24 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(detail).toContain('Request id: req-a14')
   })
 
-  it('prints a duration of 0 ms, and nothing for a row whose duration the door left out', async () => {
-    // The door leaves `duration_ms` out of a call that took under a
-    // millisecond. The timeline prints what it is given and invents nothing.
+  it('prints <1ms for a measured call under a millisecond, and nothing for a row with no run time', async () => {
+    // The door leaves `duration_ms` (whole milliseconds) out of a call that
+    // took under a millisecond and sends its `duration_us`. A row with
+    // neither was never measured: the timeline invents nothing for it.
     const page = timelinePage()
-    ;(page.rows[1] as any).activity.duration_ms = 0
+    delete (page.rows[1] as any).activity.duration_ms
+    ;(page.rows[1] as any).activity.duration_us = 300
     delete (page.rows[2] as any).activity.duration_ms
     door.page = page
     door.bodies = { ...page, rows: [page.rows[1], page.rows[2]] }
     const { wrapper } = await mountTimeline()
-    expect(rowAt(wrapper, 11).get('[data-test="timeline-duration"]').text()).toBe('0ms')
+    expect(rowAt(wrapper, 11).get('[data-test="timeline-duration"]').text()).toBe('<1ms')
     expect(rowAt(wrapper, 12).get('[data-test="timeline-duration"]').text()).toBe('')
     expect(rowAt(wrapper, 14).get('[data-test="timeline-duration"]').text()).toBe('42ms')
     await wrapper.get('[data-test="timeline-expand-11"]').trigger('click')
     await wrapper.get('[data-test="timeline-expand-12"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-test="timeline-detail-11"]').text()).toContain('Duration: 0ms')
+    expect(wrapper.get('[data-test="timeline-detail-11"]').text()).toContain('Duration: <1ms')
     expect(wrapper.get('[data-test="timeline-detail-12"]').text()).not.toContain('Duration')
   })
 

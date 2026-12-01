@@ -487,7 +487,7 @@ func TestAuditFunnel_OutputBlockIsToolCallBlockedNeverSecondAuthz(t *testing.T) 
 
 	// Defence in depth: were a completion emitted after the block, it must
 	// not add a second tool_call.
-	proxy.emitActivityToolCallCompleted(ctx, "github", "get_secret", "", "req-san-block", "mcp", "error", "blocked", 1, nil, "", false, "", nil, "", "", 0, 0, "", nil, "")
+	proxy.emitActivityToolCallCompleted(ctx, "github", "get_secret", "", "req-san-block", "mcp", "error", "blocked", measuredForTest, nil, "", false, "", nil, "", "", 0, 0, "", nil, "")
 
 	lines := sink.decoded(t)
 	require.Len(t, lines, 2, "%v", lines)

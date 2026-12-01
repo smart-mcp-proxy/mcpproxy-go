@@ -994,8 +994,8 @@
                   <span v-if="row.runDuration" class="text-sm whitespace-nowrap" :title="`${row.runCount} calls`">
                     {{ row.runDuration }}
                   </span>
-                  <span v-else-if="row.activity.duration_ms !== undefined" class="text-sm whitespace-nowrap">
-                    {{ formatDuration(row.activity.duration_ms) }}
+                  <span v-else-if="activityDurationMs(row.activity) !== undefined" class="text-sm whitespace-nowrap" data-test="activity-duration">
+                    {{ formatDuration(activityDurationMs(row.activity)!) }}
                   </span>
                   <span v-else class="text-base-content/40">-</span>
                 </td>
@@ -1151,9 +1151,9 @@
                 <span class="text-sm text-base-content/60 w-24 shrink-0">Tool:</span>
                 <code class="text-sm bg-base-200 px-2 py-1 rounded">{{ selectedActivity.tool_name }}</code>
               </div>
-              <div v-if="selectedActivity.duration_ms !== undefined" class="flex gap-2">
+              <div v-if="activityDurationMs(selectedActivity) !== undefined" class="flex gap-2">
                 <span class="text-sm text-base-content/60 w-24 shrink-0">Duration:</span>
-                <span class="text-sm">{{ formatDuration(selectedActivity.duration_ms) }}</span>
+                <span class="text-sm" data-test="activity-detail-duration">{{ formatDuration(activityDurationMs(selectedActivity)!) }}</span>
               </div>
               <!--
                 Sessions links to Activity with "View Activity"; the way back was
@@ -1620,7 +1620,7 @@ import SessionsPanel from '@/components/activity/SessionsPanel.vue'
 import AttributionChips from '@/components/activity/AttributionChips.vue'
 import ActivityFilterChips from '@/components/activity/ActivityFilterChips.vue'
 import ActivitySortControl from '@/components/activity/ActivitySortControl.vue'
-import type { ActivitySortColumn, ActivitySortDirection } from '@/utils/activitySort'
+import { compareActivityDuration, type ActivitySortColumn, type ActivitySortDirection } from '@/utils/activitySort'
 import AccessExplainer from '@/components/AccessExplainer.vue'
 import ScopeChips from '@/components/scope/ScopeChips.vue'
 import ViewAs from '@/components/ViewAs.vue'
@@ -1678,6 +1678,8 @@ import {
   OTHER_STATUS,
   SENSITIVE_LEGEND,
   ACTIVITY_VIEW_LABELS,
+  activityDurationMs,
+  formatDuration,
   type ActiveFilterChip,
   type ActivityRun,
   type CompactSummaryPart,
@@ -2565,8 +2567,7 @@ const sortedActivities = computed(() => {
       aVal = new Date(a.timestamp).getTime()
       bVal = new Date(b.timestamp).getTime()
     } else if (col === 'duration_ms') {
-      aVal = a.duration_ms ?? 0
-      bVal = b.duration_ms ?? 0
+      return compareActivityDuration(a, b, dir)
     } else {
       aVal = a[col] ?? ''
       bVal = b[col] ?? ''
@@ -3262,11 +3263,6 @@ const formatRelativeTime = (timestamp: string): string => {
 
 // Type / status / intent renderers are imported from @/utils/activity so the
 // table, the dashboard widget and the unit tests share ONE mapping.
-
-const formatDuration = (ms: number): string => {
-  if (ms < 1000) return `${Math.round(ms)}ms`
-  return `${(ms / 1000).toFixed(2)}s`
-}
 
 // Parse response data - try to parse as JSON, fallback to string
 const parseResponseData = (response: string | object): unknown => {

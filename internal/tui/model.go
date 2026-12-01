@@ -22,11 +22,11 @@ const (
 type UIMode string
 
 const (
-	ModeNormal     UIMode = "normal"       // Navigate table
-	ModeFilterEdit UIMode = "filter_edit"  // Edit filters
-	ModeSortSelect UIMode = "sort_select"  // Choose sort column
-	ModeSearch     UIMode = "search"       // Text search
-	ModeHelp       UIMode = "help"         // Show keybindings
+	ModeNormal     UIMode = "normal"      // Navigate table
+	ModeFilterEdit UIMode = "filter_edit" // Edit filters
+	ModeSortSelect UIMode = "sort_select" // Choose sort column
+	ModeSearch     UIMode = "search"      // Text search
+	ModeHelp       UIMode = "help"        // Show keybindings
 )
 
 // serverInfo holds parsed server data for display
@@ -167,6 +167,9 @@ func fetchActivities(client Client, ctx context.Context) tea.Cmd {
 			}
 			if dur, ok := raw["duration_ms"].(float64); ok {
 				a.DurationMs = fmt.Sprintf("%.0fms", dur)
+			} else if _, measured := raw["duration_us"].(float64); measured {
+				// A measured call under a millisecond carries only duration_us.
+				a.DurationMs = "<1ms"
 			}
 			activities = append(activities, a)
 		}

@@ -140,6 +140,7 @@ Each tool call record includes:
   "response": "Issue #123 created",
   "status": "success",
   "duration_ms": 245,
+  "duration_us": 245310,
   "timestamp": "2025-01-15T10:30:00Z",
   "session_id": "mcp-session-abc123",
   "request_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
@@ -150,6 +151,18 @@ Each tool call record includes:
   }
 }
 ```
+
+#### Duration: duration_ms and duration_us
+
+`duration_ms` is the run time in whole milliseconds; it is left out when it
+is 0. `duration_us` is the run time in microseconds, present only when the
+call was measured (it can be 0). A call that took under a millisecond has
+`duration_us` and no `duration_ms`; the Web UI and the CLI show it as `<1ms`.
+A row with neither field was not measured: the call was refused before it was
+sent (a blocking policy decision, an `invalid_params` refusal, a sandbox
+sub-call the policy gate blocked), the row is not a call, or it is a fast call
+stored before `duration_us` existed (old rows are not rewritten). The Web UI
+shows nothing for such a row.
 
 #### Sub-calls made by code_execution
 
