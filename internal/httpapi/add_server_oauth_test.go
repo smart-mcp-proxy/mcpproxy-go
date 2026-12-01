@@ -149,6 +149,22 @@ func TestHandlePatchServer_OAuth(t *testing.T) {
 		assert.Nil(t, mockCtrl.capturedUpdates)
 	})
 
+	t.Run("a repeated oauth key is refused", func(t *testing.T) {
+		for _, body := range []string{
+			`{"oauth":{"client_secert":"x"},"oauth":{"client_id":"c"}}`,
+			`{"oauth":{"autodiscovery":true},"OAuth":{"client_id":"c"}}`,
+		} {
+			mockCtrl := &mockPatchServerController{apiKey: "test-key", existingServer: stored()}
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/servers/ha", strings.NewReader(body))
+			req.Header.Set("X-API-Key", "test-key")
+			w := httptest.NewRecorder()
+			NewServer(mockCtrl, zap.NewNop().Sugar(), nil).ServeHTTP(w, req)
+			require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+			assert.Contains(t, w.Body.String(), "more than once")
+			assert.Nil(t, mockCtrl.capturedUpdates)
+		}
+	})
+
 	t.Run("an echoed secret does not follow a moved endpoint", func(t *testing.T) {
 		masked := oauth.LiveRedaction.Leaf("client_secret", secret)
 		mockCtrl, w := patch(t, map[string]any{"client_id": "old-client", "client_secret": masked,

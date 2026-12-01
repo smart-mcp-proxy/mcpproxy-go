@@ -3191,6 +3191,30 @@ func validatePatchedOAuth(sent, restored *config.OAuthConfig) error {
 // patchServerMaxBody caps a PATCH body: a server's config is a few KiB.
 const patchServerMaxBody = 1 << 20
 
+// countTopLevelKey counts the keys of a JSON object that encoding/json would
+// decode into the field named name (it matches names case-insensitively).
+func countTopLevelKey(body []byte, name string) int {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return 0
+	}
+	n := 0
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return n
+		}
+		if k, _ := t.(string); strings.EqualFold(k, name) {
+			n++
+		}
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return n
+		}
+	}
+	return n
+}
+
 // handlePatchServer godoc
 // @Summary Partially update an upstream server
 // @Description Update specific fields of an existing upstream MCP server configuration. Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override` (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override` is rejected with 400. A present `oauth` object replaces the stored block (send the whole block; masked values echoed from a read keep the stored secret) and `null` deletes it; changing its credential fields clears the stored OAuth tokens and dynamic client registration.
@@ -3223,6 +3247,12 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 	}
 	if readErr != nil || json.Unmarshal(rawBody, &req) != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	// encoding/json merges a repeated `oauth` into req, but the raw block the
+	// key check reads is only the last one, so one block per body.
+	if countTopLevelKey(rawBody, "oauth") > 1 {
+		s.writeError(w, r, http.StatusBadRequest, "oauth appears more than once in the request body: send one oauth block")
 		return
 	}
 	var nullable struct {
