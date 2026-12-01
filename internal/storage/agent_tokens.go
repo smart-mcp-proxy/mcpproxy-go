@@ -1131,6 +1131,13 @@ func (m *Manager) ValidateAgentToken(rawToken string, hmacKey []byte) (*auth.Age
 // after the lookup: not revoked, not expired, the FR-021 invariants and a
 // live owner with the narrowed grant.
 func (m *Manager) RevalidateAgentToken(userID, name, generation string) (*auth.AgentToken, error) {
+	return m.RevalidateAgentTokenKind(userID, name, generation, "")
+}
+
+// RevalidateAgentTokenKind is RevalidateAgentToken that also requires the
+// record to still be of the kind that authenticated (KindAgent or
+// KindClient; "" checks nothing).
+func (m *Manager) RevalidateAgentTokenKind(userID, name, generation, kind string) (*auth.AgentToken, error) {
 	if generation == "" {
 		return nil, fmt.Errorf("token generation missing")
 	}
@@ -1144,6 +1151,9 @@ func (m *Manager) RevalidateAgentToken(userID, name, generation string) (*auth.A
 	claimedKind := token.Kind
 	if claimedKind == "" {
 		claimedKind = auth.KindAgent
+	}
+	if kind != "" && kind != claimedKind {
+		return nil, fmt.Errorf("token kind changed")
 	}
 	switch {
 	case token.TokenHash != "" && tokenGeneration(token.TokenHash) == generation:

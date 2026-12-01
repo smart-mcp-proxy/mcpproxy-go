@@ -48,3 +48,17 @@ func TestRevalidateAgentToken(t *testing.T) {
 	_, err = m.RevalidateAgentToken("", "ops", v2.MatchedGeneration)
 	assert.Error(t, err, "a revoked token is refused")
 }
+
+// The kind that authenticated must still be the record's kind.
+func TestRevalidateAgentToken_KindMustMatch(t *testing.T) {
+	m, cleanup := setupTestStorageForAgentTokens(t)
+	defer cleanup()
+	tok, raw := makeTestToken("ci")
+	require.NoError(t, m.CreateAgentToken(tok, raw, testHMACKey))
+	v, err := m.ValidateAgentToken(raw, testHMACKey)
+	require.NoError(t, err)
+	_, err = m.RevalidateAgentTokenKind("", "ci", v.MatchedGeneration, "client")
+	assert.Error(t, err)
+	_, err = m.RevalidateAgentTokenKind("", "ci", v.MatchedGeneration, "agent")
+	assert.NoError(t, err)
+}

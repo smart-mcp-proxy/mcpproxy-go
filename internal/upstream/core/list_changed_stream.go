@@ -38,9 +38,13 @@ import (
 type listChangedStream struct {
 	cancel context.CancelFunc
 	done   chan struct{} // closed once the reader goroutine has exited
-	run    func(context.Context) proxytransport.ListenEnd
-	ctx    context.Context
-	queue  *notificationQueue
+	// readerDone is closed when the reader's run returned: the dispatcher
+	// then dispatches what is still queued (unless the stream was torn down)
+	// and ends the stream's context itself.
+	readerDone chan struct{}
+	run        func(context.Context) proxytransport.ListenEnd
+	ctx        context.Context
+	queue      *notificationQueue
 	// stamp is the connection and upstream session generation this stream
 	// was opened on: every notification it reads carries it (Spec 139 FR-025).
 	stamp notificationStamp
@@ -250,7 +254,8 @@ func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeRes
 	// The generation is read now: a connect builds the stream for the session
 	// it just initialized, a re-initialize after advancing the generation.
 	stamp := notificationStamp{cl: cl, gen: c.sessionGen.Load()}
-	return &listChangedStream{cancel: cancel, done: make(chan struct{}), run: ls.Run, ctx: ctx, queue: queue, stamp: stamp}
+	return &listChangedStream{cancel: cancel, done: make(chan struct{}), readerDone: make(chan struct{}),
+		run: ls.Run, ctx: ctx, queue: queue, stamp: stamp}
 }
 
 // onStreamNotification handles one notification from the standalone GET
@@ -290,8 +295,11 @@ func (c *Client) runListChangedStream(s *listChangedStream) {
 	go c.dispatchListChangedNotifications(s)
 	go func() {
 		defer close(s.done)
-		defer s.cancel()
 		end := s.run(s.ctx)
+		// Not a cancel: what the reader queued before it ended is still
+		// dispatched (dispatchListChangedNotifications ends the context once
+		// the queue is drained). A teardown cancels the context itself.
+		close(s.readerDone)
 		switch end.Reason {
 		case proxytransport.ListenUnsupported:
 			c.logger.Info("Upstream does not serve the standalone GET stream; tool changes are picked up by the discovery poll",
@@ -309,19 +317,32 @@ func (c *Client) runListChangedStream(s *listChangedStream) {
 }
 
 // dispatchListChangedNotifications runs the handlers for what s's listener
-// queued, until s's context ends. Nothing waits for it (see the file comment).
+// queued, until s's context ends or, once the reader ended on its own, the
+// queue is drained. Nothing waits for it (see the file comment). Every entry
+// carries the stream's stamp, so one from a session that was replaced
+// meanwhile is dropped rather than dispatched.
 func (c *Client) dispatchListChangedNotifications(s *listChangedStream) {
+	drain := func() bool {
+		for _, n := range s.queue.take() {
+			if s.ctx.Err() != nil {
+				return false
+			}
+			c.dispatchStampedNotification(n, s.stamp)
+		}
+		return true
+	}
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-s.queue.wake:
-		}
-		for _, n := range s.queue.take() {
-			if s.ctx.Err() != nil {
+			if !drain() {
 				return
 			}
-			c.dispatchStampedNotification(n, s.stamp)
+		case <-s.readerDone:
+			drain()
+			s.cancel()
+			return
 		}
 	}
 }

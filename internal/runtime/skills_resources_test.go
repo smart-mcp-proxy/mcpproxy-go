@@ -78,3 +78,30 @@ func TestOnUpstreamResourcesListChanged_DebouncedWhileOn(t *testing.T) {
 		}
 	}
 }
+
+// SC-007: with a refresher installed by the MCP layer the debounced request
+// goes straight to it, not through the shared event loop, which can be busy
+// with another rebuild.
+func TestOnUpstreamResourcesListChanged_UsesTheRefresher(t *testing.T) {
+	rt, _ := newSpec116Runtime(t, func(c *config.Config) { c.AggregateUpstreamResources = true })
+	calls := make(chan struct{}, 4)
+	rt.SetResourcesRefresher(func() { calls <- struct{}{} })
+	rt.onUpstreamResourcesListChanged("a")
+	rt.onUpstreamResourcesListChanged("a")
+	select {
+	case <-calls:
+	case <-time.After(resourcesRefreshDebounceWindow + 2*time.Second):
+		t.Fatal("the refresher was not called")
+	}
+	select {
+	case <-calls:
+		t.Fatal("a burst is one request")
+	case <-time.After(300 * time.Millisecond):
+	}
+	rt.onUpstreamSessionReinitialized("a")
+	select {
+	case <-calls:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a session re-initialize asks the refresher too")
+	}
+}

@@ -174,20 +174,30 @@ func (s *OAuthLoginService) GrantLive(grantID string, accessExpiresAt time.Time)
 	return g.AccessExpiresAt.Equal(accessExpiresAt) && g.AccessExpiresAt.After(now) && g.RefreshExpiresAt.After(now)
 }
 
-// GrantActive reports whether the login grantID still exists, is not
-// revoked and its refresh lifetime has not run out, with the feature on. It
-// is GrantLive without the access-token binding: a long-lived listener
-// (Spec 139 PR-2) outlives access-token rotations of a login that stays
-// valid. Any read error answers false (fail closed).
-func (s *OAuthLoginService) GrantActive(grantID string) bool {
+// GrantAuthContext re-derives the identity of the login grantID for a
+// long-lived listener (Spec 139 PR-2): the feature is on, the grant exists,
+// is not revoked and its refresh lifetime has not run out, and its client
+// still has a binding, whose CURRENT pin and mode the identity carries
+// (Authenticate builds the same one per request). It is GrantLive without
+// the access-token binding: a listener outlives access-token rotations of a
+// login that stays valid. Any read error answers false (fail closed).
+func (s *OAuthLoginService) GrantAuthContext(grantID string) (*auth.AuthContext, bool) {
 	if s == nil || grantID == "" || !s.Enabled() {
-		return false
+		return nil, false
 	}
 	g, err := s.store.GetOAuthGrant(grantID)
-	if err != nil || g == nil || g.Revoked {
-		return false
+	if err != nil || g == nil || g.Revoked || !g.RefreshExpiresAt.After(s.now()) {
+		return nil, false
 	}
-	return g.RefreshExpiresAt.After(s.now())
+	pin, mode, found, err := s.store.CurrentClientBinding(g.Client)
+	if err != nil || !found {
+		return nil, false
+	}
+	return auth.ClientAuthContext(auth.ClientIdentity{
+		ClientID: g.Client, ProfilePin: pin, ProfileMode: mode,
+		CredentialKind: auth.CredentialKindOAuth, GrantID: g.GrantID,
+		TokenPrefix: g.DisplayPrefix, TokenGeneration: g.GrantID,
+	}), true
 }
 
 // touchInterval bounds how often a grant's last-used stamp is rewritten.

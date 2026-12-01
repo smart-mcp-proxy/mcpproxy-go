@@ -534,6 +534,11 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 	mcpProxy.auditSink = server.auditSink
 
 	server.mcpProxy = mcpProxy
+	// Spec 139 SC-007: resource rebuild requests reach the coalesced rebuild
+	// directly, not through the event loop another rebuild can hold.
+	if server.runtime != nil {
+		server.runtime.SetResourcesRefresher(mcpProxy.RequestResourcesRefresh)
+	}
 	// FR-008a: the one evaluator behind every guarded write (config routes,
 	// connect, client bindings) and the runtime anonymous guard.
 	rt.SetBindingGuard(mcpProxy)

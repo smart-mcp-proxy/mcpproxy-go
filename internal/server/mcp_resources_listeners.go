@@ -162,7 +162,8 @@ var errListenerCredential = errors.New("listener credential no longer valid")
 //   - agent token / client credential: the record still holds the secret
 //     that authenticated (same generation), not revoked or expired, owner
 //     live; the live record's scope and pin apply.
-//   - browser login (Spec 132): the grant is still active.
+//   - browser login (Spec 132): the grant is still active; its client's
+//     live binding (pin, mode) applies.
 //   - global API key: it is still the configured key.
 //   - anonymous: require_mcp_auth is still off.
 //   - socket (tray): OS-level, always.
@@ -182,16 +183,20 @@ func (p *MCPProxyServer) listenerContext(l *resourceListener) (context.Context, 
 		if p.storage == nil {
 			return nil, errListenerCredential
 		}
-		rec, err := p.storage.RevalidateAgentToken(ac.UserID, ac.AgentName, ac.TokenGeneration)
+		rec, err := p.storage.RevalidateAgentTokenKind(ac.UserID, ac.AgentName, ac.TokenGeneration, ac.TokenKind)
 		if err != nil || rec == nil {
 			return nil, errListenerCredential
 		}
 		return auth.WithAuthContext(l.ctx, rec.AuthContext()), nil
 	case auth.CredentialKindOAuth:
-		if p.mainServer == nil || p.mainServer.runtime == nil || !p.mainServer.runtime.OAuthLoginService().GrantActive(ac.GrantID) {
+		if p.mainServer == nil || p.mainServer.runtime == nil {
 			return nil, errListenerCredential
 		}
-		return l.ctx, nil
+		live, ok := p.mainServer.runtime.OAuthLoginService().GrantAuthContext(ac.GrantID)
+		if !ok || live.ClientID != ac.ClientID {
+			return nil, errListenerCredential
+		}
+		return auth.WithAuthContext(l.ctx, live), nil
 	case auth.CredentialKindAPIKey:
 		if cfg == nil || cfg.APIKey == "" || hashAPIKey(cfg.APIKey) != l.apiKeyHash {
 			return nil, errListenerCredential

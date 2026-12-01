@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -8,6 +9,8 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	proxytransport "github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
 // Spec 139 PR-2 (FR-025): an upstream that announces resources.listChanged
@@ -95,4 +98,58 @@ func TestAdvertisesListenCapabilities(t *testing.T) {
 		ListChanged bool `json:"listChanged,omitempty"`
 	}{Subscribe: true}
 	assert.True(t, wantsListenStream(info))
+}
+
+// A re-initialize of a connection that is no longer current never advances
+// the session generation the replacement's notifications are stamped with.
+func TestAdvanceSessionGenIfCurrent(t *testing.T) {
+	up := newListenUpstream(false, 0)
+	up.resourcesListChanged = true
+	srv := httptest.NewServer(up.handler())
+	t.Cleanup(srv.Close)
+	c, _ := connectListenClient(t, srv.URL)
+	cur := c.currentNotificationStamp()
+	assert.False(t, c.advanceSessionGenIfCurrent(nil))
+	assert.Equal(t, cur.gen, c.sessionGen.Load())
+	assert.True(t, c.advanceSessionGenIfCurrent(cur.cl))
+	assert.Equal(t, cur.gen+1, c.sessionGen.Load())
+}
+
+// When the reader of a GET stream ends on its own (not a teardown), what it
+// already queued from the current session is still dispatched, even when the
+// dispatcher was busy with an earlier notification at that moment.
+func TestListChangedStream_NaturalEndDrainsTheQueue(t *testing.T) {
+	up := newListenUpstream(false, 0)
+	srv := httptest.NewServer(up.handler())
+	t.Cleanup(srv.Close)
+	c, _ := connectListenClient(t, srv.URL)
+
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	c.SetOnToolsChangedCallback(func(string) {
+		entered <- struct{}{}
+		<-release
+	})
+	resources := make(chan string, 4)
+	c.SetOnResourcesChangedCallback(func(name string) { resources <- name })
+
+	s := &listChangedStream{done: make(chan struct{}), readerDone: make(chan struct{}),
+		queue: newNotificationQueue(), stamp: c.currentNotificationStamp()}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+	tools := mcp.JSONRPCNotification{Notification: mcp.Notification{Method: string(mcp.MethodNotificationToolsListChanged)}}
+	res := mcp.JSONRPCNotification{Notification: mcp.Notification{Method: string(mcp.MethodNotificationResourcesListChanged)}}
+	s.run = func(context.Context) proxytransport.ListenEnd {
+		s.queue.push(tools)
+		<-entered // the dispatcher is now busy in the tools callback
+		s.queue.push(res)
+		return proxytransport.ListenEnd{Reason: proxytransport.ListenUnsupported}
+	}
+	c.runListChangedStream(s)
+	<-s.done
+	close(release)
+	select {
+	case <-resources:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a queued resources/list_changed was lost when the reader ended")
+	}
 }

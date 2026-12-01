@@ -36,6 +36,28 @@ func (r *Runtime) markSkillsAnnounced(serverName string) error {
 // re-initialized in place: the resource inventory listed on the old session
 // no longer applies.
 func (r *Runtime) onUpstreamSessionReinitialized(string) {
+	r.requestResourcesRefresh()
+}
+
+// SetResourcesRefresher installs the MCP layer's coalesced resource rebuild
+// request (Spec 139). Rebuild requests then go straight to it instead of
+// through the shared event loop, which can be busy with another rebuild for
+// many seconds (SC-007: a rebuild starts within 2 s when none is running).
+func (r *Runtime) SetResourcesRefresher(f func()) {
+	if f == nil {
+		r.resourcesRefresher.Store(nil)
+		return
+	}
+	r.resourcesRefresher.Store(&f)
+}
+
+// requestResourcesRefresh asks for a rebuild of the aggregated resources:
+// through the installed refresher, or as an event when there is none.
+func (r *Runtime) requestResourcesRefresh() {
+	if f := r.resourcesRefresher.Load(); f != nil {
+		(*f)()
+		return
+	}
 	r.publishEvent(newEvent(EventTypeUpstreamResourcesChanged, nil))
 }
 
@@ -55,9 +77,7 @@ func (r *Runtime) onUpstreamResourcesListChanged(serverName string) {
 		return
 	}
 	r.resourcesRefreshOnce.Do(func() {
-		r.resourcesRefresh = newPromptsRefreshDebouncer(resourcesRefreshDebounceWindow, func() {
-			r.publishEvent(newEvent(EventTypeUpstreamResourcesChanged, nil))
-		})
+		r.resourcesRefresh = newPromptsRefreshDebouncer(resourcesRefreshDebounceWindow, r.requestResourcesRefresh)
 	})
 	if r.logger != nil {
 		r.logger.Debug("upstream resources/list_changed received; scheduling resource rebuild",

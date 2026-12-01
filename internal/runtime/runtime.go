@@ -191,6 +191,9 @@ type Runtime struct {
 	// FR-025); built on first use.
 	resourcesRefresh     *promptsRefreshDebouncer
 	resourcesRefreshOnce sync.Once
+	// resourcesRefresher is the MCP layer's coalesced rebuild request
+	// (SetResourcesRefresher); nil until the MCP layer is built.
+	resourcesRefresher atomic.Pointer[func()]
 	// truncator is swapped on config hot-reload (tool_response_limit) while the
 	// MCP serving path reads it via Truncator(). An atomic.Pointer makes the
 	// swap/read race-free (#861) and independent of r.mu, so the accessor stays
