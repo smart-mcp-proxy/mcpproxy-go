@@ -648,3 +648,29 @@ func TestResources_PassReadsLiveAdmissionAgain(t *testing.T) {
 	env.proxy.notifyResourceListeners()
 	assert.Equal(t, 1, l.resourcesListChanged())
 }
+
+// The final comparison reads live admission again within the pass: a view
+// that changed at the evaluation and went back to its baseline before the
+// write (its server disabled in place) sends nothing.
+func TestResources_FinalComparisonReadsLiveAdmission(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	setAlpha := func(enabled bool) {
+		for _, sc := range env.proxy.config.Servers {
+			if sc.Name == "alpha" {
+				sc.Enabled = enabled
+			}
+		}
+	}
+	l := newResListener(t, srv, adminCtx(), "final-live")
+	resInitialize(t, srv, l.ctx)
+	setAlpha(false)
+	assert.Empty(t, listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`)), "baseline: empty")
+	setAlpha(true) // the evaluation sees alpha's resources: changed
+	setResourceHook(t, &testHookResourceSessionBeforeWrite, func() {
+		testHookResourceSessionBeforeWrite = nil
+		setAlpha(false) // back to the baseline before the write
+	})
+	env.proxy.notifyResourceListeners()
+	assert.Zero(t, l.resourcesListChanged())
+}
