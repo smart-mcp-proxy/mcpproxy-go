@@ -49,13 +49,13 @@ mcpproxy code exec --code="({ result: input.value * 2 })" --input='{"value": 21}
 MCPPROXY_TRAY_ENDPOINT="" mcpproxy code exec --code="..." --input='{...}'
 ```
 
-### `mcpproxy call tool`
+### `mcpproxy call tool-read` / `tool-write` / `tool-destructive`
 
-Call upstream tools:
+Call upstream tools (the legacy `mcpproxy call tool` refuses `server:tool` names):
 
 ```bash
 # Client mode if daemon running
-mcpproxy call tool --tool-name=github:get_user --json-args='{"username":"octocat"}'
+mcpproxy call tool-read --tool-name=github:get_user --json_args='{"username":"octocat"}'
 ```
 
 ### `mcpproxy tools list`

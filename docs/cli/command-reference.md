@@ -46,7 +46,7 @@ mcpproxy serve &
 # These commands use daemon mode automatically
 mcpproxy tools list --server=github-server    # Fast - uses daemon
 mcpproxy auth login --server=oauth-server     # OAuth tokens shared with daemon
-mcpproxy call tool --tool-name=github:search --json_args='{}'  # Uses daemon's connection pool
+mcpproxy call tool-read --tool-name=github:search --json_args='{}'  # Uses daemon's connection pool
 ```
 
 ### Standalone Mode (Direct Connection)
@@ -432,8 +432,9 @@ mcpproxy call tool --tool-name=<server:tool> [flags]
 # Call a built-in tool
 mcpproxy call tool --tool-name=upstream_servers --json_args='{"operation":"list"}'
 
-# Call an upstream server tool
-mcpproxy call tool --tool-name=github:list_repos --json_args='{"owner":"myorg"}'
+# An upstream server tool needs an intent variant (see below);
+# `call tool` refuses server:tool names
+mcpproxy call tool-read --tool-name=github:list_repos --json_args='{"owner":"myorg"}'
 ```
 
 ### Intent-Based Tool Variants

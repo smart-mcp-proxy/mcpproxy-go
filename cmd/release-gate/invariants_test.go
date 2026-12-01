@@ -43,7 +43,7 @@ func activityFake(t *testing.T, records []activityRecord, headerCorrelated bool)
 		rid := r.URL.Query().Get("request_id")
 		var out []activityRecord
 		for _, rec := range records {
-			if rid == "" || rec.RequestID == rid {
+			if rid == "" || rec.RequestID == rid || (rec.TransportRequestID != "" && rec.TransportRequestID == rid) {
 				out = append(out, rec)
 			}
 		}
@@ -125,6 +125,47 @@ func TestCheckActivityRequestIDs_HeaderCorrelation_Detected(t *testing.T) {
 	}
 	if res.CorrelationMode != "header" || res.Limitation != "" {
 		t.Errorf("mode=%s limitation=%q want header mode with no limitation", res.CorrelationMode, res.Limitation)
+	}
+}
+
+// A REST call answers with X-Request-Id and the docs promise that id finds
+// its rows, so a REST call whose header id finds nothing fails the invariant
+// even though the nonce fallback would locate it.
+func TestCheckActivityRequestIDs_RESTHeaderMiss_Fails(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-R"}},
+	}, false)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when a REST call's X-Request-Id finds no activity record")
+	}
+	if len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "rest-rid-1") {
+		t.Errorf("unresolvable=%v want the REST header id", res.Unresolvable)
+	}
+}
+
+// MCP calls carry no X-Request-Id (the /mcp chain installs none), so a run
+// with both kinds correlates REST by header and MCP by the recorded id, and
+// the limitation names only the MCP calls.
+func TestCheckActivityRequestIDs_RESTByHeader_MCPByRecordedID(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
+		{ID: "2", Type: "tool_call", RequestID: "core-id-2", TransportRequestID: "rest-rid-2", Arguments: map[string]any{"text": "nonce-R"}},
+	}, false)
+	calls := []issuedCall{
+		{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"},
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-2"},
+	}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, time.Second)
+	if err != nil {
+		t.Fatalf("expected pass: %v", err)
+	}
+	if res.CorrelationMode != "recorded-id" || res.Resolved != 2 {
+		t.Errorf("mode=%s resolved=%d want recorded-id, 2", res.CorrelationMode, res.Resolved)
+	}
+	if !strings.Contains(res.Limitation, "1/1 REST") || !strings.Contains(res.Limitation, "MCP") {
+		t.Errorf("limitation=%q want it to say REST correlates and MCP does not", res.Limitation)
 	}
 }
 
@@ -493,6 +534,38 @@ func TestClient_SendsAPIKeyAndRequestID(t *testing.T) {
 	}
 	if !strings.Contains(text, `"echo"`) {
 		t.Errorf("text=%q", text)
+	}
+}
+
+// The gate correlates by the X-Request-Id the server answered with, not the
+// one it sent.
+func TestClient_CallToolRESTCorrelated_ReturnsResponseRequestID(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/tools/call", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Request-Id", "server-chosen-id")
+		writeEnvelope(w, []contentBlock{{Type: "text", Text: "ok"}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := newClient(srv.URL, "k")
+	_, returned, err := c.callToolRESTCorrelated(context.Background(), "gate-stdio:echo", map[string]any{}, "sent-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if returned != "server-chosen-id" {
+		t.Errorf("returned=%q want the response header", returned)
+	}
+}
+
+// A REST call with no recorded X-Request-Id cannot be correlated the way the
+// docs promise, so it fails instead of being skipped.
+func TestCheckActivityRequestIDs_RESTWithoutHeader_Fails(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-R"}},
+	}, false)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R"}}
+	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+		t.Fatal("expected failure for a REST call with no X-Request-Id")
 	}
 }
 

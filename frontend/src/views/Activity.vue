@@ -3043,8 +3043,15 @@ const viewParentCall = async (child: ActivityRecord) => {
   // has no request_id filter (T086), so there is nothing scoped to fall
   // back to for a tenant: skip straight to the "not found" toast below.
   if (!parent && authStore.principalKind !== 'tenant') {
-    const response = await api.getActivities({ request_id: parentId, limit: 1 })
-    const fetched = response.success ? response.data?.activities?.[0] : undefined
+    // request_id also matches a REST row's transport_request_id (the
+    // caller's X-Request-Id), so take the row whose own request_id is the
+    // parent's, not merely the first match. Only a caller that sent this
+    // attempt id as its own X-Request-Id on more than a page of requests
+    // could push the parent off it.
+    const response = await api.getActivities({ request_id: parentId, limit: 100 })
+    const fetched = response.success
+      ? response.data?.activities?.find(a => a.request_id === parentId)
+      : undefined
     if (fetched) {
       parent = fetched
       // Splice it in so the row the drawer describes is also in the table.

@@ -335,12 +335,12 @@ heavy property/timing tests still run unguarded in `e2e-tests.yml`'s
 ## FR-011 correlation note
 
 The activity-log invariant (`invariant/activity-request-id`) empirically probes
-whether a caller-supplied `X-Request-Id` lands on the tool-call activity record.
-Today `internal/server/mcp.go` synthesizes its own per-call request ids for both
-MCP-native and REST tool calls, so header correlation does not round-trip; the
-check falls back to locating each call by a unique argument **nonce** and then
-proves the **core-recorded** request id resolves through
-`GET /api/v1/activity?request_id=`. The report records this as a `limitation`
-in the fragment `details` rather than hiding it. Persisting the caller's
-`X-Request-Id` end-to-end (so header correlation is exact) is a middleware change
-left out of this stage on purpose.
+whether a caller-supplied `X-Request-Id` finds the tool-call activity record.
+`internal/server/mcp.go` mints its own per-attempt request id for every tool
+call (Spec 124 D2), and a REST call's row also stores the `X-Request-Id` as
+`transport_request_id`, which `GET /api/v1/activity?request_id=` matches. So a
+REST call must be found by its header id; a miss fails the invariant. An MCP
+call carries no `X-Request-Id` (the `/mcp` chain installs none): the check
+locates it by a unique argument **nonce** and proves the **core-recorded**
+request id resolves through `?request_id=`. The report records that as a
+`limitation` in the fragment `details` rather than hiding it.

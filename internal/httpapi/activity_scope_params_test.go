@@ -423,3 +423,47 @@ func TestActivityScopeParams_ForeignMetadataProfileIsRedacted(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.NotContains(t, detail.Data.Activity.Metadata, "profile")
 }
+
+// transport_request_id is the X-Request-Id another caller chose for its own
+// REST request: a scoped reader sees it only on its own rows, and the
+// request_id filter does not match it on a foreign row (no guess oracle).
+func TestActivityScopeParams_ForeignTransportRequestIDIsWithheld(t *testing.T) {
+	records := []*storage.ActivityRecord{
+		attribRecord("own", "alpha", "alpha_tool", func(r *storage.ActivityRecord) {
+			r.RequestID, r.TransportRequestID = "attempt-own", "xrid-own"
+			r.Arguments = map[string]interface{}{"_auth_token_prefix": "PLACEHOLDER", "_auth_agent_name": "scoped-ci", "_auth_auth_type": "agent"}
+		}),
+		attribRecord("foreign", "alpha", "alpha_tool", func(r *storage.ActivityRecord) {
+			r.RequestID, r.TransportRequestID = "attempt-foreign", "xrid-foreign"
+			r.Arguments = map[string]interface{}{"_auth_token_prefix": "mcp_cli_bbbb", "_auth_agent_name": "client-zed", "_auth_auth_type": "agent"}
+		}),
+	}
+	ctrl := &scopeParamsController{records: records}
+	srv, token := scopedAgentServer(t, ctrl, []string{"alpha"})
+	records[0].Arguments["_auth_token_prefix"] = auth.TokenPrefix(token)
+	records[0].TokenPrefix, records[0].TokenName = auth.TokenPrefix(token), "scoped-ci"
+
+	list := func(query string) map[string]contracts.ActivityRecord {
+		var body struct {
+			Data contracts.ActivityListResponse `json:"data"`
+		}
+		rec := scopeGetJSON(t, srv, "/api/v1/activity"+query, token, &body)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		out := map[string]contracts.ActivityRecord{}
+		for _, a := range body.Data.Activities {
+			out[a.ID] = a
+		}
+		return out
+	}
+
+	all := list("")
+	require.Contains(t, all, "own")
+	require.Contains(t, all, "foreign")
+	assert.Equal(t, "xrid-own", all["own"].TransportRequestID)
+	assert.Empty(t, all["foreign"].TransportRequestID, "another caller's X-Request-Id is withheld")
+	assert.Equal(t, "attempt-foreign", all["foreign"].RequestID, "the attempt id stays")
+
+	assert.Contains(t, list("?request_id=xrid-own"), "own", "own X-Request-Id finds the row")
+	assert.Empty(t, list("?request_id=xrid-foreign"), "a foreign X-Request-Id is not an oracle")
+	assert.Contains(t, list("?request_id=attempt-foreign"), "foreign", "the attempt id still matches")
+}

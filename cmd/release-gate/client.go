@@ -38,6 +38,12 @@ type apiEnvelope struct {
 
 // do issues a request and decodes the envelope's data into out (if non-nil).
 func (c *Client) do(ctx context.Context, method, path string, body, out any, headers map[string]string) error {
+	return c.doCapture(ctx, method, path, body, out, headers, nil)
+}
+
+// doCapture is do that also hands back the response headers when respHeader
+// is non-nil (set even when the call fails).
+func (c *Client) doCapture(ctx context.Context, method, path string, body, out any, headers map[string]string, respHeader *http.Header) error {
 	var rdr io.Reader
 	if body != nil {
 		buf, err := json.Marshal(body)
@@ -64,6 +70,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, hea
 		return err
 	}
 	defer resp.Body.Close()
+	if respHeader != nil {
+		*respHeader = resp.Header.Clone()
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
 		return fmt.Errorf("%s %s: read body: %w", method, path, err)
@@ -153,14 +162,17 @@ func (c *Client) server(ctx context.Context, name string) (*serverInfo, error) {
 }
 
 type activityRecord struct {
-	ID         string         `json:"id"`
-	Type       string         `json:"type"`
-	Source     string         `json:"source"`
-	ServerName string         `json:"server_name"`
-	ToolName   string         `json:"tool_name"`
-	Status     string         `json:"status"`
-	RequestID  string         `json:"request_id"`
-	Arguments  map[string]any `json:"arguments"`
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	Source     string `json:"source"`
+	ServerName string `json:"server_name"`
+	ToolName   string `json:"tool_name"`
+	Status     string `json:"status"`
+	RequestID  string `json:"request_id"`
+	// TransportRequestID is the X-Request-Id of the REST call that wrote the
+	// row; ?request_id= matches it as well as the attempt id.
+	TransportRequestID string         `json:"transport_request_id"`
+	Arguments          map[string]any `json:"arguments"`
 }
 
 type activityListResponse struct {
@@ -278,6 +290,14 @@ type contentBlock struct {
 // using the call_tool_read variant (Spec 018), sending the given
 // X-Request-Id header, and returns the concatenated text content.
 func (c *Client) callToolREST(ctx context.Context, qualifiedTool string, args map[string]any, requestID string) (string, error) {
+	text, _, err := c.callToolRESTCorrelated(ctx, qualifiedTool, args, requestID)
+	return text, err
+}
+
+// callToolRESTCorrelated is callToolREST that also returns the X-Request-Id
+// the server answered with: the id a client holding the response would use
+// with `activity list --request-id` (FR-011).
+func (c *Client) callToolRESTCorrelated(ctx context.Context, qualifiedTool string, args map[string]any, requestID string) (string, string, error) {
 	body := map[string]any{
 		"tool_name": "call_tool_read",
 		"arguments": map[string]any{
@@ -290,14 +310,15 @@ func (c *Client) callToolREST(ctx context.Context, qualifiedTool string, args ma
 		headers = map[string]string{"X-Request-Id": requestID}
 	}
 	var blocks []contentBlock
-	if err := c.do(ctx, http.MethodPost, "/api/v1/tools/call", body, &blocks, headers); err != nil {
-		return "", err
+	var respHeader http.Header
+	if err := c.doCapture(ctx, http.MethodPost, "/api/v1/tools/call", body, &blocks, headers, &respHeader); err != nil {
+		return "", respHeader.Get("X-Request-Id"), err
 	}
 	var sb strings.Builder
 	for _, b := range blocks {
 		sb.WriteString(b.Text)
 	}
-	return sb.String(), nil
+	return sb.String(), respHeader.Get("X-Request-Id"), nil
 }
 
 // addServerRequest mirrors the POST /api/v1/servers body fields we use.

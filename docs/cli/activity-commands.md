@@ -61,7 +61,7 @@ mcpproxy activity list [flags]
 | `--tool` | | | Filter by tool name |
 | `--status` | | | Filter by status: `success`, `error`, `blocked`, `rejected` (shed by a concurrency limit, see [Concurrency Limits](../configuration/config-file.md#concurrency-limits--request-queueing)) |
 | `--intent-type` | | | Filter by intent operation type: `read`, `write`, `destructive` |
-| `--request-id` | | | Filter by HTTP request ID for log correlation |
+| `--request-id` | | | Filter by request ID: a row's `request_id` (for a tool call, the attempt id) or the `X-Request-Id` of the REST request that wrote it (`transport_request_id`) |
 | `--parent-id` | | | List child tool calls of a `code_execution` activity (value = the parent record `request_id`) |
 | `--error-class` | | | Filter failed tool calls by class: `network`, `timeout`, `http`, `jsonrpc`, `tool_error`, `session_terminated`, `auth`, `proxy_policy`, `proxy_internal`, `cancelled` |
 | `--fault-domain` | | | Filter failed tool calls by fault domain: `upstream`, `proxy`, `client` |

@@ -460,25 +460,26 @@ func storageToContractActivity(a *storage.ActivityRecord) contracts.ActivityReco
 	hasSensitiveData, detectionTypes, maxSeverity := extractSensitiveDataInfo(a)
 
 	return contracts.ActivityRecord{
-		ID:                a.ID,
-		Type:              contracts.ActivityType(a.Type),
-		Source:            contracts.ActivitySource(a.Source),
-		ServerName:        a.ServerName,
-		ToolName:          a.ToolName,
-		Arguments:         a.Arguments,
-		Response:          a.Response,
-		ResponseTruncated: a.ResponseTruncated,
-		Status:            a.Status,
-		ErrorMessage:      a.ErrorMessage,
-		DurationMs:        a.DurationMs,
-		Timestamp:         a.Timestamp,
-		SessionID:         a.SessionID,
-		WorkSessionID:     a.WorkSessionID,
-		RequestID:         a.RequestID,
-		ParentID:          a.ParentID,
-		Metadata:          a.Metadata,
-		AuthType:          authArgString(a.Arguments, "_auth_auth_type"),
-		AgentName:         authArgString(a.Arguments, "_auth_agent_name"),
+		ID:                 a.ID,
+		Type:               contracts.ActivityType(a.Type),
+		Source:             contracts.ActivitySource(a.Source),
+		ServerName:         a.ServerName,
+		ToolName:           a.ToolName,
+		Arguments:          a.Arguments,
+		Response:           a.Response,
+		ResponseTruncated:  a.ResponseTruncated,
+		Status:             a.Status,
+		ErrorMessage:       a.ErrorMessage,
+		DurationMs:         a.DurationMs,
+		Timestamp:          a.Timestamp,
+		SessionID:          a.SessionID,
+		WorkSessionID:      a.WorkSessionID,
+		RequestID:          a.RequestID,
+		TransportRequestID: a.TransportRequestID,
+		ParentID:           a.ParentID,
+		Metadata:           a.Metadata,
+		AuthType:           authArgString(a.Arguments, "_auth_auth_type"),
+		AgentName:          authArgString(a.Arguments, "_auth_agent_name"),
 		// Scope attribution (Spec 108 FR-029), with the same legacy fallbacks
 		// the filters use so a row displays what it would filter as.
 		Profile:       a.EffectiveProfile(),
@@ -526,6 +527,9 @@ func redactForeignIdentity(ctx context.Context, stored *storage.ActivityRecord, 
 	}
 	record.AuthType = ""
 	record.AgentName = ""
+	// Another caller's X-Request-Id is that caller's own label, which it
+	// may have chosen freely: not shown to a reader that did not send it.
+	record.TransportRequestID = ""
 	record.Profile = ""
 	record.ProfileSource = ""
 	record.ClientID = ""
@@ -630,29 +634,30 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 	hasSensitiveData, detectionTypes, maxSeverity := extractSensitiveDataInfo(a)
 
 	record := contracts.ActivityRecord{
-		ID:                a.ID,
-		Type:              contracts.ActivityType(a.Type),
-		Source:            contracts.ActivitySource(a.Source),
-		ServerName:        a.ServerName,
-		ToolName:          a.ToolName,
-		ResponseTruncated: a.ResponseTruncated,
-		Status:            a.Status,
-		ErrorMessage:      a.ErrorMessage,
-		DurationMs:        a.DurationMs,
-		Timestamp:         a.Timestamp,
-		SessionID:         a.SessionID,
-		WorkSessionID:     a.WorkSessionID,
-		RequestID:         a.RequestID,
-		ParentID:          a.ParentID,
-		Metadata:          a.Metadata,
-		AuthType:          authArgString(a.Arguments, "_auth_auth_type"),
-		AgentName:         authArgString(a.Arguments, "_auth_agent_name"),
-		Profile:           a.EffectiveProfile(),
-		ProfileSource:     a.ProfileSource,
-		ClientID:          a.ClientID,
-		ClientName:        a.EffectiveClientName(),
-		TokenName:         a.EffectiveTokenName(),
-		BlockReason:       a.EffectiveBlockReason(),
+		ID:                 a.ID,
+		Type:               contracts.ActivityType(a.Type),
+		Source:             contracts.ActivitySource(a.Source),
+		ServerName:         a.ServerName,
+		ToolName:           a.ToolName,
+		ResponseTruncated:  a.ResponseTruncated,
+		Status:             a.Status,
+		ErrorMessage:       a.ErrorMessage,
+		DurationMs:         a.DurationMs,
+		Timestamp:          a.Timestamp,
+		SessionID:          a.SessionID,
+		WorkSessionID:      a.WorkSessionID,
+		RequestID:          a.RequestID,
+		TransportRequestID: a.TransportRequestID,
+		ParentID:           a.ParentID,
+		Metadata:           a.Metadata,
+		AuthType:           authArgString(a.Arguments, "_auth_auth_type"),
+		AgentName:          authArgString(a.Arguments, "_auth_agent_name"),
+		Profile:            a.EffectiveProfile(),
+		ProfileSource:      a.ProfileSource,
+		ClientID:           a.ClientID,
+		ClientName:         a.EffectiveClientName(),
+		TokenName:          a.EffectiveTokenName(),
+		BlockReason:        a.EffectiveBlockReason(),
 		// Call-error taxonomy (Spec 113-c FR-045)
 		ErrorClass:         a.ErrorClass,
 		FaultDomain:        a.FaultDomain,
@@ -779,7 +784,7 @@ func (s *Server) handleExportActivity(w http.ResponseWriter, r *http.Request) {
 		// column position, so a new column has to land after the last one.
 		// Spec 108 appends profile, profile_source, client_id, client_name,
 		// token_name and block_reason for the same reason.
-		csvHeader := "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason\n"
+		csvHeader := "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,transport_request_id\n"
 		if _, err := w.Write([]byte(csvHeader)); err != nil {
 			s.logger.Errorw("Failed to write CSV header", "error", err)
 			return
@@ -844,8 +849,10 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 	}
 
 	profile, profileSource, clientID, tokenName := a.EffectiveProfile(), a.ProfileSource, a.ClientID, a.EffectiveTokenName()
+	transportRequestID := a.TransportRequestID
 	if redactForeign {
 		profile, profileSource, clientID, tokenName = "", "", "", ""
+		transportRequestID = ""
 	}
 
 	return strings.Join([]string{
@@ -868,6 +875,7 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 		escapeCSV(a.EffectiveClientName()),
 		escapeCSV(tokenName),
 		escapeCSV(a.EffectiveBlockReason()),
+		escapeCSV(transportRequestID),
 	}, ",") + "\n"
 }
 

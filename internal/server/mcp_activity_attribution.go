@@ -149,6 +149,11 @@ func (p *MCPProxyServer) activityAttribution(ctx context.Context, sessionID stri
 	if attr.Surface == "" {
 		attr.Surface = reqcontext.ClientSurface(ctx)
 	}
+	if attr.TransportRequestID == "" {
+		// The response's X-Request-Id, so `activity list --request-id` finds
+		// the rows of a REST call (REST only, like the audit line's field).
+		attr.TransportRequestID = auditTransportRequestID(ctx)
+	}
 	attr.PolicyRefusal = isPolicyRefusal(ctx)
 	return attr
 }

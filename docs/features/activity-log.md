@@ -283,7 +283,7 @@ See [Intent Declaration](/features/intent-declaration) for details on the intent
 
 ### Request ID Correlation
 
-Every activity record includes a `request_id` that links to the HTTP request that triggered it. This is useful for:
+Every activity record includes a `request_id`. For a tool call it is the id of that attempt: every row the attempt wrote (the `tool_call`, a blocking `policy_decision`, the `call_tool_*` row) carries it. A row written for a REST request also carries that request's `X-Request-Id` as `transport_request_id`. The `request_id` filter matches either value, so the `X-Request-Id` of a REST response finds the rows that request wrote. MCP requests (`/mcp`) carry no `X-Request-Id`; use the row's `request_id` for them. This is useful for:
 
 - **Error debugging**: When an API error occurs, the error response includes the `request_id`. Use it to find related activity:
 
@@ -295,7 +295,7 @@ Every activity record includes a `request_id` that links to the HTTP request tha
 mcpproxy activity list --request-id abc123...
 ```
 
-- **Request tracing**: Track all tool calls made during a single API request.
+- **Request tracing**: Track all tool calls made during a single API request. A `code_execution` script's sub-calls are found with `parent_id`, not `request_id`.
 
 - **Log correlation**: The same `request_id` appears in server logs, enabling end-to-end request tracing.
 
@@ -579,7 +579,8 @@ A regenerated token, and a rotated client credential, start a new work session: 
 
 ```bash
 curl -X POST -H "X-API-Key: $TOKEN" -H "X-MCPProxy-Run: nightly-2026-11-15" \
-  http://127.0.0.1:8080/api/v1/tools/call -d '{"tool_name":"github:list_issues","arguments":{}}'
+  http://127.0.0.1:8080/api/v1/tools/call \
+  -d '{"tool_name":"call_tool_read","arguments":{"name":"github:list_issues","args_json":"{}"}}'
 ```
 
 `X-MCPProxy-Run` is accepted on REST tool calls and on MCP over HTTP. It is a label of 1 to 128 printable characters, combined with the credential, so it can never join two tokens' work. An invalid value is ignored and never fails the call. It is not forwarded to upstream servers. One credential can open at most 1,000 named sessions a day; past that the name is ignored.

@@ -86,7 +86,7 @@ Error responses include the `request_id` in the JSON body for easy correlation:
 
 ### Log Correlation
 
-Use the request ID to find related activity logs:
+Use the request ID to find related activity logs. The filter matches a row's own `request_id` (for a tool call, the attempt id) and its `transport_request_id` (the `X-Request-Id` of the REST request that wrote it), so the header value of any REST response works:
 
 ```bash
 # Via CLI

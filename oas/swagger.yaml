@@ -1879,6 +1879,10 @@ components:
         tool_name:
           description: Name of tool called
           type: string
+        transport_request_id:
+          description: X-Request-Id of the REST request that caused the row (empty
+            for /mcp); request_id is the attempt id
+          type: string
         type:
           $ref: '#/components/schemas/contracts.ActivityType'
         upstream_http_status:

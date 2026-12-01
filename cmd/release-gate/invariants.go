@@ -30,13 +30,15 @@ type activityCheckResult struct {
 // recorded request id resolves via GET /api/v1/activity?request_id=.
 //
 // Empirical probe (per stage instructions): each issued call carried a
-// caller-chosen X-Request-Id. If querying by that header id finds the call's
-// activity record, header correlation works end-to-end and is used. If not
-// (today internal/server/mcp.go synthesizes its own per-call request ids for
-// both MCP-native and REST tool calls), the check falls back to locating
-// each call by its unique argument nonce, then proves the RECORDED request
-// id round-trips through the ?request_id= filter — and reports the
-// limitation instead of hiding it (no middleware scope creep in this stage).
+// caller-chosen X-Request-Id. If querying by that header id finds every
+// call's activity record, header correlation works end-to-end and is used.
+// Otherwise the check locates each call by its unique argument nonce and
+// proves the RECORDED request id (the attempt id the dispatch minted) round-
+// trips through the ?request_id= filter, and reports the limitation instead
+// of hiding it. A REST call is held to the header: its row stores the
+// response's X-Request-Id as transport_request_id, which ?request_id=
+// matches, so a REST header miss fails the invariant. An MCP call has no
+// X-Request-Id (the /mcp chain installs none) and only gets the fallback.
 func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall, timeout time.Duration) (*activityCheckResult, error) {
 	if len(calls) == 0 {
 		return nil, fmt.Errorf("no issued calls recorded by the matrix run; nothing to correlate")
@@ -44,8 +46,11 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 	res := &activityCheckResult{}
 
 	// Empirical probe: does the caller's X-Request-Id land on activity records?
-	headerHits := 0
+	headerHits, restCalls, restHits := 0, 0, 0
 	for _, call := range calls {
+		if call.Via == "rest" {
+			restCalls++
+		}
 		if call.HeaderRequestID == "" {
 			continue
 		}
@@ -55,6 +60,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		}
 		if containsNonce(recs, call.Nonce) {
 			headerHits++
+			if call.Via == "rest" {
+				restHits++
+			}
 		}
 	}
 	if headerHits == len(calls) {
@@ -63,10 +71,17 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		return res, nil
 	}
 	res.CorrelationMode = "recorded-id"
-	res.Limitation = fmt.Sprintf(
-		"caller-supplied X-Request-Id is not persisted on tool_call activity records "+
-			"(%d/%d header lookups matched); correlation uses per-call argument nonces and the "+
-			"core-recorded request ids instead", headerHits, len(calls))
+	if restCalls > 0 && restHits == restCalls {
+		res.Limitation = fmt.Sprintf(
+			"%d/%d REST calls correlated by X-Request-Id; MCP calls carry no X-Request-Id "+
+				"(%d/%d header lookups matched in all), so they are correlated by argument nonce "+
+				"and the core-recorded request id", restHits, restCalls, headerHits, len(calls))
+	} else {
+		res.Limitation = fmt.Sprintf(
+			"caller-supplied X-Request-Id did not find every tool_call activity record "+
+				"(%d/%d header lookups matched); correlation uses per-call argument nonces and the "+
+				"core-recorded request ids instead", headerHits, len(calls))
+	}
 
 	// The activity log write is asynchronous; poll until every nonce lands.
 	deadline := time.Now().Add(timeout)
@@ -87,6 +102,20 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			if rec.RequestID == "" {
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: empty request_id", call.Nonce))
 				continue
+			}
+			if call.Via == "rest" {
+				if call.HeaderRequestID == "" {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: no X-Request-Id recorded", call.Nonce))
+					continue
+				}
+				byHeader, err := activityByRequestID(ctx, c, call.HeaderRequestID)
+				if err != nil {
+					return nil, err
+				}
+				if !containsNonce(byHeader, call.Nonce) {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST X-Request-Id %s: no activity record", call.HeaderRequestID))
+					continue
+				}
 			}
 			byID, err := activityByRequestID(ctx, c, rec.RequestID)
 			if err != nil {

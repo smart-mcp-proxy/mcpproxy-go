@@ -142,6 +142,7 @@ func skillEntryFor(serverName string, rec *storage.SkillApprovalRecord, availabl
 func (s *Server) recordAgentSkillAccess(r *http.Request, start time.Time, a internalRuntime.SkillAccessActivity) {
 	a.Source = string(storage.ActivitySourceAPI)
 	a.RequestID = reqcontext.GetRequestID(r.Context())
+	a.Attribution.TransportRequestID = a.RequestID
 	a.DurationMs = time.Since(start).Milliseconds()
 	if ac := auth.AuthContextFromContext(r.Context()); ac != nil {
 		a.Attribution.TokenName = ac.AgentName

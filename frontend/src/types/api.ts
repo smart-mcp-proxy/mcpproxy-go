@@ -1177,7 +1177,10 @@ export interface ActivityRecord {
   session_id?: string
   /** Spec 082: one client, one project, across reconnects. Absent on pre-082 records. */
   work_session_id?: string
+  /** Attempt id: every row of one tool-call attempt carries it (Spec 124 D2). */
   request_id?: string
+  /** X-Request-Id of the REST request that wrote the row; absent for /mcp. `?request_id=` matches it too. */
+  transport_request_id?: string
   /**
    * Correlation id of the parent `code_execution` call this record was
    * dispatched from — equal to the parent record's `request_id`. Present only on

@@ -257,8 +257,17 @@ type ActivityRecord struct {
 	DurationMs        int64                  `json:"duration_ms,omitempty"`        // Execution duration in milliseconds
 	Timestamp         time.Time              `json:"timestamp"`                    // When activity occurred
 	SessionID         string                 `json:"session_id,omitempty"`         // MCP transport session ID (regenerated on every reconnect)
-	RequestID         string                 `json:"request_id,omitempty"`         // HTTP request ID for correlation
-	Metadata          map[string]interface{} `json:"metadata,omitempty"`           // Additional context-specific data
+	// RequestID is the correlation id of one attempt: every row the attempt
+	// wrote carries it (Spec 124 D2). For a tool call it is minted by the
+	// dispatch, so it is NOT the HTTP X-Request-Id; that one is
+	// TransportRequestID.
+	RequestID string `json:"request_id,omitempty"`
+	// TransportRequestID is the X-Request-Id of the REST request that caused
+	// the row (empty for /mcp, whose chain installs none). The request_id
+	// filter matches it too, so `activity list --request-id <X-Request-Id>`
+	// finds what a REST call did. Several attempts of one request share it.
+	TransportRequestID string                 `json:"transport_request_id,omitempty"`
+	Metadata           map[string]interface{} `json:"metadata,omitempty"` // Additional context-specific data
 
 	// Call-error taxonomy (Spec 113-c FR-043): what failed and whose fault it
 	// is, stamped by internal/callerr at the dispatch site. All omitempty: a
@@ -501,6 +510,18 @@ func (f *ActivityFilter) matchesScopeAttribution(r *ActivityRecord) bool {
 		scopeValueMatches(f.TokenName, tokenName)
 }
 
+// matchesTransportRequestID reports whether the request_id filter names the
+// X-Request-Id of the REST request that wrote the record. A scoped reader
+// matches it only on its own rows: on another caller's row the header is
+// withheld (redactForeignIdentity), and a match would let the reader confirm
+// a guess of it.
+func (f *ActivityFilter) matchesTransportRequestID(record *ActivityRecord) bool {
+	if record.TransportRequestID == "" || record.TransportRequestID != f.RequestID {
+		return false
+	}
+	return f.IdentityOwner == nil || f.IdentityOwner.Owns(record)
+}
+
 // ActivityFilter represents query parameters for filtering activity records
 type ActivityFilter struct {
 	Types      []string  // Filter by activity types (Spec 024: supports multiple types with OR logic)
@@ -513,7 +534,7 @@ type ActivityFilter struct {
 	Limit      int       // Max records to return (default 50, max 100)
 	Offset     int       // Pagination offset
 	IntentType string    // Filter by intent operation type: read, write, destructive (Spec 018)
-	RequestID  string    // Filter by HTTP request ID for correlation (Spec 021)
+	RequestID  string    // Filter by attempt id or HTTP X-Request-Id (Spec 021; matches RequestID or TransportRequestID)
 
 	// ParentID selects the CHILDREN of one parent call (exact match on
 	// ActivityRecord.ParentID) — the sub-calls a code_execution script issued.
@@ -738,8 +759,10 @@ func (f *ActivityFilter) Matches(record *ActivityRecord) bool {
 		}
 	}
 
-	// Check request_id filter (Spec 021)
-	if f.RequestID != "" && record.RequestID != f.RequestID {
+	// Check request_id filter (Spec 021). It matches the attempt id and the
+	// HTTP X-Request-Id of the REST request that caused the row, so the id a
+	// REST response carries finds every row that request wrote.
+	if f.RequestID != "" && record.RequestID != f.RequestID && !f.matchesTransportRequestID(record) {
 		return false
 	}
 
