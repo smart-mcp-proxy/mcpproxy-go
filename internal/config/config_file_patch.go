@@ -363,9 +363,12 @@ func elementNames(elems []hujson.Value) []string {
 // move moves the array element at from to to (both in one array) and lays
 // its comments out for its new place.
 func (e *docEditor) move(from, to string, depth int) error {
-	f, _ := json.Marshal(from)
-	t, _ := json.Marshal(to)
-	if err := e.doc.Patch([]byte(`[{"op":"move","from":` + string(f) + `,"path":` + string(t) + `}]`)); err != nil {
+	op, _ := json.Marshal([]struct {
+		Op   string `json:"op"`
+		From string `json:"from"`
+		Path string `json:"path"`
+	}{{"move", from, to}})
+	if err := e.doc.Patch(op); err != nil {
 		return fmt.Errorf("failed to move %q to %q in config file: %w", from, to, err)
 	}
 	parentPtr := to[:strings.LastIndexByte(to, '/')]
