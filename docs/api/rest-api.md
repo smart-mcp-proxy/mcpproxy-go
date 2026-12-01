@@ -86,7 +86,7 @@ Error responses include the `request_id` in the JSON body for easy correlation:
 
 ### Log Correlation
 
-Use the request ID to find the activity a request wrote. The filter matches a row's own `request_id` (for a tool call, the attempt id) and its `transport_request_id` (the `X-Request-Id` of the REST request that wrote it), so the `X-Request-Id` of a REST tool call finds its rows. A request that wrote no activity (a plain read such as `GET /api/v1/status`) finds nothing. A non-administrator caller matches `transport_request_id` only on rows its own token wrote, and sees it blanked on other rows:
+Use the request ID to find the activity a request wrote. The filter matches a row's own `request_id` (for a tool call, the attempt id) and its `transport_request_id` (the `X-Request-Id` of the REST request that wrote it), so the `X-Request-Id` of a REST tool call finds its rows that the caller may see; the filter never widens what a caller can list. A request that wrote no activity (a plain read such as `GET /api/v1/status`) finds nothing. A non-administrator caller matches `transport_request_id` only on rows its own token wrote, and sees it blanked on other rows:
 
 ```bash
 # Via CLI

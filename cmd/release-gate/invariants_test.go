@@ -214,6 +214,65 @@ func TestCheckActivityRequestIDs_RESTHeaderInBothFields_Fails(t *testing.T) {
 	}
 }
 
+// A door that answers an unmatched ?request_id= with the unfiltered page
+// fails, even when every call still resolves by its own ids: the MCP probe
+// (whose header is never recorded) gets rows that carry neither id.
+func TestCheckActivityRequestIDs_UnmatchedFilterReturnsPage_Fails(t *testing.T) {
+	recs := []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}},
+		{ID: "2", Type: "tool_call", RequestID: "core-id-2", Arguments: map[string]any{"text": "nonce-M"}},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		rid := r.URL.Query().Get("request_id")
+		var out []activityRecord
+		for _, rec := range recs {
+			if rid == "" || rec.RequestID == rid || rec.TransportRequestID == rid {
+				out = append(out, rec)
+			}
+		}
+		if len(out) == 0 {
+			out = recs // the bug: no match answered with everything
+		}
+		writeEnvelope(w, activityListResponse{Activities: out, Total: len(out)})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := newClient(srv.URL, "test-key")
+	calls := []issuedCall{
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"},
+		{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp-1"},
+	}
+	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+		t.Fatal("expected failure when an unmatched ?request_id= returns unrelated rows")
+	}
+}
+
+// The row the REST header finds must keep the attempt id the unfiltered list
+// shows for that call; a header lookup that drops or swaps it fails.
+func TestCheckActivityRequestIDs_RESTHeaderRowLosesAttemptID_Fails(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		rec := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+		switch r.URL.Query().Get("request_id") {
+		case "rest-rid-1":
+			rec.RequestID = "" // the bug: the header lookup loses the attempt id
+		case "", "core-id-1":
+		default:
+			writeEnvelope(w, activityListResponse{})
+			return
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{rec}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := newClient(srv.URL, "test-key")
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+		t.Fatal("expected failure when the header lookup's row lost its attempt id")
+	}
+}
+
 // A failed run does not claim the REST calls correlated.
 func TestCheckActivityRequestIDs_FailedRESTDoesNotClaimCorrelation(t *testing.T) {
 	c := activityFake(t, []activityRecord{

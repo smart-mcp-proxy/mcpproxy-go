@@ -58,6 +58,12 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		if err != nil {
 			return nil, err
 		}
+		// No row may come back without the id: an MCP header is never
+		// recorded, so a door that answers an unmatched filter with the
+		// unfiltered page would otherwise pass as a plain miss.
+		if !allCarryRequestID(recs, call.HeaderRequestID) {
+			return res, fmt.Errorf("activity invariant failed: ?request_id=%s returned rows that carry neither the id as request_id nor as transport_request_id", call.HeaderRequestID)
+		}
 		if hit := findByNonce(recs, call.Nonce); hit != nil && carriesRequestID(hit, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) {
 			headerHits++
 		}
@@ -108,8 +114,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				// The row must carry the header id as its transport id: a
 				// filter that ignored ?request_id= would return it anyway.
 				// Its request_id must stay the attempt id the dispatch
-				// minted: a row with the header in both fields lost it.
-				if hit := findByNonce(byHeader, call.Nonce); hit == nil || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
+				// minted, the one the unfiltered list shows: a row with the
+				// header in both fields, or none, lost it.
+				if hit := findByNonce(byHeader, call.Nonce); hit == nil || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || hit.RequestID != rec.RequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST X-Request-Id %s: no activity record", call.HeaderRequestID))
 					continue
 				}
