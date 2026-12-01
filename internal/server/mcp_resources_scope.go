@@ -48,7 +48,7 @@ func (p *MCPProxyServer) registerResourceHooks() {
 	})
 	p.hooks.AddAfterInitialize(func(ctx context.Context, _ any, _ *mcp.InitializeRequest, result *mcp.InitializeResult) {
 		p.announceResourcesListChanged(ctx, result)
-		p.claimResourceSession(mcpserver.ClientSessionFromContext(ctx), resourcePrincipalKey(auth.AuthContextFromContext(ctx)))
+		p.claimResourceSession(mcpserver.ClientSessionFromContext(ctx), resourcePrincipalKeyFor(ctx))
 	})
 	p.hooks.AddOnRegisterSession(func(_ context.Context, sess mcpserver.ClientSession) {
 		p.markResourceSessionLive(sess)
@@ -70,10 +70,21 @@ var testHookResourceListBeforeRegister func()
 // miss the only notification for that rebuild.
 func (p *MCPProxyServer) answerResourceList(ctx context.Context, listedResources bool) ([]mcp.Resource, []mcp.ResourceTemplate) {
 	srv := mcpserver.ServerFromContext(ctx)
-	seq := p.resourceAgg.currentSeq()
-	rs, ts := p.resourceViewFor(ctx, srv)
-	if testHookResourceListBeforeRegister != nil {
-		testHookResourceListBeforeRegister()
+	// A rebuild that publishes while the view is computed supersedes it: the
+	// view is computed again (a few times at most), so an answer is not older
+	// than a notification the same client may already have been sent.
+	var seq uint64
+	var rs []mcp.Resource
+	var ts []mcp.ResourceTemplate
+	for attempt := 0; attempt < 3; attempt++ {
+		seq = p.resourceAgg.currentSeq()
+		rs, ts = p.resourceViewFor(ctx, srv)
+		if testHookResourceListBeforeRegister != nil {
+			testHookResourceListBeforeRegister()
+		}
+		if p.resourceAgg.currentSeq() == seq {
+			break
+		}
 	}
 	if p.resourcesEnabled() && p.resourceBearing(srv) {
 		l := p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources)

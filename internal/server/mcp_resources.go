@@ -87,6 +87,14 @@ type resourceAggregation struct {
 	flightMu sync.Mutex
 	running  bool
 	pending  bool
+	// closed: the server is shutting down; no rebuild starts any more
+	// (StopResourceRefreshes). workers tracks the running rebuild worker,
+	// life bounds every listing a rebuild starts.
+	closed   bool
+	workers  sync.WaitGroup
+	lifeOnce sync.Once
+	life     context.Context
+	lifeStop context.CancelFunc
 
 	// detector is the live secret detector of the output policy
 	// (mcp_resources_output.go).
@@ -247,18 +255,24 @@ func (p *MCPProxyServer) announceResourcesCapability() {
 func (p *MCPProxyServer) RequestResourcesRefresh() {
 	agg := &p.resourceAgg
 	agg.flightMu.Lock()
+	if agg.closed {
+		agg.flightMu.Unlock()
+		return
+	}
 	if agg.running {
 		agg.pending = true
 		agg.flightMu.Unlock()
 		return
 	}
 	agg.running = true
+	agg.workers.Add(1)
 	agg.flightMu.Unlock()
 	go func() {
+		defer agg.workers.Done()
 		for {
 			p.RefreshResources()
 			agg.flightMu.Lock()
-			if !agg.pending {
+			if !agg.pending || agg.closed {
 				agg.running = false
 				agg.flightMu.Unlock()
 				return
@@ -267,6 +281,38 @@ func (p *MCPProxyServer) RequestResourcesRefresh() {
 			agg.flightMu.Unlock()
 		}
 	}()
+}
+
+// lifeContext is the parent of every listing a rebuild starts; it ends when
+// the server shuts down.
+func (a *resourceAggregation) lifeContext() context.Context {
+	a.lifeOnce.Do(func() { a.life, a.lifeStop = context.WithCancel(context.Background()) })
+	return a.life
+}
+
+// StopResourceRefreshes is the shutdown boundary of the rebuild worker: no
+// rebuild starts any more, a queued one is dropped, the listings of a running
+// one are cancelled, and the worker is joined (bounded by timeout).
+func (p *MCPProxyServer) StopResourceRefreshes(timeout time.Duration) {
+	agg := &p.resourceAgg
+	agg.flightMu.Lock()
+	agg.closed = true
+	agg.pending = false
+	agg.flightMu.Unlock()
+	agg.lifeContext()
+	agg.lifeStop()
+	done := make(chan struct{})
+	go func() {
+		agg.workers.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		if p.logger != nil {
+			p.logger.Warn("upstream resource rebuild did not stop in time")
+		}
+	}
 }
 
 // RefreshResources rebuilds the aggregated resource and template set from the
@@ -333,14 +379,14 @@ func (p *MCPProxyServer) RefreshResources() {
 
 	// Each method has its own budget, so slow resource listings cannot leave
 	// no time for the templates.
-	ctx, cancel := context.WithTimeout(upstream.WithResourceAdmission(context.Background(), admit), 30*time.Second)
+	ctx, cancel := context.WithTimeout(upstream.WithResourceAdmission(agg.lifeContext(), admit), 30*time.Second)
 	inv, err := p.upstreamManager.ListResources(ctx)
 	cancel()
 	if err != nil {
 		p.logger.Error("failed to list upstream resources for refresh", zap.Error(err))
 		return
 	}
-	tctx, tcancel := context.WithTimeout(upstream.WithResourceAdmission(context.Background(), admit), 30*time.Second)
+	tctx, tcancel := context.WithTimeout(upstream.WithResourceAdmission(agg.lifeContext(), admit), 30*time.Second)
 	tinv, err := p.upstreamManager.ListResourceTemplates(tctx)
 	tcancel()
 	if err != nil {
@@ -633,7 +679,7 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	}
 	act := runtime.ResourceReadActivity{
 		ServerName: server,
-		URI:        auditResourceURI(uri),
+		URI:        auditPlainResourceURI(uri),
 		ProxiedURI: audit(proxied),
 		SessionID:  sessionID,
 		RequestID:  requestID,

@@ -39,15 +39,29 @@ type listChangedStream struct {
 	cancel context.CancelFunc
 	done   chan struct{} // closed once the reader goroutine has exited
 	// readerDone is closed when the reader's run returned: the dispatcher
-	// then dispatches what is still queued (unless the stream was torn down)
-	// and ends the stream's context itself.
+	// then dispatches what is still queued, unless the stream is torn down.
 	readerDone chan struct{}
-	run        func(context.Context) proxytransport.ListenEnd
-	ctx        context.Context
-	queue      *notificationQueue
+	// drainCtx bounds the dispatcher: the reader's own context (ctx) ends
+	// with the reader, the dispatcher may still be draining after that, and
+	// a teardown (stop) ends both. The stream stays registered in c.listen
+	// until the dispatcher exits, so a teardown always finds it.
+	drainCtx    context.Context
+	drainCancel context.CancelFunc
+	run         func(context.Context) proxytransport.ListenEnd
+	ctx         context.Context
+	queue       *notificationQueue
 	// stamp is the connection and upstream session generation this stream
 	// was opened on: every notification it reads carries it (Spec 139 FR-025).
 	stamp notificationStamp
+}
+
+// stop tears the stream down: the reader, any reply work and the
+// dispatcher's drain. It never waits.
+func (s *listChangedStream) stop() {
+	s.cancel()
+	if s.drainCancel != nil {
+		s.drainCancel()
+	}
 }
 
 // notificationStamp is where an upstream notification arrived: the mcp-go
@@ -162,7 +176,7 @@ func (c *Client) startListChangedStream(cl *client.Client, info *mcp.InitializeR
 	c.listen = s
 	c.listenMu.Unlock()
 	if old != nil {
-		old.cancel()
+		old.stop()
 	}
 	c.runListChangedStream(s)
 }
@@ -179,7 +193,7 @@ func (c *Client) restartListChangedStream(cl *client.Client, info *mcp.Initializ
 	if cl == nil || c.listenClient != cl {
 		c.listenMu.Unlock()
 		if s != nil {
-			s.cancel()
+			s.stop()
 		}
 		return
 	}
@@ -206,7 +220,7 @@ func (c *Client) stopListChangedStream(wait bool) {
 	if wait {
 		c.awaitListChangedStream(s)
 	} else {
-		s.cancel()
+		s.stop()
 	}
 }
 
@@ -254,7 +268,9 @@ func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeRes
 	// The generation is read now: a connect builds the stream for the session
 	// it just initialized, a re-initialize after advancing the generation.
 	stamp := notificationStamp{cl: cl, gen: c.sessionGen.Load()}
+	drainCtx, drainCancel := context.WithCancel(c.Gate().Context())
 	return &listChangedStream{cancel: cancel, done: make(chan struct{}), readerDone: make(chan struct{}),
+		drainCtx: drainCtx, drainCancel: drainCancel,
 		run: ls.Run, ctx: ctx, queue: queue, stamp: stamp}
 }
 
@@ -296,9 +312,10 @@ func (c *Client) runListChangedStream(s *listChangedStream) {
 	go func() {
 		defer close(s.done)
 		end := s.run(s.ctx)
-		// Not a cancel: what the reader queued before it ended is still
-		// dispatched (dispatchListChangedNotifications ends the context once
-		// the queue is drained). A teardown cancels the context itself.
+		// The reader's context (and any reply work under it) ends with the
+		// reader; what it queued before is still dispatched, under the drain
+		// context a teardown ends (dispatchListChangedNotifications).
+		s.cancel()
 		close(s.readerDone)
 		switch end.Reason {
 		case proxytransport.ListenUnsupported:
@@ -308,11 +325,6 @@ func (c *Client) runListChangedStream(s *listChangedStream) {
 			c.logger.Debug("Upstream GET stream: session not found; a session re-initialize or reconnect re-opens it",
 				zap.String("server", serverName))
 		}
-		c.listenMu.Lock()
-		if c.listen == s {
-			c.listen = nil
-		}
-		c.listenMu.Unlock()
 	}()
 }
 
@@ -322,9 +334,23 @@ func (c *Client) runListChangedStream(s *listChangedStream) {
 // carries the stream's stamp, so one from a session that was replaced
 // meanwhile is dropped rather than dispatched.
 func (c *Client) dispatchListChangedNotifications(s *listChangedStream) {
+	dctx := s.drainCtx
+	if dctx == nil {
+		dctx = s.ctx
+	}
+	defer func() {
+		if s.drainCancel != nil {
+			s.drainCancel()
+		}
+		c.listenMu.Lock()
+		if c.listen == s {
+			c.listen = nil
+		}
+		c.listenMu.Unlock()
+	}()
 	drain := func() bool {
 		for _, n := range s.queue.take() {
-			if s.ctx.Err() != nil {
+			if dctx.Err() != nil {
 				return false
 			}
 			c.dispatchStampedNotification(n, s.stamp)
@@ -333,7 +359,7 @@ func (c *Client) dispatchListChangedNotifications(s *listChangedStream) {
 	}
 	for {
 		select {
-		case <-s.ctx.Done():
+		case <-dctx.Done():
 			return
 		case <-s.queue.wake:
 			if !drain() {
@@ -341,7 +367,6 @@ func (c *Client) dispatchListChangedNotifications(s *listChangedStream) {
 			}
 		case <-s.readerDone:
 			drain()
-			s.cancel()
 			return
 		}
 	}
@@ -352,7 +377,7 @@ func (c *Client) awaitListChangedStream(s *listChangedStream) {
 	if s == nil {
 		return
 	}
-	s.cancel()
+	s.stop()
 	select {
 	case <-s.done:
 	case <-time.After(listChangedStreamStopTimeout):

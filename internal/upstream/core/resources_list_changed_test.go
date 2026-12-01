@@ -133,9 +133,25 @@ func TestListChangedStream_NaturalEndDrainsTheQueue(t *testing.T) {
 	resources := make(chan string, 4)
 	c.SetOnResourcesChangedCallback(func(name string) { resources <- name })
 
+	s := naturallyEndingStream(c, entered)
+	c.runListChangedStream(s)
+	<-s.done
+	close(release)
+	select {
+	case <-resources:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a queued resources/list_changed was lost when the reader ended")
+	}
+}
+
+// naturallyEndingStream is a stream whose reader queues a tools change, waits
+// until the dispatcher is busy with it (entered), queues a resources change
+// and ends on its own.
+func naturallyEndingStream(c *Client, entered chan struct{}) *listChangedStream {
 	s := &listChangedStream{done: make(chan struct{}), readerDone: make(chan struct{}),
 		queue: newNotificationQueue(), stamp: c.currentNotificationStamp()}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
+	s.drainCtx, s.drainCancel = context.WithCancel(context.Background())
 	tools := mcp.JSONRPCNotification{Notification: mcp.Notification{Method: string(mcp.MethodNotificationToolsListChanged)}}
 	res := mcp.JSONRPCNotification{Notification: mcp.Notification{Method: string(mcp.MethodNotificationResourcesListChanged)}}
 	s.run = func(context.Context) proxytransport.ListenEnd {
@@ -144,12 +160,38 @@ func TestListChangedStream_NaturalEndDrainsTheQueue(t *testing.T) {
 		s.queue.push(res)
 		return proxytransport.ListenEnd{Reason: proxytransport.ListenUnsupported}
 	}
+	return s
+}
+
+// A teardown after the reader ended on its own still ends the drain: what was
+// queued is not dispatched after a disconnect.
+func TestListChangedStream_TeardownEndsTheDrain(t *testing.T) {
+	up := newListenUpstream(false, 0)
+	srv := httptest.NewServer(up.handler())
+	t.Cleanup(srv.Close)
+	c, _ := connectListenClient(t, srv.URL)
+
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	c.SetOnToolsChangedCallback(func(string) {
+		entered <- struct{}{}
+		<-release
+	})
+	resources := make(chan string, 4)
+	c.SetOnResourcesChangedCallback(func(name string) { resources <- name })
+
+	s := naturallyEndingStream(c, entered)
+	c.listenMu.Lock()
+	c.listen = s
+	c.listenMu.Unlock()
 	c.runListChangedStream(s)
 	<-s.done
+	assert.True(t, c.listChangedStreamRunning(), "the stream stays registered while its drain runs")
+	c.stopListChangedStream(false)
 	close(release)
 	select {
 	case <-resources:
-	case <-time.After(3 * time.Second):
-		t.Fatal("a queued resources/list_changed was lost when the reader ended")
+		t.Fatal("dispatched after the teardown")
+	case <-time.After(300 * time.Millisecond):
 	}
 }

@@ -103,6 +103,31 @@ func resourceRouteKey(ctx context.Context) string {
 
 func hashAPIKey(key string) [sha256.Size]byte { return sha256.Sum256([]byte(key)) }
 
+type apiKeyHashKey struct{}
+
+// withAuthenticatedAPIKey records, on a request the global API key
+// authenticated, the hash of the key it presented: a listener is bound to
+// that key, not to whatever key is configured when it registers.
+func withAuthenticatedAPIKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, apiKeyHashKey{}, hashAPIKey(key))
+}
+
+func apiKeyHashFromContext(ctx context.Context) ([sha256.Size]byte, bool) {
+	h, ok := ctx.Value(apiKeyHashKey{}).([sha256.Size]byte)
+	return h, ok
+}
+
+// resourcePrincipalKeyFor is resourcePrincipalKey of the request's identity,
+// with the presented API key's hash for a request the global key
+// authenticated, so two keys are two principals.
+func resourcePrincipalKeyFor(ctx context.Context) string {
+	k := resourcePrincipalKey(auth.AuthContextFromContext(ctx))
+	if h, ok := apiKeyHashFromContext(ctx); ok {
+		k += "\x00" + hex.EncodeToString(h[:])
+	}
+	return k
+}
+
 // markResourceSessionLive records that sess is registered with its server.
 func (p *MCPProxyServer) markResourceSessionLive(sess mcpserver.ClientSession) {
 	if sess == nil {
@@ -155,7 +180,14 @@ func (p *MCPProxyServer) registerResourceListener(ctx context.Context, srv *mcps
 		return nil
 	}
 	ac := auth.AuthContextFromContext(ctx)
-	principal := resourcePrincipalKey(ac)
+	principal := resourcePrincipalKeyFor(ctx)
+	if ac != nil && ac.CredentialKind == auth.CredentialKindAPIKey {
+		// The listener must be bound to the key the request proved; without
+		// that record it cannot be re-validated.
+		if _, ok := apiKeyHashFromContext(ctx); !ok {
+			return nil
+		}
+	}
 	key := resourceListenerKey{srv: srv, route: resourceRouteKey(ctx), principal: principal, sess: sess}
 	reg := &p.resourceListeners
 	reg.mu.Lock()
@@ -174,10 +206,8 @@ func (p *MCPProxyServer) registerResourceListener(ctx context.Context, srv *mcps
 	l, ok := reg.m[key]
 	if !ok {
 		l = &resourceListener{key: key, ctx: context.WithoutCancel(ctx), seqR: seq, seqT: seq, fpR: fpR, fpT: fpT}
-		if ac != nil && ac.CredentialKind == auth.CredentialKindAPIKey {
-			if cfg := p.currentConfig(); cfg != nil {
-				l.apiKeyHash = hashAPIKey(cfg.APIKey)
-			}
+		if h, ok := apiKeyHashFromContext(ctx); ok {
+			l.apiKeyHash = h
 		}
 		if reg.m == nil {
 			reg.m = map[resourceListenerKey]*resourceListener{}
@@ -316,7 +346,11 @@ func (p *MCPProxyServer) listenerContext(l *resourceListener) (context.Context, 
 }
 
 // notifyResourceListeners evaluates every listener after a rebuild
-// published its generation and registrations (notifyResourceListener).
+// published its generation and registrations (notifyResourceListener). A
+// session that carries several listeners (one principal on two /mcp/p/<slug>
+// routes of one instance) is sent at most one frame per pass (FR-025): a
+// later listener of a session already told this pass only moves its
+// baseline.
 func (p *MCPProxyServer) notifyResourceListeners() {
 	reg := &p.resourceListeners
 	reg.mu.Lock()
@@ -325,73 +359,136 @@ func (p *MCPProxyServer) notifyResourceListeners() {
 		listeners = append(listeners, l)
 	}
 	reg.mu.Unlock()
+	told := map[mcpserver.ClientSession]bool{}
 	for _, l := range listeners {
-		p.notifyResourceListener(l)
+		if p.evaluateResourceListener(l, told[l.key.sess]) {
+			told[l.key.sess] = true
+		}
 	}
+}
+
+// notifyResourceListener evaluates one listener on its own (a first list
+// that raced a rebuild).
+func (p *MCPProxyServer) notifyResourceListener(l *resourceListener) {
+	p.evaluateResourceListener(l, false)
 }
 
 // testHookResourceNotifyBeforeSend runs right before a notification's last
 // credential check (tests). Nil outside tests.
 var testHookResourceNotifyBeforeSend func()
 
-// notifyResourceListener sends one notifications/resources/list_changed to
-// l when its authorized view (either half) differs from the one it was last
-// given or told about. The credential is checked before the view is computed
-// and again right before the frame is written, so a credential revoked
-// meanwhile is not told. A frame that could not be queued leaves what the
-// listener was last told unchanged, so the next rebuild tries again. It
-// never blocks: delivery is a non-blocking channel write.
-func (p *MCPProxyServer) notifyResourceListener(l *resourceListener) {
-	if l == nil {
-		return
+// resourceReachKey is everything of an identity that decides a view: who it
+// is and what it may reach. Two checks that give the same key computed the
+// same view from the same generation.
+func resourceReachKey(ac *auth.AuthContext) string {
+	if ac == nil {
+		return "in-process"
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if !l.key.sess.Initialized() {
-		return
-	}
-	seq := p.resourceAgg.currentSeq()
-	if seq < l.seqR && seq < l.seqT {
-		return
-	}
+	return strings.Join([]string{resourcePrincipalKey(ac), ac.ProfilePin, ac.ProfileMode,
+		strings.Join(ac.AllowedServers, ","), strings.Join(ac.Permissions, ",")}, "\x00")
+}
+
+// listenerView is l's current view: its credential re-validated, the URL
+// profile re-resolved (a profile that is gone leaves it empty, FR-014), the
+// fingerprints of both halves and the reach key they were computed under.
+func (p *MCPProxyServer) listenerView(l *resourceListener) (fpR, fpT, reach string, err error) {
 	ctx, err := p.listenerContext(l)
 	if err != nil {
-		p.dropListenerForCredential(l)
-		return
+		return "", "", "", err
 	}
 	var rs []mcp.Resource
 	var ts []mcp.ResourceTemplate
 	if fctx, ferr := p.freshResourceContext(ctx); ferr == nil {
-		// A URL profile that is gone or no longer selectable leaves the
-		// view empty (deny-all, FR-014).
 		rs, ts = p.resourceViewFor(fctx, l.key.srv)
 	}
-	fpR, fpT := resourceListFingerprint(rs), resourceListFingerprint(ts)
-	changed := (seq >= l.seqR && fpR != l.fpR) || (seq >= l.seqT && fpT != l.fpT)
-	if !changed {
+	return resourceListFingerprint(rs), resourceListFingerprint(ts), resourceReachKey(auth.AuthContextFromContext(ctx)), nil
+}
+
+// evaluateResourceListener sends one notifications/resources/list_changed to
+// l when its authorized view (either half) differs from the one it was last
+// given or told about, unless frameQueued says its session already got one
+// this pass (then only the baseline moves). The view is computed again right
+// before the write: a credential revoked meanwhile is not told, and a change
+// of reach meanwhile is decided on the view under the new reach. The frame
+// is written only while l is still registered for a live session, under the
+// registry lock, so a listener removed meanwhile (session ended, instance
+// retired) gets nothing. A frame that could not be queued leaves what the
+// listener was last told unchanged, so the next rebuild tries again. It
+// never blocks: delivery is a non-blocking channel write. It reports whether
+// a frame was queued.
+func (p *MCPProxyServer) evaluateResourceListener(l *resourceListener, frameQueued bool) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.key.sess.Initialized() {
+		return false
+	}
+	seq := p.resourceAgg.currentSeq()
+	if seq < l.seqR && seq < l.seqT {
+		return false
+	}
+	fpR, fpT, reach, err := p.listenerView(l)
+	if err != nil {
+		p.dropListenerForCredential(l)
+		return false
+	}
+	changed := func() bool {
+		return (seq >= l.seqR && fpR != l.fpR) || (seq >= l.seqT && fpT != l.fpT)
+	}
+	commit := func() {
+		l.seqR, l.fpR = max(l.seqR, seq), fpR
+		l.seqT, l.fpT = max(l.seqT, seq), fpT
+	}
+	if !changed() {
 		// Nothing to tell: the evaluation still moves the baseline, so a
 		// slower list computed from an older generation cannot overwrite it.
 		l.seqR, l.seqT = max(l.seqR, seq), max(l.seqT, seq)
-		return
+		return false
 	}
 	if testHookResourceNotifyBeforeSend != nil {
 		testHookResourceNotifyBeforeSend()
 	}
-	if _, err := p.listenerContext(l); err != nil {
+	fpR2, fpT2, reach2, err := p.listenerView(l)
+	if err != nil {
 		p.dropListenerForCredential(l)
-		return
+		return false
 	}
-	srv := l.key.srv
-	if err := srv.SendNotificationToClient(srv.WithContext(context.Background(), l.key.sess),
-		mcp.MethodNotificationResourcesListChanged, nil); err != nil {
+	if reach2 != reach || fpR2 != fpR || fpT2 != fpT {
+		fpR, fpT = fpR2, fpT2
+		if !changed() {
+			l.seqR, l.seqT = max(l.seqR, seq), max(l.seqT, seq)
+			return false
+		}
+	}
+	if frameQueued {
+		commit()
+		return false
+	}
+	reg := &p.resourceListeners
+	reg.mu.Lock()
+	_, live := reg.live[l.key.sess]
+	registered := reg.m[l.key] == l && live && reg.owner[l.key.sess] == l.key.principal
+	var sendErr error
+	if registered {
+		srv := l.key.srv
+		sendErr = srv.SendNotificationToClient(srv.WithContext(context.Background(), l.key.sess),
+			mcp.MethodNotificationResourcesListChanged, nil)
+	}
+	reg.mu.Unlock()
+	if !registered {
+		return false
+	}
+	if sendErr != nil {
 		if p.logger != nil {
 			p.logger.Debug("resources/list_changed not delivered; the next rebuild retries",
-				zap.String("session_id", l.key.sess.SessionID()), zap.Error(err))
+				zap.String("session_id", l.key.sess.SessionID()), zap.Error(sendErr))
 		}
-		return
+		return false
 	}
-	l.seqR, l.fpR = max(l.seqR, seq), fpR
-	l.seqT, l.fpT = max(l.seqT, seq), fpT
+	commit()
+	return true
 }
 
 func (p *MCPProxyServer) dropListenerForCredential(l *resourceListener) {

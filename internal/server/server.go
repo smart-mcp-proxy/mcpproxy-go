@@ -806,7 +806,7 @@ func (s *Server) mcpAuthMiddleware(next http.Handler) http.Handler {
 		// Timing-safe compare; ConstantTimeEqual also rejects an empty key or
 		// token, subsuming the previous `cfg.APIKey != ""` guard.
 		if cfg != nil && auth.ConstantTimeEqual(token, cfg.APIKey) {
-			ctx := auth.WithAuthContext(r.Context(), credentialKindContext(auth.AdminContext(), auth.CredentialKindAPIKey))
+			ctx := auth.WithAuthContext(withAuthenticatedAPIKey(r.Context(), token), credentialKindContext(auth.AdminContext(), auth.CredentialKindAPIKey))
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
@@ -1692,6 +1692,14 @@ func (s *Server) Shutdown() error {
 	}
 	if s.listenersDone != nil {
 		close(s.listenersDone)
+	}
+	// Spec 139: resource rebuild requests no longer go through the joined
+	// listener, so the rebuild worker gets its own boundary.
+	if s.runtime != nil {
+		s.runtime.SetResourcesRefresher(nil)
+	}
+	if s.mcpProxy != nil {
+		s.mcpProxy.StopResourceRefreshes(10 * time.Second)
 	}
 
 	// MCP-32: flush and shut down the OTLP tracer provider so buffered spans

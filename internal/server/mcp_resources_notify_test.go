@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 )
 
 // resListener is one client session on srv: its requests carry the session,
@@ -235,8 +237,8 @@ func TestResources_RevokedBeforeSend(t *testing.T) {
 	assert.Zero(t, env.proxy.resourceListenerCount())
 }
 
-// A first list whose view was computed before a rebuild published, and that
-// registers only after that rebuild evaluated the listeners, is still told.
+// A list whose view was computed before a rebuild published is computed
+// again, so it does not answer older than the rebuild.
 func TestResources_FirstListRacingARebuild(t *testing.T) {
 	env := newResourceTestEnv(t, nil, "alpha")
 	srv := env.proxy.server
@@ -248,8 +250,77 @@ func TestResources_FirstListRacingARebuild(t *testing.T) {
 		env.proxy.RefreshResources()
 	})
 	got := listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
-	assert.NotContains(t, got, "mcpproxy://upstream/alpha/file:///raced.md", "the view predates the rebuild")
-	assert.Equal(t, 1, l.resourcesListChanged(), "the rebuild it missed is announced")
+	assert.Contains(t, got, "mcpproxy://upstream/alpha/file:///raced.md", "the answer is the rebuilt view")
+	assert.Zero(t, l.resourcesListChanged(), "and the client already has it")
+	addFixtureResource(env, "alpha", "file:///after.md")
+	env.proxy.RefreshResources()
+	assert.Equal(t, 1, l.resourcesListChanged(), "later changes are announced")
+}
+
+// An existing listener whose list races a rebuild is told about the rebuild
+// and answered with the rebuilt view.
+func TestResources_ExistingListenerListRacingARebuild(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, adminCtx(), "race-2")
+	resInitialize(t, srv, l.ctx)
+	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	setResourceHook(t, &testHookResourceListBeforeRegister, func() {
+		testHookResourceListBeforeRegister = nil
+		addFixtureResource(env, "alpha", "file:///raced-2.md")
+		env.proxy.RefreshResources()
+	})
+	got := listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	assert.Contains(t, got, "mcpproxy://upstream/alpha/file:///raced-2.md")
+	assert.LessOrEqual(t, l.resourcesListChanged(), 1)
+	env.proxy.RefreshResources()
+	assert.Zero(t, l.resourcesListChanged(), "an unchanged rebuild says nothing")
+}
+
+// A listener authenticated by the global API key is bound to the key the
+// request presented: rotating the key ends it, and a request without that
+// record registers nothing.
+func TestResources_APIKeyListenerBoundToPresentedKey(t *testing.T) {
+	env := newResourceTestEnv(t, func(c *config.Config) { c.APIKey = "key-one" }, "alpha")
+	srv := env.proxy.server
+	keyCtx := func(key string) context.Context {
+		return auth.WithAuthContext(withAuthenticatedAPIKey(context.Background(), key),
+			credentialKindContext(auth.AdminContext(), auth.CredentialKindAPIKey))
+	}
+	bare := newResListener(t, srv, auth.WithAuthContext(context.Background(), credentialKindContext(auth.AdminContext(), auth.CredentialKindAPIKey)), "key-0")
+	listedURIs(t, resRPC(t, srv, bare.ctx, "resources/list", `{}`))
+	assert.Zero(t, env.proxy.resourceListenerCount(), "no record of the presented key: not registered")
+
+	l := newResListener(t, srv, keyCtx("key-one"), "key-1")
+	resInitialize(t, srv, l.ctx)
+	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	require.Equal(t, 1, env.proxy.resourceListenerCount())
+	env.proxy.config.APIKey = "key-two"
+	addFixtureResource(env, "alpha", "file:///rotated.md")
+	env.proxy.RefreshResources()
+	assert.Zero(t, l.resourcesListChanged(), "a rotated key is not told")
+	assert.Zero(t, env.proxy.resourceListenerCount())
+}
+
+// One principal listing through two URL profiles of one session gets one
+// frame per rebuild.
+func TestResources_OneFramePerSessionPerRebuild(t *testing.T) {
+	env := newResourceTestEnv(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{{Name: "p1", Servers: []string{"alpha"}}, {Name: "p2", Servers: []string{"alpha"}}}
+	}, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, adminCtx(), "two-routes")
+	resInitialize(t, srv, l.ctx)
+	for _, name := range []string{"p1", "p2"} {
+		rctx := profile.WithProfileScope(l.ctx, profile.NewProfileScope(name, []string{"alpha"}))
+		require.NotEmpty(t, listedURIs(t, resRPC(t, srv, rctx, "resources/list", `{}`)), name)
+	}
+	require.Equal(t, 2, env.proxy.resourceListenerCount())
+	addFixtureResource(env, "alpha", "file:///both.md")
+	env.proxy.RefreshResources()
+	assert.Equal(t, 1, l.resourcesListChanged())
+	env.proxy.RefreshResources()
+	assert.Zero(t, l.resourcesListChanged(), "both baselines moved")
 }
 
 // resTokenCtx stores a real agent token scoped to servers and returns the
@@ -268,4 +339,14 @@ func resTokenCtx(t *testing.T, env *resourceTestEnv, servers ...string) context.
 		env.tokenCtx = auth.WithAuthContext(context.Background(), v.AuthContext())
 	}
 	return env.tokenCtx
+}
+
+// After the shutdown boundary no rebuild starts.
+func TestResources_NoRebuildAfterStop(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	before := env.upstreams["alpha"].lists.Load()
+	env.proxy.StopResourceRefreshes(5 * time.Second)
+	env.proxy.RequestResourcesRefresh()
+	time.Sleep(300 * time.Millisecond)
+	assert.Equal(t, before, env.upstreams["alpha"].lists.Load(), "nothing is listed after the stop")
 }
