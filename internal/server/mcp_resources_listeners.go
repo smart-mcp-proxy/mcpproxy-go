@@ -79,8 +79,10 @@ type resourceListenerRegistry struct {
 	retry      map[mcpserver.ClientSession]int
 	retryArmed map[mcpserver.ClientSession]bool
 	// retrySeq is the generation the retry budget of a session belongs to:
-	// a newer generation starts a fresh budget.
-	retrySeq map[mcpserver.ClientSession]uint64
+	// a newer generation starts a fresh budget. retryTicket identifies the
+	// armed retry; a successful write invalidates it.
+	retrySeq    map[mcpserver.ClientSession]uint64
+	retryTicket map[mcpserver.ClientSession]uint64
 	// sessLocks serialise each session's evaluate-and-send.
 	sessLocks map[mcpserver.ClientSession]*sync.Mutex
 }
@@ -268,6 +270,7 @@ func (p *MCPProxyServer) unregisterResourceSession(sess mcpserver.ClientSession)
 	delete(reg.retry, sess)
 	delete(reg.retryArmed, sess)
 	delete(reg.retrySeq, sess)
+	delete(reg.retryTicket, sess)
 	delete(reg.sessLocks, sess)
 	for k := range reg.m {
 		if k.sess == sess {
@@ -591,7 +594,13 @@ func (p *MCPProxyServer) notifyResourceSession(sess mcpserver.ClientSession) {
 		sendErr = srv.SendNotificationToClient(srv.WithContext(context.Background(), sess),
 			mcp.MethodNotificationResourcesListChanged, nil)
 		if sendErr == nil {
+			// Delivered: a retry still armed for an earlier write has nothing
+			// left to deliver.
 			delete(reg.retry, sess)
+			if reg.retryArmed != nil {
+				reg.retryArmed[sess] = false
+				reg.retryTicket[sess]++
+			}
 		}
 	}
 	reg.mu.Unlock()
@@ -663,6 +672,7 @@ func (p *MCPProxyServer) armResourceNotifyRetry(sess mcpserver.ClientSession, se
 		reg.retry = map[mcpserver.ClientSession]int{}
 		reg.retryArmed = map[mcpserver.ClientSession]bool{}
 		reg.retrySeq = map[mcpserver.ClientSession]uint64{}
+		reg.retryTicket = map[mcpserver.ClientSession]uint64{}
 	}
 	if seq > reg.retrySeq[sess] {
 		reg.retrySeq[sess] = seq
@@ -674,15 +684,18 @@ func (p *MCPProxyServer) armResourceNotifyRetry(sess mcpserver.ClientSession, se
 	}
 	reg.retryArmed[sess] = true
 	reg.retry[sess]++
+	reg.retryTicket[sess]++
+	ticket := reg.retryTicket[sess]
 	reg.mu.Unlock()
 	time.AfterFunc(resourceNotifyRetryDelay, func() {
 		reg.mu.Lock()
 		_, live := reg.live[sess]
-		if live {
+		current := reg.retryTicket[sess] == ticket
+		if live && current {
 			reg.retryArmed[sess] = false
 		}
 		reg.mu.Unlock()
-		if !live {
+		if !live || !current {
 			return
 		}
 		p.resourceAgg.flightMu.Lock()

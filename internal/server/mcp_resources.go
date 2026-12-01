@@ -632,15 +632,19 @@ func (p *MCPProxyServer) RefreshResources() {
 	agg.everExposed = true
 	agg.seq++
 	agg.mu.Unlock()
-	agg.publishMu.Unlock()
 
 	// The SDK registrations are only the read-dispatch table: mcp-go's own
 	// listChanged flag stays off, so replacing them broadcasts nothing
 	// (FR-025); list answers come from the generation (resourceViewFor).
+	// They are replaced after the generation is published (a handler of the
+	// previous one is checked against the new one) and before the
+	// publication lock is released, so no list answers an address that
+	// cannot be read yet.
 	for _, srv := range p.routingModeServers() {
 		srv.SetResources(resources...)
 		srv.SetResourceTemplates(templates...)
 	}
+	agg.publishMu.Unlock()
 	p.ensureSingleServerResourcesAll()
 	p.logger.Info("refreshed upstream resources",
 		zap.Int("resources", len(resources)),
