@@ -1,0 +1,261 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/stdiobridge"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/stdiobridge/target"
+)
+
+func noEnv(string) (string, bool) { return "", false }
+
+func TestStdioFlags_Credential(t *testing.T) {
+	const good = "mcp_agt_0123456789abcdef"
+	c, err := resolveStdioCredential(good, true, "", false, noEnv)
+	require.NoError(t, err)
+	assert.Equal(t, good, c)
+
+	_, err = resolveStdioCredential(good, true, "/x", true, noEnv)
+	assert.Error(t, err, "--key with --key-file")
+
+	_, err = resolveStdioCredential("", true, "", false, noEnv)
+	assert.ErrorContains(t, err, "empty")
+
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "k")
+	require.NoError(t, os.WriteFile(kf, []byte("  "+good+"\n"), 0o600))
+	c, err = resolveStdioCredential("", false, kf, true, noEnv)
+	require.NoError(t, err)
+	assert.Equal(t, good, c, "whitespace trimmed")
+
+	empty := filepath.Join(dir, "empty")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	_, err = resolveStdioCredential("", false, empty, true, noEnv)
+	assert.Error(t, err)
+	_, err = resolveStdioCredential("", false, dir, true, noEnv)
+	assert.Error(t, err, "a directory is refused")
+	big := filepath.Join(dir, "big")
+	require.NoError(t, os.WriteFile(big, bytes.Repeat([]byte("a"), 5<<10), 0o600))
+	_, err = resolveStdioCredential("", false, big, true, noEnv)
+	assert.Error(t, err)
+
+	env := func(v string) func(string) (string, bool) {
+		return func(k string) (string, bool) {
+			if k == stdioKeyEnv {
+				return v, true
+			}
+			return "", false
+		}
+	}
+	c, err = resolveStdioCredential("", false, "", false, env(good))
+	require.NoError(t, err)
+	assert.Equal(t, good, c)
+	_, err = resolveStdioCredential("", false, "", false, env(""))
+	assert.Error(t, err, "set but empty env")
+	c, err = resolveStdioCredential("", false, kf, true, env(""))
+	require.NoError(t, err, "an empty env beside a valid flag is ignored")
+	assert.Equal(t, good, c)
+	c, err = resolveStdioCredential("", false, "", false, noEnv)
+	require.NoError(t, err)
+	assert.Empty(t, c, "keyless")
+
+	for _, bad := range []string{"mcp_oat_0123456789abcdef", "has space", `quo"te`, `back\slash`, "31337", "2025-11-25", "stdio-s1", "1-2", "replay-1", "mcpproxy-stdio-x", "jsonrpc", "Error: "} {
+		_, err := resolveStdioCredential(bad, true, "", false, noEnv)
+		assert.Error(t, err, bad)
+		if err != nil {
+			assert.NotContains(t, err.Error(), bad, "the refused key is never echoed")
+		}
+	}
+	c, err = resolveStdioCredential("secret", true, "", false, noEnv)
+	require.NoError(t, err, "a short user API key passes the shape checks")
+	assert.Equal(t, "secret", c)
+}
+
+func TestStdioFailClosed(t *testing.T) {
+	discovered := &target.Target{Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindIPC, IPC: "unix:///tmp/x.sock", URL: "http://localhost/mcp"}}}
+	assert.Error(t, checkStdioTargetCredential(discovered, "the-api-key-0123456789", "ua"), "unprefixed with discovery")
+	assert.Error(t, checkStdioTargetCredential(discovered, "mcp_agt_short", "ua"), "scoped under 16 chars with discovery")
+	assert.NoError(t, checkStdioTargetCredential(discovered, "mcp_agt_0123456789abcdef", "ua"))
+	assert.NoError(t, checkStdioTargetCredential(discovered, "", "ua"))
+
+	explicit := func(u string) *target.Target {
+		return &target.Target{Exclusive: true, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: u}}}
+	}
+	assert.NoError(t, checkStdioTargetCredential(explicit("http://127.0.0.1:8080/mcp"), "secret", "ua"), "short key on explicit loopback")
+	assert.Error(t, checkStdioTargetCredential(explicit("http://core.example/mcp"), "secret", "ua"), "plain http to non-loopback")
+	assert.NoError(t, checkStdioTargetCredential(explicit("https://core.example/mcp"), "secret-key", "ua"))
+	assert.Error(t, checkStdioTargetCredential(explicit("https://core.example/mcp/p/secret-key"), "secret-key", "ua"))
+	assert.Error(t, checkStdioTargetCredential(explicit("https://secret-key.example/mcp"), "secret-key", "ua"))
+}
+
+func TestStdioFlags_Endpoint(t *testing.T) {
+	p, err := stdioPath(stdioFlags{})
+	require.NoError(t, err)
+	assert.Equal(t, "/mcp", p)
+	p, err = stdioPath(stdioFlags{server: "my server"})
+	require.NoError(t, err)
+	assert.Equal(t, "/mcp/s/my%20server", p)
+	p, err = stdioPath(stdioFlags{profile: "work"})
+	require.NoError(t, err)
+	assert.Equal(t, "/mcp/p/work", p)
+	for _, m := range []string{"all", "code", "call"} {
+		p, err = stdioPath(stdioFlags{routing: m})
+		require.NoError(t, err)
+		assert.Equal(t, "/mcp/"+m, p)
+	}
+	_, err = stdioPath(stdioFlags{routing: "bad"})
+	assert.Error(t, err)
+	_, err = stdioPath(stdioFlags{server: "a", profile: "b"})
+	assert.Error(t, err)
+	_, err = stdioPath(stdioFlags{url: "http://x/mcp", server: "a"})
+	assert.Error(t, err)
+	_, err = stdioPath(stdioFlags{server: "com.pulsemcp/google-flights"})
+	assert.Error(t, err)
+}
+
+// syncBuffer is a goroutine-safe buffer for the sink.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// runStdioRoot runs the real root command with args and captures the
+// stdio sink and the root's own stderr.
+func runStdioRoot(t *testing.T, args ...string) (code int, sinkOut, rootErr string) {
+	t.Helper()
+	buf := &syncBuffer{}
+	old := stdioSinkOut
+	stdioSinkOut = buf
+	t.Cleanup(func() { stdioSinkOut = old })
+	root := newRootCmd()
+	root.SetArgs(args)
+	var stderr bytes.Buffer
+	code = executeRoot(root, &stderr)
+	time.Sleep(50 * time.Millisecond)
+	return code, buf.String(), stderr.String()
+}
+
+func TestStdioFlagErrorNoEcho(t *testing.T) {
+	const secret = "mcp_agt_flagsecret0123456"
+	for _, args := range [][]string{
+		{"stdio", "--key", secret, "--wait", "bad" + secret},
+		{"stdio", "--bogus=" + secret},
+		{"stdio", "stray-" + secret},
+		{"stdio", "--output", "json", "--json", "--key", secret},
+	} {
+		code, sinkOut, rootErr := runStdioRoot(t, args...)
+		assert.Equal(t, ExitCodeConfigError, code, args)
+		assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", sinkOut, args)
+		assert.Empty(t, rootErr, args)
+	}
+}
+
+func TestStdioLogFileFlagsRefused(t *testing.T) {
+	for _, args := range [][]string{
+		{"stdio", "--log-to-file"},
+		{"--log-dir", t.TempDir(), "stdio"},
+		{"stdio", "-o", "json"},
+		{"stdio", "--json"},
+	} {
+		code, sinkOut, _ := runStdioRoot(t, args...)
+		assert.Equal(t, ExitCodeConfigError, code, args)
+		assert.Contains(t, sinkOut, "is not supported", args)
+	}
+}
+
+func TestStdioRefusesUnprefixedWithDiscovery(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	code, sinkOut, _ := runStdioRoot(t, "stdio", "--key", "plain-api-key-0123456789")
+	assert.Equal(t, ExitCodeConfigError, code)
+	assert.Contains(t, sinkOut, "give an agent token or client credential")
+	assert.NotContains(t, sinkOut, "plain-api-key")
+}
+
+func TestStdioWaitExhaustedThroughRoot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MCPPROXY_DATA_DIR", "")
+	// No initialize arrives: stdin is empty, so the bridge ends at EOF.
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	_ = w.Close()
+	oldIn := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = oldIn })
+	code, _, rootErr := runStdioRoot(t, "stdio", "--wait", "0")
+	assert.Equal(t, ExitCodeSuccess, code)
+	assert.Empty(t, rootErr)
+	_, statErr := os.Stat(filepath.Join(home, ".mcpproxy"))
+	assert.True(t, os.IsNotExist(statErr), "the bridge creates no config or data dir")
+}
+
+func TestStdioCommand_HelpListsFlags(t *testing.T) {
+	root := newRootCmd()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"stdio", "--help"})
+	require.NoError(t, root.Execute())
+	help := out.String()
+	for _, f := range []string{"--server", "--profile", "--routing", "--url", "--key", "--key-file", "--wait", "--tcp-fallback"} {
+		assert.Contains(t, help, f)
+	}
+	for _, f := range []string{"--log-to-file", "--log-dir", "--json"} {
+		assert.NotContains(t, help, f)
+	}
+	assert.False(t, strings.Contains(help, "--output"))
+}
+
+func TestInGeneratedID(t *testing.T) {
+	for _, s := range []string{"s1-", "stdio-s1", "-p2-3", "replay-1", "1-2", "o-s12-3"} {
+		assert.True(t, inGeneratedID(s), s)
+	}
+	for _, s := range []string{"mcp_agt_0123456789abcdef", "1-2-3", "abc"} {
+		assert.False(t, inGeneratedID(s), s)
+	}
+}
+
+func TestStdioSinkBoundedAndRedacts(t *testing.T) {
+	block := make(chan struct{})
+	old := stdioSinkOut
+	stdioSinkOut = writerFunc(func(p []byte) (int, error) { <-block; return len(p), nil })
+	t.Cleanup(func() { stdioSinkOut = old; close(block) })
+	s := newStdioSink("mcp_agt_sinksecret012345")
+	start := time.Now()
+	for i := 0; i < 100000; i++ {
+		s.Line(strings.Repeat("x", 100))
+	}
+	s.Line("leak mcp_agt_sinksecret012345")
+	s.Close(100 * time.Millisecond)
+	assert.Less(t, time.Since(start), 2*time.Second, "a blocked stderr never blocks the caller")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	assert.LessOrEqual(t, s.size, stdioSinkLimit)
+	for _, l := range s.lines {
+		assert.NotContains(t, l, "sinksecret")
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

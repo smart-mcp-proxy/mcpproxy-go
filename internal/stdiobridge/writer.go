@@ -1,0 +1,225 @@
+package stdiobridge
+
+import (
+	"io"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	stdoutQueueLimit = 64 << 20 // FR-007: at most 64 MiB queued for stdout
+	errorReserve     = 1 << 20  // FR-015: reserve for errors generated from stdin
+	writeChunk       = 64 << 10 // FR-015: stdout is written in chunks of ≤64 KiB
+)
+
+// outFrame is one message for stdout (without its newline).
+type outFrame struct {
+	data []byte
+	// gen, when non-zero, binds a notification or server request to its
+	// generation: it is dropped if that generation is no longer current
+	// when the writer takes it (FR-009a). Responses use 0.
+	gen uint64
+	// live, when set, is checked right before the frame is started; a frame
+	// whose check fails is dropped (e.g. a retired server-request mapping).
+	live    func() bool
+	reserve bool
+}
+
+// writer owns stdout: one goroutine writes whole frames, so messages never
+// interleave (FR-012), and a stalled or failed stdout ends the bridge
+// (FR-015).
+type writer struct {
+	out        io.Writer
+	currentGen func() uint64
+	stallAfter time.Duration
+
+	mu          sync.Mutex
+	cond        *sync.Cond
+	queue       []outFrame
+	queued      int
+	reserveUsed int
+	busy        bool
+	closed      bool
+
+	lastProgress atomic.Int64
+	failOnce     sync.Once
+	failed       chan struct{}
+	stopped      chan struct{}
+}
+
+func newWriter(out io.Writer, currentGen func() uint64, stallAfter time.Duration) *writer {
+	w := &writer{out: out, currentGen: currentGen, stallAfter: stallAfter,
+		failed: make(chan struct{}), stopped: make(chan struct{})}
+	w.cond = sync.NewCond(&w.mu)
+	w.lastProgress.Store(time.Now().UnixNano())
+	go w.run()
+	go w.watchdog()
+	return w
+}
+
+func (w *writer) fail() {
+	w.failOnce.Do(func() { close(w.failed) })
+}
+
+// enqueue queues a frame, blocking while the queue is full (backpressure on
+// the HTTP readers, FR-007). It returns false when the writer is closed or
+// stop is closed.
+func (w *writer) enqueue(f outFrame, stop <-chan struct{}) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for !w.closed && w.queued > 0 && w.queued+len(f.data) > stdoutQueueLimit {
+		// Wake up periodically to observe stop.
+		waitCond(w.cond, stop)
+		select {
+		case <-stop:
+			return false
+		default:
+		}
+	}
+	if w.closed {
+		return false
+	}
+	w.push(f)
+	return true
+}
+
+// enqueueReserve queues a bridge-generated error without ever blocking the
+// stdin reader. When the 1 MiB reserve is exhausted, stdout is taken to have
+// failed (FR-015).
+func (w *writer) enqueueReserve(data []byte) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
+	if w.reserveUsed+len(data) > errorReserve {
+		w.fail()
+		return
+	}
+	w.reserveUsed += len(data)
+	w.push(outFrame{data: data, reserve: true})
+}
+
+func (w *writer) push(f outFrame) {
+	if len(w.queue) == 0 && !w.busy {
+		w.lastProgress.Store(time.Now().UnixNano())
+	}
+	w.queue = append(w.queue, f)
+	if !f.reserve {
+		w.queued += len(f.data)
+	}
+	w.cond.Broadcast()
+}
+
+func (w *writer) run() {
+	defer close(w.stopped)
+	for {
+		w.mu.Lock()
+		for len(w.queue) == 0 && !w.closed {
+			w.cond.Wait()
+		}
+		if len(w.queue) == 0 && w.closed {
+			w.mu.Unlock()
+			return
+		}
+		f := w.queue[0]
+		w.queue[0] = outFrame{}
+		w.queue = w.queue[1:]
+		w.busy = true
+		w.mu.Unlock()
+
+		skip := (f.gen != 0 && w.currentGen != nil && f.gen != w.currentGen()) || (f.live != nil && !f.live())
+		var err error
+		if !skip {
+			err = w.write(f.data)
+		}
+
+		w.mu.Lock()
+		w.busy = false
+		if f.reserve {
+			w.reserveUsed -= len(f.data)
+		} else {
+			w.queued -= len(f.data)
+		}
+		w.cond.Broadcast()
+		w.mu.Unlock()
+		if err != nil {
+			w.fail()
+			return
+		}
+	}
+}
+
+func (w *writer) write(data []byte) error {
+	line := make([]byte, 0, len(data)+1)
+	line = append(line, data...)
+	line = append(line, '\n')
+	for len(line) > 0 {
+		n := min(len(line), writeChunk)
+		written, err := w.out.Write(line[:n])
+		if err != nil {
+			return err
+		}
+		if written != n {
+			return io.ErrShortWrite
+		}
+		w.lastProgress.Store(time.Now().UnixNano())
+		line = line[n:]
+	}
+	return nil
+}
+
+// watchdog fails stdout after stallAfter without a completed chunk while
+// anything is queued or a write is in progress (FR-015).
+func (w *writer) watchdog() {
+	t := time.NewTicker(min(w.stallAfter/4, 250*time.Millisecond))
+	defer t.Stop()
+	for {
+		select {
+		case <-w.stopped:
+			return
+		case <-w.failed:
+			return
+		case <-t.C:
+		}
+		w.mu.Lock()
+		pending := len(w.queue) > 0 || w.busy
+		w.mu.Unlock()
+		if pending && time.Since(time.Unix(0, w.lastProgress.Load())) > w.stallAfter {
+			w.fail()
+			return
+		}
+	}
+}
+
+// drain stops accepting frames and waits up to timeout for the queue to be
+// written; output left after that is dropped (FR-015).
+func (w *writer) drain(timeout time.Duration) {
+	w.mu.Lock()
+	w.closed = true
+	w.cond.Broadcast()
+	w.mu.Unlock()
+	select {
+	case <-w.stopped:
+	case <-w.failed:
+	case <-time.After(timeout):
+	}
+}
+
+// waitCond waits on c, returning early when stop is closed. The caller holds
+// c.L.
+func waitCond(c *sync.Cond, stop <-chan struct{}) {
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-stop:
+			c.L.Lock()
+			c.Broadcast()
+			c.L.Unlock()
+		case <-done:
+		}
+	}()
+	c.Wait()
+	close(done)
+}

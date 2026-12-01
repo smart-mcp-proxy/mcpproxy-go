@@ -1,0 +1,392 @@
+package stdiobridge
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/socket"
+)
+
+// Kind is the transport kind of a candidate (FR-003).
+type Kind int
+
+const (
+	// KindIPC is the core's Unix socket or Windows named pipe.
+	KindIPC Kind = iota + 1
+	// KindDiscoveredTCP is the config's loopback listen address
+	// (--tcp-fallback only); it never carries a credential.
+	KindDiscoveredTCP
+	// KindExplicit is --url or an http(s) MCPPROXY_TRAY_ENDPOINT.
+	KindExplicit
+)
+
+func (k Kind) String() string {
+	switch k {
+	case KindIPC:
+		return "ipc"
+	case KindDiscoveredTCP:
+		return "tcp"
+	case KindExplicit:
+		return "explicit"
+	}
+	return "unknown"
+}
+
+// Candidate is one place a core may answer.
+type Candidate struct {
+	Kind Kind
+	// URL is the full MCP URL. For IPC it is http://localhost<path>; the
+	// host is never dialed.
+	URL string
+	// IPC is the unix:// or npipe:// endpoint of an IPC candidate.
+	IPC string
+}
+
+const (
+	maxHeaderBytes   = 64 << 10
+	maxSessionID     = 1 << 10
+	maxInstanceID    = 128
+	maxRefusalBody   = 64 << 10
+	refusalBodyLimit = 5 * time.Second
+	attemptTimeout   = 2 * time.Second
+	readyBodyLimit   = 4 << 10
+	headerInstance   = "X-MCPProxy-Instance"
+	headerSession    = "Mcp-Session-Id"
+	headerProtocol   = "MCP-Protocol-Version"
+	headerAPIKey     = "X-API-Key"
+)
+
+var (
+	errPeerRejected    = errors.New("IPC peer is not the current user")
+	errCoreTooOld      = errors.New("the core did not send its instance id")
+	errInstanceChanged = errors.New("the core instance changed")
+	errFenced          = errors.New("exchange fenced")
+	errNotLoopback     = errors.New("refusing to send a credential over plain http to a non-loopback address")
+)
+
+// exchange is one HTTP request/response the bridge makes. Its sticky
+// possiblyWritten marker is set before the first byte of the request reaches
+// the OS (FR-009): until then a failure proves non-delivery.
+type exchange struct {
+	mu      sync.Mutex
+	written bool
+	conn    net.Conn
+	fenced  bool
+}
+
+func (e *exchange) possiblyWritten() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.written
+}
+
+// fence makes every later write of the exchange fail without a byte.
+func (e *exchange) fence() {
+	e.mu.Lock()
+	e.fenced = true
+	e.mu.Unlock()
+}
+
+type exchangeKey struct{}
+
+func withExchange(ctx context.Context, ex *exchange) context.Context {
+	return context.WithValue(ctx, exchangeKey{}, ex)
+}
+
+// trackedConn binds a connection to one exchange: net/http may retry some
+// requests on a new connection by itself; a second connection of the same
+// exchange fails before its first byte.
+type trackedConn struct {
+	net.Conn
+	ex *exchange
+}
+
+func (c *trackedConn) Write(p []byte) (int, error) {
+	if ex := c.ex; ex != nil {
+		ex.mu.Lock()
+		if ex.fenced || (ex.conn != nil && ex.conn != c) {
+			ex.mu.Unlock()
+			return 0, errFenced
+		}
+		ex.conn = c
+		ex.written = true
+		ex.mu.Unlock()
+	}
+	return c.Conn.Write(p)
+}
+
+// target is a candidate with its HTTP client.
+type target struct {
+	cand       Candidate
+	client     *http.Client
+	credential string // sent on this target ("" for discovered TCP)
+	mcpURL     *url.URL
+	// sessionInstance returns the instance id the session recorded ("" if
+	// none); used by the same-connection /ready check.
+	sessionInstance func() string
+}
+
+// transportOptions are the hooks a target needs from the bridge.
+type transportOptions struct {
+	credential      string
+	userAgent       string
+	peerCheck       func(net.Conn) error
+	sessionInstance func() string
+	dialTimeout     time.Duration
+}
+
+func newTarget(c Candidate, o transportOptions) (*target, error) {
+	u, err := url.Parse(c.URL)
+	if err != nil {
+		return nil, err
+	}
+	t := &target{cand: c, mcpURL: u, sessionInstance: o.sessionInstance}
+	if c.Kind != KindDiscoveredTCP {
+		t.credential = o.credential
+	}
+	tr := &http.Transport{
+		DisableKeepAlives:      true, // one connection per exchange (FR-009)
+		MaxResponseHeaderBytes: maxHeaderBytes,
+		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{}, // HTTP/1.1 only
+		Proxy:                  nil,
+	}
+	switch c.Kind {
+	case KindIPC:
+		dial, _, err := socket.CreateDialer(c.IPC)
+		if err != nil || dial == nil {
+			return nil, fmt.Errorf("invalid IPC endpoint")
+		}
+		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			dctx, cancel := context.WithTimeout(ctx, o.dialTimeout)
+			defer cancel()
+			conn, err := dial(dctx, "", "")
+			if err != nil {
+				return nil, err
+			}
+			if err := o.peerCheck(conn); err != nil {
+				_ = conn.Close()
+				return nil, errPeerRejected
+			}
+			// A scoped credential (or a session guarded by an instance id)
+			// is written only to a connection whose peer proved, on that
+			// same connection, to be a core that runs the instance guard
+			// (FR-003).
+			if o.credential != "" || o.sessionInstance() != "" {
+				if err := readyOnConn(conn, o.userAgent, o.sessionInstance()); err != nil {
+					_ = conn.Close()
+					return nil, err
+				}
+			}
+			return &trackedConn{Conn: conn, ex: exchangeFrom(ctx)}, nil
+		}
+	default:
+		credentialed := t.credential != "" && u.Scheme == "http"
+		dialTCP := func(ctx context.Context, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			hosts := []string{host}
+			if strings.EqualFold(host, "localhost") {
+				hosts = []string{"127.0.0.1", "::1"} // FR-005b: no name resolution
+			}
+			var lastErr error
+			d := net.Dialer{Timeout: o.dialTimeout}
+			for _, h := range hosts {
+				conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(h, port))
+				if err != nil {
+					lastErr = err
+					continue
+				}
+				if credentialed || c.Kind == KindDiscoveredTCP {
+					if ra, ok := conn.RemoteAddr().(*net.TCPAddr); !ok || !ra.IP.IsLoopback() {
+						_ = conn.Close()
+						return nil, errNotLoopback
+					}
+				}
+				return conn, nil
+			}
+			return nil, lastErr
+		}
+		tr.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			conn, err := dialTCP(ctx, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &trackedConn{Conn: conn, ex: exchangeFrom(ctx)}, nil
+		}
+		tr.DialTLSContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			raw, err := dialTCP(ctx, addr)
+			if err != nil {
+				return nil, err
+			}
+			host, _, _ := net.SplitHostPort(addr)
+			tc := tls.Client(raw, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
+			hctx, cancel := context.WithTimeout(ctx, o.dialTimeout)
+			defer cancel()
+			if err := tc.HandshakeContext(hctx); err != nil {
+				_ = raw.Close()
+				return nil, err
+			}
+			return &trackedConn{Conn: tc, ex: exchangeFrom(ctx)}, nil
+		}
+	}
+	t.client = &http.Client{
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse // FR-005b: never follow a redirect
+		},
+	}
+	return t, nil
+}
+
+func exchangeFrom(ctx context.Context) *exchange {
+	ex, _ := ctx.Value(exchangeKey{}).(*exchange)
+	return ex
+}
+
+// readyOnConn sends a credential-free GET /ready on conn and requires a 200
+// carrying the instance id (equal to want when want is set), with a body of
+// at most 4 KiB read within 2 s (FR-003).
+func readyOnConn(conn net.Conn, userAgent, want string) error {
+	_ = conn.SetDeadline(time.Now().Add(attemptTimeout))
+	defer func() { _ = conn.SetDeadline(time.Time{}) }()
+	req := "GET /ready HTTP/1.1\r\nHost: localhost\r\nUser-Agent: " + userAgent + "\r\n\r\n"
+	if _, err := io.WriteString(conn, req); err != nil {
+		return err
+	}
+	br := bufio.NewReaderSize(&limitedConnReader{r: conn, n: maxHeaderBytes + readyBodyLimit}, 4096)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return err
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, readyBodyLimit+1))
+	_ = resp.Body.Close()
+	if err != nil || len(body) > readyBodyLimit || br.Buffered() != 0 || resp.Close {
+		return fmt.Errorf("malformed /ready answer")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("core not ready (HTTP %d)", resp.StatusCode)
+	}
+	id := resp.Header.Get(headerInstance)
+	switch {
+	case id == "" || len(id) > maxInstanceID:
+		return errCoreTooOld
+	case want != "" && id != want:
+		return errInstanceChanged
+	}
+	return nil
+}
+
+// limitedConnReader bounds the bytes the /ready check may read.
+type limitedConnReader struct {
+	r io.Reader
+	n int
+}
+
+func (l *limitedConnReader) Read(p []byte) (int, error) {
+	if l.n <= 0 {
+		return 0, fmt.Errorf("/ready answer too large")
+	}
+	if len(p) > l.n {
+		p = p[:l.n]
+	}
+	n, err := l.r.Read(p)
+	l.n -= n
+	return n, err
+}
+
+// sessionHeaders are the headers of an established session.
+type sessionHeaders struct {
+	id       string
+	version  string
+	instance string
+}
+
+// newRequest builds a bridge request. The credential goes only in X-API-Key
+// (FR-005); GetBody is cleared so net/http never resends a body by itself.
+func (t *target) newRequest(ctx context.Context, method string, body []byte, sh sessionHeaders, userAgent string) (*http.Request, error) {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, t.mcpURL.String(), rd)
+	if err != nil {
+		return nil, err
+	}
+	req.GetBody = nil
+	switch method {
+	case http.MethodPost:
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Content-Type", "application/json")
+	case http.MethodGet:
+		req.Header.Set("Accept", "text/event-stream")
+	}
+	req.Header.Set("User-Agent", userAgent)
+	if t.credential != "" {
+		req.Header.Set(headerAPIKey, t.credential)
+	}
+	if sh.id != "" {
+		req.Header.Set(headerSession, sh.id)
+	}
+	if sh.version != "" {
+		req.Header.Set(headerProtocol, sh.version)
+	}
+	if sh.instance != "" {
+		req.Header.Set(headerInstance, sh.instance)
+	}
+	return req, nil
+}
+
+// ready probes GET /ready (no credential) for IPC and discovered TCP
+// candidates (FR-007): 200 = ready.
+func (t *target) ready(ctx context.Context, userAgent string) bool {
+	u := *t.mcpURL
+	u.Path = "/ready"
+	u.RawPath = ""
+	u.RawQuery = ""
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", userAgent)
+	resp, err := t.client.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, readyBodyLimit))
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// readRefusalBody reads a non-2xx body through a 64 KiB bound within 5 s of
+// the headers (FR-014); a stalled body is cut at the deadline.
+func readRefusalBody(resp *http.Response) []byte {
+	type res struct{ b []byte }
+	ch := make(chan res, 1)
+	go func() {
+		var buf bytes.Buffer
+		_, _ = io.Copy(&buf, io.LimitReader(resp.Body, maxRefusalBody))
+		ch <- res{buf.Bytes()}
+	}()
+	select {
+	case r := <-ch:
+		_ = resp.Body.Close()
+		return r.b
+	case <-time.After(refusalBodyLimit):
+		_ = resp.Body.Close()
+		r := <-ch
+		return r.b
+	}
+}

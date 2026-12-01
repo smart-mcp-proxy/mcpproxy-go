@@ -1,0 +1,100 @@
+package stdiobridge
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"io"
+	"mime"
+	"strings"
+)
+
+// maxFrame bounds one message in either direction (FR-014).
+const maxFrame = 32 << 20
+
+var errFrameTooLarge = errors.New("message exceeds 32 MiB")
+
+// sseReader parses text/event-stream (FR-014): data lines are folded with
+// "\n", CRLF / LF / CR line endings are accepted and comments ignored. Event
+// ids are never used (the bridge never resumes a stream, FR-009a).
+type sseReader struct {
+	r *bufio.Reader
+}
+
+func newSSEReader(r io.Reader) *sseReader {
+	return &sseReader{r: bufio.NewReaderSize(r, 64<<10)}
+}
+
+// next returns the data of the next event that carries data. An event is
+// reported only at its terminating blank line, so a stream that breaks in
+// the middle of an event yields nothing of it.
+func (s *sseReader) next() ([]byte, error) {
+	var data []byte
+	hasData := false
+	for {
+		line, err := s.readLine()
+		if err != nil {
+			return nil, err
+		}
+		if len(line) == 0 {
+			if hasData {
+				return data, nil
+			}
+			continue
+		}
+		if line[0] == ':' {
+			continue
+		}
+		field, value := line, []byte(nil)
+		if i := bytes.IndexByte(line, ':'); i >= 0 {
+			field, value = line[:i], line[i+1:]
+			if len(value) > 0 && value[0] == ' ' {
+				value = value[1:]
+			}
+		}
+		if string(field) != "data" {
+			continue
+		}
+		if hasData {
+			data = append(data, '\n')
+		}
+		if len(data)+len(value) > maxFrame {
+			return nil, errFrameTooLarge
+		}
+		data = append(data, value...)
+		hasData = true
+	}
+}
+
+// readLine reads one line ending in CRLF, LF or CR, bounded by maxFrame.
+func (s *sseReader) readLine() ([]byte, error) {
+	var line []byte
+	for {
+		b, err := s.r.ReadByte()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+		switch b {
+		case '\n':
+			return line, nil
+		case '\r':
+			if nb, err := s.r.Peek(1); err == nil && nb[0] == '\n' {
+				_, _ = s.r.ReadByte()
+			}
+			return line, nil
+		}
+		if len(line) >= maxFrame+16 {
+			return nil, errFrameTooLarge
+		}
+		line = append(line, b)
+	}
+}
+
+// isEventStream reports whether a Content-Type is text/event-stream.
+func isEventStream(ct string) bool {
+	mt, _, err := mime.ParseMediaType(ct)
+	return err == nil && strings.EqualFold(mt, "text/event-stream")
+}

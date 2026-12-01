@@ -4042,8 +4042,10 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 
 	s.mu.Lock()
 	s.httpServer = &http.Server{
-		Addr:              cfg.Listen,
-		Handler:           mux,
+		Addr: cfg.Listen,
+		// Spec 141 FR-009c: a new instance id for every serving run
+		// (process start and each StopServer/StartServer cycle).
+		Handler:           instanceGuard(newInstanceID(), mux),
 		ReadHeaderTimeout: 60 * time.Second, // Slowloris guard — deliberately not configurable
 		ReadTimeout:       readTimeout,      // Full request read timeout (http_read_timeout)
 		WriteTimeout:      writeTimeout,     // Response write timeout (http_write_timeout; 0 = none; streaming routes opt out)

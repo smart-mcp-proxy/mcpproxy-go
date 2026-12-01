@@ -1,0 +1,499 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/spf13/cobra"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/stdiobridge"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/stdiobridge/target"
+)
+
+const (
+	stdioDefaultWait  = 15 * time.Second
+	stdioKeyEnv       = "MCPPROXY_STDIO_KEY"
+	stdioKeyFileLimit = 4 << 10
+	stdioMinScopedLen = 16
+	// stdioFlagErrorLine is the fixed, value-free line for any flag or
+	// argument error (FR-019): the rejected text may hold the credential.
+	stdioFlagErrorLine = "mcpproxy stdio: invalid flags or arguments; run 'mcpproxy stdio --help'"
+)
+
+// stdioRefusedRootFlags are root flags that would write files or change the
+// output format; stdout carries only JSON-RPC (FR-002).
+var stdioRefusedRootFlags = []string{"log-to-file", "log-dir", "output", "json"}
+
+// silentExitError ends the process with code; its line was already written
+// through the stdio command's bounded stderr sink, so executeRoot prints
+// nothing (FR-015).
+type silentExitError struct{ code int }
+
+func (e *silentExitError) Error() string { return fmt.Sprintf("exit %d", e.code) }
+
+type stdioFlags struct {
+	server, profile, routing, url string
+	key, keyFile                  string
+	wait                          time.Duration
+	tcpFallback                   bool
+}
+
+// GetStdioCommand returns `mcpproxy stdio` (Spec 141).
+func GetStdioCommand() *cobra.Command {
+	var f stdioFlags
+	cmd := &cobra.Command{
+		Use:   "stdio",
+		Short: "Bridge an MCP client's stdin/stdout to the running MCPProxy core",
+		Long: `Bridge an MCP client's stdin/stdout to the running MCPProxy core.
+
+Use it as the command of a stdio-only MCP client (e.g. Claude Desktop):
+  {"command": "mcpproxy", "args": ["stdio"]}
+
+By default it connects over MCPProxy's Unix socket / named pipe. Over the
+socket no key is needed and the session is the administrator; give an agent
+token or client credential (--key-file) to limit what the client sees.
+
+Exit codes: 0 stdin closed or SIGINT/SIGTERM; 1 core unreachable, refused or
+lost; 4 invalid flags or credential; 130/143 second SIGINT/SIGTERM.`,
+		Args:          stdioNoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runStdio(cmd, f)
+		},
+	}
+	fl := cmd.Flags()
+	fl.StringVar(&f.server, "server", "", "Connect to one upstream server: /mcp/s/<name>")
+	fl.StringVar(&f.profile, "profile", "", "Connect to a profile: /mcp/p/<slug>")
+	fl.StringVar(&f.routing, "routing", "", "Connect to a routing mode: all | code | call (/mcp/<mode>)")
+	fl.StringVar(&f.url, "url", "", "Explicit MCP URL over TCP (http:// or https://); excludes --server/--profile/--routing")
+	fl.StringVar(&f.key, "key", "", "Credential: agent token (mcp_agt_…), client credential (mcp_cli_…), or with --url an API key")
+	fl.StringVar(&f.keyFile, "key-file", "", "Read the credential from a file (~ is expanded)")
+	fl.DurationVar(&f.wait, "wait", stdioDefaultWait, "How long to wait for a core (0 = one sweep of the candidates)")
+	fl.BoolVar(&f.tcpFallback, "tcp-fallback", false, "Also try the config's loopback listen address (unauthenticated; only with enable_socket:false or the packaged service; carries no credential)")
+
+	cmd.SetFlagErrorFunc(func(*cobra.Command, error) error {
+		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+	})
+	defaultHelp := cmd.HelpFunc()
+	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
+		// Hide the refused root flags from this command's help only.
+		var restore []func()
+		for _, name := range stdioRefusedRootFlags {
+			if fl := c.InheritedFlags().Lookup(name); fl != nil && !fl.Hidden {
+				fl.Hidden = true
+				restore = append(restore, func() { fl.Hidden = false })
+			}
+		}
+		defaultHelp(c, args)
+		for _, r := range restore {
+			r()
+		}
+	})
+	return cmd
+}
+
+func stdioNoArgs(_ *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+	}
+	return nil
+}
+
+// stdioFail writes the final line through the sink and returns the silent
+// exit error.
+func stdioFail(sink *stdioSink, e stdiobridge.ExitError) error {
+	sink.Line("Error: " + e.Line)
+	sink.Close(time.Second)
+	return &silentExitError{code: e.Code}
+}
+
+// stdioRootError writes the fixed flag-error line for an error the root
+// command produced on a stdio invocation and returns its exit code.
+func stdioRootError() int {
+	_ = stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+	return ExitCodeConfigError
+}
+
+func runStdio(cmd *cobra.Command, f stdioFlags) error {
+	for _, name := range stdioRefusedRootFlags {
+		if fl := cmd.Flags().Lookup(name); fl != nil && fl.Changed {
+			return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError,
+				Line: "mcpproxy stdio: --" + name + " is not supported: stdout carries only JSON-RPC and logs go to stderr"})
+		}
+	}
+	if f.wait < 0 {
+		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+	}
+
+	keySet := cmd.Flags().Changed("key")
+	keyFileSet := cmd.Flags().Changed("key-file")
+	cred, err := resolveStdioCredential(f.key, keySet, f.keyFile, keyFileSet, os.LookupEnv)
+	if err != nil {
+		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: err.Error()})
+	}
+	sink := newStdioSink(cred)
+
+	path, err := stdioPath(f)
+	if err != nil {
+		return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: err.Error()})
+	}
+
+	home, _ := os.UserHomeDir()
+	cwd, _ := os.Getwd()
+	in := target.Input{
+		URL:                f.url,
+		ConfigPath:         configFile,
+		ConfigFlag:         cmd.Flags().Changed("config"),
+		DataDir:            dataDir,
+		DataDirFlag:        cmd.Flags().Changed("data-dir"),
+		Path:               path,
+		TCPFallback:        f.tcpFallback,
+		HasCredential:      cred != "",
+		LegacyConfigExists: legacyConfigExists,
+		Home:               home,
+		Cwd:                cwd,
+	}
+	if systemMode {
+		if packagedPaths.GOOS != "linux" {
+			return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: --system is only available on Linux"})
+		}
+		if in.ConfigFlag || in.DataDirFlag {
+			return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: --system cannot be combined with --config or --data-dir"})
+		}
+		in.System, in.SystemConfig, in.SystemDataDir = true, packagedPaths.ConfigPath, packagedPaths.DataDir
+	}
+	in.PackagedService = systemMode || packagedPaths.detected()
+	tg, err := target.Resolve(in)
+	if err != nil {
+		return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: " + err.Error()})
+	}
+	userAgent := "mcpproxy-stdio/" + version
+	if err := checkStdioTargetCredential(tg, cred, userAgent); err != nil {
+		return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: err.Error()})
+	}
+	for _, w := range tg.Warnings {
+		sink.Line(w)
+	}
+
+	level := zapcore.WarnLevel
+	if logLevel != "" {
+		if l, err := zapcore.ParseLevel(logLevel); err == nil {
+			level = l
+		}
+	}
+	logger := zap.New(zapcore.NewCore(
+		zapcore.NewConsoleEncoder(zap.NewDevelopmentEncoderConfig()),
+		zapcore.AddSync(sink), level))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopSignals := installStdioSignals(cancel)
+	defer stopSignals()
+
+	candidates := tg.Candidates
+	b := stdiobridge.New(stdiobridge.Options{
+		Candidates:       func() []stdiobridge.Candidate { return candidates },
+		Credential:       cred,
+		Wait:             f.wait,
+		Version:          version,
+		Logger:           logger,
+		Diag:             sink.Line,
+		ProtocolVersions: mcp.LegacyProtocolVersions(),
+		NotRunningHint:   tg.NotRunningHint,
+	})
+	err = b.Run(ctx, os.Stdin, os.Stdout)
+	var ee *stdiobridge.ExitError
+	if errors.As(err, &ee) {
+		return stdioFail(sink, *ee)
+	}
+	sink.Close(time.Second)
+	return nil
+}
+
+// stdioPath maps the endpoint selectors to the MCP path (FR-006).
+func stdioPath(f stdioFlags) (string, error) {
+	n := 0
+	for _, s := range []string{f.server, f.profile, f.routing} {
+		if s != "" {
+			n++
+		}
+	}
+	switch {
+	case n > 1:
+		return "", errors.New("mcpproxy stdio: give at most one of --server, --profile, --routing")
+	case n > 0 && f.url != "":
+		return "", errors.New("mcpproxy stdio: --url already names the path; drop --server/--profile/--routing")
+	case f.server != "":
+		if strings.Contains(f.server, "/") {
+			return "", errors.New("mcpproxy stdio: --server names containing '/' are not supported yet; use --url")
+		}
+		return "/mcp/s/" + url.PathEscape(f.server), nil
+	case f.profile != "":
+		return "/mcp/p/" + url.PathEscape(f.profile), nil
+	case f.routing != "":
+		switch f.routing {
+		case "all", "code", "call":
+			return "/mcp/" + f.routing, nil
+		}
+		return "", errors.New("mcpproxy stdio: --routing must be all, code or call")
+	}
+	return "/mcp", nil
+}
+
+// resolveStdioCredential applies FR-004's source rules and shape checks that
+// do not depend on the target.
+func resolveStdioCredential(key string, keySet bool, keyFile string, keyFileSet bool, lookupEnv func(string) (string, bool)) (string, error) {
+	var cred string
+	switch {
+	case keySet && keyFileSet:
+		return "", errors.New("mcpproxy stdio: give --key or --key-file, not both")
+	case keySet:
+		cred = key
+	case keyFileSet:
+		p := keyFile
+		if home, err := os.UserHomeDir(); err == nil {
+			switch {
+			case p == "~":
+				p = home
+			case strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`):
+				p = filepath.Join(home, p[2:])
+			}
+		}
+		data, found, err := target.ReadBounded(p, stdioKeyFileLimit)
+		if err != nil || !found {
+			return "", errors.New("mcpproxy stdio: the --key-file cannot be read (it must be a regular file of at most 4 KiB)")
+		}
+		cred = strings.TrimSpace(string(data))
+	default:
+		v, ok := lookupEnv(stdioKeyEnv)
+		if !ok {
+			return "", nil
+		}
+		cred = strings.TrimSpace(v)
+	}
+	if cred == "" {
+		return "", errors.New("mcpproxy stdio: the credential is empty")
+	}
+	if strings.HasPrefix(cred, "mcp_oat_") {
+		return "", errors.New("mcpproxy stdio: browser-login tokens (mcp_oat_) work only on /mcp/oauth; use an agent token or client credential")
+	}
+	for _, r := range cred {
+		if r < 0x21 || r > 0x7e || r == '"' || r == '\\' {
+			return "", errors.New("mcpproxy stdio: the credential must be printable ASCII without spaces, quotes or backslashes")
+		}
+	}
+	if strings.Trim(cred, "0123456789") == "" {
+		return "", errors.New("mcpproxy stdio: a credential made only of digits is not supported")
+	}
+	if strings.Contains(cred, "mcpproxy-stdio-") || inGeneratedID(cred) {
+		return "", errors.New("mcpproxy stdio: the credential collides with the bridge's own ids")
+	}
+	for _, fixed := range stdioFixedTexts() {
+		if strings.Contains(fixed, cred) {
+			return "", errors.New("mcpproxy stdio: the credential occurs in the bridge's fixed protocol text; use a longer credential")
+		}
+	}
+	return cred, nil
+}
+
+func stdioFixedTexts() []string {
+	texts := stdiobridge.FixedTexts()
+	texts = append(texts, mcp.LegacyProtocolVersions()...)
+	texts = append(texts, stdioFlagErrorLine, "mcpproxy-stdio/"+version)
+	return texts
+}
+
+var generatedIDTemplates = []string{"mcpproxy-stdio-s#-#", "mcpproxy-stdio-p#-#", "mcpproxy-stdio-replay-#"}
+
+var digitRun = regexp.MustCompile(`[0-9]+`)
+
+// inGeneratedID reports whether cred is a substring of some generated id or
+// token (FR-001): digit runs match any number in the templates.
+func inGeneratedID(cred string) bool {
+	pat := digitRun.ReplaceAllString(cred, "#")
+	for _, t := range generatedIDTemplates {
+		if strings.Contains(t, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkStdioTargetCredential applies the checks that depend on the target
+// (FR-004, FR-005, FR-005a, FR-005b). Messages never echo a URL or the key.
+func checkStdioTargetCredential(tg *target.Target, cred, userAgent string) error {
+	if cred == "" {
+		return nil
+	}
+	if !tg.Exclusive {
+		if !stdiobridge.IsScopedCredential(cred) {
+			return errors.New("mcpproxy stdio: give an agent token or client credential, or no key: the local MCPProxy already grants administrator access")
+		}
+		if len(cred) < stdioMinScopedLen {
+			return errors.New("mcpproxy stdio: the credential is too short for an agent token or client credential")
+		}
+	}
+	if strings.Contains(userAgent, cred) {
+		return errors.New("mcpproxy stdio: the credential occurs in the bridge's fixed protocol text")
+	}
+	for _, c := range tg.Candidates {
+		if target.URLContains(c.URL, cred) || target.URLContains(c.IPC, cred) {
+			return errors.New("mcpproxy stdio: the target URL or endpoint contains the credential")
+		}
+		if c.Kind == stdiobridge.KindExplicit {
+			u, err := url.Parse(c.URL)
+			if err == nil && strings.Contains(u.Host, cred) {
+				return errors.New("mcpproxy stdio: the target URL or endpoint contains the credential")
+			}
+			if err == nil && u.Scheme == "http" && !target.IsLoopbackURL(c.URL) {
+				return errors.New("mcpproxy stdio: a credential is sent over plain http only to a loopback address; use https")
+			}
+		}
+	}
+	return nil
+}
+
+// installStdioSignals cancels the bridge on the first SIGINT/SIGTERM and
+// exits at once on the second (FR-015).
+func installStdioSignals(cancel context.CancelFunc) func() {
+	ignoreSIGPIPE()
+	ch := make(chan os.Signal, 2)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		first := true
+		for {
+			select {
+			case <-done:
+				return
+			case s := <-ch:
+				if first {
+					first = false
+					cancel()
+					continue
+				}
+				if s == syscall.SIGTERM {
+					os.Exit(143)
+				}
+				os.Exit(130)
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+	}
+}
+
+// stdioSink is the bounded, non-blocking stderr writer of the stdio command
+// (FR-015): a blocked stderr never stops the bridge; when 256 KiB are
+// pending new lines are dropped and counted. Every line is checked for the
+// credential last (FR-005).
+type stdioSink struct {
+	cred string
+	out  io.Writer
+
+	mu      sync.Mutex
+	lines   []string
+	size    int
+	dropped int
+	wake    chan struct{}
+	closed  bool
+	done    chan struct{}
+}
+
+const stdioSinkLimit = 256 << 10
+
+var stdioSinkOut io.Writer = os.Stderr
+
+func newStdioSink(cred string) *stdioSink {
+	s := &stdioSink{cred: cred, out: stdioSinkOut, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	go s.run()
+	return s
+}
+
+// Line queues one line.
+func (s *stdioSink) Line(line string) {
+	line = strings.TrimRight(line, "\n")
+	line = strings.ReplaceAll(strings.ReplaceAll(line, "\r", `\r`), "\n", `\n`)
+	if s.cred != "" && strings.Contains(line, s.cred) {
+		line = "mcpproxy stdio: a message was withheld because it contained the credential"
+	}
+	s.mu.Lock()
+	if s.closed || s.size+len(line)+1 > stdioSinkLimit {
+		s.dropped++
+		s.mu.Unlock()
+		return
+	}
+	s.lines = append(s.lines, line)
+	s.size += len(line) + 1
+	s.mu.Unlock()
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Write lets zap log through the sink, one line per entry.
+func (s *stdioSink) Write(p []byte) (int, error) {
+	for _, l := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
+		s.Line(l)
+	}
+	return len(p), nil
+}
+
+func (s *stdioSink) run() {
+	defer close(s.done)
+	for {
+		s.mu.Lock()
+		if len(s.lines) == 0 {
+			if s.dropped > 0 && !s.closed {
+				s.lines = append(s.lines, fmt.Sprintf("mcpproxy stdio: %d lines dropped", s.dropped))
+				s.dropped = 0
+			} else if s.closed {
+				s.mu.Unlock()
+				return
+			}
+		}
+		if len(s.lines) == 0 {
+			s.mu.Unlock()
+			<-s.wake
+			continue
+		}
+		line := s.lines[0]
+		s.lines = s.lines[1:]
+		s.size -= len(line) + 1
+		s.mu.Unlock()
+		_, _ = io.WriteString(s.out, line+"\n")
+	}
+}
+
+// Close lets pending lines be written for at most timeout.
+func (s *stdioSink) Close(timeout time.Duration) {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+	select {
+	case <-s.done:
+	case <-time.After(timeout):
+	}
+}

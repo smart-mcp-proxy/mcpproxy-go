@@ -1,0 +1,413 @@
+// Package target resolves where `mcpproxy stdio` finds the core (Spec 141
+// FR-002/FR-003). It is read-only: it reads at most one config file, decodes
+// only the endpoint fields, and never creates a file or directory, opens
+// config.db or reads the API key.
+package target
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/socket"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/stdiobridge"
+)
+
+const (
+	configFileName  = "mcp_config.json"
+	defaultDataDir  = ".mcpproxy"
+	defaultListen   = "127.0.0.1:8080"
+	maxConfigBytes  = 1 << 20
+	envTrayEndpoint = "MCPPROXY_TRAY_ENDPOINT"
+	envListen       = "MCPPROXY_LISTEN"
+	envTLSEnabled   = "MCPPROXY_TLS_ENABLED"
+	envDataDir      = "MCPPROXY_DATA_DIR"
+	envDataLegacy   = "MCPPROXY_DATA"
+)
+
+// Error is a resolution error; the command exits 4 with its message, which
+// never echoes a URL or the credential.
+type Error struct{ Msg string }
+
+func (e *Error) Error() string { return e.Msg }
+
+func errorf(format string, a ...any) error { return &Error{Msg: fmt.Sprintf(format, a...)} }
+
+// Input is everything the resolver may consult.
+type Input struct {
+	URL           string // --url
+	ConfigPath    string // --config
+	ConfigFlag    bool   // --config was given
+	DataDir       string // --data-dir, else MCPPROXY_DATA_DIR
+	DataDirFlag   bool   // --data-dir was given
+	System        bool   // --system
+	SystemConfig  string // packaged config path
+	SystemDataDir string // packaged data dir
+	Path          string // MCP path: /mcp, /mcp/s/<x>, /mcp/p/<x>, /mcp/<mode>
+	TCPFallback   bool   // --tcp-fallback
+	HasCredential bool
+	// PackagedService reports a detected packaged Linux service.
+	PackagedService bool
+	// LegacyConfigExists reports a legacy config (cwd or ~/.mcpproxy).
+	LegacyConfigExists func() bool
+	Getenv             func(string) string
+	Cwd                string
+	Home               string
+	GOOS               string
+}
+
+// Target is the resolved list of candidates.
+type Target struct {
+	Exclusive  bool
+	Candidates []stdiobridge.Candidate
+	// Warnings are printed once on stderr.
+	Warnings []string
+	// NotRunningHint is added to the not-running message (FR-008).
+	NotRunningHint string
+}
+
+type decodedConfig struct {
+	Listen       *string `json:"listen"`
+	TrayEndpoint string  `json:"tray_endpoint"`
+	DataDir      string  `json:"data_dir"`
+	EnableSocket *bool   `json:"enable_socket"`
+	TLS          *struct {
+		Enabled bool `json:"enabled"`
+	} `json:"tls"`
+}
+
+// Resolve applies FR-002/FR-003.
+func Resolve(in Input) (*Target, error) {
+	if in.Getenv == nil {
+		in.Getenv = os.Getenv
+	}
+	if in.GOOS == "" {
+		in.GOOS = runtime.GOOS
+	}
+	if in.Path == "" {
+		in.Path = "/mcp"
+	}
+	// Exclusive targets are selected before any implicit setting is read.
+	if in.URL != "" {
+		if in.ConfigFlag || in.DataDirFlag {
+			return nil, errorf("--url names the core; drop --config/--data-dir")
+		}
+		if err := ValidateExplicitURL(in.URL); err != nil {
+			return nil, err
+		}
+		return &Target{Exclusive: true, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: in.URL}}}, nil
+	}
+	env := strings.TrimSpace(in.Getenv(envTrayEndpoint))
+	if strings.HasPrefix(env, "http://") || strings.HasPrefix(env, "https://") {
+		if err := ValidateExplicitURL(env); err != nil {
+			return nil, err
+		}
+		u, _ := url.Parse(env)
+		u.Path = strings.TrimSuffix(u.Path, "/") + in.Path
+		u.RawPath = ""
+		return &Target{Exclusive: true, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: u.String()}}}, nil
+	}
+
+	cfgPath, dataDir, explicitCfg, err := selectConfig(in)
+	if err != nil {
+		return nil, err
+	}
+	var dc decodedConfig
+	if cfgPath != "" {
+		raw, found, err := ReadBounded(cfgPath, maxConfigBytes)
+		switch {
+		case err != nil:
+			return nil, errorf("cannot read the config %s: %s", quotePath(cfgPath), describe(err))
+		case !found && explicitCfg:
+			return nil, errorf("the config %s does not exist", quotePath(cfgPath))
+		case found:
+			if err := json.Unmarshal(raw, &dc); err != nil {
+				return nil, errorf("the config %s is not valid JSON", quotePath(cfgPath))
+			}
+		}
+	}
+
+	// Data dir: --data-dir / MCPPROXY_DATA_DIR win over the config's.
+	if dataDir == "" {
+		legacy := strings.TrimSpace(in.Getenv(envDataLegacy))
+		switch {
+		case legacy != "":
+			dataDir = absAgainst(expandHome(legacy, in.Home), in.Cwd)
+		case dc.DataDir != "" && strings.Contains(dc.DataDir, "${"):
+			return nil, errorf("the config's data_dir is a reference the bridge does not resolve; pass --data-dir or --url")
+		case dc.DataDir != "":
+			d := expandHome(dc.DataDir, in.Home)
+			if !filepath.IsAbs(d) {
+				return nil, errorf("the config's data_dir must be an absolute path; pass --data-dir or --url")
+			}
+			dataDir = d
+		default:
+			dataDir = filepath.Join(in.Home, defaultDataDir)
+		}
+	}
+
+	listen := defaultListen
+	if dc.Listen != nil {
+		listen = *dc.Listen
+	}
+	if v := in.Getenv(envListen); v != "" {
+		listen = v
+	}
+	tlsEnabled := dc.TLS != nil && dc.TLS.Enabled
+	if v := in.Getenv(envTLSEnabled); v != "" {
+		tlsEnabled = v == "true" || v == "1"
+	}
+	socketDisabled := dc.EnableSocket != nil && !*dc.EnableSocket
+
+	// IPC endpoint: env unix:// / npipe://, else the config's tray_endpoint,
+	// else the data dir's socket / pipe.
+	ipc := ""
+	switch {
+	case env != "":
+		if err := validateIPC(env, in.GOOS); err != nil {
+			return nil, err
+		}
+		ipc = env
+	case dc.TrayEndpoint != "":
+		if err := validateIPC(dc.TrayEndpoint, in.GOOS); err != nil {
+			return nil, err
+		}
+		ipc = dc.TrayEndpoint
+	default:
+		ipc = socket.GetDefaultSocketPath(dataDir)
+	}
+
+	t := &Target{}
+	t.Candidates = append(t.Candidates, stdiobridge.Candidate{Kind: stdiobridge.KindIPC, IPC: ipc, URL: "http://localhost" + in.Path})
+
+	// Discovered TCP (b): opt-in, only when no same-user IPC endpoint exists.
+	tcpEligible := socketDisabled || in.PackagedService
+	switch {
+	case !tcpEligible:
+	case !in.TCPFallback:
+		t.NotRunningHint = "MCPProxy's socket is disabled or owned by the service; pass --tcp-fallback to try its listen address, or --url"
+	case in.HasCredential:
+		t.Warnings = append(t.Warnings, "mcpproxy stdio: --tcp-fallback is ignored with a credential: a loopback port does not prove who listens on it")
+		t.NotRunningHint = "--url sends the credential to a TCP address you name"
+	default:
+		u, ok := listenURL(listen, tlsEnabled)
+		if !ok {
+			t.NotRunningHint = "the configured listen address is not loopback; use --url to name the core"
+			break
+		}
+		t.Candidates = append(t.Candidates, stdiobridge.Candidate{Kind: stdiobridge.KindDiscoveredTCP, URL: u + in.Path})
+	}
+	return t, nil
+}
+
+// selectConfig picks the config file and the data dir override (FR-002).
+func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) {
+	if in.System {
+		return in.SystemConfig, in.SystemDataDir, true, nil
+	}
+	if in.DataDir != "" {
+		if strings.Contains(in.DataDir, "${") {
+			return "", "", false, errorf("the data dir must be a path, not a reference")
+		}
+		dataDir = absAgainst(expandHome(in.DataDir, in.Home), in.Cwd)
+	}
+	if in.ConfigFlag {
+		p := absAgainst(expandHome(in.ConfigPath, in.Home), in.Cwd)
+		return p, dataDir, true, nil
+	}
+	if dataDir != "" {
+		p := filepath.Join(dataDir, configFileName)
+		_, statErr := os.Stat(p)
+		switch {
+		case statErr == nil:
+			return p, dataDir, true, nil
+		case errors.Is(statErr, fs.ErrNotExist):
+			if in.LegacyConfigExists != nil && in.LegacyConfigExists() {
+				return "", "", false, errorf("%s does not exist but a legacy config does; pass --config to choose one", quotePath(p))
+			}
+			return "", dataDir, false, nil
+		default:
+			return "", "", false, errorf("cannot read the config %s: %s", quotePath(p), describe(statErr))
+		}
+	}
+	return filepath.Join(in.Home, defaultDataDir, configFileName), "", false, nil
+}
+
+// ReadBounded reads a regular file through a bound without blocking on a
+// FIFO (FR-002a, FR-004). found is false when the file does not exist.
+func ReadBounded(path string, limit int) (data []byte, found bool, err error) {
+	f, err := openNoBlock(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, true, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, true, errors.New("not a regular file")
+	}
+	data, err = io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
+		return nil, true, err
+	}
+	if len(data) > limit {
+		return nil, true, fmt.Errorf("larger than %d bytes", limit)
+	}
+	return data, true, nil
+}
+
+func describe(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return "permission denied"
+	case errors.Is(err, fs.ErrNotExist):
+		return "does not exist"
+	}
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
+
+// quotePath escapes control characters so a path cannot add lines.
+func quotePath(p string) string {
+	q := strconv.Quote(p)
+	return q[1 : len(q)-1]
+}
+
+func expandHome(p, home string) string {
+	if p == "~" {
+		return home
+	}
+	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		return filepath.Join(home, p[2:])
+	}
+	return p
+}
+
+func absAgainst(p, cwd string) string {
+	if filepath.IsAbs(p) || cwd == "" {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(cwd, p)
+}
+
+// validateIPC accepts only the platform's IPC form (FR-003).
+func validateIPC(ep, goos string) error {
+	if goos == "windows" {
+		if !strings.HasPrefix(ep, "npipe://") || len(ep) == len("npipe://") {
+			return errorf("the tray endpoint must be an npipe:// address on Windows; use --url for a TCP core")
+		}
+		return nil
+	}
+	if !strings.HasPrefix(ep, "unix://") {
+		return errorf("the tray endpoint must be a unix:// address; use --url for a TCP core")
+	}
+	if p := strings.TrimPrefix(ep, "unix://"); !filepath.IsAbs(p) {
+		return errorf("the unix:// tray endpoint must be an absolute path (or use --url)")
+	}
+	return nil
+}
+
+// listenURL maps a listen address to a loopback URL (tcpFallbackEndpoint's
+// rule); ok is false for a non-loopback host.
+func listenURL(listen string, tlsEnabled bool) (string, bool) {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || port == "" {
+		return "", false
+	}
+	switch host {
+	case "", "0.0.0.0", "::":
+		host = "127.0.0.1"
+	}
+	if !isLoopbackHost(host) {
+		return "", false
+	}
+	scheme := "http"
+	if tlsEnabled {
+		scheme = "https"
+	}
+	return scheme + "://" + net.JoinHostPort(host, port), true
+}
+
+func isLoopbackHost(h string) bool {
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+// ValidateExplicitURL checks an explicit target (FR-005b): http(s) with a
+// host, no userinfo, no apikey query. The message never echoes the URL.
+func ValidateExplicitURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errorf("the target URL must be an http:// or https:// URL with a host")
+	}
+	if u.User != nil {
+		return errorf("the target URL must not contain user info; use --key or --key-file")
+	}
+	for k := range u.Query() {
+		if strings.EqualFold(k, "apikey") {
+			return errorf("the target URL must not carry an apikey parameter; use --key or --key-file")
+		}
+	}
+	return nil
+}
+
+// URLContains reports whether the credential occurs in a URL, raw or in any
+// percent-decoded component (FR-005b).
+func URLContains(raw, cred string) bool {
+	if cred == "" {
+		return false
+	}
+	if strings.Contains(raw, cred) {
+		return true
+	}
+	if dec, err := url.PathUnescape(raw); err == nil && strings.Contains(dec, cred) {
+		return true
+	}
+	if dec, err := url.QueryUnescape(raw); err == nil && strings.Contains(dec, cred) {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	parts := []string{u.Host, u.Path, u.Fragment, u.Hostname()}
+	for k, vs := range u.Query() {
+		parts = append(parts, k)
+		parts = append(parts, vs...)
+	}
+	for _, p := range parts {
+		if strings.Contains(p, cred) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsLoopbackURL reports whether an http URL's host is loopback.
+func IsLoopbackURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return isLoopbackHost(u.Hostname())
+}

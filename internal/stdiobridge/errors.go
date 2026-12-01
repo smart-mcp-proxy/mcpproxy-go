@@ -1,0 +1,141 @@
+package stdiobridge
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// JSON-RPC error codes.
+const (
+	codeParseError     = -32700
+	codeInvalidRequest = -32600
+	codeMethodNotFound = -32601
+	codeInvalidParams  = -32602
+	codeInternal       = -32603
+)
+
+// Fixed messages of the contract (specs/141-stdio-command/contracts/cli.md).
+// Every one of them is checked against the credential at startup (FR-004), so
+// a frame built only from them can never contain it.
+const (
+	msgParseError         = "Parse error"
+	msgInvalidRequest     = "Invalid Request"
+	msgBatch              = "Batches are not supported"
+	msgMethodNotFound     = "Method not found"
+	msgInitializeFirst    = "mcpproxy stdio: send initialize first"
+	msgAlreadyInitialized = "mcpproxy stdio: already initialized"
+	msgReservedID         = "mcpproxy stdio: request ids starting with mcpproxy-stdio- are reserved"
+	msgCredentialInBody   = "mcpproxy stdio: the request contained the credential and was not sent"
+	msgWithheld           = "mcpproxy stdio: the response was withheld because it contained the credential"
+	msgWithheldLine       = "mcpproxy stdio: a message was withheld because it contained the credential"
+	msgUnsupportedVersion = "mcpproxy stdio: the core selected an unsupported protocol version"
+	msgScopedUnsupported  = "mcpproxy stdio: this MCPProxy cannot enforce a scoped credential; upgrade it"
+	msgProgressTooLarge   = "mcpproxy stdio: progress token too large"
+	msgTooManyServerReqs  = "mcpproxy stdio: too many outstanding server requests"
+	msgTooManyPending     = "mcpproxy stdio: too many pending requests; retry later"
+	msgCancelledEarlier   = "mcpproxy stdio: this request id was cancelled earlier in this session; use another id"
+	msgUncertain          = "Connection to MCPProxy lost; the request may have been processed."
+	msgNotDelivered       = "MCPProxy restarted while the request was being sent; it was not delivered."
+	msgRefusedPrefix      = "MCPProxy refused the request (HTTP "
+	msgRefusalWithheld    = "(refusal text withheld)"
+	msgSessionStartPrefix = "MCPProxy did not complete the session start: "
+	msgNotRunningPrefix   = "MCPProxy is not running (waited "
+	msgNotRunningSuffix   = "). Open the MCPProxy app or run 'mcpproxy serve'."
+	msgNotRunningFixed    = "MCPProxy is not running. Open the MCPProxy app or run 'mcpproxy serve'."
+	msgLostLine           = "mcpproxy stdio: the connection to MCPProxy was lost; restart the MCP client to reconnect"
+	msgTooLargeLine       = "mcpproxy stdio: a stdin message exceeded 32 MiB"
+	msgStdoutFailedLine   = "mcpproxy stdio: stdout failed"
+)
+
+// FixedTexts returns every fixed text the bridge may print or send, for the
+// FR-004 startup check (a credential occurring in one of them is refused).
+func FixedTexts() []string {
+	return []string{
+		msgParseError, msgInvalidRequest, msgBatch, msgMethodNotFound,
+		msgInitializeFirst, msgAlreadyInitialized, msgReservedID, msgCredentialInBody,
+		msgWithheld, msgWithheldLine, msgUnsupportedVersion, msgScopedUnsupported,
+		msgProgressTooLarge, msgTooManyServerReqs, msgTooManyPending, msgCancelledEarlier,
+		msgUncertain, msgNotDelivered, msgRefusedPrefix, msgRefusalWithheld,
+		msgSessionStartPrefix, msgNotRunningPrefix, msgNotRunningSuffix, msgNotRunningFixed,
+		msgLostLine, msgTooLargeLine, msgStdoutFailedLine,
+		`{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"` + msgInvalidRequest + `"}}`,
+		`{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"` + msgParseError + `"}}`,
+		"jsonrpc", "2.0", "result", "error", "method", "params", "code", "message", "data",
+		"Error: ", "Accept", "Content-Type", "application/json", "text/event-stream",
+		"Mcp-Session-Id", "MCP-Protocol-Version", "X-MCPProxy-Instance", "X-API-Key",
+		"User-Agent", "Host", "Connection", "close", "Content-Length", "Transfer-Encoding",
+		"chunked", "GET", "POST", "DELETE", "HTTP/1.1", "/ready", "localhost",
+	}
+}
+
+// errorFrame serialises a JSON-RPC error response. id is the raw id (nil →
+// null). data, when non-nil, is marshalled into the error's data member.
+func errorFrame(id []byte, code int, msg string, data any) []byte {
+	if id == nil {
+		id = []byte("null")
+	}
+	m, _ := json.Marshal(msg)
+	var b strings.Builder
+	b.WriteString(`{"jsonrpc":"2.0","id":`)
+	b.Write(id)
+	b.WriteString(`,"error":{"code":`)
+	b.WriteString(strconv.Itoa(code))
+	b.WriteString(`,"message":`)
+	b.Write(m)
+	if data != nil {
+		if d, err := json.Marshal(data); err == nil {
+			b.WriteString(`,"data":`)
+			b.Write(d)
+		}
+	}
+	b.WriteString("}}")
+	return []byte(b.String())
+}
+
+// ExitError ends the bridge with a process exit code. Line is the single
+// stderr line describing the cause (already credential-checked); it is empty
+// for exit 0.
+type ExitError struct {
+	Code int
+	Line string
+}
+
+func (e *ExitError) Error() string { return e.Line }
+
+// escapeControl replaces every control character (CR and LF included) with
+// \uXXXX so a dynamic part cannot add lines or terminal controls (FR-005).
+func escapeControl(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == utf8.RuneError {
+			fmt.Fprintf(&b, "\\u%04x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// refusalText prepares HTTP refusal text for an error message (FR-005,
+// FR-013): withheld when it contains the credential or a backslash, control
+// characters escaped, trimmed to 1 KiB.
+func refusalText(body []byte, cred string) string {
+	s := string(body)
+	if strings.Contains(s, `\`) || (cred != "" && strings.Contains(s, cred)) {
+		return msgRefusalWithheld
+	}
+	s = escapeControl(strings.TrimSpace(s))
+	if len(s) > 1024 {
+		s = s[:1024]
+		for !utf8.ValidString(s) {
+			s = s[:len(s)-1]
+		}
+	}
+	if s == "" {
+		return "(no text)"
+	}
+	return s
+}

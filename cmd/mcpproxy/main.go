@@ -257,6 +257,7 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(disconnectCmd)
 	rootCmd.AddCommand(GetVersionCommand())
 	rootCmd.AddCommand(GetUpdateCommand())
+	rootCmd.AddCommand(GetStdioCommand()) // Spec 141: stdio bridge to the running core
 
 	// Server-edition-only commands (e.g. `credential`). No-op in personal edition.
 	registerServerEditionCommands(rootCmd)
@@ -265,6 +266,11 @@ func newRootCmd() *cobra.Command {
 	// --system (packaged Linux service) resolves to --config/--data-dir after
 	// flag parsing; SetupHelpJSON below wraps this hook.
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		// `stdio` resolves --system to paths itself, read-only, so --wait
+		// governs it and no message echoes the command line (Spec 141 FR-002).
+		if cmd.Name() == "stdio" && cmd.HasParent() && !cmd.Parent().HasParent() {
+			return nil
+		}
 		return applySystemFlag(cmd)
 	}
 
@@ -285,9 +291,20 @@ func newRootCmd() *cobra.Command {
 // once; usage output on flag errors is unchanged (SilenceUsage is untouched).
 func executeRoot(root *cobra.Command, stderr io.Writer) int {
 	root.SilenceErrors = true
-	err := root.Execute()
+	cmd, err := root.ExecuteC()
 	if err == nil {
 		return ExitCodeSuccess
+	}
+	// Spec 141 FR-015/FR-019: `stdio` wrote its own line through its bounded
+	// sink; any other error of a stdio invocation (flag groups, root hooks)
+	// gets the fixed, value-free line, since the rejected text may hold the
+	// credential.
+	var silent *silentExitError
+	if errors.As(err, &silent) {
+		return silent.code
+	}
+	if cmd != nil && cmd.Name() == "stdio" && cmd.HasParent() && !cmd.Parent().HasParent() {
+		return stdioRootError()
 	}
 	fmt.Fprintf(stderr, "Error: %v\n", err)
 	// Cobra appends this hint itself only when it prints the error.
