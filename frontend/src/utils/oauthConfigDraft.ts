@@ -82,6 +82,11 @@ function parseParamLine(line: string): [string, string] | undefined {
   return [name, unquoteParam(rest.slice(1).trim())]
 }
 
+function sameParams(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && a[k] === b[k])
+}
+
 function unquoteParam(v: string): string {
   if (!v.startsWith('"')) return v
   try {
@@ -150,7 +155,12 @@ export function buildOAuthBlock(
       }
       params[param[0]] = param[1]
     }
-    if (Object.keys(params).length) block.extra_params = params
+    // The same parameters in another order are no change: keep the stored map.
+    if (base?.extra_params && sameParams(params, base.extra_params)) {
+      if (Object.keys(params).length) block.extra_params = base.extra_params
+    } else if (Object.keys(params).length) {
+      block.extra_params = params
+    }
   }
 
   if (d.pkce_enabled) block.pkce_enabled = true

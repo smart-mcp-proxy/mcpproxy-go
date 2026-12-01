@@ -64,6 +64,14 @@ describe('oauthConfigDraft', () => {
     expect(buildOAuthBlock(base, odd).block?.extra_params).toEqual({ q: '"half' })
   })
 
+  it('treats reordered parameter lines as no change', () => {
+    const base = { extra_params: { a: '1', b: '2' } }
+    const d = { ...draftFromOAuth(base), extra_params: 'b=2\na = 1' }
+    expect(oauthDraftChanged(base, d)).toBe(false)
+    expect(oauthSaveValue(base, d)).toEqual({})
+    expect(oauthDraftChanged(base, { ...d, extra_params: 'b=2\na=3' })).toBe(true)
+  })
+
   it('round-trips parameter names with =, edge spaces or __proto__', () => {
     const base = { extra_params: { 'custom=name': 'v', ' api_key ': '••••ab (8 chars)', '': 'e' } }
     const d = draftFromOAuth(base)
