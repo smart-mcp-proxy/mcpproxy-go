@@ -64,6 +64,22 @@ describe('oauthConfigDraft', () => {
     expect(buildOAuthBlock(base, odd).block?.extra_params).toEqual({ q: '"half' })
   })
 
+  it('asks for the secret again when an endpoint moves to another host', () => {
+    const withToken = { ...stored, token_endpoint: 'https://auth.example.com/token' }
+    const moved = { ...draftFromOAuth(withToken), token_endpoint: 'https://other.example/token' }
+    expect(buildOAuthBlock(withToken, moved).error).toMatch(/Token endpoint .* type the client secret again/)
+
+    const added = { ...draftFromOAuth(withToken), registration_endpoint: 'https://other.example/register' }
+    expect(buildOAuthBlock(withToken, added).error).toMatch(/Registration endpoint/)
+
+    const samehost = { ...draftFromOAuth(withToken), token_endpoint: 'https://auth.example.com/v2/token' }
+    expect(buildOAuthBlock(withToken, samehost).error).toBeUndefined()
+
+    expect(buildOAuthBlock(withToken, { ...moved, client_secret: 'typed-again' }).error).toBeUndefined()
+    const ref = { ...withToken, client_secret: '${keyring:oauth-secret}' }
+    expect(buildOAuthBlock(ref, { ...draftFromOAuth(ref), token_endpoint: 'https://other.example/token' }).error).toBeUndefined()
+  })
+
   describe('oauthSaveValue', () => {
     const empty = draftFromOAuth(undefined)
     it('saves an empty block when a configured block is emptied; only Remove deletes it', () => {

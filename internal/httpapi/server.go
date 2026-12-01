@@ -2354,7 +2354,7 @@ type AddServerRequest struct {
 	// field leaves it alone; clear an individual override by sending it
 	// explicitly (`"enabled": null`, `"image": ""`).
 	Isolation *IsolationRequest   `json:"isolation,omitempty"`
-	OAuth     *config.OAuthConfig `json:"oauth,omitempty"`
+	OAuth     *config.OAuthConfig `json:"oauth,omitempty" extensions:"x-nullable"`
 	// RemoveOAuth is set by the PATCH handler when the body carries
 	// `"oauth": null`, which decodes to the same nil OAuth as an omitted key.
 	RemoveOAuth bool `json:"-"`
@@ -3188,6 +3188,9 @@ func validatePatchedOAuth(sent, restored *config.OAuthConfig) error {
 		strings.Join(names, ", "))
 }
 
+// patchServerMaxBody caps a PATCH body: a server's config is a few KiB.
+const patchServerMaxBody = 1 << 20
+
 // handlePatchServer godoc
 // @Summary Partially update an upstream server
 // @Description Update specific fields of an existing upstream MCP server configuration. Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override` (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override` is rejected with 400. A present `oauth` object replaces the stored block (send the whole block; masked values echoed from a read keep the stored secret) and `null` deletes it; changing its credential fields clears the stored OAuth tokens and dynamic client registration.
@@ -3212,7 +3215,12 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req AddServerRequest
-	rawBody, readErr := io.ReadAll(r.Body)
+	rawBody, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, patchServerMaxBody))
+	var tooLarge *http.MaxBytesError
+	if errors.As(readErr, &tooLarge) {
+		s.writeError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("Request body is larger than %d bytes", patchServerMaxBody))
+		return
+	}
 	if readErr != nil || json.Unmarshal(rawBody, &req) != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid request body")
 		return
@@ -3222,6 +3230,10 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 	}
 	if json.Unmarshal(rawBody, &nullable) == nil && string(nullable.OAuth) == "null" {
 		req.RemoveOAuth = true
+	}
+	if err := oauth.CheckOAuthWriteKeys(nullable.OAuth); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
 	}
 	if err := config.ValidateToolArgumentErrorMode(req.ToolArgumentErrorMode); err != nil {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())

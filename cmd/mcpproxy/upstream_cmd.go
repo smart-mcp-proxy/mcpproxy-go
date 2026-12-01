@@ -2882,6 +2882,9 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 		if err := json.Unmarshal([]byte(in.OAuthJSON), &oauthBlock); err != nil || oauthBlock == nil {
 			return nil, nil, fmt.Errorf("invalid --oauth-json: expected a JSON object, or null to remove the block")
 		}
+		if err := oauth.CheckOAuthWriteKeys(json.RawMessage(in.OAuthJSON)); err != nil {
+			return nil, nil, fmt.Errorf("invalid --oauth-json: %w", err)
+		}
 		body["oauth"] = oauthBlock
 		summary = append(summary, "oauth replaced")
 	}

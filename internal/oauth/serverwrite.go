@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -139,7 +141,9 @@ func UnmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
 		return nil
 	}
 	if stored != nil {
+		sentSecret := incoming.ClientSecret
 		incoming.ClientSecret = UnmaskLiveField("client_secret", incoming.ClientSecret, stored.ClientSecret)
+		restoredSecret := incoming.ClientSecret != sentSecret
 		incoming.ClientID = UnmaskLiveField("client_id", incoming.ClientID, stored.ClientID)
 		incoming.RedirectURI = UnmaskLiveField("redirect_uri", incoming.RedirectURI, stored.RedirectURI)
 		incoming.CallbackBaseURL = UnmaskLiveField("callback_base_url", incoming.CallbackBaseURL, stored.CallbackBaseURL)
@@ -148,6 +152,12 @@ func UnmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
 		incoming.RegistrationEndpoint = UnmaskLiveField("registration_endpoint", incoming.RegistrationEndpoint, stored.RegistrationEndpoint)
 		incoming.AuthServerMetadataURL = UnmaskLiveField("auth_server_metadata_url", incoming.AuthServerMetadataURL, stored.AuthServerMetadataURL)
 		incoming.ExtraParams = unmaskLiveMapValues(incoming.ExtraParams, stored.ExtraParams, LiveRedaction.Leaf)
+		// The UnmaskURL authority rule: a stored secret never follows the
+		// block to a host the caller chose.
+		if field := movedOAuthEndpoint(incoming, stored); restoredSecret && field != "" {
+			return fmt.Errorf("oauth.client_secret is the masked stored secret, but oauth.%s now points to a different origin: "+
+				"the stored secret is never sent to a new host, so type the client secret again", field)
+		}
 	}
 	if path, ok := FindMaskMarker("oauth", NormalizeForRedaction(incoming)); ok {
 		return fmt.Errorf("oauth%s is a redaction placeholder, not a value: "+
@@ -156,6 +166,81 @@ func UnmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
 			strings.TrimPrefix(path, "oauth"))
 	}
 	return nil
+}
+
+// movedOAuthEndpoint returns the name of the first endpoint override whose
+// origin (scheme and host:port) differs between the two blocks, counting an
+// added or removed override as a change, or "" when none moved.
+func movedOAuthEndpoint(a, b *config.OAuthConfig) string {
+	pairs := []struct{ name, a, b string }{
+		{"authorization_endpoint", a.AuthorizationEndpoint, b.AuthorizationEndpoint},
+		{"token_endpoint", a.TokenEndpoint, b.TokenEndpoint},
+		{"registration_endpoint", a.RegistrationEndpoint, b.RegistrationEndpoint},
+		{"auth_server_metadata_url", a.AuthServerMetadataURL, b.AuthServerMetadataURL},
+	}
+	for _, p := range pairs {
+		if urlOrigin(p.a) != urlOrigin(p.b) {
+			return p.name
+		}
+	}
+	return ""
+}
+
+func urlOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+}
+
+// oauthReadOnlyKeys are the fields a read of the oauth block adds that a
+// write never stores: accepted and ignored, so a block read and sent back
+// as it is still saves.
+var oauthReadOnlyKeys = map[string]bool{
+	"auth_url": true, "token_url": true, "token_expires_at": true, "token_valid": true, "redirect_port": true,
+}
+
+// CheckOAuthWriteKeys refuses an oauth block (a JSON object) that names a
+// key config.OAuthConfig does not have. The block replaces the stored one,
+// so a misspelled key would otherwise save an empty block and sign the
+// server out. It also refuses "autodiscovery": true, the marker of OAuth
+// found at runtime, which has no block to save.
+func CheckOAuthWriteKeys(raw json.RawMessage) error {
+	var block map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &block); err != nil || block == nil {
+		return nil // not an object: the typed decode reports it
+	}
+	known := oauthConfigKeys()
+	var unknown []string
+	for k, v := range block {
+		switch {
+		case k == "autodiscovery":
+			if string(bytes.TrimSpace(v)) == "true" {
+				return errors.New("oauth.autodiscovery is true: this server's OAuth was found at runtime and has no settings to save. " +
+					"Send the settings to store without autodiscovery, or omit oauth to leave it unchanged")
+			}
+		case known[k], oauthReadOnlyKeys[k]:
+		default:
+			unknown = append(unknown, "oauth."+k)
+		}
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return fmt.Errorf("unknown OAuth setting %s: nothing was saved (check the spelling)", strings.Join(unknown, ", "))
+	}
+	return nil
+}
+
+func oauthConfigKeys() map[string]bool {
+	t := reflect.TypeOf(config.OAuthConfig{})
+	keys := make(map[string]bool, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+			keys[name] = true
+		}
+	}
+	return keys
 }
 
 // ClearRestoredOAuthValues returns a copy of restored (sent after

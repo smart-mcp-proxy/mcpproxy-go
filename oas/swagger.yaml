@@ -871,7 +871,9 @@ components:
           type: boolean
         token_endpoint:
           type: string
-      type: object
+      type:
+      - object
+      - "null"
     config.ObservabilityConfig:
       description: 'Observability settings (Spec 069): usage aggregate cache/persistence
         cadence.'

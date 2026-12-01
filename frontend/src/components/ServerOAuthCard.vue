@@ -151,7 +151,7 @@ const mainFields: { key: TextKey; label: string; placeholder?: string; hint?: st
   {
     key: 'client_secret',
     label: 'Client secret',
-    hint: 'Shown masked: leave it as it is to keep the stored secret, or type a new one. ${keyring:name} references work.',
+    hint: 'Shown masked: leave it as it is to keep the stored secret, or type a new one. Moving an endpoint to another host needs the secret typed again. ${keyring:name} references work.',
   },
   { key: 'scopes', label: 'Scopes, space separated', placeholder: 'from the server metadata when empty' },
   { key: 'redirect_uri', label: 'Redirect URI', placeholder: 'http://127.0.0.1:<port>/oauth/callback' },

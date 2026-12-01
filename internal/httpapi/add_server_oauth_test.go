@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -129,6 +130,49 @@ func TestHandlePatchServer_OAuth(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 		assert.False(t, mockCtrl.capturedUpdates.OAuthRemoved())
 		assert.Nil(t, mockCtrl.capturedUpdates.OAuth)
+	})
+
+	t.Run("an unknown key is refused, read-only keys are ignored", func(t *testing.T) {
+		mockCtrl, w := patch(t, map[string]any{"client_id": "old-client", "client_secert": "new"})
+		require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+		assert.Contains(t, w.Body.String(), "oauth.client_secert")
+		assert.Nil(t, mockCtrl.capturedUpdates)
+
+		mockCtrl, w = patch(t, map[string]any{"client_id": "old-client", "auth_url": "", "token_url": "",
+			"token_expires_at": "2026-12-01T00:00:00Z", "token_valid": true, "redirect_port": 8765, "autodiscovery": false})
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		assert.Equal(t, "old-client", mockCtrl.capturedUpdates.OAuth.ClientID)
+
+		mockCtrl, w = patch(t, map[string]any{"autodiscovery": true})
+		require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+		assert.Contains(t, w.Body.String(), "oauth.autodiscovery")
+		assert.Nil(t, mockCtrl.capturedUpdates)
+	})
+
+	t.Run("an echoed secret does not follow a moved endpoint", func(t *testing.T) {
+		masked := oauth.LiveRedaction.Leaf("client_secret", secret)
+		mockCtrl, w := patch(t, map[string]any{"client_id": "old-client", "client_secret": masked,
+			"token_endpoint": "https://other.example/token"})
+		require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+		assert.Contains(t, w.Body.String(), "oauth.token_endpoint")
+		assert.NotContains(t, w.Body.String(), secret)
+		assert.Nil(t, mockCtrl.capturedUpdates)
+
+		mockCtrl, w = patch(t, map[string]any{"client_id": "old-client", "client_secret": "typed-again",
+			"token_endpoint": "https://other.example/token"})
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		assert.Equal(t, "typed-again", mockCtrl.capturedUpdates.OAuth.ClientSecret)
+	})
+
+	t.Run("an oversized body is refused", func(t *testing.T) {
+		mockCtrl := &mockPatchServerController{apiKey: "test-key", existingServer: stored()}
+		body := `{"enabled":true` + strings.Repeat(" ", 1<<20) + `}`
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/servers/ha", strings.NewReader(body))
+		req.Header.Set("X-API-Key", "test-key")
+		w := httptest.NewRecorder()
+		NewServer(mockCtrl, zap.NewNop().Sugar(), nil).ServeHTTP(w, req)
+		require.Equal(t, http.StatusRequestEntityTooLarge, w.Code, "body=%s", w.Body.String())
+		assert.Nil(t, mockCtrl.capturedUpdates)
 	})
 
 	t.Run("an invalid block is refused", func(t *testing.T) {

@@ -32,6 +32,24 @@ const TEXT_FIELDS = [
   'auth_server_metadata_url',
 ] as const
 
+// The endpoint overrides a stored secret is bound to: the core never sends
+// the stored (masked) secret to an endpoint on a new origin.
+const ENDPOINTS = [
+  ['authorization_endpoint', 'Authorization endpoint'],
+  ['token_endpoint', 'Token endpoint'],
+  ['registration_endpoint', 'Registration endpoint'],
+  ['auth_server_metadata_url', 'Authorization server metadata URL'],
+] as const
+
+function origin(v?: string): string {
+  try {
+    const u = new URL(v ?? '')
+    return `${u.protocol}//${u.host}`
+  } catch {
+    return v ?? ''
+  }
+}
+
 function quoteParam(v: string): string {
   return /[\r\n]/.test(v) || v !== v.trim() || v.startsWith('"') ? JSON.stringify(v) : v
 }
@@ -108,6 +126,17 @@ export function buildOAuthBlock(
     const was = base?.[f]
     const value = d[f] === !!was ? was : d[f]
     if (value !== undefined) block[f] = value
+  }
+
+  // An untouched secret is the read mask (a ${keyring:…} reference is shown
+  // as itself), which the core restores only while the endpoints keep their
+  // origin.
+  const maskKept = !!block.client_secret && d.client_secret === read.client_secret && !block.client_secret.startsWith('${')
+  const moved = ENDPOINTS.find(([f]) => origin(block[f]) !== origin(base?.[f]))
+  if (maskKept && moved) {
+    return {
+      error: `${moved[1]} now points to a different host, and the stored client secret is never sent to a new host: type the client secret again.`,
+    }
   }
   return { block }
 }
