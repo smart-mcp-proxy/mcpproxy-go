@@ -283,7 +283,7 @@ See [Intent Declaration](/features/intent-declaration) for details on the intent
 
 ### Request ID Correlation
 
-Activity records written for a request carry a `request_id` (system events such as `system_start` have none). For a tool call it is the id of that attempt, minted by MCPProxy: every row the attempt wrote (the `tool_call`, a blocking `policy_decision`, the `call_tool_*` row) carries it. Tool-call rows written for a REST request also carry that request's `X-Request-Id` as `transport_request_id`; some other REST-written rows (a preflight, a configuration change) use the `X-Request-Id` as their `request_id` directly. The `request_id` filter matches either field, so the `X-Request-Id` of a REST response finds the rows that request wrote. MCP requests (`/mcp`) carry no `X-Request-Id`; use the row's `request_id` for them. A non-administrator caller sees and matches `transport_request_id` only on rows its own token wrote. This is useful for:
+Activity records written for a request carry a `request_id` (system events such as `system_start` have none). For a tool call it is the id of that attempt, minted by MCPProxy: every row the attempt wrote (the `tool_call`, a blocking `policy_decision`, the `call_tool_*` row) carries it. Tool-call rows written for a REST request also carry that request's `X-Request-Id` as `transport_request_id`; some other REST-written rows (a preflight, a configuration change) use the `X-Request-Id` as their `request_id` directly. The `request_id` filter matches either field, so the `X-Request-Id` of a REST response finds the rows that request wrote (a request refused before anything was recorded, such as a malformed body, wrote none; `call_tool_*` rows are listed only with `include_call_tool=true`). MCP requests (`/mcp`) carry no `X-Request-Id`; use the row's `request_id` for them. A non-administrator caller sees and matches `transport_request_id` only on rows its own token wrote. This is useful for:
 
 - **Error debugging**: When an API error occurs, the error response includes the `request_id`. Use it to find related activity:
 
@@ -297,7 +297,7 @@ mcpproxy activity list --request-id abc123...
 
 - **Request tracing**: Track all tool calls made during a single API request. The sub-calls of a `code_execution` run are found with `parent_id=<the run's request_id>`; a REST request's `X-Request-Id` in `request_id` also finds sub-calls it caused, since they share its `transport_request_id`.
 
-- **Log correlation**: Server log lines of a REST request carry its `X-Request-Id`, which is the row's `transport_request_id` (or its `request_id` for rows that use the `X-Request-Id` directly).
+- **Log correlation**: Request-scoped server log lines of a REST request carry its `X-Request-Id`, which is the row's `transport_request_id` (or its `request_id` for rows that use the `X-Request-Id` directly).
 
 Filter by request ID:
 

@@ -202,6 +202,33 @@ func TestCheckActivityRequestIDs_RESTHeaderInRequestIDOnly_Fails(t *testing.T) {
 	}
 }
 
+// A REST row with the header in both request_id and transport_request_id
+// lost its attempt id, so the invariant fails.
+func TestCheckActivityRequestIDs_RESTHeaderInBothFields_Fails(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "rest-rid-1", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}},
+	}, true)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+		t.Fatal("expected failure when the REST row's request_id is the header id")
+	}
+}
+
+// A failed run does not claim the REST calls correlated.
+func TestCheckActivityRequestIDs_FailedRESTDoesNotClaimCorrelation(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-R"}},
+	}, false)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure")
+	}
+	if strings.Contains(res.Limitation, "REST calls correlated") {
+		t.Errorf("limitation=%q claims REST correlation on a failed run", res.Limitation)
+	}
+}
+
 func TestCheckActivityRequestIDs_NoIssuedCalls_Fails(t *testing.T) {
 	c := activityFake(t, nil, false)
 	if _, err := checkActivityRequestIDs(context.Background(), c, nil, 0); err == nil {

@@ -68,15 +68,6 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 	// put the header in request_id instead cannot pass on the probe alone.
 	if headerHits == len(calls) {
 		res.CorrelationMode = "header"
-	} else if restCalls > 0 {
-		// The loop below fails unless every REST call correlates by header,
-		// so on success this is what happened, even when the probe ran
-		// before a REST row was persisted.
-		res.CorrelationMode = "recorded-id"
-		res.Limitation = fmt.Sprintf(
-			"%d/%d REST calls correlated by X-Request-Id; MCP calls carry no X-Request-Id "+
-				"(%d/%d header lookups matched in the first probe), so they are correlated by argument nonce "+
-				"and the core-recorded request id", restCalls, restCalls, headerHits, len(calls))
 	} else {
 		res.CorrelationMode = "recorded-id"
 		res.Limitation = fmt.Sprintf(
@@ -116,7 +107,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				}
 				// The row must carry the header id as its transport id: a
 				// filter that ignored ?request_id= would return it anyway.
-				if hit := findByNonce(byHeader, call.Nonce); hit == nil || hit.TransportRequestID != call.HeaderRequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
+				// Its request_id must stay the attempt id the dispatch
+				// minted: a row with the header in both fields lost it.
+				if hit := findByNonce(byHeader, call.Nonce); hit == nil || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST X-Request-Id %s: no activity record", call.HeaderRequestID))
 					continue
 				}
@@ -132,6 +125,14 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			res.Resolved++
 		}
 		if len(res.Missing) == 0 && len(res.Unresolvable) == 0 {
+			if res.CorrelationMode != "header" && restCalls > 0 {
+				// Verified above: every REST call correlated by its header,
+				// even when the probe ran before a REST row was persisted.
+				res.Limitation = fmt.Sprintf(
+					"%d/%d REST calls correlated by X-Request-Id; MCP calls carry no X-Request-Id "+
+						"(%d/%d header lookups matched in the first probe), so they are correlated by argument nonce "+
+						"and the core-recorded request id", restCalls, restCalls, headerHits, len(calls))
+			}
 			return res, nil
 		}
 		if time.Now().After(deadline) {
