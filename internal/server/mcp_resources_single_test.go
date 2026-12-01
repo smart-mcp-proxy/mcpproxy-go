@@ -2,11 +2,15 @@ package server
 
 import (
 	"testing"
+	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
 )
 
 // Spec 139 US6 / FR-031: /mcp/s/<server> lists the routed server's eligible
@@ -137,4 +141,53 @@ func TestResources_SingleServerRetiredInstanceForgotten(t *testing.T) {
 	assert.False(t, marked)
 	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
 	assert.Zero(t, env.proxy.resourceListenerCount(), "a late list on the retired instance registers nothing")
+}
+
+// FR-012 on /mcp/s: a read that finds the generation listed from an older
+// session asks for a rebuild itself.
+func TestResources_SingleServerStaleGenerationRebuilds(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.SingleServerMCP("alpha")
+	env.proxy.resourceAgg.mu.Lock()
+	env.proxy.resourceAgg.stamp["alpha"] = upstream.ResourceStamp{}
+	env.proxy.resourceAgg.mu.Unlock()
+	require.NotNil(t, resRPC(t, srv, adminCtx(), "resources/read", readParams("file:///alpha.md"))["error"])
+	require.Eventually(t, func() bool {
+		return resRPC(t, srv, adminCtx(), "resources/read", readParams("file:///alpha.md"))["error"] == nil
+	}, 10*time.Second, 20*time.Millisecond)
+}
+
+// A read dispatched by a retired /mcp/s instance is refused without sending;
+// one that is retired while the read is out records a body-free row.
+func TestResources_SingleServerRetiredInstanceReadsNothing(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.SingleServerMCP("alpha")
+	resInitialize(t, srv, adminCtx())
+	retire := func() {
+		env.proxy.singleServersMu.Lock()
+		stale := env.proxy.retireSingleServerLocked("alpha")
+		env.proxy.singleServersMu.Unlock()
+		shutdownSingleServerTransport(stale)
+	}
+	setResourceHook(t, &testHookResourceAnswered, retire)
+	require.NotNil(t, resRPC(t, srv, adminCtx(), "resources/read", readParams("file:///alpha.md"))["error"],
+		"retired while the read was out: no content")
+	testHookResourceAnswered = nil
+	sent := env.upstreams["alpha"].reads.Load()
+	require.NotNil(t, resRPC(t, srv, adminCtx(), "resources/read", readParams("file:///alpha.md"))["error"])
+	assert.Equal(t, sent, env.upstreams["alpha"].reads.Load(), "nothing is sent through a retired instance")
+}
+
+// On /mcp/s the client's address is the upstream's own URI: it is scrubbed
+// as an upstream URI even when it looks like a namespaced address.
+func TestResources_SingleServerAuditScrubsOriginalURIs(t *testing.T) {
+	for uri, secret := range map[string]string{
+		"mcpproxy://upstream/docs/1:report?api_key=zq9Xv2LmN7pR4tY8wK3sB6dF": "zq9Xv2LmN7pR4tY8wK3sB6dF",
+		"mcpproxy://upstream/docs/a://u:hunter2pw@h/p":                       "hunter2pw",
+		"https://u:hunter3pw@example.com/doc?token=abcdefgh":                 "hunter3pw",
+	} {
+		v := resourceActivityView(resourceResult(mcp.TextResourceContents{URI: uri, Text: "t"}), 1024, auditPlainResourceURI).(map[string]any)
+		got := v["contents"].([]any)[0].(map[string]any)["uri"].(string)
+		assert.NotContains(t, got, secret, uri)
+	}
 }

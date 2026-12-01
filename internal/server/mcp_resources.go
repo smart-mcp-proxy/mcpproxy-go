@@ -623,10 +623,18 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	}
 	// The activity copies of the addresses are scrubbed (a signed URL's
 	// ?sig= is a credential); the addresses used for the read are not.
+	// On /mcp/s/<server> the client's address is the upstream's own URI,
+	// which may also look like a namespaced one: it is scrubbed as a URI and
+	// then, should it decode, as an address too, so neither reading leaves a
+	// credential in place.
+	audit := auditResourceAddress
+	if !namespaced {
+		audit = auditPlainResourceURI
+	}
 	act := runtime.ResourceReadActivity{
 		ServerName: server,
 		URI:        auditResourceURI(uri),
-		ProxiedURI: auditResourceAddress(proxied),
+		ProxiedURI: audit(proxied),
 		SessionID:  sessionID,
 		RequestID:  requestID,
 	}
@@ -635,7 +643,7 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 		act.DurationMs = time.Since(start).Milliseconds()
 		if result != nil {
 			act.ContentBytes, act.ContentCount, act.MimeTypes = resourceContentStats(result.Contents)
-			act.Response = resourceActivityView(result, resourceActivityBudget(p.currentConfig()))
+			act.Response = resourceActivityView(result, resourceActivityBudget(p.currentConfig()), audit)
 		}
 		p.emitActivityResourceRead(ctx, act)
 	}
@@ -657,6 +665,11 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 		gctx, err := p.authorizeResourceServer(fctx, server)
 		if err != nil {
 			return gctx, err
+		}
+		// A /mcp/s/<server> instance retired while the read runs serves
+		// nothing more (its lists already stopped).
+		if resourceInstanceRetired(ctx) {
+			return gctx, errResourceDenied
 		}
 		st, ok := p.resourceAdmissible(server, uri, tmpl)
 		if !ok || (pinnedSet && st != pinned) {
@@ -816,7 +829,7 @@ const resourceReadTimeout = 60 * time.Second
 // result, because the SSE masker walks only those. A blob that is text is
 // carried as its decoded text, so sensitive-data detection and SSE masking
 // see the text and not its base64; a binary blob is carried as its size only.
-func resourceActivityView(r *mcp.ReadResourceResult, budget int) any {
+func resourceActivityView(r *mcp.ReadResourceResult, budget int, audit func(string) string) any {
 	items := make([]any, 0, len(r.Contents))
 	truncated := false
 	// text keeps at most the remaining budget of a text, so the event every
@@ -837,12 +850,12 @@ func resourceActivityView(r *mcp.ReadResourceResult, budget int) any {
 	for _, c := range r.Contents {
 		switch item := c.(type) {
 		case mcp.TextResourceContents:
-			items = append(items, map[string]any{"uri": auditResourceAddress(item.URI), "mimeType": item.MIMEType, "text": text(item.Text)})
+			items = append(items, map[string]any{"uri": audit(item.URI), "mimeType": item.MIMEType, "text": text(item.Text)})
 		case mcp.BlobResourceContents:
 			if txt, ok := blobText(item); ok {
-				items = append(items, map[string]any{"uri": auditResourceAddress(item.URI), "mimeType": item.MIMEType, "text": text(txt), "encoding": "base64"})
+				items = append(items, map[string]any{"uri": audit(item.URI), "mimeType": item.MIMEType, "text": text(txt), "encoding": "base64"})
 			} else {
-				items = append(items, map[string]any{"uri": auditResourceAddress(item.URI), "mimeType": item.MIMEType, "blob_bytes": len(item.Blob)})
+				items = append(items, map[string]any{"uri": audit(item.URI), "mimeType": item.MIMEType, "blob_bytes": len(item.Blob)})
 			}
 		}
 	}
@@ -877,6 +890,13 @@ func resourceActivityBudget(cfg *config.Config) int {
 // for upstream URLs).
 func auditResourceURI(uri string) string {
 	return liveRedaction.URLValue(uri)
+}
+
+// auditPlainResourceURI scrubs an original URI used as the address on
+// /mcp/s/<server>: as an upstream URI, and as a namespaced address should it
+// have that shape.
+func auditPlainResourceURI(uri string) string {
+	return auditResourceAddress(auditResourceURI(uri))
 }
 
 // auditResourceAddress is auditResourceURI for a namespaced address: the

@@ -46,7 +46,7 @@ func (p *MCPProxyServer) ensureSingleServerResources(s *singleServerSurface) {
 	}
 	s.server.SetResourceTemplates(mcpserver.ServerResourceTemplate{
 		Template: mcp.ResourceTemplate{URITemplate: &ut, Name: "upstream resources"},
-		Handler:  p.singleServerResourceHandler(s.name),
+		Handler:  p.singleServerResourceHandler(s.name, s.retired),
 	})
 	s.resources = true
 	p.resourceSingleInstances.Store(s.server, struct{}{})
@@ -63,15 +63,38 @@ func (p *MCPProxyServer) ensureSingleServerResourcesAll() {
 	}
 }
 
-// singleServerResourceHandler serves a plain read on /mcp/s/<server>.
-func (p *MCPProxyServer) singleServerResourceHandler(server string) mcpserver.ResourceTemplateHandlerFunc {
+// singleServerResourceHandler serves a plain read on /mcp/s/<server>. The
+// read is bound to the instance's retirement: once the endpoint is retired,
+// every later check of the read refuses it.
+func (p *MCPProxyServer) singleServerResourceHandler(server string, retired <-chan struct{}) mcpserver.ResourceTemplateHandlerFunc {
 	return func(ctx context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
 		uri := req.Params.URI
+		ctx = context.WithValue(ctx, resourceRetiredKey{}, retired)
+		if resourceInstanceRetired(ctx) {
+			return nil, resourceNotFound(ctx, uri)
+		}
 		tmpl, ok := p.singleServerResourceRoute(server, uri)
 		if !ok {
 			return nil, resourceNotFound(ctx, uri)
 		}
 		return p.readAggregatedResource(ctx, server, uri, uri, tmpl, false)
+	}
+}
+
+type resourceRetiredKey struct{}
+
+// resourceInstanceRetired reports whether the /mcp/s/<server> instance the
+// read in ctx was dispatched by has been retired.
+func resourceInstanceRetired(ctx context.Context) bool {
+	ch, _ := ctx.Value(resourceRetiredKey{}).(<-chan struct{})
+	if ch == nil {
+		return false
+	}
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -86,6 +109,13 @@ func (p *MCPProxyServer) singleServerResourceRoute(server, uri string) (string, 
 	}
 	cur, ok := p.currentResourceStamp(server)
 	if !ok {
+		return "", false
+	}
+	// A generation listed from an older session asks for a rebuild, as the
+	// aggregated read path does (FR-012), so a lost rebuild signal does not
+	// leave this endpoint refusing for good.
+	if p.resourceAgg.stale(server, cur) {
+		p.RequestResourcesRefresh()
 		return "", false
 	}
 	a := &p.resourceAgg
