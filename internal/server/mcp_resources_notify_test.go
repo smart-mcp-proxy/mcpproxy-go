@@ -152,35 +152,104 @@ func TestResources_ListenerEndsWithSession(t *testing.T) {
 	assert.Zero(t, env.proxy.resourceListenerCount())
 }
 
-// The same session id under another credential is another listener: each is
-// told about its own view only.
-func TestResources_ListenerIdentityIncludesPrincipal(t *testing.T) {
+// A session belongs to the principal that initialized it: another
+// credential presenting the same session id registers no listener, so the
+// session's one stream never carries a change that is only the other's.
+func TestResources_SessionOwnedByItsPrincipal(t *testing.T) {
 	env := newResourceTestEnv(t, nil, "alpha", "beta")
 	srv := env.proxy.server
-	sess := newNotifyingSession("shared-1")
-	require.NoError(t, srv.RegisterSession(adminCtx(), sess))
-	t.Cleanup(func() { srv.UnregisterSession(context.Background(), "shared-1") })
-	adminView := srv.WithContext(adminCtx(), sess)
-	tokenView := srv.WithContext(resTokenCtx(t, env, "alpha"), sess)
-	listedURIs(t, resRPC(t, srv, adminView, "resources/list", `{}`))
+	l := newResListener(t, srv, adminCtx(), "shared-1")
+	resInitialize(t, srv, l.ctx)
+	tokenView := srv.WithContext(resTokenCtx(t, env, "alpha"), l.sess)
 	listedURIs(t, resRPC(t, srv, tokenView, "resources/list", `{}`))
-	assert.Equal(t, 2, env.proxy.resourceListenerCount())
-
+	assert.Zero(t, env.proxy.resourceListenerCount(), "another principal on the owner's session registers nothing")
+	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	assert.Equal(t, 1, env.proxy.resourceListenerCount())
 	addFixtureResource(env, "beta", "file:///beta-2.md")
 	env.proxy.RefreshResources()
-	n := 0
-	for {
-		select {
-		case notif := <-sess.ch:
-			if notif.Method == mcp.MethodNotificationResourcesListChanged {
-				n++
-			}
-			continue
-		case <-time.After(50 * time.Millisecond):
-		}
-		break
-	}
-	assert.Equal(t, 1, n, "only the administrator listener's view changed")
+	assert.Equal(t, 1, l.resourcesListChanged(), "the owner is told about its own view")
+}
+
+// A list on a session that already ended registers nothing.
+func TestResources_EndedSessionNotRegistered(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, adminCtx(), "ended-1")
+	resInitialize(t, srv, l.ctx)
+	srv.UnregisterSession(context.Background(), "ended-1")
+	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	assert.Zero(t, env.proxy.resourceListenerCount())
+}
+
+// Hot off with a view that was already empty tells nothing: the wire lists
+// are the same.
+func TestResources_HotOffWithEmptyViewIsSilent(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, resTokenCtx(t, env), "empty-1") // reaches no server
+	resInitialize(t, srv, l.ctx)
+	assert.Empty(t, listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`)))
+	assert.Empty(t, listedTemplates(t, resRPC(t, srv, l.ctx, "resources/templates/list", `{}`)))
+	env.proxy.config.AggregateUpstreamResources = false
+	env.proxy.RefreshResources()
+	assert.Zero(t, l.resourcesListChanged())
+}
+
+// A resources/list answer does not mark the templates as seen: a template
+// change listed only through resources/list is still announced.
+func TestResources_ListHalvesTrackedApart(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, adminCtx(), "halves-1")
+	resInitialize(t, srv, l.ctx)
+	listedTemplates(t, resRPC(t, srv, l.ctx, "resources/templates/list", `{}`))
+	env.upstreams["alpha"].srv.AddResourceTemplate(mcp.NewResourceTemplate("notes://{id}", "notes"),
+		func(context.Context, mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) { return nil, nil })
+	// Publish without notifying, then let the client poll only the other half.
+	env.proxy.resourceListeners.mu.Lock()
+	saved := env.proxy.resourceListeners.m
+	env.proxy.resourceListeners.m = nil
+	env.proxy.resourceListeners.mu.Unlock()
+	env.proxy.RefreshResources()
+	env.proxy.resourceListeners.mu.Lock()
+	env.proxy.resourceListeners.m = saved
+	env.proxy.resourceListeners.mu.Unlock()
+	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	env.proxy.notifyResourceListeners()
+	assert.Equal(t, 1, l.resourcesListChanged(), "the template change is still announced")
+}
+
+// A credential revoked while the view is computed is not told.
+func TestResources_RevokedBeforeSend(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, resTokenCtx(t, env, "alpha"), "late-revoke-1")
+	resInitialize(t, srv, l.ctx)
+	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	setResourceHook(t, &testHookResourceNotifyBeforeSend, func() {
+		require.NoError(t, env.proxy.storage.RevokeAgentToken("res-token"))
+	})
+	addFixtureResource(env, "alpha", "file:///late.md")
+	env.proxy.RefreshResources()
+	assert.Zero(t, l.resourcesListChanged())
+	assert.Zero(t, env.proxy.resourceListenerCount())
+}
+
+// A first list whose view was computed before a rebuild published, and that
+// registers only after that rebuild evaluated the listeners, is still told.
+func TestResources_FirstListRacingARebuild(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, adminCtx(), "race-1")
+	resInitialize(t, srv, l.ctx)
+	setResourceHook(t, &testHookResourceListBeforeRegister, func() {
+		testHookResourceListBeforeRegister = nil
+		addFixtureResource(env, "alpha", "file:///raced.md")
+		env.proxy.RefreshResources()
+	})
+	got := listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	assert.NotContains(t, got, "mcpproxy://upstream/alpha/file:///raced.md", "the view predates the rebuild")
+	assert.Equal(t, 1, l.resourcesListChanged(), "the rebuild it missed is announced")
 }
 
 // resTokenCtx stores a real agent token scoped to servers and returns the

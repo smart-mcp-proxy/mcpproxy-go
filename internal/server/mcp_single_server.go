@@ -212,6 +212,9 @@ func (p *MCPProxyServer) retireSingleServerLocked(name string) *mcpserver.Stream
 		return nil
 	}
 	delete(p.singleServers, name)
+	// Spec 139: the retired instance serves no resources any more.
+	p.resourceSingleInstances.Delete(s.server)
+	p.dropResourceListenersOf(s.server)
 	if p.singleServerGens == nil {
 		p.singleServerGens = map[string]uint64{}
 	}

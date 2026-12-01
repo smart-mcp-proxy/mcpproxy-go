@@ -119,3 +119,22 @@ func TestResources_SingleServerListChanged(t *testing.T) {
 	assert.Equal(t, 1, l.resourcesListChanged())
 	assert.Contains(t, listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`)), "file:///alpha-new.md")
 }
+
+// A retired single-server instance keeps no listeners and no resource mark.
+func TestResources_SingleServerRetiredInstanceForgotten(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.SingleServerMCP("alpha")
+	l := newResListener(t, srv, adminCtx(), "retire-1")
+	resInitialize(t, srv, l.ctx)
+	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	require.Equal(t, 1, env.proxy.resourceListenerCount())
+	env.proxy.singleServersMu.Lock()
+	stale := env.proxy.retireSingleServerLocked("alpha")
+	env.proxy.singleServersMu.Unlock()
+	shutdownSingleServerTransport(stale)
+	assert.Zero(t, env.proxy.resourceListenerCount())
+	_, marked := env.proxy.resourceSingleInstances.Load(srv)
+	assert.False(t, marked)
+	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	assert.Zero(t, env.proxy.resourceListenerCount(), "a late list on the retired instance registers nothing")
+}

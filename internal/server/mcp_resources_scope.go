@@ -32,7 +32,7 @@ func (p *MCPProxyServer) registerResourceHooks() {
 		if result == nil {
 			return
 		}
-		rs, _ := p.answerResourceList(ctx)
+		rs, _ := p.answerResourceList(ctx, true)
 		if len(rs) > 0 || len(result.Resources) > 0 {
 			result.Resources = append([]mcp.Resource{}, rs...)
 		}
@@ -41,27 +41,45 @@ func (p *MCPProxyServer) registerResourceHooks() {
 		if result == nil {
 			return
 		}
-		_, ts := p.answerResourceList(ctx)
+		_, ts := p.answerResourceList(ctx, false)
 		if len(ts) > 0 || len(result.ResourceTemplates) > 0 {
 			result.ResourceTemplates = append([]mcp.ResourceTemplate{}, ts...)
 		}
 	})
 	p.hooks.AddAfterInitialize(func(ctx context.Context, _ any, _ *mcp.InitializeRequest, result *mcp.InitializeResult) {
 		p.announceResourcesListChanged(ctx, result)
+		p.claimResourceSession(mcpserver.ClientSessionFromContext(ctx), resourcePrincipalKey(auth.AuthContextFromContext(ctx)))
+	})
+	p.hooks.AddOnRegisterSession(func(_ context.Context, sess mcpserver.ClientSession) {
+		p.markResourceSessionLive(sess)
 	})
 	p.hooks.AddOnUnregisterSession(func(_ context.Context, sess mcpserver.ClientSession) {
-		p.unregisterResourceListeners(sess)
+		p.unregisterResourceSession(sess)
 	})
 }
 
+// testHookResourceListBeforeRegister runs between a list's view and its
+// listener registration (tests). Nil outside tests.
+var testHookResourceListBeforeRegister func()
+
 // answerResourceList computes the caller's view for a list on the instance
-// serving ctx and registers the caller as a listener with it.
-func (p *MCPProxyServer) answerResourceList(ctx context.Context) ([]mcp.Resource, []mcp.ResourceTemplate) {
+// serving ctx and registers the caller as a listener with it (listedResources
+// says which half this list returns). A rebuild that published while the
+// view was computed may already have evaluated the listeners without this
+// one: the new listener is then evaluated once more itself, so it cannot
+// miss the only notification for that rebuild.
+func (p *MCPProxyServer) answerResourceList(ctx context.Context, listedResources bool) ([]mcp.Resource, []mcp.ResourceTemplate) {
 	srv := mcpserver.ServerFromContext(ctx)
 	seq := p.resourceAgg.currentSeq()
 	rs, ts := p.resourceViewFor(ctx, srv)
+	if testHookResourceListBeforeRegister != nil {
+		testHookResourceListBeforeRegister()
+	}
 	if p.resourcesEnabled() && p.resourceBearing(srv) {
-		p.registerResourceListener(ctx, srv, seq, resourceViewFingerprint(rs, ts))
+		l := p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources)
+		if l != nil && p.resourceAgg.currentSeq() != seq {
+			p.notifyResourceListener(l)
+		}
 	}
 	return rs, ts
 }
