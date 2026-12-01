@@ -840,7 +840,8 @@ components:
           type: boolean
       type: object
     config.OAuthConfig:
-      description: OAuth configuration (keep even when empty to signal OAuth requirement)
+      description: 'OAuth configuration (an empty block is kept: it signals that OAuth
+        is required)'
       properties:
         auth_server_metadata_url:
           type: string
