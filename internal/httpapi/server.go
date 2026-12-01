@@ -3228,6 +3228,7 @@ func countTopLevelKey(body []byte, name string) int {
 // @Success 200 {object} contracts.SuccessResponse "Server updated successfully"
 // @Failure 400 {object} contracts.ErrorResponse "Bad request - no fields or invalid body"
 // @Failure 404 {object} contracts.ErrorResponse "Server not found"
+// @Failure 413 {object} contracts.ErrorResponse "Request body larger than 1 MiB"
 // @Failure 500 {object} contracts.ErrorResponse "Internal server error"
 // @Failure 403 {object} contracts.ErrorResponse "Forbidden (agent tokens cannot mutate servers)"
 // @Router /api/v1/servers/{id} [patch]
