@@ -83,10 +83,11 @@ func (p *MCPProxyServer) answerResourceList(ctx context.Context, listedResources
 	case p.resourcesEnabled() && p.resourceBearing(srv):
 		p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources, true)
 	case srv != nil:
-		// Switched off: no listener is created, but one that exists records
-		// the empty answer it was just given, so switching back on announces
-		// the list again.
-		p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources, false)
+		// Switched off. On an instance that exposed the feature before (it
+		// keeps the capability) the caller is a listener with the empty
+		// answer it was just given, so switching back on announces the list;
+		// on any other instance (off from start) nothing is created.
+		p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources, p.resourceEverExposed(srv))
 	}
 	return rs, ts
 }

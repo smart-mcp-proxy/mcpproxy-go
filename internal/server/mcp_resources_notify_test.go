@@ -431,3 +431,44 @@ func TestResources_ListWhileOffMovesTheBaseline(t *testing.T) {
 	env.proxy.RefreshResources()
 	assert.Equal(t, 1, l.resourcesListChanged())
 }
+
+// A client that first lists on an instance that exposed resources before,
+// while the feature is off, is told when it comes back on.
+func TestResources_FirstListWhileOffIsAListener(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	env.proxy.config.AggregateUpstreamResources = false
+	env.proxy.RefreshResources()
+	l := newResListener(t, srv, adminCtx(), "offfirst-1")
+	resInitialize(t, srv, l.ctx)
+	assert.Empty(t, listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`)))
+	env.proxy.config.AggregateUpstreamResources = true
+	env.proxy.RefreshResources()
+	assert.Equal(t, 1, l.resourcesListChanged())
+}
+
+// A frame that could not be queued (the session's channel was full) is
+// retried without waiting for another rebuild.
+func TestResources_FullChannelIsRetried(t *testing.T) {
+	old := resourceNotifyRetryDelay
+	resourceNotifyRetryDelay = 50 * time.Millisecond
+	t.Cleanup(func() { resourceNotifyRetryDelay = old })
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	sess := &notifyingSession{id: "full-1", ch: make(chan mcp.JSONRPCNotification, 1)}
+	require.NoError(t, srv.RegisterSession(adminCtx(), sess))
+	t.Cleanup(func() { srv.UnregisterSession(context.Background(), "full-1") })
+	ctx := srv.WithContext(adminCtx(), sess)
+	resInitialize(t, srv, ctx)
+	listedURIs(t, resRPC(t, srv, ctx, "resources/list", `{}`))
+	sess.ch <- mcp.JSONRPCNotification{Notification: mcp.Notification{Method: "filler"}}
+	addFixtureResource(env, "alpha", "file:///retry.md")
+	env.proxy.RefreshResources()
+	<-sess.ch // drain the filler
+	select {
+	case n := <-sess.ch:
+		assert.Equal(t, mcp.MethodNotificationResourcesListChanged, n.Method)
+	case <-time.After(3 * time.Second):
+		t.Fatal("the change was not delivered once the channel drained")
+	}
+}

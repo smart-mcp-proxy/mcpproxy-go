@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
@@ -58,6 +59,10 @@ type resourceListener struct {
 
 	// mu serialises a list's update and a notification's evaluate-and-send.
 	mu sync.Mutex
+	// retryArmed: a frame could not be queued (the session's channel was
+	// full) and one retry is scheduled (armResourceNotifyRetry).
+	retryArmed bool
+	retries    int
 	// seqR/fpR and seqT/fpT: the generation each half was computed from and
 	// the fingerprint of the half the client was last given or told about.
 	seqR, seqT uint64
@@ -226,7 +231,7 @@ func (p *MCPProxyServer) registerResourceListener(ctx context.Context, srv *mcps
 	// An instance retired while this list ran drops its listeners before it
 	// stops being resource-bearing; a registration that lands after that is
 	// taken back here.
-	if create && !p.resourceBearing(srv) {
+	if create && !p.resourceEverExposed(srv) {
 		p.dropResourceListener(l)
 		return nil
 	}
@@ -483,13 +488,43 @@ func (p *MCPProxyServer) evaluateResourceListener(l *resourceListener, frameQueu
 	}
 	if sendErr != nil {
 		if p.logger != nil {
-			p.logger.Debug("resources/list_changed not delivered; the next rebuild retries",
+			p.logger.Debug("resources/list_changed not delivered; retrying",
 				zap.String("session_id", l.key.sess.SessionID()), zap.Error(sendErr))
 		}
+		p.armResourceNotifyRetry(l)
 		return false
 	}
+	l.retries = 0
 	commit()
 	return true
+}
+
+// resourceNotifyRetryDelay and maxResourceNotifyRetries bound the retries of
+// a frame whose session channel was full: the invalidation is not left to the
+// next rebuild, which may never come.
+var resourceNotifyRetryDelay = time.Second
+
+const maxResourceNotifyRetries = 30
+
+// armResourceNotifyRetry schedules one more evaluation of l (one at a time;
+// the caller holds l.mu). It stops at shutdown and after the bound.
+func (p *MCPProxyServer) armResourceNotifyRetry(l *resourceListener) {
+	if l.retryArmed || l.retries >= maxResourceNotifyRetries {
+		return
+	}
+	l.retryArmed = true
+	l.retries++
+	time.AfterFunc(resourceNotifyRetryDelay, func() {
+		l.mu.Lock()
+		l.retryArmed = false
+		l.mu.Unlock()
+		p.resourceAgg.flightMu.Lock()
+		closed := p.resourceAgg.closed
+		p.resourceAgg.flightMu.Unlock()
+		if !closed {
+			p.evaluateResourceListener(l, false)
+		}
+	})
 }
 
 func (p *MCPProxyServer) dropListenerForCredential(l *resourceListener) {
@@ -537,6 +572,23 @@ func (p *MCPProxyServer) resourceBearing(srv *mcpserver.MCPServer) bool {
 		p.resourceAgg.mu.RLock()
 		defer p.resourceAgg.mu.RUnlock()
 		return p.resourceAgg.registered
+	}
+	_, ok := p.resourceSingleInstances.Load(srv)
+	return ok
+}
+
+// resourceEverExposed reports whether srv carried this feature's resources
+// at some point (and so still announces the capability): an aggregated
+// surface after its first registration, or a live /mcp/s/<server> instance
+// with the plain resource path.
+func (p *MCPProxyServer) resourceEverExposed(srv *mcpserver.MCPServer) bool {
+	if srv == nil {
+		return false
+	}
+	if p.isRoutingModeServer(srv) {
+		p.resourceAgg.mu.RLock()
+		defer p.resourceAgg.mu.RUnlock()
+		return p.resourceAgg.everExposed
 	}
 	_, ok := p.resourceSingleInstances.Load(srv)
 	return ok

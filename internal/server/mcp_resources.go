@@ -47,8 +47,11 @@ type resourceAggregation struct {
 
 	mu sync.RWMutex
 	// registered: resources were registered on the routing-mode servers at
-	// least once, so switching the feature off must clear them.
-	registered bool
+	// least once, so switching the feature off must clear them. everExposed
+	// stays set once they were: such an instance keeps the capability after a
+	// hot off, so a client that lists on it then is still a listener.
+	registered  bool
+	everExposed bool
 	// exact holds, per server, the original URIs of the published generation's
 	// exact resources; templates holds, per server, the upstream templates
 	// it publishes (by their upstream pattern) and prefixedTemplates the
@@ -155,6 +158,33 @@ func (a *resourceAggregation) offers(server, uri, tmpl string, cur upstream.Reso
 	return ok
 }
 
+// admitsResult reports, from one generation under one lock, whether a read
+// of uri (through the upstream template tmpl, "" for exact) may answer with
+// the given item URIs: the address is offered and every other item is
+// admissible as an extra item (offersItemLocked), none a skill address, all
+// while server is still on cur.
+func (a *resourceAggregation) admitsResult(server, uri, tmpl string, items []string, cur upstream.ResourceStamp) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if !a.currentLocked(server, cur) || a.withheldLocked(server, uri) || resourceaddr.IsSkillAddress(uri) {
+		return false
+	}
+	if tmpl != "" {
+		t := a.templates[server][tmpl]
+		if t == nil || t.Template == nil || t.Match(uri) == nil {
+			return false
+		}
+	} else if _, ok := a.exact[server][uri]; !ok {
+		return false
+	}
+	for _, item := range items {
+		if item != uri && (resourceaddr.IsSkillAddress(item) || !a.offersItemLocked(server, item)) {
+			return false
+		}
+	}
+	return true
+}
+
 // offersItem reports whether a read of server may carry uri as an extra
 // content item: an address the generation offers (exactly or through one of
 // the server's templates), or, when the server's resource listing was whole,
@@ -163,7 +193,16 @@ func (a *resourceAggregation) offers(server, uri, tmpl string, cur upstream.Reso
 func (a *resourceAggregation) offersItem(server, uri string, cur upstream.ResourceStamp) bool {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if !a.currentLocked(server, cur) || a.withheldLocked(server, uri) {
+	if !a.currentLocked(server, cur) {
+		return false
+	}
+	return a.offersItemLocked(server, uri)
+}
+
+// offersItemLocked is offersItem without the stamp check; the caller holds
+// a.mu and has checked the stamp.
+func (a *resourceAggregation) offersItemLocked(server, uri string) bool {
+	if a.withheldLocked(server, uri) {
 		return false
 	}
 	if _, ok := a.exact[server][uri]; ok || a.complete[server] {
@@ -252,6 +291,7 @@ func (p *MCPProxyServer) announceResourcesCapability() {
 	}
 	p.resourceAgg.mu.Lock()
 	p.resourceAgg.registered = true
+	p.resourceAgg.everExposed = true
 	p.resourceAgg.mu.Unlock()
 }
 
@@ -589,6 +629,7 @@ func (p *MCPProxyServer) RefreshResources() {
 	agg.entries, agg.templateEntries, agg.rawTemplateEntries = entries, templateEntries, rawTemplateEntries
 	agg.withheld, agg.withheldTemplates = withheld, withheldTemplates
 	agg.registered = true
+	agg.everExposed = true
 	agg.seq++
 	agg.mu.Unlock()
 	agg.publishMu.Unlock()
@@ -804,15 +845,7 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	// the server's listing was whole (offersItem). One inadmissible item
 	// refuses the whole result, before anything is derived from its content.
 	itemURIs := resourceItemURIs(result)
-	itemsAdmissible := func() bool {
-		for _, item := range itemURIs {
-			if item != uri && (resourceaddr.IsSkillAddress(item) || !p.resourceAgg.offersItem(server, item, pinned)) {
-				return false
-			}
-		}
-		return true
-	}
-	if !itemsAdmissible() {
+	if !p.resourceAgg.admitsResult(server, uri, tmpl, itemURIs, pinned) {
 		finish(storage.ActivityStatusError, "result carried an item that is not available", nil)
 		return nil, resourceNotFound(ctx, proxied)
 	}
@@ -830,9 +863,10 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	if testHookResourceBeforeFinalGate != nil {
 		testHookResourceBeforeFinalGate()
 	}
-	// Every item is admitted again against the generation current now: a
-	// rebuild on the same session may have withheld one meanwhile.
-	if _, gerr := gate(); gerr != nil || !itemsAdmissible() {
+	// The requested address and every item are admitted again, together
+	// against the one generation current now: a rebuild on the same session
+	// may have withheld one meanwhile.
+	if _, gerr := gate(); gerr != nil || !p.resourceAgg.admitsResult(server, uri, tmpl, itemURIs, pinned) {
 		finish(storage.ActivityStatusError, "resource is no longer available", nil)
 		return nil, resourceNotFound(ctx, proxied)
 	}
