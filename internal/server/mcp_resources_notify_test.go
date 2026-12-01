@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -568,6 +569,11 @@ func TestResources_CandidateBackToBaselineSendsNothing(t *testing.T) {
 		env.proxy.resourceAgg.mu.Lock()
 		delete(env.proxy.resourceAgg.exact["alpha"], "file:///back.md")
 		env.proxy.resourceAgg.mu.Unlock()
+		// A live change outside a publication arrives with a new
+		// configuration snapshot (a reload), which a view memo never spans.
+		cp := *env.proxy.currentConfig()
+		env.proxy.config = &cp
+		env.rt.UpdateConfig(&cp, "")
 	})
 	addFixtureResource(env, "alpha", "file:///back.md")
 	env.proxy.RefreshResources()
@@ -598,4 +604,28 @@ func TestResources_CommitKeepsANewerListBaseline(t *testing.T) {
 	c.commit()
 	assert.Equal(t, "listed", l.fpR)
 	assert.Equal(t, "T", l.fpT)
+}
+
+// SC-007: one rebuild's fan-out to many listeners stays well inside a second.
+func TestResources_FanOutIsFast(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha", "beta")
+	srv := env.proxy.server
+	const n = 200
+	ls := make([]*resListener, 0, n)
+	for i := 0; i < n; i++ {
+		l := newResListener(t, srv, adminCtx(), fmt.Sprintf("fan-%03d", i))
+		resInitialize(t, srv, l.ctx)
+		listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+		ls = append(ls, l)
+	}
+	addFixtureResource(env, "alpha", "file:///fan.md")
+	env.proxy.RefreshResources() // publishes and fans out
+	start := time.Now()
+	addFixtureResource(env, "beta", "file:///fan-2.md")
+	env.proxy.RefreshResources()
+	elapsed := time.Since(start)
+	for _, l := range ls {
+		require.Equal(t, 2, l.resourcesListChanged())
+	}
+	assert.Less(t, elapsed, time.Second, "rebuild plus fan-out to %d listeners", n)
 }

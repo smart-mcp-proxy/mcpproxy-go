@@ -618,6 +618,10 @@ func (p *MCPProxyServer) RefreshResources() {
 			stamp[server] = inv.Stamp[server]
 		}
 	}
+	// The plain resource path of /mcp/s/<server> is installed before the
+	// first enabled generation is published, so a list racing that
+	// publication either records the old baseline or sees the new view.
+	p.ensureSingleServerResourcesAll()
 	agg.publishMu.Lock()
 	if agg.lifeContext().Err() != nil {
 		agg.publishMu.Unlock()
@@ -645,7 +649,6 @@ func (p *MCPProxyServer) RefreshResources() {
 		srv.SetResourceTemplates(templates...)
 	}
 	agg.publishMu.Unlock()
-	p.ensureSingleServerResourcesAll()
 	p.logger.Info("refreshed upstream resources",
 		zap.Int("resources", len(resources)),
 		zap.Int("templates", len(templates)))

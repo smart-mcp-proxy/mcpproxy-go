@@ -67,6 +67,10 @@ type resourceListener struct {
 	// revR/revT count the updates of each half's baseline, so a notification
 	// commits a half only if no list updated it since the final comparison.
 	revR, revT uint64
+	// memo is the last view computed for this listener and what it was
+	// computed under (generation, configuration snapshot, reach): a pass
+	// computes a view once per listener, not once per check.
+	memo resourceViewMemo
 }
 
 // resourceListenerRegistry holds the listeners, the sessions that are live
@@ -381,13 +385,13 @@ func (p *MCPProxyServer) listenerContext(l *resourceListener) (context.Context, 
 func (p *MCPProxyServer) notifyResourceListeners() {
 	reg := &p.resourceListeners
 	reg.mu.Lock()
-	sessions := map[mcpserver.ClientSession]struct{}{}
-	for k := range reg.m {
-		sessions[k.sess] = struct{}{}
+	bySession := map[mcpserver.ClientSession][]*resourceListener{}
+	for k, l := range reg.m {
+		bySession[k.sess] = append(bySession[k.sess], l)
 	}
 	reg.mu.Unlock()
-	for sess := range sessions {
-		p.notifyResourceSession(sess)
+	for sess, ls := range bySession {
+		p.notifyResourceSessionWith(sess, ls, nil)
 	}
 }
 
@@ -413,17 +417,37 @@ func resourceReachKey(ac *auth.AuthContext) string {
 // listenerView is l's current view: its credential re-validated, the URL
 // profile re-resolved (a profile that is gone leaves it empty, FR-014), the
 // fingerprints of both halves and the reach key they were computed under.
+//
+// The credential is checked every time; the view itself is reused while the
+// generation, the configuration snapshot and the reach are the ones it was
+// computed under (memo). The caller holds l.mu.
 func (p *MCPProxyServer) listenerView(l *resourceListener) (fpR, fpT, reach string, err error) {
 	ctx, err := p.listenerContext(l)
 	if err != nil {
 		return "", "", "", err
+	}
+	reach = resourceReachKey(auth.AuthContextFromContext(ctx))
+	key := resourceViewMemo{seq: p.resourceAgg.currentSeq(), cfg: p.currentConfig(), reach: reach}
+	if l.memo.valid && l.memo.seq == key.seq && l.memo.cfg == key.cfg && l.memo.reach == key.reach {
+		return l.memo.fpR, l.memo.fpT, reach, nil
 	}
 	var rs []mcp.Resource
 	var ts []mcp.ResourceTemplate
 	if fctx, ferr := p.freshResourceContext(ctx); ferr == nil {
 		rs, ts = p.resourceViewFor(fctx, l.key.srv)
 	}
-	return resourceListFingerprint(rs), resourceListFingerprint(ts), resourceReachKey(auth.AuthContextFromContext(ctx)), nil
+	key.fpR, key.fpT, key.valid = resourceListFingerprint(rs), resourceListFingerprint(ts), true
+	l.memo = key
+	return key.fpR, key.fpT, reach, nil
+}
+
+// resourceViewMemo is a listener's last computed view and its inputs.
+type resourceViewMemo struct {
+	valid    bool
+	seq      uint64
+	cfg      *config.Config
+	reach    string
+	fpR, fpT string
 }
 
 // resourceChange is a listener whose view differs from its baseline, with
@@ -451,7 +475,7 @@ func (p *MCPProxyServer) evaluateResourceListener(l *resourceListener) *resource
 	if seq < l.seqR && seq < l.seqT {
 		return nil
 	}
-	fpR, fpT, reach, err := p.listenerView(l)
+	fpR, fpT, _, err := p.listenerView(l)
 	if err != nil {
 		p.dropListenerForCredential(l)
 		return nil
@@ -459,18 +483,10 @@ func (p *MCPProxyServer) evaluateResourceListener(l *resourceListener) *resource
 	changed := func() bool {
 		return (seq >= l.seqR && fpR != l.fpR) || (seq >= l.seqT && fpT != l.fpT)
 	}
-	if changed() {
-		if testHookResourceNotifyBeforeSend != nil {
-			testHookResourceNotifyBeforeSend()
-		}
-		fpR2, fpT2, reach2, err := p.listenerView(l)
-		if err != nil {
-			p.dropListenerForCredential(l)
-			return nil
-		}
-		if reach2 != reach || fpR2 != fpR || fpT2 != fpT {
-			fpR, fpT = fpR2, fpT2
-		}
+	// A changed view is computed again right before the write, under the
+	// current credential and reach (notifyResourceSessionWith, finalCompare).
+	if changed() && testHookResourceNotifyBeforeSend != nil {
+		testHookResourceNotifyBeforeSend()
 	}
 	if !changed() {
 		l.seqR, l.seqT = max(l.seqR, seq), max(l.seqT, seq)
@@ -551,13 +567,14 @@ func (p *MCPProxyServer) sessionLock(sess mcpserver.ClientSession) *sync.Mutex {
 // so a listener removed meanwhile (session ended, instance retired) gets
 // nothing. It never blocks on the client: delivery is a non-blocking write.
 func (p *MCPProxyServer) notifyResourceSession(sess mcpserver.ClientSession) {
-	p.notifyResourceSessionIf(sess, nil)
+	p.notifyResourceSessionWith(sess, nil, nil)
 }
 
-// notifyResourceSessionIf is notifyResourceSession whose pass runs only when
-// proceed (checked under the session lock, before anything is evaluated)
-// allows it; nil always proceeds.
-func (p *MCPProxyServer) notifyResourceSessionIf(sess mcpserver.ClientSession, proceed func() bool) {
+// notifyResourceSessionWith is notifyResourceSession for the listeners ls
+// of sess a rebuild's pass already collected (nil: look them up), whose pass
+// runs only when proceed (checked under the session lock, before anything is
+// evaluated) allows it; nil always proceeds.
+func (p *MCPProxyServer) notifyResourceSessionWith(sess mcpserver.ClientSession, ls []*resourceListener, proceed func() bool) {
 	mu := p.sessionLock(sess)
 	if mu == nil {
 		return
@@ -574,11 +591,22 @@ func (p *MCPProxyServer) notifyResourceSessionIf(sess mcpserver.ClientSession, p
 
 	reg := &p.resourceListeners
 	reg.mu.Lock()
-	var ls []*resourceListener
-	for k, l := range reg.m {
-		if k.sess == sess {
-			ls = append(ls, l)
+	if ls == nil {
+		for k, l := range reg.m {
+			if k.sess == sess {
+				ls = append(ls, l)
+			}
 		}
+	} else {
+		// Only those still registered (a listener registered after the
+		// collection recorded a baseline of the current generation).
+		kept := ls[:0]
+		for _, l := range ls {
+			if reg.m[l.key] == l {
+				kept = append(kept, l)
+			}
+		}
+		ls = kept
 	}
 	reg.mu.Unlock()
 
@@ -743,7 +771,7 @@ func (p *MCPProxyServer) armResourceNotifyRetry(sess mcpserver.ClientSession, se
 		}
 		// The ticket is checked and consumed under the session lock: a write
 		// that delivered while this retry waited for the lock invalidated it.
-		p.notifyResourceSessionIf(sess, func() bool {
+		p.notifyResourceSessionWith(sess, nil, func() bool {
 			reg.mu.Lock()
 			defer reg.mu.Unlock()
 			if _, live := reg.live[sess]; !live || reg.retryTicket[sess] != ticket {
@@ -772,16 +800,18 @@ func (a *resourceAggregation) currentSeq() uint64 {
 
 // resourceListFingerprint is a digest of one list of a view. An empty list
 // has one digest whether it is nil or empty: the wire answer is the same.
+//
+// The JSON is streamed into the hash, so a large view is never held as one
+// encoded buffer.
 func resourceListFingerprint[T any](items []T) string {
 	if items == nil {
 		items = []T{}
 	}
-	b, err := json.Marshal(items)
-	if err != nil {
+	h := sha256.New()
+	if err := json.NewEncoder(h).Encode(items); err != nil {
 		return "unencodable"
 	}
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // isRoutingModeServer reports whether srv is one of the aggregated surfaces.
