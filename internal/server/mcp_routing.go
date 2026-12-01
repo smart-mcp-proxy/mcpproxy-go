@@ -869,7 +869,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 					errMsg = reviewNotRecordedMessage(serverName)
 				}
 				auditNoteErrorClass(ctx, audit.ErrorClassUpstreamUnavailable)
-				p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", errMsg, runtime.NotMeasured(), enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
+				p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", errMsg, runtime.MeasuredDuration(callDuration), enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
 				p.emitActivityCompanionDecision(ctx, serverName, toolName, sessionID, requestID, "blocked", errMsg, telemetry.BlockReasonToolNotCallable)
 				return mcp.NewToolResultError(errMsg), nil
 			}

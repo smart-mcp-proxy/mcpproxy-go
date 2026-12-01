@@ -984,7 +984,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 		if u.proxy != nil {
 			u.proxy.auditAuthz(ctx, "deny", policyRefusalReasonKey(gate))
 		}
-		u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, duration, "")
+		u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, runtime.NotMeasured(), "")
 		return nil, refusal
 	}
 	if u.proxy != nil && u.proxy.dispatchGatePause != nil {
@@ -1031,7 +1031,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 			u.recordToolCall(serverName, toolName, startTime, duration, false, refusal.Error())
 			u.storeToolCallInHistory(serverName, toolName, args, nil, refusal, startTime, duration, callInc)
 			u.proxy.auditAuthz(ctx, "deny", telemetry.BlockReasonToolNotCallable)
-			u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, duration, "")
+			u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, runtime.NotMeasured(), "")
 			return nil, refusal
 		}
 		certified = live
@@ -1108,7 +1108,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 		if u.proxy != nil {
 			u.proxy.auditToolCall(ctx, "error", "", "", duration.Milliseconds(), nil, nil)
 		}
-		u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, duration, "")
+		u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, runtime.MeasuredDuration(duration), "")
 		return nil, refusal
 	}
 	if err == nil {
@@ -1322,17 +1322,21 @@ func subCallByteSizes(args map[string]interface{}, result interface{}) (requestB
 //
 // blockReason is the profile.BlockReason of a profile tool-policy refusal
 // (Spec 108 FR-029); every other refusal passes "".
-func (u *upstreamToolCaller) emitSubCallRefused(ctx context.Context, serverName, toolName, requestID string, args map[string]interface{}, refusal error, startTime time.Time, duration time.Duration, blockReason string) {
+//
+// duration is runtime.NotMeasured() for a gate refusal (the upstream never
+// ran the call, so the row shows no duration) and a measurement for the
+// managed client's post-allow refusal: a session recovery may already have
+// sent one request before the generation check refused the retry.
+func (u *upstreamToolCaller) emitSubCallRefused(ctx context.Context, serverName, toolName, requestID string, args map[string]interface{}, refusal error, startTime time.Time, duration runtime.ActivityDuration, blockReason string) {
 	if u.proxy == nil {
 		return
 	}
 	u.proxy.emitActivityToolCallCompletedWithBlockReason(ctx,
 		serverName, toolName, u.sessionID, requestID, string(storage.ActivitySourceInternal),
-		storage.ActivityStatusBlocked, refusal.Error(), runtime.NotMeasured(), args, "", false,
-		// The policy gate refused this before dispatch: the upstream never ran
-		// it, so the row has no run time (NotMeasured, no duration shown), there
-		// IS no response and 0 response bytes is a true zero, not an unmeasured
-		// one. The request was still formed and is measured like any other.
+		storage.ActivityStatusBlocked, refusal.Error(), duration, args, "", false,
+		// The policy gate refused this before dispatch, so there IS no response
+		// and 0 response bytes is a true zero, not an unmeasured one. The
+		// request was still formed and is measured like any other.
 		"", nil, "", "", rawByteSize(args), 0, "", nil, u.parentCallID, blockReason)
 }
 

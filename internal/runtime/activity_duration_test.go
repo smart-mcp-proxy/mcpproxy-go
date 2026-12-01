@@ -14,7 +14,7 @@ import (
 
 // storedDurationKeys emits one activity through emit, stores it through the
 // activity service and returns the duration keys of the stored record's JSON.
-func storedDurationKeys(t *testing.T, emit func(rt *Runtime)) (record *storage.ActivityRecord, keys map[string]any) {
+func storedDurationKeys(t *testing.T, emit func(rt *Runtime)) (record *storage.ActivityRecord, keys map[string]any, event map[string]any) {
 	t.Helper()
 	store, cleanup := setupTestStorage(t)
 	t.Cleanup(cleanup)
@@ -27,8 +27,16 @@ func storedDurationKeys(t *testing.T, emit func(rt *Runtime)) (record *storage.A
 	defer rt.UnsubscribeEvents(sub)
 
 	emit(rt)
+	event = map[string]any{}
 	select {
 	case evt := <-sub:
+		// The SSE door serialises this payload as it is (masking only rewrites
+		// text), so its duration keys are what /events subscribers receive.
+		for _, k := range []string{"duration_ms", "duration_us"} {
+			if v, ok := evt.Payload[k]; ok {
+				event[k] = v
+			}
+		}
 		svc.handleEvent(evt)
 	case <-time.After(time.Second):
 		t.Fatal("no activity event published")
@@ -47,7 +55,7 @@ func storedDurationKeys(t *testing.T, emit func(rt *Runtime)) (record *storage.A
 			keys[k] = v
 		}
 	}
-	return records[0], keys
+	return records[0], keys, event
 }
 
 // TestActivityDuration_StoredRecordTellsMeasuredFromNotMeasured is the
@@ -81,9 +89,16 @@ func TestActivityDuration_StoredRecordTellsMeasuredFromNotMeasured(t *testing.T)
 	for kind, emit := range emitters {
 		for _, tc := range cases {
 			t.Run(kind+"/"+tc.name, func(t *testing.T) {
-				rec, keys := storedDurationKeys(t, func(rt *Runtime) { emit(rt, tc.duration) })
+				rec, keys, event := storedDurationKeys(t, func(rt *Runtime) { emit(rt, tc.duration) })
 				assert.Equal(t, tc.want, keys)
 				assert.Equal(t, tc.duration.Milliseconds(), rec.DurationMs, "duration_ms keeps whole milliseconds")
+				// Event payload (SSE): duration_ms always, as before; duration_us only when measured.
+				assert.Equal(t, tc.duration.Milliseconds(), event["duration_ms"])
+				if us, ok := tc.want["duration_us"]; ok {
+					assert.Equal(t, int64(us.(float64)), event["duration_us"])
+				} else {
+					assert.NotContains(t, event, "duration_us")
+				}
 			})
 		}
 	}

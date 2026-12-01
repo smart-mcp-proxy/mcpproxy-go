@@ -30,9 +30,11 @@ func durationKeys(t *testing.T, v any) map[string]any {
 }
 
 // TestActivityDuration_ReadDoorsCarryMeasurement: every REST door that serves
-// an activity row (list/detail/timeline/SSE projector share
-// storageToContractActivity; the export has its own JSON and CSV builders)
-// keeps a sub-millisecond measurement and adds nothing to an unmeasured row.
+// a stored activity row (list, detail, work-session timeline and the server
+// edition projector share storageToContractActivity; the export has its own
+// JSON and CSV builders) keeps a sub-millisecond measurement and adds nothing
+// to an unmeasured row. SSE serialises the runtime event payload instead; its
+// keys are checked in internal/runtime/activity_duration_test.go.
 func TestActivityDuration_ReadDoorsCarryMeasurement(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -71,7 +73,9 @@ func TestActivityDuration_ReadDoorsCarryMeasurement(t *testing.T) {
 			}
 			assert.Equal(t, tc.csvMs, col("duration_ms"))
 			assert.Equal(t, tc.csvUs, col("duration_us"))
-			assert.Equal(t, "duration_us", header[len(header)-1], "a new CSV column is appended, never inserted")
+			// Existing columns keep their positions; duration_us is appended.
+			assert.Equal(t, "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us",
+				strings.TrimSpace(activityExportCSVHeader))
 		})
 	}
 }

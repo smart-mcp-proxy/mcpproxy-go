@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+
+	"github.com/spf13/cobra"
 	"strings"
 	"testing"
 
@@ -40,12 +42,39 @@ func TestActivityDuration_CLIShowsSubMillisecondCalls(t *testing.T) {
 			act["id"], act["type"], act["server_name"], act["tool_name"], act["status"] = "01X", "tool_call", "srv", "echo", "success"
 			headers, rows := activityListRows([]map[string]interface{}{act})
 			require.Len(t, rows, 1)
+			col := -1
 			for i, h := range headers {
 				if h == "DURATION" {
-					assert.Equal(t, tc.want, rows[0][i], "activity list DURATION cell")
+					col = i
 				}
 			}
+			require.GreaterOrEqual(t, col, 0, "activity list has a DURATION column")
+			assert.Equal(t, tc.want, rows[0][col], "activity list DURATION cell")
 			assert.True(t, strings.HasSuffix(formatToolCallEvent(act, "12:00:00"), " "+tc.want), "activity watch line")
+		})
+	}
+}
+
+// TestActivityShow_DurationLine runs `activity show` against a canned detail.
+func TestActivityShow_DurationLine(t *testing.T) {
+	cases := map[string]string{
+		`"duration_us": 300`:                      "<1ms",
+		`"duration_ms": 12, "duration_us": 12345`: "12ms",
+		`"error_class": "validation"`:             "-",
+	}
+	for extra, want := range cases {
+		t.Run(want, func(t *testing.T) {
+			newRESTRecorder(t, map[string]cannedResponse{
+				"GET /api/v1/activity/01SHOW": okResp(`{"activity": ` +
+					callActivity("01SHOW", "2026-11-26T22:00:01Z", "github", "list_issues", "success", extra) + `}`),
+			})
+			out, _, err := runCLI(t, func() *cobra.Command {
+				root := &cobra.Command{Use: "activity"}
+				root.AddCommand(&cobra.Command{Use: "show", Args: cobra.ExactArgs(1), RunE: runActivityShow})
+				return root
+			}, "table", "show", "01SHOW")
+			require.NoError(t, err)
+			assert.Contains(t, out, "Duration:     "+want+"\n")
 		})
 	}
 }
@@ -70,7 +99,7 @@ func TestActivitySession_SubMillisecondCallHasDuration(t *testing.T) {
 		case strings.Contains(line, "01FAST"):
 			assert.Contains(t, line, "<1ms")
 		case strings.Contains(line, "01NOTRUN"):
-			assert.NotContains(t, line, "ms")
+			assert.Regexp(t, `error\s+-\s+01NOTRUN`, line, "the DURATION cell is a dash")
 		}
 	}
 	assert.Contains(t, out, "01FAST")
