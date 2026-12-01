@@ -56,7 +56,7 @@ Alternatives:
 
 ### C. Which servers are eligible
 
-**Recommendation**: stdio servers only (with `command`, without `url`), Docker-isolated or not (FR-005).
+**Recommendation**: stdio servers only (with `command`, without `url`), run directly or under MCPProxy's Docker isolation (FR-005). Explicit `docker run` commands are excluded, because their containers carry the user's name and labels and MCPProxy cannot always prove it owns them.
 
 Alternatives:
 - Plain HTTP/SSE: there is no local process, so stopping saves almost nothing locally. For scale-to-zero remotes the remaining cost is MCPProxy's liveness pings. Stopping them is a different feature, closer to #1911. Rejected for this spec.
@@ -81,7 +81,7 @@ Alternatives:
 | `call_tool_read/write/destructive` | `handleCallToolVariant`, right after the server name is parsed and reach is checked (before `mcp.go:3491`) | The whole handler from the top, dispatch pinned (`dispatchOnEpoch`) |
 | REST `POST /api/v1/tools/call` | dispatches to the same variant handlers (`mcp.go:7884-7933`) | As for `call_tool_*`, with the FR-021a cutoff |
 | direct mode, `/mcp/all`, `/mcp/s/<server>` | a wrapper around the registered handler (`makeDirectModeHandler`, `mcp_routing.go:595`; shared by `mcp_single_server.go:319`) | Looks up the **current** handler in the republished catalog. It must name the same `(server, tool)`; on `/mcp/s/<server>` an upstream name that disappeared must not fall through to a built-in of the same name (`mcp_single_server.go:334`). Never the closure captured before the wake. The handler's annotations and schema come from the applied capture (FR-019.3), and its dispatch pins the epoch of that capture, not a later read of the live epoch |
-| `code_execution` sub-call, single and batch | a new context-aware, error-returning hook in the sandbox's sub-call admission, after its budget and scope checks and before `ToolGateFunc` (`internal/jsruntime/runtime.go:824-843`, `:918-940`) | The sandbox's whole sub-call authorization runs again: `ToolGateFunc` (persisted gate plus profile policy), then `HasPermission`. Only the resulting gate goes to the bridge (`CallToolWithGate`) |
+| `code_execution` sub-call, single and batch | a new context-aware, error-returning hook in the sandbox's sub-call admission, after its budget and scope checks and before `ToolGateFunc` (`internal/jsruntime/runtime.go:824-843`, `:918-940`) | The sandbox's whole sub-call authorization runs again with a freshly resolved profile: the profile's `code_execution` switch (today checked only at the outer handler, `mcp_code_execution.go:96-108`), `ToolGateFunc` (persisted gate plus profile policy), then `HasPermission`. Only the resulting gate goes to the bridge (`CallToolWithGate`) |
 | REST replay `POST /api/v1/tool-calls/{id}/replay` | after its reach check and before its exact tool gate (`internal/server/server.go:4848-4885`) | Its existing gate runs again; the dispatch is pinned to the re-certified epoch (`server.go:4928-4965`) |
 | `prompts/get` | a wrapper around the registered prompt handler | The current registration is looked up again and must name the same `(server, prompt)`. Published names can collide (`a:b__c` and `a__b:c`), so a name-only match is not enough. Then its handler runs (scope check, approval filter), and the get is pinned to the registration's epoch |
 | `resources/read` | before the scope and stamp checks (`mcp_resources_scope.go:87`, `mcp_resources.go:624`) | The read path runs again against the rebuilt resource catalog and its new stamp |
@@ -139,7 +139,7 @@ Alternatives:
 - supervisor reconciliation's own snapshot and StateView writes (ordering, decision O.2);
 - the OAuth refresh fallback `ForceReconnect` (no stdio server uses OAuth today; the check keeps it safe if that changes).
 
-Explicit person-driven actions do wake, with manual authority (FR-023): restart, `upstream_servers restart`, REST `servers/reconnect`, tool refreshes (Fetch definitions, `discover-tools`, `refresh`, `upstream_servers refresh`), a scan started by a person (single or Scan all), and a quarantine inspection. Manual authority skips the failure backoff and terminal parking, but not the launch fence. Wake logic is not put in the shared `RefreshServerTools` helper, so its background callers (the approval reindex fallback, `tool_quarantine.go:2816-2825`) gain no authority. Wake authority is a value passed explicitly from the entry point. A person-started scan passes it to both of its `EnsureConnected` calls (before export, and on an empty-export retry; `service.go:1597-1632`). A scheduled scan passes none. Each `EnsureConnected` checks it under the lifecycle lock (FR-012), so a scan that was queued before the sleep, or paused in between, cannot wake the server.
+Explicit person-driven actions do wake, with manual authority (FR-023): restart, bulk `restart_all`, `upstream_servers restart`, REST `servers/reconnect`, tool refreshes (Fetch definitions, `discover-tools`, `refresh`, `upstream_servers refresh`), a scan started by a person (single or Scan all), and a quarantine inspection. Manual authority skips the failure backoff and terminal parking, but not the launch fence. Wake logic is not put in the shared `RefreshServerTools` helper, so its background callers (the approval reindex fallback, `tool_quarantine.go:2816-2825`) gain no authority. Wake authority is a value passed explicitly from the entry point. A person-started scan passes it to both of its `EnsureConnected` calls (before export, and on an empty-export retry; `service.go:1597-1632`). A scheduled scan passes none. Each `EnsureConnected` checks it under the lifecycle lock (FR-012), so a scan that was queued before the sleep, or paused in between, cannot wake the server.
 
 Alternatives:
 - Let scheduled scans wake servers. That defeats the feature on every scan interval. Rejected.
@@ -249,6 +249,8 @@ Alternatives:
 - it returns the evidence;
 - it keeps the launch identity (pid/pgid or container id) when the stop is not confirmed.
 
+A pending-stop record is written to `launch_fences` **before** teardown and cleared on confirmation, so a crash mid-stop still leaves a fence. All teardown paths of the client (sleep, disable, removal, replacement from `manager_generation.go:129`, `:315`, `commit.go:1428`, shutdown) join one per-client stop flight, so no second `Disconnect` reaps the child under the first.
+
 The same confirmed teardown and fence apply to the cleanup of a **failed wake** that may have started a process, even one that never produced an epoch (`connection.go:362-411`).
 
 A confirmed stop keeps `Sleeping` and writes the `server_slept` row. An unknown or failed stop publishes `error` with the matching code (`MCPX_DOCKER_DAEMON_DOWN` and so on). It also sets a **launch fence** on the server: every dial path checks the fence first, automatic or on demand, `Connect` (`managed/client.go:610-643`) and Docker pre-launch cleanup (`docker.go:489-510`) included. The dial re-verifies that the recorded launch is gone, or kills it, before it proceeds.
@@ -335,6 +337,17 @@ docs/features/idle-sleep.md          # NEW
 - **Reverse reconcile race**: a reconcile samples `Ready` just before the reservation and publishes after `Sleeping`. The write is discarded.
 - **PGID reuse**: the leader is kept unreaped. A simulated reuse between the proof and the signal cannot happen, and an already-reaped leader yields "not confirmed" with zero signals.
 - **Restart with a fence**: the core restarts with an unresolved Docker fence. Boot verifies it before the first dial.
+- **Explicit docker run**: a server whose command is `docker run …` never sleeps, and `doctor` reports why.
+- **Crash mid-stop**: the core is killed during a Docker stop. The next boot finds the pending-stop record and verifies before dialing.
+- **Competing teardown**: a disable commit lands during a sleep stop. One teardown runs, and the child is reaped once.
+- **CLI keyring change**: `mcpproxy secrets set` rotates a referenced secret while the server sleeps, with no notification to the core. The woken child sees the new value.
+- **Chatty server**: a fixture sends `tools/list_changed` every 5 s with no calls. It still sleeps one timeout after its last counted request.
+- **Hot enable**: sleep is turned on for an already-`Ready` prompt-only server. It sleeps on time without a reconnect.
+- **Exposure while asleep**: `expose_prompts: false` while asleep removes the prompts from `prompts/list` at once, without a wake.
+- **Config wake fails twice**: a redial-worthy commit whose wake fails. The next reconcile waits for backoff.
+- **Held prompt at send**: a `prompts/get` re-gated on capture A is refused after a same-epoch capture B holds the prompt.
+- **Profile code_execution off**: `code_execution` is switched off in the profile during a wake. The sub-call is refused.
+- **Failed wake keeps listings**: after a failed wake, a direct-mode call and a `prompts/get` still reach the front door and get the stored error.
 - **Default off**: existing golden payloads change only by the `sleep` field (SC-005).
 - **E2E**: `scripts/test-api-e2e.sh` gains one sleep/wake round trip on the stdio fixture.
 - **Web UI**: sweep screenshot of a sleeping server (PR-2).
