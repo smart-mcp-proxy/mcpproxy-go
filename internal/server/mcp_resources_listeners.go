@@ -479,14 +479,25 @@ func (p *MCPProxyServer) evaluateResourceListener(l *resourceListener) *resource
 	return &resourceChange{l: l, seq: seq, fpR: fpR, fpT: fpT}
 }
 
-// stillChanged reports whether c's view still differs from its listener's
-// baseline.
-func (c *resourceChange) stillChanged() bool {
+// revisions are l's baseline revisions.
+func (l *resourceListener) revisions() (uint64, uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.revR, l.revT
+}
+
+// stillChangedAt compares c's view with its listener's baseline, provided
+// the baseline is still at revisions (r0, t0) (settled); it records them for
+// commit.
+func (c *resourceChange) stillChangedAt(r0, t0 uint64) (changed, settled bool) {
 	l := c.l
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	c.revR, c.revT = l.revR, l.revT
-	return (c.seq >= l.seqR && c.fpR != l.fpR) || (c.seq >= l.seqT && c.fpT != l.fpT)
+	if l.revR != r0 || l.revT != t0 {
+		return false, false
+	}
+	c.revR, c.revT = r0, t0
+	return (c.seq >= l.seqR && c.fpR != l.fpR) || (c.seq >= l.seqT && c.fpT != l.fpT), true
 }
 
 // commit records that l was told about the view of c.
@@ -592,14 +603,25 @@ func (p *MCPProxyServer) notifyResourceSessionIf(sess mcpserver.ClientSession, p
 	}
 	kept := changes[:0]
 	for _, c := range changes {
-		fpR, fpT, _, err := p.listenerView(c.l)
-		if err != nil {
-			p.dropSessionListeners(sess)
-			return
-		}
-		c.fpR, c.fpT = fpR, fpT
-		if c.stillChanged() {
-			kept = append(kept, c)
+		// The baseline revisions are read before the view is computed; a
+		// list that updates the baseline meanwhile makes the view be
+		// computed again (a few times at most; a candidate whose baseline
+		// keeps moving is dropped: those lists keep the client current).
+		for attempt := 0; attempt < 3; attempt++ {
+			r0, t0 := c.l.revisions()
+			fpR, fpT, _, err := p.listenerView(c.l)
+			if err != nil {
+				p.dropSessionListeners(sess)
+				return
+			}
+			c.fpR, c.fpT = fpR, fpT
+			changed, settled := c.stillChangedAt(r0, t0)
+			if settled {
+				if changed {
+					kept = append(kept, c)
+				}
+				break
+			}
 		}
 	}
 	changes = kept
