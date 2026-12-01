@@ -248,6 +248,16 @@ func TestCleanDeprecatedFields_OutputIsValidJSON(t *testing.T) {
 	var parsed map[string]interface{}
 	require.NoError(t, json.Unmarshal(cleanedData, &parsed), "cleaned config must be valid JSON")
 
-	// Verify it's nicely indented (contains newlines)
-	assert.Contains(t, string(cleanedData), "\n", "output should be indented")
+	// Only the deprecated keys go; the file keeps its own layout.
+	assert.Equal(t, `{"listen":":8080","api_key":"secret","mcpServers":[{"name":"test","url":"http://localhost"}]}`, string(cleanedData))
+}
+
+func TestCleanDeprecatedFields_KeepsComments(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "mcp_config.json")
+	require.NoError(t, os.WriteFile(cfgPath, []byte("{\n  // my port\n  \"listen\": \":8080\",\n  \"top_k\": 5,\n}\n"), 0o600))
+	_, err := CleanDeprecatedFields(cfgPath)
+	require.NoError(t, err)
+	got, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, "{\n  // my port\n  \"listen\": \":8080\"\n}\n", string(got))
 }

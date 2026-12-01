@@ -202,7 +202,7 @@
 
 <script setup lang="ts">
 import UiIcon from '@/components/UiIcon.vue'
-import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick, h, type FunctionalComponent } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick, h, provide, type FunctionalComponent } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { VueMonacoEditor } from '@guolao/vue-monaco-editor'
 import { useServersStore } from '@/stores/servers'
@@ -228,6 +228,7 @@ import {
   refreshEditionDefaults,
   effectiveBool,
   SAVE_CHANGES_LABEL,
+  CONFIG_FILE_KEYS,
   type SettingField,
   type SettingsAccordion,
 } from '@/views/settings/fields'
@@ -445,6 +446,10 @@ const editorOptions = {
 // The untouched /config response of the last load; the edition-dependent
 // defaults are re-resolved from it if /status arrives after the config did.
 let rawConfig: any = null
+// Settings the config file sets (GET /config file_keys): their rows say
+// "Modified", like VS Code's settings editor. Read by SettingField.
+const configFileKeys = ref<Set<string>>(new Set())
+provide(CONFIG_FILE_KEYS, configFileKeys)
 watch(
   () => systemStore.status?.edition,
   (edition) => {
@@ -468,6 +473,7 @@ async function loadConfig() {
       // their <select> shows the real default instead of an empty box. Applied
       // to both copies — otherwise the untouched field would read as dirty.
       const hydrated = hydrateConfigState(cfg, { edition: systemStore.status?.edition })
+      configFileKeys.value = new Set(response.data.file_keys ?? [])
       state.working = hydrated.working
       state.original = hydrated.original
       rawConfig = hydrated.raw
@@ -653,6 +659,18 @@ const fieldLocks = computed<Record<string, { reason: string; value?: unknown }>>
 // the banner and the lock follow.
 function onSectionSaved(changed: string[]) {
   if (changed.includes('telemetry.enabled')) void onboarding.loadTelemetryState(true)
+  void refreshConfigFileKeys()
+}
+
+// A save may add a setting to the file; re-read which ones it sets without
+// reloading the form.
+async function refreshConfigFileKeys() {
+  try {
+    const response = await api.getConfig()
+    if (response.success && response.data) configFileKeys.value = new Set(response.data.file_keys ?? [])
+  } catch {
+    /* keep the previous markers */
+  }
 }
 
 // Fetch the resolved built-in MCP instructions default for the textarea

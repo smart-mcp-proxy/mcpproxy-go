@@ -52,6 +52,11 @@ const (
 	// OverrideSourceEnv is a MCPPROXY_* environment variable, including the
 	// MCPPROXY_API_KEY that Validate folds into api_key.
 	OverrideSourceEnv OverrideSource = "env"
+	// OverrideSourceServeDefault is a value `serve` fills in when the file
+	// leaves the setting out (file logging on, the log directory). Like a
+	// flag it is never saved, so a file kept in a dotfiles repository is not
+	// changed by the first start on each machine.
+	OverrideSourceServeDefault OverrideSource = "serve-default"
 )
 
 // Field names a configuration value a process-only override can shadow. Set

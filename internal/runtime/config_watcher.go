@@ -154,6 +154,18 @@ const (
 type selfWriteEntry struct {
 	payload []byte
 	at      time.Time
+	// raw: payload is file bytes to match exactly; otherwise it is a marshaled
+	// config, matched when the file holds it (config.FileHoldsConfig), since
+	// a save patches the file and its bytes depend on what the file held.
+	raw bool
+}
+
+// matches reports whether trimmed disk bytes are what this entry recorded.
+func (e selfWriteEntry) matches(trimmedDisk []byte) bool {
+	if e.raw {
+		return bytes.Equal(e.payload, trimmedDisk)
+	}
+	return config.FileHoldsConfig(trimmedDisk, e.payload)
 }
 
 // noteConfigSelfWrite records the marshaled form of a config mcpproxy itself
@@ -215,7 +227,7 @@ func (r *Runtime) noteConfigSelfWriteBytes(data []byte) {
 			return
 		}
 	}
-	r.recentSelfWrites = append(r.recentSelfWrites, selfWriteEntry{payload: append([]byte(nil), payload...), at: now})
+	r.recentSelfWrites = append(r.recentSelfWrites, selfWriteEntry{payload: append([]byte(nil), payload...), at: now, raw: true})
 	if len(r.recentSelfWrites) > selfWriteMaxEntries {
 		r.recentSelfWrites = r.recentSelfWrites[len(r.recentSelfWrites)-selfWriteMaxEntries:]
 	}
@@ -258,7 +270,7 @@ func (r *Runtime) matchesRecentSelfWrite(trimmedDisk []byte) bool {
 	defer r.selfWriteMu.Unlock()
 	r.pruneExpiredSelfWritesLocked(time.Now())
 	for _, e := range r.recentSelfWrites {
-		if bytes.Equal(e.payload, trimmedDisk) {
+		if e.matches(trimmedDisk) {
 			return true
 		}
 	}
@@ -305,9 +317,9 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 		return nil
 	}
 
-	// Self-write suppression: marshal the current snapshot exactly as
-	// config.SaveConfig does and byte-compare with disk. Equal bytes mean the
-	// event came from our own save. If a future save path diverges, this
+	// Self-write suppression: if saving the current snapshot would leave the
+	// file unchanged (config.FileHoldsConfig), the event came from our own
+	// save. If a future save path diverges, this
 	// degrades to one redundant (idempotent) reload — never a loop, since
 	// ReloadConfiguration never writes the file.
 	// Compared in its PERSISTABLE form: with a serve flag or MCPPROXY_* env
@@ -315,8 +327,8 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 	// those fields (config.PersistableConfig), and reading that difference as
 	// an external edit would reload the file over the override on every save.
 	trimmedDisk := bytes.TrimSpace(diskBytes)
-	if current, merr := json.MarshalIndent(config.PersistableConfig(r.ConfigSnapshot().Config, absPath), "", "  "); merr == nil {
-		if bytes.Equal(bytes.TrimSpace(current), trimmedDisk) {
+	if current, merr := json.Marshal(config.PersistableConfig(r.ConfigSnapshot().Config, absPath)); merr == nil {
+		if config.FileHoldsConfig(trimmedDisk, current) {
 			// The file now matches memory. If that content matches none of
 			// the recorded self-writes, the file has moved past our saves
 			// (e.g. an external revert cancelling a pending restart-required

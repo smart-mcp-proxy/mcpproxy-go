@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
+	"github.com/tailscale/hujson"
 )
 
 const (
@@ -322,6 +325,19 @@ func loadConfigFile(path string, cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("failed to read config file: %w", err)
 	}
+	return loadConfigBytes(data, cfg)
+}
+
+// loadConfigBytes decodes config file contents over cfg. The file may use
+// JSONC (comments, trailing commas), like VS Code's settings.json.
+func loadConfigBytes(data []byte, cfg *Config) error {
+	// Comments and trailing commas become spaces, so offsets in a JSON error
+	// still point at the right place. Text hujson cannot parse is left to
+	// encoding/json, whose error the user gets.
+	// Standardize rewrites its input in place, so it gets a copy.
+	if std, err := hujson.Standardize(bytes.Clone(data)); err == nil {
+		data = std
+	}
 
 	// Empty file (including /dev/null) is treated as no configuration
 	// This allows --config=/dev/null to work as "use defaults only"
@@ -467,6 +483,12 @@ func atomicWriteFileMode(path string, data []byte, perm os.FileMode, exactMode b
 	}
 	suffix := hex.EncodeToString(randBytes)
 
+	// A config file kept in a dotfiles repository is often a symlink into it:
+	// replace the file it points to, not the link.
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+
 	// Create temp file in same directory (required for atomic rename)
 	dir := filepath.Dir(path)
 	tmpPath := filepath.Join(dir, filepath.Base(path)+".tmp."+suffix)
@@ -599,11 +621,11 @@ func RestoreConfigFileBytes(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// writeConfigFile marshals cfg exactly as given and writes it atomically.
+// writeConfigFile writes cfg exactly as given (see configFileBytes), atomically.
 func writeConfigFile(cfg *Config, path string) error {
-	data, err := json.MarshalIndent(cfg, "", "  ")
+	data, err := configFileBytes(cfg, path)
 	if err != nil {
-		return fmt.Errorf("failed to marshal config: %w", err)
+		return err
 	}
 
 	// Ensure directory exists
@@ -620,6 +642,26 @@ func writeConfigFile(cfg *Config, path string) error {
 	}
 
 	return nil
+}
+
+// configFileBytes is what a save of cfg writes to path: the file as it is
+// with only the changed settings patched in (see renderConfigFile). When the
+// file cannot be patched, or the patched file would not load back to cfg, the
+// whole config is written instead, as before in-place saves.
+func configFileBytes(cfg *Config, path string) ([]byte, error) {
+	full, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal config: %w", err)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return full, nil
+	}
+	patched, err := renderConfigFile(current, full)
+	if err != nil || !sameConfigDocument(patched, full) {
+		return full, nil
+	}
+	return patched, nil
 }
 
 // configFileSaveMode is the mode a config save writes: 0600, except that a

@@ -44,6 +44,35 @@ A running MCPProxy core watches `mcp_config.json` and hot-reloads external edits
 - MCPProxy's own saves (Web UI, REST `PATCH /api/v1/config`, CLI commands) do not trigger a redundant second reload.
 - Restart-required fields (e.g. `listen`, `data_dir`) are reloaded into memory but only take effect after a restart.
 
+### Only What You Change
+
+Like VS Code's `settings.json`, the file holds the settings you chose, not every setting. A setting the file leaves out takes its default, and the defaults on this page apply.
+
+- **Comments and trailing commas** are allowed (JSONC): `// line`, `/* block */`.
+- **Saves edit the file in place.** When the Web UI, the REST API or a CLI command changes a setting, only that setting's text changes: your comments, key order and indentation stay. A setting the file does not name is added only when its new value differs from the default; a setting the file names stays, even at its default value.
+- **Settings → Modified.** The Web UI marks each setting the file sets with a *modified* badge.
+- **Symlinks are followed.** If `mcp_config.json` is a link (for example into a dotfiles repository), saves rewrite the file it points to and the link stays.
+- **Editor support.** New files start with `"$schema"`, so editors that understand JSON Schema (VS Code, JetBrains IDEs, Neovim with a JSON language server) offer completion, descriptions and validation. Add it to an existing file by hand:
+
+```jsonc
+{
+  "$schema": "https://raw.githubusercontent.com/smart-mcp-proxy/mcpproxy-go/main/schema/mcp_config.schema.json",
+  // Only the settings you change:
+  "tools_limit": 30
+}
+```
+
+The schema is generated from the configuration types (`go run ./cmd/generate-config-schema`).
+
+### Keeping the File in a Dotfiles Repository
+
+Because the file holds only your choices and keeps its comments, it can live in a dotfiles repository. A few settings are written by MCPProxy itself and are specific to one machine; keep them out of the shared file:
+
+- `api_key`: generated on first start. Use a reference such as `"${keyring:mcpproxy_api_key}"` or the `MCPPROXY_API_KEY` environment variable instead of a literal key.
+- `data_dir`: leave it out to use `~/.mcpproxy` on every machine (MCPProxy does not write the default path back).
+- `telemetry`: MCPProxy keeps some state of its own in this block (`anonymous_id`, `notice_shown`, `last_startup_outcome`), so the first start on each machine adds those keys. Expect them as a local change to the shared file.
+- Secrets in `env` and `headers`: use `${env:NAME}` or `${keyring:NAME}` references. A reference that cannot be resolved on a machine shows as a missing secret on the server and on the Secrets page, until you store it there.
+
 ---
 
 ## Basic Configuration
