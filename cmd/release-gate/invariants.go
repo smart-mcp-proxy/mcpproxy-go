@@ -46,7 +46,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 	res := &activityCheckResult{}
 
 	// Empirical probe: does the caller's X-Request-Id land on activity records?
-	headerHits, restCalls, restHits := 0, 0, 0
+	headerHits, restCalls := 0, 0
 	for _, call := range calls {
 		if call.Via == "rest" {
 			restCalls++
@@ -60,23 +60,25 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		}
 		if hit := findByNonce(recs, call.Nonce); hit != nil && carriesRequestID(hit, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) {
 			headerHits++
-			if call.Via == "rest" {
-				restHits++
-			}
 		}
 	}
+	// The header probe only names the mode. Every call, REST ones included,
+	// is still verified below (REST: the row carries the response header as
+	// transport_request_id; all: the attempt id resolves), so a server that
+	// put the header in request_id instead cannot pass on the probe alone.
 	if headerHits == len(calls) {
 		res.CorrelationMode = "header"
-		res.Resolved = headerHits
-		return res, nil
-	}
-	res.CorrelationMode = "recorded-id"
-	if restCalls > 0 && restHits == restCalls {
+	} else if restCalls > 0 {
+		// The loop below fails unless every REST call correlates by header,
+		// so on success this is what happened, even when the probe ran
+		// before a REST row was persisted.
+		res.CorrelationMode = "recorded-id"
 		res.Limitation = fmt.Sprintf(
 			"%d/%d REST calls correlated by X-Request-Id; MCP calls carry no X-Request-Id "+
-				"(%d/%d header lookups matched in all), so they are correlated by argument nonce "+
-				"and the core-recorded request id", restHits, restCalls, headerHits, len(calls))
+				"(%d/%d header lookups matched in the first probe), so they are correlated by argument nonce "+
+				"and the core-recorded request id", restCalls, restCalls, headerHits, len(calls))
 	} else {
+		res.CorrelationMode = "recorded-id"
 		res.Limitation = fmt.Sprintf(
 			"caller-supplied X-Request-Id did not find every tool_call activity record "+
 				"(%d/%d header lookups matched); correlation uses per-call argument nonces and the "+
@@ -199,10 +201,6 @@ func allCarryRequestID(recs []activityRecord, id string) bool {
 		}
 	}
 	return true
-}
-
-func containsNonce(recs []activityRecord, nonce string) bool {
-	return findByNonce(recs, nonce) != nil
 }
 
 func activityMatchesNonce(rec *activityRecord, nonce string) bool {

@@ -323,9 +323,12 @@ Response:
   URL: https://github.com/owner/repo/issues/123
 ```
 
-**HTTP request:** a row written for a REST request prints an `HTTP request:`
-line with that request's `X-Request-Id` when it differs from `Request ID:` (the
-attempt id of a tool call). `--request-id` on `activity list` accepts either.
+**HTTP request:** a tool-call row written for a REST request prints an
+`HTTP request:` line with that request's `X-Request-Id` (`transport_request_id`)
+when it differs from `Request ID:` (the attempt id). Rows that store the
+`X-Request-Id` as their `Request ID:` print no second line, and a
+non-administrator does not see it on another token's rows. `--request-id` on
+`activity list` accepts either value.
 
 **Code execution links:** when the record is a `code_execution` parent, the
 detail view prints a hint (`Use 'mcpproxy activity list --parent-id <request_id>'

@@ -189,6 +189,19 @@ func TestCheckActivityRequestIDs_FilterIgnored_Fails(t *testing.T) {
 	}
 }
 
+// A server that writes the response header into request_id and leaves
+// transport_request_id empty passes the header probe, but a REST call must
+// carry the header as its transport id, so the invariant fails.
+func TestCheckActivityRequestIDs_RESTHeaderInRequestIDOnly_Fails(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}},
+	}, true)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+		t.Fatal("expected failure when the REST row lacks transport_request_id")
+	}
+}
+
 func TestCheckActivityRequestIDs_NoIssuedCalls_Fails(t *testing.T) {
 	c := activityFake(t, nil, false)
 	if _, err := checkActivityRequestIDs(context.Background(), c, nil, 0); err == nil {

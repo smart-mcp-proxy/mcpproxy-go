@@ -65,9 +65,11 @@ Error: code_execution is disabled in configuration. Set 'enable_code_execution: 
 
 **Verification**:
 ```bash
-# Check that code_execution is enabled (the tool is listed by MCP tools/list)
-mcpproxy doctor
+# Check that code_execution is enabled
+curl -s -H "X-API-Key: $KEY" http://127.0.0.1:8080/api/v1/routing | jq .data.code_execution_enabled
 ```
+
+Then list the tools on the endpoint the client uses (MCP `tools/list`, with the client's credential): `code_execution` must be in the list.
 
 ---
 
@@ -490,7 +492,7 @@ mcpproxy upstream list
 
 3. **Add server if missing**:
 ```bash
-mcpproxy upstream add github https://api.github.com/mcp
+mcpproxy upstream add github https://api.githubcopilot.com/mcp/
 ```
 
 ---
