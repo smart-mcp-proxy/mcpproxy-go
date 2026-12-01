@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -22,6 +23,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
@@ -553,9 +555,11 @@ func TestAuditFunnel_StdioCallerAndSocketOrigin(t *testing.T) {
 	assert.Equal(t, false, lines[1]["disclosed"])
 }
 
-// A sandbox sub-call shed by the limiter sent nothing upstream, so its
-// activity duration is NotMeasured; its audit line still keeps the time the
-// attempt waited (review round 3 on the sub-millisecond duration fix).
+// A sandbox sub-call shed by the limiter sent nothing upstream. The sub-call
+// funnel writes no activity row for it (the limiter's own "rejected" row is
+// the canonical record and keeps its wait time, as before); the audit line
+// must still carry the time the attempt waited, even though the duration
+// handed in is not measured.
 func TestAuditFunnel_SubCallShedKeepsWaitTimeWhenActivityNotMeasured(t *testing.T) {
 	proxy, _ := createTestProxyWithRuntime(t, nil)
 	sink := &recordingAuditSink{}
@@ -578,9 +582,11 @@ func TestAuditFunnel_SubCallShedKeepsWaitTimeWhenActivityNotMeasured(t *testing.
 // A tool call that failed before any request reached the upstream has no
 // activity duration, but its audit line keeps the elapsed time, as before.
 func TestAuditFunnel_UnmeasuredErrorKeepsElapsedTime(t *testing.T) {
-	proxy, _ := createTestProxyWithRuntime(t, nil)
+	proxy, rt := createTestProxyWithRuntime(t, nil)
 	sink := &recordingAuditSink{}
 	proxy.auditSink = sink
+	events := rt.SubscribeEvents()
+	defer rt.UnsubscribeEvents(events)
 
 	ctx := proxy.installAuditAttempt(adminCtx(), auditAttemptSpec{
 		RequestID: "req-unmeasured", Server: "db", Tool: "query", Operation: "read", Surface: contracts.ToolVariantRead,
@@ -593,4 +599,19 @@ func TestAuditFunnel_UnmeasuredErrorKeepsElapsedTime(t *testing.T) {
 	require.Len(t, lines, 2)
 	assert.Equal(t, "error", lines[1]["outcome"])
 	assert.EqualValues(t, 500, lines[1]["duration_ms"])
+
+	// The activity side: the completion event carries no measurement.
+	for {
+		select {
+		case evt := <-events:
+			if evt.Type != runtime.EventTypeActivityToolCallCompleted {
+				continue
+			}
+			assert.EqualValues(t, 0, evt.Payload["duration_ms"], "no run time on the activity row")
+			assert.NotContains(t, evt.Payload, "duration_us", "not measured")
+			return
+		case <-time.After(2 * time.Second):
+			t.Fatal("no tool_call completion event")
+		}
+	}
 }
