@@ -38,6 +38,12 @@ type resourceAggregation struct {
 	// refreshMu serialises refreshes, so two snapshots never interleave
 	// their SDK registrations.
 	refreshMu sync.Mutex
+	// publishMu orders publications against list answers: a list holds it
+	// shared while it computes its view and registers its listener, a
+	// rebuild holds it while it publishes a generation. So a list answers
+	// either the old generation (and its listener is then told about the
+	// new one) or the new one, never old after its own notification.
+	publishMu sync.RWMutex
 
 	mu sync.RWMutex
 	// registered: resources were registered on the routing-mode servers at
@@ -324,6 +330,7 @@ func (p *MCPProxyServer) RefreshResources() {
 	defer agg.refreshMu.Unlock()
 
 	if !p.resourcesEnabled() || p.upstreamManager == nil {
+		agg.publishMu.Lock()
 		agg.mu.Lock()
 		wasRegistered := agg.registered
 		agg.registered = false
@@ -333,6 +340,7 @@ func (p *MCPProxyServer) RefreshResources() {
 		agg.withheld, agg.withheldTemplates = nil, nil
 		agg.seq++
 		agg.mu.Unlock()
+		agg.publishMu.Unlock()
 		if wasRegistered {
 			for _, srv := range p.routingModeServers() {
 				srv.SetResources()
@@ -391,6 +399,11 @@ func (p *MCPProxyServer) RefreshResources() {
 	tcancel()
 	if err != nil {
 		p.logger.Error("failed to list upstream resource templates for refresh", zap.Error(err))
+		return
+	}
+	// A shutdown that cancelled the listings leaves them cut short (the
+	// manager returns what it had): such a rebuild publishes nothing.
+	if agg.lifeContext().Err() != nil {
 		return
 	}
 
@@ -551,6 +564,11 @@ func (p *MCPProxyServer) RefreshResources() {
 	// handler the SDK still holds from the previous generation is checked
 	// against it when it runs (resourceAggregation.offers), so it serves
 	// nothing the new generation withholds or no longer offers.
+	agg.publishMu.Lock()
+	if agg.lifeContext().Err() != nil {
+		agg.publishMu.Unlock()
+		return
+	}
 	agg.mu.Lock()
 	complete := map[string]bool{}
 	stamp := map[string]upstream.ResourceStamp{}
@@ -571,6 +589,7 @@ func (p *MCPProxyServer) RefreshResources() {
 	agg.registered = true
 	agg.seq++
 	agg.mu.Unlock()
+	agg.publishMu.Unlock()
 
 	// The SDK registrations are only the read-dispatch table: mcp-go's own
 	// listChanged flag stays off, so replacing them broadcasts nothing
@@ -939,10 +958,15 @@ func auditResourceURI(uri string) string {
 }
 
 // auditPlainResourceURI scrubs an original URI used as the address on
-// /mcp/s/<server>: as an upstream URI, and as a namespaced address should it
-// have that shape.
+// /mcp/s/<server>: should it have the shape of a namespaced address, the URI
+// inside is scrubbed first (decoded from the untouched original, since the
+// outer scrub may rewrite the prefix so it no longer decodes); then the whole
+// is scrubbed as an upstream URI.
 func auditPlainResourceURI(uri string) string {
-	return auditResourceAddress(auditResourceURI(uri))
+	if server, inner, ok := resourceaddr.Decode(uri); ok {
+		uri = resourceaddr.Encode(server, auditResourceURI(inner))
+	}
+	return auditResourceURI(uri)
 }
 
 // auditResourceAddress is auditResourceURI for a namespaced address: the

@@ -185,6 +185,7 @@ func TestResources_SingleServerAuditScrubsOriginalURIs(t *testing.T) {
 		"mcpproxy://upstream/docs/1:report?api_key=zq9Xv2LmN7pR4tY8wK3sB6dF": "zq9Xv2LmN7pR4tY8wK3sB6dF",
 		"mcpproxy://upstream/docs/a://u:hunter2pw@h/p":                       "hunter2pw",
 		"https://u:hunter3pw@example.com/doc?token=abcdefgh":                 "hunter3pw",
+		"mcpproxy://upstream/AKIAIOSFODNN7EXAMPLE/a://u:hunter4pw@h/p":       "hunter4pw",
 	} {
 		v := resourceActivityView(resourceResult(mcp.TextResourceContents{URI: uri, Text: "t"}), 1024, auditPlainResourceURI).(map[string]any)
 		got := v["contents"].([]any)[0].(map[string]any)["uri"].(string)

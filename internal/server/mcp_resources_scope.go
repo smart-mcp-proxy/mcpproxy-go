@@ -59,38 +59,28 @@ func (p *MCPProxyServer) registerResourceHooks() {
 }
 
 // testHookResourceListBeforeRegister runs between a list's view and its
-// listener registration (tests). Nil outside tests.
+// listener registration, with the publication lock held shared (tests). Nil
+// outside tests.
 var testHookResourceListBeforeRegister func()
 
 // answerResourceList computes the caller's view for a list on the instance
-// serving ctx and registers the caller as a listener with it (listedResources
-// says which half this list returns). A rebuild that published while the
-// view was computed may already have evaluated the listeners without this
-// one: the new listener is then evaluated once more itself, so it cannot
-// miss the only notification for that rebuild.
+// serving ctx and registers the caller as a listener with it
+// (listedResources says which half this list returns). Both happen under the
+// shared publication lock, so no generation is published in between: the
+// answer and the registered baseline are the same generation, and a rebuild
+// that follows tells this listener about everything after it.
 func (p *MCPProxyServer) answerResourceList(ctx context.Context, listedResources bool) ([]mcp.Resource, []mcp.ResourceTemplate) {
 	srv := mcpserver.ServerFromContext(ctx)
-	// A rebuild that publishes while the view is computed supersedes it: the
-	// view is computed again (a few times at most), so an answer is not older
-	// than a notification the same client may already have been sent.
-	var seq uint64
-	var rs []mcp.Resource
-	var ts []mcp.ResourceTemplate
-	for attempt := 0; attempt < 3; attempt++ {
-		seq = p.resourceAgg.currentSeq()
-		rs, ts = p.resourceViewFor(ctx, srv)
-		if testHookResourceListBeforeRegister != nil {
-			testHookResourceListBeforeRegister()
-		}
-		if p.resourceAgg.currentSeq() == seq {
-			break
-		}
+	agg := &p.resourceAgg
+	agg.publishMu.RLock()
+	defer agg.publishMu.RUnlock()
+	seq := agg.currentSeq()
+	rs, ts := p.resourceViewFor(ctx, srv)
+	if testHookResourceListBeforeRegister != nil {
+		testHookResourceListBeforeRegister()
 	}
 	if p.resourcesEnabled() && p.resourceBearing(srv) {
-		l := p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources)
-		if l != nil && p.resourceAgg.currentSeq() != seq {
-			p.notifyResourceListener(l)
-		}
+		p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources)
 	}
 	return rs, ts
 }

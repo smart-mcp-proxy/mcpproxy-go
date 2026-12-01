@@ -367,12 +367,6 @@ func (p *MCPProxyServer) notifyResourceListeners() {
 	}
 }
 
-// notifyResourceListener evaluates one listener on its own (a first list
-// that raced a rebuild).
-func (p *MCPProxyServer) notifyResourceListener(l *resourceListener) {
-	p.evaluateResourceListener(l, false)
-}
-
 // testHookResourceNotifyBeforeSend runs right before a notification's last
 // credential check (tests). Nil outside tests.
 var testHookResourceNotifyBeforeSend func()

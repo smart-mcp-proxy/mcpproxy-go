@@ -237,42 +237,60 @@ func TestResources_RevokedBeforeSend(t *testing.T) {
 	assert.Zero(t, env.proxy.resourceListenerCount())
 }
 
-// A list whose view was computed before a rebuild published is computed
-// again, so it does not answer older than the rebuild.
+// raceRebuildDuringList starts a rebuild (after adding uri upstream) while
+// a list holds its view, checks the rebuild cannot publish until the list
+// has answered, and returns a wait for the rebuild.
+func raceRebuildDuringList(t *testing.T, env *resourceTestEnv, uri string) (wait func()) {
+	t.Helper()
+	done := make(chan struct{})
+	setResourceHook(t, &testHookResourceListBeforeRegister, func() {
+		testHookResourceListBeforeRegister = nil
+		addFixtureResource(env, "alpha", uri)
+		go func() {
+			env.proxy.RefreshResources()
+			close(done)
+		}()
+		select {
+		case <-done:
+			t.Error("a rebuild published while a list held its view")
+		case <-time.After(300 * time.Millisecond):
+		}
+	})
+	return func() {
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the rebuild did not finish")
+		}
+	}
+}
+
+// A first list answers the generation its listener is registered with; the
+// rebuild that waited for it then tells that listener once.
 func TestResources_FirstListRacingARebuild(t *testing.T) {
 	env := newResourceTestEnv(t, nil, "alpha")
 	srv := env.proxy.server
 	l := newResListener(t, srv, adminCtx(), "race-1")
 	resInitialize(t, srv, l.ctx)
-	setResourceHook(t, &testHookResourceListBeforeRegister, func() {
-		testHookResourceListBeforeRegister = nil
-		addFixtureResource(env, "alpha", "file:///raced.md")
-		env.proxy.RefreshResources()
-	})
+	wait := raceRebuildDuringList(t, env, "file:///raced.md")
 	got := listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
-	assert.Contains(t, got, "mcpproxy://upstream/alpha/file:///raced.md", "the answer is the rebuilt view")
-	assert.Zero(t, l.resourcesListChanged(), "and the client already has it")
-	addFixtureResource(env, "alpha", "file:///after.md")
-	env.proxy.RefreshResources()
-	assert.Equal(t, 1, l.resourcesListChanged(), "later changes are announced")
+	wait()
+	assert.NotContains(t, got, "mcpproxy://upstream/alpha/file:///raced.md")
+	assert.Equal(t, 1, l.resourcesListChanged(), "the rebuild after the answer is announced")
+	assert.Contains(t, listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`)), "mcpproxy://upstream/alpha/file:///raced.md")
 }
 
-// An existing listener whose list races a rebuild is told about the rebuild
-// and answered with the rebuilt view.
+// The same for a listener that had listed before.
 func TestResources_ExistingListenerListRacingARebuild(t *testing.T) {
 	env := newResourceTestEnv(t, nil, "alpha")
 	srv := env.proxy.server
 	l := newResListener(t, srv, adminCtx(), "race-2")
 	resInitialize(t, srv, l.ctx)
 	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
-	setResourceHook(t, &testHookResourceListBeforeRegister, func() {
-		testHookResourceListBeforeRegister = nil
-		addFixtureResource(env, "alpha", "file:///raced-2.md")
-		env.proxy.RefreshResources()
-	})
-	got := listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
-	assert.Contains(t, got, "mcpproxy://upstream/alpha/file:///raced-2.md")
-	assert.LessOrEqual(t, l.resourcesListChanged(), 1)
+	wait := raceRebuildDuringList(t, env, "file:///raced-2.md")
+	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	wait()
+	assert.Equal(t, 1, l.resourcesListChanged())
 	env.proxy.RefreshResources()
 	assert.Zero(t, l.resourcesListChanged(), "an unchanged rebuild says nothing")
 }
@@ -341,11 +359,33 @@ func resTokenCtx(t *testing.T, env *resourceTestEnv, servers ...string) context.
 	return env.tokenCtx
 }
 
-// After the shutdown boundary no rebuild starts.
+// After the shutdown boundary no rebuild starts, and a rebuild whose
+// listings the stop cancelled publishes nothing.
 func TestResources_NoRebuildAfterStop(t *testing.T) {
 	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, adminCtx(), "stop-1")
+	resInitialize(t, srv, l.ctx)
+	listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`))
+	seq := env.proxy.resourceAgg.currentSeq()
+
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 4)
+	env.upstreams["alpha"].listGate = gate
+	env.upstreams["alpha"].listEntered = entered
+	addFixtureResource(env, "alpha", "file:///never.md")
+	env.proxy.RequestResourcesRefresh()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the rebuild did not reach the upstream")
+	}
+	env.proxy.StopResourceRefreshes(10 * time.Second)
+	close(gate)
+	assert.Equal(t, seq, env.proxy.resourceAgg.currentSeq(), "a cancelled rebuild publishes nothing")
+	assert.Zero(t, l.resourcesListChanged())
+
 	before := env.upstreams["alpha"].lists.Load()
-	env.proxy.StopResourceRefreshes(5 * time.Second)
 	env.proxy.RequestResourcesRefresh()
 	time.Sleep(300 * time.Millisecond)
 	assert.Equal(t, before, env.upstreams["alpha"].lists.Load(), "nothing is listed after the stop")

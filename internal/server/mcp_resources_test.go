@@ -42,6 +42,10 @@ type resourceUpstream struct {
 	many   int          // extra resources, listed one per page
 	onRead func(uri string)
 	srv    *mcpserver.MCPServer // the built fixture, to change its list at runtime
+	// listGate, when set, holds every list request until it is closed;
+	// listEntered is told when one arrives.
+	listGate    chan struct{}
+	listEntered chan struct{}
 }
 
 func (f *resourceUpstream) server() *mcpserver.MCPServer {
@@ -56,6 +60,15 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 	hooks.AddBeforeAny(func(_ context.Context, _ any, method mcp.MCPMethod, _ any) {
 		if method == mcp.MethodResourcesList || method == mcp.MethodResourcesTemplatesList {
 			f.lists.Add(1)
+			if f.listGate != nil {
+				if f.listEntered != nil {
+					select {
+					case f.listEntered <- struct{}{}:
+					default:
+					}
+				}
+				<-f.listGate
+			}
 		}
 	})
 	opts = append(opts, mcpserver.WithHooks(hooks))
