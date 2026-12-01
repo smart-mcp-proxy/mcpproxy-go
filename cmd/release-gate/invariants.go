@@ -58,7 +58,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		if err != nil {
 			return nil, err
 		}
-		if containsNonce(recs, call.Nonce) {
+		if hit := findByNonce(recs, call.Nonce); hit != nil && carriesRequestID(hit, call.HeaderRequestID) {
 			headerHits++
 			if call.Via == "rest" {
 				restHits++
@@ -112,7 +112,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if err != nil {
 					return nil, err
 				}
-				if !containsNonce(byHeader, call.Nonce) {
+				// The row must carry the header id as its transport id: a
+				// filter that ignored ?request_id= would return it anyway.
+				if hit := findByNonce(byHeader, call.Nonce); hit == nil || hit.TransportRequestID != call.HeaderRequestID {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST X-Request-Id %s: no activity record", call.HeaderRequestID))
 					continue
 				}
@@ -121,7 +123,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			if err != nil {
 				return nil, err
 			}
-			if len(byID) == 0 {
+			if !anyCarriesAttemptID(byID, rec.RequestID) {
 				res.Unresolvable = append(res.Unresolvable, rec.RequestID)
 				continue
 			}
@@ -167,6 +169,24 @@ func findByNonce(recs []activityRecord, nonce string) *activityRecord {
 		}
 	}
 	return nil
+}
+
+// carriesRequestID reports whether a row holds id as its attempt id or as the
+// X-Request-Id of the REST request that wrote it.
+func carriesRequestID(rec *activityRecord, id string) bool {
+	return id != "" && (rec.RequestID == id || rec.TransportRequestID == id)
+}
+
+// anyCarriesAttemptID reports whether the ?request_id= answer holds a row
+// whose own request_id is id, so a filter that answers every query with the
+// same page does not pass.
+func anyCarriesAttemptID(recs []activityRecord, id string) bool {
+	for i := range recs {
+		if recs[i].RequestID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func containsNonce(recs []activityRecord, nonce string) bool {

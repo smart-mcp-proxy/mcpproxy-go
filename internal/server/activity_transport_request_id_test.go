@@ -79,13 +79,14 @@ func TestActivity_RESTRefusedCallFindableByXRequestID(t *testing.T) {
 
 	const reqID = "rest-correlation-xrid-refused"
 	rec := f.callTool(key, "call_tool_read", map[string]interface{}{"name": "no-such-server:nothing", "args_json": "{}"}, reqID)
-	require.NotEqual(t, 0, rec.Code)
+	require.NotEqual(t, http.StatusOK, rec.Code, "the call is refused: %s", rec.Body.String())
+	require.Equal(t, reqID, rec.Header().Get("X-Request-Id"), "the refusal answers with the id the docs tell the caller to look up")
 
 	require.Eventually(t, func() bool {
 		records, _, err := f.rt.StorageManager().ListActivities(storage.ActivityFilter{RequestID: reqID, Limit: 100})
 		require.NoError(t, err)
 		for _, r := range records {
-			if r.Status != storage.ActivityStatusSuccess {
+			if r.Status != storage.ActivityStatusSuccess && r.TransportRequestID == reqID {
 				return true
 			}
 		}

@@ -56,6 +56,47 @@ const UNRELATED = {
   duration_ms: 40,
 }
 
+// A sub-call whose parent is NOT on the loaded page, and a newer REST row whose
+// caller sent the parent's attempt id as its X-Request-Id: `?request_id=`
+// matches a row's request_id and its transport_request_id, so the lookup can
+// return the unrelated row first.
+const OFFPAGE_PARENT = {
+  id: 'act-offpage-parent',
+  type: 'internal_tool_call',
+  status: 'success',
+  timestamp: '2026-08-21T08:00:00Z',
+  tool_name: 'code_execution',
+  request_id: 'req-offpage-parent',
+  duration_ms: 500,
+  metadata: { internal_tool_name: 'code_execution' },
+}
+
+const ORPHAN_CHILD = {
+  id: 'act-orphan-child',
+  type: 'tool_call',
+  status: 'success',
+  timestamp: '2026-08-21T10:00:03Z',
+  server_name: 'github',
+  tool_name: 'get_issue',
+  request_id: 'req-orphan-child',
+  parent_id: 'req-offpage-parent',
+  duration_ms: 30,
+}
+
+const HEADER_COLLIDER = {
+  id: 'act-header-collider',
+  type: 'tool_call',
+  status: 'success',
+  timestamp: '2026-08-21T10:00:04Z',
+  server_name: 'slack',
+  tool_name: 'list_channels',
+  request_id: 'req-collider-attempt',
+  transport_request_id: 'req-offpage-parent',
+  duration_ms: 20,
+}
+
+const state = vi.hoisted(() => ({ withOrphan: false }))
+
 vi.mock('@/services/api', () => {
   const ok = (data: unknown) => Promise.resolve({ success: true, data })
   return {
@@ -63,12 +104,17 @@ vi.mock('@/services/api', () => {
       // The mock behaves like the contract: parent_id narrows to sub-calls,
       // request_id resolves one record by correlation id.
       getActivities: vi.fn((params?: { parent_id?: string; request_id?: string }) => {
-        const all = [PARENT, CHILD_A, CHILD_B, UNRELATED]
-        let activities = all
+        const listed: Array<Record<string, unknown>> = [PARENT, CHILD_A, CHILD_B, UNRELATED]
+        if (state.withOrphan) listed.push(ORPHAN_CHILD)
+        // Newest first, as the server orders them: the collider precedes the parent.
+        const stored = state.withOrphan ? [HEADER_COLLIDER, ...listed, OFFPAGE_PARENT] : listed
+        let activities = listed
         if (params?.parent_id) {
-          activities = all.filter(a => (a as { parent_id?: string }).parent_id === params.parent_id)
+          activities = stored.filter(a => a.parent_id === params.parent_id)
         } else if (params?.request_id) {
-          activities = all.filter(a => a.request_id === params.request_id)
+          activities = stored.filter(
+            a => a.request_id === params.request_id || a.transport_request_id === params.request_id
+          )
         }
         return ok({ activities, total: activities.length, limit: 200, offset: 0 })
       }),
@@ -117,6 +163,7 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    state.withOrphan = false
   })
 
   it('badges sub-call rows and the code_execution parent row', async () => {
@@ -188,5 +235,23 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     expect(drawer.text()).toContain('req-parent-abcdefgh')
     expect(wrapper.find('[data-test="activity-view-subcalls"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="activity-view-parent"]').exists()).toBe(false)
+  })
+
+  it('fetches an off-page parent by its own request_id, not a transport_request_id match', async () => {
+    state.withOrphan = true
+    const { wrapper, api } = await mountActivity()
+
+    const childRow = rows(wrapper).find(r => r.text().includes('get_issue'))!
+    await childRow.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="activity-view-parent"]').trigger('click')
+    await flushPromises()
+
+    expect(api.getActivities).toHaveBeenCalledWith(
+      expect.objectContaining({ request_id: 'req-offpage-parent' })
+    )
+    const drawer = wrapper.find('.drawer-side')
+    expect(drawer.text()).toContain('code_execution')
+    expect(drawer.text()).not.toContain('list_channels')
   })
 })
