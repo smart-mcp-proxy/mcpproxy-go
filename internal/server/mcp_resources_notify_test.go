@@ -591,27 +591,11 @@ func TestResources_EndedSessionLeavesNoLock(t *testing.T) {
 func TestResources_CommitKeepsANewerListBaseline(t *testing.T) {
 	l := &resourceListener{seqR: 1, fpR: "old"}
 	c := &resourceChange{l: l, seq: 2, fpR: "B", fpT: "T"}
-	r0, t0 := l.revisions()
-	changed, settled := c.stillChangedAt(r0, t0)
-	require.True(t, changed)
-	require.True(t, settled)
+	c.revR, c.revT = l.revisions()
 	l.mu.Lock()
 	l.seqR, l.fpR, l.revR = 2, "listed", l.revR+1 // a list answered meanwhile
 	l.mu.Unlock()
 	c.commit()
 	assert.Equal(t, "listed", l.fpR)
 	assert.Equal(t, "T", l.fpT)
-}
-
-// A list that moved the baseline while the final view was computed makes the
-// comparison unsettled, so the view is computed again.
-func TestResources_FinalComparisonNeedsASettledBaseline(t *testing.T) {
-	l := &resourceListener{seqR: 1, fpR: "old"}
-	r0, t0 := l.revisions()
-	l.mu.Lock()
-	l.seqR, l.fpR, l.revR = 2, "", l.revR+1
-	l.mu.Unlock()
-	c := &resourceChange{l: l, seq: 2, fpR: "A"}
-	_, settled := c.stillChangedAt(r0, t0)
-	assert.False(t, settled)
 }

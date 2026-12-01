@@ -9,7 +9,10 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	proxytransport "github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
@@ -22,10 +25,16 @@ func TestResourcesListChanged_ResourceOnlyUpstreamOpensStream(t *testing.T) {
 	srv := httptest.NewServer(up.handler())
 	t.Cleanup(srv.Close)
 
-	c, _ := connectListenClient(t, srv.URL)
 	changed := make(chan string, 8)
-	c.SetOnResourcesChangedCallback(func(name string) { changed <- name })
+	connectListenClientWith(t, srv.URL, func(c *Client) {
+		c.SetOnResourcesChangedCallback(func(name string) { changed <- name })
+	})
 	waitFor(t, "the GET stream", func() bool { return up.open.Load() == 1 })
+	select { // the open itself asks for one rebuild
+	case <-changed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the opened stream asked for no rebuild")
+	}
 
 	up.push(string(mcp.MethodNotificationResourcesListChanged))
 	select {
@@ -227,9 +236,10 @@ func TestResourcesListChanged_OpenedStreamAsksForARebuild(t *testing.T) {
 	up.resourcesListChanged = true
 	srv := httptest.NewServer(up.handler())
 	t.Cleanup(srv.Close)
-	c, _ := connectListenClient(t, srv.URL)
 	changed := make(chan string, 8)
-	c.SetOnResourcesChangedCallback(func(name string) { changed <- name })
+	connectListenClientWith(t, srv.URL, func(c *Client) {
+		c.SetOnResourcesChangedCallback(func(name string) { changed <- name })
+	})
 	waitFor(t, "the GET stream", func() bool { return up.open.Load() == 1 })
 	select {
 	case <-changed: // the first open asks for one rebuild too
@@ -243,4 +253,20 @@ func TestResourcesListChanged_OpenedStreamAsksForARebuild(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("a re-opened stream must ask for a rebuild")
 	}
+}
+
+// connectListenClientWith is connectListenClient with setup run on the
+// client before it connects (callbacks the first stream open already uses).
+func connectListenClientWith(t *testing.T, url string, setup func(*Client)) *Client {
+	t.Helper()
+	disableOAuthForTest(t)
+	cfg := &config.ServerConfig{Name: "listen", Protocol: "streamable-http", URL: url, Enabled: true}
+	c, err := NewClient("listen", cfg, zap.NewNop(), nil, nil, nil, secret.NewResolver())
+	require.NoError(t, err)
+	setup(c)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, c.Connect(ctx))
+	t.Cleanup(func() { _ = c.Disconnect() })
+	return c
 }

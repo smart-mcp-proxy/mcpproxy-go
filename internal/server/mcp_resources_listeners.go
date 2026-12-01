@@ -486,18 +486,20 @@ func (l *resourceListener) revisions() (uint64, uint64) {
 	return l.revR, l.revT
 }
 
-// stillChangedAt compares c's view with its listener's baseline, provided
-// the baseline is still at revisions (r0, t0) (settled); it records them for
-// commit.
-func (c *resourceChange) stillChangedAt(r0, t0 uint64) (changed, settled bool) {
+// finalCompare computes c's view once more and compares it with its
+// listener's baseline, all with the listener's lock held, and records the
+// baseline revisions it compared against (for commit).
+func (c *resourceChange) finalCompare(p *MCPProxyServer) (bool, error) {
 	l := c.l
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.revR != r0 || l.revT != t0 {
-		return false, false
+	fpR, fpT, _, err := p.listenerView(l)
+	if err != nil {
+		return false, err
 	}
-	c.revR, c.revT = r0, t0
-	return (c.seq >= l.seqR && c.fpR != l.fpR) || (c.seq >= l.seqT && c.fpT != l.fpT), true
+	c.fpR, c.fpT = fpR, fpT
+	c.revR, c.revT = l.revR, l.revT
+	return (c.seq >= l.seqR && c.fpR != l.fpR) || (c.seq >= l.seqT && c.fpT != l.fpT), nil
 }
 
 // commit records that l was told about the view of c.
@@ -603,25 +605,16 @@ func (p *MCPProxyServer) notifyResourceSessionIf(sess mcpserver.ClientSession, p
 	}
 	kept := changes[:0]
 	for _, c := range changes {
-		// The baseline revisions are read before the view is computed; a
-		// list that updates the baseline meanwhile makes the view be
-		// computed again (a few times at most; a candidate whose baseline
-		// keeps moving is dropped: those lists keep the client current).
-		for attempt := 0; attempt < 3; attempt++ {
-			r0, t0 := c.l.revisions()
-			fpR, fpT, _, err := p.listenerView(c.l)
-			if err != nil {
-				p.dropSessionListeners(sess)
-				return
-			}
-			c.fpR, c.fpT = fpR, fpT
-			changed, settled := c.stillChangedAt(r0, t0)
-			if settled {
-				if changed {
-					kept = append(kept, c)
-				}
-				break
-			}
+		// The final view is computed and compared with l.mu held, so no list
+		// can move the baseline in between (a list waits for the lock); the
+		// revisions it saw guard the commit.
+		changed, err := c.finalCompare(p)
+		if err != nil {
+			p.dropSessionListeners(sess)
+			return
+		}
+		if changed {
+			kept = append(kept, c)
 		}
 	}
 	changes = kept
