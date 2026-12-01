@@ -21,37 +21,42 @@ The issue says MCPProxy "already has half of the answer". It has less than that.
 2. **Several triggers redial every enabled server that is not connected.**
    - The supervisor reconcile runs every 30 s and plans `ActionConnect` for "enabled, not quarantined, not connected" unless backoff says no (`internal/runtime/supervisor/supervisor.go:352`, `:563-583`).
    - `Runtime.backgroundConnections` runs `ConnectAll` every 60 s (`internal/runtime/lifecycle.go:238-282`).
-   - `postConfigReload` runs `ConnectAll` after every config reload (`lifecycle.go:2388-2401`).
+   - `postConfigReload` runs `ConnectAll` after a successful reload from disk (`lifecycle.go:2339-2401`). A config applied through the API emits `config.reloaded` but does not call it (`runtime.go:2484-2515`).
    - `ConnectAll` applies the same backoff gate (`internal/upstream/manager.go:2015`). The 60 s loop decides from raw connected counts, before that gate, and logs "Connected to N/M servers, retrying...".
 
-   A server stopped by hand comes back within a minute, as the issue says.
+   An eligible disconnected server is normally retried on the next sweep, so a server stopped by hand comes back, as the issue says.
 3. **Other code also reconnects a disconnected server**:
    - security scans, through `EnsureConnected` → `RestartServerCtx`, before export and again on an empty export (`internal/security/scanner/service.go:1597-1632`, `internal/server/server.go:5965`);
    - Docker recovery, through `ForceReconnectAll` (`manager.go:2668-2800`);
-   - the OAuth refresh fallback `ForceReconnect` (`manager.go:3811-3818`, HTTP only).
+   - the OAuth refresh fallback `ForceReconnect`, for any server with OAuth config or stored tokens (`manager.go:3763-3818`);
+   - a keyring secret change, which restarts every enabled server that references the secret (`NotifySecretsChanged` → `RestartServerCtx`, `runtime.go:1578-1618`, `lifecycle.go:2748-2805`).
 4. **`reconnect_on_use` does not cover the default call path.** It lives only in `upstream.Manager.CallTool` (`manager.go:1735`) and `GetPrompt` (`manager_prompts.go:228`). These routes refuse a client that is not connected before they dispatch, and never reach it:
-   - `call_tool_read|write|destructive` and the legacy `call_tool` (`internal/server/mcp.go:3690`, `:4338`);
+   - `call_tool_read|write|destructive` (`internal/server/mcp.go:3690`);
    - REST replay `POST /api/v1/tool-calls/{id}/replay` (`internal/server/server.go:4848-4965`).
 
-   `code_execution` dispatches through `managed.Client.CallToolOnEpoch`, which never reconnects (`internal/server/mcp_code_execution.go:1068`). Only direct mode (`server__tool`) reaches the reconnect branch (`internal/server/mcp_routing.go:833-835`).
+   The legacy `handleCallTool` (`mcp.go:4148-4372`) still exists but is not registered; the three variants replaced it (`mcp.go:1741-1751`). It is not a live route and this spec does not cover it. `code_execution` dispatches through `managed.Client.CallToolOnEpoch`, which never reconnects (`internal/server/mcp_code_execution.go:1068`). Only direct mode (`server__tool`) reaches the reconnect branch (`internal/server/mcp_routing.go:833-835`).
 5. **Connect-time discovery is asynchronous and lenient.** When `reconnect_on_use` reconnects, `Manager.callTool` dispatches as soon as the client is connected (`manager.go:1744-1790`). The fresh `tools/list` and the quarantine comparison run later, from the supervisor's best-effort connect event (`lifecycle.go:716-737`, `supervisor.go:1724-1733`). That connect-time pass is also lenient on an empty result: it keeps the previous tool set rather than wiping it (`supervisor.go:1341-1358`). Only `RefreshServerTools` commits an authoritative result, empty included (`lifecycle.go:562-576`, `:1394-1432`). The wake path in this spec must not copy any of that.
 6. **Tool identity is certified per connection, but not every route pins.** A reconnect bumps the connection epoch (`internal/upstream/managed/client.go:793`, `:893`).
-   - `call_tool_*` and `code_execution` admit only a name listed by a completed discovery of the current epoch, and pin the dispatch to it (`mcp.go:8657`, `:8678`, `:8974`).
-   - Legacy `call_tool` dispatches unpinned (`mcp.go:4372`).
+   - `call_tool_*` and `code_execution` admit only a name listed by a completed discovery of the current epoch, and pin the dispatch to it (`mcp.go:8657`, `:8678`, `:8974`). This is conditional: when the server is absent from the StateView, `liveIdentityRefusal` stands aside and both routes fall back to an unpinned dispatch (`mcp.go:8955-8978`, `mcp_code_execution.go:1018-1071`). A request run again after a wake refuses instead of taking either fallback (FR-020).
    - Direct mode checks the annotations and schema captured when its handler was registered, then samples the live epoch separately (`mcp_routing.go:709-771`, `:832-835`).
 
-   Every connect re-lists tools and re-compares hashes. Whether a changed tool is then held depends on the trust mode: `manual` holds it; `scan` auto-approves a clean change that is not structural (Spec 120); `auto` approves it (`internal/runtime/tool_quarantine.go:1824-1911`).
+   Discovery after a connect, from the connect event or from a reconcile that noticed a missed edge (`supervisor.go:834-885`), re-lists tools and re-compares hashes. Whether a changed tool is then blocked depends on the trust mode and on global `quarantine_enabled`:
+   - `manual` records it as `changed`, and blocks it only while quarantine is on;
+   - `scan` auto-approves a clean change that is not structural (Spec 120);
+   - `auto` approves it.
+
+   (`internal/runtime/tool_quarantine.go:1824-1964`, `internal/server/tool_gate.go:214-289`.) The parity baseline in this spec is "a successfully applied discovery under the same trust mode and the same global quarantine setting".
 7. **What a client sees for a disconnected, still-enabled server:**
-   - `retrieve_tools` still finds its tools. The search index keeps them; only disable and remove purge them (`internal/runtime/commit.go:1168`), and the visibility filter never checks connection state (`internal/server/mcp_visibility.go:206-229`). But the disconnect clears the StateView's tool list (the supervisor's own snapshot keeps it; `supervisor.go:1642-1683`), and profile policy reads annotations from the StateView. So a read-only tool can fall to the destructive tier in a profile-filtered search (`mcp.go:2594-2604`, `internal/profile/policy.go:42-53`).
+   - `retrieve_tools` still finds its tools. The search index keeps them; disable, removal, quarantine and same-name replacement purge them (`internal/runtime/commit.go:1121-1168`), and the visibility filter never checks connection state (`internal/server/mcp_visibility.go:206-229`). But the disconnect event clears the StateView's tool list until a later reconcile copies the supervisor's retained set back, uncertified (`supervisor.go:812-831`, `:909-919`, `:1642-1683`). Profile policy reads annotations from the StateView. So a read-only tool can fall to the destructive tier in a profile-filtered search (`mcp.go:2594-2604`, `internal/profile/policy.go:42-53`).
    - Direct mode drops its tools at the next catalog rebuild (`manager.go:1519-1525`).
-   - Prompts listings skip it (`manager_prompts.go:127`). Resources listings and reads require a live client and a current session stamp (`internal/upstream/manager_resources.go:210-221`, `:301-346`; `internal/server/mcp_resources_scope.go:87-168`).
+   - Its prompts stay in downstream `prompts/list` until the next `RefreshPrompts` replaces the registrations, which then skips it (`manager_prompts.go:127`, `mcp_routing.go:2076-2114`, `mcp_direct_scope.go:568-610`). Resources listings and reads require a live client and a current session stamp (`internal/upstream/manager_resources.go:210-221`, `:301-346`; `internal/server/mcp_resources_scope.go:87-168`).
    - Skills are served from the stored approved copy and never reconnect a server (`internal/upstream/manager_skills.go:13-45`). Native `skills/get` and skill-file reads answer from the local catalog (`internal/server/skills_native.go:765-784`, `internal/runtime/skills_agent.go:168`). The only upstream skill reads happen during catalog refresh (`internal/runtime/skills_catalog.go:908`).
 8. **Health reads a disconnected server as broken**: level `unhealthy`, summary "Disconnected", action `restart`, status `error`, `usable: false` (`internal/health/calculator.go:442-466`). After a threshold that becomes a `server_error` attention item (`internal/runtime/attention.go:203-218`).
-9. **A requested disconnect writes no activity row, because of how it transitions.** The requested reset goes through `Disconnected` with `Requested` set (`types.go:724-770`), and `transitionEvent` returns nothing for `Ready → *` with `Requested` (`internal/runtime/upstream_events.go:136-141`). A plain `TransitionTo` does not set `Requested` (`types.go:320-369`). A new state entered that way would record `connection_lost`, and the next `Ready` would record `connection_restored` (`upstream_events.go:119-160`, `:398-424`).
+9. **A requested disconnect writes no loss row, because of how it transitions.** The requested reset goes through `Disconnected` with `Requested` set (`types.go:724-770`). `transitionEvent` returns no generic loss event for `Ready → *` with `Requested` (`internal/runtime/upstream_events.go:136-141`); the login classification runs first, so a requested OAuth logout still records `login_required` (`:124-135`, `upstream_events_requested_test.go:44-50`). A plain `TransitionTo` does not set `Requested` (`types.go:320-369`). A new state entered that way would record `connection_lost`, and the next `Ready` would record `connection_restored` (`upstream_events.go:119-160`, `:398-424`).
 10. **Process cleanup is best effort and does not report its outcome.**
     - `Disconnect` closes stdin and waits.
     - After a clean MCP close it skips the process-group kill, and on Unix releasing the group is a no-op (`internal/upstream/core/connection_lifecycle.go:419-525`, `process_unix.go:161-167`).
-    - For Docker it tries stop, then kill (the container was started with `--rm`, `isolation.go:563`). Failures are logged, the launch identity is cleared, and the function returns `nil` (`connection_lifecycle.go:539-563`).
+    - For Docker it tries stop, then kill. Docker isolation adds `--rm` (`isolation.go:563`), but an explicit `docker run` command uses the user's own arguments and may leave a stopped container record (`connection_stdio.go:176-212`). "Gone" in this spec therefore means "the owned container is no longer running", not "Docker removed its record". Failures are logged, the launch identity is cleared, and the function returns `nil` (`connection_lifecycle.go:539-563`).
     - A wrapper can exit while a descendant survives, and a failed Docker stop can leave the container alive. The next dial runs the same best-effort cleanup and continues (`managed/client.go:610-643`).
 11. **There is no per-server "last used" time.** The managed client counts in-flight tool calls only (`managed/client.go:297-330`).
 
@@ -76,7 +81,7 @@ I set `idle_sleep_timeout: "15m"` once at the top of my config. Every stdio serv
 
 1. **Given** the global timeout is 15 minutes and a stdio server had its last call 15 minutes ago with nothing in flight, **When** the sleep check runs, **Then** the server's process (or container) is stopped, its state is `sleeping`, and it stays enabled.
 2. **Given** a server is sleeping, **When** 30 s, 60 s or 10 minutes pass, **Then** neither the supervisor, nor `ConnectAll`, nor the health loop, nor a scheduled scan, nor Docker recovery starts it again, and no log or status line says it is being retried.
-3. **Given** no timeout is configured anywhere, **When** the core runs for hours, **Then** nothing changes from today: no server sleeps, and no new rows, fields or events appear. The one exception is the always-present `sleep` field in the REST answer (FR-026), which reads `{ "enabled": false, "sleeping": false }`.
+3. **Given** no timeout is configured anywhere, **When** the core runs for hours, **Then** nothing changes from today: no server sleeps, and no new activity rows or events appear. Two things still change: the always-present `sleep` field in the REST answer (FR-026), which reads `{ "enabled": false, "sleeping": false }`, and the telemetry heartbeat, which moves to schema 18 with `idle_sleep_enabled: false` (FR-032).
 4. **Given** the global timeout is 15 minutes and server `big` has `idle_sleep_timeout: "0s"`, **When** `big` is idle for hours, **Then** `big` never sleeps.
 5. **Given** the global timeout is off and server `rare` has `idle_sleep_timeout: "5m"`, **When** `rare` is idle for 5 minutes, **Then** only `rare` sleeps.
 
@@ -91,21 +96,21 @@ My agent searches for a tool on a sleeping server, finds it, and calls it. The c
 **Acceptance Scenarios**:
 
 1. **Given** a server is sleeping, **When** an agent calls `retrieve_tools`, `tools/list` (direct mode), `prompts/list` or `resources/list`, **Then** the server's tools, prompts and resources appear as they did before it slept, and the server is not woken.
-2. **Given** a server is sleeping, **When** an agent calls one of its tools by any route (`call_tool_*`, legacy `call_tool`, direct mode, `code_execution`, REST replay), **Then** MCPProxy starts the server, waits until its fresh tool list has been applied to the approvals and published, and then runs the call through the normal checks against the new connection. The agent gets the tool's normal result.
+2. **Given** a server is sleeping, **When** an agent calls one of its tools by any route (`call_tool_*`, direct mode, `code_execution`, REST tools/call and replay), **Then** MCPProxy starts the server, waits until its fresh tool list has been applied to the approvals and published, and then runs the call through the normal checks against the new connection. The agent gets the tool's normal result.
 3. **Given** a server is sleeping, **When** an agent calls `prompts/get` for one of its prompts or `resources/read` for one of its resources, **Then** the server is woken the same way before the request is answered.
 4. **Given** the agent's request carries a progress token, **When** the wake takes longer than 2 seconds, **Then** the agent receives a progress notification saying the server is starting.
 
 ### User Story 3 - A tool that changed while the server slept is still caught (Priority: P1)
 
-A server updates itself (a new package version on `npx -y`) while it sleeps. When it wakes, the changed tool must be held for review exactly as if the server had restarted.
+A server updates itself (a new package version on `npx -y`) while it sleeps. When it wakes, the changed tool must get exactly the verdict it would get if the server had restarted. Where the trust mode holds changes, that means it is held for review.
 
 **Why this priority**: sleep must not open a gap in rug-pull detection. Waking a server is also a moment when new code can arrive.
 
-**Independent Test**: fixture server with tool `t` approved; sleep it; change the fixture so that `t` gains a new required parameter (a change the structural gate always holds, Spec 120); call `t`. The call is refused as "changed, needs review", the tool appears as `changed` in the review list, and the upstream `t` never ran.
+**Independent Test**: global quarantine on, trust mode `manual` or `scan`; fixture server with tool `t` approved; sleep it; change the fixture so that `t` gains a new required parameter (a change the Spec 120 structural gate holds in `scan` mode, and `manual` holds any change); call `t`. The call is refused as "changed, needs review", the tool appears as `changed` in the review list, and the upstream `t` never ran.
 
 **Acceptance Scenarios**:
 
-1. **Given** an approved tool that changed while its server slept, **When** a call to that tool wakes the server, **Then** the fresh tool list is applied to the approvals before the call is run again, and the tool gets exactly the verdict an ordinary reconnect would give under the server's trust mode. A change the trust mode holds (always the case for a structural change under Spec 120) gets the usual held-tool answer, with zero upstream calls for that tool.
+1. **Given** an approved tool that changed while its server slept, **When** a call to that tool wakes the server, **Then** the fresh tool list is applied to the approvals before the call is run again, and the tool gets exactly the verdict an ordinary reconnect would give under the server's trust mode. A change the trust mode holds gets the usual held-tool answer, with zero upstream calls for that tool. Under `auto`, or with global quarantine off, the wake approves or records it exactly as an ordinary reconnect would.
 2. **Given** a tool that the server no longer lists after waking, **When** that call wakes the server, **Then** the call is refused as "not offered by the server", as it would be on a connected server.
 3. **Given** a new tool appears on wake, **Then** it goes through the same pending or auto-approval path as any newly discovered tool.
 
@@ -117,8 +122,8 @@ In the Web UI, the macOS tray, `mcpproxy upstream list` and the REST API, a slee
 
 **Acceptance Scenarios**:
 
-1. **Given** a sleeping server, **When** any surface shows it, **Then** its health is `level: healthy`, `status: sleeping`, `usable: true`, summary "Sleeping — starts on the next call", and no attention item is raised.
-2. **Given** a sleeping server, **When** I press "Restart" (or run `mcpproxy upstream restart <name>`), **Then** it wakes now, and its idle timer starts again.
+1. **Given** a sleeping server, **When** any surface shows it, **Then** its health is `level: healthy`, `status: sleeping`, `usable: true`, summary "Sleeping — starts on the next call". Sleeping raises no `server_error` attention item, and tool or skill review items that already exist stay.
+2. **Given** a sleeping server, **When** I press "Restart" (or run `mcpproxy upstream restart <name>`), **Then** it wakes now, and its idle clock restarts from the moment the wake is published, even if no call follows.
 3. **Given** a sleeping server, **When** the Web UI counts online servers, **Then** the sleeping server counts as available, not failing.
 
 ### User Story 5 - I can see when servers slept and woke (Priority: P2)
@@ -145,7 +150,8 @@ The activity log shows a row when a server goes to sleep, when it wakes and why,
 - **Server quarantined while sleeping**: it stays stopped and reads as quarantined. Quarantine takes precedence over sleeping in every surface.
 - **Quarantine inspection (exemption)**: a server under an active inspection exemption never sleeps.
 - **Sign-in pending, logged out, or in `error`**: not awake, so not asleep either. Sleeping applies only to a server that is `Ready`.
-- **Scan requested by a person** (`mcpproxy security scan <server>`, Web UI "Scan"): wakes the server. Scheduled and automatic scans skip sleeping servers or use the cached tool contracts.
+- **Scan requested by a person** (`mcpproxy security scan <server>`, Web UI "Scan", and Web UI "Scan all"): wakes the server. A batch scan carries the person's wake authority into each queued job. Scheduled and automatic scans skip sleeping servers or use the cached tool contracts.
+- **Server slow to publish at start**: a server whose first discovery after start is slow or fails cannot sleep. A server sleeps only after its lists for the current connection have been published (FR-011).
 - **Upstream notifications** (log messages, `list_changed`, progress) do not keep a server awake. A chatty server would otherwise never sleep.
 - **Server edition**: works the same for shared servers. Per-user upstream connections (Spec 129) are out of scope.
 
@@ -168,7 +174,7 @@ The activity log shows a row when a server goes to sleep, when it wakes and why,
 **What counts as activity**
 
 - **FR-007**: The server's idle clock advances only when a request that reached the upstream **ends**, whatever the outcome (an upstream error counts). Those requests are:
-  - a tool call, by any route: `call_tool_*`, legacy `call_tool`, direct mode, each `code_execution` sub-call, REST replay;
+  - a tool call, by any route: `call_tool_*`, direct mode, each `code_execution` sub-call (MCP or `POST /api/v1/code/exec`), REST `POST /api/v1/tools/call` and replay;
   - `prompts/get`;
   - `resources/read`.
 
@@ -179,7 +185,12 @@ The activity log shows a row when a server goes to sleep, when it wakes and why,
 
 **Going to sleep**
 
-- **FR-011**: A sleep check runs at least once a minute. An eligible server whose idle time is at least its timeout and that holds no reservation is put to sleep.
+- **FR-011**: A sleep check runs at least once a minute. An eligible server is put to sleep when three things are true:
+  - its lists for the current connection have been published (an authoritative discovery applied, catalogs acknowledged, FR-019.1);
+  - its idle time is at least its timeout;
+  - it holds no reservation.
+
+  Idle time is measured from the latest of three moments: the core's start, the last counted request's end (FR-007), and the last wake's publication (any reason).
 - **FR-012**: Sleep is reserved before anything is torn down:
   - Under the server's lifecycle lock, the check confirms again that no reservation is held. If one is, the sleep is abandoned for this round.
   - The state then moves from `Ready` to a new state, `Sleeping`, as a *requested* transition, before the process is stopped. It never passes through the retryable `Disconnected` state.
@@ -196,7 +207,7 @@ The activity log shows a row when a server goes to sleep, when it wakes and why,
   Status lines that count connected servers ("Connected to N/M servers, retrying...") leave sleeping servers out of both numbers.
 - **FR-015**: Nothing in the background starts a sleeping server. That covers the supervisor reconcile, `ConnectAll` (periodic and after reload), the managed health loop, the periodic discovery sweep, skills, prompts and resources refreshes, scheduled and informational scans, network recovery, Docker recovery, and the OAuth refresh fallback. `ShouldAutoReconnect` returns false for `Sleeping`.
 
-  Wake authority is explicit. Only the foreground requests of FR-007 and the person-driven actions of FR-023 carry it. A scan started by a person carries it from its entry point to every connection attempt it makes; a scheduled scan carries none.
+  Wake authority is explicit. Only the foreground requests of FR-007 and the person-driven actions of FR-023 carry it. A scan started by a person, single or "Scan all", carries it from its entry point, through any queued job, to every connection attempt it makes. A scheduled scan carries none. A keyring secret change on a sleeping server is handled like a redial-worthy config change: it records a wake obligation (FR-021b) rather than restarting the server directly.
 
 **Being asleep**
 
@@ -210,7 +221,7 @@ The activity log shows a row when a server goes to sleep, when it wakes and why,
 **Waking up**
 
 - **FR-018**: A request from FR-007 that targets a sleeping server wakes it at the **front door**. That is after the request's caller is authenticated and its reach to the server is checked, and before any check that depends on the server's live tool list. The routes:
-  - `call_tool_read|write|destructive` and legacy `call_tool`;
+  - `call_tool_read|write|destructive` and REST `POST /api/v1/tools/call`;
   - direct mode, including `/mcp/s/<server>`;
   - REST replay;
   - `prompts/get` and `resources/read`;
@@ -232,10 +243,10 @@ The activity log shows a row when a server goes to sleep, when it wakes and why,
 - **FR-020**: After the barrier, each waiting request is run again:
   - It goes from the top, through the **current** registration for its name. That registration must name the same `(server, tool|prompt|resource)` the request named, or the answer is "not offered". It never goes through a handler or a gate captured before the wake.
   - The full authorization chain runs again against the new connection: identity, approval, permission tier and the token's permission check (`code_execution`'s `HasPermission` included), profile policy, and argument validation.
-  - The dispatch is pinned to the epoch of the certified identity that this re-run used, on every route, legacy `call_tool` and replay included.
+  - The dispatch is pinned to the epoch of the certified identity that this re-run used, on every route, REST included. A re-run never takes the unpinned fallbacks of fact 6: if no certified identity exists for the name, it is refused.
   - A tool, prompt or resource that the wake held, changed or removed is answered exactly as an ordinary reconnect would answer it under the server's trust mode, with zero upstream calls when the answer is a refusal.
-- **FR-021**: Wakes are single-flight per server. All requests that arrive while a stop or a wake is running wait for the same wake. Each waiting request stops waiting at its own deadline. A wake is bounded by the server's existing connect timeout plus a publication bound (plan decision K). A caller that leaves does not cancel the wake for the others. A re-run that finds the server not live (it slept or failed again in between) gets the plain not-connected answer. It does not wake the server a second time.
-- **FR-021a**: A route whose response has a fixed deadline does not send the request upstream once that deadline can no longer be met. This covers the REST routes `POST /api/v1/tools/call` and `POST /api/v1/tool-calls/{id}/replay` (the 120 s default write deadline), and the CLI that calls them. The route turns that cutoff into a request-context deadline, minus a margin. It carries the deadline through the wake, the re-run gate and the managed client's admission queue, up to the send. If the cutoff passes first, the caller gets "timed out waiting for <server> to start", and nothing is sent.
+- **FR-021**: Wakes are single-flight per server. All requests that arrive while a stop or a wake is running wait for the same wake. Each waiting request stops waiting at its own deadline. That includes a request that arrives during a stop: it waits on a cancellable completion signal published before teardown, never on a lock. A stop has three outcomes for it: its deadline passes (timeout); the stop is confirmed and the request joins the shared wake; or the stop is not confirmed, and it gets the `error` answer with the launch fence in place (FR-013). A wake is bounded by the server's existing connect timeout plus a publication bound (plan decision K). A caller that leaves does not cancel the wake for the others. A re-run that finds the server not live (it slept or failed again in between) gets the plain not-connected answer. It does not wake the server a second time.
+- **FR-021a**: A route whose response has a fixed deadline does not send the request upstream once that deadline can no longer be met. This covers the REST routes `POST /api/v1/tools/call` and `POST /api/v1/tool-calls/{id}/replay`, and the CLI that calls them. Their cutoff is the earlier of the `/api/v1` request timeout (60 s default) and the server's write deadline (120 s default), minus a margin. The route turns that cutoff into a request-context deadline. It carries the deadline through the wake, the re-run gate and the managed client's admission queue, up to the send. If the cutoff passes first, the caller gets "timed out waiting for <server> to start", and nothing is sent.
 - **FR-021b**: Pending sleep and wake obligations survive client replacement and later commits. A redial-worthy config commit replaces the client of a `Sleeping` server. The obligation is keyed by the server and carried forward across later commits (a later metadata-only edit does not drop it), and the replacement is installed without dialing. Reconciliation plans the wake from the open obligation itself, not only from a config diff. The supervisor's `ActionReconnect` is the single owner of the `config_change` wake. The commit worker and `ConnectAll` do not dial that generation. Disable, removal and quarantine win over all of it.
 - **FR-022**: If the wake fails at any step, the connection it opened (if any) is closed: only that flight's own epoch, checked against the client instance.
   - **Error text.** Every waiting request gets a tool error (or MCP error for prompts and resources): `Server '<name>' was asleep and could not be started: <reason>`. For a scoped caller, `<reason>` is the fixed catalog message of the `MCPX_*` code. An administrator may see the detail. A raw child stderr text is never shown to a scoped caller.
@@ -250,7 +261,7 @@ The activity log shows a row when a server goes to sleep, when it wakes and why,
 
 **How sleeping is shown**
 
-- **FR-025**: Health for a sleeping server is `level: healthy`, `admin_state: enabled`, `status: sleeping`, `usable: true`, summary "Sleeping — starts on the next call", and no action. Quarantined and disabled take precedence over sleeping. Sleeping raises no attention item.
+- **FR-025**: Health for a sleeping server is `level: healthy`, `admin_state: enabled`, `status: sleeping`, `usable: true`, summary "Sleeping — starts on the next call", and no action. Quarantined and disabled take precedence over sleeping. Sleeping raises no `server_error` attention item. Existing `tool_review` and skill review items are not suppressed.
 - **FR-026**: The REST server object gains a new object, `sleep`. A sleeping server reports `connected: false`, which is true. Every other server's `connected` value is unchanged.
   - When sleep is off for the server: `{ "enabled": false, "sleeping": false }`.
   - When sleep is on: `{ "enabled": true, "timeout": "15m", "sleeping": <bool>, "since": <time, when sleeping>, "last_activity_at": <time> }`.
@@ -263,11 +274,11 @@ The activity log shows a row when a server goes to sleep, when it wakes and why,
 
 - **FR-030**: The activity log gets three new `upstream_event` kinds:
   - `server_slept`, with metadata `idle_for`.
-  - `server_woke`, with metadata `reason` = `call` | `manual` | `config_change`, plus `wake_ms`.
+  - `server_woke`, with metadata `reason` = `call` | `manual` | `config_change` | `retry` (an automatic retry after a failed wake, which also carries the original reason as `first_reason`), plus `wake_ms`.
   - `server_wake_failed`, with metadata `reason` and the `MCPX_*` code of the failure.
 
   They are not collapsed with each other. They count toward the existing per-server row cap.
-- **FR-031**: The activity row of a request that waited for a wake carries `woke_server: true` and `wake_ms`.
+- **FR-031**: Every activity row of a request that waited for a wake carries `woke_server: true` and `wake_ms`. That covers the request that started the wake and every joiner, and the existing `tool_call`, `prompt_get` and `resource_read` rows. A request whose wait failed or timed out records `wake_failed: true` on its row when one is written.
 - **FR-032**: Telemetry schema 18 adds:
   - the feature flag `idle_sleep_enabled` (true when the global value or any server's value is positive);
   - `idle_sleep_server_count`, the number of eligible servers with sleep on;
@@ -312,11 +323,11 @@ The activity log shows a row when a server goes to sleep, when it wakes and why,
 
 | PR | Delivers | FRs |
 |----|----------|-----|
-| **PR-1** | Config fields with validation, hot reload and the core wiring points. `Sleeping` state, idle clock and sleep check. Background-waker exclusions. Stored lists for direct mode, prompts and resources. Single-flight wake with discover → approvals → re-gate on every dispatch route. Health `sleeping` status and generated TS/Swift constants. `upstream_event` kinds and tool-call row fields. Docs page. | FR-001–FR-023, FR-025, FR-027, FR-030, FR-031 |
+| **PR-1** | Config fields with validation, hot reload and the core wiring points. The minimum Web UI and Swift mappings for the new `sleeping` status (`healthTone.ts`, `ServerDetail.vue`, Swift `HealthStatus`), so that type checks pass and the status shows neutrally. `Sleeping` state, idle clock and sleep check. Background-waker exclusions. Stored lists for direct mode, prompts and resources. Single-flight wake with discover → approvals → re-gate on every dispatch route. Health `sleeping` status and generated TS/Swift constants. `upstream_event` kinds and tool-call row fields. Docs page. | FR-001–FR-023, FR-025, FR-027, FR-030, FR-031 |
 | **PR-2** | Surfaces: REST `sleep` object and OpenAPI, CLI status and `--idle-sleep-timeout` flag, Web UI pill, counts and settings field, macOS tray and server views, `upstream_servers` tool schema. | FR-004 (UI/CLI parts), FR-026, FR-028, FR-029 |
 | **PR-3** | Progress notifications during a wake. Telemetry schema 18. | FR-024, FR-032 |
 
-PR-1 can ship alone. The feature stays off by default, and with it on, every surface already reads "Sleeping" through the health field.
+PR-1 can ship alone. The feature stays off by default, and with it on, every surface already reads "Sleeping" through the health field. The REST `sleep` object, the idle time display and the settings controls arrive in PR-2.
 
 ## Commit Message Conventions *(mandatory)*
 
