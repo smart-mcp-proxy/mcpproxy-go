@@ -79,8 +79,14 @@ func (p *MCPProxyServer) answerResourceList(ctx context.Context, listedResources
 	if testHookResourceListBeforeRegister != nil {
 		testHookResourceListBeforeRegister()
 	}
-	if p.resourcesEnabled() && p.resourceBearing(srv) {
-		p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources)
+	switch {
+	case p.resourcesEnabled() && p.resourceBearing(srv):
+		p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources, true)
+	case srv != nil:
+		// Switched off: no listener is created, but one that exists records
+		// the empty answer it was just given, so switching back on announces
+		// the list again.
+		p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources, false)
 	}
 	return rs, ts
 }

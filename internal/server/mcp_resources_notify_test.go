@@ -390,3 +390,44 @@ func TestResources_NoRebuildAfterStop(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	assert.Equal(t, before, env.upstreams["alpha"].lists.Load(), "nothing is listed after the stop")
 }
+
+// FR-013/015: an extra item a rebuild withholds while the read's output is
+// processed is not returned: every item is admitted again at the final check.
+func TestResources_ItemsRecheckedAtTheFinalGate(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	for _, c := range []struct {
+		srv  *mcpserver.MCPServer
+		addr string
+	}{
+		{env.proxy.server, "mcpproxy://upstream/alpha/file:///bundle-clean.md"},
+		{env.proxy.SingleServerMCP("alpha"), "file:///bundle-clean.md"},
+	} {
+		ok := resRPC(t, c.srv, adminCtx(), "resources/read", readParams(c.addr))
+		require.Nil(t, ok["error"], "both items are admissible: %v", ok)
+		setResourceHook(t, &testHookResourceBeforeFinalGate, func() {
+			env.proxy.resourceAgg.mu.Lock()
+			env.proxy.resourceAgg.withheld["alpha"] = map[string]struct{}{"file:///same.md": {}}
+			env.proxy.resourceAgg.mu.Unlock()
+		})
+		refused := resRPC(t, c.srv, adminCtx(), "resources/read", readParams(c.addr))
+		require.NotNil(t, refused["error"], c.addr)
+		testHookResourceBeforeFinalGate = nil
+		env.proxy.RefreshResources()
+	}
+}
+
+// A list answered while the feature is switched off (before the off rebuild
+// ran) records the empty answer on the existing listener, so switching back
+// on announces the list again.
+func TestResources_ListWhileOffMovesTheBaseline(t *testing.T) {
+	env := newResourceTestEnv(t, nil, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, adminCtx(), "offlist-1")
+	resInitialize(t, srv, l.ctx)
+	require.NotEmpty(t, listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`)))
+	env.proxy.config.AggregateUpstreamResources = false
+	assert.Empty(t, listedURIs(t, resRPC(t, srv, l.ctx, "resources/list", `{}`)))
+	env.proxy.config.AggregateUpstreamResources = true
+	env.proxy.RefreshResources()
+	assert.Equal(t, 1, l.resourcesListChanged())
+}

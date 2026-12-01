@@ -174,7 +174,10 @@ func (p *MCPProxyServer) claimResourceSession(sess mcpserver.ClientSession, prin
 // fpR/fpT are both halves of its view computed from generation seq. A
 // request without a live session, a session owned by another principal, or
 // an instance that no longer serves this feature registers nothing.
-func (p *MCPProxyServer) registerResourceListener(ctx context.Context, srv *mcpserver.MCPServer, seq uint64, fpR, fpT string, listedResources bool) *resourceListener {
+//
+// With create false only an existing listener is updated (a list answered
+// while the feature is off).
+func (p *MCPProxyServer) registerResourceListener(ctx context.Context, srv *mcpserver.MCPServer, seq uint64, fpR, fpT string, listedResources, create bool) *resourceListener {
 	sess := mcpserver.ClientSessionFromContext(ctx)
 	if sess == nil || srv == nil {
 		return nil
@@ -204,6 +207,10 @@ func (p *MCPProxyServer) registerResourceListener(ctx context.Context, srv *mcps
 	}
 	reg.owner[sess] = principal
 	l, ok := reg.m[key]
+	if !ok && !create {
+		reg.mu.Unlock()
+		return nil
+	}
 	if !ok {
 		l = &resourceListener{key: key, ctx: context.WithoutCancel(ctx), seqR: seq, seqT: seq, fpR: fpR, fpT: fpT}
 		if h, ok := apiKeyHashFromContext(ctx); ok {
@@ -219,7 +226,7 @@ func (p *MCPProxyServer) registerResourceListener(ctx context.Context, srv *mcps
 	// An instance retired while this list ran drops its listeners before it
 	// stops being resource-bearing; a registration that lands after that is
 	// taken back here.
-	if !p.resourceBearing(srv) {
+	if create && !p.resourceBearing(srv) {
 		p.dropResourceListener(l)
 		return nil
 	}

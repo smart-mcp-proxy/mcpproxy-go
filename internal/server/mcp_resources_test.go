@@ -88,6 +88,12 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 		switch req.Params.URI {
 		case "file:///error.md":
 			return nil, fmt.Errorf("backend failed for AKIAIOSFODNN7EXAMPLE: document text")
+		case "file:///bundle-clean.md":
+			// Carries a clean, listed resource along as an extra item.
+			return []mcp.ResourceContents{
+				mcp.TextResourceContents{URI: req.Params.URI, Text: "bundle"},
+				mcp.TextResourceContents{URI: "file:///same.md", Text: "extra"},
+			}, nil
 		case "file:///bundle-many.md":
 			// Carries an address past the cut of a listing that was not whole.
 			return []mcp.ResourceContents{

@@ -803,11 +803,18 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	// not a skill address, not withheld, and offered by the generation unless
 	// the server's listing was whole (offersItem). One inadmissible item
 	// refuses the whole result, before anything is derived from its content.
-	for _, item := range resourceItemURIs(result) {
-		if item != uri && (resourceaddr.IsSkillAddress(item) || !p.resourceAgg.offersItem(server, item, pinned)) {
-			finish(storage.ActivityStatusError, "result carried an item that is not available", nil)
-			return nil, resourceNotFound(ctx, proxied)
+	itemURIs := resourceItemURIs(result)
+	itemsAdmissible := func() bool {
+		for _, item := range itemURIs {
+			if item != uri && (resourceaddr.IsSkillAddress(item) || !p.resourceAgg.offersItem(server, item, pinned)) {
+				return false
+			}
 		}
+		return true
+	}
+	if !itemsAdmissible() {
+		finish(storage.ActivityStatusError, "result carried an item that is not available", nil)
+		return nil, resourceNotFound(ctx, proxied)
 	}
 
 	var decisions []func()
@@ -823,7 +830,9 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	if testHookResourceBeforeFinalGate != nil {
 		testHookResourceBeforeFinalGate()
 	}
-	if _, gerr := gate(); gerr != nil {
+	// Every item is admitted again against the generation current now: a
+	// rebuild on the same session may have withheld one meanwhile.
+	if _, gerr := gate(); gerr != nil || !itemsAdmissible() {
 		finish(storage.ActivityStatusError, "resource is no longer available", nil)
 		return nil, resourceNotFound(ctx, proxied)
 	}

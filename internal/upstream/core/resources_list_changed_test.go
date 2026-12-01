@@ -195,3 +195,23 @@ func TestListChangedStream_TeardownEndsTheDrain(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 }
+
+// A retired instance asks for no rebuild, even with its connection in place.
+func TestResourcesListChanged_RetiredInstanceDropped(t *testing.T) {
+	up := newListenUpstream(false, 0)
+	up.resourcesListChanged = true
+	srv := httptest.NewServer(up.handler())
+	t.Cleanup(srv.Close)
+	c, _ := connectListenClient(t, srv.URL)
+	changed := make(chan string, 4)
+	c.SetOnResourcesChangedCallback(func(name string) { changed <- name })
+	stamp := c.currentNotificationStamp()
+	c.Gate().Retire()
+	n := mcp.JSONRPCNotification{Notification: mcp.Notification{Method: string(mcp.MethodNotificationResourcesListChanged)}}
+	c.dispatchStampedNotification(n, stamp)
+	select {
+	case <-changed:
+		t.Fatal("a retired instance's notification must be dropped")
+	case <-time.After(200 * time.Millisecond):
+	}
+}

@@ -264,7 +264,9 @@ func (c *Client) currentNotificationStamp() notificationStamp {
 // (Spec 139 FR-025). Other notifications keep their routing unchanged.
 func (c *Client) dispatchStampedNotification(n mcp.JSONRPCNotification, stamp notificationStamp) {
 	if n.Method == string(mcp.MethodNotificationResourcesListChanged) {
-		if cur := c.currentNotificationStamp(); stamp.cl == nil || cur != stamp {
+		// A retired instance (removed or replaced) asks for nothing, even with
+		// its connection still in place while it is torn down.
+		if cur := c.currentNotificationStamp(); stamp.cl == nil || cur != stamp || c.Gate().Retired() {
 			c.logger.Debug("dropping resources/list_changed from a retired upstream session",
 				zap.String("server", c.config.Name))
 			return
