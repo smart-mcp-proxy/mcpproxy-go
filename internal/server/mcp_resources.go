@@ -564,16 +564,12 @@ func (p *MCPProxyServer) RefreshResources() {
 	// handler the SDK still holds from the previous generation is checked
 	// against it when it runs (resourceAggregation.offers), so it serves
 	// nothing the new generation withholds or no longer offers.
-	agg.publishMu.Lock()
-	if agg.lifeContext().Err() != nil {
-		agg.publishMu.Unlock()
-		return
-	}
-	agg.mu.Lock()
 	complete := map[string]bool{}
 	stamp := map[string]upstream.ResourceStamp{}
 	// Every listed server keeps its stamp, covered or not, so a read finding
-	// the server moved to another session asks for a rebuild.
+	// the server moved to another session asks for a rebuild. Built before
+	// the publication lock: excluded() can read storage, and lists wait on
+	// that lock.
 	for server, ok := range coveredMemo {
 		if ok {
 			complete[server] = true
@@ -582,6 +578,12 @@ func (p *MCPProxyServer) RefreshResources() {
 			stamp[server] = inv.Stamp[server]
 		}
 	}
+	agg.publishMu.Lock()
+	if agg.lifeContext().Err() != nil {
+		agg.publishMu.Unlock()
+		return
+	}
+	agg.mu.Lock()
 	agg.exact, agg.complete = exact, complete
 	agg.templates, agg.prefixedTemplates, agg.stamp = published, prefixedSet, stamp
 	agg.entries, agg.templateEntries, agg.rawTemplateEntries = entries, templateEntries, rawTemplateEntries
