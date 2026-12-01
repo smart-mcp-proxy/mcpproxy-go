@@ -272,7 +272,16 @@ func TestStdioRootFlagSwallowsStdio(t *testing.T) {
 
 func TestArgsNameStdio(t *testing.T) {
 	assert.True(t, argsNameStdio([]string{"--secret", "stdio"}))
-	assert.True(t, argsNameStdio([]string{"stdio", "--key", "x"}))
-	assert.False(t, argsNameStdio([]string{"upstream", "add", "x", "--protocol", "stdio"}))
+	assert.True(t, argsNameStdio([]string{"--config", "/x", "--json=v", "--bogus", "stdio"}))
 	assert.False(t, argsNameStdio([]string{"--", "stdio"}))
+}
+
+func TestStdioRootFlagValueLeakFixedLine(t *testing.T) {
+	oldArgs := os.Args
+	t.Cleanup(func() { os.Args = oldArgs })
+	os.Args = []string{"mcpproxy", "--json=mcp_agt_leakleakleak0001", "--bogus", "stdio"}
+	code, sinkOut, rootErr := runStdioRoot(t, os.Args[1:]...)
+	assert.Equal(t, ExitCodeConfigError, code)
+	assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", sinkOut)
+	assert.NotContains(t, rootErr, "leakleak")
 }

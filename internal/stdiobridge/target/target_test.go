@@ -15,11 +15,11 @@ import (
 func input(t *testing.T, env map[string]string) Input {
 	home := t.TempDir()
 	return Input{
-		Home:               home,
-		Cwd:                t.TempDir(),
-		Getenv:             func(k string) string { return env[k] },
-		LegacyConfigExists: func() bool { return false },
-		GOOS:               "linux",
+		Home:         home,
+		Cwd:          t.TempDir(),
+		Getenv:       func(k string) string { return env[k] },
+		LegacyConfig: func() string { return "" },
+		GOOS:         "linux",
 	}
 }
 
@@ -91,7 +91,7 @@ func TestStdioConfigErrors(t *testing.T) {
 	// A data dir without its own config while a legacy config exists.
 	in = input(t, nil)
 	in.DataDir = filepath.Join(in.Cwd, "dd")
-	in.LegacyConfigExists = func() bool { return true }
+	in.LegacyConfig = func() string { return "/home/u/.mcpproxy/mcp_config.json" }
 	_, err = Resolve(in)
 	require.ErrorAs(t, err, &te)
 

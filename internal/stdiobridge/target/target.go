@@ -58,18 +58,22 @@ type Input struct {
 	HasCredential bool
 	// PackagedService reports a detected packaged Linux service.
 	PackagedService bool
-	// LegacyConfigExists reports a legacy config (cwd or ~/.mcpproxy).
-	LegacyConfigExists func() bool
-	Getenv             func(string) string
-	Cwd                string
-	Home               string
-	GOOS               string
+	// LegacyConfig returns the path of a legacy config (cwd or
+	// ~/.mcpproxy), or "".
+	LegacyConfig func() string
+	Getenv       func(string) string
+	Cwd          string
+	Home         string
+	GOOS         string
 }
 
 // Target is the resolved list of candidates.
 type Target struct {
-	Exclusive  bool
-	Candidates []stdiobridge.Candidate
+	Exclusive bool
+	// RawExplicit is the explicit URL or tray endpoint exactly as given,
+	// checked for the credential before any rebuilding.
+	RawExplicit string
+	Candidates  []stdiobridge.Candidate
 	// Warnings are printed once on stderr.
 	Warnings []string
 	// NotRunningHint is added to the not-running message (FR-008).
@@ -108,7 +112,7 @@ func Resolve(in Input) (*Target, error) {
 		if err := ValidateExplicitURL(in.URL); err != nil {
 			return nil, err
 		}
-		return &Target{Exclusive: true, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: in.URL}}}, nil
+		return &Target{Exclusive: true, RawExplicit: in.URL, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: in.URL}}}, nil
 	}
 	env := strings.TrimSpace(in.Getenv(envTrayEndpoint))
 	if strings.HasPrefix(env, "http://") || strings.HasPrefix(env, "https://") {
@@ -123,7 +127,7 @@ func Resolve(in Input) (*Target, error) {
 			return nil, errorf("cannot build the MCP URL from MCPPROXY_TRAY_ENDPOINT")
 		}
 		u.Path, u.RawPath = joined, joinedEsc
-		return &Target{Exclusive: true, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: u.String()}}}, nil
+		return &Target{Exclusive: true, RawExplicit: env, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: u.String()}}}, nil
 	}
 
 	cfgPath, dataDir, explicitCfg, err := selectConfig(in)
@@ -149,10 +153,11 @@ func Resolve(in Input) (*Target, error) {
 	if dataDir == "" {
 		legacy := strings.TrimSpace(in.Getenv(envDataLegacy))
 		switch {
+		case dc.DataDir != "" && strings.Contains(dc.DataDir, "${"):
+			// Only --data-dir / MCPPROXY_DATA_DIR override a reference (FR-002).
+			return nil, errorf("the config's data_dir is a reference the bridge does not resolve; pass --data-dir or --url")
 		case legacy != "":
 			dataDir = absAgainst(expandHome(legacy, in.Home), in.Cwd)
-		case dc.DataDir != "" && strings.Contains(dc.DataDir, "${"):
-			return nil, errorf("the config's data_dir is a reference the bridge does not resolve; pass --data-dir or --url")
 		case dc.DataDir != "":
 			d := expandHome(dc.DataDir, in.Home)
 			if !filepath.IsAbs(d) {
@@ -240,8 +245,10 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 		case statErr == nil:
 			return p, dataDir, true, nil
 		case errors.Is(statErr, fs.ErrNotExist):
-			if in.LegacyConfigExists != nil && in.LegacyConfigExists() {
-				return "", "", false, errorf("%s does not exist but a legacy config does; pass --config to choose one", quotePath(p))
+			if in.LegacyConfig != nil {
+				if legacy := in.LegacyConfig(); legacy != "" {
+					return "", "", false, errorf("%s does not exist but the legacy config %s does; pass --config to choose one", quotePath(p), quotePath(legacy))
+				}
 			}
 			return "", dataDir, false, nil
 		default:
@@ -366,11 +373,16 @@ func isLoopbackHost(h string) bool {
 // host, no userinfo, no apikey query. The message never echoes the URL.
 func ValidateExplicitURL(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return errorf("the target URL must be an http:// or https:// URL with a host")
 	}
 	if u.User != nil {
 		return errorf("the target URL must not contain user info; use --key or --key-file")
+	}
+	if strings.Contains(u.Host, "%") {
+		// An IPv6 zone is stripped from the Host header net/http sends,
+		// so no check would see the header's final form.
+		return errorf("the target host must not carry an IPv6 zone")
 	}
 	for _, r := range u.Hostname() {
 		if r >= 0x80 {

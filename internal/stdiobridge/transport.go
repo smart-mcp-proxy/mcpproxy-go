@@ -305,6 +305,10 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("core not ready (HTTP %d)", resp.StatusCode)
 	}
+	ids := resp.Header.Values(headerInstance)
+	if len(ids) > 1 {
+		return fmt.Errorf("malformed /ready answer")
+	}
 	id := resp.Header.Get(headerInstance)
 	switch {
 	case id == "" || len(id) > maxInstanceID:
@@ -406,13 +410,18 @@ func readRefusalBody(resp *http.Response) []byte {
 		defer close(done)
 		chunk := make([]byte, 4096)
 		for {
-			n, err := resp.Body.Read(chunk)
 			mu.Lock()
 			room := maxRefusalBody - len(buf)
-			buf = append(buf, chunk[:min(n, room)]...)
-			full := len(buf) >= maxRefusalBody
 			mu.Unlock()
-			if err != nil || full {
+			if room <= 0 {
+				return
+			}
+			// Never read past the bound (FR-014).
+			n, err := resp.Body.Read(chunk[:min(len(chunk), room)])
+			mu.Lock()
+			buf = append(buf, chunk[:n]...)
+			mu.Unlock()
+			if err != nil {
 				return
 			}
 		}

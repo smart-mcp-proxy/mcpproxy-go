@@ -20,6 +20,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/stdiobridge"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/stdiobridge/target"
 )
@@ -122,20 +123,36 @@ func stdioFail(sink *stdioSink, e stdiobridge.ExitError) error {
 	return &silentExitError{code: e.Code}
 }
 
-// argsNameStdio reports whether the first word of the command line that is
-// not a flag is "stdio" (used when Cobra could not select the command, e.g.
-// an unknown root flag took "stdio" as its value). Other commands that take
-// "stdio" as an argument value (upstream add --protocol stdio) are not
-// matched: their first word is their own name.
+// stdioLegacyConfigPath returns the legacy config serve would fall back to.
+func stdioLegacyConfigPath() string {
+	if _, err := os.Stat(config.ConfigFileName); err == nil {
+		if abs, err := filepath.Abs(config.ConfigFileName); err == nil {
+			return abs
+		}
+		return config.ConfigFileName
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		p := filepath.Join(home, config.DefaultDataDir, config.ConfigFileName)
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+// argsNameStdio reports whether any argument before "--" is the word
+// "stdio". It is consulted only when Cobra could not select a subcommand
+// (the failing command is the root), so a root flag that swallowed the word
+// or its own value cannot make the root print a diagnostic that echoes the
+// rejected text.
 func argsNameStdio(args []string) bool {
 	for _, a := range args {
 		if a == "--" {
 			return false
 		}
-		if strings.HasPrefix(a, "-") {
-			continue
+		if a == "stdio" {
+			return true
 		}
-		return a == "stdio"
 	}
 	return false
 }
@@ -178,18 +195,18 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
 	in := target.Input{
-		URL:                f.url,
-		URLFlag:            cmd.Flags().Changed("url"),
-		ConfigPath:         configFile,
-		ConfigFlag:         cmd.Flags().Changed("config"),
-		DataDir:            dataDir,
-		DataDirFlag:        cmd.Flags().Changed("data-dir"),
-		Path:               path,
-		TCPFallback:        f.tcpFallback,
-		HasCredential:      cred != "",
-		LegacyConfigExists: legacyConfigExists,
-		Home:               home,
-		Cwd:                cwd,
+		URL:           f.url,
+		URLFlag:       cmd.Flags().Changed("url"),
+		ConfigPath:    configFile,
+		ConfigFlag:    cmd.Flags().Changed("config"),
+		DataDir:       dataDir,
+		DataDirFlag:   cmd.Flags().Changed("data-dir"),
+		Path:          path,
+		TCPFallback:   f.tcpFallback,
+		HasCredential: cred != "",
+		LegacyConfig:  stdioLegacyConfigPath,
+		Home:          home,
+		Cwd:           cwd,
 	}
 	// An exclusive target (--url, an http(s) MCPPROXY_TRAY_ENDPOINT) is
 	// selected first and skips the packaged-path resolution.
@@ -378,6 +395,9 @@ func checkStdioTargetCredential(tg *target.Target, cred, userAgent string) error
 		if len(cred) < stdioMinScopedLen {
 			return errors.New("mcpproxy stdio: the credential is too short for an agent token or client credential")
 		}
+	}
+	if target.URLContains(tg.RawExplicit, cred) {
+		return errors.New("mcpproxy stdio: the target URL or endpoint contains the credential")
 	}
 	if strings.Contains(userAgent, cred) {
 		return errors.New("mcpproxy stdio: the credential occurs in the bridge's fixed protocol text")

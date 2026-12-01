@@ -293,8 +293,15 @@ func executeRoot(root *cobra.Command, stderr io.Writer) int {
 	root.SilenceErrors = true
 	if argsNameStdio(rootArgs(root)) {
 		// A stdio invocation never prints usage (FR-019), even when Cobra
-		// fails before it selected the command.
-		root.SilenceUsage = true
+		// fails at the root before it selected the command. Subcommands that
+		// take "stdio" as a value keep their usage output.
+		defaultUsage := root.UsageFunc()
+		root.SetUsageFunc(func(c *cobra.Command) error {
+			if c == root {
+				return nil
+			}
+			return defaultUsage(c)
+		})
 	}
 	cmd, err := root.ExecuteC()
 	if err == nil {

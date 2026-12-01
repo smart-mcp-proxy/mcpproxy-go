@@ -41,7 +41,7 @@ type writer struct {
 	reserveUsed int
 	busy        bool
 	closed      bool
-	abandoned   bool // the drain deadline passed: nothing more is written
+	abandoned   atomic.Bool // the drain deadline passed: nothing more is written
 
 	start        time.Time    // monotonic base for lastProgress
 	lastProgress atomic.Int64 // nanoseconds since start
@@ -127,7 +127,7 @@ func (w *writer) run() {
 		for len(w.queue) == 0 && !w.closed {
 			w.cond.Wait()
 		}
-		if (len(w.queue) == 0 && w.closed) || w.abandoned {
+		if (len(w.queue) == 0 && w.closed) || w.abandoned.Load() {
 			w.mu.Unlock()
 			return
 		}
@@ -164,6 +164,9 @@ func (w *writer) write(data []byte) error {
 	line = append(line, data...)
 	line = append(line, '\n')
 	for len(line) > 0 {
+		if w.abandoned.Load() {
+			return nil // past the drain deadline: the rest is dropped
+		}
 		n := min(len(line), writeChunk)
 		written, err := w.out.Write(line[:n])
 		if err != nil {
@@ -212,8 +215,8 @@ func (w *writer) drain(timeout time.Duration) {
 	case <-w.stopped:
 	case <-w.failed:
 	case <-time.After(timeout):
+		w.abandoned.Store(true) // a write that resumes later writes no more chunks
 		w.mu.Lock()
-		w.abandoned = true // a write that resumes later starts no new frame
 		w.queue = nil
 		w.mu.Unlock()
 	}

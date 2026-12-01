@@ -47,6 +47,12 @@ var (
 // another non-object value and errEnvelope (or errDuplicate) for an object
 // that is not a valid JSON-RPC envelope.
 func parseFrame(raw []byte, cred string) (*message, error) {
+	if t := bytes.TrimLeft(raw, " \t\r\n"); len(t) > 0 && t[0] == '[' {
+		if _, err := validateJSON(raw, ""); errors.Is(err, errInvalidJSON) {
+			return nil, errInvalidJSON
+		}
+		return nil, errBatch // a batch is reported as such, whatever it holds
+	}
 	credFound, err := validateJSON(raw, cred)
 	if err != nil {
 		if errors.Is(err, errDuplicate) {

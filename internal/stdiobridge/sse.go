@@ -34,7 +34,11 @@ func (s *sseReader) next() ([]byte, error) {
 	var data []byte
 	hasData := false
 	for {
-		line, err := s.readLine()
+		limit := maxFrame - len(data) // the event as a whole is bounded
+		if hasData {
+			limit--
+		}
+		line, err := s.readLine(limit + len("data: "))
 		if err != nil {
 			return nil, err
 		}
@@ -72,7 +76,7 @@ func (s *sseReader) next() ([]byte, error) {
 // line ending in CR is returned at once (never waiting for the next byte);
 // an LF that follows it is skipped on the next call. A leading UTF-8 BOM of
 // the stream is ignored.
-func (s *sseReader) readLine() ([]byte, error) {
+func (s *sseReader) readLine(limit int) ([]byte, error) {
 	var line []byte
 	comment := false
 	for {
@@ -114,7 +118,7 @@ func (s *sseReader) readLine() ([]byte, error) {
 			}
 			continue
 		}
-		if len(line) >= maxFrame+16 {
+		if len(line) >= limit {
 			return nil, errFrameTooLarge
 		}
 		line = append(line, b)
