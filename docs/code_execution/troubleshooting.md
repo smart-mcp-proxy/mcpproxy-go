@@ -490,7 +490,7 @@ call_tool('github', 'get_user', {});  // Correct name
 mcpproxy upstream list
 ```
 
-3. **Add server if missing** (it needs a credential, and new servers stay quarantined until approved; see [Add a Server](/cli/management-commands#add-a-server)):
+3. **Add server if missing** (it needs a credential, and by default a new server stays quarantined until approved; `quarantine_enabled: false` or a server's `trust_mode` can change that; see [Add a Server](/cli/management-commands#add-a-server)):
 ```bash
 mcpproxy secrets set github-token   # macOS: MCPPROXY_KEYRING_WRITE=1 mcpproxy secrets set github-token
 mcpproxy upstream add github https://api.githubcopilot.com/mcp/ --header 'Authorization: Bearer ${keyring:github-token}'

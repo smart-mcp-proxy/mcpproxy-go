@@ -14,6 +14,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
 // TagRequestMeta is the edition-neutral request-metadata tag (Spec 107 T050):
@@ -134,8 +135,9 @@ func RequestIDMiddleware(next http.Handler) http.Handler {
 }
 
 // requestIDMiddleware is RequestIDMiddleware that also refuses a provided id
-// containing the admin API key (adminKey, read per request; nil = none) or
-// shaped like a credential the audit log masks: such a value would be echoed
+// containing a credential the request presents, containing the admin API key
+// on a socket connection (adminKey, read per request; nil = none) or shaped
+// like a credential the audit log masks: such a value would be echoed
 // in the response, written to request-scoped logs and stored on activity
 // rows, so the request gets a fresh id instead.
 func requestIDMiddleware(adminKey func() string) func(http.Handler) http.Handler {
@@ -150,7 +152,7 @@ func requestIDHandler(next http.Handler, adminKey func() string) http.Handler {
 		providedID := r.Header.Get(reqcontext.RequestIDHeader)
 		// Validate first: an invalid or oversized value is replaced anyway
 		// and is never scanned.
-		if !reqcontext.IsValidRequestID(providedID) || credentialRequestID(providedID, adminKey) ||
+		if !reqcontext.IsValidRequestID(providedID) || credentialRequestID(providedID, adminKey, r) ||
 			carriesRequestCredential(providedID, r) {
 			providedID = ""
 		}
@@ -168,11 +170,16 @@ func requestIDHandler(next http.Handler, adminKey func() string) http.Handler {
 	})
 }
 
-func credentialRequestID(id string, adminKey func() string) bool {
+func credentialRequestID(id string, adminKey func() string, r *http.Request) bool {
 	if audit.LooksLikeCredential(id) {
 		return true
 	}
-	if adminKey == nil {
+	// The standalone admin-key check runs only on the socket, which needs no
+	// key and is authenticated by the OS. Over TCP it would run before
+	// authentication and let anyone test key guesses (an echoed id means a
+	// wrong guess); a TCP administrator presents the key on the request, so
+	// carriesRequestCredential replaces the id there.
+	if adminKey == nil || transport.GetConnectionSource(r.Context()) != transport.ConnectionSourceTray {
 		return false
 	}
 	return containsSecret(id, adminKey())

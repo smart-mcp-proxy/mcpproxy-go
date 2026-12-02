@@ -8,10 +8,11 @@ import (
 	"testing"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
-// A client that sends the admin API key, or a credential-shaped value, as
-// X-Request-Id gets a fresh id: the value would otherwise be echoed in the
+// A socket client (no key needed) that sends the admin API key, or any
+// client that sends a credential-shaped value, as X-Request-Id gets a fresh id: the value would otherwise be echoed in the
 // response, written to request-scoped logs and stored on activity rows.
 func TestRequestIDMiddleware_ReplacesCredentialValues(t *testing.T) {
 	adminKey := strings.Repeat("0123456789abcdef", 4)
@@ -29,6 +30,7 @@ func TestRequestIDMiddleware_ReplacesCredentialValues(t *testing.T) {
 			seen = reqcontext.GetRequestID(r.Context())
 		}))
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+		req = req.WithContext(transport.TagConnectionContext(req.Context(), transport.ConnectionSourceTray))
 		req.Header.Set(reqcontext.RequestIDHeader, sent)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -170,5 +172,31 @@ func TestRequestIDMiddleware_OversizedCredentialInputs(t *testing.T) {
 		if seen == "my-run-42" {
 			t.Errorf("%s over the budget: id kept, want a fresh id", name)
 		}
+	}
+}
+
+// Over TCP the admin key is checked only as a credential the request itself
+// presents: a standalone check would let an unauthenticated caller test key
+// guesses on /healthz by watching whether its id is echoed. An authenticated
+// administrator presents the key, so its id is still replaced.
+func TestRequestIDMiddleware_AdminKeyIsNoOracleOverTCP(t *testing.T) {
+	adminKey := strings.Repeat("0123456789abcdef", 4)
+	mw := requestIDMiddleware(func() string { return adminKey })
+	run := func(setup func(*http.Request)) string {
+		var seen string
+		h := mw(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			seen = reqcontext.GetRequestID(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Header.Set(reqcontext.RequestIDHeader, "trace-"+adminKey)
+		setup(req)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return seen
+	}
+	if got := run(func(*http.Request) {}); got != "trace-"+adminKey {
+		t.Errorf("unauthenticated TCP guess: id = %q, want it echoed unchanged (no oracle)", got)
+	}
+	if got := run(func(r *http.Request) { r.Header.Set("X-API-Key", adminKey) }); got == "trace-"+adminKey {
+		t.Error("TCP request presenting the admin key: id kept, want a fresh id")
 	}
 }
