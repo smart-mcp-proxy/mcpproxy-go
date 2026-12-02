@@ -326,7 +326,7 @@ Response:
 **HTTP request:** a row whose visible `transport_request_id` (the `X-Request-Id`
 of the REST request that wrote it) is non-empty and differs from `Request ID:`
 prints it as an `HTTP request:` line; `Request ID:` is the attempt id for a
-`call_tool_*` dispatch and the run id for a `code_execution` parent. Rows that store the
+`call_tool_*` dispatch and the run id for a `code_execution` parent whose script started (a `code_execution` refused before its script ran, for example with the feature disabled or no runtime available, gets an id of its own and has no sub-calls). Rows that store the
 `X-Request-Id` as their `Request ID:` print no second line, and a
 non-administrator does not see it on another token's rows. `--request-id` on
 `activity list` accepts either value.
