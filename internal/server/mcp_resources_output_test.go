@@ -136,7 +136,7 @@ func TestResourceActivityView_Bounded(t *testing.T) {
 	v := resourceActivityView(resourceResult(
 		mcp.TextResourceContents{URI: "x://a", Text: big},
 		mcp.TextResourceContents{URI: "x://b", Text: big},
-	), 5001).(map[string]any)
+	), 5001, auditResourceAddress).(map[string]any)
 	items := v["contents"].([]any)
 	first := items[0].(map[string]any)["text"].(string)
 	second := items[1].(map[string]any)["text"].(string)
