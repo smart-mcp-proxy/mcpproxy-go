@@ -754,7 +754,7 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 	}
 	finish := func(status, errMsg string, result *mcp.ReadResourceResult) {
 		act.Status, act.ErrorMessage = status, errMsg
-		act.DurationMs = time.Since(start).Milliseconds()
+		act.Duration = measuredSince(start)
 		if result != nil {
 			act.ContentBytes, act.ContentCount, act.MimeTypes = resourceContentStats(result.Contents)
 			act.Response = resourceActivityView(result, resourceActivityBudget(p.currentConfig()), audit)

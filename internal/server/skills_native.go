@@ -660,7 +660,7 @@ func (p *MCPProxyServer) answerNativeSkills(w http.ResponseWriter, r *http.Reque
 	}
 
 	a := p.nativeSkillsAnswer(ctx, ep, req, &act)
-	act.DurationMs = time.Since(start).Milliseconds()
+	act.Duration = measuredSince(start)
 	p.emitSkillAccess(ctx, act)
 	writeNativeAnswer(w, req.ID, mcp.IsModernProtocol(r.Header.Get(mcp.HeaderProtocolVersion)), a)
 }

@@ -25,7 +25,7 @@ func TestHandleResourceRead_PersistsActivityRecord(t *testing.T) {
 		SessionID:    "sess-r1",
 		RequestID:    "req-r1",
 		Status:       "success",
-		DurationMs:   7,
+		Duration:     MeasuredDuration(7 * time.Millisecond),
 		ContentBytes: 11,
 		ContentCount: 1,
 		MimeTypes:    []string{"text/markdown"},

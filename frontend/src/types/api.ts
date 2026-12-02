@@ -1206,6 +1206,8 @@ export interface ActivityRecord {
   status: ActivityStatus
   error_message?: string
   duration_ms?: number
+  /** Measured run time in microseconds; present only when the call was measured (0 allowed). */
+  duration_us?: number
   timestamp: string
   session_id?: string
   /** Spec 082: one client, one project, across reconnects. Absent on pre-082 records. */
