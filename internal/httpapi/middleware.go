@@ -2,12 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
@@ -127,9 +129,27 @@ func RESTEndpointHistogramMiddleware(getReg RegistryGetter) func(http.Handler) h
 // - Set in the response header (before calling next handler)
 // - Available for logging via GetRequestID(ctx)
 func RequestIDMiddleware(next http.Handler) http.Handler {
+	return requestIDMiddleware(nil)(next)
+}
+
+// requestIDMiddleware is RequestIDMiddleware that also refuses a provided id
+// equal to the admin API key (adminKey, read per request; nil = none) or
+// shaped like a credential the audit log masks: such a value would be echoed
+// in the response, written to request-scoped logs and stored on activity
+// rows, so the request gets a fresh id instead.
+func requestIDMiddleware(adminKey func() string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return requestIDHandler(next, adminKey)
+	}
+}
+
+func requestIDHandler(next http.Handler, adminKey func() string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Get or generate request ID
 		providedID := r.Header.Get(reqcontext.RequestIDHeader)
+		if providedID != "" && credentialRequestID(providedID, adminKey) {
+			providedID = ""
+		}
 		requestID := reqcontext.GetOrGenerateRequestID(providedID)
 
 		// Set response header BEFORE calling next handler
@@ -142,6 +162,17 @@ func RequestIDMiddleware(next http.Handler) http.Handler {
 		// Call next handler with updated context
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func credentialRequestID(id string, adminKey func() string) bool {
+	if audit.LooksLikeCredential(id) {
+		return true
+	}
+	if adminKey == nil {
+		return false
+	}
+	key := adminKey()
+	return key != "" && subtle.ConstantTimeCompare([]byte(id), []byte(key)) == 1
 }
 
 // RequestIDLoggerMiddleware creates a logger with the request ID field and adds it to context.

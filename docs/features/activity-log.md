@@ -165,7 +165,8 @@ server outside the caller's profile carries `profile_server_scope`. The
 refusal text the script sees is unchanged, and a legacy token refused only by
 its own server list carries no `block_reason`).
 Filter with `parent_id=<parent request_id>` to list a script's sub-calls, or
-`request_id=<child's parent_id>` to find the parent — the Web UI drawer, the
+`request_id=<child's parent_id>` to find the parent (administrators only: the
+parent row has no server, so a scoped token's list never includes it) — the Web UI drawer, the
 macOS Activity window, and `mcpproxy activity list --parent-id` all expose the
 same navigation (see the "Drill into a code_execution" workflow in the CLI
 activity commands reference).

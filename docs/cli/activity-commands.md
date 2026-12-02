@@ -532,12 +532,12 @@ mcpproxy activity export --parent-id a1b2c3d4-e5f6-7890-abcd-ef1234567890 --outp
 
 ### Output (CSV)
 
-The server's CSV export has the full column list `id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,transport_request_id`; the sample below is abbreviated.
+The server's CSV export has the full column list `id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,transport_request_id`; the sample below shows the first nine columns.
 
 ```csv
-id,type,source,server_name,tool_name,status,duration_ms,timestamp,error_message
-01JFXYZ123ABC,tool_call,mcp,github,create_issue,success,245,2025-01-15T10:30:00Z,
-01JFXYZ123ABD,tool_call,cli,filesystem,read_file,error,125,2025-01-15T10:30:01Z,permission denied
+id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp
+01JFXYZ123ABC,tool_call,mcp,github,create_issue,success,,245,2025-01-15T10:30:00Z
+01JFXYZ123ABD,tool_call,cli,filesystem,read_file,error,permission denied,125,2025-01-15T10:30:01Z
 ```
 
 ### Exit Codes
@@ -809,7 +809,10 @@ its own `request_id`, plus a `parent_id` pointing at the `request_id` of the
 `code_execution` record that spawned it. That link is what makes a sandboxed run
 auditable instead of a single opaque row. A sub-call refused at admission (a
 queue shed or a per-token rate limit) is recorded without `parent_id`, so
-`--parent-id` does not list it.
+`--parent-id` does not list it. The walkthrough below starts from the parent
+row, which has no server, so it needs an administrator: a scoped token never
+lists it, but can start from a linked sub-call it sees and list its visible
+siblings with `--parent-id <that sub-call's parent_id>`.
 
 ```bash
 # 1. Spot the code_execution in the list (type internal_tool_call, tool code_execution)
@@ -821,8 +824,7 @@ mcpproxy activity show <id-from-step-1>
 # 3. List the linked sub-calls it made, using the parent's request_id
 mcpproxy activity list --parent-id <request-id-from-step-2>
 
-# 4. From a linked sub-call, walk back up to the parent (administrators: the
-#    parent row has no server, so a scoped token's list does not include it)
+# 4. From a linked sub-call, walk back up to the parent
 mcpproxy activity show <child-id>                       # prints "Parent ID: ..."
 mcpproxy activity list --request-id <parent-id-from-step-4>
 ```
