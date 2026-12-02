@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 )
 
 // Issue #1148, round 6. The WRITE half of the rule set lives here, next to the
@@ -139,7 +142,9 @@ func UnmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
 		return nil
 	}
 	if stored != nil {
+		sentSecret := incoming.ClientSecret
 		incoming.ClientSecret = UnmaskLiveField("client_secret", incoming.ClientSecret, stored.ClientSecret)
+		restoredSecret := incoming.ClientSecret != sentSecret
 		incoming.ClientID = UnmaskLiveField("client_id", incoming.ClientID, stored.ClientID)
 		incoming.RedirectURI = UnmaskLiveField("redirect_uri", incoming.RedirectURI, stored.RedirectURI)
 		incoming.CallbackBaseURL = UnmaskLiveField("callback_base_url", incoming.CallbackBaseURL, stored.CallbackBaseURL)
@@ -147,7 +152,21 @@ func UnmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
 		incoming.TokenEndpoint = UnmaskLiveField("token_endpoint", incoming.TokenEndpoint, stored.TokenEndpoint)
 		incoming.RegistrationEndpoint = UnmaskLiveField("registration_endpoint", incoming.RegistrationEndpoint, stored.RegistrationEndpoint)
 		incoming.AuthServerMetadataURL = UnmaskLiveField("auth_server_metadata_url", incoming.AuthServerMetadataURL, stored.AuthServerMetadataURL)
+		sentParams := incoming.ExtraParams
 		incoming.ExtraParams = unmaskLiveMapValues(incoming.ExtraParams, stored.ExtraParams, LiveRedaction.Leaf)
+		// The UnmaskURL authority rule: a stored secret never follows the
+		// block to a host the caller chose. Extra parameters count too: the
+		// transport sends them with the token request.
+		restored, label := "", ""
+		if restoredSecret {
+			restored, label = "oauth.client_secret is the masked stored secret", "the client secret"
+		} else if k, ok := restoredMapKey(sentParams, incoming.ExtraParams); ok {
+			restored, label = "oauth.extra_params."+k+" is the masked stored value", "extra parameter "+k
+		}
+		if field := movedOAuthEndpoint(incoming, stored); restored != "" && field != "" {
+			return fmt.Errorf("%s, but oauth.%s now points to a different origin: "+
+				"the stored secret is never sent to a new host, so type %s again", restored, field, label)
+		}
 	}
 	if path, ok := FindMaskMarker("oauth", NormalizeForRedaction(incoming)); ok {
 		return fmt.Errorf("oauth%s is a redaction placeholder, not a value: "+
@@ -156,6 +175,119 @@ func UnmaskLiveOAuth(incoming, stored *config.OAuthConfig) error {
 			strings.TrimPrefix(path, "oauth"))
 	}
 	return nil
+}
+
+// movedOAuthEndpoint returns the name of the first endpoint override whose
+// origin (scheme and host:port) differs between the two blocks, counting an
+// added or removed override as a change, or "" when none moved.
+func movedOAuthEndpoint(a, b *config.OAuthConfig) string {
+	pairs := []struct{ name, a, b string }{
+		{"authorization_endpoint", a.AuthorizationEndpoint, b.AuthorizationEndpoint},
+		{"token_endpoint", a.TokenEndpoint, b.TokenEndpoint},
+		{"registration_endpoint", a.RegistrationEndpoint, b.RegistrationEndpoint},
+		{"auth_server_metadata_url", a.AuthServerMetadataURL, b.AuthServerMetadataURL},
+	}
+	for _, p := range pairs {
+		if urlOrigin(p.a) != urlOrigin(p.b) {
+			return p.name
+		}
+	}
+	return ""
+}
+
+// restoredMapKey returns the first key (sorted) whose value the revert
+// changed to a non-empty stored value, and whether there is one. An empty
+// key is a key like any other; an empty stored value carries no credential.
+func restoredMapKey(sent, restored map[string]string) (string, bool) {
+	var keys []string
+	for k, v := range restored {
+		if v != "" && sent[k] != v {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return "", false
+	}
+	sort.Strings(keys)
+	return keys[0], true
+}
+
+// urlOrigin is scheme://host:port with ASCII-only lowercasing (Unicode case
+// folding would equate hosts IDNA resolves differently, such as U+0130 and
+// "i") and the scheme's default port made explicit.
+func urlOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	scheme := asciiLower(u.Scheme)
+	port := u.Port()
+	if port == "" {
+		switch scheme {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	return scheme + "://" + asciiLower(u.Hostname()) + ":" + port
+}
+
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// CheckOAuthWriteKeys refuses an oauth block (a JSON object) that names a
+// key config.OAuthConfig does not have. The block replaces the stored one,
+// so a misspelled key would otherwise save an empty block and sign the
+// server out. It also refuses "autodiscovery": true, the marker of OAuth
+// found at runtime, which has no block to save.
+func CheckOAuthWriteKeys(raw json.RawMessage) error {
+	var block map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &block); err != nil || block == nil {
+		return nil // not an object: the typed decode reports it
+	}
+	// The keys a read returns (contracts.OAuthConfig) are the stored ones
+	// plus read-only state, which a write accepts and ignores so a block
+	// read and sent back as it is still saves.
+	known := jsonKeys(reflect.TypeOf(contracts.OAuthConfig{}))
+	for k := range jsonKeys(reflect.TypeOf(config.OAuthConfig{})) {
+		known[k] = true
+	}
+	var unknown []string
+	for k, v := range block {
+		switch {
+		case k == "autodiscovery":
+			if string(bytes.TrimSpace(v)) == "true" {
+				return errors.New("oauth.autodiscovery is true: this server's OAuth was found at runtime and has no settings to save. " +
+					"Send the settings to store without autodiscovery, or omit oauth to leave it unchanged")
+			}
+		case known[k]:
+		default:
+			unknown = append(unknown, "oauth."+k)
+		}
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return fmt.Errorf("unknown OAuth setting %s: nothing was saved (check the spelling)", strings.Join(unknown, ", "))
+	}
+	return nil
+}
+
+func jsonKeys(t reflect.Type) map[string]bool {
+	keys := make(map[string]bool, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+			keys[name] = true
+		}
+	}
+	return keys
 }
 
 // ClearRestoredOAuthValues returns a copy of restored (sent after
