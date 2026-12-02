@@ -302,11 +302,23 @@ func TestStdioTrayEndpointSchemeCaseInsensitive(t *testing.T) {
 }
 
 func TestListenURLRejectsOddPorts(t *testing.T) {
-	for _, l := range []string{"127.0.0.1:8080@127.0.0.1", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:99999", "127.0.0.1:+80", "127.0.0.1:080"} {
+	for _, l := range []string{"127.0.0.1:8080@127.0.0.1", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:99999", "127.0.0.1:+80", "127.0.0.1:0x50"} {
 		_, ok := listenURL(l, false)
 		assert.False(t, ok, l)
 	}
 	u, ok := listenURL("127.0.0.1:8080", false)
 	assert.True(t, ok)
 	assert.Equal(t, "http://127.0.0.1:8080", u)
+	// A zero-padded port is the decimal port the core listens on.
+	u, ok = listenURL("127.0.0.1:08080", false)
+	assert.True(t, ok)
+	assert.Equal(t, "http://127.0.0.1:8080", u)
+}
+
+func TestConfigFlagPathNotLexicallyCleaned(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX paths")
+	}
+	assert.Equal(t, "/cwd/link/../mcp_config.json", rawAgainst("link/../mcp_config.json", "/cwd"))
+	assert.Equal(t, "/tmp/link/../mcp_config.json", rawAgainst("/tmp/link/../mcp_config.json", "/cwd"))
 }

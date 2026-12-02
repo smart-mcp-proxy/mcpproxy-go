@@ -298,6 +298,11 @@ func executeRoot(root *cobra.Command, stderr io.Writer) int {
 		defaultUsage := root.UsageFunc()
 		root.SetUsageFunc(func(c *cobra.Command) error {
 			if c == root {
+				// Help asked of the root (where "stdio" was a flag value)
+				// keeps its listing; only an error's usage is withheld.
+				if h, _ := c.Flags().GetBool("help"); h {
+					return defaultUsage(c)
+				}
 				return nil
 			}
 			return defaultUsage(c)

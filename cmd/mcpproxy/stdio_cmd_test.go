@@ -303,3 +303,14 @@ func TestStdioInvalidLogLevelRefused(t *testing.T) {
 	assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", sinkOut)
 	assert.NotContains(t, sinkOut, "mcp_cli_")
 }
+
+func TestRootHelpWithStdioFlagValueKeepsListing(t *testing.T) {
+	root := newRootCmd()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"--config", "stdio", "--help"})
+	var stderr bytes.Buffer
+	code := executeRoot(root, &stderr)
+	assert.Equal(t, ExitCodeSuccess, code)
+	assert.Contains(t, out.String(), "Flags:")
+}

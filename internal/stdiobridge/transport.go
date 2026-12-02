@@ -85,7 +85,12 @@ type exchange struct {
 	fenced  bool
 	// gate, when set, is checked right before the first byte: false fences
 	// the exchange (its generation ended, or the frame is no longer live).
+	// When lock is set the gate runs with it held and the first byte is
+	// committed before it is released, so a retirement or generation change
+	// (made under the same lock) either fences the exchange or comes after
+	// the commitment.
 	gate func() bool
+	lock sync.Locker
 	// cancel, when set (under the bridge lock), aborts the exchange: the
 	// cutover uses it for a written request that has no answer yet.
 	cancel context.CancelFunc
@@ -131,21 +136,34 @@ type trackedConn struct {
 
 func (c *trackedConn) Write(p []byte) (int, error) {
 	if ex := c.ex; ex != nil {
-		// The gate takes the bridge lock, so it runs before ex.mu (the
-		// bridge takes ex.mu while holding its own lock when it fences).
-		if ex.gate != nil && !ex.possiblyWritten() && !ex.gate() {
-			ex.fenceIfUnwritten()
+		if err := ex.commit(c); err != nil {
+			return 0, err
 		}
-		ex.mu.Lock()
-		if ex.fenced || (ex.conn != nil && ex.conn != c) {
-			ex.mu.Unlock()
-			return 0, errFenced
-		}
-		ex.conn = c
-		ex.written = true
-		ex.mu.Unlock()
 	}
 	return c.Conn.Write(p)
+}
+
+// commit runs the gate (under its lock, which comes before ex.mu: the
+// bridge takes ex.mu while holding its own lock when it fences) and marks
+// the exchange written on c, all before the lock is released.
+func (ex *exchange) commit(c net.Conn) error {
+	if ex.gate != nil && !ex.possiblyWritten() {
+		if ex.lock != nil {
+			ex.lock.Lock()
+			defer ex.lock.Unlock()
+		}
+		if !ex.gate() {
+			ex.fenceIfUnwritten()
+		}
+	}
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	if ex.fenced || (ex.conn != nil && ex.conn != c) {
+		return errFenced
+	}
+	ex.conn = c
+	ex.written = true
+	return nil
 }
 
 // target is a candidate with its HTTP client.
@@ -314,8 +332,7 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("core not ready (HTTP %d)", resp.StatusCode)
 	}
-	ids := resp.Header.Values(headerInstance)
-	if len(ids) > 1 || len(resp.Header.Get(headerSession)) > maxSessionID {
+	if !sessionHeadersBounded(resp.Header) {
 		return fmt.Errorf("malformed /ready answer")
 	}
 	id := resp.Header.Get(headerInstance)
@@ -406,10 +423,28 @@ func (t *target) ready(ctx context.Context, userAgent string) bool {
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, readyBodyLimit))
 	_ = resp.Body.Close()
-	ids := resp.Header.Values(headerInstance)
-	return resp.StatusCode == http.StatusOK && len(ids) <= 1 &&
-		len(resp.Header.Get(headerInstance)) <= maxInstanceID &&
-		len(resp.Header.Get(headerSession)) <= maxSessionID
+	return resp.StatusCode == http.StatusOK && sessionHeadersBounded(resp.Header)
+}
+
+// sessionHeadersBounded reports whether the session and instance headers
+// each have at most one value within FR-014's bounds (every value is
+// checked, not only the first).
+func sessionHeadersBounded(h http.Header) bool {
+	for _, c := range []struct {
+		name  string
+		limit int
+	}{{headerSession, maxSessionID}, {headerInstance, maxInstanceID}} {
+		vs := h.Values(c.name)
+		if len(vs) > 1 {
+			return false
+		}
+		for _, v := range vs {
+			if len(v) > c.limit {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // readRefusalBody reads a non-2xx body through a 64 KiB bound within 5 s of
@@ -449,6 +484,12 @@ func readRefusalBody(resp *http.Response) ([]byte, bool) {
 	case <-time.After(refusalBodyLimit):
 		// Cut at the deadline: the part read so far is the text, the
 		// status alone classifies the answer. The reader is not waited for.
+		// Bytes the reader appends from now on are not used.
+		mu.Lock()
+		text := append([]byte(nil), buf...)
+		mu.Unlock()
+		_ = resp.Body.Close()
+		return text, false
 	}
 	_ = resp.Body.Close()
 	mu.Lock()

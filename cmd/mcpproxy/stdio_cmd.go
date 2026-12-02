@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
 	"os"
 	"os/signal"
@@ -171,6 +172,10 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	defer cancel()
 	stopSignals := installStdioSignals(cancel)
 	defer stopSignals()
+	// The standard logger writes to stderr directly (net/http logs bytes an
+	// idle connection received, verbatim): every stderr line goes through
+	// the bounded, redacting sink instead (FR-005, FR-015).
+	log.SetOutput(io.Discard)
 
 	for _, name := range stdioRefusedRootFlags {
 		if fl := cmd.Flags().Lookup(name); fl != nil && fl.Changed {
@@ -558,6 +563,7 @@ func (s *stdioSink) run() {
 			continue
 		}
 		line := s.lines[0]
+		s.lines[0] = "" // the consumed slot keeps nothing alive
 		s.lines = s.lines[1:]
 		s.size -= len(line) + 1
 		s.mu.Unlock()

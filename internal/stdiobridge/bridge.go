@@ -253,6 +253,8 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 		select {
 		case <-b.w.failed: // a write during the drain failed
 			cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
+		case <-b.w.exhausted: // or the error reserve ran out
+			cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
 		default:
 		}
 	}
@@ -443,10 +445,27 @@ func (b *Bridge) handleLine(line []byte) {
 // looksLikeInitialize reports whether an invalid frame names the initialize
 // method (lenient decode; used only to end the bridge).
 func looksLikeInitialize(line []byte) bool {
-	var probe struct {
-		Method string `json:"method"`
+	// Every top-level "method" member counts, not only the last one: a
+	// frame refused for a duplicate member still names initialize.
+	dec := json.NewDecoder(bytes.NewReader(line))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false
 	}
-	return json.Unmarshal(line, &probe) == nil && probe.Method == "initialize"
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return false
+		}
+		var method string
+		if key == "method" && json.Unmarshal(v, &method) == nil && method == "initialize" {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *Bridge) idHasCredential(id []byte) bool {
@@ -624,7 +643,7 @@ func (b *Bridge) dispatcher() {
 		p.sent = true
 		p.gen = b.gen
 		gen := b.gen
-		p.ex = &exchange{gate: b.genGate(gen)}
+		p.ex = b.genExchange(gen, nil)
 		p.wrote = make(chan struct{})
 		b.mu.Unlock()
 		go func() {
@@ -636,12 +655,23 @@ func (b *Bridge) dispatcher() {
 
 // genGate returns a check, run right before an exchange's first byte, that
 // its generation is still current and nothing stopped the bridge.
+// genGate returns the gate of an exchange of generation gen; it runs with
+// b.mu held (exchange.lock).
 func (b *Bridge) genGate(gen uint64) func() bool {
 	return func() bool {
-		b.mu.Lock()
-		defer b.mu.Unlock()
 		return b.gen == gen && !b.lost && !b.stopping() // FR-015: nothing new after shutdown starts
 	}
+}
+
+// genExchange is an exchange of generation gen whose gate (and live, when
+// set; also run with b.mu held) is checked atomically with its first byte.
+func (b *Bridge) genExchange(gen uint64, live func() bool) *exchange {
+	g := b.genGate(gen)
+	gate := g
+	if live != nil {
+		gate = func() bool { return g() && live() }
+	}
+	return &exchange{gate: gate, lock: &b.mu}
 }
 
 func (b *Bridge) finish(p *pending) bool {
@@ -716,9 +746,7 @@ func (b *Bridge) clientCancel(m *message) {
 		case <-b.stopSend:
 			return
 		}
-		b.postControl(gen, m.raw, func() bool {
-			b.mu.Lock()
-			defer b.mu.Unlock()
+		b.postControl(gen, m.raw, func() bool { // run with b.mu held
 			return !p.done && b.gen == gen
 		}, nil, nil)
 	}()
@@ -767,10 +795,9 @@ func (b *Bridge) clientResponse(m *message) {
 	b.postControl(sr.gen, body, b.mappingLive(sr), &sr.serial, func() { b.retire(sr) })
 }
 
+// mappingLive reports whether sr is still mapped; it runs with b.mu held.
 func (b *Bridge) mappingLive(sr *srvReq) func() bool {
 	return func() bool {
-		b.mu.Lock()
-		defer b.mu.Unlock()
 		return !sr.retired && b.gen == sr.gen
 	}
 }
@@ -886,14 +913,16 @@ func (b *Bridge) postControl(gen uint64, body []byte, live func() bool, q *seria
 		if b.stopping() {
 			return
 		}
-		gate := b.genGate(gen)
-		check := func() bool { return gate() && (live == nil || live()) }
-		if !check() {
+		ex := b.genExchange(gen, live)
+		b.mu.Lock()
+		ok := ex.gate()
+		b.mu.Unlock()
+		if !ok {
 			return
 		}
-		// The liveness of the mapping or request is checked again right
-		// before the first byte is written.
-		res := b.exchange(gen, body, "", false, &pending{ex: &exchange{gate: check}})
+		// The liveness of the mapping or request is checked again, with
+		// b.mu held, as the first byte is committed.
+		res := b.exchange(gen, body, "", false, &pending{ex: ex})
 		if res.gone {
 			b.sessionLost(true)
 		}
@@ -1123,7 +1152,7 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 		}
 	}
 	status := resp.StatusCode
-	if len(resp.Header.Get(headerSession)) > maxSessionID || len(resp.Header.Get(headerInstance)) > maxInstanceID {
+	if !sessionHeadersBounded(resp.Header) {
 		// Headers over FR-014's bounds make a later answer uncertain.
 		_ = resp.Body.Close()
 		return exchangeResult{kind: resUncertain, status: status}
@@ -1135,7 +1164,7 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 			return exchangeResult{kind: resAccepted, status: status}
 		}
 		if isEventStream(resp.Header.Get("Content-Type")) {
-			return b.readPostStream(resp.Body, gen, matchKey)
+			return b.readPostStream(resp.Body, gen, matchKey, b.reqCtx.Done())
 		}
 		return b.readJSONAnswer(resp.Body, matchKey, status)
 	}
@@ -1175,7 +1204,9 @@ func (b *Bridge) readJSONAnswer(body io.Reader, matchKey string, status int) exc
 
 // readPostStream relays server messages from a POST response stream until
 // the response matching the request (FR-009a).
-func (b *Bridge) readPostStream(body io.Reader, gen uint64, matchKey string) exchangeResult {
+// stop ends a wait for stdout room (the initialize exchange passes its own
+// deadline, so a slow stdout cannot hold the handshake past it).
+func (b *Bridge) readPostStream(body io.Reader, gen uint64, matchKey string, stop <-chan struct{}) exchangeResult {
 	sr := newSSEReader(body)
 	for {
 		data, err := sr.next()
@@ -1194,16 +1225,16 @@ func (b *Bridge) readPostStream(body io.Reader, gen uint64, matchKey string) exc
 			}
 			b.log.Debug("dropping a response with another id on a POST stream")
 		case kindRequest:
-			b.serverRequest(m, gen)
+			b.serverRequest(m, gen, stop)
 		case kindNotification:
-			b.serverNotification(m, gen)
+			b.serverNotification(m, gen, stop)
 		}
 	}
 }
 
 // serverRequest writes a core→client request under a bridge-unique id and
 // progress token (FR-001, FR-009).
-func (b *Bridge) serverRequest(m *message, gen uint64) {
+func (b *Bridge) serverRequest(m *message, gen uint64, stop <-chan struct{}) {
 	if b.idHasCredential(m.id) {
 		b.o.Diag(msgWithheldLine)
 		return // dropped unanswered (FR-005)
@@ -1266,7 +1297,7 @@ func (b *Bridge) serverRequest(m *message, gen uint64) {
 		b.srvTokens[sr.token] = sr
 	}
 	b.mu.Unlock()
-	b.w.enqueue(outFrame{data: out, gen: gen, live: func() bool {
+	if !b.w.enqueue(outFrame{data: out, gen: gen, live: func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if sr.retired {
@@ -1274,12 +1305,14 @@ func (b *Bridge) serverRequest(m *message, gen uint64) {
 		}
 		sr.started = true
 		return true
-	}}, b.reqCtx.Done())
+	}}, stop) {
+		b.retire(sr) // never queued: the client will not see it
+	}
 }
 
 // serverNotification writes a core notification; a core cancellation of a
 // server request is written with its bridge id (FR-001).
-func (b *Bridge) serverNotification(m *message, gen uint64) {
+func (b *Bridge) serverNotification(m *message, gen uint64, stop <-chan struct{}) {
 	if b.currentGen() != gen {
 		return
 	}
@@ -1309,7 +1342,7 @@ func (b *Bridge) serverNotification(m *message, gen uint64) {
 		b.o.Diag(msgWithheldLine)
 		return
 	}
-	b.w.enqueue(outFrame{data: out, gen: gen}, b.reqCtx.Done())
+	b.w.enqueue(outFrame{data: out, gen: gen}, stop)
 }
 
 // sessionLost ends the current generation. Recovery (re-open and replay,
@@ -1485,7 +1518,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	instance := resp.Header.Get(headerInstance)
 	sid := resp.Header.Get(headerSession)
 	cred := b.o.Credential
-	if len(sid) > maxSessionID || len(instance) > maxInstanceID ||
+	if !sessionHeadersBounded(resp.Header) ||
 		(cred != "" && (strings.Contains(sid, cred) || strings.Contains(instance, cred))) {
 		b.failInitialize(p, codeInternal, refusalMessage(resp.StatusCode, msgRefusalWithheld), nil)
 		return true
@@ -1508,7 +1541,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	var res exchangeResult
 	switch {
 	case status >= 200 && status < 300 && isEventStream(resp.Header.Get("Content-Type")):
-		res = b.readPostStream(resp.Body, gen, p.msg.idKey)
+		res = b.readPostStream(resp.Body, gen, p.msg.idKey, ctx.Done())
 	case status >= 200 && status < 300:
 		res = b.readJSONAnswer(resp.Body, p.msg.idKey, status)
 	default:
@@ -1691,7 +1724,7 @@ func (b *Bridge) timedExchange(gen uint64, body []byte, timeout time.Duration) e
 			done <- exchangeResult{kind: resUndelivered}
 			return
 		}
-		ex := &exchange{gate: b.genGate(gen)}
+		ex := b.genExchange(gen, nil)
 		req, err := t.newRequest(withExchange(ctx, ex), http.MethodPost, body, sh, b.userAgent)
 		if err != nil {
 			done <- exchangeResult{kind: resUndelivered}
@@ -1721,7 +1754,7 @@ func (b *Bridge) getStream(gen uint64, opened func()) {
 		b.mu.Lock()
 		t, sh, trusted := b.target, b.sess, b.trusted
 		b.mu.Unlock()
-		ex := &exchange{gate: b.genGate(gen)}
+		ex := b.genExchange(gen, nil)
 		// A GET that sends no headers within the handshake timeout is closed
 		// and handled as a dropped stream (FR-009a).
 		ctx, cancel := context.WithCancel(b.reqCtx)
@@ -1768,7 +1801,7 @@ func (b *Bridge) handleGETAnswer(resp *http.Response, gen uint64, sh sessionHead
 		b.sessionLost(true)
 		return true
 	}
-	if len(resp.Header.Get(headerSession)) > maxSessionID || len(resp.Header.Get(headerInstance)) > maxInstanceID {
+	if !sessionHeadersBounded(resp.Header) {
 		// Headers over FR-014's bounds: nothing of this stream is used.
 		opened()
 		b.log.Warn("standalone server stream answer exceeded the header bounds; continuing without it")
@@ -1794,9 +1827,9 @@ func (b *Bridge) handleGETAnswer(resp *http.Response, gen uint64, sh sessionHead
 			}
 			switch m.kind {
 			case kindRequest:
-				b.serverRequest(m, gen)
+				b.serverRequest(m, gen, b.reqCtx.Done())
 			case kindNotification:
-				b.serverNotification(m, gen)
+				b.serverNotification(m, gen, b.reqCtx.Done())
 			}
 		}
 	case status == http.StatusMethodNotAllowed:

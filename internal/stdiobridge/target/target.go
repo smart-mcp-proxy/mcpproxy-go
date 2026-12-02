@@ -249,7 +249,9 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 		dataDir = absAgainst(expandHome(in.DataDir, in.Home), in.Cwd)
 	}
 	if in.ConfigFlag {
-		p := absAgainst(expandHome(in.ConfigPath, in.Home), in.Cwd)
+		// Not cleaned: the OS resolves ".." after symlinks, as serve's own
+		// read of the path does.
+		p := rawAgainst(expandHome(in.ConfigPath, in.Home), in.Cwd)
 		return p, dataDir, true, nil
 	}
 	if dataDir != "" {
@@ -349,6 +351,14 @@ func absAgainst(p, cwd string) string {
 	return filepath.Join(cwd, p)
 }
 
+// rawAgainst makes p absolute without lexical cleaning.
+func rawAgainst(p, cwd string) string {
+	if filepath.IsAbs(p) || cwd == "" {
+		return p
+	}
+	return strings.TrimRight(cwd, string(filepath.Separator)) + string(filepath.Separator) + p
+}
+
 // validateIPC accepts only the platform's IPC form (FR-003).
 func validateIPC(ep, goos string) error {
 	if goos == "windows" {
@@ -373,9 +383,11 @@ func listenURL(listen string, tlsEnabled bool) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	if n, perr := strconv.Atoi(port); perr != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
-		return "", false // only a plain decimal port can become part of the URL
+	n, perr := strconv.ParseUint(port, 10, 16)
+	if perr != nil || n < 1 {
+		return "", false // only a decimal port can become part of the URL
 	}
+	port = strconv.FormatUint(n, 10) // "08080" listens on 8080
 	switch host {
 	case "", "0.0.0.0", "::":
 		host = "127.0.0.1"
