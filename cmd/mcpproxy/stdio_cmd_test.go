@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -348,4 +350,44 @@ func TestBeforeStopReturnsOnCancel(t *testing.T) {
 	_, stopped, err := beforeStop(ctx, func() (string, error) { <-block; return "", nil })
 	assert.True(t, stopped)
 	assert.NoError(t, err)
+}
+
+func TestStdioSwallowedFlagValueRefusedWhenRepeated(t *testing.T) {
+	oldConfig := configFile
+	t.Cleanup(func() { configFile = oldConfig })
+	const secret = "mcp_cli_swallowed0123456789"
+	code, sinkOut, _ := runStdioRoot(t, "stdio", "--config", "--key="+secret, "--config", filepath.Join(t.TempDir(), "c.json"))
+	assert.Equal(t, ExitCodeConfigError, code)
+	assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", sinkOut)
+}
+
+func TestStdioEnvCredentialNotTrimmed(t *testing.T) {
+	env := func(string) (string, bool) { return " mcp_cli_0123456789abcdef0123 ", true }
+	_, err := resolveStdioCredential("", false, "", false, env)
+	require.Error(t, err)
+}
+
+func TestStdioKeyFileTildeWithoutHomeRefused(t *testing.T) {
+	t.Setenv("HOME", "")
+	if runtime.GOOS == "windows" {
+		t.Skip("HOME is not the home source on Windows")
+	}
+	_, err := resolveStdioCredential("", false, "~/bridge.key", true, func(string) (string, bool) { return "", false })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "home directory is unknown")
+}
+
+func TestStdioSinkFinalLineSurvivesFullQueue(t *testing.T) {
+	pr, pw := io.Pipe()
+	s := &stdioSink{out: pw, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	// The writer is not started: the queue fills as with a paused stderr.
+	for i := 0; i < stdioSinkLimit/100+10; i++ {
+		s.Line(strings.Repeat("x", 99))
+	}
+	s.final("Error: the reason")
+	s.mu.Lock()
+	last := s.lines[len(s.lines)-1]
+	s.mu.Unlock()
+	assert.Equal(t, "Error: the reason", last)
+	_ = pr.Close()
 }

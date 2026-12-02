@@ -303,6 +303,9 @@ func exchangeFrom(ctx context.Context) *exchange {
 	return ex
 }
 
+// readyFramingAllowance is room for a chunked /ready body's framing.
+const readyFramingAllowance = 1 << 10
+
 // readyOnConn sends a credential-free GET /ready on conn and requires a 200
 // carrying the instance id (equal to want when want is set), with a body of
 // at most 4 KiB read within 2 s (FR-003).
@@ -316,14 +319,27 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 	if _, err := io.WriteString(conn, req); err != nil {
 		return err
 	}
-	lr := &limitedConnReader{r: conn, n: maxHeaderBytes + readyBodyLimit}
+	// The connection budget is the header bound plus the body bound plus an
+	// allowance for chunk framing; each bound is then checked on its own.
+	const budget = maxHeaderBytes + readyBodyLimit + readyFramingAllowance
+	lr := &limitedConnReader{r: conn, n: budget}
 	br := bufio.NewReaderSize(lr, 4096)
-	resp, err := http.ReadResponse(br, nil)
-	if err != nil {
-		return err
+	var resp *http.Response
+	for i := 0; ; i++ {
+		r, err := http.ReadResponse(br, nil)
+		if err != nil {
+			return err
+		}
+		// An informational answer (e.g. 103 Early Hints) precedes the
+		// final one; its bytes count against the header bound.
+		if r.StatusCode >= 100 && r.StatusCode < 200 && r.StatusCode != http.StatusSwitchingProtocols && i < 4 {
+			continue
+		}
+		resp = r
+		break
 	}
 	// The header bound is separate from the body bound (FR-014).
-	headerBytes := (maxHeaderBytes + readyBodyLimit - lr.n) - br.Buffered()
+	headerBytes := (budget - lr.n) - br.Buffered()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, readyBodyLimit+1))
 	_ = resp.Body.Close()
 	if headerBytes > maxHeaderBytes || err != nil || len(body) > readyBodyLimit || br.Buffered() != 0 || resp.Close {

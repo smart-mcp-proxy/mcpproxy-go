@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -120,7 +121,7 @@ func stdioNoArgs(_ *cobra.Command, args []string) error {
 // stdioFail writes the final line through the sink and returns the silent
 // exit error.
 func stdioFail(sink *stdioSink, e stdiobridge.ExitError) error {
-	sink.Line("Error: " + e.Line)
+	sink.final("Error: " + e.Line)
 	sink.Close(time.Second)
 	return &silentExitError{code: e.Code}
 }
@@ -192,13 +193,8 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	// previous flag's missing value (e.g. "--config --key=…"): refused with
 	// the fixed line, so the swallowed text (maybe the credential) is never
 	// echoed as a path or name.
-	swallowed := false
-	cmd.Flags().Visit(func(fl *pflag.Flag) {
-		if fl.Value.Type() != "bool" && strings.HasPrefix(fl.Value.String(), "-") && !numericFlag(fl.Value.Type()) {
-			swallowed = true
-		}
-	})
-	if swallowed {
+	// Every value given counts, not only the last of a repeated flag.
+	if stdioFlagSwallowed.Load() {
 		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	}
 	if f.wait < 0 {
@@ -342,11 +338,15 @@ func resolveStdioCredential(key string, keySet bool, keyFile string, keyFileSet 
 		cred = key
 	case keyFileSet:
 		p := keyFile
-		if home, err := os.UserHomeDir(); err == nil {
-			switch {
-			case p == "~":
+		if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+			home, err := os.UserHomeDir()
+			if err != nil || home == "" {
+				// Never fall back to a literal "~" under the working directory.
+				return "", errors.New("mcpproxy stdio: --key-file starts with ~ but the home directory is unknown")
+			}
+			if p == "~" {
 				p = home
-			case strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`):
+			} else {
 				// Not cleaned: ".." is resolved by the OS after symlinks.
 				p = strings.TrimRight(home, `/\`) + string(filepath.Separator) + p[2:]
 			}
@@ -361,7 +361,7 @@ func resolveStdioCredential(key string, keySet bool, keyFile string, keyFileSet 
 		if !ok {
 			return "", nil
 		}
-		cred = strings.TrimSpace(v)
+		cred = v // only a key file is trimmed (FR-004)
 	}
 	if cred == "" {
 		return "", credentialRejection(cred, "mcpproxy stdio: the credential is empty")
@@ -478,6 +478,43 @@ func checkStdioTargetCredential(tg *target.Target, cred, userAgent string) error
 
 // installStdioSignals cancels the bridge on the first SIGINT/SIGTERM and
 // exits at once on the second (FR-015).
+// stdioFlagSwallowed records that a text flag of the stdio command (its
+// own or the root's) was given a value starting with "-" (FR-019).
+var stdioFlagSwallowed atomic.Bool
+
+// watchedFlagValue records every value set on a text flag, so a value that
+// a repeated flag later replaced is still seen.
+type watchedFlagValue struct {
+	pflag.Value
+}
+
+func (w watchedFlagValue) Set(v string) error {
+	if strings.HasPrefix(v, "-") {
+		stdioFlagSwallowed.Store(true)
+	}
+	return w.Value.Set(v)
+}
+
+// watchStdioFlagValues wraps the text flags the stdio command parses.
+func watchStdioFlagValues(root *cobra.Command) {
+	stdioFlagSwallowed.Store(false)
+	wrap := func(fs *pflag.FlagSet) {
+		fs.VisitAll(func(fl *pflag.Flag) {
+			if t := fl.Value.Type(); t != "bool" && !numericFlag(t) {
+				if _, done := fl.Value.(watchedFlagValue); !done {
+					fl.Value = watchedFlagValue{fl.Value}
+				}
+			}
+		})
+	}
+	wrap(root.PersistentFlags())
+	for _, c := range root.Commands() {
+		if c.Name() == "stdio" {
+			wrap(c.Flags())
+		}
+	}
+}
+
 func numericFlag(typ string) bool {
 	switch typ {
 	case "int", "int64", "int32", "uint", "uint64", "float64", "duration":
@@ -567,15 +604,24 @@ func newStdioSink(cred string) *stdioSink {
 	return s
 }
 
+// stdioSinkFinalReserve is kept beyond the queue limit for the line that
+// says why the command exits, so earlier logs cannot crowd it out.
+const stdioSinkFinalReserve = 4 << 10
+
 // Line queues one line.
-func (s *stdioSink) Line(line string) {
+func (s *stdioSink) Line(line string) { s.queue(line, 0) }
+
+// final queues the exit reason, using the reserve.
+func (s *stdioSink) final(line string) { s.queue(line, stdioSinkFinalReserve) }
+
+func (s *stdioSink) queue(line string, reserve int) {
 	line = strings.TrimRight(line, "\n")
 	line = strings.ReplaceAll(strings.ReplaceAll(line, "\r", `\r`), "\n", `\n`)
 	if s.cred != "" && strings.Contains(line, s.cred) {
 		line = "mcpproxy stdio: a message was withheld because it contained the credential"
 	}
 	s.mu.Lock()
-	if s.closed || s.size+len(line)+1 > stdioSinkLimit {
+	if s.closed || s.size+len(line)+1 > stdioSinkLimit+reserve {
 		s.dropped++
 		s.mu.Unlock()
 		return

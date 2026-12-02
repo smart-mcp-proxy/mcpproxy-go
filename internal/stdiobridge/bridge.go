@@ -227,8 +227,11 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 	select {
 	case <-ctx.Done():
 	case err := <-readDone:
-		if err != nil {
+		switch {
+		case errors.Is(err, errFrameTooLarge):
 			cause = &ExitError{Code: 1, Line: msgTooLargeLine}
+		case err != nil:
+			cause = &ExitError{Code: 1, Line: msgStdinFailedLine}
 		}
 		select {
 		case fatal := <-b.exitCh: // a fatal cause recorded before EOF wins
@@ -368,6 +371,11 @@ func (b *Bridge) readLoop(stdin io.Reader) error {
 	br := bufio.NewReaderSize(stdin, 64<<10)
 	for {
 		line, err := readLine(br)
+		if err != nil && !errors.Is(err, io.EOF) {
+			// A read failure is not the end of input: the partial line is
+			// not used and the bridge exits 1 (FR-015).
+			return err
+		}
 		if len(bytes.TrimSpace(line)) > 0 {
 			if b.stopping() || b.terminated.Load() {
 				return nil
@@ -378,10 +386,7 @@ func (b *Bridge) readLoop(stdin io.Reader) error {
 			}
 		}
 		if err != nil {
-			if errors.Is(err, errFrameTooLarge) {
-				return err
-			}
-			return nil
+			return nil // EOF
 		}
 	}
 }
@@ -729,15 +734,16 @@ func (b *Bridge) clientCancel(m *message) {
 		b.mu.Unlock()
 		return
 	}
-	gen, ex, wrote := p.gen, p.ex, p.wrote
-	b.mu.Unlock()
-	// A request that has not written its first byte is fenced and dropped
+	gen, wrote := p.gen, p.wrote
+	// A request that has not committed its first byte is fenced and dropped
 	// locally; no cancellation is sent and its id is not reserved. Otherwise
 	// the cancellation waits until the request body was written (FR-009).
-	if ex.fenceIfUnwritten() {
+	// Fenced under b.mu, which the commitment also holds: the cancellation
+	// and the first byte cannot both win.
+	if p.ex.fenceIfUnwritten() {
+		b.mu.Unlock()
 		return
 	}
-	b.mu.Lock()
 	b.reserveID(key)
 	b.mu.Unlock()
 	if !b.inflight.add() {
@@ -874,11 +880,13 @@ func (q *serialQueue) run(f func()) {
 		for {
 			q.mu.Lock()
 			if len(q.items) == 0 {
+				q.items = nil // drop the drained backing array
 				q.running = false
 				q.mu.Unlock()
 				return
 			}
 			next := q.items[0]
+			q.items[0] = nil // a dequeued closure (and its body) is released
 			q.items = q.items[1:]
 			q.mu.Unlock()
 			next()
@@ -1591,11 +1599,15 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	}
 	b.mu.Lock()
 	b.sess.version = version
+	b.mu.Unlock()
+	b.finish(p)
+	// The initialize answer is queued before the phase changes, so nothing
+	// that notifications/initialized unblocks can reach stdout before it.
+	b.relayResponse(p, res.resp)
+	b.mu.Lock()
 	b.phase = phaseInitialized
 	initializedIn := p.msgInitialized
 	b.mu.Unlock()
-	b.finish(p)
-	b.relayResponse(p, res.resp)
 	if initializedIn != nil {
 		go b.completeHandshake(initializedIn)
 	}

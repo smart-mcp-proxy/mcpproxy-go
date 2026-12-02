@@ -78,3 +78,8 @@ func TestParseFrame_SmallPaddingNotRetained(t *testing.T) {
 func TestLooksLikeInitialize_CaseVariant(t *testing.T) {
 	assert.True(t, looksLikeInitialize([]byte(`{"Method":"initialize"}`)))
 }
+
+func TestEscapeControl_BidiAndSeparators(t *testing.T) {
+	out := escapeControl("a\u2028b\u202ec\u2066d")
+	assert.Equal(t, `a\u2028b\u202ec\u2066d`, out)
+}

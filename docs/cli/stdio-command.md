@@ -54,7 +54,7 @@ mcpproxy token create --name claude-desktop --profile work   # prints mcp_agt_â€
 "args": ["stdio", "--key-file", "~/.mcpproxy/claude-desktop.key"]
 ```
 
-Credential sources, in order: `--key <value>`, `--key-file <path>` (a regular file of at most 4 KiB; whitespace trimmed, `~` expanded), env `MCPPROXY_STDIO_KEY`. The credential is read once at startup and sent only in the `X-API-Key` header.
+Credential sources, in order: `--key <value>`, `--key-file <path>` (a regular file of at most 4 KiB; whitespace trimmed, `~` expanded), env `MCPPROXY_STDIO_KEY` (used as is, not trimmed). The credential is read once at startup and sent only in the `X-API-Key` header.
 
 Rules that fail closed (exit 4, the key is never printed):
 

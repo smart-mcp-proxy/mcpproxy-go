@@ -281,6 +281,8 @@ func newRootCmd() *cobra.Command {
 	// Default to server command for backward compatibility
 	rootCmd.RunE = runServer
 
+	watchStdioFlagValues(rootCmd)
+
 	return rootCmd
 }
 

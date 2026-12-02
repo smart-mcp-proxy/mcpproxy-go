@@ -47,6 +47,7 @@ const (
 	msgNotRunningFixed    = "MCPProxy is not running. Open the MCPProxy app or run 'mcpproxy serve'."
 	msgLostLine           = "mcpproxy stdio: the connection to MCPProxy was lost; restart the MCP client to reconnect"
 	msgTooLargeLine       = "mcpproxy stdio: a stdin message exceeded 32 MiB"
+	msgStdinFailedLine    = "mcpproxy stdio: reading stdin failed"
 	msgStdoutFailedLine   = "mcpproxy stdio: stdout failed"
 	msgInitInvalidLine    = "mcpproxy stdio: the client's initialize was invalid"
 	msgNotifDroppedLine   = "mcpproxy stdio: a notification was dropped: too many pending messages"
@@ -64,7 +65,7 @@ var contractMessages = []string{
 	msgProgressTooLarge, msgTooManyServerReqs, msgTooManyPending, msgCancelledEarlier,
 	msgUncertain, msgNotDelivered, msgRefusedPrefix, msgRefusalWithheld,
 	msgSessionStartPrefix, msgNotRunningPrefix, msgNotRunningSuffix, msgNotRunningFixed,
-	msgLostLine, msgTooLargeLine, msgStdoutFailedLine, msgCoreTooOldLine, msgInitRefusedLine,
+	msgLostLine, msgTooLargeLine, msgStdinFailedLine, msgStdoutFailedLine, msgCoreTooOldLine, msgInitRefusedLine,
 	msgInitInvalidLine, msgNotifDroppedLine, msgNotifRejectedLine, msgStreamTooLargeLine,
 }
 
@@ -130,13 +131,26 @@ func (e *ExitError) Error() string { return e.Line }
 func escapeControl(s string) string {
 	var b strings.Builder
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == utf8.RuneError {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == utf8.RuneError || displayControl(r) {
 			fmt.Fprintf(&b, "\\u%04x", r)
 			continue
 		}
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// displayControl reports format characters that reorder or break a
+// rendered line: bidi embeddings, overrides and isolates, marks, and the
+// Unicode line and paragraph separators.
+func displayControl(r rune) bool {
+	switch {
+	case r == 0x061c, r == 0x200e, r == 0x200f, r == 0x2028, r == 0x2029:
+		return true
+	case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		return true
+	}
+	return false
 }
 
 // refusalText prepares HTTP refusal text for an error message (FR-005,
