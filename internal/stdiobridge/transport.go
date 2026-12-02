@@ -367,6 +367,11 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 		return fmt.Errorf("malformed /ready answer")
 	}
 	_ = resp.Body.Close()
+	if got, one := singleInstance(resp.Header); want != "" && one && got != "" && got != want && sessionHeadersBounded(resp.Header) {
+		// Another instance answers, whatever the status or framing: nothing
+		// follows on this connection, and the generation must end.
+		return errInstanceChanged
+	}
 	if resp.StatusCode == http.StatusOK && resp.Header.Get(headerInstance) == "" {
 		// An older core: nothing follows on this connection, so the upgrade
 		// diagnostic wins over the framing checks below.

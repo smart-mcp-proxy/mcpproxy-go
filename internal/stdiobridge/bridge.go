@@ -234,6 +234,13 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 		case fatal := <-b.exitCh: // a cause recorded before the signal wins
 			cause = fatal
 		default:
+			select {
+			case <-b.w.failed: // so does a stdout failure
+				cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
+			case <-b.w.exhausted:
+				cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
+			default:
+			}
 		}
 	case err := <-readDone:
 		switch {
@@ -1256,7 +1263,7 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 		return b.readJSONAnswer(resp.Body, matchKey, status)
 	}
 	body, complete := readRefusalBody(resp)
-	if m, err := parseFrame(body, b.o.Credential); complete && err == nil && m.kind == kindResponse && matchKey != "" && m.idKey == matchKey {
+	if m := matchingBodyResponse(body, complete, isEventStream(resp.Header.Get("Content-Type")), matchKey, b.o.Credential, false); m != nil {
 		return exchangeResult{kind: resRelay, resp: m, status: status}
 	}
 	text := refusalText(body, b.o.Credential)
@@ -1743,14 +1750,19 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 }
 
 // matchingRefusalError returns the matching JSON-RPC error of a complete
-// non-2xx answer to initialize: the body itself, or an event of an SSE body
-// (FR-009).
+// non-2xx answer to initialize (FR-009).
 func matchingRefusalError(body []byte, complete, sse bool, matchKey, cred string) *message {
-	if !complete {
+	return matchingBodyResponse(body, complete, sse, matchKey, cred, true)
+}
+
+// matchingBodyResponse returns the matching JSON-RPC response of a complete
+// non-2xx answer: the body itself, or an event of an SSE body (FR-009).
+func matchingBodyResponse(body []byte, complete, sse bool, matchKey, cred string, errorOnly bool) *message {
+	if !complete || matchKey == "" {
 		return nil
 	}
 	match := func(data []byte) *message {
-		if m, err := parseFrame(data, cred); err == nil && m.kind == kindResponse && m.idKey == matchKey && m.errorObj != nil {
+		if m, err := parseFrame(data, cred); err == nil && m.kind == kindResponse && m.idKey == matchKey && (!errorOnly || m.errorObj != nil) {
 			return m
 		}
 		return nil
@@ -1875,8 +1887,8 @@ func (b *Bridge) completeHandshake(m *message) {
 		b.sessionLost(res.gone)
 		return
 	}
-	if res.kind != resAccepted && b.stopping() && res.status == 0 {
-		return // shutdown fenced it: a clean exit, not a failed handshake
+	if res.kind == resUndelivered && b.stopping() {
+		return // shutdown fenced it before a byte was written: a clean exit
 	}
 	// A refusal (even during the grace period) decides what the held
 	// requests are told; the exit after EOF or a signal stays 0.

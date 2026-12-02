@@ -85,3 +85,24 @@ func TestStdioTildeLiteralConfigWithoutHome(t *testing.T) {
 	_, err := Resolve(in)
 	assert.NoError(t, err)
 }
+
+// A configured tray_endpoint needs no home directory.
+func TestStdioTrayEndpointConfigWithoutHome(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("Unix only")
+	}
+	in := input(t, nil)
+	sock := "unix://" + filepath.Join(in.Cwd, "core.sock")
+	in.ConfigFlag = true
+	in.ConfigPath = writeConfig(t, filepath.Join(in.Cwd, "cfg"), `{"tray_endpoint":"`+sock+`"}`)
+	in.Home = ""
+	tg, err := Resolve(in)
+	require.NoError(t, err)
+	assert.Equal(t, sock, tg.Candidates[0].IPC)
+}
+
+// A query with a raw space is refused at startup.
+func TestValidateExplicitURLRawSpaceInQuery(t *testing.T) {
+	assert.Error(t, ValidateExplicitURL("https://core.example/mcp?tenant=blue team"))
+	assert.NoError(t, ValidateExplicitURL("https://core.example/mcp?tenant=blue%20team"))
+}

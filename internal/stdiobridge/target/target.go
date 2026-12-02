@@ -183,7 +183,10 @@ func Resolve(in Input) (*Target, error) {
 			dataDir = d
 		default:
 			if in.Home == "" {
-				return nil, errNoHome
+				if env == "" && dc.TrayEndpoint == "" {
+					return nil, errNoHome
+				}
+				break // the named IPC endpoint needs no data dir
 			}
 			dataDir = filepath.Join(in.Home, defaultDataDir)
 		}
@@ -504,6 +507,13 @@ func ValidateExplicitURL(raw string) error {
 		if r >= 0x80 {
 			// net/http would send the punycode form, which no check sees.
 			return errorf("the target host must be ASCII; write an internationalised name in its xn-- form")
+		}
+	}
+	for _, r := range u.RawQuery {
+		if r <= 0x20 || r >= 0x7f {
+			// Go sends the query as written: a space or control would break
+			// the request target.
+			return errorf("the target URL's query must be percent-encoded")
 		}
 	}
 	// Scan the raw query: url.Query drops malformed pairs, which would let
