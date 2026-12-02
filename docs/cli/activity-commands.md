@@ -139,12 +139,15 @@ mcpproxy activity list --limit 20 --offset 40
 ID               SRC  TYPE         SERVER      TOOL           CLIENT  PROFILE              INTENT  STATUS   DURATION   TIME
 01JFXYZ123ABC    MCP  tool_call    github      create_issue   cursor  work-full (binding)  write   success  245ms      2 min ago
 01JFXYZ123ABD    CLI  tool_call    filesystem  read_file      -       -                    read    error    125ms      5 min ago
-01JFXYZ123ABE    MCP  policy       private     get_secret     ~Zed    -                    -       blocked  0ms        10 min ago
+01JFXYZ123ABE    MCP  policy       private     get_secret     ~Zed    -                    -       blocked  -          10 min ago
+01JFXYZ123ABF    MCP  tool_call    github      get_me         cursor  work-full (binding)  read    success  <1ms       12 min ago
 
 Showing 3 of 150 records (page 1)
 ```
 
 **Client and Profile columns**: `CLIENT` is the client id the call was bound to; when a record carries only the client's self-reported name it is shown as `~<name>` (advisory: a client can claim any name); otherwise `-`. `PROFILE` is the profile in effect with its source in parentheses (`pin`, `binding`, `url`, `session`, `anonymous`, `none`), or `-`. Records written before Profiles v3 show `-`. `activity show` also prints the `Client`, `Profile`, `Token` and `Block reason` of a record.
+
+**Duration Column**: How long the call ran. `<1ms` is a measured call that took under a millisecond. `-` means the row has no run time: the call was refused before it was sent, the row is not a call, or it is a fast call stored before `duration_us` existed. The same rule holds for `activity show`, `activity watch` and `activity session`.
 
 **Intent Column**: Shows the declared operation type (`read`, `write`, `destructive`) or `-` if no intent was declared.
 

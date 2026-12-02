@@ -423,7 +423,7 @@ func TestCodeExecutionSubCall_InheritsTheParentWorkSession(t *testing.T) {
 		// Emitted on every attempt: the fixture starts the activity service
 		// on its own goroutine, and an event published before it has
 		// subscribed is not delivered.
-		caller.emitSubCallActivity(ctx, "github", "echo", "req-sub", nil, nil, assert.AnError, time.Now(), time.Millisecond)
+		caller.emitSubCallActivity(ctx, "github", "echo", "req-sub", nil, nil, assert.AnError, time.Now(), measuredForTest)
 		rows, _, err := rt.StorageManager().ListActivities(storage.ActivityFilter{Limit: 50})
 		if err != nil {
 			return false
