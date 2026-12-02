@@ -69,7 +69,7 @@ Error: code_execution is disabled in configuration. Set 'enable_code_execution: 
 curl -s -H "X-API-Key: $KEY" http://127.0.0.1:8080/api/v1/routing | jq .data.code_execution_enabled
 ```
 
-Then list the tools (MCP `tools/list`, with the client's credential) on an endpoint that serves the built-in, such as `/mcp/code` or the default `/mcp` in code-execution routing: `code_execution` must be in the list. It is never listed in direct routing mode or on a single-server endpoint (`/mcp/s/<server>`), and a profile can hide it from a client even when the flag is on.
+Then list the tools (MCP `tools/list`, with the client's credential) on an endpoint that serves the built-in, such as `/mcp/code` or the default `/mcp` in code-execution routing: with the flag on, the proxy's `code_execution` is listed there unless a profile hides it from that client. Direct routing and single-server endpoints (`/mcp/s/<server>`) never serve the built-in; a `code_execution` listed on a single-server endpoint is that upstream's own tool.
 
 ---
 

@@ -315,9 +315,9 @@ tokens, GitHub `ghp_…` and `github_pat_…`, `sk-…`, `AKIA…`, JWTs, `Beare
 secret with no recognisable shape (a 64-hex API key pasted into a token name, or
 another service's key sent as an `X-Request-Id`) reaches the audit file, as it
 already reaches the activity log and `authz` lines. A REST `X-Request-Id` that
-contains the proxy's own admin API key, contains a credential the same request
-presents (its `Authorization` token, `X-API-Key`, `?apikey=` or a cookie value of
-16 bytes or more) or matches one of the masked shapes is
+contains the proxy's own admin API key, contains a value of 16 bytes or more that the
+same request presents (any `Authorization` token, `X-API-Key`, `?apikey=` or
+cookie value) or matches one of the masked shapes is
 replaced by a fresh UUID when the request arrives, before any log or activity row
 sees it; records written before this release may still hold such a value. Per-field mask hits are counted and surfaced by `mcpproxy doctor`.
 A masked span keeps its first four and last two characters only when the whole
@@ -436,7 +436,7 @@ patterns is byte-identical; a legacy `request_id` or `transport_request_id` that
 does match is now masked on the audit line while its activity row keeps the
 original, so that one join is lost (legacy kinds get no `request_id_masked`
 marker). From this release a REST `X-Request-Id` that contains the current admin
-API key or a credential the same request presents, or matches a masked shape, is replaced at ingress, so this concerns ids
+API key or a value of 16 bytes or more that the same request presents, or matches a masked shape, is replaced at ingress, so this concerns ids
 recorded earlier and ids from other sources. On such a line a mask never starts inside a JSON escape (`\u000e…`), so
 the line stays valid JSON.
 

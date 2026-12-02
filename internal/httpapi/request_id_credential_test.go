@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -104,5 +105,48 @@ func TestRequestIDMiddleware_ReplacesCredentialsOfTheSameRequest(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	if seen != "dark-run-42" {
 		t.Errorf("label with a short cookie value = %q, want it kept", seen)
+	}
+}
+
+// Every value of a repeated credential header or parameter counts, and a
+// request presenting more candidates than the scan bound gets a fresh id
+// without the scan (bounded work before authentication, fail closed).
+func TestRequestIDMiddleware_RepeatedAndManyPresentedValues(t *testing.T) {
+	secret := "3f2b8c1e-9d4a-4b7e-8f21-6c5d0a9e7b13"
+	mw := requestIDMiddleware(nil)
+	run := func(sent string, setup func(*http.Request)) string {
+		var seen string
+		h := mw(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			seen = reqcontext.GetRequestID(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+		req.Header.Set(reqcontext.RequestIDHeader, sent)
+		setup(req)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return seen
+	}
+	if got := run(secret, func(r *http.Request) {
+		r.Header.Add("Authorization", "Bearer "+strings.Repeat("z", 32))
+		r.Header.Add("Authorization", "Bearer "+secret)
+	}); got == secret {
+		t.Error("second Authorization value: id kept, want a fresh id")
+	}
+	if got := run(secret, func(r *http.Request) {
+		r.Header.Add("X-API-Key", strings.Repeat("z", 32))
+		r.Header.Add("X-API-Key", secret)
+	}); got == secret {
+		t.Error("second X-API-Key value: id kept, want a fresh id")
+	}
+	if got := run(secret, func(r *http.Request) {
+		r.URL.RawQuery = "apikey=" + strings.Repeat("z", 32) + "&apikey=" + secret
+	}); got == secret {
+		t.Error("second apikey value: id kept, want a fresh id")
+	}
+	if got := run("my-run-42", func(r *http.Request) {
+		for i := 0; i <= maxPresentedSecrets; i++ {
+			r.AddCookie(&http.Cookie{Name: fmt.Sprintf("c%d", i), Value: fmt.Sprintf("%032d", i)})
+		}
+	}); got == "my-run-42" {
+		t.Error("more presented values than the bound: id kept, want a fresh id")
 	}
 }

@@ -183,29 +183,48 @@ func credentialRequestID(id string, adminKey func() string) bool {
 // key or token mcpproxy issues is that short.
 const minPresentedSecretLen = 16
 
+// maxPresentedSecrets bounds how many presented values one request may have
+// scanned before authentication; a request presenting more gets a fresh id.
+const maxPresentedSecrets = 32
+
 // carriesRequestCredential reports whether id contains a credential the same
-// request presents (the Authorization token, X-API-Key, ?apikey= or a cookie
-// value), counting only values of at least minPresentedSecretLen bytes. A server-edition session id
+// request presents (every Authorization token, X-API-Key, ?apikey= and cookie
+// value), counting only values of at least minPresentedSecretLen bytes. More
+// than maxPresentedSecrets such values are treated as a match, which bounds
+// the work done before authentication. A server-edition session id
 // is a plain UUID, the shape of an ordinary request id, so only the request
 // itself can tell a label from a live session.
 func carriesRequestCredential(id string, r *http.Request) bool {
+	var presented []string
+	add := func(v string) {
+		if len(v) >= minPresentedSecretLen {
+			presented = append(presented, v)
+		}
+	}
+	for _, auth := range r.Header.Values("Authorization") {
+		if _, token, ok := strings.Cut(auth, " "); ok {
+			add(strings.TrimSpace(token))
+		} else {
+			add(auth)
+		}
+	}
+	for _, v := range r.Header.Values("X-API-Key") {
+		add(v)
+	}
+	for _, v := range r.URL.Query()["apikey"] {
+		add(v)
+	}
+	for _, c := range r.Cookies() {
+		add(c.Value)
+	}
+	if len(presented) > maxPresentedSecrets {
+		return true
+	}
 	found := false
-	check := func(secret string) {
-		if len(secret) >= minPresentedSecretLen && containsSecret(id, secret) {
+	for _, v := range presented {
+		if containsSecret(id, v) {
 			found = true
 		}
-	}
-	if auth := r.Header.Get("Authorization"); auth != "" {
-		if _, token, ok := strings.Cut(auth, " "); ok {
-			check(strings.TrimSpace(token))
-		} else {
-			check(auth)
-		}
-	}
-	check(r.Header.Get("X-API-Key"))
-	check(r.URL.Query().Get("apikey"))
-	for _, c := range r.Cookies() {
-		check(c.Value)
 	}
 	return found
 }
