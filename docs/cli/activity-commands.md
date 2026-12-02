@@ -487,7 +487,7 @@ mcpproxy activity export [flags]
 | `--include-bodies` | | false | Include full request/response bodies |
 | `--parent-id` | | | Export only child tool calls of a `code_execution` activity (value = the parent record `request_id`) |
 | `--error-class`, `--fault-domain` | | | Export only failed tool calls of this class / fault domain (values as for `activity list`) |
-| *(filter flags)* | | | `--type`, `--server`, `--tool`, `--status`, `--session`, `--start-time`, `--end-time` (or their aliases `--from`, `--to`), `--view`, `--profile`, `--client`, `--token` and `--client-name`, as for `activity list`. `activity export` has no `--request-id`; use `activity list --request-id`, or `GET /api/v1/activity/export?request_id=<id>`, which accepts it. CSV columns: see [Output (CSV)](#output-csv) below |
+| *(filter flags)* | | | `--type`, `--server`, `--tool`, `--status`, `--session`, `--start-time`, `--end-time` (or their aliases `--from`, `--to`), `--view`, `--profile`, `--client`, `--token` (deprecated alias `--agent`) and `--client-name`, as for `activity list`. `activity export` has no `--request-id`; use `activity list --request-id`, or `GET /api/v1/activity/export?request_id=<id>`, which accepts it. CSV columns: see [Output (CSV)](#output-csv) below |
 
 ### Examples
 
@@ -804,9 +804,9 @@ mcpproxy activity show <id-from-step-1> --include-response
 ### Drill into a `code_execution`
 
 A `code_execution` call runs a sandboxed script that may call several upstream
-tools. Each of those sub-calls that reaches authorization or dispatch is recorded
-as its own `tool_call` activity (a `call_tool()` refused with
-`MAX_TOOL_CALLS_EXCEEDED` writes none) with its own `request_id`, plus a `parent_id` pointing at the `request_id` of the
+tools. Each of those sub-calls that reaches authorization or dispatch is recorded,
+best-effort, as its own `tool_call` activity (a `call_tool()` refused with
+`MAX_TOOL_CALLS_EXCEEDED` writes none, and a saturated event bus can drop one) with its own `request_id`, plus a `parent_id` pointing at the `request_id` of the
 `code_execution` record that spawned it. That link is what makes a sandboxed run
 auditable instead of a single opaque row. A sub-call refused at admission (a
 queue shed or a per-token rate limit) is recorded without `parent_id`, so
