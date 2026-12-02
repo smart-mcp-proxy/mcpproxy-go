@@ -83,6 +83,16 @@ describe('oauthConfigDraft', () => {
     expect(buildOAuthBlock(base, { ...d, extra_params: '"a" x=1' }).error).toMatch(/line 1/)
   })
 
+  it('refuses an unclosed quoted name and a name set twice', () => {
+    const base = { extra_params: { a: '1' } }
+    const d = draftFromOAuth(base)
+    expect(buildOAuthBlock(base, { ...d, extra_params: '"a=b' }).error).toMatch(/line 1/)
+    expect(buildOAuthBlock(base, { ...d, extra_params: 'a=2\na=1' }).error).toMatch(/line 2: "a" is already set/)
+    expect(buildOAuthBlock(base, { ...d, extra_params: 'a=2\n"a"=1' }).error).toMatch(/line 2/)
+    expect(oauthDraftChanged(base, { ...d, extra_params: 'a=2\na=1' })).toBe(true)
+    expect(oauthSaveValue(base, { ...d, extra_params: 'a=2\na=1' }).error).toBeDefined()
+  })
+
   it('asks for the secret again when an endpoint moves to another host', () => {
     const withToken = { ...stored, token_endpoint: 'https://auth.example.com/token' }
     const moved = { ...draftFromOAuth(withToken), token_endpoint: 'https://other.example/token' }

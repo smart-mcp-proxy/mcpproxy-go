@@ -60,11 +60,14 @@ function quoteName(k: string): string {
 }
 
 // parseParamLine reads one trimmed `name=value` line, where the name may be a
-// JSON string. It returns undefined for a line it cannot read.
+// JSON string. It returns undefined for a line it cannot read. A line that
+// starts with a quote is a quoted name (a stored name starting with a quote is
+// always shown quoted), so an unclosed quote is an error, not part of a name.
 function parseParamLine(line: string): [string, string] | undefined {
   const quoted = /^"(?:[^"\\]|\\.)*"/.exec(line)
   let name: string
   let rest: string
+  if (line.startsWith('"') && !quoted) return undefined
   if (quoted) {
     try {
       name = JSON.parse(quoted[0])
@@ -152,6 +155,9 @@ export function buildOAuthBlock(
         return {
           error: `Extra parameter line ${i + 1}: write it as name=value, and a name with = or edge spaces as a JSON string`,
         }
+      }
+      if (Object.hasOwn(params, param[0])) {
+        return { error: `Extra parameter line ${i + 1}: ${JSON.stringify(param[0])} is already set on an earlier line` }
       }
       params[param[0]] = param[1]
     }
