@@ -149,6 +149,23 @@ test('Convert to secret moves a literal client secret to the keyring', async ({ 
   await expect(card.locator('[data-test="server-oauth-convert-secret"]')).toHaveCount(0)
 })
 
+test('a new endpoint host needs the secret typed again', async ({ page }) => {
+  await page.goto(url(`/servers/${NAME}?tab=config`))
+  await page.waitForLoadState('domcontentloaded')
+  const card = page.locator('[data-test="server-oauth-card"]')
+  await card.locator('[data-test="server-oauth-edit"]').click()
+  await card.locator('summary', { hasText: 'Advanced' }).click()
+  await card.locator('[data-test="server-oauth-token_endpoint"]').fill('https://other-host.invalid/token')
+  await card.locator('[data-test="server-oauth-save"]').click()
+  await expect(card.locator('[data-test="server-oauth-error"]')).toContainText('type the client secret again')
+  await card.screenshot({ path: path.join(REPORT_DIR, 'server-oauth-card-7-endpoint-moved.png') })
+  expect((await storedOAuth()).token_endpoint || '').toBe('')
+  // The core refuses it too, for a client that skips the card's check.
+  const before = await storedOAuth()
+  const res = await api('PATCH', `/servers/${NAME}`, { oauth: { ...before, token_endpoint: 'https://other-host.invalid/token' } })
+  expect(res.status, JSON.stringify(res.data)).toBe(400)
+})
+
 test('emptying the form keeps an empty block, which still forces OAuth', async ({ page }) => {
   await page.goto(url(`/servers/${NAME}?tab=config`))
   await page.waitForLoadState('domcontentloaded')

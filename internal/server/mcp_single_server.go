@@ -58,6 +58,9 @@ type singleServerSurface struct {
 	gen       uint64
 	transport *mcpserver.StreamableHTTPServer
 	retired   chan struct{}
+	// resources: the plain resource path of Spec 139 is registered on the
+	// instance (mcp_resources_single.go).
+	resources bool
 }
 
 // singleServerEndpoint is what one request on /mcp/s/<server> uses, taken as
@@ -161,6 +164,7 @@ func (p *MCPProxyServer) singleServerSurfaceFor(name string) *singleServerSurfac
 	}
 	p.singleServers[name] = s
 	p.registerSingleServerTools(s, p.loadDirectCatalog())
+	p.ensureSingleServerResources(s)
 	return s
 }
 
@@ -208,6 +212,9 @@ func (p *MCPProxyServer) retireSingleServerLocked(name string) *mcpserver.Stream
 		return nil
 	}
 	delete(p.singleServers, name)
+	// Spec 139: the retired instance serves no resources any more.
+	p.resourceSingleInstances.Delete(s.server)
+	p.dropResourceListenersOf(s.server)
 	if p.singleServerGens == nil {
 		p.singleServerGens = map[string]uint64{}
 	}

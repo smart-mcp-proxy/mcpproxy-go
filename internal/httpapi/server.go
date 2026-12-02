@@ -2354,7 +2354,7 @@ type AddServerRequest struct {
 	// field leaves it alone; clear an individual override by sending it
 	// explicitly (`"enabled": null`, `"image": ""`).
 	Isolation *IsolationRequest   `json:"isolation,omitempty"`
-	OAuth     *config.OAuthConfig `json:"oauth,omitempty"`
+	OAuth     *config.OAuthConfig `json:"oauth,omitempty" extensions:"x-nullable"`
 	// RemoveOAuth is set by the PATCH handler when the body carries
 	// `"oauth": null`, which decodes to the same nil OAuth as an omitted key.
 	RemoveOAuth bool `json:"-"`
@@ -3188,6 +3188,33 @@ func validatePatchedOAuth(sent, restored *config.OAuthConfig) error {
 		strings.Join(names, ", "))
 }
 
+// patchServerMaxBody caps a PATCH body: a server's config is a few KiB.
+const patchServerMaxBody = 1 << 20
+
+// countTopLevelKey counts the keys of a JSON object that encoding/json would
+// decode into the field named name (it matches names case-insensitively).
+func countTopLevelKey(body []byte, name string) int {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return 0
+	}
+	n := 0
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return n
+		}
+		if k, _ := t.(string); strings.EqualFold(k, name) {
+			n++
+		}
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return n
+		}
+	}
+	return n
+}
+
 // handlePatchServer godoc
 // @Summary Partially update an upstream server
 // @Description Update specific fields of an existing upstream MCP server configuration. Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override` (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override` is rejected with 400. A present `oauth` object replaces the stored block (send the whole block; masked values echoed from a read keep the stored secret) and `null` deletes it; changing its credential fields clears the stored OAuth tokens and dynamic client registration.
@@ -3201,6 +3228,7 @@ func validatePatchedOAuth(sent, restored *config.OAuthConfig) error {
 // @Success 200 {object} contracts.SuccessResponse "Server updated successfully"
 // @Failure 400 {object} contracts.ErrorResponse "Bad request - no fields or invalid body"
 // @Failure 404 {object} contracts.ErrorResponse "Server not found"
+// @Failure 413 {object} contracts.ErrorResponse "Request body larger than 1 MiB"
 // @Failure 500 {object} contracts.ErrorResponse "Internal server error"
 // @Failure 403 {object} contracts.ErrorResponse "Forbidden (agent tokens cannot mutate servers)"
 // @Router /api/v1/servers/{id} [patch]
@@ -3212,9 +3240,20 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req AddServerRequest
-	rawBody, readErr := io.ReadAll(r.Body)
+	rawBody, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, patchServerMaxBody))
+	var tooLarge *http.MaxBytesError
+	if errors.As(readErr, &tooLarge) {
+		s.writeError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("Request body is larger than %d bytes", patchServerMaxBody))
+		return
+	}
 	if readErr != nil || json.Unmarshal(rawBody, &req) != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	// encoding/json merges a repeated `oauth` into req, but the raw block the
+	// key check reads is only the last one, so one block per body.
+	if countTopLevelKey(rawBody, "oauth") > 1 {
+		s.writeError(w, r, http.StatusBadRequest, "oauth appears more than once in the request body: send one oauth block")
 		return
 	}
 	var nullable struct {
@@ -3222,6 +3261,10 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 	}
 	if json.Unmarshal(rawBody, &nullable) == nil && string(nullable.OAuth) == "null" {
 		req.RemoveOAuth = true
+	}
+	if err := oauth.CheckOAuthWriteKeys(nullable.OAuth); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
 	}
 	if err := config.ValidateToolArgumentErrorMode(req.ToolArgumentErrorMode); err != nil {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())

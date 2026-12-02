@@ -146,7 +146,7 @@ func (p *MCPProxyServer) sanitiseResourceResult(
 	}
 	emit := func(decision, reason string) {
 		record(func() {
-			p.emitActivityCompanionDecision(ctx, server, auditResourceURI(uri), sessionID, requestID,
+			p.emitActivityCompanionDecision(ctx, server, auditPlainResourceURI(uri), sessionID, requestID,
 				decision, reason, telemetry.BlockReasonOutputSanitisation)
 		})
 	}
@@ -187,7 +187,7 @@ func (p *MCPProxyServer) sanitiseResourceResult(
 	stripSet := cfg.EnabledStripClasses()
 	// The label is built from the scrubbed address: the fence goes around
 	// redacted text, so a signed URL's credential must not come back in it.
-	label := spotlightLabel(auditResourceURI(uri), maxSpotlightLabelBytes)
+	label := spotlightLabel(auditPlainResourceURI(uri), maxSpotlightLabelBytes)
 	labelServer := spotlightLabel(server, skillServerMax)
 	apply := func(txt string) string {
 		if d.redact && detector != nil {

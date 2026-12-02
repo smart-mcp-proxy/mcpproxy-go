@@ -47,7 +47,7 @@
         </label>
         <label class="form-control w-full max-w-xl">
           <span class="label-text text-base-content/60 mb-1">Extra parameters, one name=value per line</span>
-          <span class="text-base-content/50 text-xs mb-1">Write a value with line breaks or edge spaces as a JSON string: <code>claims="{\n  ...}"</code></span>
+          <span class="text-base-content/50 text-xs mb-1">Write a value with line breaks or edge spaces, or a name with <code>=</code> or edge spaces, as a JSON string: <code>claims="{\n  ...}"</code></span>
           <textarea
             v-model="draft.extra_params"
             class="textarea textarea-bordered textarea-sm font-mono w-full leading-snug"
@@ -199,7 +199,7 @@ const mainFields: { key: TextKey; label: string; placeholder?: string; hint?: st
   {
     key: 'client_secret',
     label: 'Client secret',
-    hint: 'Shown masked: leave it as it is to keep the stored secret, or type a new one. ${keyring:name} references work.',
+    hint: 'Shown masked: leave it as it is to keep the stored secret, or type a new one. Moving an endpoint to another host needs the secret typed again. ${keyring:name} references work.',
   },
   { key: 'scopes', label: 'Scopes, space separated', placeholder: 'from the server metadata when empty' },
   { key: 'redirect_uri', label: 'Redirect URI', placeholder: 'http://127.0.0.1:<port>/oauth/callback' },
