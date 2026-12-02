@@ -2595,6 +2595,16 @@ func applyServerUpdates(existing, updates *config.ServerConfig) {
 	if updates.Isolation != nil {
 		existing.Isolation = config.CopyIsolationConfig(updates.Isolation)
 	}
+
+	// OAuth is PATCH-semantic like isolation: nil leaves it unchanged, a
+	// present block (resolved and validated by the REST handler) REPLACES it,
+	// and a removal mark deletes it.
+	if updates.OAuthRemoved() {
+		existing.OAuth = nil
+	} else if updates.OAuth != nil {
+		o := *updates.OAuth
+		existing.OAuth = &o
+	}
 }
 
 // UpdateServer applies partial updates to an existing upstream server
