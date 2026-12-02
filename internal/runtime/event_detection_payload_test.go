@@ -18,7 +18,7 @@ func TestDetectionTextIsInternalOnly(t *testing.T) {
 	defer rt.UnsubscribeEvents(internal)
 
 	rt.EmitActivityToolCallCompleted(
-		"github", "echo", "session", "request", "internal", "success", "", 1,
+		"github", "echo", "session", "request", "internal", "success", "", MeasuredDuration(time.Millisecond),
 		nil, "display-limited", true, "", nil, "", "", 0, 0,
 		"detector-only-secret", nil, "parent",
 	)

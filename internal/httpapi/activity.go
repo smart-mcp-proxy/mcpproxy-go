@@ -476,6 +476,7 @@ func storageToContractActivity(a *storage.ActivityRecord) contracts.ActivityReco
 		Status:             a.Status,
 		ErrorMessage:       a.ErrorMessage,
 		DurationMs:         a.DurationMs,
+		DurationUs:         a.DurationUs,
 		Timestamp:          a.Timestamp,
 		SessionID:          a.SessionID,
 		WorkSessionID:      a.WorkSessionID,
@@ -648,6 +649,7 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 		Status:             a.Status,
 		ErrorMessage:       a.ErrorMessage,
 		DurationMs:         a.DurationMs,
+		DurationUs:         a.DurationUs,
 		Timestamp:          a.Timestamp,
 		SessionID:          a.SessionID,
 		WorkSessionID:      a.WorkSessionID,
@@ -788,9 +790,10 @@ func (s *Server) handleExportActivity(w http.ResponseWriter, r *http.Request) {
 		// parent_id is APPENDED, never inserted: existing CSV consumers index by
 		// column position, so a new column has to land after the last one.
 		// Spec 108 appends profile, profile_source, client_id, client_name,
-		// token_name and block_reason for the same reason.
-		csvHeader := "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,transport_request_id\n"
-		if _, err := w.Write([]byte(csvHeader)); err != nil {
+		// token_name and block_reason for the same reason. duration_us (the
+		// measured run time in microseconds, empty when not measured) precedes transport_request_id (the REST
+		// X-Request-Id, blanked where the reader may not see it), which is last.
+		if _, err := w.Write([]byte(activityExportCSVHeader)); err != nil {
 			s.logger.Errorw("Failed to write CSV header", "error", err)
 			return
 		}
@@ -880,9 +883,23 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 		escapeCSV(a.EffectiveClientName()),
 		escapeCSV(tokenName),
 		escapeCSV(a.EffectiveBlockReason()),
+		csvDurationUs(a.DurationUs),
 		escapeCSV(transportRequestID),
 	}, ",") + "\n"
 }
+
+// csvDurationUs is the duration_us CSV cell: empty when the row was not
+// measured, so a reader can tell it from a measured 0.
+func csvDurationUs(us *int64) string {
+	if us == nil {
+		return ""
+	}
+	return strconv.FormatInt(*us, 10)
+}
+
+// activityExportCSVHeader is the CSV export's header row. Columns are only
+// ever APPENDED (see handleExportActivity); duration_us is the last one.
+const activityExportCSVHeader = "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id\n"
 
 // parsePeriodDuration converts a period string to a time.Duration.
 func parsePeriodDuration(period string) (time.Duration, error) {

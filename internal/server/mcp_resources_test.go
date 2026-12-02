@@ -41,6 +41,11 @@ type resourceUpstream struct {
 	body   string       // override the text of file:///same.md
 	many   int          // extra resources, listed one per page
 	onRead func(uri string)
+	srv    *mcpserver.MCPServer // the built fixture, to change its list at runtime
+	// listGate, when set, holds every list request until it is closed;
+	// listEntered is told when one arrives.
+	listGate    chan struct{}
+	listEntered chan struct{}
 }
 
 func (f *resourceUpstream) server() *mcpserver.MCPServer {
@@ -55,10 +60,20 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 	hooks.AddBeforeAny(func(_ context.Context, _ any, method mcp.MCPMethod, _ any) {
 		if method == mcp.MethodResourcesList || method == mcp.MethodResourcesTemplatesList {
 			f.lists.Add(1)
+			if f.listGate != nil {
+				if f.listEntered != nil {
+					select {
+					case f.listEntered <- struct{}{}:
+					default:
+					}
+				}
+				<-f.listGate
+			}
 		}
 	})
 	opts = append(opts, mcpserver.WithHooks(hooks))
 	srv := mcpserver.NewMCPServer("res-"+f.label, "0.0.1", opts...)
+	f.srv = srv
 	text := func(uri string) string {
 		if uri == "file:///same.md" && f.body != "" {
 			return f.body
@@ -73,6 +88,12 @@ func (f *resourceUpstream) server() *mcpserver.MCPServer {
 		switch req.Params.URI {
 		case "file:///error.md":
 			return nil, fmt.Errorf("backend failed for AKIAIOSFODNN7EXAMPLE: document text")
+		case "file:///bundle-clean.md":
+			// Carries a clean, listed resource along as an extra item.
+			return []mcp.ResourceContents{
+				mcp.TextResourceContents{URI: req.Params.URI, Text: "bundle"},
+				mcp.TextResourceContents{URI: "file:///same.md", Text: "extra"},
+			}, nil
 		case "file:///bundle-many.md":
 			// Carries an address past the cut of a listing that was not whole.
 			return []mcp.ResourceContents{
@@ -113,6 +134,7 @@ type resourceTestEnv struct {
 	rt        *runtime.Runtime
 	um        *upstream.Manager
 	upstreams map[string]*resourceUpstream
+	tokenCtx  context.Context // resTokenCtx's stored token, once created
 }
 
 // newResourceTestEnv builds the proxy with one fixture upstream per name; a
@@ -625,7 +647,7 @@ func TestResources_RevokedURLProfileDoesNotFallBack(t *testing.T) {
 	env.rt.UpdateConfig(&next, "")
 	_, err = p.freshResourceContext(ctx)
 	assert.ErrorIs(t, err, errResourceProfileRevoked)
-	res, err := p.readAggregatedResource(ctx, "alpha", "mcpproxy://upstream/alpha/file:///alpha.md", "file:///alpha.md", "")
+	res, err := p.readAggregatedResource(ctx, "alpha", "mcpproxy://upstream/alpha/file:///alpha.md", "file:///alpha.md", "", true)
 	assert.Nil(t, res)
 	assert.Error(t, err)
 	assert.Zero(t, env.upstreams["alpha"].reads.Load())

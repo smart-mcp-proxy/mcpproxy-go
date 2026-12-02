@@ -871,7 +871,9 @@ components:
           type: boolean
         token_endpoint:
           type: string
-      type: object
+      type:
+      - object
+      - "null"
     config.ObservabilityConfig:
       description: 'Observability settings (Spec 069): usage aggregate cache/persistence
         cadence.'
@@ -1793,6 +1795,13 @@ components:
           uniqueItems: false
         duration_ms:
           description: Execution duration in milliseconds
+          type: integer
+        duration_us:
+          description: |-
+            DurationUs is the measured run time in microseconds, present only when
+            the call was measured: a call that took under a millisecond has no
+            duration_ms but a duration_us (0 or more). Absent on rows with no run
+            time (refused before dispatch, not a call) and on rows stored before it.
           type: integer
         error_class:
           description: |-
@@ -2759,7 +2768,21 @@ components:
             Spec 113-b operator overrides of OAuth discovery (https-or-loopback URLs,
             never credentials). Empty means "use discovery".
           type: string
+        autodiscovery:
+          description: |-
+            Autodiscovery is true when the server has no oauth block in its config
+            and this object only reports OAuth detected at runtime; false means
+            the block is configured (possibly empty, which still forces OAuth).
+          type: boolean
+        callback_base_url:
+          type: string
         client_id:
+          type: string
+        client_secret:
+          description: |-
+            ClientSecret is the configured secret as the read door renders it:
+            masked (or a ${keyring:…} reference) unless the caller may reveal
+            secrets. Echoing the masked value back on PATCH keeps the stored one.
           type: string
         extra_params:
           additionalProperties:
@@ -2769,6 +2792,8 @@ components:
           type: boolean
         redirect_port:
           type: integer
+        redirect_uri:
+          type: string
         refresh_replay_enabled:
           type: boolean
         registration_endpoint:
@@ -11090,8 +11115,10 @@ paths:
         Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state
         on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override`
         (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override`
-        is rejected with 400. `oauth` is accepted on create only and is rejected with
-        400 here.'
+        is rejected with 400. A present `oauth` object replaces the stored block (send
+        the whole block; masked values echoed from a read keep the stored secret)
+        and `null` deletes it; changing its credential fields clears the stored OAuth
+        tokens and dynamic client registration.'
       parameters:
       - description: Server ID or name
         in: path
@@ -11131,6 +11158,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
           description: Server not found
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Request body larger than 1 MiB
         "500":
           content:
             application/json:

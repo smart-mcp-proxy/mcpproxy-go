@@ -138,9 +138,9 @@ func TestModelKeyboardHandling(t *testing.T) {
 
 func TestModelDataFetching(t *testing.T) {
 	tests := []struct {
-		name     string
-		servers  []map[string]interface{}
-		wantName string
+		name      string
+		servers   []map[string]interface{}
+		wantName  string
 		wantLevel string
 		wantTools int
 	}{
@@ -148,11 +148,11 @@ func TestModelDataFetching(t *testing.T) {
 			name: "parse healthy server",
 			servers: []map[string]interface{}{
 				{
-					"name": "github",
+					"name":       "github",
 					"tool_count": 12.0,
 					"health": map[string]interface{}{
-						"level":      "healthy",
-						"summary":    "Connected (12 tools)",
+						"level":       "healthy",
+						"summary":     "Connected (12 tools)",
 						"admin_state": "enabled",
 					},
 				},
@@ -165,15 +165,15 @@ func TestModelDataFetching(t *testing.T) {
 			name: "parse degraded server",
 			servers: []map[string]interface{}{
 				{
-					"name": "github-api",
+					"name":       "github-api",
 					"tool_count": 5.0,
 					"health": map[string]interface{}{
-						"level":      "degraded",
-						"summary":    "Token expiring in 2h",
+						"level":       "degraded",
+						"summary":     "Token expiring in 2h",
 						"admin_state": "enabled",
-						"action":     "login",
+						"action":      "login",
 					},
-					"oauth_status": "expiring",
+					"oauth_status":     "expiring",
 					"token_expires_at": "2026-02-10T15:00:00Z",
 				},
 			},
@@ -185,11 +185,11 @@ func TestModelDataFetching(t *testing.T) {
 			name: "parse unhealthy server",
 			servers: []map[string]interface{}{
 				{
-					"name": "broken-server",
+					"name":       "broken-server",
 					"tool_count": 0.0,
 					"health": map[string]interface{}{
-						"level":      "unhealthy",
-						"summary":    "Connection failed",
+						"level":       "unhealthy",
+						"summary":     "Connection failed",
 						"admin_state": "enabled",
 					},
 					"last_error": "failed to connect",
@@ -301,13 +301,13 @@ func TestErrorHandling(t *testing.T) {
 
 func TestServerActions(t *testing.T) {
 	tests := []struct {
-		name         string
-		key          string
-		cursor       int
-		servers      []serverInfo
-		wantAction   string
-		wantServer   string
-		wantCmdNil   bool
+		name       string
+		key        string
+		cursor     int
+		servers    []serverInfo
+		wantAction string
+		wantServer string
+		wantCmdNil bool
 	}{
 		{
 			name:       "enable server",
@@ -593,6 +593,15 @@ func TestFetchActivitiesParsing(t *testing.T) {
 				"status":      "blocked",
 				"timestamp":   "2026-02-09T12:01:00Z",
 			},
+			{
+				"id":          "act-003",
+				"type":        "tool_call",
+				"server_name": "github",
+				"tool_name":   "list_repos",
+				"status":      "success",
+				"timestamp":   "2026-02-09T12:02:00Z",
+				"duration_us": 300.0,
+			},
 		},
 	}
 	m := NewModel(context.Background(), client, 5*time.Second)
@@ -604,7 +613,7 @@ func TestFetchActivitiesParsing(t *testing.T) {
 	result, _ := m.Update(msg)
 	resultModel := result.(model)
 
-	require.Len(t, resultModel.activities, 2)
+	require.Len(t, resultModel.activities, 3)
 
 	a := resultModel.activities[0]
 	assert.Equal(t, "act-001", a.ID)
@@ -618,6 +627,9 @@ func TestFetchActivitiesParsing(t *testing.T) {
 	a2 := resultModel.activities[1]
 	assert.Equal(t, "blocked", a2.Status)
 	assert.Empty(t, a2.DurationMs)
+
+	// A measured call under a millisecond has only duration_us.
+	assert.Equal(t, "<1ms", resultModel.activities[2].DurationMs)
 }
 
 func TestArrowKeyNavigation(t *testing.T) {

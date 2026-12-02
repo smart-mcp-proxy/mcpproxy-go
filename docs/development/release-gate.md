@@ -167,6 +167,12 @@ page disagree):
   900 px: the header status pill names servers awaiting review, a secret-like
   Manual-add value is masked with a Show toggle, and profile Try it is readable
   and labels unsaved edits.
+- `server-oauth-card.spec.ts`: the OAuth card of Server Detail → Configuration:
+  a seeded HTTP server's `oauth` block is shown with the client secret masked,
+  an edit is saved through PATCH, the stored secret survives the round trip, the
+  secret field is a password input with a Show toggle, a foreign mask is
+  refused, an emptied form keeps an empty block, and Remove deletes the block
+  only after its confirm dialog. Needs no fixture upstream.
 - `client-oauth-consent.spec.ts` (spec 132): the browser-login consent page.
   The sweep core runs with `MCPPROXY_MCP_OAUTH_ENABLED=true`; a scripted public
   client registers and authorizes, then the page is approved on the per-client

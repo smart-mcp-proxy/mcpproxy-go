@@ -320,7 +320,8 @@ mask string.
   "enabled": true,
   "quarantined": false,
   "auto_approve_tool_changes": true,
-  "isolation": {"enabled_override": true, "image": "node:20"}
+  "isolation": {"enabled_override": true, "image": "node:20"},
+  "oauth": {"client_id": "my-client", "scopes": ["read"]}
 }
 ```
 
@@ -352,6 +353,43 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   present = explicit value. `auto_approve_tool_changes` is tri-state — it is
   omitted entirely from `GET /api/v1/servers` responses when never set, so a
   client can distinguish "unset" from an explicit `false`.
+- `oauth` is **not** merged: a present object **replaces** the stored block,
+  so a field it leaves out is cleared (send `""` or omit `client_secret` to
+  remove the secret). Read the block from `GET /api/v1/servers` first and send
+  it back whole. `GET` returns `client_secret` masked (`••••<last2> (<N>
+  chars)`, or the `${keyring:…}` reference as written); sending that mask back
+  unchanged keeps the stored secret, and any other mask is refused with `400`.
+  The mask is also refused when an endpoint override (`authorization_endpoint`,
+  `token_endpoint`, `registration_endpoint`, `auth_server_metadata_url`) moves
+  to another origin or is added or removed: the stored secret is never sent to
+  a new host, so type it again. An unknown key in the block is refused with
+  `400` naming the key; the read-only fields `GET` adds (`auth_url`,
+  `token_url`, `token_expires_at`, `token_valid`, `redirect_port`) are
+  accepted and ignored, and a block with `"autodiscovery": true` is refused.
+  The block is validated as on create. `"oauth": null` deletes the block; an
+  empty object `{}` is kept, and any `oauth` block, even an empty one, makes
+  the server use OAuth. Omitting `oauth` leaves the block unchanged. Changing a
+  credential field (`client_id`, `client_secret`, `scopes`, `redirect_uri`,
+  `extra_params`, `callback_base_url`, `pkce_enabled` or an endpoint override),
+  or deleting a block that holds one, clears the server's stored tokens and
+  dynamic client registration in the same commit, so it has to sign in again;
+  `refresh_replay_enabled` and `skip_issuer_validation` are request policy and
+  keep the login, also when a block holding only them is deleted. On `GET`,
+  an `oauth` object with `"autodiscovery": true` means the server has no block
+  configured and OAuth was found at runtime. With `reveal_secret_headers: true`
+  an authenticated admin gets `client_secret` from `GET` in clear, like
+  headers. The request body is limited to 1 MiB (`413` above it).
+
+  ```bash
+  curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+    -d '{"oauth":{"client_id":"my-client","client_secret":"••••ef (19 chars)","scopes":["read","write"]}}' \
+    http://127.0.0.1:8080/api/v1/servers/my-server
+
+  # Remove the oauth block
+  curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+    -d '{"oauth":null}' \
+    http://127.0.0.1:8080/api/v1/servers/my-server
+  ```
 
 #### POST /api/v1/servers/{name}/config-to-secret
 
@@ -2260,7 +2298,9 @@ List activity records with filtering and pagination.
 
 A non-administrator caller sees another token's `profile`, `profile_source`, `client_id` and `token_name` blanked, and its own `profile`, `client` and `token` filters evaluate that same view, so a filter cannot be used to learn what another token did.
 
-The same `profile`, `client` and `token` filters (and the `agent` alias) apply to `GET /api/v1/activity/summary`, `GET /api/v1/activity/usage` and `GET /api/v1/activity/export`; `client_name` is rejected on `/activity/summary` and `/activity/usage` with `400`. Under a scope filter `/activity/usage` is computed from the matching records of the requested window (per-tool figures are window-bounded rather than lifetime, and the global tokens-saved headline is omitted). Export CSV appends `profile,profile_source,client_id,client_name,token_name,block_reason,transport_request_id` after `parent_id` (`transport_request_id` is blanked, like the identity columns, on another token's rows for a non-administrator).
+The same `profile`, `client` and `token` filters (and the `agent` alias) apply to `GET /api/v1/activity/summary`, `GET /api/v1/activity/usage` and `GET /api/v1/activity/export`; `client_name` is rejected on `/activity/summary` and `/activity/usage` with `400`. Under a scope filter `/activity/usage` is computed from the matching records of the requested window (per-tool figures are window-bounded rather than lifetime, and the global tokens-saved headline is omitted). Export CSV appends `profile,profile_source,client_id,client_name,token_name,block_reason` after `parent_id`, then `duration_us`, then `transport_request_id` (blanked, like the identity columns, on another token's rows for a non-administrator).
+
+**Duration.** `duration_ms` is the run time in whole milliseconds and is left out when it is 0. `duration_us` is the run time in microseconds. It is present only when the call was measured, and it can be 0. So a call that took under a millisecond has `duration_us` and no `duration_ms`. A row with neither was not measured: a call refused before it was sent (a blocking `policy_decision`, an `invalid_params` refusal, a sandbox sub-call the policy gate blocked), a call that failed before any request reached the upstream (cancelled while queued, server disconnected), a row that is not a call, or a fast call stored before `duration_us` existed. `tool_call`, `internal_tool_call`, `prompt_get`, `resource_read` and `skill_access` rows carry it; the same keys are on the SSE `activity.*` events, the work-session timeline rows and the export (an empty CSV cell means not measured).
 
 **Response:**
 ```json

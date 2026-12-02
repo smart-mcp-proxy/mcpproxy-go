@@ -38,7 +38,7 @@ func TestActivityService_ToolCallCompletedPersistsCallOutcome(t *testing.T) {
 			defer rt.UnsubscribeEvents(sub)
 
 			rt.EmitActivityToolCallCompletedAttributed(
-				"github", "create_issue", "", "req-1", "mcp", tc.status, "boom", 5,
+				"github", "create_issue", "", "req-1", "mcp", tc.status, "boom", MeasuredDuration(5*time.Millisecond),
 				nil, "", false, "", nil, "", "", 0, 0, "", nil, "", "",
 				ActivityAttribution{}, tc.outcome,
 			)

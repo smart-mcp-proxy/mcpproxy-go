@@ -187,6 +187,13 @@ type Runtime struct {
 	// promptsRefresh debounces upstream prompts/list_changed notifications into a
 	// single RefreshPrompts fan-out (F13). Nil until lifecycle registration.
 	promptsRefresh *promptsRefreshDebouncer
+	// resourcesRefresh debounces upstream resources/list_changed (Spec 139
+	// FR-025); built on first use.
+	resourcesRefresh     *promptsRefreshDebouncer
+	resourcesRefreshOnce sync.Once
+	// resourcesRefresher is the MCP layer's coalesced rebuild request
+	// (SetResourcesRefresher); nil until the MCP layer is built.
+	resourcesRefresher atomic.Pointer[func()]
 	// truncator is swapped on config hot-reload (tool_response_limit) while the
 	// MCP serving path reads it via Truncator(). An atomic.Pointer makes the
 	// swap/read race-free (#861) and independent of r.mu, so the accessor stays
@@ -3104,10 +3111,14 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			// Serialize OAuth config if present (explicit config)
 			if serverStatus.Config.OAuth != nil {
 				oauthConfig = map[string]interface{}{
-					"client_id":    serverStatus.Config.OAuth.ClientID,
-					"scopes":       serverStatus.Config.OAuth.Scopes,
-					"extra_params": serverStatus.Config.OAuth.ExtraParams,
-					"pkce_enabled": serverStatus.Config.OAuth.PKCEEnabled,
+					"client_id": serverStatus.Config.OAuth.ClientID,
+					// Raw here; every read door masks it (oauth.RedactServerSecretFields).
+					"client_secret":     serverStatus.Config.OAuth.ClientSecret,
+					"redirect_uri":      serverStatus.Config.OAuth.RedirectURI,
+					"callback_base_url": serverStatus.Config.OAuth.CallbackBaseURL,
+					"scopes":            serverStatus.Config.OAuth.Scopes,
+					"extra_params":      serverStatus.Config.OAuth.ExtraParams,
+					"pkce_enabled":      serverStatus.Config.OAuth.PKCEEnabled,
 					// Spec 113-b discovery overrides (not secret; omitted when empty by the contracts projection)
 					"authorization_endpoint":   serverStatus.Config.OAuth.AuthorizationEndpoint,
 					"token_endpoint":           serverStatus.Config.OAuth.TokenEndpoint,

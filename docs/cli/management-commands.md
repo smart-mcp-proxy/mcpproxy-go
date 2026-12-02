@@ -182,6 +182,26 @@ mcpproxy upstream patch sqlite --clear-args
 - The same change is available in the Web UI: **Servers → (server) →
   Configuration → Process → Edit**.
 
+### Change OAuth Settings
+
+`--oauth-json` replaces a server's `oauth` block. Fields the block leaves out
+are cleared, so send all of it: read it with `mcpproxy upstream list -o json`,
+where `client_secret` is masked, and send that mask back unchanged to keep
+the stored secret.
+
+```bash
+mcpproxy upstream patch ha --oauth-json '{"client_id":"my-client","client_secret":"••••ef (19 chars)","scopes":["read","write"]}'
+
+# Remove the block (an empty one, '{}', still makes the server use OAuth)
+mcpproxy upstream patch ha --oauth-json null
+```
+
+Changing a credential field (anything but `refresh_replay_enabled` and
+`skip_issuer_validation`) clears the server's stored tokens and dynamic client
+registration, so sign in again with `mcpproxy auth login --server=ha`. The
+same change is available in the Web UI: **Servers → (server) → Configuration →
+OAuth → Edit**. See [OAuth Authentication](../features/oauth-authentication.md#viewing-and-editing-a-servers-oauth-settings).
+
 ### Patch Headers / Env
 
 `mcpproxy upstream patch` updates HTTP `headers` and stdio `env` on an
