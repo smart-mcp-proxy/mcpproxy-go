@@ -361,18 +361,19 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 	}
 	// The header bound is separate from the body bound (FR-014).
 	headerBytes := (budget - lr.n) - br.Buffered()
+	if got, one := singleInstance(resp.Header); want != "" && one && got != "" && got != want &&
+		sessionHeadersBounded(resp.Header) && headerBytes <= maxHeaderBytes {
+		// Another instance answers, whatever the status, framing or body:
+		// nothing follows on this connection, and the generation must end.
+		// Checked before the body is read, so a stalled body cannot mask it.
+		return errInstanceChanged
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, readyBodyLimit+1))
 	if err != nil || len(body) > readyBodyLimit {
 		// Not closed: Close would drain the rest of an oversized body.
 		return fmt.Errorf("malformed /ready answer")
 	}
 	_ = resp.Body.Close()
-	if got, one := singleInstance(resp.Header); want != "" && one && got != "" && got != want &&
-		sessionHeadersBounded(resp.Header) && headerBytes <= maxHeaderBytes {
-		// Another instance answers, whatever the status or framing: nothing
-		// follows on this connection, and the generation must end.
-		return errInstanceChanged
-	}
 	if resp.StatusCode == http.StatusOK && resp.Header.Get(headerInstance) == "" {
 		// An older core: nothing follows on this connection, so the upgrade
 		// diagnostic wins over the framing checks below.

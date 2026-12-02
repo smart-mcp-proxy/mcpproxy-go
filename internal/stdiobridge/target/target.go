@@ -410,6 +410,14 @@ func TrimSeparators(p string) string {
 var errNoCwd = errorf("cannot resolve a relative path: the working directory is unknown; pass an absolute path or --url")
 
 func absAgainst(p, cwd string) string {
+	if !filepath.IsAbs(p) && cwd != "" {
+		// Cleaned lexically like the core's filepath.Join, but against the
+		// physical working directory: the OS resolves the core's relative
+		// path from there, not from a symlinked $PWD.
+		if r, err := filepath.EvalSymlinks(cwd); err == nil {
+			cwd = r
+		}
+	}
 	return filepath.Clean(rawAgainst(p, cwd))
 }
 

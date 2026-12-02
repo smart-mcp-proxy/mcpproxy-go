@@ -90,6 +90,9 @@ type Bridge struct {
 	// after it.
 	terminated atomic.Bool
 	inputEnded atomic.Bool // stdin reached EOF (set before readLoop returns)
+	// runCtx is Run's context: its cancellation (the first signal) stops
+	// new sends at once, before Run itself starts the shutdown.
+	runCtx context.Context
 	// tooOldOnce prints the FR-003 "core too old" stderr line once.
 	tooOldOnce sync.Once
 	exitOnce   sync.Once
@@ -219,6 +222,7 @@ func IsScopedCredential(c string) bool {
 // Run bridges until stdin ends, ctx is cancelled (first signal), or a fatal
 // error. It returns nil for a clean end and *ExitError otherwise.
 func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
+	b.runCtx = ctx
 	b.reqCtx, b.reqCancel = context.WithCancel(context.Background())
 	defer b.reqCancel()
 	b.w = newWriter(stdout, b.currentGen, b.o.StdoutStall)
@@ -232,8 +236,12 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 	select {
 	case <-ctx.Done():
 		select {
-		case fatal := <-b.exitCh: // a cause recorded before the signal wins
-			cause = fatal
+		case fatal := <-b.exitCh:
+			if fatal.afterEnd {
+				heldCause = fatal // recorded after the signal: exit 0 (AQ)
+			} else {
+				cause = fatal // a cause recorded before the signal wins
+			}
 		default:
 			select {
 			case <-b.w.failed: // so does a stdout failure
@@ -289,7 +297,7 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 // terminate records the first terminal cause and triggers shutdown.
 func (b *Bridge) terminate(e *ExitError) {
 	b.exitOnce.Do(func() {
-		e.afterEnd = b.inputEnded.Load()
+		e.afterEnd = b.inputEnded.Load() || b.signalled()
 		b.exitCh <- e            // buffered; recorded before the reader can see terminated
 		b.terminated.Store(true) // the stdin reader admits nothing more
 	})
@@ -301,13 +309,21 @@ func (b *Bridge) currentGen() uint64 {
 	return b.gen
 }
 
+// stopping reports that no new send may start: shutdown began, stdin
+// ended, or the first signal arrived (FR-015). The last two are seen at
+// once, before Run starts the shutdown.
 func (b *Bridge) stopping() bool {
 	select {
 	case <-b.stopSend:
 		return true
 	default:
-		return false
+		return b.inputEnded.Load() || b.signalled()
 	}
+}
+
+// signalled reports that Run's context was cancelled (the first signal).
+func (b *Bridge) signalled() bool {
+	return b.runCtx != nil && b.runCtx.Err() != nil
 }
 
 // shutdown implements FR-015: stop sending, let in-flight requests finish for
@@ -1262,9 +1278,10 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 	}
 	status := resp.StatusCode
 	if !sessionHeadersBounded(resp.Header) {
-		// Headers over FR-014's bounds make a later answer uncertain.
+		// Headers over FR-014's bounds make a later answer uncertain; a 404
+		// still ends the generation.
 		_ = resp.Body.Close()
-		return exchangeResult{kind: resUncertain, status: status}
+		return exchangeResult{kind: resUncertain, status: status, endsGen: status == http.StatusNotFound}
 	}
 	if status >= 200 && status < 300 {
 		if !isRequest {
@@ -1372,6 +1389,26 @@ func (b *Bridge) rejectServerRequestLocked(gen uint64, m *message, code int, msg
 	}
 }
 
+// serverRefusal is the error a refused server request gets: the withheld
+// error when the frame carries the credential, which wins over the other
+// refusals (FR-005).
+func (b *Bridge) serverRefusal(m *message, code int, msg string) (int, string, bool) {
+	if m.credFound || b.frameHasCredential(m.raw) {
+		return codeInternal, msgWithheld, true
+	}
+	return code, msg, false
+}
+
+// refuseServerRequestLocked is rejectServerRequestLocked after
+// serverRefusal; it runs with b.mu held and releases it.
+func (b *Bridge) refuseServerRequestLocked(gen uint64, m *message, code int, msg string) {
+	code, msg, withheld := b.serverRefusal(m, code, msg)
+	b.rejectServerRequestLocked(gen, m, code, msg)
+	if withheld {
+		b.o.Diag(msgWithheldLine)
+	}
+}
+
 // serverRequest writes a core→client request under a bridge-unique id and
 // progress token (FR-001, FR-009).
 func (b *Bridge) serverRequest(m *message, gen uint64, stop <-chan struct{}) {
@@ -1395,11 +1432,11 @@ func (b *Bridge) serverRequest(m *message, gen uint64, stop <-chan struct{}) {
 		return
 	}
 	if len(b.srvByBridge) >= maxServerRequests {
-		b.rejectServerRequestLocked(gen, m, codeInternal, msgTooManyServerReqs)
+		b.refuseServerRequestLocked(gen, m, codeInternal, msgTooManyServerReqs)
 		return
 	}
 	if tok != nil && (len(tok) > maxProgressToken || (valueKind(tok) != 's' && valueKind(tok) != 'n')) {
-		b.rejectServerRequestLocked(gen, m, codeInvalidParams, msgProgressTooLarge)
+		b.refuseServerRequestLocked(gen, m, codeInvalidParams, msgProgressTooLarge)
 		return
 	}
 	b.nextSrv++
@@ -2060,6 +2097,13 @@ func (b *Bridge) handleGETAnswer(resp *http.Response, gen uint64, sh sessionHead
 		return true
 	}
 	if !sessionHeadersBounded(resp.Header) {
+		if resp.StatusCode == http.StatusNotFound {
+			// The status alone proves the session gone: end the generation
+			// before the barrier opens, as for a bounded 404.
+			b.sessionLost(trusted)
+			opened()
+			return true
+		}
 		// Headers over FR-014's bounds: nothing of this stream is used.
 		opened()
 		b.log.Warn("standalone server stream answer exceeded the header bounds; continuing without it")
