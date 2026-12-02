@@ -331,6 +331,11 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 		// An informational answer (e.g. 103 Early Hints) precedes the
 		// final one; its bytes count against the header bound, which also
 		// bounds how many there can be.
+		// Only HTTP/1.1, interim answers too: for HTTP/1.0 http.ReadResponse
+		// drops Transfer-Encoding without reporting it.
+		if r.ProtoMajor != 1 || r.ProtoMinor != 1 {
+			return fmt.Errorf("malformed /ready answer")
+		}
 		if r.StatusCode >= 100 && r.StatusCode < 200 && r.StatusCode != http.StatusSwitchingProtocols {
 			// An informational answer carries no framing headers.
 			if r.Header.Get("Content-Length") != "" || len(r.TransferEncoding) > 0 || r.Header.Get("Transfer-Encoding") != "" {

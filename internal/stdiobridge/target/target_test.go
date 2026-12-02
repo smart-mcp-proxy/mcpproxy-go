@@ -359,3 +359,15 @@ func TestStdioDanglingDefaultConfigSymlinkRefused(t *testing.T) {
 	_, err := Resolve(in)
 	require.Error(t, err)
 }
+
+func TestStdioEmptyConfigFlagRefused(t *testing.T) {
+	for _, cwd := range []string{"", t.TempDir()} {
+		in := input(t, nil)
+		in.Cwd = cwd
+		in.ConfigFlag, in.ConfigPath = true, ""
+		in.DataDir = t.TempDir()
+		_, err := Resolve(in)
+		var te *Error
+		require.ErrorAs(t, err, &te, "cwd %q", cwd)
+	}
+}

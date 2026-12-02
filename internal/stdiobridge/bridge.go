@@ -348,6 +348,8 @@ func (b *Bridge) failHeld(cause *ExitError) {
 	switch {
 	case strings.HasPrefix(cause.Line, msgNotRunningPrefix) || cause.Line == msgNotRunningFixed:
 		msg = cause.Line
+	case cause.Line == msgInitializedWithheldLine:
+		// Held requests get the lost-connection error (FR-009a).
 	case strings.HasPrefix(cause.Line, msgSessionStartPrefix):
 		msg = cause.Line
 	}
@@ -583,7 +585,7 @@ func (b *Bridge) clientNotification(m *message) {
 	if m.credFound {
 		b.o.Diag(msgWithheldLine)
 		if m.method == "notifications/initialized" {
-			b.terminate(&ExitError{Code: 1, Line: msgSessionStartPrefix + "the notification contained the credential"})
+			b.terminate(&ExitError{Code: 1, Line: msgInitializedWithheldLine})
 		}
 		return
 	}
@@ -936,8 +938,14 @@ func (q *serialQueue) run(f func()) {
 func (b *Bridge) postControl(gen uint64, body []byte, live func() bool, q *serialQueue, after func()) {
 	if b.frameHasCredential(body) {
 		b.o.Diag(msgWithheldLine)
+		// Behind the frames already queued on this lane, so a withheld
+		// reply does not retire its mapping ahead of earlier progress.
 		if after != nil {
-			after()
+			if q != nil {
+				q.run(after)
+			} else {
+				after()
+			}
 		}
 		return
 	}
@@ -1222,7 +1230,7 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 			return exchangeResult{kind: resAccepted, status: status}
 		}
 		if isEventStream(resp.Header.Get("Content-Type")) {
-			return b.readPostStream(resp.Body, gen, matchKey, status, stop)
+			return b.readPostStream(resp.Body, gen, matchKey, false, status, stop)
 		}
 		return b.readJSONAnswer(resp.Body, matchKey, status)
 	}
@@ -1264,7 +1272,9 @@ func (b *Bridge) readJSONAnswer(body io.Reader, matchKey string, status int) exc
 // the response matching the request (FR-009a).
 // stop ends a wait for stdout room (the initialize exchange passes its own
 // deadline, so a slow stdout cannot hold the handshake past it).
-func (b *Bridge) readPostStream(body io.Reader, gen uint64, matchKey string, status int, stop <-chan struct{}) exchangeResult {
+// For the initialize exchange, a matching result that is not a valid
+// initialize result is an invalid event (FR-014): discarded, read on.
+func (b *Bridge) readPostStream(body io.Reader, gen uint64, matchKey string, initialize bool, status int, stop <-chan struct{}) exchangeResult {
 	sr := newSSEReader(body)
 	for {
 		data, err := sr.next()
@@ -1279,6 +1289,12 @@ func (b *Bridge) readPostStream(body io.Reader, gen uint64, matchKey string, sta
 		switch m.kind {
 		case kindResponse:
 			if m.idKey == matchKey {
+				if initialize && m.errorObj == nil {
+					if _, ok := validInitializeResult(m.result); !ok {
+						b.log.Debug("discarding an invalid initialize result")
+						continue
+					}
+				}
 				return exchangeResult{kind: resRelay, resp: m, status: status}
 			}
 			b.log.Debug("dropping a response with another id on a POST stream")
@@ -1604,7 +1620,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	var res exchangeResult
 	switch {
 	case status >= 200 && status < 300 && isEventStream(resp.Header.Get("Content-Type")):
-		res = b.readPostStream(resp.Body, gen, p.msg.idKey, status, ctx.Done())
+		res = b.readPostStream(resp.Body, gen, p.msg.idKey, true, status, ctx.Done())
 	case status >= 200 && status < 300:
 		res = b.readJSONAnswer(resp.Body, p.msg.idKey, status)
 	default:

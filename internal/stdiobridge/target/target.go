@@ -255,6 +255,11 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 		dataDir = absAgainst(expandHome(in.DataDir, in.Home), in.Cwd)
 	}
 	if in.ConfigFlag {
+		// An explicitly empty --config is refused, never taken as "no
+		// config" (e.g. when the working directory is unknown).
+		if strings.TrimSpace(in.ConfigPath) == "" {
+			return "", "", false, errorf("the config path is empty")
+		}
 		// Not cleaned: the OS resolves ".." after symlinks, as serve's own
 		// read of the path does.
 		if in.Home == "" && homeRelative(in.ConfigPath) {

@@ -439,6 +439,8 @@ func TestUnknownRootFlagBeforeStdioWithholdsIt(t *testing.T) {
 }
 
 func TestDoubleDashAsFlagValueKeepsStdioHandling(t *testing.T) {
+	oldConfig, oldDataDir := configFile, dataDir
+	t.Cleanup(func() { configFile, dataDir = oldConfig, oldDataDir })
 	root := newRootCmd()
 	assert.True(t, stdioSelected(root, []string{"--config", "--", "--review-secret-7f91", "stdio", "--key", "review-secret-7f91"}))
 	assert.False(t, stdioSelected(root, []string{"upstream", "--", "stdio"}), "a real terminator still ends the flags")
@@ -453,4 +455,33 @@ func TestDoubleDashAsFlagValueKeepsStdioHandling(t *testing.T) {
 	code, sinkOut, rootErr := runStdioRoot(t, args...)
 	assert.Equal(t, ExitCodeConfigError, code)
 	assert.NotContains(t, sinkOut+rootErr, "review-secret-7f91")
+}
+
+// Cobra writes nothing of its own on a stdio invocation's error: not an
+// empty usage line, and no usage when --help is also set (FR-019).
+func TestStdioRootErrorCobraWritesNothing(t *testing.T) {
+	oldConfig, oldDataDir := configFile, dataDir
+	t.Cleanup(func() { configFile, dataDir = oldConfig, oldDataDir })
+	for _, args := range [][]string{
+		{"--unknown", "stdio"},
+		{"--help=true", "--unknown", "stdio"},
+	} {
+		oldRaw, oldRA, oldSink := stdioRawArgs, rootArgsFn, stdioSinkOut
+		stdioRawArgs = func() []string { return args }
+		rootArgsFn = func() []string { return args }
+		buf := &syncBuffer{}
+		stdioSinkOut = buf
+		root := newRootCmd()
+		root.SetArgs(args)
+		var cobraOut, stderr bytes.Buffer
+		root.SetOut(&cobraOut)
+		root.SetErr(&cobraOut)
+		code := executeRoot(root, &stderr)
+		time.Sleep(50 * time.Millisecond)
+		stdioRawArgs, rootArgsFn, stdioSinkOut = oldRaw, oldRA, oldSink
+		assert.Equal(t, ExitCodeConfigError, code, args)
+		assert.Empty(t, cobraOut.String(), args)
+		assert.Empty(t, stderr.String(), args)
+		assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", buf.String(), args)
+	}
 }

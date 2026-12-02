@@ -302,21 +302,13 @@ func executeRoot(root *cobra.Command, stderr io.Writer) int {
 			return run(c, args)
 		}
 	}
-	if stdioSelected(root, rootArgs(root)) {
-		// A stdio invocation never prints usage (FR-019), even when Cobra
-		// fails at the root before it selected the command. Subcommands that
-		// take "stdio" as a value keep their usage output.
-		defaultUsage := root.UsageFunc()
-		root.SetUsageFunc(func(c *cobra.Command) error {
-			// Help keeps its listing; an error's usage is withheld on every
-			// command (an unknown root flag can take "stdio" as its value and
-			// leave Cobra on another command). A failure of serve itself,
-			// where "stdio" was only a flag value, keeps its usage.
-			if h, _ := c.Flags().GetBool("help"); h || (c == root && rootRan) {
-				return defaultUsage(c)
-			}
-			return nil
-		})
+	// A stdio invocation never prints usage on an error (FR-019), even when
+	// Cobra fails at the root before it selected the command: Cobra writes
+	// a line (an empty one too) for any usage text, so it is silenced here.
+	// Help still prints its listing (no error).
+	usageSilenced := false
+	if stdioSelected(root, rootArgs(root)) && !root.SilenceUsage {
+		root.SilenceUsage, usageSilenced = true, true
 	}
 	cmd, err := root.ExecuteC()
 	if err == nil {
@@ -341,6 +333,11 @@ func executeRoot(root *cobra.Command, stderr io.Writer) int {
 		return stdioRootError()
 	}
 	fmt.Fprintf(stderr, "Error: %v\n", err)
+	// A failure of the root command itself, where "stdio" was only a flag
+	// value, keeps the usage Cobra would have printed.
+	if usageSilenced && cmd == root && rootRan {
+		fmt.Fprintln(stderr, cmd.UsageString())
+	}
 	// Cobra appends this hint itself only when it prints the error.
 	if strings.HasPrefix(err.Error(), "unknown command") {
 		fmt.Fprintf(stderr, "Run '%s --help' for usage.\n", root.CommandPath())

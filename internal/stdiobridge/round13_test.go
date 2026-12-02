@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,4 +55,25 @@ func TestBridge_WithheldErrorHasNullID(t *testing.T) {
 	assert.Nil(t, m["id"])
 	assert.Equal(t, "MCPProxy refused the request", errorMessage(t, m))
 	_ = h.wait()
+}
+
+// On the initialize POST stream, a matching result that is not a valid
+// initialize result (a case-variant capability name) is an invalid event:
+// discarded, and the valid result that follows is used (FR-014).
+func TestReadPostStream_InitializeDiscardsInvalidResult(t *testing.T) {
+	b := New(defaultOptions())
+	bad := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"Tools":{}},"serverInfo":{"name":"x","version":"1"}}}`
+	good := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"x","version":"1"}}}`
+	stream := "data: " + bad + "\n\ndata: " + good + "\n\n"
+	key, ok := idKey([]byte("1"), false)
+	require.True(t, ok)
+	res := b.readPostStream(strings.NewReader(stream), 1, key, true, 200, nil)
+	require.Equal(t, resRelay, res.kind)
+	_, valid := validInitializeResult(res.resp.result)
+	assert.True(t, valid)
+	// Outside initialize, the first matching response is used as is.
+	res = b.readPostStream(strings.NewReader(stream), 1, key, false, 200, nil)
+	require.Equal(t, resRelay, res.kind)
+	_, valid = validInitializeResult(res.resp.result)
+	assert.False(t, valid)
 }
