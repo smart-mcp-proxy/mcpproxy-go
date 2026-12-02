@@ -825,7 +825,8 @@ mcpproxy activity show <id-from-step-1>
 # 3. List the linked sub-calls it made, using the parent's request_id
 mcpproxy activity list --parent-id <request-id-from-step-2>
 
-# 4. From a linked sub-call, walk back up to the parent
+# 4. From a linked sub-call, walk back up to the parent (found if its row was
+#    stored; the parent_id still lists the stored siblings when it was not)
 mcpproxy activity show <child-id>                       # prints "Parent ID: ..."
 mcpproxy activity list --request-id <parent-id-from-step-4>
 ```

@@ -168,8 +168,10 @@ server outside the caller's profile carries `profile_server_scope`. The
 refusal text the script sees is unchanged, and a legacy token refused only by
 its own server list carries no `block_reason`).
 Filter with `parent_id=<parent request_id>` to list a script's sub-calls, or
-`request_id=<child's parent_id>` to find the parent (administrators only: the
-parent row has no server, so a scoped token's list never includes it) — the Web UI drawer, the
+`request_id=<child's parent_id>` to find the parent if its row was stored
+(administrators only: the parent row has no server, so a scoped token's list
+never includes it; the parent row travels through the same event bus, so a
+child's `parent_id` still lists its stored siblings when the parent row was lost) — the Web UI drawer, the
 macOS Activity window, and `mcpproxy activity list --parent-id` all expose the
 same navigation (see the "Drill into a code_execution" workflow in the CLI
 activity commands reference).
@@ -301,7 +303,7 @@ Most activity records written for a request carry a `request_id`; system events 
 mcpproxy activity list --request-id abc123...
 ```
 
-- **Request tracing**: Track all tool calls made during a single API request. The sub-calls of a `code_execution` run are found with `parent_id=<the run's request_id>`, which finds only the linked sub-calls: a sub-call refused at admission (by a concurrency queue, per upstream or proxy-wide, or by a per-token rate limit) is recorded without `parent_id`. For a run started over REST, `GET /api/v1/activity?request_id=<the X-Request-Id the response returned>` (or `activity list --request-id`) also finds the stored sub-calls it caused that the reader may see: each stores that value as its `transport_request_id`, while its own `request_id` stays the sub-call's attempt id. A `call_tool()` the sandbox refuses before authorization or dispatch (`MAX_TOOL_CALLS_EXCEEDED`) writes no row at all, unlike an admission shed, which writes a `rejected` row. A run started over MCP, or written before this release, has no transport id: `parent_id` then finds its linked sub-calls, and a sub-call refused at admission carries neither link, so no activity-log id lookup ties it to the run (look for it by time and server instead, since the refusal row carries no MCP `session_id`; when the [audit log](/features/audit-log) is enabled, its `tool_call` line for that refusal keeps `parent_id`).
+- **Request tracing**: Find the stored tool-call activity you may see for a request. The sub-calls of a `code_execution` run are found with `parent_id=<the run's request_id>`, which finds only the linked sub-calls: a sub-call refused at admission (by a concurrency queue, per upstream or proxy-wide, or by a per-token rate limit) is recorded without `parent_id`. For a run started over REST, `GET /api/v1/activity?request_id=<the X-Request-Id the response returned>` (or `activity list --request-id`) also finds the stored sub-calls it caused that the reader may see: each stores that value as its `transport_request_id`, while its own `request_id` stays the sub-call's attempt id. A `call_tool()` the sandbox refuses before authorization or dispatch (`MAX_TOOL_CALLS_EXCEEDED`) writes no row at all, unlike an admission shed, which writes a `rejected` row. A run started over MCP, or written before this release, has no transport id: `parent_id` then finds its linked sub-calls, and a sub-call refused at admission carries neither link, so no activity-log id lookup ties it to the run (look for it by time and server instead, since the refusal row carries no MCP `session_id`; when the [audit log](/features/audit-log) is enabled, its `tool_call` line for that refusal keeps `parent_id`).
 
 - **Log correlation**: Request-scoped server log lines of a REST request carry its `X-Request-Id`, which is the row's `transport_request_id` when stored and visible to the reader (or its `request_id` for rows that use the `X-Request-Id` directly).
 
