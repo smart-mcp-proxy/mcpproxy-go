@@ -540,3 +540,61 @@ func TestListenStream_OAuth401SameBearerDoesNotExhaustTheBound(t *testing.T) {
 	cancel()
 	assert.Equal(t, ListenStopped, (<-done).Reason)
 }
+
+// Bearers alternating A, B, A, B, ... all refused: two distinct bearers, so
+// the bound is not reached and a third, accepted bearer still opens the stream.
+func TestListenStream_OAuth401AlternatingBearersDoNotExhaustTheBound(t *testing.T) {
+	var refused atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if r.Header.Get("Authorization") == "Bearer good" {
+			openSSE(w)
+			<-r.Context().Done()
+			return
+		}
+		refused.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	var calls atomic.Int32
+	var good atomic.Bool
+	opened := make(chan struct{}, 4)
+	opts := fastListenOptions(nil)
+	opts.OnOpen = func() { opened <- struct{}{} }
+	cfg := &HTTPTransportConfig{URL: srv.URL}
+	ls := cfg.NewListenStream(sessionTransport(t, srv.URL, "s"), opts)
+	ls.authorization = func(context.Context) (string, error) {
+		if good.Load() {
+			return "Bearer good", nil
+		}
+		if calls.Add(1)%2 == 0 {
+			return "Bearer b", nil
+		}
+		return "Bearer a", nil
+	}
+	ls.sameAuthRetry = 10 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan ListenEnd, 1)
+	go func() { done <- ls.Run(ctx) }()
+
+	require.Eventually(t, func() bool { return refused.Load() > int32(maxListenRejectedCredentials) },
+		5*time.Second, 10*time.Millisecond)
+	select {
+	case end := <-done:
+		t.Fatalf("alternating two bearers exhausted the bound: %+v", end)
+	default:
+	}
+	good.Store(true)
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream did not open with the accepted bearer")
+	}
+	cancel()
+	assert.Equal(t, ListenStopped, (<-done).Reason)
+}

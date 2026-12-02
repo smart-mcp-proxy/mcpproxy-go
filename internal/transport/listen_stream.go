@@ -150,9 +150,10 @@ type ListenStream struct {
 	// rejectedAuth is the digest of the OAuth bearer the server last
 	// answered 401, never sent again; rejections counts the distinct
 	// bearers refused in a row (Spec 139 PR-2, review round 20).
-	rejectedAuth [sha256.Size]byte
-	rejectedAt   time.Time
-	rejections   int
+	// rejected maps each distinct bearer refused since the stream last
+	// opened (its digest) to when it was last refused; it holds at most
+	// maxListenRejectedCredentials entries.
+	rejected map[[sha256.Size]byte]time.Time
 	// sameAuthRetry is how long a refused bearer waits before it is sent
 	// once more (a gateway's brief 401; a token with no expiry never
 	// refreshes). A changed bearer is sent at once.
@@ -339,7 +340,7 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 	var authDigest [sha256.Size]byte
 	if s.authorization != nil {
 		authDigest = sha256.Sum256([]byte(req.Header.Get("Authorization")))
-		if s.rejections > 0 && authDigest == s.rejectedAuth && time.Since(s.rejectedAt) < s.sameAuthRetry {
+		if at, ok := s.rejected[authDigest]; ok && time.Since(at) < s.sameAuthRetry {
 			return attemptTransient, ListenEnd{}, 0
 		}
 	}
@@ -366,14 +367,13 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 		}
 	case code == http.StatusUnauthorized && s.authorization != nil:
 		// Only a distinct bearer counts toward the bound: re-sending one
-		// (every sameAuthRetry) must not use up the budget before OAuth
-		// supplies a new one.
-		if s.rejections == 0 || authDigest != s.rejectedAuth {
-			s.rejections++
+		// (every sameAuthRetry), or alternating between refused ones, must
+		// not use up the budget before OAuth supplies a new one.
+		if s.rejected == nil {
+			s.rejected = make(map[[sha256.Size]byte]time.Time, maxListenRejectedCredentials)
 		}
-		s.rejectedAuth = authDigest
-		s.rejectedAt = time.Now()
-		if s.rejections >= maxListenRejectedCredentials {
+		s.rejected[authDigest] = time.Now()
+		if len(s.rejected) >= maxListenRejectedCredentials {
 			return attemptFinal, ListenEnd{Reason: ListenUnsupported, Status: code,
 				Detail: "GET refused with HTTP 401 for every refreshed credential"}, 0
 		}
@@ -390,7 +390,7 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 			Detail: fmt.Sprintf("GET answered HTTP %d", code)}, 0
 	}
 
-	s.rejections = 0
+	s.rejected = nil
 	s.logger.Debug("Upstream GET stream open")
 	if s.onOpen != nil {
 		s.onOpen()
