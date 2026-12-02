@@ -28,6 +28,8 @@ var credentialKindAgentTokenSites = map[string]struct{ class, reason string }{
 		"the helper every scoped-caller decision goes through; it matches agent_token AND oauth"},
 	"internal/auth/agent_token.go#AuthContext": {"api_key_only",
 		"builds the context of a STORED token; a browser login is built by ClientAuthContext with CredentialKindOAuth"},
+	"internal/server/mcp_resources_listeners.go#listenerContext": {"api_key_only",
+		"re-validates a STORED token before a resources list_changed delivery; a browser login has its own CredentialKindOAuth branch (grant check) in the same switch"},
 	"internal/runtime/clients_service.go#ActorFromContext": {"api_key_only",
 		"fallback label for a REST context that never stamped a credential kind; the browser-login context always stamps oauth, so this branch is unreachable for it"},
 }
