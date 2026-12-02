@@ -391,3 +391,25 @@ func TestStdioSinkFinalLineSurvivesFullQueue(t *testing.T) {
 	assert.Equal(t, "Error: the reason", last)
 	_ = pr.Close()
 }
+
+func TestStdioRejectionNeverPrintsShortCredential(t *testing.T) {
+	for _, cred := range []string{"credential", "rejected", "e"} {
+		buf := &syncBuffer{}
+		old := stdioSinkOut
+		stdioSinkOut = buf
+		s := newStdioSink(cred)
+		stdioSinkOut = old
+		err := credentialRejection(cred, "mcpproxy stdio: the credential occurs in the bridge's fixed protocol text")
+		s.final("Error: " + err.Error())
+		s.Close(time.Second)
+		assert.NotContains(t, buf.String(), cred, cred)
+	}
+}
+
+func TestStdioSelectedIgnoresFlagValue(t *testing.T) {
+	root := newRootCmd()
+	assert.False(t, stdioSelected(root, []string{"--config", "stdio", "--unknown"}))
+	assert.True(t, stdioSelected(root, []string{"stdio", "--key", "x"}))
+	assert.True(t, stdioSelected(root, []string{"--bogus", "stdio"}), "an unknown flag is taken to have no value")
+	assert.True(t, stdioSelected(root, []string{"--config", "/x", "stdio"}))
+}

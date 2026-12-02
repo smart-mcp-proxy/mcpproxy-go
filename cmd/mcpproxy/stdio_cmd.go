@@ -148,6 +148,45 @@ func stdioLegacyConfigPath() string {
 // (the failing command is the root), so a root flag that swallowed the word
 // or its own value cannot make the root print a diagnostic that echoes the
 // rejected text.
+// stdioSelected reports whether Cobra would select the stdio subcommand
+// for args: a "stdio" that is the value of a known root flag does not
+// count. An unknown flag is taken to have no value (the conservative side:
+// its following "stdio" still counts).
+func stdioSelected(root *cobra.Command, args []string) bool {
+	if !argsNameStdio(args) {
+		return false
+	}
+	if c, _, err := root.Find(args); err == nil && c != nil && c.Name() == "stdio" && c.Parent() == root {
+		return true
+	}
+	// Cobra takes the argument after an unknown "--flag" as its value; the
+	// rejected text may then hold the credential, so a "stdio" right after
+	// an unknown flag keeps the stdio handling.
+	for i := 1; i < len(args); i++ {
+		if args[i-1] == "--" {
+			break
+		}
+		if args[i] != "stdio" {
+			continue
+		}
+		prev := args[i-1]
+		if !strings.HasPrefix(prev, "-") || prev == "-" || strings.Contains(prev, "=") {
+			continue
+		}
+		name := strings.TrimLeft(prev, "-")
+		var known bool
+		if strings.HasPrefix(prev, "--") {
+			known = root.Flags().Lookup(name) != nil || root.PersistentFlags().Lookup(name) != nil
+		} else {
+			known = root.Flags().ShorthandLookup(name[len(name)-1:]) != nil || root.PersistentFlags().ShorthandLookup(name[len(name)-1:]) != nil
+		}
+		if !known {
+			return true
+		}
+	}
+	return false
+}
+
 func argsNameStdio(args []string) bool {
 	for _, a := range args {
 		if a == "--" {
@@ -218,7 +257,12 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		return nil
 	}
 	if err != nil {
-		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: err.Error()})
+		var rej *credentialRejectedError
+		rejected := ""
+		if errors.As(err, &rej) {
+			rejected = rej.cred
+		}
+		return stdioFail(newStdioSink(rejected), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: err.Error()})
 	}
 	sink := newStdioSink(cred)
 
@@ -227,8 +271,6 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: err.Error()})
 	}
 
-	home, _ := os.UserHomeDir()
-	cwd, _ := os.Getwd()
 	in := target.Input{
 		URL:           f.url,
 		URLFlag:       cmd.Flags().Changed("url"),
@@ -240,8 +282,6 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		TCPFallback:   f.tcpFallback,
 		HasCredential: cred != "",
 		LegacyConfig:  stdioLegacyConfigPath,
-		Home:          home,
-		Cwd:           cwd,
 	}
 	// An exclusive target (--url, an http(s) MCPPROXY_TRAY_ENDPOINT) is
 	// selected first and skips the packaged-path resolution.
@@ -257,7 +297,12 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		in.System, in.SystemConfig, in.SystemDataDir = true, packagedPaths.ConfigPath, packagedPaths.DataDir
 	}
 	in.PackagedService = !exclusive && (systemMode || packagedPaths.detected())
-	tg, stopped, err := beforeStop(ctx, func() (*target.Target, error) { return target.Resolve(in) })
+	tg, stopped, err := beforeStop(ctx, func() (*target.Target, error) {
+		// The home and working directory lookups may block too.
+		in.Home, _ = os.UserHomeDir()
+		in.Cwd, _ = os.Getwd()
+		return target.Resolve(in)
+	})
 	if stopped {
 		sink.Close(time.Second)
 		return nil
@@ -391,10 +436,20 @@ func resolveStdioCredential(key string, keySet bool, keyFile string, keyFileSet 
 // credentialRejection builds a startup rejection that never prints the
 // credential (FR-005): a message that would contain it is replaced.
 func credentialRejection(cred, msg string) error {
-	if cred != "" && strings.Contains(msg, cred) {
-		return errors.New("mcpproxy stdio: the credential was rejected")
+	return &credentialRejectedError{cred: cred, msg: msg}
+}
+
+// credentialRejectedError carries the rejected credential so the line that
+// reports it goes through a sink that withholds it (FR-005).
+type credentialRejectedError struct {
+	cred, msg string
+}
+
+func (e *credentialRejectedError) Error() string {
+	if e.cred != "" && strings.Contains(e.msg, e.cred) {
+		return "mcpproxy stdio: the credential was rejected"
 	}
-	return errors.New(msg)
+	return e.msg
 }
 
 // stdioLogLevel maps --log-level to a zap level; ok is false for a value
@@ -618,7 +673,22 @@ func (s *stdioSink) queue(line string, reserve int) {
 	line = strings.TrimRight(line, "\n")
 	line = strings.ReplaceAll(strings.ReplaceAll(line, "\r", `\r`), "\n", `\n`)
 	if s.cred != "" && strings.Contains(line, s.cred) {
-		line = "mcpproxy stdio: a message was withheld because it contained the credential"
+		// The first replacement that does not itself contain the credential;
+		// none at all (a very short credential) writes nothing.
+		line = ""
+		for _, alt := range []string{
+			"mcpproxy stdio: a message was withheld because it contained the credential",
+			"Error: mcpproxy stdio: the credential was rejected",
+			"mcpproxy stdio: withheld",
+		} {
+			if !strings.Contains(alt, s.cred) {
+				line = alt
+				break
+			}
+		}
+		if line == "" {
+			return // nothing safe to write
+		}
 	}
 	s.mu.Lock()
 	if s.closed || s.size+len(line)+1 > stdioSinkLimit+reserve {
@@ -650,9 +720,11 @@ func (s *stdioSink) run() {
 		if len(s.lines) == 0 {
 			if s.dropped > 0 {
 				marker := fmt.Sprintf("mcpproxy stdio: %d lines dropped", s.dropped)
-				s.lines = append(s.lines, marker)
-				s.size += len(marker) + 1
 				s.dropped = 0
+				if s.cred == "" || !strings.Contains(marker, s.cred) {
+					s.lines = append(s.lines, marker)
+					s.size += len(marker) + 1
+				}
 			} else if s.closed {
 				s.mu.Unlock()
 				return

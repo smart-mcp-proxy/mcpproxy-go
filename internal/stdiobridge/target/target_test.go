@@ -326,3 +326,11 @@ func TestConfigFlagPathNotLexicallyCleaned(t *testing.T) {
 	assert.Equal(t, "/tmp/link/../mcp_config.json", rawAgainst("/tmp/link/../mcp_config.json", "/cwd"))
 	assert.Equal(t, "/home/u/link/../k", expandHome("~/link/../k", "/home/u"))
 }
+
+func TestStdioDataDirTildeWithoutHomeRefused(t *testing.T) {
+	in := input(t, nil)
+	in.Home = ""
+	in.DataDir, in.DataDirFlag = "~/proxy", true
+	_, err := Resolve(in)
+	assert.ErrorIs(t, err, errNoHome)
+}

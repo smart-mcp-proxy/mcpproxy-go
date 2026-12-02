@@ -254,6 +254,13 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 	b.shutdown(cause)
 	if cause == nil {
 		select {
+		case fatal := <-b.exitCh: // recorded while the bridge shut down
+			cause = fatal
+		default:
+		}
+	}
+	if cause == nil {
+		select {
 		case <-b.w.failed: // a write during the drain failed
 			cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
 		case <-b.w.exhausted: // or the error reserve ran out
@@ -270,8 +277,8 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 // terminate records the first terminal cause and triggers shutdown.
 func (b *Bridge) terminate(e *ExitError) {
 	b.exitOnce.Do(func() {
+		b.exitCh <- e            // buffered; recorded before the reader can see terminated
 		b.terminated.Store(true) // the stdin reader admits nothing more
-		b.exitCh <- e
 	})
 }
 
@@ -485,8 +492,13 @@ func (b *Bridge) idHasCredential(id []byte) bool {
 }
 
 func (b *Bridge) clientRequest(m *message) {
-	if valueKind(m.id) == 's' && strings.HasPrefix(decodeString(m.id), reservedIDPrefix) {
+	// The credential check comes first: its terminal handling of a first
+	// initialize must not be bypassed by another refusal (FR-009a).
+	if !b.idHasCredential(m.id) && valueKind(m.id) == 's' && strings.HasPrefix(decodeString(m.id), reservedIDPrefix) {
 		b.reply(errorFrame(nil, codeInvalidRequest, msgReservedID, nil))
+		if m.method == "initialize" {
+			b.terminateFirstInit(msgInitInvalidLine) // a refused first initialize ends the bridge
+		}
 		return
 	}
 	if b.idHasCredential(m.id) {
@@ -540,12 +552,14 @@ func (b *Bridge) clientRequest(m *message) {
 
 // terminateIfFirstInit ends the bridge when the client's first initialize
 // was refused locally: no session can follow (FR-009a).
-func (b *Bridge) terminateIfFirstInit() {
+func (b *Bridge) terminateIfFirstInit() { b.terminateFirstInit(msgCredentialInBody) }
+
+func (b *Bridge) terminateFirstInit(line string) {
 	b.mu.Lock()
 	first := b.phase == phaseNew
 	b.mu.Unlock()
 	if first {
-		b.terminate(&ExitError{Code: 1, Line: msgCredentialInBody})
+		b.terminate(&ExitError{Code: 1, Line: line})
 	}
 }
 
@@ -992,15 +1006,23 @@ func (b *Bridge) frameHasCredential(frame []byte) bool {
 // relayResponse writes the core's matching response under the client's own
 // id, or the withheld error when it contains the credential (FR-005).
 func (b *Bridge) relayResponse(p *pending, resp *message) {
+	b.relayResponseUntil(p, resp, b.reqCtx.Done())
+}
+
+// relayResponseUntil is relayResponse whose wait for stdout room ends at
+// stop; it reports whether the frame was queued.
+func (b *Bridge) relayResponseUntil(p *pending, resp *message, stop <-chan struct{}) bool {
 	out := withID(resp, p.msg.id)
 	if resp.credFound || b.frameHasCredential(out) {
 		b.o.Diag(msgWithheldLine)
 		b.emitError(p.msg, codeInternal, msgWithheld, nil)
-		return
+		return true
 	}
-	if !b.w.enqueue(outFrame{data: out}, b.reqCtx.Done()) {
-		b.log.Debug("response dropped at shutdown")
+	if !b.w.enqueue(outFrame{data: out}, stop) {
+		b.log.Debug("response not queued")
+		return false
 	}
+	return true
 }
 
 // ---------------------------------------------------------------- exchanges
@@ -1603,7 +1625,14 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	b.finish(p)
 	// The initialize answer is queued before the phase changes, so nothing
 	// that notifications/initialized unblocks can reach stdout before it.
-	b.relayResponse(p, res.resp)
+	// Its wait for stdout room is bounded by the handshake timeout too.
+	qctx, qcancel := context.WithTimeout(b.reqCtx, b.o.HandshakeTimeout)
+	queued := b.relayResponseUntil(p, res.resp, qctx.Done())
+	qcancel()
+	if !queued {
+		b.terminate(&ExitError{Code: 1, Line: msgStdoutFailedLine})
+		return true
+	}
 	b.mu.Lock()
 	b.phase = phaseInitialized
 	initializedIn := p.msgInitialized
@@ -1717,7 +1746,7 @@ func (b *Bridge) completeHandshake(m *message) {
 	barrier := make(chan struct{})
 	var once sync.Once
 	open := func() { once.Do(func() { close(barrier) }) }
-	go b.getStream(gen, open)
+	go b.getStream(gen, open, time.Now().Add(b.o.HandshakeTimeout))
 	select {
 	case <-barrier:
 	case <-time.After(b.o.HandshakeTimeout):
@@ -1769,8 +1798,16 @@ func (b *Bridge) timedExchange(gen uint64, body []byte, timeout time.Duration) e
 
 // getStream keeps the standalone server-to-client stream open for the
 // session (FR-009a). It never resumes (no Last-Event-ID).
-func (b *Bridge) getStream(gen uint64, opened func()) {
-	defer opened()
+// startupDeadline, when set, bounds every header wait made before the
+// startup barrier opened: a retry then is closed at that deadline too
+// (FR-009a), not given a fresh handshake timeout.
+func (b *Bridge) getStream(gen uint64, opened func(), startupDeadline time.Time) {
+	barrierOpen := false
+	openBarrier := func() {
+		barrierOpen = true
+		opened()
+	}
+	defer openBarrier()
 	if !b.inflight.add() {
 		return
 	}
@@ -1784,7 +1821,11 @@ func (b *Bridge) getStream(gen uint64, opened func()) {
 		// A GET that sends no headers within the handshake timeout is closed
 		// and handled as a dropped stream (FR-009a).
 		ctx, cancel := context.WithCancel(b.reqCtx)
-		headerTimer := time.AfterFunc(b.o.HandshakeTimeout, cancel)
+		wait := b.o.HandshakeTimeout
+		if !barrierOpen && !startupDeadline.IsZero() {
+			wait = min(wait, max(time.Until(startupDeadline), 0))
+		}
+		headerTimer := time.AfterFunc(wait, cancel)
 		req, err := t.newRequest(withExchange(ctx, ex), http.MethodGet, nil, sh, b.userAgent)
 		if err != nil {
 			headerTimer.Stop()
@@ -1804,7 +1845,7 @@ func (b *Bridge) getStream(gen uint64, opened func()) {
 				return
 			}
 		} else {
-			done := b.handleGETAnswer(resp, gen, sh, trusted, opened)
+			done := b.handleGETAnswer(resp, gen, sh, trusted, openBarrier)
 			_ = resp.Body.Close()
 			cancel()
 			if done {

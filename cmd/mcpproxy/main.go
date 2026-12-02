@@ -302,7 +302,7 @@ func executeRoot(root *cobra.Command, stderr io.Writer) int {
 			return run(c, args)
 		}
 	}
-	if argsNameStdio(rootArgs(root)) {
+	if stdioSelected(root, rootArgs(root)) {
 		// A stdio invocation never prints usage (FR-019), even when Cobra
 		// fails at the root before it selected the command. Subcommands that
 		// take "stdio" as a value keep their usage output.
@@ -337,7 +337,7 @@ func executeRoot(root *cobra.Command, stderr io.Writer) int {
 	// Cobra could not select a subcommand (e.g. an unknown root flag took
 	// "stdio" as its value): a stdio invocation still gets only the fixed
 	// line, since the rejected text may hold the credential.
-	if (cmd == nil || cmd == root) && !rootRan && argsNameStdio(rootArgs(root)) {
+	if (cmd == nil || cmd == root) && !rootRan && stdioSelected(root, rootArgs(root)) {
 		return stdioRootError()
 	}
 	fmt.Fprintf(stderr, "Error: %v\n", err)

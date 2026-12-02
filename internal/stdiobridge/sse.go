@@ -38,7 +38,7 @@ func (s *sseReader) next() ([]byte, error) {
 		if hasData {
 			limit--
 		}
-		line, err := s.readLine(limit + len("data: "))
+		line, err := s.readLine(limit)
 		if err != nil {
 			return nil, err
 		}
@@ -75,7 +75,7 @@ func (s *sseReader) next() ([]byte, error) {
 // readLine reads one line ending in CRLF, LF or CR. A line ending in CR is
 // returned at once (never waiting for the next byte); an LF that follows it
 // is skipped on the next call. A leading UTF-8 BOM of the stream is ignored.
-// Only data lines are kept and bounded by limit: a comment or any other
+// Only data lines are kept and their payload bounded by limit: a comment or any other
 // field is discarded as it is read and returned as ":", so it never counts
 // against the event's payload budget.
 func (s *sseReader) readLine(limit int) ([]byte, error) {
@@ -119,7 +119,14 @@ func (s *sseReader) readLine(limit int) ([]byte, error) {
 			ignore = true // a comment or a field other than data
 			continue
 		}
-		if len(line) >= limit {
+		// limit bounds the payload: "data:" plus at most one leading space
+		// are not part of it. Exceeding it fails at once, without waiting
+		// for the end of the line.
+		maxLen := limit + len(sseData) + 1
+		if len(line) > len(sseData)+1 && line[len(sseData)+1] == ' ' {
+			maxLen++
+		}
+		if len(line) >= maxLen {
 			return nil, errFrameTooLarge
 		}
 		line = append(line, b)

@@ -170,6 +170,9 @@ func Resolve(in Input) (*Target, error) {
 			}
 			dataDir = absAgainst(expandHome(legacy, in.Home), in.Cwd)
 		case dc.DataDir != "":
+			if in.Home == "" && homeRelative(dc.DataDir) {
+				return nil, errNoHome
+			}
 			d := expandHome(dc.DataDir, in.Home)
 			if !filepath.IsAbs(d) {
 				return nil, errorf("the config's data_dir must be an absolute path; pass --data-dir or --url")
@@ -246,11 +249,17 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 		if strings.Contains(in.DataDir, "${") {
 			return "", "", false, errorf("the data dir must be a path, not a reference")
 		}
+		if in.Home == "" && homeRelative(in.DataDir) {
+			return "", "", false, errNoHome
+		}
 		dataDir = absAgainst(expandHome(in.DataDir, in.Home), in.Cwd)
 	}
 	if in.ConfigFlag {
 		// Not cleaned: the OS resolves ".." after symlinks, as serve's own
 		// read of the path does.
+		if in.Home == "" && homeRelative(in.ConfigPath) {
+			return "", "", false, errNoHome
+		}
 		p := rawAgainst(expandHome(in.ConfigPath, in.Home), in.Cwd)
 		return p, dataDir, true, nil
 	}
@@ -334,6 +343,11 @@ func hasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
+// homeRelative reports whether p needs the home directory (~ or ~/…).
+func homeRelative(p string) bool {
+	return p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)
+}
+
 func expandHome(p, home string) string {
 	if p == "~" {
 		return home
@@ -346,16 +360,18 @@ func expandHome(p, home string) string {
 }
 
 func absAgainst(p, cwd string) string {
-	if filepath.IsAbs(p) || cwd == "" {
-		return filepath.Clean(p)
-	}
-	return filepath.Join(cwd, p)
+	return filepath.Clean(rawAgainst(p, cwd))
 }
 
 // rawAgainst makes p absolute without lexical cleaning.
 func rawAgainst(p, cwd string) string {
 	if filepath.IsAbs(p) || cwd == "" {
 		return p
+	}
+	if filepath.Separator == '\\' && (strings.HasPrefix(p, `\`) || strings.HasPrefix(p, "/")) {
+		// A drive-root-relative Windows path: rooted on the working
+		// directory's drive, not under the working directory.
+		return filepath.VolumeName(cwd) + p
 	}
 	return strings.TrimRight(cwd, string(filepath.Separator)) + string(filepath.Separator) + p
 }

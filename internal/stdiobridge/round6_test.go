@@ -1,6 +1,7 @@
 package stdiobridge
 
 import (
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -82,4 +83,28 @@ func TestLooksLikeInitialize_CaseVariant(t *testing.T) {
 func TestEscapeControl_BidiAndSeparators(t *testing.T) {
 	out := escapeControl("a\u2028b\u202ec\u2066d")
 	assert.Equal(t, `a\u2028b\u202ec\u2066d`, out)
+}
+
+// An oversized "data:" line without a space fails before its line ends.
+func TestSSE_OversizedNoSpaceDataFailsEarly(t *testing.T) {
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = pw.Write([]byte("data:" + strings.Repeat("a", maxFrame+1)))
+		// The line never ends.
+	}()
+	sr := newSSEReader(pr)
+	_, err := sr.next()
+	assert.ErrorIs(t, err, errFrameTooLarge)
+	_ = pw.Close()
+}
+
+func TestSSE_ExactLimitNoSpaceAccepted(t *testing.T) {
+	sr := newSSEReader(strings.NewReader("data:" + strings.Repeat("a", maxFrame) + "\n\n"))
+	d, err := sr.next()
+	require.NoError(t, err)
+	assert.Len(t, d, maxFrame)
+	sr = newSSEReader(strings.NewReader("data: " + strings.Repeat("a", maxFrame) + "\n\n"))
+	d, err = sr.next()
+	require.NoError(t, err)
+	assert.Len(t, d, maxFrame)
 }

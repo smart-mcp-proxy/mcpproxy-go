@@ -200,6 +200,7 @@ func newTarget(c Candidate, o transportOptions) (*target, error) {
 	}
 	tr := &http.Transport{
 		DisableKeepAlives:      true, // one connection per exchange (FR-009)
+		DisableCompression:     true, // no automatic Accept-Encoding header (FR-005: only checked headers are sent)
 		MaxResponseHeaderBytes: maxHeaderBytes,
 		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{}, // HTTP/1.1 only
 		Proxy:                  nil,
@@ -341,8 +342,12 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 	// The header bound is separate from the body bound (FR-014).
 	headerBytes := (budget - lr.n) - br.Buffered()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, readyBodyLimit+1))
+	if err != nil || len(body) > readyBodyLimit {
+		// Not closed: Close would drain the rest of an oversized body.
+		return fmt.Errorf("malformed /ready answer")
+	}
 	_ = resp.Body.Close()
-	if headerBytes > maxHeaderBytes || err != nil || len(body) > readyBodyLimit || br.Buffered() != 0 || resp.Close {
+	if headerBytes > maxHeaderBytes || br.Buffered() != 0 || resp.Close {
 		return fmt.Errorf("malformed /ready answer")
 	}
 	if resp.StatusCode != http.StatusOK {
