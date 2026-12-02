@@ -433,8 +433,9 @@ applies to `authz`, `tool_call` and `auth_event` lines. A line that matched none
 patterns is byte-identical; a legacy `request_id` or `transport_request_id` that
 does match is now masked on the audit line while its activity row keeps the
 original, so that one join is lost (legacy kinds get no `request_id_masked`
-marker). From this release a REST `X-Request-Id` of a masked shape is replaced at
-ingress, so this concerns ids recorded earlier and ids from other sources. On such a line a mask never starts inside a JSON escape (`\u000e…`), so
+marker). From this release a REST `X-Request-Id` that contains the current admin
+API key or matches a masked shape is replaced at ingress, so this concerns ids
+recorded earlier and ids from other sources. On such a line a mask never starts inside a JSON escape (`\u000e…`), so
 the line stays valid JSON.
 
 ### Change log
