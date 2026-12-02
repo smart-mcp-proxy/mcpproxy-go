@@ -413,3 +413,26 @@ func TestStdioSelectedIgnoresFlagValue(t *testing.T) {
 	assert.True(t, stdioSelected(root, []string{"--bogus", "stdio"}), "an unknown flag is taken to have no value")
 	assert.True(t, stdioSelected(root, []string{"--config", "/x", "stdio"}))
 }
+
+func TestStdioEarlyErrorWithholdsKeyInFixedLine(t *testing.T) {
+	old := stdioRawArgs
+	t.Cleanup(func() { stdioRawArgs = old })
+	args := []string{"stdio", "--key=arguments;", "--wait=bad"}
+	stdioRawArgs = func() []string { return args }
+	code, sinkOut, rootErr := runStdioRoot(t, args...)
+	assert.Equal(t, ExitCodeConfigError, code)
+	assert.NotContains(t, sinkOut+rootErr, "arguments;")
+}
+
+func TestUnknownRootFlagBeforeStdioWithholdsIt(t *testing.T) {
+	old := stdioRawArgs
+	t.Cleanup(func() { stdioRawArgs = old })
+	args := []string{"--synthetic-secret", "stdio", "serve", "--key=synthetic-secret"}
+	stdioRawArgs = func() []string { return args }
+	oldRA := rootArgsFn
+	rootArgsFn = func() []string { return args }
+	t.Cleanup(func() { rootArgsFn = oldRA })
+	code, sinkOut, rootErr := runStdioRoot(t, args...)
+	assert.Equal(t, ExitCodeConfigError, code)
+	assert.NotContains(t, sinkOut+rootErr, "synthetic-secret")
+}

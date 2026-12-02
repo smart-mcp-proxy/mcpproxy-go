@@ -31,7 +31,7 @@ func peerIsCurrentUser(conn net.Conn) error {
 	if credErr != nil {
 		return credErr
 	}
-	if int(cred.Uid) != os.Getuid() {
+	if int(cred.Uid) != os.Geteuid() {
 		return errPeerRejected
 	}
 	return nil

@@ -326,14 +326,15 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 	lr := &limitedConnReader{r: conn, n: budget}
 	br := bufio.NewReaderSize(lr, 4096)
 	var resp *http.Response
-	for i := 0; ; i++ {
+	for {
 		r, err := http.ReadResponse(br, nil)
 		if err != nil {
 			return err
 		}
 		// An informational answer (e.g. 103 Early Hints) precedes the
-		// final one; its bytes count against the header bound.
-		if r.StatusCode >= 100 && r.StatusCode < 200 && r.StatusCode != http.StatusSwitchingProtocols && i < 4 {
+		// final one; its bytes count against the header bound, which also
+		// bounds how many there can be.
+		if r.StatusCode >= 100 && r.StatusCode < 200 && r.StatusCode != http.StatusSwitchingProtocols {
 			continue
 		}
 		resp = r

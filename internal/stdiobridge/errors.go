@@ -3,6 +3,7 @@ package stdiobridge
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -81,6 +82,12 @@ func FixedTexts() []string {
 		"User-Agent", "Host", "Connection", "close", "Content-Length", "Transfer-Encoding",
 		"chunked", "GET", "POST", "DELETE", "HTTP/1.1", "/ready", "localhost",
 	)
+	// Go writes header names in canonical form (MCP-Protocol-Version goes
+	// out as Mcp-Protocol-Version): both spellings are fixed text.
+	for _, h := range []string{"Accept", "Content-Type", "Mcp-Session-Id", "MCP-Protocol-Version",
+		"X-MCPProxy-Instance", "X-API-Key", "User-Agent", "Host", "Connection", "Content-Length", "Transfer-Encoding"} {
+		texts = append(texts, http.CanonicalHeaderKey(h))
+	}
 	// Every complete id:null error frame the bridge can synthesise.
 	msgs := append([]string(nil), contractMessages...)
 	msgs = append(msgs, fixedPart(msgNotRunningPrefix), fixedPart(msgRefusedPrefix), fixedPart(msgSessionStartPrefix))

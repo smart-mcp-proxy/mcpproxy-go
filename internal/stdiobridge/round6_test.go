@@ -108,3 +108,10 @@ func TestSSE_ExactLimitNoSpaceAccepted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, d, maxFrame)
 }
+
+func TestSSE_TrailingSpaceAtExactLimitAccepted(t *testing.T) {
+	sr := newSSEReader(strings.NewReader("data:" + strings.Repeat("a", maxFrame-1) + "\ndata: \n\n"))
+	d, err := sr.next()
+	require.NoError(t, err)
+	assert.Len(t, d, maxFrame)
+}

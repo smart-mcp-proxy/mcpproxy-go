@@ -1159,6 +1159,9 @@ func (b *Bridge) exchange(gen uint64, body []byte, matchKey string, isRequest bo
 	}
 	resp, err := t.client.Do(req)
 	if err != nil {
+		if b.stopping() && !ex.possiblyWritten() {
+			return exchangeResult{kind: resUndelivered} // shutdown, not a lost session
+		}
 		if ex.isFenced() && !ex.possiblyWritten() {
 			return exchangeResult{kind: resUndelivered} // fenced by a cancellation or a cutover
 		}
@@ -1480,6 +1483,9 @@ func (b *Bridge) handshake(p *pending) {
 			if b.tryInitialize(p, t, left) {
 				return
 			}
+		}
+		if b.stopping() {
+			return // stdin closed during the sweep: a clean exit, not "not running"
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
@@ -1822,8 +1828,8 @@ func (b *Bridge) getStream(gen uint64, opened func(), startupDeadline time.Time)
 		// and handled as a dropped stream (FR-009a).
 		ctx, cancel := context.WithCancel(b.reqCtx)
 		wait := b.o.HandshakeTimeout
-		if !barrierOpen && !startupDeadline.IsZero() {
-			wait = min(wait, max(time.Until(startupDeadline), 0))
+		if left := time.Until(startupDeadline); !barrierOpen && !startupDeadline.IsZero() && left > 0 {
+			wait = min(wait, left) // past the deadline a retry gets the full timeout
 		}
 		headerTimer := time.AfterFunc(wait, cancel)
 		req, err := t.newRequest(withExchange(ctx, ex), http.MethodGet, nil, sh, b.userAgent)

@@ -90,8 +90,8 @@ lost; 4 invalid flags or credential; 130/143 second SIGINT/SIGTERM.`,
 	fl.DurationVar(&f.wait, "wait", stdioDefaultWait, "How long to wait for a core (0 = one sweep of the candidates)")
 	fl.BoolVar(&f.tcpFallback, "tcp-fallback", false, "Also try the config's loopback listen address (unauthenticated; only with enable_socket:false or the packaged service; carries no credential)")
 
-	cmd.SetFlagErrorFunc(func(*cobra.Command, error) error {
-		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+	cmd.SetFlagErrorFunc(func(c *cobra.Command, _ error) error {
+		return stdioFail(stdioEarlySink(c), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	})
 	defaultHelp := cmd.HelpFunc()
 	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
@@ -111,9 +111,9 @@ lost; 4 invalid flags or credential; 130/143 second SIGINT/SIGTERM.`,
 	return cmd
 }
 
-func stdioNoArgs(_ *cobra.Command, args []string) error {
+func stdioNoArgs(c *cobra.Command, args []string) error {
 	if len(args) > 0 {
-		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+		return stdioFail(stdioEarlySink(c), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	}
 	return nil
 }
@@ -199,10 +199,42 @@ func argsNameStdio(args []string) bool {
 	return false
 }
 
+// stdioRawArgs returns the process arguments (a variable for tests).
+var stdioRawArgs = func() []string { return rootArgs(nil) }
+
+// stdioEarlySink is the sink of a failure before the credential was
+// resolved: it withholds every value that may be the credential — each
+// --key value in the arguments (also one a failed parse left unused), the
+// parsed --key and MCPPROXY_STDIO_KEY (FR-005).
+func stdioEarlySink(cmd *cobra.Command) *stdioSink {
+	var creds []string
+	args := stdioRawArgs()
+	for i, a := range args {
+		if a == "--" {
+			break
+		}
+		switch {
+		case strings.HasPrefix(a, "--key="):
+			creds = append(creds, strings.TrimPrefix(a, "--key="))
+		case a == "--key" && i+1 < len(args):
+			creds = append(creds, args[i+1])
+		}
+	}
+	if cmd != nil {
+		if fl := cmd.Flags().Lookup("key"); fl != nil {
+			creds = append(creds, fl.Value.String())
+		}
+	}
+	if v, ok := os.LookupEnv(stdioKeyEnv); ok {
+		creds = append(creds, v, strings.TrimSpace(v))
+	}
+	return newStdioSink(creds...)
+}
+
 // stdioRootError writes the fixed flag-error line for an error the root
 // command produced on a stdio invocation and returns its exit code.
 func stdioRootError() int {
-	_ = stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+	_ = stdioFail(stdioEarlySink(nil), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	return ExitCodeConfigError
 }
 
@@ -220,12 +252,12 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 
 	for _, name := range stdioRefusedRootFlags {
 		if fl := cmd.Flags().Lookup(name); fl != nil && fl.Changed {
-			return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+			return stdioFail(stdioEarlySink(cmd), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 		}
 	}
 	for _, name := range []string{"server", "profile", "routing", "key-file"} {
 		if fl := cmd.Flags().Lookup(name); fl != nil && fl.Changed && strings.TrimSpace(fl.Value.String()) == "" {
-			return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: --" + name + " is empty"})
+			return stdioFail(stdioEarlySink(cmd), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: --" + name + " is empty"})
 		}
 	}
 	// A string value that starts with "-" is a flag the parser took as the
@@ -234,16 +266,16 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	// echoed as a path or name.
 	// Every value given counts, not only the last of a repeated flag.
 	if stdioFlagSwallowed.Load() {
-		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+		return stdioFail(stdioEarlySink(cmd), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	}
 	if f.wait < 0 {
-		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+		return stdioFail(stdioEarlySink(cmd), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	}
 	// An invalid --log-level is an error, never ignored: a missing value
 	// would otherwise swallow the next argument (such as --key=…).
 	level, ok := stdioLogLevel(logLevel)
 	if !ok {
-		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+		return stdioFail(stdioEarlySink(cmd), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	}
 
 	keySet := cmd.Flags().Changed("key")
@@ -634,8 +666,8 @@ func installStdioSignals(cancel context.CancelFunc) func() {
 // pending new lines are dropped and counted. Every line is checked for the
 // credential last (FR-005).
 type stdioSink struct {
-	cred string
-	out  io.Writer
+	creds []string // withheld from every line
+	out   io.Writer
 
 	mu      sync.Mutex
 	lines   []string
@@ -650,11 +682,17 @@ const stdioSinkLimit = 256 << 10
 
 var stdioSinkOut io.Writer = os.Stderr
 
-func newStdioSink(cred string) *stdioSink {
+func newStdioSink(creds ...string) *stdioSink {
 	// A closed stderr must surface as a write error, not kill the process
 	// with SIGPIPE before the exit code is returned (FR-015).
 	ignoreSIGPIPE()
-	s := &stdioSink{cred: cred, out: stdioSinkOut, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	var keep []string
+	for _, c := range creds {
+		if c != "" {
+			keep = append(keep, c)
+		}
+	}
+	s := &stdioSink{creds: keep, out: stdioSinkOut, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	go s.run()
 	return s
 }
@@ -662,6 +700,16 @@ func newStdioSink(cred string) *stdioSink {
 // stdioSinkFinalReserve is kept beyond the queue limit for the line that
 // says why the command exits, so earlier logs cannot crowd it out.
 const stdioSinkFinalReserve = 4 << 10
+
+// hasCred reports whether text contains a credential the sink withholds.
+func (s *stdioSink) hasCred(text string) bool {
+	for _, c := range s.creds {
+		if strings.Contains(text, c) {
+			return true
+		}
+	}
+	return false
+}
 
 // Line queues one line.
 func (s *stdioSink) Line(line string) { s.queue(line, 0) }
@@ -672,7 +720,7 @@ func (s *stdioSink) final(line string) { s.queue(line, stdioSinkFinalReserve) }
 func (s *stdioSink) queue(line string, reserve int) {
 	line = strings.TrimRight(line, "\n")
 	line = strings.ReplaceAll(strings.ReplaceAll(line, "\r", `\r`), "\n", `\n`)
-	if s.cred != "" && strings.Contains(line, s.cred) {
+	if s.hasCred(line) {
 		// The first replacement that does not itself contain the credential;
 		// none at all (a very short credential) writes nothing.
 		line = ""
@@ -681,7 +729,7 @@ func (s *stdioSink) queue(line string, reserve int) {
 			"Error: mcpproxy stdio: the credential was rejected",
 			"mcpproxy stdio: withheld",
 		} {
-			if !strings.Contains(alt, s.cred) {
+			if !s.hasCred(alt) {
 				line = alt
 				break
 			}
@@ -721,7 +769,7 @@ func (s *stdioSink) run() {
 			if s.dropped > 0 {
 				marker := fmt.Sprintf("mcpproxy stdio: %d lines dropped", s.dropped)
 				s.dropped = 0
-				if s.cred == "" || !strings.Contains(marker, s.cred) {
+				if !s.hasCred(marker) {
 					s.lines = append(s.lines, marker)
 					s.size += len(marker) + 1
 				}
@@ -760,7 +808,10 @@ func (s *stdioSink) Close(timeout time.Duration) {
 }
 
 // rootArgs returns the process arguments the root command parsed.
-func rootArgs(*cobra.Command) []string {
+func rootArgs(*cobra.Command) []string { return rootArgsFn() }
+
+// rootArgsFn returns the process arguments (a variable for tests).
+var rootArgsFn = func() []string {
 	if len(os.Args) < 2 {
 		return nil
 	}

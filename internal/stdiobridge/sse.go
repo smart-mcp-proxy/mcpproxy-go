@@ -123,7 +123,8 @@ func (s *sseReader) readLine(limit int) ([]byte, error) {
 		// are not part of it. Exceeding it fails at once, without waiting
 		// for the end of the line.
 		maxLen := limit + len(sseData) + 1
-		if len(line) > len(sseData)+1 && line[len(sseData)+1] == ' ' {
+		if (len(line) > len(sseData)+1 && line[len(sseData)+1] == ' ') ||
+			(len(line) == len(sseData)+1 && b == ' ') { // the optional space itself
 			maxLen++
 		}
 		if len(line) >= maxLen {

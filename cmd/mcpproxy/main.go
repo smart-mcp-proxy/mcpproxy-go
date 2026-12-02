@@ -308,15 +308,14 @@ func executeRoot(root *cobra.Command, stderr io.Writer) int {
 		// take "stdio" as a value keep their usage output.
 		defaultUsage := root.UsageFunc()
 		root.SetUsageFunc(func(c *cobra.Command) error {
-			if c == root {
-				// Help asked of the root (where "stdio" was a flag value)
-				// keeps its listing; only an error's usage is withheld.
-				if h, _ := c.Flags().GetBool("help"); h || rootRan {
-					return defaultUsage(c)
-				}
-				return nil
+			// Help keeps its listing; an error's usage is withheld on every
+			// command (an unknown root flag can take "stdio" as its value and
+			// leave Cobra on another command). A failure of serve itself,
+			// where "stdio" was only a flag value, keeps its usage.
+			if h, _ := c.Flags().GetBool("help"); h || (c == root && rootRan) {
+				return defaultUsage(c)
 			}
-			return defaultUsage(c)
+			return nil
 		})
 	}
 	cmd, err := root.ExecuteC()
@@ -334,10 +333,11 @@ func executeRoot(root *cobra.Command, stderr io.Writer) int {
 	if cmd != nil && cmd.Name() == "stdio" && cmd.HasParent() && !cmd.Parent().HasParent() {
 		return stdioRootError()
 	}
-	// Cobra could not select a subcommand (e.g. an unknown root flag took
-	// "stdio" as its value): a stdio invocation still gets only the fixed
-	// line, since the rejected text may hold the credential.
-	if (cmd == nil || cmd == root) && !rootRan && stdioSelected(root, rootArgs(root)) {
+	// Cobra did not select stdio (e.g. an unknown root flag took "stdio" as
+	// its value, leaving the root or another command): a stdio invocation
+	// still gets only the fixed line, since the rejected text may hold the
+	// credential.
+	if (cmd != root || !rootRan) && stdioSelected(root, rootArgs(root)) {
 		return stdioRootError()
 	}
 	fmt.Fprintf(stderr, "Error: %v\n", err)
