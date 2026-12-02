@@ -345,7 +345,9 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 	// on this connection: http.ReadResponse silently drops Content-Length
 	// when Transfer-Encoding is chunked, so a chunked answer is refused (the
 	// core's /ready is never chunked).
-	if len(resp.TransferEncoding) > 0 {
+	// Only HTTP/1.1: for HTTP/1.0 http.ReadResponse drops Transfer-Encoding
+	// without reporting it.
+	if len(resp.TransferEncoding) > 0 || resp.ProtoMajor != 1 || resp.ProtoMinor != 1 {
 		return fmt.Errorf("malformed /ready answer")
 	}
 	// The header bound is separate from the body bound (FR-014).

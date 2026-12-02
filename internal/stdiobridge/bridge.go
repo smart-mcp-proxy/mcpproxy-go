@@ -103,7 +103,9 @@ type Bridge struct {
 	sess          sessionHeaders
 	trusted       bool
 	initReq       *pending
-	initializedIn bool // client's notifications/initialized was read
+	heldFailed    bool   // failHeld ran: a later request is answered at admission
+	heldFailMsg   string // the message failHeld used
+	initializedIn bool   // client's notifications/initialized was read
 	gateOpen      bool
 	pending       map[string]*pending
 	queue         []*pending // ordinary messages waiting to be sent, stdin order
@@ -342,7 +344,6 @@ func (b *Bridge) failHeld(cause *ExitError) {
 		b.initReq.done = true
 		held = append(held, b.initReq)
 	}
-	b.mu.Unlock()
 	msg := msgNotDelivered
 	switch {
 	case strings.HasPrefix(cause.Line, msgNotRunningPrefix) || cause.Line == msgNotRunningFixed:
@@ -350,6 +351,9 @@ func (b *Bridge) failHeld(cause *ExitError) {
 	case strings.HasPrefix(cause.Line, msgSessionStartPrefix):
 		msg = cause.Line
 	}
+	// A request admitted after this snapshot is answered at admission.
+	b.heldFailed, b.heldFailMsg = true, msg
+	b.mu.Unlock()
 	for _, p := range held {
 		b.emitError(p.msg, codeInternal, msg, nil)
 	}
@@ -621,6 +625,15 @@ func (b *Bridge) clientNotification(m *message) {
 // bounded by FR-007's limits.
 func (b *Bridge) enqueueOrdinary(p *pending) {
 	b.mu.Lock()
+	if b.heldFailed {
+		// failHeld already took its snapshot: nothing will send this.
+		msg := b.heldFailMsg
+		b.mu.Unlock()
+		if p.request {
+			b.emitError(p.msg, codeInternal, msg, nil)
+		}
+		return
+	}
 	if len(b.queue) >= maxHeldMessages || b.queueBytes+len(p.msg.raw) > maxHeldBytes {
 		b.mu.Unlock()
 		if p.request {
@@ -816,7 +829,9 @@ func (b *Bridge) clientResponse(m *message) {
 	b.mu.Unlock()
 	if m.credFound {
 		b.o.Diag(msgWithheldLine)
-		b.retire(sr)
+		// Retired behind the progress already queued for this mapping, so
+		// credential-free frames ahead of the withheld reply still go out.
+		sr.serial.run(func() { b.retire(sr) })
 		return
 	}
 	body := withID(m, sr.origID)
@@ -975,10 +990,8 @@ func (b *Bridge) postControl(gen uint64, body []byte, live func() bool, q *seria
 func (b *Bridge) emitError(m *message, code int, msg string, data any) {
 	frame := errorFrame(m.id, code, msg, data)
 	if b.frameHasCredential(frame) {
-		frame = errorFrame(m.id, code, fixedPart(msg), nil)
-		if b.frameHasCredential(frame) {
-			frame = errorFrame(nil, code, fixedPart(msg), nil)
-		}
+		// The id becomes null whenever the withheld form is used (FR-005).
+		frame = errorFrame(nil, code, fixedPart(msg), nil)
 	}
 	b.reply(frame)
 }

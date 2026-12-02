@@ -378,6 +378,18 @@ func rawAgainst(p, cwd string) string {
 	if filepath.IsAbs(p) || cwd == "" {
 		return p
 	}
+	if vol := filepath.VolumeName(p); filepath.Separator == '\\' && vol != "" {
+		// A drive-relative Windows path ("C:state"): relative to the
+		// working directory when it is on that drive, otherwise to the
+		// drive's own working directory, which only the OS knows.
+		if strings.EqualFold(vol, filepath.VolumeName(cwd)) {
+			return strings.TrimRight(cwd, string(filepath.Separator)) + string(filepath.Separator) + p[len(vol):]
+		}
+		if a, err := filepath.Abs(p); err == nil {
+			return a
+		}
+		return p
+	}
 	if filepath.Separator == '\\' && (strings.HasPrefix(p, `\`) || strings.HasPrefix(p, "/")) {
 		// A drive-root-relative Windows path: rooted on the working
 		// directory's drive, not under the working directory.

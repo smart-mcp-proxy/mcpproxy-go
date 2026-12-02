@@ -199,10 +199,15 @@ func (w *writer) watchdog() {
 			return
 		case <-t.C:
 		}
+		// Sampled together under the lock, the clock before the progress
+		// mark: a watchdog paused after sampling cannot act on a stale
+		// "busy" once the write completed.
 		w.mu.Lock()
 		pending := len(w.queue) > 0 || w.busy
+		now := time.Since(w.start)
+		stalled := pending && now-time.Duration(w.lastProgress.Load()) > w.stallAfter
 		w.mu.Unlock()
-		if pending && time.Since(w.start)-time.Duration(w.lastProgress.Load()) > w.stallAfter {
+		if stalled {
 			w.abandoned.Store(true) // a write that resumes later writes nothing more
 			w.fail()
 			return

@@ -437,3 +437,20 @@ func TestUnknownRootFlagBeforeStdioWithholdsIt(t *testing.T) {
 	assert.Equal(t, ExitCodeConfigError, code)
 	assert.NotContains(t, sinkOut+rootErr, "synthetic-secret")
 }
+
+func TestDoubleDashAsFlagValueKeepsStdioHandling(t *testing.T) {
+	root := newRootCmd()
+	assert.True(t, stdioSelected(root, []string{"--config", "--", "--review-secret-7f91", "stdio", "--key", "review-secret-7f91"}))
+	assert.False(t, stdioSelected(root, []string{"upstream", "--", "stdio"}), "a real terminator still ends the flags")
+
+	old := stdioRawArgs
+	t.Cleanup(func() { stdioRawArgs = old })
+	args := []string{"--config", "--", "--review-secret-7f91", "stdio", "--key", "review-secret-7f91"}
+	stdioRawArgs = func() []string { return args }
+	oldRA := rootArgsFn
+	rootArgsFn = func() []string { return args }
+	t.Cleanup(func() { rootArgsFn = oldRA })
+	code, sinkOut, rootErr := runStdioRoot(t, args...)
+	assert.Equal(t, ExitCodeConfigError, code)
+	assert.NotContains(t, sinkOut+rootErr, "review-secret-7f91")
+}

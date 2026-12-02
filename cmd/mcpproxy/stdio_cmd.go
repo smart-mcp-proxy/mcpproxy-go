@@ -165,7 +165,7 @@ func stdioSelected(root *cobra.Command, args []string) bool {
 	// rejected text may then hold the credential, so a "stdio" right after
 	// an unknown flag keeps the stdio handling.
 	for i := 1; i < len(args); i++ {
-		if args[i-1] == "--" {
+		if argTerminates(args, i-1) {
 			break
 		}
 		if args[i] != "stdio" {
@@ -197,9 +197,25 @@ func stdioSelected(root *cobra.Command, args []string) bool {
 	return false
 }
 
+// argTerminates reports whether args[i] is a "--" that ends the flags: one
+// right after a flag without "=" may be that flag's value (pflag takes it),
+// so it does not count (the conservative side keeps the stdio handling).
+func argTerminates(args []string, i int) bool {
+	if args[i] != "--" {
+		return false
+	}
+	if i > 0 {
+		prev := args[i-1]
+		if strings.HasPrefix(prev, "-") && prev != "-" && prev != "--" && !strings.Contains(prev, "=") {
+			return false
+		}
+	}
+	return true
+}
+
 func argsNameStdio(args []string) bool {
-	for _, a := range args {
-		if a == "--" {
+	for i, a := range args {
+		if argTerminates(args, i) {
 			return false
 		}
 		if a == "stdio" {
@@ -340,10 +356,10 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		}
 		in.System, in.SystemConfig, in.SystemDataDir = true, packagedPaths.ConfigPath, packagedPaths.DataDir
 	}
-	in.PackagedService = !exclusive && (systemMode || packagedPaths.detected())
 	tg, stopped, err := beforeStop(ctx, func() (*target.Target, error) {
-		// The home and working directory lookups may block too; an
-		// exclusive target needs neither.
+		// The packaged-path check and the home and working directory
+		// lookups may block too; an exclusive target needs none of them.
+		in.PackagedService = !exclusive && (systemMode || packagedPaths.detected())
 		if !exclusive {
 			in.Home, _ = os.UserHomeDir()
 			in.Cwd, _ = os.Getwd()
