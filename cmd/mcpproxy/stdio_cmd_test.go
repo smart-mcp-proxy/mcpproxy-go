@@ -485,3 +485,34 @@ func TestStdioRootErrorCobraWritesNothing(t *testing.T) {
 		assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", buf.String(), args)
 	}
 }
+
+// An oversized exit reason is cut to fit its reserve, never dropped.
+func TestStdioSinkOversizedFinalLineCut(t *testing.T) {
+	pr, pw := io.Pipe()
+	s := &stdioSink{out: pw, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	for i := 0; i < stdioSinkLimit/100+10; i++ {
+		s.Line(strings.Repeat("x", 99))
+	}
+	s.final("Error: cannot read the config " + strings.Repeat(`\x1b`, 80<<10))
+	s.mu.Lock()
+	last := s.lines[len(s.lines)-1]
+	s.mu.Unlock()
+	assert.True(t, strings.HasPrefix(last, "Error: cannot read the config "))
+	assert.LessOrEqual(t, len(last), stdioSinkFinalLineMax+len("…"))
+	_ = pr.Close()
+}
+
+// A literal trailing backslash of the home directory is a file-name
+// character on Unix, not a separator.
+func TestStdioKeyFileTildeKeepsHomeBackslash(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("Unix only")
+	}
+	home := filepath.Join(t.TempDir(), `home\`)
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "client.key"), []byte("mcp_agt_tildekey012345"), 0o600))
+	t.Setenv("HOME", home)
+	cred, err := resolveStdioCredential("", false, "~/client.key", true, func(string) (string, bool) { return "", false })
+	require.NoError(t, err)
+	assert.Equal(t, "mcp_agt_tildekey012345", cred)
+}

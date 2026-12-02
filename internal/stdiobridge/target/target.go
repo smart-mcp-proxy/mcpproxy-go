@@ -369,9 +369,18 @@ func expandHome(p, home string) string {
 	}
 	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		// Not cleaned: ".." is resolved by the OS after symlinks.
-		return strings.TrimRight(home, `/\`) + string(filepath.Separator) + p[2:]
+		return TrimSeparators(home) + string(filepath.Separator) + p[2:]
 	}
 	return p
+}
+
+// TrimSeparators removes trailing path separators of this platform only: a
+// backslash is an ordinary file-name character on Unix.
+func TrimSeparators(p string) string {
+	if filepath.Separator == '\\' {
+		return strings.TrimRight(p, `/\`)
+	}
+	return strings.TrimRight(p, "/")
 }
 
 func absAgainst(p, cwd string) string {

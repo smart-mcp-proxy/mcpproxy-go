@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/spf13/cobra"
@@ -456,7 +457,7 @@ func resolveStdioCredential(key string, keySet bool, keyFile string, keyFileSet 
 				p = home
 			} else {
 				// Not cleaned: ".." is resolved by the OS after symlinks.
-				p = strings.TrimRight(home, `/\`) + string(filepath.Separator) + p[2:]
+				p = target.TrimSeparators(home) + string(filepath.Separator) + p[2:]
 			}
 		}
 		data, found, err := target.ReadBounded(p, stdioKeyFileLimit)
@@ -732,6 +733,10 @@ func newStdioSink(creds ...string) *stdioSink {
 // says why the command exits, so earlier logs cannot crowd it out.
 const stdioSinkFinalReserve = 4 << 10
 
+// stdioSinkFinalLineMax bounds the exit reason so it fits the reserve with
+// a drop marker beside it.
+const stdioSinkFinalLineMax = 2 << 10
+
 // hasCred reports whether text contains a credential the sink withholds.
 func (s *stdioSink) hasCred(text string) bool {
 	for _, c := range s.creds {
@@ -767,6 +772,19 @@ func (s *stdioSink) queue(line string, reserve int) {
 		}
 		if line == "" {
 			return // nothing safe to write
+		}
+	}
+	if reserve > 0 && len(line) > stdioSinkFinalLineMax {
+		// The exit reason always fits its reserve: cut (after the
+		// credential check, so no part of a credential is exposed) on a
+		// rune boundary.
+		cut := stdioSinkFinalLineMax
+		for cut > 0 && !utf8.RuneStart(line[cut]) {
+			cut--
+		}
+		line = line[:cut] + "…"
+		if s.hasCred(line) {
+			line = line[:cut]
 		}
 	}
 	s.mu.Lock()

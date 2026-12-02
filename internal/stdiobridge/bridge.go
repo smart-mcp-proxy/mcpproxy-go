@@ -115,6 +115,7 @@ type Bridge struct {
 	reservedFIFO  [][32]byte
 	srvByBridge   map[string]*srvReq
 	srvByOrig     map[string]*srvReq
+	srvRejecting  map[string]struct{} // original ids whose synthesised rejection is still being posted
 	srvTokens     map[string]*srvReq
 	nextSrv       uint64
 	nextTok       uint64
@@ -188,20 +189,21 @@ func New(o Options) *Bridge {
 		o.StdoutStall = defaultStdoutStall
 	}
 	b := &Bridge{
-		o:           o,
-		log:         o.Logger,
-		userAgent:   "mcpproxy-stdio/" + o.Version,
-		scoped:      IsScopedCredential(o.Credential),
-		stopSend:    make(chan struct{}),
-		exitCh:      make(chan *ExitError, 1),
-		ctlSem:      make(chan struct{}, maxControlPOSTs),
-		pending:     map[string]*pending{},
-		reserved:    map[[32]byte]struct{}{},
-		srvByBridge: map[string]*srvReq{},
-		srvByOrig:   map[string]*srvReq{},
-		srvTokens:   map[string]*srvReq{},
-		live:        map[*exchange]struct{}{},
-		gen:         1,
+		o:            o,
+		log:          o.Logger,
+		userAgent:    "mcpproxy-stdio/" + o.Version,
+		scoped:       IsScopedCredential(o.Credential),
+		stopSend:     make(chan struct{}),
+		exitCh:       make(chan *ExitError, 1),
+		ctlSem:       make(chan struct{}, maxControlPOSTs),
+		pending:      map[string]*pending{},
+		reserved:     map[[32]byte]struct{}{},
+		srvByBridge:  map[string]*srvReq{},
+		srvByOrig:    map[string]*srvReq{},
+		srvRejecting: map[string]struct{}{},
+		srvTokens:    map[string]*srvReq{},
+		live:         map[*exchange]struct{}{},
+		gen:          1,
 	}
 	b.queueCond = sync.NewCond(&b.mu)
 	return b
@@ -1306,6 +1308,29 @@ func (b *Bridge) readPostStream(body io.Reader, gen uint64, matchKey string, ini
 	}
 }
 
+// rejectServerRequestLocked answers a server request with a synthesised
+// error; its original id stays reserved until that POST is done, so a
+// duplicate cannot reach the client meanwhile. It runs with b.mu held and
+// releases it.
+func (b *Bridge) rejectServerRequestLocked(gen uint64, m *message, code int, msg string) {
+	key := m.idKey
+	b.srvRejecting[key] = struct{}{}
+	b.mu.Unlock()
+	released := false
+	release := func() {
+		b.mu.Lock()
+		if !released {
+			released = true
+			delete(b.srvRejecting, key)
+		}
+		b.mu.Unlock()
+	}
+	b.postControl(gen, errorFrame(m.id, code, msg, nil), nil, nil, release)
+	if b.stopping() {
+		release() // a POST refused at shutdown never runs its after-step
+	}
+}
+
 // serverRequest writes a core→client request under a bridge-unique id and
 // progress token (FR-001, FR-009).
 func (b *Bridge) serverRequest(m *message, gen uint64, stop <-chan struct{}) {
@@ -1323,19 +1348,17 @@ func (b *Bridge) serverRequest(m *message, gen uint64, stop <-chan struct{}) {
 		b.mu.Unlock()
 		return
 	}
-	if b.srvByOrig[m.idKey] != nil {
+	if _, rejecting := b.srvRejecting[m.idKey]; rejecting || b.srvByOrig[m.idKey] != nil {
 		b.mu.Unlock()
 		b.log.Debug("dropping a server request whose id is still outstanding")
 		return
 	}
 	if len(b.srvByBridge) >= maxServerRequests {
-		b.mu.Unlock()
-		b.postControl(gen, errorFrame(m.id, codeInternal, msgTooManyServerReqs, nil), nil, nil, nil)
+		b.rejectServerRequestLocked(gen, m, codeInternal, msgTooManyServerReqs)
 		return
 	}
 	if tok != nil && (len(tok) > maxProgressToken || (valueKind(tok) != 's' && valueKind(tok) != 'n')) {
-		b.mu.Unlock()
-		b.postControl(gen, errorFrame(m.id, codeInvalidParams, msgProgressTooLarge, nil), nil, nil, nil)
+		b.rejectServerRequestLocked(gen, m, codeInvalidParams, msgProgressTooLarge)
 		return
 	}
 	b.nextSrv++
@@ -1666,6 +1689,13 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		return true
 	}
 	b.mu.Lock()
+	if b.gen != gen {
+		// The generation ended while the answer was read (e.g. a reply on
+		// this stream proved the session gone): no success is reported.
+		b.mu.Unlock()
+		b.failInitializeUnlessStopping(p, msgUncertain, uncertainData(res))
+		return true
+	}
 	b.sess.version = version
 	b.mu.Unlock()
 	b.finish(p)
