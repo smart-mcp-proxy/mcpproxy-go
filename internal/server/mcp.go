@@ -252,6 +252,11 @@ type MCPProxyServer struct {
 
 	// resourceAgg is the Spec 139 aggregated-resources state (mcp_resources.go).
 	resourceAgg resourceAggregation
+	// resourceListeners are the clients told about resource list changes,
+	// resourceSingleInstances the /mcp/s/<server> instances that carry the
+	// plain resource path (Spec 139 PR-2, mcp_resources_listeners.go).
+	resourceListeners       resourceListenerRegistry
+	resourceSingleInstances sync.Map // *mcpserver.MCPServer -> struct{}
 
 	// directCatalogPtr holds the immutable directCatalog snapshot (Spec 102
 	// FR-017): the single source for direct-surface listing, describe_tool
