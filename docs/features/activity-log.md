@@ -176,9 +176,11 @@ directly) as a first-class `tool_call` record with its own `request_id` and a `p
 equal to the parent `code_execution` record's `request_id` (a sub-call refused
 at admission, by a queue shed or a per-token rate limit, is recorded without
 `parent_id`; `source` is
-`internal`; a sub-call the policy refuses before dispatch is recorded with status
-`blocked` (one whose upstream response output sanitisation blocks is a linked
-`error` row next to a separate `blocked` policy decision); when
+`internal`; a sub-call the proxy refuses to send, or to retry after a first
+attempt reached the upstream (the connection changed, or a review was not
+recorded), is recorded with status `blocked` (one whose upstream response output
+sanitisation blocks is a linked `error` row next to a separate `blocked` policy
+decision); when
 the refusal comes from the caller's profile it also carries `block_reason`:
 `profile_tier`, `profile_rule` or `profile_unannotated`; a sub-call to a
 server outside the caller's profile carries `profile_server_scope`. The
