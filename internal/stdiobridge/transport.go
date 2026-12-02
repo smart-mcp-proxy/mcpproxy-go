@@ -10,6 +10,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/textproto"
 	"net/url"
 	"strings"
 	"sync"
@@ -421,7 +423,7 @@ func (t *target) newRequest(ctx context.Context, method string, body []byte, sh 
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, t.mcpURL.String(), rd)
+	req, err := http.NewRequestWithContext(withInterimCheck(ctx), method, t.mcpURL.String(), rd)
 	if err != nil {
 		return nil, err
 	}
@@ -456,7 +458,7 @@ func (t *target) ready(ctx context.Context, userAgent string) bool {
 	u.Path = "/ready"
 	u.RawPath = ""
 	u.RawQuery = ""
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(withInterimCheck(ctx), http.MethodGet, u.String(), nil)
 	if err != nil {
 		return false
 	}
@@ -469,6 +471,30 @@ func (t *target) ready(ctx context.Context, userAgent string) bool {
 	// is not reused, so closing does not drain it.
 	_ = resp.Body.Close()
 	return resp.StatusCode == http.StatusOK && sessionHeadersBounded(resp.Header)
+}
+
+// withInterimCheck applies FR-014's session and instance header limits to
+// informational (1xx) answers as well: one over them fails the exchange.
+// Hooks already in ctx still run (httptrace composes them).
+func withInterimCheck(ctx context.Context) context.Context {
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		Got1xxResponse: func(_ int, h textproto.MIMEHeader) error {
+			if !sessionHeadersBounded(http.Header(h)) {
+				return errors.New("malformed informational answer")
+			}
+			return nil
+		},
+	})
+}
+
+// singleInstance returns the instance id when the answer carries exactly
+// one X-MCPProxy-Instance value.
+func singleInstance(h http.Header) (string, bool) {
+	vs := h.Values(headerInstance)
+	if len(vs) != 1 {
+		return "", false
+	}
+	return vs[0], true
 }
 
 // sessionHeadersBounded reports whether the session and instance headers

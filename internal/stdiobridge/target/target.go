@@ -114,7 +114,7 @@ func Resolve(in Input) (*Target, error) {
 		}
 		return &Target{Exclusive: true, RawExplicit: in.URL, Candidates: []stdiobridge.Candidate{{Kind: stdiobridge.KindExplicit, URL: in.URL}}}, nil
 	}
-	env := strings.TrimSpace(in.Getenv(envTrayEndpoint))
+	env := in.Getenv(envTrayEndpoint) // not trimmed: the core uses the value as given
 	if IsHTTPEndpoint(env) {
 		if err := ValidateExplicitURL(env); err != nil {
 			return nil, err
@@ -252,6 +252,10 @@ func Resolve(in Input) (*Target, error) {
 func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) {
 	if in.System {
 		return in.SystemConfig, in.SystemDataDir, true, nil
+	}
+	if in.DataDirFlag && strings.TrimSpace(in.DataDir) == "" {
+		// An explicitly empty --data-dir is refused, never taken as unset.
+		return "", "", false, errorf("the data dir is empty")
 	}
 	if in.DataDir != "" {
 		if strings.Contains(in.DataDir, "${") {

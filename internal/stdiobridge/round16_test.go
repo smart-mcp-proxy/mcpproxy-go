@@ -13,20 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The wait running out after stdin closed (EOF won the race against the
-// sweep's stopping check) keeps the clean exit (FR-015); other fatal causes
-// recorded during the grace period still replace it.
-func TestShutdown_WaitExpiryAfterEOFStaysClean(t *testing.T) {
-	b := New(defaultOptions())
-	b.notRunning()
-	fatal := <-b.exitCh
-	require.NotNil(t, fatal)
-	assert.Equal(t, 1, fatal.Code)
-	assert.Nil(t, graceCause(fatal), "a clean shutdown does not adopt the expired wait")
-	lost := &ExitError{Code: 1, Line: msgLostLine}
-	assert.Same(t, lost, graceCause(lost))
-}
-
 // An older core answers a well-formed 200 /ready without the instance
 // header, possibly closing the connection: it is reported as too old, not
 // as unavailable (FR-002a upgrade diagnostic).

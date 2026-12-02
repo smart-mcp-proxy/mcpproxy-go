@@ -570,3 +570,15 @@ func TestStdioKeyFileRelativeHomeRefused(t *testing.T) {
 	_, err := resolveStdioCredential("", false, "~/client.key", true, func(string) (string, bool) { return "", false })
 	require.Error(t, err)
 }
+
+// A credential of only a newline: no line can be written without it.
+func TestStdioSinkNewlineOnlyCredential(t *testing.T) {
+	var buf bytes.Buffer
+	s := &stdioSink{out: &buf, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	s.creds = stdioSinkCreds([]string{"\n"})
+	go s.run()
+	s.Line("Error: mcpproxy stdio: the credential was rejected")
+	s.final("mcpproxy stdio: bye")
+	s.Close(time.Second)
+	assert.Empty(t, buf.String())
+}

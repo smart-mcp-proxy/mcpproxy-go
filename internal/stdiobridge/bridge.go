@@ -301,9 +301,9 @@ func (b *Bridge) stopping() bool {
 
 // shutdown implements FR-015: stop sending, let in-flight requests finish for
 // up to 2 s, cancel them, DELETE the session, drain stdout; at most 5 s.
-// shutdown stops the bridge and returns the effective cause: a fatal cause
-// recorded during the grace period replaces a clean one, and held requests
-// are failed for it.
+// shutdown stops the bridge and returns the effective cause. After EOF or
+// the first signal it stays clean; a fatal cause recorded during the grace
+// period only decides the error the held requests get.
 func (b *Bridge) shutdown(cause *ExitError) *ExitError {
 	b.stopOnce.Do(func() { close(b.stopSend) })
 	b.mu.Lock()
@@ -321,28 +321,23 @@ func (b *Bridge) shutdown(cause *ExitError) *ExitError {
 		}
 	}
 	b.reqCancel()
+	held := cause
 	if cause == nil {
+		// EOF or the first signal ends with exit 0 (FR-015); a fatal outcome
+		// recorded during the grace period still decides what the held
+		// requests are told.
 		select {
-		case fatal := <-b.exitCh: // recorded during the grace period
-			cause = graceCause(fatal)
+		case fatal := <-b.exitCh:
+			held = fatal
 		default:
 		}
 	}
 	b.deleteSession()
-	if cause != nil && cause.Code != 0 {
-		b.failHeld(cause)
+	if held != nil && held.Code != 0 {
+		b.failHeld(held)
 	}
 	b.w.drain(writerDrain)
 	return cause
-}
-
-// graceCause is the cause a clean shutdown adopts from one recorded during
-// its grace period.
-func graceCause(fatal *ExitError) *ExitError {
-	if fatal != nil && fatal.yieldsToEOF {
-		return nil
-	}
-	return fatal
 }
 
 // failHeld answers every request that was never sent with the error that
@@ -1240,8 +1235,9 @@ func (b *Bridge) exchange(gen uint64, body []byte, matchKey string, isRequest bo
 // for stdout room (the exchange's own context: a cutover cancels it).
 func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, trusted bool, matchKey string, isRequest bool, stop <-chan struct{}) exchangeResult {
 	if sh.instance != "" {
-		got := resp.Header.Get(headerInstance)
-		if got != sh.instance {
+		// Every value counts: a second, conflicting id is an instance change.
+		got, one := singleInstance(resp.Header)
+		if !one || got != sh.instance {
 			_ = resp.Body.Close()
 			if trusted && resp.StatusCode == http.StatusNotFound && got != "" && sessionHeadersBounded(resp.Header) {
 				return exchangeResult{kind: resUndelivered, endsGen: true, gone: true, status: resp.StatusCode}
@@ -1598,7 +1594,7 @@ func (b *Bridge) notRunning() {
 	if b.o.NotRunningHint != "" {
 		line += " " + b.o.NotRunningHint
 	}
-	b.terminate(&ExitError{Code: 1, Line: line, yieldsToEOF: true})
+	b.terminate(&ExitError{Code: 1, Line: line})
 }
 
 func (b *Bridge) sessionInstance() string {
@@ -1995,7 +1991,7 @@ func (b *Bridge) getStream(gen uint64, opened func(), startupDeadline time.Time)
 // handleGETAnswer handles one GET answer; it returns true when the stream
 // must not be retried.
 func (b *Bridge) handleGETAnswer(resp *http.Response, gen uint64, sh sessionHeaders, trusted bool, opened func()) bool {
-	if sh.instance != "" && resp.Header.Get(headerInstance) != sh.instance {
+	if got, one := singleInstance(resp.Header); sh.instance != "" && (!one || got != sh.instance) {
 		b.sessionLost(true)
 		return true
 	}

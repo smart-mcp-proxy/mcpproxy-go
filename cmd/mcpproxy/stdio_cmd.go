@@ -346,7 +346,7 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	}
 	// An exclusive target (--url, an http(s) MCPPROXY_TRAY_ENDPOINT) is
 	// selected first and skips the packaged-path resolution.
-	env := strings.TrimSpace(os.Getenv("MCPPROXY_TRAY_ENDPOINT"))
+	env := os.Getenv("MCPPROXY_TRAY_ENDPOINT") // as the resolver reads it
 	exclusive := in.URLFlag || target.IsHTTPEndpoint(env)
 	if systemMode && !exclusive {
 		if packagedPaths.GOOS != "linux" {
@@ -758,8 +758,10 @@ const stdioSinkFinalReserve = 4 << 10
 // a drop marker beside it.
 const stdioSinkFinalLineMax = 2 << 10
 
-// hasCred reports whether text contains a credential the sink withholds.
+// hasCred reports whether text, as written (with its newline), contains a
+// credential the sink withholds.
 func (s *stdioSink) hasCred(text string) bool {
+	text += "\n"
 	for _, c := range s.creds {
 		if strings.Contains(text, c) {
 			return true

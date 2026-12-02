@@ -52,3 +52,24 @@ func TestStdioNonLoopbackListenHintWithSocket(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, tg.NotRunningHint, "--url")
 }
+
+// An explicitly empty --data-dir is refused (FR-002).
+func TestStdioEmptyDataDirFlagRefused(t *testing.T) {
+	in := input(t, nil)
+	in.DataDirFlag = true
+	in.DataDir = ""
+	_, err := Resolve(in)
+	require.Error(t, err)
+}
+
+// MCPPROXY_TRAY_ENDPOINT is used as given, like the core does.
+func TestStdioTrayEndpointNotTrimmed(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("Unix only")
+	}
+	in := input(t, map[string]string{"MCPPROXY_TRAY_ENDPOINT": "unix:///tmp/core.sock "})
+	tg, err := Resolve(in)
+	if err == nil {
+		assert.Equal(t, "unix:///tmp/core.sock ", tg.Candidates[0].IPC)
+	}
+}
