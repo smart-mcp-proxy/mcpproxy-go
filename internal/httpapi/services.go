@@ -1,0 +1,274 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/services"
+)
+
+// ServicesAPI is the runtime service behind the /services routes.
+type ServicesAPI interface {
+	List() []runtime.ServiceView
+	Get(name string) (*runtime.ServiceView, error)
+	Create(ctx context.Context, a runtime.Actor, svc config.ServiceConfig) (*runtime.ServiceView, error)
+	Update(ctx context.Context, a runtime.Actor, name string, svc config.ServiceConfig) (*runtime.ServiceView, error)
+	Delete(ctx context.Context, a runtime.Actor, name string) error
+	Restart(name string) error
+	Logs(name string, n int) ([]string, error)
+}
+
+var _ ServicesAPI = (*runtime.ServicesService)(nil)
+
+// SetServicesService installs the service behind the /services routes.
+func (s *Server) SetServicesService(svc ServicesAPI) { s.servicesService = svc }
+
+// registerServiceRoutes adds the /services routes. Services run commands on
+// this machine, so every route is administrator-only.
+func (s *Server) registerServiceRoutes(r chi.Router) {
+	r.Route("/services", func(r chi.Router) {
+		r.Use(s.requireAdminReadMiddleware("services are administrator-only"))
+		r.Get("/", s.handleListServices)
+		r.Post("/", s.requireServerOp(auth.ServerOpConfigWrite, s.handleCreateService))
+		r.Get("/{name}", s.handleGetService)
+		r.Put("/{name}", s.requireServerOp(auth.ServerOpConfigWrite, s.handleUpdateService))
+		r.Delete("/{name}", s.requireServerOp(auth.ServerOpConfigWrite, s.handleDeleteService))
+		r.Post("/{name}/restart", s.requireServerOp(auth.ServerOpConfigWrite, s.handleRestartService))
+		r.Get("/{name}/logs", s.handleServiceLogs)
+	})
+}
+
+// ServiceListData is the GET /services payload.
+type ServiceListData struct {
+	Services []runtime.ServiceView `json:"services"`
+}
+
+// ServiceLogsData is the GET /services/{name}/logs payload.
+type ServiceLogsData struct {
+	Lines []string `json:"lines"`
+}
+
+func (s *Server) servicesAPI(w http.ResponseWriter, r *http.Request) ServicesAPI {
+	if s.servicesService == nil {
+		s.writeError(w, r, http.StatusServiceUnavailable, "services are not available")
+	}
+	return s.servicesService
+}
+
+func (s *Server) writeServicesError(w http.ResponseWriter, r *http.Request, err error) {
+	var notFound *runtime.ServiceNotFoundError
+	var exists *runtime.ServiceExistsError
+	var invalid *runtime.ValidationError
+	switch {
+	case errors.As(err, &notFound), errors.Is(err, services.ErrNotFound):
+		s.writeError(w, r, http.StatusNotFound, err.Error())
+	case errors.As(err, &exists), errors.Is(err, services.ErrNotRunning):
+		s.writeError(w, r, http.StatusConflict, err.Error())
+	case errors.As(err, &invalid):
+		s.writeError(w, r, http.StatusBadRequest, invalid.Message)
+	default:
+		s.logger.Errorw("services operation failed", "error", err)
+		s.writeError(w, r, http.StatusInternalServerError, err.Error())
+	}
+}
+
+// handleListServices godoc
+// @Summary List services
+// @Description Lists the configured services (long-running helper processes such as a container or a port-forward that servers need) with their live status. Administrator-only.
+// @Tags services
+// @Produce json
+// @Security ApiKeyAuth
+// @Security ApiKeyQuery
+// @Success 200 {object} contracts.APIResponse{data=ServiceListData} "Services"
+// @Failure 403 {object} contracts.ErrorResponse "Administrator credentials required"
+// @Router /api/v1/services [get]
+func (s *Server) handleListServices(w http.ResponseWriter, r *http.Request) {
+	api := s.servicesAPI(w, r)
+	if api == nil {
+		return
+	}
+	s.writeSuccess(w, ServiceListData{Services: api.List()})
+}
+
+// handleGetService godoc
+// @Summary Get a service
+// @Description Returns one configured service with its live status. Administrator-only.
+// @Tags services
+// @Produce json
+// @Param name path string true "Service name"
+// @Security ApiKeyAuth
+// @Security ApiKeyQuery
+// @Success 200 {object} contracts.APIResponse{data=runtime.ServiceView} "Service"
+// @Failure 403 {object} contracts.ErrorResponse "Administrator credentials required"
+// @Failure 404 {object} contracts.ErrorResponse "Service not found"
+// @Router /api/v1/services/{name} [get]
+func (s *Server) handleGetService(w http.ResponseWriter, r *http.Request) {
+	api := s.servicesAPI(w, r)
+	if api == nil {
+		return
+	}
+	v, err := api.Get(chi.URLParam(r, "name"))
+	if err != nil {
+		s.writeServicesError(w, r, err)
+		return
+	}
+	s.writeSuccess(w, v)
+}
+
+// handleCreateService godoc
+// @Summary Add a service
+// @Description Adds a service to the configuration and starts it when it is needed. Administrator-only.
+// @Tags services
+// @Accept json
+// @Produce json
+// @Param body body config.ServiceConfig true "The service"
+// @Security ApiKeyAuth
+// @Security ApiKeyQuery
+// @Success 201 {object} contracts.APIResponse{data=runtime.ServiceView} "Created"
+// @Failure 400 {object} contracts.ErrorResponse "Invalid service"
+// @Failure 403 {object} contracts.ErrorResponse "Administrator credentials required"
+// @Failure 409 {object} contracts.ErrorResponse "A service with this name exists"
+// @Router /api/v1/services [post]
+func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request) {
+	api := s.servicesAPI(w, r)
+	if api == nil {
+		return
+	}
+	var svc config.ServiceConfig
+	if err := decodeProfileBody(r, &svc); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, "invalid request body: "+err.Error())
+		return
+	}
+	v, err := api.Create(r.Context(), actorFromRequest(r), svc)
+	if err != nil {
+		s.writeServicesError(w, r, err)
+		return
+	}
+	s.writeJSON(w, http.StatusCreated, contracts.NewSuccessResponse(v))
+}
+
+// handleUpdateService godoc
+// @Summary Replace a service
+// @Description Replaces the named service. A change to how it starts (command, args, env, working_dir, ready_url) restarts it. A service cannot be renamed. Administrator-only.
+// @Tags services
+// @Accept json
+// @Produce json
+// @Param name path string true "Service name"
+// @Param body body config.ServiceConfig true "The service"
+// @Security ApiKeyAuth
+// @Security ApiKeyQuery
+// @Success 200 {object} contracts.APIResponse{data=runtime.ServiceView} "Updated"
+// @Failure 400 {object} contracts.ErrorResponse "Invalid service"
+// @Failure 403 {object} contracts.ErrorResponse "Administrator credentials required"
+// @Failure 404 {object} contracts.ErrorResponse "Service not found"
+// @Router /api/v1/services/{name} [put]
+func (s *Server) handleUpdateService(w http.ResponseWriter, r *http.Request) {
+	api := s.servicesAPI(w, r)
+	if api == nil {
+		return
+	}
+	name := chi.URLParam(r, "name")
+	var svc config.ServiceConfig
+	if err := decodeProfileBody(r, &svc); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, "invalid request body: "+err.Error())
+		return
+	}
+	if svc.Name == "" {
+		svc.Name = name
+	}
+	v, err := api.Update(r.Context(), actorFromRequest(r), name, svc)
+	if err != nil {
+		s.writeServicesError(w, r, err)
+		return
+	}
+	s.writeSuccess(w, v)
+}
+
+// handleDeleteService godoc
+// @Summary Delete a service
+// @Description Removes the named service from the configuration and stops it. Administrator-only.
+// @Tags services
+// @Produce json
+// @Param name path string true "Service name"
+// @Security ApiKeyAuth
+// @Security ApiKeyQuery
+// @Success 200 {object} contracts.SuccessResponse "Deleted"
+// @Failure 403 {object} contracts.ErrorResponse "Administrator credentials required"
+// @Failure 404 {object} contracts.ErrorResponse "Service not found"
+// @Router /api/v1/services/{name} [delete]
+func (s *Server) handleDeleteService(w http.ResponseWriter, r *http.Request) {
+	api := s.servicesAPI(w, r)
+	if api == nil {
+		return
+	}
+	name := chi.URLParam(r, "name")
+	if err := api.Delete(r.Context(), actorFromRequest(r), name); err != nil {
+		s.writeServicesError(w, r, err)
+		return
+	}
+	s.writeSuccess(w, map[string]string{"deleted": name})
+}
+
+// handleRestartService godoc
+// @Summary Restart a service
+// @Description Stops and starts a started service now, skipping any wait between restarts. Administrator-only.
+// @Tags services
+// @Produce json
+// @Param name path string true "Service name"
+// @Security ApiKeyAuth
+// @Security ApiKeyQuery
+// @Success 200 {object} contracts.SuccessResponse "Restarting"
+// @Failure 403 {object} contracts.ErrorResponse "Administrator credentials required"
+// @Failure 404 {object} contracts.ErrorResponse "Service not found"
+// @Failure 409 {object} contracts.ErrorResponse "The service is not started (disabled, or no server needs it)"
+// @Router /api/v1/services/{name}/restart [post]
+func (s *Server) handleRestartService(w http.ResponseWriter, r *http.Request) {
+	api := s.servicesAPI(w, r)
+	if api == nil {
+		return
+	}
+	name := chi.URLParam(r, "name")
+	if err := api.Restart(name); err != nil {
+		s.writeServicesError(w, r, err)
+		return
+	}
+	s.writeSuccess(w, map[string]string{"restarting": name})
+}
+
+// handleServiceLogs godoc
+// @Summary Read a service's output
+// @Description Returns the last lines a service wrote to stdout and stderr (up to 500 are kept, in memory), with credentials masked. Administrator-only.
+// @Tags services
+// @Produce json
+// @Param name path string true "Service name"
+// @Param tail query int false "Number of lines (default 200, max 500)"
+// @Security ApiKeyAuth
+// @Security ApiKeyQuery
+// @Success 200 {object} contracts.APIResponse{data=ServiceLogsData} "Output lines, oldest first"
+// @Failure 403 {object} contracts.ErrorResponse "Administrator credentials required"
+// @Failure 404 {object} contracts.ErrorResponse "Service not found"
+// @Router /api/v1/services/{name}/logs [get]
+func (s *Server) handleServiceLogs(w http.ResponseWriter, r *http.Request) {
+	api := s.servicesAPI(w, r)
+	if api == nil {
+		return
+	}
+	n := 200
+	if v, err := strconv.Atoi(r.URL.Query().Get("tail")); err == nil && v > 0 {
+		n = min(v, 500)
+	}
+	lines, err := api.Logs(chi.URLParam(r, "name"), n)
+	if err != nil {
+		s.writeServicesError(w, r, err)
+		return
+	}
+	s.writeSuccess(w, ServiceLogsData{Lines: lines})
+}

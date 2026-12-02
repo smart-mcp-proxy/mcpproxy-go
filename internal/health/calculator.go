@@ -116,6 +116,14 @@ type HealthCalculatorInput struct {
 	CallsInWindow           int
 	CallFailuresInWindow    int
 	DominantCallFailureKind string
+
+	// WaitingForService names the service (config services[].used_by) this
+	// server waits for before it connects; empty when it waits for none.
+	// ServiceWaitDetail says what the service is doing, and
+	// ServiceWaitProblem is set when the wait will not end on its own.
+	WaitingForService  string
+	ServiceWaitDetail  string
+	ServiceWaitProblem bool
 }
 
 // Call failure rate thresholds (Spec 113 FR-065). Constants, not config.
@@ -398,6 +406,28 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 			Usable:     false,
 			Actions:    []string{ActionRestart, ActionViewLogs},
 		}
+	}
+
+	// 3c. Waiting for a service (config services[].used_by): the server is
+	// held until the service is ready, so its own connection state says
+	// nothing. A starting service resolves on its own; a disabled or failing
+	// one is reported, and the fix is on the service, not on this server.
+	if input.WaitingForService != "" && !input.Connected {
+		status := &contracts.HealthStatus{
+			Level:      LevelHealthy,
+			AdminState: StateEnabled,
+			Summary:    fmt.Sprintf("Waiting for service %s", input.WaitingForService),
+			Detail:     input.ServiceWaitDetail,
+			Action:     ActionNone,
+			Status:     StatusConnecting,
+			Usable:     false,
+			Actions:    []string{},
+		}
+		if input.ServiceWaitProblem {
+			status.Level = LevelDegraded
+			status.Status = StatusError
+		}
+		return status
 	}
 
 	// 4. Connection state checks

@@ -46,6 +46,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/server/tokens"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/services"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shutdown"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
@@ -464,7 +465,9 @@ type Runtime struct {
 	oauthLoginService *OAuthLoginService
 	// profilesService is Spec 108-f's single profiles service; the evaluator
 	// and session hook are installed by the server.
-	profilesService    *ProfilesService
+	profilesService *ProfilesService
+	// services runs the configured helper processes (config "services").
+	services           *services.Supervisor
 	profileEvaluatorMu sync.RWMutex
 	profileEvaluator   ProfileEvaluator
 	profileSessionHook ProfileSessionHook
@@ -840,6 +843,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	rt.repairOAuthBindings()
 
 	rt.profilesService = newProfilesService(rt)
+	rt.initServices(cfg)
 
 	// Spec 047: drainer goroutine that publishes coalesced servers.changed
 	// events. Lifetime is tied to appCtx so it shuts down with the runtime.
@@ -1350,6 +1354,9 @@ func (r *Runtime) Close() error {
 			r.verifyContainerCleanup(shutdownCtx)
 		}
 	}
+
+	// Services go down after the servers that use them.
+	r.closeServices()
 
 	if r.cacheManager != nil {
 		r.cacheManager.Close()
@@ -3514,6 +3521,12 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			healthInput.RefreshRetryCount = refreshState.RetryCount
 			healthInput.RefreshLastError = refreshState.LastError
 			healthInput.RefreshNextAttempt = refreshState.NextAttempt
+		}
+
+		if r.upstreamManager != nil {
+			if w := r.upstreamManager.ServiceWait(serverStatus.Name); w != nil {
+				healthInput.WaitingForService, healthInput.ServiceWaitDetail, healthInput.ServiceWaitProblem = w.Service, w.Detail, w.Problem
+			}
 		}
 
 		healthStatus := health.CalculateHealth(healthInput, healthConfig)

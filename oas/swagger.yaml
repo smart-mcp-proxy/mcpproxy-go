@@ -442,6 +442,14 @@ components:
           $ref: '#/components/schemas/config.SensitiveDataDetectionConfig'
         server_concurrency_defaults:
           $ref: '#/components/schemas/config.ConcurrencyDefaults'
+        services:
+          description: |-
+            Services are long-running helper processes mcpproxy keeps running for
+            the servers that need them (see ServiceConfig). Absent means none.
+          items:
+            $ref: '#/components/schemas/config.ServiceConfig'
+          type: array
+          uniqueItems: false
         session_retention_days:
           description: |-
             SessionRetentionDays is how long a work session is listed and kept whole
@@ -1469,6 +1477,47 @@ components:
           type: string
         working_dir:
           description: Working directory for stdio servers
+          type: string
+      type: object
+    config.ServiceConfig:
+      properties:
+        args:
+          description: Arguments for command
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        command:
+          description: Program to run; it must stay in the foreground
+          type: string
+        enabled:
+          description: Default true
+          type: boolean
+        env:
+          additionalProperties:
+            type: string
+          description: Extra environment; values may be ${env:NAME} or ${keyring:NAME}
+            references
+          type: object
+        name:
+          description: Unique service name
+          type: string
+        ready_url:
+          description: |-
+            ReadyURL tells when the service is ready: an http(s):// URL is ready once
+            it answers with a status below 500, a tcp://host:port once the port
+            accepts a connection. Empty: ready as soon as the process started.
+          type: string
+        used_by:
+          description: |-
+            UsedBy names the servers that need this service. Empty: the service runs
+            whenever it is enabled.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        working_dir:
+          description: Working directory for command
           type: string
       type: object
     config.TLSConfig:
@@ -4555,7 +4604,7 @@ components:
     data:
       properties:
         data:
-          $ref: '#/components/schemas/httpapi.ServerRenameData'
+          $ref: '#/components/schemas/httpapi.ServiceLogsData'
       type: object
     httpapi.AccessExplanationData:
       properties:
@@ -5690,6 +5739,22 @@ components:
         to:
           type: string
       type: object
+    httpapi.ServiceListData:
+      properties:
+        services:
+          items:
+            $ref: '#/components/schemas/runtime.ServiceView'
+          type: array
+          uniqueItems: false
+      type: object
+    httpapi.ServiceLogsData:
+      properties:
+        lines:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+      type: object
     httpapi.SetActiveProfileRequest:
       properties:
         active_profile:
@@ -6350,6 +6415,54 @@ components:
         used_by:
           $ref: '#/components/schemas/runtime.UsedBy'
       type: object
+    runtime.ServiceView:
+      properties:
+        args:
+          description: Arguments for command
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        command:
+          description: Program to run; it must stay in the foreground
+          type: string
+        enabled:
+          type: boolean
+        env:
+          additionalProperties:
+            type: string
+          description: Extra environment; values may be ${env:NAME} or ${keyring:NAME}
+            references
+          type: object
+        name:
+          description: Unique service name
+          type: string
+        ready_url:
+          description: |-
+            ReadyURL tells when the service is ready: an http(s):// URL is ready once
+            it answers with a status below 500, a tcp://host:port once the port
+            accepts a connection. Empty: ready as soon as the process started.
+          type: string
+        status:
+          $ref: '#/components/schemas/services.Status'
+        unknown_servers:
+          description: UnknownServers lists used_by names no configured server has.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        used_by:
+          description: |-
+            UsedBy names the servers that need this service. Empty: the service runs
+            whenever it is enabled.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        working_dir:
+          description: Working directory for command
+          type: string
+      type: object
     runtime.SuggestionKind:
       type: string
       x-enum-varnames:
@@ -6633,6 +6746,39 @@ components:
           type: boolean
         inherit_system_safe:
           type: boolean
+      type: object
+    services.State:
+      type: string
+      x-enum-comments:
+        StateDisabled: enabled is false
+        StateIdle: enabled, but no server that uses it is enabled
+        StateRestarting: the process exited or could not start; next try at NextStartAt
+        StateRunning: ready
+        StateStarting: process started, ready_url not answering yet
+      x-enum-varnames:
+      - StateDisabled
+      - StateIdle
+      - StateStarting
+      - StateRunning
+      - StateRestarting
+    services.Status:
+      properties:
+        last_error:
+          type: string
+        name:
+          type: string
+        next_start_at:
+          type: string
+        pid:
+          type: integer
+        ready_at:
+          type: string
+        restarts:
+          type: integer
+        started_at:
+          type: string
+        state:
+          $ref: '#/components/schemas/services.State'
       type: object
     storage.ClientCredentialObservation:
       properties:
@@ -12914,6 +13060,328 @@ paths:
       summary: Restart all servers
       tags:
       - servers
+  /api/v1/services:
+    get:
+      description: Lists the configured services (long-running helper processes such
+        as a container or a port-forward that servers need) with their live status.
+        Administrator-only.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Services
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: List services
+      tags:
+      - services
+    post:
+      description: Adds a service to the configuration and starts it when it is needed.
+        Administrator-only.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/config.ServiceConfig'
+        description: The service
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Invalid service
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: A service with this name exists
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Add a service
+      tags:
+      - services
+  /api/v1/services/{name}:
+    delete:
+      description: Removes the named service from the configuration and stops it.
+        Administrator-only.
+      parameters:
+      - description: Service name
+        in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.SuccessResponse'
+          description: Deleted
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Service not found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Delete a service
+      tags:
+      - services
+    get:
+      description: Returns one configured service with its live status. Administrator-only.
+      parameters:
+      - description: Service name
+        in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Service
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Service not found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Get a service
+      tags:
+      - services
+    put:
+      description: Replaces the named service. A change to how it starts (command,
+        args, env, working_dir, ready_url) restarts it. A service cannot be renamed.
+        Administrator-only.
+      parameters:
+      - description: Service name
+        in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/config.ServiceConfig'
+        description: The service
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Updated
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Invalid service
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Service not found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Replace a service
+      tags:
+      - services
+  /api/v1/services/{name}/logs:
+    get:
+      description: Returns the last lines a service wrote to stdout and stderr (up
+        to 500 are kept, in memory), with credentials masked. Administrator-only.
+      parameters:
+      - description: Service name
+        in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      - description: Number of lines (default 200, max 500)
+        in: query
+        name: tail
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Output lines, oldest first
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Service not found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Read a service's output
+      tags:
+      - services
+  /api/v1/services/{name}/restart:
+    post:
+      description: Stops and starts a started service now, skipping any wait between
+        restarts. Administrator-only.
+      parameters:
+      - description: Service name
+        in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.SuccessResponse'
+          description: Restarting
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Service not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: The service is not started (disabled, or no server needs it)
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Restart a service
+      tags:
+      - services
   /api/v1/sessions:
     get:
       description: Retrieves paginated list of active and recent MCP client sessions.

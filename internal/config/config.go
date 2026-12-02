@@ -267,6 +267,9 @@ type Config struct {
 	// (Spec 057). Absent/empty is fully supported — /mcp is unchanged and configs
 	// without this key serialize byte-identically (SC-004).
 	Profiles []ProfileConfig `json:"profiles,omitempty" mapstructure:"profiles"`
+	// Services are long-running helper processes mcpproxy keeps running for
+	// the servers that need them (see ServiceConfig). Absent means none.
+	Services []ServiceConfig `json:"services,omitempty" mapstructure:"services"`
 	// AnonymousProfile confines every caller whose request authenticates as
 	// credential kind "anonymous" (no credential, or an unrecognised
 	// non-agent token accepted by the require_mcp_auth:false back-compat
@@ -3231,6 +3234,8 @@ func (c *Config) validateDetailedCore() []ValidationError {
 	// Spec 107 FR-014/FR-019: audit_log validated (never mutated) on every
 	// door - boot, PATCH and /config/apply.
 	errors = append(errors, validateAuditLog(c)...)
+
+	errors = append(errors, ValidateServices(c.Services)...)
 
 	// NOTE: profiles (Spec 108 FR-007) are deliberately NOT validated here —
 	// see ValidateDetailed's doc comment for why folding it into this

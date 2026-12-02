@@ -1030,6 +1030,9 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	if r.upstreamManager != nil {
 		r.upstreamManager.SetGlobalConfig(tx.next)
 	}
+	if r.services != nil {
+		r.services.Apply(tx.next)
+	}
 	if tx.bootstrap {
 		r.bootstrapped.Store(true)
 	}

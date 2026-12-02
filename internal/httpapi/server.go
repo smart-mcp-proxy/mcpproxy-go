@@ -352,6 +352,7 @@ type Server struct {
 	// (to inject a revoke failure after a completed disconnect).
 	forgetClientCredential func(ctx context.Context, a internalRuntime.Actor, clientID string, disconnected bool) (*internalRuntime.ClientCredentialView, error)
 	profilesService        ProfilesAPI        // Profiles service (Spec 108-f FR-034)
+	servicesService        ServicesAPI        // Configured helper processes (config "services")
 	securityController     SecurityController // Security scanner operations (Spec 039)
 
 	// sensitiveMasker masks detected secrets out of payloads before they are
@@ -1123,6 +1124,8 @@ func (s *Server) setupRoutes() {
 		// Routing mode endpoint
 		r.Get("/routing", s.handleGetRouting)
 		s.registerClientRoutes(r)
+
+		s.registerServiceRoutes(r)
 
 		// Profiles (Profiles v2 T2) — list + default active get/set for UI surfaces
 		r.Get("/profiles", s.handleListProfiles)

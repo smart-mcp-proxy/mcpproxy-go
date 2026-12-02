@@ -1262,6 +1262,22 @@ approve` and the MCP `quarantine_security` approval operations stay unbound.
 
 ### Catalog
 
+#### Services
+
+Administrator-only routes for [services](../features/services.md), the helper processes servers wait for. Agent tokens get `403`.
+
+| Method and path | Does |
+|---|---|
+| `GET /api/v1/services` | `{ "services": [ServiceView] }`: each service's config plus `enabled`, `status` (`state` = `disabled`, `idle`, `starting`, `running` or `restarting`, `pid`, `started_at`, `ready_at`, `restarts`, `last_error`, `next_start_at`) and `unknown_servers` (`used_by` names no server has). |
+| `POST /api/v1/services` | Add a service (body: the service config). `201`; `400` when invalid; `409` when the name is taken. |
+| `GET /api/v1/services/{name}` | One `ServiceView`; `404` when unknown. |
+| `PUT /api/v1/services/{name}` | Replace a service. A change to `command`, `args`, `env`, `working_dir` or `ready_url` restarts it. A service cannot be renamed (`400`). |
+| `DELETE /api/v1/services/{name}` | Stop and remove the service. |
+| `POST /api/v1/services/{name}/restart` | Restart now; `409` while it is not started (disabled, or no server needs it). |
+| `GET /api/v1/services/{name}/logs?tail=200` | `{ "lines": [...] }`, the last lines of output, oldest first (at most 500 kept, credentials masked). |
+
+A server waiting for a service reports it in its `health`: `summary` "Waiting for service &lt;name&gt;", level `healthy` while the service starts and `degraded` when it is disabled or restarting after a failure. State changes are published on `/events` as `services.changed` (dropped for scoped callers).
+
 #### GET /api/v1/catalog/search
 
 Search every enabled catalog source (registry) at once. Both editions; open to any authenticated caller, with `added` the only field that depends on the caller's scope.

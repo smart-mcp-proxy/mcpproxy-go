@@ -39,6 +39,10 @@
           <template v-else>none</template>
         </dd>
       </div>
+      <div v-if="myServices.length" class="flex flex-wrap items-center gap-1.5" data-test="fact-services">
+        <dt class="text-base-content/70">Uses</dt>
+        <dd v-for="svc in myServices" :key="svc.name"><router-link to="/services" class="link link-hover font-mono">{{ svc.name }}</router-link> <span class="text-base-content/70">({{ svc.status.state }})</span></dd>
+      </div>
       <div class="flex items-center gap-1.5" data-test="fact-activity">
         <dt class="sr-only">Activity</dt>
         <dd><router-link :to="activityLink" class="link link-hover" data-test="fact-activity-link">{{ activityText }}</router-link></dd>
@@ -88,6 +92,7 @@ import type { Server } from '@/types'
 import UiIcon from '@/components/UiIcon.vue'
 import { attentionLines, diagnosticSections, heldCounts, type AttentionTarget } from '@/utils/serverDetailFacts'
 import { securityLine, securityTone, trustBadge } from '@/utils/serverFacts'
+import { useServicesStore } from '@/stores/services'
 
 const props = defineProps<{ server: Server; primaryAction?: string; primaryLabel?: string; adminState?: string; adminStateDesc?: string; adminTone?: string; toolCount?: number; disabledTools?: number }>()
 defineEmits<{ go: [target: AttentionTarget] }>()
@@ -102,6 +107,10 @@ const trust = computed(() => trustBadge(props.server))
 const security = computed(() => securityLine(props.server))
 const securityToneClass = computed(() => securityTone(props.server))
 const held = computed(() => heldCounts(props.server))
+// Services (config "services") this server waits for; administrator-only, so a scoped caller sees none.
+const servicesStore = useServicesStore()
+const myServices = computed(() => servicesStore.forServer(props.server.name))
+onMounted(() => { if (!servicesStore.loaded && typeof api.getServices === 'function') void servicesStore.fetchServices() })
 const sections = computed(() => diagnosticSections(props.server))
 // The dialog is worth opening only when it holds more than the one-line summary the page header already shows
 // (a healthy server's whole diagnostic is "Connected (15 tools)").

@@ -12,7 +12,7 @@
 import type { RouteLocationRaw } from 'vue-router'
 
 export type NavIcon =
-  | 'home' | 'clients' | 'profiles' | 'servers' | 'tools' | 'review'
+  | 'home' | 'clients' | 'profiles' | 'servers' | 'services' | 'tools' | 'review'
   | 'secrets' | 'activity' | 'usage' | 'settings' | 'docs' | 'feedback' | 'theme'
 
 export type NavBadge = 'attention' | 'clients' | 'servers' | 'tools' | 'review' | 'secrets'
@@ -45,7 +45,7 @@ export const DOCS_URL = 'https://docs.mcpproxy.app'
 export const SIDEBAR_HOME: NavItem = { id: 'home', label: 'Home', path: '/', icon: 'home', badge: 'attention' }
 
 /**
- * Spec 134 FR-010, personal edition, in this order: Home, Servers, Tools,
+ * Spec 134 FR-010, personal edition, in this order: Home, Servers, Services, Tools,
  * Clients, Profiles; group "Protect": Review, Secrets; group "Monitor":
  * Activity, Usage; then Settings. Every badge stays on its item.
  */
@@ -55,6 +55,7 @@ export const SIDEBAR_GROUPS: NavGroup[] = [
     label: '',
     items: [
       { id: 'servers', label: 'Servers', path: '/servers', icon: 'servers', badge: 'servers' },
+      { id: 'services', label: 'Services', path: '/services', icon: 'services' },
       { id: 'tools', label: 'Tools', path: '/tools', icon: 'tools', badge: 'tools' },
       { id: 'clients', label: 'Clients', path: '/clients', icon: 'clients', badge: 'clients' },
       { id: 'profiles', label: 'Profiles', path: '/profiles', icon: 'profiles', requiresRoutePath: '/profiles' },

@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import ServerFacts from '@/components/ServerFacts.vue'
 import type { Server } from '@/types'
@@ -11,6 +12,8 @@ function srv(over: Record<string, unknown> = {}): Server {
 }
 
 describe('ServerFacts', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
   it('always shows the id, and the title beside it only when it differs (PR 3)', () => {
     const plain = mount(ServerFacts, { props: { server: srv() } })
     expect(plain.get('[data-test="fact-id"]').text()).toBe('io.github/x')

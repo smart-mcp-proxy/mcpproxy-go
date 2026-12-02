@@ -5536,6 +5536,9 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 			RetryStoppedReason: retryStoppedReason,
 			RetryCount:         retryCount,
 		}
+		if w := p.upstreamManager.ServiceWait(server.Name); w != nil {
+			healthInput.WaitingForService, healthInput.ServiceWaitDetail, healthInput.ServiceWaitProblem = w.Service, w.Detail, w.Problem
+		}
 
 		// Spec 113-d: rolling tool-call failure rate (same source at all sites).
 		if p.upstreamManager != nil {

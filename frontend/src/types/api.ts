@@ -1953,3 +1953,35 @@ export type SkillCopy = 'current' | 'approved'
 
 /** A response of the skills routes: a failure also carries the body's stable error_code. */
 export type SkillsResponse<T> = APIResponse<T> & { errorCode?: string }
+
+/** A service: a long-running helper process mcpproxy keeps running for the servers in used_by (config "services"). */
+export interface ServiceConfig {
+  name: string
+  command: string
+  args?: string[]
+  env?: Record<string, string>
+  working_dir?: string
+  ready_url?: string
+  used_by?: string[]
+  enabled?: boolean
+}
+
+export type ServiceState = 'disabled' | 'idle' | 'starting' | 'running' | 'restarting'
+
+export interface ServiceStatus {
+  name: string
+  state: ServiceState
+  pid?: number
+  started_at?: string
+  ready_at?: string
+  restarts: number
+  last_error?: string
+  next_start_at?: string
+}
+
+export interface ServiceView extends ServiceConfig {
+  enabled: boolean
+  status: ServiceStatus
+  /** used_by names that no configured server has. */
+  unknown_servers?: string[]
+}

@@ -1,6 +1,6 @@
 import type { APIResponse, Server, Tool, ToolApproval, SearchResult, StatusUpdate, StatusResponse, SecretRef, MigrationAnalysis, ConfigSecretsResponse, GetToolCallsResponse, GetToolCallDetailResponse, GetServerToolCallsResponse, GetConfigResponse, ValidateConfigResponse, ConfigApplyResult, ServerTokenMetrics, GetRegistriesResponse, SearchRegistryServersResponse, RegistrySummary, CatalogSearchResponse, GetSessionsResponse, GetSessionDetailResponse, InfoResponse, ActivityListResponse, ActivityDetailResponse, ActivityRecord, ActivitySummaryResponse, ImportResponse, AgentTokenInfo, CreateAgentTokenRequest, CreateAgentTokenResponse, RoutingInfo, ConnectStatusResponse, ClientStatus, ConnectResult, ConnectPreview, OnboardingStateResponse, OnboardingMarkRequest, DiagnosticFixResponse, GlobalToolsResponse, UsageAggregateResponse, UsageWindow, UsageSort, UsageStatus, AttentionResponse, ReviewQueueResponse, ServerReviewResponse } from '@/types'
 import type { ProfileConfig, ProfileList, ProfileView, ProfileWriteResult, ProfileRenameResult, ProfileDeleteResult, EffectiveToolsResult, TryProfileResponse, AccessExplanation, ExplainSubjectQuery, ClientView, ClientsResponse, BulkAssignResponse, CustomClientResponse, RotateResponse, UpgradePreview, UpgradeApplyResult, ForgetClientResponse, RevokeCredentialResponse, ConnectOptions, OAuthAuthorization, OAuthApprovalBody, OAuthPreview, OAuthDecision, SkillsListResponse, SkillContentResponse, SkillCopy, SkillsResponse, WorkSession, WorkSessionListParams, WorkSessionListResponse, WorkSessionTimelineParams, WorkSessionTimelineResponse } from '@/types/api'
-import type { ServerRenameResult } from '@/types/api'
+import type { ServerRenameResult, ServiceConfig, ServiceView } from '@/types/api'
 
 import { joinHoldEvidence, type HoldEvidenceSource } from '@/utils/holdEvidence'
 
@@ -394,6 +394,32 @@ class APIService {
   deleteProfile(name: string, opts: { reassign_to?: string; force?: boolean } = {}): Promise<ProfileDeleteResult> {
     const q = queryString({ reassign_to: opts.reassign_to, force: opts.force ? 'true' : undefined })
     return this.data<ProfileDeleteResult>(`/api/v1/profiles/${encodeURIComponent(name)}${q}`, { method: 'DELETE' })
+  }
+
+  // Services (config "services"): administrator-only helper processes. Every
+  // method throws an ApiError on a non-2xx answer.
+  async getServices(): Promise<ServiceView[]> {
+    return (await this.data<{ services: ServiceView[] }>('/api/v1/services'))?.services ?? []
+  }
+
+  createService(cfg: ServiceConfig): Promise<ServiceView> {
+    return this.data<ServiceView>('/api/v1/services', { method: 'POST', body: JSON.stringify(cfg) })
+  }
+
+  updateService(name: string, cfg: ServiceConfig): Promise<ServiceView> {
+    return this.data<ServiceView>(`/api/v1/services/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify(cfg) })
+  }
+
+  async deleteService(name: string): Promise<void> {
+    await this.data(`/api/v1/services/${encodeURIComponent(name)}`, { method: 'DELETE' })
+  }
+
+  async restartService(name: string): Promise<void> {
+    await this.data(`/api/v1/services/${encodeURIComponent(name)}/restart`, { method: 'POST' })
+  }
+
+  async getServiceLogs(name: string, tail = 200): Promise<string[]> {
+    return (await this.data<{ lines: string[] }>(`/api/v1/services/${encodeURIComponent(name)}/logs?tail=${tail}`))?.lines ?? []
   }
 
   getProfileEffectiveTools(name: string, opts: { client?: string; server?: string; reason?: string } = {}): Promise<EffectiveToolsResult> {

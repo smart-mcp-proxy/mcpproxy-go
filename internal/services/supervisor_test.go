@@ -1,0 +1,272 @@
+package services
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+)
+
+// The test binary doubles as the service process: with SERVICES_TEST_HELPER
+// set it listens on the address in its last argument ("listen") or exits 3
+// ("exit") instead of running tests.
+func TestMain(m *testing.M) {
+	switch os.Getenv("SERVICES_TEST_HELPER") {
+	case "listen":
+		l, err := net.Listen("tcp", os.Args[len(os.Args)-1])
+		if err != nil {
+			fmt.Println("listen failed:", err)
+			os.Exit(2)
+		}
+		fmt.Println("listening on", l.Addr())
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				os.Exit(1)
+			}
+			_ = c.Close()
+		}
+	case "exit":
+		fmt.Println("going away")
+		os.Exit(3)
+	}
+	os.Exit(m.Run())
+}
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
+}
+
+func helperService(t *testing.T, name, mode, addr string, usedBy ...string) config.ServiceConfig {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := config.ServiceConfig{
+		Name:    name,
+		Command: exe,
+		Args:    []string{addr},
+		Env:     map[string]string{"SERVICES_TEST_HELPER": mode},
+		UsedBy:  usedBy,
+	}
+	if mode == "listen" {
+		svc.ReadyURL = "tcp://" + addr
+	}
+	return svc
+}
+
+type transitions struct {
+	mu  sync.Mutex
+	got []string
+}
+
+func (tr *transitions) record(svc config.ServiceConfig, from, to State) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	tr.got = append(tr.got, fmt.Sprintf("%s:%s->%s", svc.Name, from, to))
+}
+
+func (tr *transitions) list() []string {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return slices.Clone(tr.got)
+}
+
+func waitState(t *testing.T, s *Supervisor, name string, want State) Status {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		st, _ := s.Status(name)
+		if st.State == want {
+			return st
+		}
+		if time.Now().After(deadline) {
+			logs, _ := s.Logs(name, 0)
+			t.Fatalf("service %s: state %s, want %s (last error %q, logs %q)", name, st.State, want, st.LastError, logs)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestServiceRunsWhileItsServerIsEnabled(t *testing.T) {
+	addr := freeAddr(t)
+	tr := &transitions{}
+	s := New(Options{OnChange: tr.record})
+	t.Cleanup(func() { s.Close(context.Background()) })
+
+	cfg := &config.Config{
+		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true}},
+		Services: []config.ServiceConfig{helperService(t, "backend", "listen", addr, "search")},
+	}
+	s.Apply(cfg)
+
+	st := waitState(t, s, "backend", StateRunning)
+	if st.PID == 0 || st.ReadyAt == nil {
+		t.Fatalf("running status lacks pid or ready time: %+v", st)
+	}
+	if w := s.WaitFor("search"); w != nil {
+		t.Fatalf("server still waits on a running service: %v", w)
+	}
+	if w := s.WaitFor("other"); w != nil {
+		t.Fatalf("a server no service lists waits: %v", w)
+	}
+	logs, _ := s.Logs("backend", 0)
+	if !slices.ContainsFunc(logs, func(l string) bool { return strings.Contains(l, "listening on") }) {
+		t.Fatalf("logs do not hold the process output: %q", logs)
+	}
+
+	// Disabling the only server that uses it stops the service.
+	off := &config.Config{
+		Servers:  []*config.ServerConfig{{Name: "search", Enabled: false}},
+		Services: cfg.Services,
+	}
+	s.Apply(off)
+	waitState(t, s, "backend", StateIdle)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		c, err := net.DialTimeout("tcp", addr, time.Second)
+		if err != nil {
+			break
+		}
+		_ = c.Close()
+		if time.Now().After(deadline) {
+			t.Fatal("service process still listens after it was stopped")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	deadline = time.Now().Add(5 * time.Second)
+	for !slices.Contains(tr.list(), "backend:running->idle") {
+		if time.Now().After(deadline) {
+			t.Fatalf("transitions %q lack running->idle", tr.list())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	got := tr.list()
+	if !slices.Contains(got, "backend:idle->starting") || !slices.Contains(got, "backend:starting->running") {
+		t.Fatalf("transitions %q lack the start", got)
+	}
+}
+
+func TestServiceThatExitsIsRestartedAndHoldsItsServers(t *testing.T) {
+	s := New(Options{})
+	s.restartBackoff, s.maxBackoff = 200*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { s.Close(context.Background()) })
+
+	s.Apply(&config.Config{
+		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true}},
+		Services: []config.ServiceConfig{helperService(t, "flaky", "exit", "unused", "search")},
+	})
+
+	st := waitState(t, s, "flaky", StateRestarting)
+	if !strings.Contains(st.LastError, "3") || st.NextStartAt == nil {
+		t.Fatalf("restarting status should carry the exit status and next start: %+v", st)
+	}
+	w := s.WaitFor("search")
+	if w == nil || w.Service != "flaky" || !w.Problem {
+		t.Fatalf("WaitFor = %+v, want a problem wait on flaky", w)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if st, _ := s.Status("flaky"); st.Restarts >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("service was not restarted")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestDisabledServiceHoldsItsServers(t *testing.T) {
+	s := New(Options{})
+	off := false
+	s.Apply(&config.Config{
+		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true}},
+		Services: []config.ServiceConfig{{Name: "backend", Command: "x", UsedBy: []string{"search"}, Enabled: &off}},
+	})
+	if st, _ := s.Status("backend"); st.State != StateDisabled {
+		t.Fatalf("state = %s, want disabled", st.State)
+	}
+	if w := s.WaitFor("search"); w == nil || !w.Problem {
+		t.Fatalf("WaitFor = %+v, want a problem wait", w)
+	}
+	if err := s.Restart("backend"); err == nil {
+		t.Fatal("Restart of a disabled service succeeded")
+	}
+	if err := s.Restart("nope"); err != ErrNotFound {
+		t.Fatalf("Restart of an unknown service = %v, want ErrNotFound", err)
+	}
+}
+
+func TestWanted(t *testing.T) {
+	off := false
+	cfg := &config.Config{Servers: []*config.ServerConfig{
+		{Name: "on", Enabled: true},
+		{Name: "disabled", Enabled: false},
+		{Name: "quarantined", Enabled: true, Quarantined: true},
+	}}
+	cases := []struct {
+		svc  config.ServiceConfig
+		want bool
+	}{
+		{config.ServiceConfig{Name: "free"}, true},
+		{config.ServiceConfig{Name: "off", Enabled: &off}, false},
+		{config.ServiceConfig{Name: "used", UsedBy: []string{"disabled", "on"}}, true},
+		{config.ServiceConfig{Name: "unused", UsedBy: []string{"disabled", "quarantined", "missing"}}, false},
+		{config.ServiceConfig{Name: "used-off", UsedBy: []string{"on"}, Enabled: &off}, false},
+	}
+	for _, c := range cases {
+		if got := Wanted(cfg, &c.svc); got != c.want {
+			t.Errorf("Wanted(%s) = %v, want %v", c.svc.Name, got, c.want)
+		}
+	}
+}
+
+func TestIsDockerRun(t *testing.T) {
+	for _, c := range []struct {
+		cmd  string
+		args []string
+		want bool
+	}{
+		{"docker", []string{"run", "--rm", "img"}, true},
+		{`C:\Program Files\Docker\docker.exe`, []string{"run", "img"}, true},
+		{"/usr/bin/podman", []string{"run", "img"}, true},
+		{"docker", []string{"compose", "up"}, false},
+		{"kubectl", []string{"run"}, false},
+		{"docker", nil, false},
+	} {
+		if got := isDockerRun(c.cmd, c.args); got != c.want {
+			t.Errorf("isDockerRun(%q, %q) = %v, want %v", c.cmd, c.args, got, c.want)
+		}
+	}
+}
+
+func TestRingKeepsTheLastLines(t *testing.T) {
+	r := newRing(3)
+	for i := 1; i <= 5; i++ {
+		_, _ = fmt.Fprintf(r, "[launcher stdout] line %d\n", i)
+	}
+	got := r.tail(0)
+	if len(got) != 3 || !strings.HasSuffix(got[0], " line 3") || !strings.HasSuffix(got[2], " line 5") {
+		t.Fatalf("tail = %q", got)
+	}
+	if got := r.tail(1); len(got) != 1 || !strings.HasSuffix(got[0], " line 5") {
+		t.Fatalf("tail(1) = %q", got)
+	}
+}

@@ -1,0 +1,120 @@
+---
+id: services
+title: Services
+sidebar_label: Services
+sidebar_position: 15.5
+description: Let MCPProxy keep helper processes running for your MCP servers, such as a SearXNG container or a kubectl port-forward to a database. A server that uses a service waits for it to be ready, connects once it is, and disconnects when it stops.
+keywords: [services, long-running process, docker container, kubectl port-forward, searxng, used_by, ready_url, dependencies]
+---
+
+# Services
+
+Some MCP servers only work while something else is running. `mcp-searxng` needs a SearXNG instance, a Postgres MCP server needs a `kubectl port-forward` to the database, and several servers may share one local container. A **service** is such a helper process. MCPProxy starts it when a server needs it, keeps it running, restarts it when it exits, and stops it when no server needs it anymore.
+
+A server listed in a service's `used_by` waits for the service: it does not connect until the service is ready, it shows **Waiting for service &lt;name&gt;** meanwhile, and it disconnects when the service stops. Once the service is ready again the server reconnects on its own.
+
+:::tip When the process is the MCP server itself
+If the command you want to run *is* the MCP endpoint (an HTTP MCP server, or a port-forward straight to one), you don't need a service: give the server a `command` and an HTTP `url`, and MCPProxy launches it for you. See [Locally-launched HTTP / SSE servers](../configuration.md#locally-launched-http--sse-servers). Services are for what a server talks to, not for the server.
+:::
+
+## Example: SearXNG for mcp-searxng
+
+SearXNG answers the JSON API only when `json` is in `search.formats`, so put a small settings file next to your config, for example `~/searxng/settings.yml`:
+
+```yaml
+use_default_settings: true
+search:
+  formats: [html, json]
+server:
+  secret_key: "generate-your-own"
+  limiter: false
+```
+
+Then add the service and the server that uses it to `mcp_config.json`:
+
+```json
+{
+  "services": [
+    {
+      "name": "searxng",
+      "command": "docker",
+      "args": ["run", "--rm", "-p", "127.0.0.1:8888:8080",
+               "-v", "/home/me/searxng:/etc/searxng", "docker.io/searxng/searxng"],
+      "ready_url": "http://127.0.0.1:8888/healthz",
+      "used_by": ["searxng-search"]
+    }
+  ],
+  "mcpServers": [
+    {
+      "name": "searxng-search",
+      "command": "npx",
+      "args": ["-y", "mcp-searxng"],
+      "env": { "SEARXNG_URL": "http://127.0.0.1:8888" },
+      "enabled": true
+    }
+  ]
+}
+```
+
+The container starts with MCPProxy, `searxng-search` connects once `/healthz` answers, and disabling `searxng-search` stops the container.
+
+## Example: a port-forward to a database
+
+```json
+{
+  "name": "orders-db",
+  "command": "kubectl",
+  "args": ["port-forward", "-n", "shop", "svc/orders-postgres", "15432:5432"],
+  "env": { "KUBECONFIG": "${env:KUBECONFIG}" },
+  "ready_url": "tcp://127.0.0.1:15432",
+  "used_by": ["orders-postgres-mcp"]
+}
+```
+
+A port-forward drops when a pod restarts. MCPProxy restarts the command, and the server reconnects once the port answers again.
+
+## Fields
+
+| Field | Meaning |
+|---|---|
+| `name` | Required. Letters, digits, `.`, `_` and `-`, up to 64 characters. |
+| `command`, `args` | Required command and its arguments. It must stay in the foreground: MCPProxy treats an exit as a failure and restarts it. For Docker use `docker run --rm`, never `-d`. |
+| `env` | Extra environment variables. Values may use `${env:NAME}` and `${keyring:NAME}`. The service gets the same filtered environment as stdio servers, plus these. |
+| `working_dir` | Directory the command runs in. |
+| `ready_url` | When the service counts as ready: `http://` or `https://` (any answer below 500), or `tcp://host:port` (the port accepts a connection). Without it, the service is ready as soon as the process starts. |
+| `used_by` | Server names that wait for this service. |
+| `enabled` | `false` stops the service and keeps its servers waiting. Default `true`. |
+
+## When a service runs
+
+- With `used_by` set, the service runs while at least one of those servers is enabled and not quarantined. When the last one is disabled, the service stops.
+- With no `used_by`, it runs whenever it is enabled.
+- A service that exits is restarted after 1 second, then 2, 4 and so on up to a minute. The wait goes back to 1 second once it has stayed up for a minute.
+- Editing how a service starts (`command`, `args`, `env`, `working_dir`, `ready_url`) restarts it. Changing only `used_by` does not.
+- Renaming a server updates the `used_by` lists that name it.
+
+Like stdio servers, a service runs through your login shell and stops with its process tree: on mcpproxy shutdown, on a hard kill (a Windows Job Object or the process group takes it down) and when no server needs it.
+
+### Docker containers
+
+For `docker run` and `podman run`, MCPProxy also adds `--cidfile` and stops the container with `docker stop` rather than by killing the CLI, so the container gets a clean shutdown. If mcpproxy was killed and left a container running, the next start removes it before running a new one, so its name and ports are free.
+
+## Web UI
+
+**Services** in the sidebar lists every service with its state, process id, uptime, restart count, the last error and the servers that use it. From there you can add, edit, enable, disable, restart and delete a service, and read the last 500 lines it wrote. A server's detail page shows the services it uses, and its status says when it is waiting for one.
+
+## REST API
+
+All routes are administrator-only: services run commands on this machine. Agent tokens get `403`.
+
+| Method and path | Does |
+|---|---|
+| `GET /api/v1/services` | List services with their status. |
+| `POST /api/v1/services` | Add a service. `409` if the name is taken. |
+| `GET /api/v1/services/{name}` | One service. |
+| `PUT /api/v1/services/{name}` | Replace a service. A service cannot be renamed. |
+| `DELETE /api/v1/services/{name}` | Stop and remove a service. |
+| `POST /api/v1/services/{name}/restart` | Restart now, skipping any backoff. `409` while the service is not started. |
+| `GET /api/v1/services/{name}/logs?tail=200` | The last lines of output (up to 500), with credentials masked. |
+
+Each change of state is published on `/events` as `services.changed`, which scoped callers don't receive.

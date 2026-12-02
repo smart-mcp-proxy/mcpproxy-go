@@ -8,18 +8,19 @@ Complete reference for MCPProxy configuration file (`mcp_config.json`). This doc
 2. [Basic Configuration](#basic-configuration)
 3. [Server Configuration](#server-configuration)
 4. [Profiles](#profiles-profiles-and-anonymous_profile)
-5. [Security Settings](#security-settings)
-6. [Tokenizer Configuration](#tokenizer-configuration)
-7. [TLS/HTTPS Configuration](#tlshttps-configuration)
-8. [Logging Configuration](#logging-configuration)
-9. [Docker Isolation](#docker-isolation)
-10. [Docker Recovery](#docker-recovery)
-11. [Environment Configuration](#environment-configuration)
-12. [Code Execution](#code-execution)
-13. [Feature Flags](#feature-flags)
-14. [Registries](#registries)
-15. [Update Check](#update-check)
-16. [Complete Example](#complete-example)
+5. [Services](#services-services)
+6. [Security Settings](#security-settings)
+7. [Tokenizer Configuration](#tokenizer-configuration)
+8. [TLS/HTTPS Configuration](#tlshttps-configuration)
+9. [Logging Configuration](#logging-configuration)
+10. [Docker Isolation](#docker-isolation)
+11. [Docker Recovery](#docker-recovery)
+12. [Environment Configuration](#environment-configuration)
+13. [Code Execution](#code-execution)
+14. [Feature Flags](#feature-flags)
+15. [Registries](#registries)
+16. [Update Check](#update-check)
+17. [Complete Example](#complete-example)
 
 ---
 
@@ -953,6 +954,26 @@ A profile that sets only `name` and `servers` behaves exactly as before: no cap,
 With `require_mcp_auth` off, a change that would let a client bound to a profile escape it by omitting its credential is refused with `409 binding_bypassable_without_auth` (see [Profiles, the binding guard](features/profiles.md#the-binding-guard)). **Before downgrading to a pre-profiles-v3 binary, turn `require_mcp_auth` on**; the older binary does not know client credentials or `anonymous_profile`.
 
 ---
+
+## Services (`services`)
+
+A service is a helper process MCPProxy keeps running for the servers listed in its `used_by`, such as a SearXNG container or a `kubectl port-forward`. Those servers wait until the service is ready, connect once it is, and disconnect when it stops. The service runs while one of them is enabled. Full guide: [Services](features/services.md).
+
+```json
+{
+  "services": [
+    {
+      "name": "searxng",
+      "command": "docker",
+      "args": ["run", "--rm", "-p", "127.0.0.1:8888:8080", "docker.io/searxng/searxng"],
+      "ready_url": "http://127.0.0.1:8888/healthz",
+      "used_by": ["searxng-search"]
+    }
+  ]
+}
+```
+
+Fields: `name`, `command` (required), `args`, `env` (`${env:…}` and `${keyring:…}` allowed), `working_dir`, `ready_url` (`http(s)://…` or `tcp://host:port`), `used_by`, `enabled` (default `true`). Changes apply without a restart.
 
 ## Security Settings
 

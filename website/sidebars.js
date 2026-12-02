@@ -113,6 +113,7 @@ const sidebars = {
         'features/clients-that-defer-tools',
         'features/skills',
         'features/upstream-resources',
+        'features/services',
         'features/agent-instructions',
         'features/config-import',
         'features/registry-add',

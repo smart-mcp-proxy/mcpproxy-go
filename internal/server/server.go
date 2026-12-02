@@ -2166,6 +2166,11 @@ func (s *Server) GetAllServers() ([]map[string]interface{}, error) {
 		}
 
 		healthInput.NetworkFailure, healthInput.NetworkGaveUp, healthInput.NextRetryAt = s.runtime.NetworkRetryState(serverStatus.Name)
+		if um := s.runtime.UpstreamManager(); um != nil {
+			if w := um.ServiceWait(serverStatus.Name); w != nil {
+				healthInput.WaitingForService, healthInput.ServiceWaitDetail, healthInput.ServiceWaitProblem = w.Service, w.Detail, w.Problem
+			}
+		}
 		// T032: Wire refresh state into health calculation (Spec 023).
 		// Read through the runtime seam so a stale schedule for a server that
 		// no longer uses OAuth is not reported here either (GH #1172).
@@ -3756,6 +3761,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// Spec 108-f: the profiles service behind /profiles and /access/explain
 	// (both editions: profiles are admin-owned config in either).
 	httpAPIServer.SetProfilesService(s.runtime.ProfilesService())
+	httpAPIServer.SetServicesService(s.runtime.ServicesService())
 	// Spec 108-h: the `profiles` admin MCP tool reads the same admin views the
 	// REST routes do (one implementation, FR-037).
 	s.mcpProxy.SetAdminViews(httpAPIServer)

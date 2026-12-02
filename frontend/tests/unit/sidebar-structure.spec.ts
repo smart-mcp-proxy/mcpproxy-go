@@ -86,10 +86,10 @@ describe('sidebar structure (Spec 109-i FR-050)', () => {
     expect(groups.map((g) => g.text().toUpperCase())).toEqual(['', 'PROTECT', 'MONITOR'])
   })
 
-  it('orders items home, servers, tools, clients, review, secrets, activity, usage, settings, then the footer (Spec 134 FR-010)', async () => {
+  it('orders items home, servers, services, tools, clients, review, secrets, activity, usage, settings, then the footer (Spec 134 FR-010)', async () => {
     const wrapper = await mountSidebar()
     expect(testIds(wrapper, 'sidebar-item-')).toEqual([
-      'home', 'servers', 'tools', 'clients', 'review', 'secrets', 'activity', 'usage',
+      'home', 'servers', 'services', 'tools', 'clients', 'review', 'secrets', 'activity', 'usage',
       'settings', 'docs', 'feedback', 'theme',
     ])
   })
@@ -193,7 +193,7 @@ describe('sidebar structure (Spec 109-i FR-050)', () => {
 
     const withRoute = await mountSidebar([{ path: '/profiles' }])
     const ids = testIds(withRoute, 'sidebar-item-')
-    expect(ids.slice(0, 5)).toEqual(['home', 'servers', 'tools', 'clients', 'profiles'])
+    expect(ids.slice(0, 6)).toEqual(['home', 'servers', 'services', 'tools', 'clients', 'profiles'])
   })
 
   it('labels every link in collapsed mode', async () => {

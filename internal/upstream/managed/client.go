@@ -49,6 +49,11 @@ type Client struct {
 	cfg        atomic.Pointer[stampedConfig]
 	coreClient *core.Client
 
+	// connectGate, when set, can refuse a connect while a service the server
+	// needs is not ready (config.ServiceConfig.UsedBy). Set once, before the
+	// client is reachable.
+	connectGate func(serverName string) *types.ServiceWait
+
 	// instanceID identifies this instance (Spec 116 PR3, review R5.2): a
 	// process-wide counter assigned at construction and never reused. A
 	// commit generation identifies a config; a restart, ForceReconnectAll or
@@ -547,6 +552,12 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 	return mc, nil
 }
 
+// SetConnectGate installs the gate that holds a connect while a service the
+// server needs is not ready. Call it before the client is reachable.
+func (mc *Client) SetConnectGate(gate func(serverName string) *types.ServiceWait) {
+	mc.connectGate = gate
+}
+
 // ErrConnectAlreadyActive is returned by Connect when another caller's connect
 // is in flight or the client is already Ready. It is a guard, not a failure.
 var ErrConnectAlreadyActive = errors.New("connection already in progress or established")
@@ -584,6 +595,16 @@ func (mc *Client) Connect(ctx context.Context) error {
 // superseded by it (see connectSeq) and one admitted after it sees the stop
 // and does nothing. A nil stop never fires.
 func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}) error {
+	// A server waits for the services it needs before anything is started.
+	// Checked before mc.mu: the gate reads the service supervisor's state.
+	if mc.connectGate != nil {
+		if cfg := mc.GetConfig(); cfg != nil {
+			if wait := mc.connectGate(cfg.Name); wait != nil {
+				return wait
+			}
+		}
+	}
+
 	// Phase 1: Acquire lock, check state, prepare for connection
 	mc.mu.Lock()
 
@@ -2689,6 +2710,15 @@ func (mc *Client) tryReconnectWithin(parent context.Context, stop <-chan struct{
 		mc.logger.Info("Skipping reconnection attempt - user explicitly logged out",
 			zap.String("server", mc.GetConfig().Name))
 		return
+	}
+	// A server waiting for a service is reconnected by the service supervisor
+	// once the service is ready; tearing it down here on every tick is noise.
+	if mc.connectGate != nil {
+		if wait := mc.connectGate(mc.GetConfig().Name); wait != nil {
+			mc.logger.Debug("Skipping reconnection attempt - waiting for a service",
+				zap.String("server", mc.GetConfig().Name), zap.Error(wait))
+			return
+		}
 	}
 
 	// CRITICAL FIX: Prevent concurrent reconnection attempts to avoid duplicate containers

@@ -166,3 +166,14 @@ func TestRenameServerReferences_WildcardThatMatchesBothIsKept(t *testing.T) {
 	assert.Equal(t, []string{"p"}, changed)
 	assert.Equal(t, []string{"*:echo", "*"}, cfg.Profiles[0].Tools.Allow)
 }
+
+func TestRenameServerReferences_RewritesServiceUsedBy(t *testing.T) {
+	cfg := &config.Config{Services: []config.ServiceConfig{
+		{Name: "a", UsedBy: []string{"alpha", "other"}},
+		{Name: "b", UsedBy: []string{"alpha", "beta"}},
+	}}
+	_, err := renameServerReferences(cfg, "alpha", "beta", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"beta", "other"}, cfg.Services[0].UsedBy)
+	assert.Equal(t, []string{"beta"}, cfg.Services[1].UsedBy)
+}
