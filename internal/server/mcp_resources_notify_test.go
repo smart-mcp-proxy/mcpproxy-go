@@ -674,3 +674,22 @@ func TestResources_FinalComparisonReadsLiveAdmission(t *testing.T) {
 	env.proxy.notifyResourceListeners()
 	assert.Zero(t, l.resourcesListChanged())
 }
+
+// A /mcp/p/<slug> list re-resolves its profile against the live
+// configuration: a profile edited after the request was routed answers (and
+// records) the edited view.
+func TestResources_ListUsesTheLiveProfile(t *testing.T) {
+	env := newResourceTestEnv(t, func(c *config.Config) {
+		c.Profiles = []config.ProfileConfig{{Name: "docs", Servers: []string{"alpha"}}}
+	}, "alpha")
+	srv := env.proxy.server
+	l := newResListener(t, srv, adminCtx(), "live-profile")
+	resInitialize(t, srv, l.ctx)
+	// The request carries the scope the route resolved before the edit.
+	rctx := profile.WithProfileScope(l.ctx, profile.NewProfileScope("docs", []string{"alpha"}))
+	cp := *env.proxy.currentConfig()
+	cp.Profiles = []config.ProfileConfig{{Name: "docs", Servers: []string{}}}
+	env.proxy.config = &cp
+	env.rt.UpdateConfig(&cp, "")
+	assert.Empty(t, listedURIs(t, resRPC(t, srv, rctx, "resources/list", `{}`)))
+}

@@ -77,6 +77,10 @@ type resourceAggregation struct {
 	// by their upstream pattern, as the upstream listed them: what
 	// /mcp/s/<server> lists (FR-008, FR-031).
 	rawTemplateEntries map[string]map[string]mcp.ResourceTemplate
+	// digests caches the digest of each list entry of the published
+	// generation (viewFingerprints); replaced at every publication.
+	digestMu sync.Mutex
+	digests  map[string][32]byte
 	// seq counts published generations (an off-clear included), so a list
 	// that computed its view from an older one never overwrites what a
 	// listener was last told about a newer one (mcp_resources_listeners.go).
@@ -329,6 +333,13 @@ func (p *MCPProxyServer) RequestResourcesRefresh() {
 	}()
 }
 
+// resetDigests drops the entry digests of the previous generation.
+func (a *resourceAggregation) resetDigests() {
+	a.digestMu.Lock()
+	a.digests = nil
+	a.digestMu.Unlock()
+}
+
 // lifeContext is the parent of every listing a rebuild starts; it ends when
 // the server shuts down.
 func (a *resourceAggregation) lifeContext() context.Context {
@@ -378,6 +389,7 @@ func (p *MCPProxyServer) RefreshResources() {
 		agg.templates, agg.prefixedTemplates, agg.stamp = nil, nil, nil
 		agg.entries, agg.templateEntries, agg.rawTemplateEntries = nil, nil, nil
 		agg.withheld, agg.withheldTemplates = nil, nil
+		agg.resetDigests()
 		agg.seq++
 		agg.mu.Unlock()
 		agg.publishMu.Unlock()
@@ -634,6 +646,7 @@ func (p *MCPProxyServer) RefreshResources() {
 	agg.withheld, agg.withheldTemplates = withheld, withheldTemplates
 	agg.registered = true
 	agg.everExposed = true
+	agg.resetDigests()
 	agg.seq++
 	agg.mu.Unlock()
 

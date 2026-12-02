@@ -427,7 +427,8 @@ func (p *MCPProxyServer) listenerView(l *resourceListener) (fpR, fpT, reach stri
 	if fctx, ferr := p.freshResourceContext(ctx); ferr == nil {
 		rs, ts = p.resourceViewFor(fctx, l.key.srv)
 	}
-	return resourceListFingerprint(rs), resourceListFingerprint(ts), reach, nil
+	fpR, fpT = p.viewFingerprints(l.key.srv, rs, ts)
+	return fpR, fpT, reach, nil
 }
 
 // resourceChange is a listener whose view differs from its baseline, with
@@ -778,20 +779,54 @@ func (a *resourceAggregation) currentSeq() uint64 {
 	return a.seq
 }
 
-// resourceListFingerprint is a digest of one list of a view. An empty list
-// has one digest whether it is nil or empty: the wire answer is the same.
-//
-// The JSON is streamed into the hash, so a large view is never held as one
-// encoded buffer.
-func resourceListFingerprint[T any](items []T) string {
-	if items == nil {
-		items = []T{}
+// viewFingerprints are the digests of a view's two lists on srv. Each
+// entry's digest is computed once per generation (entryDigest), so a view
+// digest combines cached entry digests and never encodes the lists again:
+// a rebuild's fan-out costs one lookup per entry and listener.
+func (p *MCPProxyServer) viewFingerprints(srv *mcpserver.MCPServer, rs []mcp.Resource, ts []mcp.ResourceTemplate) (string, string) {
+	kind := "a"
+	if !p.isRoutingModeServer(srv) {
+		// /mcp/s/<server> lists original URIs: its entries are encoded
+		// apart from the namespaced ones.
+		name, _ := p.singleServerNameFor(context.Background(), srv)
+		kind = "s\x00" + name
 	}
-	h := sha256.New()
-	if err := json.NewEncoder(h).Encode(items); err != nil {
-		return "unencodable"
+	a := &p.resourceAgg
+	hr := sha256.New()
+	for _, r := range rs {
+		d := a.entryDigest(kind+"\x00r\x00"+r.URI, r)
+		hr.Write(d[:])
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	ht := sha256.New()
+	for _, t := range ts {
+		d := a.entryDigest(kind+"\x00t\x00"+templateRaw(t), t)
+		ht.Write(d[:])
+	}
+	return hex.EncodeToString(hr.Sum(nil)), hex.EncodeToString(ht.Sum(nil))
+}
+
+// entryDigest is the digest of one list entry, cached for the generation it
+// belongs to (the cache is replaced at every publication; an address names
+// one entry within a generation and a view kind).
+func (a *resourceAggregation) entryDigest(key string, entry any) [sha256.Size]byte {
+	a.digestMu.Lock()
+	if d, ok := a.digests[key]; ok {
+		a.digestMu.Unlock()
+		return d
+	}
+	a.digestMu.Unlock()
+	b, err := json.Marshal(entry)
+	if err != nil {
+		b = []byte("unencodable")
+	}
+	d := sha256.Sum256(b)
+	a.digestMu.Lock()
+	if a.digests == nil {
+		a.digests = map[string][sha256.Size]byte{}
+	}
+	a.digests[key] = d
+	a.digestMu.Unlock()
+	return d
 }
 
 // isRoutingModeServer reports whether srv is one of the aggregated surfaces.

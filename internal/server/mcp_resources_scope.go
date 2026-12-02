@@ -75,19 +75,29 @@ func (p *MCPProxyServer) answerResourceList(ctx context.Context, listedResources
 	agg.publishMu.RLock()
 	defer agg.publishMu.RUnlock()
 	seq := agg.currentSeq()
-	rs, ts := p.resourceViewFor(ctx, srv)
+	// The URL profile is re-resolved against the live configuration, as a
+	// listener's view is: a list that passed the route's middleware before a
+	// profile edit must not answer, or record as its baseline, the view of
+	// the profile before the edit. A profile that is gone answers empty.
+	var rs []mcp.Resource
+	var ts []mcp.ResourceTemplate
+	if fctx, err := p.freshResourceContext(ctx); err == nil {
+		rs, ts = p.resourceViewFor(fctx, srv)
+	}
 	if testHookResourceListBeforeRegister != nil {
 		testHookResourceListBeforeRegister()
 	}
 	switch {
 	case p.resourcesEnabled() && p.resourceBearing(srv):
-		p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources, true)
+		fpR, fpT := p.viewFingerprints(srv, rs, ts)
+		p.registerResourceListener(ctx, srv, seq, fpR, fpT, listedResources, true)
 	case srv != nil:
 		// Switched off. On an instance that exposed the feature before (it
 		// keeps the capability) the caller is a listener with the empty
 		// answer it was just given, so switching back on announces the list;
 		// on any other instance (off from start) nothing is created.
-		p.registerResourceListener(ctx, srv, seq, resourceListFingerprint(rs), resourceListFingerprint(ts), listedResources, p.resourceEverExposed(srv))
+		fpR, fpT := p.viewFingerprints(srv, rs, ts)
+		p.registerResourceListener(ctx, srv, seq, fpR, fpT, listedResources, p.resourceEverExposed(srv))
 	}
 	return rs, ts
 }
