@@ -326,7 +326,7 @@ Response:
 **HTTP request:** a row whose visible `transport_request_id` (the `X-Request-Id`
 of the REST request that wrote it) is non-empty and differs from `Request ID:`
 prints it as an `HTTP request:` line; `Request ID:` is the attempt id for a
-`call_tool_*` dispatch and the run id for a `code_execution` parent handed to the sandbox, even when its code never ran (for example a transpilation error); a `code_execution` the built-in refuses before that handoff (the feature disabled, no script source, no runtime available) is recorded with an attempt id of its own and has no sub-calls. A `POST /api/v1/code/exec` request the REST door rejects as invalid (neither `code` nor `script`) writes no activity row: it returns an HTTP request id (the response `X-Request-Id` and the error body's `request_id`) but no attempt or run id. Rows that store the
+`call_tool_*` dispatch and the run id for a `code_execution` parent handed to the sandbox, even when its code never ran (for example a transpilation error); a `code_execution` the built-in refuses before that handoff (the feature disabled, no script source, no runtime available) has no sub-calls, and if its refusal row is stored (it travels the same best-effort event bus) its `Request ID:` is an attempt id of its own. A `POST /api/v1/code/exec` request the REST door rejects as invalid (neither `code` nor `script`) writes no activity row: it returns an HTTP request id (the response `X-Request-Id` and the error body's `request_id`) but no attempt or run id. Rows that store the
 `X-Request-Id` as their `Request ID:` print no second line, and a
 non-administrator does not see it on another token's rows. `--request-id` on
 `activity list` accepts either value.
@@ -809,8 +809,9 @@ best-effort, as its own `tool_call` activity (a `call_tool()` refused with
 `MAX_TOOL_CALLS_EXCEEDED` writes none, and a saturated event bus can drop one) with its own `request_id`, plus a `parent_id` pointing at the `request_id` of the
 `code_execution` record that spawned it. That link is what makes a sandboxed run
 auditable instead of a single opaque row. A sub-call refused at admission (a
-queue shed or a per-token rate limit) is recorded without `parent_id`, so
-`--parent-id` does not list it. The walkthrough below starts from the parent
+queue shed or a per-token rate limit) is written directly, not through the event
+bus, so saturation cannot drop it, but it has no `parent_id`, so `--parent-id`
+does not list it. The walkthrough below starts from the parent
 row, which has no server, so it needs an administrator: a scoped token never
 lists it, but can start from a linked sub-call it sees and list its visible
 siblings with `--parent-id <that sub-call's parent_id>`.
