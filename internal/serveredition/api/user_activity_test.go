@@ -239,3 +239,29 @@ func TestUserDiagnostics_Unauthenticated(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 }
+
+// With no projector installed the door serves storage records directly; a
+// row's X-Request-Id (transport_request_id) is a label of the credential that
+// sent it, which this door cannot identify, so it is never served.
+func TestUserActivity_RawFallbackOmitsTransportRequestID(t *testing.T) {
+	records := []*storage.ActivityRecord{{
+		ID:                 "rec1",
+		Type:               storage.ActivityTypeToolCall,
+		ServerName:         "github",
+		ToolName:           "list_repos",
+		Status:             "success",
+		Timestamp:          time.Now().UTC(),
+		UserID:             testUserID,
+		RequestID:          "attempt-1",
+		TransportRequestID: "agent-token-private-label",
+	}}
+	handlers, _ := activityTestSetup(t, records, nil)
+	router := activityTestRouter(handlers, defaultAuthContext())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/user/activity", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.NotContains(t, w.Body.String(), "agent-token-private-label")
+	assert.Contains(t, w.Body.String(), "attempt-1")
+}
