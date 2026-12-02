@@ -150,3 +150,25 @@ func TestRequestIDMiddleware_RepeatedAndManyPresentedValues(t *testing.T) {
 		t.Error("more presented values than the bound: id kept, want a fresh id")
 	}
 }
+
+// Discovery is bounded too: a query string or cookie header larger than the
+// parsing budget replaces the id before anything is parsed.
+func TestRequestIDMiddleware_OversizedCredentialInputs(t *testing.T) {
+	mw := requestIDMiddleware(nil)
+	for name, setup := range map[string]func(*http.Request){
+		"query":  func(r *http.Request) { r.URL.RawQuery = "x=" + strings.Repeat("a", maxPresentedInputBytes) },
+		"cookie": func(r *http.Request) { r.Header.Set("Cookie", "x="+strings.Repeat("a", maxPresentedInputBytes)) },
+	} {
+		var seen string
+		h := mw(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			seen = reqcontext.GetRequestID(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Header.Set(reqcontext.RequestIDHeader, "my-run-42")
+		setup(req)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if seen == "my-run-42" {
+			t.Errorf("%s over the budget: id kept, want a fresh id", name)
+		}
+	}
+}

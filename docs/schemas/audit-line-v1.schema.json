@@ -13,7 +13,7 @@
     "schema_version": { "const": 1 },
     "ts": { "type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{9}Z$", "description": "RFC 3339, fixed nine fractional digits, UTC (Z) — Go layout 2006-01-02T15:04:05.000000000Z (not RFC3339Nano, which trims trailing zeros); format alone would admit offsets and other precisions" },
     "event": { "enum": ["authz", "tool_call", "auth_event", "admin_action"] },
-    "request_id": { "type": "string", "minLength": 1, "description": "Activity request id: for a tool call, the attempt id MCPProxy mints (MCP and REST alike). Join key to the activity record when one exists and the value was not masked (a completed REST replay writes no activity row; a code_execution sub-call the sandbox refuses before the tool bridge gets a separate id on each record)." },
+    "request_id": { "type": "string", "minLength": 1, "description": "Activity request id: for a tool call, the attempt id MCPProxy mints (MCP and REST alike). Join key to the activity record when one exists and the value was not masked (a completed REST replay writes no activity row; a code_execution sub-call the sandbox refuses on authorization before the tool bridge gets a separate id on each record)." },
     "transport_request_id": { "type": "string", "minLength": 1, "description": "REST only: the request's X-Request-Id, subject to the audit credential mask (a masked value no longer joins). Differs from a tool call's request_id, which is the attempt id." },
     "parent_id": { "type": "string", "minLength": 1, "description": "code_execution children: the wrapper's activity request id (a correlation key into the activity log — the wrapper writes no line)." },
     "session_id": { "type": "string" },

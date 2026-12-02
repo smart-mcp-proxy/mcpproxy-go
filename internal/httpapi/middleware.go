@@ -187,17 +187,29 @@ const minPresentedSecretLen = 16
 // scanned before authentication; a request presenting more gets a fresh id.
 const maxPresentedSecrets = 32
 
+// maxPresentedInputBytes bounds the raw query string and Cookie headers the
+// middleware parses before authentication; larger inputs get a fresh id.
+const maxPresentedInputBytes = 16 << 10
+
 // carriesRequestCredential reports whether id contains a credential the same
 // request presents (every Authorization token, X-API-Key, ?apikey= and cookie
-// value), counting only values of at least minPresentedSecretLen bytes. More
-// than maxPresentedSecrets such values are treated as a match, which bounds
-// the work done before authentication. A server-edition session id
+// value), counting only values of at least minPresentedSecretLen bytes. A
+// query string and Cookie headers over maxPresentedInputBytes, or more than
+// maxPresentedSecrets such values, are treated as a match without parsing or
+// scanning further, which bounds the work done before authentication. A server-edition session id
 // is a plain UUID, the shape of an ordinary request id, so only the request
 // itself can tell a label from a live session.
 func carriesRequestCredential(id string, r *http.Request) bool {
-	var presented []string
+	inputBytes := len(r.URL.RawQuery)
+	for _, c := range r.Header.Values("Cookie") {
+		inputBytes += len(c)
+	}
+	if inputBytes > maxPresentedInputBytes {
+		return true
+	}
+	presented := make([]string, 0, maxPresentedSecrets+1)
 	add := func(v string) {
-		if len(v) >= minPresentedSecretLen {
+		if len(v) >= minPresentedSecretLen && len(presented) <= maxPresentedSecrets {
 			presented = append(presented, v)
 		}
 	}

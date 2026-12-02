@@ -63,7 +63,7 @@ curl -H "X-API-Key: your-api-key" \
 - Pattern: `^[a-zA-Z0-9_-]{1,256}$`
 - Max length: 256 characters
 - If missing or invalid, MCPProxy generates a UUID v4
-- If it contains the admin API key anywhere (for example `trace-<key>`), contains a value of 16 bytes or more that the same request presents (any `Authorization` token, `X-API-Key`, `?apikey=` or cookie value, whatever the cookie's name, such as a Server Edition session id; a request presenting more than 32 such values always gets a fresh id), or looks like a credential the audit log masks (for example `mcp_agt_…`, `ghp_…`, `sk-…`), MCPProxy ignores it and generates a UUID v4, so the value is never echoed, logged or stored on activity rows
+- If it contains the admin API key anywhere (for example `trace-<key>`), contains a value of 16 bytes or more that the same request presents (any `Authorization` token, `X-API-Key`, `?apikey=` or cookie value, whatever the cookie's name, such as a Server Edition session id; a request presenting more than 32 such values, or a query string and `Cookie` headers over 16 KiB, always gets a fresh id), or looks like a credential the audit log masks (for example `mcp_agt_…`, `ghp_…`, `sk-…`), MCPProxy ignores it and generates a UUID v4, so the value is never echoed, logged or stored on activity rows
 
 ### Response Header
 
