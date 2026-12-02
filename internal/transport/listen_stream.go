@@ -46,7 +46,7 @@ import (
 // it after one request; a transient failure backs off exponentially to a cap.
 // An OAuth upstream's 401 waits for a refreshed bearer instead (the refused one
 // is resent only after defaultListenSameAuthRetry), up to
-// maxListenRejectedCredentials refusals in a row.
+// maxListenRejectedCredentials distinct refused bearers in a row.
 // It never touches the mcp-go transport's state: a 404 here does not clear the
 // session id the POSTs use.
 
@@ -164,8 +164,8 @@ type ListenStream struct {
 const defaultListenSameAuthRetry = 5 * time.Minute
 
 // maxListenRejectedCredentials bounds how many distinct OAuth bearers in a
-// row (a bearer re-sent after defaultListenSameAuthRetry counts again) may be
-// refused with 401 before the GET is taken as unsupported.
+// row may be refused with 401 before the GET is taken as unsupported. A bearer
+// re-sent after defaultListenSameAuthRetry and refused again does not count.
 const maxListenRejectedCredentials = 5
 
 // listenHTTPClient is the client of the GET stream. It has no total timeout,
@@ -365,9 +365,14 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 				Detail: "GET answered without an event stream"}, 0
 		}
 	case code == http.StatusUnauthorized && s.authorization != nil:
+		// Only a distinct bearer counts toward the bound: re-sending one
+		// (every sameAuthRetry) must not use up the budget before OAuth
+		// supplies a new one.
+		if s.rejections == 0 || authDigest != s.rejectedAuth {
+			s.rejections++
+		}
 		s.rejectedAuth = authDigest
 		s.rejectedAt = time.Now()
-		s.rejections++
 		if s.rejections >= maxListenRejectedCredentials {
 			return attemptFinal, ListenEnd{Reason: ListenUnsupported, Status: code,
 				Detail: "GET refused with HTTP 401 for every refreshed credential"}, 0
