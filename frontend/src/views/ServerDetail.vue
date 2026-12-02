@@ -914,6 +914,14 @@
               </div>
             </div>
 
+            <!-- Upstream OAuth settings (HTTP/SSE): shown masked, edited in place. -->
+            <ServerOAuthCard
+              v-if="server.url"
+              :key="server.name"
+              :server="server"
+              @saved="onOAuthSaved"
+            />
+
             <!-- Process (stdio). Issue #2008: the command and its arguments are
                  editable here; before, changing them meant a REST call or a
                  hand-edited config file. -->
@@ -1640,6 +1648,7 @@ import ReviewScreen from '@/components/ReviewScreen.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { serverReason } from '@/utils/serverReason'
 import ServerFacts from '@/components/ServerFacts.vue'
+import ServerOAuthCard from '@/components/ServerOAuthCard.vue'
 import type { AttentionTarget } from '@/utils/serverDetailFacts'
 import SkillsPanel from '@/components/skills/SkillsPanel.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -4018,6 +4027,11 @@ async function saveProcess() {
   } finally {
     processSaving.value = false
   }
+}
+
+async function onOAuthSaved() {
+  await serversStore.fetchServers(true)
+  await loadServerDetails()
 }
 
 async function commitNewHeader() {

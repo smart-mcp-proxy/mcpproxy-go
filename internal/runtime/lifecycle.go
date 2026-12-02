@@ -177,6 +177,9 @@ func (r *Runtime) StartBackgroundInitialization() {
 		// Spec 139: an in-place session re-initialize invalidates the resource
 		// inventory listed on the old session.
 		r.upstreamManager.SetSessionReinitializedCallback(r.onUpstreamSessionReinitialized)
+		// Spec 139 FR-025: an upstream resources/list_changed asks for a
+		// debounced rebuild of the aggregated set.
+		r.upstreamManager.SetResourcesChangedCallback(r.onUpstreamResourcesListChanged)
 	}
 
 	// Spec 113-d FR-068: a rolling call-failure-rate flip changes a server's

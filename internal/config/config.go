@@ -778,6 +778,10 @@ type ServerConfig struct {
 	// gate that every add path applies. Set only by UnmarshalJSON; read via
 	// QuarantineExplicitlySet().
 	quarantineExplicitlySet bool
+	// oauthRemoved marks a partial update that deletes the oauth block (a
+	// PATCH with `"oauth": null`), which a nil OAuth ("leave unchanged")
+	// cannot say. Never decoded or persisted.
+	oauthRemoved bool
 	// SkipQuarantine is DEPRECATED (MCP-2930): use AutoApproveToolChanges instead.
 	// Kept for back-compat parsing; on config load a legacy skip_quarantine:true is
 	// migrated to auto_approve_tool_changes:true only when the new field is unset
@@ -2187,6 +2191,18 @@ func (sc *ServerConfig) MarkQuarantineExplicitlySet(explicit bool) {
 	if sc != nil {
 		sc.quarantineExplicitlySet = explicit
 	}
+}
+
+// MarkOAuthRemoved marks a partial update that deletes the oauth block.
+func (sc *ServerConfig) MarkOAuthRemoved() {
+	if sc != nil {
+		sc.oauthRemoved = true
+	}
+}
+
+// OAuthRemoved reports whether a partial update deletes the oauth block.
+func (sc *ServerConfig) OAuthRemoved() bool {
+	return sc != nil && sc.oauthRemoved
 }
 
 // QuarantineDefaultForServer resolves the add-time Quarantined default for a

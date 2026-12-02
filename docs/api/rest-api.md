@@ -319,7 +319,8 @@ mask string.
   "enabled": true,
   "quarantined": false,
   "auto_approve_tool_changes": true,
-  "isolation": {"enabled_override": true, "image": "node:20"}
+  "isolation": {"enabled_override": true, "image": "node:20"},
+  "oauth": {"client_id": "my-client", "scopes": ["read"]}
 }
 ```
 
@@ -351,6 +352,43 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   present = explicit value. `auto_approve_tool_changes` is tri-state — it is
   omitted entirely from `GET /api/v1/servers` responses when never set, so a
   client can distinguish "unset" from an explicit `false`.
+- `oauth` is **not** merged: a present object **replaces** the stored block,
+  so a field it leaves out is cleared (send `""` or omit `client_secret` to
+  remove the secret). Read the block from `GET /api/v1/servers` first and send
+  it back whole. `GET` returns `client_secret` masked (`••••<last2> (<N>
+  chars)`, or the `${keyring:…}` reference as written); sending that mask back
+  unchanged keeps the stored secret, and any other mask is refused with `400`.
+  The mask is also refused when an endpoint override (`authorization_endpoint`,
+  `token_endpoint`, `registration_endpoint`, `auth_server_metadata_url`) moves
+  to another origin or is added or removed: the stored secret is never sent to
+  a new host, so type it again. An unknown key in the block is refused with
+  `400` naming the key; the read-only fields `GET` adds (`auth_url`,
+  `token_url`, `token_expires_at`, `token_valid`, `redirect_port`) are
+  accepted and ignored, and a block with `"autodiscovery": true` is refused.
+  The block is validated as on create. `"oauth": null` deletes the block; an
+  empty object `{}` is kept, and any `oauth` block, even an empty one, makes
+  the server use OAuth. Omitting `oauth` leaves the block unchanged. Changing a
+  credential field (`client_id`, `client_secret`, `scopes`, `redirect_uri`,
+  `extra_params`, `callback_base_url`, `pkce_enabled` or an endpoint override),
+  or deleting a block that holds one, clears the server's stored tokens and
+  dynamic client registration in the same commit, so it has to sign in again;
+  `refresh_replay_enabled` and `skip_issuer_validation` are request policy and
+  keep the login, also when a block holding only them is deleted. On `GET`,
+  an `oauth` object with `"autodiscovery": true` means the server has no block
+  configured and OAuth was found at runtime. With `reveal_secret_headers: true`
+  an authenticated admin gets `client_secret` from `GET` in clear, like
+  headers. The request body is limited to 1 MiB (`413` above it).
+
+  ```bash
+  curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+    -d '{"oauth":{"client_id":"my-client","client_secret":"••••ef (19 chars)","scopes":["read","write"]}}' \
+    http://127.0.0.1:8080/api/v1/servers/my-server
+
+  # Remove the oauth block
+  curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+    -d '{"oauth":null}' \
+    http://127.0.0.1:8080/api/v1/servers/my-server
+  ```
 
 #### POST /api/v1/servers/{name}/config-to-secret
 

@@ -534,6 +534,11 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 	mcpProxy.auditSink = server.auditSink
 
 	server.mcpProxy = mcpProxy
+	// Spec 139 SC-007: resource rebuild requests reach the coalesced rebuild
+	// directly, not through the event loop another rebuild can hold.
+	if server.runtime != nil {
+		server.runtime.SetResourcesRefresher(mcpProxy.RequestResourcesRefresh)
+	}
 	// FR-008a: the one evaluator behind every guarded write (config routes,
 	// connect, client bindings) and the runtime anonymous guard.
 	rt.SetBindingGuard(mcpProxy)
@@ -801,7 +806,7 @@ func (s *Server) mcpAuthMiddleware(next http.Handler) http.Handler {
 		// Timing-safe compare; ConstantTimeEqual also rejects an empty key or
 		// token, subsuming the previous `cfg.APIKey != ""` guard.
 		if cfg != nil && auth.ConstantTimeEqual(token, cfg.APIKey) {
-			ctx := auth.WithAuthContext(r.Context(), credentialKindContext(auth.AdminContext(), auth.CredentialKindAPIKey))
+			ctx := auth.WithAuthContext(withAuthenticatedAPIKey(r.Context(), token), credentialKindContext(auth.AdminContext(), auth.CredentialKindAPIKey))
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
@@ -1687,6 +1692,14 @@ func (s *Server) Shutdown() error {
 	}
 	if s.listenersDone != nil {
 		close(s.listenersDone)
+	}
+	// Spec 139: resource rebuild requests no longer go through the joined
+	// listener, so the rebuild worker gets its own boundary.
+	if s.runtime != nil {
+		s.runtime.SetResourcesRefresher(nil)
+	}
+	if s.mcpProxy != nil {
+		s.mcpProxy.StopResourceRefreshes(10 * time.Second)
 	}
 
 	// MCP-32: flush and shut down the OTLP tracer provider so buffered spans
@@ -2594,6 +2607,16 @@ func applyServerUpdates(existing, updates *config.ServerConfig) {
 	// is both correct and the only way clears can work.
 	if updates.Isolation != nil {
 		existing.Isolation = config.CopyIsolationConfig(updates.Isolation)
+	}
+
+	// OAuth is PATCH-semantic like isolation: nil leaves it unchanged, a
+	// present block (resolved and validated by the REST handler) REPLACES it,
+	// and a removal mark deletes it.
+	if updates.OAuthRemoved() {
+		existing.OAuth = nil
+	} else if updates.OAuth != nil {
+		o := *updates.OAuth
+		existing.OAuth = &o
 	}
 }
 

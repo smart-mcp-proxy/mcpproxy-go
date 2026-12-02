@@ -377,11 +377,16 @@ func TestSaveServerSyncFieldCoverage(t *testing.T) {
 		// record read back from BBolt is not a config file and must not claim
 		// the operator stated anything.
 		"quarantineExplicitlySet": true,
-		"ExposePrompts":           true, // persisted to BBolt so the per-server override survives restarts
-		"ExposeResources":         true, // Spec 139: persisted to BBolt so excluding a server from resources survives restarts
-		"ExposeSkills":            true, // Spec 125: persisted to BBolt so excluding a server from skills survives restarts
-		"ClientFeatures":          true, // #1964: persisted to BBolt so a server's granted client features survive restarts
-		"ForwardHeaders":          true, // Spec 112: persisted to BBolt so the header-forwarding allowlist survives restarts and SaveConfiguration rebuilds
+		// Unexported write-only flag on a partial update (`"oauth": null` on
+		// PATCH): applyServerUpdates reads it to delete the oauth block. It
+		// describes the update, not the server, so it is deliberately NOT
+		// persisted; the stored result is simply OAuth == nil.
+		"oauthRemoved":    true,
+		"ExposePrompts":   true, // persisted to BBolt so the per-server override survives restarts
+		"ExposeResources": true, // Spec 139: persisted to BBolt so excluding a server from resources survives restarts
+		"ExposeSkills":    true, // Spec 125: persisted to BBolt so excluding a server from skills survives restarts
+		"ClientFeatures":  true, // #1964: persisted to BBolt so a server's granted client features survive restarts
+		"ForwardHeaders":  true, // Spec 112: persisted to BBolt so the header-forwarding allowlist survives restarts and SaveConfiguration rebuilds
 	}
 
 	// Get all fields from ServerConfig
@@ -423,6 +428,10 @@ func TestSaveServerSyncFieldCoverage(t *testing.T) {
 		}
 		if fieldName == "quarantineExplicitlySet" {
 			// Issue #937: parse-time-only bit, never persisted (see above)
+			continue
+		}
+		if fieldName == "oauthRemoved" {
+			// Write-only update flag, never persisted (see above)
 			continue
 		}
 		if !upstreamFields[fieldName] {

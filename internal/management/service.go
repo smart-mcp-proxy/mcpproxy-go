@@ -511,6 +511,15 @@ func (s *service) ListServers(ctx context.Context) ([]*contracts.Server, *contra
 			if clientID, ok := oauthRaw["client_id"].(string); ok {
 				oauthCfg.ClientID = clientID
 			}
+			if v, ok := oauthRaw["client_secret"].(string); ok {
+				oauthCfg.ClientSecret = v
+			}
+			if v, ok := oauthRaw["redirect_uri"].(string); ok {
+				oauthCfg.RedirectURI = v
+			}
+			if v, ok := oauthRaw["callback_base_url"].(string); ok {
+				oauthCfg.CallbackBaseURL = v
+			}
 			// Try both []string (from runtime) and []interface{} (from generic conversion)
 			if scopes, ok := oauthRaw["scopes"].([]string); ok {
 				oauthCfg.Scopes = scopes
@@ -570,6 +579,9 @@ func (s *service) ListServers(ctx context.Context) ([]*contracts.Server, *contra
 			}
 			if tokenValid, ok := oauthRaw["token_valid"].(bool); ok {
 				oauthCfg.TokenValid = tokenValid
+			}
+			if v, ok := oauthRaw["autodiscovery"].(bool); ok {
+				oauthCfg.Autodiscovery = v
 			}
 			srv.OAuth = oauthCfg
 		}

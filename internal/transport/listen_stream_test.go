@@ -366,3 +366,235 @@ func TestListenStream_OAuthTransportSendsBearer(t *testing.T) {
 	assert.Equal(t, ListenUnsupported, end.Reason)
 	assert.Equal(t, "Bearer test-access-token", auth.Load())
 }
+
+// Spec 139 PR-2 (review round 20): an OAuth upstream's 401 on the GET is not
+// final while the credential can still change. The rejected credential is
+// not sent again before sameAuthRetry; the stream re-opens once the bearer
+// refreshes.
+func TestListenStream_OAuth401RetriesAfterTheCredentialChanges(t *testing.T) {
+	var oldGets, newGets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer new":
+			newGets.Add(1)
+			openSSE(w)
+			<-r.Context().Done()
+		default:
+			oldGets.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+
+	var token atomic.Value
+	token.Store("Bearer old")
+	opened := make(chan struct{}, 4)
+	opts := fastListenOptions(nil)
+	opts.OnOpen = func() { opened <- struct{}{} }
+	cfg := &HTTPTransportConfig{URL: srv.URL}
+	ls := cfg.NewListenStream(sessionTransport(t, srv.URL, "s"), opts)
+	ls.authorization = func(context.Context) (string, error) { return token.Load().(string), nil }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan ListenEnd, 1)
+	go func() { done <- ls.Run(ctx) }()
+
+	// Several backoff periods: the rejected bearer was sent exactly once.
+	time.Sleep(600 * time.Millisecond)
+	assert.Equal(t, int32(1), oldGets.Load(), "a rejected credential must not be sent again")
+	select {
+	case end := <-done:
+		t.Fatalf("Run ended on a 401 while the credential could still refresh: %+v", end)
+	default:
+	}
+
+	token.Store("Bearer new")
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream did not re-open after the credential refreshed")
+	}
+	assert.Equal(t, int32(1), newGets.Load())
+	cancel()
+	assert.Equal(t, ListenStopped, (<-done).Reason)
+}
+
+// Each fresh credential gets one GET; after maxListenRejectedCredentials of
+// them are refused, the server is taken not to serve the GET at all.
+func TestListenStream_OAuth401BoundedAcrossCredentials(t *testing.T) {
+	var gets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			gets.Add(1)
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	var n atomic.Int32
+	cfg := &HTTPTransportConfig{URL: srv.URL}
+	ls := cfg.NewListenStream(sessionTransport(t, srv.URL, "s"), fastListenOptions(nil))
+	ls.authorization = func(context.Context) (string, error) {
+		return fmt.Sprintf("Bearer t%d", n.Add(1)), nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	end := ls.Run(ctx)
+	assert.Equal(t, ListenUnsupported, end.Reason)
+	assert.Equal(t, http.StatusUnauthorized, end.Status)
+	assert.Equal(t, int32(maxListenRejectedCredentials), gets.Load())
+}
+
+// A brief 401 (a gateway hiccup) with a bearer that never refreshes: the same
+// bearer is sent once more after sameAuthRetry and the stream re-opens.
+func TestListenStream_OAuth401RetriesTheSameBearerSlowly(t *testing.T) {
+	var gets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if gets.Add(1) == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		openSSE(w)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	opened := make(chan struct{}, 4)
+	opts := fastListenOptions(nil)
+	opts.OnOpen = func() { opened <- struct{}{} }
+	cfg := &HTTPTransportConfig{URL: srv.URL}
+	ls := cfg.NewListenStream(sessionTransport(t, srv.URL, "s"), opts)
+	ls.authorization = func(context.Context) (string, error) { return "Bearer same", nil }
+	ls.sameAuthRetry = 400 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan ListenEnd, 1)
+	go func() { done <- ls.Run(ctx) }()
+
+	time.Sleep(250 * time.Millisecond)
+	assert.Equal(t, int32(1), gets.Load(), "the refused bearer waits sameAuthRetry")
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream did not re-open with the unchanged bearer")
+	}
+	assert.Equal(t, int32(2), gets.Load())
+	cancel()
+	assert.Equal(t, ListenStopped, (<-done).Reason)
+}
+
+// A bearer refused again and again (re-sent every sameAuthRetry) does not use
+// up the bound: the stream still opens once OAuth supplies a new bearer.
+func TestListenStream_OAuth401SameBearerDoesNotExhaustTheBound(t *testing.T) {
+	var sameGets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if r.Header.Get("Authorization") == "Bearer new" {
+			openSSE(w)
+			<-r.Context().Done()
+			return
+		}
+		sameGets.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	var token atomic.Value
+	token.Store("Bearer same")
+	opened := make(chan struct{}, 4)
+	opts := fastListenOptions(nil)
+	opts.OnOpen = func() { opened <- struct{}{} }
+	cfg := &HTTPTransportConfig{URL: srv.URL}
+	ls := cfg.NewListenStream(sessionTransport(t, srv.URL, "s"), opts)
+	ls.authorization = func(context.Context) (string, error) { return token.Load().(string), nil }
+	ls.sameAuthRetry = 10 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan ListenEnd, 1)
+	go func() { done <- ls.Run(ctx) }()
+
+	require.Eventually(t, func() bool { return sameGets.Load() > int32(maxListenRejectedCredentials) },
+		5*time.Second, 10*time.Millisecond)
+	select {
+	case end := <-done:
+		t.Fatalf("re-sending one bearer exhausted the bound: %+v", end)
+	default:
+	}
+	token.Store("Bearer new")
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream did not open with the new bearer")
+	}
+	cancel()
+	assert.Equal(t, ListenStopped, (<-done).Reason)
+}
+
+// Bearers alternating A, B, A, B, ... all refused: two distinct bearers, so
+// the bound is not reached and a third, accepted bearer still opens the stream.
+func TestListenStream_OAuth401AlternatingBearersDoNotExhaustTheBound(t *testing.T) {
+	var refused atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if r.Header.Get("Authorization") == "Bearer good" {
+			openSSE(w)
+			<-r.Context().Done()
+			return
+		}
+		refused.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	var calls atomic.Int32
+	var good atomic.Bool
+	opened := make(chan struct{}, 4)
+	opts := fastListenOptions(nil)
+	opts.OnOpen = func() { opened <- struct{}{} }
+	cfg := &HTTPTransportConfig{URL: srv.URL}
+	ls := cfg.NewListenStream(sessionTransport(t, srv.URL, "s"), opts)
+	ls.authorization = func(context.Context) (string, error) {
+		if good.Load() {
+			return "Bearer good", nil
+		}
+		if calls.Add(1)%2 == 0 {
+			return "Bearer b", nil
+		}
+		return "Bearer a", nil
+	}
+	ls.sameAuthRetry = 10 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan ListenEnd, 1)
+	go func() { done <- ls.Run(ctx) }()
+
+	require.Eventually(t, func() bool { return refused.Load() > int32(maxListenRejectedCredentials) },
+		5*time.Second, 10*time.Millisecond)
+	select {
+	case end := <-done:
+		t.Fatalf("alternating two bearers exhausted the bound: %+v", end)
+	default:
+	}
+	good.Store(true)
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream did not open with the accepted bearer")
+	}
+	cancel()
+	assert.Equal(t, ListenStopped, (<-done).Reason)
+}
