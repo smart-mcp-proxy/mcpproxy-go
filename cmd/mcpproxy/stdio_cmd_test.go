@@ -329,8 +329,8 @@ func TestStdioSwallowedFlagValueRefused(t *testing.T) {
 }
 
 func TestRootServeErrorWithStdioConfigValueKept(t *testing.T) {
-	oldConfig := configFile
-	t.Cleanup(func() { configFile = oldConfig })
+	oldConfig, oldDataDir := configFile, dataDir // the flags write package globals
+	t.Cleanup(func() { configFile, dataDir = oldConfig, oldDataDir })
 	dir := t.TempDir()
 	t.Chdir(dir)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "stdio"), []byte("{not json"), 0o600))
