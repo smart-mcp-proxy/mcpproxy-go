@@ -463,8 +463,20 @@ func listenURL(listen string, tlsEnabled bool) (string, bool) {
 		return "", false
 	}
 	n, perr := strconv.ParseUint(port, 10, 16)
-	if perr != nil || n < 1 {
-		return "", false // only a decimal port can become part of the URL
+	if perr != nil {
+		// A service name ("http") listens on its number; resolved from the
+		// local services database only.
+		if !serviceName(port) {
+			return "", false
+		}
+		p, lerr := net.LookupPort("tcp", port)
+		if lerr != nil {
+			return "", false
+		}
+		n = uint64(p)
+	}
+	if n < 1 || n > 65535 {
+		return "", false
 	}
 	port = strconv.FormatUint(n, 10) // "08080" listens on 8080
 	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
@@ -478,6 +490,19 @@ func listenURL(listen string, tlsEnabled bool) (string, bool) {
 		scheme = "https"
 	}
 	return scheme + "://" + net.JoinHostPort(host, port), true
+}
+
+// serviceName reports whether port is a service name (a letter, then
+// letters, digits or hyphens), not a malformed number.
+func serviceName(port string) bool {
+	for i, r := range port {
+		letter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		digitOrHyphen := (r >= '0' && r <= '9') || r == '-'
+		if !letter && (i == 0 || !digitOrHyphen) {
+			return false
+		}
+	}
+	return port != ""
 }
 
 func isLoopbackHost(h string) bool {

@@ -89,6 +89,7 @@ type Bridge struct {
 	// terminated is set with the first fatal cause; stdin admits nothing
 	// after it.
 	terminated atomic.Bool
+	inputEnded atomic.Bool // stdin reached EOF (set before readLoop returns)
 	// tooOldOnce prints the FR-003 "core too old" stderr line once.
 	tooOldOnce sync.Once
 	exitOnce   sync.Once
@@ -227,7 +228,7 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 	readDone := make(chan error, 1)
 	go func() { readDone <- b.readLoop(stdin) }()
 
-	var cause *ExitError
+	var cause, heldCause *ExitError
 	select {
 	case <-ctx.Done():
 		select {
@@ -250,8 +251,14 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 			cause = &ExitError{Code: 1, Line: msgStdinFailedLine}
 		}
 		select {
-		case fatal := <-b.exitCh: // a fatal cause recorded before EOF wins
-			cause = fatal
+		case fatal := <-b.exitCh:
+			if fatal.afterEnd {
+				// Recorded after EOF: EOF came first and fixes the exit; the
+				// cause still decides what held requests are told.
+				heldCause = fatal
+			} else {
+				cause = fatal // a fatal cause recorded before EOF wins
+			}
 		default:
 			select {
 			case <-b.w.failed: // so does a stdout failure
@@ -262,6 +269,9 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 			}
 		}
 	case cause = <-b.exitCh:
+		if cause.afterEnd {
+			heldCause, cause = cause, nil // stdin had already ended: exit 0
+		}
 	case <-b.w.failed:
 		cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
 	case <-b.w.exhausted:
@@ -269,7 +279,7 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 	}
 	// After EOF or the first signal the exit stays 0, also when stdout
 	// fails during the drain (FR-015, AQ).
-	cause = b.shutdown(cause)
+	cause = b.shutdown(cause, heldCause)
 	if cause != nil && cause.Code != 0 {
 		return cause
 	}
@@ -279,6 +289,7 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 // terminate records the first terminal cause and triggers shutdown.
 func (b *Bridge) terminate(e *ExitError) {
 	b.exitOnce.Do(func() {
+		e.afterEnd = b.inputEnded.Load()
 		b.exitCh <- e            // buffered; recorded before the reader can see terminated
 		b.terminated.Store(true) // the stdin reader admits nothing more
 	})
@@ -304,7 +315,7 @@ func (b *Bridge) stopping() bool {
 // shutdown stops the bridge and returns the effective cause. After EOF or
 // the first signal it stays clean; a fatal cause recorded during the grace
 // period only decides the error the held requests get.
-func (b *Bridge) shutdown(cause *ExitError) *ExitError {
+func (b *Bridge) shutdown(cause, heldCause *ExitError) *ExitError {
 	b.stopOnce.Do(func() { close(b.stopSend) })
 	b.mu.Lock()
 	b.queueCond.Broadcast()
@@ -322,7 +333,10 @@ func (b *Bridge) shutdown(cause *ExitError) *ExitError {
 	}
 	b.reqCancel()
 	held := cause
-	if cause == nil {
+	if held == nil {
+		held = heldCause
+	}
+	if held == nil {
 		// EOF or the first signal ends with exit 0 (FR-015); a fatal outcome
 		// recorded during the grace period still decides what the held
 		// requests are told.
@@ -416,6 +430,7 @@ func (b *Bridge) readLoop(stdin io.Reader) error {
 			}
 		}
 		if err != nil {
+			b.inputEnded.Store(true)
 			return nil // EOF
 		}
 	}
@@ -1394,33 +1409,44 @@ func (b *Bridge) serverRequest(m *message, gen uint64, stop <-chan struct{}) {
 		origKey:  m.idKey,
 		gen:      gen,
 	}
-	out := m.raw
 	if tok != nil {
 		b.nextTok++
 		sr.token = progressTokenStart + strconv.FormatUint(gen, 10) + "-" + strconv.FormatUint(b.nextTok, 10)
 		sr.origToken = append([]byte(nil), tok...)
-		out = replaceSpan(out, tokOff, len(tok), []byte(strconv.Quote(sr.token)))
 	}
-	// The id precedes or follows params; rewrite it on the current bytes.
-	nm, err := parseFrame(out, "")
-	if err != nil {
-		b.mu.Unlock()
-		return
-	}
-	out = withID(nm, []byte(strconv.Quote(sr.bridgeID)))
-	if m.credFound || b.frameHasCredential(out) {
-		// The original id stays reserved until the error is answered, so a
-		// duplicate cannot reach the client meanwhile.
-		b.rejectServerRequestLocked(gen, m, codeInternal, msgWithheld)
-		b.o.Diag(msgWithheldLine)
-		return
-	}
+	// Registered before the frame is rebuilt: the original id is reserved
+	// while the (possibly large) frame is parsed and scanned outside b.mu.
 	b.srvByBridge[sr.bridgeID] = sr
 	b.srvByOrig[sr.origKey] = sr
 	if sr.token != "" {
 		b.srvTokens[sr.token] = sr
 	}
 	b.mu.Unlock()
+
+	out := m.raw
+	if tok != nil {
+		out = replaceSpan(out, tokOff, len(tok), []byte(strconv.Quote(sr.token)))
+	}
+	// The id precedes or follows params; rewrite it on the current bytes.
+	nm, err := parseFrame(out, "")
+	if err != nil {
+		b.retire(sr)
+		return
+	}
+	out = withID(nm, []byte(strconv.Quote(sr.bridgeID)))
+	if m.credFound || b.frameHasCredential(out) {
+		// The original id stays reserved until the error is answered, so a
+		// duplicate cannot reach the client meanwhile.
+		b.mu.Lock()
+		b.retireLocked(sr)
+		if gen != b.gen || b.stopping() {
+			b.mu.Unlock()
+			return
+		}
+		b.rejectServerRequestLocked(gen, m, codeInternal, msgWithheld)
+		b.o.Diag(msgWithheldLine)
+		return
+	}
 	if !b.w.enqueue(outFrame{data: out, gen: gen, live: func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -1942,6 +1968,9 @@ func (b *Bridge) timedExchange(gen uint64, body []byte, timeout time.Duration) e
 			case errors.Is(err, errInstanceChanged) && !ex.possiblyWritten():
 				// The same-connection /ready proved a new core run.
 				done <- exchangeResult{kind: resUndelivered, endsGen: true, gone: true}
+			case !ex.possiblyWritten():
+				// Fenced or failed before a byte was written.
+				done <- exchangeResult{kind: resUndelivered}
 			default:
 				done <- exchangeResult{kind: resUncertain}
 			}

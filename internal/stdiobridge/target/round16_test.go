@@ -106,3 +106,10 @@ func TestValidateExplicitURLRawSpaceInQuery(t *testing.T) {
 	assert.Error(t, ValidateExplicitURL("https://core.example/mcp?tenant=blue team"))
 	assert.NoError(t, ValidateExplicitURL("https://core.example/mcp?tenant=blue%20team"))
 }
+
+// A named service port listens on its number.
+func TestListenURLServiceName(t *testing.T) {
+	u, ok := listenURL("127.0.0.1:http", false)
+	require.True(t, ok)
+	assert.Equal(t, "http://127.0.0.1:80", u)
+}

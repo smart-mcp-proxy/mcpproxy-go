@@ -133,6 +133,9 @@ func errorFrame(id []byte, code int, msg string, data any) []byte {
 type ExitError struct {
 	Code int
 	Line string
+	// afterEnd: recorded after stdin had already reached EOF, so it does
+	// not decide the exit code (FR-015), only what held requests are told.
+	afterEnd bool
 }
 
 func (e *ExitError) Error() string { return e.Line }
