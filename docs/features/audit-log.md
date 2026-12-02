@@ -316,11 +316,12 @@ secret with no recognisable shape (a 64-hex API key pasted into a token name, or
 another service's key sent as an `X-Request-Id` label that passes the ingress
 checks below) can reach the audit file when the request writes a line, as it
 already reaches the activity log and `authz` lines. A REST `X-Request-Id` that
-contains a credential the same request presents (any `Authorization` token,
-`X-API-Key` or `?apikey=` value, or a cookie value of 16 bytes or more; more than 32 such
+contains a credential the same request presents (any non-empty `Authorization`
+token, `X-API-Key` or `?apikey=` value whatever its length, or a cookie value of 16
+bytes or more; more than 32 such
 values, or a query string and `Cookie` headers that together exceed 16 KiB, always
 get a fresh id), contains the proxy's own admin API key on a socket connection
-(see the [REST reference](/api/rest-api) for the full rule) or matches one of the masked shapes is
+(TCP has no separate admin-key check; see the [REST reference](/api/rest-api) for the full rule) or matches one of the masked shapes is
 replaced by a fresh UUID when the request arrives, before any log or activity row
 sees it; records written before this release may still hold such a value. Per-field mask hits are counted and surfaced by `mcpproxy doctor`.
 A masked span keeps its first four and last two characters only when the whole

@@ -215,30 +215,42 @@ func carriesRequestCredential(id string, r *http.Request) bool {
 	if inputBytes > maxPresentedInputBytes {
 		return true
 	}
-	presented := make([]string, 0, maxPresentedSecrets+1)
-	add := func(v string, minLen int) {
-		if v != "" && len(v) >= minLen && len(presented) <= maxPresentedSecrets {
-			presented = append(presented, v)
+	presented := make([]string, 0, maxPresentedSecrets)
+	// add reports false once the cap is exceeded, and the caller returns at
+	// once: nothing further is trimmed or parsed for an id already replaced.
+	add := func(v string, minLen int) bool {
+		if v == "" || len(v) < minLen {
+			return true
 		}
+		if len(presented) == maxPresentedSecrets {
+			return false
+		}
+		presented = append(presented, v)
+		return true
 	}
 	for _, auth := range r.Header.Values("Authorization") {
-		if _, token, ok := strings.Cut(auth, " "); ok {
-			add(strings.TrimSpace(token), 1)
-		} else {
-			add(auth, 1)
+		token := auth
+		if _, t, ok := strings.Cut(auth, " "); ok {
+			token = strings.TrimSpace(t)
+		}
+		if !add(token, 1) {
+			return true
 		}
 	}
 	for _, v := range r.Header.Values("X-API-Key") {
-		add(v, 1)
+		if !add(v, 1) {
+			return true
+		}
 	}
 	for _, v := range r.URL.Query()["apikey"] {
-		add(v, 1)
+		if !add(v, 1) {
+			return true
+		}
 	}
 	for _, c := range r.Cookies() {
-		add(c.Value, minPresentedSecretLen)
-	}
-	if len(presented) > maxPresentedSecrets {
-		return true
+		if !add(c.Value, minPresentedSecretLen) {
+			return true
+		}
 	}
 	found := false
 	for _, v := range presented {
