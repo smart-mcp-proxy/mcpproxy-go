@@ -334,3 +334,16 @@ func TestStdioDataDirTildeWithoutHomeRefused(t *testing.T) {
 	_, err := Resolve(in)
 	assert.ErrorIs(t, err, errNoHome)
 }
+
+func TestStdioDanglingConfigSymlinkRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	in := input(t, nil)
+	dir := t.TempDir()
+	require.NoError(t, os.Symlink(filepath.Join(dir, "missing.json"), filepath.Join(dir, "mcp_config.json")))
+	in.DataDir, in.DataDirFlag = dir, true
+	_, err := Resolve(in)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "symlink to a missing file")
+}

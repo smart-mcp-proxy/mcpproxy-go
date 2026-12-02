@@ -91,6 +91,7 @@ lost; 4 invalid flags or credential; 130/143 second SIGINT/SIGTERM.`,
 	fl.BoolVar(&f.tcpFallback, "tcp-fallback", false, "Also try the config's loopback listen address (unauthenticated; only with enable_socket:false or the packaged service; carries no credential)")
 
 	cmd.SetFlagErrorFunc(func(c *cobra.Command, _ error) error {
+		defer installStdioSignals(func() {})() // a signal during the drain takes the orderly path
 		return stdioFail(stdioEarlySink(c), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	})
 	defaultHelp := cmd.HelpFunc()
@@ -113,6 +114,7 @@ lost; 4 invalid flags or credential; 130/143 second SIGINT/SIGTERM.`,
 
 func stdioNoArgs(c *cobra.Command, args []string) error {
 	if len(args) > 0 {
+		defer installStdioSignals(func() {})() // a signal during the drain takes the orderly path
 		return stdioFail(stdioEarlySink(c), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	}
 	return nil
@@ -174,11 +176,19 @@ func stdioSelected(root *cobra.Command, args []string) bool {
 			continue
 		}
 		name := strings.TrimLeft(prev, "-")
-		var known bool
-		if strings.HasPrefix(prev, "--") {
-			known = root.Flags().Lookup(name) != nil || root.PersistentFlags().Lookup(name) != nil
-		} else {
-			known = root.Flags().ShorthandLookup(name[len(name)-1:]) != nil || root.PersistentFlags().ShorthandLookup(name[len(name)-1:]) != nil
+		// Known on the root, or on the command Cobra selected (e.g. serve's
+		// --listen takes "stdio" as its value).
+		sets := []*pflag.FlagSet{root.Flags(), root.PersistentFlags()}
+		if c, _, err := root.Find(args); err == nil && c != nil && c != root {
+			sets = append(sets, c.Flags(), c.InheritedFlags())
+		}
+		known := false
+		for _, fs := range sets {
+			if strings.HasPrefix(prev, "--") {
+				known = known || fs.Lookup(name) != nil
+			} else {
+				known = known || fs.ShorthandLookup(name[len(name)-1:]) != nil
+			}
 		}
 		if !known {
 			return true
@@ -206,8 +216,8 @@ var stdioRawArgs = func() []string { return rootArgs(nil) }
 // resolved: it withholds every value that may be the credential — each
 // --key value in the arguments (also one a failed parse left unused), the
 // parsed --key and MCPPROXY_STDIO_KEY (FR-005).
-func stdioEarlySink(cmd *cobra.Command) *stdioSink {
-	var creds []string
+func stdioEarlySink(cmd *cobra.Command, extra ...string) *stdioSink {
+	creds := append([]string(nil), extra...)
 	args := stdioRawArgs()
 	for i, a := range args {
 		if a == "--" {
@@ -234,6 +244,7 @@ func stdioEarlySink(cmd *cobra.Command) *stdioSink {
 // stdioRootError writes the fixed flag-error line for an error the root
 // command produced on a stdio invocation and returns its exit code.
 func stdioRootError() int {
+	defer installStdioSignals(func() {})() // a signal during the drain takes the orderly path
 	_ = stdioFail(stdioEarlySink(nil), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	return ExitCodeConfigError
 }
@@ -294,7 +305,9 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		if errors.As(err, &rej) {
 			rejected = rej.cred
 		}
-		return stdioFail(newStdioSink(rejected), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: err.Error()})
+		// Every value that may be the credential is withheld, also when the
+		// error is about the sources (e.g. --key with --key-file).
+		return stdioFail(stdioEarlySink(cmd, rejected), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: err.Error()})
 	}
 	sink := newStdioSink(cred)
 
@@ -743,6 +756,17 @@ func (s *stdioSink) queue(line string, reserve int) {
 		s.dropped++
 		s.mu.Unlock()
 		return
+	}
+	if s.dropped > 0 {
+		// Room again: the drop count goes out before the next line.
+		marker := fmt.Sprintf("mcpproxy stdio: %d lines dropped", s.dropped)
+		if s.size+len(marker)+len(line)+2 <= stdioSinkLimit+reserve {
+			s.dropped = 0
+			if !s.hasCred(marker) {
+				s.lines = append(s.lines, marker)
+				s.size += len(marker) + 1
+			}
+		}
 	}
 	s.lines = append(s.lines, line)
 	s.size += len(line) + 1

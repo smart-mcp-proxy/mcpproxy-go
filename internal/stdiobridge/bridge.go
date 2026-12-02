@@ -251,14 +251,7 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 	case <-b.w.exhausted:
 		cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
 	}
-	b.shutdown(cause)
-	if cause == nil {
-		select {
-		case fatal := <-b.exitCh: // recorded while the bridge shut down
-			cause = fatal
-		default:
-		}
-	}
+	cause = b.shutdown(cause)
 	if cause == nil {
 		select {
 		case <-b.w.failed: // a write during the drain failed
@@ -299,7 +292,10 @@ func (b *Bridge) stopping() bool {
 
 // shutdown implements FR-015: stop sending, let in-flight requests finish for
 // up to 2 s, cancel them, DELETE the session, drain stdout; at most 5 s.
-func (b *Bridge) shutdown(cause *ExitError) {
+// shutdown stops the bridge and returns the effective cause: a fatal cause
+// recorded during the grace period replaces a clean one, and held requests
+// are failed for it.
+func (b *Bridge) shutdown(cause *ExitError) *ExitError {
 	b.stopOnce.Do(func() { close(b.stopSend) })
 	b.mu.Lock()
 	b.queueCond.Broadcast()
@@ -316,11 +312,19 @@ func (b *Bridge) shutdown(cause *ExitError) {
 		}
 	}
 	b.reqCancel()
+	if cause == nil {
+		select {
+		case fatal := <-b.exitCh: // recorded during the grace period
+			cause = fatal
+		default:
+		}
+	}
 	b.deleteSession()
 	if cause != nil && cause.Code != 0 {
 		b.failHeld(cause)
 	}
 	b.w.drain(writerDrain)
+	return cause
 }
 
 // failHeld answers every request that was never sent with the error that
@@ -1607,7 +1611,9 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	}
 	if res.resp.errorObj != nil {
 		b.finish(p)
-		b.relayResponse(p, res.resp)
+		qctx, qcancel := context.WithTimeout(b.reqCtx, b.o.HandshakeTimeout)
+		b.relayResponseUntil(p, res.resp, qctx.Done()) // bounded like the result
+		qcancel()
 		b.terminate(&ExitError{Code: 1, Line: msgInitRefusedLine})
 		return true
 	}
@@ -1740,6 +1746,9 @@ func (b *Bridge) completeHandshake(m *message) {
 	if res.gone {
 		b.sessionLost(true)
 		return
+	}
+	if res.kind != resAccepted && b.stopping() {
+		return // shutdown fenced it: a clean exit, not a failed handshake
 	}
 	if res.kind != resAccepted {
 		reason := "the core did not accept notifications/initialized"

@@ -61,11 +61,15 @@ func (s *sseReader) next() ([]byte, error) {
 		if string(field) != "data" {
 			continue
 		}
+		sep := 0
+		if hasData {
+			sep = 1
+		}
+		if len(data)+sep+len(value) > maxFrame { // checked before growing
+			return nil, errFrameTooLarge
+		}
 		if hasData {
 			data = append(data, '\n')
-		}
-		if len(data)+len(value) > maxFrame {
-			return nil, errFrameTooLarge
 		}
 		data = append(data, value...)
 		hasData = true

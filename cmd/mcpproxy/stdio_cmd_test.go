@@ -412,6 +412,7 @@ func TestStdioSelectedIgnoresFlagValue(t *testing.T) {
 	assert.True(t, stdioSelected(root, []string{"stdio", "--key", "x"}))
 	assert.True(t, stdioSelected(root, []string{"--bogus", "stdio"}), "an unknown flag is taken to have no value")
 	assert.True(t, stdioSelected(root, []string{"--config", "/x", "stdio"}))
+	assert.False(t, stdioSelected(root, []string{"serve", "--listen", "stdio", "--unknown"}))
 }
 
 func TestStdioEarlyErrorWithholdsKeyInFixedLine(t *testing.T) {

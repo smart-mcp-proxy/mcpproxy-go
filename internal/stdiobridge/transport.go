@@ -304,9 +304,6 @@ func exchangeFrom(ctx context.Context) *exchange {
 	return ex
 }
 
-// readyFramingAllowance is room for a chunked /ready body's framing.
-const readyFramingAllowance = 1 << 10
-
 // readyOnConn sends a credential-free GET /ready on conn and requires a 200
 // carrying the instance id (equal to want when want is set), with a body of
 // at most 4 KiB read within 2 s (FR-003).
@@ -320,9 +317,9 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 	if _, err := io.WriteString(conn, req); err != nil {
 		return err
 	}
-	// The connection budget is the header bound plus the body bound plus an
-	// allowance for chunk framing; each bound is then checked on its own.
-	const budget = maxHeaderBytes + readyBodyLimit + readyFramingAllowance
+	// The connection budget is the header bound plus the body bound; each
+	// bound is then checked on its own.
+	const budget = maxHeaderBytes + readyBodyLimit
 	lr := &limitedConnReader{r: conn, n: budget}
 	br := bufio.NewReaderSize(lr, 4096)
 	var resp *http.Response
@@ -339,6 +336,13 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 		}
 		resp = r
 		break
+	}
+	// The answer must have unambiguous framing before a credential follows
+	// on this connection: http.ReadResponse silently drops Content-Length
+	// when Transfer-Encoding is chunked, so a chunked answer is refused (the
+	// core's /ready is never chunked).
+	if len(resp.TransferEncoding) > 0 {
+		return fmt.Errorf("malformed /ready answer")
 	}
 	// The header bound is separate from the body bound (FR-014).
 	headerBytes := (budget - lr.n) - br.Buffered()
@@ -443,7 +447,8 @@ func (t *target) ready(ctx context.Context, userAgent string) bool {
 	if err != nil {
 		return false
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, readyBodyLimit))
+	// A 200 is enough (FR-007): the body is not waited for; the connection
+	// is not reused, so closing does not drain it.
 	_ = resp.Body.Close()
 	return resp.StatusCode == http.StatusOK && sessionHeadersBounded(resp.Header)
 }

@@ -270,6 +270,11 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 		case statErr == nil:
 			return p, dataDir, true, nil
 		case errors.Is(statErr, fs.ErrNotExist):
+			if _, lerr := os.Lstat(p); lerr == nil {
+				// A dangling symlink is a config that cannot be read, not an
+				// absent one.
+				return "", "", false, errorf("cannot read the config %s: it is a symlink to a missing file", quotePath(p))
+			}
 			if in.LegacyConfig != nil {
 				if legacy := in.LegacyConfig(); legacy != "" {
 					return "", "", false, errorf("%s does not exist but the legacy config %s does; pass --config to choose one", quotePath(p), quotePath(legacy))

@@ -81,6 +81,7 @@ func FixedTexts() []string {
 		"Mcp-Session-Id", "MCP-Protocol-Version", "X-MCPProxy-Instance", "X-API-Key",
 		"User-Agent", "Host", "Connection", "close", "Content-Length", "Transfer-Encoding",
 		"chunked", "GET", "POST", "DELETE", "HTTP/1.1", "/ready", "localhost",
+		refusalNoText, // the text of a refusal without a body
 	)
 	// Go writes header names in canonical form (MCP-Protocol-Version goes
 	// out as Mcp-Protocol-Version): both spellings are fixed text.
@@ -160,6 +161,8 @@ func displayControl(r rune) bool {
 	return false
 }
 
+const refusalNoText = "(no text)"
+
 // refusalText prepares HTTP refusal text for an error message (FR-005,
 // FR-013): withheld when it contains the credential or a backslash, control
 // characters escaped, trimmed to 1 KiB.
@@ -176,7 +179,7 @@ func refusalText(body []byte, cred string) string {
 		}
 	}
 	if s == "" {
-		return "(no text)"
+		return refusalNoText
 	}
 	return s
 }
