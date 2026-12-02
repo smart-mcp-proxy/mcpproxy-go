@@ -109,7 +109,7 @@ func TestAttemptInvariant_CompanionDecisionIsNotCountedAgain(t *testing.T) {
 	const reqID = "req-companion-1"
 
 	f.proxy.emitActivityToolCallCompleted(ctx, "github", "list_issues", "", reqID, "mcp", "error", "tool identity changed",
-		5, nil, "", false, "", nil, "", "", 0, 0, "", nil, "")
+		notMeasuredForTest, nil, "", false, "", nil, "", "", 0, 0, "", nil, "")
 	f.proxy.emitActivityCompanionDecision(ctx, "github", "list_issues", "", reqID, "blocked",
 		"tool identity changed", telemetry.BlockReasonToolNotCallable)
 
