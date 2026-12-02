@@ -159,8 +159,24 @@ func stdioSelected(root *cobra.Command, args []string) bool {
 	if !argsNameStdio(args) {
 		return false
 	}
-	if c, _, err := root.Find(args); err == nil && c != nil && c.Name() == "stdio" && c.Parent() == root {
+	c, _, err := root.Find(args)
+	if err == nil && c != nil && c.Name() == "stdio" && c.Parent() == root {
 		return true
+	}
+	if err != nil || c == nil || c == root {
+		// Cobra selected no subcommand: its own scan may have taken another
+		// flag (e.g. "--key") as an unknown flag's value and will report the
+		// next word, possibly the credential, as an unknown command. Every
+		// "stdio" that is not the value of a known root flag counts.
+		for i, a := range args {
+			if argTerminates(args, i) {
+				break
+			}
+			if a == "stdio" && (i == 0 || !rootFlagTakesValue(root, args[i-1])) {
+				return true
+			}
+		}
+		return false
 	}
 	// Cobra takes the argument after an unknown "--flag" as its value; the
 	// rejected text may then hold the credential, so a "stdio" right after
@@ -192,6 +208,27 @@ func stdioSelected(root *cobra.Command, args []string) bool {
 			}
 		}
 		if !known {
+			return true
+		}
+	}
+	return false
+}
+
+// rootFlagTakesValue reports whether arg is a known root flag, written
+// without "=", that takes the next argument as its value.
+func rootFlagTakesValue(root *cobra.Command, arg string) bool {
+	if !strings.HasPrefix(arg, "-") || arg == "-" || arg == "--" || strings.Contains(arg, "=") {
+		return false
+	}
+	name := strings.TrimLeft(arg, "-")
+	for _, fs := range []*pflag.FlagSet{root.Flags(), root.PersistentFlags()} {
+		var f *pflag.Flag
+		if strings.HasPrefix(arg, "--") {
+			f = fs.Lookup(name)
+		} else if name != "" {
+			f = fs.ShorthandLookup(name[len(name)-1:])
+		}
+		if f != nil && f.NoOptDefVal == "" {
 			return true
 		}
 	}

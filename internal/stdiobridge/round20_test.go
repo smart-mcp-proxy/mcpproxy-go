@@ -53,3 +53,21 @@ func TestSingleInstance(t *testing.T) {
 	_, one = singleInstance(h)
 	assert.False(t, one)
 }
+
+// A non-2xx answer to initialize whose SSE body holds the matching
+// JSON-RPC error relays that error (FR-009).
+func TestBridge_InitializeRefusalInSSEIsRelayed(t *testing.T) {
+	f := newFixture(t, fixtureOptions{instance: "inst-1", wrap: func(http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set(headerInstance, "inst-1")
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte("data: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"core says no\"}}\n\n"))
+		})
+	}})
+	h := startBridge(t, defaultOptions(f.ipcCandidate("/mcp")))
+	h.send(initLine)
+	m := h.recv()
+	assert.Equal(t, "core says no", errorMessage(t, m))
+	_ = h.wait()
+}

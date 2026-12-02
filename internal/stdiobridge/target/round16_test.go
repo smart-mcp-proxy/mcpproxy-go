@@ -1,6 +1,7 @@
 package target
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -72,4 +73,15 @@ func TestStdioTrayEndpointNotTrimmed(t *testing.T) {
 	if err == nil {
 		assert.Equal(t, "unix:///tmp/core.sock ", tg.Candidates[0].IPC)
 	}
+}
+
+// A literal name starting with "~" needs no home directory.
+func TestStdioTildeLiteralConfigWithoutHome(t *testing.T) {
+	in := input(t, nil)
+	in.Home = ""
+	in.ConfigFlag = true
+	in.ConfigPath = "~team.json"
+	require.NoError(t, os.WriteFile(filepath.Join(in.Cwd, "~team.json"), []byte(`{"data_dir":"`+filepath.ToSlash(in.Cwd)+`"}`), 0o600))
+	_, err := Resolve(in)
+	assert.NoError(t, err)
 }

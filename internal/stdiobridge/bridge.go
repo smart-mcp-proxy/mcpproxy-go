@@ -260,16 +260,9 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 	case <-b.w.exhausted:
 		cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
 	}
+	// After EOF or the first signal the exit stays 0, also when stdout
+	// fails during the drain (FR-015, AQ).
 	cause = b.shutdown(cause)
-	if cause == nil {
-		select {
-		case <-b.w.failed: // a write during the drain failed
-			cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
-		case <-b.w.exhausted: // or the error reserve ran out
-			cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
-		default:
-		}
-	}
 	if cause != nil && cause.Code != 0 {
 		return cause
 	}
@@ -1675,7 +1668,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		res = b.readJSONAnswer(resp.Body, p.msg.idKey, status)
 	default:
 		body, complete := readRefusalBody(resp)
-		if m, err := parseFrame(body, cred); complete && err == nil && m.kind == kindResponse && m.idKey == p.msg.idKey && m.errorObj != nil {
+		if m := matchingRefusalError(body, complete, isEventStream(resp.Header.Get("Content-Type")), p.msg.idKey, cred); m != nil {
 			res = exchangeResult{kind: resRelay, resp: m, status: status}
 		} else {
 			b.failInitialize(p, codeInternal, refusalMessage(status, refusalText(body, cred)), nil)
@@ -1747,6 +1740,34 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		go b.completeHandshake(initializedIn)
 	}
 	return true
+}
+
+// matchingRefusalError returns the matching JSON-RPC error of a complete
+// non-2xx answer to initialize: the body itself, or an event of an SSE body
+// (FR-009).
+func matchingRefusalError(body []byte, complete, sse bool, matchKey, cred string) *message {
+	if !complete {
+		return nil
+	}
+	match := func(data []byte) *message {
+		if m, err := parseFrame(data, cred); err == nil && m.kind == kindResponse && m.idKey == matchKey && m.errorObj != nil {
+			return m
+		}
+		return nil
+	}
+	if !sse {
+		return match(body)
+	}
+	sr := newSSEReader(bytes.NewReader(body))
+	for {
+		data, err := sr.next()
+		if err != nil {
+			return nil
+		}
+		if m := match(data); m != nil {
+			return m
+		}
+	}
 }
 
 // failInitializeUnlessStopping answers an initialize whose outcome is
@@ -1854,9 +1875,11 @@ func (b *Bridge) completeHandshake(m *message) {
 		b.sessionLost(res.gone)
 		return
 	}
-	if res.kind != resAccepted && b.stopping() {
+	if res.kind != resAccepted && b.stopping() && res.status == 0 {
 		return // shutdown fenced it: a clean exit, not a failed handshake
 	}
+	// A refusal (even during the grace period) decides what the held
+	// requests are told; the exit after EOF or a signal stays 0.
 	if res.kind != resAccepted {
 		reason := "the core did not accept notifications/initialized"
 		if res.status != 0 {

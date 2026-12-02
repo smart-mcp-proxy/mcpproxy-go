@@ -556,8 +556,16 @@ func readRefusalBody(resp *http.Response) ([]byte, bool) {
 			}
 		}
 	}()
+	deadline := time.Now().Add(refusalBodyLimit)
 	select {
 	case <-done:
+		if time.Now().After(deadline) {
+			// Both were ready: the deadline wins, the status alone classifies.
+			_ = resp.Body.Close()
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]byte(nil), buf...), false
+		}
 	case <-time.After(refusalBodyLimit):
 		// Cut at the deadline: the part read so far is the text, the
 		// status alone classifies the answer. The reader is not waited for.

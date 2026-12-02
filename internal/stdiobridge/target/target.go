@@ -133,7 +133,7 @@ func Resolve(in Input) (*Target, error) {
 	// Implicit discovery needs the home directory: without it the default
 	// paths would silently become relative to the working directory.
 	if !in.System && !filepath.IsAbs(in.Home) {
-		if (!in.ConfigFlag && in.DataDir == "") || strings.HasPrefix(in.ConfigPath, "~") || strings.HasPrefix(in.DataDir, "~") {
+		if (!in.ConfigFlag && in.DataDir == "") || HomeRelative(in.ConfigPath) || HomeRelative(in.DataDir) {
 			return nil, errNoHome
 		}
 		in.Home = ""
@@ -165,7 +165,7 @@ func Resolve(in Input) (*Target, error) {
 			// Only --data-dir / MCPPROXY_DATA_DIR override a reference (FR-002).
 			return nil, errorf("the config's data_dir is a reference the bridge does not resolve; pass --data-dir or --url")
 		case legacy != "":
-			if in.Home == "" && strings.HasPrefix(legacy, "~") {
+			if in.Home == "" && HomeRelative(legacy) {
 				return nil, errNoHome
 			}
 			dataDir = absAgainst(expandHome(legacy, in.Home), in.Cwd)

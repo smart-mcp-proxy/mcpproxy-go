@@ -582,3 +582,20 @@ func TestStdioSinkNewlineOnlyCredential(t *testing.T) {
 	s.Close(time.Second)
 	assert.Empty(t, buf.String())
 }
+
+// Cobra takes "--key" as the unknown flag's value and then reports the
+// credential as an unknown command: the stdio handling must still engage.
+func TestUnknownFlagSwallowsKeyFlagWithholdsCredential(t *testing.T) {
+	root := newRootCmd()
+	assert.True(t, stdioSelected(root, []string{"--typo", "--key", "synthetic-secret", "stdio"}))
+	old := stdioRawArgs
+	t.Cleanup(func() { stdioRawArgs = old })
+	args := []string{"--typo", "--key", "synthetic-secret", "stdio"}
+	stdioRawArgs = func() []string { return args }
+	oldRA := rootArgsFn
+	rootArgsFn = func() []string { return args }
+	t.Cleanup(func() { rootArgsFn = oldRA })
+	code, sinkOut, rootErr := runStdioRoot(t, args...)
+	assert.NotEqual(t, 0, code)
+	assert.NotContains(t, sinkOut+rootErr, "synthetic-secret")
+}
