@@ -171,4 +171,8 @@ func TestBuildUpstreamPatchBody_OAuthJSON(t *testing.T) {
 	in.InitTimeout = "30s"
 	_, _, err = buildUpstreamPatchBody(in)
 	assert.ErrorContains(t, err, "--oauth-json is empty")
+
+	// A misspelled key would replace the block with an empty one.
+	_, _, err = buildUpstreamPatchBody(oauth(`{"client_secert":"s"}`))
+	assert.ErrorContains(t, err, "oauth.client_secert")
 }
