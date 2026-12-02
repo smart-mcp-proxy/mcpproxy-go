@@ -131,6 +131,9 @@ func errorFrame(id []byte, code int, msg string, data any) []byte {
 type ExitError struct {
 	Code int
 	Line string
+	// yieldsToEOF marks a cause that a clean stdin EOF replaces: the wait
+	// running out after the client already closed stdin (FR-015).
+	yieldsToEOF bool
 }
 
 func (e *ExitError) Error() string { return e.Line }

@@ -170,7 +170,7 @@ func Resolve(in Input) (*Target, error) {
 			}
 			dataDir = absAgainst(expandHome(legacy, in.Home), in.Cwd)
 		case dc.DataDir != "":
-			if in.Home == "" && homeRelative(dc.DataDir) {
+			if in.Home == "" && HomeRelative(dc.DataDir) {
 				return nil, errNoHome
 			}
 			d := expandHome(dc.DataDir, in.Home)
@@ -249,7 +249,7 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 		if strings.Contains(in.DataDir, "${") {
 			return "", "", false, errorf("the data dir must be a path, not a reference")
 		}
-		if in.Home == "" && homeRelative(in.DataDir) {
+		if in.Home == "" && HomeRelative(in.DataDir) {
 			return "", "", false, errNoHome
 		}
 		dataDir = absAgainst(expandHome(in.DataDir, in.Home), in.Cwd)
@@ -262,7 +262,7 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 		}
 		// Not cleaned: the OS resolves ".." after symlinks, as serve's own
 		// read of the path does.
-		if in.Home == "" && homeRelative(in.ConfigPath) {
+		if in.Home == "" && HomeRelative(in.ConfigPath) {
 			return "", "", false, errNoHome
 		}
 		p := rawAgainst(expandHome(in.ConfigPath, in.Home), in.Cwd)
@@ -358,16 +358,17 @@ func hasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
-// homeRelative reports whether p needs the home directory (~ or ~/…).
-func homeRelative(p string) bool {
-	return p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)
+// HomeRelative reports whether p needs the home directory: "~", "~/…" and,
+// on Windows only, "~\…" (a backslash is a file-name character on Unix).
+func HomeRelative(p string) bool {
+	return p == "~" || strings.HasPrefix(p, "~/") || (filepath.Separator == '\\' && strings.HasPrefix(p, `~\`))
 }
 
 func expandHome(p, home string) string {
 	if p == "~" {
 		return home
 	}
-	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+	if HomeRelative(p) {
 		// Not cleaned: ".." is resolved by the OS after symlinks.
 		return TrimSeparators(home) + string(filepath.Separator) + p[2:]
 	}

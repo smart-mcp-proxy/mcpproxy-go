@@ -363,6 +363,11 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 		return fmt.Errorf("malformed /ready answer")
 	}
 	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusOK && resp.Header.Get(headerInstance) == "" {
+		// An older core: nothing follows on this connection, so the upgrade
+		// diagnostic wins over the framing checks below.
+		return errCoreTooOld
+	}
 	if headerBytes > maxHeaderBytes || br.Buffered() != 0 || resp.Close {
 		return fmt.Errorf("malformed /ready answer")
 	}

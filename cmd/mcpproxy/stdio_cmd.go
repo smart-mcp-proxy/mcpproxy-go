@@ -447,7 +447,7 @@ func resolveStdioCredential(key string, keySet bool, keyFile string, keyFileSet 
 		cred = key
 	case keyFileSet:
 		p := keyFile
-		if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		if target.HomeRelative(p) {
 			home, err := os.UserHomeDir()
 			if err != nil || home == "" {
 				// Never fall back to a literal "~" under the working directory.
@@ -718,15 +718,28 @@ func newStdioSink(creds ...string) *stdioSink {
 	// A closed stderr must surface as a write error, not kill the process
 	// with SIGPIPE before the exit code is returned (FR-015).
 	ignoreSIGPIPE()
-	var keep []string
-	for _, c := range creds {
-		if c != "" {
-			keep = append(keep, c)
-		}
-	}
-	s := &stdioSink{creds: keep, out: stdioSinkOut, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	s := &stdioSink{creds: stdioSinkCreds(creds), out: stdioSinkOut, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	go s.run()
 	return s
+}
+
+// stdioSinkCreds lists what the sink withholds. Lines are written with a
+// newline after each, so a credential containing CR or LF could appear
+// across that newline or across two lines: each of its line segments is
+// withheld on its own (conservative), and so is its escaped form.
+func stdioSinkCreds(creds []string) []string {
+	var keep []string
+	for _, c := range creds {
+		if c == "" {
+			continue
+		}
+		keep = append(keep, c)
+		if strings.ContainsAny(c, "\r\n") {
+			keep = append(keep, strings.ReplaceAll(strings.ReplaceAll(c, "\r", `\r`), "\n", `\n`))
+			keep = append(keep, strings.FieldsFunc(c, func(r rune) bool { return r == '\r' || r == '\n' })...)
+		}
+	}
+	return keep
 }
 
 // stdioSinkFinalReserve is kept beyond the queue limit for the line that

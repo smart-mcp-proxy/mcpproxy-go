@@ -516,3 +516,21 @@ func TestStdioKeyFileTildeKeepsHomeBackslash(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "mcp_agt_tildekey012345", cred)
 }
+
+// A credential containing a newline is withheld even though the sink writes
+// each line with a newline after it, and even when it spans two lines.
+func TestStdioSinkCredentialWithNewline(t *testing.T) {
+	for _, tc := range []struct{ cred, a, b string }{
+		{"secretpart\n", "prefix secretpart", "next"},
+		{"ab\ncd", "x ab", "cd y"},
+	} {
+		var buf bytes.Buffer
+		s := &stdioSink{out: &buf, wake: make(chan struct{}, 1), done: make(chan struct{})}
+		s.creds = stdioSinkCreds([]string{tc.cred})
+		go s.run()
+		s.Line(tc.a)
+		s.Line(tc.b)
+		s.Close(time.Second)
+		assert.NotContains(t, buf.String(), tc.cred)
+	}
+}

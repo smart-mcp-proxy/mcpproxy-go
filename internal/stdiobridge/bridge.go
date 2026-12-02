@@ -319,7 +319,7 @@ func (b *Bridge) shutdown(cause *ExitError) *ExitError {
 	if cause == nil {
 		select {
 		case fatal := <-b.exitCh: // recorded during the grace period
-			cause = fatal
+			cause = graceCause(fatal)
 		default:
 		}
 	}
@@ -329,6 +329,15 @@ func (b *Bridge) shutdown(cause *ExitError) *ExitError {
 	}
 	b.w.drain(writerDrain)
 	return cause
+}
+
+// graceCause is the cause a clean shutdown adopts from one recorded during
+// its grace period.
+func graceCause(fatal *ExitError) *ExitError {
+	if fatal != nil && fatal.yieldsToEOF {
+		return nil
+	}
+	return fatal
 }
 
 // failHeld answers every request that was never sent with the error that
@@ -1383,9 +1392,10 @@ func (b *Bridge) serverRequest(m *message, gen uint64, stop <-chan struct{}) {
 	}
 	out = withID(nm, []byte(strconv.Quote(sr.bridgeID)))
 	if m.credFound || b.frameHasCredential(out) {
-		b.mu.Unlock()
+		// The original id stays reserved until the error is answered, so a
+		// duplicate cannot reach the client meanwhile.
+		b.rejectServerRequestLocked(gen, m, codeInternal, msgWithheld)
 		b.o.Diag(msgWithheldLine)
-		b.postControl(gen, errorFrame(m.id, codeInternal, msgWithheld, nil), nil, nil, nil)
 		return
 	}
 	b.srvByBridge[sr.bridgeID] = sr
@@ -1565,7 +1575,7 @@ func (b *Bridge) notRunning() {
 	if b.o.NotRunningHint != "" {
 		line += " " + b.o.NotRunningHint
 	}
-	b.terminate(&ExitError{Code: 1, Line: line})
+	b.terminate(&ExitError{Code: 1, Line: line, yieldsToEOF: true})
 }
 
 func (b *Bridge) sessionInstance() string {
@@ -1706,7 +1716,18 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	dl := hsDeadline
 	tmu.Unlock()
 	qctx, qcancel := context.WithDeadline(b.reqCtx, dl) // the handshake's remaining budget
-	queued := b.relayResponseUntil(p, res.resp, qctx.Done())
+	// The generation is checked again when the answer reaches stdout: a
+	// session proved gone while stdout was backed up turns the success into
+	// the uncertain error.
+	alt := errorFrame(p.msg.id, codeInternal, msgUncertain, uncertainData(res))
+	if b.frameHasCredential(alt) {
+		alt = errorFrame(nil, codeInternal, fixedPart(msgUncertain), nil)
+	}
+	queued := b.w.enqueue(outFrame{data: withID(res.resp, p.msg.id), alt: alt, live: func() bool {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.gen == gen
+	}}, qctx.Done())
 	qcancel()
 	if !queued {
 		b.terminate(&ExitError{Code: 1, Line: msgStdoutFailedLine})
