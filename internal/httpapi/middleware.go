@@ -185,9 +185,10 @@ func credentialRequestID(id string, adminKey func() string, r *http.Request) boo
 	return containsSecret(id, adminKey())
 }
 
-// minPresentedSecretLen is the shortest presented value treated as a
-// credential: shorter cookie values are preferences (theme=dark), and no
-// key or token mcpproxy issues is that short.
+// minPresentedSecretLen is the shortest cookie value treated as a
+// credential: shorter ones are preferences (theme=dark). Credential slots
+// (Authorization, X-API-Key, ?apikey=) count at any length, since an
+// operator may configure a short admin key.
 const minPresentedSecretLen = 16
 
 // maxPresentedSecrets bounds how many presented values one request may have
@@ -199,8 +200,8 @@ const maxPresentedSecrets = 32
 const maxPresentedInputBytes = 16 << 10
 
 // carriesRequestCredential reports whether id contains a credential the same
-// request presents (every Authorization token, X-API-Key, ?apikey= and cookie
-// value), counting only values of at least minPresentedSecretLen bytes. A
+// request presents (every Authorization token, X-API-Key and ?apikey= value,
+// and every cookie value of at least minPresentedSecretLen bytes). A
 // query string and Cookie headers over maxPresentedInputBytes, or more than
 // maxPresentedSecrets such values, are treated as a match without parsing or
 // scanning further, which bounds the work done before authentication. A server-edition session id
@@ -215,26 +216,26 @@ func carriesRequestCredential(id string, r *http.Request) bool {
 		return true
 	}
 	presented := make([]string, 0, maxPresentedSecrets+1)
-	add := func(v string) {
-		if len(v) >= minPresentedSecretLen && len(presented) <= maxPresentedSecrets {
+	add := func(v string, minLen int) {
+		if v != "" && len(v) >= minLen && len(presented) <= maxPresentedSecrets {
 			presented = append(presented, v)
 		}
 	}
 	for _, auth := range r.Header.Values("Authorization") {
 		if _, token, ok := strings.Cut(auth, " "); ok {
-			add(strings.TrimSpace(token))
+			add(strings.TrimSpace(token), 1)
 		} else {
-			add(auth)
+			add(auth, 1)
 		}
 	}
 	for _, v := range r.Header.Values("X-API-Key") {
-		add(v)
+		add(v, 1)
 	}
 	for _, v := range r.URL.Query()["apikey"] {
-		add(v)
+		add(v, 1)
 	}
 	for _, c := range r.Cookies() {
-		add(c.Value)
+		add(c.Value, minPresentedSecretLen)
 	}
 	if len(presented) > maxPresentedSecrets {
 		return true

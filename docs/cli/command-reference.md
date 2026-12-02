@@ -415,7 +415,7 @@ The `TIER` column is computed once by the core, so it agrees with the Web UI, ma
 
 ### call tool (removed)
 
-The legacy `mcpproxy call tool` command has been removed and fails with a message naming the intent-based variants below. Use `mcpproxy call tool-read`, `tool-write` or `tool-destructive` for upstream tools, and the management commands (for example `mcpproxy upstream list`) instead of calling built-in tools.
+The legacy `mcpproxy call tool` command has been removed: an invocation that supplies `--tool-name` fails with a message naming the intent-based variants below (without it, the required-flag check fails first). Use `mcpproxy call tool-read`, `tool-write` or `tool-destructive` for upstream tools, and the management commands (for example `mcpproxy upstream list`) instead of calling built-in tools.
 
 ### Intent-Based Tool Variants
 

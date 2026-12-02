@@ -200,3 +200,28 @@ func TestRequestIDMiddleware_AdminKeyIsNoOracleOverTCP(t *testing.T) {
 		t.Error("TCP request presenting the admin key: id kept, want a fresh id")
 	}
 }
+
+// A credential slot (Authorization, X-API-Key, ?apikey=) counts whatever its
+// length: an operator may configure a short admin key. Only cookie values
+// need the minimum, since short ones are preferences rather than secrets.
+func TestRequestIDMiddleware_ShortPresentedKey(t *testing.T) {
+	short := "Abc123def456ghi" // 15 bytes, a valid configured key
+	mw := requestIDMiddleware(func() string { return short })
+	for name, setup := range map[string]func(*http.Request){
+		"x-api-key": func(r *http.Request) { r.Header.Set("X-API-Key", short) },
+		"bearer":    func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+short) },
+		"apikey":    func(r *http.Request) { r.URL.RawQuery = "apikey=" + short },
+	} {
+		var seen string
+		h := mw(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			seen = reqcontext.GetRequestID(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+		req.Header.Set(reqcontext.RequestIDHeader, "run-"+short)
+		setup(req)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if seen == "run-"+short {
+			t.Errorf("%s: short presented key kept in the id, want a fresh id", name)
+		}
+	}
+}
