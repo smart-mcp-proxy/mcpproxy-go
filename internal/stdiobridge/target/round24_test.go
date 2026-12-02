@@ -22,3 +22,14 @@ func TestAbsAgainstSymlinkedCwd(t *testing.T) {
 	}
 	assert.Equal(t, filepath.Join(root, "real", "state"), absAgainst(filepath.Join("..", "state"), link))
 }
+
+// Go's listeners accept a signed positive port: the fallback finds them.
+func TestListenURLSignedPort(t *testing.T) {
+	u, ok := listenURL("127.0.0.1:+8080", false)
+	assert.True(t, ok)
+	assert.Equal(t, "http://127.0.0.1:8080", u)
+	_, ok = listenURL("127.0.0.1:+", false)
+	assert.False(t, ok)
+	_, ok = listenURL("127.0.0.1:-8080", false)
+	assert.False(t, ok)
+}

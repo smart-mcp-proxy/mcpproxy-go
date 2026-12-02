@@ -610,3 +610,17 @@ func TestStdioSinkDropWakesWriter(t *testing.T) {
 	s.Line(strings.Repeat("x", stdioSinkLimit+1))
 	assert.Eventually(t, func() bool { return strings.Contains(out.String(), "1 lines dropped") }, 2*time.Second, 10*time.Millisecond)
 }
+
+// A withheld drop notice does not keep a closed sink waiting.
+func TestStdioSinkClosesAfterWithheldDropNotice(t *testing.T) {
+	out := &syncBuffer{}
+	s := &stdioSink{out: out, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	s.creds = []string{"lines dropped"}
+	go s.run()
+	s.Line(strings.Repeat("x", stdioSinkLimit+1))
+	time.Sleep(50 * time.Millisecond) // the worker consumed the wake-up
+	start := time.Now()
+	s.Close(2 * time.Second)
+	assert.Less(t, time.Since(start), time.Second)
+	assert.NotContains(t, out.String(), "lines dropped")
+}

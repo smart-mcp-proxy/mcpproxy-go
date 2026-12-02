@@ -897,20 +897,20 @@ func (s *stdioSink) run() {
 	defer close(s.done)
 	for {
 		s.mu.Lock()
-		if len(s.lines) == 0 {
-			if s.dropped > 0 {
-				marker := fmt.Sprintf("mcpproxy stdio: %d lines dropped", s.dropped)
-				s.dropped = 0
-				if !s.hasCred(marker) {
-					s.lines = append(s.lines, marker)
-					s.size += len(marker) + 1
-				}
-			} else if s.closed {
-				s.mu.Unlock()
-				return
+		if len(s.lines) == 0 && s.dropped > 0 {
+			marker := fmt.Sprintf("mcpproxy stdio: %d lines dropped", s.dropped)
+			s.dropped = 0
+			if !s.hasCred(marker) {
+				s.lines = append(s.lines, marker)
+				s.size += len(marker) + 1
 			}
 		}
 		if len(s.lines) == 0 {
+			if s.closed {
+				// Also when a withheld drop notice left nothing to write.
+				s.mu.Unlock()
+				return
+			}
 			s.mu.Unlock()
 			<-s.wake
 			continue

@@ -470,6 +470,9 @@ func listenURL(listen string, tlsEnabled bool) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	if len(port) > 1 && port[0] == '+' && port[1] >= '0' && port[1] <= '9' {
+		port = port[1:] // Go's listeners accept a signed positive port
+	}
 	n, perr := strconv.ParseUint(port, 10, 16)
 	if perr != nil {
 		// A service name ("http") listens on its number; resolved from the

@@ -269,16 +269,18 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 				cause = fatal // a fatal cause recorded before EOF wins
 			}
 		default:
-			cause = b.stdoutCause() // so does a stdout failure
+			if sc := b.stdoutCause(); sc != nil {
+				cause = sc // so does a stdout failure
+			}
 		}
 	case cause = <-b.exitCh:
 		if cause.afterEnd {
 			heldCause, cause = cause, nil // stdin had already ended: exit 0
 		}
 	case <-b.w.failed:
-		cause = b.stdoutCause()
+		cause, heldCause = b.stdoutOrFatal()
 	case <-b.w.exhausted:
-		cause = b.stdoutCause()
+		cause, heldCause = b.stdoutOrFatal()
 	}
 	// After EOF or the first signal the exit stays 0, also when stdout
 	// fails during the drain (FR-015, AQ).
@@ -310,6 +312,21 @@ func (b *Bridge) stdoutCause() *ExitError {
 	default:
 	}
 	return nil
+}
+
+// stdoutOrFatal resolves a stdout failure seen first by Run: a fatal cause
+// recorded before EOF or the first signal still wins over it (it was
+// recorded first, or the stdout failure came after the end).
+func (b *Bridge) stdoutOrFatal() (cause, heldCause *ExitError) {
+	select {
+	case fatal := <-b.exitCh:
+		if !fatal.afterEnd {
+			return fatal, nil
+		}
+		heldCause = fatal
+	default:
+	}
+	return b.stdoutCause(), heldCause
 }
 
 // ExitBudget is what is left of the shutdown's 5 s bound (FR-015) for the
@@ -911,7 +928,9 @@ func (b *Bridge) clientResponse(m *message) {
 	bid := decodeString(m.id)
 	b.mu.Lock()
 	sr := b.srvByBridge[bid]
-	if sr == nil || sr.retired || sr.replied || sr.gen != b.gen {
+	if sr == nil || sr.retired || sr.replied || !sr.started || sr.gen != b.gen {
+		// A request not yet written to stdout cannot have a reply: the
+		// client has not seen its id.
 		b.mu.Unlock()
 		b.log.Debug("dropping a reply to an unknown or ended server request")
 		return
@@ -951,7 +970,7 @@ func (b *Bridge) clientProgress(m *message) {
 	}
 	b.mu.Lock()
 	sr := b.srvTokens[decodeString(tok)]
-	if sr == nil || sr.retired || sr.replied || sr.gen != b.gen {
+	if sr == nil || sr.retired || sr.replied || !sr.started || sr.gen != b.gen {
 		b.mu.Unlock()
 		return
 	}
@@ -1273,16 +1292,17 @@ func (b *Bridge) exchange(gen uint64, body []byte, matchKey string, isRequest bo
 	}
 	resp, err := t.client.Do(req)
 	if err != nil {
+		if errors.Is(err, errInstanceChanged) && !ex.possiblyWritten() {
+			// The same-connection /ready proved a new core run: the session
+			// is gone and nothing was written. Recorded during the shutdown
+			// too, so held requests are told (the exit stays 0 after EOF).
+			return exchangeResult{kind: resUndelivered, endsGen: true, gone: true}
+		}
 		if b.stopping() && !ex.possiblyWritten() {
 			return exchangeResult{kind: resUndelivered} // shutdown, not a lost session
 		}
 		if ex.isFenced() && !ex.possiblyWritten() {
 			return exchangeResult{kind: resUndelivered} // fenced by a cancellation or a cutover
-		}
-		if errors.Is(err, errInstanceChanged) && !ex.possiblyWritten() {
-			// The same-connection /ready proved a new core run: the session
-			// is gone and nothing was written.
-			return exchangeResult{kind: resUndelivered, endsGen: true, gone: true}
 		}
 		if !ex.possiblyWritten() {
 			return exchangeResult{kind: resUndelivered, endsGen: true}
@@ -2092,6 +2112,9 @@ func (b *Bridge) getStream(gen uint64, opened func(), startupDeadline time.Time)
 		if err != nil {
 			cancel()
 			if b.stopping() {
+				if errors.Is(err, errInstanceChanged) && !ex.possiblyWritten() {
+					b.sessionLost(true) // held requests are told (exit stays 0)
+				}
 				return
 			}
 			if timedOut.Load() && !errors.Is(err, errInstanceChanged) {

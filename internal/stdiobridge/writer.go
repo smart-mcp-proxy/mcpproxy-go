@@ -55,7 +55,12 @@ type writer struct {
 	stopped     chan struct{}
 	// afterEnd reports that stdin ended or the first signal arrived; a
 	// failure or exhaustion after it does not decide the exit code (AQ).
-	afterEnd          func() bool
+	afterEnd func() bool
+	// Waiting frames are admitted in arrival order, so smaller frames
+	// cannot starve a large one (FR-007).
+	nextTicket        uint64
+	serving           uint64
+	gaveUp            map[uint64]struct{}
 	failedAfterEnd    atomic.Bool
 	exhaustedAfterEnd atomic.Bool
 }
@@ -93,7 +98,10 @@ func (w *writer) enqueue(f outFrame, stop <-chan struct{}) bool {
 		return false
 	default:
 	}
-	for !w.closed && w.queued > 0 && w.queued+cap(f.data) > stdoutQueueLimit {
+	t := w.nextTicket
+	w.nextTicket++
+	defer w.leaveTurn(t)
+	for !w.closed && (t != w.serving || (w.queued > 0 && w.queued+cap(f.data) > stdoutQueueLimit)) {
 		// Wake up periodically to observe stop.
 		waitCond(w.cond, stop)
 		select {
@@ -107,6 +115,27 @@ func (w *writer) enqueue(f outFrame, stop <-chan struct{}) bool {
 	}
 	w.push(f)
 	return true
+}
+
+// leaveTurn ends ticket t's turn (admitted or given up); it runs with w.mu
+// held.
+func (w *writer) leaveTurn(t uint64) {
+	if t != w.serving {
+		if w.gaveUp == nil {
+			w.gaveUp = map[uint64]struct{}{}
+		}
+		w.gaveUp[t] = struct{}{}
+		return
+	}
+	w.serving++
+	for {
+		if _, ok := w.gaveUp[w.serving]; !ok {
+			break
+		}
+		delete(w.gaveUp, w.serving)
+		w.serving++
+	}
+	w.cond.Broadcast()
 }
 
 // enqueueReserve queues a bridge-generated error without ever blocking the

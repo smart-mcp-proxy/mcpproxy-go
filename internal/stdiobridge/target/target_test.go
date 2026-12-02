@@ -302,7 +302,7 @@ func TestStdioTrayEndpointSchemeCaseInsensitive(t *testing.T) {
 }
 
 func TestListenURLRejectsOddPorts(t *testing.T) {
-	for _, l := range []string{"127.0.0.1:8080@127.0.0.1", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:99999", "127.0.0.1:+80", "127.0.0.1:0x50"} {
+	for _, l := range []string{"127.0.0.1:8080@127.0.0.1", "127.0.0.1:", "127.0.0.1:0", "127.0.0.1:99999", "127.0.0.1:0x50"} {
 		_, ok := listenURL(l, false)
 		assert.False(t, ok, l)
 	}
