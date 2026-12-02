@@ -393,13 +393,18 @@ func (s *Server) maskActivityPayloads(record *contracts.ActivityRecord) {
 // door for the same record.
 //
 // It does NOT apply redactForeignIdentity: the projector has no request
-// context, so auth_type/agent_name pass through. That is safe only because its
+// context, so auth_type/agent_name pass through (transport_request_id, a
+// per-credential label, is always omitted). That is safe only because its
 // one consumer pre-filters to the caller's own records (filter.UserID); a new
 // consumer that serves other callers' rows must redact them itself.
 func (s *Server) ActivityProjector() func(*storage.ActivityRecord) contracts.ActivityRecord {
 	return func(record *storage.ActivityRecord) contracts.ActivityRecord {
 		contract := storageToContractActivity(record)
 		s.maskActivityPayloads(&contract)
+		// With no request context the projector cannot tell which of the
+		// user's credentials sent the row's X-Request-Id, a label that
+		// belongs to that credential alone: never shown here.
+		contract.TransportRequestID = ""
 		return contract
 	}
 }
