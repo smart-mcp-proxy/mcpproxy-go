@@ -8,16 +8,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
-	"reflect"
 	"slices"
-	"sort"
 	"sync"
 	"time"
 
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shutdown"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
 
@@ -74,8 +74,13 @@ type Supervisor struct {
 	runners map[string]*runner
 	logs    map[string]*ring
 	closed  bool
+	// wg counts the runner goroutines, removed ones still stopping included.
+	wg sync.WaitGroup
 	// restartBackoff is the first wait after an exit; it doubles up to maxBackoff.
 	restartBackoff, maxBackoff time.Duration
+	// slowStart is how long a service may take to become ready before the
+	// servers waiting for it report a problem.
+	slowStart time.Duration
 }
 
 // New returns a Supervisor that runs nothing until Apply.
@@ -91,6 +96,7 @@ func New(opts Options) *Supervisor {
 		logs:           map[string]*ring{},
 		restartBackoff: time.Second,
 		maxBackoff:     time.Minute,
+		slowStart:      time.Minute,
 	}
 }
 
@@ -135,6 +141,11 @@ func (s *Supervisor) Apply(cfg *config.Config) {
 			go s.notifyAfterStop(r)
 		}
 	}
+	for name := range s.logs {
+		if cfg.FindService(name) == nil {
+			delete(s.logs, name) // deleted: a service added later under the name starts with no output
+		}
+	}
 }
 
 // notifyAfterStop reports the stop of a removed runner once its process is down.
@@ -168,18 +179,15 @@ func Wanted(cfg *config.Config, svc *config.ServiceConfig) bool {
 // sameProcess reports whether a and b start the same process, so a running
 // service is not restarted for an edit of used_by or enabled.
 func sameProcess(a, b config.ServiceConfig) bool {
-	return a.Command == b.Command && slices.Equal(a.Args, b.Args) && reflect.DeepEqual(a.Env, b.Env) &&
+	return a.Command == b.Command && slices.Equal(a.Args, b.Args) && maps.Equal(a.Env, b.Env) &&
 		a.WorkingDir == b.WorkingDir && a.ReadyURL == b.ReadyURL
 }
 
 // startLocked starts a runner for svc. A previous runner (prev) is stopped
 // first; the new one waits until its process is down, so a port it held is free.
+// The replacement counts as starting from the moment it is created, and says
+// so, so the servers that use the service let go of the old process.
 func (s *Supervisor) startLocked(svc config.ServiceConfig, prev *runner) {
-	var prevDone chan struct{}
-	if prev != nil {
-		prev.cancel()
-		prevDone = prev.done
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &runner{
 		spec:    svc,
@@ -188,15 +196,24 @@ func (s *Supervisor) startLocked(svc config.ServiceConfig, prev *runner) {
 		restart: make(chan struct{}, 1),
 		status:  Status{Name: svc.Name, State: StateIdle},
 	}
+	var prevDone chan struct{}
+	prevState := StateIdle
 	if prev != nil {
+		prev.cancel()
+		prevDone = prev.done
+		prevState = prev.status.State
+		r.status.State = StateStarting
 		r.status.Restarts = prev.status.Restarts
 	}
 	if s.logs[svc.Name] == nil {
 		s.logs[svc.Name] = newRing(logLines)
 	}
 	s.runners[svc.Name] = r
+	s.wg.Add(1)
 	go func() {
+		defer s.wg.Done()
 		if prevDone != nil {
+			s.notify(svc, prevState, StateStarting)
 			<-prevDone
 		}
 		s.run(ctx, r)
@@ -207,15 +224,20 @@ func (s *Supervisor) startLocked(svc config.ServiceConfig, prev *runner) {
 // exit, back off, start again.
 func (s *Supervisor) run(ctx context.Context, r *runner) {
 	defer close(r.done)
-	name := r.spec.Name
+	// Apply only ever changes used_by of a live runner (sameProcess), so the
+	// fields that start the process are read once.
+	s.mu.Lock()
+	spec, out := r.spec, s.logs[r.spec.Name]
+	s.mu.Unlock()
+	name := spec.Name
 	backoff := s.restartBackoff
 	for ctx.Err() == nil {
 		s.setState(r, func(st *Status) { st.State = StateStarting; st.NextStartAt = nil })
-		p, err := s.start(ctx, r.spec, s.logs[name])
+		p, err := s.start(ctx, spec, out)
 		if err == nil {
 			now := time.Now()
 			s.setState(r, func(st *Status) { st.PID = p.handle.Pid(); st.StartedAt = &now; st.ReadyAt = nil })
-			err = s.supervise(ctx, r, p)
+			err = s.supervise(ctx, r, p, spec.ReadyURL)
 			if ctx.Err() != nil {
 				return
 			}
@@ -255,12 +277,12 @@ func (s *Supervisor) run(ctx context.Context, r *runner) {
 // supervise waits for p to become ready and then to exit. It returns why the
 // process is gone; when ctx is cancelled or a restart is asked for it stops
 // the process first.
-func (s *Supervisor) supervise(ctx context.Context, r *runner, p *process) error {
+func (s *Supervisor) supervise(ctx context.Context, r *runner, p *process, readyURL string) error {
 	ready := make(chan struct{})
 	probeCtx, stopProbe := context.WithCancel(ctx)
 	defer stopProbe()
 	go func() {
-		if waitReady(probeCtx, r.spec.ReadyURL, p.handle.Done()) {
+		if waitReady(probeCtx, readyURL, p.handle.Done()) {
 			close(ready)
 		}
 	}()
@@ -321,21 +343,6 @@ func (s *Supervisor) idleStateLocked(name string) State {
 		}
 	}
 	return StateIdle
-}
-
-// Statuses returns the status of every configured service, by name.
-func (s *Supervisor) Statuses() []Status {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cfg == nil {
-		return []Status{}
-	}
-	out := make([]Status, 0, len(s.cfg.Services))
-	for _, svc := range s.cfg.Services {
-		out = append(out, s.statusLocked(svc.Name))
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out
 }
 
 // Status returns one service's status; false when no service has the name.
@@ -419,6 +426,12 @@ func (s *Supervisor) WaitFor(server string) *types.ServiceWait {
 			if svc.ReadyURL != "" {
 				detail = "waiting for " + svc.ReadyURL + " to answer"
 			}
+			// No time limit on readiness (a first image pull can take minutes),
+			// but a long wait is reported as a problem: often a wrong ready_url.
+			if st.StartedAt != nil && time.Since(*st.StartedAt) > s.slowStart {
+				detail += fmt.Sprintf(" (for %s)", time.Since(*st.StartedAt).Round(time.Second))
+				return &types.ServiceWait{Service: svc.Name, Detail: detail, Problem: true}
+			}
 			return &types.ServiceWait{Service: svc.Name, Detail: detail}
 		default:
 			return &types.ServiceWait{Service: svc.Name, Detail: "the service is not started yet"}
@@ -427,7 +440,8 @@ func (s *Supervisor) WaitFor(server string) *types.ServiceWait {
 	return nil
 }
 
-// Close stops every service and waits for their processes, up to ctx.
+// Close stops every service and waits for their processes, those Apply already
+// removed included, up to ctx.
 func (s *Supervisor) Close(ctx context.Context) {
 	s.mu.Lock()
 	s.closed = true
@@ -437,17 +451,16 @@ func (s *Supervisor) Close(ctx context.Context) {
 	for _, r := range runners {
 		r.cancel()
 	}
-	for _, r := range runners {
-		select {
-		case <-r.done:
-		case <-ctx.Done():
-			return
-		}
+	done := make(chan struct{})
+	go func() { s.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
 }
 
 // stopTimeout bounds how long one service may take to stop.
-const stopTimeout = 15 * time.Second
+const stopTimeout = shutdown.Services
 
 // stop brings a process down: a `docker run` container through the docker
 // CLI first (killing the docker client does not stop the container on every

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secureenv"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shutdown"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/launcher"
 )
 
@@ -123,7 +125,7 @@ func stopContainer(ctx context.Context, docker, cidFile string, log *zap.Logger)
 	if cid == "" {
 		return
 	}
-	if out, err := exec.CommandContext(ctx, docker, "stop", "--time", "10", cid).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, docker, "stop", "--time", strconv.Itoa(int(shutdown.ContainerStop/time.Second)), cid).CombinedOutput(); err != nil {
 		log.Warn("Could not stop service container", zap.String("container", cid), zap.Error(err), zap.ByteString("output", out))
 	}
 }

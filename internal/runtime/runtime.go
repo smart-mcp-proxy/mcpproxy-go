@@ -1332,6 +1332,13 @@ func (r *Runtime) Close() error {
 		}
 	}
 
+	// Services stop alongside the servers (shutdown.Services <= shutdown.Upstreams).
+	servicesClosed := make(chan struct{})
+	go func() {
+		defer close(servicesClosed)
+		r.closeServices()
+	}()
+
 	if r.upstreamManager != nil {
 		// Use ShutdownAll instead of DisconnectAll to ensure proper container cleanup
 		// ShutdownAll handles both graceful disconnection and Docker container cleanup
@@ -1355,8 +1362,7 @@ func (r *Runtime) Close() error {
 		}
 	}
 
-	// Services go down after the servers that use them.
-	r.closeServices()
+	<-servicesClosed
 
 	if r.cacheManager != nil {
 		r.cacheManager.Close()

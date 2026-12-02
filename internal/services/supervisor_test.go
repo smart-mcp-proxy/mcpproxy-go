@@ -270,3 +270,68 @@ func TestRingKeepsTheLastLines(t *testing.T) {
 		t.Fatalf("tail(1) = %q", got)
 	}
 }
+
+func TestEditingARunningServiceRestartsItAndReleasesItsServers(t *testing.T) {
+	addr := freeAddr(t)
+	tr := &transitions{}
+	s := New(Options{OnChange: tr.record})
+	t.Cleanup(func() { s.Close(context.Background()) })
+
+	svc := helperService(t, "backend", "listen", addr, "search")
+	servers := []*config.ServerConfig{{Name: "search", Enabled: true}}
+	s.Apply(&config.Config{Servers: servers, Services: []config.ServiceConfig{svc}})
+	first := waitState(t, s, "backend", StateRunning)
+
+	svc.Env = map[string]string{"SERVICES_TEST_HELPER": "listen", "EDITED": "1"}
+	s.Apply(&config.Config{Servers: servers, Services: []config.ServiceConfig{svc}})
+	if st, _ := s.Status("backend"); st.State != StateStarting {
+		t.Fatalf("state right after the edit = %s, want starting", st.State)
+	}
+	if w := s.WaitFor("search"); w == nil || w.Problem {
+		t.Fatalf("WaitFor during the edit = %+v, want a plain wait", w)
+	}
+	second := waitState(t, s, "backend", StateRunning)
+	if second.PID == first.PID {
+		t.Fatal("the edit did not start a new process")
+	}
+	if !slices.Contains(tr.list(), "backend:running->starting") {
+		t.Fatalf("transitions %q lack running->starting, so the servers would not let go of the old process", tr.list())
+	}
+}
+
+func TestSlowReadinessIsReportedAsAProblem(t *testing.T) {
+	s := New(Options{})
+	s.slowStart = 200 * time.Millisecond
+	t.Cleanup(func() { s.Close(context.Background()) })
+	svc := helperService(t, "slow", "listen", freeAddr(t), "search")
+	svc.ReadyURL = "tcp://" + freeAddr(t) // nothing ever listens there
+	s.Apply(&config.Config{Servers: []*config.ServerConfig{{Name: "search", Enabled: true}}, Services: []config.ServiceConfig{svc}})
+	waitState(t, s, "slow", StateStarting)
+	if w := s.WaitFor("search"); w == nil || w.Problem {
+		t.Fatalf("WaitFor right after start = %+v, want a plain wait", w)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if w := s.WaitFor("search"); w != nil && w.Problem && strings.Contains(w.Detail, "(for ") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("WaitFor = %+v, want a problem after slowStart", s.WaitFor("search"))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestDeletedServiceLosesItsOutput(t *testing.T) {
+	s := New(Options{})
+	off := false
+	svc := config.ServiceConfig{Name: "gone", Command: "x", Enabled: &off}
+	s.Apply(&config.Config{Services: []config.ServiceConfig{svc}})
+	s.logs["gone"] = newRing(3)
+	_, _ = s.logs["gone"].Write([]byte("old line\n"))
+	s.Apply(&config.Config{})
+	s.Apply(&config.Config{Services: []config.ServiceConfig{svc}})
+	if got, _ := s.Logs("gone", 0); len(got) != 0 {
+		t.Fatalf("a re-added service shows the old output: %q", got)
+	}
+}

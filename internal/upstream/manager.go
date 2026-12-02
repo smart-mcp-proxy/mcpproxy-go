@@ -3704,8 +3704,6 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 	return nil
 }
 
-// DisconnectServer disconnects a specific server without removing its configuration.
-// This is used after OAuth logout to force re-authentication on next connect.
 // SetServiceGate installs the function that says whether a server must wait
 // for a service before it connects (nil: never). Every client, existing and
 // future, consults it on each connect.
@@ -3728,6 +3726,8 @@ func (m *Manager) ServiceWait(serverName string) *types.ServiceWait {
 	return nil
 }
 
+// DisconnectServer disconnects a specific server without removing its configuration.
+// This is used after OAuth logout to force re-authentication on next connect.
 func (m *Manager) DisconnectServer(serverName string) error {
 	m.mu.RLock()
 	client, exists := m.clients[serverName]

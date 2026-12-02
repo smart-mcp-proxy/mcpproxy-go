@@ -71,7 +71,7 @@ The container starts with MCPProxy, `searxng-search` connects once `/healthz` an
 }
 ```
 
-A port-forward drops when a pod restarts. MCPProxy restarts the command, and the server reconnects once the port answers again.
+When `kubectl` exits, for example after it loses the pod, MCPProxy starts it again and the server reconnects once the port answers. MCPProxy only watches the process: it does not probe `ready_url` again after the service is ready, so a port-forward that stays up but stops forwarding goes unnoticed.
 
 ## Fields
 
@@ -90,10 +90,11 @@ A port-forward drops when a pod restarts. MCPProxy restarts the command, and the
 - With `used_by` set, the service runs while at least one of those servers is enabled and not quarantined. When the last one is disabled, the service stops.
 - With no `used_by`, it runs whenever it is enabled.
 - A service that exits is restarted after 1 second, then 2, 4 and so on up to a minute. The wait goes back to 1 second once it has stayed up for a minute.
+- A service that takes more than a minute to become ready is reported as a problem on the servers that wait for it, with how long it has been waiting. It keeps trying: a first image pull can take that long. A wrong `ready_url` is the usual cause.
 - Editing how a service starts (`command`, `args`, `env`, `working_dir`, `ready_url`) restarts it. Changing only `used_by` does not.
 - Renaming a server updates the `used_by` lists that name it.
 
-Like stdio servers, a service runs through your login shell and stops with its process tree: on mcpproxy shutdown, on a hard kill (a Windows Job Object or the process group takes it down) and when no server needs it.
+Like stdio servers, a service runs through your login shell and stops with its process tree on mcpproxy shutdown and when no server needs it. If mcpproxy is killed outright, Windows takes the service down with it (a Job Object); on macOS and Linux the process keeps running, so stop it yourself, except for a Docker container, which the next start removes (below).
 
 ### Docker containers
 

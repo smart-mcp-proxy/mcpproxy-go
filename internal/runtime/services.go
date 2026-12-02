@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"time"
 
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/services"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shutdown"
 )
 
 // ServiceView is one configured service with its live status.
@@ -83,12 +83,13 @@ func (r *Runtime) onServiceStateChange(svc config.ServiceConfig, from, to servic
 	r.emitServersChanged("service_state", map[string]any{"service": svc.Name})
 }
 
-// closeServices stops every service process.
+// closeServices stops every service process. Close runs it alongside the
+// upstream shutdown, so it costs no time of its own in the shutdown limits.
 func (r *Runtime) closeServices() {
 	if r.services == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), shutdown.Services)
 	defer cancel()
 	r.services.Close(ctx)
 }
