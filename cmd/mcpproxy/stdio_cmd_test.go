@@ -305,6 +305,8 @@ func TestStdioInvalidLogLevelRefused(t *testing.T) {
 }
 
 func TestRootHelpWithStdioFlagValueKeepsListing(t *testing.T) {
+	oldConfig := configFile // the flag writes a package global
+	t.Cleanup(func() { configFile = oldConfig })
 	root := newRootCmd()
 	var out bytes.Buffer
 	root.SetOut(&out)
