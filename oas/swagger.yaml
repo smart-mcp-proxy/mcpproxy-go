@@ -871,7 +871,9 @@ components:
           type: boolean
         token_endpoint:
           type: string
-      type: object
+      type:
+      - object
+      - "null"
     config.ObservabilityConfig:
       description: 'Observability settings (Spec 069): usage aggregate cache/persistence
         cadence.'
@@ -11139,6 +11141,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
           description: Server not found
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Request body larger than 1 MiB
         "500":
           content:
             application/json:
