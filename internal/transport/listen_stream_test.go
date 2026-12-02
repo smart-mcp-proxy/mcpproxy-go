@@ -366,3 +366,84 @@ func TestListenStream_OAuthTransportSendsBearer(t *testing.T) {
 	assert.Equal(t, ListenUnsupported, end.Reason)
 	assert.Equal(t, "Bearer test-access-token", auth.Load())
 }
+
+// Spec 139 PR-2 (review round 20): an OAuth upstream's 401 on the GET is not
+// final while the credential can still change. The rejected credential is
+// never sent again; the stream re-opens once the bearer refreshes.
+func TestListenStream_OAuth401RetriesAfterTheCredentialChanges(t *testing.T) {
+	var oldGets, newGets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer new":
+			newGets.Add(1)
+			openSSE(w)
+			<-r.Context().Done()
+		default:
+			oldGets.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+
+	var token atomic.Value
+	token.Store("Bearer old")
+	opened := make(chan struct{}, 4)
+	opts := fastListenOptions(nil)
+	opts.OnOpen = func() { opened <- struct{}{} }
+	cfg := &HTTPTransportConfig{URL: srv.URL}
+	ls := cfg.NewListenStream(sessionTransport(t, srv.URL, "s"), opts)
+	ls.authorization = func(context.Context) (string, error) { return token.Load().(string), nil }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan ListenEnd, 1)
+	go func() { done <- ls.Run(ctx) }()
+
+	// Several backoff periods: the rejected bearer was sent exactly once.
+	time.Sleep(600 * time.Millisecond)
+	assert.Equal(t, int32(1), oldGets.Load(), "a rejected credential must not be sent again")
+	select {
+	case end := <-done:
+		t.Fatalf("Run ended on a 401 while the credential could still refresh: %+v", end)
+	default:
+	}
+
+	token.Store("Bearer new")
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream did not re-open after the credential refreshed")
+	}
+	assert.Equal(t, int32(1), newGets.Load())
+	cancel()
+	assert.Equal(t, ListenStopped, (<-done).Reason)
+}
+
+// Each fresh credential gets one GET; after maxListenRejectedCredentials of
+// them are refused, the server is taken not to serve the GET at all.
+func TestListenStream_OAuth401BoundedAcrossCredentials(t *testing.T) {
+	var gets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			gets.Add(1)
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	var n atomic.Int32
+	cfg := &HTTPTransportConfig{URL: srv.URL}
+	ls := cfg.NewListenStream(sessionTransport(t, srv.URL, "s"), fastListenOptions(nil))
+	ls.authorization = func(context.Context) (string, error) {
+		return fmt.Sprintf("Bearer t%d", n.Add(1)), nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	end := ls.Run(ctx)
+	assert.Equal(t, ListenUnsupported, end.Reason)
+	assert.Equal(t, http.StatusUnauthorized, end.Status)
+	assert.Equal(t, int32(maxListenRejectedCredentials), gets.Load())
+}

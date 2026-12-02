@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,8 @@ import (
 // ListenStream is one GET at a time, with the session id, protocol version,
 // static headers and OAuth bearer of the transport it belongs to. A refusal ends
 // it after one request; a transient failure backs off exponentially to a cap.
+// An OAuth upstream's 401 waits for a refreshed bearer instead (the refused one
+// is never resent), up to maxListenRejectedCredentials refused bearers.
 // It never touches the mcp-go transport's state: a 404 here does not clear the
 // session id the POSTs use.
 
@@ -143,7 +146,16 @@ type ListenStream struct {
 	minBackoff      time.Duration
 	maxBackoff      time.Duration
 	healthyAfter    time.Duration
+	// rejectedAuth is the digest of the OAuth bearer the server last
+	// answered 401, never sent again; rejections counts the distinct
+	// bearers refused in a row (Spec 139 PR-2, review round 20).
+	rejectedAuth [sha256.Size]byte
+	rejections   int
 }
+
+// maxListenRejectedCredentials bounds how many distinct OAuth bearers in a
+// row may be refused with 401 before the GET is taken as unsupported.
+const maxListenRejectedCredentials = 5
 
 // listenHTTPClient is the client of the GET stream. It has no total timeout,
 // which would cut the stream (the plain branch's POST client has 180s); a
@@ -309,6 +321,17 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 		return attemptTransient, ListenEnd{}, 0
 	}
 
+	// A 401 is not final while the OAuth bearer can still refresh (a token
+	// rotated between the stream's end and its re-open). The refused bearer
+	// is never sent again: wait, with backoff, for a different one.
+	var authDigest [sha256.Size]byte
+	if s.authorization != nil {
+		authDigest = sha256.Sum256([]byte(req.Header.Get("Authorization")))
+		if s.rejections > 0 && authDigest == s.rejectedAuth {
+			return attemptTransient, ListenEnd{}, 0
+		}
+	}
+
 	opened := time.Now()
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -329,6 +352,15 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 			return attemptFinal, ListenEnd{Reason: ListenUnsupported, Status: code,
 				Detail: "GET answered without an event stream"}, 0
 		}
+	case code == http.StatusUnauthorized && s.authorization != nil:
+		s.rejectedAuth = authDigest
+		s.rejections++
+		if s.rejections >= maxListenRejectedCredentials {
+			return attemptFinal, ListenEnd{Reason: ListenUnsupported, Status: code,
+				Detail: "GET refused with HTTP 401 for every refreshed credential"}, 0
+		}
+		s.logger.Debug("Upstream GET stream: 401, re-opening once the credential refreshes")
+		return attemptTransient, ListenEnd{}, 0
 	case code == http.StatusNotFound:
 		return attemptFinal, ListenEnd{Reason: ListenSessionTerminated, Status: code}, 0
 	case code == http.StatusTooManyRequests || code == http.StatusRequestTimeout || code >= 500:
@@ -340,6 +372,7 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 			Detail: fmt.Sprintf("GET answered HTTP %d", code)}, 0
 	}
 
+	s.rejections = 0
 	s.logger.Debug("Upstream GET stream open")
 	if s.onOpen != nil {
 		s.onOpen()
