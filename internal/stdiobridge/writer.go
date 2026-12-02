@@ -147,14 +147,15 @@ func (w *writer) enqueueReserve(data []byte) {
 	if w.closed {
 		return
 	}
-	if w.reserveUsed+len(data) > errorReserve {
+	// The retained buffer counts, not only its length (FR-007).
+	if w.reserveUsed+cap(data) > errorReserve {
 		w.exhaustOnce.Do(func() {
 			w.exhaustedAfterEnd.Store(w.afterEnd != nil && w.afterEnd())
 			close(w.exhausted)
 		})
 		return
 	}
-	w.reserveUsed += len(data)
+	w.reserveUsed += cap(data)
 	w.push(outFrame{data: data, reserve: true})
 }
 
@@ -195,7 +196,7 @@ func (w *writer) run() {
 		w.mu.Lock()
 		w.busy = false
 		if f.reserve {
-			w.reserveUsed -= len(f.data)
+			w.reserveUsed -= cap(f.data)
 		} else {
 			w.queued -= cap(f.data)
 		}

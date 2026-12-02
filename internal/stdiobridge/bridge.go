@@ -1797,6 +1797,10 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		body, complete := readRefusalBody(resp)
 		if m := matchingRefusalError(body, complete, isEventStream(resp.Header.Get("Content-Type")), p.msg.idKey, cred); m != nil {
 			res = exchangeResult{kind: resRelay, resp: m, status: status}
+		} else if ctx.Err() != nil {
+			// The handshake deadline (or shutdown) ended the body read: the
+			// outcome is not known (FR-007).
+			res = exchangeResult{kind: resUncertain, status: status}
 		} else {
 			b.failInitialize(p, codeInternal, refusalMessage(status, refusalText(body, cred)), nil)
 			return true
@@ -1831,6 +1835,13 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		return true
 	}
 	if res.resp.credFound || b.frameHasCredential(withID(res.resp, p.msg.id)) {
+		// The session exists: its negotiated version still goes on the
+		// cleanup DELETE (the version itself holds no credential).
+		b.mu.Lock()
+		if b.gen == gen && (cred == "" || !strings.Contains(version, cred)) {
+			b.sess.version = version
+		}
+		b.mu.Unlock()
 		b.o.Diag(msgWithheldLine)
 		b.failInitialize(p, codeInternal, msgWithheld, nil)
 		return true
