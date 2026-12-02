@@ -133,7 +133,7 @@ func Resolve(in Input) (*Target, error) {
 	// Implicit discovery needs the home directory: without it the default
 	// paths would silently become relative to the working directory.
 	if !in.System && !filepath.IsAbs(in.Home) {
-		if (!in.ConfigFlag && in.DataDir == "") || HomeRelative(in.ConfigPath) || HomeRelative(in.DataDir) {
+		if !in.ConfigFlag && in.DataDir == "" {
 			return nil, errNoHome
 		}
 		in.Home = ""
@@ -165,10 +165,7 @@ func Resolve(in Input) (*Target, error) {
 			// Only --data-dir / MCPPROXY_DATA_DIR override a reference (FR-002).
 			return nil, errorf("the config's data_dir is a reference the bridge does not resolve; pass --data-dir or --url")
 		case legacy != "":
-			if in.Home == "" && HomeRelative(legacy) {
-				return nil, errNoHome
-			}
-			dataDir = absAgainst(expandHome(legacy, in.Home), in.Cwd)
+			dataDir = absAgainst(legacy, in.Cwd) // "~" is not expanded, as in the core
 			if !filepath.IsAbs(dataDir) {
 				return nil, errNoCwd
 			}
@@ -262,10 +259,9 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 		if strings.Contains(in.DataDir, "${") {
 			return "", "", false, errorf("the data dir must be a path, not a reference")
 		}
-		if in.Home == "" && HomeRelative(in.DataDir) {
-			return "", "", false, errNoHome
-		}
-		dataDir = absAgainst(expandHome(in.DataDir, in.Home), in.Cwd)
+		// Relative to the working directory (FR-002); "~" is not expanded,
+		// as the core does not expand it either.
+		dataDir = absAgainst(in.DataDir, in.Cwd)
 		if !filepath.IsAbs(dataDir) {
 			return "", "", false, errNoCwd
 		}
@@ -278,10 +274,7 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 		}
 		// Not cleaned: the OS resolves ".." after symlinks, as serve's own
 		// read of the path does.
-		if in.Home == "" && HomeRelative(in.ConfigPath) {
-			return "", "", false, errNoHome
-		}
-		p := rawAgainst(expandHome(in.ConfigPath, in.Home), in.Cwd)
+		p := rawAgainst(in.ConfigPath, in.Cwd) // "~" is not expanded, as in the core
 		if !filepath.IsAbs(p) {
 			return "", "", false, errNoCwd
 		}
@@ -381,17 +374,6 @@ func hasPrefixFold(s, prefix string) bool {
 // on Windows only, "~\…" (a backslash is a file-name character on Unix).
 func HomeRelative(p string) bool {
 	return p == "~" || strings.HasPrefix(p, "~/") || (filepath.Separator == '\\' && strings.HasPrefix(p, `~\`))
-}
-
-func expandHome(p, home string) string {
-	if p == "~" {
-		return home
-	}
-	if HomeRelative(p) {
-		// Not cleaned: ".." is resolved by the OS after symlinks.
-		return TrimSeparators(home) + string(filepath.Separator) + p[2:]
-	}
-	return p
 }
 
 // TrimSeparators removes trailing path separators of this platform only: a

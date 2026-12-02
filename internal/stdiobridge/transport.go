@@ -570,8 +570,20 @@ func readRefusalBody(resp *http.Response) ([]byte, bool) {
 			}
 		}
 	}()
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	cut := false
 	select {
 	case <-done:
+	case <-timer.C:
+		// A read that finished meanwhile is judged by when it finished.
+		select {
+		case <-done:
+		default:
+			cut = true
+		}
+	}
+	if !cut {
 		mu.Lock()
 		late := finishedAt.After(deadline)
 		mu.Unlock()
@@ -582,7 +594,7 @@ func readRefusalBody(resp *http.Response) ([]byte, bool) {
 			defer mu.Unlock()
 			return append([]byte(nil), buf...), false
 		}
-	case <-time.After(time.Until(deadline)):
+	} else {
 		// Cut at the deadline: the part read so far is the text, the
 		// status alone classifies the answer. The reader is not waited for.
 		// Bytes the reader appends from now on are not used.

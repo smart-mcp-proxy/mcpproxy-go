@@ -363,8 +363,24 @@ func (b *Bridge) stopping() bool {
 	case <-b.stopSend:
 		return true
 	default:
-		// A recorded fatal cause stops new sends too, before Run sees it.
-		return b.inputEnded.Load() || b.signalled() || b.terminated.Load()
+		// A recorded fatal cause stops new sends too, before Run sees it;
+		// so does a failed stdout or an exhausted error reserve.
+		return b.inputEnded.Load() || b.signalled() || b.terminated.Load() || b.stdoutDown()
+	}
+}
+
+// stdoutDown reports that stdout failed or the error reserve ran out.
+func (b *Bridge) stdoutDown() bool {
+	if b.w == nil {
+		return false
+	}
+	select {
+	case <-b.w.failed:
+		return true
+	case <-b.w.exhausted:
+		return true
+	default:
+		return false
 	}
 }
 

@@ -22,7 +22,6 @@ func TestStdioConfigDataDirTildeBackslashRelativeOnUnix(t *testing.T) {
 	assert.Contains(t, err.Error(), "absolute path")
 	assert.False(t, HomeRelative(`~\work`))
 	assert.True(t, HomeRelative("~/work"))
-	assert.Equal(t, `~\work`, expandHome(`~\work`, in.Home))
 }
 
 // Without a working directory a relative data dir cannot be resolved: it is
@@ -39,7 +38,6 @@ func TestStdioRelativeDataDirWithoutCwd(t *testing.T) {
 func TestStdioRelativeHomeRefused(t *testing.T) {
 	in := input(t, nil)
 	in.Home = "relative"
-	in.DataDir = "~/state"
 	_, err := Resolve(in)
 	require.Error(t, err)
 }

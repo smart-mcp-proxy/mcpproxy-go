@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -324,15 +325,25 @@ func TestConfigFlagPathNotLexicallyCleaned(t *testing.T) {
 	}
 	assert.Equal(t, "/cwd/link/../mcp_config.json", rawAgainst("link/../mcp_config.json", "/cwd"))
 	assert.Equal(t, "/tmp/link/../mcp_config.json", rawAgainst("/tmp/link/../mcp_config.json", "/cwd"))
-	assert.Equal(t, "/home/u/link/../k", expandHome("~/link/../k", "/home/u"))
 }
 
-func TestStdioDataDirTildeWithoutHomeRefused(t *testing.T) {
+// "~" in --data-dir is not expanded, as in the core: the path is relative
+// to the working directory (FR-002).
+func TestStdioDataDirTildeIsRelative(t *testing.T) {
 	in := input(t, nil)
-	in.Home = ""
 	in.DataDir, in.DataDirFlag = "~/proxy", true
-	_, err := Resolve(in)
-	assert.ErrorIs(t, err, errNoHome)
+	tg, err := Resolve(in)
+	require.NoError(t, err)
+	cwd, err := filepath.EvalSymlinks(in.Cwd)
+	require.NoError(t, err)
+	want := filepath.Join(cwd, "~", "proxy")
+	var found bool
+	for _, c := range tg.Candidates {
+		if strings.Contains(c.IPC, want) {
+			found = true
+		}
+	}
+	assert.True(t, found, "candidates %+v want under %s", tg.Candidates, want)
 }
 
 func TestStdioDanglingConfigSymlinkRefused(t *testing.T) {
