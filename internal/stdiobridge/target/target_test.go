@@ -347,3 +347,15 @@ func TestStdioDanglingConfigSymlinkRefused(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "symlink to a missing file")
 }
+
+func TestStdioDanglingDefaultConfigSymlinkRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	in := input(t, nil)
+	dir := filepath.Join(in.Home, ".mcpproxy")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "missing.json"), filepath.Join(dir, "mcp_config.json")))
+	_, err := Resolve(in)
+	require.Error(t, err)
+}

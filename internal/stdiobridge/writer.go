@@ -81,7 +81,7 @@ func (w *writer) enqueue(f outFrame, stop <-chan struct{}) bool {
 		return false
 	default:
 	}
-	for !w.closed && w.queued > 0 && w.queued+len(f.data) > stdoutQueueLimit {
+	for !w.closed && w.queued > 0 && w.queued+cap(f.data) > stdoutQueueLimit {
 		// Wake up periodically to observe stop.
 		waitCond(w.cond, stop)
 		select {
@@ -120,7 +120,7 @@ func (w *writer) push(f outFrame) {
 	}
 	w.queue = append(w.queue, f)
 	if !f.reserve {
-		w.queued += len(f.data)
+		w.queued += cap(f.data) // the retained buffer, not only its length (FR-007)
 	}
 	w.cond.Broadcast()
 }
@@ -153,7 +153,7 @@ func (w *writer) run() {
 		if f.reserve {
 			w.reserveUsed -= len(f.data)
 		} else {
-			w.queued -= len(f.data)
+			w.queued -= cap(f.data)
 		}
 		w.cond.Broadcast()
 		w.mu.Unlock()

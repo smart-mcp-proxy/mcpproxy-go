@@ -219,10 +219,9 @@ var stdioRawArgs = func() []string { return rootArgs(nil) }
 func stdioEarlySink(cmd *cobra.Command, extra ...string) *stdioSink {
 	creds := append([]string(nil), extra...)
 	args := stdioRawArgs()
+	// Every argument is scanned, also after a "--" (which may itself have
+	// been taken as a flag's value): over-withholding is harmless.
 	for i, a := range args {
-		if a == "--" {
-			break
-		}
 		switch {
 		case strings.HasPrefix(a, "--key="):
 			creds = append(creds, strings.TrimPrefix(a, "--key="))
@@ -343,9 +342,12 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	}
 	in.PackagedService = !exclusive && (systemMode || packagedPaths.detected())
 	tg, stopped, err := beforeStop(ctx, func() (*target.Target, error) {
-		// The home and working directory lookups may block too.
-		in.Home, _ = os.UserHomeDir()
-		in.Cwd, _ = os.Getwd()
+		// The home and working directory lookups may block too; an
+		// exclusive target needs neither.
+		if !exclusive {
+			in.Home, _ = os.UserHomeDir()
+			in.Cwd, _ = os.Getwd()
+		}
 		return target.Resolve(in)
 	})
 	if stopped {

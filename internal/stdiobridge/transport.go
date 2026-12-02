@@ -332,6 +332,10 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 		// final one; its bytes count against the header bound, which also
 		// bounds how many there can be.
 		if r.StatusCode >= 100 && r.StatusCode < 200 && r.StatusCode != http.StatusSwitchingProtocols {
+			// An informational answer carries no framing headers.
+			if r.Header.Get("Content-Length") != "" || len(r.TransferEncoding) > 0 || r.Header.Get("Transfer-Encoding") != "" {
+				return fmt.Errorf("malformed /ready answer")
+			}
 			continue
 		}
 		resp = r
@@ -479,6 +483,12 @@ func sessionHeadersBounded(h http.Header) bool {
 // false when the body was cut (deadline or bound): its text may still be
 // shown, but it is never taken as a JSON-RPC answer.
 func readRefusalBody(resp *http.Response) ([]byte, bool) {
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		// A 101 has no HTTP body: what follows is another protocol and is
+		// never relayed as a refusal.
+		_ = resp.Body.Close()
+		return nil, false
+	}
 	var eof bool
 	var mu sync.Mutex
 	var buf []byte

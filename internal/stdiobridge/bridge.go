@@ -1529,6 +1529,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	defer cancel()
 	var tmu sync.Mutex
 	timer := time.AfterFunc(attempt, cancel)
+	hsDeadline := time.Now().Add(attempt + b.o.HandshakeTimeout) // refined once written
 	stopTimer := func() {
 		tmu.Lock()
 		timer.Stop()
@@ -1540,6 +1541,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 			tmu.Lock()
 			if timer.Stop() {
 				timer = time.AfterFunc(b.o.HandshakeTimeout, cancel)
+				hsDeadline = time.Now().Add(b.o.HandshakeTimeout)
 			}
 			tmu.Unlock()
 		},
@@ -1556,7 +1558,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		if !ex.possiblyWritten() {
 			return false
 		}
-		b.failInitialize(p, codeInternal, msgUncertain, nil)
+		b.failInitializeUnlessStopping(p, msgUncertain, nil)
 		return true
 	}
 	defer func() { cancel(); _ = resp.Body.Close() }() // cancel first: it unblocks a read in progress
@@ -1606,13 +1608,16 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		res = exchangeResult{kind: resUncertain}
 	}
 	if res.kind != resRelay {
-		b.failInitialize(p, codeInternal, msgUncertain, uncertainData(res))
+		b.failInitializeUnlessStopping(p, msgUncertain, uncertainData(res))
 		return true
 	}
 	if res.resp.errorObj != nil {
 		b.finish(p)
-		qctx, qcancel := context.WithTimeout(b.reqCtx, b.o.HandshakeTimeout)
-		b.relayResponseUntil(p, res.resp, qctx.Done()) // bounded like the result
+		tmu.Lock()
+		dl := hsDeadline
+		tmu.Unlock()
+		qctx, qcancel := context.WithDeadline(b.reqCtx, dl)
+		b.relayResponseUntil(p, res.resp, qctx.Done()) // within the handshake's remaining budget
 		qcancel()
 		b.terminate(&ExitError{Code: 1, Line: msgInitRefusedLine})
 		return true
@@ -1638,7 +1643,10 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	// The initialize answer is queued before the phase changes, so nothing
 	// that notifications/initialized unblocks can reach stdout before it.
 	// Its wait for stdout room is bounded by the handshake timeout too.
-	qctx, qcancel := context.WithTimeout(b.reqCtx, b.o.HandshakeTimeout)
+	tmu.Lock()
+	dl := hsDeadline
+	tmu.Unlock()
+	qctx, qcancel := context.WithDeadline(b.reqCtx, dl) // the handshake's remaining budget
 	queued := b.relayResponseUntil(p, res.resp, qctx.Done())
 	qcancel()
 	if !queued {
@@ -1653,6 +1661,19 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		go b.completeHandshake(initializedIn)
 	}
 	return true
+}
+
+// failInitializeUnlessStopping answers an initialize whose outcome is
+// unknown; when shutdown caused it (the grace period cancelled the POST),
+// the bridge's clean exit is kept (FR-015).
+func (b *Bridge) failInitializeUnlessStopping(p *pending, msg string, data any) {
+	if b.stopping() {
+		if b.finish(p) {
+			b.emitError(p.msg, codeInternal, msg, data)
+		}
+		return
+	}
+	b.failInitialize(p, codeInternal, msg, data)
 }
 
 // failInitialize answers the client's initialize with an error and ends the
@@ -1743,8 +1764,8 @@ func (b *Bridge) completeHandshake(m *message) {
 	b.mu.Unlock()
 
 	res := b.timedExchange(gen, m.raw, b.o.HandshakeTimeout)
-	if res.gone {
-		b.sessionLost(true)
+	if res.gone || res.endsGen {
+		b.sessionLost(res.gone)
 		return
 	}
 	if res.kind != resAccepted && b.stopping() {
@@ -1840,7 +1861,8 @@ func (b *Bridge) getStream(gen uint64, opened func(), startupDeadline time.Time)
 		if left := time.Until(startupDeadline); !barrierOpen && !startupDeadline.IsZero() && left > 0 {
 			wait = min(wait, left) // past the deadline a retry gets the full timeout
 		}
-		headerTimer := time.AfterFunc(wait, cancel)
+		var timedOut atomic.Bool
+		headerTimer := time.AfterFunc(wait, func() { timedOut.Store(true); cancel() })
 		req, err := t.newRequest(withExchange(ctx, ex), http.MethodGet, nil, sh, b.userAgent)
 		if err != nil {
 			headerTimer.Stop()
@@ -1854,7 +1876,11 @@ func (b *Bridge) getStream(gen uint64, opened func(), startupDeadline time.Time)
 			if b.stopping() {
 				return
 			}
-			if !ex.possiblyWritten() {
+			if timedOut.Load() && !errors.Is(err, errInstanceChanged) {
+				// Our own header deadline (also the startup barrier's): a
+				// dropped stream, retried with backoff (FR-009a).
+				openBarrier()
+			} else if !ex.possiblyWritten() {
 				// Dial failure: the core went away (or a new run answered).
 				b.sessionLost(errors.Is(err, errInstanceChanged))
 				return

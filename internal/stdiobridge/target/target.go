@@ -293,6 +293,11 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 func ReadBounded(path string, limit int) (data []byte, found bool, err error) {
 	f, err := openNoBlock(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		if _, lerr := os.Lstat(path); lerr == nil {
+			// A dangling symlink is a file that cannot be read, not an
+			// absent one (e.g. a config on an unmounted volume).
+			return nil, true, errorf("it is a symlink to a missing file")
+		}
 		return nil, false, nil
 	}
 	if err != nil {
