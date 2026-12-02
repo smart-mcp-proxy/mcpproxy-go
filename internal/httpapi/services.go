@@ -11,6 +11,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/services"
 )
@@ -63,6 +64,23 @@ func (s *Server) servicesAPI(w http.ResponseWriter, r *http.Request) ServicesAPI
 	return s.servicesService
 }
 
+// redactService masks credentials in a service's env and args, as server views
+// do (#1148), unless the operator set reveal_secret_headers.
+func (s *Server) redactService(ctx context.Context, v *runtime.ServiceView) *runtime.ServiceView {
+	if v == nil || s.revealSecrets(ctx) {
+		return v
+	}
+	out := *v
+	if len(v.Env) > 0 {
+		out.Env = make(map[string]string, len(v.Env))
+		for k, val := range v.Env {
+			out.Env[k] = oauth.LiveRedaction.EnvValue(k, val)
+		}
+	}
+	out.Args = oauth.LiveRedaction.Argv(v.Args)
+	return &out
+}
+
 func (s *Server) writeServicesError(w http.ResponseWriter, r *http.Request, err error) {
 	var notFound *runtime.ServiceNotFoundError
 	var exists *runtime.ServiceExistsError
@@ -95,7 +113,11 @@ func (s *Server) handleListServices(w http.ResponseWriter, r *http.Request) {
 	if api == nil {
 		return
 	}
-	s.writeSuccess(w, ServiceListData{Services: api.List()})
+	list := api.List()
+	for i := range list {
+		list[i] = *s.redactService(r.Context(), &list[i])
+	}
+	s.writeSuccess(w, ServiceListData{Services: list})
 }
 
 // handleGetService godoc
@@ -120,7 +142,7 @@ func (s *Server) handleGetService(w http.ResponseWriter, r *http.Request) {
 		s.writeServicesError(w, r, err)
 		return
 	}
-	s.writeSuccess(w, v)
+	s.writeSuccess(w, s.redactService(r.Context(), v))
 }
 
 // handleCreateService godoc
@@ -147,12 +169,16 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
+	if err := oauth.CheckArgvMaskEcho("args", svc.Args, nil); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	v, err := api.Create(r.Context(), actorFromRequest(r), svc)
 	if err != nil {
 		s.writeServicesError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusCreated, contracts.NewSuccessResponse(v))
+	s.writeJSON(w, http.StatusCreated, contracts.NewSuccessResponse(s.redactService(r.Context(), v)))
 }
 
 // handleUpdateService godoc
@@ -184,12 +210,24 @@ func (s *Server) handleUpdateService(w http.ResponseWriter, r *http.Request) {
 	if svc.Name == "" {
 		svc.Name = name
 	}
+	// The body is usually a masked view sent back whole: a masked env value
+	// keeps the stored one, a masked argument is refused (no key to bind it to).
+	stored, err := api.Get(name)
+	if err != nil {
+		s.writeServicesError(w, r, err)
+		return
+	}
+	svc.Env = oauth.UnmaskEnvValues(oauth.UnmaskLiveEnvValues(svc.Env, stored.Env), stored.Env)
+	if err := oauth.CheckArgvMaskEcho("args", svc.Args, stored.Args); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	v, err := api.Update(r.Context(), actorFromRequest(r), name, svc)
 	if err != nil {
 		s.writeServicesError(w, r, err)
 		return
 	}
-	s.writeSuccess(w, v)
+	s.writeSuccess(w, s.redactService(r.Context(), v))
 }
 
 // handleDeleteService godoc

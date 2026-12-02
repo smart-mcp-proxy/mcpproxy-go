@@ -73,7 +73,10 @@ type Supervisor struct {
 	cfg     *config.Config
 	runners map[string]*runner
 	logs    map[string]*ring
-	closed  bool
+	// stopping holds, by name, the done channel of a runner Apply removed while
+	// its process may still be stopping, so a new runner for the name waits.
+	stopping map[string]chan struct{}
+	closed   bool
 	// wg counts the runner goroutines, removed ones still stopping included.
 	wg sync.WaitGroup
 	// restartBackoff is the first wait after an exit; it doubles up to maxBackoff.
@@ -93,6 +96,7 @@ func New(opts Options) *Supervisor {
 		opts:           opts,
 		log:            log.Named("services"),
 		runners:        map[string]*runner{},
+		stopping:       map[string]chan struct{}{},
 		logs:           map[string]*ring{},
 		restartBackoff: time.Second,
 		maxBackoff:     time.Minute,
@@ -138,6 +142,8 @@ func (s *Supervisor) Apply(cfg *config.Config) {
 		if !keep[name] {
 			r.cancel()
 			delete(s.runners, name)
+			s.stopping[name] = r.done
+			s.wg.Add(1)
 			go s.notifyAfterStop(r)
 		}
 	}
@@ -150,8 +156,12 @@ func (s *Supervisor) Apply(cfg *config.Config) {
 
 // notifyAfterStop reports the stop of a removed runner once its process is down.
 func (s *Supervisor) notifyAfterStop(r *runner) {
+	defer s.wg.Done()
 	<-r.done
 	s.mu.Lock()
+	if s.stopping[r.spec.Name] == r.done {
+		delete(s.stopping, r.spec.Name)
+	}
 	from := r.status.State
 	to := s.idleStateLocked(r.spec.Name)
 	s.mu.Unlock()
@@ -159,8 +169,9 @@ func (s *Supervisor) notifyAfterStop(r *runner) {
 }
 
 // Wanted reports whether svc should run under cfg: it is enabled and, when it
-// names servers in used_by, at least one of them is enabled and not
-// quarantined.
+// names servers in used_by, at least one of them is enabled. A quarantined
+// server counts: its tools are inspected for review through a connection that
+// needs the service too.
 func Wanted(cfg *config.Config, svc *config.ServiceConfig) bool {
 	if !svc.IsEnabled() {
 		return false
@@ -169,7 +180,7 @@ func Wanted(cfg *config.Config, svc *config.ServiceConfig) bool {
 		return true
 	}
 	for _, sc := range cfg.Servers {
-		if sc != nil && sc.Enabled && !sc.Quarantined && slices.Contains(svc.UsedBy, sc.Name) {
+		if sc != nil && sc.Enabled && slices.Contains(svc.UsedBy, sc.Name) {
 			return true
 		}
 	}
@@ -196,7 +207,7 @@ func (s *Supervisor) startLocked(svc config.ServiceConfig, prev *runner) {
 		restart: make(chan struct{}, 1),
 		status:  Status{Name: svc.Name, State: StateIdle},
 	}
-	var prevDone chan struct{}
+	prevDone := s.stopping[svc.Name] // a runner Apply removed, maybe still stopping
 	prevState := StateIdle
 	if prev != nil {
 		prev.cancel()
@@ -212,8 +223,10 @@ func (s *Supervisor) startLocked(svc config.ServiceConfig, prev *runner) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		if prevDone != nil {
+		if prev != nil {
 			s.notify(svc, prevState, StateStarting)
+		}
+		if prevDone != nil {
 			<-prevDone
 		}
 		s.run(ctx, r)

@@ -525,6 +525,12 @@ See [Skills over MCP](/features/skills).
 
 See [Upstream requests to the client](/features/client-requests).
 
+### Services (`services`) {#services}
+
+Helper processes MCPProxy keeps running for the servers that need them, such as a SearXNG container or a `kubectl port-forward`. Each entry takes `name`, `command`, `args`, `env`, `working_dir`, `ready_url` (`http(s)://` or `tcp://`), `used_by` (server names) and `enabled`. Hot-reloaded.
+
+See [Services](/features/services).
+
 ### MCP Servers
 
 See [Upstream Servers](/configuration/upstream-servers) for detailed server configuration.

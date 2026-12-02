@@ -149,8 +149,6 @@ var probeClient = &http.Client{
 	Timeout: 2 * time.Second,
 	Transport: &http.Transport{
 		Proxy: nil, // a local service is never reached through a proxy
-		// Only whether something answers matters, nothing is trusted from it.
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // readiness probe, no data used
 	},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
@@ -198,7 +196,10 @@ func probe(ctx context.Context, u *url.URL) bool {
 	}
 	resp, err := probeClient.Do(req)
 	if err != nil {
-		return false
+		// A certificate we can't verify (a self-signed local service) still
+		// means the service answered, and nothing is read from it.
+		var certErr *tls.CertificateVerificationError
+		return errors.As(err, &certErr)
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode < http.StatusInternalServerError

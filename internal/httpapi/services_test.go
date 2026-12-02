@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -100,4 +101,70 @@ func TestServicesREST_StatusCodes(t *testing.T) {
 		rec := do(token, method, "/api/v1/services", `{"name":"d","command":"x"}`)
 		require.Equal(t, http.StatusForbidden, rec.Code, "%s by an agent token: %s", method, rec.Body.String())
 	}
+}
+
+// secretServices holds one service whose env and args carry a credential.
+type secretServices struct {
+	fakeServices
+	updated config.ServiceConfig
+}
+
+const serviceSecret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+
+func (f *secretServices) Get(name string) (*runtime.ServiceView, error) {
+	return &runtime.ServiceView{ServiceConfig: config.ServiceConfig{
+		Name: name, Command: "x",
+		Args: []string{"--token", serviceSecret},
+		Env:  map[string]string{"GITHUB_TOKEN": serviceSecret, "PLAIN": "1"},
+	}}, nil
+}
+func (f *secretServices) List() []runtime.ServiceView {
+	v, _ := f.Get("a")
+	return []runtime.ServiceView{*v}
+}
+func (f *secretServices) Update(_ context.Context, _ runtime.Actor, name string, svc config.ServiceConfig) (*runtime.ServiceView, error) {
+	f.updated = svc
+	return f.Get(name)
+}
+
+func TestServicesREST_MasksCredentials(t *testing.T) {
+	ctrl := &scopeController{cfg: profilesFixtureConfig(), servers: scopeFixtureServers(), withManagement: true}
+	srv, _ := scopedAgentServer(t, ctrl, []string{"alpha"})
+	fake := &secretServices{}
+	srv.SetServicesService(fake)
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewReader([]byte(body)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-API-Key", scopeAdminAPIKey)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, path := range []string{"/api/v1/services", "/api/v1/services/a"} {
+		rec := do(http.MethodGet, path, "")
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.NotContains(t, rec.Body.String(), serviceSecret, path)
+		assert.Contains(t, rec.Body.String(), `"PLAIN":"1"`, path)
+	}
+
+	// The masked view sent back whole keeps the stored env value...
+	var got struct {
+		Data runtime.ServiceView `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(do(http.MethodGet, "/api/v1/services/a", "").Body.Bytes(), &got))
+	got.Data.Args = []string{"--token", "new-value"}
+	body, err := json.Marshal(got.Data.ServiceConfig)
+	require.NoError(t, err)
+	rec := do(http.MethodPut, "/api/v1/services/a", string(body))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, serviceSecret, fake.updated.Env["GITHUB_TOKEN"])
+	assert.Equal(t, []string{"--token", "new-value"}, fake.updated.Args)
+
+	// ...and a masked argument is refused rather than written.
+	require.NoError(t, json.Unmarshal(do(http.MethodGet, "/api/v1/services/a", "").Body.Bytes(), &got))
+	body, err = json.Marshal(got.Data.ServiceConfig)
+	require.NoError(t, err)
+	rec = do(http.MethodPut, "/api/v1/services/a", string(body))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 }

@@ -14,7 +14,7 @@ Some MCP servers only work while something else is running. `mcp-searxng` needs 
 A server listed in a service's `used_by` waits for the service: it does not connect until the service is ready, it shows **Waiting for service &lt;name&gt;** meanwhile, and it disconnects when the service stops. Once the service is ready again the server reconnects on its own.
 
 :::tip When the process is the MCP server itself
-If the command you want to run *is* the MCP endpoint (an HTTP MCP server, or a port-forward straight to one), you don't need a service: give the server a `command` and an HTTP `url`, and MCPProxy launches it for you. See [Locally-launched HTTP / SSE servers](../configuration.md#locally-launched-http--sse-servers). Services are for what a server talks to, not for the server.
+If the command you want to run *is* the MCP endpoint (an HTTP MCP server, or a port-forward straight to one), you don't need a service: give the server a `command` and an HTTP `url`, and MCPProxy launches it for you. Services are for what a server talks to, not for the server.
 :::
 
 ## Example: SearXNG for mcp-searxng
@@ -87,7 +87,7 @@ When `kubectl` exits, for example after it loses the pod, MCPProxy starts it aga
 
 ## When a service runs
 
-- With `used_by` set, the service runs while at least one of those servers is enabled and not quarantined. When the last one is disabled, the service stops.
+- With `used_by` set, the service runs while at least one of those servers is enabled. A quarantined server counts, so its tools can be inspected for review. When the last one is disabled, the service stops.
 - With no `used_by`, it runs whenever it is enabled.
 - A service that exits is restarted after 1 second, then 2, 4 and so on up to a minute. The wait goes back to 1 second once it has stayed up for a minute.
 - A service that takes more than a minute to become ready is reported as a problem on the servers that wait for it, with how long it has been waiting. It keeps trying: a first image pull can take that long. A wrong `ready_url` is the usual cause.
@@ -107,6 +107,8 @@ For `docker run` and `podman run`, MCPProxy also adds `--cidfile` and stops the 
 ## REST API
 
 All routes are administrator-only: services run commands on this machine. Agent tokens get `403`.
+
+Credentials in `env` and `args` are masked in every answer, as they are for servers, unless `reveal_secret_headers` is on. A `PUT` that sends a masked `env` value back keeps the stored one; a masked argument is refused, so send the real value.
 
 | Method and path | Does |
 |---|---|

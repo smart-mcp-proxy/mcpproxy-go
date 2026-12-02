@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -228,7 +231,9 @@ func TestWanted(t *testing.T) {
 		{config.ServiceConfig{Name: "free"}, true},
 		{config.ServiceConfig{Name: "off", Enabled: &off}, false},
 		{config.ServiceConfig{Name: "used", UsedBy: []string{"disabled", "on"}}, true},
-		{config.ServiceConfig{Name: "unused", UsedBy: []string{"disabled", "quarantined", "missing"}}, false},
+		{config.ServiceConfig{Name: "unused", UsedBy: []string{"disabled", "missing"}}, false},
+		// A quarantined server is inspected for review through the service.
+		{config.ServiceConfig{Name: "quarantined", UsedBy: []string{"quarantined"}}, true},
 		{config.ServiceConfig{Name: "used-off", UsedBy: []string{"on"}, Enabled: &off}, false},
 	}
 	for _, c := range cases {
@@ -333,5 +338,43 @@ func TestDeletedServiceLosesItsOutput(t *testing.T) {
 	s.Apply(&config.Config{Services: []config.ServiceConfig{svc}})
 	if got, _ := s.Logs("gone", 0); len(got) != 0 {
 		t.Fatalf("a re-added service shows the old output: %q", got)
+	}
+}
+
+func TestReEnabledServiceWaitsForTheStoppingOne(t *testing.T) {
+	addr := freeAddr(t)
+	s := New(Options{})
+	t.Cleanup(func() { s.Close(context.Background()) })
+	svc := helperService(t, "backend", "listen", addr)
+
+	// A runner Apply removed whose process is still stopping (a disable just
+	// before this re-enable).
+	stopping := make(chan struct{})
+	s.mu.Lock()
+	s.stopping["backend"] = stopping
+	s.mu.Unlock()
+
+	s.Apply(&config.Config{Services: []config.ServiceConfig{svc}})
+	time.Sleep(500 * time.Millisecond)
+	if st, _ := s.Status("backend"); st.PID != 0 {
+		t.Fatalf("the new process started (pid %d) while the old one was still stopping", st.PID)
+	}
+	close(stopping)
+	waitState(t, s, "backend", StateRunning)
+}
+
+func TestProbeCountsAnUnverifiedCertificateAsAnAnswer(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	t.Cleanup(srv.Close)
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !probe(context.Background(), u) {
+		t.Fatal("a self-signed https service did not count as ready")
+	}
+	srv.Close()
+	if probe(context.Background(), u) {
+		t.Fatal("a closed port counted as ready")
 	}
 }
