@@ -1687,6 +1687,11 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		}
 	}
 	stopTimer()
+	if res.kind == resRelay && ctx.Err() != nil {
+		// The handshake deadline (or shutdown) ended the exchange; a result
+		// the stream reader had already buffered is not accepted after it.
+		res = exchangeResult{kind: resUncertain, status: status}
+	}
 	if res.kind == resRelay && b.currentGen() != gen {
 		res = exchangeResult{kind: resUncertain}
 	}
@@ -1732,6 +1737,9 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	// takes it (FR-009a); a stalled stdout is the watchdog's to end.
 	queued := b.relayResponseUntil(p, res.resp, b.reqCtx.Done())
 	if !queued {
+		if b.stopping() {
+			return true // the shutdown grace period ended the wait: not a stdout failure
+		}
 		b.terminate(&ExitError{Code: 1, Line: msgStdoutFailedLine})
 		return true
 	}

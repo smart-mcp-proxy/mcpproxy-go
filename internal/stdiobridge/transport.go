@@ -337,8 +337,10 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 			return fmt.Errorf("malformed /ready answer")
 		}
 		if r.StatusCode >= 100 && r.StatusCode < 200 && r.StatusCode != http.StatusSwitchingProtocols {
-			// An informational answer carries no framing headers.
-			if r.Header.Get("Content-Length") != "" || len(r.TransferEncoding) > 0 || r.Header.Get("Transfer-Encoding") != "" {
+			// An informational answer carries no framing headers, and its
+			// session headers obey the same limits (FR-014).
+			if r.Header.Get("Content-Length") != "" || len(r.TransferEncoding) > 0 || r.Header.Get("Transfer-Encoding") != "" ||
+				!sessionHeadersBounded(r.Header) {
 				return fmt.Errorf("malformed /ready answer")
 			}
 			continue
