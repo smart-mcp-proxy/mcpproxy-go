@@ -45,7 +45,8 @@ import (
 // static headers and OAuth bearer of the transport it belongs to. A refusal ends
 // it after one request; a transient failure backs off exponentially to a cap.
 // An OAuth upstream's 401 waits for a refreshed bearer instead (the refused one
-// is never resent), up to maxListenRejectedCredentials refused bearers.
+// is resent only after defaultListenSameAuthRetry), up to
+// maxListenRejectedCredentials refusals in a row.
 // It never touches the mcp-go transport's state: a 404 here does not clear the
 // session id the POSTs use.
 
@@ -150,11 +151,21 @@ type ListenStream struct {
 	// answered 401, never sent again; rejections counts the distinct
 	// bearers refused in a row (Spec 139 PR-2, review round 20).
 	rejectedAuth [sha256.Size]byte
+	rejectedAt   time.Time
 	rejections   int
+	// sameAuthRetry is how long a refused bearer waits before it is sent
+	// once more (a gateway's brief 401; a token with no expiry never
+	// refreshes). A changed bearer is sent at once.
+	sameAuthRetry time.Duration
 }
 
+// defaultListenSameAuthRetry is how long a refused OAuth bearer waits before
+// the GET is tried with it again.
+const defaultListenSameAuthRetry = 5 * time.Minute
+
 // maxListenRejectedCredentials bounds how many distinct OAuth bearers in a
-// row may be refused with 401 before the GET is taken as unsupported.
+// row (a bearer re-sent after defaultListenSameAuthRetry counts again) may be
+// refused with 401 before the GET is taken as unsupported.
 const maxListenRejectedCredentials = 5
 
 // listenHTTPClient is the client of the GET stream. It has no total timeout,
@@ -227,6 +238,7 @@ func (cfg *HTTPTransportConfig) NewListenStream(sh *mcptransport.StreamableHTTP,
 		minBackoff:      orDefault(opts.MinBackoff, defaultListenMinBackoff),
 		maxBackoff:      orDefault(opts.MaxBackoff, defaultListenMaxBackoff),
 		healthyAfter:    orDefault(opts.HealthyAfter, defaultListenHealthyAfter),
+		sameAuthRetry:   defaultListenSameAuthRetry,
 	}
 	if ls.maxBackoff < ls.minBackoff {
 		ls.maxBackoff = ls.minBackoff
@@ -327,7 +339,7 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 	var authDigest [sha256.Size]byte
 	if s.authorization != nil {
 		authDigest = sha256.Sum256([]byte(req.Header.Get("Authorization")))
-		if s.rejections > 0 && authDigest == s.rejectedAuth {
+		if s.rejections > 0 && authDigest == s.rejectedAuth && time.Since(s.rejectedAt) < s.sameAuthRetry {
 			return attemptTransient, ListenEnd{}, 0
 		}
 	}
@@ -354,6 +366,7 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 		}
 	case code == http.StatusUnauthorized && s.authorization != nil:
 		s.rejectedAuth = authDigest
+		s.rejectedAt = time.Now()
 		s.rejections++
 		if s.rejections >= maxListenRejectedCredentials {
 			return attemptFinal, ListenEnd{Reason: ListenUnsupported, Status: code,

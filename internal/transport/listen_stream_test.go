@@ -369,7 +369,8 @@ func TestListenStream_OAuthTransportSendsBearer(t *testing.T) {
 
 // Spec 139 PR-2 (review round 20): an OAuth upstream's 401 on the GET is not
 // final while the credential can still change. The rejected credential is
-// never sent again; the stream re-opens once the bearer refreshes.
+// not sent again before sameAuthRetry; the stream re-opens once the bearer
+// refreshes.
 func TestListenStream_OAuth401RetriesAfterTheCredentialChanges(t *testing.T) {
 	var oldGets, newGets atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -446,4 +447,46 @@ func TestListenStream_OAuth401BoundedAcrossCredentials(t *testing.T) {
 	assert.Equal(t, ListenUnsupported, end.Reason)
 	assert.Equal(t, http.StatusUnauthorized, end.Status)
 	assert.Equal(t, int32(maxListenRejectedCredentials), gets.Load())
+}
+
+// A brief 401 (a gateway hiccup) with a bearer that never refreshes: the same
+// bearer is sent once more after sameAuthRetry and the stream re-opens.
+func TestListenStream_OAuth401RetriesTheSameBearerSlowly(t *testing.T) {
+	var gets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if gets.Add(1) == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		openSSE(w)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	opened := make(chan struct{}, 4)
+	opts := fastListenOptions(nil)
+	opts.OnOpen = func() { opened <- struct{}{} }
+	cfg := &HTTPTransportConfig{URL: srv.URL}
+	ls := cfg.NewListenStream(sessionTransport(t, srv.URL, "s"), opts)
+	ls.authorization = func(context.Context) (string, error) { return "Bearer same", nil }
+	ls.sameAuthRetry = 400 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan ListenEnd, 1)
+	go func() { done <- ls.Run(ctx) }()
+
+	time.Sleep(250 * time.Millisecond)
+	assert.Equal(t, int32(1), gets.Load(), "the refused bearer waits sameAuthRetry")
+	select {
+	case <-opened:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream did not re-open with the unchanged bearer")
+	}
+	assert.Equal(t, int32(2), gets.Load())
+	cancel()
+	assert.Equal(t, ListenStopped, (<-done).Reason)
 }
