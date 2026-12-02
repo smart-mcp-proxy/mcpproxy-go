@@ -22,10 +22,7 @@ type outFrame struct {
 	gen uint64
 	// live, when set, is checked right before the frame is started; a frame
 	// whose check fails is dropped (e.g. a retired server-request mapping).
-	live func() bool
-	// alt, when set, is written instead of data when the live check fails
-	// (a small synthesised error, outside the queue accounting).
-	alt     []byte
+	live    func() bool
 	reserve bool
 }
 
@@ -147,11 +144,8 @@ func (w *writer) run() {
 
 		skip := (f.gen != 0 && w.currentGen != nil && f.gen != w.currentGen()) || (f.live != nil && !f.live())
 		var err error
-		switch {
-		case !skip:
+		if !skip {
 			err = w.write(f.data)
-		case f.alt != nil:
-			err = w.write(f.alt)
 		}
 
 		w.mu.Lock()

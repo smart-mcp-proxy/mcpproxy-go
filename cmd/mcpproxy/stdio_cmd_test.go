@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -532,5 +533,29 @@ func TestStdioSinkCredentialWithNewline(t *testing.T) {
 		s.Line(tc.b)
 		s.Close(time.Second)
 		assert.NotContains(t, buf.String(), tc.cred)
+	}
+}
+
+// Terminal controls in a diagnostic are escaped on stderr (FR-005).
+func TestStdioSinkEscapesControls(t *testing.T) {
+	var buf bytes.Buffer
+	s := &stdioSink{out: &buf, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	go s.run()
+	s.Line("before \x1b[2J after\r\x00")
+	s.Close(time.Second)
+	assert.NotContains(t, buf.String(), "\x1b")
+	assert.NotContains(t, buf.String(), "\r")
+	assert.Contains(t, buf.String(), `before \u001b[2J after`)
+}
+
+// A startup step that finishes after the first signal cancelled startup
+// is reported as stopped, whatever it returned.
+func TestBeforeStopPrefersCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 200; i++ {
+		_, stopped, err := beforeStop(ctx, func() (int, error) { return 0, errors.New("config error") })
+		require.True(t, stopped)
+		require.NoError(t, err)
 	}
 }

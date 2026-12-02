@@ -86,9 +86,11 @@ func FixedTexts() []string {
 	)
 	// Go writes header names in canonical form (MCP-Protocol-Version goes
 	// out as Mcp-Protocol-Version): both spellings are fixed text.
+	// A header goes out as "Name: value": the credential cannot hold the
+	// space, so the name with its colon is the longest fixed part.
 	for _, h := range []string{"Accept", "Content-Type", "Mcp-Session-Id", "MCP-Protocol-Version",
 		"X-MCPProxy-Instance", "X-API-Key", "User-Agent", "Host", "Connection", "Content-Length", "Transfer-Encoding"} {
-		texts = append(texts, http.CanonicalHeaderKey(h))
+		texts = append(texts, http.CanonicalHeaderKey(h), h+":", http.CanonicalHeaderKey(h)+":")
 	}
 	// Every complete id:null error frame the bridge can synthesise.
 	msgs := append([]string(nil), contractMessages...)
@@ -138,9 +140,9 @@ type ExitError struct {
 
 func (e *ExitError) Error() string { return e.Line }
 
-// escapeControl replaces every control character (CR and LF included) with
+// EscapeControl replaces every control character (CR and LF included) with
 // \uXXXX so a dynamic part cannot add lines or terminal controls (FR-005).
-func escapeControl(s string) string {
+func EscapeControl(s string) string {
 	var b strings.Builder
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == utf8.RuneError || displayControl(r) {
@@ -175,7 +177,7 @@ func refusalText(body []byte, cred string) string {
 	if strings.Contains(s, `\`) || (cred != "" && strings.Contains(s, cred)) {
 		return msgRefusalWithheld
 	}
-	s = escapeControl(strings.TrimSpace(s))
+	s = EscapeControl(strings.TrimSpace(s))
 	if len(s) > 1024 {
 		s = s[:1024]
 		for !utf8.ValidString(s) {

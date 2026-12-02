@@ -45,18 +45,3 @@ func TestWriter_ReserveExhaustionStillDrains(t *testing.T) {
 	w.drain(2 * time.Second)
 	assert.Equal(t, len(frame)+1, out.Len())
 }
-
-// A frame whose live check fails is replaced by its alternative, when it
-// has one (the initialize success after its generation ended).
-func TestWriter_LiveFailureWritesAlternative(t *testing.T) {
-	out := &lockedBuf{}
-	w := newWriter(out, nil, 10*time.Second)
-	go w.run()
-	assert.True(t, w.enqueue(outFrame{data: []byte("success"), live: func() bool { return false }, alt: []byte("uncertain")}, nil))
-	assert.True(t, w.enqueue(outFrame{data: []byte("dropped"), live: func() bool { return false }}, nil))
-	assert.True(t, w.enqueue(outFrame{data: []byte("kept")}, nil))
-	assert.Eventually(t, func() bool { return out.Len() == len("uncertain\nkept\n") }, 2*time.Second, 10*time.Millisecond)
-	out.mu.Lock()
-	assert.Equal(t, "uncertain\nkept\n", out.b.String())
-	out.mu.Unlock()
-}

@@ -656,6 +656,12 @@ func beforeStop[T any](ctx context.Context, fn func() (T, error)) (T, bool, erro
 	}()
 	select {
 	case r := <-ch:
+		if ctx.Err() != nil {
+			// Both were ready: the first signal wins, so a result that
+			// arrived with it never turns the clean stop into an error.
+			var zero T
+			return zero, true, nil
+		}
 		return r.v, false, r.err
 	case <-ctx.Done():
 		var zero T
@@ -726,7 +732,8 @@ func newStdioSink(creds ...string) *stdioSink {
 // stdioSinkCreds lists what the sink withholds. Lines are written with a
 // newline after each, so a credential containing CR or LF could appear
 // across that newline or across two lines: each of its line segments is
-// withheld on its own (conservative), and so is its escaped form.
+// withheld on its own (conservative), and so is its escaped form. Lines
+// are written escaped (EscapeControl), so other controls cannot occur raw.
 func stdioSinkCreds(creds []string) []string {
 	var keep []string
 	for _, c := range creds {
@@ -735,7 +742,7 @@ func stdioSinkCreds(creds []string) []string {
 		}
 		keep = append(keep, c)
 		if strings.ContainsAny(c, "\r\n") {
-			keep = append(keep, strings.ReplaceAll(strings.ReplaceAll(c, "\r", `\r`), "\n", `\n`))
+			keep = append(keep, stdiobridge.EscapeControl(c))
 			keep = append(keep, strings.FieldsFunc(c, func(r rune) bool { return r == '\r' || r == '\n' })...)
 		}
 	}
@@ -768,7 +775,7 @@ func (s *stdioSink) final(line string) { s.queue(line, stdioSinkFinalReserve) }
 
 func (s *stdioSink) queue(line string, reserve int) {
 	line = strings.TrimRight(line, "\n")
-	line = strings.ReplaceAll(strings.ReplaceAll(line, "\r", `\r`), "\n", `\n`)
+	line = stdiobridge.EscapeControl(line) // no raw CR, LF or terminal control reaches stderr (FR-005)
 	if s.hasCred(line) {
 		// The first replacement that does not itself contain the credential;
 		// none at all (a very short credential) writes nothing.

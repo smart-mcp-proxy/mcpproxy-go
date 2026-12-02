@@ -360,7 +360,9 @@ func (b *Bridge) failHeld(cause *ExitError) {
 	case strings.HasPrefix(cause.Line, msgNotRunningPrefix) || cause.Line == msgNotRunningFixed:
 		msg = cause.Line
 	case cause.Line == msgInitializedWithheldLine:
-		// Held requests get the lost-connection error (FR-009a).
+		// FR-009a's "lost-connection error" for requests that were never
+		// sent: the not-delivered message (the error table has no other
+		// form, and "may have been processed" would be false).
 	case strings.HasPrefix(cause.Line, msgSessionStartPrefix):
 		msg = cause.Line
 	}
@@ -585,6 +587,20 @@ func (b *Bridge) terminateFirstInit(line string) {
 }
 
 func (b *Bridge) clientNotification(m *message) {
+	if m.method == "initialize" {
+		// An initialize without an id is never forwarded; as the first one
+		// it is an invalid first initialize and ends the bridge (FR-009a).
+		b.mu.Lock()
+		first := b.phase == phaseNew
+		b.mu.Unlock()
+		if first {
+			b.reply(errorFrame(nil, codeInvalidRequest, msgInvalidRequest, nil))
+			b.terminate(&ExitError{Code: 1, Line: msgInitInvalidLine})
+		} else {
+			b.log.Debug("dropping an initialize without an id")
+		}
+		return
+	}
 	if m.method == "notifications/initialized" {
 		b.mu.Lock()
 		later := b.phase == phaseNew || b.initializedIn
@@ -1716,18 +1732,10 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	dl := hsDeadline
 	tmu.Unlock()
 	qctx, qcancel := context.WithDeadline(b.reqCtx, dl) // the handshake's remaining budget
-	// The generation is checked again when the answer reaches stdout: a
-	// session proved gone while stdout was backed up turns the success into
-	// the uncertain error.
-	alt := errorFrame(p.msg.id, codeInternal, msgUncertain, uncertainData(res))
-	if b.frameHasCredential(alt) {
-		alt = errorFrame(nil, codeInternal, fixedPart(msgUncertain), nil)
-	}
-	queued := b.w.enqueue(outFrame{data: withID(res.resp, p.msg.id), alt: alt, live: func() bool {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return b.gen == gen
-	}}, qctx.Done())
+	// Accepted above (the generation check): a matching response is never
+	// dropped once accepted, even when the generation ends before stdout
+	// takes it (FR-009a).
+	queued := b.relayResponseUntil(p, res.resp, qctx.Done())
 	qcancel()
 	if !queued {
 		b.terminate(&ExitError{Code: 1, Line: msgStdoutFailedLine})

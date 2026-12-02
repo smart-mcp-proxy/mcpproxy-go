@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,4 +46,35 @@ func TestReadyOnConn_OldCoreClosingIsTooOld(t *testing.T) {
 	}
 	err := answer("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 14\r\n\r\n{\"ready\":true}")
 	assert.ErrorIs(t, err, errCoreTooOld)
+}
+
+// The header names the bridge sends are fixed text together with their
+// colon: a credential "Host:" would occur in every request (FR-004).
+func TestFixedTextsCoverHeaderDelimiters(t *testing.T) {
+	texts := FixedTexts()
+	for _, cred := range []string{"Host:", "X-Api-Key:", "Content-Type:"} {
+		found := false
+		for _, f := range texts {
+			if strings.Contains(f, cred) {
+				found = true
+				break
+			}
+		}
+		assert.True(t, found, cred)
+	}
+}
+
+// A first initialize without an id is an invalid first initialize: it is
+// answered with id null and the bridge exits 1 (FR-009a).
+func TestBridge_FirstInitializeWithoutID(t *testing.T) {
+	f := newFixture(t, fixtureOptions{instance: "inst-1"})
+	h := startBridge(t, defaultOptions(f.ipcCandidate("/mcp")))
+	h.send(`{"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"c","version":"1"}}}`)
+	m := h.recv()
+	assert.Nil(t, m["id"])
+	assert.Equal(t, msgInvalidRequest, errorMessage(t, m))
+	err := h.wait()
+	var ee *ExitError
+	require.ErrorAs(t, err, &ee)
+	assert.Equal(t, 1, ee.Code)
 }

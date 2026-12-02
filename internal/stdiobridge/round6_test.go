@@ -81,7 +81,7 @@ func TestLooksLikeInitialize_CaseVariant(t *testing.T) {
 }
 
 func TestEscapeControl_BidiAndSeparators(t *testing.T) {
-	out := escapeControl("a\u2028b\u202ec\u2066d")
+	out := EscapeControl("a\u2028b\u202ec\u2066d")
 	assert.Equal(t, `a\u2028b\u202ec\u2066d`, out)
 }
 
