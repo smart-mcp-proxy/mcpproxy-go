@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 )
 
 const (
@@ -65,6 +66,9 @@ type writer struct {
 	exhaustedAfterEnd atomic.Bool
 }
 
+// frameOverhead is what one queue entry costs beyond its payload.
+const frameOverhead = int(unsafe.Sizeof(outFrame{}))
+
 func newWriter(out io.Writer, currentGen func() uint64, stallAfter time.Duration) *writer {
 	return newWriterAfterEnd(out, currentGen, stallAfter, nil)
 }
@@ -101,7 +105,7 @@ func (w *writer) enqueue(f outFrame, stop <-chan struct{}) bool {
 	t := w.nextTicket
 	w.nextTicket++
 	defer w.leaveTurn(t)
-	for !w.closed && (t != w.serving || (w.queued > 0 && w.queued+cap(f.data) > stdoutQueueLimit)) {
+	for !w.closed && (t != w.serving || (w.queued > 0 && w.queued+cap(f.data)+frameOverhead > stdoutQueueLimit)) {
 		// Wake up periodically to observe stop.
 		waitCond(w.cond, stop)
 		select {
@@ -165,7 +169,9 @@ func (w *writer) push(f outFrame) {
 	}
 	w.queue = append(w.queue, f)
 	if !f.reserve {
-		w.queued += cap(f.data) // the retained buffer, not only its length (FR-007)
+		// The retained buffer, not only its length, plus the queue entry
+		// itself (FR-007).
+		w.queued += cap(f.data) + frameOverhead
 	}
 	w.cond.Broadcast()
 }
@@ -184,6 +190,9 @@ func (w *writer) run() {
 		f := w.queue[0]
 		w.queue[0] = outFrame{}
 		w.queue = w.queue[1:]
+		if len(w.queue) == 0 {
+			w.queue = nil // release the drained backing array
+		}
 		w.busy = true
 		w.mu.Unlock()
 
@@ -198,7 +207,7 @@ func (w *writer) run() {
 		if f.reserve {
 			w.reserveUsed -= cap(f.data)
 		} else {
-			w.queued -= cap(f.data)
+			w.queued -= cap(f.data) + frameOverhead
 		}
 		w.cond.Broadcast()
 		w.mu.Unlock()

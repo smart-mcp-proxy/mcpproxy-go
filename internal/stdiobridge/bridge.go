@@ -237,7 +237,15 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 	go b.dispatcher()
 
 	readDone := make(chan error, 1)
-	go func() { readDone <- b.readLoop(stdin) }()
+	go func() {
+		err := b.readLoop(stdin)
+		if err != nil && b.signalled() {
+			// The first signal came first: a read failure seen after it
+			// does not change the clean exit (FR-015, AQ).
+			err = nil
+		}
+		readDone <- err
+	}()
 
 	var cause, heldCause *ExitError
 	select {

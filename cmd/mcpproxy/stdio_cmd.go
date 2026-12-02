@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -414,7 +415,7 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		return nil
 	}
 	if err != nil {
-		return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: " + err.Error()})
+		return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioConfigErrorLine(err, in.System)})
 	}
 	userAgent := "mcpproxy-stdio/" + version
 	if err := checkStdioTargetCredential(tg, cred, userAgent); err != nil {
@@ -448,6 +449,20 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 	}
 	sink.Close(budget)
 	return nil
+}
+
+// stdioSystemHint is the static, argv-free recovery hint for the packaged
+// service (plan step 4): its config and socket belong to the service user.
+const stdioSystemHint = "the packaged service's files belong to its user: run the bridge as that user (sudo -u mcpproxy mcpproxy --system stdio) or use --url"
+
+// stdioConfigErrorLine is the exit line of a target resolution failure; with
+// --system it carries the packaged-service hint.
+func stdioConfigErrorLine(err error, system bool) string {
+	line := "mcpproxy stdio: " + err.Error()
+	if system {
+		line += "; " + stdioSystemHint
+	}
+	return line
 }
 
 // stdioPath maps the endpoint selectors to the MCP path (FR-006).
@@ -814,6 +829,18 @@ func (s *stdioSink) hasCred(text string) bool {
 	return false
 }
 
+// redact replaces every withheld string in line, longest first.
+func (s *stdioSink) redact(line string) string {
+	creds := append([]string(nil), s.creds...)
+	sort.Slice(creds, func(i, j int) bool { return len(creds[i]) > len(creds[j]) })
+	for _, c := range creds {
+		if c != "" {
+			line = strings.ReplaceAll(line, c, "<withheld>")
+		}
+	}
+	return line
+}
+
 // Line queues one line.
 func (s *stdioSink) Line(line string) { s.queue(line, 0) }
 
@@ -824,8 +851,13 @@ func (s *stdioSink) queue(line string, reserve int) {
 	line = strings.TrimRight(line, "\n")
 	line = stdiobridge.EscapeControl(line) // no raw CR, LF or terminal control reaches stderr (FR-005)
 	if s.hasCred(line) {
-		// The first replacement that does not itself contain the credential;
-		// none at all (a very short credential) writes nothing.
+		// The credential is cut out and the rest of the line kept (FR-005).
+		line = s.redact(line)
+	}
+	if s.hasCred(line) {
+		// Still there (e.g. rebuilt by the cut): the first replacement that
+		// does not itself contain the credential; none at all (a very short
+		// credential) writes nothing.
 		line = ""
 		for _, alt := range []string{
 			"mcpproxy stdio: a message was withheld because it contained the credential",

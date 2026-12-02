@@ -624,3 +624,27 @@ func TestStdioSinkClosesAfterWithheldDropNotice(t *testing.T) {
 	assert.Less(t, time.Since(start), time.Second)
 	assert.NotContains(t, out.String(), "lines dropped")
 }
+
+// A line carrying the credential keeps its reason: only the credential is
+// cut out (FR-005).
+func TestStdioSinkRedactsOnlyCredential(t *testing.T) {
+	const cred = "mcp_agt_rrrrrrrrrrrrrrrr"
+	var buf bytes.Buffer
+	s := &stdioSink{out: &buf, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	s.creds = stdioSinkCreds([]string{cred})
+	go s.run()
+	s.Line("mcpproxy stdio: the config /tmp/" + cred + ".json does not exist")
+	s.Close(time.Second)
+	assert.NotContains(t, buf.String(), cred)
+	assert.Contains(t, buf.String(), "does not exist")
+	assert.Contains(t, buf.String(), "<withheld>")
+}
+
+// With --system a resolution failure carries the static packaged-service
+// hint (plan step 4); without it, no hint.
+func TestStdioConfigErrorLineSystemHint(t *testing.T) {
+	line := stdioConfigErrorLine(errors.New("cannot read the config: permission denied"), true)
+	assert.Contains(t, line, "sudo -u mcpproxy mcpproxy --system stdio")
+	assert.Contains(t, line, "--url")
+	assert.NotContains(t, stdioConfigErrorLine(errors.New("x"), false), "sudo")
+}
