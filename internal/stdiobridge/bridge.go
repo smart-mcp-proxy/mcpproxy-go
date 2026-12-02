@@ -488,6 +488,11 @@ func (b *Bridge) readLoop(stdin io.Reader) error {
 			if b.stopping() || b.terminated.Load() {
 				return nil
 			}
+			if err != nil {
+				// An unterminated last line arrives with EOF: the end is
+				// recorded first, so nothing it asks for is sent (FR-015).
+				b.inputEnded.Store(true)
+			}
 			b.handleLine(line)
 			if b.terminated.Load() {
 				return nil
@@ -1363,11 +1368,12 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 
 func (b *Bridge) readJSONAnswer(body io.Reader, matchKey string, status int) exchangeResult {
 	raw, err := io.ReadAll(io.LimitReader(body, maxFrame+1))
+	if len(raw) > maxFrame {
+		// Checked first: the size reason wins over a later read error.
+		return exchangeResult{kind: resUncertain, status: status, tooLarge: true}
+	}
 	if err != nil {
 		return exchangeResult{kind: resUncertain, status: status}
-	}
-	if len(raw) > maxFrame {
-		return exchangeResult{kind: resUncertain, status: status, tooLarge: true}
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return exchangeResult{kind: resUncertain, status: status}
@@ -1899,13 +1905,10 @@ func matchingBodyResponse(body []byte, complete, sse bool, matchKey, cred string
 // failInitializeUnlessStopping answers an initialize whose outcome is
 // unknown; when shutdown caused it (the grace period cancelled the POST),
 // the bridge's clean exit is kept (FR-015).
+// During the shutdown the cause is recorded too: it does not change the
+// exit code (recorded after EOF or the signal), but held requests are told
+// they were not delivered.
 func (b *Bridge) failInitializeUnlessStopping(p *pending, msg string, data any) {
-	if b.stopping() {
-		if b.finish(p) {
-			b.emitError(p.msg, codeInternal, msg, data)
-		}
-		return
-	}
 	b.failInitialize(p, codeInternal, msg, data)
 }
 

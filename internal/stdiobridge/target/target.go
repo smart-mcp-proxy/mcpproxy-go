@@ -121,7 +121,7 @@ func Resolve(in Input) (*Target, error) {
 		}
 		u, _ := url.Parse(env)
 		// in.Path is already escaped: join it to the escaped base path.
-		joinedEsc := strings.TrimSuffix(u.EscapedPath(), "/") + in.Path
+		joinedEsc := strings.TrimRight(u.EscapedPath(), "/") + in.Path
 		joined, err := url.PathUnescape(joinedEsc)
 		if err != nil {
 			return nil, errorf("cannot build the MCP URL from MCPPROXY_TRAY_ENDPOINT")
@@ -173,14 +173,12 @@ func Resolve(in Input) (*Target, error) {
 				return nil, errNoCwd
 			}
 		case dc.DataDir != "":
-			if in.Home == "" && HomeRelative(dc.DataDir) {
-				return nil, errNoHome
-			}
-			d := expandHome(dc.DataDir, in.Home)
-			if !filepath.IsAbs(d) {
+			// The core does not expand "~" in the config's data_dir: for it
+			// "~/state" is relative, so it is refused like any relative path.
+			if !filepath.IsAbs(dc.DataDir) {
 				return nil, errorf("the config's data_dir must be an absolute path; pass --data-dir or --url")
 			}
-			dataDir = d
+			dataDir = dc.DataDir
 		default:
 			if in.Home == "" {
 				if env == "" && dc.TrayEndpoint == "" {

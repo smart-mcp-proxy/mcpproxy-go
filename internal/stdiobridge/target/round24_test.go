@@ -33,3 +33,24 @@ func TestListenURLSignedPort(t *testing.T) {
 	_, ok = listenURL("127.0.0.1:-8080", false)
 	assert.False(t, ok)
 }
+
+// The core does not expand "~" in the config's data_dir: it is relative
+// there, so the bridge refuses it (FR-002).
+func TestStdioConfigDataDirTildeRefused(t *testing.T) {
+	in := input(t, nil)
+	writeConfig(t, filepath.Join(in.Home, ".mcpproxy"), `{"data_dir":"~/state"}`)
+	_, err := Resolve(in)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "absolute path")
+}
+
+// Every trailing slash of an HTTP tray endpoint is dropped before the MCP
+// path is joined.
+func TestStdioTrayEndpointTrailingSlashes(t *testing.T) {
+	in := input(t, map[string]string{"MCPPROXY_TRAY_ENDPOINT": "https://core.example/proxy//"})
+	in.Path = "/mcp"
+	tg, err := Resolve(in)
+	require.NoError(t, err)
+	require.Len(t, tg.Candidates, 1)
+	assert.Equal(t, "https://core.example/proxy/mcp", tg.Candidates[0].URL)
+}
