@@ -200,7 +200,7 @@ func activityEventViewer(ctx context.Context) *storage.ActivityEventViewer {
 // @Param work_session_id query string false "Filter by work session (one client, one project, across reconnects)"
 // @Param status query string false "Filter by status" Enums(success, error, blocked, rejected)
 // @Param intent_type query string false "Filter by intent operation type (Spec 018)" Enums(read, write, destructive)
-// @Param request_id query string false "Filter by HTTP request ID for log correlation (Spec 021)"
+// @Param request_id query string false "Filter by request ID: matches a row's request_id (for a call_tool_* dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id; non-administrators match it only on their own rows)"
 // @Param parent_id query string false "Filter by parent call id — returns the sub-calls one code_execution issued"
 // @Param error_class query string false "Filter by call-error class (Spec 113-c)" Enums(network, timeout, http, jsonrpc, tool_error, session_terminated, auth, proxy_policy, proxy_internal, cancelled)
 // @Param fault_domain query string false "Filter by fault domain (Spec 113-c)" Enums(upstream, proxy, client)
@@ -697,7 +697,7 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 // @Param session_id query string false "Filter by MCP transport session ID"
 // @Param work_session_id query string false "Filter by work session (one client, one project, across reconnects)"
 // @Param status query string false "Filter by status"
-// @Param request_id query string false "Filter by HTTP request ID for log correlation (Spec 021)"
+// @Param request_id query string false "Filter by request ID: matches a row's request_id (for a call_tool_* dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id; non-administrators match it only on their own rows)"
 // @Param parent_id query string false "Filter by parent call id — exports the sub-calls one code_execution issued"
 // @Param error_class query string false "Filter by call-error class (Spec 113-c)" Enums(network, timeout, http, jsonrpc, tool_error, session_terminated, auth, proxy_policy, proxy_internal, cancelled)
 // @Param fault_domain query string false "Filter by fault domain (Spec 113-c)" Enums(upstream, proxy, client)

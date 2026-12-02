@@ -7018,7 +7018,9 @@ paths:
           - write
           - destructive
           type: string
-      - description: Filter by HTTP request ID for log correlation (Spec 021)
+      - description: 'Filter by request ID: matches a row''s request_id (for a call_tool_*
+          dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id;
+          non-administrators match it only on their own rows)'
         in: query
         name: request_id
         schema:
@@ -7287,7 +7289,9 @@ paths:
         name: status
         schema:
           type: string
-      - description: Filter by HTTP request ID for log correlation (Spec 021)
+      - description: 'Filter by request ID: matches a row''s request_id (for a call_tool_*
+          dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id;
+          non-administrators match it only on their own rows)'
         in: query
         name: request_id
         schema:

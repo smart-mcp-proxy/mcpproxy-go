@@ -325,8 +325,8 @@ Response:
 
 **HTTP request:** a row whose visible `transport_request_id` (the `X-Request-Id`
 of the REST request that wrote it) is non-empty and differs from `Request ID:`
-prints it as an `HTTP request:` line; for a `call_tool_*` dispatch, including a
-REST `code_execution` run, `Request ID:` is the attempt id. Rows that store the
+prints it as an `HTTP request:` line; `Request ID:` is the attempt id for a
+`call_tool_*` dispatch and the run id for a `code_execution` parent. Rows that store the
 `X-Request-Id` as their `Request ID:` print no second line, and a
 non-administrator does not see it on another token's rows. `--request-id` on
 `activity list` accepts either value.
@@ -818,7 +818,7 @@ mcpproxy activity list --type internal_tool_call --limit 20
 # 2. Open it — the detail view prints its Request ID and the drill-in hint
 mcpproxy activity show <id-from-step-1>
 
-# 3. List the sub-calls it made, using the parent's request_id
+# 3. List the linked sub-calls it made, using the parent's request_id
 mcpproxy activity list --parent-id <request-id-from-step-2>
 
 # 4. From a linked sub-call, walk back up to the parent
@@ -832,7 +832,7 @@ the `parent_id` field is present on every linked child record (not on a sub-call
 refused at admission), so the linked part of the run can be reassembled:
 
 ```bash
-# All sub-calls of one run as JSON
+# All linked sub-calls of one run as JSON
 mcpproxy activity list --parent-id <parent-request-id> -o json | jq '.activities[] | {tool_name, status, duration_ms}'
 ```
 
