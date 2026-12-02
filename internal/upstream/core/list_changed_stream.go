@@ -264,7 +264,8 @@ func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeRes
 	// rebuild itself (queued, so it carries this stream's stamp and is
 	// coalesced; the runtime debounces it and drops it while the feature is
 	// off).
-	if info != nil && info.Capabilities.Resources != nil && info.Capabilities.Resources.ListChanged {
+	// info is non-nil here: wantsListenStream refused a nil one.
+	if info.Capabilities.Resources != nil && info.Capabilities.Resources.ListChanged {
 		opts.OnOpen = func() {
 			queue.push(mcp.JSONRPCNotification{JSONRPC: mcp.JSONRPC_VERSION,
 				Notification: mcp.Notification{Method: string(mcp.MethodNotificationResourcesListChanged)}})

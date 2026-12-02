@@ -189,20 +189,6 @@ func (a *resourceAggregation) admitsResult(server, uri, tmpl string, items []str
 	return true
 }
 
-// offersItem reports whether a read of server may carry uri as an extra
-// content item: an address the generation offers (exactly or through one of
-// the server's templates), or, when the server's resource listing was whole,
-// any address that is not withheld. Past a listing cut an unlisted address
-// was never scanned, so it is refused.
-func (a *resourceAggregation) offersItem(server, uri string, cur upstream.ResourceStamp) bool {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	if !a.currentLocked(server, cur) {
-		return false
-	}
-	return a.offersItemLocked(server, uri)
-}
-
 // offersItemLocked is offersItem without the stamp check; the caller holds
 // a.mu and has checked the stamp.
 func (a *resourceAggregation) offersItemLocked(server, uri string) bool {
@@ -862,7 +848,7 @@ func (p *MCPProxyServer) readAggregatedResource(ctx context.Context, server, pro
 
 	// Every item other than the requested one must be admissible on its own:
 	// not a skill address, not withheld, and offered by the generation unless
-	// the server's listing was whole (offersItem). One inadmissible item
+	// the server's listing was whole (offersItemLocked). One inadmissible item
 	// refuses the whole result, before anything is derived from its content.
 	itemURIs := resourceItemURIs(result)
 	if !p.resourceAgg.admitsResult(server, uri, tmpl, itemURIs, pinned) {

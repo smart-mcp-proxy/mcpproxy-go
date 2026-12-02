@@ -3,6 +3,8 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -53,7 +55,7 @@ type resourceListener struct {
 	// its cancellation: the caller's identity, route and session, from which
 	// its view is recomputed.
 	ctx context.Context
-	// apiKeyHash is the hash of the global API key that authenticated it
+	// apiKeyHash is the keyed digest (hashAPIKey) of the global API key that authenticated it
 	// (CredentialKindAPIKey only), so a rotated key ends the listener.
 	apiKeyHash [sha256.Size]byte
 
@@ -117,7 +119,24 @@ func resourceRouteKey(ctx context.Context) string {
 	return ""
 }
 
-func hashAPIKey(key string) [sha256.Size]byte { return sha256.Sum256([]byte(key)) }
+// apiKeyDigestKey keys hashAPIKey: a per-process random secret, so the digest
+// a listener keeps is never a plain hash of the key (as headerfwd.Digest).
+var apiKeyDigestKey = func() []byte {
+	k := make([]byte, 32)
+	if _, err := rand.Read(k); err != nil {
+		panic("resources: cannot seed the API-key digest key: " + err.Error())
+	}
+	return k
+}()
+
+// hashAPIKey is HMAC-SHA256 of key under apiKeyDigestKey. Never log it.
+func hashAPIKey(key string) [sha256.Size]byte {
+	m := hmac.New(sha256.New, apiKeyDigestKey)
+	m.Write([]byte(key))
+	var out [sha256.Size]byte
+	copy(out[:], m.Sum(nil))
+	return out
+}
 
 type apiKeyHashKey struct{}
 
@@ -354,7 +373,10 @@ func (p *MCPProxyServer) listenerContext(l *resourceListener) (context.Context, 
 		}
 		return auth.WithAuthContext(l.ctx, live), nil
 	case auth.CredentialKindAPIKey:
-		if cfg == nil || cfg.APIKey == "" || hashAPIKey(cfg.APIKey) != l.apiKeyHash {
+		if cfg == nil || cfg.APIKey == "" {
+			return nil, errListenerCredential
+		}
+		if live := hashAPIKey(cfg.APIKey); !hmac.Equal(live[:], l.apiKeyHash[:]) {
 			return nil, errListenerCredential
 		}
 		return l.ctx, nil
