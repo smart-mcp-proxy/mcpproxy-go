@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -315,4 +316,36 @@ func TestRootHelpWithStdioFlagValueKeepsListing(t *testing.T) {
 	code := executeRoot(root, &stderr)
 	assert.Equal(t, ExitCodeSuccess, code)
 	assert.Contains(t, out.String(), "Flags:")
+}
+
+func TestStdioSwallowedFlagValueRefused(t *testing.T) {
+	oldConfig := configFile
+	t.Cleanup(func() { configFile = oldConfig })
+	const secret = "mcp_agt_swallowed0123456789"
+	code, sinkOut, rootErr := runStdioRoot(t, "stdio", "--config", "--key="+secret)
+	assert.Equal(t, ExitCodeConfigError, code)
+	assert.Equal(t, "Error: "+stdioFlagErrorLine+"\n", sinkOut)
+	assert.NotContains(t, sinkOut+rootErr, secret)
+}
+
+func TestRootServeErrorWithStdioConfigValueKept(t *testing.T) {
+	oldConfig := configFile
+	t.Cleanup(func() { configFile = oldConfig })
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "stdio"), []byte("{not json"), 0o600))
+	code, sinkOut, rootErr := runStdioRoot(t, "--config", "stdio", "--data-dir", dir)
+	assert.NotEqual(t, ExitCodeSuccess, code)
+	assert.NotContains(t, sinkOut, stdioFlagErrorLine)
+	assert.NotEmpty(t, rootErr)
+}
+
+func TestBeforeStopReturnsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	block := make(chan struct{})
+	defer close(block)
+	cancel()
+	_, stopped, err := beforeStop(ctx, func() (string, error) { <-block; return "", nil })
+	assert.True(t, stopped)
+	assert.NoError(t, err)
 }

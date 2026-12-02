@@ -339,7 +339,8 @@ func expandHome(p, home string) string {
 		return home
 	}
 	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-		return filepath.Join(home, p[2:])
+		// Not cleaned: ".." is resolved by the OS after symlinks.
+		return strings.TrimRight(home, `/\`) + string(filepath.Separator) + p[2:]
 	}
 	return p
 }
@@ -388,9 +389,8 @@ func listenURL(listen string, tlsEnabled bool) (string, bool) {
 		return "", false // only a decimal port can become part of the URL
 	}
 	port = strconv.FormatUint(n, 10) // "08080" listens on 8080
-	switch host {
-	case "", "0.0.0.0", "::":
-		host = "127.0.0.1"
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1" // every spelling of a wildcard listener
 	}
 	if !isLoopbackHost(host) {
 		return "", false

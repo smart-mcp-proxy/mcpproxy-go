@@ -488,7 +488,9 @@ func readRefusalBody(resp *http.Response) ([]byte, bool) {
 		mu.Lock()
 		text := append([]byte(nil), buf...)
 		mu.Unlock()
-		_ = resp.Body.Close()
+		// Close may wait for the blocked Read; the caller cancels the
+		// request's context, which ends it.
+		go func() { _ = resp.Body.Close() }()
 		return text, false
 	}
 	_ = resp.Body.Close()

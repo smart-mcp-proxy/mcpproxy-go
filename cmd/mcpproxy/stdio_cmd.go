@@ -18,6 +18,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
@@ -187,6 +188,19 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 			return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: --" + name + " is empty"})
 		}
 	}
+	// A string value that starts with "-" is a flag the parser took as the
+	// previous flag's missing value (e.g. "--config --key=…"): refused with
+	// the fixed line, so the swallowed text (maybe the credential) is never
+	// echoed as a path or name.
+	swallowed := false
+	cmd.Flags().Visit(func(fl *pflag.Flag) {
+		if fl.Value.Type() != "bool" && strings.HasPrefix(fl.Value.String(), "-") && !numericFlag(fl.Value.Type()) {
+			swallowed = true
+		}
+	})
+	if swallowed {
+		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
+	}
 	if f.wait < 0 {
 		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: stdioFlagErrorLine})
 	}
@@ -199,7 +213,14 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 
 	keySet := cmd.Flags().Changed("key")
 	keyFileSet := cmd.Flags().Changed("key-file")
-	cred, err := resolveStdioCredential(f.key, keySet, f.keyFile, keyFileSet, os.LookupEnv)
+	// Startup file reads (the key file, the config) may block on a stalled
+	// filesystem: a signal still ends the command within the bound.
+	cred, stopped, err := beforeStop(ctx, func() (string, error) {
+		return resolveStdioCredential(f.key, keySet, f.keyFile, keyFileSet, os.LookupEnv)
+	})
+	if stopped {
+		return nil
+	}
 	if err != nil {
 		return stdioFail(newStdioSink(""), stdiobridge.ExitError{Code: ExitCodeConfigError, Line: err.Error()})
 	}
@@ -240,7 +261,11 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		in.System, in.SystemConfig, in.SystemDataDir = true, packagedPaths.ConfigPath, packagedPaths.DataDir
 	}
 	in.PackagedService = !exclusive && (systemMode || packagedPaths.detected())
-	tg, err := target.Resolve(in)
+	tg, stopped, err := beforeStop(ctx, func() (*target.Target, error) { return target.Resolve(in) })
+	if stopped {
+		sink.Close(time.Second)
+		return nil
+	}
 	if err != nil {
 		return stdioFail(sink, stdiobridge.ExitError{Code: ExitCodeConfigError, Line: "mcpproxy stdio: " + err.Error()})
 	}
@@ -322,7 +347,8 @@ func resolveStdioCredential(key string, keySet bool, keyFile string, keyFileSet 
 			case p == "~":
 				p = home
 			case strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`):
-				p = filepath.Join(home, p[2:])
+				// Not cleaned: ".." is resolved by the OS after symlinks.
+				p = strings.TrimRight(home, `/\`) + string(filepath.Separator) + p[2:]
 			}
 		}
 		data, found, err := target.ReadBounded(p, stdioKeyFileLimit)
@@ -452,6 +478,35 @@ func checkStdioTargetCredential(tg *target.Target, cred, userAgent string) error
 
 // installStdioSignals cancels the bridge on the first SIGINT/SIGTERM and
 // exits at once on the second (FR-015).
+func numericFlag(typ string) bool {
+	switch typ {
+	case "int", "int64", "int32", "uint", "uint64", "float64", "duration":
+		return true
+	}
+	return false
+}
+
+// beforeStop runs fn, returning early (stopped) when ctx ends first; fn's
+// goroutine is left to finish on its own.
+func beforeStop[T any](ctx context.Context, fn func() (T, error)) (T, bool, error) {
+	type result struct {
+		v   T
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		v, err := fn()
+		ch <- result{v, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.v, false, r.err
+	case <-ctx.Done():
+		var zero T
+		return zero, true, nil
+	}
+}
+
 func installStdioSignals(cancel context.CancelFunc) func() {
 	ignoreSIGPIPE()
 	ch := make(chan os.Signal, 2)

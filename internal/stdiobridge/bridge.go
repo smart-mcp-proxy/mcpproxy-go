@@ -461,7 +461,7 @@ func looksLikeInitialize(line []byte) bool {
 			return false
 		}
 		var method string
-		if key == "method" && json.Unmarshal(v, &method) == nil && method == "initialize" {
+		if k, _ := key.(string); strings.EqualFold(k, "method") && json.Unmarshal(v, &method) == nil && method == "initialize" {
 			return true
 		}
 	}
@@ -677,6 +677,10 @@ func (b *Bridge) genExchange(gen uint64, live func() bool) *exchange {
 func (b *Bridge) finish(p *pending) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.finishLocked(p)
+}
+
+func (b *Bridge) finishLocked(p *pending) bool {
 	if p.done {
 		return false
 	}
@@ -1040,8 +1044,11 @@ func (b *Bridge) sendOrdinary(p *pending) {
 	if (res.kind == resRelay || res.kind == resRefusal) && b.gen != gen {
 		res = exchangeResult{kind: resUncertain}
 	}
+	// Completed under the same lock as the checks above: a cancellation
+	// read after this point finds the request done and is not sent.
+	finished := b.finishLocked(p)
 	b.mu.Unlock()
-	if !b.finish(p) {
+	if !finished {
 		return
 	}
 	switch res.kind {
@@ -1135,17 +1142,18 @@ func (b *Bridge) exchange(gen uint64, body []byte, matchKey string, isRequest bo
 		}
 		return exchangeResult{kind: resUncertain}
 	}
-	defer func() { _ = resp.Body.Close() }()
-	return b.classify(resp, gen, sh, trusted, matchKey, isRequest)
+	defer func() { exCancel(); _ = resp.Body.Close() }() // cancel first: it unblocks a read in progress
+	return b.classify(resp, gen, sh, trusted, matchKey, isRequest, exCtx.Done())
 }
 
-// classify applies FR-009's ordered table to an answer.
-func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, trusted bool, matchKey string, isRequest bool) exchangeResult {
+// classify applies FR-009's ordered table to an answer. stop ends a wait
+// for stdout room (the exchange's own context: a cutover cancels it).
+func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, trusted bool, matchKey string, isRequest bool, stop <-chan struct{}) exchangeResult {
 	if sh.instance != "" {
 		got := resp.Header.Get(headerInstance)
 		if got != sh.instance {
 			_ = resp.Body.Close()
-			if trusted && resp.StatusCode == http.StatusNotFound && got != "" {
+			if trusted && resp.StatusCode == http.StatusNotFound && got != "" && sessionHeadersBounded(resp.Header) {
 				return exchangeResult{kind: resUndelivered, endsGen: true, gone: true, status: resp.StatusCode}
 			}
 			return exchangeResult{kind: resUncertain, endsGen: true, gone: true, status: resp.StatusCode}
@@ -1164,7 +1172,7 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 			return exchangeResult{kind: resAccepted, status: status}
 		}
 		if isEventStream(resp.Header.Get("Content-Type")) {
-			return b.readPostStream(resp.Body, gen, matchKey, b.reqCtx.Done())
+			return b.readPostStream(resp.Body, gen, matchKey, status, stop)
 		}
 		return b.readJSONAnswer(resp.Body, matchKey, status)
 	}
@@ -1206,12 +1214,12 @@ func (b *Bridge) readJSONAnswer(body io.Reader, matchKey string, status int) exc
 // the response matching the request (FR-009a).
 // stop ends a wait for stdout room (the initialize exchange passes its own
 // deadline, so a slow stdout cannot hold the handshake past it).
-func (b *Bridge) readPostStream(body io.Reader, gen uint64, matchKey string, stop <-chan struct{}) exchangeResult {
+func (b *Bridge) readPostStream(body io.Reader, gen uint64, matchKey string, status int, stop <-chan struct{}) exchangeResult {
 	sr := newSSEReader(body)
 	for {
 		data, err := sr.next()
 		if err != nil {
-			return exchangeResult{kind: resUncertain, status: http.StatusOK, tooLarge: errors.Is(err, errFrameTooLarge)}
+			return exchangeResult{kind: resUncertain, status: status, tooLarge: errors.Is(err, errFrameTooLarge)}
 		}
 		m, perr := parseFrame(data, b.o.Credential)
 		if perr != nil {
@@ -1221,7 +1229,7 @@ func (b *Bridge) readPostStream(body io.Reader, gen uint64, matchKey string, sto
 		switch m.kind {
 		case kindResponse:
 			if m.idKey == matchKey {
-				return exchangeResult{kind: resRelay, resp: m, status: http.StatusOK}
+				return exchangeResult{kind: resRelay, resp: m, status: status}
 			}
 			b.log.Debug("dropping a response with another id on a POST stream")
 		case kindRequest:
@@ -1511,7 +1519,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 		b.failInitialize(p, codeInternal, msgUncertain, nil)
 		return true
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() { cancel(); _ = resp.Body.Close() }() // cancel first: it unblocks a read in progress
 
 	// Headers first: a scoped credential needs a core that runs the
 	// instance guard (FR-005a), checked before any event is read.
@@ -1541,7 +1549,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	var res exchangeResult
 	switch {
 	case status >= 200 && status < 300 && isEventStream(resp.Header.Get("Content-Type")):
-		res = b.readPostStream(resp.Body, gen, p.msg.idKey, ctx.Done())
+		res = b.readPostStream(resp.Body, gen, p.msg.idKey, status, ctx.Done())
 	case status >= 200 && status < 300:
 		res = b.readJSONAnswer(resp.Body, p.msg.idKey, status)
 	default:
@@ -1732,11 +1740,17 @@ func (b *Bridge) timedExchange(gen uint64, body []byte, timeout time.Duration) e
 		}
 		resp, err := t.client.Do(req)
 		if err != nil {
-			done <- exchangeResult{kind: resUncertain}
+			switch {
+			case errors.Is(err, errInstanceChanged) && !ex.possiblyWritten():
+				// The same-connection /ready proved a new core run.
+				done <- exchangeResult{kind: resUndelivered, endsGen: true, gone: true}
+			default:
+				done <- exchangeResult{kind: resUncertain}
+			}
 			return
 		}
 		defer func() { _ = resp.Body.Close() }()
-		done <- b.classify(resp, gen, sh, trusted, "", false)
+		done <- b.classify(resp, gen, sh, trusted, "", false, b.reqCtx.Done())
 	}()
 	return <-done
 }

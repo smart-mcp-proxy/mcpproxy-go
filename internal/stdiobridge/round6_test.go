@@ -60,3 +60,21 @@ func TestExchangeCommit_GateAtomicWithLock(t *testing.T) {
 	assert.False(t, ex2.fenceIfUnwritten(), "a committed exchange cannot be fenced")
 	mu.Unlock()
 }
+
+func TestSSE_BareDataLineCountsTowardCap(t *testing.T) {
+	full := strings.Repeat("a", maxFrame)
+	sr := newSSEReader(strings.NewReader("data: " + full + "\ndata\n\n"))
+	_, err := sr.next()
+	assert.ErrorIs(t, err, errFrameTooLarge)
+}
+
+func TestParseFrame_SmallPaddingNotRetained(t *testing.T) {
+	raw := []byte(`{"jsonrpc":"2.0","method":"x"` + strings.Repeat(" ", 4000) + `}`)
+	m, err := parseFrame(raw, "")
+	require.NoError(t, err)
+	assert.LessOrEqual(t, cap(m.raw)-len(m.raw), len(m.raw)/8+8)
+}
+
+func TestLooksLikeInitialize_CaseVariant(t *testing.T) {
+	assert.True(t, looksLikeInitialize([]byte(`{"Method":"initialize"}`)))
+}

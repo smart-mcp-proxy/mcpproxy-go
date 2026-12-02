@@ -66,7 +66,7 @@ func parseFrame(raw []byte, cred string) (*message, error) {
 		return nil, errInvalidJSON
 	}
 	compact := buf.Bytes()
-	if cap(compact)-len(compact) > 4<<10 {
+	if cap(compact)-len(compact) > len(compact)/8 {
 		// The buffer was sized for the uncompacted frame: keep only what the
 		// queue is charged for (FR-007).
 		compact = bytes.Clone(compact)

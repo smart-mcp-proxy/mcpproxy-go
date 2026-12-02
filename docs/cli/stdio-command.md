@@ -63,6 +63,7 @@ Rules that fail closed (exit 4, the key is never printed):
 - `mcp_oat_` browser-login tokens are refused: they only work on `/mcp/oauth`.
 - An empty key file or an empty `MCPPROXY_STDIO_KEY` is an error, so a missing shell expansion never silently becomes an unscoped connection.
 - A credential must be printable ASCII without spaces, `"` or `\`, and not only digits.
+- A text flag value that starts with `-` is refused with the fixed flag error, because it is usually the next flag taken as a missing value (`--config --key=…`). This also refuses a credential or path that starts with `-`; use `./-name` for such a path.
 - With `--url`, a credential is sent over plain `http` only to a loopback host; use `https` for anything else. URLs with user info or an `apikey` parameter are refused.
 
 The bridge never writes the credential to stdout or stderr. A message from the core that contains it is **withheld**: a response becomes the error `the response was withheld because it contained the credential`, a notification is dropped. With a short user-chosen API key on `--url` this can withhold answers that merely contain the same text; prefer long keys.

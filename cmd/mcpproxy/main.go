@@ -291,6 +291,15 @@ func newRootCmd() *cobra.Command {
 // once; usage output on flag errors is unchanged (SilenceUsage is untouched).
 func executeRoot(root *cobra.Command, stderr io.Writer) int {
 	root.SilenceErrors = true
+	// rootRan tells a failure of the root command itself (serve, where
+	// "stdio" was only a flag value) from one where Cobra selected nothing.
+	rootRan := false
+	if run := root.RunE; run != nil {
+		root.RunE = func(c *cobra.Command, args []string) error {
+			rootRan = true
+			return run(c, args)
+		}
+	}
 	if argsNameStdio(rootArgs(root)) {
 		// A stdio invocation never prints usage (FR-019), even when Cobra
 		// fails at the root before it selected the command. Subcommands that
@@ -300,7 +309,7 @@ func executeRoot(root *cobra.Command, stderr io.Writer) int {
 			if c == root {
 				// Help asked of the root (where "stdio" was a flag value)
 				// keeps its listing; only an error's usage is withheld.
-				if h, _ := c.Flags().GetBool("help"); h {
+				if h, _ := c.Flags().GetBool("help"); h || rootRan {
 					return defaultUsage(c)
 				}
 				return nil
@@ -326,7 +335,7 @@ func executeRoot(root *cobra.Command, stderr io.Writer) int {
 	// Cobra could not select a subcommand (e.g. an unknown root flag took
 	// "stdio" as its value): a stdio invocation still gets only the fixed
 	// line, since the rejected text may hold the credential.
-	if (cmd == nil || cmd == root) && argsNameStdio(rootArgs(root)) {
+	if (cmd == nil || cmd == root) && !rootRan && argsNameStdio(rootArgs(root)) {
 		return stdioRootError()
 	}
 	fmt.Fprintf(stderr, "Error: %v\n", err)
