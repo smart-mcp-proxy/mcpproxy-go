@@ -297,9 +297,9 @@ Most activity records written for a request carry a `request_id`; system events 
 mcpproxy activity list --request-id abc123...
 ```
 
-- **Request tracing**: Track all tool calls made during a single API request. The sub-calls of a `code_execution` run are found with `parent_id=<the run's request_id>` (a sub-call refused at admission, by an upstream's queue or a per-token rate limit, is recorded without `parent_id`, so this misses it); a REST request's `X-Request-Id` in `request_id` also finds sub-calls it caused, since they share its `transport_request_id`.
+- **Request tracing**: Track all tool calls made during a single API request. The sub-calls of a `code_execution` run are found with `parent_id=<the run's request_id>` (a sub-call refused at admission, by an upstream's queue or a per-token rate limit, is recorded without `parent_id`, so this misses it); a REST request's `X-Request-Id` in `request_id` also finds sub-calls it caused, since they share its `transport_request_id` (when it was stored: a credential-shaped id is not, so use the run's `request_id` with `parent_id`).
 
-- **Log correlation**: Request-scoped server log lines of a REST request carry its `X-Request-Id`, which is the row's `transport_request_id` (or its `request_id` for rows that use the `X-Request-Id` directly).
+- **Log correlation**: Request-scoped server log lines of a REST request carry its `X-Request-Id`, which is the row's `transport_request_id` when stored and visible to the reader (or its `request_id` for rows that use the `X-Request-Id` directly).
 
 Filter by request ID:
 

@@ -821,7 +821,8 @@ mcpproxy activity show <id-from-step-1>
 # 3. List the linked sub-calls it made, using the parent's request_id
 mcpproxy activity list --parent-id <request-id-from-step-2>
 
-# 4. From a linked sub-call, walk back up to the parent
+# 4. From a linked sub-call, walk back up to the parent (administrators: the
+#    parent row has no server, so a scoped token's list does not include it)
 mcpproxy activity show <child-id>                       # prints "Parent ID: ..."
 mcpproxy activity list --request-id <parent-id-from-step-4>
 ```
@@ -832,8 +833,9 @@ the `parent_id` field is present on every linked child record (not on a sub-call
 refused at admission), so the linked part of the run can be reassembled:
 
 ```bash
-# All linked sub-calls of one run as JSON
-mcpproxy activity list --parent-id <parent-request-id> -o json | jq '.activities[] | {tool_name, status, duration_ms}'
+# Linked sub-calls of one run as JSON, first page (up to 100 per page;
+# add --offset 100, --offset 200, ... until fewer than 100 come back)
+mcpproxy activity list --parent-id <parent-request-id> --limit 100 -o json | jq '.activities[] | {tool_name, status, duration_ms}'
 ```
 
 ### Monitor Agent Behavior
