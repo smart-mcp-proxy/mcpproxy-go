@@ -178,3 +178,56 @@ func TestUpstreamServers_OAuthJSONErrorNeverQuotesRestoredValue(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "https://example.test/cb")
 }
+
+// oauth_json is checked for keys the block does not have, as on REST PATCH:
+// the block replaces the stored one, so a misspelled key would save an empty
+// block and sign the server out.
+func TestUpstreamServers_OAuthJSONRefusesUnknownKeys(t *testing.T) {
+	p := createTestMCPProxyServer(t)
+	existing := &config.ServerConfig{Name: "oauthsrv", Protocol: "http", URL: "https://127.0.0.1:1/mcp",
+		OAuth: &config.OAuthConfig{ClientID: "c", ClientSecret: "s"}}
+	for _, op := range []string{"patch", "update"} {
+		for in, want := range map[string]string{
+			`{"client_id":"c","client_secrets":"x"}`: "unknown OAuth setting oauth.client_secrets",
+			`{"autodiscovery":true}`:                 "oauth.autodiscovery is true",
+		} {
+			_, _, err := p.buildPatchConfigFromRequest(fwdRequest(map[string]interface{}{
+				"operation": op, "name": "oauthsrv", "oauth_json": in}), existing)
+			require.Error(t, err, op+" "+in)
+			assert.Contains(t, err.Error(), want)
+		}
+	}
+}
+
+// The maintainer's point 4 on #2116: with replace semantics the MCP door
+// applies the origin rule to the block as sent. A full echo of a masked
+// extra parameter is kept when the endpoint stays; moving only
+// token_endpoint to another host while echoing it is refused.
+func TestUpstreamServers_OAuthJSONMaskedParamOriginRule(t *testing.T) {
+	const key = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	p := createTestMCPProxyServer(t)
+	existing := &config.ServerConfig{Name: "oauthsrv", Protocol: "http", URL: "https://127.0.0.1:1/mcp",
+		OAuth: &config.OAuthConfig{ClientID: "c", TokenEndpoint: "https://i.example/token",
+			ExtraParams: map[string]string{"api_key": key}}}
+	masked := oauth.LiveRedaction.Leaf("api_key", key)
+	require.NotEqual(t, key, masked)
+	block := func(tokenEndpoint string) string {
+		return `{"client_id":"c","token_endpoint":"` + tokenEndpoint + `","extra_params":{"api_key":"` + masked + `"}}`
+	}
+	for _, op := range []string{"patch", "update"} {
+		build := func(oauthJSON string) (*config.ServerConfig, error) {
+			patch, _, err := p.buildPatchConfigFromRequest(fwdRequest(map[string]interface{}{
+				"operation": op, "name": "oauthsrv", "oauth_json": oauthJSON}), existing)
+			return patch, err
+		}
+
+		patch, err := build(block("https://i.example/token"))
+		require.NoError(t, err, op+": the endpoint did not move")
+		assert.Equal(t, key, patch.OAuth.ExtraParams["api_key"])
+
+		_, err = build(block("https://other.example/token"))
+		require.Error(t, err, op+": a masked parameter must not follow the block to a new host")
+		assert.Contains(t, err.Error(), "different origin")
+		assert.NotContains(t, err.Error(), key)
+	}
+}

@@ -7105,6 +7105,9 @@ func (p *MCPProxyServer) buildPatchConfigFromRequest(request mcp.CallToolRequest
 		if strings.TrimSpace(oauthJSON) == "null" {
 			opts = opts.WithRemoveMarker("oauth")
 		} else {
+			if err := oauth.CheckOAuthWriteKeys(json.RawMessage(oauthJSON)); err != nil {
+				return nil, opts, fmt.Errorf("invalid oauth_json: %w", err)
+			}
 			var o config.OAuthConfig
 			if err := json.Unmarshal([]byte(oauthJSON), &o); err != nil {
 				return nil, opts, fmt.Errorf("invalid oauth_json format: %v", err)
