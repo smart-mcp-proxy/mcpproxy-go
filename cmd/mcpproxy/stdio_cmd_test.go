@@ -559,3 +559,14 @@ func TestBeforeStopPrefersCancellation(t *testing.T) {
 		require.NoError(t, err)
 	}
 }
+
+// A relative HOME never anchors --key-file's tilde.
+func TestStdioKeyFileRelativeHomeRefused(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "relative"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "relative", "client.key"), []byte("mcp_agt_relativehome0123"), 0o600))
+	t.Chdir(dir)
+	t.Setenv("HOME", "relative")
+	_, err := resolveStdioCredential("", false, "~/client.key", true, func(string) (string, bool) { return "", false })
+	require.Error(t, err)
+}

@@ -449,8 +449,9 @@ func resolveStdioCredential(key string, keySet bool, keyFile string, keyFileSet 
 		p := keyFile
 		if target.HomeRelative(p) {
 			home, err := os.UserHomeDir()
-			if err != nil || home == "" {
-				// Never fall back to a literal "~" under the working directory.
+			if err != nil || !filepath.IsAbs(home) {
+				// Never fall back to a literal "~" or a relative home under
+				// the working directory.
 				return "", errors.New("mcpproxy stdio: --key-file starts with ~ but the home directory is unknown")
 			}
 			if p == "~" {

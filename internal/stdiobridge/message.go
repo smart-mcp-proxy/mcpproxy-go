@@ -143,7 +143,7 @@ func parseFrame(raw []byte, cred string) (*message, error) {
 	if hasError && !validErrorObject(m.errorObj) {
 		return nil, errEnvelope
 	}
-	if m.params != nil && !validParams(m.method, m.params) {
+	if m.params != nil && !validParams(m.method, m.params, m.kind == kindRequest) {
 		return nil, errEnvelope
 	}
 	return m, nil
@@ -220,7 +220,10 @@ var paramNames = map[string][]string{
 	"tools/call":              {"name", "arguments", "_meta"},
 }
 
-func validParams(method string, params []byte) bool {
+// validParams checks the members the bridge reads: the listed params of
+// interpreted methods, and _meta (its progress token) of every request.
+// Other notifications' params are opaque.
+func validParams(method string, params []byte, request bool) bool {
 	if valueKind(params) != 'o' {
 		return true
 	}
@@ -233,6 +236,8 @@ func validParams(method string, params []byte) bool {
 		if caseCollision(members, names...) {
 			return false
 		}
+	} else if !request {
+		return true
 	} else if caseAlias(members, "_meta") {
 		// Opaque params: only an alias of _meta, which the bridge reads.
 		return false

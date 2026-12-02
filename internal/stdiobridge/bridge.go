@@ -230,6 +230,11 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 	var cause *ExitError
 	select {
 	case <-ctx.Done():
+		select {
+		case fatal := <-b.exitCh: // a cause recorded before the signal wins
+			cause = fatal
+		default:
+		}
 	case err := <-readDone:
 		switch {
 		case errors.Is(err, errFrameTooLarge):
@@ -1484,6 +1489,9 @@ func (b *Bridge) sessionLost(gone bool) {
 		return
 	}
 	b.lost = true
+	// The terminal cause is recorded before the new generation is visible,
+	// so a worker that observes the change cannot record its own first.
+	b.terminate(&ExitError{Code: 1, Line: msgLostLine})
 	b.gen++
 	for ex := range b.live {
 		if !ex.fenceIfUnwritten() && ex.cancel != nil {
@@ -1494,7 +1502,6 @@ func (b *Bridge) sessionLost(gone bool) {
 	}
 	b.queueCond.Broadcast()
 	b.mu.Unlock()
-	b.terminate(&ExitError{Code: 1, Line: msgLostLine})
 }
 
 // ---------------------------------------------------------------- handshake
@@ -1542,7 +1549,7 @@ func (b *Bridge) handshake(p *pending) {
 				userAgent:       b.userAgent,
 				peerCheck:       b.o.PeerCheck,
 				sessionInstance: b.sessionInstance,
-				dialTimeout:     at,
+				dialTimeout:     attemptTimeout, // the retained transport's dials; the attempt itself is bounded by attemptEnd
 				onTooOld: func() {
 					b.tooOldOnce.Do(func() { b.o.Diag(msgCoreTooOldLine) })
 				},
@@ -1607,7 +1614,6 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	defer cancel()
 	var tmu sync.Mutex
 	timer := time.AfterFunc(attempt, cancel)
-	hsDeadline := time.Now().Add(attempt + b.o.HandshakeTimeout) // refined once written
 	stopTimer := func() {
 		tmu.Lock()
 		timer.Stop()
@@ -1619,7 +1625,6 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 			tmu.Lock()
 			if timer.Stop() {
 				timer = time.AfterFunc(b.o.HandshakeTimeout, cancel)
-				hsDeadline = time.Now().Add(b.o.HandshakeTimeout)
 			}
 			tmu.Unlock()
 		},
@@ -1691,12 +1696,7 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	}
 	if res.resp.errorObj != nil {
 		b.finish(p)
-		tmu.Lock()
-		dl := hsDeadline
-		tmu.Unlock()
-		qctx, qcancel := context.WithDeadline(b.reqCtx, dl)
-		b.relayResponseUntil(p, res.resp, qctx.Done()) // within the handshake's remaining budget
-		qcancel()
+		b.relayResponseUntil(p, res.resp, b.reqCtx.Done()) // accepted: never dropped (FR-009a)
 		b.terminate(&ExitError{Code: 1, Line: msgInitRefusedLine})
 		return true
 	}
@@ -1727,16 +1727,10 @@ func (b *Bridge) tryInitialize(p *pending, t *target, attempt time.Duration) boo
 	b.finish(p)
 	// The initialize answer is queued before the phase changes, so nothing
 	// that notifications/initialized unblocks can reach stdout before it.
-	// Its wait for stdout room is bounded by the handshake timeout too.
-	tmu.Lock()
-	dl := hsDeadline
-	tmu.Unlock()
-	qctx, qcancel := context.WithDeadline(b.reqCtx, dl) // the handshake's remaining budget
 	// Accepted above (the generation check): a matching response is never
 	// dropped once accepted, even when the generation ends before stdout
-	// takes it (FR-009a).
-	queued := b.relayResponseUntil(p, res.resp, qctx.Done())
-	qcancel()
+	// takes it (FR-009a); a stalled stdout is the watchdog's to end.
+	queued := b.relayResponseUntil(p, res.resp, b.reqCtx.Done())
 	if !queued {
 		b.terminate(&ExitError{Code: 1, Line: msgStdoutFailedLine})
 		return true

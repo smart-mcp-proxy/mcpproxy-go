@@ -169,6 +169,9 @@ func Resolve(in Input) (*Target, error) {
 				return nil, errNoHome
 			}
 			dataDir = absAgainst(expandHome(legacy, in.Home), in.Cwd)
+			if !filepath.IsAbs(dataDir) {
+				return nil, errNoCwd
+			}
 		case dc.DataDir != "":
 			if in.Home == "" && HomeRelative(dc.DataDir) {
 				return nil, errNoHome
@@ -224,6 +227,11 @@ func Resolve(in Input) (*Target, error) {
 	tcpEligible := socketDisabled || in.PackagedService
 	switch {
 	case !tcpEligible:
+		if _, ok := listenURL(listen, tlsEnabled); !ok {
+			// Only the socket is tried; a LAN listener is reachable only
+			// when named (FR-003).
+			t.NotRunningHint = "the configured listen address is not loopback; use --url to name the core"
+		}
 	case !in.TCPFallback:
 		t.NotRunningHint = "MCPProxy's socket is disabled or owned by the service; pass --tcp-fallback to try its listen address, or --url"
 	case in.HasCredential:
@@ -253,6 +261,9 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 			return "", "", false, errNoHome
 		}
 		dataDir = absAgainst(expandHome(in.DataDir, in.Home), in.Cwd)
+		if !filepath.IsAbs(dataDir) {
+			return "", "", false, errNoCwd
+		}
 	}
 	if in.ConfigFlag {
 		// An explicitly empty --config is refused, never taken as "no
@@ -266,6 +277,9 @@ func selectConfig(in Input) (cfgPath, dataDir string, explicit bool, err error) 
 			return "", "", false, errNoHome
 		}
 		p := rawAgainst(expandHome(in.ConfigPath, in.Home), in.Cwd)
+		if !filepath.IsAbs(p) {
+			return "", "", false, errNoCwd
+		}
 		return p, dataDir, true, nil
 	}
 	if dataDir != "" {
@@ -383,6 +397,10 @@ func TrimSeparators(p string) string {
 	}
 	return strings.TrimRight(p, "/")
 }
+
+// errNoCwd refuses a relative path when the working directory is unknown:
+// it is never used relative to wherever the process happens to be.
+var errNoCwd = errorf("cannot resolve a relative path: the working directory is unknown; pass an absolute path or --url")
 
 func absAgainst(p, cwd string) string {
 	return filepath.Clean(rawAgainst(p, cwd))

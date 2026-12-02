@@ -23,3 +23,32 @@ func TestStdioConfigDataDirTildeBackslashRelativeOnUnix(t *testing.T) {
 	assert.True(t, HomeRelative("~/work"))
 	assert.Equal(t, `~\work`, expandHome(`~\work`, in.Home))
 }
+
+// Without a working directory a relative data dir cannot be resolved: it is
+// refused, never used relative (FR-002).
+func TestStdioRelativeDataDirWithoutCwd(t *testing.T) {
+	in := input(t, nil)
+	in.Cwd = ""
+	in.DataDir = "../state"
+	_, err := Resolve(in)
+	require.Error(t, err)
+}
+
+// A relative home directory is no home directory.
+func TestStdioRelativeHomeRefused(t *testing.T) {
+	in := input(t, nil)
+	in.Home = "relative"
+	in.DataDir = "~/state"
+	_, err := Resolve(in)
+	require.Error(t, err)
+}
+
+// A non-loopback listen address names --url even when only the socket is
+// tried.
+func TestStdioNonLoopbackListenHintWithSocket(t *testing.T) {
+	in := input(t, nil)
+	writeConfig(t, filepath.Join(in.Home, ".mcpproxy"), `{"listen":"192.168.1.10:8080"}`)
+	tg, err := Resolve(in)
+	require.NoError(t, err)
+	assert.Contains(t, tg.NotRunningHint, "--url")
+}
