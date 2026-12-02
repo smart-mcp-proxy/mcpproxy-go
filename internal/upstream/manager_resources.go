@@ -375,6 +375,20 @@ func (m *Manager) SetSessionReinitializedCallback(callback func(serverName strin
 	}
 }
 
+// SetResourcesChangedCallback sets the callback for an upstream
+// notifications/resources/list_changed (Spec 139 FR-025). It is applied to
+// existing clients and to all clients created later.
+func (m *Manager) SetResourcesChangedCallback(callback func(serverName string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resourcesChangedCallback = callback
+	for _, client := range m.clients {
+		if client != nil {
+			client.SetResourcesChangedCallback(callback)
+		}
+	}
+}
+
 // SetSkillsAnnouncedHook sets the hook every client runs synchronously on a
 // handshake that announces the skills extension, before that handshake is
 // published (Spec 139 FR-017). It is applied to existing clients and to all

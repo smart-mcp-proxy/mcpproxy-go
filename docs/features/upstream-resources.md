@@ -4,7 +4,7 @@ title: Upstream Resources
 sidebar_label: Upstream Resources
 sidebar_position: 15
 description: Let MCP clients list and read the resources and resource templates of your upstream MCP servers through MCPProxy, under server-namespaced addresses, with quarantine, agent-token and profile reach, output policy, a size limit and an activity record. Off by default.
-keywords: [resources, resource templates, resources/list, resources/read, resources/templates/list, aggregate_upstream_resources, expose_resources, resource_read, mcpproxy://upstream]
+keywords: [resources, resource templates, resources/list, resources/read, resources/templates/list, notifications/resources/list_changed, aggregate_upstream_resources, expose_resources, resource_read, mcpproxy://upstream, /mcp/s]
 ---
 
 # Upstream Resources
@@ -49,6 +49,10 @@ The server name is percent-encoded (every byte other than letters, digits, `-`, 
 
 The contents of a read carry the address the client used.
 
+### On a single-server endpoint
+
+On `/mcp/s/<server>` (one upstream server, as if the client were connected to it directly) the server's resources and templates keep their original URIs, for example `file:///guide.md`, and only that server's resources are listed and read. The same checks apply as on `/mcp`. A server that serves skills stays as it is there: its approved skill files are answered by the [native skills surface](skills.md#native-skills) and none of its other resources are listed or read.
+
 ## Who sees what
 
 A caller sees and reads a server's resources only when it may reach that server's tools:
@@ -71,6 +75,17 @@ Skill files ([Skills over MCP](skills.md)) are also resources on many servers. T
 - **Addresses that cannot be namespaced** (an upstream URI with an IPv6 authority such as `https://[::1]/doc`, spaces or non-ASCII bytes) are not shown.
 - **Sensitive-data detection** runs on the recorded response, as for tool calls.
 
+## Change notifications
+
+MCPProxy announces `listChanged` in the resources capability. When the resources an MCP client sees change, the client gets one `notifications/resources/list_changed` and can list again. This happens when:
+
+- an upstream server sends `notifications/resources/list_changed` (MCPProxy waits one second for more, then lists again);
+- a server connects, disconnects, is quarantined, approved, enabled or disabled, its session is re-established, or the configuration is reloaded (switching the feature off included).
+
+Only a client that has listed resources or templates is told, and only when what that client may see changed: a change on a server outside an agent token's reach sends that token's client nothing. Before each notification MCPProxy checks that the credential the client listed with is still valid (for example that an agent token was not revoked or regenerated); a client whose credential is gone is not told any more. A client signed in with a server-edition user session is not sent change notifications; it can still list.
+
+For a streamable HTTP upstream to deliver its notifications, MCPProxy keeps its notification stream (`GET`) open when the server announces `resources.listChanged` or `resources.subscribe`, also with the feature off, so switching the feature on needs no reconnect.
+
 ## Activity log
 
 Every read records one `resource_read` row with the server, the upstream URI, the address the client used, the outcome, the duration, the content size, the number of items and their MIME types:
@@ -83,6 +98,5 @@ A read blocked by the output policy also records a `policy_decision` row with th
 
 ## Not yet
 
-- Change notifications (`notifications/resources/list_changed`) and subscriptions (`resources/subscribe`, `notifications/resources/updated`).
-- Resources on single-server endpoints (`/mcp/s/<server>`).
+- Subscriptions (`resources/subscribe`, `notifications/resources/updated`).
 - Rewriting resource links inside tool results.

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,9 @@ import (
 // ListenStream is one GET at a time, with the session id, protocol version,
 // static headers and OAuth bearer of the transport it belongs to. A refusal ends
 // it after one request; a transient failure backs off exponentially to a cap.
+// An OAuth upstream's 401 waits for a refreshed bearer instead (the refused one
+// is resent only after defaultListenSameAuthRetry), up to
+// maxListenRejectedCredentials distinct refused bearers in a row.
 // It never touches the mcp-go transport's state: a 404 here does not clear the
 // session id the POSTs use.
 
@@ -98,7 +102,11 @@ type ListenStreamOptions struct {
 	// It runs on its own goroutine, at most maxListenRequests at a time; the
 	// rest are refused. nil answers method-not-found.
 	OnRequest func(ctx context.Context, method string, params json.RawMessage) (any, *mcp.JSONRPCErrorDetails)
-	Logger    *zap.Logger
+	// OnOpen runs on the stream's goroutine each time a stream opens:
+	// notifications sent while no stream was open (before the first one, or
+	// between two) are not replayed, so the caller may want to re-read state.
+	OnOpen func()
+	Logger *zap.Logger
 
 	// MinBackoff is the first retry delay after a transient failure and the
 	// delay before re-opening a stream that ended after being healthy.
@@ -132,13 +140,34 @@ type ListenStream struct {
 	authorization   func(context.Context) (string, error)
 	protocolVersion string
 	onNotification  func(mcp.JSONRPCNotification)
+	onOpen          func()
 	onRequest       func(context.Context, string, json.RawMessage) (any, *mcp.JSONRPCErrorDetails)
 	requestSlots    chan struct{}
 	logger          *zap.Logger
 	minBackoff      time.Duration
 	maxBackoff      time.Duration
 	healthyAfter    time.Duration
+	// rejectedAuth is the digest of the OAuth bearer the server last
+	// answered 401, never sent again; rejections counts the distinct
+	// bearers refused in a row (Spec 139 PR-2, review round 20).
+	// rejected maps each distinct bearer refused since the stream last
+	// opened (its digest) to when it was last refused; it holds at most
+	// maxListenRejectedCredentials entries.
+	rejected map[[sha256.Size]byte]time.Time
+	// sameAuthRetry is how long a refused bearer waits before it is sent
+	// once more (a gateway's brief 401; a token with no expiry never
+	// refreshes). A changed bearer is sent at once.
+	sameAuthRetry time.Duration
 }
+
+// defaultListenSameAuthRetry is how long a refused OAuth bearer waits before
+// the GET is tried with it again.
+const defaultListenSameAuthRetry = 5 * time.Minute
+
+// maxListenRejectedCredentials bounds how many distinct OAuth bearers in a
+// row may be refused with 401 before the GET is taken as unsupported. A bearer
+// re-sent after defaultListenSameAuthRetry and refused again does not count.
+const maxListenRejectedCredentials = 5
 
 // listenHTTPClient is the client of the GET stream. It has no total timeout,
 // which would cut the stream (the plain branch's POST client has 180s); a
@@ -203,12 +232,14 @@ func (cfg *HTTPTransportConfig) NewListenStream(sh *mcptransport.StreamableHTTP,
 		sessionID:       sh.GetSessionId,
 		protocolVersion: opts.ProtocolVersion,
 		onNotification:  opts.OnNotification,
+		onOpen:          opts.OnOpen,
 		onRequest:       opts.OnRequest,
 		requestSlots:    make(chan struct{}, maxListenRequests),
 		logger:          logger,
 		minBackoff:      orDefault(opts.MinBackoff, defaultListenMinBackoff),
 		maxBackoff:      orDefault(opts.MaxBackoff, defaultListenMaxBackoff),
 		healthyAfter:    orDefault(opts.HealthyAfter, defaultListenHealthyAfter),
+		sameAuthRetry:   defaultListenSameAuthRetry,
 	}
 	if ls.maxBackoff < ls.minBackoff {
 		ls.maxBackoff = ls.minBackoff
@@ -303,6 +334,17 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 		return attemptTransient, ListenEnd{}, 0
 	}
 
+	// A 401 is not final while the OAuth bearer can still refresh (a token
+	// rotated between the stream's end and its re-open). The refused bearer
+	// is never sent again: wait, with backoff, for a different one.
+	var authDigest [sha256.Size]byte
+	if s.authorization != nil {
+		authDigest = sha256.Sum256([]byte(req.Header.Get("Authorization")))
+		if at, ok := s.rejected[authDigest]; ok && time.Since(at) < s.sameAuthRetry {
+			return attemptTransient, ListenEnd{}, 0
+		}
+	}
+
 	opened := time.Now()
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -323,6 +365,20 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 			return attemptFinal, ListenEnd{Reason: ListenUnsupported, Status: code,
 				Detail: "GET answered without an event stream"}, 0
 		}
+	case code == http.StatusUnauthorized && s.authorization != nil:
+		// Only a distinct bearer counts toward the bound: re-sending one
+		// (every sameAuthRetry), or alternating between refused ones, must
+		// not use up the budget before OAuth supplies a new one.
+		if s.rejected == nil {
+			s.rejected = make(map[[sha256.Size]byte]time.Time, maxListenRejectedCredentials)
+		}
+		s.rejected[authDigest] = time.Now()
+		if len(s.rejected) >= maxListenRejectedCredentials {
+			return attemptFinal, ListenEnd{Reason: ListenUnsupported, Status: code,
+				Detail: "GET refused with HTTP 401 for every refreshed credential"}, 0
+		}
+		s.logger.Debug("Upstream GET stream: 401, re-opening once the credential refreshes")
+		return attemptTransient, ListenEnd{}, 0
 	case code == http.StatusNotFound:
 		return attemptFinal, ListenEnd{Reason: ListenSessionTerminated, Status: code}, 0
 	case code == http.StatusTooManyRequests || code == http.StatusRequestTimeout || code >= 500:
@@ -334,7 +390,11 @@ func (s *ListenStream) attempt(ctx context.Context) (attemptOutcome, ListenEnd, 
 			Detail: fmt.Sprintf("GET answered HTTP %d", code)}, 0
 	}
 
+	s.rejected = nil
 	s.logger.Debug("Upstream GET stream open")
+	if s.onOpen != nil {
+		s.onOpen()
+	}
 	s.read(ctx, resp.Body, sid)
 	if ctx.Err() != nil {
 		return attemptFinal, ListenEnd{Reason: ListenStopped}, 0
