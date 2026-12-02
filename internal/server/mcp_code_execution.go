@@ -21,6 +21,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/jsruntime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream"
@@ -527,7 +528,7 @@ func (p *MCPProxyServer) handleCodeExecution(ctx context.Context, request mcp.Ca
 		}
 	}
 
-	p.emitActivityInternalToolCall(ctx, "code_execution", "", "", "", sessionID, parentCallID, status, errorMsg, executionDuration.Milliseconds(), codeExecArgs, scrubResultForRecord(result, execFwdOut), nil, codeExecContentTrust)
+	p.emitActivityInternalToolCall(ctx, "code_execution", "", "", "", sessionID, parentCallID, status, errorMsg, runtime.MeasuredDuration(executionDuration), codeExecArgs, scrubResultForRecord(result, execFwdOut), nil, codeExecContentTrust)
 
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{
@@ -983,7 +984,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 		if u.proxy != nil {
 			u.proxy.auditAuthz(ctx, "deny", policyRefusalReasonKey(gate))
 		}
-		u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, duration, "")
+		u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, runtime.NotMeasured(), "")
 		return nil, refusal
 	}
 	if u.proxy != nil && u.proxy.dispatchGatePause != nil {
@@ -999,7 +1000,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 		u.storeToolCallInHistory(serverName, toolName, args, nil, err, startTime, duration, callInc)
 		auditNoteErrorClass(ctx, audit.ErrorClassUpstreamUnavailable)
 		callerr.NoteOutcome(ctx, callerr.UnavailableOutcome())
-		u.emitSubCallActivity(ctx, serverName, toolName, requestID, args, nil, err, startTime, duration)
+		u.emitSubCallActivity(ctx, serverName, toolName, requestID, args, nil, err, startTime, runtime.NotMeasuredAfter(duration))
 		return nil, err
 	}
 
@@ -1030,7 +1031,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 			u.recordToolCall(serverName, toolName, startTime, duration, false, refusal.Error())
 			u.storeToolCallInHistory(serverName, toolName, args, nil, refusal, startTime, duration, callInc)
 			u.proxy.auditAuthz(ctx, "deny", telemetry.BlockReasonToolNotCallable)
-			u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, duration, "")
+			u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, runtime.NotMeasured(), "")
 			return nil, refusal
 		}
 		certified = live
@@ -1107,7 +1108,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 		if u.proxy != nil {
 			u.proxy.auditToolCall(ctx, "error", "", "", duration.Milliseconds(), nil, nil)
 		}
-		u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, duration, "")
+		u.emitSubCallRefused(ctx, serverName, toolName, requestID, args, refusal, startTime, dispatchedDuration(dispatchCtx, duration, err), "")
 		return nil, refusal
 	}
 	if err == nil {
@@ -1144,7 +1145,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 	if err != nil {
 		auditNoteError(ctx, err)
 	}
-	u.emitSubCallActivity(ctx, serverName, toolName, requestID, args, recResult, err, startTime, duration)
+	u.emitSubCallActivity(ctx, serverName, toolName, requestID, args, recResult, err, startTime, dispatchedDuration(dispatchCtx, duration, err))
 
 	u.logger.Debug("upstream tool call completed",
 		zap.String("execution_id", u.executionID),
@@ -1227,7 +1228,10 @@ const subCallActivityResponseLimit = 8 * 1024
 // nothing — started events are never persisted anyway.
 //
 // ctx is the sub-call's context carrying its audit.Attempt (Spec 107).
-func (u *upstreamToolCaller) emitSubCallActivity(ctx context.Context, serverName, toolName, requestID string, args map[string]interface{}, result interface{}, callErr error, startTime time.Time, duration time.Duration) {
+// duration is what the activity row records (not measured when no request
+// reached the upstream); its ElapsedMilliseconds is the attempt's wall time,
+// which the audit line keeps, also for a shed.
+func (u *upstreamToolCaller) emitSubCallActivity(ctx context.Context, serverName, toolName, requestID string, args map[string]interface{}, result interface{}, callErr error, startTime time.Time, duration runtime.ActivityDuration) {
 	// nil in the unit tests that drive the caller directly (see the field
 	// comment on upstreamToolCaller.proxy) — there is no runtime to emit into.
 	if u.proxy == nil {
@@ -1247,7 +1251,7 @@ func (u *upstreamToolCaller) emitSubCallActivity(ctx context.Context, serverName
 		// `tool_call outcome:rejected` (research.md D6).
 		var limitErr *limiter.LimitError
 		if errors.As(callErr, &limitErr) {
-			u.proxy.auditToolCallShed(ctx, limitErr, duration.Milliseconds())
+			u.proxy.auditToolCallShed(ctx, limitErr, duration.ElapsedMilliseconds())
 		}
 		return
 	}
@@ -1262,7 +1266,7 @@ func (u *upstreamToolCaller) emitSubCallActivity(ctx context.Context, serverName
 	requestBytes, responseBytes := subCallByteSizes(args, result)
 	u.proxy.emitActivityToolCallCompleted(ctx,
 		serverName, toolName, u.sessionID, requestID, string(storage.ActivitySourceInternal),
-		status, errMsg, duration.Milliseconds(), args, responseText, truncated,
+		status, errMsg, duration, args, responseText, truncated,
 		"", nil, "", "", requestBytes, responseBytes, detectionText, nil, u.parentCallID)
 }
 
@@ -1321,13 +1325,18 @@ func subCallByteSizes(args map[string]interface{}, result interface{}) (requestB
 //
 // blockReason is the profile.BlockReason of a profile tool-policy refusal
 // (Spec 108 FR-029); every other refusal passes "".
-func (u *upstreamToolCaller) emitSubCallRefused(ctx context.Context, serverName, toolName, requestID string, args map[string]interface{}, refusal error, startTime time.Time, duration time.Duration, blockReason string) {
+//
+// duration is runtime.NotMeasured() for a gate refusal (the upstream never
+// ran the call, so the row shows no duration) and a measurement for the
+// managed client's post-allow refusal: a session recovery may already have
+// sent one request before the generation check refused the retry.
+func (u *upstreamToolCaller) emitSubCallRefused(ctx context.Context, serverName, toolName, requestID string, args map[string]interface{}, refusal error, startTime time.Time, duration runtime.ActivityDuration, blockReason string) {
 	if u.proxy == nil {
 		return
 	}
 	u.proxy.emitActivityToolCallCompletedWithBlockReason(ctx,
 		serverName, toolName, u.sessionID, requestID, string(storage.ActivitySourceInternal),
-		storage.ActivityStatusBlocked, refusal.Error(), duration.Milliseconds(), args, "", false,
+		storage.ActivityStatusBlocked, refusal.Error(), duration, args, "", false,
 		// The policy gate refused this before dispatch, so there IS no response
 		// and 0 response bytes is a true zero, not an unmeasured one. The
 		// request was still formed and is measured like any other.
@@ -1835,5 +1844,5 @@ func tierForAnnotations(annotations *config.ToolAnnotations, found bool) string 
 // blocking policy decision is already the one counted row of that attempt.
 func (p *MCPProxyServer) emitCodeExecutionRefused(ctx context.Context, msg string) {
 	p.emitActivityInternalToolCall(ctx, "code_execution", "", "", "", sessionIDFromContext(ctx),
-		mintActivityRequestID("", "code_execution"), "error", msg, 0, nil, nil, nil, "")
+		mintActivityRequestID("", "code_execution"), "error", msg, runtime.NotMeasured(), nil, nil, nil, "")
 }

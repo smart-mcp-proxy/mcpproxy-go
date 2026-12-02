@@ -694,8 +694,8 @@ func timelineTableRow(row *contracts.WorkSessionTimelineRow) []string {
 		target = act.ServerName
 	}
 	duration := "-"
-	if act.DurationMs > 0 {
-		duration = formatActivityDuration(act.DurationMs)
+	if act.DurationMs > 0 || act.DurationUs != nil {
+		duration = formatMeasuredDuration(act.DurationMs, act.DurationUs)
 	}
 	var detail []string
 	if act.ErrorClass != "" {

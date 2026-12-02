@@ -404,7 +404,7 @@ import { useProfilesStore } from '@/stores/profiles'
 import { useAuthStore } from '@/stores/auth'
 import { profileEditorLink } from '@/utils/profileRoute'
 import { profileSourceLabel } from '@/utils/profiles'
-import { formatType, statusPresentation } from '@/utils/activity'
+import { activityDurationMs, formatDuration, formatType, statusPresentation } from '@/utils/activity'
 import { formatDateTimeMillis, formatTimeMillis } from '@/utils/datetime'
 import type { StatusTone } from '@/utils/healthTone'
 import {
@@ -881,9 +881,9 @@ function resultTone(row: WorkSessionTimelineRow): StatusTone | undefined {
 }
 
 function durationText(row: WorkSessionTimelineRow): string {
-  const ms = row.activity?.duration_ms
-  if (typeof ms !== 'number' || row.kind === 'upstream_event') return ''
-  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`
+  if (!row.activity || row.kind === 'upstream_event') return ''
+  const ms = activityDurationMs(row.activity)
+  return ms === undefined ? '' : formatDuration(ms)
 }
 
 /** The full message of a row, in its details: an event already prints its own in the row. */

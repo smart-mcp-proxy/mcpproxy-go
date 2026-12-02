@@ -1824,6 +1824,13 @@ components:
         duration_ms:
           description: Execution duration in milliseconds
           type: integer
+        duration_us:
+          description: |-
+            DurationUs is the measured run time in microseconds, present only when
+            the call was measured: a call that took under a millisecond has no
+            duration_ms but a duration_us (0 or more). Absent on rows with no run
+            time (refused before dispatch, not a call) and on rows stored before it.
+          type: integer
         error_class:
           description: |-
             Call-error taxonomy (Spec 113-c FR-045): what failed and whose fault it
