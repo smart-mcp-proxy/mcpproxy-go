@@ -210,7 +210,7 @@ Code execution **respects existing MCPProxy security features**:
 - Quarantined servers cannot be called via `call_tool()`
 - Server enable/disable settings are enforced
 - Authentication requirements are preserved
-- Every upstream tool call a script makes is recorded as a first-class activity record with `parent_id` linking it to the `code_execution` run — drill in with `mcpproxy activity list --parent-id <request_id>`; policy-blocked sub-calls are recorded with status `blocked`
+- Every upstream tool call a script makes is recorded as a first-class activity record; a dispatched or policy-blocked sub-call (status `blocked`) carries a `parent_id` linking it to the `code_execution` run — drill in with `mcpproxy activity list --parent-id <request_id>`. A sub-call refused at admission (an upstream or proxy-wide queue full, a per-token rate limit) is recorded separately with status `rejected` and no `parent_id`; see [Activity Log](/features/activity-log) for tracing them
 
 ## Getting Started
 

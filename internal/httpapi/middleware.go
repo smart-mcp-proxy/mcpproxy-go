@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
@@ -149,7 +150,8 @@ func requestIDHandler(next http.Handler, adminKey func() string) http.Handler {
 		providedID := r.Header.Get(reqcontext.RequestIDHeader)
 		// Validate first: an invalid or oversized value is replaced anyway
 		// and is never scanned.
-		if !reqcontext.IsValidRequestID(providedID) || credentialRequestID(providedID, adminKey) {
+		if !reqcontext.IsValidRequestID(providedID) || credentialRequestID(providedID, adminKey) ||
+			carriesRequestCredential(providedID, r) {
 			providedID = ""
 		}
 		requestID := reqcontext.GetOrGenerateRequestID(providedID)
@@ -174,6 +176,38 @@ func credentialRequestID(id string, adminKey func() string) bool {
 		return false
 	}
 	return containsSecret(id, adminKey())
+}
+
+// minPresentedSecretLen is the shortest presented value treated as a
+// credential: shorter cookie values are preferences (theme=dark), and no
+// key or token mcpproxy issues is that short.
+const minPresentedSecretLen = 16
+
+// carriesRequestCredential reports whether id contains a credential the same
+// request presents (the Authorization token, X-API-Key, ?apikey= or a cookie
+// value), counting only values of at least minPresentedSecretLen bytes. A server-edition session id
+// is a plain UUID, the shape of an ordinary request id, so only the request
+// itself can tell a label from a live session.
+func carriesRequestCredential(id string, r *http.Request) bool {
+	found := false
+	check := func(secret string) {
+		if len(secret) >= minPresentedSecretLen && containsSecret(id, secret) {
+			found = true
+		}
+	}
+	if auth := r.Header.Get("Authorization"); auth != "" {
+		if _, token, ok := strings.Cut(auth, " "); ok {
+			check(strings.TrimSpace(token))
+		} else {
+			check(auth)
+		}
+	}
+	check(r.Header.Get("X-API-Key"))
+	check(r.URL.Query().Get("apikey"))
+	for _, c := range r.Cookies() {
+		check(c.Value)
+	}
+	return found
 }
 
 // containsSecret reports whether secret occurs anywhere in id (a label built

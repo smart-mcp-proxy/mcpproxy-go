@@ -326,7 +326,7 @@ Response:
 **HTTP request:** a row whose visible `transport_request_id` (the `X-Request-Id`
 of the REST request that wrote it) is non-empty and differs from `Request ID:`
 prints it as an `HTTP request:` line; `Request ID:` is the attempt id for a
-`call_tool_*` dispatch and the run id for a `code_execution` parent handed to the sandbox, even when its code never ran (for example a transpilation error); a `code_execution` the built-in refuses before that handoff (the feature disabled, no script source, no runtime available) is recorded with an attempt id of its own and has no sub-calls. A `POST /api/v1/code/exec` request the REST door rejects as invalid (neither `code` nor `script`) writes no activity row; only its response `X-Request-Id` exists. Rows that store the
+`call_tool_*` dispatch and the run id for a `code_execution` parent handed to the sandbox, even when its code never ran (for example a transpilation error); a `code_execution` the built-in refuses before that handoff (the feature disabled, no script source, no runtime available) is recorded with an attempt id of its own and has no sub-calls. A `POST /api/v1/code/exec` request the REST door rejects as invalid (neither `code` nor `script`) writes no activity row: it returns an HTTP request id (the response `X-Request-Id` and the error body's `request_id`) but no attempt or run id. Rows that store the
 `X-Request-Id` as their `Request ID:` print no second line, and a
 non-administrator does not see it on another token's rows. `--request-id` on
 `activity list` accepts either value.
