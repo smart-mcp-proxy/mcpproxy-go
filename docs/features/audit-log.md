@@ -312,9 +312,12 @@ socket, `stdio` for native stdio administration, `agent_token`, `session_admin` 
 recorded as chosen, through the per-field credential mask. The mask matches fixed
 shapes only — the proxy's own `mcp_agt_` / `mcp_cli_` / `mcp_oat_` / `mcp_ort_`
 tokens, GitHub `ghp_…` and `github_pat_…`, `sk-…`, `AKIA…`, JWTs, `Bearer …` — so a
-secret with no recognisable shape (a 64-hex API key pasted into a token name or an
-`X-Request-Id`) reaches the audit file, as it already reaches the activity log and
-`authz` lines. Per-field mask hits are counted and surfaced by `mcpproxy doctor`.
+secret with no recognisable shape (a 64-hex API key pasted into a token name, or
+another service's key sent as an `X-Request-Id`) reaches the audit file, as it
+already reaches the activity log and `authz` lines. A REST `X-Request-Id` that
+contains the proxy's own admin API key or matches one of the masked shapes is
+replaced by a fresh UUID when the request arrives, before any log or activity row
+sees it; records written before this release may still hold such a value. Per-field mask hits are counted and surfaced by `mcpproxy doctor`.
 A masked span keeps its first four and last two characters only when the whole
 matched span is at least 16 characters long and, for a bearer credential, the part
 after the scheme and its whitespace is too; anything shorter is written as `***`.
@@ -430,7 +433,8 @@ applies to `authz`, `tool_call` and `auth_event` lines. A line that matched none
 patterns is byte-identical; a legacy `request_id` or `transport_request_id` that
 does match is now masked on the audit line while its activity row keeps the
 original, so that one join is lost (legacy kinds get no `request_id_masked`
-marker). On such a line a mask never starts inside a JSON escape (`\u000e…`), so
+marker). From this release a REST `X-Request-Id` of a masked shape is replaced at
+ingress, so this concerns ids recorded earlier and ids from other sources. On such a line a mask never starts inside a JSON escape (`\u000e…`), so
 the line stays valid JSON.
 
 ### Change log

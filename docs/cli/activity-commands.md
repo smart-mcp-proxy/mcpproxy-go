@@ -487,7 +487,7 @@ mcpproxy activity export [flags]
 | `--include-bodies` | | false | Include full request/response bodies |
 | `--parent-id` | | | Export only child tool calls of a `code_execution` activity (value = the parent record `request_id`) |
 | `--error-class`, `--fault-domain` | | | Export only failed tool calls of this class / fault domain (values as for `activity list`) |
-| *(filter flags)* | | | Same filters as `activity list`, including `--profile`, `--client`, `--token` and `--client-name`. CSV output appends `profile`, `profile_source`, `client_id`, `client_name`, `token_name` and `block_reason` after `parent_id` |
+| *(filter flags)* | | | `--type`, `--server`, `--tool`, `--status`, `--session`, `--start-time`, `--end-time`, `--profile`, `--client`, `--token` and `--client-name`, as for `activity list`. `activity export` has no `--request-id`; use `activity list --request-id`, or `GET /api/v1/activity/export?request_id=<id>`, which accepts it. CSV columns: see [Output (CSV)](#output-csv) below |
 
 ### Examples
 

@@ -133,7 +133,7 @@ func RequestIDMiddleware(next http.Handler) http.Handler {
 }
 
 // requestIDMiddleware is RequestIDMiddleware that also refuses a provided id
-// equal to the admin API key (adminKey, read per request; nil = none) or
+// containing the admin API key (adminKey, read per request; nil = none) or
 // shaped like a credential the audit log masks: such a value would be echoed
 // in the response, written to request-scoped logs and stored on activity
 // rows, so the request gets a fresh id instead.
@@ -147,7 +147,9 @@ func requestIDHandler(next http.Handler, adminKey func() string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Get or generate request ID
 		providedID := r.Header.Get(reqcontext.RequestIDHeader)
-		if providedID != "" && credentialRequestID(providedID, adminKey) {
+		// Validate first: an invalid or oversized value is replaced anyway
+		// and is never scanned.
+		if !reqcontext.IsValidRequestID(providedID) || credentialRequestID(providedID, adminKey) {
 			providedID = ""
 		}
 		requestID := reqcontext.GetOrGenerateRequestID(providedID)
@@ -171,8 +173,22 @@ func credentialRequestID(id string, adminKey func() string) bool {
 	if adminKey == nil {
 		return false
 	}
-	key := adminKey()
-	return key != "" && subtle.ConstantTimeCompare([]byte(id), []byte(key)) == 1
+	return containsSecret(id, adminKey())
+}
+
+// containsSecret reports whether secret occurs anywhere in id (a label built
+// as "trace-<key>" carries the key just the same). Every window is compared
+// in constant time and the scan never stops early, so the time taken depends
+// only on the two lengths. id is a validated request id (≤256 bytes).
+func containsSecret(id, secret string) bool {
+	if secret == "" || len(secret) > len(id) {
+		return false
+	}
+	found := 0
+	for i := 0; i+len(secret) <= len(id); i++ {
+		found |= subtle.ConstantTimeCompare([]byte(id[i:i+len(secret)]), []byte(secret))
+	}
+	return found == 1
 }
 
 // RequestIDLoggerMiddleware creates a logger with the request ID field and adds it to context.

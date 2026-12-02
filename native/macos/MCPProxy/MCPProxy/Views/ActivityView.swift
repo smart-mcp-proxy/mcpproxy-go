@@ -211,7 +211,10 @@ struct ActivityView: View {
     /// Jump from a child back to its parent code_execution record: drop the
     /// sub-call filter, reload the normal list, and select the parent. When
     /// the parent has already scrolled past the 100-row page, fetch it by
-    /// request_id and pin it to the top so the jump never dead-ends.
+    /// request_id and pin it to the top so the jump never dead-ends. The
+    /// request_id filter also matches a REST row whose X-Request-Id reused
+    /// that id, so only a code_execution row carrying it as its own
+    /// request_id counts as the parent.
     private func showParent(requestId: String) async {
         filterParentId = nil
         await loadActivities()
@@ -220,9 +223,9 @@ struct ActivityView: View {
             return
         }
         guard let client = apiClient else { return }
-        if let data = try? await client.fetchRaw(path: "/api/v1/activity?request_id=\(requestId)&limit=1"),
+        if let data = try? await client.fetchRaw(path: "/api/v1/activity?request_id=\(requestId)&type=code_execution&limit=100"),
            let wrapper = try? JSONDecoder().decode(APIResponse<ActivityListResponse>.self, from: data),
-           let parent = wrapper.data?.activities.first {
+           let parent = wrapper.data?.activities.first(where: { $0.requestId == requestId && $0.type == "code_execution" }) {
             activities.insert(parent, at: 0)
             selectedActivityID = parent.id
         }

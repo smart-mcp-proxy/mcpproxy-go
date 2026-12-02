@@ -16,9 +16,12 @@ func TestRequestIDMiddleware_ReplacesCredentialValues(t *testing.T) {
 	adminKey := strings.Repeat("0123456789abcdef", 4)
 	mw := requestIDMiddleware(func() string { return adminKey })
 	for name, sent := range map[string]string{
-		"admin key":   adminKey,
-		"agent token": "mcp_agt_" + strings.Repeat("a1B2", 8),
-		"github pat":  "ghp_" + strings.Repeat("x", 36),
+		"admin key":          adminKey,
+		"admin key prefixed": "trace-" + adminKey,
+		"admin key suffixed": adminKey + "-7",
+		"admin key embedded": "run_" + adminKey + "_2",
+		"agent token":        "mcp_agt_" + strings.Repeat("a1B2", 8),
+		"github pat":         "ghp_" + strings.Repeat("x", 36),
 	} {
 		var seen string
 		h := mw(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
