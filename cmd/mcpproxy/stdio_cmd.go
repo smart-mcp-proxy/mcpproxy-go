@@ -124,8 +124,13 @@ func stdioNoArgs(c *cobra.Command, args []string) error {
 // stdioFail writes the final line through the sink and returns the silent
 // exit error.
 func stdioFail(sink *stdioSink, e stdiobridge.ExitError) error {
+	return stdioFailWithin(sink, e, time.Second)
+}
+
+// stdioFailWithin is stdioFail with the stderr drain bounded by budget.
+func stdioFailWithin(sink *stdioSink, e stdiobridge.ExitError, budget time.Duration) error {
 	sink.final("Error: " + e.Line)
-	sink.Close(time.Second)
+	sink.Close(budget)
 	return &silentExitError{code: e.Code}
 }
 
@@ -435,11 +440,13 @@ func runStdio(cmd *cobra.Command, f stdioFlags) error {
 		NotRunningHint:   tg.NotRunningHint,
 	})
 	err = b.Run(ctx, os.Stdin, os.Stdout)
+	// The stderr drain shares the shutdown's 5 s bound (FR-015).
+	budget := b.ExitBudget(time.Second)
 	var ee *stdiobridge.ExitError
 	if errors.As(err, &ee) {
-		return stdioFail(sink, *ee)
+		return stdioFailWithin(sink, *ee, budget)
 	}
-	sink.Close(time.Second)
+	sink.Close(budget)
 	return nil
 }
 
@@ -851,6 +858,11 @@ func (s *stdioSink) queue(line string, reserve int) {
 	if s.closed || s.size+len(line)+1 > stdioSinkLimit+reserve {
 		s.dropped++
 		s.mu.Unlock()
+		// Wake the writer: an idle one writes the drop notice now.
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
 		return
 	}
 	if s.dropped > 0 {

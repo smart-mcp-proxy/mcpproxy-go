@@ -356,17 +356,17 @@ func readyOnConn(conn net.Conn, userAgent, want string, deadline time.Time) erro
 	// core's /ready is never chunked).
 	// Only HTTP/1.1: for HTTP/1.0 http.ReadResponse drops Transfer-Encoding
 	// without reporting it.
-	if len(resp.TransferEncoding) > 0 || resp.ProtoMajor != 1 || resp.ProtoMinor != 1 {
-		return fmt.Errorf("malformed /ready answer")
-	}
 	// The header bound is separate from the body bound (FR-014).
 	headerBytes := (budget - lr.n) - br.Buffered()
 	if got, one := singleInstance(resp.Header); want != "" && one && got != "" && got != want &&
 		sessionHeadersBounded(resp.Header) && headerBytes <= maxHeaderBytes {
 		// Another instance answers, whatever the status, framing or body:
 		// nothing follows on this connection, and the generation must end.
-		// Checked before the body is read, so a stalled body cannot mask it.
+		// Checked before the framing and the body, so neither can mask it.
 		return errInstanceChanged
+	}
+	if len(resp.TransferEncoding) > 0 || resp.ProtoMajor != 1 || resp.ProtoMinor != 1 {
+		return fmt.Errorf("malformed /ready answer")
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, readyBodyLimit+1))
 	if err != nil || len(body) > readyBodyLimit {

@@ -53,10 +53,19 @@ type writer struct {
 	exhaustOnce sync.Once
 	exhausted   chan struct{}
 	stopped     chan struct{}
+	// afterEnd reports that stdin ended or the first signal arrived; a
+	// failure or exhaustion after it does not decide the exit code (AQ).
+	afterEnd          func() bool
+	failedAfterEnd    atomic.Bool
+	exhaustedAfterEnd atomic.Bool
 }
 
 func newWriter(out io.Writer, currentGen func() uint64, stallAfter time.Duration) *writer {
-	w := &writer{out: out, currentGen: currentGen, stallAfter: stallAfter,
+	return newWriterAfterEnd(out, currentGen, stallAfter, nil)
+}
+
+func newWriterAfterEnd(out io.Writer, currentGen func() uint64, stallAfter time.Duration, afterEnd func() bool) *writer {
+	w := &writer{out: out, currentGen: currentGen, stallAfter: stallAfter, afterEnd: afterEnd,
 		failed: make(chan struct{}), exhausted: make(chan struct{}), stopped: make(chan struct{})}
 	w.cond = sync.NewCond(&w.mu)
 	w.start = time.Now()
@@ -67,7 +76,10 @@ func newWriter(out io.Writer, currentGen func() uint64, stallAfter time.Duration
 }
 
 func (w *writer) fail() {
-	w.failOnce.Do(func() { close(w.failed) })
+	w.failOnce.Do(func() {
+		w.failedAfterEnd.Store(w.afterEnd != nil && w.afterEnd())
+		close(w.failed)
+	})
 }
 
 // enqueue queues a frame, blocking while the queue is full (backpressure on
@@ -107,7 +119,10 @@ func (w *writer) enqueueReserve(data []byte) {
 		return
 	}
 	if w.reserveUsed+len(data) > errorReserve {
-		w.exhaustOnce.Do(func() { close(w.exhausted) })
+		w.exhaustOnce.Do(func() {
+			w.exhaustedAfterEnd.Store(w.afterEnd != nil && w.afterEnd())
+			close(w.exhausted)
+		})
 		return
 	}
 	w.reserveUsed += len(data)

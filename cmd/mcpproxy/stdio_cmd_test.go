@@ -599,3 +599,14 @@ func TestUnknownFlagSwallowsKeyFlagWithholdsCredential(t *testing.T) {
 	assert.NotEqual(t, 0, code)
 	assert.NotContains(t, sinkOut+rootErr, "synthetic-secret")
 }
+
+// A dropped diagnostic wakes an idle writer, so the drop notice is written
+// at once.
+func TestStdioSinkDropWakesWriter(t *testing.T) {
+	out := &syncBuffer{}
+	s := &stdioSink{out: out, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	go s.run()
+	defer s.Close(time.Second)
+	s.Line(strings.Repeat("x", stdioSinkLimit+1))
+	assert.Eventually(t, func() bool { return strings.Contains(out.String(), "1 lines dropped") }, 2*time.Second, 10*time.Millisecond)
+}

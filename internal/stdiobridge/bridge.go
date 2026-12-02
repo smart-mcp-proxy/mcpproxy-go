@@ -23,18 +23,21 @@ import (
 
 // Limits and timeouts (FR-007, FR-015).
 const (
-	maxHeldMessages      = 256
-	maxHeldBytes         = 64 << 20
-	maxInflightPOSTs     = 32
-	maxControlPOSTs      = 32
-	maxServerRequests    = 1024
-	maxReservedIDs       = 4096
-	maxProgressToken     = 1024
-	handshakeTimeout     = 10 * time.Second
-	shutdownGrace        = 2 * time.Second
-	deleteTimeout        = 2 * time.Second
-	cancelWait           = 500 * time.Millisecond
-	writerDrain          = 500 * time.Millisecond
+	maxHeldMessages   = 256
+	maxHeldBytes      = 64 << 20
+	maxInflightPOSTs  = 32
+	maxControlPOSTs   = 32
+	maxServerRequests = 1024
+	maxReservedIDs    = 4096
+	maxProgressToken  = 1024
+	handshakeTimeout  = 10 * time.Second
+	shutdownGrace     = 2 * time.Second
+	deleteTimeout     = 2 * time.Second
+	cancelWait        = 500 * time.Millisecond
+	writerDrain       = 500 * time.Millisecond
+	// shutdownLimit bounds the whole shutdown, the caller's own stderr
+	// drain included (FR-015).
+	shutdownLimit        = 5 * time.Second
 	defaultStdoutStall   = 10 * time.Second
 	getBackoffMin        = 200 * time.Millisecond
 	getBackoffMax        = 5 * time.Second
@@ -93,6 +96,8 @@ type Bridge struct {
 	// runCtx is Run's context: its cancellation (the first signal) stops
 	// new sends at once, before Run itself starts the shutdown.
 	runCtx context.Context
+	// shutdownAt is when the shutdown began (unix nanoseconds; 0 = not yet).
+	shutdownAt atomic.Int64
 	// tooOldOnce prints the FR-003 "core too old" stderr line once.
 	tooOldOnce sync.Once
 	exitOnce   sync.Once
@@ -225,7 +230,9 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 	b.runCtx = ctx
 	b.reqCtx, b.reqCancel = context.WithCancel(context.Background())
 	defer b.reqCancel()
-	b.w = newWriter(stdout, b.currentGen, b.o.StdoutStall)
+	b.w = newWriterAfterEnd(stdout, b.currentGen, b.o.StdoutStall, func() bool {
+		return b.inputEnded.Load() || b.signalled()
+	})
 
 	go b.dispatcher()
 
@@ -243,13 +250,7 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 				cause = fatal // a cause recorded before the signal wins
 			}
 		default:
-			select {
-			case <-b.w.failed: // so does a stdout failure
-				cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
-			case <-b.w.exhausted:
-				cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
-			default:
-			}
+			cause = b.stdoutCause() // so does a stdout failure
 		}
 	case err := <-readDone:
 		switch {
@@ -268,22 +269,16 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 				cause = fatal // a fatal cause recorded before EOF wins
 			}
 		default:
-			select {
-			case <-b.w.failed: // so does a stdout failure
-				cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
-			case <-b.w.exhausted:
-				cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
-			default:
-			}
+			cause = b.stdoutCause() // so does a stdout failure
 		}
 	case cause = <-b.exitCh:
 		if cause.afterEnd {
 			heldCause, cause = cause, nil // stdin had already ended: exit 0
 		}
 	case <-b.w.failed:
-		cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
+		cause = b.stdoutCause()
 	case <-b.w.exhausted:
-		cause = &ExitError{Code: 1, Line: msgStdoutFailedLine}
+		cause = b.stdoutCause()
 	}
 	// After EOF or the first signal the exit stays 0, also when stdout
 	// fails during the drain (FR-015, AQ).
@@ -292,6 +287,40 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 		return cause
 	}
 	return nil
+}
+
+// stdoutCause is the exit cause of a failed stdout or an exhausted error
+// reserve; nil when neither happened, or when it happened after EOF or the
+// first signal, which then fix the exit at 0 (FR-015, AQ).
+func (b *Bridge) stdoutCause() *ExitError {
+	select {
+	case <-b.w.failed:
+		if b.w.failedAfterEnd.Load() {
+			return nil
+		}
+		return &ExitError{Code: 1, Line: msgStdoutFailedLine}
+	default:
+	}
+	select {
+	case <-b.w.exhausted:
+		if b.w.exhaustedAfterEnd.Load() {
+			return nil
+		}
+		return &ExitError{Code: 1, Line: msgStdoutFailedLine}
+	default:
+	}
+	return nil
+}
+
+// ExitBudget is what is left of the shutdown's 5 s bound (FR-015) for the
+// caller's own last writes, at most limit; limit when no shutdown began.
+func (b *Bridge) ExitBudget(limit time.Duration) time.Duration {
+	at := b.shutdownAt.Load()
+	if at == 0 {
+		return limit
+	}
+	left := shutdownLimit - time.Since(time.Unix(0, at))
+	return min(max(left, 0), limit)
 }
 
 // terminate records the first terminal cause and triggers shutdown.
@@ -317,7 +346,8 @@ func (b *Bridge) stopping() bool {
 	case <-b.stopSend:
 		return true
 	default:
-		return b.inputEnded.Load() || b.signalled()
+		// A recorded fatal cause stops new sends too, before Run sees it.
+		return b.inputEnded.Load() || b.signalled() || b.terminated.Load()
 	}
 }
 
@@ -332,6 +362,7 @@ func (b *Bridge) signalled() bool {
 // the first signal it stays clean; a fatal cause recorded during the grace
 // period only decides the error the held requests get.
 func (b *Bridge) shutdown(cause, heldCause *ExitError) *ExitError {
+	b.shutdownAt.CompareAndSwap(0, time.Now().UnixNano())
 	b.stopOnce.Do(func() { close(b.stopSend) })
 	b.mu.Lock()
 	b.queueCond.Broadcast()
