@@ -46,8 +46,8 @@ type ActivityRecord struct {
 	Timestamp          time.Time              `json:"timestamp"`                                // When activity occurred
 	SessionID          string                 `json:"session_id,omitempty"`                     // MCP transport session ID (regenerated on every reconnect)
 	WorkSessionID      string                 `json:"work_session_id,omitempty"`                // Spec 082: one client, one project, across reconnects
-	RequestID          string                 `json:"request_id,omitempty"`                     // HTTP request ID for correlation
-	TransportRequestID string                 `json:"transport_request_id,omitempty"`           // X-Request-Id of the REST request that caused the row (empty for /mcp); request_id is the attempt id
+	RequestID          string                 `json:"request_id,omitempty"`                     // Correlation id: for a call_tool_* dispatch the attempt id MCPProxy mints; some REST-written rows (skill access, config change) use the X-Request-Id here
+	TransportRequestID string                 `json:"transport_request_id,omitempty"`           // X-Request-Id of the REST request that caused the row (empty for /mcp); differs from request_id on call_tool_* rows
 	ParentID           string                 `json:"parent_id,omitempty"`                      // Correlation id of the parent call (the code_execution whose sandbox issued this sub-call)
 	Metadata           map[string]interface{} `json:"metadata,omitempty" swaggertype:"object"`  // Additional context-specific data
 

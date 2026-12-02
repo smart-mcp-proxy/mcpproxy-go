@@ -806,7 +806,9 @@ A `code_execution` call runs a sandboxed script that may call several upstream
 tools. Each of those sub-calls is recorded as its own `tool_call` activity with
 its own `request_id`, plus a `parent_id` pointing at the `request_id` of the
 `code_execution` record that spawned it. That link is what makes a sandboxed run
-auditable instead of a single opaque row.
+auditable instead of a single opaque row. A sub-call refused at admission (a
+queue shed or a per-token rate limit) is recorded without `parent_id`, so
+`--parent-id` does not list it.
 
 ```bash
 # 1. Spot the code_execution in the list (type internal_tool_call, tool code_execution)

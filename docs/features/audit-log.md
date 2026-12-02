@@ -161,7 +161,7 @@ entry for this page — see `verification.md`.)
 | `schema_version` | ✔ | Always `1` |
 | `ts` | ✔ | RFC 3339, UTC (`Z`), fixed nine fractional digits: `2006-01-02T15:04:05.000000000Z` — not `RFC3339Nano`, which trims trailing zeros |
 | `event` | ✔ | `authz` \| `tool_call` \| `auth_event` \| `admin_action` |
-| `request_id` | ✔ (optional on `admin_action`) | Activity request id — the join key to `mcpproxy activity list --request-id <id>` (`activity show` takes the activity record's own id, not this one). On `admin_action` it is present iff a request caused the effect |
+| `request_id` | ✔ (optional on `admin_action`) | Activity request id — the join key to `mcpproxy activity list --request-id <id>` when a matching activity row exists and the value was not masked (a completed REST replay writes this line but no activity row) (`activity show` takes the activity record's own id, not this one). On `admin_action` it is present iff a request caused the effect |
 | `transport_request_id` | optional | REST only: the request's `X-Request-Id`, subject to the same credential mask as `request_id` (a masked value is no longer a join key). A tool call's `request_id` is the attempt id MCPProxy mints, so the two differ. `mcpproxy activity list --request-id` accepts either |
 | `parent_id` | optional | Nested `code_execution` children only — the wrapper's activity request id (a correlation key; the wrapper writes no line of its own) |
 | `session_id`, `work_session_id` | optional | Activity resolver values |

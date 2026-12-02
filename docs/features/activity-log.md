@@ -155,7 +155,9 @@ Each tool call record includes:
 
 Every upstream tool call a sandboxed `code_execution` script makes is recorded
 as a first-class `tool_call` record with its own `request_id` and a `parent_id`
-equal to the parent `code_execution` record's `request_id` (`source` is
+equal to the parent `code_execution` record's `request_id` (a sub-call refused
+at admission, by a queue shed or a per-token rate limit, is recorded without
+`parent_id`; `source` is
 `internal`; a policy-refused sub-call is recorded with status `blocked`; when
 the refusal comes from the caller's profile it also carries `block_reason`:
 `profile_tier`, `profile_rule` or `profile_unannotated`; a sub-call to a
@@ -295,7 +297,7 @@ Activity records written for a request carry a `request_id` (system events such 
 mcpproxy activity list --request-id abc123...
 ```
 
-- **Request tracing**: Track all tool calls made during a single API request. The sub-calls of a `code_execution` run are found with `parent_id=<the run's request_id>` (a sub-call an upstream's queue refused is recorded at the admission point without `parent_id`, so this misses it); a REST request's `X-Request-Id` in `request_id` also finds sub-calls it caused, since they share its `transport_request_id`.
+- **Request tracing**: Track all tool calls made during a single API request. The sub-calls of a `code_execution` run are found with `parent_id=<the run's request_id>` (a sub-call refused at admission, by an upstream's queue or a per-token rate limit, is recorded without `parent_id`, so this misses it); a REST request's `X-Request-Id` in `request_id` also finds sub-calls it caused, since they share its `transport_request_id`.
 
 - **Log correlation**: Request-scoped server log lines of a REST request carry its `X-Request-Id`, which is the row's `transport_request_id` (or its `request_id` for rows that use the `X-Request-Id` directly).
 
