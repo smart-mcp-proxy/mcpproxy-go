@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,4 +109,20 @@ func TestActivity_MCPToolCallHasNoTransportRequestID(t *testing.T) {
 
 	rec := waitToolCallFor(t, f, "s-xrid", "github", "list_issues")
 	assert.Empty(t, rec.TransportRequestID)
+}
+
+// A credential-shaped X-Request-Id (the audit line masks it) is not copied
+// onto the activity row, where list, detail and exports would show it whole.
+func TestActivity_CredentialShapedXRequestIDNotRecorded(t *testing.T) {
+	f := newProfilesV3RESTFixture(t, nil)
+	registerAttributionSession(f, "s-xrid-cred", "Claude Code", "", "")
+	ctx := reqcontext.WithRequestMeta(sessionCtx(adminCtx(), "s-xrid-cred"), reqcontext.RequestMeta{Mount: reqcontext.MountAPI})
+	ctx = reqcontext.WithRequestID(ctx, "mcp_agt_"+strings.Repeat("a1B2", 8))
+	result, err := f.proxy.handleCallToolVariant(ctx, auditCallToolRequest("github:list_issues", nil), contracts.ToolVariantRead)
+	require.NoError(t, err)
+	require.False(t, result.IsError, resultText(t, result))
+
+	rec := waitToolCallFor(t, f, "s-xrid-cred", "github", "list_issues")
+	assert.Empty(t, rec.TransportRequestID)
+	assert.NotContains(t, rec.RequestID, "mcp_agt_")
 }
