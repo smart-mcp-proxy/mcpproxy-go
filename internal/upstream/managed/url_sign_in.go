@@ -1,136 +1,355 @@
 package managed
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 )
 
 // urlSignIn is a sign-in an upstream asked for with the MCP 2025-11-25
-// URLElicitationRequiredError (-32042): its request cannot be processed until
-// the user opens url. It is how a server, stdio included, says "the user must
-// sign in" while it keeps running (MCP authorization does not apply to stdio).
+// URLElicitationRequiredError (-32042): its requests cannot be processed until
+// the user opens the pages it names. It is how a server, stdio included, says
+// "the user must sign in" while it keeps running (MCP authorization does not
+// apply to stdio). Guarded by Client.signInMu.
 type urlSignIn struct {
-	id, url, message string
-	// fromList: tools/list was refused, so a tools/list can tell when the
-	// sign-in is done. A tools/call refusal is lifted only by a call.
-	fromList bool
+	// pages are the pages the refusals named, in order. The first one not
+	// done is the one shown and opened. At most maxSignInPages.
+	pages []*signInPage
+	// listRefused: tools/list was refused, so a tools/list success ends it.
+	listRefused bool
+	// tools were refused by tools/call; each one's success removes it.
+	tools []string
+	// toolRefusals counts tools/call refusals, so the drop after an opened
+	// sign-in (dropToolsAfter) leaves a newer refusal alone.
+	toolRefusals int
 }
 
-// signInRecheck is how often, and for how long, tools are listed again after
-// the user opened a sign-in that tools/list was refused for.
-var (
-	signInRecheckEvery = 5 * time.Second
-	signInRecheckFor   = 10 * time.Minute
+// signInPage is one URL elicitation of a sign-in. The server may mint a new
+// elicitation id for the same page on every refusal; a completion for any of
+// them completes the page.
+type signInPage struct {
+	url, message string
+	ids          []string // newest last, at most maxSignInIDs
+	done         bool
+}
+
+const (
+	maxSignInPages   = 8
+	maxSignInIDs     = 8
+	maxSignInTools   = 32
+	maxSignInMessage = 300 // runes of the server's message kept for display
 )
 
-// signInFrom returns the first URL-mode elicitation with an http(s) URL in a
-// URLElicitationRequiredError, or nil.
-func signInFrom(err error, fromList bool) *urlSignIn {
+var (
+	// signInRecheckEvery and signInRecheckFor: how often, and for how long,
+	// tools are listed again after the user opened a sign-in that tools/list
+	// was refused for.
+	signInRecheckEvery = 5 * time.Second
+	signInRecheckFor   = 10 * time.Minute
+	// dropToolsAfter: once the user opened the page, refused tools stop
+	// holding the sign-in after this long. A tools/call cannot be probed
+	// (it needs arguments and may have effects), so without a completion
+	// notification only the next call would tell; if it is refused again
+	// the sign-in comes back.
+	dropToolsAfter = time.Minute
+)
+
+// urlElicitations returns the URL-mode elicitations with an openable URL in
+// a URLElicitationRequiredError.
+func urlElicitations(err error) []mcp.ElicitationParams {
 	var e mcp.URLElicitationRequiredError
 	if !errors.As(err, &e) {
 		return nil
 	}
+	var out []mcp.ElicitationParams
 	for _, el := range e.Elicitations {
 		if el.Mode == mcp.ElicitationModeURL && core.IsSignInURL(el.URL) {
-			return &urlSignIn{id: el.ElicitationID, url: el.URL, message: el.Message, fromList: fromList}
+			out = append(out, el)
+		}
+	}
+	return out
+}
+
+// displayMessage makes the server's message safe to show: control and format
+// characters (terminal escapes, bidi overrides) and runs of white space become
+// one space, and it is cut to maxSignInMessage runes.
+func displayMessage(s string) string {
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)
+	}), " ")
+	if r := []rune(s); len(r) > maxSignInMessage {
+		return string(r[:maxSignInMessage]) + "…"
+	}
+	return s
+}
+
+func appendCapped(list []string, v string, limit int) []string {
+	if v == "" || slices.Contains(list, v) {
+		return list
+	}
+	list = append(list, v)
+	if len(list) > limit {
+		list = list[len(list)-limit:]
+	}
+	return list
+}
+
+// shown is the page a pending sign-in shows and opens, nil when none.
+func (s *urlSignIn) shown() *signInPage {
+	if s == nil {
+		return nil
+	}
+	for _, p := range s.pages {
+		if !p.done {
+			return p
 		}
 	}
 	return nil
 }
 
-// recordURLSignIn remembers the sign-in a refused tools/list or tools/call
-// asked for. Other errors leave the record alone.
-func (mc *Client) recordURLSignIn(err error, fromList bool) {
-	s := signInFrom(err, fromList)
-	if s == nil {
+func (s *urlSignIn) shownURL() string {
+	if p := s.shown(); p != nil {
+		return p.url
+	}
+	return ""
+}
+
+// SetSignInChangedCallback sets the callback told when the page a server's
+// sign-in shows appears, changes or goes away (health has no state event for
+// it). It is called outside the client's locks.
+func (mc *Client) SetSignInChangedCallback(cb func()) {
+	mc.signInMu.Lock()
+	mc.onSignInChanged = cb
+	mc.signInMu.Unlock()
+}
+
+// updateSignIn changes the sign-in record under its lock and tells the
+// callback when the page shown changed.
+func (mc *Client) updateSignIn(change func()) {
+	mc.signInMu.Lock()
+	before := mc.signIn.shownURL()
+	change()
+	after := mc.signIn.shownURL()
+	cb := mc.onSignInChanged
+	mc.signInMu.Unlock()
+	if before == after {
 		return
 	}
-	if prev := mc.urlSignIn.Swap(s); prev == nil || prev.url != s.url {
-		mc.logger.Info("Upstream requires the user to sign in (URL elicitation)",
-			zap.String("server", mc.GetConfig().Name),
-			zap.Bool("tools_list", fromList))
+	name := mc.GetConfig().Name
+	if after != "" {
+		mc.logger.Info("Upstream requires the user to sign in (URL elicitation)", zap.String("server", name))
+	} else {
+		mc.logger.Info("Upstream sign-in no longer pending", zap.String("server", name))
+	}
+	if cb != nil {
+		cb()
 	}
 }
 
-// clearURLSignIn forgets the sign-in after a request it blocked succeeded: a
-// tool call lifts any, a tools/list only one tools/list was refused for.
-func (mc *Client) clearURLSignIn(byList bool) {
-	if s := mc.urlSignIn.Load(); s != nil && (!byList || s.fromList) && mc.urlSignIn.CompareAndSwap(s, nil) {
-		mc.logger.Info("Upstream sign-in completed", zap.String("server", mc.GetConfig().Name))
+// recordURLSignIn remembers the sign-in a refused request asked for. tool is
+// the refused tool, "" for tools/list. Other errors change nothing.
+func (mc *Client) recordURLSignIn(err error, tool string) {
+	els := urlElicitations(err)
+	if len(els) == 0 {
+		return
+	}
+	mc.logger.Debug("Request refused until the user signs in",
+		zap.String("server", mc.GetConfig().Name), zap.String("refused", cmp.Or(tool, "tools/list")))
+	mc.updateSignIn(func() {
+		s := mc.signIn
+		if s == nil {
+			s = &urlSignIn{}
+			mc.signIn = s
+		}
+		for _, el := range els {
+			i := slices.IndexFunc(s.pages, func(p *signInPage) bool { return p.url == el.URL })
+			if i < 0 {
+				s.pages = append(s.pages, &signInPage{url: el.URL})
+				if len(s.pages) > maxSignInPages {
+					s.pages = s.pages[1:]
+				}
+				i = len(s.pages) - 1
+			}
+			p := s.pages[i]
+			p.message = displayMessage(el.Message)
+			p.ids = appendCapped(p.ids, el.ElicitationID, maxSignInIDs)
+			p.done = false // refused again: not done after all
+		}
+		if tool == "" {
+			s.listRefused = true
+		} else {
+			s.tools = appendCapped(s.tools, tool, maxSignInTools)
+			s.toolRefusals++
+		}
+	})
+}
+
+// endIfUnblocked drops the record once nothing it blocked is refused.
+func (mc *Client) endIfUnblocked() {
+	if s := mc.signIn; s != nil && !s.listRefused && len(s.tools) == 0 {
+		mc.signIn = nil
 	}
 }
 
-// elicitationCompleted handles notifications/elicitation/complete: when it
-// names the pending sign-in, the sign-in is done and the tools are listed
-// again (a tools/list refused before the sign-in left none).
+// toolSucceeded records that tool worked: it no longer holds the sign-in.
+func (mc *Client) toolSucceeded(tool string) {
+	mc.updateSignIn(func() {
+		if s := mc.signIn; s != nil {
+			s.tools = slices.DeleteFunc(s.tools, func(t string) bool { return t == tool })
+			mc.endIfUnblocked()
+		}
+	})
+}
+
+// listSucceeded records that tools/list worked; refused tools it no longer
+// lists stop holding the sign-in too.
+func (mc *Client) listSucceeded(tools []*config.ToolMetadata) {
+	mc.updateSignIn(func() {
+		s := mc.signIn
+		if s == nil {
+			return
+		}
+		s.listRefused = false
+		s.tools = slices.DeleteFunc(s.tools, func(t string) bool {
+			return !slices.ContainsFunc(tools, func(m *config.ToolMetadata) bool { return m != nil && m.Name == t })
+		})
+		mc.endIfUnblocked()
+	})
+}
+
+// resetURLSignIn forgets any pending sign-in (a new connection, a disconnect).
+func (mc *Client) resetURLSignIn() {
+	mc.updateSignIn(func() { mc.signIn = nil })
+}
+
+// elicitationCompleted handles notifications/elicitation/complete: the page
+// with that elicitation id is done. When every page is, the sign-in is over
+// and, if tools/list was refused, the tools are listed again.
 func (mc *Client) elicitationCompleted(id string) {
-	s := mc.urlSignIn.Load()
-	if s == nil || s.id != id || !mc.urlSignIn.CompareAndSwap(s, nil) {
-		return
-	}
-	mc.logger.Info("Upstream reported its sign-in complete", zap.String("server", mc.GetConfig().Name))
-	if s.fromList {
-		mc.scheduleToolRefresh()
+	relist := false
+	mc.updateSignIn(func() {
+		s := mc.signIn
+		if s == nil {
+			return
+		}
+		for _, p := range s.pages {
+			if slices.Contains(p.ids, id) {
+				p.done = true
+			}
+		}
+		if s.shown() == nil {
+			relist = s.listRefused
+			mc.signIn = nil
+		}
+	})
+	if relist {
+		mc.refreshTools("sign-in completed")
 	}
 }
 
-// PendingURLSignIn returns the sign-in URL and message of a pending upstream
-// sign-in; url is "" when there is none.
+// PendingURLSignIn returns the page a pending upstream sign-in asks the user
+// to open and the server's message (made safe to display); url is "" when
+// none is. Only a connected server whose own MCP authorization is fine has
+// one: a disconnected or OAuth-refused server signs in through OAuth first.
 func (mc *Client) PendingURLSignIn() (url, message string) {
-	if s := mc.urlSignIn.Load(); s != nil {
-		return s.url, s.message
+	if !mc.IsConnected() || mc.oauthCallRequired.Load() {
+		return "", ""
+	}
+	mc.signInMu.Lock()
+	defer mc.signInMu.Unlock()
+	if p := mc.signIn.shown(); p != nil {
+		return p.url, p.message
 	}
 	return "", ""
 }
 
-// StartURLSignIn opens the pending sign-in URL in the browser. ok is false
-// when no sign-in is pending. When tools/list was refused, the tools are
-// listed again every few seconds until it succeeds, for a while, so the
-// server comes up once the user has signed in.
-func (mc *Client) StartURLSignIn() (result *core.OAuthStartResult, ok bool) {
-	s := mc.urlSignIn.Load()
-	if s == nil {
-		return nil, false
+// listSignInPending reports whether a sign-in that tools/list was refused for
+// is pending.
+func (mc *Client) listSignInPending() bool {
+	mc.signInMu.Lock()
+	defer mc.signInMu.Unlock()
+	return mc.signIn != nil && mc.signIn.listRefused
+}
+
+// StartURLSignIn opens the pending sign-in page in the browser. ok is false
+// when no sign-in is pending. confirmedURL must be the pending URL, which the
+// caller showed the user (the MCP elicitation spec requires the full URL be
+// shown before it is opened); otherwise nothing opens and the error (wrapping
+// core.ErrSignInNotConfirmed) names the URL. When tools/list was refused, the
+// tools are listed again every few seconds until it succeeds, for a while, so
+// the server comes up once the user has signed in; refused tools stop holding
+// the sign-in after dropToolsAfter.
+func (mc *Client) StartURLSignIn(confirmedURL string) (result *core.OAuthStartResult, ok bool, err error) {
+	url, _ := mc.PendingURLSignIn()
+	if url == "" {
+		return nil, false, nil
 	}
-	result = &core.OAuthStartResult{AuthURL: s.url, BrowserOpened: true}
-	if err := mc.coreClient.OpenSignInURL(s.url); err != nil {
+	if confirmedURL != url {
+		return nil, true, fmt.Errorf("%w: %s asks you to sign in at %s", core.ErrSignInNotConfirmed, mc.GetConfig().Name, url)
+	}
+	result = &core.OAuthStartResult{AuthURL: url, BrowserOpened: true}
+	if err := mc.coreClient.OpenSignInURL(url); err != nil {
 		result.BrowserOpened = false
 		result.BrowserError = err.Error()
 	}
-	if s.fromList && mc.signInRecheck.CompareAndSwap(false, true) {
-		go mc.recheckSignIn(s)
+	if mc.listSignInPending() && mc.signInRecheck.CompareAndSwap(false, true) {
+		go mc.recheckSignIn()
 	}
-	return result, true
+	mc.signInMu.Lock()
+	s := mc.signIn
+	seen := 0
+	if s != nil {
+		seen = s.toolRefusals
+	}
+	mc.signInMu.Unlock()
+	if s != nil {
+		time.AfterFunc(dropToolsAfter, func() {
+			mc.updateSignIn(func() {
+				if mc.signIn == s && s.toolRefusals == seen {
+					s.tools = nil
+					mc.endIfUnblocked()
+				}
+			})
+		})
+	}
+	return result, true, nil
 }
 
-// recheckSignIn lists the tools again until sign-in s is no longer pending
-// or signInRecheckFor has passed.
-func (mc *Client) recheckSignIn(s *urlSignIn) {
+// recheckSignIn lists the tools again while a sign-in tools/list was refused
+// for is pending, for at most signInRecheckFor, and has the tools re-indexed
+// once the list goes through.
+func (mc *Client) recheckSignIn() {
 	defer mc.signInRecheck.Store(false)
 	ctx, cancel := context.WithTimeout(context.Background(), signInRecheckFor)
 	defer cancel()
 	tick := time.NewTicker(signInRecheckEvery)
 	defer tick.Stop()
-	for mc.urlSignIn.Load() == s && !mc.retired.Load() {
+	for mc.listSignInPending() && !mc.retired.Load() {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
-		mc.mu.RLock()
-		cb := mc.toolDiscoveryCallback
-		mc.mu.RUnlock()
-		if cb == nil || !mc.IsConnected() {
+		if !mc.IsConnected() {
 			continue
 		}
 		listCtx, cancelList := context.WithTimeout(ctx, 30*time.Second)
-		_ = cb(listCtx, mc.GetConfig().Name)
+		_, err := mc.ListTools(listCtx) // a refusal is recorded by the list itself
 		cancelList()
+		if err == nil {
+			mc.refreshTools("sign-in completed")
+			return
+		}
 	}
 }

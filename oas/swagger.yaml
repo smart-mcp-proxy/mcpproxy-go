@@ -2496,6 +2496,12 @@ components:
           description: 'Level indicates the health level: "healthy", "degraded", or
             "unhealthy"'
           type: string
+        sign_in_url:
+          description: |-
+            SignInURL is the page the "login" action opens when the server asked
+            for its own sign-in (an MCP URL elicitation). Show it in full before
+            the user agrees, then send it back as ServerLoginRequest.SignInURL.
+          type: string
         status:
           description: |-
             Status is the ONE status vocabulary rendered as text on every surface
@@ -3537,6 +3543,14 @@ components:
           type: string
         success:
           type: boolean
+      type: object
+    contracts.ServerLoginRequest:
+      properties:
+        sign_in_url:
+          description: |-
+            SignInURL confirms the server's own sign-in page (health.sign_in_url),
+            which the user was shown; without it that page is not opened.
+          type: string
       type: object
     contracts.ServerStats:
       properties:
@@ -11379,8 +11393,9 @@ paths:
       - servers
   /api/v1/servers/{id}/login:
     post:
-      description: Initiate OAuth authentication flow for a specific upstream MCP
-        server. Returns structured OAuth start response with correlation ID for tracking.
+      description: |-
+        Initiate OAuth authentication flow for a specific upstream MCP server. Returns structured OAuth start response with correlation ID for tracking.
+        A server that asked for its own sign-in (health.sign_in_url) is signed in only when the body echoes that URL as sign_in_url, after the user saw it; otherwise the answer is 409 with the URL in the error.
       parameters:
       - description: Server ID or name
         in: path
@@ -11388,6 +11403,12 @@ paths:
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/contracts.ServerLoginRequest'
+        description: Confirmed sign-in URL
       responses:
         "200":
           content:
@@ -11413,6 +11434,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
           description: Server not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: The server's own sign-in URL was not confirmed
         "500":
           content:
             application/json:

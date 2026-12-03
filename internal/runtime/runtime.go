@@ -3900,6 +3900,15 @@ func (r *Runtime) ServerAwaitsOAuthLogin(serverName string) bool {
 	return exists && client != nil && !client.Retired() && client.GetState() == upstreamtypes.StatePendingAuth
 }
 
+// OpenURLSignIn opens the sign-in page an upstream asked for with a URL
+// elicitation; confirmedURL is the URL the user was shown.
+func (r *Runtime) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error) {
+	if r.upstreamManager == nil {
+		return nil, fmt.Errorf("upstream manager not available")
+	}
+	return r.upstreamManager.OpenURLSignIn(serverName, confirmedURL)
+}
+
 // TriggerOAuthLoginQuick implements RuntimeOperations interface for management service.
 // Returns OAuthStartResult with actual browser status, auth URL, and any errors.
 // This is the synchronous version that provides immediate feedback about browser opening.

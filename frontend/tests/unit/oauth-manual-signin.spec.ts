@@ -72,7 +72,7 @@ describe('manual OAuth sign-in', () => {
     expect(action.text()).toBe('Sign in again')
     expect(action.attributes('disabled')).toBeUndefined()
     await action.trigger('click'); await flushPromises()
-    expect(spy).toHaveBeenCalledWith('notion')
+    expect(spy).toHaveBeenCalledWith('notion', undefined) // no sign-in URL of its own
     detail.unmount()
   })
 })

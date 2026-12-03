@@ -19,6 +19,14 @@
       <h3 class="font-bold" data-test="oauth-signin-title">{{ title }}</h3>
       <p class="text-sm mt-1" data-test="oauth-signin-body">{{ body }}</p>
 
+      <!-- A server's own sign-in page: the user sees where Log in goes (host
+           first, then the full URL) before agreeing to open it. -->
+      <p v-if="signInUrl" class="text-sm mt-2" data-test="oauth-signin-url">
+        <template v-if="signInHost">Log in opens a page on <strong data-test="oauth-signin-host">{{ signInHost }}</strong>:</template>
+        <template v-else>Log in opens this page:</template>
+        <span class="block break-all font-mono text-xs mt-1" data-test="oauth-signin-full-url">{{ signInUrl }}</span>
+      </p>
+
       <!-- Quarantine coexists: login is allowed while quarantined, but tools
            stay blocked until the server is approved. Clarify both gates. -->
       <p
@@ -69,10 +77,10 @@ interface Props {
   docsUrl?: string
   quarantined?: boolean
   loading?: boolean
-  // The server's own explanation (health.detail) for a server that is
-  // connected but asked for a sign-in, e.g. with a URL elicitation: it names
-  // the full URL the login opens, which the user must see before consenting.
+  // The server's own message (health.detail) for a sign-in it asked for
+  // itself with a URL elicitation; signInUrl is the page Log in opens.
   detail?: string
+  signInUrl?: string
 }
 
 const props = defineProps<Props>()
@@ -97,6 +105,15 @@ const body = computed(() =>
     ? `Your session for ${props.serverName} expired or was revoked. Sign in again to reconnect.`
     : `${props.serverName} needs you to sign in before mcpproxy can connect and discover its tools.`),
 )
+
+const signInHost = computed(() => {
+  if (!props.signInUrl) return ''
+  try {
+    return new URL(props.signInUrl).host
+  } catch {
+    return ''
+  }
+})
 
 const buttonLabel = computed(() => (isReauth.value ? 'Re-login' : 'Log in'))
 

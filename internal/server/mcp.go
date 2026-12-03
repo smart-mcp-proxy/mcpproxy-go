@@ -5563,6 +5563,7 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 			if scopedCaller {
 				hs.Summary = logs.RedactContainerMentions(hs.Summary)
 				hs.Detail = logs.RedactContainerMentions(hs.Detail)
+				hs.SignInURL = "" // a live sign-in page, for the user's surfaces only
 			}
 			serverMap["health"] = &hs
 		} else {

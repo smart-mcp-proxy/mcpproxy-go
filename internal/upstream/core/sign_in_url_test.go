@@ -14,12 +14,28 @@ func TestIsSignInURL(t *testing.T) {
 	for u, want := range map[string]bool{
 		"https://example.com/login?state=1": true,
 		"http://127.0.0.1:8080/cb":          true,
+		"http://localhost/cb":               true,
+		"http://[::1]:9/cb":                 true,
+		"http://example.com/login":          false, // plain http only on this machine
+		"https://github.com@evil.example/":  false, // user info hides the real host
+		"https://u:p@example.com/":          false,
 		"file:///etc/passwd":                false,
 		"javascript:alert(1)":               false,
 		"ms-settings:":                      false,
 		"https:///nohost":                   false,
 		"/relative":                         false,
 		"":                                  false,
+		"https://xn--gthub-n4a.com/":        true, // punycode shows what it is
+		"https://example.com:443/x":         true,
+		"https://example.com:99999/x":       false, // port out of range
+		"https://example.com:0/x":           false,
+		"https://exa\u202emple.com/":        false, // bidi override in the host
+		"https://example.com\uff0fevil/":    false, // fullwidth slash
+		"https://[fe80::1%25eth0]/":         false, // zone id
+		"https://example.com/\u0080":        false, // C1 control
+		"https://example.com/\u009b31m":     false, // C1 CSI
+		"https://g\u0456thub.com/":          false, // Cyrillic i
+		"https://example.com/a b":           false,
 	} {
 		assert.Equal(t, want, IsSignInURL(u), u)
 	}
@@ -37,4 +53,9 @@ func TestDispatchNotification_ElicitationComplete(t *testing.T) {
 	n.Params.AdditionalFields = map[string]any{}
 	c.dispatchNotification(n)
 	assert.Equal(t, []string{"e1"}, got)
+
+	// The standalone GET stream hands it over the same way.
+	n.Params.AdditionalFields = map[string]any{"elicitationId": "e2"}
+	c.onStreamNotification(nil, nil, n)
+	assert.Equal(t, []string{"e1", "e2"}, got)
 }
