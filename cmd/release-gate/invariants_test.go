@@ -1064,3 +1064,32 @@ func TestCheckActivityRequestIDs_MCPProbeReturnsArgumentFreeCopy_Fails(t *testin
 		t.Fatal("expected failure when the repeated MCP probe returns the call's own record")
 	}
 }
+
+// The gate correlates the upstream tool_call row, not a wrapper row that
+// carries the same arguments: a REST tool_call that lost its transport id
+// fails even when an internal_tool_call wrapper listed first still has it.
+func TestCheckActivityRequestIDs_WrapperListedFirstDoesNotStandIn_Fails(t *testing.T) {
+	wrapper := activityRecord{ID: "w", Type: "internal_tool_call", RequestID: "core-id-1", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-R"}}
+	c := activityFake(t, []activityRecord{wrapper, call}, true)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+		t.Fatal("expected failure when only the wrapper row carries the transport id")
+	}
+}
+
+// A nonce-bearing companion of another type never stands in for the missing
+// tool_call row.
+func TestCheckActivityRequestIDs_CompanionOnly_Fails(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "w", Type: "internal_tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
+	}, false)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when only a companion row carries the nonce")
+	}
+	if len(res.Missing) != 1 {
+		t.Errorf("missing=%v want the nonce", res.Missing)
+	}
+}

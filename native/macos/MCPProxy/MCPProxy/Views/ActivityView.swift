@@ -327,7 +327,10 @@ struct ActivityView: View {
                 ActivityDetailView(
                     entry: selected,
                     recentSessions: appState.recentSessions,
-                    onDismiss: { selectedActivityID = nil },
+                    onDismiss: {
+                        parentLookupToken = UUID()
+                        selectedActivityID = nil
+                    },
                     onShowSubCalls: { parentRequestId in
                         showSubCalls(of: parentRequestId)
                     },
@@ -400,6 +403,9 @@ struct ActivityView: View {
         .padding(.leading, indent ? 16 : 0)
         .contentShape(Rectangle())
         .onTapGesture {
+            // Synchronously, so re-clicking the row already selected (no
+            // onChange) still supersedes a parent lookup in flight.
+            parentLookupToken = UUID()
             selectedActivityID = entry.id
         }
 

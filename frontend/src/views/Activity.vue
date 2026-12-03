@@ -2775,6 +2775,10 @@ let parentLookupSeq = 0
 watch(showDetailDrawer, open => {
   if (!open) parentLookupSeq++
 })
+// Moving to another view (Sessions, …) can keep the type and scope.
+watch(activeView, () => {
+  parentLookupSeq++
+})
 
 watch(scopeKey, () => {
   parentLookupSeq++

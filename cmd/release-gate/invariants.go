@@ -71,7 +71,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		if call.Via == "mcp" && hit != nil {
 			return res, fmt.Errorf("activity invariant failed: MCP probe header %s found the call's activity record; /mcp must not record X-Request-Id", call.HeaderRequestID)
 		}
-		if hit != nil && carriesRequestID(hit, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) && (call.Via == "rest" || hit.TransportRequestID == "") {
+		if tc := findToolCallByNonce(recs, call.Nonce); tc != nil && carriesRequestID(tc, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) && (call.Via == "rest" || tc.TransportRequestID == "") {
 			headerHits++
 		}
 	}
@@ -100,7 +100,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		res.Unresolvable = res.Unresolvable[:0]
 		res.Resolved = 0
 		for _, call := range calls {
-			rec := findByNonce(recent, call.Nonce)
+			// The upstream tool_call row, not a wrapper (call_tool_*,
+			// internal_tool_call) that carries the same arguments.
+			rec := findToolCallByNonce(recent, call.Nonce)
 			if rec == nil {
 				res.Missing = append(res.Missing, call.Nonce)
 				continue
@@ -223,7 +225,18 @@ func recentToolActivities(ctx context.Context, c *Client) ([]activityRecord, err
 	return recs, err
 }
 
-// findByNonce locates the activity record whose arguments embed the nonce.
+// findToolCallByNonce locates the tool_call record whose arguments embed the
+// nonce: the canonical row of the upstream call.
+func findToolCallByNonce(recs []activityRecord, nonce string) *activityRecord {
+	for i := range recs {
+		if recs[i].Type == "tool_call" && activityMatchesNonce(&recs[i], nonce) {
+			return &recs[i]
+		}
+	}
+	return nil
+}
+
+// findByNonce locates any activity record whose arguments embed the nonce.
 func findByNonce(recs []activityRecord, nonce string) *activityRecord {
 	for i := range recs {
 		if activityMatchesNonce(&recs[i], nonce) {

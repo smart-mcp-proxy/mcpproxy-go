@@ -184,7 +184,7 @@ vi.mock('@/services/api', () => {
   }
 })
 
-async function mountActivity() {
+async function mountActivity(path = '/activity') {
   const api = (await import('@/services/api')).default
   const Activity = (await import('@/views/Activity.vue')).default
   const router = createRouter({
@@ -194,11 +194,11 @@ async function mountActivity() {
       { path: '/servers/:serverName', component: { template: '<div/>' } },
     ],
   })
-  await router.push('/activity')
+  await router.push(path)
   await router.isReady()
   const wrapper = mount(Activity, { global: { plugins: [createPinia(), router] } })
   await flushPromises()
-  return { wrapper, api: api as unknown as { getActivities: ReturnType<typeof vi.fn> } }
+  return { wrapper, router, api: api as unknown as { getActivities: ReturnType<typeof vi.fn> } }
 }
 
 type Wrapper = Awaited<ReturnType<typeof mountActivity>>['wrapper']
@@ -446,5 +446,28 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     const drawer = wrapper.find('.drawer-side')
     expect(drawer.text()).toContain('get_issue')
     expect(wrapper.find('[data-test="activity-view-parent"]').exists()).toBe(true)
+  })
+
+  it('does not select the parent after a move to another view while the lookup paged', async () => {
+    state.withOrphan = true
+    state.withColliders = true
+    let release!: () => void
+    state.holdPageTwo = new Promise<void>(resolve => { release = resolve })
+    // An explicit type survives the view change, so neither the effective
+    // types nor the scope move: only the view does.
+    const { wrapper, router } = await mountActivity('/activity?type=tool_call')
+
+    await rows(wrapper).find(r => r.text().includes('get_issue'))!.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="activity-view-parent"]').trigger('click')
+    await flushPromises()
+
+    await router.push('/activity?view=sessions&type=tool_call')
+    await flushPromises()
+    release()
+    await flushPromises()
+
+    // The child stays selected; the parent (act-offpage-parent) never replaces it.
+    expect(wrapper.find('.drawer-side').text()).not.toContain('act-offpage-parent')
   })
 })

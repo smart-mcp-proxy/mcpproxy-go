@@ -44,10 +44,10 @@ When `mcpproxy serve` is running, CLI commands automatically connect to it via U
 mcpproxy serve &
 
 # These commands use daemon mode automatically
-mcpproxy tools list --server=github-server    # Fast - uses daemon
-mcpproxy auth login --server=oauth-server     # OAuth tokens shared with daemon
+mcpproxy tools list --server=github-server -o json  # Fast - uses daemon; each tool's arguments are in its `schema` field
+mcpproxy auth login --server=oauth-server           # OAuth tokens shared with daemon
 mcpproxy call tool-read --tool-name=github-server:search_repositories \
-  --json_args='{"query":"mcpproxy"}'          # Uses daemon's connection pool (tool and args from `tools list`)
+  --json_args='{"query":"mcpproxy"}'                # Uses daemon's connection pool (name and arguments from the listing above)
 ```
 
 ### Standalone Mode (Direct Connection)
