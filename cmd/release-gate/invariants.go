@@ -393,7 +393,9 @@ var invariantNow = time.Now
 func activityByRequestID(ctx context.Context, c *Client, requestID string, includeCallTool bool) ([]activityRecord, error) {
 	const pageSize = 100
 	var all []activityRecord
-	seen := map[string]bool{}
+	// seen holds the first copy of each matching record, by record id.
+	seen := map[string]activityRecord{}
+	lastTotal := -1
 	for page := 0; page < requestIDLookupPages; page++ {
 		q := url.Values{}
 		q.Set("request_id", requestID)
@@ -402,14 +404,20 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 		if includeCallTool {
 			q.Set("include_call_tool", "true")
 		}
-		recs, total, err := c.activities(ctx, q)
+		recs, total, err := c.activitiesStrict(ctx, q)
 		if err != nil {
-			return nil, err
+			return all, err
 		}
+		// A total that shrank between pages leaves the offsets unreliable.
+		if lastTotal >= 0 && total < lastTotal {
+			return all, fmt.Errorf("%w: ?request_id=%s reported %d matches, then %d", errLookupIncomplete, requestID, lastTotal, total)
+		}
+		lastTotal = total
 		// Matching rows are counted once by record id, so a page that
 		// repeats rows cannot make the answer look complete. A row that does
 		// not carry the id is always kept (never deduplicated), so the
-		// callers' every-row-carries-the-id checks see it.
+		// callers' every-row-carries-the-id checks see it; a second copy of
+		// a record that disagrees on either id is a conflict.
 		added := 0
 		for _, r := range recs {
 			if !carriesRequestID(&r, requestID) {
@@ -419,27 +427,35 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 			if r.ID == "" {
 				return append(all, r), fmt.Errorf("%w: ?request_id=%s returned a row without a record id", errLookupIncomplete, requestID)
 			}
-			if seen[r.ID] {
+			if first, ok := seen[r.ID]; ok {
+				if first.RequestID != r.RequestID || first.TransportRequestID != r.TransportRequestID {
+					return append(all, r), fmt.Errorf("%w: ?request_id=%s returned conflicting copies of record %s", errLookupIncomplete, requestID, r.ID)
+				}
 				continue
 			}
-			seen[r.ID] = true
+			seen[r.ID] = r
 			all = append(all, r)
 			added++
+		}
+		// A page with rows but nothing new made no progress, whatever the
+		// total says.
+		if len(recs) > 0 && added == 0 {
+			return all, fmt.Errorf("%w: ?request_id=%s reported %d matches, %d distinct rows read", errLookupIncomplete, requestID, total, len(seen))
 		}
 		if len(seen) >= total {
 			return all, nil
 		}
-		// Matches remain but this page ended the answer (short) or added
-		// nothing new (repeated): the rows read are not the whole answer.
-		if len(recs) < pageSize || added == 0 {
+		// Matches remain but this page ended the answer (short or empty).
+		if len(recs) < pageSize {
 			return all, fmt.Errorf("%w: ?request_id=%s reported %d matches, %d distinct rows read", errLookupIncomplete, requestID, total, len(seen))
 		}
 	}
-	return all, fmt.Errorf("%w: ?request_id=%s matched more than %d rows", errLookupIncomplete, requestID, len(all))
+	return all, fmt.Errorf("%w: ?request_id=%s matched more than %d rows", errLookupIncomplete, requestID, len(seen))
 }
 
-// errLookupIncomplete marks a request-id lookup cut at its page bound while
-// matches remained: its rows are not the whole answer.
+// errLookupIncomplete marks a request-id lookup whose rows are not the whole
+// answer: cut at its page bound while matches remained, paged inconsistently,
+// or answered with something that is not an activity list.
 var errLookupIncomplete = errors.New("lookup incomplete")
 
 // requestIDLookupPages bounds how far activityByRequestID pages.

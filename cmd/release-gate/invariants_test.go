@@ -2075,3 +2075,139 @@ func TestCheckActivityRequestIDs_MCPWrapperLookupShowsSharedAttemptID_Fails(t *t
 		t.Fatalf("res=%+v want the wrapper lookup's duplicate named", res)
 	}
 }
+
+// An MCP header probe answered with a success envelope that holds no activity
+// list (data null or {}) is not an empty answer: both probes fail on it.
+func TestCheckActivityRequestIDs_MalformedMCPProbeAnswer_Fails(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
+		{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
+	}
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	for _, bad := range []any{nil, map[string]any{}} {
+		for _, stage := range []int{1, 2} {
+			var mu sync.Mutex
+			probes := 0
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+				rid := r.URL.Query().Get("request_id")
+				if rid == "hdr-mcp" {
+					mu.Lock()
+					probes++
+					n := probes
+					mu.Unlock()
+					if n == stage {
+						writeEnvelope(w, bad)
+					} else {
+						writeEnvelope(w, activityListResponse{Activities: []activityRecord{}})
+					}
+					return
+				}
+				var out []activityRecord
+				for _, rec := range rows {
+					if rid == "" || matchesEitherID(rec, rid) {
+						out = append(out, rec)
+					}
+				}
+				writeEnvelope(w, activityListResponse{Activities: out, Total: len(out)})
+			})
+			srv := httptest.NewServer(mux)
+			_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+			srv.Close()
+			if err == nil || !strings.Contains(err.Error(), "answered without an activity list and a total") {
+				t.Fatalf("data %v, probe %d: err=%v want the malformed answer to fail the probe", bad, stage, err)
+			}
+		}
+	}
+}
+
+// Page one reports 101 matches; page two repeats it and reports 100. The
+// lookup is incomplete, not finished by the lower total.
+func TestCheckActivityRequestIDs_ShrinkingTotalRepeatedPage_Fails(t *testing.T) {
+	page := append([]activityRecord{
+		{ID: "call-A", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-A"}},
+	}, fillerRows(99, "core-id-A")...)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("request_id") == "" {
+			writeEnvelope(w, activityListResponse{Activities: page[:1], Total: 1})
+			return
+		}
+		total := 101
+		if q.Get("offset") != "0" {
+			total = 100
+		}
+		writeEnvelope(w, activityListResponse{Activities: page, Total: total})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}}, 0)
+	if err == nil {
+		t.Fatal("expected failure when page two repeats page one under a lower total")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "reported 101 matches, then 100") {
+		t.Fatalf("res=%+v want the shrinking total reported", res)
+	}
+}
+
+// The REST header lookup returns the call's row and then a copy of the same
+// record with the header moved into request_id: both carry the queried id,
+// but they conflict, and the call is refused.
+func TestCheckActivityRequestIDs_RESTHeaderConflictingCarryingCopy_Fails(t *testing.T) {
+	call := activityRecord{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	copyRow := call
+	copyRow.RequestID = "rest-rid-1"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("request_id") {
+		case "rest-rid-1":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call, copyRow}, Total: 1})
+		default:
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil {
+		t.Fatal("expected failure on conflicting copies of the call's record")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "conflicting copies of record call-R") {
+		t.Fatalf("res=%+v want the conflicting copies reported", res)
+	}
+}
+
+// Only the wrapper lookup (include_call_tool=true) returns an extra row that
+// carries neither id, with the total counting just the two matching rows: the
+// every-row check on that lookup refuses the call.
+func TestCheckActivityRequestIDs_MCPWrapperLookupForeignRow_Fails(t *testing.T) {
+	call := activityRecord{ID: "call-M", Type: "tool_call", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}}
+	wrapper := activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}}
+	foreign := activityRecord{ID: "f", Type: "policy_decision", RequestID: "unrelated"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case q.Get("request_id") == "":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		case q.Get("request_id") == "core-id-M" && q.Get("include_call_tool") == "true":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call, wrapper, foreign}, Total: 2})
+		case q.Get("request_id") == "core-id-M":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		default:
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{}})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when the wrapper lookup returns a row without the attempt id")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "returned rows that carry neither the id") {
+		t.Fatalf("res=%+v want the foreign row reported", res)
+	}
+}

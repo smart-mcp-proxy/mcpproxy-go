@@ -192,6 +192,30 @@ func (c *Client) activities(ctx context.Context, query url.Values) ([]activityRe
 	return resp.Activities, resp.Total, nil
 }
 
+// activitiesStrict is activities for the request-id lookups, whose
+// completeness matters: the payload must carry both an activities list (null
+// is allowed: an empty Go slice may encode that way) and a total. Anything
+// else (data null or {}, a missing total) is not an answer, and is reported
+// as an incomplete lookup.
+func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]activityRecord, int, error) {
+	path := "/api/v1/activity?" + query.Encode()
+	var resp struct {
+		Activities json.RawMessage `json:"activities"`
+		Total      *int            `json:"total"`
+	}
+	if err := c.getJSON(ctx, path, &resp); err != nil {
+		return nil, 0, err
+	}
+	if resp.Total == nil || *resp.Total < 0 || len(resp.Activities) == 0 {
+		return nil, 0, fmt.Errorf("%w: ?request_id=%s answered without an activity list and a total", errLookupIncomplete, query.Get("request_id"))
+	}
+	var recs []activityRecord
+	if err := json.Unmarshal(resp.Activities, &recs); err != nil {
+		return nil, 0, fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
+	}
+	return recs, *resp.Total, nil
+}
+
 type tokenStats struct {
 	TotalServerToolListSize int `json:"total_server_tool_list_size"`
 	SavedTokens             int `json:"saved_tokens"`

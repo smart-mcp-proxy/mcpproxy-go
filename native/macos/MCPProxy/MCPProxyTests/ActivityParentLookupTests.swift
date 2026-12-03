@@ -181,13 +181,15 @@ final class ActivityParentLookupTests: XCTestCase {
     /// data.activity) is a read that may pass: the pin stays and the next
     /// reload, whose body decodes, re-pins the parent.
     @MainActor
-    func testUndecodableDetailBodyKeepsThePinUntilARecoveredRead() async {
+    func testUndecodableOrWrongRecordDetailBodyKeepsThePinUntilARecoveredRead() async {
         let decoder = JSONDecoder()
         let cached = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
         let newest = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
         let bodies: [Data] = [
             Data("not json".utf8),
             Data(#"{"success":true,"data":{}}"#.utf8),
+            // A decodable answer for another record.
+            Data(#"{"success":true,"data":{"activity":{"id":"other","type":"tool_call","status":"success","timestamp":"2026-12-03T10:00:00Z","tool_name":"get_issue","request_id":"req-other"}}}"#.utf8),
             Data(#"{"success":true,"data":{"activity":{"id":"parent","type":"internal_tool_call","status":"success","timestamp":"2026-12-03T10:00:00Z","tool_name":"code_execution","request_id":"req-parent-fresh"}}}"#.utf8),
         ]
         var pin: ActivityEntry? = cached
@@ -203,7 +205,9 @@ final class ActivityParentLookupTests: XCTestCase {
         XCTAssertEqual(outs[0].pin?.id, "parent")
         XCTAssertEqual(outs[1].list.map(\.id), ["n1"])
         XCTAssertEqual(outs[1].pin?.id, "parent")
-        XCTAssertEqual(outs[2].list.map(\.id), ["parent", "n1"])
-        XCTAssertEqual(outs[2].pin?.requestId, "req-parent-fresh")
+        XCTAssertEqual(outs[2].list.map(\.id), ["n1"])
+        XCTAssertEqual(outs[2].pin?.id, "parent")
+        XCTAssertEqual(outs[3].list.map(\.id), ["parent", "n1"])
+        XCTAssertEqual(outs[3].pin?.requestId, "req-parent-fresh")
     }
 }

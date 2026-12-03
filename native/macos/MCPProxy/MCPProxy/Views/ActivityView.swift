@@ -2065,11 +2065,12 @@ enum ActivityParentLookup {
         switch read {
         case .found(let fresh) where fresh.id == parent.id:
             return (pinned(fresh, into: list), fresh)
-        case .failed:
-            // The old copy is not shown (it may no longer be what the API
-            // serves), but the pin stays, so the next reload reads it again.
+        case .found, .failed:
+            // A failed read, or an answer for another record: the old copy is
+            // not shown (it may no longer be what the API serves), but the pin
+            // stays, so the next reload reads it again.
             return (list, parent)
-        default:
+        case .gone:
             return (list, nil)
         }
     }
