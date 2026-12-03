@@ -63,6 +63,13 @@ type HealthCalculatorInput struct {
 	// instead of reporting the server as fully healthy. MCP-2084.
 	CallTimeOAuthRequired bool
 
+	// SignInURL is set when the server (stdio included) refused a tools/list or
+	// tools/call with a URL elicitation (MCP URLElicitationRequiredError,
+	// -32042): the user must open this page to sign in. SignInMessage is the
+	// server's explanation. The login action opens the URL.
+	SignInURL     string
+	SignInMessage string
+
 	// Secret/config detection
 	MissingSecret  string // Secret name if unresolved (e.g., "GITHUB_TOKEN")
 	OAuthConfigErr string // OAuth config error (e.g., "requires 'resource' parameter")
@@ -499,12 +506,12 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 	// branch below and look fully Ready. Surface a proactive amber Sign-in CTA
 	// instead. Placed after the connection-state switch so genuine error/
 	// disconnected/connecting states (which return above) always take priority.
-	if input.CallTimeOAuthRequired {
+	if input.CallTimeOAuthRequired || input.SignInURL != "" {
 		return &contracts.HealthStatus{
 			Level:      LevelDegraded,
 			AdminState: StateEnabled,
 			Summary:    "Sign-in required",
-			Detail:     "This server requires sign-in before its tools can be called.",
+			Detail:     signInDetail(input),
 			Action:     ActionLogin,
 			Status:     StatusSignInRequired,
 			Usable:     false,
@@ -772,8 +779,8 @@ func quarantinedOAuthLoginState(input HealthCalculatorInput, state string) (need
 		// the non-quarantined twin's refusal to consult OAuthStatus here.
 		return false, "", "", ""
 	}
-	if input.CallTimeOAuthRequired {
-		return true, LevelDegraded, "Sign-in required", "This server requires sign-in before its tools can be called."
+	if input.CallTimeOAuthRequired || input.SignInURL != "" {
+		return true, LevelDegraded, "Sign-in required", signInDetail(input)
 	}
 	// The signals above only fire while the connection state itself surfaces
 	// an OAuth problem (parked pending-auth, an OAuth-shaped error string, or
@@ -1266,4 +1273,18 @@ func pluralAttempts(n int) string {
 		return "1 attempt"
 	}
 	return fmt.Sprintf("%d attempts", n)
+}
+
+// signInDetail explains a call-time sign-in. A URL sign-in shows the full URL
+// the login action opens, as the MCP elicitation spec requires before the
+// user consents to open it.
+func signInDetail(input HealthCalculatorInput) string {
+	if input.SignInURL == "" {
+		return "This server requires sign-in before its tools can be called."
+	}
+	msg := strings.TrimSpace(input.SignInMessage)
+	if msg == "" {
+		msg = "This server requires sign-in before its tools can be called."
+	}
+	return msg + " Sign in opens " + input.SignInURL
 }

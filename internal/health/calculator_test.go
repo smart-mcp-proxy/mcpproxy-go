@@ -1099,3 +1099,27 @@ func TestFormatRefreshRetryDetail_TruncationKeepsValidUTF8(t *testing.T) {
 	assert.True(t, utf8.ValidString(got), "detail must be valid UTF-8: %q", got)
 	assert.Contains(t, got, "...")
 }
+
+// TestCalculateHealth_URLSignIn: a server (stdio included) that refused a
+// request with a URL elicitation reads "Sign-in required", offers login, and
+// shows the full URL the login opens, also while quarantined.
+func TestCalculateHealth_URLSignIn(t *testing.T) {
+	for _, quarantined := range []bool{false, true} {
+		result := CalculateHealth(HealthCalculatorInput{
+			Name: "files", Enabled: true, Quarantined: quarantined, State: "ready", Connected: true,
+			SignInURL: "https://example.com/connect", SignInMessage: "Connect your Example account.",
+		}, nil)
+		assert.Equal(t, LevelDegraded, result.Level)
+		assert.Equal(t, "Sign-in required", result.Summary)
+		assert.Equal(t, "Connect your Example account. Sign in opens https://example.com/connect", result.Detail)
+		if !quarantined {
+			assert.Equal(t, StatusSignInRequired, result.Status)
+			assert.Equal(t, []string{ActionLogin}, result.Actions)
+		}
+	}
+
+	result := CalculateHealth(HealthCalculatorInput{
+		Name: "files", Enabled: true, State: "ready", Connected: true, SignInURL: "https://example.com/connect",
+	}, nil)
+	assert.Equal(t, "This server requires sign-in before its tools can be called. Sign in opens https://example.com/connect", result.Detail)
+}

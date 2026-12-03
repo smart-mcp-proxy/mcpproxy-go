@@ -69,6 +69,10 @@ interface Props {
   docsUrl?: string
   quarantined?: boolean
   loading?: boolean
+  // The server's own explanation (health.detail) for a server that is
+  // connected but asked for a sign-in, e.g. with a URL elicitation: it names
+  // the full URL the login opens, which the user must see before consenting.
+  detail?: string
 }
 
 const props = defineProps<Props>()
@@ -88,9 +92,10 @@ const title = computed(() =>
 )
 
 const body = computed(() =>
-  isReauth.value
+  props.detail ||
+  (isReauth.value
     ? `Your session for ${props.serverName} expired or was revoked. Sign in again to reconnect.`
-    : `${props.serverName} needs you to sign in before mcpproxy can connect and discover its tools.`,
+    : `${props.serverName} needs you to sign in before mcpproxy can connect and discover its tools.`),
 )
 
 const buttonLabel = computed(() => (isReauth.value ? 'Re-login' : 'Log in'))

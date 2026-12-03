@@ -199,6 +199,12 @@ type Client struct {
 	// successful call or a fresh Connect clears it. MCP-2084.
 	oauthCallRequired atomic.Bool
 
+	// urlSignIn is the sign-in a tools/list or tools/call asked for with a
+	// URLElicitationRequiredError (url_sign_in.go); nil when none is pending.
+	// signInRecheck is set while recheckSignIn runs.
+	urlSignIn     atomic.Pointer[urlSignIn]
+	signInRecheck atomic.Bool
+
 	// warnedForwardInert / warnedForwardPlain gate the one-time, name-only
 	// Spec 112 warnings (FR-014): an allowlist on a transport that cannot
 	// forward, and forwarding to a non-loopback plain-HTTP upstream.
@@ -480,6 +486,8 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 	coreClient.SetOnLauncherExit(func(err error) {
 		mc.setErrorIfCurrentConnection(err, mc.connectionEpoch.Load())
 	})
+
+	coreClient.SetOnElicitationCompleteCallback(mc.elicitationCompleted)
 
 	// Wire up core notification callback to forward to discovery callback
 	coreClient.SetOnToolsChangedCallback(func(serverName string) {
@@ -835,6 +843,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	// starts clean: clear any stale call-time OAuth-required flag so the Sign-in
 	// CTA doesn't linger after the user has authenticated. MCP-2084.
 	mc.oauthCallRequired.Store(false)
+	mc.urlSignIn.Store(nil)
 
 	// Update state manager with server info
 	if serverInfo := mc.coreClient.GetServerInfo(); serverInfo != nil {
@@ -1577,6 +1586,7 @@ func (mc *Client) runListToolsAsLeader(listCtx context.Context, release func() b
 	mc.publishListToolsResult(tools, err)
 
 	if err != nil {
+		mc.recordURLSignIn(err, true)
 		// Debug for the same reason as the core layer: this is the middle of
 		// three logs of one failure. A ListTools miss that matters is either
 		// re-logged by the caller or promoted by the isConnectionError branch
@@ -1598,6 +1608,7 @@ func (mc *Client) runListToolsAsLeader(listCtx context.Context, release func() b
 		return nil, fmt.Errorf("ListTools failed: %w", err)
 	}
 
+	mc.clearURLSignIn(true)
 	mc.setToolCountCache(len(tools))
 	return tools, nil
 }
@@ -1751,6 +1762,7 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 			return nil, err
 		}
 		mc.recordCallToolOAuthSignal(toolName, err)
+		mc.recordURLSignIn(err, false)
 		// A 429 answered to a tools/call is the same instruction as one answered
 		// to connect (#1040). Recording it here does NOT mark the server
 		// unhealthy — the classification below owns that — it only makes sure
@@ -1808,6 +1820,7 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 		return nil, err
 	}
 
+	mc.clearURLSignIn(false)
 	// A successful call means OAuth (if it was ever required at call time) is now
 	// satisfied — clear the Sign-in CTA flag. MCP-2084.
 	if mc.oauthCallRequired.CompareAndSwap(true, false) {

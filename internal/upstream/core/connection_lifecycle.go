@@ -310,6 +310,12 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 		c.handleResourcesListChangedNotification()
 	case string(mcp.MethodNotificationElicitationComplete):
 		c.urlElicitations.Complete(notification)
+		c.mu.RLock()
+		callback := c.onElicitationComplete
+		c.mu.RUnlock()
+		if id, _ := notification.Params.AdditionalFields["elicitationId"].(string); callback != nil && id != "" {
+			callback(id)
+		}
 	case string(mcp.MethodNotificationProgress):
 		c.progress.Dispatch(notification) // GH #1967
 	default:

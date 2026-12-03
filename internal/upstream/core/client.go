@@ -222,6 +222,9 @@ type Client struct {
 
 	// Notification callback for tools/list_changed
 	onToolsChanged func(serverName string)
+	// onElicitationComplete runs for every notifications/elicitation/complete
+	// with the elicitation id, after any relay to the client that asked.
+	onElicitationComplete func(elicitationID string)
 
 	// Notification callback for prompts/list_changed (F13)
 	onPromptsChanged func(serverName string)
@@ -1306,6 +1309,14 @@ func (c *Client) SetOnLauncherExit(callback func(err error)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onLauncherExit = callback
+}
+
+// SetOnElicitationCompleteCallback sets the callback invoked with the id of
+// every notifications/elicitation/complete the upstream sends.
+func (c *Client) SetOnElicitationCompleteCallback(callback func(elicitationID string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onElicitationComplete = callback
 }
 
 // SetOnPromptsChangedCallback sets the callback invoked when a

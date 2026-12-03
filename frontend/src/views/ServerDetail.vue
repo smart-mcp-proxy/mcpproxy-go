@@ -131,6 +131,7 @@
           :docs-url="server.diagnostic?.docs_url"
           :quarantined="server.quarantined"
           :loading="actionLoading"
+          :detail="server.connected ? server.health?.detail : undefined"
           @login="triggerOAuth"
         />
 
