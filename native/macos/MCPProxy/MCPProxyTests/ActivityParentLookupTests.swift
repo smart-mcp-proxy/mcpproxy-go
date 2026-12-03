@@ -93,7 +93,7 @@ final class ActivityParentLookupTests: XCTestCase {
         let fresh = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent-fresh")
         let newest = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
         var reads: [String] = []
-        let fetch: (String) async -> ActivityEntry? = { id in reads.append(id); return fresh }
+        let fetch: (String) async -> ActivityParentLookup.PinnedRead = { id in reads.append(id); return .found(fresh) }
 
         // Selected and off-page: the fresh copy replaces the cached one.
         var out = await ActivityParentLookup.refreshPinned(cached, selected: { "parent" }, in: newest, fetch: fetch)
@@ -124,7 +124,7 @@ final class ActivityParentLookupTests: XCTestCase {
     func testConsecutiveReloadsListingThenOmittingKeepThePin() async {
         let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
         let n1 = entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")
-        let fetch: (String) async -> ActivityEntry? = { _ in parent }
+        let fetch: (String) async -> ActivityParentLookup.PinnedRead = { _ in .found(parent) }
         let first = await ActivityParentLookup.refreshPinned(parent, selected: { "parent" }, in: [n1, parent], fetch: fetch)
         XCTAssertNotNil(first.pin)
         let second = await ActivityParentLookup.refreshPinned(first.pin, selected: { "parent" }, in: [n1], fetch: fetch)
@@ -136,7 +136,7 @@ final class ActivityParentLookupTests: XCTestCase {
     func testReloadDropsAPinnedParentTheAPINoLongerServes() async {
         let cached = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
         let newest = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
-        let out = await ActivityParentLookup.refreshPinned(cached, selected: { "parent" }, in: newest, fetch: { _ in nil })
+        let out = await ActivityParentLookup.refreshPinned(cached, selected: { "parent" }, in: newest, fetch: { _ in .gone })
         XCTAssertEqual(out.list.map(\.id), ["n1"])
         XCTAssertNil(out.pin)
     }
@@ -150,9 +150,30 @@ final class ActivityParentLookupTests: XCTestCase {
         var selection: String? = "parent"
         let out = await ActivityParentLookup.refreshPinned(cached, selected: { selection }, in: newest, fetch: { _ in
             selection = nil
-            return cached
+            return .found(cached)
         })
         XCTAssertEqual(out.list.map(\.id), ["n1"])
         XCTAssertNil(out.pin)
+    }
+
+    /// A detail read that fails once (network, 5xx) keeps the pin without
+    /// showing the old copy; the next reload reads it again and re-pins it.
+    @MainActor
+    func testTransientReadFailureKeepsThePinForTheNextReload() async {
+        let cached = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let fresh = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent-fresh")
+        let newest = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        let failing = await ActivityParentLookup.refreshPinned(cached, selected: { "parent" }, in: newest, fetch: { _ in .failed })
+        XCTAssertEqual(failing.list.map(\.id), ["n1"])
+        XCTAssertEqual(failing.pin?.id, "parent")
+        let recovered = await ActivityParentLookup.refreshPinned(failing.pin, selected: { "parent" }, in: newest, fetch: { _ in .found(fresh) })
+        XCTAssertEqual(recovered.list.map(\.id), ["parent", "n1"])
+        XCTAssertEqual(recovered.pin?.requestId, "req-parent-fresh")
+    }
+
+    func testReadFailureClassification() {
+        if case .gone = ActivityParentLookup.pinnedReadFailure(APIClientError.httpError(statusCode: 404, message: "")) {} else { XCTFail("404 is gone") }
+        if case .failed = ActivityParentLookup.pinnedReadFailure(APIClientError.httpError(statusCode: 503, message: "")) {} else { XCTFail("503 may pass") }
+        if case .failed = ActivityParentLookup.pinnedReadFailure(URLError(.timedOut)) {} else { XCTFail("a network error may pass") }
     }
 }

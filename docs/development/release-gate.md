@@ -340,8 +340,11 @@ heavy property/timing tests still run unguarded in `e2e-tests.yml`'s
 
 ## FR-011 correlation note
 
-The activity-log invariant (`invariant/activity-request-id`) empirically probes
-whether a caller-supplied `X-Request-Id` finds the tool-call activity record.
+The activity-log invariant (`invariant/activity-request-id`) checks that the
+`X-Request-Id` a REST tool call's response returned finds the tool-call activity
+record (the gate sends an id of its own but correlates by the returned one,
+which ingress may have replaced), and probes that the caller-supplied header it
+sends on MCP calls is never recorded.
 `internal/server/mcp.go` mints its own per-attempt request id for every tool
 call (Spec 124 D2), and a REST call's row also stores the `X-Request-Id` as
 `transport_request_id`, which `GET /api/v1/activity?request_id=` matches. So a

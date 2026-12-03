@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1648,13 +1649,28 @@ func TestCheckActivityRequestIDs_OlderRowSharesAttemptID_Fails(t *testing.T) {
 // and offset. filtered decides which rows a request_id query returns.
 func pagedActivityFake(t *testing.T, rows []activityRecord, filtered func(rec activityRecord, rid string) bool) *Client {
 	t.Helper()
+	return pagedActivityFakeOpts(t, rows, pagedFakeOpts{filter: func(rec activityRecord, q url.Values) bool {
+		return filtered(rec, q.Get("request_id"))
+	}})
+}
+
+// pagedFakeOpts tunes pagedActivityFakeOpts: filter decides which rows a
+// request_id query returns (it sees the whole query); page, when set, cuts
+// the page served instead of the honest offset/limit slice.
+type pagedFakeOpts struct {
+	filter func(rec activityRecord, q url.Values) bool
+	page   func(out []activityRecord, offset, limit int) []activityRecord
+}
+
+func pagedActivityFakeOpts(t *testing.T, rows []activityRecord, o pagedFakeOpts) *Client {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		rid := q.Get("request_id")
 		var out []activityRecord
 		for _, rec := range rows {
-			if rid == "" || filtered(rec, rid) {
+			if rid == "" || o.filter(rec, q) {
 				out = append(out, rec)
 			}
 		}
@@ -1666,7 +1682,11 @@ func pagedActivityFake(t *testing.T, rows []activityRecord, filtered func(rec ac
 		offset, _ := strconv.Atoi(q.Get("offset"))
 		offset = min(offset, len(out))
 		end := min(offset+limit, len(out))
-		writeEnvelope(w, activityListResponse{Activities: out[offset:end], Total: total})
+		served := out[offset:end]
+		if o.page != nil && rid != "" {
+			served = o.page(out, offset, limit)
+		}
+		writeEnvelope(w, activityListResponse{Activities: served, Total: total})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -1792,5 +1812,134 @@ func TestCheckActivityRequestIDs_StalledHeaderProbeHitsDeadline_Fails(t *testing
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("took %v: the probe overran the deadline", elapsed)
+	}
+}
+
+// fillerRows are n policy_decision rows that a request_id query for id
+// matches by their transport id only.
+func fillerRows(n int, id string) []activityRecord {
+	var out []activityRecord
+	for i := 0; i < n; i++ {
+		out = append(out, activityRecord{ID: "pd-" + strconv.Itoa(i), Type: "policy_decision", RequestID: "other-" + strconv.Itoa(i), TransportRequestID: id})
+	}
+	return out
+}
+
+// A request-id lookup whose page two repeats page one (101 matches) is not
+// taken as complete: the duplicate on the real page two is not missed.
+func TestCheckActivityRequestIDs_RepeatedLookupPage_Fails(t *testing.T) {
+	rows := append([]activityRecord{
+		{ID: "call-A", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-A"}},
+	}, fillerRows(99, "core-id-A")...)
+	rows = append(rows, activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-old"}})
+	c := pagedActivityFakeOpts(t, rows, pagedFakeOpts{
+		filter: func(rec activityRecord, q url.Values) bool { return matchesEitherID(rec, q.Get("request_id")) },
+		page: func(out []activityRecord, _, limit int) []activityRecord {
+			return out[:min(limit, len(out))] // every offset serves page one
+		},
+	})
+	res, err := checkActivityRequestIDs(context.Background(), c, []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}}, 0)
+	if err == nil {
+		t.Fatal("expected failure when a lookup repeats its first page")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "reported 101 matches, 100 distinct rows read") {
+		t.Fatalf("res=%+v want an incomplete lookup", res)
+	}
+}
+
+// A short page while the reported total says more rows match is not the end
+// of the answer.
+func TestCheckActivityRequestIDs_ShortLookupPage_Fails(t *testing.T) {
+	rows := append([]activityRecord{
+		{ID: "call-A", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-A"}},
+	}, fillerRows(49, "core-id-A")...)
+	// Unrelated rows push the duplicate past the ordinary list's first page.
+	for i := 0; i < 60; i++ {
+		rows = append(rows, activityRecord{ID: "u-" + strconv.Itoa(i), Type: "policy_decision", RequestID: "unrelated-" + strconv.Itoa(i)})
+	}
+	rows = append(rows, activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-old"}})
+	c := pagedActivityFakeOpts(t, rows, pagedFakeOpts{
+		filter: func(rec activityRecord, q url.Values) bool { return matchesEitherID(rec, q.Get("request_id")) },
+		page: func(out []activityRecord, offset, _ int) []activityRecord {
+			return out[offset:min(offset+50, len(out))] // 50 rows for limit=100
+		},
+	})
+	res, err := checkActivityRequestIDs(context.Background(), c, []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}}, 0)
+	if err == nil {
+		t.Fatal("expected failure when a short page leaves matches unread")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "reported 51 matches, 50 distinct rows read") {
+		t.Fatalf("res=%+v want an incomplete lookup", res)
+	}
+}
+
+// The REST X-Request-Id lookup alone is cut at the page bound (its matches
+// carry the header as transport id, the attempt-id lookup is small): the call
+// stays unresolved.
+func TestCheckActivityRequestIDs_RESTHeaderLookupPastPageBound_Fails(t *testing.T) {
+	rows := append([]activityRecord{
+		{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}},
+	}, fillerRows(requestIDLookupPages*100, "rest-rid-1")...)
+	c := pagedActivityFake(t, rows, matchesEitherID)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when the REST header lookup is cut")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "REST nonce nonce-R: lookup incomplete") {
+		t.Fatalf("res=%+v want the REST header lookup reported incomplete", res)
+	}
+}
+
+// The MCP wrapper lookup alone (include_call_tool=true) is cut at the page
+// bound: the call stays unresolved.
+func TestCheckActivityRequestIDs_MCPWrapperLookupPastPageBound_Fails(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "call-M", Type: "tool_call", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}},
+		{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}},
+	}
+	for i := 0; i < requestIDLookupPages*100; i++ {
+		rows = append(rows, activityRecord{ID: "rt-" + strconv.Itoa(i), Type: "internal_tool_call", ToolName: "retrieve_tools", RequestID: "core-id-M"})
+	}
+	c := pagedActivityFakeOpts(t, rows, pagedFakeOpts{filter: func(rec activityRecord, q url.Values) bool {
+		if rec.Type == "internal_tool_call" && q.Get("include_call_tool") != "true" {
+			return false
+		}
+		return matchesEitherID(rec, q.Get("request_id"))
+	}})
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when the wrapper lookup is cut")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "MCP nonce nonce-M: lookup incomplete") {
+		t.Fatalf("res=%+v want the wrapper lookup reported incomplete", res)
+	}
+}
+
+// Both tool_call rows come back under their shared REST header, but the older
+// one lies beyond the ordinary scan and the attempt-id lookup omits it: the
+// header lookup's own rows refuse the call.
+func TestCheckActivityRequestIDs_RESTHeaderLookupShowsSharedAttemptID_Fails(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}},
+	}
+	for i := 0; i < 120; i++ {
+		rows = append(rows, activityRecord{ID: "x-" + strconv.Itoa(i), Type: "tool_call", RequestID: "other-" + strconv.Itoa(i), Arguments: map[string]any{"text": "x"}})
+	}
+	rows = append(rows, activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-old"}})
+	c := pagedActivityFake(t, rows, func(rec activityRecord, rid string) bool {
+		if rid == "core-id-R" && rec.ID == "dup" {
+			return false
+		}
+		return matchesEitherID(rec, rid)
+	})
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when the header lookup shows another row with the attempt id")
+	}
+	if res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "REST nonce nonce-R: request_id core-id-R is also carried by tool_call row dup") {
+		t.Fatalf("res=%+v want the header lookup's duplicate named", res)
 	}
 }

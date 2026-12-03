@@ -200,6 +200,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if err != nil {
 					return nil, err
 				}
+				if dup := otherToolCallWithRequestID(all, rec); dup != nil {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: request_id %s is also carried by tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
+					continue
+				}
 				wrapper := findCallToolWrapperByNonce(all, call.Nonce)
 				if wrapper == nil {
 					res.Missing = append(res.Missing, call.Nonce+" (call_tool_* row)")
@@ -268,6 +272,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				// header in both fields, or none, lost it.
 				// It must also be the very record found by nonce, not another
 				// row that happens to repeat its fields.
+				if dup := otherToolCallWithRequestID(byHeader, rec); dup != nil {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: request_id %s is also carried by tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
+					continue
+				}
 				if hit := findByRecordID(byHeader, rec.ID); hit == nil || !activityMatchesNonce(hit, call.Nonce) || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || hit.RequestID != rec.RequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST X-Request-Id %s: no activity record", call.HeaderRequestID))
 					continue
@@ -372,6 +380,7 @@ var invariantNow = time.Now
 func activityByRequestID(ctx context.Context, c *Client, requestID string, includeCallTool bool) ([]activityRecord, error) {
 	const pageSize = 100
 	var all []activityRecord
+	seen := map[string]bool{}
 	for page := 0; page < requestIDLookupPages; page++ {
 		q := url.Values{}
 		q.Set("request_id", requestID)
@@ -384,9 +393,24 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, recs...)
-		if len(recs) < pageSize || len(all) >= total {
+		// Rows are counted once by record id, so a page that repeats rows
+		// cannot make the answer look complete.
+		added := 0
+		for _, r := range recs {
+			if r.ID != "" && seen[r.ID] {
+				continue
+			}
+			seen[r.ID] = r.ID != ""
+			all = append(all, r)
+			added++
+		}
+		if len(all) >= total {
 			return all, nil
+		}
+		// Matches remain but this page ended the answer (short) or added
+		// nothing new (repeated): the rows read are not the whole answer.
+		if len(recs) < pageSize || added == 0 {
+			return all, fmt.Errorf("%w: ?request_id=%s reported %d matches, %d distinct rows read", errLookupIncomplete, requestID, total, len(all))
 		}
 	}
 	return all, fmt.Errorf("%w: ?request_id=%s matched more than %d rows", errLookupIncomplete, requestID, len(all))

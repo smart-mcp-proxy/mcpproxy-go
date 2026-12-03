@@ -1032,8 +1032,14 @@ struct ActivityView: View {
                 pinnedParent, selected: { selectedActivityID }, in: page.activities,
                 fetch: { id in
                     let path = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-                    guard let data = try? await client.fetchRaw(path: "/api/v1/activity/\(path)") else { return nil }
-                    return (try? decoder.decode(APIResponse<ActivityDetailEnvelope>.self, from: data))?.data?.activity
+                    let data: Data
+                    do {
+                        data = try await client.fetchRaw(path: "/api/v1/activity/\(path)")
+                    } catch {
+                        return ActivityParentLookup.pinnedReadFailure(error)
+                    }
+                    guard let entry = (try? decoder.decode(APIResponse<ActivityDetailEnvelope>.self, from: data))?.data?.activity else { return .gone }
+                    return .found(entry)
                 })
             // A superseded (canceled) reload turns its detail read into "not
             // found"; it must not publish, or drop the pin, before the newer
@@ -2039,14 +2045,41 @@ enum ActivityParentLookup {
     /// `selected` is read again after the read: a row chosen, or the panel
     /// closed, while it was pending lets the pin go.
     @MainActor
+    /// The answer to the pinned parent's detail read.
+    enum PinnedRead {
+        /// The API served the record.
+        case found(ActivityEntry)
+        /// The API refused it for good (gone, or no longer visible).
+        case gone
+        /// The read failed for a reason that may pass (network, 5xx).
+        case failed
+    }
+
     static func refreshPinned(_ parent: ActivityEntry?, selected: () -> String?, in list: [ActivityEntry],
-                              fetch: (String) async -> ActivityEntry?) async -> (list: [ActivityEntry], pin: ActivityEntry?) {
+                              fetch: (String) async -> PinnedRead) async -> (list: [ActivityEntry], pin: ActivityEntry?) {
         guard let parent, parent.id == selected() else { return (list, nil) }
         // Listed this time: that copy is current, and it stays the pin so a
         // later reload that no longer lists it keeps the detail open.
         if let listed = list.first(where: { $0.id == parent.id }) { return (list, listed) }
-        guard let fresh = await fetch(parent.id), fresh.id == parent.id, selected() == parent.id else { return (list, nil) }
-        return (pinned(fresh, into: list), fresh)
+        let read = await fetch(parent.id)
+        guard selected() == parent.id else { return (list, nil) }
+        switch read {
+        case .found(let fresh) where fresh.id == parent.id:
+            return (pinned(fresh, into: list), fresh)
+        case .failed:
+            // The old copy is not shown (it may no longer be what the API
+            // serves), but the pin stays, so the next reload reads it again.
+            return (list, parent)
+        default:
+            return (list, nil)
+        }
+    }
+
+    /// Classifies a failed detail read: a 4xx answer means the record is gone
+    /// or no longer visible; anything else may pass.
+    static func pinnedReadFailure(_ error: Error) -> PinnedRead {
+        if case APIClientError.httpError(let status, _) = error, (400...499).contains(status) { return .gone }
+        return .failed
     }
 }
 
