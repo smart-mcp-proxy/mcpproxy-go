@@ -90,23 +90,40 @@ test('1280 px: five data columns and one action column, no horizontal scroll, no
 
 // The check above measures whatever the clock happens to print: digits are not
 // all the same width, so the stamp fits at 13:19 and spills out of its cell at
-// 22:48. Measure the widest stamp instead, at both widths where the calls
-// table is laid out (390 px keeps only the time of day).
+// 22:48. Measure the widest stamp instead, in a lead row (with its run span) and
+// in an expanded member row (indented, so it has the least room), at both widths
+// where the calls table is laid out (390 px keeps only the time of day).
 test('the Time cell holds the widest timestamp and the longest run span without clipping', async ({ page }) => {
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await open(page, '/activity')
-    const m = await serverRow(page).evaluate((tr) => {
-      const td = tr.querySelector('td') as HTMLElement
-      const stamp = td.querySelector(window.innerWidth >= 640 ? 'div.sm\\:block' : 'div.sm\\:hidden') as HTMLElement
-      stamp.textContent = window.innerWidth >= 640 ? '2000-00-00 00:00:00' : '00:00:00'
-      const age = td.querySelector('div.text-xs') as HTMLElement
-      age.textContent = '59m ago · over 59m'
-      // a wrapped second line is fine; a line wider than the cell is not
-      const lines = [stamp, age].map((n) => { const r = document.createRange(); r.selectNodeContents(n); return Math.max(...Array.from(r.getClientRects()).map((q) => q.width)) })
-      return { sw: td.scrollWidth, cw: td.clientWidth, lines }
-    })
-    expect(m.sw, `Time cell clips at ${width} px (scrollWidth ${m.sw}, clientWidth ${m.cw}, lines ${m.lines})`).toBeLessThanOrEqual(m.cw + 1)
+    const lead = serverRow(page)
+    await expect(lead.locator('[data-test="activity-run-count"]')).toBeVisible()
+    await lead.locator('[data-test="activity-run-count"]').click()
+    const member = page.locator('[data-test="activity-run-member"]').first()
+    await expect(member).toBeVisible()
+    for (const [label, row] of [['lead row', lead], ['member row', member]] as const) {
+      const m = await row.evaluate((tr) => {
+        const wide = window.innerWidth >= 640
+        const td = tr.querySelector('td') as HTMLElement
+        const stamp = td.querySelector(wide ? 'div.sm\\:block' : 'div.sm\\:hidden') as HTMLElement
+        stamp.textContent = wide ? '2000-00-00 00:00:00' : '00:00:00'
+        // keep the real run span (it is nowrap); only its text and the age change
+        const age = td.querySelector('div.text-xs') as HTMLElement
+        const span = age.querySelector('span')
+        if (span) span.textContent = '· over 23h'
+        const text = Array.from(age.childNodes).find((n) => n.nodeType === Node.TEXT_NODE)
+        if (text) text.textContent = ' 29d ago '
+        const box = td.getBoundingClientRect()
+        const cs = getComputedStyle(td)
+        const inner = { l: box.left + parseFloat(cs.paddingLeft), r: box.right - parseFloat(cs.paddingRight) }
+        // every line of text must sit inside the content box, not in the padding
+        const out = [stamp, age].flatMap((n) => { const r = document.createRange(); r.selectNodeContents(n); return Array.from(r.getClientRects()).map((q) => q.right - inner.r) })
+        return { sw: td.scrollWidth, cw: td.clientWidth, over: Math.max(...out) }
+      })
+      expect(m.sw, `Time cell clips in a ${label} at ${width} px (scrollWidth ${m.sw}, clientWidth ${m.cw})`).toBeLessThanOrEqual(m.cw + 1)
+      expect(m.over, `Time cell text runs ${m.over} px past its content box in a ${label} at ${width} px`).toBeLessThanOrEqual(1)
+    }
   }
 })
 

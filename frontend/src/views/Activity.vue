@@ -586,7 +586,7 @@
             </caption>
             <thead>
               <tr>
-                <th class="cursor-pointer hover:bg-base-200" :class="isCalls ? 'w-[4.75rem] sm:w-[10.5rem]' : ''" @click="sortBy('timestamp')">
+                <th class="cursor-pointer hover:bg-base-200" :class="isCalls ? 'w-[4.75rem] sm:w-[11rem]' : ''" @click="sortBy('timestamp')">
                   Time {{ getSortIndicator('timestamp') }}
                 </th>
                 <!-- Calls view (Spec 134 FR-045): time, tool, result, client, duration
@@ -596,7 +596,7 @@
                   <th class="cursor-pointer hover:bg-base-200 w-[5rem] sm:w-24 xl:w-32" data-test="activity-col-result" @click="sortBy('status')">
                     Result {{ getSortIndicator('status') }}
                   </th>
-                  <th class="hidden md:table-cell md:w-40 xl:w-52" data-test="activity-col-client">Client</th>
+                  <th class="hidden md:table-cell md:w-36 xl:w-48" data-test="activity-col-client">Client</th>
                   <th class="hidden sm:table-cell sm:w-28 cursor-pointer hover:bg-base-200 whitespace-nowrap" data-test="activity-col-duration" @click="sortBy('duration_ms')">
                     Duration {{ getSortIndicator('duration_ms') }}
                   </th>
@@ -654,12 +654,12 @@
                 }"
                 @click="selectActivity(row.activity)"
               >
-                <td class="whitespace-nowrap" :class="row.member ? 'pl-8' : ''">
+                <td class="whitespace-nowrap" :class="row.member ? 'pl-8 sm:pr-2' : ''">
                   <!-- The full stamp needs ~10rem; on a phone that wrapped onto
                        three lines and squeezed Status off the row (F14), so the
                        narrow layout keeps the wall-clock time and the relative
                        age, and the date stays one breakpoint up. -->
-                  <div class="text-sm hidden sm:block tabular-nums">{{ formatTimestamp(row.activity.timestamp) }}</div>
+                  <div class="hidden sm:block tabular-nums" :class="row.member ? 'text-xs' : 'text-sm'">{{ formatTimestamp(row.activity.timestamp) }}</div>
                   <div class="text-sm sm:hidden">{{ formatTimeOfDay(row.activity.timestamp) }}</div>
                   <div class="text-xs text-base-content/60" :class="isCalls ? 'whitespace-normal' : ''">
                     {{ formatRelativeTime(row.activity.timestamp) }}
