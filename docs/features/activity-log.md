@@ -173,18 +173,21 @@ authorization or dispatch is recorded (a `call_tool()` refused with
 `MAX_TOOL_CALLS_EXCEEDED` writes nothing; ordinary records travel through the
 event bus and can be lost when it is saturated, while admission sheds are written
 directly) as a first-class `tool_call` record with its own `request_id` and a `parent_id`
-equal to the parent `code_execution` record's `request_id` (a sub-call refused
-at admission, by a queue shed or a per-token rate limit, is recorded without
-`parent_id`; `source` is
+equal to the parent `code_execution` record's `request_id` (a sub-call shed
+at admission, `queue_full` or `queue_timeout` on a queue or `rate_limited` by a
+per-token limit, is recorded without `parent_id`, while a queue that closed
+under a waiting sub-call gives a linked `server_unavailable` `error` row; `source` is
 `internal`; a sub-call the proxy refuses to send, or to retry after a first
 attempt reached the upstream, is recorded with status `blocked` when one of
-these checks refused it: an authorization or profile denial, a policy recheck or a review that was not
-recorded, a connection that changed under a call pinned to a connection
-generation (also while it waited for a slot), and a tool whose identity changed
-when an expired upstream session was restored, either before the call's first
-send (pinned or not) or before a retry of a pinned call. Any refusal raised
-inside the send itself (the policy and review re-check made as the request
-goes out, or the session-restore checks of identity and pinned generation) is
+these checks refused it: an authorization, profile or policy denial before
+dispatch, a review that was not recorded (re-checked after the slot wait and
+again as the request goes out), a connection that changed under a call pinned
+to a connection generation (also while it waited for a slot), and a tool whose
+identity changed since the call read it, before the call's first send (pinned
+or not, whether a `tools/list` refresh or a restored upstream session changed
+it) or, after an expired session was restored, before a retry of a pinned
+call. Any refusal raised inside the send itself (the review-state re-check
+made as the request goes out, or the identity and pinned-generation checks) is
 an `error` row instead when the server's connection instance was retired (the
 server replaced or removed) while that send was in flight; refusals from the
 checks made right after the slot wait stay `blocked`. A send given up
@@ -342,7 +345,7 @@ Most activity records written for a request carry a `request_id`; system events 
 mcpproxy activity list --request-id abc123...
 ```
 
-- **Request tracing**: Find the stored tool-call activity you may see for a request. The sub-calls of a `code_execution` run are found with `parent_id=<the run's request_id>`, which finds only the linked sub-calls: a sub-call refused at admission (by a concurrency queue, per upstream or proxy-wide, or by a per-token rate limit) is recorded without `parent_id`. For a run started over REST, `GET /api/v1/activity?request_id=<the X-Request-Id the response returned>` (or `activity list --request-id`) also finds the stored sub-calls it caused whose `transport_request_id` the reader may see (an administrator: all of them; a scoped token: only those its own token wrote, so it cannot find another token's run this way even where it lists that run's sub-calls): each stores that value as its `transport_request_id`, while its own `request_id` stays the sub-call's attempt id. A `call_tool()` the sandbox refuses before authorization or dispatch (`MAX_TOOL_CALLS_EXCEEDED`) writes no row at all, unlike an admission shed, which writes a `rejected` row. A run started over MCP, or written before this release, has no transport id: `parent_id` then finds its linked sub-calls, and a sub-call refused at admission carries neither link, so no activity-log id lookup ties it to the run (look for it by time and server instead, since the refusal row carries no MCP `session_id`; when the [audit log](/features/audit-log) is enabled, its `tool_call` line for that refusal keeps `parent_id`).
+- **Request tracing**: Find the stored tool-call activity you may see for a request. The sub-calls of a `code_execution` run are found with `parent_id=<the run's request_id>`, which finds only the linked sub-calls: a sub-call shed at admission (`queue_full` or `queue_timeout` on a concurrency queue, per upstream or proxy-wide, or `rate_limited` by a per-token rate limit) is recorded without `parent_id`. For a run started over REST, `GET /api/v1/activity?request_id=<the X-Request-Id the response returned>` (or `activity list --request-id`) also finds the stored sub-calls it caused whose `transport_request_id` the reader may see (an administrator: all of them; a scoped token: only those its own token wrote, so it cannot find another token's run this way even where it lists that run's sub-calls): each stores that value as its `transport_request_id`, while its own `request_id` stays the sub-call's attempt id. A `call_tool()` the sandbox refuses before authorization or dispatch (`MAX_TOOL_CALLS_EXCEEDED`) writes no row at all, unlike an admission shed, which writes a `rejected` row. A run started over MCP, or written before this release, has no transport id: `parent_id` then finds its linked sub-calls, and a sub-call shed at admission carries neither link, so no activity-log id lookup ties it to the run (look for it by time and server instead, since the refusal row carries no MCP `session_id`; when the [audit log](/features/audit-log) is enabled, its `tool_call` line for that refusal keeps `parent_id`).
 
 - **Log correlation**: Server log lines written through a REST request's own logger carry its `X-Request-Id` as `request_id` (the `HTTP API Request` access line in `http.log` and some warnings, such as a rate-limit shed, do not), which is the row's `transport_request_id` when stored and visible to the reader (or its `request_id` for rows that use the `X-Request-Id` directly).
 

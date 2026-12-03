@@ -354,18 +354,19 @@ the rows, and again once it has found both the call's `tool_call` row and its
 `call_tool_*` wrapper, which is written by its own event and must carry no
 `transport_request_id` either; both probes ask for the `call_tool_*` wrappers
 the default list hides) fails the invariant when it
-returns a row that does not carry the probe id or one carrying the call's
-nonce; the repeated probe, which runs once the rows' ids are known, also fails
-when it returns the `tool_call` row or its wrapper by record id, so an
-argument-free copy is caught there (the first probe cannot match ids it has
-not seen yet). The wrapper must also have its own record id and the call's
-attempt id as its `request_id`. Other
-companions, such as a `policy_decision`, are not checked for the transport id.
+returns any row at all: the probe id is unique to the gate's MCP session,
+which also sends it on `retrieve_tools`, and `/mcp` records no
+`X-Request-Id`, so the echo call's rows, its wrapper, a discovery row or an
+argument-free copy of any of them all fail it. The wrapper must also have its own record id and the call's
+attempt id as its `request_id`. Other companions, such as a
+`policy_decision`, are not read field by field, but one that recorded the probe
+id comes back from the probe and fails it.
 The check locates each call's `tool_call` row (never a wrapper or companion of
 another type) by a unique argument **nonce**, paging the `tool_call` rows
 (100 per page, so each polling pass covers the newest 2,000 of them; a call
 older than that is reported missing; every polling request shares the
-invariant's deadline, including the pause between passes; a deadline reached
+invariant's deadline, including the pause between passes; a pass that ends
+after the deadline is not accepted, even a passing one, and a deadline reached
 mid-pass reports the last full pass, or nothing resolved when none
 completed), and
 proves the **core-recorded** request id resolves through `?request_id=` (the

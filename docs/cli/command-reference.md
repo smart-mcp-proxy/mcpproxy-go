@@ -46,13 +46,14 @@ When `mcpproxy serve` is running, CLI commands automatically connect to it via U
 # (it never falls back to standalone mode) and checks the live connection,
 # approval and policy, not only the persisted index.
 # A probe still running at the deadline is not cut short (the CLI has its own
-# request timeout), but an answer that arrives after the deadline is ignored.
+# request timeout), but an answer that arrives in or after the deadline's last
+# whole second is ignored (`SECONDS` counts whole seconds).
 mcpproxy serve &
 deadline=$((SECONDS + 60))
 ready=
 while (( SECONDS < deadline )); do
   if mcpproxy tools preflight github-server:search_repositories --wait 5s >/dev/null 2>&1; then
-    (( SECONDS <= deadline )) && ready=1
+    (( SECONDS < deadline )) && ready=1
     break
   fi
   sleep 1

@@ -62,18 +62,17 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		if err != nil {
 			return nil, err
 		}
-		// No row may come back without the id: an MCP header is never
-		// recorded, so a door that answers an unmatched filter with the
-		// unfiltered page would otherwise pass as a plain miss.
+		// An MCP probe id is unique to the gate's MCP session and /mcp records
+		// no X-Request-Id: no row at all may come back for it, the echo call's
+		// or any other the session made (retrieve_tools, wrappers).
+		if call.Via == "mcp" && len(recs) > 0 {
+			return res, fmt.Errorf("activity invariant failed: MCP probe header %s returned %d activity record(s); /mcp must not record X-Request-Id", call.HeaderRequestID, len(recs))
+		}
+		// No row may come back without the id: a door that answers an
+		// unmatched filter with the unfiltered page would otherwise pass as a
+		// plain miss.
 		if !allCarryRequestID(recs, call.HeaderRequestID) {
 			return res, fmt.Errorf("activity invariant failed: ?request_id=%s returned rows that carry neither the id as request_id nor as transport_request_id", call.HeaderRequestID)
-		}
-		hit := findByNonce(recs, call.Nonce)
-		// An MCP row never stores the header (the /mcp chain installs none):
-		// the probe finding the MCP call's row at all, in either field, means
-		// /mcp recorded it.
-		if call.Via == "mcp" && hit != nil {
-			return res, fmt.Errorf("activity invariant failed: MCP probe header %s found the call's activity record; /mcp must not record X-Request-Id", call.HeaderRequestID)
 		}
 		if tc := findToolCallByNonce(recs, call.Nonce); tc != nil && carriesRequestID(tc, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) && (call.Via == "rest" || tc.TransportRequestID == "") {
 			headerHits++
@@ -196,8 +195,14 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if err != nil {
 					return nil, err
 				}
-				if !allCarryRequestID(byHeader, call.HeaderRequestID) || findByNonce(byHeader, call.Nonce) != nil || findByRecordID(byHeader, rec.ID) != nil || findByRecordID(byHeader, wrapper.ID) != nil {
-					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP probe header %s: ?request_id= returned rows that do not carry it, or the call's own row", call.HeaderRequestID))
+				// Any row at all fails, as in the first probe; the call's own
+				// rows are named for the report.
+				if len(byHeader) > 0 {
+					what := "none of them the echo call's"
+					if findByNonce(byHeader, call.Nonce) != nil || findByRecordID(byHeader, rec.ID) != nil || findByRecordID(byHeader, wrapper.ID) != nil {
+						what = "the echo call's own row among them"
+					}
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP probe header %s: ?request_id= returned %d row(s) (%s); /mcp records no X-Request-Id", call.HeaderRequestID, len(byHeader), what))
 					continue
 				}
 			}
@@ -251,6 +256,14 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				continue
 			}
 			res.Resolved++
+		}
+		// A pass that finished after the deadline (or a cancellation) is not
+		// accepted, even when its last response arrived in time.
+		if pollCtx.Err() != nil {
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
+			return deadlineFailure("finishing a polling pass")
 		}
 		if len(res.Missing) == 0 && len(res.Unresolvable) == 0 {
 			if res.CorrelationMode != "header" && restCalls > 0 {

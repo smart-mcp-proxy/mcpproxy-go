@@ -1016,12 +1016,15 @@ struct ActivityView: View {
                     guard let data = try? await client.fetchRaw(path: "/api/v1/activity/\(path)") else { return nil }
                     return (try? decoder.decode(APIResponse<ActivityDetailEnvelope>.self, from: data))?.data?.activity
                 })
-            guard ticket == loadGeneration else { return }
+            // A superseded (canceled) reload turns its detail read into "not
+            // found"; it must not publish, or drop the pin, before the newer
+            // reload has even bumped the generation.
+            guard !Task.isCancelled, ticket == loadGeneration else { return }
             pinnedParent = refreshed.pin
             activities = refreshed.list
             totalCount = page.total
         } catch {
-            guard ticket == loadGeneration else { return }
+            guard !Task.isCancelled, ticket == loadGeneration else { return }
             // No fresh copy to show: an off-page parent is not re-pinned.
             activities = appState.recentActivity
         }
