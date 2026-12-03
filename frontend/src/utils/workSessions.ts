@@ -53,7 +53,7 @@ export function normalizeTimelineAt(raw: string | null | undefined): string {
  * (`IsAdminOnlyActivityType` in internal/storage/activity_models.go), so
  * `at=row:<id>` has no such row for them.
  */
-const NOT_IN_A_TIMELINE = new Set(['client_request', 'skill_access', 'skill_quarantine_change'])
+const NOT_IN_A_TIMELINE = new Set(['client_request', 'skill_access', 'skill_quarantine_change', 'tool_title_approved', 'tool_title_withheld'])
 
 /** Whether "open the session timeline at this row" can find the row. */
 export function hasTimelineRow(activity: { work_session_id?: string; type?: string }): boolean {

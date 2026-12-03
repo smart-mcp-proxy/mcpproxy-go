@@ -311,6 +311,10 @@ type Runtime struct {
 	// PR-3 capture-order state it guards). See lockToolApprovals.
 	toolApprovalLocks sync.Map
 
+	// titleGate is the process-local observation and suppression state of
+	// tool titles (Spec 137 FR-008, FR-010b). Zero value is ready.
+	titleGate titleGateState
+
 	// toolApprovalReadHook, when set (tests only), runs inside
 	// checkToolApprovals right after each approval record is read, so tests
 	// can pause a pass mid-flight and drive interleavings deterministically.
@@ -3829,6 +3833,9 @@ func (r *Runtime) GetServerTools(serverName string) ([]map[string]interface{}, e
 				if tool.Annotations != nil {
 					toolMap["annotations"] = tool.Annotations
 				}
+				// Spec 137 FR-020: an index row carries no incarnation of its
+				// own, so the REST layer cannot bind its titles to it.
+				toolMap["titles_unverified"] = true
 				tools = append(tools, toolMap)
 			}
 			r.logger.Debug("GetServerTools: StateView empty, served tools from search index fallback",

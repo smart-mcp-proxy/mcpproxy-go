@@ -162,7 +162,7 @@ func (p *MCPProxyServer) resolveDescribeDefinition(
 		// builder fall back to its StateView lookup would silently downgrade a
 		// listed-but-pending destructive tool to call_with "read", because the
 		// StateView does not carry it (D10).
-		return entry.toolMetadata(), toolEntryOpts{annotationsOverride: entry.Annotations}, entry.DisplayName, nil
+		return entry.toolMetadata(), toolEntryOpts{annotationsOverride: entry.Annotations, direct: true}, entry.DisplayName, nil
 	}
 
 	serverName, toolName, ok := splitServerTool(id)

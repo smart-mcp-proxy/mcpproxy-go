@@ -1883,6 +1883,11 @@ func displayActivityEvent(eventType, eventData, outputFormat string) {
 	if len(parts) >= 2 {
 		eventCategory = parts[1]
 	}
+	// Spec 137: title decisions share one stream event; the recorded type
+	// (tool_title_approved / tool_title_withheld) is in the payload.
+	if eventCategory == "tool_title_change" {
+		eventCategory = getStringField(event, "activity_type")
+	}
 
 	// Apply client-side filters
 	if activityServer != "" {

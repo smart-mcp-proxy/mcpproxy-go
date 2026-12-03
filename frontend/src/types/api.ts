@@ -1146,6 +1146,10 @@ export type ActivityType =
   | 'skill_access'
   /** #1964: an upstream server asked the calling client for elicitation, sampling or roots. */
   | 'client_request'
+  /** Spec 137: a tool title was approved (administrator-only; carries the title text). */
+  | 'tool_title_approved'
+  /** Spec 137: a tool title is withheld until reviewed (administrator-only; carries the title text). */
+  | 'tool_title_withheld'
 
 export type ActivitySource = 'mcp' | 'cli' | 'api'
 

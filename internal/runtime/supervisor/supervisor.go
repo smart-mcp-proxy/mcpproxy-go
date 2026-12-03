@@ -1203,6 +1203,32 @@ func (s *Supervisor) SetErrorCodeNotifier(fn func(code string)) {
 // StateView ToolInfo representation. Shared by reconcile, background-discovery
 // refresh, and reconnect repopulation so all three paths produce an identical
 // StateView tool set (MCP-2094).
+// titleFreeAnnotations / titleFreeListing strip tool titles from what the
+// StateView caches (Spec 137 FR-008): the approval record is the only title
+// authority, and every surface that serves a title asks the runtime's
+// projection for it, so the cache never carries title text to a surface that
+// would serve it unreviewed. The input is shared with discovery and never
+// mutated.
+func titleFreeAnnotations(a *config.ToolAnnotations) *config.ToolAnnotations {
+	if a == nil || a.Title == "" {
+		return a
+	}
+	c := *a
+	c.Title = ""
+	return &c
+}
+
+func titleFreeListing(e *config.ToolListingExtras) *config.ToolListingExtras {
+	if e == nil || (e.Title == "" && e.TitleInvalid == nil && e.AnnotationsTitleInvalid == nil) {
+		return e
+	}
+	c := *e
+	// The invalid-title previews are title text too; the approval record
+	// keeps them for administrators.
+	c.Title, c.TitleInvalid, c.AnnotationsTitleInvalid = "", nil, nil
+	return &c
+}
+
 func toolInfosFromMetadata(tools []*config.ToolMetadata) []stateview.ToolInfo {
 	if tools == nil {
 		return nil
@@ -1220,12 +1246,13 @@ func toolInfosFromMetadata(tools []*config.ToolMetadata) []stateview.ToolInfo {
 		}
 
 		infos[i] = stateview.ToolInfo{
-			Name:             tool.Name,
-			Description:      tool.Description,
-			InputSchema:      inputSchema,
-			Annotations:      tool.Annotations,
-			OutputSchemaJSON: tool.OutputSchemaJSON,
-			Listing:          tool.Listing,
+			Name:              tool.Name,
+			Description:       tool.Description,
+			InputSchema:       inputSchema,
+			Annotations:       titleFreeAnnotations(tool.Annotations),
+			AnnotationsTitled: tool.Annotations != nil && tool.Annotations.Title != "",
+			OutputSchemaJSON:  tool.OutputSchemaJSON,
+			Listing:           titleFreeListing(tool.Listing),
 		}
 	}
 	return infos

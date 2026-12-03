@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/preflight"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
@@ -104,6 +105,12 @@ func (s *Server) handleGetServerReview(w http.ResponseWriter, r *http.Request) {
 		s.logger.Errorw("Failed to load server review", "server", serverName, "error", err)
 		s.writeError(w, r, http.StatusInternalServerError, "Failed to load server review")
 		return
+	}
+	// Spec 137 FR-013a/FR-013c: pending and invalid title text, and the
+	// title-bound fingerprint, are for positively authenticated
+	// administrators only.
+	if tier, _ := disclosureTier(r); tier != preflight.TierOperator {
+		review = review.ForScopedCaller()
 	}
 	s.writeSuccess(w, review)
 }

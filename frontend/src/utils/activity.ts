@@ -45,7 +45,9 @@ export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   'upstream_event': 'Upstream Event', // Spec 124: connection lost/restored, process exited, OAuth refresh failed, login required
   'skill_quarantine_change': 'Skill Approval Change', // Spec 125: a skill's approval state (administrator-only)
   'skill_access': 'Skill Access', // Spec 125: an agent searched, loaded or read a skill
-  'client_request': 'Client Request' // #1964: an upstream asked the client for elicitation, sampling or roots
+  'client_request': 'Client Request', // #1964: an upstream asked the client for elicitation, sampling or roots
+  'tool_title_approved': 'Tool Title Approved', // Spec 137: a tool title was approved (administrator-only)
+  'tool_title_withheld': 'Tool Title Withheld' // Spec 137: a tool title is withheld until reviewed (administrator-only)
 }
 
 const typeLabels = ACTIVITY_TYPE_LABELS
@@ -106,7 +108,9 @@ const typeIcons: Record<string, UiIconName> = {
   'upstream_event': 'plug',
   'skill_quarantine_change': 'book',
   'skill_access': 'bookOpen',
-  'client_request': 'hand'
+  'client_request': 'hand',
+  'tool_title_approved': 'flask',
+  'tool_title_withheld': 'flask'
 }
 
 // Status labels

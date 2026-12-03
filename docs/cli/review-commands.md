@@ -33,9 +33,11 @@ mcpproxy review list
 ```
 
 ```
-SERVER      KIND           QUARANTINED  ENABLED  PENDING  CHANGED  TIERS               SCAN
-filesystem  server_review  true         true     0        0        map[destructive:1]  map[verdict:clean]
+SERVER      KIND           QUARANTINED  ENABLED  PENDING  CHANGED  TITLES  SKILLS  TIERS               SCAN
+filesystem  server_review  true         true     0        0        0       -       map[destructive:1]  map[verdict:clean]
 ```
+
+`TITLES` counts tools with a title awaiting review. A title never holds a tool, so a trusted server can be queued with `PENDING=0` and `CHANGED=0` only for its titles; approve them with `mcpproxy review approve <server> --approve-titles`.
 
 `ENABLED` is the server's configured state. A disabled quarantined server stays in the queue (its review is still owed) but no live agent is waiting on it, so `ENABLED=false` rows are deferred reviews, while `ENABLED=true` rows are active blockers. The Home attention list covers enabled servers only; the queue counts every row.
 
@@ -121,7 +123,7 @@ Retrying is safe: the command can be run again at any time.
 ## review approve
 
 ```bash
-mcpproxy review approve <server> [--all | --tools a,b] [--except a,b] [--force] [--yes] [--from-review <file>]
+mcpproxy review approve <server> [--all | --tools a,b] [--except a,b] [--approve-titles] [--force] [--yes] [--from-review <file>]
 ```
 
 On a quarantined server the command allows the same default selection as the Web and macOS review screens: only read-only tools with a clean scan (`default_allowed` in the review payload). Every other tool is blocked, meaning approved and disabled, until you enable it on the Tools tab. A core that does not send `default_allowed` blocks every tool.
@@ -134,6 +136,7 @@ On a quarantined server the command allows the same default selection as the Web
 | `--force` | Approve although the scan verdict is dangerous (use only after reading the findings) |
 | `--yes` | Skip the confirmation prompt. Without `--from-review` this approves what the server serves at that moment |
 | `--from-review <file>` | Bind the approval to a review saved with `mcpproxy review show <server> -o json`; the selection and the binding come from that file |
+| `--approve-titles` | Trusted server only: also approve the pending tool titles (see [Tool titles are reviewed](../features/security-quarantine.md#tool-titles)). The command prints every title it will approve, as `<tool> title: "approved" -> "pending"` with any scan findings, before the confirmation and also under `--yes`. With `--tools` only those tools' titles are named. Without this flag no title is approved, `--yes` included. On a quarantined server approve the server first, then run the command again with this flag |
 
 The command picks the right endpoint for you:
 

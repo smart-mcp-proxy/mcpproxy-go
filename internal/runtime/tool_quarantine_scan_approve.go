@@ -96,13 +96,16 @@ func (r *Runtime) emitToolAutoApprovedChange(serverName, toolName string, before
 	if outputSchemaJSON != "" {
 		extra["new_output_schema"] = truncateEventText(outputSchemaJSON)
 	}
+	// Spec 137: annotation snapshots in contract events are title-free (a
+	// stored snapshot written by an older binary may still hold an
+	// unreviewed title).
 	if old.Annotations != nil {
-		if raw, err := json.Marshal(old.Annotations); err == nil {
+		if raw, err := json.Marshal(titleFreeAnnotations(old.Annotations)); err == nil {
 			extra["old_annotations"] = string(raw)
 		}
 	}
 	if tool != nil && tool.Annotations != nil {
-		if raw, err := json.Marshal(tool.Annotations); err == nil {
+		if raw, err := json.Marshal(titleFreeAnnotations(tool.Annotations)); err == nil {
 			extra["new_annotations"] = string(raw)
 		}
 	}

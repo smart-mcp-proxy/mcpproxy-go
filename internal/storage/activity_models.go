@@ -39,6 +39,11 @@ const (
 	// current_hash, reason, approved_by, actor_kind, actor_name, surface.
 	// Administrator-only: it names skills that may not be approved.
 	ActivityTypeSkillQuarantineChange ActivityType = "skill_quarantine_change"
+	// ActivityTypeToolTitleApproved / ActivityTypeToolTitleWithheld record a
+	// tool title decision (Spec 137 FR-010a). They carry the raw title
+	// text, which may be unreviewed, so both are administrator-only.
+	ActivityTypeToolTitleApproved ActivityType = "tool_title_approved"
+	ActivityTypeToolTitleWithheld ActivityType = "tool_title_withheld"
 	// ActivityTypeSkillAccess represents one agent search, load or file read of
 	// a skill (Spec 125 FR-024). Metadata: action (search|load|read), tool,
 	// outcome (success|not_found|binary|damaged|stale_version), skill, skill_id,
@@ -114,6 +119,8 @@ var ValidActivityTypes = []string{
 	string(ActivityTypeProfileChange),
 	string(ActivityTypeUpstreamEvent),
 	string(ActivityTypeClientRequest),
+	string(ActivityTypeToolTitleApproved),
+	string(ActivityTypeToolTitleWithheld),
 }
 
 // IsAdminOnlyActivityType reports whether rows of the type may be read by
@@ -121,9 +128,11 @@ var ValidActivityTypes = []string{
 // unapproved, even on a server a scoped caller may see, and a skill access row
 // names whatever id its caller asked for (Spec 125 FR-019a). A client request
 // row describes an exchange between a server and another caller's client
-// (#1964).
+// (#1964). A tool title row carries title text that may be unreviewed (Spec
+// 137 FR-010a).
 func IsAdminOnlyActivityType(t ActivityType) bool {
-	return t == ActivityTypeSkillQuarantineChange || t == ActivityTypeSkillAccess || t == ActivityTypeClientRequest
+	return t == ActivityTypeSkillQuarantineChange || t == ActivityTypeSkillAccess || t == ActivityTypeClientRequest ||
+		t == ActivityTypeToolTitleApproved || t == ActivityTypeToolTitleWithheld
 }
 
 // Activity status vocabulary. Activity status is a CLOSED vocabulary: every

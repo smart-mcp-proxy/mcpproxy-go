@@ -164,7 +164,8 @@ func TestReviewPayload_ClassifiesCapturedAndLegacyAnnotations(t *testing.T) {
 	require.NoError(t, err)
 	approved.Status = storage.ToolApprovalStatusChanged
 	approved.PreviousDescription = "Old description"
-	approved.PreviousAnnotations = &config.ToolAnnotations{Title: "Old title"}
+	yes := true
+	approved.PreviousAnnotations = &config.ToolAnnotations{Title: "Old title", ReadOnlyHint: &yes}
 	require.NoError(t, rt.storageManager.SaveToolApproval(approved))
 	review, err = rt.GetServerReview(context.Background(), "github")
 	require.NoError(t, err)
@@ -174,7 +175,10 @@ func TestReviewPayload_ClassifiesCapturedAndLegacyAnnotations(t *testing.T) {
 	}
 	require.NotNil(t, byName["safe"].Previous)
 	require.Contains(t, byName["safe"].Diff.Description, "Old description")
-	require.Contains(t, byName["safe"].Diff.Annotations, "Old title")
+	// Spec 137: a title an older binary left in an annotations snapshot is
+	// never shown, not even in a diff; the hints still are.
+	require.NotContains(t, byName["safe"].Diff.Annotations, "Old title")
+	require.NotNil(t, byName["safe"].Previous.Annotations.ReadOnlyHint)
 }
 
 func TestReviewReadiness_DoesNotTreatApprovalAsConnection(t *testing.T) {
