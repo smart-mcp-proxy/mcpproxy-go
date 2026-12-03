@@ -88,6 +88,28 @@ test('1280 px: five data columns and one action column, no horizontal scroll, no
   await shot(page, 'calls-1280-light')
 })
 
+// The check above measures whatever the clock happens to print: digits are not
+// all the same width, so the stamp fits at 13:19 and spills out of its cell at
+// 22:48. Measure the widest stamp instead, at both widths where the calls
+// table is laid out (390 px keeps only the time of day).
+test('the Time cell holds the widest timestamp and the longest run span without clipping', async ({ page }) => {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await open(page, '/activity')
+    const m = await serverRow(page).evaluate((tr) => {
+      const td = tr.querySelector('td') as HTMLElement
+      const stamp = td.querySelector(window.innerWidth >= 640 ? 'div.sm\\:block' : 'div.sm\\:hidden') as HTMLElement
+      stamp.textContent = window.innerWidth >= 640 ? '2000-00-00 00:00:00' : '00:00:00'
+      const age = td.querySelector('div.text-xs') as HTMLElement
+      age.textContent = '59m ago · over 59m'
+      // a wrapped second line is fine; a line wider than the cell is not
+      const lines = [stamp, age].map((n) => { const r = document.createRange(); r.selectNodeContents(n); return Math.max(...Array.from(r.getClientRects()).map((q) => q.width)) })
+      return { sw: td.scrollWidth, cw: td.clientWidth, lines }
+    })
+    expect(m.sw, `Time cell clips at ${width} px (scrollWidth ${m.sw}, clientWidth ${m.cw}, lines ${m.lines})`).toBeLessThanOrEqual(m.cw + 1)
+  }
+})
+
 test('row detail opens from the keyboard and holds type, details, server link and attribution; Escape closes', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await open(page, '/activity')
