@@ -77,6 +77,8 @@ The rename changes nothing and answers `409` when:
   example `deny: ["gh*:*"]` when renaming `gh` to `code`): the rename would silently
   change what the rule allows.
 
-Edit the reference first, then rename. A name that is empty or contains `:` is a
-`400`. Renaming needs the running daemon; the CLI refuses in standalone mode
-rather than fall back to the lossy file edit.
+Edit the reference first, then rename. A name that is empty or contains `:` or `*`
+(the wildcard of token scopes and tool rules) is a `400`, and so is a name that
+would make a rewritten profile rule invalid (for example one with a space).
+Renaming needs the running daemon; the CLI refuses in standalone mode rather
+than fall back to the lossy file edit.

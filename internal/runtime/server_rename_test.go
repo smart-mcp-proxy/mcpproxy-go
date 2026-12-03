@@ -127,6 +127,16 @@ func TestRenameServer_Refusals(t *testing.T) {
 			var e *ValidationError
 			assert.True(t, errors.As(err, &e), "%v", err)
 		}},
+		{name: "wildcard in the new name", from: "alpha", to: "al*", check: func(t *testing.T, err error) {
+			var e *ValidationError
+			require.True(t, errors.As(err, &e), "%v", err)
+			assert.Equal(t, "new_name", e.Field)
+		}},
+		{name: "new name breaks a rewritten rule", from: "alpha", to: "Al pha", check: func(t *testing.T, err error) {
+			var e *ValidationError
+			require.True(t, errors.As(err, &e), "%v", err)
+			assert.Equal(t, "new_name", e.Field)
+		}},
 		{name: "profile already lists the new name", from: "alpha", to: "gamma",
 			mutate: func(cfg *config.Config) { cfg.Profiles[0].Servers = append(cfg.Profiles[0].Servers, "gamma") },
 			check: func(t *testing.T, err error) {
@@ -165,4 +175,17 @@ func TestRenameServerReferences_WildcardThatMatchesBothIsKept(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"p"}, changed)
 	assert.Equal(t, []string{"*:echo", "*"}, cfg.Profiles[0].Tools.Allow)
+}
+
+// A server-wildcard rule is probed with its own tool segment too, so a rule
+// about a tool the server does not expose yet cannot silently stop matching.
+func TestRenameServerReferences_WildcardRuleForUnknownTool(t *testing.T) {
+	cfg := &config.Config{Profiles: []config.ProfileConfig{{
+		Name: "p", Servers: []string{"prod"},
+		Tools: &config.ProfileToolRules{Deny: []string{"prod*:write_record"}},
+	}}}
+	_, err := renameServerReferences(cfg, "prod", "core", []string{"status"})
+	var e *ServerRenameConflictError
+	require.True(t, errors.As(err, &e), "%v", err)
+	assert.Contains(t, err.Error(), "prod*:write_record")
 }
