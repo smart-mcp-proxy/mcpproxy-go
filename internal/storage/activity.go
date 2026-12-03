@@ -624,6 +624,10 @@ func (m *Manager) GetActivityByIDScan(id string) (*ActivityRecord, error) {
 }
 
 // TruncateActivityResponse is a helper to truncate responses for storage.
+// ActivityResponseTruncationMarker ends a response TruncateActivityResponse
+// cut.
+const ActivityResponseTruncationMarker = truncationMarker
+
 func TruncateActivityResponse(response string, maxSize int) (string, bool) {
 	return truncateResponse(response, maxSize)
 }

@@ -96,6 +96,11 @@ const (
 	TimelineKindOther        = "other"
 )
 
+// CallToolResponseWithheld replaces the response of a call_tool_* row folded
+// into a timeline row when the masker finds sensitive data in it: values
+// inside that stored JSON cannot be redacted reliably, so it is not served.
+const CallToolResponseWithheld = "[withheld: the response this built-in call recorded holds sensitive data; the call's own response is shown masked]"
+
 // WorkSessionTimelineRow is one row of a session timeline.
 type WorkSessionTimelineRow struct {
 	// Index is the row's position in the caller's view of the timeline.
@@ -117,6 +122,16 @@ type WorkSessionTimelineRow struct {
 	// Activity is the stored row; absent on a session_start or session_end
 	// row.
 	Activity *ActivityRecord `json:"activity,omitempty"`
+	// CallTool is, on a call made through call_tool_read / _write /
+	// _destructive, the row MCPProxy stores for that built-in call, folded
+	// into the call's own row: the timeline shows the call once. Its
+	// tool_name is the variant and its duration the time the whole call took;
+	// with include_bodies its response is what the variant recorded (the
+	// upstream result before the reply to the agent was shortened).
+	CallTool *ActivityRecord `json:"call_tool,omitempty"`
+	// CallToolBodiesRemoved is true when retention removed the argument and
+	// response bodies of the call_tool row, to keep it.
+	CallToolBodiesRemoved bool `json:"call_tool_bodies_removed,omitempty"`
 }
 
 // WorkSessionTimelineResponse is the body of

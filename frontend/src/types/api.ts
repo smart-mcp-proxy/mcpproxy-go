@@ -905,6 +905,15 @@ export interface WorkSessionTimelineRow {
   precedes_session?: boolean
   /** The stored row; absent on a session_start or session_end row. */
   activity?: ActivityRecord
+  /**
+   * On a call made through call_tool_read / _write / _destructive: the row
+   * stored for that built-in call, folded into this one (the timeline shows the
+   * call once). Its duration is the time the whole call took; with bodies, its
+   * response is what the variant recorded.
+   */
+  call_tool?: ActivityRecord
+  /** Retention removed the bodies of the call_tool row to keep it. */
+  call_tool_bodies_removed?: boolean
 }
 
 export interface WorkSessionTimelineResponse {

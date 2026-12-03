@@ -511,6 +511,13 @@ type ActivityCallOutcome struct {
 	ErrorClass         string
 	FaultDomain        string
 	UpstreamHTTPStatus int
+	// VariantDuration is the end-to-end time of the call_tool_read / _write /
+	// _destructive call that carried this dispatch, the duration its
+	// call_tool_* mirror row records. It is set on success and failure alike,
+	// and only where a mirror row is written, so the tool_call row (the one
+	// row a session timeline shows) holds what the mirror would add. Zero
+	// (not measured) everywhere else.
+	VariantDuration ActivityDuration
 }
 
 // Payload keys for the taxonomy; they are also the SSE field names because
@@ -519,6 +526,10 @@ const (
 	payloadKeyErrorClass         = "error_class"
 	payloadKeyFaultDomain        = "fault_domain"
 	payloadKeyUpstreamHTTPStatus = "upstream_http_status"
+	// The end-to-end time of the call_tool_* call that carried a dispatch;
+	// stored under the same keys in the tool_call row's metadata.
+	payloadKeyVariantDurationMs = "variant_duration_ms"
+	payloadKeyVariantDurationUs = "variant_duration_us"
 )
 
 func (o ActivityCallOutcome) addTo(payload map[string]any) {
@@ -530,6 +541,10 @@ func (o ActivityCallOutcome) addTo(payload map[string]any) {
 	}
 	if o.UpstreamHTTPStatus > 0 {
 		payload[payloadKeyUpstreamHTTPStatus] = o.UpstreamHTTPStatus
+	}
+	if o.VariantDuration.Measured() {
+		payload[payloadKeyVariantDurationMs] = o.VariantDuration.Milliseconds()
+		payload[payloadKeyVariantDurationUs] = o.VariantDuration.d.Microseconds()
 	}
 }
 
