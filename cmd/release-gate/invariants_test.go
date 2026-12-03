@@ -2613,6 +2613,60 @@ func TestCheckActivityRequestIDs_ProbeCopyDiffersInType_Fails(t *testing.T) {
 	}
 }
 
+// The ordinary list shows only each call's newest row. Each header lookup
+// shows its own call's older retry, and the two retries share an attempt id:
+// no single answer holds both, so the pass compares across answers and
+// refuses both calls.
+func TestCheckActivityRequestIDs_RetriesShareAttemptIDAcrossLookups_Fails(t *testing.T) {
+	a2 := activityRecord{ID: "a2", Type: "tool_call", RequestID: "core-id-A", TransportRequestID: "rest-rid-A", Arguments: map[string]any{"text": "nonce-A"}}
+	b2 := activityRecord{ID: "b2", Type: "tool_call", RequestID: "core-id-B", TransportRequestID: "rest-rid-B", Arguments: map[string]any{"text": "nonce-B"}}
+	a1 := activityRecord{ID: "a1", Type: "tool_call", RequestID: "core-id-old", TransportRequestID: "rest-rid-A", Arguments: map[string]any{"text": "nonce-A"}}
+	b1 := activityRecord{ID: "b1", Type: "tool_call", RequestID: "core-id-old", TransportRequestID: "rest-rid-B", Arguments: map[string]any{"text": "nonce-B"}}
+	answers := map[string][]activityRecord{
+		"":           {a2, b2},
+		"rest-rid-A": {a2, a1},
+		"rest-rid-B": {b2, b1},
+		"core-id-A":  {a2},
+		"core-id-B":  {b2},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		out := answers[r.URL.Query().Get("request_id")]
+		writeEnvelope(w, activityListResponse{Activities: out, Total: len(out)})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-A", HeaderRequestID: "rest-rid-A"},
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-B", HeaderRequestID: "rest-rid-B"},
+	}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil || res == nil || res.Resolved != 0 || len(res.Unresolvable) != 2 ||
+		!strings.Contains(res.Unresolvable[0], "nonce nonce-A: tool_call rows a1 and b1 (seen across this pass's answers) share request_id core-id-old") ||
+		!strings.Contains(res.Unresolvable[1], "nonce nonce-B: tool_call rows b1 and a1 (seen across this pass's answers) share request_id core-id-old") {
+		t.Fatalf("res=%+v err=%v want both calls refused for retries sharing an id across lookups", res, err)
+	}
+}
+
+// Two copies of one record that differ only in a field the gate does not
+// model (duration_us) still conflict: the lookup is incomplete, not one
+// distinct row matching a total of 1.
+func TestActivityByRequestID_CopiesDifferInUnmodeledField_Incomplete(t *testing.T) {
+	row := func(d int) map[string]any {
+		return map[string]any{"id": "r1", "type": "tool_call", "request_id": "core-id-1", "duration_us": d}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		writeEnvelope(w, map[string]any{"activities": []any{row(1), row(2)}, "total": 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	recs, err := activityByRequestID(context.Background(), newClient(srv.URL, "test-key"), "core-id-1", false)
+	if !errors.Is(err, errLookupIncomplete) || !strings.Contains(err.Error(), "conflicting copies of record r1") || len(recs) != 2 {
+		t.Fatalf("recs=%d err=%v want conflicting copies kept and the lookup incomplete", len(recs), err)
+	}
+}
+
 // A lone null element is rejected by the payload check itself, not only by
 // the pager finding no progress.
 func TestCheckActivityRequestIDs_NullElementDiagnostic(t *testing.T) {

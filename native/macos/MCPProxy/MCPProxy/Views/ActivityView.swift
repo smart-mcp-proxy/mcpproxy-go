@@ -2127,9 +2127,11 @@ enum ActivityParentLookup {
     }
 
     /// Classifies a failed detail read: a 4xx answer means the record is gone
-    /// or no longer visible; anything else may pass.
+    /// or no longer visible, except 408 and 429; anything else may pass.
     static func pinnedReadFailure(_ error: Error) -> PinnedRead {
-        if case APIClientError.httpError(let status, _) = error, (400...499).contains(status) { return .gone }
+        // 408 (timeout) and 429 (rate limited) are 4xx answers that pass.
+        if case APIClientError.httpError(let status, _) = error, (400...499).contains(status),
+           status != 408, status != 429 { return .gone }
         return .failed
     }
 }

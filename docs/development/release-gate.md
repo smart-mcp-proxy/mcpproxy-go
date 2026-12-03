@@ -384,7 +384,9 @@ for MCP). A REST call's
 `X-Request-Id` lookup must likewise return that same record. Each attempt id
 names one call: two calls whose rows share one, any listed `tool_call` row of
 an issued call (its retries included) that shares one with another listed
-`tool_call` row, or another `tool_call` row
+`tool_call` row, a row of an issued call that shares one with another
+`tool_call` row seen in any answer of the same polling pass (the list or any
+lookup), or another `tool_call` row
 with the same `request_id` (in the listed rows or a lookup; a row that only
 matches through `transport_request_id`, such as a later REST call that reused
 the attempt id as its `X-Request-Id`, does not count), fail the check. A lookup
@@ -393,7 +395,8 @@ of 100 rows, when its answer is not an activity list with a total, when a page
 with rows adds no new distinct matching record, a page ends short of the
 reported total, the total shrinks or is below the distinct rows returned, or when it
 returns a row without a record id or two copies of one record that differ in
-any field (both copies are kept for the checks); a `total` that is missing,
+any field of the JSON the API sent, including fields the gate does not read
+(both copies are kept for the checks); a `total` that is missing,
 `null`, not a number or negative also makes it incomplete; every row a lookup returns must carry the queried id, and an MCP
 header probe passes only on a complete, empty answer. The first REST header
 probe also fails the check outright when it returns two distinct `tool_call`

@@ -179,6 +179,10 @@ type activityRecord struct {
 	// row; ?request_id= matches it as well as the attempt id.
 	TransportRequestID string         `json:"transport_request_id"`
 	Arguments          map[string]any `json:"arguments"`
+	// raw is the whole decoded row as the API sent it (set by
+	// activitiesStrict), so two copies of one record are compared on every
+	// field, including ones this struct does not model.
+	raw any
 }
 
 type activityListResponse struct {
@@ -256,6 +260,7 @@ func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]acti
 			}
 			continue
 		}
+		_ = json.Unmarshal(e, &r.raw) // decodes: it is the same object
 		recs = append(recs, r)
 	}
 	return recs, total, bad

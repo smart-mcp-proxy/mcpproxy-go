@@ -175,6 +175,24 @@ final class ActivityParentLookupTests: XCTestCase {
         if case .gone = ActivityParentLookup.pinnedReadFailure(APIClientError.httpError(statusCode: 404, message: "")) {} else { XCTFail("404 is gone") }
         if case .failed = ActivityParentLookup.pinnedReadFailure(APIClientError.httpError(statusCode: 503, message: "")) {} else { XCTFail("503 may pass") }
         if case .failed = ActivityParentLookup.pinnedReadFailure(URLError(.timedOut)) {} else { XCTFail("a network error may pass") }
+        if case .gone = ActivityParentLookup.pinnedReadFailure(APIClientError.httpError(statusCode: 403, message: "")) {} else { XCTFail("403 is gone") }
+        for status in [408, 429] {
+            if case .failed = ActivityParentLookup.pinnedReadFailure(APIClientError.httpError(statusCode: status, message: "")) {} else { XCTFail("\(status) may pass") }
+        }
+    }
+
+    /// A rate-limited (429) detail read keeps the pin; the next reload's read
+    /// re-pins the parent.
+    @MainActor
+    func testRateLimitedReadKeepsThePinForTheNextReload() async {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let page = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        let first = await ActivityParentLookup.refreshPinned(
+            parent, selected: { "parent" }, in: page,
+            fetch: { _ in ActivityParentLookup.pinnedReadFailure(APIClientError.httpError(statusCode: 429, message: "")) })
+        XCTAssertEqual(first.pin?.id, "parent")
+        let second = await ActivityParentLookup.refreshPinned(first.pin, selected: { "parent" }, in: page, fetch: { _ in .found(parent) })
+        XCTAssertEqual(second.list.map(\.id), ["parent", "n1"])
     }
 
     /// A 2xx detail body that does not decode to a record (malformed, or no
