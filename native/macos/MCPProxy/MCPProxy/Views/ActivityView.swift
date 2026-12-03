@@ -984,7 +984,7 @@ struct ActivityView: View {
         isLoading = true
         defer { if ticket == loadGeneration { isLoading = false } }
         guard let client = apiClient else {
-            activities = keepingPinnedParent(appState.recentActivity)
+            activities = appState.recentActivity
             return
         }
 
@@ -996,25 +996,35 @@ struct ActivityView: View {
             // the one the current filter state describes, not this one.
             guard ticket == loadGeneration else { return }
             let decoder = JSONDecoder()
+            let page: ActivityListResponse?
             if let wrapper = try? decoder.decode(APIResponse<ActivityListResponse>.self, from: data),
                let payload = wrapper.data {
-                activities = keepingPinnedParent(payload.activities)
-                totalCount = payload.total
-            } else if let direct = try? decoder.decode(ActivityListResponse.self, from: data) {
-                activities = keepingPinnedParent(direct.activities)
-                totalCount = direct.total
+                page = payload
+            } else {
+                page = try? decoder.decode(ActivityListResponse.self, from: data)
             }
+            guard let page else { return }
+            // A live reload replaces the list with the newest page; an
+            // off-page parent the user jumped to stays listed (and its detail
+            // open) while it is still selected, re-read by id so the row shows
+            // what the API serves now (masking applied after the jump, a
+            // record that is gone).
+            let refreshed = await ActivityParentLookup.refreshPinned(
+                pinnedParent, selected: selectedActivityID, in: page.activities,
+                fetch: { id in
+                    let path = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+                    guard let data = try? await client.fetchRaw(path: "/api/v1/activity/\(path)") else { return nil }
+                    return (try? decoder.decode(APIResponse<ActivityDetailEnvelope>.self, from: data))?.data?.activity
+                })
+            guard ticket == loadGeneration else { return }
+            pinnedParent = refreshed.pin
+            activities = refreshed.list
+            totalCount = page.total
         } catch {
             guard ticket == loadGeneration else { return }
-            activities = keepingPinnedParent(appState.recentActivity)
+            // No fresh copy to show: an off-page parent is not re-pinned.
+            activities = appState.recentActivity
         }
-    }
-
-    /// A live reload replaces the list with the newest page; an off-page
-    /// parent the user jumped to stays listed (and its detail open) while it
-    /// is still selected.
-    private func keepingPinnedParent(_ list: [ActivityEntry]) -> [ActivityEntry] {
-        ActivityParentLookup.keepingPinned(pinnedParent, selected: selectedActivityID, in: list)
     }
 
     // MARK: - Export
@@ -1998,11 +2008,22 @@ enum ActivityParentLookup {
         list.contains(where: { $0.id == parent.id }) ? list : [parent] + list
     }
 
-    /// Re-pins a parent found off-page after a reload, only while it is the
+    /// After a reload, re-pins a parent found off-page only while it is the
     /// selected row (another selection, a dismissal or a filter change lets
-    /// it go).
-    static func keepingPinned(_ parent: ActivityEntry?, selected: String?, in list: [ActivityEntry]) -> [ActivityEntry] {
-        guard let parent, parent.id == selected else { return list }
-        return pinned(parent, into: list)
+    /// it go) and the reload did not list it, using the copy `fetch` reads by
+    /// id now: a record the API no longer serves (or a failed read) is
+    /// dropped rather than shown from the cache.
+    @MainActor
+    static func refreshPinned(_ parent: ActivityEntry?, selected: String?, in list: [ActivityEntry],
+                              fetch: (String) async -> ActivityEntry?) async -> (list: [ActivityEntry], pin: ActivityEntry?) {
+        guard let parent, parent.id == selected else { return (list, nil) }
+        if list.contains(where: { $0.id == parent.id }) { return (list, nil) }
+        guard let fresh = await fetch(parent.id), fresh.id == parent.id else { return (list, nil) }
+        return (pinned(fresh, into: list), fresh)
     }
+}
+
+/// `GET /api/v1/activity/{id}` payload.
+struct ActivityDetailEnvelope: Decodable {
+    let activity: ActivityEntry
 }

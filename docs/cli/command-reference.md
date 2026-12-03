@@ -41,15 +41,17 @@ When `mcpproxy serve` is running, CLI commands automatically connect to it via U
 
 ```bash
 # Assumes an enabled, approved (not quarantined) server named github-server
-# in the config. Start the daemon, then wait (up to 60 s) until it lists the
-# tool, approved, with its `schema`: only the daemon's listing carries a
-# schema at the default log level, so a command that ran before the daemon
-# answered (and fell back to standalone mode) does not end the wait.
+# in the config. In a script: start the daemon, then wait (60 s by the clock)
+# until `tools preflight` reports the tool ready. Preflight needs the daemon
+# (it never falls back to standalone mode) and checks the live connection,
+# approval and policy, not only the persisted index.
 mcpproxy serve &
-for i in $(seq 60); do
-  mcpproxy tools list --server=github-server -o json 2>/dev/null | jq -e \
-    '.[] | select(.name == "search_repositories" and .approval_status == "approved" and .schema != null)' \
-    >/dev/null && break
+deadline=$((SECONDS + 60))
+until mcpproxy tools preflight github-server:search_repositories --wait 5s >/dev/null 2>&1; do
+  if (( SECONDS >= deadline )); then
+    echo "github-server:search_repositories is not ready; run: mcpproxy tools preflight github-server:search_repositories" >&2
+    exit 1
+  fi
   sleep 1
 done
 

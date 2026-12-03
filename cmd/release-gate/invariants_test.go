@@ -1191,6 +1191,102 @@ func TestCheckActivityRequestIDs_MCPWrapperCarriesProbeHeader_Fails(t *testing.T
 	}
 }
 
+// The repeated MCP probe must not return the call's wrapper either, even as an
+// argument-free copy the nonce cannot match: it is checked by record id.
+func TestCheckActivityRequestIDs_MCPProbeReturnsArgumentFreeWrapper_Fails(t *testing.T) {
+	call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+	wrapper := activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+	var mu sync.Mutex
+	probed := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("request_id") {
+		case "hdr-mcp":
+			mu.Lock()
+			first := !probed
+			probed = true
+			mu.Unlock()
+			if first {
+				writeEnvelope(w, activityListResponse{})
+				return
+			}
+			bare := activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", TransportRequestID: "hdr-mcp"}
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{bare}, Total: 1})
+		case "", "core-id-1":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call, wrapper}, Total: 2})
+		default:
+			writeEnvelope(w, activityListResponse{})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when the repeated MCP probe returns the call's wrapper")
+	}
+	requireNotWrapperMiss(t, res)
+}
+
+// The wait between passes ends at the deadline too, instead of sleeping past it.
+func TestCheckActivityRequestIDs_DeadlineBetweenPasses_Fails(t *testing.T) {
+	// The MCP call's wrapper never lands, so every pass reports it missing.
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
+	}, false)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	start := time.Now()
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 300*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "polling deadline reached while waiting between polling passes") {
+		t.Fatalf("err=%v want the deadline to end the wait between passes", err)
+	}
+	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
+		t.Errorf("took %v; the 2 s pause should end at the 300 ms deadline", elapsed)
+	}
+	if res == nil || len(res.Missing) != 1 {
+		t.Errorf("res=%+v want the last pass's missing wrapper", res)
+	}
+}
+
+// A deadline inside the first pass reports nothing resolved, not the calls the
+// partial pass got through.
+func TestCheckActivityRequestIDs_DeadlineInFirstPass_ReportsNoPartialResults(t *testing.T) {
+	recs := []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-A"}},
+		{ID: "2", Type: "tool_call", RequestID: "core-id-2", Arguments: map[string]any{"text": "nonce-B"}},
+	}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		rid := r.URL.Query().Get("request_id")
+		if rid == "core-id-2" {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		var out []activityRecord
+		for _, rec := range recs {
+			if rid == "" || rec.RequestID == rid {
+				out = append(out, rec)
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: out, Total: len(out)})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}, {Cell: "http", Via: "mcp", Nonce: "nonce-B"}}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 300*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "before a full pass completed") {
+		t.Fatalf("err=%v want a first-pass deadline failure", err)
+	}
+	if res == nil || res.Resolved != 0 || len(res.Missing) != 0 || len(res.Unresolvable) != 0 {
+		t.Errorf("res=%+v want no partial-pass results", res)
+	}
+}
+
 // The polling requests share the deadline: a listing slower than the whole
 // budget ends the check as a timeout instead of passing late.
 func TestCheckActivityRequestIDs_SlowListingHitsDeadline_Fails(t *testing.T) {

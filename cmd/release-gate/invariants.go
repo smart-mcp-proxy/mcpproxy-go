@@ -111,6 +111,8 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 	var last *activityCheckResult
 	deadlineFailure := func(during string) (*activityCheckResult, error) {
 		if last == nil {
+			// Nothing a partial pass found is reported as resolved.
+			res.Missing, res.Unresolvable, res.Resolved = nil, nil, 0
 			return res, fmt.Errorf("activity invariant failed: polling deadline reached while %s, before a full pass completed", during)
 		}
 		res.Missing, res.Unresolvable, res.Resolved = last.Missing, last.Unresolvable, last.Resolved
@@ -172,6 +174,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					res.Missing = append(res.Missing, call.Nonce+" (call_tool_* row)")
 					continue
 				}
+				if wrapper.ID == "" {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: call_tool_* row has no id", call.Nonce))
+					continue
+				}
 				if wrapper.TransportRequestID != "" {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: call_tool_* row carries transport_request_id %s, but /mcp records none", call.Nonce, wrapper.TransportRequestID))
 					continue
@@ -186,7 +192,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if err != nil {
 					return nil, err
 				}
-				if !allCarryRequestID(byHeader, call.HeaderRequestID) || findByNonce(byHeader, call.Nonce) != nil || findByRecordID(byHeader, rec.ID) != nil {
+				if !allCarryRequestID(byHeader, call.HeaderRequestID) || findByNonce(byHeader, call.Nonce) != nil || findByRecordID(byHeader, rec.ID) != nil || findByRecordID(byHeader, wrapper.ID) != nil {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP probe header %s: ?request_id= returned rows that do not carry it, or the call's own row", call.HeaderRequestID))
 					continue
 				}
@@ -265,6 +271,8 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		select {
 		case <-ctx.Done():
 			return res, ctx.Err()
+		case <-pollCtx.Done():
+			return deadlineFailure("waiting between polling passes")
 		case <-time.After(2 * time.Second):
 		}
 	}
