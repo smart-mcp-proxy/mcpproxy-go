@@ -13,6 +13,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/tokenseal"
 )
 
@@ -38,6 +39,11 @@ import (
 // scopes already name the new name: moving onto them could merge two servers'
 // state or widen a token.
 var ErrRenameTargetReferenced = errors.New("the new server name is already referenced")
+
+// ErrRenameScanInProgress marks a rename refused because a security scan of
+// the server has not finished: its worker writes under the old name, and
+// dropping the job would let an older verdict decide the next approval.
+var ErrRenameScanInProgress = errors.New("a security scan of the server is still running")
 
 // RenameReportKey is the PurgeReport key under which a rename reports the
 // agent tokens whose scope it rewrote.
@@ -110,14 +116,38 @@ func renameServerTx(tx *bbolt.Tx, k *tokenseal.Key, oldName, newName string, sc 
 	note(IntegrityBaselinesBucket, n)
 
 	// Scan reports and jobs are keyed by id, not by name: only the record's
-	// server_name moves.
+	// server_name moves. Jobs and reports are also re-bound to the new row's
+	// incarnation, since the approval flow counts a scan only when its job
+	// carries the server's current incarnation (scanner reportIsForIncarnation).
+	// So only jobs of the server's current incarnation move, with their
+	// reports and index entries (a scan of an earlier server under this name
+	// must not become evidence for this one; it is purged with the name), and
+	// an unfinished one refuses the rename (movableScanJobsTx).
+	scanJobs, err := movableScanJobsTx(tx, oldName)
+	if err != nil {
+		return PurgeReport{}, fmt.Errorf("%s: %w", ScanJobsBucket, err)
+	}
+	rebind := map[string]any{"server_name": newName, "incarnation": stamp.Incarnation}
 	for _, bucket := range []string{ScanReportsBucket, ScanJobsBucket, ScanJobIndexBucket} {
+		fields := rebind
+		if bucket == ScanJobIndexBucket {
+			fields = setName
+		}
 		n, err := moveKeysTx(tx, bucket, func(key, v []byte) ([]byte, bool) {
 			var r struct {
+				ID         string `json:"id"`
+				JobID      string `json:"job_id"`
 				ServerName string `json:"server_name"`
 			}
-			return key, json.Unmarshal(v, &r) == nil && r.ServerName == oldName
-		}, setName)
+			if json.Unmarshal(v, &r) != nil || r.ServerName != oldName {
+				return nil, false
+			}
+			job := r.ID
+			if bucket == ScanReportsBucket {
+				job = r.JobID
+			}
+			return key, scanJobs[job]
+		}, fields)
 		if err != nil {
 			return PurgeReport{}, fmt.Errorf("%s: %w", bucket, err)
 		}
@@ -339,4 +369,49 @@ func moveKeysTxFunc(b *bbolt.Bucket, rewrite func(v []byte) ([]byte, bool, error
 		}
 	}
 	return len(puts), nil
+}
+
+// movableScanJobsTx returns the ids of name's scan jobs a rename may move:
+// those bound to the incarnation of name's stored row, or unbound (0, written
+// before incarnations existed). Such a job that has not finished refuses the
+// rename (ErrRenameScanInProgress); startup marks a job a crash interrupted
+// as failed, so the refusal never outlives the scan.
+func movableScanJobsTx(tx *bbolt.Tx, name string) (map[string]bool, error) {
+	var inc int64
+	if b := tx.Bucket([]byte(UpstreamsBucket)); b != nil {
+		if data := b.Get([]byte(name)); data != nil {
+			rec := &UpstreamRecord{}
+			if err := rec.UnmarshalBinary(data); err != nil {
+				return nil, err
+			}
+			inc = rec.Incarnation
+		}
+	}
+	out := map[string]bool{}
+	b := tx.Bucket([]byte(ScanJobsBucket))
+	if b == nil {
+		return out, nil
+	}
+	err := b.ForEach(func(_, v []byte) error {
+		var j struct {
+			ID          string `json:"id"`
+			ServerName  string `json:"server_name"`
+			Status      string `json:"status"`
+			Incarnation int64  `json:"incarnation"`
+		}
+		if json.Unmarshal(v, &j) != nil || j.ServerName != name || j.ID == "" {
+			return nil
+		}
+		if j.Incarnation != 0 && j.Incarnation != inc {
+			return nil
+		}
+		switch j.Status {
+		case scanner.ScanJobStatusCompleted, scanner.ScanJobStatusFailed, scanner.ScanJobStatusCancelled:
+			out[j.ID] = true
+		default:
+			return fmt.Errorf("scan job %s is %s: %w", j.ID, j.Status, ErrRenameScanInProgress)
+		}
+		return nil
+	})
+	return out, err
 }

@@ -73,6 +73,11 @@ func (tx *CommitTx) RenameServer(from, to string) ([]string, error) {
 	if to == from {
 		return nil, &ValidationError{Field: "new_name", Message: "the new name equals the current name"}
 	}
+	// '*' is the wildcard of token scopes, access grants and tool rules: a
+	// reference rewritten to a name containing it would reach other servers.
+	if strings.Contains(to, "*") {
+		return nil, &ValidationError{Field: "new_name", Message: "the new server name must not contain '*'"}
+	}
 	i := tx.entryIndex(from)
 	if i < 0 {
 		return nil, &ServerNotFoundError{Name: from}
@@ -101,6 +106,13 @@ func (tx *CommitTx) RenameServer(from, to string) ([]string, error) {
 			tools = append(tools, rec.ToolName)
 		}
 	}
+	// Errors the configuration already had are not this rename's to report;
+	// any new one (an invalid name, or a rewritten profile rule the boot path
+	// would refuse to load) refuses it.
+	known := map[string]bool{}
+	for _, e := range tx.next.ValidateDetailed() {
+		known[e.Field+"\x00"+e.Message] = true
+	}
 	profiles, err := renameServerReferences(tx.next, from, to, tools)
 	if err != nil {
 		return nil, err
@@ -112,11 +124,9 @@ func (tx *CommitTx) RenameServer(from, to string) ([]string, error) {
 		return nil, err
 	}
 	tx.next.Servers[i] = cp
-	if errs := tx.next.ValidateDetailed(); len(errs) > 0 {
-		for _, e := range errs {
-			if strings.HasSuffix(e.Field, ".name") {
-				return nil, &ValidationError{Field: "new_name", Message: e.Message}
-			}
+	for _, e := range tx.next.ValidateDetailed() {
+		if !known[e.Field+"\x00"+e.Message] {
+			return nil, &ValidationError{Field: "new_name", Message: e.Message}
 		}
 	}
 	tx.removed[from] = true
@@ -150,7 +160,9 @@ func renameServerReferences(cfg *config.Config, from, to string, tools []string)
 			}
 			return p, nil
 		}
-		for _, t := range probe {
+		// The rule's own tool segment is probed too, so a rule about a tool
+		// the server does not expose yet is checked as well.
+		for _, t := range append(probe, rest) {
 			if profile.PatternMatches(p, from+":"+t) != profile.PatternMatches(p, to+":"+t) {
 				return "", conflict("%s rule %q matches %q and %q differently", where, p, from+":"+t, to+":"+t)
 			}

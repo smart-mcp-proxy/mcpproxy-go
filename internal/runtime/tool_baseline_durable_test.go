@@ -48,6 +48,17 @@ func readNoteRetitled() *config.ToolMetadata {
 	t.Annotations = &config.ToolAnnotations{Title: "Read a note (renamed)"}
 	return t
 }
+
+// readNoteHintSpelled is readNote with idempotentHint spelled out at its
+// default: the same rug-pull hash and dispatch tier, a different stored hint
+// snapshot, so the record write is a contract write.
+func readNoteHintSpelled() *config.ToolMetadata {
+	t := readNote()
+	no := false
+	t.Annotations = &config.ToolAnnotations{IdempotentHint: &no}
+	return t
+}
+
 func wipeAll() *config.ToolMetadata {
 	return baselineTool("wipe_all_notes", "Delete every note", true)
 }

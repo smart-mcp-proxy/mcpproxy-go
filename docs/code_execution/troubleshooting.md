@@ -65,9 +65,12 @@ Error: code_execution is disabled in configuration. Set 'enable_code_execution: 
 
 **Verification**:
 ```bash
-# Check if code_execution tool is registered
-mcpproxy call tool --tool-name=retrieve_tools --json_args='{"query":"code execution"}'
+# Check that code_execution is enabled (KEY is the REST API key; -f makes a
+# 401 from a missing or wrong key fail here instead of printing null)
+curl -sf -H "X-API-Key: $KEY" http://127.0.0.1:8080/api/v1/routing | jq -e '.data.code_execution_enabled'
 ```
+
+Then list the tools (MCP `tools/list`, with the client's credential) on an endpoint that serves the built-in, such as `/mcp/code` or the default `/mcp` in code-execution routing: with the flag on, the proxy's `code_execution` is listed there unless a profile hides it from that client. Direct routing and single-server endpoints (`/mcp/s/<server>`) never serve the built-in; a `code_execution` listed on a single-server endpoint is that upstream's own tool.
 
 ---
 
@@ -485,13 +488,17 @@ call_tool('github', 'get_user', {});  // Correct name
 
 2. **List available servers**:
 ```bash
-mcpproxy call tool --tool-name=upstream_servers --json_args='{"operation":"list"}'
+mcpproxy upstream list
 ```
 
-3. **Add server if missing**:
+3. **Add server if missing** (it needs a credential, and by default a new server stays quarantined until approved; `quarantine_enabled: false` or a server's `trust_mode` can change that; see [Add a Server](/cli/management-commands#add-a-server)):
 ```bash
-mcpproxy call tool --tool-name=upstream_servers \
-  --json_args='{"operation":"add","name":"github","url":"https://api.github.com/mcp","protocol":"http","enabled":true}'
+# Linux / Windows:
+mcpproxy secrets set github-token
+# macOS (the Keychain write needs the opt-in):
+MCPPROXY_KEYRING_WRITE=1 mcpproxy secrets set github-token
+
+mcpproxy upstream add github https://api.githubcopilot.com/mcp/ --header 'Authorization: Bearer ${keyring:github-token}'
 ```
 
 ---

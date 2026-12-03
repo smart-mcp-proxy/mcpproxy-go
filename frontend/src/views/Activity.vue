@@ -2768,7 +2768,20 @@ async function firstLoad() {
 // The applied scope changed: a chip removed, a header chip or select set, or the
 // feature list arriving after the first fetch. Not armed before the first load,
 // so the wait above never double-fetches.
+// Bumped by every parent lookup, every filter or scope change and every
+// drawer close: a lookup still paging when the user opens another row, closes
+// the drawer or changes what the list shows must not take the selection back.
+let parentLookupSeq = 0
+watch(showDetailDrawer, open => {
+  if (!open) parentLookupSeq++
+})
+// Moving to another view (Sessions, …) can keep the type and scope.
+watch(activeView, () => {
+  parentLookupSeq++
+})
+
 watch(scopeKey, () => {
+  parentLookupSeq++
   if (!scopeWatchArmed) return
   currentPage.value = 1
   loadFromWatch()
@@ -3022,18 +3035,28 @@ const clearParentFilter = async () => {
  * correlation id — from the loaded rows, else straight from the API (the run may
  * be older than the 200 rows we hold).
  */
+
 const viewParentCall = async (child: ActivityRecord) => {
   const parentId = child.parent_id
   if (!parentId) return
+  const seq = ++parentLookupSeq
+  const stale = () => seq !== parentLookupSeq || !showDetailDrawer.value || selectedActivity.value?.id !== child.id
 
   const hadParentFilter = Boolean(filterParentId.value)
   filterParentId.value = ''
   currentPage.value = 1
 
-  let parent = activities.value.find(a => a.request_id === parentId)
+  // The parent is the code_execution row whose own request_id is the child's
+  // parent_id: other rows can carry the same id (a REST preflight stores its
+  // caller's X-Request-Id as its request_id), so it must also be a
+  // code_execution run (the same test as the row's parent badge).
+  const isParent = (a: ActivityRecord) => a.request_id === parentId && isCodeExecutionActivity(a)
+
+  let parent = activities.value.find(isParent)
   if (hadParentFilter || !parent) {
     await loadActivities()
-    parent = activities.value.find(a => a.request_id === parentId)
+    if (stale()) return
+    parent = activities.value.find(isParent)
   }
 
   // Spec 107 FR-041 / cross-review round 2, chunk 4 P2: GET /api/v1/activity
@@ -3044,8 +3067,27 @@ const viewParentCall = async (child: ActivityRecord) => {
   // has no request_id filter (T086), so there is nothing scoped to fall
   // back to for a tenant: skip straight to the "not found" toast below.
   if (!parent && authStore.principalKind !== 'tenant') {
-    const response = await api.getActivities({ request_id: parentId, limit: 1 })
-    const fetched = response.success ? response.data?.activities?.[0] : undefined
+    // request_id also matches a REST row's transport_request_id (the
+    // caller's X-Request-Id), so take the row that is the parent, not merely
+    // the first match, and page on while newer runs that sent this attempt id
+    // as their X-Request-Id fill a page (bounded).
+    const pageSize = 100
+    let fetched: ActivityRecord | undefined
+    for (let offset = 0, page = 0; !fetched && page < 20; offset += pageSize, page++) {
+      const response = await api.getActivities({
+        // No tool filter: the server matches tool_name, and a run known only
+        // by metadata.internal_tool_name would never come back.
+        request_id: parentId,
+        type: 'internal_tool_call',
+        limit: pageSize,
+        offset,
+      })
+      if (stale()) return
+      if (!response.success) break
+      const found = response.data?.activities ?? []
+      fetched = found.find(isParent)
+      if (found.length < pageSize || offset + pageSize >= (response.data?.total ?? 0)) break
+    }
     if (fetched) {
       parent = fetched
       // Splice it in so the row the drawer describes is also in the table.
@@ -3118,6 +3160,9 @@ const getSortIndicator = (column: SortColumn): string => {
 let detailOpener: HTMLElement | null = null
 const detailPanelEl = ref<HTMLElement | null>(null)
 const selectActivity = (activity: ActivityRecord) => {
+  // Any selection supersedes a parent lookup still paging (the lookup's own
+  // final selection comes after its last check).
+  parentLookupSeq++
   // Remember the control that opened the detail, so closing returns focus to it
   // and, opening, focus enters the panel (the server, session and profile links
   // now live there, so the keyboard path must reach them).
@@ -3330,6 +3375,7 @@ const getAdditionalMetadata = (activity: ActivityRecord): Record<string, unknown
 // lead row's id, and after a refilter the row that led a run may not be in the
 // list at all — a stale key would silently expand the wrong run.
 watch([effectiveTypes, filterServer, filterTool, filterStatus, filterSensitiveData, filterSeverity, filterAuthType, filterAgentName, filterSession, filterStartDate, filterEndDate, sortColumn, sortDirection, groupRepeats], () => {
+  parentLookupSeq++
   currentPage.value = 1
   expandedRuns.value = new Set()
 }, { deep: true })
@@ -3450,6 +3496,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  // A parent lookup still paging must not toast or fetch on the next page.
+  parentLookupSeq++
   window.removeEventListener('mcpproxy:activity', handleActivityEvent as EventListener)
   window.removeEventListener('mcpproxy:activity-started', handleActivityEvent as EventListener)
   window.removeEventListener('mcpproxy:activity-completed', handleActivityCompleted as EventListener)

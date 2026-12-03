@@ -907,6 +907,15 @@ export interface WorkSessionTimelineRow {
   precedes_session?: boolean
   /** The stored row; absent on a session_start or session_end row. */
   activity?: ActivityRecord
+  /**
+   * On a call made through call_tool_read / _write / _destructive: the row
+   * stored for that built-in call, folded into this one (the timeline shows the
+   * call once). Its duration is the time the whole call took; with bodies, its
+   * response is what the variant recorded.
+   */
+  call_tool?: ActivityRecord
+  /** Retention removed the bodies of the call_tool row to keep it. */
+  call_tool_bodies_removed?: boolean
 }
 
 export interface WorkSessionTimelineResponse {
@@ -1173,6 +1182,10 @@ export type ActivityType =
   | 'skill_access'
   /** #1964: an upstream server asked the calling client for elicitation, sampling or roots. */
   | 'client_request'
+  /** Spec 137: a tool title was approved (administrator-only; carries the title text). */
+  | 'tool_title_approved'
+  /** Spec 137: a tool title is withheld until reviewed (administrator-only; carries the title text). */
+  | 'tool_title_withheld'
 
 export type ActivitySource = 'mcp' | 'cli' | 'api'
 
@@ -1206,7 +1219,10 @@ export interface ActivityRecord {
   session_id?: string
   /** Spec 082: one client, one project, across reconnects. Absent on pre-082 records. */
   work_session_id?: string
+  /** Attempt id: every row of one tool-call attempt carries it (Spec 124 D2). */
   request_id?: string
+  /** X-Request-Id of the REST request that wrote the row; absent for /mcp. `?request_id=` matches it too. */
+  transport_request_id?: string
   /**
    * Correlation id of the parent `code_execution` call this record was
    * dispatched from — equal to the parent record's `request_id`. Present only on

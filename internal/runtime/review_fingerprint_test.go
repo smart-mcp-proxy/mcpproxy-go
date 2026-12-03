@@ -32,7 +32,7 @@ func fpRecord() *storage.ToolApprovalRecord {
 	}
 }
 
-var fingerprintShape = regexp.MustCompile(`^rv2-[0-9a-f]{64}$`)
+var fingerprintShape = regexp.MustCompile(`^rv3-[0-9a-f]{64}$`)
 
 func TestReviewFingerprint_FormatAndStability(t *testing.T) {
 	fp := reviewFingerprint(fpRecord())
@@ -88,6 +88,49 @@ func TestReviewFingerprint_IgnoresNonContractFields(t *testing.T) {
 	}
 }
 
+// Spec 137 FR-012 (rv3): the live titles and their validity are covered, so
+// a title can only be approved by a review that showed it; the approved
+// titles and the title evidence are not.
+func TestReviewFingerprint_CoversLiveTitles(t *testing.T) {
+	base := reviewFingerprint(fpRecord())
+	seen := map[string]string{base: "base"}
+	for name, mutate := range map[string]func(r *storage.ToolApprovalRecord){
+		"top-level title":         func(r *storage.ToolApprovalRecord) { r.CurrentTitle = "Read" },
+		"annotations title":       func(r *storage.ToolApprovalRecord) { r.CurrentAnnotationsTitle = "Read" },
+		"invalid top-level title": func(r *storage.ToolApprovalRecord) { r.CurrentTitleInvalid = &storage.TitleInvalid{Reason: "too_long"} },
+		"invalid annotation title": func(r *storage.ToolApprovalRecord) {
+			r.CurrentAnnotationsTitleInvalid = &storage.TitleInvalid{Reason: "control_char"}
+		},
+	} {
+		rec := fpRecord()
+		mutate(rec)
+		fp := reviewFingerprint(rec)
+		assert.NotEqual(t, base, fp, "%s must change the fingerprint", name)
+		if prev, dup := seen[fp]; dup {
+			t.Errorf("%s collides with %s", name, prev)
+		}
+		seen[fp] = name
+	}
+	// A title moved from one field to the other is a different review.
+	top, ann := fpRecord(), fpRecord()
+	top.CurrentTitle, ann.CurrentAnnotationsTitle = "Read", "Read"
+	assert.NotEqual(t, reviewFingerprint(top), reviewFingerprint(ann))
+	// The approved titles are covered: which fields are pending is part of
+	// what a confirmation showed.
+	approved := fpRecord()
+	approved.ApprovedAnnotationsTitle = "y"
+	assert.NotEqual(t, base, reviewFingerprint(approved))
+	for name, mutate := range map[string]func(r *storage.ToolApprovalRecord){
+		"title evidence": func(r *storage.ToolApprovalRecord) {
+			r.TitleHeldEvidence = &storage.TitleHoldEvidence{Reason: storage.TitleHeldReasonManual}
+		},
+	} {
+		rec := fpRecord()
+		mutate(rec)
+		assert.Equal(t, base, reviewFingerprint(rec), "%s must not change the fingerprint", name)
+	}
+}
+
 func TestReviewFingerprint_TwoServersSameDefinitionDiffer(t *testing.T) {
 	a, b := fpRecord(), fpRecord()
 	b.ServerName = "other"
@@ -129,6 +172,8 @@ func TestReviewFingerprint_GoldenVectors(t *testing.T) {
 			{Name: "destructive", Record: &storage.ToolApprovalRecord{ServerName: "s", ToolName: "ns:erase", CurrentHash: "h2",
 				CurrentAnnotations: &config.ToolAnnotations{ReadOnlyHint: fpBool(false), DestructiveHint: fpBool(true), IdempotentHint: fpBool(false), OpenWorldHint: fpBool(true)}}},
 			{Name: "hashless", Record: hashless},
+			{Name: "titled", Record: &storage.ToolApprovalRecord{ServerName: "s", ToolName: "t", CurrentHash: "h",
+				CurrentTitle: "Read a note", CurrentAnnotationsTitleInvalid: &storage.TitleInvalid{Reason: "bidi_control", Preview: "x"}}},
 		}
 		for i := range vectors {
 			vectors[i].Want = reviewFingerprint(vectors[i].Record)

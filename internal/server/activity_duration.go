@@ -35,3 +35,25 @@ func dispatchedDuration(dispatchCtx context.Context, d time.Duration, callErr er
 	}
 	return runtime.MeasuredDuration(d)
 }
+
+// variantDurationKey carries, to the tool_call row's emitter, the end-to-end
+// time of the call_tool_* call that carried the dispatch.
+type variantDurationKey struct{}
+
+// withVariantDuration marks ctx with the end-to-end time of the call_tool_*
+// call that carried a dispatch. The variant handler sets it only where it
+// also writes the call_tool_* mirror row, with the same duration, so the
+// tool_call row holds what the mirror adds and the session timeline can show
+// the call once.
+func withVariantDuration(ctx context.Context, d runtime.ActivityDuration) context.Context {
+	return context.WithValue(ctx, variantDurationKey{}, d)
+}
+
+// variantDurationFrom is the duration withVariantDuration set; not measured
+// when none was.
+func variantDurationFrom(ctx context.Context) runtime.ActivityDuration {
+	if d, ok := ctx.Value(variantDurationKey{}).(runtime.ActivityDuration); ok {
+		return d
+	}
+	return runtime.NotMeasured()
+}

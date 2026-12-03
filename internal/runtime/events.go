@@ -134,6 +134,11 @@ const (
 	// is administrator-only (FR-019a).
 	EventTypeActivitySkillQuarantineChange EventType = "activity.skill_quarantine_change"
 
+	// EventTypeActivityToolTitleChange is emitted when a tool title is
+	// approved or withheld (Spec 137 FR-010a). Administrator-only: it carries
+	// title text that may be unreviewed.
+	EventTypeActivityToolTitleChange EventType = "activity.tool_title_change"
+
 	// EventTypeActivitySkillAccess is emitted for every agent search, load or
 	// file read of a skill (Spec 125 FR-024). server_name is the skill's origin
 	// server (empty for a search), so the identity-bearing scoping rule of the

@@ -1,5 +1,7 @@
 # CLI Management Command Parity & UX Review
 
+> Historical review note. The legacy `mcpproxy call tool` command it lists has since been removed: use `mcpproxy call tool-read` / `tool-write` / `tool-destructive` for upstream tools and the `mcpproxy upstream` commands for server management.
+
 Context: Issue #143 proposes `mcpproxy upstream` and `mcpproxy doctor` commands. Existing CLI already includes `tools list`, `call tool`, `auth`, `code exec`, etc. Goal: ensure every CLI surface has an MCP tool and REST API equivalent, all reusing the same runtime/controller logic and honoring config gates (e.g., `disable_management`, `read_only`).
 
 ## Command Surface Parity
@@ -30,8 +32,8 @@ Context: Issue #143 proposes `mcpproxy upstream` and `mcpproxy doctor` commands.
 
 ## Recommendations
 
-1) Build a shared management/health service in the runtime/controller layer and route REST, MCP tools, and CLI to it (no duplicated code paths).  
-2) Add MCP parity for missing operations (`restart`, `doctor`, auth login/status, log follow cursor) and guard with config flags.  
-3) Make CLI default to daemon/REST when available; only fall back to config/standalone with a clear warning banner.  
-4) Normalize flag sets and outputs across `tools`, `call`, `upstream`, and `doctor` for predictable UX; prefer JSON that mirrors REST schemas.  
+1) Build a shared management/health service in the runtime/controller layer and route REST, MCP tools, and CLI to it (no duplicated code paths).
+2) Add MCP parity for missing operations (`restart`, `doctor`, auth login/status, log follow cursor) and guard with config flags.
+3) Make CLI default to daemon/REST when available; only fall back to config/standalone with a clear warning banner.
+4) Normalize flag sets and outputs across `tools`, `call`, `upstream`, and `doctor` for predictable UX; prefer JSON that mirrors REST schemas.
 5) Document the surface map in CLAUDE.md/CLI docs (which command ↔ REST ↔ MCP) and note how to disable management tools when running in hardened environments.

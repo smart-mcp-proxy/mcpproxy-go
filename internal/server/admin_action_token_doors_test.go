@@ -258,8 +258,10 @@ func TestAdminActionDoors_RESTTokenDoors(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, code)
 	require.Empty(t, e.adminLines(&seen))
 
-	// A credential-shaped X-Request-Id is rejected by the REST id rule (it
-	// carries no '_'-free shape issue) or masked: either way never verbatim.
+	// A credential-shaped X-Request-Id is replaced by a fresh id when the
+	// request arrives (internal/httpapi requestIDMiddleware), so neither the
+	// audit line nor the activity row ever holds it, and the two still join
+	// on the replacement id.
 	pat := "github_pat_11ABCDEFGHIJKLMNOPQRSTUV_0123456789"
 	code, body = e.rest(http.MethodPost, "/api/v1/tokens", pat, map[string]any{"name": "masked-id", "expires_in": "1h"})
 	require.Equal(t, http.StatusCreated, code, string(body))
@@ -267,12 +269,14 @@ func TestAdminActionDoors_RESTTokenDoors(t *testing.T) {
 	require.Len(t, lines, 1)
 	raw, _ = json.Marshal(lines[0])
 	require.NotContains(t, string(raw), pat)
-	require.Equal(t, true, lines[0]["request_id_masked"])
-	// The masked id keeps the mask's fixed shape (first four and last two
-	// characters), and the activity row keeps the original: only this
-	// line's join is lost.
-	require.Equal(t, pat[:4]+"***"+pat[len(pat)-2:], lines[0]["request_id"])
-	require.Equal(t, 1, e.activityRequestIDs(pat), "the activity row carries the original id")
+	require.NotContains(t, string(raw), pat[:4]+"***", "nothing left to mask")
+	_, masked := lines[0]["request_id_masked"]
+	require.False(t, masked)
+	rid, _ := lines[0]["request_id"].(string)
+	require.NotEmpty(t, rid)
+	require.NotEqual(t, pat, rid)
+	require.Equal(t, 1, e.activityRequestIDs(rid), "the activity row carries the replacement id")
+	require.Equal(t, 0, e.activityRequestIDs(pat), "the submitted value is stored nowhere")
 
 }
 
