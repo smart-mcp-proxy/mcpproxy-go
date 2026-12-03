@@ -6,6 +6,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/health"
 )
 
 // This file holds the two caller-aware predicates every REST read door reads
@@ -40,10 +41,8 @@ func canSeeServer(ctx context.Context, name string) bool {
 // An admin, or a request with no AuthContext at all, gets the input slice back
 // untouched (see auth.CanEnumerateServer for why absence is unrestricted).
 //
-// A scoped caller never gets health.sign_in_url: it is a live third-party
-// sign-in page meant for the user, opened only from an administrator's
-// surface. The health is copied, never changed in place, for the same
-// sharing reason.
+// A scoped caller never gets a URL sign-in's page or the server's message
+// about it (health.ForScopedCaller).
 func visibleServers(ctx context.Context, servers []contracts.Server) []contracts.Server {
 	if !auth.IsScopedCaller(ctx) {
 		return servers
@@ -52,11 +51,7 @@ func visibleServers(ctx context.Context, servers []contracts.Server) []contracts
 	for i := range servers {
 		if canSeeServer(ctx, servers[i].Name) {
 			srv := servers[i]
-			if srv.Health != nil && srv.Health.SignInURL != "" {
-				h := *srv.Health
-				h.SignInURL = ""
-				srv.Health = &h
-			}
+			srv.Health = health.ForScopedCaller(srv.Health)
 			out = append(out, srv)
 		}
 	}

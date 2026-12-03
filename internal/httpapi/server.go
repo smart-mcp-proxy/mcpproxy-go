@@ -4061,14 +4061,15 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 		result, err = mgmtSvc.TriggerOAuthLoginQuick(r.Context(), serverID)
 	}
 	if err != nil {
-		s.logger.Errorw("Failed to trigger OAuth login", "server", serverID, "error", err)
-
 		// The server's own sign-in page opens only once the caller confirms
-		// the URL it shows the user; the message carries that URL.
+		// the URL it shows the user; the message carries that URL. It may hold
+		// one-time state, so it goes to the caller and not into the log.
 		if errors.Is(err, core.ErrSignInNotConfirmed) {
+			s.logger.Infow("Login refused: the caller did not confirm the server's sign-in page", "server", serverID)
 			s.writeError(w, r, http.StatusConflict, err.Error())
 			return
 		}
+		s.logger.Errorw("Failed to trigger OAuth login", "server", serverID, "error", err)
 
 		// Spec 020: Check for structured OAuth errors and return them directly
 		var oauthFlowErr *contracts.OAuthFlowError
