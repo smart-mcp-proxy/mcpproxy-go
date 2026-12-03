@@ -648,3 +648,14 @@ func TestStdioConfigErrorLineSystemHint(t *testing.T) {
 	assert.Contains(t, line, "--url")
 	assert.NotContains(t, stdioConfigErrorLine(errors.New("x"), false), "sudo")
 }
+
+// A long exit line keeps its end, where the recovery advice is.
+func TestStdioSinkFinalLineKeepsTail(t *testing.T) {
+	var buf bytes.Buffer
+	s := &stdioSink{out: &buf, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	go s.run()
+	s.final("Error: the data dir /" + strings.Repeat("d", 4<<10) + " has no config; pass --config")
+	s.Close(time.Second)
+	assert.Contains(t, buf.String(), "pass --config")
+	assert.Contains(t, buf.String(), "Error: the data dir /")
+}

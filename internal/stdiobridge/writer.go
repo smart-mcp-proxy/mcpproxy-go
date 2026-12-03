@@ -192,6 +192,10 @@ func (w *writer) run() {
 		w.queue = w.queue[1:]
 		if len(w.queue) == 0 {
 			w.queue = nil // release the drained backing array
+		} else if c := cap(w.queue); c > 1024 && len(w.queue) < c/4 {
+			// Mostly drained: copy the rest so the large backing array of a
+			// past flood is released before the queue empties (FR-007).
+			w.queue = append([]outFrame(nil), w.queue...)
 		}
 		w.busy = true
 		w.mu.Unlock()

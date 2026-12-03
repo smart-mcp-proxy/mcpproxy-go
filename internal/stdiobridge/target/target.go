@@ -470,6 +470,12 @@ func listenURL(listen string, tlsEnabled bool) (string, bool) {
 		return "", false
 	}
 	port = strconv.FormatUint(n, 10) // "08080" listens on 8080
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		// A zoned address ("::1%lo"): loopback needs no zone to be dialed.
+		if ip := net.ParseIP(host[:i]); ip != nil && ip.IsLoopback() {
+			host = host[:i]
+		}
+	}
 	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
 		host = "127.0.0.1" // every spelling of a wildcard listener
 	}
@@ -483,17 +489,21 @@ func listenURL(listen string, tlsEnabled bool) (string, bool) {
 	return scheme + "://" + net.JoinHostPort(host, port), true
 }
 
-// serviceName reports whether port is a service name (a letter, then
-// letters, digits or hyphens), not a malformed number.
+// serviceName reports whether port can be a service name: letters, digits
+// and hyphens with at least one letter (e.g. "http", "3com-amp3"); the
+// local services database decides whether it exists.
 func serviceName(port string) bool {
-	for i, r := range port {
-		letter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
-		digitOrHyphen := (r >= '0' && r <= '9') || r == '-'
-		if !letter && (i == 0 || !digitOrHyphen) {
+	hasLetter := false
+	for _, r := range port {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'):
+			hasLetter = true
+		case (r >= '0' && r <= '9') || r == '-':
+		default:
 			return false
 		}
 	}
-	return port != ""
+	return hasLetter
 }
 
 func isLoopbackHost(h string) bool {

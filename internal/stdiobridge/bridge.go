@@ -303,20 +303,19 @@ func (b *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer) err
 // reserve; nil when neither happened, or when it happened after EOF or the
 // first signal, which then fix the exit at 0 (FR-015, AQ).
 func (b *Bridge) stdoutCause() *ExitError {
+	// Either one recorded before the end decides, whichever Run sees first.
 	select {
 	case <-b.w.failed:
-		if b.w.failedAfterEnd.Load() {
-			return nil
+		if !b.w.failedAfterEnd.Load() {
+			return &ExitError{Code: 1, Line: msgStdoutFailedLine}
 		}
-		return &ExitError{Code: 1, Line: msgStdoutFailedLine}
 	default:
 	}
 	select {
 	case <-b.w.exhausted:
-		if b.w.exhaustedAfterEnd.Load() {
-			return nil
+		if !b.w.exhaustedAfterEnd.Load() {
+			return &ExitError{Code: 1, Line: msgStdoutFailedLine}
 		}
-		return &ExitError{Code: 1, Line: msgStdoutFailedLine}
 	default:
 	}
 	return nil
@@ -508,22 +507,22 @@ func (b *Bridge) readLoop(stdin io.Reader) error {
 			// not used and the bridge exits 1 (FR-015).
 			return err
 		}
+		eof := err != nil
+		if eof {
+			// The end is recorded at once, before the last line (if any) is
+			// examined, so nothing queued is sent after EOF (FR-015).
+			b.inputEnded.Store(true)
+		}
 		if len(bytes.TrimSpace(line)) > 0 {
-			if b.stopping() || b.terminated.Load() {
+			if b.terminated.Load() || (!eof && b.stopping()) {
 				return nil
-			}
-			if err != nil {
-				// An unterminated last line arrives with EOF: the end is
-				// recorded first, so nothing it asks for is sent (FR-015).
-				b.inputEnded.Store(true)
 			}
 			b.handleLine(line)
 			if b.terminated.Load() {
 				return nil
 			}
 		}
-		if err != nil {
-			b.inputEnded.Store(true)
+		if eof {
 			return nil // EOF
 		}
 	}
@@ -666,12 +665,13 @@ func (b *Bridge) clientRequest(m *message) {
 		b.startHandshake(m)
 		return
 	}
+	if m.method == "server/discover" {
+		// Answered by the bridge in every phase (contracts/cli.md).
+		b.emitError(m, codeMethodNotFound, msgMethodNotFound, nil)
+		return
+	}
 	if ph == phaseNew {
-		if m.method == "server/discover" {
-			b.emitError(m, codeMethodNotFound, msgMethodNotFound, nil)
-		} else {
-			b.emitError(m, codeInvalidRequest, msgInitializeFirst, nil)
-		}
+		b.emitError(m, codeInvalidRequest, msgInitializeFirst, nil)
 		return
 	}
 	if m.credFound {
@@ -1353,7 +1353,9 @@ func (b *Bridge) classify(resp *http.Response, gen uint64, sh sessionHeaders, tr
 			if trusted && resp.StatusCode == http.StatusNotFound && got != "" && sessionHeadersBounded(resp.Header) {
 				return exchangeResult{kind: resUndelivered, endsGen: true, gone: true, status: resp.StatusCode}
 			}
-			return exchangeResult{kind: resUncertain, endsGen: true, gone: true, status: resp.StatusCode}
+			// Only another instance id proves the session gone; a missing
+			// one (e.g. a gateway's own answer) still gets the cleanup DELETE.
+			return exchangeResult{kind: resUncertain, endsGen: true, gone: one && got != "", status: resp.StatusCode}
 		}
 	}
 	status := resp.StatusCode
@@ -2185,7 +2187,7 @@ func (b *Bridge) getStream(gen uint64, opened func(), startupDeadline time.Time)
 // must not be retried.
 func (b *Bridge) handleGETAnswer(resp *http.Response, gen uint64, sh sessionHeaders, trusted bool, opened func()) bool {
 	if got, one := singleInstance(resp.Header); sh.instance != "" && (!one || got != sh.instance) {
-		b.sessionLost(true)
+		b.sessionLost(one && got != "") // a missing id does not prove the session gone
 		return true
 	}
 	if !sessionHeadersBounded(resp.Header) {

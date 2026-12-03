@@ -874,17 +874,24 @@ func (s *stdioSink) queue(line string, reserve int) {
 		}
 	}
 	if reserve > 0 && len(line) > stdioSinkFinalLineMax {
-		// The exit reason always fits its reserve: cut (after the
-		// credential check, so no part of a credential is exposed) on a
-		// rune boundary.
-		cut := stdioSinkFinalLineMax
-		for cut > 0 && !utf8.RuneStart(line[cut]) {
-			cut--
+		// The exit reason always fits its reserve: the middle is cut (after
+		// the credential check, so no part of a credential is exposed) on
+		// rune boundaries, keeping the start and the end, where the
+		// recovery advice is (e.g. a long path followed by "pass --config").
+		half := stdioSinkFinalLineMax/2 - 2
+		head := half
+		for head > 0 && !utf8.RuneStart(line[head]) {
+			head--
 		}
-		line = line[:cut] + "…"
-		if s.hasCred(line) {
-			line = line[:cut]
+		tail := len(line) - half
+		for tail < len(line) && !utf8.RuneStart(line[tail]) {
+			tail++
 		}
+		cutLine := line[:head] + "…" + line[tail:]
+		if s.hasCred(cutLine) {
+			cutLine = line[:head]
+		}
+		line = cutLine
 	}
 	s.mu.Lock()
 	if s.closed || s.size+len(line)+1 > stdioSinkLimit+reserve {

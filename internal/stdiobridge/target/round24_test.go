@@ -54,3 +54,15 @@ func TestStdioTrayEndpointTrailingSlashes(t *testing.T) {
 	require.Len(t, tg.Candidates, 1)
 	assert.Equal(t, "https://core.example/proxy/mcp", tg.Candidates[0].URL)
 }
+
+// A service name may start with a digit; a zoned loopback listener is
+// loopback.
+func TestListenURLServiceNameAndZone(t *testing.T) {
+	assert.True(t, serviceName("3com-amp3"))
+	assert.True(t, serviceName("http"))
+	assert.False(t, serviceName("8080"))
+	assert.False(t, serviceName("a.b"))
+	u, ok := listenURL("[::1%lo0]:8080", false)
+	assert.True(t, ok)
+	assert.Equal(t, "http://[::1]:8080", u)
+}
