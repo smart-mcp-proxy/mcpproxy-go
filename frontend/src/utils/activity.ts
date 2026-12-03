@@ -109,8 +109,8 @@ const typeIcons: Record<string, UiIconName> = {
   'skill_quarantine_change': 'book',
   'skill_access': 'bookOpen',
   'client_request': 'hand',
-  'tool_title_approved': 'flask',
-  'tool_title_withheld': 'flask'
+  'tool_title_approved': 'eye',
+  'tool_title_withheld': 'eyeOff'
 }
 
 // Status labels
