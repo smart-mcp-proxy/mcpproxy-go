@@ -96,7 +96,8 @@ the block, use **Remove settings**, which asks you to confirm first.
 Agents edit the same block through the `upstream_servers` MCP tool. On `update`
 and `patch`, `oauth_json` replaces the whole block, so a field left out is
 cleared; read the block with `list` and send it back whole. A masked value
-copied from `list` keeps the stored secret, any other mask is refused, and
+copied from `list` keeps the stored secret unless an endpoint override moves
+to another host (then send the secret again), any other mask is refused, and
 `oauth_json: "null"` removes the block. A credential change signs the server
 out, exactly as described next for the Web UI.
 
