@@ -60,6 +60,10 @@ async function seedCalls() {
   for (let i = 0; i < 6; i++) await call(`${SERVER}:ping`, {})
   for (let i = 0; i < 30; i++) await call(`${SERVER}:echo`, { msg: `m${i}` })
   await call(`${SERVER}:no_such_tool`, {})
+  // a folded run whose span is always shown (formatRunSpan hides spans under 1 s)
+  await call(`${SERVER}:ping`, {})
+  await new Promise((r) => setTimeout(r, 1200))
+  await call(`${SERVER}:ping`, {})
 }
 
 test.beforeAll(async () => {
@@ -115,6 +119,8 @@ test('the Time cell holds the widest timestamp and the longest run span without 
         // keep the real run span element; only its text and the age text change
         const span = age.querySelector('span')
         if (isLead && !span) throw new Error('lead row has no run span')
+        // the real span keeps its number with "over" (no-break space); the test must not supply that
+        if (span && !span.textContent!.includes('\u00a0')) throw new Error('run span words can break apart (no no-break space)')
         if (span) span.textContent = '· over\u00a01440h'
         const text = Array.from(age.childNodes).find((n) => n.nodeType === Node.TEXT_NODE)
         if (text) text.textContent = ' 29d ago '
