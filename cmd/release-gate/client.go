@@ -88,6 +88,12 @@ func (c *Client) doCapture(ctx context.Context, method, path string, body, out a
 		}
 		return &apiError{Status: resp.StatusCode, Msg: msg, Path: path}
 	}
+	// A *json.RawMessage takes the data as sent (possibly empty), for callers
+	// that classify the payload's shape themselves.
+	if raw, ok := out.(*json.RawMessage); ok {
+		*raw = append((*raw)[:0], env.Data...)
+		return nil
+	}
 	if out != nil {
 		if err := json.Unmarshal(env.Data, out); err != nil {
 			return fmt.Errorf("%s %s: decode data: %w (body: %s)", method, path, err, truncateStr(string(env.Data), 300))
@@ -199,14 +205,18 @@ func (c *Client) activities(ctx context.Context, query url.Values) ([]activityRe
 // as an incomplete lookup.
 func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]activityRecord, int, error) {
 	path := "/api/v1/activity?" + query.Encode()
+	// The HTTP status and the envelope are checked by getJSON; the payload's
+	// shape is checked here, so any malformed payload (missing, an array, a
+	// total of the wrong type) is an incomplete answer, not an abort.
+	var data json.RawMessage
+	if err := c.getJSON(ctx, path, &data); err != nil {
+		return nil, 0, err
+	}
 	var resp struct {
 		Activities json.RawMessage `json:"activities"`
 		Total      *int            `json:"total"`
 	}
-	if err := c.getJSON(ctx, path, &resp); err != nil {
-		return nil, 0, err
-	}
-	if resp.Total == nil || *resp.Total < 0 || len(resp.Activities) == 0 {
+	if err := json.Unmarshal(data, &resp); err != nil || resp.Total == nil || *resp.Total < 0 || len(resp.Activities) == 0 {
 		return nil, 0, fmt.Errorf("%w: ?request_id=%s answered without an activity list and a total", errLookupIncomplete, query.Get("request_id"))
 	}
 	var recs []activityRecord

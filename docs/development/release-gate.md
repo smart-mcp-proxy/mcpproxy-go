@@ -385,10 +385,13 @@ matches through `transport_request_id`, such as a later REST call that reused
 the attempt id as its `X-Request-Id`, does not count), fail the check. A lookup
 is reported incomplete, not resolved, when it still had matches after 20 pages
 of 100 rows, when its answer is not an activity list with a total, when a page
-repeats rows, ends short of the reported total or the total shrinks, or when it
+with rows adds no new distinct matching record, a page ends short of the
+reported total, the total shrinks or is below the distinct rows returned, or when it
 returns a row without a record id or two copies of one record that disagree on
 either id; every row a lookup returns must carry the queried id, and an MCP
-header probe passes only on a complete, empty answer. Because MCP calls
+header probe passes only on a complete, empty answer. The first REST header
+probe also fails the check outright when it returns two distinct `tool_call`
+rows with one `request_id`, even if a later lookup no longer shows them. Because MCP calls
 are never found by their header, a passing run with any MCP call reports
 correlation mode `recorded-id` and says so in `details.limitation` (how many
 header lookups matched) rather than hiding it. A failing run may leave both

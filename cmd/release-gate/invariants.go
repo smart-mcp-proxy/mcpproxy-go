@@ -106,6 +106,12 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		if call.Via == "mcp" && len(recs) > 0 {
 			return res, fmt.Errorf("activity invariant failed: MCP probe header %s returned %d activity record(s); /mcp must not record X-Request-Id", call.HeaderRequestID, len(recs))
 		}
+		// Two distinct tool_call rows with one attempt id are two attempts
+		// sharing it, seen here even if they are gone by the time the gate
+		// polls.
+		if a, b := toolCallsSharingAttemptID(recs); a != nil {
+			return res, fmt.Errorf("activity invariant failed: ?request_id=%s returned tool_call rows %s and %s with one request_id %s", call.HeaderRequestID, a.ID, b.ID, a.RequestID)
+		}
 		// No row may come back without the id: a door that answers an
 		// unmatched filter with the unfiltered page would otherwise pass as a
 		// plain miss.
@@ -370,6 +376,23 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 	}
 }
 
+// toolCallsSharingAttemptID returns two distinct tool_call rows of recs with
+// the same non-empty request_id, or nils.
+func toolCallsSharingAttemptID(recs []activityRecord) (*activityRecord, *activityRecord) {
+	byAttempt := map[string]*activityRecord{}
+	for i := range recs {
+		r := &recs[i]
+		if r.Type != "tool_call" || r.RequestID == "" {
+			continue
+		}
+		if first, ok := byAttempt[r.RequestID]; ok && first.ID != r.ID {
+			return first, r
+		}
+		byAttempt[r.RequestID] = r
+	}
+	return nil, nil
+}
+
 // otherToolCallWithRequestID returns a tool_call row other than rec whose own
 // request_id is rec's.
 func otherToolCallWithRequestID(recs []activityRecord, rec *activityRecord) *activityRecord {
@@ -442,7 +465,11 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 		if len(recs) > 0 && added == 0 {
 			return all, fmt.Errorf("%w: ?request_id=%s reported %d matches, %d distinct rows read", errLookupIncomplete, requestID, total, len(seen))
 		}
-		if len(seen) >= total {
+		// More distinct matches than the reported total contradicts it.
+		if len(seen) > total {
+			return all, fmt.Errorf("%w: ?request_id=%s reported %d matches but returned %d distinct rows", errLookupIncomplete, requestID, total, len(seen))
+		}
+		if len(seen) == total {
 			return all, nil
 		}
 		// Matches remain but this page ended the answer (short or empty).

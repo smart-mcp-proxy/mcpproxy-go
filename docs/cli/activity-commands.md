@@ -824,10 +824,12 @@ siblings with `--parent-id <that sub-call's parent_id>`.
 mcpproxy activity list --type internal_tool_call --limit 20
 
 # 2. Open it — the detail view prints its Request ID and the drill-in hint
-mcpproxy activity show <id-from-step-1>
+run_id='paste the ID from step 1 here'
+mcpproxy activity show "$run_id"
 
 # 3. List the linked sub-calls it made, using the parent's request_id
-mcpproxy activity list --parent-id <request-id-from-step-2>
+run_request_id='paste the Request ID from step 2 here'
+mcpproxy activity list --parent-id "$run_request_id"
 
 # 4. From a linked sub-call, walk back up to the parent (found if its row was
 #    stored; the parent_id still lists the stored siblings when it was not).
@@ -835,10 +837,12 @@ mcpproxy activity list --parent-id <request-id-from-step-2>
 #    X-Request-Id, so filter to code_execution runs and take the row whose own
 #    request_id is the parent id (add --offset 100, 200, ... if it is not on
 #    the first page)
-mcpproxy activity show <child-id>                       # prints "Parent ID: ..."
-mcpproxy activity list --request-id <parent-id-from-step-4> \
+child_id='paste a sub-call ID from step 3 here'
+mcpproxy activity show "$child_id"                      # prints "Parent ID: ..."
+parent_id='paste the Parent ID here'
+mcpproxy activity list --request-id "$parent_id" \
   --type internal_tool_call --tool code_execution --limit 100 -o json |
-  jq '.activities[] | select(.request_id == "<parent-id-from-step-4>")'
+  jq --arg parent_id "$parent_id" '.activities[] | select(.request_id == $parent_id)'
 ```
 
 In table output, sub-calls are indented with `└` in the TOOL column, and
@@ -850,7 +854,8 @@ whose queue closed while it waited is a linked `error` row), so the linked part 
 ```bash
 # Linked sub-calls of one run as JSON, first page (up to 100 per page;
 # add --offset 100, --offset 200, ... until fewer than 100 come back)
-mcpproxy activity list --parent-id <parent-request-id> --limit 100 -o json | jq '.activities[] | {tool_name, status, duration_ms}'
+parent_id='paste the parent request_id here'
+mcpproxy activity list --parent-id "$parent_id" --limit 100 -o json | jq '.activities[] | {tool_name, status, duration_ms}'
 ```
 
 ### Monitor Agent Behavior

@@ -1921,21 +1921,30 @@ func TestCheckActivityRequestIDs_MCPWrapperLookupPastPageBound_Fails(t *testing.
 // one lies beyond the ordinary scan and the attempt-id lookup omits it: the
 // header lookup's own rows refuse the call.
 func TestCheckActivityRequestIDs_RESTHeaderLookupShowsSharedAttemptID_Fails(t *testing.T) {
-	rows := []activityRecord{
-		{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}},
-	}
-	for i := 0; i < 120; i++ {
-		rows = append(rows, activityRecord{ID: "x-" + strconv.Itoa(i), Type: "tool_call", RequestID: "other-" + strconv.Itoa(i), Arguments: map[string]any{"text": "x"}})
-	}
-	rows = append(rows, activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-old"}})
-	c := pagedActivityFake(t, rows, func(rec activityRecord, rid string) bool {
-		if rid == "core-id-R" && rec.ID == "dup" {
-			return false
+	call := activityRecord{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	dup := activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-old"}}
+	var mu sync.Mutex
+	probes := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		// The duplicate shows up only under the header, after the first
+		// probe, so the polling pass's header lookup is what sees it.
+		if r.URL.Query().Get("request_id") == "rest-rid-1" {
+			mu.Lock()
+			probes++
+			n := probes
+			mu.Unlock()
+			if n > 1 {
+				writeEnvelope(w, activityListResponse{Activities: []activityRecord{call, dup}, Total: 2})
+				return
+			}
 		}
-		return matchesEitherID(rec, rid)
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
 	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
 	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
-	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
 	if err == nil {
 		t.Fatal("expected failure when the header lookup shows another row with the attempt id")
 	}
@@ -2084,7 +2093,7 @@ func TestCheckActivityRequestIDs_MalformedMCPProbeAnswer_Fails(t *testing.T) {
 		{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
 	}
 	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
-	for _, bad := range []any{nil, map[string]any{}} {
+	for i, bad := range malformedListPayloads {
 		for _, stage := range []int{1, 2} {
 			var mu sync.Mutex
 			probes := 0
@@ -2097,7 +2106,7 @@ func TestCheckActivityRequestIDs_MalformedMCPProbeAnswer_Fails(t *testing.T) {
 					n := probes
 					mu.Unlock()
 					if n == stage {
-						writeEnvelope(w, bad)
+						bad(w)
 					} else {
 						writeEnvelope(w, activityListResponse{Activities: []activityRecord{}})
 					}
@@ -2115,7 +2124,7 @@ func TestCheckActivityRequestIDs_MalformedMCPProbeAnswer_Fails(t *testing.T) {
 			_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
 			srv.Close()
 			if err == nil || !strings.Contains(err.Error(), "answered without an activity list and a total") {
-				t.Fatalf("data %v, probe %d: err=%v want the malformed answer to fail the probe", bad, stage, err)
+				t.Fatalf("payload %d, probe %d: err=%v want the malformed answer to fail the probe", i, stage, err)
 			}
 		}
 	}
@@ -2209,5 +2218,124 @@ func TestCheckActivityRequestIDs_MCPWrapperLookupForeignRow_Fails(t *testing.T) 
 	}
 	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "returned rows that carry neither the id") {
 		t.Fatalf("res=%+v want the foreign row reported", res)
+	}
+}
+
+// malformedListPayloads are success envelopes whose data is not an activity
+// list with a total.
+var malformedListPayloads = []func(w http.ResponseWriter){
+	func(w http.ResponseWriter) { writeEnvelope(w, nil) },
+	func(w http.ResponseWriter) { writeEnvelope(w, map[string]any{}) },
+	func(w http.ResponseWriter) { writeEnvelope(w, []any{}) },
+	func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true}`))
+	},
+	func(w http.ResponseWriter) { writeEnvelope(w, map[string]any{"activities": []any{}, "total": "0"}) },
+	func(w http.ResponseWriter) { writeEnvelope(w, map[string]any{"activities": []any{}, "total": -1}) },
+}
+
+// A REST call's first header probe answered with a malformed payload does not
+// abort the invariant: it is no header hit, and the polling verifies the call.
+func TestCheckActivityRequestIDs_MalformedRESTProbeAnswer_Recovers(t *testing.T) {
+	call := activityRecord{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	for i, bad := range malformedListPayloads {
+		var mu sync.Mutex
+		probes := 0
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+			rid := r.URL.Query().Get("request_id")
+			if rid == "rest-rid-1" {
+				mu.Lock()
+				probes++
+				n := probes
+				mu.Unlock()
+				if n == 1 {
+					bad(w)
+					return
+				}
+			}
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		})
+		srv := httptest.NewServer(mux)
+		calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+		res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+		srv.Close()
+		if err != nil || res.Resolved != 1 || res.CorrelationMode != "recorded-id" {
+			t.Fatalf("payload %d: res=%+v err=%v want the call verified by polling, the probe counted as no hit", i, res, err)
+		}
+	}
+}
+
+// A page that holds the call's row but reports a total of 0 contradicts
+// itself: the lookup is incomplete and the call is not resolved.
+func TestCheckActivityRequestIDs_UnderreportedTotal_Fails(t *testing.T) {
+	call := activityRecord{ID: "call-A", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-A"}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		total := 1
+		if r.URL.Query().Get("request_id") == "core-id-A" {
+			total = 0
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: total})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}}, 0)
+	if err == nil {
+		t.Fatal("expected failure when a lookup returns more rows than its total")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "reported 0 matches but returned 1 distinct rows") {
+		t.Fatalf("res=%+v want the contradiction reported", res)
+	}
+}
+
+// A later REST call that reused an earlier call's attempt id as its
+// X-Request-Id: the two tool_call rows overlap only through
+// transport_request_id, their attempt ids differ, and the gate passes.
+func TestCheckActivityRequestIDs_TransportOnlyOverlap_Passes(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "call-B", Type: "tool_call", RequestID: "core-id-B", TransportRequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-B"}},
+		{ID: "call-A", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-A"}},
+	}
+	c := pagedActivityFake(t, rows, matchesEitherID)
+	calls := []issuedCall{
+		{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"},
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-B", HeaderRequestID: "core-id-A"},
+	}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err != nil || res.Resolved != 2 {
+		t.Fatalf("res=%+v err=%v want both calls resolved", res, err)
+	}
+}
+
+// The first REST header probe returns two distinct tool_call rows with one
+// attempt id; the duplicate is gone by the time the gate polls. The probe's
+// sighting fails the invariant.
+func TestCheckActivityRequestIDs_ProbeSeesSharedAttemptID_Fails(t *testing.T) {
+	call := activityRecord{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	dup := activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-old"}}
+	var mu sync.Mutex
+	probes := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("request_id") == "rest-rid-1" {
+			mu.Lock()
+			probes++
+			n := probes
+			mu.Unlock()
+			if n == 1 {
+				writeEnvelope(w, activityListResponse{Activities: []activityRecord{call, dup}, Total: 2})
+				return
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil || !strings.Contains(err.Error(), "returned tool_call rows call-R and dup with one request_id core-id-R") {
+		t.Fatalf("err=%v want the probe's duplicate to fail the invariant", err)
 	}
 }

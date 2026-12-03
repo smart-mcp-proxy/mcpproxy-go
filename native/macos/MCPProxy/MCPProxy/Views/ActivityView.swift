@@ -1028,6 +1028,7 @@ struct ActivityView: View {
             // open) while it is still selected, re-read by id so the row shows
             // what the API serves now (masking applied after the jump, a
             // record that is gone).
+            let pinAtStart = pinnedParent?.id
             let refreshed = await ActivityParentLookup.refreshPinned(
                 pinnedParent, selected: { selectedActivityID }, in: page.activities,
                 fetch: { id in
@@ -1044,8 +1045,13 @@ struct ActivityView: View {
             // found"; it must not publish, or drop the pin, before the newer
             // reload has even bumped the generation.
             guard !Task.isCancelled, ticket == loadGeneration else { return }
-            pinnedParent = refreshed.pin
-            activities = refreshed.list
+            // A parent jump (or a scope change) may have set the pin while the
+            // read was suspended: that newer pin wins over this reload's.
+            let published = ActivityParentLookup.reconcile(
+                refreshed, pinAtStart: pinAtStart, current: pinnedParent,
+                selected: selectedActivityID, page: page.activities)
+            pinnedParent = published.pin
+            activities = published.list
             totalCount = page.total
         } catch {
             guard !Task.isCancelled, ticket == loadGeneration else { return }
@@ -2054,6 +2060,22 @@ enum ActivityParentLookup {
         case failed
     }
 
+    /// What a reload publishes: its own refreshed list and pin, unless the
+    /// pin changed while the reload's read was suspended (a parent jump that
+    /// finished, a scope change that cleared it). Then the current pin wins:
+    /// it is listed on the new page while it is still selected, and a cleared
+    /// pin stays cleared.
+    @MainActor
+    static func reconcile(_ refreshed: (list: [ActivityEntry], pin: ActivityEntry?), pinAtStart: String?,
+                          current: ActivityEntry?, selected: String?,
+                          page: [ActivityEntry]) -> (list: [ActivityEntry], pin: ActivityEntry?) {
+        guard current?.id != pinAtStart else { return refreshed }
+        guard let current, current.id == selected else { return (page, nil) }
+        if let listed = page.first(where: { $0.id == current.id }) { return (page, listed) }
+        return (pinned(current, into: page), current)
+    }
+
+    @MainActor
     static func refreshPinned(_ parent: ActivityEntry?, selected: () -> String?, in list: [ActivityEntry],
                               fetch: (String) async -> PinnedRead) async -> (list: [ActivityEntry], pin: ActivityEntry?) {
         guard let parent, parent.id == selected() else { return (list, nil) }

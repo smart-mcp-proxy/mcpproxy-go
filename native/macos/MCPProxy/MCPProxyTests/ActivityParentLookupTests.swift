@@ -210,4 +210,28 @@ final class ActivityParentLookupTests: XCTestCase {
         XCTAssertEqual(outs[3].list.map(\.id), ["parent", "n1"])
         XCTAssertEqual(outs[3].pin?.requestId, "req-parent-fresh")
     }
+
+    /// A live reload's read was suspended with no pin; meanwhile a parent
+    /// jump pinned and selected an off-page parent. The reload publishes the
+    /// new pin, not its own empty one.
+    @MainActor
+    func testReloadFinishingAfterAJumpKeepsTheJumpsPin() {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let page = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        // The reload started with no pin and refreshed to none.
+        let refreshed: (list: [ActivityEntry], pin: ActivityEntry?) = (page, nil)
+        let out = ActivityParentLookup.reconcile(refreshed, pinAtStart: nil, current: parent, selected: "parent", page: page)
+        XCTAssertEqual(out.list.map(\.id), ["parent", "n1"])
+        XCTAssertEqual(out.pin?.id, "parent")
+
+        // Pin unchanged during the read: the reload's own result stands.
+        let same = ActivityParentLookup.reconcile((page, nil), pinAtStart: "parent", current: parent, selected: "parent", page: page)
+        XCTAssertEqual(same.list.map(\.id), ["n1"])
+        XCTAssertNil(same.pin)
+
+        // Cleared during the read (scope change): it stays cleared.
+        let cleared = ActivityParentLookup.reconcile(([parent] + page, parent), pinAtStart: "parent", current: nil, selected: nil, page: page)
+        XCTAssertEqual(cleared.list.map(\.id), ["n1"])
+        XCTAssertNil(cleared.pin)
+    }
 }
