@@ -40,6 +40,14 @@ func (r *Runtime) commitMemoryPurgeHeld(reports map[string]storage.PurgeReport) 
 		r.lastGoodPurgeSeq[name]++
 	}
 	r.lastGoodToolsMu.Unlock()
+	// Spec 137: the removed server's title observations and suppressions go
+	// with it (a same-name re-add observes its tools afresh).
+	for name := range reports {
+		g := r.titleGate.gate(name)
+		g.mu.Lock()
+		r.titleGate.clearLocked(name, true)
+		g.mu.Unlock()
+	}
 }
 
 // lastGoodPurgedSince reports whether serverName's snapshot was purged after

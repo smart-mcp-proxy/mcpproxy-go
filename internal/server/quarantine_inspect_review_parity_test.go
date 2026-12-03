@@ -47,7 +47,9 @@ func TestInspectQuarantinedTools_UsesComposerWhenDefinitionsCaptured(t *testing.
 	gotServer, err := json.Marshal(payload.ServerSummary)
 	require.NoError(t, err)
 	require.JSONEq(t, string(wantServer), string(gotServer))
-	wantTools, err := json.Marshal(review.Tools)
+	// Spec 137 FR-013a/FR-013c: every MCP caller gets the agent-safe
+	// projection of the review (no pending title text, no fingerprint).
+	wantTools, err := json.Marshal(review.ForScopedCaller().Tools)
 	require.NoError(t, err)
 	gotTools, err := json.Marshal(payload.Tools)
 	require.NoError(t, err)

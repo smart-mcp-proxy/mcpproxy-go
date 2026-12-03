@@ -3881,6 +3881,12 @@ components:
           $ref: '#/components/schemas/contracts.ToolTitleInvalid'
         approval_status:
           type: string
+        approved_annotations_title:
+          type: string
+        approved_title:
+          description: ApprovedTitle / ApprovedAnnotationsTitle are the last approved
+            values.
+          type: string
         config_denied:
           description: |-
             ConfigDenied is true when the tool is denied by the server's static
@@ -3949,10 +3955,13 @@ components:
           type: string
         name:
           type: string
+        pending_annotations_title:
+          type: string
         pending_title:
           description: |-
-            PendingTitle is the captured, valid top-level title that no review has
-            approved yet. Upstream-controlled text: never shown to agents.
+            PendingTitle / PendingAnnotationsTitle are the captured, valid titles
+            that no review has approved yet. Upstream-controlled text: never shown
+            to agents.
           type: string
         profile_tier:
           description: |-
@@ -3987,8 +3996,18 @@ components:
           type: string
         tier:
           $ref: '#/components/schemas/contracts.Tier'
+        title:
+          description: |-
+            Title is the emitted top-level title (Spec 137): approved and servable.
+            Administrator-only until the re-emission release.
+          type: string
         title_invalid:
           $ref: '#/components/schemas/contracts.ToolTitleInvalid'
+        title_pending:
+          description: |-
+            TitlePending is true when either title waits for review. Every caller
+            gets it; the text itself is administrator-only (FR-013a).
+          type: boolean
         usage:
           type: integer
       type: object
@@ -5763,6 +5782,19 @@ components:
       properties:
         approve_all:
           type: boolean
+        approve_titles:
+          description: |-
+            ApproveTitles is the Spec 137 FR-012 title intent: the tools whose
+            titles the client displayed in this confirmation. Only a bound request
+            (expected_hashes) may carry it; each named tool must also be in tools
+            (or, with approve_all, have a pending title). The valid pending titles
+            of the named tools are approved together with their contracts; an
+            approved tool named here gets its titles approved alone. Absent or
+            empty approves contracts only.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         expected_hashes:
           additionalProperties:
             type: string
@@ -12277,7 +12309,9 @@ paths:
         approve_all). With expected_hashes (tool name -> the review''s current_hash)
         the approval is bound to the reviewed definitions: when a requested tool (approve_all:
         any pending or changed tool) no longer matches, the response is 409 review_out_of_date
-        and nothing is approved.'
+        and nothing is approved. approve_titles (bound requests only) names the tools
+        whose pending titles the client showed; their titles are approved in the same
+        write (Spec 137). Without it no title is approved.'
       parameters:
       - description: Server name
         in: path
