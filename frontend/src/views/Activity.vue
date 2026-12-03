@@ -663,7 +663,8 @@
                   <div class="text-sm sm:hidden">{{ formatTimeOfDay(row.activity.timestamp) }}</div>
                   <div class="text-xs text-base-content/60" :class="isCalls ? 'whitespace-normal' : ''">
                     {{ formatRelativeTime(row.activity.timestamp) }}
-                    <span v-if="row.runSpan" class="whitespace-nowrap">· {{ row.runSpan }}</span>
+                    <!-- "over 1440h" stays whole; the line may break before it -->
+                    <span v-if="row.runSpan">· {{ row.runSpan.replace(/ /g, '\u00a0') }}</span>
                   </div>
                 </td>
                 <!-- Calls view: the tool as `server:tool`, with the run marker, the

@@ -97,30 +97,34 @@ test('the Time cell holds the widest timestamp and the longest run span without 
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await open(page, '/activity')
-    const lead = serverRow(page)
-    await expect(lead.locator('[data-test="activity-run-count"]')).toBeVisible()
+    // a folded run with a span ("· over 3s"): the seeded echo runs last seconds
+    const lead = page.locator('[data-test="activity-row"]').filter({ has: page.locator('[data-test="activity-run-count"]') }).filter({ hasText: /· over\s\d+[smh]/ }).first()
+    await expect(lead, 'needs a folded run that shows its span').toBeVisible()
     await lead.locator('[data-test="activity-run-count"]').click()
     const member = page.locator('[data-test="activity-run-member"]').first()
     await expect(member).toBeVisible()
     for (const [label, row] of [['lead row', lead], ['member row', member]] as const) {
-      const m = await row.evaluate((tr) => {
+      const m = await row.evaluate((tr, isLead) => {
         const wide = window.innerWidth >= 640
         const td = tr.querySelector('td') as HTMLElement
+        // the full stamp (>= 640 px) or the time of day, and the age line under it
         const stamp = td.querySelector(wide ? 'div.sm\\:block' : 'div.sm\\:hidden') as HTMLElement
+        const age = td.querySelector('div.text-base-content\\/60') as HTMLElement
+        if (!stamp || !age || stamp === age) throw new Error('Time cell markup changed: stamp and age lines not found')
         stamp.textContent = wide ? '2000-00-00 00:00:00' : '00:00:00'
-        // keep the real run span (it is nowrap); only its text and the age change
-        const age = td.querySelector('div.text-xs') as HTMLElement
+        // keep the real run span element; only its text and the age text change
         const span = age.querySelector('span')
-        if (span) span.textContent = '· over 23h'
+        if (isLead && !span) throw new Error('lead row has no run span')
+        if (span) span.textContent = '· over\u00a01440h'
         const text = Array.from(age.childNodes).find((n) => n.nodeType === Node.TEXT_NODE)
         if (text) text.textContent = ' 29d ago '
         const box = td.getBoundingClientRect()
         const cs = getComputedStyle(td)
-        const inner = { l: box.left + parseFloat(cs.paddingLeft), r: box.right - parseFloat(cs.paddingRight) }
+        const innerRight = box.right - parseFloat(cs.paddingRight)
         // every line of text must sit inside the content box, not in the padding
-        const out = [stamp, age].flatMap((n) => { const r = document.createRange(); r.selectNodeContents(n); return Array.from(r.getClientRects()).map((q) => q.right - inner.r) })
+        const out = [stamp, age].flatMap((n) => { const r = document.createRange(); r.selectNodeContents(n); return Array.from(r.getClientRects()).map((q) => q.right - innerRight) })
         return { sw: td.scrollWidth, cw: td.clientWidth, over: Math.max(...out) }
-      })
+      }, label === 'lead row')
       expect(m.sw, `Time cell clips in a ${label} at ${width} px (scrollWidth ${m.sw}, clientWidth ${m.cw})`).toBeLessThanOrEqual(m.cw + 1)
       expect(m.over, `Time cell text runs ${m.over} px past its content box in a ${label} at ${width} px`).toBeLessThanOrEqual(1)
     }
