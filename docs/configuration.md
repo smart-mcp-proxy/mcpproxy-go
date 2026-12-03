@@ -1556,6 +1556,14 @@ See [Docker Recovery Documentation](docker-recovery-phase3.md) for complete deta
 - Tool homes: `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`, `NVM_DIR`, `ASDF_DIR`, `PYENV_ROOT`, `VOLTA_HOME`, `HOMEBREW_PREFIX`, `COLIMA_HOME`, `MISE_DATA_DIR`, `MISE_CONFIG_DIR`, `MISE_CACHE_DIR`, `MISE_STATE_DIR`
 - Custom additions: `custom_vars` merged on top
 
+Releases before the sparse config save (#2122) wrote the default list into the
+config file, so later additions to the default (such as `PATHEXT` and the
+`MISE_*` variables) never reached those installs. On load, an
+`allowed_system_vars` that exactly matches a list an earlier release shipped as
+its default, in any order, is replaced by the current default. A list you
+trimmed or extended is kept as it is. To pick up future defaults, remove
+`allowed_system_vars` from the file.
+
 > **Proxy variables are never inherited by default.** `HTTP_PROXY`, `HTTPS_PROXY`,
 > `NO_PROXY`, `ALL_PROXY`, and `FTP_PROXY` are deliberately excluded from the
 > default allow-list because proxy URLs commonly embed credentials

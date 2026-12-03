@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secureenv"
 )
 
 const (
@@ -831,6 +833,13 @@ func initializeRegistries(cfg *Config) {
 	// field. Runs on initial load and every hot-reload (LoadFromFile path).
 	normalizeServerQuarantineFlags(cfg)
 
+	// One-time migration: an environment.allowed_system_vars that is exactly
+	// a list an earlier release shipped as its default was frozen into the
+	// file by the save of that release; it gets the current default, so new
+	// variables (PATHEXT, MISE_*) reach upstream commands. A list the user
+	// changed is kept. Idempotent: the current default is never a former one.
+	migrateFormerDefaultEnvVars(cfg)
+
 	// One-time migration (Spec 077 US3): fold the deprecated top-level
 	// scanner_fetch_package_source / scanner_disable_no_new_privileges keys into
 	// the unified security.deep_scan block, and drop the removed
@@ -1151,4 +1160,14 @@ func emitSecretFileDirsWarnings(cfg *Config) {
 	if cfg.SecretFileDirs != nil && SecretFileDirsWildcard([]string(*cfg.SecretFileDirs)) {
 		emitLoadWarning("secret_file_dirs is wildcard compatibility mode", "secret_file_dirs", "*")
 	}
+}
+
+// migrateFormerDefaultEnvVars replaces a former shipped default
+// allowed_system_vars list with the current default
+// (secureenv.IsFormerDefaultAllowedSystemVars).
+func migrateFormerDefaultEnvVars(cfg *Config) {
+	if cfg == nil || cfg.Environment == nil || !secureenv.IsFormerDefaultAllowedSystemVars(cfg.Environment.AllowedSystemVars) {
+		return
+	}
+	cfg.Environment.AllowedSystemVars = secureenv.DefaultEnvConfig().AllowedSystemVars
 }
