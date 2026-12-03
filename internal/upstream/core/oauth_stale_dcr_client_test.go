@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"time"
 
 	uptransport "github.com/mark3labs/mcp-go/client/transport"
 	"github.com/stretchr/testify/assert"
@@ -203,11 +204,17 @@ func TestStaleDCRClient_LiveClientUntouched(t *testing.T) {
 }
 
 // newStaleDCRHelperHandler builds an mcp-go OAuth handler bound to the test
-// server's metadata, as the transport would for a persisted client id.
+// server's metadata, as the transport would for a persisted client id. It
+// sends the stored redirect_uri, so recovery probes instead of re-registering
+// for a redirect_uri change.
 func newStaleDCRHelperHandler(f *staleDCRFixture, clientID string) *uptransport.OAuthHandler {
+	redirectURI := "http://127.0.0.1:1" + oauth.DefaultRedirectPath
+	if _, _, _, stored, err := f.db.GetOAuthClientCredentials(f.key); err == nil && stored != "" {
+		redirectURI = stored
+	}
 	return uptransport.NewOAuthHandler(uptransport.OAuthConfig{
 		ClientID:              clientID,
-		RedirectURI:           "http://127.0.0.1:1" + oauth.DefaultRedirectPath,
+		RedirectURI:           redirectURI,
 		Scopes:                []string{"read"},
 		AuthServerMetadataURL: f.srv.IssuerURL + "/.well-known/oauth-authorization-server",
 		PKCEEnabled:           true,
@@ -542,10 +549,20 @@ func testSignInOnNewPortReRegisters(t *testing.T, legacy bool) {
 	require.NoError(t, err)
 	newID := clientIDOf(t, result.AuthURL)
 	assert.NotEqual(t, "kept-client", newID)
-	assert.Equal(t, newID, f.storedClientID(t), "the new registration must be persisted")
 	assert.EqualValues(t, 1, f.srv.Server.RegistrationCount(), "exactly one re-registration")
 	assert.EqualValues(t, 1, f.srv.Server.AuthorizeGETCount(), "only the fresh client is probed")
-	_, _, storedPort, _, err := f.db.GetOAuthClientCredentials(f.key)
+	rec, err := f.db.GetOAuthToken(f.key)
 	require.NoError(t, err)
-	assert.NotEqual(t, port, storedPort, "the new registration records the port it was made for")
+	assert.Equal(t, "kept-client", rec.ClientID, "until the sign-in completes, the stored refresh token keeps its client")
+	assert.Equal(t, "rt-1", rec.RefreshToken)
+
+	status, body := browserApprove(t, f.srv, result.AuthURL)
+	require.Equal(t, http.StatusOK, status, body)
+	require.Eventually(t, func() bool {
+		rec, err := f.db.GetOAuthToken(f.key)
+		return err == nil && rec.ClientID == newID && rec.RefreshToken != "rt-1"
+	}, 10*time.Second, 20*time.Millisecond, "the exchange stores the new client with the new token")
+	rec, err = f.db.GetOAuthToken(f.key)
+	require.NoError(t, err)
+	assert.NotEqual(t, port, rec.CallbackPort, "the new registration records the port it was made for")
 }

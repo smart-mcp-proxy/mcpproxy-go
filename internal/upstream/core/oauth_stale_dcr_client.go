@@ -175,7 +175,9 @@ func (c *Client) authorizationURLSafely(ctx context.Context, oauthHandler *uptra
 //
 // It also replaces, without a probe, a registration made for another
 // redirect_uri than the one authURL sends: Spec 022 keeps a public client
-// through a callback port change while its refresh token needs it.
+// through a callback port change while its refresh token needs it. That
+// client stays stored until the exchange saves the new one, so a sign-in
+// that is abandoned leaves the refresh token usable.
 func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptransport.OAuthHandler, persistedClientID, authURL, state, codeChallenge string, extraParams map[string]string, correlationID string) (string, error) {
 	if persistedClientID == "" || oauthHandler == nil {
 		return authURL, nil
@@ -195,9 +197,14 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 
 	serverKey := oauth.GenerateServerKey(c.config.Name, c.config.URL)
 	var rejection string
+	// deferSave: a public client kept through a callback port change still
+	// refreshes the stored token, so it stays stored until this sign-in's
+	// exchange saves the new client with the new token (oauth.WithLoginClient).
+	deferSave := false
 	registered, sent := c.registeredRedirectURI(serverKey, persistedClientID), authURLParam(authURL, "redirect_uri")
 	if registered != "" && sent != "" && registered != sent {
 		rejection = fmt.Sprintf("registered for redirect_uri %s, this sign-in uses %s", registered, sent)
+		deferSave = oauthHandler.GetClientSecret() == ""
 	} else {
 		probe := oauth.ProbeAuthorizationClient(ctx, c.authorizeProbeClient(), authURL)
 		if !probe.ClientRejected {
@@ -211,13 +218,13 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 		rejection = oauth.ScrubUpstreamText(probe.Summary())
 	}
 
-	c.logger.Warn("⚠️ Persisted DCR client_id cannot be used for this sign-in - clearing it and re-registering once",
+	c.logger.Warn("⚠️ Persisted DCR client_id cannot be used for this sign-in - re-registering once",
 		zap.String("server", c.config.Name),
 		zap.String("correlation_id", correlationID),
 		zap.String("old_client_id", persistedClientID),
 		zap.String("reason", rejection))
 
-	if c.storage != nil {
+	if c.storage != nil && !deferSave {
 		oauth.BeforeClearHook(c.config.Name, c.CredentialBinding(), "dcr_client")
 		cleared, clearErr := c.storage.ClearOAuthClientIfBoundAndClientID(serverKey, c.config.Name, c.CredentialBinding(), persistedClientID)
 		if clearErr != nil {
@@ -245,7 +252,7 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 	// client_id at code exchange. The rejected registration is already
 	// removed; the next sign-in builds a fresh handler and registers cleanly.
 	if oauthHandler.GetClientSecret() != "" {
-		c.logger.Warn("Removed DCR registration was a confidential client - removed; the next sign-in registers a new client",
+		c.logger.Warn("Stored DCR registration was a confidential client - removed; the next sign-in registers a new client",
 			zap.String("server", c.config.Name),
 			zap.String("correlation_id", correlationID),
 			zap.String("old_client_id", persistedClientID))
@@ -294,7 +301,13 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 		})
 	}
 
-	if callbackPort, saveErr := c.persistDCRRegistration(newClientID, oauthHandler.GetClientSecret()); saveErr != nil && !errors.Is(saveErr, errDCRRegistrationSuperseded) {
+	if deferSave {
+		c.logger.Info("✅ Re-registered OAuth client for this sign-in's redirect_uri; it is stored with the token when the sign-in completes",
+			zap.String("server", c.config.Name),
+			zap.String("correlation_id", correlationID),
+			zap.String("old_client_id", persistedClientID),
+			zap.String("new_client_id", newClientID))
+	} else if callbackPort, saveErr := c.persistDCRRegistration(newClientID, oauthHandler.GetClientSecret()); saveErr != nil && !errors.Is(saveErr, errDCRRegistrationSuperseded) {
 		c.logger.Warn("Failed to persist the re-registered DCR credentials - token refresh may fail later",
 			zap.String("server", c.config.Name),
 			logSafeErrorField(saveErr))
@@ -309,7 +322,7 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 		return "", c.signInAgainFlowError(correlationID, fmt.Sprintf("Server '%s' cannot use the stored OAuth client registration (client_id %s: %s), and another sign-in stored a new one in the meantime",
 			c.config.Name, persistedClientID, rejection))
 	} else {
-		c.logger.Info("✅ Re-registered OAuth client after the persisted DCR client_id was rejected",
+		c.logger.Info("✅ Re-registered OAuth client after the persisted DCR client_id could not be used",
 			zap.String("server", c.config.Name),
 			zap.String("correlation_id", correlationID),
 			zap.String("old_client_id", persistedClientID),

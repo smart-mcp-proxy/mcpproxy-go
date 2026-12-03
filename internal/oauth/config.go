@@ -1043,8 +1043,8 @@ func clearOAuthCredentials(logger *zap.Logger, storage *storage.BoltDB, env Env,
 
 // registrationHoldsRefreshGrant reports whether the stored DCR registration is
 // a public client (no secret) whose record holds a refresh token. A
-// confidential one is not kept: the sign-in that replaces it cannot
-// re-register on the same handler, which would keep the old secret.
+// confidential one is cleared as before: recoverStaleDCRClient stops a
+// sign-in that would re-register one instead of replacing it in place.
 func registrationHoldsRefreshGrant(storage *storage.BoltDB, env Env, serverKey string) bool {
 	if storage == nil {
 		return false
