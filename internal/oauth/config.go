@@ -1041,6 +1041,18 @@ func clearOAuthCredentials(logger *zap.Logger, storage *storage.BoltDB, env Env,
 	}
 }
 
+// registrationHoldsRefreshGrant reports whether the DCR record read at
+// observedRev still holds a refresh token and the exact redirect_uri it was
+// registered for. The redirect_uri is required because the sign-in check that
+// replaces a registration for another redirect_uri compares against it.
+func registrationHoldsRefreshGrant(storage *storage.BoltDB, env Env, serverKey string, observedRev uint64, registeredRedirectURI string) bool {
+	if storage == nil || registeredRedirectURI == "" {
+		return false
+	}
+	rec, err := storage.GetOAuthTokenBound(serverKey, env.Binding)
+	return err == nil && rec.Revision == observedRev && rec.ClientID != "" && rec.RefreshToken != ""
+}
+
 // createOAuthConfigInternal is the internal implementation that accepts extraParams
 // for transport wrapper injection. This enables both manual and auto-detected params
 // to be injected into token exchange and refresh requests.
@@ -1360,6 +1372,18 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 				zap.Int("stored_port", preferredPort),
 				zap.Int("new_port", callbackServer.Port),
 				zap.String("hint", "pin the port with oauth.redirect_uri if the provider requires an exact callback URL"))
+		case registrationHoldsRefreshGrant(storage, env, serverKey, storedRev, storedRedirectURI):
+			// A refresh token only works for the client it was issued to
+			// (RFC 6749 §6), and a refresh request carries no redirect_uri, so
+			// clearing the registration here would leave the stored refresh
+			// token unusable until the user signs in again. The redirect_uri
+			// only matters for a new authorization: recoverStaleDCRClient
+			// re-registers when a sign-in sends a different one.
+			logger.Warn("⚠️ Callback port changed; keeping the DCR registration because the stored refresh token was issued to it",
+				zap.String("server", serverConfig.Name),
+				zap.Int("stored_port", preferredPort),
+				zap.Int("new_port", callbackServer.Port),
+				zap.String("hint", "a sign-in on the new port registers a new client"))
 		default:
 			logger.Warn("⚠️ Callback port changed, clearing DCR credentials for re-registration",
 				zap.String("server", serverConfig.Name),

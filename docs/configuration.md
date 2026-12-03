@@ -889,7 +889,10 @@ design: a bad value already on disk must not stop the daemon from booting, so it
 is reported at connect time instead.
 
 When `redirect_uri` is not set, mcpproxy persists the port used by the first
-successful login and reuses it for subsequent logins.
+successful login and reuses it for subsequent logins. If another process holds
+that port, mcpproxy listens on a different one but keeps the client
+registration while a stored refresh token depends on it, so token refresh keeps
+working; a sign-in on the new port registers a new client.
 
 If the server previously logged in without a pin, its client registration was
 issued through Dynamic Client Registration against that old port. Adding a

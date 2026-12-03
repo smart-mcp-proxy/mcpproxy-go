@@ -503,3 +503,36 @@ func TestPersistCompletedDCRCredentials_DoesNotOverwriteAnotherClient(t *testing
 	cs.persistCompletedDCRCredentials("static-id", "")
 	assert.Equal(t, "static-id", stored())
 }
+
+// A registration kept through a callback port change (so its refresh token
+// stayed usable) was created for the old redirect_uri. A sign-in on the new
+// port must re-register instead of sending the old client_id with a
+// redirect_uri a strict provider rejects.
+func TestStaleDCRClient_SignInOnNewPortReRegisters(t *testing.T) {
+	f := newStaleDCRFixture(t, oauthserver.ErrorMode{}, "kept-dcr-new-port")
+	squatter, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = squatter.Close() })
+	port := squatter.Addr().(*net.TCPAddr).Port
+	require.NoError(t, f.db.SaveOAuthToken(&storage.OAuthTokenRecord{
+		ServerName:   f.key,
+		AccessToken:  "at-1",
+		RefreshToken: "rt-1",
+		TokenType:    "Bearer",
+		ClientID:     "kept-client",
+		CallbackPort: port,
+		RedirectURI:  fmt.Sprintf("http://127.0.0.1:%d%s", port, oauth.DefaultRedirectPath),
+	}))
+	c := f.client(t, &config.OAuthConfig{Scopes: []string{"read"}})
+
+	result, err := quickLogin(t, c)
+	require.NoError(t, err)
+	newID := clientIDOf(t, result.AuthURL)
+	assert.NotEqual(t, "kept-client", newID)
+	assert.Equal(t, newID, f.storedClientID(t), "the new registration must be persisted")
+	assert.EqualValues(t, 1, f.srv.Server.RegistrationCount(), "exactly one re-registration")
+	assert.EqualValues(t, 1, f.srv.Server.AuthorizeGETCount(), "only the fresh client is probed")
+	_, _, storedPort, _, err := f.db.GetOAuthClientCredentials(f.key)
+	require.NoError(t, err)
+	assert.NotEqual(t, port, storedPort, "the new registration records the port it was made for")
+}

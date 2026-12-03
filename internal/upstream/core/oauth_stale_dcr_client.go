@@ -186,24 +186,33 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 		return authURL, nil
 	}
 
-	probe := oauth.ProbeAuthorizationClient(ctx, c.authorizeProbeClient(), authURL)
-	if !probe.ClientRejected {
-		if probe.Err != nil {
-			c.logger.Debug("Authorization endpoint probe failed - proceeding with the persisted DCR client_id",
-				zap.String("server", c.config.Name),
-				logSafeErrorField(probe.Err))
+	serverKey := oauth.GenerateServerKey(c.config.Name, c.config.URL)
+	var rejection string
+	registered, sent := c.registeredRedirectURI(serverKey, persistedClientID), authURLParam(authURL, "redirect_uri")
+	if registered != "" && sent != "" && registered != sent {
+		// The registration was kept through a callback port change so its
+		// refresh token stayed usable; this sign-in sends another
+		// redirect_uri, which a strict provider rejects (Spec 022).
+		rejection = fmt.Sprintf("registered for redirect_uri %s, this sign-in uses %s", registered, sent)
+	} else {
+		probe := oauth.ProbeAuthorizationClient(ctx, c.authorizeProbeClient(), authURL)
+		if !probe.ClientRejected {
+			if probe.Err != nil {
+				c.logger.Debug("Authorization endpoint probe failed - proceeding with the persisted DCR client_id",
+					zap.String("server", c.config.Name),
+					logSafeErrorField(probe.Err))
+			}
+			return authURL, nil
 		}
-		return authURL, nil
+		rejection = oauth.ScrubUpstreamText(probe.Summary())
 	}
-	rejection := oauth.ScrubUpstreamText(probe.Summary())
 
-	c.logger.Warn("⚠️ Authorization server rejected the persisted DCR client_id - clearing it and re-registering once",
+	c.logger.Warn("⚠️ Persisted DCR client_id cannot be used for this sign-in - clearing it and re-registering once",
 		zap.String("server", c.config.Name),
 		zap.String("correlation_id", correlationID),
 		zap.String("old_client_id", persistedClientID),
-		zap.String("authorize_response", rejection))
+		zap.String("reason", rejection))
 
-	serverKey := oauth.GenerateServerKey(c.config.Name, c.config.URL)
 	if c.storage != nil {
 		oauth.BeforeClearHook(c.config.Name, c.CredentialBinding(), "dcr_client")
 		cleared, clearErr := c.storage.ClearOAuthClientIfBoundAndClientID(serverKey, c.config.Name, c.CredentialBinding(), persistedClientID)
@@ -360,9 +369,26 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 // authURLClientID returns the client_id query parameter of an authorization
 // URL ("" when absent or unparsable).
 func authURLClientID(authURL string) string {
+	return authURLParam(authURL, "client_id")
+}
+
+func authURLParam(authURL, name string) string {
 	u, err := url.Parse(authURL)
 	if err != nil {
 		return ""
 	}
-	return u.Query().Get("client_id")
+	return u.Query().Get(name)
+}
+
+// registeredRedirectURI is the redirect_uri the stored registration of
+// clientID was created for, or "" when storage holds another client or none.
+func (c *Client) registeredRedirectURI(serverKey, clientID string) string {
+	if c.storage == nil {
+		return ""
+	}
+	storedID, _, _, redirectURI, _, err := c.storage.GetOAuthClientCredentialsBound(serverKey, c.CredentialBinding())
+	if err != nil || storedID != clientID {
+		return ""
+	}
+	return redirectURI
 }
