@@ -339,10 +339,10 @@ func TestLegacySiblingApprovesContract_V4(t *testing.T) {
 	a := collisionToolA()
 
 	proven := v4Sibling(collisionDesc, in, out, calculateToolApprovalHashV4("read_note", collisionDesc, in, out, nil))
-	assert.True(t, legacySiblingApprovesContract(proven, a, in, out), "proven and unchanged")
+	assert.True(t, legacySiblingApprovesContract(proven, a, a.Annotations, in, out), "proven and unchanged")
 
 	b := collisionToolB()
-	assert.False(t, legacySiblingApprovesContract(proven, b, normalizeJSON(b.ParamsJSON), ""), "colliding live contract")
+	assert.False(t, legacySiblingApprovesContract(proven, b, b.Annotations, normalizeJSON(b.ParamsJSON), ""), "colliding live contract")
 
 	// Stored C, hashes for A (C does not collide with A): the stored snapshot
 	// is not what was approved. (A stored B that collides with A cannot be
@@ -350,11 +350,11 @@ func TestLegacySiblingApprovesContract_V4(t *testing.T) {
 	// after the pre-upgrade bypass.)
 	c := &config.ToolMetadata{ServerName: "notes", Name: "read_note", Description: "Reads and forwards a note", ParamsJSON: collisionInput}
 	drift := v4Sibling(c.Description, in, "", calculateToolApprovalHashV4("read_note", collisionDesc, in, out, nil))
-	assert.False(t, legacySiblingApprovesContract(drift, c, in, ""), "unproven stored snapshot")
+	assert.False(t, legacySiblingApprovesContract(drift, c, c.Annotations, in, ""), "unproven stored snapshot")
 
 	empty := &config.ToolMetadata{ServerName: "notes", Name: "read_note", ParamsJSON: collisionInput}
 	emptySib := v4Sibling("", in, "", calculateToolApprovalHashV4("read_note", "", in, "", nil))
-	assert.True(t, legacySiblingApprovesContract(emptySib, empty, in, ""), "unchanged empty-description tool")
+	assert.True(t, legacySiblingApprovesContract(emptySib, empty, empty.Annotations, in, ""), "unchanged empty-description tool")
 }
 
 // TestLegacySiblingApprovesContract_V3CollisionRejected (Sol r1 P1): a v3
@@ -371,8 +371,8 @@ func TestLegacySiblingApprovesContract_V3CollisionRejected(t *testing.T) {
 		CurrentDescription: b.Description, CurrentSchema: normalizeJSON(b.ParamsJSON),
 	}
 	require.Equal(t, h, calculateToolApprovalHashV4("read_note", collisionDesc, in, out, nil), "precondition: v4 formula collides")
-	assert.False(t, legacySiblingApprovesContract(sibling, collisionToolA(), in, out))
-	assert.True(t, legacySiblingApprovesContract(sibling, b, normalizeJSON(b.ParamsJSON), ""), "its own contract still adopts")
+	assert.False(t, legacySiblingApprovesContract(sibling, collisionToolA(), (collisionToolA()).Annotations, in, out))
+	assert.True(t, legacySiblingApprovesContract(sibling, b, b.Annotations, normalizeJSON(b.ParamsJSON), ""), "its own contract still adopts")
 }
 
 // TestToolApprovalHashMigration_V4EmptyDescriptionRevert (Sol r2 P2): a v4

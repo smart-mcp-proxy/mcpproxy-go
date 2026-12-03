@@ -76,6 +76,7 @@ func TestHandleRenameServer(t *testing.T) {
 		{"name taken", `{"new_name":"beta"}`, &internalRuntime.ServerExistsError{Name: "beta"}, http.StatusConflict},
 		{"referenced", `{"new_name":"beta"}`, &internalRuntime.ServerRenameConflictError{Message: "profile lists beta"}, http.StatusConflict},
 		{"records taken", `{"new_name":"beta"}`, fmt.Errorf("rename: %w", storage.ErrRenameTargetReferenced), http.StatusConflict},
+		{"scan running", `{"new_name":"beta"}`, fmt.Errorf("rename: %w", storage.ErrRenameScanInProgress), http.StatusConflict},
 		{"invalid name", `{"new_name":"a:b"}`, &internalRuntime.ValidationError{Field: "new_name", Message: "bad"}, http.StatusBadRequest},
 		{"other", `{"new_name":"beta"}`, fmt.Errorf("disk full"), http.StatusInternalServerError},
 	} {

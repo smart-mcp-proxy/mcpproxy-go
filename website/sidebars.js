@@ -69,6 +69,7 @@ const sidebars = {
         'cli/catalog-commands',
         'cli/credential-commands',
         'cli/status-command',
+        'cli/stdio-command',
         'cli/db-commands',
         'cli-client-mode',
         'cli-output-formatting',

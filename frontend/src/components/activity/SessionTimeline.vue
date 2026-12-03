@@ -319,12 +319,13 @@
                         </div>
                       </dl>
                       <p v-if="detailMessage(row)" class="text-sm break-words mb-2" :data-test="`timeline-detail-message-${row.index}`">{{ detailMessage(row) }}</p>
+                      <!-- The error the built-in call answered the agent with, when it differs. -->
+                      <p v-if="variantError(row)" class="text-sm break-words mb-2" :data-test="`timeline-variant-error-${row.index}`">
+                        <span class="text-base-content/70">{{ (bodyState(row)?.callTool ?? row.call_tool)?.tool_name }} answered:</span> {{ variantError(row) }}
+                      </p>
 
                       <div :data-test="`timeline-bodies-${row.index}`">
-                        <p v-if="row.bodies_removed || bodyState(row)?.removed" class="text-sm text-base-content/70">
-                          The arguments and the response of this row were removed by retention to keep the row itself.
-                        </p>
-                        <p v-else-if="row.kind === 'upstream_event'" class="text-sm text-base-content/70">
+                        <p v-if="row.kind === 'upstream_event'" class="text-sm text-base-content/70">
                           An upstream event has no arguments or response.
                         </p>
                         <p v-else-if="bodyState(row)?.loading" class="text-sm text-base-content/70">
@@ -334,7 +335,18 @@
                           {{ bodyState(row)?.error }}
                           <button type="button" class="btn btn-xs btn-ghost max-sm:min-h-11" @click="loadBodies(row)">Retry</button>
                         </div>
+                        <!-- Retention removed the bodies, and no built-in call folded
+                             into the row has any of its own (a row with one is read
+                             first, then told apart below). -->
+                        <p v-else-if="(row.bodies_removed && !row.call_tool) || (bodyState(row)?.removed && !hasBody(bodyState(row)?.callTool))" class="text-sm text-base-content/70">
+                          The arguments and the response of this row were removed by retention to keep the row itself.
+                        </p>
                         <template v-else-if="bodyState(row)?.record">
+                          <!-- Retention removed this row's bodies; the built-in call
+                               folded into it still has its own. -->
+                          <p v-if="row.bodies_removed || bodyState(row)?.removed" class="text-sm text-base-content/70 mb-2">
+                            Retention removed this row's own arguments and response; these are the ones {{ bodyState(row)?.callTool?.tool_name }} recorded.
+                          </p>
                           <div class="text-xs font-semibold mb-1">Arguments</div>
                           <pre v-if="hasArguments(row)" class="bg-base-200 rounded p-2 text-xs overflow-auto max-h-64 whitespace-pre-wrap break-all">{{ argumentsText(row) }}</pre>
                           <p v-else class="text-sm text-base-content/70">No arguments recorded.</p>
@@ -344,6 +356,17 @@
                           </div>
                           <pre v-if="bodyState(row)?.record?.response" class="bg-base-200 rounded p-2 text-xs overflow-auto max-h-64 whitespace-pre-wrap break-all">{{ bodyState(row)?.record?.response }}</pre>
                           <p v-else class="text-sm text-base-content/70">No response recorded.</p>
+                          <p v-if="bodyState(row)?.callToolRemoved" class="text-sm text-base-content/70 mt-2" :data-test="`timeline-variant-removed-${row.index}`">
+                            The arguments and the response {{ bodyState(row)?.callTool?.tool_name }} recorded were removed by retention.
+                          </p>
+                          <!-- The call_tool_* row folded into this call can hold more:
+                               the upstream result before the reply was shortened. -->
+                          <template v-if="variantResponse(row)">
+                            <div class="text-xs font-semibold mt-2 mb-1" :data-test="`timeline-variant-response-${row.index}`">
+                              Response recorded by {{ bodyState(row)?.callTool?.tool_name }}
+                            </div>
+                            <pre class="bg-base-200 rounded p-2 text-xs overflow-auto max-h-64 whitespace-pre-wrap break-all">{{ variantResponse(row) }}</pre>
+                          </template>
                         </template>
                       </div>
                     </td>
@@ -414,13 +437,17 @@ import {
   TIMELINE_CONTEXT_STEP,
   OWNERLESS_NOTE,
   WORK_SESSION_CONNECTIONS_COUNTED,
+  callToolCarrier,
+  callToolResponseAdds,
   failureNavigation,
   formatSessionDuration,
+  isCallToolMirror,
   isRecoveryEvent,
   normalizeTimelineAt,
   sessionCallsPatch,
   sessionTokenName,
   softBreakSegments,
+  timelineCallName,
   timelineCliCommand,
   upstreamEventLabel,
 } from '@/utils/workSessions'
@@ -790,21 +817,23 @@ function rowClass(row: WorkSessionTimelineRow): string[] {
   return classes.filter(Boolean)
 }
 
+/**
+ * A call is named server:tool. A built-in (retrieve_tools, code_execution...)
+ * is MCPProxy's own and keeps its name; a call_tool_* row, which the door no
+ * longer serves, would be named by the tool it called.
+ */
 function toolLabel(row: WorkSessionTimelineRow): string {
-  const a = row.activity
-  if (!a) return ''
-  // A built-in tool (call_tool_read, retrieve_tools...) is MCPProxy's own: the
-  // server on its row is the one it was asked about, not where it ran.
-  if (row.kind === 'internal_call' && a.tool_name) return a.tool_name
-  if (a.server_name && a.tool_name) return `${a.server_name}:${a.tool_name}`
-  return a.tool_name || a.server_name || ''
+  return timelineCallName(row.kind, row.activity)
 }
 
 /** A word for the rows that are not a plain tool call. */
 function kindLabel(row: WorkSessionTimelineRow): string {
   switch (row.kind) {
     case 'call': return ''
-    case 'internal_call': return row.activity?.server_name ? `built-in tool · ${row.activity.server_name}` : 'built-in tool'
+    case 'internal_call':
+      // A call_tool_* row named by the tool it called reads like that call.
+      if (isCallToolMirror(row.activity) && toolLabel(row).includes(':')) return ''
+      return row.activity?.server_name ? `built-in tool · ${row.activity.server_name}` : 'built-in tool'
     case 'policy_decision': return 'policy decision'
     case 'prompt': return 'prompt'
     default: return row.activity ? formatType(row.activity.type) : ''
@@ -892,6 +921,13 @@ function detailMessage(row: WorkSessionTimelineRow): string {
   return row.activity?.error_message || decisionReason(row)
 }
 
+/** The error the folded call_tool_* row recorded, when it is not the call row's. */
+function variantError(row: WorkSessionTimelineRow): string {
+  const ct = bodyState(row)?.callTool ?? row.call_tool
+  const err = ct?.error_message
+  return err && err !== row.activity?.error_message ? err : ''
+}
+
 function detailFacts(row: WorkSessionTimelineRow): { label: string; value: string }[] {
   const a = row.activity
   if (!a) return []
@@ -907,6 +943,14 @@ function detailFacts(row: WorkSessionTimelineRow): { label: string; value: strin
   if (row.kind !== 'upstream_event' && eventCode(row)) out.push({ label: 'Error code', value: eventCode(row) })
   // The Duration column folds away below sm; the details always have it.
   if (durationText(row)) out.push({ label: 'Duration', value: durationText(row) })
+  // The call_tool_* variant that carried the call, and how long that call
+  // took end to end (the time the agent waited), next to the upstream time.
+  // The body read may bring a call_tool_* row the page did not have yet.
+  const carrier = callToolCarrier(a, bodyState(row)?.callTool ?? row.call_tool)
+  if (carrier) {
+    out.push({ label: 'Called through', value: carrier.variant })
+    if (carrier.endToEndMs !== undefined) out.push({ label: 'End to end', value: formatDuration(carrier.endToEndMs) })
+  }
   if (a.fault_domain) out.push({ label: 'Fault', value: a.fault_domain })
   if (a.upstream_http_status) out.push({ label: 'Upstream HTTP status', value: String(a.upstream_http_status) })
   if (a.block_reason) out.push({ label: 'Block reason', value: a.block_reason })
@@ -926,7 +970,7 @@ function detailFacts(row: WorkSessionTimelineRow): { label: string; value: strin
 
 // ---- bodies, on request ----------------------------------------------------
 
-interface BodyState { loading: boolean; error?: string; record?: ActivityRecord; removed?: boolean }
+interface BodyState { loading: boolean; error?: string; record?: ActivityRecord; callTool?: ActivityRecord; removed?: boolean; callToolRemoved?: boolean }
 const expanded = reactive(new Set<string>())
 const bodies = reactive(new Map<string, BodyState>())
 /** Raised by Refresh: a body answer asked for before it is dropped. */
@@ -938,7 +982,8 @@ const bodyState = (row: WorkSessionTimelineRow): BodyState | undefined => bodies
 /** True once the bodies of any row were shown: the CLI needs --include-bodies for the same view. */
 const hasBody = (record?: ActivityRecord): boolean =>
   !!record && ((!!record.arguments && Object.keys(record.arguments).length > 0) || !!record.response)
-const bodiesShown = computed(() => (page.value?.rows ?? []).some(row => isExpanded(row) && !row.bodies_removed && hasBody(bodyState(row)?.record)))
+const bodiesShown = computed(() => (page.value?.rows ?? []).some(row =>
+  isExpanded(row) && ((!row.bodies_removed && hasBody(bodyState(row)?.record)) || hasBody(bodyState(row)?.callTool))))
 
 function toggle(row: WorkSessionTimelineRow): void {
   const key = rowKey(row)
@@ -953,7 +998,8 @@ function toggle(row: WorkSessionTimelineRow): void {
 async function loadBodies(row: WorkSessionTimelineRow): Promise<void> {
   const id = row.activity?.id
   // Retention kept the row without its bodies, and an event has none: no request.
-  if (!id || row.bodies_removed || row.kind === 'upstream_event') return
+  // (A call_tool_* row folded into it may still have its own.)
+  if (!id || (row.bodies_removed && !row.call_tool) || row.kind === 'upstream_event') return
   const key = rowKey(row)
   const session = sessionId.value
   const epoch = bodiesEpoch
@@ -963,10 +1009,14 @@ async function loadBodies(row: WorkSessionTimelineRow): Promise<void> {
     const response = await api.getWorkSessionTimeline(session, { at: `row:${id}`, before: 0, after: 0, include_bodies: true })
     if (!current()) return
     const fresh = response?.rows?.find(r => r.activity?.id === id)
-    if (!fresh?.activity) bodies.set(key, { loading: false, error: 'This row is no longer in this timeline.' })
+    // A call_tool_* row shown on its own when the page was read may since have
+    // been folded into its call's row (pairing at start).
+    const folded = !fresh && response?.rows?.some(r => r.call_tool?.id === id)
+    if (folded) bodies.set(key, { loading: false, error: 'This row is now part of its call\'s row. Refresh to see it.' })
+    else if (!fresh?.activity) bodies.set(key, { loading: false, error: 'This row is no longer in this timeline.' })
     // Retention may have removed the bodies since the page was read.
-    else if (fresh.bodies_removed) bodies.set(key, { loading: false, removed: true })
-    else bodies.set(key, { loading: false, record: fresh.activity })
+    else if (fresh.bodies_removed && !hasBody(fresh.call_tool)) bodies.set(key, { loading: false, removed: true })
+    else bodies.set(key, { loading: false, record: fresh.activity, callTool: fresh.call_tool, removed: fresh.bodies_removed, callToolRemoved: fresh.call_tool_bodies_removed })
   } catch (err) {
     if (!current()) return
     bodies.set(key, {
@@ -978,12 +1028,25 @@ async function loadBodies(row: WorkSessionTimelineRow): Promise<void> {
   }
 }
 
-const hasArguments = (row: WorkSessionTimelineRow): boolean => {
-  const args = bodyState(row)?.record?.arguments
-  return !!args && Object.keys(args).length > 0
+/** The response the folded call_tool_* row recorded, when it differs from the call's. */
+const variantResponse = (row: WorkSessionTimelineRow): string => {
+  const state = bodyState(row)
+  const response = state?.callTool?.response
+  return response && callToolResponseAdds(response, state?.record?.response) ? response : ''
 }
-const argumentsText = (row: WorkSessionTimelineRow): string =>
-  JSON.stringify(bodyState(row)?.record?.arguments ?? {}, null, 2)
+
+/**
+ * The arguments of a row: its own, else those the call_tool_* row folded into
+ * it recorded (a call the limiter shed is stored without them).
+ */
+const rowArguments = (row: WorkSessionTimelineRow): Record<string, any> | undefined => {
+  const own = bodyState(row)?.record?.arguments
+  if (own && Object.keys(own).length > 0) return own
+  const folded = bodyState(row)?.callTool?.arguments
+  return folded && Object.keys(folded).length > 0 ? folded : undefined
+}
+const hasArguments = (row: WorkSessionTimelineRow): boolean => rowArguments(row) !== undefined
+const argumentsText = (row: WorkSessionTimelineRow): string => JSON.stringify(rowArguments(row) ?? {}, null, 2)
 
 // ---- the same view from the command line (FR-064) --------------------------
 

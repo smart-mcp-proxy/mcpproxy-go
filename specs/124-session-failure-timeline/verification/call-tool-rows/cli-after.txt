@@ -1,0 +1,17 @@
+Session ws-89ec4d42b2d53809 · client rest · run run-after · active
+Started 2026-12-02 20:40:36Z · last activity 2026-12-02 20:40:56Z · 19s · 8 calls · 5 failures (1 blocked)
+
+After failure 5 of 5 · rows 0-10 of 11
+       #   TIME                      KIND             TARGET           STATUS   DURATION  ID                          DETAIL
+       0   2026-12-02 20:40:36.464Z  SESSION START    -                -        -         -                           -
+       1   2026-12-02 20:40:36.464Z  call             tickets:echo     success  <1ms      01M8W7SPVGQCDTQP9X1D0E6FRX  via call_tool_read 60ms
+FAIL   2   2026-12-02 20:40:36.530Z  call             tickets:echo     error    -         01M8W7SPXRCZWAE1ECJQT4T4SW  proxy_policy: invalid arguments for tickets:echo: at '/text': got number, want str
+BLOCK  3   2026-12-02 20:40:36.569Z  policy_decision  crm:echo         blocked  -         01M8W7SPYS4VXE1N8V3BS265XA  Server is quarantined for security review
+FAIL   4   2026-12-02 20:40:36.600Z  call             search-api:echo  error    -         01M8W7SPZR6R3246ADZZS5MFQ7  network: Server 'search-api' is not connected (state: Error) - use 'upstream_serve
+       5   2026-12-02 20:40:36.669Z  call             reports:echo     success  3ms       01M8W7SQ1XPMM045F73DTARXWQ  via call_tool_read 29ms
+       6   2026-12-02 20:40:36.738Z  UPSTREAM EVENT   reports          error    -         01M8W7SQ425FPK0465NK6H16PP  connection_lost · MCPX_HTTP_CONN_REFUSED · Connection refused by the server at t
+FAIL   7   2026-12-02 20:40:36.773Z  call             reports:echo     error    1ms       01M8W7SQ550G0NDZ6TV3BQCTYA  via call_tool_write 37ms · network: server 'reports' connection failed for tool '
+FAIL   8   2026-12-02 20:40:37.819Z  call             reports:echo     error    -         01M8W7SR5V9MGPHW16ZPRAA7EM  network: Server 'reports' is not connected (state: Error) - use 'upstream_servers'
+       9   2026-12-02 20:40:53.871Z  UPSTREAM EVENT   reports          success  -         01M8W7T7VFDHCY11FS7QRTBRCK  connection_restored · The connection to the upstream server was restored.
+       10  2026-12-02 20:40:56.244Z  call             reports:echo     success  3ms       01M8W7TA5M8SPQP9RZJP6S1R67  via call_tool_read 38ms
+Every failure with its context: mcpproxy activity session ws-89ec4d42b2d53809 --failures

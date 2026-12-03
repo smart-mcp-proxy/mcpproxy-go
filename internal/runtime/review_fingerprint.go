@@ -30,16 +30,37 @@ import (
 // output schema, so (D, I, O) and ("D|I", O, none) share one v4 CurrentHash,
 // but never one fingerprint. Schemas are JSON-normalized, as
 // the rug-pull hash does, so a key-order-only difference is not a change.
-// title, status, disabled, timestamps and scan evidence are not part of it.
+// Since rv3 (Spec 137 FR-012) it also covers the live top-level title and the
+// live annotations.title, each with its validity: only a review-bound
+// approval can approve a title, so the fingerprint must change whenever the
+// title shown could, and the approved titles (which fields are pending is
+// part of what a title confirmation showed). Status, disabled, timestamps and
+// scan evidence are not part of it.
 // The rug-pull hash (calculateToolApprovalHash*) is separate; since hash
 // schema v5 (issue #1606) it is length-prefixed too.
 
 // reviewFingerprintVersion prefixes every fingerprint. A fingerprint of
 // another version never matches, which only makes the client reload. rv1
-// (PR-2 before Sol r2) hashed CurrentHash in place of the definition fields.
-const reviewFingerprintVersion = "rv2"
+// (PR-2 before Sol r2) hashed CurrentHash in place of the definition fields;
+// rv2 had no titles (an rv2 fingerprint is refused as out of date).
+const reviewFingerprintVersion = "rv3"
 
-// reviewFingerprint returns the review fingerprint of rec: "rv2-" followed by
+// fingerprintTitlePart encodes one live title and its validity. An absent
+// title is "\x00absent", which no valid title can be (FR-002 refuses
+// control characters).
+func fingerprintTitlePart(value string, invalid *storage.TitleInvalid) string {
+	if invalid != nil {
+		// The bounded preview is what the reviewer saw; a different invalid
+		// value is a different review.
+		return "\x00invalid:" + invalid.Reason + "\x00" + invalid.Preview
+	}
+	if value == "" {
+		return "\x00absent"
+	}
+	return "valid:" + value
+}
+
+// reviewFingerprint returns the review fingerprint of rec: "rv3-" followed by
 // 64 hex characters. It is non-empty for every record, including one with an
 // empty CurrentHash (a toggle-synthesized record), whose stored definition
 // still determines it (FR-003).
@@ -57,6 +78,13 @@ func reviewFingerprint(rec *storage.ToolApprovalRecord) string {
 		normalizeJSON(rec.CurrentSchema),
 		normalizeJSON(rec.CurrentOutputSchema),
 		reviewHintString(rec.CurrentAnnotations),
+		fingerprintTitlePart(rec.CurrentTitle, rec.CurrentTitleInvalid),
+		fingerprintTitlePart(rec.CurrentAnnotationsTitle, rec.CurrentAnnotationsTitleInvalid),
+		// The approved titles too: which fields are pending is part of what
+		// a title confirmation showed, so any title approval since makes
+		// the confirmation out of date.
+		fingerprintTitlePart(rec.ApprovedTitle, nil),
+		fingerprintTitlePart(rec.ApprovedAnnotationsTitle, nil),
 	} {
 		var n [8]byte
 		binary.BigEndian.PutUint64(n[:], uint64(len(part)))

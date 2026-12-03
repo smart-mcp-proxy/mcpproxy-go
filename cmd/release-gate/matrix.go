@@ -511,10 +511,16 @@ func (m *matrixRun) cellOnce(ctx context.Context, cell string) ([]gatereport.Ste
 	if err := step("call-rest", func() error {
 		nonce := "gate-" + cell + "-rest-" + randomNonce()
 		rid := "gate-rest-" + cell + "-" + randomNonce()
-		text, err := m.client.callToolREST(ctx, serverName+":echo", map[string]any{tools.EchoArg: nonce}, rid)
+		text, returned, err := m.client.callToolRESTCorrelated(ctx, serverName+":echo", map[string]any{tools.EchoArg: nonce}, rid)
 		if err != nil {
 			return err
 		}
+		// FR-011 correlates by the id the server ANSWERED with, which is what
+		// a client following the docs holds; a missing one is a failure.
+		if returned == "" {
+			return fmt.Errorf("REST tools/call response carried no X-Request-Id (sent %s)", rid)
+		}
+		rid = returned
 		if !strings.Contains(text, nonce) {
 			return fmt.Errorf("REST echo response did not round-trip nonce: %s", truncateStr(text, 200))
 		}

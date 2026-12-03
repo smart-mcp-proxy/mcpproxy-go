@@ -183,6 +183,7 @@ func (b *BoltDB) initBuckets() error {
 			WorkSessionsBucket,
 			WorkSessionRowsBucket,
 			UpstreamEventsByServerBucket,
+			WorkSessionMirrorLinksBucket,
 		}
 
 		for _, bucket := range buckets {
@@ -583,6 +584,9 @@ func (b *BoltDB) StampToolApprovalsIdentityKeyed(serverName string, toolNames []
 				continue
 			}
 			record.IdentityKeyed = true
+			// Spec 137 FR-010b: the re-encoded record carries title-free
+			// annotation snapshots (review round 30).
+			record.stripLegacyAnnotationTitles()
 			out, err := record.MarshalBinary()
 			if err != nil {
 				return err

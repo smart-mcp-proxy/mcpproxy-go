@@ -69,6 +69,11 @@ type toolApprovalServerLock struct {
 	mu          sync.Mutex
 	applied     uint64
 	definitions uint64
+	// titleStepRan reports that the title step ran in the current pass
+	// (Spec 137 FR-008): reset when a capture is admitted; an admitted
+	// capture that aborts before its title step drops the server's title
+	// observations.
+	titleStepRan bool
 
 	dirty         bool
 	dirtyAt       uint64

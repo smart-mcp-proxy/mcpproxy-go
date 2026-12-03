@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1345,7 +1346,11 @@ func (r *Runtime) afterCommitFunc(tx *CommitTx, res *CommitResult, snap *configs
 					ch := res.Changes[name]
 					prev, next := baseEntry(tx.base.Config, name), tx.entry(name)
 					quarantineMoved := ch.QuarantineRaised || (prev != nil && next != nil && prev.Quarantined != next.Quarantined)
-					if quarantineMoved || ch.Kind == configsvc.ChangeRemoved || ch.Kind == configsvc.ChangeReplaced {
+					// Spec 137 FR-013: a tool filter change moves pending titles
+					// in or out of the review queue (title_approvable).
+					filterMoved := prev != nil && next != nil &&
+						(!slices.Equal(prev.EnabledTools, next.EnabledTools) || !slices.Equal(prev.DisabledTools, next.DisabledTools))
+					if quarantineMoved || filterMoved || ch.Kind == configsvc.ChangeRemoved || ch.Kind == configsvc.ChangeReplaced {
 						reviewNames = append(reviewNames, name)
 					}
 				}

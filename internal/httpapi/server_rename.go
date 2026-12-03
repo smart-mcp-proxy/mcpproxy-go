@@ -27,7 +27,7 @@ type serverRenamer interface {
 
 // handleRenameServer godoc
 // @Summary Rename an upstream server
-// @Description Renames a server in one config commit. Its tool, prompt and skill approvals, quarantine state, OAuth tokens and DCR client, scan evidence and integrity baseline move to the new name in the same storage transaction, and every reference follows: profile server lists and allow/deny/classify rules, server-edition access grants and the scope of ownerless agent tokens. Tool-call history is purged as for a removal; activity rows keep the name they were recorded under, and a config_change server_renamed row links the two. A running server reconnects under the new name; agents see its tools as <new>:<tool>. 409 when the new name is taken or already referenced, or a wildcard rule matches the two names differently.
+// @Description Renames a server in one config commit. Its tool, prompt and skill approvals, quarantine state, OAuth tokens and DCR client, scan evidence and integrity baseline move to the new name in the same storage transaction, and every reference follows: profile server lists and allow/deny/classify rules, server-edition access grants and the scope of ownerless agent tokens. Tool-call history is purged as for a removal; activity rows keep the name they were recorded under, and a config_change server_renamed row links the two. A running server reconnects under the new name; agents see its tools as <new>:<tool>. 409 when the new name is taken or already referenced, a wildcard rule matches the two names differently, or a security scan of the server is still running.
 // @Tags servers
 // @Accept json
 // @Produce json
@@ -39,7 +39,7 @@ type serverRenamer interface {
 // @Failure 400 {object} contracts.ErrorResponse "new_name missing or invalid"
 // @Failure 403 {object} contracts.ErrorResponse "Forbidden (agent tokens cannot mutate servers)"
 // @Failure 404 {object} contracts.ErrorResponse "Server not found"
-// @Failure 409 {object} contracts.ErrorResponse "The new name is taken or already referenced"
+// @Failure 409 {object} contracts.ErrorResponse "The new name is taken or already referenced, or a scan of the server is running"
 // @Failure 500 {object} contracts.ErrorResponse "Internal server error"
 // @Router /api/v1/servers/{id}/rename [post]
 func (s *Server) handleRenameServer(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +76,7 @@ func renameErrorStatus(err error) int {
 	switch {
 	case errors.Is(err, runtime.ErrServerNotFound):
 		return http.StatusNotFound
-	case errors.As(err, &exists), errors.As(err, &conflict), errors.Is(err, storage.ErrRenameTargetReferenced):
+	case errors.As(err, &exists), errors.As(err, &conflict), errors.Is(err, storage.ErrRenameTargetReferenced), errors.Is(err, storage.ErrRenameScanInProgress):
 		return http.StatusConflict
 	case errors.As(err, &validation):
 		return http.StatusBadRequest
