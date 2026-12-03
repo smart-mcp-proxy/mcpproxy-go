@@ -347,8 +347,10 @@ call (Spec 124 D2), and a REST call's row also stores the `X-Request-Id` as
 `transport_request_id`, which `GET /api/v1/activity?request_id=` matches. So a
 REST call must be found by the `X-Request-Id` its response returned, every row
 that lookup returns must carry that id, and a miss fails the invariant. The gate
-also sends a probe header on MCP calls, but the `/mcp` chain does not record it
-(no `transport_request_id`): the check
-locates it by a unique argument **nonce** and proves the **core-recorded**
-request id resolves through `?request_id=`. The report records that as a
+also sends a probe header on MCP calls, but the `/mcp` chain does not record it:
+an MCP row must have an empty `transport_request_id`, and one that carries it
+fails the invariant. The check locates it by a unique argument **nonce** and
+proves the **core-recorded** request id resolves through `?request_id=` (the
+lookup must return the same activity record that was found by nonce, not only a
+companion row sharing the id). The report records that as a
 `limitation` in the fragment `details` rather than hiding it.

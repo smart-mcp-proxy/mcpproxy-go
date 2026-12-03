@@ -64,7 +64,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		if !allCarryRequestID(recs, call.HeaderRequestID) {
 			return res, fmt.Errorf("activity invariant failed: ?request_id=%s returned rows that carry neither the id as request_id nor as transport_request_id", call.HeaderRequestID)
 		}
-		if hit := findByNonce(recs, call.Nonce); hit != nil && carriesRequestID(hit, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) {
+		// An MCP row never stores the header (the /mcp chain installs none), so
+		// one that carries a transport_request_id is not a hit.
+		if hit := findByNonce(recs, call.Nonce); hit != nil && carriesRequestID(hit, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) && (call.Via == "rest" || hit.TransportRequestID == "") {
 			headerHits++
 		}
 	}
@@ -102,6 +104,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: empty request_id", call.Nonce))
 				continue
 			}
+			if call.Via != "rest" && rec.TransportRequestID != "" {
+				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: row carries transport_request_id %s, but /mcp records none", call.Nonce, rec.TransportRequestID))
+				continue
+			}
 			if call.Via == "rest" {
 				if call.HeaderRequestID == "" {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: no X-Request-Id recorded", call.Nonce))
@@ -125,7 +131,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			if err != nil {
 				return nil, err
 			}
-			if !anyCarriesAttemptID(byID, rec.RequestID) || !allCarryRequestID(byID, rec.RequestID) {
+			// The answer must hold the very record found by nonce, not only a
+			// companion row (e.g. a policy_decision) sharing its request_id.
+			if !anyCarriesAttemptID(byID, rec.RequestID) || !allCarryRequestID(byID, rec.RequestID) || !containsRecordID(byID, rec.ID) {
 				res.Unresolvable = append(res.Unresolvable, rec.RequestID)
 				continue
 			}
@@ -193,6 +201,16 @@ func carriesRequestID(rec *activityRecord, id string) bool {
 func anyCarriesAttemptID(recs []activityRecord, id string) bool {
 	for i := range recs {
 		if recs[i].RequestID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// containsRecordID reports whether recs holds the activity record with id.
+func containsRecordID(recs []activityRecord, id string) bool {
+	for i := range recs {
+		if recs[i].ID == id {
 			return true
 		}
 	}

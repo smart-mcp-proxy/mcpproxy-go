@@ -201,7 +201,11 @@ func (h *UserActivityHandlers) getUserActivity(w http.ResponseWriter, r *http.Re
 	case h.activityProjector != nil:
 		projected := make([]contracts.ActivityRecord, 0, len(records))
 		for _, record := range records {
-			projected = append(projected, h.activityProjector(record))
+			// Blanked here as well, not only by the built-in projector: an
+			// embedder's projector may copy the field.
+			p := h.activityProjector(record)
+			p.TransportRequestID = ""
+			projected = append(projected, p)
 		}
 		items = projected
 	case records == nil:

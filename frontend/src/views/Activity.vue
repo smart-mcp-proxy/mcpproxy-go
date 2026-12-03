@@ -3030,10 +3030,16 @@ const viewParentCall = async (child: ActivityRecord) => {
   filterParentId.value = ''
   currentPage.value = 1
 
-  let parent = activities.value.find(a => a.request_id === parentId)
+  // The parent is the code_execution row whose own request_id is the child's
+  // parent_id: other rows can carry the same id (a REST preflight stores its
+  // caller's X-Request-Id as its request_id), so type and tool are checked too.
+  const isParent = (a: ActivityRecord) =>
+    a.request_id === parentId && a.type === 'internal_tool_call' && a.tool_name === 'code_execution'
+
+  let parent = activities.value.find(isParent)
   if (hadParentFilter || !parent) {
     await loadActivities()
-    parent = activities.value.find(a => a.request_id === parentId)
+    parent = activities.value.find(isParent)
   }
 
   // Spec 107 FR-041 / cross-review round 2, chunk 4 P2: GET /api/v1/activity
@@ -3045,14 +3051,24 @@ const viewParentCall = async (child: ActivityRecord) => {
   // back to for a tenant: skip straight to the "not found" toast below.
   if (!parent && authStore.principalKind !== 'tenant') {
     // request_id also matches a REST row's transport_request_id (the
-    // caller's X-Request-Id), so take the row whose own request_id is the
-    // parent's, not merely the first match. Only a caller that sent this
-    // attempt id as its own X-Request-Id on more than a page of requests
-    // could push the parent off it.
-    const response = await api.getActivities({ request_id: parentId, limit: 100 })
-    const fetched = response.success
-      ? response.data?.activities?.find(a => a.request_id === parentId)
-      : undefined
+    // caller's X-Request-Id), so take the row that is the parent, not merely
+    // the first match, and page on while newer runs that sent this attempt id
+    // as their X-Request-Id fill a page (bounded).
+    const pageSize = 100
+    let fetched: ActivityRecord | undefined
+    for (let offset = 0, page = 0; !fetched && page < 20; offset += pageSize, page++) {
+      const response = await api.getActivities({
+        request_id: parentId,
+        type: 'internal_tool_call',
+        tool: 'code_execution',
+        limit: pageSize,
+        offset,
+      })
+      if (!response.success) break
+      const found = response.data?.activities ?? []
+      fetched = found.find(isParent)
+      if (found.length < pageSize || offset + pageSize >= (response.data?.total ?? 0)) break
+    }
     if (fetched) {
       parent = fetched
       // Splice it in so the row the drawer describes is also in the table.

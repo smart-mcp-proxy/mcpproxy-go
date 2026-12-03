@@ -27,7 +27,7 @@ These flags are available for all commands:
 
 ## Execution Modes
 
-CLI commands like `tools list`, `call tool-read`, `code exec`, and `auth login` support two execution modes:
+CLI commands like `tools list`, `code exec`, and `auth login` support two execution modes. `call tool-read`, `call tool-write` and `call tool-destructive` need daemon mode: without a running `mcpproxy serve` they have no connected upstream servers to dispatch to.
 
 ### Daemon Mode (Default)
 
@@ -46,7 +46,8 @@ mcpproxy serve &
 # These commands use daemon mode automatically
 mcpproxy tools list --server=github-server    # Fast - uses daemon
 mcpproxy auth login --server=oauth-server     # OAuth tokens shared with daemon
-mcpproxy call tool-read --tool-name=github:search --json_args='{}'  # Uses daemon's connection pool
+mcpproxy call tool-read --tool-name=github-server:search_repositories \
+  --json_args='{"query":"mcpproxy"}'          # Uses daemon's connection pool (tool and args from `tools list`)
 ```
 
 ### Standalone Mode (Direct Connection)
@@ -419,7 +420,7 @@ The legacy `mcpproxy call tool` command has been removed: an invocation that sup
 
 ### Intent-Based Tool Variants
 
-For granular permission control, use intent-based tool variants:
+For granular permission control, use intent-based tool variants. They run through a running `mcpproxy serve` (see [Execution Modes](#execution-modes)):
 
 ```bash
 # Read-only operations (safe, no side effects)

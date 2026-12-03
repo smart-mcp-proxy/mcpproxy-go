@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -256,6 +257,35 @@ func TestUserActivity_RawFallbackOmitsTransportRequestID(t *testing.T) {
 		TransportRequestID: "agent-token-private-label",
 	}}
 	handlers, _ := activityTestSetup(t, records, nil)
+	router := activityTestRouter(handlers, defaultAuthContext())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/user/activity", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.NotContains(t, w.Body.String(), "agent-token-private-label")
+	assert.Contains(t, w.Body.String(), "attempt-1")
+}
+
+// An installed projector that copies transport_request_id (an embedder's own
+// converter) must not expose it: the handler blanks the field after
+// projection, not only when relying on the built-in projector.
+func TestUserActivity_ProjectorCopyOmitsTransportRequestID(t *testing.T) {
+	records := []*storage.ActivityRecord{{
+		ID:                 "rec1",
+		Type:               storage.ActivityTypeToolCall,
+		ServerName:         "github",
+		ToolName:           "list_repos",
+		Status:             "success",
+		Timestamp:          time.Now().UTC(),
+		UserID:             testUserID,
+		RequestID:          "attempt-1",
+		TransportRequestID: "agent-token-private-label",
+	}}
+	handlers, _ := activityTestSetup(t, records, nil)
+	handlers.SetActivityProjector(func(r *storage.ActivityRecord) contracts.ActivityRecord {
+		return contracts.ActivityRecord{ID: r.ID, RequestID: r.RequestID, TransportRequestID: r.TransportRequestID}
+	})
 	router := activityTestRouter(handlers, defaultAuthContext())
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/user/activity", nil)

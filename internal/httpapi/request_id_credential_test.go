@@ -225,3 +225,35 @@ func TestRequestIDMiddleware_ShortPresentedKey(t *testing.T) {
 		}
 	}
 }
+
+// The budget covers every credential source and charges each header field,
+// so many empty fields or one huge Authorization value cannot make the
+// pre-authentication scan walk the whole 1 MiB header allowance.
+func TestRequestIDMiddleware_BudgetCoversFieldsAndAuthorization(t *testing.T) {
+	mw := requestIDMiddleware(nil)
+	for name, setup := range map[string]func(*http.Request){
+		"many empty cookie fields": func(r *http.Request) {
+			for i := 0; i < maxPresentedInputBytes/presentedFieldCost+1; i++ {
+				r.Header.Add("Cookie", "")
+			}
+		},
+		"oversized authorization": func(r *http.Request) {
+			r.Header.Set("Authorization", "Bearer "+strings.Repeat("a", maxPresentedInputBytes))
+		},
+		"oversized x-api-key": func(r *http.Request) {
+			r.Header.Set("X-API-Key", strings.Repeat("a", maxPresentedInputBytes))
+		},
+	} {
+		var seen string
+		h := mw(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			seen = reqcontext.GetRequestID(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Header.Set(reqcontext.RequestIDHeader, "my-run-42")
+		setup(req)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if seen == "my-run-42" {
+			t.Errorf("%s: id kept, want a fresh id", name)
+		}
+	}
+}

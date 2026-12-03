@@ -224,11 +224,22 @@ struct ActivityView: View {
             return
         }
         guard let client = apiClient else { return }
-        if let data = try? await client.fetchRaw(path: "/api/v1/activity?request_id=\(requestId)&type=internal_tool_call&tool=code_execution&limit=100"),
-           let wrapper = try? JSONDecoder().decode(APIResponse<ActivityListResponse>.self, from: data),
-           let parent = wrapper.data?.activities.first(where: { $0.requestId == requestId && $0.type == "internal_tool_call" && $0.toolName == "code_execution" }) {
-            activities.insert(parent, at: 0)
-            selectedActivityID = parent.id
+        // Newer REST code_execution runs that sent this id as their
+        // X-Request-Id share the filter, so page past them (bounded).
+        let pageSize = 100
+        let encoded = requestId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? requestId
+        var offset = 0
+        for _ in 0..<20 {
+            guard let data = try? await client.fetchRaw(path: "/api/v1/activity?request_id=\(encoded)&type=internal_tool_call&tool=code_execution&limit=\(pageSize)&offset=\(offset)"),
+                  let page = (try? JSONDecoder().decode(APIResponse<ActivityListResponse>.self, from: data))?.data
+            else { return }
+            if let parent = page.activities.first(where: { $0.requestId == requestId && $0.type == "internal_tool_call" && $0.toolName == "code_execution" }) {
+                activities.insert(parent, at: 0)
+                selectedActivityID = parent.id
+                return
+            }
+            offset += page.activities.count
+            if page.activities.count < pageSize || offset >= page.total { return }
         }
     }
 

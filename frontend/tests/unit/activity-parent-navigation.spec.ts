@@ -95,7 +95,33 @@ const HEADER_COLLIDER = {
   duration_ms: 20,
 }
 
-const state = vi.hoisted(() => ({ withOrphan: false }))
+// A newer row whose OWN request_id is the parent's attempt id (a REST preflight
+// stores its caller's X-Request-Id there), and a page and a half of newer REST
+// code_execution runs that sent the parent's attempt id as their X-Request-Id:
+// the lookup must check type and tool, and page past them.
+const OWN_ID_COLLIDER = {
+  id: 'act-own-id-collider',
+  type: 'tool_call',
+  status: 'success',
+  timestamp: '2026-08-21T10:00:05Z',
+  server_name: 'jira',
+  tool_name: 'preflight_probe',
+  request_id: 'req-offpage-parent',
+  duration_ms: 10,
+}
+const RUN_COLLIDERS = Array.from({ length: 150 }, (_, i) => ({
+  id: `act-run-collider-${i}`,
+  type: 'internal_tool_call',
+  status: 'success',
+  timestamp: '2026-08-21T09:30:00Z',
+  tool_name: 'code_execution',
+  request_id: `req-run-collider-${i}`,
+  transport_request_id: 'req-offpage-parent',
+  duration_ms: 5,
+  metadata: { internal_tool_name: 'code_execution' },
+}))
+
+const state = vi.hoisted(() => ({ withOrphan: false, withColliders: false }))
 
 vi.mock('@/services/api', () => {
   const ok = (data: unknown) => Promise.resolve({ success: true, data })
@@ -103,11 +129,14 @@ vi.mock('@/services/api', () => {
     default: {
       // The mock behaves like the contract: parent_id narrows to sub-calls,
       // request_id resolves one record by correlation id.
-      getActivities: vi.fn((params?: { parent_id?: string; request_id?: string; limit?: number }) => {
+      getActivities: vi.fn((params?: {
+        parent_id?: string; request_id?: string; limit?: number; offset?: number; type?: string; tool?: string
+      }) => {
         const listed: Array<Record<string, unknown>> = [PARENT, CHILD_A, CHILD_B, UNRELATED]
         if (state.withOrphan) listed.push(ORPHAN_CHILD)
-        // Newest first, as the server orders them: the collider precedes the parent.
-        const stored = state.withOrphan ? [HEADER_COLLIDER, ...listed, OFFPAGE_PARENT] : listed
+        // Newest first, as the server orders them: the colliders precede the parent.
+        const colliders = state.withColliders ? [OWN_ID_COLLIDER, ...RUN_COLLIDERS] : []
+        const stored = state.withOrphan ? [HEADER_COLLIDER, ...colliders, ...listed, OFFPAGE_PARENT] : listed
         let activities = listed
         if (params?.parent_id) {
           activities = stored.filter(a => a.parent_id === params.parent_id)
@@ -116,9 +145,15 @@ vi.mock('@/services/api', () => {
             a => a.request_id === params.request_id || a.transport_request_id === params.request_id
           )
         }
+        if (params?.type) {
+          const types = params.type.split(',')
+          activities = activities.filter(a => types.includes(a.type as string))
+        }
+        if (params?.tool) activities = activities.filter(a => a.tool_name === params.tool)
         const total = activities.length
-        if (params?.limit) activities = activities.slice(0, params.limit)
-        return ok({ activities, total, limit: params?.limit ?? 200, offset: 0 })
+        const offset = params?.offset ?? 0
+        if (params?.limit) activities = activities.slice(offset, offset + params.limit)
+        return ok({ activities, total, limit: params?.limit ?? 200, offset })
       }),
       getActivitySummary: vi.fn(() =>
         ok({
@@ -255,5 +290,26 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     const drawer = wrapper.find('.drawer-side')
     expect(drawer.text()).toContain('code_execution')
     expect(drawer.text()).not.toContain('list_channels')
+  })
+
+  it('finds an off-page parent past newer rows sharing its id, checking type and tool', async () => {
+    state.withOrphan = true
+    state.withColliders = true
+    const { wrapper, api } = await mountActivity()
+
+    const childRow = rows(wrapper).find(r => r.text().includes('get_issue'))!
+    await childRow.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="activity-view-parent"]').trigger('click')
+    await flushPromises()
+
+    expect(api.getActivities).toHaveBeenCalledWith(
+      expect.objectContaining({ request_id: 'req-offpage-parent', type: 'internal_tool_call', tool: 'code_execution', offset: 100 })
+    )
+    const drawer = wrapper.find('.drawer-side')
+    expect(drawer.text()).toContain('code_execution')
+    expect(drawer.text()).not.toContain('preflight_probe')
+    expect(drawer.text()).not.toContain('req-run-collider')
+    state.withColliders = false
   })
 })

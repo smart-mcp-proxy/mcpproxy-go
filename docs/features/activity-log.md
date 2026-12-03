@@ -176,11 +176,12 @@ directly) as a first-class `tool_call` record with its own `request_id` and a `p
 equal to the parent `code_execution` record's `request_id` (a sub-call refused
 at admission, by a queue shed or a per-token rate limit, is recorded without
 `parent_id`; `source` is
-`internal`; a sub-call the proxy refuses to send, or to retry after a first
-attempt reached the upstream (the connection changed, or a review was not
-recorded), is recorded with status `blocked` (one whose upstream response output
-sanitisation blocks is a linked `error` row next to a separate `blocked` policy
-decision); when
+`internal`; a sub-call a policy recheck refuses to send, or to retry after a
+first attempt reached the upstream (the connection changed, or a review was not
+recorded), is recorded with status `blocked` (a write the proxy declines to
+retry after restoring an expired upstream session is an `error` row, and one
+whose upstream response output sanitisation blocks is a linked `error` row next
+to a separate `blocked` policy decision); when
 the refusal comes from the caller's profile it also carries `block_reason`:
 `profile_tier`, `profile_rule` or `profile_unannotated`; a sub-call to a
 server outside the caller's profile carries `profile_server_scope`. The
@@ -190,7 +191,11 @@ Filter with `parent_id=<parent request_id>` to list a script's sub-calls, or
 `request_id=<child's parent_id>` to find the parent if its row was stored
 (administrators only: the parent row has no server, so a scoped token's list
 never includes it; the parent row travels through the same event bus, so a
-child's `parent_id` still lists its stored siblings when the parent row was lost) — the Web UI drawer, the
+child's `parent_id` still lists its stored siblings when the parent row was lost;
+`request_id=` also matches a REST row whose `X-Request-Id` reused that id, so
+the Web UI drawer and the macOS Activity window take only an `internal_tool_call`
+row with tool `code_execution` whose own `request_id` is that id, and page past
+other matches) — the Web UI drawer, the
 macOS Activity window, and `mcpproxy activity list --parent-id` all expose the
 same navigation (see the "Drill into a code_execution" workflow in the CLI
 activity commands reference).

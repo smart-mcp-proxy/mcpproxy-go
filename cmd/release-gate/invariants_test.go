@@ -824,3 +824,45 @@ func TestCompleteOAuthFlow_ErrorRedirect_Fails(t *testing.T) {
 		t.Fatalf("error redirect must fail the flow with the IdP error, got %v", err)
 	}
 }
+
+// An MCP row that carries the probe header as transport_request_id is a
+// failure: the /mcp chain records none, so the header must not find the row.
+func TestCheckActivityRequestIDs_MCPRowWithTransportID_Fails(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", TransportRequestID: "hdr-mcp", Arguments: map[string]any{"text": "nonce-M"}},
+		{ID: "2", Type: "tool_call", RequestID: "core-id-2", TransportRequestID: "rest-rid-2", Arguments: map[string]any{"text": "nonce-R"}},
+	}, true)
+	calls := []issuedCall{
+		{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"},
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-2"},
+	}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatalf("expected failure for an MCP row with transport_request_id; mode=%s", res.CorrelationMode)
+	}
+}
+
+// The attempt-id lookup must return the nonce-bearing row itself, not only a
+// companion row (e.g. a policy_decision) sharing the request_id.
+func TestCheckActivityRequestIDs_AttemptLookupReturnsOnlyCompanion_Fails(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+		companion := activityRecord{ID: "2", Type: "policy_decision", RequestID: "core-id-1"}
+		switch r.URL.Query().Get("request_id") {
+		case "":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		case "core-id-1":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{companion}, Total: 1})
+		default:
+			writeEnvelope(w, activityListResponse{})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := newClient(srv.URL, "test-key")
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+		t.Fatal("expected failure when the attempt-id lookup omits the nonce-bearing row")
+	}
+}

@@ -199,18 +199,29 @@ const maxPresentedSecrets = 32
 // middleware parses before authentication; larger inputs get a fresh id.
 const maxPresentedInputBytes = 16 << 10
 
+// presentedFieldCost is what each Authorization, X-API-Key or Cookie header
+// field costs against maxPresentedInputBytes on top of its bytes, so many
+// empty fields exhaust the budget too.
+const presentedFieldCost = 64
+
 // carriesRequestCredential reports whether id contains a credential the same
 // request presents (every Authorization token, X-API-Key and ?apikey= value,
-// and every cookie value of at least minPresentedSecretLen bytes). A
-// query string and Cookie headers over maxPresentedInputBytes, or more than
+// and every cookie value of at least minPresentedSecretLen bytes). A query
+// string plus Authorization, X-API-Key and Cookie fields (each field also
+// charged presentedFieldCost) over maxPresentedInputBytes, or more than
 // maxPresentedSecrets such values, are treated as a match without parsing or
-// scanning further, which bounds the work done before authentication. A server-edition session id
-// is a plain UUID, the shape of an ordinary request id, so only the request
-// itself can tell a label from a live session.
+// scanning further, which bounds the work done before authentication. A
+// server-edition session id is a plain UUID, the shape of an ordinary request
+// id, so only the request itself can tell a label from a live session.
 func carriesRequestCredential(id string, r *http.Request) bool {
 	inputBytes := len(r.URL.RawQuery)
-	for _, c := range r.Header.Values("Cookie") {
-		inputBytes += len(c)
+	for _, name := range []string{"Authorization", "X-API-Key", "Cookie"} {
+		for _, v := range r.Header.Values(name) {
+			inputBytes += len(v) + presentedFieldCost
+			if inputBytes > maxPresentedInputBytes {
+				return true
+			}
+		}
 	}
 	if inputBytes > maxPresentedInputBytes {
 		return true
