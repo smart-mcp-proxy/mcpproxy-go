@@ -3,6 +3,7 @@ package storage_test
 import (
 	"encoding/base64"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,6 +13,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage/purgetest"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/tokenseal"
@@ -178,16 +180,35 @@ func TestRename_RebindsScanEvidenceToNewIncarnation(t *testing.T) {
 	m := newPurgeTestManager(t)
 	seedRows(t, m, 1, "acme")
 	purgetest.Seed(t, m, "acme")
+	// Evidence that must not become approval evidence of the renamed server:
+	// a scan still running (its worker's writes target the old name) and a
+	// finished scan of an earlier incarnation of the name.
+	now := time.Now().UTC()
+	for _, j := range []*scanner.ScanJob{
+		{ID: "running", ServerName: "acme", Status: scanner.ScanJobStatusRunning, StartedAt: now, Incarnation: 1},
+		{ID: "stale", ServerName: "acme", Status: scanner.ScanJobStatusCompleted, StartedAt: now, CompletedAt: now, Incarnation: 7},
+	} {
+		require.NoError(t, m.SaveScanJob(j))
+		require.NoError(t, m.SaveScanReport(&scanner.ScanReport{ID: "report-" + j.ID, JobID: j.ID, ServerName: "acme", ScannedAt: now, Incarnation: j.Incarnation}))
+	}
 
 	_, err := m.ApplyServerCommitWithReport(renameBatch("acme", "acme2"))
 	require.NoError(t, err)
 
 	jobs, err := m.ListScanJobs("acme2")
 	require.NoError(t, err)
-	require.Len(t, jobs, 1)
+	require.Len(t, jobs, 1, "only the finished scan of the current incarnation moves")
 	assert.Equal(t, int64(2), jobs[0].Incarnation, "the job is bound to the new incarnation")
 	reports, err := m.ListScanReports("acme2")
 	require.NoError(t, err)
 	require.Len(t, reports, 1)
+	assert.Equal(t, jobs[0].ID, reports[0].JobID)
 	assert.Equal(t, int64(2), reports[0].Incarnation, "the report is bound to the new incarnation")
+	for _, id := range []string{"running", "stale"} {
+		_, err := m.GetScanJob(id)
+		assert.Error(t, err, "%s is purged with the old name", id)
+	}
+	left, err := m.ListScanReports("acme")
+	require.NoError(t, err)
+	assert.Empty(t, left)
 }

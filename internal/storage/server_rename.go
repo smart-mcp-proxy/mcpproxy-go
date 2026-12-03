@@ -13,6 +13,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/tokenseal"
 )
 
@@ -111,8 +112,16 @@ func renameServerTx(tx *bbolt.Tx, k *tokenseal.Key, oldName, newName string, sc 
 
 	// Scan reports and jobs are keyed by id, not by name: only the record's
 	// server_name moves. Jobs and reports are also re-bound to the new row's
-	// incarnation: the approval flow counts a scan only when its job carries
-	// the server's current incarnation (scanner reportIsForIncarnation).
+	// incarnation, since the approval flow counts a scan only when its job
+	// carries the server's current incarnation (scanner reportIsForIncarnation).
+	// So only finished jobs of the server's current incarnation move, with
+	// their reports and index entries: a running job's worker still writes
+	// under the old name, and a scan of an earlier server under this name
+	// must not become evidence for this one. The rest is purged with the name.
+	scanJobs, err := movableScanJobsTx(tx, oldName)
+	if err != nil {
+		return PurgeReport{}, fmt.Errorf("%s: %w", ScanJobsBucket, err)
+	}
 	rebind := map[string]any{"server_name": newName, "incarnation": stamp.Incarnation}
 	for _, bucket := range []string{ScanReportsBucket, ScanJobsBucket, ScanJobIndexBucket} {
 		fields := rebind
@@ -121,9 +130,18 @@ func renameServerTx(tx *bbolt.Tx, k *tokenseal.Key, oldName, newName string, sc 
 		}
 		n, err := moveKeysTx(tx, bucket, func(key, v []byte) ([]byte, bool) {
 			var r struct {
+				ID         string `json:"id"`
+				JobID      string `json:"job_id"`
 				ServerName string `json:"server_name"`
 			}
-			return key, json.Unmarshal(v, &r) == nil && r.ServerName == oldName
+			if json.Unmarshal(v, &r) != nil || r.ServerName != oldName {
+				return nil, false
+			}
+			job := r.ID
+			if bucket == ScanReportsBucket {
+				job = r.JobID
+			}
+			return key, scanJobs[job]
 		}, fields)
 		if err != nil {
 			return PurgeReport{}, fmt.Errorf("%s: %w", bucket, err)
@@ -346,4 +364,46 @@ func moveKeysTxFunc(b *bbolt.Bucket, rewrite func(v []byte) ([]byte, bool, error
 		}
 	}
 	return len(puts), nil
+}
+
+// movableScanJobsTx returns the ids of name's scan jobs a rename may move:
+// finished (completed, failed or cancelled) and bound to the incarnation of
+// name's stored row, or unbound (0, written before incarnations existed).
+func movableScanJobsTx(tx *bbolt.Tx, name string) (map[string]bool, error) {
+	var inc int64
+	if b := tx.Bucket([]byte(UpstreamsBucket)); b != nil {
+		if data := b.Get([]byte(name)); data != nil {
+			rec := &UpstreamRecord{}
+			if err := rec.UnmarshalBinary(data); err != nil {
+				return nil, err
+			}
+			inc = rec.Incarnation
+		}
+	}
+	out := map[string]bool{}
+	b := tx.Bucket([]byte(ScanJobsBucket))
+	if b == nil {
+		return out, nil
+	}
+	err := b.ForEach(func(_, v []byte) error {
+		var j struct {
+			ID          string `json:"id"`
+			ServerName  string `json:"server_name"`
+			Status      string `json:"status"`
+			Incarnation int64  `json:"incarnation"`
+		}
+		if json.Unmarshal(v, &j) != nil || j.ServerName != name || j.ID == "" {
+			return nil
+		}
+		switch j.Status {
+		case scanner.ScanJobStatusCompleted, scanner.ScanJobStatusFailed, scanner.ScanJobStatusCancelled:
+		default:
+			return nil
+		}
+		if j.Incarnation == 0 || j.Incarnation == inc {
+			out[j.ID] = true
+		}
+		return nil
+	})
+	return out, err
 }
