@@ -222,6 +222,9 @@ type Client struct {
 	// launcherKeptForSignIn marks the launched child as kept running after
 	// a connect that ended waiting for sign-in. Guarded by mu.
 	launcherKeptForSignIn bool
+	// teardownGen counts disconnects, so a connect that released mu can tell
+	// it was disconnected meanwhile. Guarded by mu.
+	teardownGen uint64
 
 	// Notification callback for tools/list_changed
 	onToolsChanged func(serverName string)

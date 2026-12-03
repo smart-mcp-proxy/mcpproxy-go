@@ -65,13 +65,18 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		case <-c.launcherHandle.Done():
 			// Its container may still run: remove it before the relaunch's
 			// port check, without holding c.mu (connecting keeps another
-			// connect out meanwhile).
+			// connect out meanwhile). A disconnect meanwhile found nothing
+			// to stop, so the relaunch must not start what it tore down.
 			child := c.takeLauncherLocked()
+			gen := c.teardownGen
 			c.mu.Unlock()
 			forgetCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			child.forget(forgetCtx, c.logger, c.config.Name)
 			cancel()
 			c.mu.Lock()
+			if c.teardownGen != gen {
+				return errLaunchAbandoned
+			}
 		default:
 			return nil
 		}
@@ -252,6 +257,9 @@ func (c *Client) StartLauncherForSignIn(ctx context.Context) error {
 
 // errQuarantinedLaunch refuses to run the command of a quarantined server.
 var errQuarantinedLaunch = errors.New("the server is quarantined: approve it before mcpproxy runs its command")
+
+// errLaunchAbandoned ends a relaunch the client was disconnected during.
+var errLaunchAbandoned = errors.New("the server was disconnected while its command was being restarted")
 
 type quarantineInspectionKey struct{}
 

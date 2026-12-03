@@ -162,6 +162,7 @@ if [ -f "$FAIL" ]; then
   case " $failverbs " in *" $1 "*) exit 1 ;; esac
 fi
 if [ "$1" = inspect ]; then
+  if [ -p "$RUNCID.blocked" ]; then echo blocked > "$RUNCID.blocked"; read -r x < "$RUNCID.release"; fi
   for a in "$@"; do last="$a"; done
   awk -F'\t' -v id="$last" '$1 == id { p = $2 } END { if (p == "") exit 1; print p }' "$RUNCID.created" 2>/dev/null && exit 0
   printf 'Error: No such object: %%s\n' "$last" >&2
