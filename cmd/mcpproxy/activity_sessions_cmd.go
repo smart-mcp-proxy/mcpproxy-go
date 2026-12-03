@@ -15,6 +15,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cliclient"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
 // Spec 124 PR-2 (plan D8, FR-050..053): the work-session list and the failure
@@ -693,6 +694,12 @@ func timelineTableRow(row *contracts.WorkSessionTimelineRow) []string {
 	} else if act.ServerName != "" {
 		target = act.ServerName
 	}
+	// A call_tool_* row the door keeps (retention removed the tool_call row
+	// it mirrors) is the record of that call: named by the tool it called.
+	if calledTool, _ := act.Metadata["target_tool"].(string); calledTool != "" && act.ServerName != "" &&
+		act.Type == contracts.ActivityType(storage.ActivityTypeInternalToolCall) && strings.HasPrefix(act.ToolName, storage.InternalCallToolPrefix) {
+		target = act.ServerName + ":" + calledTool
+	}
 	duration := "-"
 	if act.DurationMs > 0 || act.DurationUs != nil {
 		duration = formatMeasuredDuration(act.DurationMs, act.DurationUs)
@@ -710,14 +717,111 @@ func timelineTableRow(row *contracts.WorkSessionTimelineRow) []string {
 		// A refusal by MCPProxy itself carries its reason here.
 		detail = append(detail, reason)
 	}
+	detailText := strings.Join(detail, ": ")
+	// A call made through call_tool_*: the built-in's row is folded into this
+	// one. Its name and the time the whole call took lead the detail.
+	// The error the call_tool_* row answered the agent with, when it differs.
+	if ct := row.CallTool; ct != nil && ct.ErrorMessage != "" && ct.ErrorMessage != act.ErrorMessage {
+		if detailText == "" {
+			detailText = ct.ToolName + " answered: " + ct.ErrorMessage
+		} else {
+			detailText += " · " + ct.ToolName + " answered: " + ct.ErrorMessage
+		}
+	}
+	if via := timelineVia(row); via != "" {
+		if detailText == "" {
+			detailText = via
+		} else {
+			detailText = via + " · " + detailText
+		}
+	}
 	return []string{mark, index, at,
 		wsCell(row.Kind, workSessionNameCell),
 		dashIfEmpty(wsCell(target, 64)),
 		dashIfEmpty(wsCell(act.Status, 16)),
 		duration,
 		wsCell(act.ID, 0),
-		dashIfEmpty(wsText(strings.Join(detail, ": "), workSessionDetailCell)),
+		dashIfEmpty(wsText(detailText, workSessionDetailCell)),
 	}
+}
+
+// timelineVia names the call_tool_* variant that carried a call and the time
+// the whole call took: from the call_tool_* row folded into it, else from the
+// call row's own variant_duration_ms / _us and tool_variant. Empty for a call
+// no variant carried.
+func timelineVia(row *contracts.WorkSessionTimelineRow) string {
+	act := row.Activity
+	if act == nil {
+		return ""
+	}
+	// A call_tool_* row kept as the record of its call (retention removed its
+	// tool_call row) is named by the tool it called: say which variant it is.
+	// Its own duration column is the time the whole call took.
+	if row.Kind == contracts.TimelineKindInternalCall && strings.HasPrefix(act.ToolName, storage.InternalCallToolPrefix) {
+		if calledTool, _ := act.Metadata["target_tool"].(string); calledTool != "" {
+			return "via " + act.ToolName
+		}
+		return ""
+	}
+	if row.Kind != contracts.TimelineKindCall {
+		return ""
+	}
+	if ct := row.CallTool; ct != nil && strings.HasPrefix(ct.ToolName, storage.InternalCallToolPrefix) {
+		via := "via " + ct.ToolName
+		if ct.DurationMs > 0 || ct.DurationUs != nil {
+			via += " " + formatMeasuredDuration(ct.DurationMs, ct.DurationUs)
+		}
+		return via
+	}
+	// tool_variant alone does not say a variant carried the call (a call on
+	// the direct tool surface records the recommended one): only the
+	// call_tool_* handler writes variant_duration with it.
+	us, ok := act.Metadata["variant_duration_us"].(float64)
+	if !ok {
+		return ""
+	}
+	variant, _ := act.Metadata["tool_variant"].(string)
+	if !strings.HasPrefix(variant, storage.InternalCallToolPrefix) {
+		return ""
+	}
+	ms, _ := act.Metadata["variant_duration_ms"].(float64)
+	u := int64(us)
+	return "via " + variant + " " + formatMeasuredDuration(int64(ms), &u)
+}
+
+// callToolResponseAdds reports whether the response a call_tool_* row
+// recorded says more than the call row's: not when it is the same text, or a
+// CallToolResult of text blocks only whose text (blocks joined by a newline,
+// as the call row joins them) is the call row's response.
+func callToolResponseAdds(variant, call string) bool {
+	if variant == "" || variant == call {
+		return false
+	}
+	if call == "" {
+		return true // the call row shows no response: the variant's is all there is
+	}
+	var result map[string]json.RawMessage
+	if json.Unmarshal([]byte(variant), &result) != nil {
+		return true
+	}
+	for k := range result {
+		if k != "content" {
+			return true
+		}
+	}
+	var blocks []map[string]json.RawMessage
+	if json.Unmarshal(result["content"], &blocks) != nil {
+		return true
+	}
+	texts := make([]string, 0, len(blocks))
+	for _, b := range blocks {
+		var typ, text string
+		if len(b) != 2 || json.Unmarshal(b["type"], &typ) != nil || typ != "text" || json.Unmarshal(b["text"], &text) != nil {
+			return true // another block, or one with annotations or _meta
+		}
+		texts = append(texts, text)
+	}
+	return strings.Join(texts, "\n") != call
 }
 
 // upstreamEventDetail is the kind, code and fixed message of an upstream
@@ -767,21 +871,39 @@ func printTimelineBodies(rows []contracts.WorkSessionTimelineRow) {
 		if act == nil || row.Kind == contracts.TimelineKindUpstreamEvent {
 			continue
 		}
-		if row.BodiesRemoved {
+		// The call_tool_* row folded into a call has bodies of its own: the
+		// arguments of a call the limiter shed, the fuller response, or both
+		// when retention removed the call row's.
+		ct := row.CallTool
+		ctArgs := ct != nil && len(ct.Arguments) > 0
+		ctResp := ct != nil && callToolResponseAdds(ct.Response, act.Response)
+		ctRemoved := ct != nil && row.CallToolBodiesRemoved
+		if row.BodiesRemoved && !ctArgs && !ctResp {
 			heading()
 			fmt.Printf("  #%d %s: bodies removed by retention\n", row.Index, wsCell(act.ID, 0))
 			continue
 		}
-		if len(act.Arguments) == 0 && act.Response == "" {
+		if len(act.Arguments) == 0 && act.Response == "" && !ctArgs && !ctResp && !ctRemoved {
 			continue
 		}
 		heading()
 		fmt.Printf("  #%d %s\n", row.Index, wsCell(act.ID, 0))
+		if row.BodiesRemoved {
+			fmt.Printf("    (its own bodies removed by retention; %s recorded these)\n", ct.ToolName)
+		}
 		if len(act.Arguments) > 0 {
 			fmt.Printf("    arguments: %s\n", timelineBodyText(act.Arguments))
+		} else if ctArgs {
+			fmt.Printf("    arguments: %s\n", timelineBodyText(ct.Arguments))
 		}
 		if act.Response != "" {
 			fmt.Printf("    response:  %s\n", timelineBodyText(act.Response))
+		}
+		if ctResp {
+			fmt.Printf("    %s response: %s\n", ct.ToolName, timelineBodyText(ct.Response))
+		}
+		if ctRemoved {
+			fmt.Printf("    (%s: its bodies were removed by retention)\n", ct.ToolName)
 		}
 	}
 }

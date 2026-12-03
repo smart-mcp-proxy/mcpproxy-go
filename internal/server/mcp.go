@@ -1210,7 +1210,9 @@ func (p *MCPProxyServer) emitActivityToolCallCompleted(ctx context.Context, serv
 func (p *MCPProxyServer) emitActivityToolCallCompletedWithBlockReason(ctx context.Context, serverName, toolName, sessionID, requestID, source, status, errorMsg string, duration runtime.ActivityDuration, arguments map[string]interface{}, response string, responseTruncated bool, toolVariant string, intent map[string]interface{}, contentTrust, profile string, requestBytes, responseBytes int, detectionText string, toonDecisions []toonenc.Decision, parentID, blockReason string) {
 	p.auditToolCallFromStatus(ctx, status, duration.ElapsedMilliseconds(), requestBytes, responseBytes)
 	if p.mainServer != nil && p.mainServer.runtime != nil {
-		p.mainServer.runtime.EmitActivityToolCallCompletedAttributed(serverName, toolName, sessionID, requestID, source, status, errorMsg, duration, arguments, response, responseTruncated, toolVariant, intent, contentTrust, profile, requestBytes, responseBytes, detectionText, toonOutputMetadata(toonDecisions), parentID, blockReason, p.activityAttribution(ctx, sessionID), activityCallOutcome(ctx, status))
+		outcome := activityCallOutcome(ctx, status)
+		outcome.VariantDuration = variantDurationFrom(ctx)
+		p.mainServer.runtime.EmitActivityToolCallCompletedAttributed(serverName, toolName, sessionID, requestID, source, status, errorMsg, duration, arguments, response, responseTruncated, toolVariant, intent, contentTrust, profile, requestBytes, responseBytes, detectionText, toonOutputMetadata(toonDecisions), parentID, blockReason, p.activityAttribution(ctx, sessionID), outcome)
 	}
 }
 
@@ -3978,11 +3980,13 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 			intentMap = intent.ToMap()
 		}
 		auditNoteError(ctx, err)
+		variantDuration := measuredSince(internalStartTime)
+		ctx = withVariantDuration(ctx, variantDuration)
 		p.emitActivityToolCallCompleted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, "error", err.Error(), dispatchedDuration(dispatchCtx, duration, err), activityArgs, "", false, toolVariant, intentMap, contentTrust, profileSlug, 0, 0, "", nil, "")
 
 		// Spec 024: Emit internal tool call event for error
 		internalToolName := "call_tool_" + intent.OperationType // e.g., "call_tool_read"
-		p.emitActivityInternalToolCall(ctx, internalToolName, serverName, actualToolName, toolVariant, sessionID, requestID, "error", err.Error(), measuredSince(internalStartTime), activityArgs, nil, intentMap, "")
+		p.emitActivityInternalToolCall(ctx, internalToolName, serverName, actualToolName, toolVariant, sessionID, requestID, "error", err.Error(), variantDuration, activityArgs, nil, intentMap, "")
 
 		return p.createToolErrorResponse(err, serverName, actualToolName, argumentErrorMode(gate.serverConfig)), nil
 	}
@@ -4053,9 +4057,11 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		if intent != nil {
 			intentMap = intent.ToMap()
 		}
+		variantDuration := measuredSince(internalStartTime)
+		ctx = withVariantDuration(ctx, variantDuration)
 		p.emitActivityToolCallCompleted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, storage.ActivityStatusError, blockMsg, runtime.MeasuredDuration(duration), activityArgs, "", false, toolVariant, intentMap, contentTrust, profileSlug, 0, 0, "", nil, "")
 		internalToolName := "call_tool_" + intent.OperationType
-		p.emitActivityInternalToolCall(ctx, internalToolName, serverName, actualToolName, toolVariant, sessionID, requestID, storage.ActivityStatusError, blockMsg, measuredSince(internalStartTime), activityArgs, nil, intentMap, "")
+		p.emitActivityInternalToolCall(ctx, internalToolName, serverName, actualToolName, toolVariant, sessionID, requestID, storage.ActivityStatusError, blockMsg, variantDuration, activityArgs, nil, intentMap, "")
 		return blockResult, nil
 	}
 	// Spec 112: sanitisation mutates result in place, so the scrubbed record
@@ -4132,6 +4138,8 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	if intent != nil {
 		intentMap = intent.ToMap()
 	}
+	variantDuration := measuredSince(internalStartTime)
+	ctx = withVariantDuration(ctx, variantDuration)
 	p.emitActivityToolCallCompleted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, activityStatus, activityErrMsg, runtime.MeasuredDuration(duration), activityArgs, scrubForRecord(response, fwdOut), responseTruncated, toolVariant, intentMap, contentTrust, profileSlug, activityRequestBytes, activityResponseBytes, scrubForRecord(toonDetectionText, fwdOut), toonDecisions, "")
 
 	// Spec 024: Emit internal tool call event. It carries the SAME classification
@@ -4139,7 +4147,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	// and a "success" wrapper around a failed call is exactly what made the
 	// failure invisible.
 	internalToolName := "call_tool_" + intent.OperationType // e.g., "call_tool_read"
-	p.emitActivityInternalToolCall(ctx, internalToolName, serverName, actualToolName, toolVariant, sessionID, requestID, activityStatus, activityErrMsg, measuredSince(internalStartTime), activityArgs, recResult, intentMap, "")
+	p.emitActivityInternalToolCall(ctx, internalToolName, serverName, actualToolName, toolVariant, sessionID, requestID, activityStatus, activityErrMsg, variantDuration, activityArgs, recResult, intentMap, "")
 
 	// Activation: only a usable result counts. Reached after the upstream
 	// error branch, the isError classification (activityStatus) and both output
