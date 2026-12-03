@@ -98,6 +98,10 @@ func TestServicesService_Ensure(t *testing.T) {
 	_, err = ss.Get("new")
 	var missing *ServiceNotFoundError
 	assert.ErrorAs(t, err, &missing, "a refused Ensure writes nothing")
+
+	err = ss.Ensure(ctx, a, []config.ServiceConfig{{Name: "KEPT", Command: "x"}})
+	require.ErrorAs(t, err, &conflict, "names are unique ignoring case")
+	assert.Equal(t, "KEPT", conflict.Name)
 }
 
 func drain(ch chan Event) {

@@ -44,6 +44,15 @@ func TestAddServerFromRegistry_Recipe(t *testing.T) {
 		})
 	}
 
+	// A taken server name is refused before the service is written.
+	_, err := srv.AddServerFromRegistry(ctx, &AddFromRegistryRequest{
+		RegistryID: "reference", ServerID: "reference/time", Name: "taken", Enabled: &off,
+	})
+	require.NoError(t, err)
+	_, err = add("taken")
+	assert.Equal(t, "duplicate_name", RegistryAddErrorCode(err))
+	assert.Empty(t, srv.runtime.Config().Services, "a refused add writes no service")
+
 	sc, err := add("")
 	require.NoError(t, err)
 	assert.Equal(t, "searxng", sc.Name)

@@ -2204,6 +2204,9 @@ type mcpCatalogServerEntry struct {
 	// because its live search failed (Spec 109 D35); the source is then also in
 	// the response's unavailable[] with fallback "cached_listing".
 	FromCache bool `json:"from_cache,omitempty"`
+	// Services are the helper processes adding this entry also adds and
+	// starts (built-in recipes only); ServerEntry keeps them out of its JSON.
+	Services []config.ServiceConfig `json:"services,omitempty"`
 }
 
 // catalogServerEntryWithSecretLike returns a copy of entry whose
@@ -2255,6 +2258,7 @@ func (p *MCPProxyServer) handleSearchServersAllSources(ctx context.Context, sess
 			Popularity:  h.Popularity,
 			Source:      h.Source,
 			FromCache:   h.FromCache,
+			Services:    h.Entry.Services,
 		})
 	}
 

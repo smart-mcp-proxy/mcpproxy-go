@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.uber.org/zap"
 
@@ -194,19 +195,31 @@ func (s *ServicesService) Create(ctx context.Context, a Actor, svc config.Servic
 // Ensure adds each of svcs that is missing, in one config write. A service
 // that already exists is kept as it is when it starts the same process (its
 // enabled and always_on stay the user's), and refused with
-// *ServiceConflictError when it does not; then nothing is written.
+// *ServiceConflictError when it does not, or when only its name's case
+// differs (names are unique ignoring case); then nothing is written.
 func (s *ServicesService) Ensure(ctx context.Context, a Actor, svcs []config.ServiceConfig) error {
-	return s.mutate(ctx, a, func(d *config.Config) error {
+	missing := func(d *config.Config) ([]config.ServiceConfig, error) {
+		var out []config.ServiceConfig
 		for _, svc := range svcs {
-			if cur := d.FindService(svc.Name); cur != nil {
-				if !services.SameProcess(*cur, svc) {
-					return &ServiceConflictError{Name: svc.Name}
-				}
-				continue
+			i := slices.IndexFunc(d.Services, func(cur config.ServiceConfig) bool { return strings.EqualFold(cur.Name, svc.Name) })
+			switch {
+			case i < 0:
+				out = append(out, svc)
+			case d.Services[i].Name != svc.Name || !services.SameProcess(d.Services[i], svc):
+				return nil, &ServiceConflictError{Name: svc.Name}
 			}
-			d.Services = append(d.Services, svc)
 		}
-		return nil
+		return out, nil
+	}
+	if cfg := s.rt.Config(); cfg != nil {
+		if add, err := missing(cfg); err != nil || len(add) == 0 {
+			return err // all present already: no config write
+		}
+	}
+	return s.mutate(ctx, a, func(d *config.Config) error {
+		add, err := missing(d)
+		d.Services = append(d.Services, add...)
+		return err
 	})
 }
 

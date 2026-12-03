@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -282,4 +283,33 @@ func TestSearchServers_SecretFalseNegativeControl(t *testing.T) {
 				"Authorization must still be secret:true via the name heuristic")
 		})
 	}
+}
+
+// TestSearchServers_AllSources_ShowsRecipeServices: a built-in recipe's
+// services reach MCP callers too, so an agent sees what adding it starts.
+func TestSearchServers_AllSources_ShowsRecipeServices(t *testing.T) {
+	registries.SetRegistriesFromConfig(nil) // the built-in sources only
+	t.Cleanup(func() { registries.SetRegistriesFromConfig(nil) })
+	proxy := createTestMCPProxyServer(t)
+
+	result, err := proxy.handleSearchServers(context.Background(), mcp.CallToolRequest{Params: mcp.CallToolParams{
+		Name: "search_servers", Arguments: map[string]interface{}{"search": "searxng"},
+	}})
+	require.NoError(t, err)
+	type hit struct {
+		ID       string `json:"id"`
+		Services []struct {
+			Name    string `json:"name"`
+			Command string `json:"command"`
+		} `json:"services"`
+	}
+	var payload struct {
+		Servers []hit `json:"servers"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(toolResultText(t, result)), &payload))
+	i := slices.IndexFunc(payload.Servers, func(h hit) bool { return h.ID == "reference/searxng" })
+	require.GreaterOrEqual(t, i, 0, "reference/searxng is listed")
+	require.Len(t, payload.Servers[i].Services, 1)
+	assert.Equal(t, "searxng", payload.Servers[i].Services[0].Name)
+	assert.Equal(t, "docker", payload.Servers[i].Services[0].Command)
 }

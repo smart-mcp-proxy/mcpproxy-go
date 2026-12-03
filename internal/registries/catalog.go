@@ -94,7 +94,7 @@ type CatalogResult struct {
 	// starts (built-in recipes only), shown so the user sees what will run.
 	Services      []config.ServiceConfig `json:"services,omitempty"`
 	SourceCodeURL string                 `json:"source_code_url,omitempty"`
-	Added          bool           `json:"added"`
+	Added         bool                   `json:"added"`
 	// AddedServerName identifies the one visible installed server that made
 	// Added true. It is intentionally omitted when no unique match exists.
 	// This lets clients open a credential-bearing install without attempting to

@@ -23,8 +23,6 @@ The quickest way is the catalog: add `reference/searxng` (**+ Add → Server** i
 
 To set it up by hand instead, SearXNG answers the JSON API only when `json` is in `search.formats`, so put a small settings file next to your config, for example `~/searxng/settings.yml`:
 
-SearXNG answers the JSON API only when `json` is in `search.formats`, so put a small settings file next to your config, for example `~/searxng/settings.yml`:
-
 ```yaml
 use_default_settings: true
 search:
