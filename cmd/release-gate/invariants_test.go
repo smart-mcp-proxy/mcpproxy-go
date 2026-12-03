@@ -1639,7 +1639,7 @@ func TestCheckActivityRequestIDs_OlderRowSharesAttemptID_Fails(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected failure when another call's older row carries the attempt id")
 	}
-	if res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "also carried by tool_call row 1") {
+	if res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "tool_call row 1") {
 		t.Fatalf("unresolvable=%v want the duplicate row named", res)
 	}
 }
@@ -1719,5 +1719,78 @@ func TestCheckActivityRequestIDs_SharedAttemptIDFilteredOmitsOne_Fails(t *testin
 	}
 	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 2 {
 		t.Fatalf("res=%+v want both calls refused", res)
+	}
+}
+
+// The ordinary list shows an older row of call B carrying call A's attempt id,
+// but the filtered lookups omit it: the listed row alone refuses call A.
+func TestCheckActivityRequestIDs_ListedOlderRowSharesAttemptID_Fails(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "a", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-A"}},
+		{ID: "b", Type: "tool_call", RequestID: "core-id-B", Arguments: map[string]any{"text": "nonce-B"}},
+		{ID: "b-old", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-B"}},
+	}
+	c := pagedActivityFake(t, rows, func(rec activityRecord, rid string) bool {
+		return rec.ID != "b-old" && matchesEitherID(rec, rid)
+	})
+	calls := []issuedCall{
+		{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"},
+		{Cell: "stdio", Via: "mcp", Nonce: "nonce-B"},
+	}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when a listed older row shares call A's attempt id")
+	}
+	if res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "listed tool_call row b-old") {
+		t.Fatalf("res=%+v want the listed row named", res)
+	}
+}
+
+// The expected row is on page one of the attempt-id lookup, and more matches
+// remain past the page bound: the lookup is incomplete and the call is not
+// counted as resolved.
+func TestCheckActivityRequestIDs_AttemptLookupPastPageBound_Fails(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "call-A", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-A"}},
+	}
+	for i := 0; i < requestIDLookupPages*100; i++ {
+		rows = append(rows, activityRecord{ID: "pd-" + strconv.Itoa(i), Type: "policy_decision", RequestID: "other-" + strconv.Itoa(i), TransportRequestID: "core-id-A"})
+	}
+	rows = append(rows, activityRecord{ID: "far", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-far"}})
+	c := pagedActivityFake(t, rows, matchesEitherID)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when the attempt-id lookup is cut at its page bound")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "lookup incomplete") {
+		t.Fatalf("res=%+v want an incomplete lookup reported", res)
+	}
+}
+
+// The initial header probe shares the polling deadline: a probe page that
+// stalls past it ends the check on the deadline.
+func TestCheckActivityRequestIDs_StalledHeaderProbeHitsDeadline_Fails(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("request_id") == "rest-rid-1" {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			return
+		}
+		writeEnvelope(w, activityListResponse{})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	start := time.Now()
+	_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 300*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "probing X-Request-Id rest-rid-1") {
+		t.Fatalf("err=%v want the probe to end on the deadline", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("took %v: the probe overran the deadline", elapsed)
 	}
 }

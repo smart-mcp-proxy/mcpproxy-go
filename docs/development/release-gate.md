@@ -365,8 +365,9 @@ The check locates each call's `tool_call` row (never a wrapper or companion of
 another type) by a unique argument **nonce**, paging the `tool_call` rows
 (each polling pass reads up to 20 live pages of 100 rows, stopping early once
 every nonce is found; rows written during the scan shift the offsets, so a call
-near the 2,000th row can fall outside it and is reported missing; every polling request shares the
-invariant's deadline, including the pause between passes; a pass that ends
+near the 2,000th row can fall outside it and is reported missing; every request,
+the first header probe's included, shares the invariant's deadline, including
+the pause between passes; a pass that ends
 after the deadline is not accepted, even a passing one, and a deadline reached
 mid-pass reports the last full pass, or nothing resolved when none
 completed), and
@@ -374,7 +375,11 @@ proves the **core-recorded** request id resolves through `?request_id=` (the
 lookup must return the same activity record that was found by nonce, not only a
 companion row sharing the id, and that record must read the same there: its
 attempt id, and an empty `transport_request_id` for MCP). A REST call's
-`X-Request-Id` lookup must likewise return that same record. Because MCP calls
+`X-Request-Id` lookup must likewise return that same record. Each attempt id
+names one call: two calls whose rows share one, or another `tool_call` row
+carrying it (in the listed rows or the lookup), fail the check, and a lookup
+that still had matches after 20 pages of 100 rows is reported incomplete, not
+resolved. Because MCP calls
 are never found by their header, a passing run with any MCP call reports
 correlation mode `recorded-id` and says so in `details.limitation` (how many
 header lookups matched) rather than hiding it. A failing run may leave both

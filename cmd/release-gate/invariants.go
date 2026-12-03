@@ -47,54 +47,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 	}
 	res := &activityCheckResult{}
 
-	// Empirical probe: does the caller's X-Request-Id land on activity records?
-	headerHits, restCalls := 0, 0
-	for _, call := range calls {
-		if call.Via == "rest" {
-			restCalls++
-		}
-		if call.HeaderRequestID == "" {
-			continue
-		}
-		// An MCP probe also asks for call_tool_* wrappers, which the default
-		// list hides: a wrapper that recorded the header is a failure too.
-		recs, err := activityByRequestID(ctx, c, call.HeaderRequestID, call.Via == "mcp")
-		if err != nil {
-			return nil, err
-		}
-		// An MCP probe id is unique to the gate's MCP session and /mcp records
-		// no X-Request-Id: no row at all may come back for it, the echo call's
-		// or any other the session made (retrieve_tools, wrappers).
-		if call.Via == "mcp" && len(recs) > 0 {
-			return res, fmt.Errorf("activity invariant failed: MCP probe header %s returned %d activity record(s); /mcp must not record X-Request-Id", call.HeaderRequestID, len(recs))
-		}
-		// No row may come back without the id: a door that answers an
-		// unmatched filter with the unfiltered page would otherwise pass as a
-		// plain miss.
-		if !allCarryRequestID(recs, call.HeaderRequestID) {
-			return res, fmt.Errorf("activity invariant failed: ?request_id=%s returned rows that carry neither the id as request_id nor as transport_request_id", call.HeaderRequestID)
-		}
-		if tc := findToolCallByNonce(recs, call.Nonce); tc != nil && carriesRequestID(tc, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) && (call.Via == "rest" || tc.TransportRequestID == "") {
-			headerHits++
-		}
-	}
-	// The header probe only names the mode. Every call, REST ones included,
-	// is still verified below (REST: the row carries the response header as
-	// transport_request_id; all: the attempt id resolves), so a server that
-	// put the header in request_id instead cannot pass on the probe alone.
-	if headerHits == len(calls) {
-		res.CorrelationMode = "header"
-	} else {
-		res.CorrelationMode = "recorded-id"
-		res.Limitation = fmt.Sprintf(
-			"caller-supplied X-Request-Id did not find every tool_call activity record "+
-				"(%d/%d header lookups matched); correlation uses per-call argument nonces and the "+
-				"core-recorded request ids instead", headerHits, len(calls))
-	}
-
 	// The activity log write is asynchronous; poll until every nonce lands.
-	// The polling requests share the deadline, so a slow paged scan cannot
-	// overrun it (a zero timeout means one pass, unbounded).
+	// Every request, the header probe's included, shares the deadline, so a
+	// slow paged scan cannot overrun it (a zero timeout means one pass,
+	// unbounded).
 	deadline := invariantNow().Add(timeout)
 	pollCtx := ctx
 	if timeout > 0 {
@@ -118,6 +74,57 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		return res, fmt.Errorf("activity invariant failed: polling deadline reached while %s; last pass: %d/%d calls resolved (missing nonces: %v; unresolvable request ids: %v)",
 			during, res.Resolved, len(calls), res.Missing, res.Unresolvable)
 	}
+	// Empirical probe: does the caller's X-Request-Id land on activity records?
+	headerHits, restCalls := 0, 0
+	for _, call := range calls {
+		if call.Via == "rest" {
+			restCalls++
+		}
+		if call.HeaderRequestID == "" {
+			continue
+		}
+		// An MCP probe also asks for call_tool_* wrappers, which the default
+		// list hides: a wrapper that recorded the header is a failure too.
+		recs, err := activityByRequestID(pollCtx, c, call.HeaderRequestID, call.Via == "mcp")
+		if timedOut(err) {
+			return deadlineFailure("probing X-Request-Id " + call.HeaderRequestID)
+		}
+		// A lookup cut at the page bound still checks the rows it read, but
+		// never counts as a header hit.
+		incomplete := errors.Is(err, errLookupIncomplete)
+		if err != nil && !incomplete {
+			return nil, err
+		}
+		// An MCP probe id is unique to the gate's MCP session and /mcp records
+		// no X-Request-Id: no row at all may come back for it, the echo call's
+		// or any other the session made (retrieve_tools, wrappers).
+		if call.Via == "mcp" && len(recs) > 0 {
+			return res, fmt.Errorf("activity invariant failed: MCP probe header %s returned %d activity record(s); /mcp must not record X-Request-Id", call.HeaderRequestID, len(recs))
+		}
+		// No row may come back without the id: a door that answers an
+		// unmatched filter with the unfiltered page would otherwise pass as a
+		// plain miss.
+		if !allCarryRequestID(recs, call.HeaderRequestID) {
+			return res, fmt.Errorf("activity invariant failed: ?request_id=%s returned rows that carry neither the id as request_id nor as transport_request_id", call.HeaderRequestID)
+		}
+		if tc := findToolCallByNonce(recs, call.Nonce); !incomplete && tc != nil && carriesRequestID(tc, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) && (call.Via == "rest" || tc.TransportRequestID == "") {
+			headerHits++
+		}
+	}
+	// The header probe only names the mode. Every call, REST ones included,
+	// is still verified below (REST: the row carries the response header as
+	// transport_request_id; all: the attempt id resolves), so a server that
+	// put the header in request_id instead cannot pass on the probe alone.
+	if headerHits == len(calls) {
+		res.CorrelationMode = "header"
+	} else {
+		res.CorrelationMode = "recorded-id"
+		res.Limitation = fmt.Sprintf(
+			"caller-supplied X-Request-Id did not find every tool_call activity record "+
+				"(%d/%d header lookups matched); correlation uses per-call argument nonces and the "+
+				"core-recorded request ids instead", headerHits, len(calls))
+	}
+
 	for {
 		recent, err := recentToolActivities(pollCtx, c, calls)
 		if timedOut(err) {
@@ -139,6 +146,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				attemptOwners[rec.RequestID] = append(attemptOwners[rec.RequestID], call.Nonce)
 			}
 		}
+		// Every listed tool_call row counts, not only each call's newest: an
+		// older row (of another call or none) carrying a call's attempt id
+		// means two attempts share it, even when the filtered lookup omits it.
 		for _, call := range calls {
 			// The upstream tool_call row, not a wrapper (call_tool_*,
 			// internal_tool_call) that carries the same arguments.
@@ -160,6 +170,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: request_id %s is the attempt id of every one of nonces %v", call.Nonce, rec.RequestID, owners))
 				continue
 			}
+			if dup := otherToolCallWithRequestID(recent, rec); dup != nil {
+				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: request_id %s is also carried by listed tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
+				continue
+			}
 			// An MCP attempt id is minted by the dispatch, never the probe
 			// header (checked here too: the probe may have run before the row
 			// was written).
@@ -178,6 +192,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				all, err := activityByRequestID(pollCtx, c, rec.RequestID, true)
 				if timedOut(err) {
 					return deadlineFailure("waiting for the call_tool_* row of MCP nonce " + call.Nonce)
+				}
+				if errors.Is(err, errLookupIncomplete) {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: %v", call.Nonce, err))
+					continue
 				}
 				if err != nil {
 					return nil, err
@@ -206,7 +224,8 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if timedOut(err) {
 					return deadlineFailure("probing MCP header " + call.HeaderRequestID)
 				}
-				if err != nil {
+				// A cut lookup has rows, which fail the probe below anyway.
+				if err != nil && !errors.Is(err, errLookupIncomplete) {
 					return nil, err
 				}
 				// Any row at all fails the invariant outright, as in the first
@@ -235,6 +254,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if timedOut(err) {
 					return deadlineFailure("looking up REST X-Request-Id " + call.HeaderRequestID)
 				}
+				if errors.Is(err, errLookupIncomplete) {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: %v", call.Nonce, err))
+					continue
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -253,6 +276,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			byID, err := activityByRequestID(pollCtx, c, rec.RequestID, false)
 			if timedOut(err) {
 				return deadlineFailure("looking up request id " + rec.RequestID)
+			}
+			if errors.Is(err, errLookupIncomplete) {
+				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: %v", call.Nonce, err))
+				continue
 			}
 			if err != nil {
 				return nil, err
@@ -362,8 +389,12 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 			return all, nil
 		}
 	}
-	return all, nil
+	return all, fmt.Errorf("%w: ?request_id=%s matched more than %d rows", errLookupIncomplete, requestID, len(all))
 }
+
+// errLookupIncomplete marks a request-id lookup cut at its page bound while
+// matches remained: its rows are not the whole answer.
+var errLookupIncomplete = errors.New("lookup incomplete")
 
 // requestIDLookupPages bounds how far activityByRequestID pages.
 const requestIDLookupPages = 20

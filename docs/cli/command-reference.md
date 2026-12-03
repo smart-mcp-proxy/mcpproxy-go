@@ -43,8 +43,10 @@ When `mcpproxy serve` is running, CLI commands automatically connect to it via U
 # Assumes an enabled, approved (not quarantined) server named github-server
 # in the config. In a script: start the daemon, then wait (60 s by the clock)
 # until `tools preflight` reports the tool ready. Preflight needs the daemon
-# (it never falls back to standalone mode) and checks the live connection,
-# approval and policy, not only the persisted index.
+# (it never falls back to standalone mode) and checks the connection state
+# the daemon has recorded, approval and policy, not only the persisted index
+# (it sends nothing upstream, so a connection lost a moment ago can still
+# read as ready).
 # A probe still running at the deadline is not cut short (the CLI has its own
 # request timeout), but an answer is ignored once `SECONDS` (whole seconds)
 # has reached the deadline.
