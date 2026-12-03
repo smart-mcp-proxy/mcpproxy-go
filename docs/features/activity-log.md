@@ -140,6 +140,7 @@ Each tool call record includes:
   "response": "Issue #123 created",
   "status": "success",
   "duration_ms": 245,
+  "duration_us": 245310,
   "timestamp": "2025-01-15T10:30:00Z",
   "session_id": "mcp-session-abc123",
   "request_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
@@ -150,6 +151,20 @@ Each tool call record includes:
   }
 }
 ```
+
+#### Duration: duration_ms and duration_us
+
+`duration_ms` is the run time in whole milliseconds; it is left out when it
+is 0. `duration_us` is the run time in microseconds, present only when the
+call was measured (it can be 0). A call that took under a millisecond has
+`duration_us` and no `duration_ms`; the Web UI and the CLI show it as `<1ms`.
+A row with neither field was not measured: the call was refused before it was
+sent (a blocking policy decision, an `invalid_params` refusal, a sandbox
+sub-call the policy gate blocked), it failed before any request reached the
+upstream (cancelled while queued, server disconnected), the row is not a
+call, or it is a fast call
+stored before `duration_us` existed (old rows are not rewritten). The Web UI
+shows nothing for such a row.
 
 #### Sub-calls made by code_execution
 
@@ -208,6 +223,7 @@ Every tool call includes intent information for security auditing:
 | Field | Description |
 |-------|-------------|
 | `tool_variant` | Which tool was used: `call_tool_read`, `call_tool_write`, `call_tool_destructive` |
+| `variant_duration_ms`, `variant_duration_us` | On a `tool_call` row carried by a `call_tool_*` variant: how long that variant call took end to end (the time the agent waited), next to the row's own upstream `duration_ms`. The same duration the `call_tool_*` row records. Absent on rows written by v0.76.0 and earlier, and on calls no variant carried (REST, `code_execution` sub-calls). |
 | `intent.operation_type` | Agent's declared intent: `read`, `write`, `destructive` |
 | `intent.data_sensitivity` | Data classification: `public`, `internal`, `private`, `unknown` |
 | `intent.reason` | Agent's explanation for the operation |
@@ -605,6 +621,8 @@ A row carries the server, the kind, the diagnostic code (`MCPX_*`) and its fixed
 **Why a call to a server that is not connected failed.** Such a call is never sent. When the server waits for a login (logged out, parked for sign-in, or its last connect failed on OAuth) the call is recorded with error class `auth` and the reason "The upstream server needs a login."; otherwise it is `network`, "The upstream server could not be reached." A network failure, and an HTTP answer that says nothing about credentials (5xx, 429, 404), is never read as a login requirement.
 
 **Reading a session.** `GET /api/v1/work-sessions` lists sessions (`?failed=true` for the ones that failed), and `GET /api/v1/work-sessions/{id}/timeline` returns one session's rows and upstream events in time order, positioned at its first failure with the 20 rows before it. See the [REST API reference](../api/rest-api.md#work-sessions).
+
+**One row per call.** A call made through `call_tool_read`, `call_tool_write` or `call_tool_destructive` is stored as two rows that share a `request_id`: the upstream `tool_call` row and an `internal_tool_call` row for the variant. The timeline shows the call once, as its `tool_call` row named `server:tool`; the `call_tool_*` row is not a row of the timeline (it is not shown or counted, and `at=row:<id>` of it opens at the call's row). The two rows are paired by `request_id` and server when the `call_tool_*` row is stored, so concurrent calls on one server are told apart. A `call_tool_*` row whose `tool_call` row was never stored, or was removed by retention (which removes a session's rows oldest first), is the only record of its call: it stays on the timeline, named by the tool it called (`server:tool`). Its facts are not lost: the door folds it into the call's row as `call_tool` (the variant, the time the whole call took, and with `include_bodies` its arguments and response, which can be the fuller upstream result; its arguments are masked like the call's; the `call_tool_*` row is not scanned for sensitive data itself, so its response is served only when the masker finds nothing in it, and is otherwise replaced by a `[withheld: …]` note while the call's own response is served masked), and new `tool_call` rows also carry `metadata.tool_variant` and `metadata.variant_duration_ms` / `_us`. The Web UI shows them as "Called through", "End to end" and "Response recorded by call_tool_…"; the CLI starts the row's detail with `via call_tool_write 385ms`. A call refused before dispatch (invalid arguments, a quarantined or disconnected server, a profile) never had a `call_tool_*` row: it is its own `tool_call` or `policy_decision` row, already named `server:tool`. Other built-ins (`retrieve_tools`, `describe_tool`, `code_execution`, `upstream_servers`, skills tools, `profiles`) stay rows of their own; a `code_execution` script's upstream calls are `tool_call` rows with `parent_id` and have no `call_tool_*` row. The counts never counted the `call_tool_*` row, so they do not change. Sessions recorded by v0.76.0 and earlier (also by an older version run again later) are paired the same way at the next start.
 
 **From the terminal.** `mcpproxy activity sessions --failed` lists the sessions that failed, and `mcpproxy activity session <id>` prints one session's timeline at its first failure that is still stored (at its first row when none is); `--failures` prints every stored failure with the rows before it. See [Activity commands](../cli/activity-commands.md#activity-sessions).
 

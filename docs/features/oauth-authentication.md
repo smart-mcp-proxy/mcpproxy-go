@@ -72,6 +72,34 @@ For OAuth providers that require additional parameters (like RFC 8707 resource i
 }
 ```
 
+### Viewing and editing a server's OAuth settings
+
+The server detail page's **Configuration** tab has an **OAuth** card for every
+HTTP/SSE server. It shows the configured block (the client secret is shown
+masked, or as its `${keyring:…}` reference) and **Edit** / **Configure** opens a
+form for the client ID, secret, scopes, redirect URI and extra parameters, with
+the callback base URL, endpoint overrides, PKCE and the two policy switches
+under **Advanced**. The secret field is a password input with a **Show**
+toggle. Leave the masked secret as it is to keep it; clear the field to remove
+it. If you move an endpoint override to another host, type the secret again:
+the stored secret is never sent to a new host. With `reveal_secret_headers:
+true` the card (and `GET /api/v1/servers`) shows an admin the secret in clear.
+Fields you don't touch are saved exactly as stored. An extra parameter whose
+value has line breaks or leading or trailing spaces is shown as a JSON string
+(`claims="{\n  ...}"`), and you can type one the same way.
+
+**Save** never deletes the block: clearing every field saves an empty block,
+and turning a switch off saves it as `false`. An empty block is not the same as
+no block: it still makes the server use OAuth, and the card says so. To delete
+the block, use **Remove settings**, which asks you to confirm first.
+
+Saving writes the whole block through `PATCH /api/v1/servers/{name}` (see the
+[REST API](../api/rest-api.md#patch-apiv1serversname)). Changing anything but
+**Refresh replay** and **Skip issuer validation** signs the server out, and so
+does removing a block that holds anything else: its stored tokens and dynamic
+client registration are cleared, and you sign in again. An edit made in `mcp_config.json` while mcpproxy runs (or while it is
+stopped) is applied the same way when the file is reloaded.
+
 ## Authentication Flow
 
 ### Initial Authentication

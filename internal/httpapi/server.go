@@ -2354,16 +2354,11 @@ type AddServerRequest struct {
 	// field leaves it alone; clear an individual override by sending it
 	// explicitly (`"enabled": null`, `"image": ""`).
 	Isolation *IsolationRequest   `json:"isolation,omitempty"`
-	OAuth     *config.OAuthConfig `json:"oauth,omitempty"`
+	OAuth     *config.OAuthConfig `json:"oauth,omitempty" extensions:"x-nullable"`
+	// RemoveOAuth is set by the PATCH handler when the body carries
+	// `"oauth": null`, which decodes to the same nil OAuth as an omitted key.
+	RemoveOAuth bool `json:"-"`
 }
-
-// oauthPatchUnsupportedMessage is the 400 body for a PATCH that carries `oauth`.
-// The block is accepted on create only (validated with OAuthConfig.Validate);
-// PATCH has no oauth merge (replacing a stored client_secret needs the mask
-// reverts the MCP `upstream_servers update` door runs), so without this refusal
-// the field would be decoded and then silently ignored.
-const oauthPatchUnsupportedMessage = "oauth cannot be changed with PATCH: remove and re-add the server with the new oauth block, " +
-	"or use the upstream_servers MCP tool (oauth_json)"
 
 // IsolationRequest is the request-body representation of
 // config.IsolationConfig, using pointer fields for PATCH semantics:
@@ -3118,6 +3113,30 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 		updates.Isolation = req.Isolation.resolve(existingIso)
 		hasUpdates = true
 	}
+	// A present oauth block REPLACES the stored one, so a field can be
+	// cleared; `null` deletes it; omitted leaves it unchanged. Masks echoed from a read
+	// (client_secret, …) are reverted to the stored values first, then the
+	// block is validated as on create. A change to the credential fields
+	// clears the stored tokens and DCR client in the commit
+	// (commitOAuthClearSet); policy-only fields do not.
+	if req.OAuth != nil {
+		o := *req.OAuth
+		var storedOAuth *config.OAuthConfig
+		if existingSrv != nil {
+			storedOAuth = existingSrv.OAuth
+		}
+		if err := oauth.UnmaskLiveOAuth(&o, storedOAuth); err != nil {
+			return nil, &patchError{status: http.StatusBadRequest, msg: err.Error()}
+		}
+		if err := validatePatchedOAuth(req.OAuth, &o); err != nil {
+			return nil, &patchError{status: http.StatusBadRequest, msg: err.Error()}
+		}
+		updates.OAuth = &o
+		hasUpdates = true
+	} else if req.RemoveOAuth {
+		updates.MarkOAuthRemoved()
+		hasUpdates = true
+	}
 
 	if !hasUpdates {
 		return nil, &patchError{status: http.StatusBadRequest, msg: "No fields to update"}
@@ -3138,9 +3157,67 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 	return updates, nil
 }
 
+// validatePatchedOAuth validates a PATCH oauth block after its masks were
+// restored. Validation errors quote field values, and a restored value is one
+// the read door withheld (a hand-edited redirect_uri with a token in its
+// query is tolerated on load but refused here), so a refusal is explained
+// from the block with the restored values cleared: its message can quote only
+// what the caller sent.
+func validatePatchedOAuth(sent, restored *config.OAuthConfig) error {
+	validate := func(o *config.OAuthConfig) error {
+		if err := o.Validate(); err != nil {
+			return err
+		}
+		return o.ValidateRefreshReplay()
+	}
+	err := validate(restored)
+	if err == nil {
+		return nil
+	}
+	cleared, names := oauth.ClearRestoredOAuthValues(sent, restored)
+	if len(names) == 0 {
+		return err
+	}
+	if cerr := validate(cleared); cerr != nil {
+		return cerr
+	}
+	if len(names) == 1 {
+		return fmt.Errorf("the stored value of %s is not valid; it is masked on read, so send a new value instead of the mask", names[0])
+	}
+	return fmt.Errorf("at least one stored value among %s is not valid; they are masked on read, so send a new value for the invalid one instead of its mask",
+		strings.Join(names, ", "))
+}
+
+// patchServerMaxBody caps a PATCH body: a server's config is a few KiB.
+const patchServerMaxBody = 1 << 20
+
+// countTopLevelKey counts the keys of a JSON object that encoding/json would
+// decode into the field named name (it matches names case-insensitively).
+func countTopLevelKey(body []byte, name string) int {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return 0
+	}
+	n := 0
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return n
+		}
+		if k, _ := t.(string); strings.EqualFold(k, name) {
+			n++
+		}
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return n
+		}
+	}
+	return n
+}
+
 // handlePatchServer godoc
 // @Summary Partially update an upstream server
-// @Description Update specific fields of an existing upstream MCP server configuration. Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override` (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override` is rejected with 400. `oauth` is accepted on create only and is rejected with 400 here.
+// @Description Update specific fields of an existing upstream MCP server configuration. Isolation: `isolation.enabled` is READ-ONLY (it reports the effective state on reads) and is rejected with 400; set the per-server override via `isolation.enabled_override` (true | false | null to clear, omit to leave unchanged). An unrecognized `isolation.mode_override` is rejected with 400. A present `oauth` object replaces the stored block (send the whole block; masked values echoed from a read keep the stored secret) and `null` deletes it; changing its credential fields clears the stored OAuth tokens and dynamic client registration.
 // @Tags servers
 // @Accept json
 // @Produce json
@@ -3151,6 +3228,7 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 // @Success 200 {object} contracts.SuccessResponse "Server updated successfully"
 // @Failure 400 {object} contracts.ErrorResponse "Bad request - no fields or invalid body"
 // @Failure 404 {object} contracts.ErrorResponse "Server not found"
+// @Failure 413 {object} contracts.ErrorResponse "Request body larger than 1 MiB"
 // @Failure 500 {object} contracts.ErrorResponse "Internal server error"
 // @Failure 403 {object} contracts.ErrorResponse "Forbidden (agent tokens cannot mutate servers)"
 // @Router /api/v1/servers/{id} [patch]
@@ -3162,8 +3240,30 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req AddServerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	rawBody, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, patchServerMaxBody))
+	var tooLarge *http.MaxBytesError
+	if errors.As(readErr, &tooLarge) {
+		s.writeError(w, r, http.StatusRequestEntityTooLarge, fmt.Sprintf("Request body is larger than %d bytes", patchServerMaxBody))
+		return
+	}
+	if readErr != nil || json.Unmarshal(rawBody, &req) != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	// encoding/json merges a repeated `oauth` into req, but the raw block the
+	// key check reads is only the last one, so one block per body.
+	if countTopLevelKey(rawBody, "oauth") > 1 {
+		s.writeError(w, r, http.StatusBadRequest, "oauth appears more than once in the request body: send one oauth block")
+		return
+	}
+	var nullable struct {
+		OAuth json.RawMessage `json:"oauth"`
+	}
+	if json.Unmarshal(rawBody, &nullable) == nil && string(nullable.OAuth) == "null" {
+		req.RemoveOAuth = true
+	}
+	if err := oauth.CheckOAuthWriteKeys(nullable.OAuth); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := config.ValidateToolArgumentErrorMode(req.ToolArgumentErrorMode); err != nil {
@@ -3185,11 +3285,6 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.OAuth != nil {
-		s.writeError(w, r, http.StatusBadRequest, oauthPatchUnsupportedMessage)
-		return
-	}
-
 	if h := s.patchAfterParse; h != nil {
 		h(serverName)
 	}

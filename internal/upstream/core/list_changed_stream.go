@@ -18,8 +18,9 @@ import (
 // internal/transport/listen_stream.go).
 //
 // One stream per connection, and only for an upstream whose initialize result
-// advertises tools.listChanged: any other upstream gets no GET and holds no
-// extra connection. Its context derives from the instance's gate, so a
+// advertises tools.listChanged, resources.listChanged or resources.subscribe
+// (Spec 139 FR-025): any other upstream gets no GET and holds no extra
+// connection. Its context derives from the instance's gate, so a
 // retirement (server removal) ends it. Disconnect and a reconnect end it and
 // release the connection (listenClient), so nothing can start another one for
 // that connection afterwards; a session re-initialize replaces it with one on
@@ -37,9 +38,38 @@ import (
 type listChangedStream struct {
 	cancel context.CancelFunc
 	done   chan struct{} // closed once the reader goroutine has exited
-	run    func(context.Context) proxytransport.ListenEnd
-	ctx    context.Context
-	queue  *notificationQueue
+	// readerDone is closed when the reader's run returned: the dispatcher
+	// then dispatches what is still queued, unless the stream is torn down.
+	readerDone chan struct{}
+	// drainCtx bounds the dispatcher: the reader's own context (ctx) ends
+	// with the reader, the dispatcher may still be draining after that, and
+	// a teardown (stop) ends both. The stream stays registered in c.listen
+	// until the dispatcher exits, so a teardown always finds it.
+	drainCtx    context.Context
+	drainCancel context.CancelFunc
+	run         func(context.Context) proxytransport.ListenEnd
+	ctx         context.Context
+	queue       *notificationQueue
+	// stamp is the connection and upstream session generation this stream
+	// was opened on: every notification it reads carries it (Spec 139 FR-025).
+	stamp notificationStamp
+}
+
+// stop tears the stream down: the reader, any reply work and the
+// dispatcher's drain. It never waits.
+func (s *listChangedStream) stop() {
+	s.cancel()
+	if s.drainCancel != nil {
+		s.drainCancel()
+	}
+}
+
+// notificationStamp is where an upstream notification arrived: the mcp-go
+// client of the connection and the upstream session generation (an in-place
+// re-initialize keeps the connection and advances the generation).
+type notificationStamp struct {
+	cl  *client.Client
+	gen uint64
 }
 
 // listChangedStreamStopTimeout bounds how long a stop waits for the listener
@@ -92,7 +122,8 @@ func (q *notificationQueue) push(n mcp.JSONRPCNotification) {
 // dispatchedNotification reports whether dispatchNotification acts on method.
 func dispatchedNotification(method string) bool {
 	switch method {
-	case string(mcp.MethodNotificationToolsListChanged), string(mcp.MethodNotificationPromptsListChanged):
+	case string(mcp.MethodNotificationToolsListChanged), string(mcp.MethodNotificationPromptsListChanged),
+		string(mcp.MethodNotificationResourcesListChanged):
 		return true
 	default:
 		return false
@@ -117,6 +148,19 @@ func advertisesToolsListChanged(info *mcp.InitializeResult) bool {
 	return info != nil && info.Capabilities.Tools != nil && info.Capabilities.Tools.ListChanged
 }
 
+// wantsListenStream reports whether initialize announced anything the
+// standalone GET stream carries: tool list changes, or resource list changes
+// or subscriptions (Spec 139 FR-025). The stream is opened whatever the
+// aggregate_upstream_resources switch says, so switching it on at runtime
+// needs no reconnect; the runtime drops resource notifications while it is off.
+func wantsListenStream(info *mcp.InitializeResult) bool {
+	if advertisesToolsListChanged(info) {
+		return true
+	}
+	return info != nil && info.Capabilities.Resources != nil &&
+		(info.Capabilities.Resources.ListChanged || info.Capabilities.Resources.Subscribe)
+}
+
 // startListChangedStream claims the connection cl just established (info is
 // its initialize result) and starts its GET stream when it is a streamable-HTTP
 // transport whose upstream advertises tools.listChanged.
@@ -132,7 +176,7 @@ func (c *Client) startListChangedStream(cl *client.Client, info *mcp.InitializeR
 	c.listen = s
 	c.listenMu.Unlock()
 	if old != nil {
-		old.cancel()
+		old.stop()
 	}
 	c.runListChangedStream(s)
 }
@@ -149,7 +193,7 @@ func (c *Client) restartListChangedStream(cl *client.Client, info *mcp.Initializ
 	if cl == nil || c.listenClient != cl {
 		c.listenMu.Unlock()
 		if s != nil {
-			s.cancel()
+			s.stop()
 		}
 		return
 	}
@@ -176,7 +220,7 @@ func (c *Client) stopListChangedStream(wait bool) {
 	if wait {
 		c.awaitListChangedStream(s)
 	} else {
-		s.cancel()
+		s.stop()
 	}
 }
 
@@ -200,7 +244,7 @@ func (c *Client) endListChangedStream(cl *client.Client) {
 // should have none. It does not start it.
 func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeResult) *listChangedStream {
 	sh, ok := innerTransport(cl).(*transport.StreamableHTTP)
-	if !ok || !advertisesToolsListChanged(info) {
+	if !ok || !wantsListenStream(info) {
 		return nil
 	}
 	cfg := c.httpTransportConfig(c.config, nil)
@@ -215,13 +259,31 @@ func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeRes
 	opts.ProtocolVersion = info.ProtocolVersion
 	opts.Logger = c.logger
 	opts.OnNotification = func(n mcp.JSONRPCNotification) { c.onStreamNotification(cl, queue, n) }
+	// A resource change sent while no stream was open (before the first one
+	// or between two) is not replayed: every stream that opens asks for one
+	// rebuild itself (queued, so it carries this stream's stamp and is
+	// coalesced; the runtime debounces it and drops it while the feature is
+	// off).
+	// info is non-nil here: wantsListenStream refused a nil one.
+	if info.Capabilities.Resources != nil && info.Capabilities.Resources.ListChanged {
+		opts.OnOpen = func() {
+			queue.push(mcp.JSONRPCNotification{JSONRPC: mcp.JSONRPC_VERSION,
+				Notification: mcp.Notification{Method: string(mcp.MethodNotificationResourcesListChanged)}})
+		}
+	}
 	if len(c.relayFeatures()) > 0 {
 		opts.OnRequest = c.relayHandler().Answer
 	}
 	ls := cfg.NewListenStream(sh, opts)
 
 	ctx, cancel := context.WithCancel(c.Gate().Context())
-	return &listChangedStream{cancel: cancel, done: make(chan struct{}), run: ls.Run, ctx: ctx, queue: queue}
+	// The generation is read now: a connect builds the stream for the session
+	// it just initialized, a re-initialize after advancing the generation.
+	stamp := notificationStamp{cl: cl, gen: c.sessionGen.Load()}
+	drainCtx, drainCancel := context.WithCancel(c.Gate().Context())
+	return &listChangedStream{cancel: cancel, done: make(chan struct{}), readerDone: make(chan struct{}),
+		drainCtx: drainCtx, drainCancel: drainCancel,
+		run: ls.Run, ctx: ctx, queue: queue, stamp: stamp}
 }
 
 // onStreamNotification handles one notification from the standalone GET
@@ -256,13 +318,17 @@ func (c *Client) runListChangedStream(s *listChangedStream) {
 		return
 	}
 	serverName := c.config.Name
-	c.logger.Debug("Opening the upstream's standalone GET stream for tools/list_changed",
+	c.logger.Debug("Opening the upstream's standalone GET stream for list changes",
 		zap.String("server", serverName))
 	go c.dispatchListChangedNotifications(s)
 	go func() {
 		defer close(s.done)
-		defer s.cancel()
 		end := s.run(s.ctx)
+		// The reader's context (and any reply work under it) ends with the
+		// reader; what it queued before is still dispatched, under the drain
+		// context a teardown ends (dispatchListChangedNotifications).
+		s.cancel()
+		close(s.readerDone)
 		switch end.Reason {
 		case proxytransport.ListenUnsupported:
 			c.logger.Info("Upstream does not serve the standalone GET stream; tool changes are picked up by the discovery poll",
@@ -271,28 +337,49 @@ func (c *Client) runListChangedStream(s *listChangedStream) {
 			c.logger.Debug("Upstream GET stream: session not found; a session re-initialize or reconnect re-opens it",
 				zap.String("server", serverName))
 		}
+	}()
+}
+
+// dispatchListChangedNotifications runs the handlers for what s's listener
+// queued, until s's context ends or, once the reader ended on its own, the
+// queue is drained. Nothing waits for it (see the file comment). Every entry
+// carries the stream's stamp, so one from a session that was replaced
+// meanwhile is dropped rather than dispatched.
+func (c *Client) dispatchListChangedNotifications(s *listChangedStream) {
+	dctx := s.drainCtx
+	if dctx == nil {
+		dctx = s.ctx
+	}
+	defer func() {
+		if s.drainCancel != nil {
+			s.drainCancel()
+		}
 		c.listenMu.Lock()
 		if c.listen == s {
 			c.listen = nil
 		}
 		c.listenMu.Unlock()
 	}()
-}
-
-// dispatchListChangedNotifications runs the handlers for what s's listener
-// queued, until s's context ends. Nothing waits for it (see the file comment).
-func (c *Client) dispatchListChangedNotifications(s *listChangedStream) {
+	drain := func() bool {
+		for _, n := range s.queue.take() {
+			if dctx.Err() != nil {
+				return false
+			}
+			c.dispatchStampedNotification(n, s.stamp)
+		}
+		return true
+	}
 	for {
 		select {
-		case <-s.ctx.Done():
+		case <-dctx.Done():
 			return
 		case <-s.queue.wake:
-		}
-		for _, n := range s.queue.take() {
-			if s.ctx.Err() != nil {
+			if !drain() {
 				return
 			}
-			c.dispatchNotification(n)
+		case <-s.readerDone:
+			drain()
+			return
 		}
 	}
 }
@@ -302,7 +389,7 @@ func (c *Client) awaitListChangedStream(s *listChangedStream) {
 	if s == nil {
 		return
 	}
-	s.cancel()
+	s.stop()
 	select {
 	case <-s.done:
 	case <-time.After(listChangedStreamStopTimeout):

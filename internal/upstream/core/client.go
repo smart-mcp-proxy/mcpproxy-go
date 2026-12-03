@@ -219,6 +219,9 @@ type Client struct {
 
 	// Notification callback for prompts/list_changed (F13)
 	onPromptsChanged func(serverName string)
+	// onResourcesChanged runs for an admitted (current-session)
+	// notifications/resources/list_changed (Spec 139 FR-025).
+	onResourcesChanged func(serverName string)
 	// onSessionReinitialized runs after a session re-initialize succeeded on
 	// the current connection (Spec 139: the resource inventory is rebuilt for
 	// the new session).
@@ -1296,6 +1299,14 @@ func (c *Client) SetOnPromptsChangedCallback(callback func(serverName string)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onPromptsChanged = callback
+}
+
+// SetOnResourcesChangedCallback sets the callback invoked when the upstream
+// sends notifications/resources/list_changed on its current session.
+func (c *Client) SetOnResourcesChangedCallback(callback func(serverName string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onResourcesChanged = callback
 }
 
 // SetOnSessionReinitializedCallback sets the callback invoked after a session

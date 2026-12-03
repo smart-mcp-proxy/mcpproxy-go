@@ -203,9 +203,9 @@ func (p *MCPProxyServer) handleProfiles(ctx context.Context, request mcp.CallToo
 		}
 	}
 	if errText != "" {
-		p.emitActivityInternalToolCall(ctx, profilesToolName, "", "", "", sessionID, requestID, "error", errText, time.Since(start).Milliseconds(), args, nil, nil, "")
+		p.emitActivityInternalToolCall(ctx, profilesToolName, "", "", "", sessionID, requestID, "error", errText, measuredSince(start), args, nil, nil, "")
 	} else {
-		p.emitActivityInternalToolCall(ctx, profilesToolName, "", "", "", sessionID, requestID, "success", "", time.Since(start).Milliseconds(), args, redactBuiltinResponseForActivity(responseText), nil, "")
+		p.emitActivityInternalToolCall(ctx, profilesToolName, "", "", "", sessionID, requestID, "success", "", measuredSince(start), args, redactBuiltinResponseForActivity(responseText), nil, "")
 	}
 	return result, nil
 }

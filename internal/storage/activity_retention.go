@@ -353,7 +353,7 @@ func (m *Manager) scanLogFrom(what scanWhat, after []byte) (logScan, error) {
 			})
 		}
 		if what == scanAll {
-			for _, name := range []string{WorkSessionsBucket, WorkSessionRowsBucket, UpstreamEventsByServerBucket} {
+			for _, name := range []string{WorkSessionsBucket, WorkSessionRowsBucket, UpstreamEventsByServerBucket, WorkSessionMirrorLinksBucket} {
 				_, size := bucketBytes(tx.Bucket([]byte(name)))
 				scan.st.bytes += size
 			}
@@ -516,6 +516,12 @@ func deleteRowTx(tx *bbolt.Tx, sums *txSummaries, key, value []byte) (freed int6
 					if err := rows.Delete(ik); err != nil {
 						return 0, false, err
 					}
+					// A paired call_tool_* row's link goes with its entry.
+					lf, err := deleteMirrorLinkTx(tx, ik)
+					if err != nil {
+						return 0, false, err
+					}
+					freed += lf
 				}
 			}
 		}
@@ -823,6 +829,13 @@ func (m *Manager) dropSession(id, mode string, expireBefore time.Time, st *reten
 				if err := idx.Delete(k); err != nil {
 					return err
 				}
+				lf, err := deleteMirrorLinkTx(tx, k)
+				if err != nil {
+					return err
+				}
+				if st != nil {
+					st.bytes -= lf
+				}
 			}
 			if !more && sums != nil {
 				if v := sums.Get([]byte(id)); v != nil && st != nil {
@@ -913,6 +926,9 @@ func (m *Manager) resumeSessionRemoval(id string) error {
 				}
 				if v == nil {
 					if err := idx.Delete(workSessionRowKey(id, ak)); err != nil {
+						return err
+					}
+					if _, err := deleteMirrorLinkTx(tx, workSessionRowKey(id, ak)); err != nil {
 						return err
 					}
 					continue
@@ -1300,6 +1316,11 @@ func (m *Manager) removeSession(id string, expectLast time.Time, st *retentionSt
 						if err := idx.Delete(ik); err != nil {
 							return err
 						}
+						lf, err := deleteMirrorLinkTx(tx, ik)
+						if err != nil {
+							return err
+						}
+						freed += lf
 					}
 					continue
 				}
@@ -1420,6 +1441,11 @@ func (m *Manager) trimSession(id string, st *retentionState, over func() bool) (
 						if err := idx.Delete(ik); err != nil {
 							return err
 						}
+						lf, err := deleteMirrorLinkTx(tx, ik)
+						if err != nil {
+							return err
+						}
+						pending.bytes += lf
 					}
 					continue
 				}
@@ -1560,4 +1586,32 @@ func (m *Manager) GetRetentionShortfall() (*RetentionShortfall, error) {
 		return nil
 	})
 	return out, err
+}
+
+// deleteMirrorLinkTx removes the call_tool_* link stored under an index key
+// (WorkSessionMirrorLinksBucket) and returns the bytes it freed. Every path
+// that deletes an index entry calls it, so no link outlives its entry.
+func deleteMirrorLinkTx(tx *bbolt.Tx, indexKey []byte) (int64, error) {
+	links := tx.Bucket([]byte(WorkSessionMirrorLinksBucket))
+	if links == nil {
+		return 0, nil
+	}
+	lv := links.Get(indexKey)
+	if lv == nil {
+		return 0, nil
+	}
+	freed := int64(len(indexKey) + len(lv))
+	// The link the other row keeps back to this one goes too: a mirror
+	// whose tool_call row is gone is unpaired, and no dead link is left to
+	// count against the byte cap.
+	if ws, ak, ok := splitIndexKey(indexKey); ok {
+		other := workSessionRowKey(ws, lv)
+		if back := links.Get(other); back != nil && bytes.Equal(back, ak) {
+			freed += int64(len(other) + len(back))
+			if err := links.Delete(other); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return freed, links.Delete(indexKey)
 }

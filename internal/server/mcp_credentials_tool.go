@@ -213,13 +213,13 @@ func (p *MCPProxyServer) handleCredentials(ctx context.Context, request mcp.Call
 	}
 	if err != nil {
 		errText := credentialsErrorText(err)
-		p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "error", errText, time.Since(start).Milliseconds(), recordedArgs, nil, nil, "")
+		p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "error", errText, measuredSince(start), recordedArgs, nil, nil, "")
 		return mcp.NewToolResultError(errText), nil
 	}
 	raw, mErr := json.Marshal(data)
 	if mErr != nil {
 		errText := credentialsErrorText(mErr)
-		p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "error", errText, time.Since(start).Milliseconds(), recordedArgs, nil, nil, "")
+		p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "error", errText, measuredSince(start), recordedArgs, nil, nil, "")
 		return mcp.NewToolResultError(errText), nil
 	}
 	// FR-022: the stored response is server-built, never a redaction of the
@@ -231,7 +231,7 @@ func (p *MCPProxyServer) handleCredentials(ctx context.Context, request mcp.Call
 	} else {
 		stored = redactBuiltinResponseForActivity(string(raw))
 	}
-	p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "success", "", time.Since(start).Milliseconds(), recordedArgs, stored, nil, "")
+	p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "success", "", measuredSince(start), recordedArgs, stored, nil, "")
 	return mcp.NewToolResultText(string(raw)), nil
 }
 

@@ -1119,6 +1119,62 @@ func (m *Manager) ValidateAgentToken(rawToken string, hmacKey []byte) (*auth.Age
 		return nil, fmt.Errorf("token has expired")
 	}
 
+	return m.checkValidatedToken(token, claimedKind)
+}
+
+// RevalidateAgentToken re-checks, without the raw secret, a credential that
+// authenticated earlier with the secret of the given generation (Spec 139
+// PR-2: a long-lived MCP listener before each notification). The record
+// called name (owned by userID; "" for personal-edition tokens) must still
+// hold that secret, as its primary or (for a client credential mid staged
+// rotation) pending hash, and pass every check ValidateAgentToken applies
+// after the lookup: not revoked, not expired, the FR-021 invariants and a
+// live owner with the narrowed grant.
+func (m *Manager) RevalidateAgentToken(userID, name, generation string) (*auth.AgentToken, error) {
+	return m.RevalidateAgentTokenKind(userID, name, generation, "")
+}
+
+// RevalidateAgentTokenKind is RevalidateAgentToken that also requires the
+// record to still be of the kind that authenticated (KindAgent or
+// KindClient; "" checks nothing).
+func (m *Manager) RevalidateAgentTokenKind(userID, name, generation, kind string) (*auth.AgentToken, error) {
+	if generation == "" {
+		return nil, fmt.Errorf("token generation missing")
+	}
+	token, err := m.GetAgentTokenByOwnerAndName(userID, name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to look up token: %w", err)
+	}
+	if token == nil {
+		return nil, fmt.Errorf("token not found")
+	}
+	claimedKind := token.Kind
+	if claimedKind == "" {
+		claimedKind = auth.KindAgent
+	}
+	if kind != "" && kind != claimedKind {
+		return nil, fmt.Errorf("token kind changed")
+	}
+	switch {
+	case token.TokenHash != "" && tokenGeneration(token.TokenHash) == generation:
+	case claimedKind == auth.KindClient && token.PendingHash != "" && tokenGeneration(token.PendingHash) == generation:
+		token.MatchedPrefix = token.PendingPrefix
+	default:
+		return nil, fmt.Errorf("token secret changed")
+	}
+	token.MatchedGeneration = generation
+	if token.IsRevoked() {
+		return nil, fmt.Errorf("token has been revoked")
+	}
+	if token.IsExpired() {
+		return nil, fmt.Errorf("token has expired")
+	}
+	return m.checkValidatedToken(token, claimedKind)
+}
+
+// checkValidatedToken is the part of authentication that follows the lookup:
+// the FR-021 invariants and the owner gate.
+func (m *Manager) checkValidatedToken(token *auth.AgentToken, claimedKind string) (*auth.AgentToken, error) {
 	// FR-021 fail-closed invariants, checked on EVERY authentication (not
 	// only at mint time): a violation never degrades to a regular wildcard
 	// agent token.
