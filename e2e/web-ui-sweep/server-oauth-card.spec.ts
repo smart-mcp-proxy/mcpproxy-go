@@ -7,7 +7,8 @@
 // that the card shows the block with the client secret masked, that an edit
 // is saved through PATCH, and that the stored secret survives the round trip
 // (GET renders the same mask, and the secret itself never reaches the page).
-// "Convert to secret" sends the literal client secret to config-to-secret, and
+// "Convert to secret" asks config-to-secret to move the literal client secret
+// (the request names the field and the keyring entry, never the value), and
 // a secret that is already a reference offers no conversion.
 //
 // Launcher: scripts/run-web-smoke.sh (docs/development/web-ui-verification.md).
@@ -147,6 +148,10 @@ test('Convert to secret moves a literal client secret to the keyring', async ({ 
   await page.reload()
   await expect(card.locator('[data-test="server-oauth-view"]')).toContainText(ref)
   await expect(card.locator('[data-test="server-oauth-convert-secret"]')).toHaveCount(0)
+
+  // Put the literal back: the tests after this one need a masked literal.
+  const restored = await api('PATCH', `/servers/${NAME}`, { oauth: { ...(await storedOAuth()), client_secret: SECRET } })
+  expect(restored.status, JSON.stringify(restored.data)).toBe(200)
 })
 
 test('a new endpoint host needs the secret typed again', async ({ page }) => {
