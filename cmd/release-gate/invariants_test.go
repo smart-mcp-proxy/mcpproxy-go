@@ -2444,3 +2444,95 @@ func TestCheckActivityRequestIDs_FilteredLookupChangesType_Fails(t *testing.T) {
 		}
 	}
 }
+
+// The first REST probe's page holds the call, a null element and a duplicate:
+// the decodable rows are still checked, so the duplicate fails the invariant
+// although polling later sees only the call.
+func TestCheckActivityRequestIDs_ProbeDuplicateOnMalformedPage_Fails(t *testing.T) {
+	call := activityRecord{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	dup := activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-old"}}
+	for name, middle := range map[string]any{"null element": nil, "row without id": activityRecord{Type: "policy_decision", RequestID: "x", TransportRequestID: "rest-rid-1"}} {
+		var mu sync.Mutex
+		probed := false
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("request_id") == "rest-rid-1" {
+				mu.Lock()
+				first := !probed
+				probed = true
+				mu.Unlock()
+				if first {
+					writeEnvelope(w, map[string]any{"activities": []any{call, middle, dup}, "total": 3})
+					return
+				}
+			}
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		})
+		srv := httptest.NewServer(mux)
+		calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+		_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 5*time.Second)
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), "returned tool_call rows call-R and dup") {
+			t.Fatalf("%s: err=%v want the duplicate on the malformed page to fail the invariant", name, err)
+		}
+	}
+}
+
+// Polling's header lookup returns three rows of one REST call: the newest
+// (listed) one and two older retries sharing an attempt id of their own. The
+// shared id fails the check although the newest row resolves.
+func TestCheckActivityRequestIDs_RESTHeaderOlderRetriesShareAttemptID_Fails(t *testing.T) {
+	newest := activityRecord{ID: "r3", Type: "tool_call", RequestID: "core-id-3", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	older1 := activityRecord{ID: "r2", Type: "tool_call", RequestID: "core-id-old", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	older2 := activityRecord{ID: "r1", Type: "tool_call", RequestID: "core-id-old", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	var mu sync.Mutex
+	probed := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("request_id") {
+		case "rest-rid-1":
+			mu.Lock()
+			first := !probed
+			probed = true
+			mu.Unlock()
+			if first {
+				writeEnvelope(w, activityListResponse{Activities: []activityRecord{}}) // the probe ran before the rows were stored
+				return
+			}
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{newest, older1, older2}, Total: 3})
+		case "core-id-3":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{newest}, Total: 1})
+		default:
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{newest}, Total: 1})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 5*time.Second)
+	if err == nil || res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "tool_call rows r2 and r1 share request_id core-id-old") {
+		t.Fatalf("res=%+v err=%v want the older retries' shared id to fail the check", res, err)
+	}
+}
+
+// Only the attempt-id lookup drops the nonce, keeping the record id, type and
+// both ids: the call is not resolved.
+func TestCheckActivityRequestIDs_AttemptLookupDropsNonce_Fails(t *testing.T) {
+	call := activityRecord{ID: "call-1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-1"}}
+	stripped := call
+	stripped.Arguments = map[string]any{"text": "something else"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("request_id") == "core-id-1" {
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{stripped}, Total: 1})
+			return
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-1"}}, 0)
+	if err == nil || res == nil || res.Resolved != 0 {
+		t.Fatalf("res=%+v err=%v want the nonce-less answer unresolved", res, err)
+	}
+}

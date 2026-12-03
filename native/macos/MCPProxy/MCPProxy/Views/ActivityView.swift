@@ -1031,6 +1031,11 @@ struct ActivityView: View {
             // open) while it is still selected, re-read by id so the row shows
             // what the API serves now (masking applied after the jump, a
             // record that is gone).
+            // The pin the detail read below refreshes: a jump that pinned a
+            // parent during the list request is refreshed here (and dropped
+            // on a 404), so the publish compares against this snapshot, not
+            // the one taken before the list request.
+            let pinBeforeRefresh = pinnedParent?.id
             let refreshed = await ActivityParentLookup.refreshPinned(
                 pinnedParent, selected: { selectedActivityID }, in: page.activities,
                 fetch: { id in
@@ -1050,7 +1055,7 @@ struct ActivityView: View {
             // A parent jump (or a scope change) may have set the pin while the
             // read was suspended: that newer pin wins over this reload's.
             let published = ActivityParentLookup.reconcile(
-                refreshed, pinAtStart: pinAtStart, current: pinnedParent,
+                refreshed, pinAtStart: pinBeforeRefresh, current: pinnedParent,
                 selected: selectedActivityID, page: page.activities)
             pinnedParent = published.pin
             activities = published.list

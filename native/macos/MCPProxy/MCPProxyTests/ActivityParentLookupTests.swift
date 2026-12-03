@@ -247,4 +247,19 @@ final class ActivityParentLookupTests: XCTestCase {
         let unchanged = ActivityParentLookup.reconcile((cache, nil), pinAtStart: "parent", current: parent, selected: "parent", page: cache)
         XCTAssertEqual(unchanged.list.map(\.id), ["n1"])
     }
+
+    /// A jump pinned a parent while the list request was pending; the
+    /// reload's own detail read then found it gone (404). Publishing compares
+    /// against the pin the read refreshed, so the parent is not put back.
+    @MainActor
+    func testParentDroppedByTheReloadsReadIsNotRestored() async {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let page = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        let refreshed = await ActivityParentLookup.refreshPinned(parent, selected: { "parent" }, in: page, fetch: { _ in .gone })
+        XCTAssertNil(refreshed.pin)
+        // Snapshot taken just before the read: the pin is that parent.
+        let out = ActivityParentLookup.reconcile(refreshed, pinAtStart: "parent", current: parent, selected: "parent", page: page)
+        XCTAssertEqual(out.list.map(\.id), ["n1"])
+        XCTAssertNil(out.pin)
+    }
 }

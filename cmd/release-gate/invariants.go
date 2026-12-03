@@ -217,6 +217,11 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					dupThisPass = true
 					continue
 				}
+				if a, b := toolCallsSharingAttemptID(all); a != nil {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: tool_call rows %s and %s share request_id %s", call.Nonce, a.ID, b.ID, a.RequestID))
+					dupThisPass = true
+					continue
+				}
 				if errors.Is(err, errLookupIncomplete) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: %v", call.Nonce, err))
 					continue
@@ -292,6 +297,13 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					dupThisPass = true
 					continue
 				}
+				// Any two rows of the answer, not only ones sharing the
+				// listed row's id (say, two older retries of this call).
+				if a, b := toolCallsSharingAttemptID(byHeader); a != nil {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: tool_call rows %s and %s share request_id %s", call.Nonce, a.ID, b.ID, a.RequestID))
+					dupThisPass = true
+					continue
+				}
 				if errors.Is(err, errLookupIncomplete) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: %v", call.Nonce, err))
 					continue
@@ -320,6 +332,11 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			// two attempts share it, also in an incomplete answer.
 			if dup := otherToolCallWithRequestID(byID, rec); dup != nil {
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: request_id %s is also carried by tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
+				dupThisPass = true
+				continue
+			}
+			if a, b := toolCallsSharingAttemptID(byID); a != nil {
+				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: tool_call rows %s and %s share request_id %s", call.Nonce, a.ID, b.ID, a.RequestID))
 				dupThisPass = true
 				continue
 			}
@@ -443,8 +460,15 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 			q.Set("include_call_tool", "true")
 		}
 		recs, total, err := c.activitiesStrict(ctx, q)
+		// A page with a malformed element still hands over its decodable
+		// rows; they are scanned below before the lookup is reported
+		// incomplete, so the callers' checks see them.
+		var pageErr error
 		if err != nil {
-			return all, err
+			if !errors.Is(err, errLookupIncomplete) || recs == nil {
+				return all, err
+			}
+			pageErr = err
 		}
 		// Matching rows are counted once by record id, so a page that
 		// repeats rows cannot make the answer look complete. A row that does
@@ -457,18 +481,30 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 				all = append(all, r)
 				continue
 			}
+			// These make the answer incomplete, but the rest of the page is
+			// still scanned (and kept) first.
 			if r.ID == "" {
-				return append(all, r), fmt.Errorf("%w: ?request_id=%s returned a row without a record id", errLookupIncomplete, requestID)
+				all = append(all, r)
+				if pageErr == nil {
+					pageErr = fmt.Errorf("%w: ?request_id=%s returned a row without a record id", errLookupIncomplete, requestID)
+				}
+				continue
 			}
 			if first, ok := seen[r.ID]; ok {
 				if first.RequestID != r.RequestID || first.TransportRequestID != r.TransportRequestID {
-					return append(all, r), fmt.Errorf("%w: ?request_id=%s returned conflicting copies of record %s", errLookupIncomplete, requestID, r.ID)
+					all = append(all, r)
+					if pageErr == nil {
+						pageErr = fmt.Errorf("%w: ?request_id=%s returned conflicting copies of record %s", errLookupIncomplete, requestID, r.ID)
+					}
 				}
 				continue
 			}
 			seen[r.ID] = r
 			all = append(all, r)
 			added++
+		}
+		if pageErr != nil {
+			return all, pageErr
 		}
 		// A total that shrank between pages leaves the offsets unreliable
 		// (this page's rows are kept, for the callers' checks).

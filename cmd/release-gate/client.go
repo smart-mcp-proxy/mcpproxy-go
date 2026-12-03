@@ -225,18 +225,27 @@ func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]acti
 	if err := json.Unmarshal(resp.Activities, &elems); err != nil {
 		return nil, 0, fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
 	}
+	// A malformed element makes the answer incomplete; the decodable rows
+	// are still returned with that error, so the caller can check them.
 	recs := make([]activityRecord, 0, len(elems))
+	var bad error
 	for _, e := range elems {
 		if string(bytes.TrimSpace(e)) == "null" {
-			return nil, 0, fmt.Errorf("%w: ?request_id=%s: activities holds a null element", errLookupIncomplete, query.Get("request_id"))
+			if bad == nil {
+				bad = fmt.Errorf("%w: ?request_id=%s: activities holds a null element", errLookupIncomplete, query.Get("request_id"))
+			}
+			continue
 		}
 		var r activityRecord
 		if err := json.Unmarshal(e, &r); err != nil {
-			return nil, 0, fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
+			if bad == nil {
+				bad = fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
+			}
+			continue
 		}
 		recs = append(recs, r)
 	}
-	return recs, *resp.Total, nil
+	return recs, *resp.Total, bad
 }
 
 type tokenStats struct {
