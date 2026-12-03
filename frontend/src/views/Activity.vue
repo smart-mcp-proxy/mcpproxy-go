@@ -664,7 +664,7 @@
                   <div class="text-xs text-base-content/60" :class="isCalls ? 'whitespace-normal' : ''">
                     {{ formatRelativeTime(row.activity.timestamp) }}
                     <!-- "over 1440h" stays whole; the line may break before it -->
-                    <span v-if="row.runSpan">· {{ row.runSpan.replace(/ /g, '\u00a0') }}</span>
+                    <span v-if="row.runSpan" class="break-words">· {{ row.runSpan.replace(/ /g, '\u00a0') }}</span>
                   </div>
                 </td>
                 <!-- Calls view: the tool as `server:tool`, with the run marker, the
