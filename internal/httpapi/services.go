@@ -186,7 +186,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request) {
 
 // handleUpdateService godoc
 // @Summary Replace a service
-// @Description Replaces the named service. Omitting args (or sending null) keeps the stored arguments; send [] to clear them. A change to how it starts (command, args, env, working_dir, image, ports, volumes, health_cmd, ready_url) restarts it. A service cannot be renamed. Administrator-only.
+// @Description Replaces the named service. Omitting args (or sending null) keeps the stored arguments, unless the service switches between command and image; send [] to clear them. A change to how it starts (command, args, env, working_dir, image, ports, volumes, health_cmd, ready_url) restarts it. A service cannot be renamed. Administrator-only.
 // @Tags services
 // @Accept json
 // @Produce json
@@ -239,7 +239,9 @@ func checkServiceMasks(svc, stored *config.ServiceConfig) error {
 	var storedEnv map[string]string
 	if stored != nil {
 		storedArgs, storedEnv = stored.Args, stored.Env
-		if svc.Args == nil {
+		// Args mean another thing for an image than for a command: a switch
+		// between the two keeps none.
+		if svc.Args == nil && (svc.Image == "") == (stored.Image == "") {
 			svc.Args = stored.Args
 		}
 		svc.Env = oauth.UnmaskEnvValues(oauth.UnmaskLiveEnvValues(svc.Env, storedEnv), storedEnv)

@@ -56,20 +56,19 @@ func (s *Supervisor) InspectImage(ctx context.Context, image string) (*ImageInfo
 	ctx, cancel := context.WithTimeout(ctx, inspectTimeout)
 	defer cancel()
 	p := &process{docker: docker, env: env}
-	if out, err := dockerCmd(ctx, p, "image", "inspect", "--format", "{{json .Config}}", image).Output(); err == nil {
+	out, localErr := dockerCmd(ctx, p, "image", "inspect", "--format", "{{json .Config}}", image).Output()
+	if localErr == nil {
 		var c imageConfig
 		if err := json.Unmarshal(out, &c); err != nil {
 			return nil, fmt.Errorf("read image config: %w", err)
 		}
 		return c.info(true), nil
 	}
-	out, err := dockerCmd(ctx, p, "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", image).Output()
+	// The registry read needs the buildx plugin; say why both failed (a daemon
+	// that is down shows in the local one).
+	out, err = dockerCmd(ctx, p, "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", image).Output()
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return nil, fmt.Errorf("could not read %s: %s", image, strings.TrimSpace(string(ee.Stderr)))
-		}
-		return nil, fmt.Errorf("could not read %s: %w", image, err)
+		return nil, fmt.Errorf("could not read %s locally (%s) or from its registry (%s)", image, cmdError(localErr), cmdError(err))
 	}
 	c, err := registryConfig(out)
 	if err != nil {
@@ -119,4 +118,13 @@ func (c imageConfig) info(healthKnown bool) *ImageInfo {
 		}
 	}
 	return info
+}
+
+// cmdError is what a failed docker command said, or the error itself.
+func cmdError(err error) string {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+		return strings.TrimSpace(string(ee.Stderr))
+	}
+	return err.Error()
 }

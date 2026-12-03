@@ -47,9 +47,12 @@ func (s *Supervisor) start(ctx context.Context, svc config.ServiceConfig, out *r
 	p := &process{env: env}
 	command, args := svc.Command, svc.Args
 	if svc.Image != "" {
-		command, args = "docker", imageRunArgs(svc, true)
+		if s.opts.DataDir == "" {
+			return nil, errors.New("a container service needs mcpproxy's data directory")
+		}
+		command = "docker"
 	}
-	if isDockerRun(command, args) && s.opts.DataDir != "" {
+	if svc.Image != "" || isDockerRun(command, args) && s.opts.DataDir != "" {
 		p.docker = command
 		if filepath.Base(command) == "docker" {
 			// mcpproxy's own PATH may lack docker (a GUI launch on macOS).
@@ -70,18 +73,16 @@ func (s *Supervisor) start(ctx context.Context, svc config.ServiceConfig, out *r
 		// A container left by an earlier run (mcpproxy was killed) would
 		// hold the name and ports: remove it before starting a new one.
 		removeContainer(ctx, p, s.log)
-		if svc.Image != "" && !startIntervalSupported(ctx, p) {
-			args = imageRunArgs(svc, false)
+		if svc.Image != "" {
+			args = imageRunArgs(svc, startIntervalSupported(ctx, p))
 		}
 		args = append([]string{"run", "--cidfile", p.cidFile}, args[1:]...)
 	}
 
 	var cmd *exec.Cmd
 	if svc.Image != "" {
-		if p.cidFile == "" {
-			return nil, errors.New("a container service needs mcpproxy's data directory")
-		}
-		// docker itself, not through a shell: nothing to quote in a health command.
+		// docker itself, not through the user's shell (a .cmd docker shim on
+		// Windows still goes through cmd.exe, as Go runs batch files).
 		cmd = exec.Command(p.docker, args...)
 	} else {
 		shell, shellArgs := shellwrap.WrapWithUserShell(s.log, command, args)

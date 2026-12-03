@@ -32,11 +32,11 @@ Most services are a container. Give the service an `image` instead of a `command
 
 - `ports` publishes container ports on `127.0.0.1` only: `6333` publishes the container's 6333 as 6333, `8888:8080` its 8080 as 8888. To reach it from other machines, start the entry with an address (`0.0.0.0:8888:8080`).
 - `volumes` keeps data across restarts: a Docker volume (`name:/path`) or a folder (`/host/path:/path`). The container itself is removed when it stops.
-- `env` is set inside the container. Its values stay out of the `docker run` command line, so `${keyring:NAME}` secrets don't show in a process list. The same `env` also reaches the `docker` command MCPProxy runs, so a `DOCKER_HOST` set there picks the daemon too.
+- `env` is set inside the container. Its values stay out of the `docker run` command line, so `${keyring:NAME}` secrets don't show in a process list. The same `env` is also the environment of the `docker` command MCPProxy runs: a `DOCKER_HOST` set there picks the daemon (and is set in the container too), and a `HOME`, `PATH` or proxy variable there changes how docker itself runs.
 - `args` replaces the image's command.
 - **Ready** comes from the container itself, unless you set a `ready_url`. If the image declares a health check (a `HEALTHCHECK`), the service is ready once Docker reports it healthy. MCPProxy has Docker run that check every second while the container starts, whatever interval the image sets. Docker before 25 lacks that option, so there the image's own interval applies. Few images declare one, so you can give your own with `health_cmd`, run inside the container: `pg_isready -U postgres` for Postgres, `redis-cli ping` for Redis. It runs in the container's shell and its text is kept in the config and shown by `docker inspect`, so take a password from `env` (`redis-cli -a "$REDIS_PASSWORD" ping`) rather than writing it in. With neither, the service is ready once its first published port accepts a connection and keeps it open.
 
-In the Web UI, **Add service** starts on this form. **Read image** fills in the ports the image exposes and says whether it has a health check, without pulling it.
+In the Web UI, **Add service** starts on this form. **Read image** fills in the ports the image exposes and says whether it has a health check, without pulling it. An image that is not pulled yet is read from its registry, which needs the docker buildx plugin.
 
 ## Example: SearXNG for mcp-searxng
 

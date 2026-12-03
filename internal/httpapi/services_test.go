@@ -190,6 +190,11 @@ func TestServicesREST_MasksCredentials(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, []string{"--token", serviceSecret}, fake.updated.Args)
 
+	// Switched to an image, the command's args are not the container's command.
+	rec = do(http.MethodPut, "/api/v1/services/a", `{"image":"docker.io/library/redis"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Empty(t, fake.updated.Args)
+
 	// [] clears them.
 	rec = do(http.MethodPut, "/api/v1/services/a", `{"command":"x","args":[]}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
