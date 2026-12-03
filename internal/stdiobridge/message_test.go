@@ -120,19 +120,36 @@ func TestScanner_InvalidUTF8Rejected(t *testing.T) {
 }
 
 func TestCaseCollisionLinear(t *testing.T) {
-	var b strings.Builder
-	b.WriteString(`{"jsonrpc":"2.0","id":1,"method":"x","params":{`)
-	for i := 0; i < 200000; i++ {
-		if i > 0 {
-			b.WriteByte(',')
+	frame := func(n int) []byte {
+		var b strings.Builder
+		b.WriteString(`{"jsonrpc":"2.0","id":1,"method":"x","params":{`)
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `"k%d":0`, i)
 		}
-		fmt.Fprintf(&b, `"k%d":0`, i)
+		b.WriteString(`}}`)
+		return []byte(b.String())
 	}
-	b.WriteString(`}}`)
-	start := time.Now()
-	_, err := parseFrame([]byte(b.String()), "")
-	require.NoError(t, err)
-	assert.Less(t, time.Since(start), 5*time.Second)
+	// Best of three, so one slow moment on a shared runner does not count.
+	best := func(raw []byte) time.Duration {
+		var fastest time.Duration
+		for i := 0; i < 3; i++ {
+			start := time.Now()
+			_, err := parseFrame(raw, "")
+			require.NoError(t, err)
+			if d := time.Since(start); i == 0 || d < fastest {
+				fastest = d
+			}
+		}
+		return fastest
+	}
+	// Scaling, not wall clock: four times the members must cost well under
+	// the 16x a quadratic collision check would (race and coverage builds
+	// slow both sizes alike).
+	small, large := best(frame(25000)), best(frame(100000))
+	assert.Less(t, large, 10*small+50*time.Millisecond, "small=%s large=%s", small, large)
 	assert.True(t, caseCollision([]member{{name: "K"}, {name: "k"}}))
 	assert.True(t, caseCollision([]member{{name: "Name"}}, "name"))
 	assert.True(t, caseCollision([]member{{name: "\u212a"}}, "k"), "Kelvin sign folds to k")
