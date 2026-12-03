@@ -347,3 +347,15 @@ func SanitizeLine(raw []byte) ([]byte, bool) {
 	masked, hit := applyMaskingTo(string(raw), true)
 	return []byte(masked), hit
 }
+
+// LooksLikeCredential reports whether s holds a span the audit credential
+// mask would hide, or a private-key block. Callers that store a
+// caller-supplied id outside the audit log use it to leave such a value out.
+func LooksLikeCredential(s string) bool {
+	for _, re := range credentialPatterns {
+		if re.MatchString(s) {
+			return true
+		}
+	}
+	return containsPrivateKey(s)
+}

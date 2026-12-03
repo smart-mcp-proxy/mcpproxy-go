@@ -647,7 +647,7 @@ mcpproxy upstream list
 mcpproxy upstream logs github-server --follow
 
 # In terminal 2, trigger operations
-mcpproxy call tool --tool-name=github:get_user --json_args='{"username":"octocat"}'
+mcpproxy call tool-read --tool-name=github-server:get_user --json_args='{"username":"octocat"}'
 
 # Watch logs update in real-time
 ```

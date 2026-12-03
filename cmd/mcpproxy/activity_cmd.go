@@ -2279,6 +2279,11 @@ func runActivityShow(cmd *cobra.Command, args []string) error {
 	if requestID != "" {
 		fmt.Printf("Request ID:   %s\n", requestID)
 	}
+	// The X-Request-Id of the REST call that wrote the row, when it differs
+	// from the attempt id above; `--request-id` accepts either.
+	if xrid := getStringField(activity, "transport_request_id"); xrid != "" && xrid != requestID {
+		fmt.Printf("HTTP request: %s\n", xrid)
+	}
 
 	// Activity transparency: both directions of the code_execution ↔ sub-call
 	// link are navigable from the detail view.
