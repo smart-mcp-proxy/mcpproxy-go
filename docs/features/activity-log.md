@@ -182,7 +182,9 @@ these checks refused it: an authorization or profile denial, a policy recheck or
 recorded, a connection that changed under a call pinned to a connection
 generation (also while it waited for a slot), and a tool whose identity changed
 when an expired upstream session was restored, either before the call's first
-send (pinned or not) or before a retry of a pinned call. A send given up
+send (pinned or not) or before a retry of a pinned call. A refusal that comes
+back after the server's connection instance was retired (the server was
+replaced or removed while the call was in flight) is an `error` row instead. A send given up
 because the upstream session was re-initialized repeatedly before it could go
 out, and a retry the proxy skips after restoring an expired upstream session
 because the tool is not read-only or because an unpinned call's tool identity

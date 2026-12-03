@@ -35,6 +35,21 @@ func writeEnvelopeError(w http.ResponseWriter, status int, msg string) {
 // or its request id does not resolve.
 // ============================================================================
 
+// requireNotWrapperMiss fails a negative test whose fixture lost the
+// call_tool_* wrapper the gate waits for, so it would fail for that reason
+// instead of the one under test.
+func requireNotWrapperMiss(t *testing.T, res *activityCheckResult) {
+	t.Helper()
+	if res == nil {
+		return
+	}
+	for _, m := range res.Missing {
+		if strings.Contains(m, "call_tool_* row") {
+			t.Fatalf("failed on the missing wrapper (%v), not the case under test", res.Missing)
+		}
+	}
+}
+
 // activityFake serves /api/v1/activity with a fixed record set, honoring the
 // request_id filter.
 func activityFake(t *testing.T, records []activityRecord, headerCorrelated bool) *Client {
@@ -152,6 +167,8 @@ func TestCheckActivityRequestIDs_RESTHeaderMiss_Fails(t *testing.T) {
 func TestCheckActivityRequestIDs_RESTByHeader_MCPByRecordedID(t *testing.T) {
 	c := activityFake(t, []activityRecord{
 		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
+		// The MCP call's call_tool_read wrapper, which the gate waits for.
+		activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
 		{ID: "2", Type: "tool_call", RequestID: "core-id-2", TransportRequestID: "rest-rid-2", Arguments: map[string]any{"text": "nonce-R"}},
 	}, false)
 	calls := []issuedCall{
@@ -850,10 +867,15 @@ func TestCheckActivityRequestIDs_AttemptLookupReturnsOnlyCompanion_Fails(t *test
 	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
 		call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
 		companion := activityRecord{ID: "2", Type: "policy_decision", RequestID: "core-id-1"}
+		wrapper := activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
 		switch r.URL.Query().Get("request_id") {
 		case "":
 			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
 		case "core-id-1":
+			if r.URL.Query().Get("include_call_tool") == "true" {
+				writeEnvelope(w, activityListResponse{Activities: []activityRecord{companion, wrapper}, Total: 2})
+				return
+			}
 			writeEnvelope(w, activityListResponse{Activities: []activityRecord{companion}, Total: 1})
 		default:
 			writeEnvelope(w, activityListResponse{})
@@ -863,9 +885,11 @@ func TestCheckActivityRequestIDs_AttemptLookupReturnsOnlyCompanion_Fails(t *test
 	t.Cleanup(srv.Close)
 	c := newClient(srv.URL, "test-key")
 	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
-	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
 		t.Fatal("expected failure when the attempt-id lookup omits the nonce-bearing row")
 	}
+	requireNotWrapperMiss(t, res)
 }
 
 // An MCP row read clean in the recent list but carrying a transport id in the
@@ -878,6 +902,10 @@ func TestCheckActivityRequestIDs_MCPAttemptLookupCarriesTransportID_Fails(t *tes
 		case "":
 			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
 		case "core-id-1":
+			if r.URL.Query().Get("include_call_tool") == "true" {
+				writeEnvelope(w, activityListResponse{Activities: []activityRecord{call, activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}}, Total: 2})
+				return
+			}
 			call.TransportRequestID = "hdr-mcp"
 			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
 		default:
@@ -888,9 +916,11 @@ func TestCheckActivityRequestIDs_MCPAttemptLookupCarriesTransportID_Fails(t *tes
 	t.Cleanup(srv.Close)
 	c := newClient(srv.URL, "test-key")
 	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
-	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
 		t.Fatal("expected failure when the attempt-id lookup shows a transport id on an MCP row")
 	}
+	requireNotWrapperMiss(t, res)
 }
 
 // The REST header lookup must return the record found by nonce, not another
@@ -998,14 +1028,16 @@ func TestCheckActivityRequestIDs_MCPProbeRepeatedAfterRowAppears(t *testing.T) {
 			return
 		}
 		// Every later query, matched or not, gets the unfiltered page.
-		writeEnvelope(w, activityListResponse{Activities: []activityRecord{row}, Total: 1})
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{row, activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}}, Total: 2})
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
-	if _, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0); err == nil {
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil {
 		t.Fatal("expected failure when ?request_id= answers an unmatched id with the unfiltered page")
 	}
+	requireNotWrapperMiss(t, res)
 }
 
 // A REST row must carry the response header as transport_request_id in the
@@ -1053,7 +1085,7 @@ func TestCheckActivityRequestIDs_MCPProbeReturnsArgumentFreeCopy_Fails(t *testin
 			bare := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", TransportRequestID: "hdr-mcp"}
 			writeEnvelope(w, activityListResponse{Activities: []activityRecord{bare}, Total: 1})
 		case "", "core-id-1":
-			writeEnvelope(w, activityListResponse{Activities: []activityRecord{row}, Total: 1})
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{row, activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}}, Total: 2})
 		default:
 			writeEnvelope(w, activityListResponse{})
 		}
@@ -1061,9 +1093,11 @@ func TestCheckActivityRequestIDs_MCPProbeReturnsArgumentFreeCopy_Fails(t *testin
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
-	if _, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0); err == nil {
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil {
 		t.Fatal("expected failure when the repeated MCP probe returns the call's own record")
 	}
+	requireNotWrapperMiss(t, res)
 }
 
 // The gate correlates the upstream tool_call row, not a wrapper row that
@@ -1114,24 +1148,27 @@ func TestCheckActivityRequestIDs_ProbeWrapperOnlyIsNoHeaderHit(t *testing.T) {
 	}
 }
 
-// The MCP header probes ask for call_tool_* wrappers too: the default list
-// hides them, so a wrapper that recorded the probe header (appearing only
-// after the first probe) would otherwise pass unseen.
+// The MCP header probes ask for call_tool_* wrappers too (the default list
+// hides them), and the gate waits for the wrapper, which is written by its own
+// event: one that recorded the probe header and lands only after the first
+// pass's repeated probe still fails the invariant.
 func TestCheckActivityRequestIDs_MCPWrapperCarriesProbeHeader_Fails(t *testing.T) {
 	call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
 	wrapper := activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", TransportRequestID: "hdr-mcp", Arguments: map[string]any{"text": "nonce-M"}}
 	var mu sync.Mutex
-	headerQueries := 0
+	wrapperQueries := 0
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		rid := q.Get("request_id")
 		withWrappers := q.Get("include_call_tool") == "true"
 		mu.Lock()
-		if rid == "hdr-mcp" {
-			headerQueries++
+		if withWrappers {
+			wrapperQueries++
 		}
-		wrapperLanded := headerQueries > 1
+		// Queries 1-3 are the first probe, the first pass's wrapper lookup and
+		// its repeated probe: the wrapper lands after all of them.
+		wrapperLanded := wrapperQueries > 3
 		mu.Unlock()
 		var out []activityRecord
 		for _, rec := range []activityRecord{call, wrapper} {
@@ -1148,8 +1185,39 @@ func TestCheckActivityRequestIDs_MCPWrapperCarriesProbeHeader_Fails(t *testing.T
 	t.Cleanup(srv.Close)
 	c := newClient(srv.URL, "test-key")
 	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
-	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
-		t.Fatal("expected failure when a call_tool_* wrapper recorded the MCP probe header")
+	_, err := checkActivityRequestIDs(context.Background(), c, calls, 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "call_tool_* row carries transport_request_id") {
+		t.Fatalf("err=%v want the late wrapper's recorded probe header to fail the invariant", err)
+	}
+}
+
+// The polling requests share the deadline: a listing slower than the whole
+// budget ends the check as a timeout instead of passing late.
+func TestCheckActivityRequestIDs_SlowListingHitsDeadline_Fails(t *testing.T) {
+	call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-P"}}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("request_id") == "" {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-P"}}
+	start := time.Now()
+	_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 300*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "polling deadline") {
+		t.Fatalf("err=%v want a polling-deadline failure", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("took %v; the deadline should end the listing", elapsed)
 	}
 }
 

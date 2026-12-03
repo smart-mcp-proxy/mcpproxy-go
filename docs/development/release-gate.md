@@ -350,14 +350,19 @@ that lookup returns must carry that id, and a miss fails the invariant. The gate
 also sends a probe header on MCP calls, but the `/mcp` chain does not record it:
 the MCP call's own `tool_call` row (the one found by nonce) must have an empty
 `transport_request_id`, and a header probe (run once before the gate polls for
-the rows, and again once it has found the call's `tool_call` row; both ask for
-the `call_tool_*` wrappers the default list hides) fails the invariant when it
+the rows, and again once it has found both the call's `tool_call` row and its
+`call_tool_*` wrapper, which is written by its own event and must carry no
+`transport_request_id` either; both probes ask for the `call_tool_*` wrappers
+the default list hides) fails the invariant when it
 returns any row carrying the call's nonce, the `tool_call` row or a
 nonce-bearing wrapper or companion. Other
 companions, such as a `policy_decision`, are not checked for the transport id.
 The check locates each call's `tool_call` row (never a wrapper or companion of
 another type) by a unique argument **nonce**, paging the `tool_call` rows
-(100 per page, at most 20 pages) so newer traffic cannot hide it, and
+(100 per page, so each polling pass covers the newest 2,000 of them; a call
+older than that is reported missing; every polling request shares the
+invariant's deadline, and a deadline reached mid-pass reports the last full
+pass), and
 proves the **core-recorded** request id resolves through `?request_id=` (the
 lookup must return the same activity record that was found by nonce, not only a
 companion row sharing the id, and that record must read the same there: its

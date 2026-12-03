@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -93,9 +94,34 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 	}
 
 	// The activity log write is asynchronous; poll until every nonce lands.
+	// The polling requests share the deadline, so a slow paged scan cannot
+	// overrun it (a zero timeout means one pass, unbounded).
 	deadline := time.Now().Add(timeout)
+	pollCtx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		pollCtx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
+	timedOut := func(err error) bool {
+		return errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+	}
+	// A deadline reached inside a pass reports the last complete pass, whose
+	// findings say why the calls did not resolve.
+	var last *activityCheckResult
+	deadlineFailure := func(during string) (*activityCheckResult, error) {
+		if last == nil {
+			return res, fmt.Errorf("activity invariant failed: polling deadline reached while %s, before a full pass completed", during)
+		}
+		res.Missing, res.Unresolvable, res.Resolved = last.Missing, last.Unresolvable, last.Resolved
+		return res, fmt.Errorf("activity invariant failed: polling deadline reached while %s; last pass: %d/%d calls resolved (missing nonces: %v; unresolvable request ids: %v)",
+			during, res.Resolved, len(calls), res.Missing, res.Unresolvable)
+	}
 	for {
-		recent, err := recentToolActivities(ctx, c, calls)
+		recent, err := recentToolActivities(pollCtx, c, calls)
+		if timedOut(err) {
+			return deadlineFailure("listing tool_call rows")
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -131,10 +157,32 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				continue
 			}
 			if call.Via == "mcp" && call.HeaderRequestID != "" {
-				// Probe again now the row exists: the first probe may have
+				// The call_tool_* wrapper is written by its own event: wait
+				// for it (it shares the attempt id), so the probe below runs
+				// once both rows can be seen, and it must not carry the header.
+				all, err := activityByRequestID(pollCtx, c, rec.RequestID, true)
+				if timedOut(err) {
+					return deadlineFailure("waiting for the call_tool_* row of MCP nonce " + call.Nonce)
+				}
+				if err != nil {
+					return nil, err
+				}
+				wrapper := findCallToolWrapperByNonce(all, call.Nonce)
+				if wrapper == nil {
+					res.Missing = append(res.Missing, call.Nonce+" (call_tool_* row)")
+					continue
+				}
+				if wrapper.TransportRequestID != "" {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: call_tool_* row carries transport_request_id %s, but /mcp records none", call.Nonce, wrapper.TransportRequestID))
+					continue
+				}
+				// Probe again now both rows exist: the first probe may have
 				// run on an empty log, where a filter that ignores an
 				// unmatched id cannot show itself.
-				byHeader, err := activityByRequestID(ctx, c, call.HeaderRequestID, true)
+				byHeader, err := activityByRequestID(pollCtx, c, call.HeaderRequestID, true)
+				if timedOut(err) {
+					return deadlineFailure("probing MCP header " + call.HeaderRequestID)
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -154,7 +202,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: listed row carries transport_request_id %q, want %s", call.Nonce, rec.TransportRequestID, call.HeaderRequestID))
 					continue
 				}
-				byHeader, err := activityByRequestID(ctx, c, call.HeaderRequestID, false)
+				byHeader, err := activityByRequestID(pollCtx, c, call.HeaderRequestID, false)
+				if timedOut(err) {
+					return deadlineFailure("looking up REST X-Request-Id " + call.HeaderRequestID)
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -170,7 +221,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					continue
 				}
 			}
-			byID, err := activityByRequestID(ctx, c, rec.RequestID, false)
+			byID, err := activityByRequestID(pollCtx, c, rec.RequestID, false)
+			if timedOut(err) {
+				return deadlineFailure("looking up request id " + rec.RequestID)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -198,6 +252,11 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 						"and the core-recorded request id", restCalls, restCalls, headerHits, len(calls))
 			}
 			return res, nil
+		}
+		last = &activityCheckResult{
+			Missing:      append([]string(nil), res.Missing...),
+			Unresolvable: append([]string(nil), res.Unresolvable...),
+			Resolved:     res.Resolved,
 		}
 		if time.Now().After(deadline) {
 			return res, fmt.Errorf("activity invariant failed: %d/%d calls resolved (missing nonces: %v; unresolvable request ids: %v)",
@@ -265,6 +324,17 @@ func everyCallListed(recs []activityRecord, calls []issuedCall) bool {
 func findToolCallByNonce(recs []activityRecord, nonce string) *activityRecord {
 	for i := range recs {
 		if recs[i].Type == "tool_call" && activityMatchesNonce(&recs[i], nonce) {
+			return &recs[i]
+		}
+	}
+	return nil
+}
+
+// findCallToolWrapperByNonce locates the call_tool_* wrapper row (an
+// internal_tool_call) whose arguments embed the nonce.
+func findCallToolWrapperByNonce(recs []activityRecord, nonce string) *activityRecord {
+	for i := range recs {
+		if recs[i].Type == "internal_tool_call" && strings.HasPrefix(recs[i].ToolName, "call_tool_") && activityMatchesNonce(&recs[i], nonce) {
 			return &recs[i]
 		}
 	}
