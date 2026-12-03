@@ -2491,6 +2491,7 @@ func TestCheckActivityRequestIDs_ProbeDuplicateWithoutTotal_Fails(t *testing.T) 
 		"missing total":  {"activities": []any{call, dup}},
 		"string total":   {"activities": []any{call, dup}, "total": "2"},
 		"negative total": {"activities": []any{call, dup}, "total": -1},
+		"null total":     {"activities": []any{call, dup}, "total": nil},
 	} {
 		var mu sync.Mutex
 		probed := false
@@ -2585,9 +2586,8 @@ func TestCheckActivityRequestIDs_ListedRetriesShareAttemptIDAcrossCalls_Fails(t 
 func TestCheckActivityRequestIDs_ProbeCopyDiffersInType_Fails(t *testing.T) {
 	call := activityRecord{ID: "A", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
 	wrapperB := activityRecord{ID: "B", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-old"}}
-	toolB := wrapperB
+	toolB := wrapperB // differs only in type
 	toolB.Type = "tool_call"
-	toolB.ToolName = ""
 	var mu sync.Mutex
 	probed := false
 	mux := http.NewServeMux()
