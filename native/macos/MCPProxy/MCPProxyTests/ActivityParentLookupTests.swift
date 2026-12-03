@@ -234,4 +234,17 @@ final class ActivityParentLookupTests: XCTestCase {
         XCTAssertEqual(cleared.list.map(\.id), ["n1"])
         XCTAssertNil(cleared.pin)
     }
+
+    /// A reload's list request fails after a parent jump pinned and selected
+    /// an off-page parent: the fallback list keeps that parent; a pin from
+    /// before the reload is not re-pinned on failure.
+    @MainActor
+    func testFailedReloadAfterAJumpKeepsTheJumpsParentListed() {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let cache = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        let afterJump = ActivityParentLookup.reconcile((cache, nil), pinAtStart: nil, current: parent, selected: "parent", page: cache)
+        XCTAssertEqual(afterJump.list.map(\.id), ["parent", "n1"])
+        let unchanged = ActivityParentLookup.reconcile((cache, nil), pinAtStart: "parent", current: parent, selected: "parent", page: cache)
+        XCTAssertEqual(unchanged.list.map(\.id), ["n1"])
+    }
 }

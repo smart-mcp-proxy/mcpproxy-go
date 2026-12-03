@@ -1007,6 +1007,9 @@ struct ActivityView: View {
             return
         }
 
+        // The pin as this reload found it: a parent jump that pins another
+        // while the reload is in flight wins over what the reload publishes.
+        let pinAtStart = pinnedParent?.id
         do {
             let query = (["limit=100"] + activeFilterParams).joined(separator: "&")
             let data = try await client.fetchRaw(path: "/api/v1/activity?\(query)")
@@ -1028,7 +1031,6 @@ struct ActivityView: View {
             // open) while it is still selected, re-read by id so the row shows
             // what the API serves now (masking applied after the jump, a
             // record that is gone).
-            let pinAtStart = pinnedParent?.id
             let refreshed = await ActivityParentLookup.refreshPinned(
                 pinnedParent, selected: { selectedActivityID }, in: page.activities,
                 fetch: { id in
@@ -1055,8 +1057,12 @@ struct ActivityView: View {
             totalCount = page.total
         } catch {
             guard !Task.isCancelled, ticket == loadGeneration else { return }
-            // No fresh copy to show: an off-page parent is not re-pinned.
-            activities = appState.recentActivity
+            // No fresh copy to show: an off-page parent pinned before this
+            // reload is not re-pinned, but one a jump pinned (and still
+            // selects) while it was in flight stays listed.
+            activities = ActivityParentLookup.reconcile(
+                (appState.recentActivity, nil), pinAtStart: pinAtStart, current: pinnedParent,
+                selected: selectedActivityID, page: appState.recentActivity).list
         }
     }
 

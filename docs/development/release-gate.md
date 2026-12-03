@@ -349,7 +349,9 @@ sends on MCP calls is never recorded.
 call (Spec 124 D2), and a REST call's row also stores the `X-Request-Id` as
 `transport_request_id`, which `GET /api/v1/activity?request_id=` matches. So a
 REST call must be found by the `X-Request-Id` its response returned, every row
-that lookup returns must carry that id, and a miss fails the invariant. The gate
+that lookup returns must carry that id, and a call whose header lookup polling
+cannot verify by the deadline fails the invariant (a miss in the first probe,
+which may run before the row is stored, only names the correlation mode). The gate
 also sends a probe header on MCP calls, but the `/mcp` chain does not record it:
 the MCP call's own `tool_call` row (the one found by nonce) must have an empty
 `transport_request_id`, and a header probe (run once before the gate polls for
@@ -376,8 +378,9 @@ mid-pass reports the last full pass, or nothing resolved when none
 completed), and
 proves the **core-recorded** request id resolves through `?request_id=` (the
 lookup must return the same activity record that was found by nonce, not only a
-companion row sharing the id, and that record must read the same there: its
-attempt id, and an empty `transport_request_id` for MCP). A REST call's
+companion row sharing the id, and that record must read the same there: a
+`tool_call` with the nonce, its attempt id, and an empty `transport_request_id`
+for MCP). A REST call's
 `X-Request-Id` lookup must likewise return that same record. Each attempt id
 names one call: two calls whose rows share one, or another `tool_call` row
 with the same `request_id` (in the listed rows or a lookup; a row that only
@@ -391,7 +394,10 @@ returns a row without a record id or two copies of one record that disagree on
 either id; every row a lookup returns must carry the queried id, and an MCP
 header probe passes only on a complete, empty answer. The first REST header
 probe also fails the check outright when it returns two distinct `tool_call`
-rows with one `request_id`, even if a later lookup no longer shows them. Because MCP calls
+rows with one `request_id`, even if a later lookup no longer shows them, and a
+polling pass that sees a shared attempt id (in any lookup, an incomplete one
+included) fails the check at the end of that pass. A list element that is
+`null` makes a lookup incomplete. Because MCP calls
 are never found by their header, a passing run with any MCP call reports
 correlation mode `recorded-id` and says so in `details.limitation` (how many
 header lookups matched) rather than hiding it. A failing run may leave both

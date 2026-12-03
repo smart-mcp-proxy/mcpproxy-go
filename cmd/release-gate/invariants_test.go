@@ -2123,7 +2123,7 @@ func TestCheckActivityRequestIDs_MalformedMCPProbeAnswer_Fails(t *testing.T) {
 			srv := httptest.NewServer(mux)
 			_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
 			srv.Close()
-			if err == nil || !strings.Contains(err.Error(), "answered without an activity list and a total") {
+			if err == nil || !strings.Contains(err.Error(), "MCP probe header hdr-mcp: lookup incomplete") {
 				t.Fatalf("payload %d, probe %d: err=%v want the malformed answer to fail the probe", i, stage, err)
 			}
 		}
@@ -2233,6 +2233,7 @@ var malformedListPayloads = []func(w http.ResponseWriter){
 	},
 	func(w http.ResponseWriter) { writeEnvelope(w, map[string]any{"activities": []any{}, "total": "0"}) },
 	func(w http.ResponseWriter) { writeEnvelope(w, map[string]any{"activities": []any{}, "total": -1}) },
+	func(w http.ResponseWriter) { writeEnvelope(w, map[string]any{"activities": []any{nil}, "total": 1}) },
 }
 
 // A REST call's first header probe answered with a malformed payload does not
@@ -2337,5 +2338,109 @@ func TestCheckActivityRequestIDs_ProbeSeesSharedAttemptID_Fails(t *testing.T) {
 	_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
 	if err == nil || !strings.Contains(err.Error(), "returned tool_call rows call-R and dup with one request_id core-id-R") {
 		t.Fatalf("err=%v want the probe's duplicate to fail the invariant", err)
+	}
+}
+
+// The first REST header probe's second page holds a duplicate tool_call row
+// under a shrinking total: the page's rows still count, and the duplicate
+// fails the invariant although every later answer is clean.
+func TestCheckActivityRequestIDs_ProbeDuplicateOnShrinkingPage_Fails(t *testing.T) {
+	call := activityRecord{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	dup := activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-old"}}
+	page1 := append([]activityRecord{call}, fillerRows(99, "rest-rid-1")...)
+	var mu sync.Mutex
+	probed := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("request_id") == "rest-rid-1" {
+			mu.Lock()
+			first := !probed
+			if q.Get("offset") != "0" {
+				probed = true
+			}
+			mu.Unlock()
+			if first && q.Get("offset") == "0" {
+				writeEnvelope(w, activityListResponse{Activities: page1, Total: 102})
+				return
+			}
+			if first {
+				writeEnvelope(w, activityListResponse{Activities: []activityRecord{dup}, Total: 101})
+				return
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "returned tool_call rows call-R and dup") {
+		t.Fatalf("err=%v want the probe's duplicate on the shrinking page to fail the invariant", err)
+	}
+}
+
+// A duplicate seen by one polling pass is final: the next pass, whose answers
+// no longer show it, does not pass the gate.
+func TestCheckActivityRequestIDs_PollingDuplicateIsFinal_Fails(t *testing.T) {
+	call := activityRecord{ID: "call-A", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-A"}}
+	dup := activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-old"}}
+	var mu sync.Mutex
+	lookups := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("request_id") == "core-id-A" {
+			mu.Lock()
+			lookups++
+			n := lookups
+			mu.Unlock()
+			if n == 1 {
+				writeEnvelope(w, activityListResponse{Activities: []activityRecord{call, dup}, Total: 2})
+				return
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}}, 10*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "two attempts share one request_id") {
+		t.Fatalf("res=%+v err=%v want the first pass's duplicate to be final", res, err)
+	}
+}
+
+// The filtered lookups return the call's record id, nonce and ids, but as an
+// internal_tool_call: not the tool_call the list showed, so not resolved.
+func TestCheckActivityRequestIDs_FilteredLookupChangesType_Fails(t *testing.T) {
+	for _, via := range []string{"rest", "mcp"} {
+		call := activityRecord{ID: "call-1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-1"}}
+		hdr := ""
+		if via == "rest" {
+			hdr = "rest-rid-1"
+			call.TransportRequestID = hdr
+		}
+		changed := call
+		changed.Type = "internal_tool_call"
+		mux := http.NewServeMux()
+		// One lookup at a time is retyped: the REST call's header lookup, the
+		// MCP call's attempt-id lookup.
+		retyped := "core-id-1"
+		if via == "rest" {
+			retyped = hdr
+		}
+		mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("request_id") == retyped {
+				writeEnvelope(w, activityListResponse{Activities: []activityRecord{changed}, Total: 1})
+				return
+			}
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		})
+		srv := httptest.NewServer(mux)
+		calls := []issuedCall{{Cell: "stdio", Via: via, Nonce: "nonce-1", HeaderRequestID: hdr}}
+		res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+		srv.Close()
+		if err == nil || res == nil || res.Resolved != 0 {
+			t.Fatalf("%s: res=%+v err=%v want the retyped record unresolved", via, res, err)
+		}
 	}
 }

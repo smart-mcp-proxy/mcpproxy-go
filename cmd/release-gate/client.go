@@ -219,9 +219,22 @@ func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]acti
 	if err := json.Unmarshal(data, &resp); err != nil || resp.Total == nil || *resp.Total < 0 || len(resp.Activities) == 0 {
 		return nil, 0, fmt.Errorf("%w: ?request_id=%s answered without an activity list and a total", errLookupIncomplete, query.Get("request_id"))
 	}
-	var recs []activityRecord
-	if err := json.Unmarshal(resp.Activities, &recs); err != nil {
+	// Each element must be a record: a null element would decode to a zero
+	// record that reads as an unrelated row.
+	var elems []json.RawMessage
+	if err := json.Unmarshal(resp.Activities, &elems); err != nil {
 		return nil, 0, fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
+	}
+	recs := make([]activityRecord, 0, len(elems))
+	for _, e := range elems {
+		if string(bytes.TrimSpace(e)) == "null" {
+			return nil, 0, fmt.Errorf("%w: ?request_id=%s: activities holds a null element", errLookupIncomplete, query.Get("request_id"))
+		}
+		var r activityRecord
+		if err := json.Unmarshal(e, &r); err != nil {
+			return nil, 0, fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
+		}
+		recs = append(recs, r)
 	}
 	return recs, *resp.Total, nil
 }

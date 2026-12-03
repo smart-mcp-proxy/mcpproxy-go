@@ -147,6 +147,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		res.Missing = res.Missing[:0]
 		res.Unresolvable = res.Unresolvable[:0]
 		res.Resolved = 0
+		// A shared attempt id seen in this pass is final: the pass is
+		// reported and the check fails, so a later pass that no longer sees
+		// the second row cannot pass over it.
+		dupThisPass := false
 		// Each issued call gets an attempt id of its own: two calls sharing
 		// one would each still find their own row by it. The listed rows are
 		// grouped first, so every call of a conflicting group is refused,
@@ -179,10 +183,12 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			}
 			if owners := attemptOwners[rec.RequestID]; len(owners) > 1 {
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: request_id %s is the attempt id of every one of nonces %v", call.Nonce, rec.RequestID, owners))
+				dupThisPass = true
 				continue
 			}
 			if dup := otherToolCallWithRequestID(recent, rec); dup != nil {
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: request_id %s is also carried by listed tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
+				dupThisPass = true
 				continue
 			}
 			// An MCP attempt id is minted by the dispatch, never the probe
@@ -204,6 +210,13 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if timedOut(err) {
 					return deadlineFailure("waiting for the call_tool_* row of MCP nonce " + call.Nonce)
 				}
+				// The rows read count for the shared-attempt check even when
+				// the lookup is incomplete.
+				if dup := otherToolCallWithRequestID(all, rec); dup != nil {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: request_id %s is also carried by tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
+					dupThisPass = true
+					continue
+				}
 				if errors.Is(err, errLookupIncomplete) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: %v", call.Nonce, err))
 					continue
@@ -215,10 +228,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: ?request_id=%s returned rows that carry neither the id as request_id nor as transport_request_id", call.Nonce, rec.RequestID))
 					continue
 				}
-				if dup := otherToolCallWithRequestID(all, rec); dup != nil {
-					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: request_id %s is also carried by tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
-					continue
-				}
+
 				wrapper := findCallToolWrapperByNonce(all, call.Nonce)
 				if wrapper == nil {
 					res.Missing = append(res.Missing, call.Nonce+" (call_tool_* row)")
@@ -277,6 +287,11 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if timedOut(err) {
 					return deadlineFailure("looking up REST X-Request-Id " + call.HeaderRequestID)
 				}
+				if dup := otherToolCallWithRequestID(byHeader, rec); dup != nil {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: request_id %s is also carried by tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
+					dupThisPass = true
+					continue
+				}
 				if errors.Is(err, errLookupIncomplete) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: %v", call.Nonce, err))
 					continue
@@ -291,11 +306,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				// header in both fields, or none, lost it.
 				// It must also be the very record found by nonce, not another
 				// row that happens to repeat its fields.
-				if dup := otherToolCallWithRequestID(byHeader, rec); dup != nil {
-					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: request_id %s is also carried by tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
-					continue
-				}
-				if hit := findByRecordID(byHeader, rec.ID); hit == nil || !activityMatchesNonce(hit, call.Nonce) || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || hit.RequestID != rec.RequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
+				if hit := findByRecordID(byHeader, rec.ID); hit == nil || hit.Type != "tool_call" || !activityMatchesNonce(hit, call.Nonce) || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || hit.RequestID != rec.RequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST X-Request-Id %s: no activity record", call.HeaderRequestID))
 					continue
 				}
@@ -303,6 +314,14 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			byID, err := activityByRequestID(pollCtx, c, rec.RequestID, false)
 			if timedOut(err) {
 				return deadlineFailure("looking up request id " + rec.RequestID)
+			}
+			// The attempt id names one tool_call row: another one carrying it
+			// as its own request_id (say, an older row of another call) means
+			// two attempts share it, also in an incomplete answer.
+			if dup := otherToolCallWithRequestID(byID, rec); dup != nil {
+				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: request_id %s is also carried by tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
+				dupThisPass = true
+				continue
 			}
 			if errors.Is(err, errLookupIncomplete) {
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: %v", call.Nonce, err))
@@ -319,15 +338,8 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			if call.Via == "rest" {
 				wantTransport = call.HeaderRequestID
 			}
-			if got := findByRecordID(byID, rec.ID); got == nil || got.RequestID != rec.RequestID || got.TransportRequestID != wantTransport || !allCarryRequestID(byID, rec.RequestID) {
+			if got := findByRecordID(byID, rec.ID); got == nil || got.Type != "tool_call" || !activityMatchesNonce(got, call.Nonce) || got.RequestID != rec.RequestID || got.TransportRequestID != wantTransport || !allCarryRequestID(byID, rec.RequestID) {
 				res.Unresolvable = append(res.Unresolvable, rec.RequestID)
-				continue
-			}
-			// The attempt id names one tool_call row: another one carrying it
-			// as its own request_id (say, an older row of another call) means
-			// two attempts share it.
-			if dup := otherToolCallWithRequestID(byID, rec); dup != nil {
-				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: request_id %s is also carried by tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
 				continue
 			}
 			res.Resolved++
@@ -342,6 +354,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		}
 		if expired {
 			return deadlineFailure("finishing a polling pass")
+		}
+		if dupThisPass {
+			return res, fmt.Errorf("activity invariant failed: two attempts share one request_id (unresolvable: %v)", res.Unresolvable)
 		}
 		if len(res.Missing) == 0 && len(res.Unresolvable) == 0 {
 			if res.CorrelationMode != "header" && restCalls > 0 {
@@ -431,11 +446,6 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 		if err != nil {
 			return all, err
 		}
-		// A total that shrank between pages leaves the offsets unreliable.
-		if lastTotal >= 0 && total < lastTotal {
-			return all, fmt.Errorf("%w: ?request_id=%s reported %d matches, then %d", errLookupIncomplete, requestID, lastTotal, total)
-		}
-		lastTotal = total
 		// Matching rows are counted once by record id, so a page that
 		// repeats rows cannot make the answer look complete. A row that does
 		// not carry the id is always kept (never deduplicated), so the
@@ -460,6 +470,12 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 			all = append(all, r)
 			added++
 		}
+		// A total that shrank between pages leaves the offsets unreliable
+		// (this page's rows are kept, for the callers' checks).
+		if lastTotal >= 0 && total < lastTotal {
+			return all, fmt.Errorf("%w: ?request_id=%s reported %d matches, then %d", errLookupIncomplete, requestID, lastTotal, total)
+		}
+		lastTotal = total
 		// A page with rows but nothing new made no progress, whatever the
 		// total says.
 		if len(recs) > 0 && added == 0 {
