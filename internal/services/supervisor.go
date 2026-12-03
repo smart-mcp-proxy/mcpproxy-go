@@ -177,26 +177,10 @@ func (s *Supervisor) notifyAfterStop(r *runner) {
 	s.notify(r.spec, from, to)
 }
 
-// Wanted reports whether svc should run under cfg: it is enabled, and it is
-// always on, an enabled server depends on it, or a service that should run
-// depends on it. A quarantined server counts: its tools are inspected for
-// review through a connection that needs the service too.
-func Wanted(cfg *config.Config, svc *config.ServiceConfig) bool {
-	if !svc.IsEnabled() {
-		return false
-	}
-	if svc.AlwaysOn || slices.ContainsFunc(cfg.Servers, func(sc *config.ServerConfig) bool {
-		return sc != nil && sc.Enabled && slices.Contains(sc.DependsOn, svc.Name)
-	}) {
-		return true
-	}
-	wanted := wantedServices(cfg)
-	return slices.ContainsFunc(cfg.Services, func(other config.ServiceConfig) bool {
-		return wanted[other.Name] && slices.Contains(other.DependsOn, svc.Name)
-	})
-}
-
-// wantedServices is Wanted for every service of cfg, by name.
+// wantedServices reports, by name, which services of cfg should run: those
+// enabled and always on, or that an enabled server depends on, or that a
+// service that should run depends on. A quarantined server counts: its tools
+// are inspected for review through a connection that needs the service too.
 func wantedServices(cfg *config.Config) map[string]bool {
 	wanted := map[string]bool{}
 	var want func(name string)
@@ -336,9 +320,14 @@ func (s *Supervisor) waitForDependencies(ctx context.Context, r *runner) bool {
 	for {
 		s.mu.Lock()
 		dep := s.unreadyDependencyLocked(r.spec.Name)
+		moved := r.status.WaitingFor != dep
 		r.status.WaitingFor = dep
 		changed := s.changed
 		s.mu.Unlock()
+		if moved && s.opts.OnChange != nil {
+			// No state change, but the status a page shows did change.
+			s.opts.OnChange(r.spec, StateStarting, StateStarting)
+		}
 		if dep == "" {
 			return true
 		}
@@ -477,6 +466,9 @@ func (s *Supervisor) Restart(name string) error {
 	if r == nil {
 		return fmt.Errorf("%w: it is %s", ErrNotRunning, s.idleStateLocked(name))
 	}
+	if r.status.WaitingFor != "" {
+		return fmt.Errorf("%w: it is waiting for the service %s", ErrNotRunning, r.status.WaitingFor)
+	}
 	select {
 	case r.restart <- struct{}{}:
 	default: // one already pending
@@ -556,11 +548,14 @@ func (s *Supervisor) waitDepthLocked(name string, depth int) *types.ServiceWait 
 		}
 		return &types.ServiceWait{Service: svc.Name, Detail: detail, Problem: true}
 	case StateStarting:
-		if st.WaitingFor != "" && depth > 0 {
+		if st.WaitingFor != "" {
 			// It has not started: say what it waits for, and why.
-			if w := s.waitDepthLocked(st.WaitingFor, depth-1); w != nil {
-				return &types.ServiceWait{Service: svc.Name, Detail: "waiting for the service " + w.Service + ": " + w.Detail, Problem: w.Problem}
+			if depth > 0 {
+				if w := s.waitDepthLocked(st.WaitingFor, depth-1); w != nil {
+					return &types.ServiceWait{Service: svc.Name, Detail: "waiting for the service " + w.Service + ": " + w.Detail, Problem: w.Problem}
+				}
 			}
+			return &types.ServiceWait{Service: svc.Name, Detail: "waiting for the service " + st.WaitingFor}
 		}
 		detail := "the service is starting"
 		if svc.ReadyURL != "" {

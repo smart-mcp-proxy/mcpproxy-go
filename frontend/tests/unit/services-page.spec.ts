@@ -150,6 +150,11 @@ describe('Services page', () => {
     await w.get('form').trigger('submit')
     await flushPromises()
     expect(vi.mocked(api.updateService).mock.calls[1][1]).toMatchObject({ name: 'api', depends_on: ['searxng', 'db'] })
+
+    // db can't be deleted while api starts after it.
+    await w.get('[data-test="service-db"]').get('[data-test="service-delete"]').trigger('click')
+    expect(w.get('[data-test="service-delete-needed-by"]').text()).toContain('api starts after it')
+    expect(w.get('[data-test="service-delete-confirm"]').attributes('disabled')).toBeDefined()
     w.unmount()
   })
 })

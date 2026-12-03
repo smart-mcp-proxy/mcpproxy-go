@@ -1294,12 +1294,12 @@ Administrator-only routes for [services](../features/services.md), the helper pr
 
 | Method and path | Does |
 |---|---|
-| `GET /api/v1/services` | `{ "services": [ServiceView] }`: each service's config plus `enabled`, `status` (`state` = `disabled`, `idle`, `starting`, `running` or `restarting`, `pid`, `started_at`, `ready_at`, `restarts`, `last_error`, `next_start_at`) and `used_by` (the servers whose `depends_on` names it; read-only). |
+| `GET /api/v1/services` | `{ "services": [ServiceView] }`: each service's config (with `depends_on`) plus `enabled`, `status` (`state` = `disabled`, `idle`, `starting`, `running` or `restarting`, `pid`, `started_at`, `ready_at`, `restarts`, `last_error`, `next_start_at`, and `waiting_for`: the service it waits for before it starts), `used_by` (the servers whose `depends_on` names it) and `needed_by` (the services whose `depends_on` names it); both read-only. |
 | `POST /api/v1/services` | Add a service (body: the service config). `201`; `400` when invalid; `409` when the name is taken. |
 | `GET /api/v1/services/{name}` | One `ServiceView`; `404` when unknown. |
 | `PUT /api/v1/services/{name}` | Replace a service. A change to `command`, `args`, `env`, `working_dir` or `ready_url` restarts it. A service cannot be renamed (`400`). |
-| `DELETE /api/v1/services/{name}` | Stop and remove the service. |
-| `POST /api/v1/services/{name}/restart` | Restart now; `409` while it is not started (disabled, or no server needs it). |
+| `DELETE /api/v1/services/{name}` | Stop and remove the service; `409` while another service's `depends_on` names it. |
+| `POST /api/v1/services/{name}/restart` | Restart now; `409` while it is not started (disabled, no server needs it, or it waits for another service). |
 | `GET /api/v1/services/{name}/logs?tail=200` | `{ "lines": [...] }`, the last lines of output, oldest first (at most 500 kept, credentials masked). |
 
 A server waiting for a service reports it in its `health`: `summary` "Waiting for service &lt;name&gt;", level `healthy` while the service starts and `degraded` when it is disabled or restarting after a failure. State changes are published on `/events` as `services.changed` (dropped for scoped callers).

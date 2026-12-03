@@ -145,11 +145,11 @@
     </BaseDialog>
 
     <BaseDialog :open="!!deleting" :title="`Delete ${deleting?.name ?? ''}?`" test-id="service-delete-dialog" @close="deleting = null">
-      <p v-if="deleting?.needed_by?.length" role="alert" class="text-sm text-error mb-2" data-test="service-delete-needed-by">{{ deleting.needed_by.join(', ') }} {{ deleting.needed_by.length === 1 ? 'starts after it. Remove it from its' : 'start after it. Remove it from their' }} Starts after first.</p>
+      <p v-if="deleting?.needed_by?.length" role="alert" class="text-sm text-error mb-2" data-test="service-delete-needed-by">{{ deleting.needed_by.join(', ') }} {{ deleting.needed_by.length === 1 ? 'starts' : 'start' }} after it, so it can't be deleted. Edit {{ deleting.needed_by.length === 1 ? 'that service' : 'those services' }} and clear {{ deleting.name }} under Starts after first.</p>
       <p class="text-sm">The service is stopped and removed from the configuration.<span v-if="deleting?.used_by.length"> {{ deleting.used_by.join(', ') }} still {{ deleting.used_by.length === 1 ? 'depends' : 'depend' }} on it and will not connect until you add it back or remove it from {{ deleting.used_by.length === 1 ? 'that server' : 'those servers' }}.</span></p>
       <template #actions>
         <button type="button" class="btn" @click="deleting = null">Cancel</button>
-        <button type="button" class="btn btn-error" :disabled="busy === deleting?.name" data-test="service-delete-confirm" @click="remove">Delete</button>
+        <button type="button" class="btn btn-error" :disabled="busy === deleting?.name || !!deleting?.needed_by?.length" data-test="service-delete-confirm" @click="remove">Delete</button>
       </template>
     </BaseDialog>
   </div>
