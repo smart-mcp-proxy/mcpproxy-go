@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,6 +55,16 @@ type fixtureOptions struct {
 	wrap     func(next http.Handler) http.Handler
 	noSocket bool
 	sockPath string
+}
+
+// skipUnixIPCOnWindows skips a test that reaches the core over a unix://
+// endpoint: on Windows the core's IPC is a named pipe and the bridge's dialer
+// handles only npipe://, so those paths are covered by the TCP tests there.
+func skipUnixIPCOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("unix:// IPC is not used on Windows (the core listens on a named pipe)")
+	}
 }
 
 func shortTempDir(t *testing.T) string {
@@ -115,7 +126,7 @@ func newFixture(t *testing.T, o fixtureOptions) *fixture {
 		return mcp.NewToolResultText("value=" + req.GetString("text", "")), nil
 	})
 
-	if !o.noSocket {
+	if !o.noSocket && runtime.GOOS != "windows" {
 		f.sockPath = o.sockPath
 		if f.sockPath == "" {
 			f.sockPath = filepath.Join(shortTempDir(t), "c.sock")
@@ -187,6 +198,7 @@ func (f *fixture) recorded() []recordedRequest {
 }
 
 func (f *fixture) ipcCandidate(path string) Candidate {
+	skipUnixIPCOnWindows(f.t)
 	return Candidate{Kind: KindIPC, IPC: "unix://" + f.sockPath, URL: "http://localhost" + path}
 }
 
@@ -257,10 +269,21 @@ func startBridge(t *testing.T, o Options) *harness {
 	return h
 }
 
+// send writes one line to the bridge's stdin. A bridge that stopped reading
+// fails the test instead of hanging it until the package timeout.
 func (h *harness) send(line string) {
 	h.t.Helper()
-	_, err := io.WriteString(h.in, line+"\n")
-	require.NoError(h.t, err)
+	errc := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(h.in, line+"\n")
+		errc <- err
+	}()
+	select {
+	case err := <-errc:
+		require.NoError(h.t, err)
+	case <-time.After(10 * time.Second):
+		h.t.Fatal("timed out writing to the bridge's stdin")
+	}
 }
 
 // recv returns the next stdout message, decoded.

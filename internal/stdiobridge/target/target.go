@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -437,7 +438,8 @@ func validateIPC(ep, goos string) error {
 	if !strings.HasPrefix(ep, "unix://") {
 		return errorf("the tray endpoint must be a unix:// address; use --url for a TCP core")
 	}
-	if p := strings.TrimPrefix(ep, "unix://"); !filepath.IsAbs(p) {
+	// A POSIX socket path: judged by POSIX rules whatever the host.
+	if p := strings.TrimPrefix(ep, "unix://"); !path.IsAbs(p) {
 		return errorf("the unix:// tray endpoint must be an absolute path (or use --url)")
 	}
 	return nil

@@ -211,6 +211,7 @@ func TestBridge_HTTPErrorOnInitialize(t *testing.T) {
 }
 
 func TestBridge_WaitForCore(t *testing.T) {
+	skipUnixIPCOnWindows(t)
 	dir := shortTempDir(t)
 	sock := filepath.Join(dir, "late.sock")
 	o := defaultOptions(Candidate{Kind: KindIPC, IPC: "unix://" + sock, URL: "http://localhost/mcp"})

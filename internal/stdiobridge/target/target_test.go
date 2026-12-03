@@ -330,6 +330,9 @@ func TestConfigFlagPathNotLexicallyCleaned(t *testing.T) {
 // "~" in --data-dir is not expanded, as in the core: the path is relative
 // to the working directory (FR-002).
 func TestStdioDataDirTildeIsRelative(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the default IPC address on Windows is a named pipe, not a path under the data dir")
+	}
 	in := input(t, nil)
 	in.DataDir, in.DataDirFlag = "~/proxy", true
 	tg, err := Resolve(in)
