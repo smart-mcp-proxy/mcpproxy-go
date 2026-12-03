@@ -1030,3 +1030,37 @@ func TestCheckActivityRequestIDs_RESTListedRowWithoutTransportID_Fails(t *testin
 		t.Fatal("expected failure when the listed REST row omits transport_request_id")
 	}
 }
+
+// The repeated MCP probe must not return the call's own record even when the
+// copy it returns carries no arguments (so the nonce cannot match it).
+func TestCheckActivityRequestIDs_MCPProbeReturnsArgumentFreeCopy_Fails(t *testing.T) {
+	mux := http.NewServeMux()
+	var mu sync.Mutex
+	probed := false
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		row := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+		switch r.URL.Query().Get("request_id") {
+		case "hdr-mcp":
+			mu.Lock()
+			first := !probed
+			probed = true
+			mu.Unlock()
+			if first {
+				writeEnvelope(w, activityListResponse{})
+				return
+			}
+			bare := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", TransportRequestID: "hdr-mcp"}
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{bare}, Total: 1})
+		case "", "core-id-1":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{row}, Total: 1})
+		default:
+			writeEnvelope(w, activityListResponse{})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	if _, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0); err == nil {
+		t.Fatal("expected failure when the repeated MCP probe returns the call's own record")
+	}
+}

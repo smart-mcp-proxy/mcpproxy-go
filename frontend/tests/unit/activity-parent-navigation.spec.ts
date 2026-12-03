@@ -421,4 +421,30 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
 
     expect((wrapper.find('#activity-detail-drawer').element as HTMLInputElement).checked).toBe(false)
   })
+
+  it('does not take over a child reopened after the drawer was dismissed mid-lookup', async () => {
+    state.withOrphan = true
+    state.withColliders = true
+    let release!: () => void
+    state.holdPageTwo = new Promise<void>(resolve => { release = resolve })
+    const { wrapper } = await mountActivity()
+
+    const openChild = async () => {
+      await rows(wrapper).find(r => r.text().includes('get_issue'))!.trigger('click')
+      await flushPromises()
+    }
+    await openChild()
+    await wrapper.find('[data-test="activity-view-parent"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('#activity-detail-drawer').setValue(false)
+    await flushPromises()
+    await openChild()
+    release()
+    await flushPromises()
+
+    const drawer = wrapper.find('.drawer-side')
+    expect(drawer.text()).toContain('get_issue')
+    expect(wrapper.find('[data-test="activity-view-parent"]').exists()).toBe(true)
+  })
 })

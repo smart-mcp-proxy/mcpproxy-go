@@ -133,7 +133,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if err != nil {
 					return nil, err
 				}
-				if !allCarryRequestID(byHeader, call.HeaderRequestID) || findByNonce(byHeader, call.Nonce) != nil {
+				if !allCarryRequestID(byHeader, call.HeaderRequestID) || findByNonce(byHeader, call.Nonce) != nil || findByRecordID(byHeader, rec.ID) != nil {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP probe header %s: ?request_id= returned rows that do not carry it, or the call's own row", call.HeaderRequestID))
 					continue
 				}

@@ -200,8 +200,8 @@ const maxPresentedSecrets = 32
 const maxPresentedInputBytes = 16 << 10
 
 // presentedFieldCost is what each Authorization, X-API-Key or Cookie header
-// field, and each further cookie in a Cookie field, costs against
-// maxPresentedInputBytes on top of its bytes, so many empty fields or cookies
+// field, and each further cookie in a Cookie field (its "; " separator
+// included), costs against maxPresentedInputBytes on top of its bytes, so many empty fields or cookies
 // exhaust the budget too, over HTTP/1 and HTTP/2 alike.
 const presentedFieldCost = 64
 
@@ -225,9 +225,10 @@ func carriesRequestCredential(id string, r *http.Request) bool {
 			}
 			if name == "Cookie" {
 				// Every cookie of a field costs a field: HTTP/2 joins
-				// separate Cookie fields into one before handlers run, and
-				// they must cost what they cost over HTTP/1.
-				inputBytes += strings.Count(v, ";") * presentedFieldCost
+				// separate Cookie fields into one with "; " before handlers
+				// run, and they must cost exactly what they cost over HTTP/1,
+				// so the separator already counted in len(v) comes off.
+				inputBytes += strings.Count(v, ";") * (presentedFieldCost - len("; "))
 				if inputBytes > maxPresentedInputBytes {
 					return true
 				}

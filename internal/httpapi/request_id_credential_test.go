@@ -405,3 +405,37 @@ func TestRequestIDMiddleware_HTTP2JoinedCookiesCostPerCookie(t *testing.T) {
 		}
 	})
 }
+
+// Separate Cookie fields (HTTP/1) and the one field HTTP/2 joins them into
+// cost exactly the same: both keep an id at the limit and replace it one byte
+// over.
+func TestRequestIDMiddleware_SplitAndJoinedCookiesCostTheSame(t *testing.T) {
+	cookies := []string{"p=q", "r=s"}
+	split := len("p=q") + len("r=s") + 2*presentedFieldCost
+	run := func(queryLen int, joined bool) string {
+		var seen string
+		h := requestIDMiddleware(nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			seen = reqcontext.GetRequestID(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/healthz?q="+strings.Repeat("x", queryLen-len("q=")), nil)
+		if joined {
+			req.Header.Set("Cookie", strings.Join(cookies, "; "))
+		} else {
+			for _, c := range cookies {
+				req.Header.Add("Cookie", c)
+			}
+		}
+		req.Header.Set(reqcontext.RequestIDHeader, "my-run-42")
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return seen
+	}
+	atLimit := maxPresentedInputBytes - split
+	for _, joined := range []bool{false, true} {
+		if got := run(atLimit, joined); got != "my-run-42" {
+			t.Errorf("joined=%v at the limit: id = %q, want it kept", joined, got)
+		}
+		if got := run(atLimit+1, joined); got == "my-run-42" {
+			t.Errorf("joined=%v one byte over: id kept, want a fresh id", joined)
+		}
+	}
+}

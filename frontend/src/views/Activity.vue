@@ -2772,6 +2772,9 @@ async function firstLoad() {
 // drawer close: a lookup still paging when the user opens another row, closes
 // the drawer or changes what the list shows must not take the selection back.
 let parentLookupSeq = 0
+watch(showDetailDrawer, open => {
+  if (!open) parentLookupSeq++
+})
 
 watch(scopeKey, () => {
   parentLookupSeq++
@@ -3153,6 +3156,9 @@ const getSortIndicator = (column: SortColumn): string => {
 let detailOpener: HTMLElement | null = null
 const detailPanelEl = ref<HTMLElement | null>(null)
 const selectActivity = (activity: ActivityRecord) => {
+  // Any selection supersedes a parent lookup still paging (the lookup's own
+  // final selection comes after its last check).
+  parentLookupSeq++
   // Remember the control that opened the detail, so closing returns focus to it
   // and, opening, focus enters the panel (the server, session and profile links
   // now live there, so the keyboard path must reach them).

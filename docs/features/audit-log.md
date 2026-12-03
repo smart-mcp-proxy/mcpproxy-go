@@ -321,7 +321,8 @@ token, `X-API-Key` or `?apikey=` value whatever its length, or a cookie value of
 bytes or more; more than 32 such
 values, or a raw query string plus every `Authorization`, `X-API-Key` and
 `Cookie` header field (each counted at its length plus 64 bytes, and each further cookie in a
-`Cookie` field at another 64, so HTTP/2's joined `Cookie` field costs the same) over 16 KiB,
+`Cookie` field at another 64 including its `; ` separator, so HTTP/2's joined
+`Cookie` field costs exactly what separate fields do) over 16 KiB,
 always get a fresh id), contains the proxy's own admin API key on a socket connection
 (TCP has no separate admin-key check; see the [REST reference](/api/rest-api) for the full rule) or matches one of the masked shapes is
 replaced by a fresh UUID when the request arrives, before any log or activity row

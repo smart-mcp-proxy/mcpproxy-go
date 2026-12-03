@@ -351,8 +351,15 @@ struct ActivityView: View {
         }
         // One reload per filter change, whichever control made it.
         .onChange(of: scope) { _ in
+            parentLookupToken = UUID()
             selectedActivityID = nil
             scheduleReload()
+        }
+        // Any selection or dismissal supersedes a parent lookup still running
+        // (the lookup's own final selection comes after its last check), so a
+        // child dismissed and reopened is not taken over by the old lookup.
+        .onChange(of: selectedActivityID) { _ in
+            parentLookupToken = UUID()
         }
         // The scope filters appear (and are sent) once the core lists them.
         .onChange(of: appState.scopeFiltersAvailable) { _ in
