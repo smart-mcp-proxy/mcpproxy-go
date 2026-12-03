@@ -1765,8 +1765,12 @@ components:
       type: object
     contracts.ActivityRecord:
       description: |-
-        Activity is the stored row; absent on a session_start or session_end
-        row.
+        CallTool is, on a call made through call_tool_read / _write /
+        _destructive, the row MCPProxy stores for that built-in call, folded
+        into the call's own row: the timeline shows the call once. Its
+        tool_name is the variant and its duration the time the whole call took;
+        with include_bodies its response is what the variant recorded (the
+        upstream result before the reply to the agent was shortened).
       properties:
         agent_name:
           description: Agent token name when auth_type is "agent"
@@ -1795,6 +1799,13 @@ components:
           uniqueItems: false
         duration_ms:
           description: Execution duration in milliseconds
+          type: integer
+        duration_us:
+          description: |-
+            DurationUs is the measured run time in microseconds, present only when
+            the call was measured: a call that took under a millisecond has no
+            duration_ms but a duration_us (0 or more). Absent on rows with no run
+            time (refused before dispatch, not a call) and on rows stored before it.
           type: integer
         error_class:
           description: |-
@@ -1850,7 +1861,9 @@ components:
             zero would read as a costless call and silently understate the workload.
           type: integer
         request_id:
-          description: HTTP request ID for correlation
+          description: 'Correlation id: for a call_tool_* dispatch the attempt id
+            MCPProxy mints; some REST-written rows (skill access, config change) use
+            the X-Request-Id here'
           type: string
         response:
           description: Tool response (potentially truncated)
@@ -1880,6 +1893,10 @@ components:
           type: string
         tool_name:
           description: Name of tool called
+          type: string
+        transport_request_id:
+          description: X-Request-Id of the REST request that caused the row (empty
+            for /mcp); differs from request_id on call_tool_* rows
           type: string
         type:
           $ref: '#/components/schemas/contracts.ActivityType'
@@ -4526,6 +4543,13 @@ components:
             BodiesRemoved is true when retention removed the row's argument and
             response bodies to keep the row.
           type: boolean
+        call_tool:
+          $ref: '#/components/schemas/contracts.ActivityRecord'
+        call_tool_bodies_removed:
+          description: |-
+            CallToolBodiesRemoved is true when retention removed the argument and
+            response bodies of the call_tool row, to keep it.
+          type: boolean
         failed:
           description: |-
             Failed marks the counted row of a failed attempt; PolicyBlock marks a
@@ -7030,7 +7054,9 @@ paths:
           - write
           - destructive
           type: string
-      - description: Filter by HTTP request ID for log correlation (Spec 021)
+      - description: 'Filter by request ID: matches a row''s request_id (for a call_tool_*
+          dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id;
+          non-administrators match it only on their own rows)'
         in: query
         name: request_id
         schema:
@@ -7299,7 +7325,9 @@ paths:
         name: status
         schema:
           type: string
-      - description: Filter by HTTP request ID for log correlation (Spec 021)
+      - description: 'Filter by request ID: matches a row''s request_id (for a call_tool_*
+          dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id;
+          non-administrators match it only on their own rows)'
         in: query
         name: request_id
         schema:

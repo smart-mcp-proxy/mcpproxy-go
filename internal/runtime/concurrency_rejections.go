@@ -42,7 +42,15 @@ func (r *Runtime) installRejectionObserver() {
 	if r == nil || r.upstreamManager == nil {
 		return
 	}
-	r.upstreamManager.SetRejectionObserver(func(ctx context.Context, rej limiter.Rejection) {
+	r.upstreamManager.SetRejectionObserver(r.RejectionObserver())
+}
+
+// RejectionObserver is the shed observer installRejectionObserver puts on the
+// runtime's upstream manager, for a caller that dispatches through another
+// manager (a test fixture whose proxy owns its own) and must record sheds the
+// same way.
+func (r *Runtime) RejectionObserver() func(context.Context, limiter.Rejection) {
+	return func(ctx context.Context, rej limiter.Rejection) {
 		if sink := r.rejectionMetric.Load(); sink != nil {
 			(*sink)(rej.Server, string(rej.Reason), string(rej.Scope))
 		}
@@ -75,7 +83,7 @@ func (r *Runtime) installRejectionObserver() {
 			rej.Waited.Milliseconds(),
 			attr,
 		)
-	})
+	}
 }
 
 // attemptRequestID is the id of the tool-call attempt being admitted: the one

@@ -19,7 +19,7 @@ type ResourceReadActivity struct {
 	RequestID    string
 	Status       string // success | error | blocked
 	ErrorMessage string
-	DurationMs   int64
+	Duration     ActivityDuration
 	ContentBytes int64
 	ContentCount int
 	MimeTypes    []string
@@ -38,8 +38,8 @@ func resourceReadPayload(a ResourceReadActivity, attr ActivityAttribution) map[s
 		// The upstream's error text can echo request material: scrub it like
 		// every other upstream text that reaches a payload.
 		"error_message": oauth.ScrubUpstreamText(a.ErrorMessage),
-		"duration_ms":   a.DurationMs,
 	}
+	a.Duration.putPayload(payload)
 	// Size facts exist only for a read that returned content; a failure
 	// measured nothing, so they are absent rather than zero.
 	if a.Response != nil {
@@ -110,6 +110,7 @@ func (s *ActivityService) handleResourceRead(evt Event) {
 		Status:            getStringPayload(evt.Payload, "status"),
 		ErrorMessage:      getStringPayload(evt.Payload, "error_message"),
 		DurationMs:        getInt64Payload(evt.Payload, "duration_ms"),
+		DurationUs:        getDurationUsPayload(evt.Payload),
 		Timestamp:         evt.Timestamp,
 		SessionID:         sessionID,
 		WorkSessionID:     s.resolveWorkSession(sessionID),

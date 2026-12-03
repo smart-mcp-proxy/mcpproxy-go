@@ -454,6 +454,14 @@ func (s *ActivityService) prepareWorkSessions(ctx context.Context) {
 	} else if n > 0 {
 		s.logger.Info("Corrected work-session counts of validation refusals", zap.Int("rows", n))
 	}
+	// Entries indexed without the call_tool_* mirror mark (by an older
+	// version) get it, so the timeline shows such a call once, as its
+	// tool_call row. Each start reads only entries newer than the last pass.
+	if n, err := s.storage.MarkCallToolMirrorEntries(ctx.Done()); err != nil {
+		s.logger.Warn("Failed to pair call_tool_* rows in work-session indexes", zap.Error(err))
+	} else if n > 0 {
+		s.logger.Info("Paired call_tool_* rows with their tool_call rows in work-session indexes", zap.Int("rows", n))
+	}
 	// The summaries the repair and the backfill just built belong to the
 	// previous process too, and were not there for the first closing.
 	if _, err := s.storage.CloseOpenWorkSessionsAtStart(s.createdAt); err != nil {
@@ -784,6 +792,16 @@ func (s *ActivityService) handleToolCallCompleted(evt Event) {
 			metadata[storage.MetadataKeyBlockReason] = blockReason
 		}
 	}
+	// The end-to-end time of the call_tool_* call that carried this dispatch
+	// (ActivityCallOutcome.VariantDuration): the timeline shows this row and
+	// leaves the call_tool_* mirror out, so the row keeps what it would add.
+	if us, ok := evt.Payload[payloadKeyVariantDurationUs]; ok {
+		if metadata == nil {
+			metadata = make(map[string]interface{})
+		}
+		metadata[payloadKeyVariantDurationMs] = getInt64Payload(evt.Payload, payloadKeyVariantDurationMs)
+		metadata[payloadKeyVariantDurationUs] = us
+	}
 	// Name the MCP client on the record itself, so it survives session eviction.
 	metadata = s.withClientInfo(metadata, sessionID)
 
@@ -802,6 +820,7 @@ func (s *ActivityService) handleToolCallCompleted(evt Event) {
 		Status:            status,
 		ErrorMessage:      errorMsg,
 		DurationMs:        durationMs,
+		DurationUs:        getDurationUsPayload(evt.Payload),
 		Timestamp:         evt.Timestamp,
 		SessionID:         sessionID,
 		WorkSessionID:     s.resolveWorkSession(sessionID),
@@ -1109,6 +1128,7 @@ func (s *ActivityService) handleInternalToolCall(evt Event) {
 		Status:            status,
 		ErrorMessage:      errorMsg,
 		DurationMs:        durationMs,
+		DurationUs:        getDurationUsPayload(evt.Payload),
 		Metadata:          metadata,
 		Timestamp:         evt.Timestamp,
 		SessionID:         sessionID,
@@ -1210,6 +1230,7 @@ func (s *ActivityService) handlePromptGet(evt Event) {
 		Status:            status,
 		ErrorMessage:      errorMsg,
 		DurationMs:        durationMs,
+		DurationUs:        getDurationUsPayload(evt.Payload),
 		Timestamp:         evt.Timestamp,
 		SessionID:         sessionID,
 		WorkSessionID:     s.resolveWorkSession(sessionID),

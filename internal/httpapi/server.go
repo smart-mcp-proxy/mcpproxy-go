@@ -1026,7 +1026,7 @@ func (s *Server) setupRoutes() {
 
 	// Core middleware
 	// Request ID middleware MUST be first to ensure all responses have X-Request-Id header
-	s.router.Use(RequestIDMiddleware)
+	s.router.Use(requestIDMiddleware(s.currentAdminAPIKey))
 	s.router.Use(RequestIDLoggerMiddleware(s.logger)) // Add request_id to logger context
 	s.router.Use(s.httpLoggingMiddleware())           // Custom HTTP API logging
 	s.router.Use(middleware.Recoverer)
