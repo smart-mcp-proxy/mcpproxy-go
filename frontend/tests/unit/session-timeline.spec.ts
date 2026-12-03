@@ -427,8 +427,10 @@ describe('Session timeline (Spec 124 FR-062)', () => {
   })
 
   it('an error on a row that is not the counted failure takes one line; the details keep it whole', async () => {
-    // Every REST call is stored twice: the upstream call (the failure) and the
-    // built-in wrapper around it, which repeats the same error.
+    // A row that is not the counted failure but ended in the same error. (The
+    // door no longer serves the call_tool_* row next to its tool_call row; an
+    // uncounted row with an error is still possible, and this one names no
+    // tool, so it keeps its own name.)
     const text = 'The upstream server needs a login.\nSign in with: mcpproxy auth login --server=github'
     const page = timelinePage()
     const wrapperRow = {
@@ -826,7 +828,8 @@ describe('Session timeline (Spec 124 FR-062)', () => {
   })
 
   it('a details button names its row, so a call and the built-in call around it differ', async () => {
-    // The built-in call that carried the upstream call, recorded at the same millisecond.
+    // A row at the same millisecond that names no upstream tool (an old
+    // call_tool_* row with no target_tool) keeps its own name.
     const base = timelinePage()
     const failedCall = base.rows.find((r: any) => r.index === 14) as any
     const wrapperRow = {

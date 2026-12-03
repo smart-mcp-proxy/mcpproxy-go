@@ -49,7 +49,7 @@ func AttemptRoleOf(r *ActivityRecord) AttemptRole {
 	case ActivityTypeToolCall:
 		return countedRole(r)
 	case ActivityTypeInternalToolCall:
-		if strings.HasPrefix(r.ToolName, InternalCallToolPrefix) {
+		if IsCallToolMirror(r) {
 			return AttemptRole{}
 		}
 		return countedRole(r)
@@ -61,6 +61,16 @@ func AttemptRoleOf(r *ActivityRecord) AttemptRole {
 	default:
 		return AttemptRole{}
 	}
+}
+
+// IsCallToolMirror reports whether a row is the call_tool_read / _write /
+// _destructive row that mirrors a tool_call row: the variant handler writes it
+// right after the upstream tool_call row of the same dispatch (same request id,
+// same work session), and a shed call's mirror follows the limiter's rejected
+// tool_call row. It is never the counted row of its attempt, and the session
+// timeline shows the call once, as its tool_call row.
+func IsCallToolMirror(r *ActivityRecord) bool {
+	return r != nil && r.Type == ActivityTypeInternalToolCall && strings.HasPrefix(r.ToolName, InternalCallToolPrefix)
 }
 
 func countedRole(r *ActivityRecord) AttemptRole {
