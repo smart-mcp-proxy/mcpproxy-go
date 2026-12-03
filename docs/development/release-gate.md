@@ -349,8 +349,10 @@ REST call must be found by the `X-Request-Id` its response returned, every row
 that lookup returns must carry that id, and a miss fails the invariant. The gate
 also sends a probe header on MCP calls, but the `/mcp` chain does not record it:
 the MCP call's own `tool_call` row (the one found by nonce) must have an empty
-`transport_request_id`, and a probe answer that returns that row fails the
-invariant; companion rows such as a `policy_decision` are not checked for it.
+`transport_request_id`, and a header probe (run once before the row lands and
+again after) fails the invariant when it returns any row carrying the call's
+nonce, the `tool_call` row or a nonce-bearing wrapper or companion. Other
+companions, such as a `policy_decision`, are not checked for the transport id.
 The check locates each call's `tool_call` row (never a wrapper or companion of
 another type) by a unique argument **nonce** and
 proves the **core-recorded** request id resolves through `?request_id=` (the

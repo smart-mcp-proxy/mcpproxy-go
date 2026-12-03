@@ -109,7 +109,7 @@ const OWN_ID_COLLIDER = {
   request_id: 'req-offpage-parent',
   duration_ms: 10,
 }
-const RUN_COLLIDERS = Array.from({ length: 150 }, (_, i) => ({
+const runCollider = (i: number) => ({
   id: `act-run-collider-${i}`,
   type: 'internal_tool_call',
   status: 'success',
@@ -119,7 +119,10 @@ const RUN_COLLIDERS = Array.from({ length: 150 }, (_, i) => ({
   transport_request_id: 'req-offpage-parent',
   duration_ms: 5,
   metadata: { internal_tool_name: 'code_execution' },
-}))
+})
+const RUN_COLLIDERS = Array.from({ length: 150 }, (_, i) => runCollider(i))
+// Enough newer runs that a third lookup page exists.
+const MORE_RUN_COLLIDERS = Array.from({ length: 100 }, (_, i) => runCollider(150 + i))
 
 const state = vi.hoisted(() => ({
   withOrphan: false,
@@ -129,6 +132,7 @@ const state = vi.hoisted(() => ({
   metadataOnlyOffpage: false,
   // The off-page parent has aged out: the lookup ends in "not found".
   offpageMissing: false,
+  moreColliders: false,
   // When set, the second page of the typed parent lookup waits on this.
   holdPageTwo: null as null | Promise<void>,
 }))
@@ -148,7 +152,9 @@ vi.mock('@/services/api', () => {
         // The newer preflight sharing the parent's id is on the loaded page.
         if (state.colliderLoaded) listed.unshift(OWN_ID_COLLIDER)
         // Newest first, as the server orders them: the colliders precede the parent.
-        const colliders = state.withColliders ? [...(state.colliderLoaded ? [] : [OWN_ID_COLLIDER]), ...RUN_COLLIDERS] : []
+        const colliders = state.withColliders
+          ? [...(state.colliderLoaded ? [] : [OWN_ID_COLLIDER]), ...RUN_COLLIDERS, ...(state.moreColliders ? MORE_RUN_COLLIDERS : [])]
+          : []
         const offpage: Record<string, unknown> = state.metadataOnlyOffpage ? { ...OFFPAGE_PARENT, tool_name: undefined } : OFFPAGE_PARENT
         const stored = state.withOrphan
           ? [HEADER_COLLIDER, ...colliders, ...listed, ...(state.offpageMissing ? [] : [offpage])]
@@ -224,6 +230,7 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     state.metadataOnlyOffpage = false
     state.holdPageTwo = null
     state.offpageMissing = false
+    state.moreColliders = false
   })
 
   it('badges sub-call rows and the code_execution parent row', async () => {
@@ -480,6 +487,7 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     state.withOrphan = true
     state.withColliders = true
     state.offpageMissing = true
+    state.moreColliders = true
     let release!: () => void
     state.holdPageTwo = new Promise<void>(resolve => { release = resolve })
     const { wrapper, api } = await mountActivity()
@@ -491,6 +499,8 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     await wrapper.find('[data-test="activity-view-parent"]').trigger('click')
     await flushPromises()
 
+    // Page two is in flight, and a full page three would follow it.
+    expect(api.getActivities).toHaveBeenCalledWith(expect.objectContaining({ request_id: 'req-offpage-parent', offset: 100 }))
     // The user follows a link off the Activity page while page two is pending.
     wrapper.unmount()
     const callsAtUnmount = api.getActivities.mock.calls.length
@@ -498,6 +508,7 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     await flushPromises()
 
     expect(api.getActivities.mock.calls.length).toBe(callsAtUnmount)
+    expect(api.getActivities).not.toHaveBeenCalledWith(expect.objectContaining({ offset: 200 }))
     expect(system.toasts.map(t => t.title)).not.toContain('Parent call not found')
   })
 })

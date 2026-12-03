@@ -176,16 +176,17 @@ directly) as a first-class `tool_call` record with its own `request_id` and a `p
 equal to the parent `code_execution` record's `request_id` (a sub-call refused
 at admission, by a queue shed or a per-token rate limit, is recorded without
 `parent_id`; `source` is
-`internal`; a sub-call the proxy refuses to send or to retry after a first
-attempt reached the upstream is recorded with status `blocked`: an
-authorization or profile denial, a policy recheck or a review that was not
+`internal`; a sub-call the proxy refuses to send, or to retry after a first
+attempt reached the upstream, is recorded with status `blocked` when one of
+these checks refused it: an authorization or profile denial, a policy recheck or a review that was not
 recorded, a connection that changed under a call pinned to a connection
 generation (also while it waited for a slot), and a tool whose identity changed
 when an expired upstream session was restored, either before the call's first
-send (pinned or not) or before a retry of a pinned call. A retry the proxy
-skips after restoring an expired upstream session because the tool is not
-read-only, or because an unpinned call's tool identity changed, is an `error`
-row, and a call whose upstream response output
+send (pinned or not) or before a retry of a pinned call. A send given up
+because the upstream session was re-initialized repeatedly before it could go
+out, and a retry the proxy skips after restoring an expired upstream session
+because the tool is not read-only or because an unpinned call's tool identity
+changed, are `error` rows, and a call whose upstream response output
 sanitisation blocks is a linked `error` row next to a separate `blocked` policy
 decision; when
 the refusal comes from the caller's profile it also carries `block_reason`:

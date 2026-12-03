@@ -37,6 +37,9 @@ struct ActivityView: View {
     @State private var filterParentId: String?
     /// Identifies the newest parent lookup; an older one still paging stops.
     @State private var parentLookupToken = UUID()
+    /// A parent found past the loaded page and pinned to the top; a live
+    /// reload keeps it while it is still the selected row.
+    @State private var pinnedParent: ActivityEntry?
     /// Monotonic ticket for loadActivities: only the NEWEST in-flight load may
     /// publish its results, so a slow unfiltered fetch can never overwrite the
     /// sub-call view the user just asked for (or vice versa).
@@ -241,6 +244,7 @@ struct ActivityView: View {
         }, stale: stale)
         guard let parent = found, !stale() else { return }
         activities = ActivityParentLookup.pinned(parent, into: activities)
+        pinnedParent = parent
         selectedActivityID = parent.id
     }
 
@@ -342,9 +346,15 @@ struct ActivityView: View {
             scheduleReload()
             await loadSummary()
         }
+        // Leaving Activity (another sidebar tab) ends a parent lookup still
+        // paging, so it neither fetches on nor selects after the view is gone.
+        .onDisappear {
+            parentLookupToken = UUID()
+        }
         // One reload per filter change, whichever control made it.
         .onChange(of: scope) { _ in
             parentLookupToken = UUID()
+            pinnedParent = nil
             selectedActivityID = nil
             scheduleReload()
         }
@@ -974,7 +984,7 @@ struct ActivityView: View {
         isLoading = true
         defer { if ticket == loadGeneration { isLoading = false } }
         guard let client = apiClient else {
-            activities = appState.recentActivity
+            activities = keepingPinnedParent(appState.recentActivity)
             return
         }
 
@@ -988,16 +998,23 @@ struct ActivityView: View {
             let decoder = JSONDecoder()
             if let wrapper = try? decoder.decode(APIResponse<ActivityListResponse>.self, from: data),
                let payload = wrapper.data {
-                activities = payload.activities
+                activities = keepingPinnedParent(payload.activities)
                 totalCount = payload.total
             } else if let direct = try? decoder.decode(ActivityListResponse.self, from: data) {
-                activities = direct.activities
+                activities = keepingPinnedParent(direct.activities)
                 totalCount = direct.total
             }
         } catch {
             guard ticket == loadGeneration else { return }
-            activities = appState.recentActivity
+            activities = keepingPinnedParent(appState.recentActivity)
         }
+    }
+
+    /// A live reload replaces the list with the newest page; an off-page
+    /// parent the user jumped to stays listed (and its detail open) while it
+    /// is still selected.
+    private func keepingPinnedParent(_ list: [ActivityEntry]) -> [ActivityEntry] {
+        ActivityParentLookup.keepingPinned(pinnedParent, selected: selectedActivityID, in: list)
     }
 
     // MARK: - Export
@@ -1979,5 +1996,13 @@ enum ActivityParentLookup {
     /// put that record in the list (two rows with one id break the table).
     static func pinned(_ parent: ActivityEntry, into list: [ActivityEntry]) -> [ActivityEntry] {
         list.contains(where: { $0.id == parent.id }) ? list : [parent] + list
+    }
+
+    /// Re-pins a parent found off-page after a reload, only while it is the
+    /// selected row (another selection, a dismissal or a filter change lets
+    /// it go).
+    static func keepingPinned(_ parent: ActivityEntry?, selected: String?, in list: [ActivityEntry]) -> [ActivityEntry] {
+        guard let parent, parent.id == selected else { return list }
+        return pinned(parent, into: list)
     }
 }

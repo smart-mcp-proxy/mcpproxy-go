@@ -86,4 +86,13 @@ final class ActivityParentLookupTests: XCTestCase {
         XCTAssertEqual(ActivityParentLookup.pinned(parent, into: [other]).map(\.id), ["parent", "other"])
         XCTAssertEqual(ActivityParentLookup.pinned(parent, into: [other, parent]).map(\.id), ["other", "parent"])
     }
+
+    func testReloadKeepsTheSelectedOffPageParentOnly() {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let newest = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        XCTAssertEqual(ActivityParentLookup.keepingPinned(parent, selected: "parent", in: newest).map(\.id), ["parent", "n1"])
+        XCTAssertEqual(ActivityParentLookup.keepingPinned(parent, selected: "n1", in: newest).map(\.id), ["n1"])
+        XCTAssertEqual(ActivityParentLookup.keepingPinned(nil, selected: "parent", in: newest).map(\.id), ["n1"])
+        XCTAssertEqual(ActivityParentLookup.keepingPinned(parent, selected: "parent", in: newest + [parent]).map(\.id), ["n1", "parent"])
+    }
 }
