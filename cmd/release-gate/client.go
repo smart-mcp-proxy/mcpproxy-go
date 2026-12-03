@@ -219,14 +219,18 @@ func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]acti
 		fields = nil
 	}
 	activities, hasActivities := fields["activities"]
-	var total int
+	// A null total decodes to no value, not zero.
+	var totalPtr *int
 	var bad error
-	if raw, ok := fields["total"]; !ok || json.Unmarshal(raw, &total) != nil || total < 0 || !hasActivities {
-		total = 0
+	total := 0
+	if raw, ok := fields["total"]; !ok || json.Unmarshal(raw, &totalPtr) != nil || totalPtr == nil || *totalPtr < 0 || !hasActivities {
 		bad = fmt.Errorf("%w: ?request_id=%s answered without an activity list and a total", errLookupIncomplete, query.Get("request_id"))
 	}
 	if !hasActivities {
 		return nil, 0, bad
+	}
+	if bad == nil {
+		total = *totalPtr
 	}
 	// Each element must be a record: a null element would decode to a zero
 	// record that reads as an unrelated row.

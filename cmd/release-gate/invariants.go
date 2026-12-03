@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -192,8 +193,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				continue
 			}
 			// The call's older listed rows (retries) must not share an
-			// attempt id among themselves either.
-			if a, b := toolCallsSharingAttemptID(toolCallsByNonce(recent, call.Nonce)); a != nil {
+			// attempt id with any other listed tool_call row either: among
+			// themselves, another call's rows, or rows of no issued call.
+			if a, b := listedRowSharingAttemptID(recent, call.Nonce); a != nil {
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: listed tool_call rows %s and %s share request_id %s", call.Nonce, a.ID, b.ID, a.RequestID))
 				dupThisPass = true
 				continue
@@ -481,7 +483,8 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 		// repeats rows cannot make the answer look complete. A row that does
 		// not carry the id is always kept (never deduplicated), so the
 		// callers' every-row-carries-the-id checks see it; a second copy of
-		// a record that disagrees on either id is a conflict.
+		// a record that differs in any field (an id, its type …) is a
+		// conflict, kept for the callers' checks.
 		added := 0
 		for _, r := range recs {
 			if !carriesRequestID(&r, requestID) {
@@ -498,7 +501,7 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 				continue
 			}
 			if first, ok := seen[r.ID]; ok {
-				if first.RequestID != r.RequestID || first.TransportRequestID != r.TransportRequestID {
+				if !reflect.DeepEqual(first, r) {
 					all = append(all, r)
 					if pageErr == nil {
 						pageErr = fmt.Errorf("%w: ?request_id=%s returned conflicting copies of record %s", errLookupIncomplete, requestID, r.ID)
@@ -585,15 +588,20 @@ func everyCallListed(recs []activityRecord, calls []issuedCall) bool {
 
 // findToolCallByNonce locates the tool_call record whose arguments embed the
 // nonce: the canonical row of the upstream call.
-// toolCallsByNonce returns every tool_call row of recs that carries the nonce.
-func toolCallsByNonce(recs []activityRecord, nonce string) []activityRecord {
-	var out []activityRecord
+// listedRowSharingAttemptID returns a tool_call row of recs carrying the
+// nonce and another tool_call row of recs with the same non-empty request_id,
+// or nils.
+func listedRowSharingAttemptID(recs []activityRecord, nonce string) (*activityRecord, *activityRecord) {
 	for i := range recs {
-		if recs[i].Type == "tool_call" && activityMatchesNonce(&recs[i], nonce) {
-			out = append(out, recs[i])
+		r := &recs[i]
+		if r.Type != "tool_call" || r.RequestID == "" || !activityMatchesNonce(r, nonce) {
+			continue
+		}
+		if dup := otherToolCallWithRequestID(recs, r); dup != nil {
+			return r, dup
 		}
 	}
-	return out
+	return nil, nil
 }
 
 func findToolCallByNonce(recs []activityRecord, nonce string) *activityRecord {

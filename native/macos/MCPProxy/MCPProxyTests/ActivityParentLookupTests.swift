@@ -262,4 +262,52 @@ final class ActivityParentLookupTests: XCTestCase {
         XCTAssertEqual(out.list.map(\.id), ["n1"])
         XCTAssertNil(out.pin)
     }
+
+    /// The reload path itself: no pin when the list request started, a jump
+    /// pinned the parent while it was in flight, and the reload's detail read
+    /// answers 404. publishReload takes its snapshot right before that read,
+    /// so the parent is dropped, not restored from the list-start state.
+    @MainActor
+    func testPublishReloadDropsAParentPinnedDuringTheListRequestOn404() async {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let page = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        var pin: ActivityEntry? = nil
+        // The list request is suspended; the jump finishes meanwhile.
+        pin = parent
+        let out = await ActivityParentLookup.publishReload(
+            page: page, current: { pin }, selected: { "parent" },
+            fetch: { _ in .gone }, superseded: { false })
+        XCTAssertEqual(out?.list.map(\.id), ["n1"])
+        XCTAssertNil(out?.pin)
+    }
+
+    /// A jump that pins another parent while the reload's detail read is
+    /// suspended wins over what the read found.
+    @MainActor
+    func testPublishReloadKeepsAPinChangedDuringTheDetailRead() async {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let other = entry("other", type: "internal_tool_call", tool: "code_execution", requestId: "req-other")
+        let page = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        var pin: ActivityEntry? = parent
+        var selection = "parent"
+        let out = await ActivityParentLookup.publishReload(
+            page: page, current: { pin }, selected: { selection },
+            fetch: { _ in
+                pin = other
+                selection = "other"
+                return .gone
+            }, superseded: { false })
+        XCTAssertEqual(out?.pin?.id, "other")
+        XCTAssertEqual(out?.list.map(\.id), ["other", "n1"])
+    }
+
+    /// A superseded reload publishes nothing.
+    @MainActor
+    func testPublishReloadSupersededPublishesNothing() async {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let out = await ActivityParentLookup.publishReload(
+            page: [], current: { parent }, selected: { "parent" },
+            fetch: { _ in .gone }, superseded: { true })
+        XCTAssertNil(out)
+    }
 }

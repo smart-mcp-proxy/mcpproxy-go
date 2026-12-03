@@ -1031,13 +1031,11 @@ struct ActivityView: View {
             // open) while it is still selected, re-read by id so the row shows
             // what the API serves now (masking applied after the jump, a
             // record that is gone).
-            // The pin the detail read below refreshes: a jump that pinned a
-            // parent during the list request is refreshed here (and dropped
-            // on a 404), so the publish compares against this snapshot, not
-            // the one taken before the list request.
-            let pinBeforeRefresh = pinnedParent?.id
-            let refreshed = await ActivityParentLookup.refreshPinned(
-                pinnedParent, selected: { selectedActivityID }, in: page.activities,
+            // Refresh the pin as it stands now (a jump may have pinned a
+            // parent during the list request) and publish against that
+            // snapshot; a pin changed during the detail read wins.
+            guard let published = await ActivityParentLookup.publishReload(
+                page: page.activities, current: { pinnedParent }, selected: { selectedActivityID },
                 fetch: { id in
                     let path = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
                     let data: Data
@@ -1047,16 +1045,12 @@ struct ActivityView: View {
                         return ActivityParentLookup.pinnedReadFailure(error)
                     }
                     return ActivityParentLookup.pinnedRead(from: data, decoder: decoder)
-                })
-            // A superseded (canceled) reload turns its detail read into "not
-            // found"; it must not publish, or drop the pin, before the newer
-            // reload has even bumped the generation.
-            guard !Task.isCancelled, ticket == loadGeneration else { return }
-            // A parent jump (or a scope change) may have set the pin while the
-            // read was suspended: that newer pin wins over this reload's.
-            let published = ActivityParentLookup.reconcile(
-                refreshed, pinAtStart: pinBeforeRefresh, current: pinnedParent,
-                selected: selectedActivityID, page: page.activities)
+                },
+                // A superseded (canceled) reload turns its detail read into
+                // "not found"; it must not publish, or drop the pin, before
+                // the newer reload has even bumped the generation.
+                superseded: { Task.isCancelled || ticket != loadGeneration })
+            else { return }
             pinnedParent = published.pin
             activities = published.list
             totalCount = page.total
@@ -2084,6 +2078,22 @@ enum ActivityParentLookup {
         guard let current, current.id == selected else { return (page, nil) }
         if let listed = page.first(where: { $0.id == current.id }) { return (page, listed) }
         return (pinned(current, into: page), current)
+    }
+
+    /// A live reload's pin step: snapshots the pin right before refreshing
+    /// it (so a parent a jump pinned while the list request was in flight is
+    /// the one refreshed, and dropped on a 404), then publishes against that
+    /// snapshot, so only a pin changed during the detail read wins over the
+    /// refresh. Nil when the reload was superseded meanwhile.
+    @MainActor
+    static func publishReload(page: [ActivityEntry], current: () -> ActivityEntry?, selected: () -> String?,
+                              fetch: (String) async -> PinnedRead,
+                              superseded: () -> Bool) async -> (list: [ActivityEntry], pin: ActivityEntry?)? {
+        let pinBeforeRefresh = current()?.id
+        let refreshed = await refreshPinned(current(), selected: selected, in: page, fetch: fetch)
+        guard !superseded() else { return nil }
+        return reconcile(refreshed, pinAtStart: pinBeforeRefresh, current: current(),
+                         selected: selected(), page: page)
     }
 
     @MainActor

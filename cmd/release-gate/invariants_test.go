@@ -1640,8 +1640,10 @@ func TestCheckActivityRequestIDs_OlderRowSharesAttemptID_Fails(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected failure when another call's older row carries the attempt id")
 	}
-	if res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "tool_call row 1") {
-		t.Fatalf("unresolvable=%v want the duplicate row named", res)
+	// Both calls are refused: A's id is carried by B's older row, and that
+	// older row of B shares an attempt id with another listed row.
+	if res == nil || len(res.Unresolvable) != 2 || !strings.Contains(res.Unresolvable[0], "tool_call row 1") || !strings.Contains(res.Unresolvable[1], "nonce nonce-B: listed tool_call rows 1 and 2 share request_id core-id-A") {
+		t.Fatalf("unresolvable=%v want the duplicate row named for both calls", res)
 	}
 }
 
@@ -1761,8 +1763,8 @@ func TestCheckActivityRequestIDs_ListedOlderRowSharesAttemptID_Fails(t *testing.
 	if err == nil {
 		t.Fatal("expected failure when a listed older row shares call A's attempt id")
 	}
-	if res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "listed tool_call row b-old") {
-		t.Fatalf("res=%+v want the listed row named", res)
+	if res == nil || len(res.Unresolvable) != 2 || !strings.Contains(res.Unresolvable[0], "listed tool_call row b-old") || !strings.Contains(res.Unresolvable[1], "nonce nonce-B: listed tool_call rows b-old and a share request_id core-id-A") {
+		t.Fatalf("res=%+v want the listed row named for both calls", res)
 	}
 }
 
@@ -2234,6 +2236,7 @@ var malformedListPayloads = []func(w http.ResponseWriter){
 	func(w http.ResponseWriter) { writeEnvelope(w, map[string]any{"activities": []any{}, "total": "0"}) },
 	func(w http.ResponseWriter) { writeEnvelope(w, map[string]any{"activities": []any{}, "total": -1}) },
 	func(w http.ResponseWriter) { writeEnvelope(w, map[string]any{"activities": []any{nil}, "total": 1}) },
+	func(w http.ResponseWriter) { writeEnvelope(w, map[string]any{"activities": []any{}, "total": nil}) },
 }
 
 // A REST call's first header probe answered with a malformed payload does not
@@ -2536,6 +2539,77 @@ func TestCheckActivityRequestIDs_ListedOlderRetriesShareAttemptID_Fails(t *testi
 	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
 	if err == nil || res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "listed tool_call rows r2 and r1 share request_id core-id-old") {
 		t.Fatalf("res=%+v err=%v want the listed retries' shared id to fail the check", res, err)
+	}
+}
+
+// Two REST calls with distinct newest attempt ids each have one older retry,
+// and the two retries share an attempt id. Only the ordinary list shows both
+// retries; each header lookup sees only its own. Both calls are refused.
+func TestCheckActivityRequestIDs_ListedRetriesShareAttemptIDAcrossCalls_Fails(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "a2", Type: "tool_call", RequestID: "core-id-A", TransportRequestID: "rest-rid-A", Arguments: map[string]any{"text": "nonce-A"}},
+		{ID: "b2", Type: "tool_call", RequestID: "core-id-B", TransportRequestID: "rest-rid-B", Arguments: map[string]any{"text": "nonce-B"}},
+		{ID: "a1", Type: "tool_call", RequestID: "core-id-old", TransportRequestID: "rest-rid-A", Arguments: map[string]any{"text": "nonce-A"}},
+		{ID: "b1", Type: "tool_call", RequestID: "core-id-old", TransportRequestID: "rest-rid-B", Arguments: map[string]any{"text": "nonce-B"}},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		rid := r.URL.Query().Get("request_id")
+		var out []activityRecord
+		for _, rec := range rows {
+			// A lookup never shows another call's retry.
+			if rid == "" || (rec.TransportRequestID == rid) || (rec.RequestID == rid && rid != "core-id-old") {
+				out = append(out, rec)
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: out, Total: len(out)})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-A", HeaderRequestID: "rest-rid-A"},
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-B", HeaderRequestID: "rest-rid-B"},
+	}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil || res == nil || res.Resolved != 0 || len(res.Unresolvable) != 2 ||
+		!strings.Contains(res.Unresolvable[0], "listed tool_call rows a1 and b1 share request_id core-id-old") ||
+		!strings.Contains(res.Unresolvable[1], "listed tool_call rows b1 and a1 share request_id core-id-old") {
+		t.Fatalf("res=%+v err=%v want both calls refused for the shared retry id", res, err)
+	}
+}
+
+// The first REST probe's malformed page shows record B twice: once as a
+// wrapper and once as a tool_call sharing A's attempt id, agreeing on both
+// ids. The copies differ in type, so both are kept and the duplicate fails
+// the invariant although polling is clean.
+func TestCheckActivityRequestIDs_ProbeCopyDiffersInType_Fails(t *testing.T) {
+	call := activityRecord{ID: "A", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	wrapperB := activityRecord{ID: "B", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-old"}}
+	toolB := wrapperB
+	toolB.Type = "tool_call"
+	toolB.ToolName = ""
+	var mu sync.Mutex
+	probed := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("request_id") == "rest-rid-1" {
+			mu.Lock()
+			first := !probed
+			probed = true
+			mu.Unlock()
+			if first {
+				writeEnvelope(w, map[string]any{"activities": []any{call, wrapperB, nil, toolB}, "total": 2})
+				return
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "returned tool_call rows A and B") {
+		t.Fatalf("err=%v want the type-differing copy kept and the duplicate failing the invariant", err)
 	}
 }
 
