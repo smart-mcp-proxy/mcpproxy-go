@@ -37,6 +37,7 @@ func TestIsSignInURL(t *testing.T) {
 		"https://example.com/\u009b31m":     false, // C1 CSI
 		"https://g\u0456thub.com/":          false, // Cyrillic i
 		"https://example.com/a b":           false,
+		"https://%D0%B0pple.com/":           false, // decodes to a Cyrillic look-alike
 	} {
 		assert.Equal(t, want, IsSignInURL(u), u)
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 )
 
@@ -1141,4 +1142,17 @@ func TestCalculateHealth_URLSignIn(t *testing.T) {
 		assert.Contains(t, result.Actions, ActionLogin, in.State)
 		assert.Empty(t, result.SignInURL, in.State)
 	}
+}
+
+func TestForScopedCaller(t *testing.T) {
+	assert.Nil(t, ForScopedCaller(nil))
+	plain := &contracts.HealthStatus{Summary: "Connected", Detail: "fine"}
+	assert.Same(t, plain, ForScopedCaller(plain), "health without a URL sign-in passes as is")
+
+	shared := &contracts.HealthStatus{Summary: "Sign-in required", Detail: "Continue at https://example.com/x", SignInURL: "https://example.com/x"}
+	got := ForScopedCaller(shared)
+	assert.Equal(t, "Sign-in required", got.Summary)
+	assert.Empty(t, got.SignInURL)
+	assert.Equal(t, "This server requires sign-in before its tools can be called.", got.Detail)
+	assert.Equal(t, "https://example.com/x", shared.SignInURL, "the shared health is untouched")
 }

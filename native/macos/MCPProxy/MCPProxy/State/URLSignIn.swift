@@ -9,13 +9,17 @@
 import AppKit
 
 enum URLSignIn {
-    /// The page's host (with its port; an IPv6 host in brackets, as the Web UI
-    /// shows it), or nil when the URL has none.
+    /// The page's host as the URL spells it (with its port; an IPv6 host in
+    /// brackets, as the Web UI shows it), or nil when the URL has none. Read
+    /// from the raw string, not Foundation, which may decode a percent-encoded
+    /// or Punycode host into Unicode look-alikes; anything but printable ASCII
+    /// (the core accepts nothing else) shows no host.
     static func host(of url: String) -> String? {
-        guard let parts = URLComponents(string: url), let raw = parts.host, !raw.isEmpty else { return nil }
-        let bare = raw.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        let host = bare.contains(":") ? "[\(bare)]" : bare
-        return parts.port.map { "\(host):\($0)" } ?? host
+        guard let start = url.range(of: "://") else { return nil }
+        let authority = url[start.upperBound...].prefix { !"/?#".contains($0) }
+        guard !authority.isEmpty, !authority.contains("@"), !authority.contains("%"),
+              authority.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7F }) else { return nil }
+        return authority.lowercased()
     }
 
     static func title(serverName: String) -> String {

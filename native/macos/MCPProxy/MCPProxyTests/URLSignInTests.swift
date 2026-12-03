@@ -35,6 +35,16 @@ final class URLSignInTests: XCTestCase {
         XCTAssertEqual(URLSignIn.host(of: "https://example.com/x"), "example.com")
     }
 
+    /// The bold host is the ASCII the URL spells: Punycode stays Punycode, and
+    /// a host Foundation could decode into a look-alike shows no host at all.
+    func testHostStaysASCII() {
+        XCTAssertEqual(URLSignIn.host(of: "https://xn--gthub-n4a.com/login"), "xn--gthub-n4a.com")
+        XCTAssertNil(URLSignIn.host(of: "https://%D0%B0pple.com/"))
+        XCTAssertNil(URLSignIn.host(of: "https://g\u{0456}thub.com/"))
+        XCTAssertNil(URLSignIn.host(of: "https://github.com@evil.example/"))
+        XCTAssertEqual(URLSignIn.destination(of: "https://%D0%B0pple.com/"), "Log in opens this page:")
+    }
+
     func testLoginSendsTheConfirmedURLBack() async throws {
         let client = HomeReviewActionStubURLProtocol.makeClient()
         try await client.loginServer("docs", signInURL: "https://auth.example.com/start")

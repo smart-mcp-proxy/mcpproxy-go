@@ -1296,5 +1296,22 @@ func signInDetail(input HealthCalculatorInput) string {
 	if msg := strings.TrimSpace(input.SignInMessage); input.SignInURL != "" && msg != "" {
 		return msg
 	}
-	return "This server requires sign-in before its tools can be called."
+	return genericSignInDetail
+}
+
+const genericSignInDetail = "This server requires sign-in before its tools can be called."
+
+// ForScopedCaller is the health an agent token may see. A URL sign-in's page
+// and the server's own message about it (which may hold a link too) are for
+// the user's surfaces only, so the copy drops the URL and says the generic
+// sign-in text instead. Health without one is returned as is; h is never
+// changed in place (it is shared with other callers).
+func ForScopedCaller(h *contracts.HealthStatus) *contracts.HealthStatus {
+	if h == nil || h.SignInURL == "" {
+		return h
+	}
+	c := *h
+	c.SignInURL = ""
+	c.Detail = genericSignInDetail
+	return &c
 }

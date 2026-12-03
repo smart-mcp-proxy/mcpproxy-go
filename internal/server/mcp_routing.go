@@ -130,7 +130,9 @@ func (p *MCPProxyServer) buildDirectModeTools() ([]mcpserver.ServerTool, *direct
 		return p.withDirectBuiltins(nil), emptyDirectCatalog(mode, p.logger), nil
 	}
 
-	cat := buildDirectCatalog(tools, p.logger)
+	// Spec 137 FR-017: the live listing may carry titles no review
+	// approved; the catalog holds only emitted ones.
+	cat := buildDirectCatalog(p.projectDirectToolTitles(tools), p.logger)
 	cat.mode = mode
 	return p.withDirectBuiltins(p.renderDirectTools(cat)), cat, unlisted
 }
@@ -1467,6 +1469,9 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	directOpts = append(directOpts,
 		mcpserver.WithToolFilter(p.filterDirectModeToolsForAuth),
 		mcpserver.WithToolFilter(p.filterDirectToolsForAgentCallability),
+		// Spec 137 FR-017a: the response-time title check, before the
+		// stamp strip because it reads the stamp.
+		mcpserver.WithToolFilter(p.filterDirectToolTitles),
 		// Spec 105 FR-008: TERMINAL filter, registered last so it runs after
 		// the two above — mcp-go feeds each filter's output to the next, both
 		// for tools/list and for the call-time re-evaluation of one tool — and
@@ -1494,6 +1499,7 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	p.singleServerOpts = append(singleBase,
 		mcpserver.WithToolFilter(p.filterDirectModeToolsForAuth),
 		mcpserver.WithToolFilter(p.filterDirectToolsForAgentCallability),
+		mcpserver.WithToolFilter(p.filterDirectToolTitles),
 		mcpserver.WithToolFilter(stripDirectToolStampFilter),
 	)
 

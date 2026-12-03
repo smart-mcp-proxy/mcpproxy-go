@@ -614,8 +614,9 @@ func (m *mockLoginController) GetManagementService() management.Service {
 // service, and an unconfirmed sign-in the server asked for is a 409 naming
 // the URL.
 func TestHandleServerLogin_SignInURL(t *testing.T) {
+	obsCore, logged := observer.New(zapcore.DebugLevel)
 	post := func(svc *mockOAuthManagementService, body string) *httptest.ResponseRecorder {
-		srv := NewServer(&mockLoginController{apiKey: "k", mgmtSvc: svc}, zap.NewNop().Sugar(), nil)
+		srv := NewServer(&mockLoginController{apiKey: "k", mgmtSvc: svc}, zap.New(obsCore).Sugar(), nil)
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/servers/s/login", strings.NewReader(body))
 		req.Header.Set("X-API-Key", "k")
 		w := httptest.NewRecorder()
@@ -636,6 +637,11 @@ func TestHandleServerLogin_SignInURL(t *testing.T) {
 	w := post(&mockOAuthManagementService{triggerError: fmt.Errorf("failed to start OAuth: %w: s asks you to sign in at https://example.com/connect", core.ErrSignInNotConfirmed)}, "")
 	assert.Equal(t, http.StatusConflict, w.Code)
 	assert.Contains(t, w.Body.String(), "https://example.com/connect")
+	for _, e := range logged.All() {
+		assert.NotContains(t, fmt.Sprint(e.Message, e.ContextMap()), "example.com/connect",
+			"the sign-in URL may carry one-time state: it stays out of the log")
+	}
+	assert.NotEmpty(t, logged.FilterMessageSnippet("did not confirm").All(), "the refusal is still logged")
 }
 
 // TestHandleServerLogin_OAuthStartResponse tests the POST /api/v1/servers/{id}/login endpoint

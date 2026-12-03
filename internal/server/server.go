@@ -4065,8 +4065,10 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 
 	s.mu.Lock()
 	s.httpServer = &http.Server{
-		Addr:              cfg.Listen,
-		Handler:           mux,
+		Addr: cfg.Listen,
+		// Spec 141 FR-009c: a new instance id for every serving run
+		// (process start and each StopServer/StartServer cycle).
+		Handler:           instanceGuard(newInstanceID(), mux),
 		ReadHeaderTimeout: 60 * time.Second, // Slowloris guard — deliberately not configurable
 		ReadTimeout:       readTimeout,      // Full request read timeout (http_read_timeout)
 		WriteTimeout:      writeTimeout,     // Response write timeout (http_write_timeout; 0 = none; streaming routes opt out)
@@ -4401,7 +4403,7 @@ func (s *Server) GetTokenSavings() (*contracts.ServerTokenMetrics, error) {
 
 // GetServerTools returns tools for a specific server
 func (s *Server) GetServerTools(serverName string) ([]map[string]interface{}, error) {
-	return s.serverToolMaps(serverName, false)
+	return s.serverToolMapsBound(serverName, false, true)
 }
 
 // serverToolMaps is GetServerTools with an opt-in "outputSchema" member. Only
@@ -4409,6 +4411,14 @@ func (s *Server) GetServerTools(serverName string) ([]map[string]interface{}, er
 // covers output schemas (Spec 076 FR-001), while the REST/CLI tool listings
 // keep their existing shape.
 func (s *Server) serverToolMaps(serverName string, includeOutputSchema bool) ([]map[string]interface{}, error) {
+	return s.serverToolMapsBound(serverName, includeOutputSchema, false)
+}
+
+// serverToolMapsBound is serverToolMaps that, with requireCommitted, refuses a
+// StateView snapshot reconciled from another incarnation than the committed
+// one (the REST listings stamp rows with the committed incarnation and attach
+// titles read at it; Spec 116 FR-017, Spec 137 FR-020).
+func (s *Server) serverToolMapsBound(serverName string, includeOutputSchema, requireCommitted bool) ([]map[string]interface{}, error) {
 	s.logger.Debug("GetServerTools called (Phase 7.1: using StateView)", zap.String("server", serverName))
 
 	// Phase 7.1: Use StateView for lock-free cached tool reads
@@ -4426,6 +4436,11 @@ func (s *Server) serverToolMaps(serverName string, includeOutputSchema bool) ([]
 	if !serverStatus.Connected {
 		return nil, fmt.Errorf("server %s is not connected", serverName)
 	}
+	if requireCommitted {
+		if committed, ok := s.runtime.ServerIncarnation(serverName); ok && serverStatus.Incarnation != committed {
+			return nil, fmt.Errorf("server %s was replaced; its cached tools belong to an earlier incarnation", serverName)
+		}
+	}
 
 	// Convert cached tools to API response format
 	result := make([]map[string]interface{}, len(serverStatus.Tools))
@@ -4442,10 +4457,10 @@ func (s *Server) serverToolMaps(serverName string, includeOutputSchema bool) ([]
 
 		// Include annotations if present
 		if tool.Annotations != nil {
+			// Spec 137 FR-020a: no titles in tool maps (scanner input,
+			// REST controller fallback); titles are projected from the
+			// approval records by the surfaces that serve them.
 			annotations := map[string]interface{}{}
-			if tool.Annotations.Title != "" {
-				annotations["title"] = tool.Annotations.Title
-			}
 			if tool.Annotations.ReadOnlyHint != nil {
 				annotations["readOnlyHint"] = *tool.Annotations.ReadOnlyHint
 			}
@@ -4458,7 +4473,11 @@ func (s *Server) serverToolMaps(serverName string, includeOutputSchema bool) ([]
 			if tool.Annotations.OpenWorldHint != nil {
 				annotations["openWorldHint"] = *tool.Annotations.OpenWorldHint
 			}
-			if len(annotations) > 0 {
+			// The REST fallback keeps a non-nil annotation set when the only
+			// member was the (now projected) title, so the tier does not turn
+			// from unannotated into unknown; a tool that never had a title or
+			// a hint keeps omitting it, and scanner input stays as before.
+			if len(annotations) > 0 || (!includeOutputSchema && tool.AnnotationsTitled) {
 				toolMap["annotations"] = annotations
 			}
 		}
@@ -5402,6 +5421,36 @@ func (s *Server) GetToolApproval(serverName, toolName string) (*storage.ToolAppr
 	return s.runtime.GetToolApproval(serverName, toolName)
 }
 
+// EmittedToolTitles returns the titles agents may see for a tool (Spec 137
+// FR-008): approved, valid and servable values only.
+func (s *Server) EmittedToolTitles(serverName, toolName string) (top, ann string) {
+	return s.runtime.EmittedToolTitles(serverName, toolName)
+}
+
+// ToolTitlesAt returns one tool's title fields from one approval-record read
+// bound to incarnation (Spec 137 FR-020).
+func (s *Server) ToolTitlesAt(serverName, toolName string, incarnation int64) runtime.ToolTitleReview {
+	return s.runtime.ToolTitlesAt(serverName, toolName, incarnation)
+}
+
+// ApproveToolsReviewedWithTitlesAt is ApproveToolsReviewedAt with the Spec
+// 137 FR-012 title intent.
+func (s *Server) ApproveToolsReviewedWithTitlesAt(serverName string, toolNames []string, expected map[string]string, titles []string, approvedBy string, expectedIncarnation int64) (int, error) {
+	return s.runtime.ApproveToolsReviewedWithTitlesAt(serverName, toolNames, expected, titles, approvedBy, expectedIncarnation)
+}
+
+// ApproveToolsReviewedWithTitlesOutcomeAt reports the committed contract and
+// title counts of a bound approval with the Spec 137 title intent.
+func (s *Server) ApproveToolsReviewedWithTitlesOutcomeAt(serverName string, toolNames []string, allTools bool, expected map[string]string, titles []string, approvedBy string, expectedIncarnation int64) (runtime.TitleApprovalOutcome, error) {
+	return s.runtime.ApproveToolsReviewedWithTitlesOutcomeAt(serverName, toolNames, allTools, expected, titles, approvedBy, expectedIncarnation)
+}
+
+// ApproveAllToolsReviewedWithTitlesAt is ApproveAllToolsReviewedAt with the
+// Spec 137 FR-012 title intent.
+func (s *Server) ApproveAllToolsReviewedWithTitlesAt(serverName string, expected map[string]string, titles []string, approvedBy string, expectedIncarnation int64) (int, error) {
+	return s.runtime.ApproveAllToolsReviewedWithTitlesAt(serverName, expected, titles, approvedBy, expectedIncarnation)
+}
+
 // GetToolApprovalStatus returns the approval status string for a specific tool.
 func (s *Server) GetToolApprovalStatus(serverName, toolName string) (string, error) {
 	record, err := s.runtime.GetToolApproval(serverName, toolName)
@@ -5836,10 +5885,8 @@ func toolMetadataToScanMap(serverName string, tool *config.ToolMetadata) map[str
 	}
 	addScanOutputSchema(toolMap, tool.OutputSchemaJSON)
 	if tool.Annotations != nil {
+		// Spec 137 FR-020a: scanner input carries no titles.
 		annotations := map[string]interface{}{}
-		if tool.Annotations.Title != "" {
-			annotations["title"] = tool.Annotations.Title
-		}
 		if tool.Annotations.ReadOnlyHint != nil {
 			annotations["readOnlyHint"] = *tool.Annotations.ReadOnlyHint
 		}

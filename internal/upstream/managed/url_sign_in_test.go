@@ -138,12 +138,19 @@ func TestURLSignIn_EveryPageMustComplete(t *testing.T) {
 	mc.elicitationCompleted("a")
 	assert.False(t, pending(mc), "both pages done")
 
-	mc.recordURLSignIn(signInErrID("a", "https://example.com/a"), "files")
-	mc.recordURLSignIn(signInErrID("b", "https://example.com/b"), "mail")
-	mc.elicitationCompleted("a")
+	mc.recordURLSignIn(fmt.Errorf("x: %w", mcp.URLElicitationRequiredError{Elicitations: []mcp.ElicitationParams{
+		{Mode: mcp.ElicitationModeURL, ElicitationID: "a", URL: "https://example.com/a", Message: "First"},
+		{Mode: mcp.ElicitationModeURL, ElicitationID: "b", URL: "https://example.com/b", Message: "Second"},
+	}}), "files")
+	mc.recordURLSignIn(signInErrID("b2", "https://example.com/b"), "files")
 	url, msg = mc.PendingURLSignIn()
-	assert.Equal(t, "https://example.com/b", url, "the next page is shown once the first is done")
+	assert.Equal(t, "https://example.com/b", url, "a refusal naming only b means a was finished, with no completion sent")
 	assert.Equal(t, "Sign in to Example.", msg)
+	mc.recordURLSignIn(signInErrID("a2", "https://example.com/a"), "files")
+	url, _ = mc.PendingURLSignIn()
+	assert.Equal(t, "https://example.com/a", url, "asked for again, a is back")
+	mc.elicitationCompleted("a2")
+	assert.False(t, pending(mc), "b was not named by the latest refusal either")
 }
 
 // TestURLSignIn_OnlyWhileConnectedAndOAuthFine: a stale sign-in never stands
@@ -213,7 +220,7 @@ func TestURLSignIn_RefusedToolsDropAfterOpening(t *testing.T) {
 
 	mc.recordURLSignIn(signInErr("https://example.com/b"), "")
 	mc.signInRecheck.Store(true) // no upstream to relist here
-	_, _, err = mc.StartURLSignIn("https://example.com/a")
+	_, _, err = mc.StartURLSignIn("https://example.com/b")
 	require.NoError(t, err)
 	time.Sleep(4 * dropToolsAfter)
 	assert.True(t, pending(mc), "a refused tools/list is never dropped by time")

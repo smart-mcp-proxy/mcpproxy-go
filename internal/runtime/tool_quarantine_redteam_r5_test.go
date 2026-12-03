@@ -131,8 +131,8 @@ func TestRT01_LegacySiblingDeclaredNoneOutputSchema_DoesNotAdoptPoison(t *testin
 		HashSchemaVersion: storage.OutputSchemaHashSchemaVersion, Status: storage.ToolApprovalStatusApproved,
 		CurrentDescription: rt03Desc, CurrentSchema: schema,
 	}
-	assert.True(t, legacySiblingApprovesContract(sibling, rt03Tool(nil), schema, ""), "the declared contract still adopts")
-	assert.False(t, legacySiblingApprovesContract(sibling, rt03Tool(nil), schema, poisoned),
+	assert.True(t, legacySiblingApprovesContract(sibling, rt03Tool(nil), (rt03Tool(nil)).Annotations, schema, ""), "the declared contract still adopts")
+	assert.False(t, legacySiblingApprovesContract(sibling, rt03Tool(nil), (rt03Tool(nil)).Annotations, schema, poisoned),
 		"a declared-none output schema is not a wildcard for an added one")
 
 	// A sibling that predates full capture keeps the never-captured wildcard.
@@ -140,6 +140,6 @@ func TestRT01_LegacySiblingDeclaredNoneOutputSchema_DoesNotAdoptPoison(t *testin
 	legacy.HashSchemaVersion = 2
 	legacy.ApprovedHash = calculateLegacyToolApprovalHash("notes_export", rt03Desc, schema)
 	legacy.CurrentHash = legacy.ApprovedHash
-	assert.True(t, legacySiblingApprovesContract(&legacy, rt03Tool(nil), schema, poisoned),
+	assert.True(t, legacySiblingApprovesContract(&legacy, rt03Tool(nil), (rt03Tool(nil)).Annotations, schema, poisoned),
 		"an uncaptured output schema on a pre-capture record is unknown, not declared")
 }
