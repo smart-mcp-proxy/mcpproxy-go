@@ -1861,7 +1861,9 @@ components:
             zero would read as a costless call and silently understate the workload.
           type: integer
         request_id:
-          description: HTTP request ID for correlation
+          description: 'Correlation id: for a call_tool_* dispatch the attempt id
+            MCPProxy mints; some REST-written rows (skill access, config change) use
+            the X-Request-Id here'
           type: string
         response:
           description: Tool response (potentially truncated)
@@ -1891,6 +1893,10 @@ components:
           type: string
         tool_name:
           description: Name of tool called
+          type: string
+        transport_request_id:
+          description: X-Request-Id of the REST request that caused the row (empty
+            for /mcp); differs from request_id on call_tool_* rows
           type: string
         type:
           $ref: '#/components/schemas/contracts.ActivityType'
@@ -7080,7 +7086,9 @@ paths:
           - write
           - destructive
           type: string
-      - description: Filter by HTTP request ID for log correlation (Spec 021)
+      - description: 'Filter by request ID: matches a row''s request_id (for a call_tool_*
+          dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id;
+          non-administrators match it only on their own rows)'
         in: query
         name: request_id
         schema:
@@ -7349,7 +7357,9 @@ paths:
         name: status
         schema:
           type: string
-      - description: Filter by HTTP request ID for log correlation (Spec 021)
+      - description: 'Filter by request ID: matches a row''s request_id (for a call_tool_*
+          dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id;
+          non-administrators match it only on their own rows)'
         in: query
         name: request_id
         schema:

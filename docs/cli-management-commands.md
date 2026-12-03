@@ -631,6 +631,10 @@ mcpproxy skills unblock <server>:<skill> [<server>:<skill>...]
 
 The `profile`, `client` (bindings), `access explain` and `token --profile` commands are documented on the published site: <https://docs.mcpproxy.app/cli/profile-commands> (source: `docs/cli/profile-commands.md`).
 
+### Stdio bridge for stdio-only clients (Spec 141)
+
+`mcpproxy stdio` connects an MCP client that only speaks stdio (e.g. Claude Desktop) to the running core over its socket, without Node.js or an API key in the client config. Flags, authentication, endpoints and exit codes: <https://docs.mcpproxy.app/cli/stdio-command> (source: `docs/cli/stdio-command.md`).
+
 ## Common Workflows
 
 ### Debugging Server Connection Issues
@@ -659,7 +663,7 @@ mcpproxy upstream list
 mcpproxy upstream logs github-server --follow
 
 # In terminal 2, trigger operations
-mcpproxy call tool --tool-name=github:get_user --json_args='{"username":"octocat"}'
+mcpproxy call tool-read --tool-name=github-server:get_user --json_args='{"username":"octocat"}'
 
 # Watch logs update in real-time
 ```
