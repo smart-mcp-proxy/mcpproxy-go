@@ -603,7 +603,7 @@ struct ServerTableView: NSViewRepresentable {
             case .execute(let action):
                 Task {
                     switch action {
-                    case .login: try? await apiClient?.loginServer(server.id)
+                    case .login: if let apiClient { _ = try? await URLSignIn.login(server, client: apiClient) }
                     case .restart: try? await apiClient?.restartServer(server.id)
                     case .enable: try? await apiClient?.enableServer(server.id)
                     case .disable, .approve: break // never produced for this kind
@@ -805,7 +805,7 @@ struct ServerTableView: NSViewRepresentable {
 
         @objc private func ctxLoginServer(_ sender: NSMenuItem) {
             guard let server = sender.representedObject as? ServerStatus else { return }
-            Task { try? await apiClient?.loginServer(server.id) }
+            Task { if let apiClient { _ = try? await URLSignIn.login(server, client: apiClient) } }
         }
 
         // Spec 109 FR-005/FR-014: opens the review location — the Tools tab,

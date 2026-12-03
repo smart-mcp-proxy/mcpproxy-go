@@ -222,8 +222,12 @@ struct ServerDetailView: View {
             // "Sign in" affordance, consistent with the Web UI (MCP-1819/T3).
             if server.isOAuthLoginRequired {
                 Button("Sign in") {
-                    Task { await performAction { try await apiClient?.loginServer(server.id) }
-                        actionMessage = "Sign-in started for \(server.name)"
+                    Task {
+                        var started = false
+                        await performAction {
+                            if let apiClient { started = try await URLSignIn.login(server, client: apiClient) }
+                        }
+                        if started { actionMessage = "Sign-in started for \(server.name)" }
                     }
                 }
                 .buttonStyle(.borderedProminent)

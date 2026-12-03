@@ -28,6 +28,7 @@ type MockServerInterface struct {
 	suggestedAddress          string
 	profiles                  []ProfileInfo
 	activeProfile             string
+	logins                    [][2]string // {server, signInURL} per TriggerOAuthLogin
 }
 
 func NewMockServer() *MockServerInterface {
@@ -165,9 +166,8 @@ func (m *MockServerInterface) GetLogDir() string {
 	return "/test/logs"
 }
 
-func (m *MockServerInterface) TriggerOAuthLogin(serverName string) error {
-	// Simulate successful trigger without doing anything
-	_ = serverName
+func (m *MockServerInterface) TriggerOAuthLogin(serverName, signInURL string) error {
+	m.logins = append(m.logins, [2]string{serverName, signInURL})
 	return nil
 }
 

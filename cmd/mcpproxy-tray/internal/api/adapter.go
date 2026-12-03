@@ -19,7 +19,7 @@ type ClientInterface interface {
 	GetInfo() (map[string]interface{}, error)
 	EnableServer(serverName string, enabled bool) error
 	QuarantineServer(serverName string) error
-	TriggerOAuthLogin(serverName string) error
+	TriggerOAuthLogin(serverName, signInURL string) error
 	StatusChannel() <-chan StatusUpdate
 	GetProfiles() ([]tray.ProfileInfo, error)
 	GetActiveProfile() (string, error)
@@ -279,6 +279,7 @@ func (a *ServerAdapter) GetAllServers() ([]map[string]interface{}, error) {
 				"status":      server.Health.Status,
 				"usable":      server.Health.Usable,
 				"actions":     server.Health.Actions,
+				"sign_in_url": server.Health.SignInURL,
 			}
 		}
 
@@ -351,6 +352,6 @@ func (a *ServerAdapter) GetLogDir() string {
 }
 
 // TriggerOAuthLogin triggers OAuth login for a server
-func (a *ServerAdapter) TriggerOAuthLogin(serverName string) error {
-	return a.client.TriggerOAuthLogin(serverName)
+func (a *ServerAdapter) TriggerOAuthLogin(serverName, signInURL string) error {
+	return a.client.TriggerOAuthLogin(serverName, signInURL)
 }
