@@ -669,9 +669,12 @@ func listedRowSharingAttemptID(recs []activityRecord, nonce string) (*activityRe
 	return nil, nil
 }
 
+// findToolCallByNonce returns the first tool_call row whose echo argument is
+// the nonce: a row that only mentions it elsewhere (a diagnostic argument) is
+// not the call, so it neither selects the row nor ends the list scan.
 func findToolCallByNonce(recs []activityRecord, nonce string) *activityRecord {
 	for i := range recs {
-		if recs[i].Type == "tool_call" && activityMatchesNonce(&recs[i], nonce) {
+		if recs[i].Type == "tool_call" && echoArgumentIs(&recs[i], nonce) {
 			return &recs[i]
 		}
 	}

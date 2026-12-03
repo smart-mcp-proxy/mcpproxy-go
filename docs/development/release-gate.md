@@ -407,9 +407,10 @@ polling pass that sees a shared attempt id (in any lookup, an incomplete one
 included) fails the check at the end of that pass. A list element that is
 `null` makes a lookup incomplete. The rows of an incomplete answer (a bad
 element, or a missing or invalid total) are still checked for shared attempt
-ids; a row with one malformed field still contributes its record id, type and
-both ids. The call's own `tool_call` row in a filtered lookup must hold the
-nonce as its echo argument (`text` or `message`, at the top level or under
+ids; a row with one malformed field still contributes whichever of its record
+id, type and both ids decode. The call's own `tool_call` row (in the ordinary list, where a row that
+only mentions the nonce elsewhere neither selects the call nor ends the scan,
+and in every filtered lookup) must hold the nonce as its echo argument (`text` or `message`, at the top level or under
 `args`), not merely somewhere in its arguments. A probe failure returned after
 the deadline reports the counts of the last completed pass. Because MCP calls
 are never found by their header, a passing run with any MCP call reports

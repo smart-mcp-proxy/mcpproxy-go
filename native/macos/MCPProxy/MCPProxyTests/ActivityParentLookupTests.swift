@@ -315,11 +315,22 @@ final class ActivityParentLookupTests: XCTestCase {
         pin = out?.pin
         if let gone = out?.gone, selection == gone { selection = nil }
         XCTAssertNil(selection)
-        let cache = [parent] + page
+        var gone: Set<String> = []
+        if let id = out?.gone { gone.insert(id) }
+        let cache = ActivityParentLookup.excludingGone([parent] + page, gone)
         let fallback = ActivityParentLookup.reconcile((cache, nil), pinAtStart: nil, current: pin,
                                                       selected: selection, page: cache)
         XCTAssertNil(fallback.pin)
         XCTAssertNil(selection)
+        // The fallback list does not show the parent the API reported gone.
+        XCTAssertEqual(fallback.list.map(\.id), ["n1"])
+    }
+
+    func testExcludingGoneFiltersOnlyGoneIDs() {
+        let rows = [entry("a", type: "tool_call", tool: "t", requestId: "r-a"),
+                    entry("b", type: "tool_call", tool: "t", requestId: "r-b")]
+        XCTAssertEqual(ActivityParentLookup.excludingGone(rows, ["a"]).map(\.id), ["b"])
+        XCTAssertEqual(ActivityParentLookup.excludingGone(rows, []).map(\.id), ["a", "b"])
     }
 
     /// A transient failure or a selection change is not "gone".

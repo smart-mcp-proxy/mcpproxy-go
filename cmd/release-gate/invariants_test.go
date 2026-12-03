@@ -2939,6 +2939,160 @@ func TestCheckActivityRequestIDs_ProbeDuplicateWithHugeNumber_Fails(t *testing.T
 	}
 }
 
+// The first REST probe's duplicate row has a numeric transport_request_id:
+// its other ids are still read, so the duplicate fails the invariant.
+func TestCheckActivityRequestIDs_ProbeDuplicateWithMalformedTransportID_Fails(t *testing.T) {
+	call := activityRecord{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	dup := map[string]any{"id": "dup", "type": "tool_call", "request_id": "core-id-R", "transport_request_id": 7, "arguments": map[string]any{"text": "nonce-old"}}
+	var mu sync.Mutex
+	probed := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("request_id") == "rest-rid-1" {
+			mu.Lock()
+			first := !probed
+			probed = true
+			mu.Unlock()
+			if first {
+				writeEnvelope(w, map[string]any{"activities": []any{call, dup}, "total": 2})
+				return
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "returned tool_call rows call-R and dup") {
+		t.Fatalf("err=%v want the duplicate with a malformed transport id to fail the invariant", err)
+	}
+}
+
+// A newer tool_call row mentions the nonce only in a diagnostic argument and
+// fills page one with other calls; the call's own row is on page two. The scan
+// does not stop at the incidental row, and the call resolves.
+func TestCheckActivityRequestIDs_IncidentalNonceDoesNotEndTheScan(t *testing.T) {
+	rows := []activityRecord{{ID: "inc", Type: "tool_call", RequestID: "core-id-inc", Arguments: map[string]any{"text": "x", "debug": "nonce-M"}}}
+	for i := 0; i < 99; i++ {
+		rows = append(rows, activityRecord{ID: "f" + strconv.Itoa(i), Type: "tool_call", RequestID: "f-" + strconv.Itoa(i), Arguments: map[string]any{"text": "filler-" + strconv.Itoa(i)}})
+	}
+	rows = append(rows, activityRecord{ID: "real", Type: "tool_call", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}})
+	c := pagedActivityFake(t, rows, func(rec activityRecord, rid string) bool { return matchesEitherID(rec, rid) })
+	calls := []issuedCall{{Cell: "stdio", Nonce: "nonce-M", HeaderRequestID: "hdr-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err != nil || res == nil || res.Resolved != 1 {
+		t.Fatalf("res=%+v err=%v want the call's own row on page two resolved", res, err)
+	}
+}
+
+// Only the REST polling lookup by X-Request-Id moves the nonce from the echo
+// argument to another one (same record id and both ids): the call stays
+// unresolved.
+func TestCheckActivityRequestIDs_RESTHeaderLookupMovesNonce_Fails(t *testing.T) {
+	call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	moved := call
+	moved.Arguments = map[string]any{"text": "other", "debug": "nonce-R"}
+	var mu sync.Mutex
+	probes := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		row := call
+		if r.URL.Query().Get("request_id") == "rest-rid-1" {
+			mu.Lock()
+			probes++
+			if probes > 1 {
+				row = moved
+			}
+			mu.Unlock()
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{row}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil || res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "REST X-Request-Id rest-rid-1: no activity record") {
+		t.Fatalf("res=%+v err=%v want the moved nonce refused by the header lookup", res, err)
+	}
+}
+
+// One pass completes (the REST call resolves, the MCP wrapper is missing);
+// the next pass's repeated MCP probe fails after the deadline. The report
+// keeps the completed pass's counts, with or without a total on the probe.
+func TestCheckActivityRequestIDs_LateProbeKeepsCompletedPass(t *testing.T) {
+	rest := activityRecord{ID: "r", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-R", Arguments: map[string]any{"text": "nonce-R"}}
+	mcp := activityRecord{ID: "m", Type: "tool_call", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}}
+	wrapper := activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}}
+	stray := activityRecord{ID: "x", Type: "tool_call", RequestID: "core-id-X", TransportRequestID: "hdr-mcp", Arguments: map[string]any{"text": "nonce-X"}}
+	for _, noTotal := range []bool{false, true} {
+		var mu sync.Mutex
+		probes, wrapperReads := 0, 0
+		late := false
+		start := time.Now()
+		invariantNow = func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			if late {
+				return start.Add(time.Hour)
+			}
+			return start
+		}
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			var out []activityRecord
+			switch q.Get("request_id") {
+			case "":
+				out = []activityRecord{mcp, rest}
+			case "hdr-mcp":
+				mu.Lock()
+				probes++
+				n := probes
+				if n > 1 {
+					late = true
+				}
+				mu.Unlock()
+				if n > 1 {
+					if noTotal {
+						writeEnvelope(w, map[string]any{"activities": []any{stray}})
+						return
+					}
+					out = []activityRecord{stray}
+				}
+			case "rest-rid-R", "core-id-R":
+				out = []activityRecord{rest}
+			case "core-id-M":
+				out = []activityRecord{mcp}
+				if q.Get("include_call_tool") == "true" {
+					mu.Lock()
+					wrapperReads++
+					n := wrapperReads
+					mu.Unlock()
+					if n > 1 {
+						out = append(out, wrapper)
+					}
+				}
+			}
+			writeEnvelope(w, activityListResponse{Activities: out, Total: len(out)})
+		})
+		srv := httptest.NewServer(mux)
+		calls := []issuedCall{
+			{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-R"},
+			{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"},
+		}
+		res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, time.Minute)
+		srv.Close()
+		invariantNow = time.Now
+		if err == nil || !strings.Contains(err.Error(), "MCP probe header hdr-mcp") {
+			t.Fatalf("noTotal=%v: err=%v want the MCP probe failure", noTotal, err)
+		}
+		if res == nil || res.Resolved != 1 || len(res.Missing) != 1 || res.Missing[0] != "nonce-M (call_tool_* row)" || len(res.Unresolvable) != 0 {
+			t.Fatalf("noTotal=%v: res=%+v want the completed pass's counts", noTotal, res)
+		}
+	}
+}
+
 // A lone null element is rejected by the payload check itself, not only by
 // the pager finding no progress.
 func TestCheckActivityRequestIDs_NullElementDiagnostic(t *testing.T) {

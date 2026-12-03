@@ -264,14 +264,16 @@ func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]acti
 			// A row with one malformed field (say, arguments) still hands
 			// over its correlation fields, so the duplicate checks see it;
 			// the answer stays incomplete.
-			var ids struct {
-				ID                 string `json:"id"`
-				Type               string `json:"type"`
-				RequestID          string `json:"request_id"`
-				TransportRequestID string `json:"transport_request_id"`
-			}
-			if decodeExact(e, &ids) == nil {
-				r = activityRecord{ID: ids.ID, Type: ids.Type, RequestID: ids.RequestID, TransportRequestID: ids.TransportRequestID}
+			// Each field is decoded on its own, so one malformed id does not
+			// lose the others.
+			var fields map[string]json.RawMessage
+			if decodeExact(e, &fields) == nil {
+				str := func(k string) string {
+					var v string
+					_ = json.Unmarshal(fields[k], &v)
+					return v
+				}
+				r = activityRecord{ID: str("id"), Type: str("type"), RequestID: str("request_id"), TransportRequestID: str("transport_request_id")}
 				_ = decodeExact(e, &r.raw)
 				recs = append(recs, r)
 			}

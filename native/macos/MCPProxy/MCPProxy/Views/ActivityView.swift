@@ -16,6 +16,9 @@ struct ActivityView: View {
     @Environment(\.fontScale) var fontScale
     @State private var activities: [ActivityEntry] = []
     @State private var selectedActivityID: String?
+    /// Parents a detail read found gone: cached fallbacks leave them out
+    /// until a fresh list serves them again.
+    @State private var goneParentIDs: Set<String> = []
     @State private var isLoading = false
     @State private var totalCount: Int = 0
     @State private var isExporting = false
@@ -1003,7 +1006,7 @@ struct ActivityView: View {
         isLoading = true
         defer { if ticket == loadGeneration { isLoading = false } }
         guard let client = apiClient else {
-            activities = appState.recentActivity
+            activities = ActivityParentLookup.excludingGone(appState.recentActivity, goneParentIDs)
             return
         }
 
@@ -1052,7 +1055,12 @@ struct ActivityView: View {
                 superseded: { Task.isCancelled || ticket != loadGeneration })
             else { return }
             pinnedParent = published.pin
-            if let gone = published.gone, selectedActivityID == gone { selectedActivityID = nil }
+            // A fresh list that serves a parent again lifts its exclusion.
+            goneParentIDs.subtract(page.activities.map(\.id))
+            if let gone = published.gone {
+                goneParentIDs.insert(gone)
+                if selectedActivityID == gone { selectedActivityID = nil }
+            }
             activities = published.list
             totalCount = page.total
         } catch {
@@ -1060,9 +1068,10 @@ struct ActivityView: View {
             // No fresh copy to show: an off-page parent pinned before this
             // reload is not re-pinned, but one a jump pinned (and still
             // selects) while it was in flight stays listed.
+            let cache = ActivityParentLookup.excludingGone(appState.recentActivity, goneParentIDs)
             activities = ActivityParentLookup.reconcile(
-                (appState.recentActivity, nil), pinAtStart: pinAtStart, current: pinnedParent,
-                selected: selectedActivityID, page: appState.recentActivity).list
+                (cache, nil), pinAtStart: pinAtStart, current: pinnedParent,
+                selected: selectedActivityID, page: cache).list
         }
     }
 
@@ -2105,6 +2114,11 @@ enum ActivityParentLookup {
             gone = id
         }
         return (out.list, out.pin, gone)
+    }
+
+    /// The cached list without the parents a detail read found gone.
+    static func excludingGone(_ list: [ActivityEntry], _ gone: Set<String>) -> [ActivityEntry] {
+        gone.isEmpty ? list : list.filter { !gone.contains($0.id) }
     }
 
     @MainActor
