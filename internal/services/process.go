@@ -193,12 +193,7 @@ func probe(ctx context.Context, u *url.URL) bool {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	if u.Scheme == "tcp" {
-		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", u.Host)
-		if err != nil {
-			return false
-		}
-		_ = conn.Close()
-		return true
+		return probeTCP(ctx, u.Host)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -213,6 +208,26 @@ func probe(ctx context.Context, u *url.URL) bool {
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode < http.StatusInternalServerError
+}
+
+// tcpHoldOpen is how long a probed connection must stay open to count.
+var tcpHoldOpen = 300 * time.Millisecond
+
+// probeTCP reports whether something listens at addr. Accepting the connection
+// is not enough: Docker's port proxy accepts as soon as the port is published
+// and closes the connection while the program in the container is not yet
+// listening. So the connection must also stay open for tcpHoldOpen, or send
+// data (a server that speaks first).
+func probeTCP(ctx context.Context, addr string) bool {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetReadDeadline(time.Now().Add(tcpHoldOpen))
+	n, err := conn.Read(make([]byte, 1))
+	var netErr net.Error
+	return n > 0 || (errors.As(err, &netErr) && netErr.Timeout())
 }
 
 // logLines is how many output lines are kept per service.

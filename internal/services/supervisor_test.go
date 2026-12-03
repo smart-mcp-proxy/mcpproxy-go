@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +36,7 @@ func TestMain(m *testing.M) {
 			if err != nil {
 				os.Exit(1)
 			}
-			_ = c.Close()
+			go func() { _, _ = io.Copy(io.Discard, c); _ = c.Close() }() // held open, like a real server
 		}
 	case "exit":
 		fmt.Println("going away")
@@ -483,5 +484,46 @@ func TestWantedFollowsServiceDependencies(t *testing.T) {
 		if got := Wanted(cfg, svc); got != want[svc.Name] {
 			t.Errorf("Wanted(%s) = %v, want %v", svc.Name, got, want[svc.Name])
 		}
+	}
+}
+
+// TestProbeTCPNeedsAHeldConnection: a port that accepts and closes at once
+// (Docker's port proxy while the program in the container isn't listening)
+// is not ready; one that keeps the connection open, or speaks first, is.
+func TestProbeTCPNeedsAHeldConnection(t *testing.T) {
+	serve := func(t *testing.T, handle func(net.Conn)) string {
+		t.Helper()
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				go handle(c)
+			}
+		}()
+		return l.Addr().String()
+	}
+	closes := serve(t, func(c net.Conn) { _ = c.Close() })
+	holds := serve(t, func(c net.Conn) { time.Sleep(2 * time.Second); _ = c.Close() })
+	speaks := serve(t, func(c net.Conn) { _, _ = c.Write([]byte("hello\n")); _ = c.Close() })
+
+	ctx := context.Background()
+	if probeTCP(ctx, closes) {
+		t.Error("a port that closes the connection at once counted as ready")
+	}
+	if !probeTCP(ctx, holds) {
+		t.Error("a port that keeps the connection open did not count as ready")
+	}
+	if !probeTCP(ctx, speaks) {
+		t.Error("a port that sends a greeting did not count as ready")
+	}
+	if probeTCP(ctx, freeAddr(t)) {
+		t.Error("a closed port counted as ready")
 	}
 }

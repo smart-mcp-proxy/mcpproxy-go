@@ -108,7 +108,7 @@ A service can list other services in its own `depends_on`. It starts only once e
 | `command`, `args` | Required command and its arguments. It must stay in the foreground: MCPProxy treats an exit as a failure and restarts it. For Docker use `docker run --rm`, never `-d`. |
 | `env` | Extra environment variables. Values may use `${env:NAME}` and `${keyring:NAME}`. The service gets the same filtered environment as stdio servers, plus these. |
 | `working_dir` | Directory the command runs in. |
-| `ready_url` | When the service counts as ready: `http://` or `https://` (any answer below 500), or `tcp://host:port` (the port accepts a connection). Without it, the service is ready as soon as the process starts. It may not contain a user name or password, because server status shows it. |
+| `ready_url` | When the service counts as ready: `http://` or `https://` (any answer below 500), or `tcp://host:port` (the port accepts a connection and keeps it open, so a port Docker publishes before the program in the container listens doesn't count). Without it, the service is ready as soon as the process starts. It may not contain a user name or password, because server status shows it. |
 | `enabled` | `false` stops the service and keeps its servers waiting. Default `true`. |
 | `always_on` | `true` keeps the service running while it is enabled, even when no enabled server depends on it. Default `false`. |
 | `depends_on` | Services that must be running before this one starts ([above](#services-that-need-other-services)). Editing it does not restart a running service. |
