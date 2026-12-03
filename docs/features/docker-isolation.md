@@ -431,13 +431,19 @@ Three things about the ownership rule are worth knowing:
   not stop it, so MCPProxy stops it (`docker stop`, 3 seconds) and removes
   it whenever it stops the command: on disable, removal, restart, shutdown,
   a failed start, and on the next start after a crash (Linux and macOS). It
-  goes by the `--cidfile` of that launch, a new file in the private
-  `<data_dir>/launcher/` directory with a random name, and before touching
+  goes by the `--cidfile` of that launch, a new file with a random name in
+  the private `<data_dir>/launcher/` directory (the system temp directory
+  when there is no data directory or it cannot be created). Before touching
   the container it checks that Docker reports that file as the one the
   container was created with (by name, since a docker wrapper such as WSL's
-  reports the path translated). A container whose code rewrote the file to name another
-  container is therefore never acted on: the id must belong to the container
-  this launch's own `docker run` created, whatever its name or labels.
+  reports the path translated). A container whose code rewrote the file to
+  name another container is therefore never acted on: the id must belong to
+  the container this launch's own `docker run` created, whatever its name or
+  labels. If Docker cannot be asked (the daemon is down), the file stays and
+  the next start tries again. That sweep after a crash runs docker with
+  MCPProxy's own environment, not the server's: a `DOCKER_HOST` or
+  `DOCKER_CONTEXT` set only in the server's `env` is not honoured there, so
+  remove such a container yourself.
 - **Renaming a server** changes the label value a container must carry. A
   container created under the old name is no longer owned by the new one,
   so it is left alone by the pre-start sweep and must be removed manually

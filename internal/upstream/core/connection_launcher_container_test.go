@@ -220,42 +220,125 @@ func TestLauncherDockerRun_ForgedCidfileLeavesOtherContainerAlone(t *testing.T) 
 	assert.Equal(t, 1, logs.FilterMessage("the container id file of the server's command names a container it did not start; leaving it alone").Len())
 }
 
+// launcherDirForTest points the data directory at a fresh one and returns
+// its launcher directory, created.
+func launcherDirForTest(t *testing.T) string {
+	t.Helper()
+	dataDirMu.Lock()
+	prev := dataDir
+	dataDirMu.Unlock()
+	SetInstanceDataDir(t.TempDir())
+	t.Cleanup(func() { SetInstanceDataDir(prev) })
+	dir := launcherRecordDir()
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	return dir
+}
+
+// writeLauncherRecord writes rec as the record of server docker-http in dir.
+func writeLauncherRecord(t *testing.T, dir string, rec launcher.OrphanRecord) string {
+	t.Helper()
+	b, err := json.Marshal(rec)
+	require.NoError(t, err)
+	path := filepath.Join(dir, "docker-http.json")
+	require.NoError(t, os.WriteFile(path, b, 0o600))
+	return path
+}
+
 // mcpproxy died while a `docker run` server ran: the next start removes the
 // container along with the docker client, unless its owner still runs.
 func TestReapLauncherRecord_RemovesTheContainerOfADeadRun(t *testing.T) {
 	fd := installFakeDocker(t, nil)
-	dir := t.TempDir()
-	cidFile := filepath.Join(dir, "mcpproxy-cid-1.txt")
+	dir := launcherDirForTest(t)
+	cidFile := filepath.Join(dir, launcherCIDPrefix+"1.txt")
 	require.NoError(t, os.WriteFile(cidFile, []byte(launchedCID), 0o600))
 	fd.created(t, launchedCID, cidFile)
 
 	live, ok := launcher.RecordFor(os.Getpid()) // its owner (this process) still runs
 	require.True(t, ok)
 	live.CIDFile = cidFile
-	writeRecord := func(rec launcher.OrphanRecord) string {
-		b, err := json.Marshal(rec)
-		require.NoError(t, err)
-		path := filepath.Join(dir, "docker-http.json")
-		require.NoError(t, os.WriteFile(path, b, 0o600))
-		return path
-	}
-	path := writeRecord(live)
+	path := writeLauncherRecord(t, dir, live)
 	reapLauncherRecord(path, zap.NewNop())
 	assert.Empty(t, fd.mutationsOf(t, launchedCID), "a live owner still manages the container")
 	assert.FileExists(t, cidFile)
 
-	path = writeRecord(launcher.OrphanRecord{CIDFile: cidFile}) // no child: spent
+	path = writeLauncherRecord(t, dir, launcher.OrphanRecord{CIDFile: cidFile}) // no child: spent
 	reapLauncherRecord(path, zap.NewNop())
 	assert.Equal(t, removedLaunchedContainer, fd.mutationsOf(t, launchedCID))
 	assert.NoFileExists(t, cidFile)
 	assert.NoFileExists(t, path)
 }
 
-func TestSameFileName(t *testing.T) {
-	ours := `C:\Users\me\.mcpproxy\launcher\mcpproxy-cid-123.txt`
-	assert.True(t, sameFileName("/mnt/c/Users/me/.mcpproxy/launcher/mcpproxy-cid-123.txt", ours), "a WSL docker reports the path translated")
-	assert.True(t, sameFileName(ours, ours))
-	assert.False(t, sameFileName("/tmp/mcpproxy-cid-124.txt", ours))
-	assert.False(t, sameFileName("", ours))
-	assert.False(t, sameFileName("/a/", "/b/"))
+// The record lives where a container that mounts the directory could write
+// it: a cidfile path pointing anywhere but our own cidfiles is ignored, and
+// nothing it names is read, touched or deleted.
+func TestReapLauncherRecord_IgnoresACidfileNotOurs(t *testing.T) {
+	fd := installFakeDocker(t, nil)
+	dir := launcherDirForTest(t)
+	elsewhere := filepath.Join(t.TempDir(), launcherCIDPrefix+"1.txt")
+	wrongName := filepath.Join(dir, "precious.txt")
+	for _, f := range []string{elsewhere, wrongName} {
+		require.NoError(t, os.WriteFile(f, []byte(launchedCID), 0o600))
+		fd.created(t, launchedCID, f)
+
+		path := writeLauncherRecord(t, dir, launcher.OrphanRecord{CIDFile: f})
+		reapLauncherRecord(path, zap.NewNop())
+		assert.FileExists(t, f, "a file the record names outside our cidfiles is never deleted")
+		assert.NoFileExists(t, path, "the spent record goes")
+	}
+	assert.Empty(t, fd.invocations(t), "docker is never run for such a record")
+}
+
+// When Docker cannot say what became of the container (a deadline, a daemon
+// that is down), the cidfile is the only handle on it: teardown keeps it, and
+// so does the next start's sweep, record included, for a later try.
+func TestLaunchedContainer_UncheckedContainerKeepsItsCidfile(t *testing.T) {
+	fd := installFakeDocker(t, nil)
+	fd.runWritesCID(t, launchedCID)
+	fd.failVerbs(t, "inspect")
+	c, logs := newLaunchedDockerClient(t, freeAddr(t), 300*time.Millisecond)
+
+	c.mu.Lock()
+	err := c.connectWithLauncher(context.Background())
+	c.mu.Unlock()
+	require.Error(t, err)
+	assert.Empty(t, fd.mutationsOf(t, launchedCID))
+	assert.Equal(t, 2, logs.FilterMessage("could not check the container of the server's command; will try again").FilterLevelExact(zap.WarnLevel).Len(),
+		"tried before the docker client stopped, and again after")
+	cidFiles, _ := filepath.Glob(filepath.Join(launcherRecordDir(), launcherCIDPrefix+"*"))
+	require.Len(t, cidFiles, 1, "the cidfile stays for the next start")
+
+	path := writeLauncherRecord(t, launcherRecordDir(), launcher.OrphanRecord{CIDFile: cidFiles[0]})
+	reapLauncherRecord(path, zap.NewNop())
+	assert.FileExists(t, cidFiles[0])
+	assert.FileExists(t, path, "the record stays too, so the next start tries again")
+
+	require.NoError(t, os.Remove(fd.failPath)) // Docker answers again
+	reapLauncherRecord(path, zap.NewNop())
+	assert.Equal(t, removedLaunchedContainer, fd.mutationsOf(t, launchedCID))
+	assert.NoFileExists(t, cidFiles[0])
+	assert.NoFileExists(t, path)
+}
+
+func TestIsFullContainerID(t *testing.T) {
+	assert.True(t, isFullContainerID(launchedCID))
+	for _, s := range []string{"", "--help", launchedCID[:63], strings.ToUpper(launchedCID), launchedCID + "0", "g" + launchedCID[1:], "users-own-name"} {
+		assert.False(t, isFullContainerID(s), "%q", s)
+	}
+}
+
+// A cidfile holding anything but a container id (here a name, as a container
+// that rewrote it could) makes docker run with nothing: not even inspect.
+func TestLauncherDockerRun_NonIDCidfileRunsNoDocker(t *testing.T) {
+	fd := installFakeDocker(t, nil)
+	fd.runWritesCID(t, "users-own-name")
+	c, logs := newLaunchedDockerClient(t, freeAddr(t), 300*time.Millisecond)
+
+	c.mu.Lock()
+	err := c.connectWithLauncher(context.Background())
+	c.mu.Unlock()
+	require.Error(t, err)
+	for _, line := range fd.invocations(t) {
+		assert.False(t, strings.HasPrefix(line, "inspect ") || strings.HasPrefix(line, "stop ") || strings.HasPrefix(line, "rm "), "docker ran: %s", line)
+	}
+	assert.Equal(t, 1, logs.FilterMessage("the container id file of the server's command holds no container id; leaving containers alone").Len())
 }

@@ -163,8 +163,9 @@ if [ -f "$FAIL" ]; then
 fi
 if [ "$1" = inspect ]; then
   for a in "$@"; do last="$a"; done
-  awk -F'\t' -v id="$last" '$1 == id { p = $2 } END { if (p == "") exit 1; print p }' "$RUNCID.created" 2>/dev/null
-  exit $?
+  awk -F'\t' -v id="$last" '$1 == id { p = $2 } END { if (p == "") exit 1; print p }' "$RUNCID.created" 2>/dev/null && exit 0
+  printf 'Error: No such object: %%s\n' "$last" >&2
+  exit 1
 fi
 [ "$1" = wait ] && exit 1 # still running
 [ "$1" = ps ] || exit 0

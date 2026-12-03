@@ -614,9 +614,11 @@ On macOS and Linux the child runs in its own process group, so it survives
 mcpproxy if mcpproxy is killed or crashes. mcpproxy records each child under
 `<data_dir>/launcher/` and, on its next start, stops every child the previous
 run left behind, including those of servers you have since removed or
-disabled, and the container of a `docker run` command with it. On Windows
-the child stops with mcpproxy, but a container does not: after a crash,
-remove it yourself (`docker ps`, then `docker rm -f <id>`).
+disabled, and the container of a `docker run` command with it. That sweep
+uses mcpproxy's own environment, so it cannot reach a container on a daemon
+that only the server's `env` names (`DOCKER_HOST`, `DOCKER_CONTEXT`). On
+Windows the child stops with mcpproxy, but a container does not: after a
+crash, remove it yourself (`docker ps`, then `docker rm -f <id>`).
 
 ```json
 {
