@@ -830,9 +830,15 @@ mcpproxy activity show <id-from-step-1>
 mcpproxy activity list --parent-id <request-id-from-step-2>
 
 # 4. From a linked sub-call, walk back up to the parent (found if its row was
-#    stored; the parent_id still lists the stored siblings when it was not)
+#    stored; the parent_id still lists the stored siblings when it was not).
+#    --request-id also matches newer REST runs that sent this id as their
+#    X-Request-Id, so filter to code_execution runs and take the row whose own
+#    request_id is the parent id (add --offset 100, 200, ... if it is not on
+#    the first page)
 mcpproxy activity show <child-id>                       # prints "Parent ID: ..."
-mcpproxy activity list --request-id <parent-id-from-step-4>
+mcpproxy activity list --request-id <parent-id-from-step-4> \
+  --type internal_tool_call --tool code_execution --limit 100 -o json |
+  jq '.activities[] | select(.request_id == "<parent-id-from-step-4>")'
 ```
 
 In table output, sub-calls are indented with `└` in the TOOL column, and

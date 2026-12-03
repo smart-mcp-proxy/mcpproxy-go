@@ -64,9 +64,14 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		if !allCarryRequestID(recs, call.HeaderRequestID) {
 			return res, fmt.Errorf("activity invariant failed: ?request_id=%s returned rows that carry neither the id as request_id nor as transport_request_id", call.HeaderRequestID)
 		}
-		// An MCP row never stores the header (the /mcp chain installs none), so
-		// one that carries a transport_request_id is not a hit.
-		if hit := findByNonce(recs, call.Nonce); hit != nil && carriesRequestID(hit, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) && (call.Via == "rest" || hit.TransportRequestID == "") {
+		hit := findByNonce(recs, call.Nonce)
+		// An MCP row never stores the header (the /mcp chain installs none):
+		// the probe finding the MCP call's row at all, in either field, means
+		// /mcp recorded it.
+		if call.Via == "mcp" && hit != nil {
+			return res, fmt.Errorf("activity invariant failed: MCP probe header %s found the call's activity record; /mcp must not record X-Request-Id", call.HeaderRequestID)
+		}
+		if hit != nil && carriesRequestID(hit, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) && (call.Via == "rest" || hit.TransportRequestID == "") {
 			headerHits++
 		}
 	}
@@ -102,6 +107,18 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			}
 			if rec.RequestID == "" {
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: empty request_id", call.Nonce))
+				continue
+			}
+			// The lookups below must return this very record, found by its id.
+			if rec.ID == "" {
+				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: activity record has no id", call.Nonce))
+				continue
+			}
+			// An MCP attempt id is minted by the dispatch, never the probe
+			// header (checked here too: the probe may have run before the row
+			// was written).
+			if call.Via == "mcp" && call.HeaderRequestID != "" && rec.RequestID == call.HeaderRequestID {
+				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: request_id is the probe header %s", call.Nonce, call.HeaderRequestID))
 				continue
 			}
 			if call.Via != "rest" && rec.TransportRequestID != "" {

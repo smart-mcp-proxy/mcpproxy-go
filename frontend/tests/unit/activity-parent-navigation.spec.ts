@@ -121,7 +121,14 @@ const RUN_COLLIDERS = Array.from({ length: 150 }, (_, i) => ({
   metadata: { internal_tool_name: 'code_execution' },
 }))
 
-const state = vi.hoisted(() => ({ withOrphan: false, withColliders: false, colliderLoaded: false }))
+const state = vi.hoisted(() => ({
+  withOrphan: false,
+  withColliders: false,
+  colliderLoaded: false,
+  metadataOnlyParent: false,
+  // When set, the second page of the typed parent lookup waits on this.
+  holdPageTwo: null as null | Promise<void>,
+}))
 
 vi.mock('@/services/api', () => {
   const ok = (data: unknown) => Promise.resolve({ success: true, data })
@@ -129,10 +136,11 @@ vi.mock('@/services/api', () => {
     default: {
       // The mock behaves like the contract: parent_id narrows to sub-calls,
       // request_id resolves one record by correlation id.
-      getActivities: vi.fn((params?: {
+      getActivities: vi.fn(async (params?: {
         parent_id?: string; request_id?: string; limit?: number; offset?: number; type?: string; tool?: string
       }) => {
-        const listed: Array<Record<string, unknown>> = [PARENT, CHILD_A, CHILD_B, UNRELATED]
+        const parentRow: Record<string, unknown> = state.metadataOnlyParent ? { ...PARENT, tool_name: undefined } : PARENT
+        const listed: Array<Record<string, unknown>> = [parentRow, CHILD_A, CHILD_B, UNRELATED]
         if (state.withOrphan) listed.push(ORPHAN_CHILD)
         // The newer preflight sharing the parent's id is on the loaded page.
         if (state.colliderLoaded) listed.unshift(OWN_ID_COLLIDER)
@@ -152,6 +160,7 @@ vi.mock('@/services/api', () => {
           activities = activities.filter(a => types.includes(a.type as string))
         }
         if (params?.tool) activities = activities.filter(a => a.tool_name === params.tool)
+        if (state.holdPageTwo && params?.offset === 100) await state.holdPageTwo
         const total = activities.length
         const offset = params?.offset ?? 0
         if (params?.limit) activities = activities.slice(offset, offset + params.limit)
@@ -205,6 +214,8 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     state.withOrphan = false
     state.withColliders = false
     state.colliderLoaded = false
+    state.metadataOnlyParent = false
+    state.holdPageTwo = null
   })
 
   it('badges sub-call rows and the code_execution parent row', async () => {
@@ -334,5 +345,42 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     expect(drawer.text()).toContain('code_execution')
     expect(drawer.text()).toContain('req-offpage-parent')
     expect(drawer.text()).not.toContain('preflight_probe')
+  })
+
+  it('jumps to a loaded parent known only by metadata.internal_tool_name', async () => {
+    state.metadataOnlyParent = true
+    const { wrapper } = await mountActivity()
+    expect(rows(wrapper).filter(r => r.find('[data-test="activity-parent-badge"]').exists())).toHaveLength(1)
+
+    await rows(wrapper).find(r => r.text().includes('create_issue'))!.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="activity-view-parent"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.drawer-side').text()).toContain('req-parent-abcdefgh')
+    expect(wrapper.find('[data-test="activity-view-subcalls"]').exists()).toBe(true)
+  })
+
+  it('does not take the selection back when another row was opened while the lookup paged', async () => {
+    state.withOrphan = true
+    state.withColliders = true
+    let release!: () => void
+    state.holdPageTwo = new Promise<void>(resolve => { release = resolve })
+    const { wrapper } = await mountActivity()
+
+    await rows(wrapper).find(r => r.text().includes('get_issue'))!.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="activity-view-parent"]').trigger('click')
+    await flushPromises()
+
+    // Page two is pending: the user opens another row meanwhile.
+    await rows(wrapper).find(r => r.text().includes('list_repos'))!.trigger('click')
+    await flushPromises()
+    release()
+    await flushPromises()
+
+    const drawer = wrapper.find('.drawer-side')
+    expect(drawer.text()).toContain('list_repos')
+    expect(drawer.text()).not.toContain('req-offpage-parent')
   })
 })

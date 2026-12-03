@@ -35,6 +35,8 @@ struct ActivityView: View {
     /// (records whose parent_id equals it). Set by "View sub-calls" in the
     /// detail panel; cleared by the filter chip or "View parent call".
     @State private var filterParentId: String?
+    /// Identifies the newest parent lookup; an older one still paging stops.
+    @State private var parentLookupToken = UUID()
     /// Monotonic ticket for loadActivities: only the NEWEST in-flight load may
     /// publish its results, so a slow unfiltered fetch can never overwrite the
     /// sub-call view the user just asked for (or vice versa).
@@ -217,8 +219,11 @@ struct ActivityView: View {
     /// internal_tool_call with tool_name code_execution) carrying it as its
     /// own request_id counts as the parent.
     private func showParent(requestId: String) async {
+        let token = UUID()
+        parentLookupToken = token
         filterParentId = nil
         await loadActivities()
+        guard parentLookupToken == token else { return }
         let isParent = { ActivityParentLookup.isParent($0, of: requestId) }
         if let parent = activities.first(where: isParent) {
             selectedActivityID = parent.id
@@ -230,10 +235,15 @@ struct ActivityView: View {
         let pageSize = 100
         let encoded = requestId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? requestId
         var offset = 0
+        // A lookup still paging when the user opens another row, sets a
+        // sub-call filter or starts another jump must not take the selection.
+        let selectionAtStart = selectedActivityID
+        let stale = { parentLookupToken != token || selectedActivityID != selectionAtStart || filterParentId != nil }
         for _ in 0..<20 {
             guard let data = try? await client.fetchRaw(path: "/api/v1/activity?request_id=\(encoded)&type=internal_tool_call&tool=code_execution&limit=\(pageSize)&offset=\(offset)"),
                   let page = (try? JSONDecoder().decode(APIResponse<ActivityListResponse>.self, from: data))?.data
             else { return }
+            if stale() { return }
             if let parent = page.activities.first(where: isParent) {
                 activities.insert(parent, at: 0)
                 selectedActivityID = parent.id

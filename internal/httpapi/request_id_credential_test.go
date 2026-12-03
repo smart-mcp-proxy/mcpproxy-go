@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -266,12 +267,51 @@ func TestRequestIDMiddleware_TabSeparatedAuthorization(t *testing.T) {
 	h := requestIDMiddleware(nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		seen = reqcontext.GetRequestID(r.Context())
 	}))
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-	req.Header.Set("Authorization", "Bearer\t"+token)
-	req.Header.Set(reqcontext.RequestIDHeader, "trace-"+token)
-	h.ServeHTTP(httptest.NewRecorder(), req)
-	if strings.Contains(seen, token) {
-		t.Errorf("id %q kept the tab-separated bearer token", seen)
+	for name, auth := range map[string]string{
+		"single tab":                  "Bearer\t" + token,
+		"tab then space":              "Bearer\t " + token,
+		"spaces and tabs, both sides": "Bearer \t \t" + token + "\t ",
+	} {
+		seen = ""
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Header.Set("Authorization", auth)
+		req.Header.Set(reqcontext.RequestIDHeader, "trace-"+token)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if seen == "" || strings.Contains(seen, token) {
+			t.Errorf("%s: id %q kept the bearer token", name, seen)
+		}
+	}
+}
+
+// The 32-value cap counts every source together: 16 X-API-Key and 16
+// ?apikey= values that the id does not contain leave it alone, and one more
+// qualifying cookie replaces it.
+func TestRequestIDMiddleware_PresentedValueCapAcrossSources(t *testing.T) {
+	run := func(withCookie bool) string {
+		var seen string
+		h := requestIDMiddleware(nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			seen = reqcontext.GetRequestID(r.Context())
+		}))
+		q := url.Values{}
+		for i := 0; i < 16; i++ {
+			q.Add("apikey", fmt.Sprintf("query-key-%02d", i))
+		}
+		req := httptest.NewRequest(http.MethodGet, "/healthz?"+q.Encode(), nil)
+		for i := 0; i < 16; i++ {
+			req.Header.Add("X-API-Key", fmt.Sprintf("header-key-%02d", i))
+		}
+		if withCookie {
+			req.AddCookie(&http.Cookie{Name: "s", Value: strings.Repeat("c", minPresentedSecretLen)})
+		}
+		req.Header.Set(reqcontext.RequestIDHeader, "my-run-42")
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return seen
+	}
+	if got := run(false); got != "my-run-42" {
+		t.Errorf("32 values: id = %q, want it kept", got)
+	}
+	if got := run(true); got == "my-run-42" {
+		t.Errorf("33 values across sources: id kept, want a fresh id")
 	}
 }
 

@@ -3022,9 +3022,16 @@ const clearParentFilter = async () => {
  * correlation id — from the loaded rows, else straight from the API (the run may
  * be older than the 200 rows we hold).
  */
+// Bumped by every parent lookup and every filter change: a lookup still paging
+// when the user opens another row or changes the filters must not take the
+// selection back.
+let parentLookupSeq = 0
+
 const viewParentCall = async (child: ActivityRecord) => {
   const parentId = child.parent_id
   if (!parentId) return
+  const seq = ++parentLookupSeq
+  const stale = () => seq !== parentLookupSeq || selectedActivity.value?.id !== child.id
 
   const hadParentFilter = Boolean(filterParentId.value)
   filterParentId.value = ''
@@ -3032,13 +3039,14 @@ const viewParentCall = async (child: ActivityRecord) => {
 
   // The parent is the code_execution row whose own request_id is the child's
   // parent_id: other rows can carry the same id (a REST preflight stores its
-  // caller's X-Request-Id as its request_id), so type and tool are checked too.
-  const isParent = (a: ActivityRecord) =>
-    a.request_id === parentId && a.type === 'internal_tool_call' && a.tool_name === 'code_execution'
+  // caller's X-Request-Id as its request_id), so it must also be a
+  // code_execution run (the same test as the row's parent badge).
+  const isParent = (a: ActivityRecord) => a.request_id === parentId && isCodeExecutionActivity(a)
 
   let parent = activities.value.find(isParent)
   if (hadParentFilter || !parent) {
     await loadActivities()
+    if (stale()) return
     parent = activities.value.find(isParent)
   }
 
@@ -3064,6 +3072,7 @@ const viewParentCall = async (child: ActivityRecord) => {
         limit: pageSize,
         offset,
       })
+      if (stale()) return
       if (!response.success) break
       const found = response.data?.activities ?? []
       fetched = found.find(isParent)
@@ -3353,6 +3362,7 @@ const getAdditionalMetadata = (activity: ActivityRecord): Record<string, unknown
 // lead row's id, and after a refilter the row that led a run may not be in the
 // list at all — a stale key would silently expand the wrong run.
 watch([effectiveTypes, filterServer, filterTool, filterStatus, filterSensitiveData, filterSeverity, filterAuthType, filterAgentName, filterSession, filterStartDate, filterEndDate, sortColumn, sortDirection, groupRepeats], () => {
+  parentLookupSeq++
   currentPage.value = 1
   expandedRuns.value = new Set()
 }, { deep: true })
