@@ -1010,7 +1010,7 @@ struct ActivityView: View {
             // what the API serves now (masking applied after the jump, a
             // record that is gone).
             let refreshed = await ActivityParentLookup.refreshPinned(
-                pinnedParent, selected: selectedActivityID, in: page.activities,
+                pinnedParent, selected: { selectedActivityID }, in: page.activities,
                 fetch: { id in
                     let path = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
                     guard let data = try? await client.fetchRaw(path: "/api/v1/activity/\(path)") else { return nil }
@@ -2013,12 +2013,14 @@ enum ActivityParentLookup {
     /// it go) and the reload did not list it, using the copy `fetch` reads by
     /// id now: a record the API no longer serves (or a failed read) is
     /// dropped rather than shown from the cache.
+    /// `selected` is read again after the read: a row chosen, or the panel
+    /// closed, while it was pending lets the pin go.
     @MainActor
-    static func refreshPinned(_ parent: ActivityEntry?, selected: String?, in list: [ActivityEntry],
+    static func refreshPinned(_ parent: ActivityEntry?, selected: () -> String?, in list: [ActivityEntry],
                               fetch: (String) async -> ActivityEntry?) async -> (list: [ActivityEntry], pin: ActivityEntry?) {
-        guard let parent, parent.id == selected else { return (list, nil) }
+        guard let parent, parent.id == selected() else { return (list, nil) }
         if list.contains(where: { $0.id == parent.id }) { return (list, nil) }
-        guard let fresh = await fetch(parent.id), fresh.id == parent.id else { return (list, nil) }
+        guard let fresh = await fetch(parent.id), fresh.id == parent.id, selected() == parent.id else { return (list, nil) }
         return (pinned(fresh, into: list), fresh)
     }
 }

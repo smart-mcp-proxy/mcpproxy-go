@@ -182,12 +182,12 @@ these checks refused it: an authorization or profile denial, a policy recheck or
 recorded, a connection that changed under a call pinned to a connection
 generation (also while it waited for a slot), and a tool whose identity changed
 when an expired upstream session was restored, either before the call's first
-send (pinned or not) or before a retry of a pinned call. A refusal from the
-session-restore checks inside the send (identity, or the pinned generation
-re-checked there), when the server's connection instance was retired (the
-server replaced or removed) while that send was in flight, is an `error` row
-instead; the generation check made right after the slot wait stays
-`blocked`. A send given up
+send (pinned or not) or before a retry of a pinned call. Any refusal raised
+inside the send itself (the policy and review re-check made as the request
+goes out, or the session-restore checks of identity and pinned generation) is
+an `error` row instead when the server's connection instance was retired (the
+server replaced or removed) while that send was in flight; refusals from the
+checks made right after the slot wait stay `blocked`. A send given up
 because the upstream session was re-initialized repeatedly before it could go
 out, and a retry the proxy skips after restoring an expired upstream session
 because the tool is not read-only or because an unpinned call's tool identity

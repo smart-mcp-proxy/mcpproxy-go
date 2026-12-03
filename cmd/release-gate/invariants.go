@@ -178,6 +178,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: call_tool_* row has no id", call.Nonce))
 					continue
 				}
+				if wrapper.RequestID != rec.RequestID {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: call_tool_* row has request_id %q, want the call's attempt id %s", call.Nonce, wrapper.RequestID, rec.RequestID))
+					continue
+				}
 				if wrapper.TransportRequestID != "" {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: call_tool_* row carries transport_request_id %s, but /mcp records none", call.Nonce, wrapper.TransportRequestID))
 					continue
@@ -268,10 +272,13 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			return res, fmt.Errorf("activity invariant failed: %d/%d calls resolved (missing nonces: %v; unresolvable request ids: %v)",
 				res.Resolved, len(calls), res.Missing, res.Unresolvable)
 		}
+		// One branch: pollCtx ends with the caller's context too, so a
+		// cancellation is told apart from the deadline by ctx itself.
 		select {
-		case <-ctx.Done():
-			return res, ctx.Err()
 		case <-pollCtx.Done():
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
 			return deadlineFailure("waiting between polling passes")
 		case <-time.After(2 * time.Second):
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -1228,6 +1229,58 @@ func TestCheckActivityRequestIDs_MCPProbeReturnsArgumentFreeWrapper_Fails(t *tes
 	requireNotWrapperMiss(t, res)
 }
 
+// The wrapper the gate waits for must be the call's own: it has a record id
+// and carries the call's attempt id.
+func TestCheckActivityRequestIDs_MCPWrapperIdentity_Fails(t *testing.T) {
+	for name, wrapper := range map[string]activityRecord{
+		"other attempt id": {ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-other", Arguments: map[string]any{"text": "nonce-M"}},
+		"empty attempt id": {ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", Arguments: map[string]any{"text": "nonce-M"}},
+		"no record id":     {Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Query().Get("request_id") {
+				case "":
+					writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+				case "core-id-1":
+					out := []activityRecord{call}
+					if r.URL.Query().Get("include_call_tool") == "true" {
+						out = append(out, wrapper)
+					}
+					writeEnvelope(w, activityListResponse{Activities: out, Total: len(out)})
+				default:
+					writeEnvelope(w, activityListResponse{})
+				}
+			})
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+			calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+			res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+			if err == nil {
+				t.Fatal("expected failure when the call_tool_* row is not the call's own")
+			}
+			requireNotWrapperMiss(t, res)
+		})
+	}
+}
+
+// A caller cancellation between passes is reported as such, not as the
+// polling deadline.
+func TestCheckActivityRequestIDs_CancelBetweenPasses_ReturnsCanceled(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
+	}, false)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	_, err := checkActivityRequestIDs(ctx, c, calls, time.Minute)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v want context.Canceled", err)
+	}
+}
+
 // The wait between passes ends at the deadline too, instead of sleeping past it.
 func TestCheckActivityRequestIDs_DeadlineBetweenPasses_Fails(t *testing.T) {
 	// The MCP call's wrapper never lands, so every pass reports it missing.
@@ -1251,8 +1304,11 @@ func TestCheckActivityRequestIDs_DeadlineBetweenPasses_Fails(t *testing.T) {
 // A deadline inside the first pass reports nothing resolved, not the calls the
 // partial pass got through.
 func TestCheckActivityRequestIDs_DeadlineInFirstPass_ReportsNoPartialResults(t *testing.T) {
+	// nonce-A has no row (missing), nonce-U has no request id (unresolvable),
+	// nonce-B's attempt lookup outlasts the deadline: every list the partial
+	// pass filled must be cleared.
 	recs := []activityRecord{
-		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-A"}},
+		{ID: "u", Type: "tool_call", RequestID: "", Arguments: map[string]any{"text": "nonce-U"}},
 		{ID: "2", Type: "tool_call", RequestID: "core-id-2", Arguments: map[string]any{"text": "nonce-B"}},
 	}
 	release := make(chan struct{})
@@ -1277,7 +1333,7 @@ func TestCheckActivityRequestIDs_DeadlineInFirstPass_ReportsNoPartialResults(t *
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}, {Cell: "http", Via: "mcp", Nonce: "nonce-B"}}
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}, {Cell: "stdio", Via: "mcp", Nonce: "nonce-U"}, {Cell: "http", Via: "mcp", Nonce: "nonce-B"}}
 	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 300*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "before a full pass completed") {
 		t.Fatalf("err=%v want a first-pass deadline failure", err)

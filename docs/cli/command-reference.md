@@ -45,15 +45,22 @@ When `mcpproxy serve` is running, CLI commands automatically connect to it via U
 # until `tools preflight` reports the tool ready. Preflight needs the daemon
 # (it never falls back to standalone mode) and checks the live connection,
 # approval and policy, not only the persisted index.
+# A probe still running at the deadline is not cut short (the CLI has its own
+# request timeout), but an answer that arrives after the deadline is ignored.
 mcpproxy serve &
 deadline=$((SECONDS + 60))
-until mcpproxy tools preflight github-server:search_repositories --wait 5s >/dev/null 2>&1; do
-  if (( SECONDS >= deadline )); then
-    echo "github-server:search_repositories is not ready; run: mcpproxy tools preflight github-server:search_repositories" >&2
-    exit 1
+ready=
+while (( SECONDS < deadline )); do
+  if mcpproxy tools preflight github-server:search_repositories --wait 5s >/dev/null 2>&1; then
+    (( SECONDS <= deadline )) && ready=1
+    break
   fi
   sleep 1
 done
+if [ -z "$ready" ]; then
+  echo "github-server:search_repositories is not ready; run: mcpproxy tools preflight github-server:search_repositories" >&2
+  exit 1
+fi
 
 # These commands use daemon mode automatically
 mcpproxy tools list --server=github-server -o json  # Fast - uses daemon; each tool's arguments are in its `schema` field

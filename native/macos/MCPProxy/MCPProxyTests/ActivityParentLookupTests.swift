@@ -96,22 +96,22 @@ final class ActivityParentLookupTests: XCTestCase {
         let fetch: (String) async -> ActivityEntry? = { id in reads.append(id); return fresh }
 
         // Selected and off-page: the fresh copy replaces the cached one.
-        var out = await ActivityParentLookup.refreshPinned(cached, selected: "parent", in: newest, fetch: fetch)
+        var out = await ActivityParentLookup.refreshPinned(cached, selected: { "parent" }, in: newest, fetch: fetch)
         XCTAssertEqual(out.list.map(\.id), ["parent", "n1"])
         XCTAssertEqual(out.list.first?.requestId, "req-parent-fresh")
         XCTAssertEqual(out.pin?.requestId, "req-parent-fresh")
         XCTAssertEqual(reads, ["parent"])
 
         // Another row selected, or no pin: nothing is read or re-pinned.
-        out = await ActivityParentLookup.refreshPinned(cached, selected: "n1", in: newest, fetch: fetch)
+        out = await ActivityParentLookup.refreshPinned(cached, selected: { "n1" }, in: newest, fetch: fetch)
         XCTAssertEqual(out.list.map(\.id), ["n1"])
         XCTAssertNil(out.pin)
-        out = await ActivityParentLookup.refreshPinned(nil, selected: "parent", in: newest, fetch: fetch)
+        out = await ActivityParentLookup.refreshPinned(nil, selected: { "parent" }, in: newest, fetch: fetch)
         XCTAssertEqual(out.list.map(\.id), ["n1"])
         XCTAssertEqual(reads, ["parent"])
 
         // The reload lists it itself: the listed copy stands, nothing pinned.
-        out = await ActivityParentLookup.refreshPinned(cached, selected: "parent", in: newest + [fresh], fetch: fetch)
+        out = await ActivityParentLookup.refreshPinned(cached, selected: { "parent" }, in: newest + [fresh], fetch: fetch)
         XCTAssertEqual(out.list.map(\.id), ["n1", "parent"])
         XCTAssertNil(out.pin)
     }
@@ -120,7 +120,22 @@ final class ActivityParentLookupTests: XCTestCase {
     func testReloadDropsAPinnedParentTheAPINoLongerServes() async {
         let cached = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
         let newest = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
-        let out = await ActivityParentLookup.refreshPinned(cached, selected: "parent", in: newest, fetch: { _ in nil })
+        let out = await ActivityParentLookup.refreshPinned(cached, selected: { "parent" }, in: newest, fetch: { _ in nil })
+        XCTAssertEqual(out.list.map(\.id), ["n1"])
+        XCTAssertNil(out.pin)
+    }
+
+    /// The panel closed (or another row chosen) while the fresh read was
+    /// pending: the parent is not put back.
+    @MainActor
+    func testSelectionChangedDuringTheReadDropsThePin() async {
+        let cached = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let newest = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        var selection: String? = "parent"
+        let out = await ActivityParentLookup.refreshPinned(cached, selected: { selection }, in: newest, fetch: { _ in
+            selection = nil
+            return cached
+        })
         XCTAssertEqual(out.list.map(\.id), ["n1"])
         XCTAssertNil(out.pin)
     }

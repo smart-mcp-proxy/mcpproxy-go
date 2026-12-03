@@ -354,8 +354,12 @@ the rows, and again once it has found both the call's `tool_call` row and its
 `call_tool_*` wrapper, which is written by its own event and must carry no
 `transport_request_id` either; both probes ask for the `call_tool_*` wrappers
 the default list hides) fails the invariant when it
-returns any row carrying the call's nonce, or the `tool_call` row or its
-wrapper by record id (so an argument-free copy cannot slip through). Other
+returns a row that does not carry the probe id or one carrying the call's
+nonce; the repeated probe, which runs once the rows' ids are known, also fails
+when it returns the `tool_call` row or its wrapper by record id, so an
+argument-free copy is caught there (the first probe cannot match ids it has
+not seen yet). The wrapper must also have its own record id and the call's
+attempt id as its `request_id`. Other
 companions, such as a `policy_decision`, are not checked for the transport id.
 The check locates each call's `tool_call` row (never a wrapper or companion of
 another type) by a unique argument **nonce**, paging the `tool_call` rows
