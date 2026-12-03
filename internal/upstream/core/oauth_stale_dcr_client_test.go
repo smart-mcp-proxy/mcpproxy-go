@@ -509,11 +509,24 @@ func TestPersistCompletedDCRCredentials_DoesNotOverwriteAnotherClient(t *testing
 // port must re-register instead of sending the old client_id with a
 // redirect_uri a strict provider rejects.
 func TestStaleDCRClient_SignInOnNewPortReRegisters(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
+			testSignInOnNewPortReRegisters(t, legacy)
+		})
+	}
+}
+
+// legacy: the record predates storing the exact redirect_uri (port only).
+func testSignInOnNewPortReRegisters(t *testing.T, legacy bool) {
 	f := newStaleDCRFixture(t, oauthserver.ErrorMode{}, "kept-dcr-new-port")
 	squatter, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = squatter.Close() })
 	port := squatter.Addr().(*net.TCPAddr).Port
+	redirectURI := fmt.Sprintf("http://127.0.0.1:%d%s", port, oauth.DefaultRedirectPath)
+	if legacy {
+		redirectURI = ""
+	}
 	require.NoError(t, f.db.SaveOAuthToken(&storage.OAuthTokenRecord{
 		ServerName:   f.key,
 		AccessToken:  "at-1",
@@ -521,7 +534,7 @@ func TestStaleDCRClient_SignInOnNewPortReRegisters(t *testing.T) {
 		TokenType:    "Bearer",
 		ClientID:     "kept-client",
 		CallbackPort: port,
-		RedirectURI:  fmt.Sprintf("http://127.0.0.1:%d%s", port, oauth.DefaultRedirectPath),
+		RedirectURI:  redirectURI,
 	}))
 	c := f.client(t, &config.OAuthConfig{Scopes: []string{"read"}})
 

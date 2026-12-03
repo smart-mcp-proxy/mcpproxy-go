@@ -890,9 +890,10 @@ is reported at connect time instead.
 
 When `redirect_uri` is not set, mcpproxy persists the port used by the first
 successful login and reuses it for subsequent logins. If another process holds
-that port, mcpproxy listens on a different one but keeps the client
-registration while a stored refresh token depends on it, so token refresh keeps
-working; a sign-in on the new port registers a new client.
+that port, mcpproxy listens on a different one. A client registered without a
+secret is kept while a stored refresh token depends on it, so token refresh
+keeps working, and a sign-in on the new port registers a new client. A client
+registered with a secret is cleared, and the next sign-in registers again.
 
 If the server previously logged in without a pin, its client registration was
 issued through Dynamic Client Registration against that old port. Adding a

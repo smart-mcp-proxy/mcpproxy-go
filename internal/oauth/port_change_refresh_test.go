@@ -17,16 +17,21 @@ import (
 // When the stored callback port is taken by another process, the callback
 // server binds another one. Clearing the DCR registration then left the stored
 // refresh token with no client to refresh with, so every refresh failed until
-// the user signed in again. The registration is kept while a refresh token
-// depends on it, and cleared as before when none does.
+// the user signed in again. A public client is kept while a refresh token
+// depends on it, records from before the exact redirect_uri was stored
+// included; otherwise it is cleared as before.
 func TestCallbackPortChangeKeepsRegistrationWithRefreshToken(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		refreshToken string
+		clientSecret string
+		legacy       bool
 		wantClientID string
 	}{
-		{"refresh token stored", "rt-1", "dcr-client"},
-		{"no refresh token", "", ""},
+		{"refresh token stored", "rt-1", "", false, "dcr-client"},
+		{"record without redirect_uri", "rt-1", "", true, "dcr-client"},
+		{"no refresh token", "", "", false, ""},
+		{"confidential client", "rt-1", "secret", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := newUnreachableUpstream(t)
@@ -40,6 +45,10 @@ func TestCallbackPortChangeKeepsRegistrationWithRefreshToken(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = squatter.Close() })
 			storedPort := squatter.Addr().(*net.TCPAddr).Port
+			redirectURI := fmt.Sprintf("http://127.0.0.1:%d%s", storedPort, DefaultRedirectPath)
+			if tc.legacy {
+				redirectURI = ""
+			}
 
 			require.NoError(t, store.SaveOAuthToken(&storage.OAuthTokenRecord{
 				ServerName:   serverKey,
@@ -48,8 +57,9 @@ func TestCallbackPortChangeKeepsRegistrationWithRefreshToken(t *testing.T) {
 				TokenType:    "Bearer",
 				ExpiresAt:    time.Now().Add(time.Hour),
 				ClientID:     "dcr-client",
+				ClientSecret: tc.clientSecret,
 				CallbackPort: storedPort,
-				RedirectURI:  fmt.Sprintf("http://127.0.0.1:%d%s", storedPort, DefaultRedirectPath),
+				RedirectURI:  redirectURI,
 			}))
 
 			cfg, err := CreateOAuthConfigWithLogger(&config.ServerConfig{Name: serverName, URL: serverURL}, store, zap.NewNop())

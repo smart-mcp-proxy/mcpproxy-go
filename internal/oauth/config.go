@@ -1041,16 +1041,16 @@ func clearOAuthCredentials(logger *zap.Logger, storage *storage.BoltDB, env Env,
 	}
 }
 
-// registrationHoldsRefreshGrant reports whether the DCR record read at
-// observedRev still holds a refresh token and the exact redirect_uri it was
-// registered for. The redirect_uri is required because the sign-in check that
-// replaces a registration for another redirect_uri compares against it.
-func registrationHoldsRefreshGrant(storage *storage.BoltDB, env Env, serverKey string, observedRev uint64, registeredRedirectURI string) bool {
-	if storage == nil || registeredRedirectURI == "" {
+// registrationHoldsRefreshGrant reports whether the stored DCR registration is
+// a public client (no secret) whose record holds a refresh token. A
+// confidential one is not kept: the sign-in that replaces it cannot
+// re-register on the same handler, which would keep the old secret.
+func registrationHoldsRefreshGrant(storage *storage.BoltDB, env Env, serverKey string) bool {
+	if storage == nil {
 		return false
 	}
 	rec, err := storage.GetOAuthTokenBound(serverKey, env.Binding)
-	return err == nil && rec.Revision == observedRev && rec.ClientID != "" && rec.RefreshToken != ""
+	return err == nil && rec.ClientID != "" && rec.ClientSecret == "" && rec.RefreshToken != ""
 }
 
 // createOAuthConfigInternal is the internal implementation that accepts extraParams
@@ -1372,7 +1372,7 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 				zap.Int("stored_port", preferredPort),
 				zap.Int("new_port", callbackServer.Port),
 				zap.String("hint", "pin the port with oauth.redirect_uri if the provider requires an exact callback URL"))
-		case registrationHoldsRefreshGrant(storage, env, serverKey, storedRev, storedRedirectURI):
+		case registrationHoldsRefreshGrant(storage, env, serverKey):
 			// A refresh token only works for the client it was issued to
 			// (RFC 6749 §6), and a refresh request carries no redirect_uri, so
 			// clearing the registration here would leave the stored refresh
