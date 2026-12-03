@@ -363,8 +363,9 @@ attempt id as its `request_id`. Other companions, such as a
 id comes back from the probe and fails it.
 The check locates each call's `tool_call` row (never a wrapper or companion of
 another type) by a unique argument **nonce**, paging the `tool_call` rows
-(100 per page, so each polling pass covers the newest 2,000 of them; a call
-older than that is reported missing; every polling request shares the
+(each polling pass reads up to 20 live pages of 100 rows, stopping early once
+every nonce is found; rows written during the scan shift the offsets, so a call
+near the 2,000th row can fall outside it and is reported missing; every polling request shares the
 invariant's deadline, including the pause between passes; a pass that ends
 after the deadline is not accepted, even a passing one, and a deadline reached
 mid-pass reports the last full pass, or nothing resolved when none

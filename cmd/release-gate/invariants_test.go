@@ -1572,3 +1572,51 @@ func TestCheckActivityRequestIDs_CompanionOnly_Fails(t *testing.T) {
 		t.Errorf("missing=%v want the nonce", res.Missing)
 	}
 }
+
+// Two calls that differ in every correlation field but share one attempt id
+// would each still find their own row by it; the gate refuses the pair.
+func TestCheckActivityRequestIDs_SharedAttemptID_Fails(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R1"}},
+		{ID: "2", Type: "tool_call", RequestID: "core-id-1", TransportRequestID: "rest-rid-2", Arguments: map[string]any{"text": "nonce-R2"}},
+	}, false)
+	calls := []issuedCall{
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-R1", HeaderRequestID: "rest-rid-1"},
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-R2", HeaderRequestID: "rest-rid-2"},
+	}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when two calls share one attempt id")
+	}
+	if res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "also the attempt id of nonce") {
+		t.Fatalf("unresolvable=%v want the shared attempt id named", res)
+	}
+}
+
+// A cancellation that lands while the end-of-pass deadline is read is the
+// caller's, not a deadline failure, and the pass is not accepted.
+func TestCheckActivityRequestIDs_CancelDuringFinalCheck_ReturnsCanceled(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-A"}},
+	}, false)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	start := time.Now()
+	var mu sync.Mutex
+	reads := 0
+	invariantNow = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		reads++
+		if reads > 1 {
+			cancel() // the caller cancels while the pass is being accepted
+		}
+		return start
+	}
+	t.Cleanup(func() { invariantNow = time.Now })
+	_, err := checkActivityRequestIDs(ctx, c, calls, time.Minute)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v want context.Canceled", err)
+	}
+}

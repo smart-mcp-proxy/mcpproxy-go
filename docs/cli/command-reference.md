@@ -65,9 +65,15 @@ fi
 
 # These commands use daemon mode automatically
 mcpproxy tools list --server=github-server -o json  # Fast - uses daemon; each tool's arguments are in its `schema` field
-mcpproxy auth login --server=oauth-server           # OAuth tokens shared with daemon
 mcpproxy call tool-read --tool-name=github-server:search_repositories \
   --json_args='{"query":"mcpproxy"}'                # Uses daemon's connection pool (name and arguments from the listing above)
+```
+
+OAuth login also goes through the daemon, which keeps the tokens. This
+assumes a separate OAuth-protected server named `oauth-server` in the config:
+
+```bash
+mcpproxy auth login --server=oauth-server
 ```
 
 ### Standalone Mode (Direct Connection)

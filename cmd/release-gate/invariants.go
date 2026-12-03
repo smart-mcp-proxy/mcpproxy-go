@@ -129,6 +129,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		res.Missing = res.Missing[:0]
 		res.Unresolvable = res.Unresolvable[:0]
 		res.Resolved = 0
+		// Each issued call gets an attempt id of its own: two calls sharing
+		// one would each still find their own row by it.
+		attemptOwner := map[string]string{}
 		for _, call := range calls {
 			// The upstream tool_call row, not a wrapper (call_tool_*,
 			// internal_tool_call) that carries the same arguments.
@@ -149,6 +152,11 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			// An MCP attempt id is minted by the dispatch, never the probe
 			// header (checked here too: the probe may have run before the row
 			// was written).
+			if other, ok := attemptOwner[rec.RequestID]; ok {
+				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: request_id %s is also the attempt id of nonce %s", call.Nonce, rec.RequestID, other))
+				continue
+			}
+			attemptOwner[rec.RequestID] = call.Nonce
 			if call.Via == "mcp" && call.HeaderRequestID != "" && rec.RequestID == call.HeaderRequestID {
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: request_id is the probe header %s", call.Nonce, call.HeaderRequestID))
 				continue
@@ -258,11 +266,14 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			res.Resolved++
 		}
 		// A pass that finished after the deadline (or a cancellation) is not
-		// accepted, even when its last response arrived in time.
+		// accepted, even when its last response arrived in time. The deadline
+		// is read first, so a cancellation that lands while it is read (and
+		// so also ends pollCtx) is still reported as the caller's.
+		expired := pollCtx.Err() != nil || (timeout > 0 && !invariantNow().Before(deadline))
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
-		if pollCtx.Err() != nil || (timeout > 0 && !invariantNow().Before(deadline)) {
+		if expired {
 			return deadlineFailure("finishing a polling pass")
 		}
 		if len(res.Missing) == 0 && len(res.Unresolvable) == 0 {

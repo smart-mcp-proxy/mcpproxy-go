@@ -364,6 +364,11 @@ struct ActivityView: View {
         .onChange(of: selectedActivityID) { _ in
             parentLookupToken = UUID()
         }
+        // A new text search supersedes a parent lookup still paging: the
+        // search may hide the parent's row, so the lookup must not select it.
+        .onChange(of: filterText) { _ in
+            parentLookupToken = UUID()
+        }
         // The scope filters appear (and are sent) once the core lists them.
         .onChange(of: appState.scopeFiltersAvailable) { _ in
             scheduleReload()
