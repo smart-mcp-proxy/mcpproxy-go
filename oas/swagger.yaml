@@ -1765,8 +1765,12 @@ components:
       type: object
     contracts.ActivityRecord:
       description: |-
-        Activity is the stored row; absent on a session_start or session_end
-        row.
+        CallTool is, on a call made through call_tool_read / _write /
+        _destructive, the row MCPProxy stores for that built-in call, folded
+        into the call's own row: the timeline shows the call once. Its
+        tool_name is the variant and its duration the time the whole call took;
+        with include_bodies its response is what the variant recorded (the
+        upstream result before the reply to the agent was shortened).
       properties:
         agent_name:
           description: Agent token name when auth_type is "agent"
@@ -4538,6 +4542,13 @@ components:
           description: |-
             BodiesRemoved is true when retention removed the row's argument and
             response bodies to keep the row.
+          type: boolean
+        call_tool:
+          $ref: '#/components/schemas/contracts.ActivityRecord'
+        call_tool_bodies_removed:
+          description: |-
+            CallToolBodiesRemoved is true when retention removed the argument and
+            response bodies of the call_tool row, to keep it.
           type: boolean
         failed:
           description: |-
