@@ -127,7 +127,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		if !allCarryRequestID(recs, call.HeaderRequestID) {
 			return res, fmt.Errorf("activity invariant failed: ?request_id=%s returned rows that carry neither the id as request_id nor as transport_request_id", call.HeaderRequestID)
 		}
-		if tc := findToolCallByNonce(recs, call.Nonce); !incomplete && tc != nil && carriesRequestID(tc, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) && (call.Via == "rest" || tc.TransportRequestID == "") {
+		if tc := findToolCallByNonce(recs, call); !incomplete && tc != nil && carriesRequestID(tc, call.HeaderRequestID) && allCarryRequestID(recs, call.HeaderRequestID) && (call.Via == "rest" || tc.TransportRequestID == "") {
 			headerHits++
 		}
 	}
@@ -180,7 +180,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if dupNonces[call.Nonce] {
 					continue
 				}
-				if a, b := listedRowSharingAttemptID(observed, call.Nonce); a != nil {
+				if a, b := listedRowSharingAttemptID(observed, call); a != nil {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: tool_call rows %s and %s (seen across this pass's answers) share request_id %s", call.Nonce, a.ID, b.ID, a.RequestID))
 					markDup(call.Nonce)
 					if resolvedNonces[call.Nonce] {
@@ -195,7 +195,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		// whatever the filtered lookups return.
 		attemptOwners := map[string][]string{}
 		for _, call := range calls {
-			if rec := findToolCallByNonce(recent, call.Nonce); rec != nil && rec.RequestID != "" {
+			if rec := findToolCallByNonce(recent, call); rec != nil && rec.RequestID != "" {
 				attemptOwners[rec.RequestID] = append(attemptOwners[rec.RequestID], call.Nonce)
 			}
 		}
@@ -205,7 +205,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		for _, call := range calls {
 			// The upstream tool_call row, not a wrapper (call_tool_*,
 			// internal_tool_call) that carries the same arguments.
-			rec := findToolCallByNonce(recent, call.Nonce)
+			rec := findToolCallByNonce(recent, call)
 			if rec == nil {
 				res.Missing = append(res.Missing, call.Nonce)
 				continue
@@ -232,7 +232,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			// The call's older listed rows (retries) must not share an
 			// attempt id with any other listed tool_call row either: among
 			// themselves, another call's rows, or rows of no issued call.
-			if a, b := listedRowSharingAttemptID(recent, call.Nonce); a != nil {
+			if a, b := listedRowSharingAttemptID(recent, call); a != nil {
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: listed tool_call rows %s and %s share request_id %s", call.Nonce, a.ID, b.ID, a.RequestID))
 				markDup(call.Nonce)
 				continue
@@ -283,7 +283,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				// The wrapper-inclusive answer must hold the call's own row as
 				// the default lookups do: the nonce-bearing tool_call with its
 				// attempt id and no transport id (none on /mcp).
-				if got := findByRecordID(all, rec.ID); got == nil || got.Type != "tool_call" || !echoArgumentIs(got, call.Nonce) || got.RequestID != rec.RequestID || got.TransportRequestID != "" {
+				if got := findByRecordID(all, rec.ID); got == nil || got.Type != "tool_call" || !echoArgumentIs(got, call) || got.RequestID != rec.RequestID || got.TransportRequestID != "" {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: ?request_id=%s&include_call_tool=true does not return the call's tool_call row %s as listed", call.Nonce, rec.RequestID, rec.ID))
 					continue
 				}
@@ -328,6 +328,12 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					return res, fmt.Errorf("activity invariant failed: MCP probe header %s: %v; /mcp must not record X-Request-Id", call.HeaderRequestID, err)
 				}
 				if err != nil {
+					// A failure that finished after the deadline reports the
+					// last completed pass, with the error itself.
+					if pollCtx.Err() != nil || (timeout > 0 && !invariantNow().Before(deadline)) {
+						useLastPass()
+						return res, err
+					}
 					return nil, err
 				}
 				// Any row at all fails the invariant outright, as in the first
@@ -389,7 +395,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				// header in both fields, or none, lost it.
 				// It must also be the very record found by nonce, not another
 				// row that happens to repeat its fields.
-				if hit := findByRecordID(byHeader, rec.ID); hit == nil || hit.Type != "tool_call" || !echoArgumentIs(hit, call.Nonce) || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || hit.RequestID != rec.RequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
+				if hit := findByRecordID(byHeader, rec.ID); hit == nil || hit.Type != "tool_call" || !echoArgumentIs(hit, call) || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || hit.RequestID != rec.RequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST X-Request-Id %s: no activity record", call.HeaderRequestID))
 					continue
 				}
@@ -427,7 +433,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			if call.Via == "rest" {
 				wantTransport = call.HeaderRequestID
 			}
-			if got := findByRecordID(byID, rec.ID); got == nil || got.Type != "tool_call" || !echoArgumentIs(got, call.Nonce) || got.RequestID != rec.RequestID || got.TransportRequestID != wantTransport || !allCarryRequestID(byID, rec.RequestID) {
+			if got := findByRecordID(byID, rec.ID); got == nil || got.Type != "tool_call" || !echoArgumentIs(got, call) || got.RequestID != rec.RequestID || got.TransportRequestID != wantTransport || !allCarryRequestID(byID, rec.RequestID) {
 				res.Unresolvable = append(res.Unresolvable, rec.RequestID)
 				continue
 			}
@@ -644,7 +650,7 @@ func recentToolActivities(ctx context.Context, c *Client, calls []issuedCall) ([
 
 func everyCallListed(recs []activityRecord, calls []issuedCall) bool {
 	for _, call := range calls {
-		if findToolCallByNonce(recs, call.Nonce) == nil {
+		if findToolCallByNonce(recs, call) == nil {
 			return false
 		}
 	}
@@ -653,13 +659,14 @@ func everyCallListed(recs []activityRecord, calls []issuedCall) bool {
 
 // findToolCallByNonce locates the tool_call record whose arguments embed the
 // nonce: the canonical row of the upstream call.
-// listedRowSharingAttemptID returns a tool_call row of recs carrying the
-// nonce and another tool_call row of recs with the same non-empty request_id,
-// or nils.
-func listedRowSharingAttemptID(recs []activityRecord, nonce string) (*activityRecord, *activityRecord) {
+// listedRowSharingAttemptID returns a tool_call row of recs whose echo
+// argument is the call's nonce (the call or one of its retries, not a row
+// that only mentions it) and another tool_call row of recs with the same
+// non-empty request_id, or nils.
+func listedRowSharingAttemptID(recs []activityRecord, call issuedCall) (*activityRecord, *activityRecord) {
 	for i := range recs {
 		r := &recs[i]
-		if r.Type != "tool_call" || r.RequestID == "" || !activityMatchesNonce(r, nonce) {
+		if r.Type != "tool_call" || r.RequestID == "" || !echoArgumentIs(r, call) {
 			continue
 		}
 		if dup := otherToolCallWithRequestID(recs, r); dup != nil {
@@ -672,9 +679,9 @@ func listedRowSharingAttemptID(recs []activityRecord, nonce string) (*activityRe
 // findToolCallByNonce returns the first tool_call row whose echo argument is
 // the nonce: a row that only mentions it elsewhere (a diagnostic argument) is
 // not the call, so it neither selects the row nor ends the list scan.
-func findToolCallByNonce(recs []activityRecord, nonce string) *activityRecord {
+func findToolCallByNonce(recs []activityRecord, call issuedCall) *activityRecord {
 	for i := range recs {
-		if recs[i].Type == "tool_call" && echoArgumentIs(&recs[i], nonce) {
+		if recs[i].Type == "tool_call" && echoArgumentIs(&recs[i], call) {
 			return &recs[i]
 		}
 	}
@@ -730,20 +737,20 @@ func allCarryRequestID(recs []activityRecord, id string) bool {
 	return true
 }
 
-// echoArgumentIs reports whether the row's echo argument (text, or message
-// on cells whose echo takes that; at the top level or under the args object
-// some recorders nest them in) is exactly the nonce: the call's own tool_call
-// row, unlike a wrapper, holds it there and nowhere else counts.
-func echoArgumentIs(rec *activityRecord, nonce string) bool {
+// echoArgumentIs reports whether the row's echo argument is exactly the
+// call's nonce: the argument key its cell's echo tool takes (text, or message
+// on the oauth cell), at the top level or under the args object some
+// recorders nest it in. The call's own tool_call row, unlike a wrapper, holds
+// it there, and no other argument counts.
+func echoArgumentIs(rec *activityRecord, call issuedCall) bool {
+	key := toolsForCell(call.Cell).EchoArg
 	holders := []map[string]any{rec.Arguments}
 	if nested, ok := rec.Arguments["args"].(map[string]any); ok {
 		holders = append(holders, nested)
 	}
 	for _, h := range holders {
-		for _, k := range []string{"text", "message"} {
-			if v, ok := h[k].(string); ok && v == nonce {
-				return true
-			}
+		if v, ok := h[key].(string); ok && v == call.Nonce {
+			return true
 		}
 	}
 	return false

@@ -2991,29 +2991,36 @@ func TestCheckActivityRequestIDs_IncidentalNonceDoesNotEndTheScan(t *testing.T) 
 // unresolved.
 func TestCheckActivityRequestIDs_RESTHeaderLookupMovesNonce_Fails(t *testing.T) {
 	call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
-	moved := call
-	moved.Arguments = map[string]any{"text": "other", "debug": "nonce-R"}
-	var mu sync.Mutex
-	probes := 0
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
-		row := call
-		if r.URL.Query().Get("request_id") == "rest-rid-1" {
-			mu.Lock()
-			probes++
-			if probes > 1 {
-				row = moved
+	// The stdio cell's echo takes text: the nonce under another argument,
+	// message (the oauth cell's echo argument) included, is not the call.
+	for name, args := range map[string]map[string]any{
+		"debug":   {"text": "other", "debug": "nonce-R"},
+		"message": {"message": "nonce-R"},
+	} {
+		moved := call
+		moved.Arguments = args
+		var mu sync.Mutex
+		probes := 0
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+			row := call
+			if r.URL.Query().Get("request_id") == "rest-rid-1" {
+				mu.Lock()
+				probes++
+				if probes > 1 {
+					row = moved
+				}
+				mu.Unlock()
 			}
-			mu.Unlock()
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{row}, Total: 1})
+		})
+		srv := httptest.NewServer(mux)
+		calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+		res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+		srv.Close()
+		if err == nil || res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "REST X-Request-Id rest-rid-1: no activity record") {
+			t.Fatalf("%s: res=%+v err=%v want the moved nonce refused by the header lookup", name, res, err)
 		}
-		writeEnvelope(w, activityListResponse{Activities: []activityRecord{row}, Total: 1})
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
-	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
-	if err == nil || res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "REST X-Request-Id rest-rid-1: no activity record") {
-		t.Fatalf("res=%+v err=%v want the moved nonce refused by the header lookup", res, err)
 	}
 }
 
@@ -3025,7 +3032,7 @@ func TestCheckActivityRequestIDs_LateProbeKeepsCompletedPass(t *testing.T) {
 	mcp := activityRecord{ID: "m", Type: "tool_call", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}}
 	wrapper := activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}}
 	stray := activityRecord{ID: "x", Type: "tool_call", RequestID: "core-id-X", TransportRequestID: "hdr-mcp", Arguments: map[string]any{"text": "nonce-X"}}
-	for _, noTotal := range []bool{false, true} {
+	for _, mode := range []string{"rows", "no total", "http 503"} {
 		var mu sync.Mutex
 		probes, wrapperReads := 0, 0
 		late := false
@@ -3054,8 +3061,12 @@ func TestCheckActivityRequestIDs_LateProbeKeepsCompletedPass(t *testing.T) {
 				}
 				mu.Unlock()
 				if n > 1 {
-					if noTotal {
+					switch mode {
+					case "no total":
 						writeEnvelope(w, map[string]any{"activities": []any{stray}})
+						return
+					case "http 503":
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
 						return
 					}
 					out = []activityRecord{stray}
@@ -3084,12 +3095,67 @@ func TestCheckActivityRequestIDs_LateProbeKeepsCompletedPass(t *testing.T) {
 		res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, time.Minute)
 		srv.Close()
 		invariantNow = time.Now
-		if err == nil || !strings.Contains(err.Error(), "MCP probe header hdr-mcp") {
-			t.Fatalf("noTotal=%v: err=%v want the MCP probe failure", noTotal, err)
+		if err == nil || (mode != "http 503" && !strings.Contains(err.Error(), "MCP probe header hdr-mcp")) {
+			t.Fatalf("%s: err=%v want the MCP probe failure", mode, err)
 		}
 		if res == nil || res.Resolved != 1 || len(res.Missing) != 1 || res.Missing[0] != "nonce-M (call_tool_* row)" || len(res.Unresolvable) != 0 {
-			t.Fatalf("noTotal=%v: res=%+v want the completed pass's counts", noTotal, res)
+			t.Fatalf("%s: res=%+v err=%v want the completed pass's counts", mode, res, err)
 		}
+	}
+}
+
+// A malformed older retry of the REST call (numeric source, valid echo
+// nonce) comes back only from the first polling header lookup; the ordinary
+// list holds an unrelated row with the retry's attempt id. The retry's
+// arguments are still read, so the two answers' shared attempt id fails the
+// check although later passes are clean.
+func TestCheckActivityRequestIDs_MalformedRetrySharesAttemptIDAcrossAnswers_Fails(t *testing.T) {
+	call := activityRecord{ID: "r1", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	unrelated := activityRecord{ID: "u", Type: "tool_call", RequestID: "core-id-old", Arguments: map[string]any{"text": "zzz"}}
+	retry := map[string]any{"id": "r0", "type": "tool_call", "source": 5, "request_id": "core-id-old", "transport_request_id": "rest-rid-1", "arguments": map[string]any{"text": "nonce-R"}}
+	var mu sync.Mutex
+	headerReads := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("request_id") {
+		case "":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call, unrelated}, Total: 2})
+			return
+		case "rest-rid-1":
+			mu.Lock()
+			headerReads++
+			n := headerReads
+			mu.Unlock()
+			if n == 2 {
+				writeEnvelope(w, map[string]any{"activities": []any{call, retry}, "total": 2})
+				return
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 10*time.Second)
+	if err == nil || res == nil || !strings.Contains(strings.Join(res.Unresolvable, "\n"), "tool_call rows r0 and u (seen across this pass's answers) share request_id core-id-old") {
+		t.Fatalf("res=%+v err=%v want the malformed retry's shared attempt id to fail the check", res, err)
+	}
+}
+
+// Two unrelated listed rows share an attempt id, and one mentions the call's
+// nonce only in a diagnostic argument. They are not the call's rows: the call,
+// whose own row and lookups are correct, resolves.
+func TestCheckActivityRequestIDs_UnrelatedDuplicateMentioningNonce_Passes(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-A"}},
+		{ID: "x1", Type: "tool_call", RequestID: "core-id-x", Arguments: map[string]any{"text": "y", "debug": "nonce-A"}},
+		{ID: "x2", Type: "tool_call", RequestID: "core-id-x", Arguments: map[string]any{"text": "z"}},
+	}
+	c := pagedActivityFake(t, rows, func(rec activityRecord, rid string) bool { return matchesEitherID(rec, rid) })
+	calls := []issuedCall{{Cell: "stdio", Nonce: "nonce-A", HeaderRequestID: "hdr-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err != nil || res == nil || res.Resolved != 1 {
+		t.Fatalf("res=%+v err=%v want the call resolved despite an unrelated duplicate mentioning its nonce", res, err)
 	}
 }
 

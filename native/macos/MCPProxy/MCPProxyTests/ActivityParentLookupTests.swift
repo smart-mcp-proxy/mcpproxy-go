@@ -343,8 +343,25 @@ final class ActivityParentLookupTests: XCTestCase {
         var selection = "parent"
         let moved = await ActivityParentLookup.publishReload(
             page: [], current: { parent }, selected: { selection },
-            fetch: { _ in selection = "other"; return .gone }, superseded: { false })
+            fetch: { _ in selection = "other"; return .failed }, superseded: { false })
         XCTAssertNil(moved?.gone)
+    }
+
+    /// The user dismisses the detail while the pinned parent's read is
+    /// pending, and the read answers 404: the parent is still named gone, so
+    /// a later cached fallback leaves it out.
+    @MainActor
+    func testGoneReadIsKeptWhenTheSelectionChangedDuringTheRead() async {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let page = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        var selection: String? = "parent"
+        let out = await ActivityParentLookup.publishReload(
+            page: page, current: { parent }, selected: { selection },
+            fetch: { _ in selection = nil; return .gone }, superseded: { false })
+        XCTAssertEqual(out?.gone, "parent")
+        XCTAssertNil(out?.pin)
+        let cache = ActivityParentLookup.excludingGone([parent] + page, [out?.gone].compactMap { $0 }.reduce(into: Set<String>()) { $0.insert($1) })
+        XCTAssertEqual(cache.map(\.id), ["n1"])
     }
 
     /// A jump that pins another parent while the reload's detail read is

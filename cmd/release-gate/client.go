@@ -274,6 +274,12 @@ func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]acti
 					return v
 				}
 				r = activityRecord{ID: str("id"), Type: str("type"), RequestID: str("request_id"), TransportRequestID: str("transport_request_id")}
+				// The arguments too, when they decode: they tie a retry to
+				// its call for the duplicate checks.
+				var args map[string]any
+				if decodeExact(fields["arguments"], &args) == nil {
+					r.Arguments = args
+				}
 				_ = decodeExact(e, &r.raw)
 				recs = append(recs, r)
 			}

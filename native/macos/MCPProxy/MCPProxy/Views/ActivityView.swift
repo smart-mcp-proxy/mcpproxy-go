@@ -2101,16 +2101,23 @@ enum ActivityParentLookup {
                               fetch: (String) async -> PinnedRead,
                               superseded: () -> Bool) async -> (list: [ActivityEntry], pin: ActivityEntry?, gone: String?)? {
         let pinBeforeRefresh = current()?.id
-        let refreshed = await refreshPinned(current(), selected: selected, in: page, fetch: fetch)
+        // A definitive answer (4xx) is kept whatever the selection does
+        // during the read: the record is gone even if the user dismissed its
+        // detail meanwhile.
+        var goneRead: String?
+        let refreshed = await refreshPinned(current(), selected: selected, in: page, fetch: { id in
+            let read = await fetch(id)
+            if case .gone = read { goneRead = id }
+            return read
+        })
         guard !superseded() else { return nil }
         let out = reconcile(refreshed, pinAtStart: pinBeforeRefresh, current: current(),
                             selected: selected(), page: page)
-        // The read found the pinned parent gone (4xx) while it stayed pinned
-        // and selected: name it, so the caller clears the selection and a
-        // later cached fallback cannot reopen its detail.
+        // Name the parent the read found gone, so the caller leaves it out of
+        // cached fallbacks and clears the selection if it still names it;
+        // unless the reload published it anyway (a jump re-pinned it).
         var gone: String?
-        if let id = pinBeforeRefresh, refreshed.pin == nil, out.pin == nil,
-           current()?.id == id, selected() == id, !page.contains(where: { $0.id == id }) {
+        if let id = goneRead, out.pin?.id != id, !out.list.contains(where: { $0.id == id }) {
             gone = id
         }
         return (out.list, out.pin, gone)

@@ -396,10 +396,14 @@ is reported incomplete, not resolved, when it still had matches after 20 pages
 of 100 rows, when its answer is not an activity list with a total, when a page
 with rows adds no new distinct matching record, a page ends short of the
 reported total, the total shrinks or is below the distinct rows returned, or when it
-returns a row without a record id or two copies of one record that differ in
-any field of the JSON the API sent, including fields the gate does not read
-and numbers compared exactly (both copies are kept for the checks); a `total` that is missing,
-`null`, not a number or negative also makes it incomplete; every row a lookup returns must carry the queried id, and an MCP
+returns a matching row (one that carries the queried id) without a record id,
+or two matching copies of one record that differ in any field of the JSON the
+API sent, including fields the gate does not read and numbers compared exactly
+(both copies are kept for the checks); a `total` that is missing, `null`, not a
+number or negative also makes it incomplete. A row that carries neither
+queried id is not counted toward the answer and is not compared with other
+copies; the callers refuse it separately, since every row a lookup returns must
+carry the queried id. An MCP
 header probe passes only on a complete, empty answer. The first REST header
 probe also fails the check outright when it returns two distinct `tool_call`
 rows with one `request_id`, even if a later lookup no longer shows them, and a
@@ -408,11 +412,14 @@ included) fails the check at the end of that pass. A list element that is
 `null` makes a lookup incomplete. The rows of an incomplete answer (a bad
 element, or a missing or invalid total) are still checked for shared attempt
 ids; a row with one malformed field still contributes whichever of its record
-id, type and both ids decode. The call's own `tool_call` row (in the ordinary list, where a row that
+id, type, both ids and arguments decode. The call's own `tool_call` row (in the ordinary list, where a row that
 only mentions the nonce elsewhere neither selects the call nor ends the scan,
-and in every filtered lookup) must hold the nonce as its echo argument (`text` or `message`, at the top level or under
-`args`), not merely somewhere in its arguments. A probe failure returned after
-the deadline reports the counts of the last completed pass. Because MCP calls
+and in every filtered lookup) and its retries counted by the shared-attempt
+checks must hold the nonce as the echo argument of the call's cell (`text`, or
+`message` on the `oauth` cell; at the top level or under `args`), not merely
+somewhere in its arguments. A probe failure returned after the deadline (a
+recorded header, an incomplete answer or an HTTP error) reports the counts of
+the last completed pass. Because MCP calls
 are never found by their header, a passing run with any MCP call reports
 correlation mode `recorded-id` and says so in `details.limitation` (how many
 header lookups matched) rather than hiding it. A failing run may leave both
