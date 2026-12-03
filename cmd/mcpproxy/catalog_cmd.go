@@ -505,6 +505,10 @@ func renderCatalogShow(formatter clioutput.OutputFormatter, result registries.Ca
 			}
 			fmt.Printf("  requires:    %s%s\n", escapeCatalogText(in.Name), secret)
 		}
+		for _, svc := range result.Services {
+			fmt.Printf("  service:     %s: %s\n", escapeCatalogText(svc.Name),
+				escapeCatalogText(strings.Join(append([]string{svc.Command}, svc.Args...), " ")))
+		}
 		fmt.Printf("  added:       %v\n", result.Added)
 		return nil
 	}

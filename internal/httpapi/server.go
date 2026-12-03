@@ -7221,7 +7221,7 @@ func registryAddErrorStatus(code string) int {
 		return http.StatusBadRequest
 	case "registries_locked":
 		return http.StatusForbidden
-	case "registry_shadows_builtin", "duplicate_registry":
+	case "registry_shadows_builtin", "duplicate_registry", "service_conflict":
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError

@@ -67,6 +67,39 @@ func TestServicesService_DependsOnGatesServers(t *testing.T) {
 	assert.ErrorAs(t, ss.Delete(ctx, a, "helper"), &missing)
 }
 
+// Ensure adds what is missing, keeps an identical service as the user left
+// it, and refuses a different one without writing anything.
+func TestServicesService_Ensure(t *testing.T) {
+	rt := newFunnelRuntime(t)
+	ss := rt.ServicesService()
+	ctx, a := context.Background(), funnelActor()
+	off := false
+
+	_, err := ss.Create(ctx, a, config.ServiceConfig{Name: "kept", Command: "x", Enabled: &off})
+	require.NoError(t, err)
+	require.NoError(t, ss.Ensure(ctx, a, []config.ServiceConfig{
+		{Name: "kept", Command: "x"},
+		{Name: "added", Command: "y", Args: []string{"--flag"}},
+	}))
+	kept, err := ss.Get("kept")
+	require.NoError(t, err)
+	assert.False(t, kept.Enabled, "an existing service keeps the user's enabled")
+	added, err := ss.Get("added")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"--flag"}, added.Args)
+
+	var conflict *ServiceConflictError
+	err = ss.Ensure(ctx, a, []config.ServiceConfig{
+		{Name: "new", Command: "z"},
+		{Name: "kept", Command: "other"},
+	})
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, "kept", conflict.Name)
+	_, err = ss.Get("new")
+	var missing *ServiceNotFoundError
+	assert.ErrorAs(t, err, &missing, "a refused Ensure writes nothing")
+}
+
 func drain(ch chan Event) {
 	for {
 		select {

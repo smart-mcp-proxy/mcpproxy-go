@@ -27,6 +27,14 @@ type ServiceNotFoundError struct{ Name string }
 
 func (e *ServiceNotFoundError) Error() string { return fmt.Sprintf("service %q not found", e.Name) }
 
+// ServiceConflictError is returned by Ensure when a service of that name
+// exists and starts a different process.
+type ServiceConflictError struct{ Name string }
+
+func (e *ServiceConflictError) Error() string {
+	return fmt.Sprintf("a different service named %q already exists", e.Name)
+}
+
 // ServiceExistsError is returned when creating a service whose name is taken.
 type ServiceExistsError struct{ Name string }
 
@@ -181,6 +189,25 @@ func (s *ServicesService) Create(ctx context.Context, a Actor, svc config.Servic
 		return nil, err
 	}
 	return s.Get(svc.Name)
+}
+
+// Ensure adds each of svcs that is missing, in one config write. A service
+// that already exists is kept as it is when it starts the same process (its
+// enabled and always_on stay the user's), and refused with
+// *ServiceConflictError when it does not; then nothing is written.
+func (s *ServicesService) Ensure(ctx context.Context, a Actor, svcs []config.ServiceConfig) error {
+	return s.mutate(ctx, a, func(d *config.Config) error {
+		for _, svc := range svcs {
+			if cur := d.FindService(svc.Name); cur != nil {
+				if !services.SameProcess(*cur, svc) {
+					return &ServiceConflictError{Name: svc.Name}
+				}
+				continue
+			}
+			d.Services = append(d.Services, svc)
+		}
+		return nil
+	})
 }
 
 // Update replaces the named service. svc.Name must be name: a service is

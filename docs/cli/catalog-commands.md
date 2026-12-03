@@ -52,7 +52,7 @@ With no query the output has two blocks, `Popular:` first when any server has a 
 mcpproxy catalog show official/io.github.github/github-mcp-server
 ```
 
-The reference is `<source>/<id>`. It splits on the **first** slash only, because an official-registry id is itself reverse-DNS shaped and contains further slashes. The output names the title, the reference, publisher, official and verified flags, transport, install URL or command, description, each required input (marked `(secret)` when its name looks like a secret) and whether the server is already added.
+The reference is `<source>/<id>`. It splits on the **first** slash only, because an official-registry id is itself reverse-DNS shaped and contains further slashes. The output names the title, the reference, publisher, official and verified flags, transport, install URL or command, description, each required input (marked `(secret)` when its name looks like a secret) and whether the server is already added. A recipe also prints one `service:` line per service it adds, with its command.
 
 ## catalog add
 

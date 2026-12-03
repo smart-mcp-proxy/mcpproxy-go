@@ -44,6 +44,29 @@ From the CLI see [Catalog Commands](../cli/catalog-commands.md); the
 `GET /api/v1/catalog/search` ([REST API](../api/rest-api.md#catalog)) and the MCP
 tool is `search_servers`.
 
+## Recipes: servers that bring their services
+
+Some built-in entries are recipes: a server plus the [services](services.md)
+it needs. Adding `reference/searxng` adds the `mcp-searxng` server with
+`SEARXNG_URL` set and `depends_on: ["searxng"]`, and adds a `searxng` service
+that runs a private SearXNG instance in Docker on `127.0.0.1:8888`. The card,
+`catalog show` and the `services` field of a catalog result name each service
+before you add.
+
+- A service that already exists with the same command, args, env, working
+  directory and `ready_url` is reused, and its other settings (such as
+  `enabled`) are left as you set them.
+- A different service with the same name refuses the add with
+  `service_conflict` (HTTP 409) and writes nothing. Rename or remove that
+  service, then add again.
+- The server is quarantined as usual. Its services still start, because a
+  quarantined server counts as a dependent so its tools can be inspected.
+
+Only the built-in reference source has recipes. A service runs a command on
+your machine, so a catalog source fetched over the network can never supply
+one: the services and env of a recipe are not part of the registry JSON
+format.
+
 ## Security model
 
 - **The client never sends a config blob.** Only the registry reference plus
@@ -157,6 +180,8 @@ Failure carries the cross-surface error code:
 ```
 
 `missing_inputs` is present only for `code == "missing_required_input"`.
+A recipe whose service name is taken by a different service fails with
+`409` and `code: "service_conflict"`.
 
 ### Refresh a registry's cache
 

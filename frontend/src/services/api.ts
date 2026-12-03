@@ -31,7 +31,7 @@ export interface AddFromRegistryResult {
   server?: AddedServerSummary
   error?: string
   // Stable cross-surface code: missing_required_input | no_install_info |
-  // duplicate_name | registry_not_found | server_not_found
+  // duplicate_name | registry_not_found | server_not_found | service_conflict
   code?: string
   // Names of unmet required inputs; present when code === 'missing_required_input'.
   missingInputs?: string[]
