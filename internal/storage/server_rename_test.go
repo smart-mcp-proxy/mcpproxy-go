@@ -180,12 +180,10 @@ func TestRename_RebindsScanEvidenceToNewIncarnation(t *testing.T) {
 	m := newPurgeTestManager(t)
 	seedRows(t, m, 1, "acme")
 	purgetest.Seed(t, m, "acme")
-	// Evidence that must not become approval evidence of the renamed server:
-	// a scan still running (its worker's writes target the old name) and a
-	// finished scan of an earlier incarnation of the name.
+	// A finished scan of an earlier incarnation of the name must not become
+	// approval evidence of the renamed server.
 	now := time.Now().UTC()
 	for _, j := range []*scanner.ScanJob{
-		{ID: "running", ServerName: "acme", Status: scanner.ScanJobStatusRunning, StartedAt: now, Incarnation: 1},
 		{ID: "stale", ServerName: "acme", Status: scanner.ScanJobStatusCompleted, StartedAt: now, CompletedAt: now, Incarnation: 7},
 	} {
 		require.NoError(t, m.SaveScanJob(j))
@@ -204,11 +202,29 @@ func TestRename_RebindsScanEvidenceToNewIncarnation(t *testing.T) {
 	require.Len(t, reports, 1)
 	assert.Equal(t, jobs[0].ID, reports[0].JobID)
 	assert.Equal(t, int64(2), reports[0].Incarnation, "the report is bound to the new incarnation")
-	for _, id := range []string{"running", "stale"} {
+	for _, id := range []string{"stale"} {
 		_, err := m.GetScanJob(id)
 		assert.Error(t, err, "%s is purged with the old name", id)
 	}
 	left, err := m.ListScanReports("acme")
 	require.NoError(t, err)
 	assert.Empty(t, left)
+}
+
+// A rename waits for the server's running scan: the scan's worker writes under
+// the old name, and purging the job would let an older verdict decide the
+// next approval.
+func TestRename_RefusedWhileScanRuns(t *testing.T) {
+	m := newPurgeTestManager(t)
+	seedRows(t, m, 1, "acme")
+	purgetest.Seed(t, m, "acme")
+	before := purgetest.Counts(t, m, "acme")
+	require.NoError(t, m.SaveScanJob(&scanner.ScanJob{ID: "running", ServerName: "acme", Status: scanner.ScanJobStatusRunning, StartedAt: time.Now().UTC(), Incarnation: 1}))
+
+	_, err := m.ApplyServerCommitWithReport(renameBatch("acme", "acme2"))
+	require.ErrorIs(t, err, storage.ErrRenameScanInProgress)
+	after := purgetest.Counts(t, m, "acme")
+	after[purgetest.ScanJobs]--
+	after[purgetest.ScanJobIndex]--
+	assert.Equal(t, before, after, "a refused rename changes nothing")
 }

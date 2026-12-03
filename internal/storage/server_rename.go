@@ -40,6 +40,11 @@ import (
 // state or widen a token.
 var ErrRenameTargetReferenced = errors.New("the new server name is already referenced")
 
+// ErrRenameScanInProgress marks a rename refused because a security scan of
+// the server has not finished: its worker writes under the old name, and
+// dropping the job would let an older verdict decide the next approval.
+var ErrRenameScanInProgress = errors.New("a security scan of the server is still running")
+
 // RenameReportKey is the PurgeReport key under which a rename reports the
 // agent tokens whose scope it rewrote.
 const RenameReportKey = "agent_token_scopes"
@@ -114,10 +119,10 @@ func renameServerTx(tx *bbolt.Tx, k *tokenseal.Key, oldName, newName string, sc 
 	// server_name moves. Jobs and reports are also re-bound to the new row's
 	// incarnation, since the approval flow counts a scan only when its job
 	// carries the server's current incarnation (scanner reportIsForIncarnation).
-	// So only finished jobs of the server's current incarnation move, with
-	// their reports and index entries: a running job's worker still writes
-	// under the old name, and a scan of an earlier server under this name
-	// must not become evidence for this one. The rest is purged with the name.
+	// So only jobs of the server's current incarnation move, with their
+	// reports and index entries (a scan of an earlier server under this name
+	// must not become evidence for this one; it is purged with the name), and
+	// an unfinished one refuses the rename (movableScanJobsTx).
 	scanJobs, err := movableScanJobsTx(tx, oldName)
 	if err != nil {
 		return PurgeReport{}, fmt.Errorf("%s: %w", ScanJobsBucket, err)
@@ -367,8 +372,10 @@ func moveKeysTxFunc(b *bbolt.Bucket, rewrite func(v []byte) ([]byte, bool, error
 }
 
 // movableScanJobsTx returns the ids of name's scan jobs a rename may move:
-// finished (completed, failed or cancelled) and bound to the incarnation of
-// name's stored row, or unbound (0, written before incarnations existed).
+// those bound to the incarnation of name's stored row, or unbound (0, written
+// before incarnations existed). Such a job that has not finished refuses the
+// rename (ErrRenameScanInProgress); startup marks a job a crash interrupted
+// as failed, so the refusal never outlives the scan.
 func movableScanJobsTx(tx *bbolt.Tx, name string) (map[string]bool, error) {
 	var inc int64
 	if b := tx.Bucket([]byte(UpstreamsBucket)); b != nil {
@@ -395,13 +402,14 @@ func movableScanJobsTx(tx *bbolt.Tx, name string) (map[string]bool, error) {
 		if json.Unmarshal(v, &j) != nil || j.ServerName != name || j.ID == "" {
 			return nil
 		}
-		switch j.Status {
-		case scanner.ScanJobStatusCompleted, scanner.ScanJobStatusFailed, scanner.ScanJobStatusCancelled:
-		default:
+		if j.Incarnation != 0 && j.Incarnation != inc {
 			return nil
 		}
-		if j.Incarnation == 0 || j.Incarnation == inc {
+		switch j.Status {
+		case scanner.ScanJobStatusCompleted, scanner.ScanJobStatusFailed, scanner.ScanJobStatusCancelled:
 			out[j.ID] = true
+		default:
+			return fmt.Errorf("scan job %s is %s: %w", j.ID, j.Status, ErrRenameScanInProgress)
 		}
 		return nil
 	})

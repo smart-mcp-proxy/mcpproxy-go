@@ -11702,8 +11702,8 @@ paths:
         history is purged as for a removal; activity rows keep the name they were
         recorded under, and a config_change server_renamed row links the two. A running
         server reconnects under the new name; agents see its tools as <new>:<tool>.
-        409 when the new name is taken or already referenced, or a wildcard rule matches
-        the two names differently.'
+        409 when the new name is taken or already referenced, a wildcard rule matches
+        the two names differently, or a security scan of the server is still running.'
       parameters:
       - description: Server name
         in: path
@@ -11759,7 +11759,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
-          description: The new name is taken or already referenced
+          description: The new name is taken or already referenced, or a scan of the
+            server is running
         "500":
           content:
             application/json:

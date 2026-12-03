@@ -73,6 +73,8 @@ The rename changes nothing and answers `409` when:
 - something already names the new name: a profile's server list or rule, a classify
   key, an access grant, an agent token, or a stored record. Moving onto it would let
   that reference start reaching the renamed server, or merge two servers' records;
+- a security scan of the server is still running (wait for it to finish, then
+  rename);
 - a wildcard rule matches the server's tools differently under the two names (for
   example `deny: ["gh*:*"]` when renaming `gh` to `code`): the rename would silently
   change what the rule allows.
