@@ -260,7 +260,16 @@ func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]acti
 			}
 			continue
 		}
-		_ = json.Unmarshal(e, &r.raw) // decodes: it is the same object
+		// Numbers stay exact (json.Number), so copies that differ only in
+		// a large number still compare unequal.
+		dec := json.NewDecoder(bytes.NewReader(e))
+		dec.UseNumber()
+		if err := dec.Decode(&r.raw); err != nil {
+			if bad == nil {
+				bad = fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
+			}
+			continue
+		}
 		recs = append(recs, r)
 	}
 	return recs, total, bad

@@ -163,6 +163,24 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		// observed collects every row this pass read (the list and every
 		// lookup), so attempt ids are compared across separate answers too.
 		observed := append([]activityRecord(nil), recent...)
+		// Across the pass: a row of an issued call whose attempt id another
+		// tool_call row carries, where the two came from separate answers
+		// (say, two calls' older retries, each seen only by its own header
+		// lookup), refuses that call too.
+		reconcileObserved := func() {
+			for _, call := range calls {
+				if dupNonces[call.Nonce] {
+					continue
+				}
+				if a, b := listedRowSharingAttemptID(observed, call.Nonce); a != nil {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: tool_call rows %s and %s (seen across this pass's answers) share request_id %s", call.Nonce, a.ID, b.ID, a.RequestID))
+					markDup(call.Nonce)
+					if resolvedNonces[call.Nonce] {
+						res.Resolved--
+					}
+				}
+			}
+		}
 		// Each issued call gets an attempt id of its own: two calls sharing
 		// one would each still find their own row by it. The listed rows are
 		// grouped first, so every call of a conflicting group is refused,
@@ -254,6 +272,13 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: ?request_id=%s returned rows that carry neither the id as request_id nor as transport_request_id", call.Nonce, rec.RequestID))
 					continue
 				}
+				// The wrapper-inclusive answer must hold the call's own row as
+				// the default lookups do: the nonce-bearing tool_call with its
+				// attempt id and no transport id (none on /mcp).
+				if got := findByRecordID(all, rec.ID); got == nil || got.Type != "tool_call" || !activityMatchesNonce(got, call.Nonce) || got.RequestID != rec.RequestID || got.TransportRequestID != "" {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: ?request_id=%s&include_call_tool=true does not return the call's tool_call row %s as listed", call.Nonce, rec.RequestID, rec.ID))
+					continue
+				}
 
 				wrapper := findCallToolWrapperByNonce(all, call.Nonce)
 				if wrapper == nil {
@@ -279,9 +304,14 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if timedOut(err) {
 					return deadlineFailure("probing MCP header " + call.HeaderRequestID)
 				}
+				// The probe's rows count for the shared-attempt accounting,
+				// which runs before either failure below is returned, so the
+				// report does not count a call they refuse as resolved.
+				observed = append(observed, byHeader...)
 				// Only a complete, empty answer passes: matches it did not
 				// read may be the header.
 				if errors.Is(err, errLookupIncomplete) {
+					reconcileObserved()
 					return res, fmt.Errorf("activity invariant failed: MCP probe header %s: %v; /mcp must not record X-Request-Id", call.HeaderRequestID, err)
 				}
 				if err != nil {
@@ -295,6 +325,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					if findByNonce(byHeader, call.Nonce) != nil || findByRecordID(byHeader, rec.ID) != nil || findByRecordID(byHeader, wrapper.ID) != nil {
 						what = "the echo call's own row among them"
 					}
+					reconcileObserved()
 					return res, fmt.Errorf("activity invariant failed: MCP probe header %s: ?request_id= returned %d row(s) (%s); /mcp must not record X-Request-Id", call.HeaderRequestID, len(byHeader), what)
 				}
 			}
@@ -385,22 +416,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			res.Resolved++
 			resolvedNonces[call.Nonce] = true
 		}
-		// Across the pass: a row of an issued call whose attempt id another
-		// tool_call row carries, where the two came from separate answers
-		// (say, two calls' older retries, each seen only by its own header
-		// lookup), refuses that call too.
-		for _, call := range calls {
-			if dupNonces[call.Nonce] {
-				continue
-			}
-			if a, b := listedRowSharingAttemptID(observed, call.Nonce); a != nil {
-				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: tool_call rows %s and %s (seen across this pass's answers) share request_id %s", call.Nonce, a.ID, b.ID, a.RequestID))
-				markDup(call.Nonce)
-				if resolvedNonces[call.Nonce] {
-					res.Resolved--
-				}
-			}
-		}
+		reconcileObserved()
 		// A pass that finished after the deadline (or a cancellation) is not
 		// accepted, even when its last response arrived in time. The deadline
 		// is read first, so a cancellation that lands while it is read (and

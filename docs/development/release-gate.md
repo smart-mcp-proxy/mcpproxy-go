@@ -363,7 +363,9 @@ returns any row at all: the probe id is unique to the gate's MCP session,
 which also sends it on `retrieve_tools`, and `/mcp` records no
 `X-Request-Id`, so the echo call's rows, its wrapper, a discovery row or an
 argument-free copy of any of them all fail it. The wrapper must also have its own record id and the call's
-attempt id as its `request_id`. Other companions, such as a
+attempt id as its `request_id`, and the wrapper-inclusive answer must return
+the call's `tool_call` row as listed (its nonce, attempt id and no
+`transport_request_id`). Other companions, such as a
 `policy_decision`, are not read field by field, but one that recorded the probe
 id comes back from the probe and fails it.
 The check locates each call's `tool_call` row (never a wrapper or companion of
@@ -396,7 +398,7 @@ with rows adds no new distinct matching record, a page ends short of the
 reported total, the total shrinks or is below the distinct rows returned, or when it
 returns a row without a record id or two copies of one record that differ in
 any field of the JSON the API sent, including fields the gate does not read
-(both copies are kept for the checks); a `total` that is missing,
+and numbers compared exactly (both copies are kept for the checks); a `total` that is missing,
 `null`, not a number or negative also makes it incomplete; every row a lookup returns must carry the queried id, and an MCP
 header probe passes only on a complete, empty answer. The first REST header
 probe also fails the check outright when it returns two distinct `tool_call`

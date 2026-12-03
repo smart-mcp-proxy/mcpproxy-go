@@ -2652,18 +2652,105 @@ func TestCheckActivityRequestIDs_RetriesShareAttemptIDAcrossLookups_Fails(t *tes
 // model (duration_us) still conflict: the lookup is incomplete, not one
 // distinct row matching a total of 1.
 func TestActivityByRequestID_CopiesDifferInUnmodeledField_Incomplete(t *testing.T) {
-	row := func(d int) map[string]any {
-		return map[string]any{"id": "r1", "type": "tool_call", "request_id": "core-id-1", "duration_us": d}
+	row := func(field string, v any) map[string]any {
+		return map[string]any{"id": "r1", "type": "tool_call", "request_id": "core-id-1", field: v}
 	}
+	// Integers past float64's exact range differ only in their last digit.
+	big1, big2 := json.Number("9007199254740992"), json.Number("9007199254740993")
+	for name, pair := range map[string][2]any{
+		"duration_us":  {row("duration_us", 1), row("duration_us", 2)},
+		"large number": {row("metadata", map[string]any{"counter": big1}), row("metadata", map[string]any{"counter": big2})},
+	} {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+			writeEnvelope(w, map[string]any{"activities": []any{pair[0], pair[1]}, "total": 1})
+		})
+		srv := httptest.NewServer(mux)
+		recs, err := activityByRequestID(context.Background(), newClient(srv.URL, "test-key"), "core-id-1", false)
+		srv.Close()
+		if !errors.Is(err, errLookupIncomplete) || !strings.Contains(err.Error(), "conflicting copies of record r1") || len(recs) != 2 {
+			t.Fatalf("%s: recs=%d err=%v want conflicting copies kept and the lookup incomplete", name, len(recs), err)
+		}
+	}
+}
+
+// Only the wrapper-inclusive attempt lookup returns the MCP call's row with a
+// transport id (still matching by attempt id). The default lookups are clean,
+// but the call is not resolved.
+func TestCheckActivityRequestIDs_MCPWrapperLookupRowCarriesTransportID_Fails(t *testing.T) {
+	call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+	wrapper := activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+	leaked := call
+	leaked.TransportRequestID = "rid-other"
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
-		writeEnvelope(w, map[string]any{"activities": []any{row(1), row(2)}, "total": 1})
+		q := r.URL.Query()
+		switch {
+		case q.Get("request_id") == "hdr-mcp":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{}})
+		case q.Get("request_id") == "core-id-1" && q.Get("include_call_tool") == "true":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{leaked, wrapper}, Total: 2})
+		default:
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		}
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	recs, err := activityByRequestID(context.Background(), newClient(srv.URL, "test-key"), "core-id-1", false)
-	if !errors.Is(err, errLookupIncomplete) || !strings.Contains(err.Error(), "conflicting copies of record r1") || len(recs) != 2 {
-		t.Fatalf("recs=%d err=%v want conflicting copies kept and the lookup incomplete", len(recs), err)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil || res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "does not return the call's tool_call row 1 as listed") {
+		t.Fatalf("res=%+v err=%v want the wrapper-inclusive answer's row refused", res, err)
+	}
+}
+
+// A REST call resolves earlier in the pass; the MCP call's repeated header
+// probe then returns another tool_call carrying the REST call's attempt id.
+// The probe failure is returned, and the report no longer counts the REST
+// call as resolved.
+func TestCheckActivityRequestIDs_MCPProbeRowSharesResolvedCallsAttemptID_Reported(t *testing.T) {
+	rest := activityRecord{ID: "r", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-R", Arguments: map[string]any{"text": "nonce-R"}}
+	mcp := activityRecord{ID: "m", Type: "tool_call", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}}
+	wrapper := activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}}
+	stray := activityRecord{ID: "x", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "hdr-mcp", Arguments: map[string]any{"text": "nonce-R"}}
+	var mu sync.Mutex
+	probes := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		var out []activityRecord
+		switch q.Get("request_id") {
+		case "":
+			out = []activityRecord{mcp, rest}
+		case "hdr-mcp":
+			mu.Lock()
+			probes++
+			n := probes
+			mu.Unlock()
+			if n > 1 {
+				out = []activityRecord{stray}
+			}
+		case "rest-rid-R", "core-id-R":
+			out = []activityRecord{rest}
+		case "core-id-M":
+			out = []activityRecord{mcp}
+			if q.Get("include_call_tool") == "true" {
+				out = append(out, wrapper)
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: out, Total: len(out)})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-R"},
+		{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"},
+	}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil || !strings.Contains(err.Error(), "MCP probe header hdr-mcp") {
+		t.Fatalf("err=%v want the MCP probe failure", err)
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "nonce nonce-R: tool_call rows r and x (seen across this pass's answers) share request_id core-id-R") {
+		t.Fatalf("res=%+v want the REST call reported as sharing its attempt id, not resolved", res)
 	}
 }
 
