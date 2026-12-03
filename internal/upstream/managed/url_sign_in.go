@@ -186,6 +186,14 @@ func (mc *Client) recordURLSignIn(err error, tool string) {
 			p.ids = appendCapped(p.ids, el.ElicitationID, maxSignInIDs)
 			p.done = false // refused again: not done after all
 		}
+		// The latest refusal says what is still needed: a page it does not
+		// name was finished (servers need not send a completion), so it must
+		// not stay in front of the ones it does name.
+		for _, p := range s.pages {
+			if !slices.ContainsFunc(els, func(el mcp.ElicitationParams) bool { return el.URL == p.url }) {
+				p.done = true
+			}
+		}
 		if tool == "" {
 			s.listRefused = true
 		} else {

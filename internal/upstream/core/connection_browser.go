@@ -63,6 +63,13 @@ func IsSignInURL(rawURL string) bool {
 	if err != nil || u.User != nil || u.Hostname() == "" || strings.Contains(u.Host, "%") {
 		return false
 	}
+	// url.Parse decodes a percent-encoded host (%D0%B0pple.com becomes a
+	// Cyrillic look-alike): the host shown must be the ASCII the URL spells.
+	for i := 0; i < len(u.Host); i++ {
+		if u.Host[i] <= ' ' || u.Host[i] > '~' {
+			return false
+		}
+	}
 	if p := u.Port(); p != "" {
 		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
 			return false
