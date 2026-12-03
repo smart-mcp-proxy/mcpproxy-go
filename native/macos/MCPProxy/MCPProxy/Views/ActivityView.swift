@@ -1038,8 +1038,7 @@ struct ActivityView: View {
                     } catch {
                         return ActivityParentLookup.pinnedReadFailure(error)
                     }
-                    guard let entry = (try? decoder.decode(APIResponse<ActivityDetailEnvelope>.self, from: data))?.data?.activity else { return .gone }
-                    return .found(entry)
+                    return ActivityParentLookup.pinnedRead(from: data, decoder: decoder)
                 })
             // A superseded (canceled) reload turns its detail read into "not
             // found"; it must not publish, or drop the pin, before the newer
@@ -2073,6 +2072,14 @@ enum ActivityParentLookup {
         default:
             return (list, nil)
         }
+    }
+
+    /// Reads a 2xx detail answer. A body that does not decode to a record is
+    /// treated as a read that may pass, not as a record that is gone: only a
+    /// 4xx answer (pinnedReadFailure) drops the pin.
+    static func pinnedRead(from data: Data, decoder: JSONDecoder) -> PinnedRead {
+        guard let entry = (try? decoder.decode(APIResponse<ActivityDetailEnvelope>.self, from: data))?.data?.activity else { return .failed }
+        return .found(entry)
     }
 
     /// Classifies a failed detail read: a 4xx answer means the record is gone

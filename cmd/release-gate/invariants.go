@@ -95,6 +95,11 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		if err != nil && !incomplete {
 			return nil, err
 		}
+		// An MCP probe passes only on a complete, empty answer: matches it
+		// did not read may be the header.
+		if call.Via == "mcp" && incomplete {
+			return res, fmt.Errorf("activity invariant failed: MCP probe header %s: %v; /mcp must not record X-Request-Id", call.HeaderRequestID, err)
+		}
 		// An MCP probe id is unique to the gate's MCP session and /mcp records
 		// no X-Request-Id: no row at all may come back for it, the echo call's
 		// or any other the session made (retrieve_tools, wrappers).
@@ -200,6 +205,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if err != nil {
 					return nil, err
 				}
+				if !allCarryRequestID(all, rec.RequestID) {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: ?request_id=%s returned rows that carry neither the id as request_id nor as transport_request_id", call.Nonce, rec.RequestID))
+					continue
+				}
 				if dup := otherToolCallWithRequestID(all, rec); dup != nil {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: request_id %s is also carried by tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
 					continue
@@ -228,8 +237,12 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if timedOut(err) {
 					return deadlineFailure("probing MCP header " + call.HeaderRequestID)
 				}
-				// A cut lookup has rows, which fail the probe below anyway.
-				if err != nil && !errors.Is(err, errLookupIncomplete) {
+				// Only a complete, empty answer passes: matches it did not
+				// read may be the header.
+				if errors.Is(err, errLookupIncomplete) {
+					return res, fmt.Errorf("activity invariant failed: MCP probe header %s: %v; /mcp must not record X-Request-Id", call.HeaderRequestID, err)
+				}
+				if err != nil {
 					return nil, err
 				}
 				// Any row at all fails the invariant outright, as in the first
@@ -393,24 +406,33 @@ func activityByRequestID(ctx context.Context, c *Client, requestID string, inclu
 		if err != nil {
 			return nil, err
 		}
-		// Rows are counted once by record id, so a page that repeats rows
-		// cannot make the answer look complete.
+		// Matching rows are counted once by record id, so a page that
+		// repeats rows cannot make the answer look complete. A row that does
+		// not carry the id is always kept (never deduplicated), so the
+		// callers' every-row-carries-the-id checks see it.
 		added := 0
 		for _, r := range recs {
-			if r.ID != "" && seen[r.ID] {
+			if !carriesRequestID(&r, requestID) {
+				all = append(all, r)
 				continue
 			}
-			seen[r.ID] = r.ID != ""
+			if r.ID == "" {
+				return append(all, r), fmt.Errorf("%w: ?request_id=%s returned a row without a record id", errLookupIncomplete, requestID)
+			}
+			if seen[r.ID] {
+				continue
+			}
+			seen[r.ID] = true
 			all = append(all, r)
 			added++
 		}
-		if len(all) >= total {
+		if len(seen) >= total {
 			return all, nil
 		}
 		// Matches remain but this page ended the answer (short) or added
 		// nothing new (repeated): the rows read are not the whole answer.
 		if len(recs) < pageSize || added == 0 {
-			return all, fmt.Errorf("%w: ?request_id=%s reported %d matches, %d distinct rows read", errLookupIncomplete, requestID, total, len(all))
+			return all, fmt.Errorf("%w: ?request_id=%s reported %d matches, %d distinct rows read", errLookupIncomplete, requestID, total, len(seen))
 		}
 	}
 	return all, fmt.Errorf("%w: ?request_id=%s matched more than %d rows", errLookupIncomplete, requestID, len(all))

@@ -176,4 +176,34 @@ final class ActivityParentLookupTests: XCTestCase {
         if case .failed = ActivityParentLookup.pinnedReadFailure(APIClientError.httpError(statusCode: 503, message: "")) {} else { XCTFail("503 may pass") }
         if case .failed = ActivityParentLookup.pinnedReadFailure(URLError(.timedOut)) {} else { XCTFail("a network error may pass") }
     }
+
+    /// A 2xx detail body that does not decode to a record (malformed, or no
+    /// data.activity) is a read that may pass: the pin stays and the next
+    /// reload, whose body decodes, re-pins the parent.
+    @MainActor
+    func testUndecodableDetailBodyKeepsThePinUntilARecoveredRead() async {
+        let decoder = JSONDecoder()
+        let cached = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let newest = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        let bodies: [Data] = [
+            Data("not json".utf8),
+            Data(#"{"success":true,"data":{}}"#.utf8),
+            Data(#"{"success":true,"data":{"activity":{"id":"parent","type":"internal_tool_call","status":"success","timestamp":"2026-12-03T10:00:00Z","tool_name":"code_execution","request_id":"req-parent-fresh"}}}"#.utf8),
+        ]
+        var pin: ActivityEntry? = cached
+        var outs: [(list: [ActivityEntry], pin: ActivityEntry?)] = []
+        for body in bodies {
+            let out = await ActivityParentLookup.refreshPinned(pin, selected: { "parent" }, in: newest, fetch: { _ in
+                ActivityParentLookup.pinnedRead(from: body, decoder: decoder)
+            })
+            outs.append(out)
+            pin = out.pin
+        }
+        XCTAssertEqual(outs[0].list.map(\.id), ["n1"])
+        XCTAssertEqual(outs[0].pin?.id, "parent")
+        XCTAssertEqual(outs[1].list.map(\.id), ["n1"])
+        XCTAssertEqual(outs[1].pin?.id, "parent")
+        XCTAssertEqual(outs[2].list.map(\.id), ["parent", "n1"])
+        XCTAssertEqual(outs[2].pin?.requestId, "req-parent-fresh")
+    }
 }

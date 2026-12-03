@@ -1943,3 +1943,135 @@ func TestCheckActivityRequestIDs_RESTHeaderLookupShowsSharedAttemptID_Fails(t *t
 		t.Fatalf("res=%+v want the header lookup's duplicate named", res)
 	}
 }
+
+// probeTotalFake answers the MCP header id with no rows but a reported total
+// of 1 on the probes listed in incompleteOn (1 = the first probe, 2 = the
+// repeated one); every other query is answered honestly from rows.
+func probeTotalFake(t *testing.T, rows []activityRecord, header string, incompleteOn int) *Client {
+	t.Helper()
+	var mu sync.Mutex
+	probes := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		rid := r.URL.Query().Get("request_id")
+		if rid == header {
+			mu.Lock()
+			probes++
+			n := probes
+			mu.Unlock()
+			total := 0
+			if n == incompleteOn {
+				total = 1
+			}
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{}, Total: total})
+			return
+		}
+		var out []activityRecord
+		for _, rec := range rows {
+			if rid == "" || matchesEitherID(rec, rid) {
+				out = append(out, rec)
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: out, Total: len(out)})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return newClient(srv.URL, "test-key")
+}
+
+// An MCP header probe answered with no rows but more matches reported did not
+// confirm the header is absent: both probes fail the invariant on it.
+func TestCheckActivityRequestIDs_IncompleteMCPProbe_Fails(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
+		{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
+	}
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	for _, stage := range []int{1, 2} {
+		_, err := checkActivityRequestIDs(context.Background(), probeTotalFake(t, rows, "hdr-mcp", stage), calls, 0)
+		if err == nil || !strings.Contains(err.Error(), "MCP probe header hdr-mcp: lookup incomplete") {
+			t.Fatalf("probe %d: err=%v want the incomplete probe to fail", stage, err)
+		}
+	}
+}
+
+// A repeated page whose rows include one without a record id cannot be
+// counted to completion: the lookup reports the row.
+func TestCheckActivityRequestIDs_RepeatedPageWithIDlessRow_Fails(t *testing.T) {
+	rows := append([]activityRecord{
+		{ID: "call-A", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-A"}},
+		{Type: "policy_decision", RequestID: "core-id-A"},
+	}, fillerRows(98, "core-id-A")...)
+	rows = append(rows, activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-old"}})
+	c := pagedActivityFakeOpts(t, rows, pagedFakeOpts{
+		filter: func(rec activityRecord, q url.Values) bool { return matchesEitherID(rec, q.Get("request_id")) },
+		page: func(out []activityRecord, _, limit int) []activityRecord {
+			return out[:min(limit, len(out))]
+		},
+	})
+	res, err := checkActivityRequestIDs(context.Background(), c, []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}}, 0)
+	if err == nil {
+		t.Fatal("expected failure when a repeated page carries a row without a record id")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "row without a record id") {
+		t.Fatalf("res=%+v want the id-less row reported", res)
+	}
+}
+
+// The REST header lookup returns the call's row and then a copy with the same
+// record id that carries neither id: the copy is not deduplicated away, so
+// the every-row-carries-the-id check refuses the call.
+func TestCheckActivityRequestIDs_RESTHeaderConflictingCopy_Fails(t *testing.T) {
+	call := activityRecord{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	copyRow := call
+	copyRow.RequestID, copyRow.TransportRequestID = "elsewhere", "elsewhere-too"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("request_id") {
+		case "rest-rid-1":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call, copyRow}, Total: 1})
+		case "core-id-R", "":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		default:
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{}})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil || !strings.Contains(err.Error(), "carry neither the id") {
+		t.Fatalf("err=%v want the conflicting copy to fail the header lookup", err)
+	}
+}
+
+// Only the wrapper lookup (include_call_tool=true) returns a second tool_call
+// row carrying the MCP call's attempt id: the call stays unresolved and the
+// duplicate is named.
+func TestCheckActivityRequestIDs_MCPWrapperLookupShowsSharedAttemptID_Fails(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "call-M", Type: "tool_call", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}},
+		{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-M"}},
+	}
+	for i := 0; i < 120; i++ {
+		rows = append(rows, activityRecord{ID: "x-" + strconv.Itoa(i), Type: "tool_call", RequestID: "other-" + strconv.Itoa(i), Arguments: map[string]any{"text": "x"}})
+	}
+	rows = append(rows, activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-M", Arguments: map[string]any{"text": "nonce-old"}})
+	c := pagedActivityFakeOpts(t, rows, pagedFakeOpts{filter: func(rec activityRecord, q url.Values) bool {
+		if rec.ID == "dup" && q.Get("include_call_tool") != "true" {
+			return false
+		}
+		if rec.Type == "internal_tool_call" && q.Get("include_call_tool") != "true" {
+			return false
+		}
+		return matchesEitherID(rec, q.Get("request_id"))
+	}})
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when the wrapper lookup shows another row with the attempt id")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "MCP nonce nonce-M: request_id core-id-M is also carried by tool_call row dup") {
+		t.Fatalf("res=%+v want the wrapper lookup's duplicate named", res)
+	}
+}

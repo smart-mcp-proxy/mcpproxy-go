@@ -381,8 +381,11 @@ attempt id, and an empty `transport_request_id` for MCP). A REST call's
 `X-Request-Id` lookup must likewise return that same record. Each attempt id
 names one call: two calls whose rows share one, or another `tool_call` row
 carrying it (in the listed rows or the lookup), fail the check, and a lookup
-that still had matches after 20 pages of 100 rows is reported incomplete, not
-resolved. Because MCP calls
+that still had matches after 20 pages of 100 rows, whose pages repeat rows or
+end short of the reported total, or that returns a row without a record id is
+reported incomplete, not resolved; every row a lookup returns must carry the
+queried id, copies included, and an MCP header probe passes only on a
+complete, empty answer. Because MCP calls
 are never found by their header, a passing run with any MCP call reports
 correlation mode `recorded-id` and says so in `details.limitation` (how many
 header lookups matched) rather than hiding it. A failing run may leave both
