@@ -1078,6 +1078,41 @@ func TestCheckActivityRequestIDs_WrapperListedFirstDoesNotStandIn_Fails(t *testi
 	}
 }
 
+// The header probe counts only the tool_call row: a first ?request_id=
+// answer holding just the nonce-bearing wrapper is no header hit, even though
+// later answers (and the main loop) find the canonical row and pass.
+func TestCheckActivityRequestIDs_ProbeWrapperOnlyIsNoHeaderHit(t *testing.T) {
+	wrapper := activityRecord{ID: "w", Type: "internal_tool_call", RequestID: "core-id-1", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	var mu sync.Mutex
+	headerQueries := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		out := []activityRecord{wrapper, call}
+		if r.URL.Query().Get("request_id") == "rest-rid-1" {
+			mu.Lock()
+			headerQueries++
+			first := headerQueries == 1
+			mu.Unlock()
+			if first {
+				out = []activityRecord{wrapper}
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: out, Total: len(out)})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := newClient(srv.URL, "test-key")
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err != nil {
+		t.Fatalf("unexpected failure: %v", err)
+	}
+	if res.CorrelationMode != "recorded-id" {
+		t.Errorf("mode=%q want recorded-id: the wrapper-only probe answer is not a header hit", res.CorrelationMode)
+	}
+}
+
 // A nonce-bearing companion of another type never stands in for the missing
 // tool_call row.
 func TestCheckActivityRequestIDs_CompanionOnly_Fails(t *testing.T) {

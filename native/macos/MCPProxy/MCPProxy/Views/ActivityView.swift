@@ -234,24 +234,14 @@ struct ActivityView: View {
             return
         }
         guard let client = apiClient else { return }
-        // Newer REST code_execution runs that sent this id as their
-        // X-Request-Id share the filter, so page past them (bounded).
-        let pageSize = 100
         let encoded = requestId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? requestId
-        var offset = 0
-        for _ in 0..<20 {
-            guard let data = try? await client.fetchRaw(path: "/api/v1/activity?request_id=\(encoded)&type=internal_tool_call&tool=code_execution&limit=\(pageSize)&offset=\(offset)"),
-                  let page = (try? JSONDecoder().decode(APIResponse<ActivityListResponse>.self, from: data))?.data
-            else { return }
-            if stale() { return }
-            if let parent = page.activities.first(where: isParent) {
-                activities.insert(parent, at: 0)
-                selectedActivityID = parent.id
-                return
-            }
-            offset += page.activities.count
-            if page.activities.count < pageSize || offset >= page.total { return }
-        }
+        let found = await ActivityParentLookup.pageForParent(of: requestId, fetchPage: { offset, limit in
+            guard let data = try? await client.fetchRaw(path: "/api/v1/activity?request_id=\(encoded)&type=internal_tool_call&tool=code_execution&limit=\(limit)&offset=\(offset)") else { return nil }
+            return (try? JSONDecoder().decode(APIResponse<ActivityListResponse>.self, from: data))?.data
+        }, stale: stale)
+        guard let parent = found, !stale() else { return }
+        activities = ActivityParentLookup.pinned(parent, into: activities)
+        selectedActivityID = parent.id
     }
 
     // MARK: - Column widths
@@ -1961,5 +1951,33 @@ struct ActivityDetailView: View {
 enum ActivityParentLookup {
     static func isParent(_ entry: ActivityEntry, of requestId: String) -> Bool {
         entry.requestId == requestId && entry.type == "internal_tool_call" && entry.toolName == "code_execution"
+    }
+
+    /// Pages the request_id lookup for the parent run: newer REST
+    /// code_execution runs that sent this id as their X-Request-Id share the
+    /// filter, so it pages past them (bounded). Returns nil when a page fails,
+    /// the bound is reached, or `stale()` turns true after any page (another
+    /// row was selected, the same child was selected again, the panel closed).
+    @MainActor
+    static func pageForParent(of requestId: String, pageSize: Int = 100, maxPages: Int = 20,
+                              fetchPage: (_ offset: Int, _ limit: Int) async -> ActivityListResponse?,
+                              stale: () -> Bool) async -> ActivityEntry? {
+        var offset = 0
+        for _ in 0..<maxPages {
+            guard let page = await fetchPage(offset, pageSize) else { return nil }
+            if stale() { return nil }
+            if let parent = page.activities.first(where: { isParent($0, of: requestId) }) {
+                return parent
+            }
+            offset += page.activities.count
+            if page.activities.count < pageSize || offset >= page.total { return nil }
+        }
+        return nil
+    }
+
+    /// Pins a parent found off-page to the top, unless a live refresh already
+    /// put that record in the list (two rows with one id break the table).
+    static func pinned(_ parent: ActivityEntry, into list: [ActivityEntry]) -> [ActivityEntry] {
+        list.contains(where: { $0.id == parent.id }) ? list : [parent] + list
     }
 }

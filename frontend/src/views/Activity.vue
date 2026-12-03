@@ -3496,6 +3496,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  // A parent lookup still paging must not toast or fetch on the next page.
+  parentLookupSeq++
   window.removeEventListener('mcpproxy:activity', handleActivityEvent as EventListener)
   window.removeEventListener('mcpproxy:activity-started', handleActivityEvent as EventListener)
   window.removeEventListener('mcpproxy:activity-completed', handleActivityCompleted as EventListener)

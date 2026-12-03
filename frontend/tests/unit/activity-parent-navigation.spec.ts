@@ -127,6 +127,8 @@ const state = vi.hoisted(() => ({
   colliderLoaded: false,
   metadataOnlyParent: false,
   metadataOnlyOffpage: false,
+  // The off-page parent has aged out: the lookup ends in "not found".
+  offpageMissing: false,
   // When set, the second page of the typed parent lookup waits on this.
   holdPageTwo: null as null | Promise<void>,
 }))
@@ -148,7 +150,9 @@ vi.mock('@/services/api', () => {
         // Newest first, as the server orders them: the colliders precede the parent.
         const colliders = state.withColliders ? [...(state.colliderLoaded ? [] : [OWN_ID_COLLIDER]), ...RUN_COLLIDERS] : []
         const offpage: Record<string, unknown> = state.metadataOnlyOffpage ? { ...OFFPAGE_PARENT, tool_name: undefined } : OFFPAGE_PARENT
-        const stored = state.withOrphan ? [HEADER_COLLIDER, ...colliders, ...listed, offpage] : listed
+        const stored = state.withOrphan
+          ? [HEADER_COLLIDER, ...colliders, ...listed, ...(state.offpageMissing ? [] : [offpage])]
+          : listed
         let activities = listed
         if (params?.parent_id) {
           activities = stored.filter(a => a.parent_id === params.parent_id)
@@ -219,6 +223,7 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     state.metadataOnlyParent = false
     state.metadataOnlyOffpage = false
     state.holdPageTwo = null
+    state.offpageMissing = false
   })
 
   it('badges sub-call rows and the code_execution parent row', async () => {
@@ -469,5 +474,30 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
 
     // The child stays selected; the parent (act-offpage-parent) never replaces it.
     expect(wrapper.find('.drawer-side').text()).not.toContain('act-offpage-parent')
+  })
+
+  it('drops a pending parent lookup when the page is left', async () => {
+    state.withOrphan = true
+    state.withColliders = true
+    state.offpageMissing = true
+    let release!: () => void
+    state.holdPageTwo = new Promise<void>(resolve => { release = resolve })
+    const { wrapper, api } = await mountActivity()
+    const { useSystemStore } = await import('@/stores/system')
+    const system = useSystemStore()
+
+    await rows(wrapper).find(r => r.text().includes('get_issue'))!.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="activity-view-parent"]').trigger('click')
+    await flushPromises()
+
+    // The user follows a link off the Activity page while page two is pending.
+    wrapper.unmount()
+    const callsAtUnmount = api.getActivities.mock.calls.length
+    release()
+    await flushPromises()
+
+    expect(api.getActivities.mock.calls.length).toBe(callsAtUnmount)
+    expect(system.toasts.map(t => t.title)).not.toContain('Parent call not found')
   })
 })
