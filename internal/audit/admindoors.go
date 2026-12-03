@@ -319,6 +319,7 @@ var AdminDoors = []AdminDoor{
 	{Door: "CLI mcpproxy upstream tools enable-all", Status: DoorPending, Slice: "PR-2", Actions: []string{"tool.enable"}, Reason: "tool decisions"},
 	{Door: "CLI mcpproxy upstream tools enable-all", Branch: "reindex fallback", Status: DoorPending, Slice: "PR-2", Actions: []string{"tool.approve", "tool.hold", "server.baseline_set"}, Reason: "the post-write reindex can fall back to a live RefreshServerTools whose fresh listing holds a changed, previously approved tool or approves a newly listed sibling (rule 1a)"},
 	{Door: "CLI mcpproxy upstream tools enable-all", Branch: "triggered refresh", Status: DoorPending, Slice: "PR-2", Actions: []string{"prompt.approve", "prompt.hold"}, Reason: "the tool decision emits servers.changed, whose listener runs RefreshPrompts (rule 1a)"},
+	{Door: "CLI mcpproxy stdio", Status: DoorExempt, Reason: "relay only: forwards MCP messages to the running core, whose own doors audit their effects; commits nothing itself"},
 	{Door: "CLI mcpproxy version", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "MCP call_tool_destructive", Status: DoorExempt, Reason: "execution door: authz/tool_call"},
 	{Door: "MCP call_tool_read", Status: DoorExempt, Reason: "execution door: authz/tool_call"},

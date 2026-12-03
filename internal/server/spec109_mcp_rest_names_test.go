@@ -64,7 +64,9 @@ func TestSpec109MCPRESTNames_ReviewTools(t *testing.T) {
 	review, err := rt.GetServerReview(context.Background(), "github")
 	require.NoError(t, err)
 	require.Len(t, review.Tools, 1)
-	canonical, err := json.Marshal(review.Tools[0])
+	// Spec 137 FR-013a/FR-013c: MCP callers get the scoped projection of the
+	// review, which is also what a scoped REST caller receives.
+	canonical, err := json.Marshal(review.ForScopedCaller().Tools[0])
 	require.NoError(t, err)
 	var restKeys map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(canonical, &restKeys))

@@ -603,6 +603,8 @@ func (s *ActivityService) handleEvent(evt Event) {
 		s.handleToolQuarantineChange(evt)
 	case EventTypeActivitySkillQuarantineChange:
 		s.handleSkillQuarantineChange(evt)
+	case EventTypeActivityToolTitleChange:
+		s.handleToolTitleChange(evt)
 	case EventTypeActivitySkillAccess:
 		s.handleSkillAccess(evt)
 	// Spec 077 US4: one settled activity record per server per scan replaces the
@@ -1581,6 +1583,39 @@ func (s *ActivityService) handleToolQuarantineChange(evt Event) {
 			zap.String("server_name", serverName),
 			zap.String("tool_name", toolName),
 			zap.String("action", action))
+	}
+}
+
+// handleToolTitleChange persists a tool title decision (Spec 137 FR-010a):
+// tool_title_approved or tool_title_withheld, administrator-only.
+func (s *ActivityService) handleToolTitleChange(evt Event) {
+	serverName := getStringPayload(evt.Payload, "server_name")
+	toolName := getStringPayload(evt.Payload, "tool_name")
+	activityType := storage.ActivityType(getStringPayload(evt.Payload, "activity_type"))
+	if activityType != storage.ActivityTypeToolTitleApproved && activityType != storage.ActivityTypeToolTitleWithheld {
+		return
+	}
+	metadata, _ := evt.Payload["metadata"].(map[string]any)
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	status := "withheld"
+	if activityType == storage.ActivityTypeToolTitleApproved {
+		status = "approved"
+	}
+	record := &storage.ActivityRecord{
+		Type:       activityType,
+		ServerName: serverName,
+		ToolName:   toolName,
+		Status:     status,
+		Metadata:   metadata,
+		Timestamp:  evt.Timestamp,
+	}
+	if err := s.storage.SaveActivity(record); err != nil {
+		s.logger.Error("Failed to save tool title activity",
+			zap.Error(err),
+			zap.String("server_name", serverName),
+			zap.String("tool_name", toolName))
 	}
 }
 

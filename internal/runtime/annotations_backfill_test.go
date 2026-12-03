@@ -73,7 +73,7 @@ func TestApplyDifferentialToolUpdate_BackfillsAnnotationsForUnchangedTool(t *tes
 	require.NoError(t, err)
 	require.Len(t, after, 1)
 	require.NotNil(t, after[0].Annotations, "annotations must be backfilled into the index for an otherwise-unchanged tool")
-	assert.Equal(t, "Read a file", after[0].Annotations.Title)
+	assert.Empty(t, after[0].Annotations.Title, "Spec 137 FR-015a: the index never stores or returns a title")
 	require.NotNil(t, after[0].Annotations.ReadOnlyHint)
 	assert.True(t, *after[0].Annotations.ReadOnlyHint)
 	// The Hash itself must stay untouched by this — annotations backfill is
