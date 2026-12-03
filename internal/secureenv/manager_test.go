@@ -45,6 +45,11 @@ func TestDefaultEnvConfig(t *testing.T) {
 		assert.Contains(t, allowedVars, "XDG_RUNTIME_DIR")
 	}
 
+	// A mise shim needs these to find the user's installs on every OS
+	for _, v := range []string{"MISE_DATA_DIR", "MISE_CONFIG_DIR", "MISE_CACHE_DIR", "MISE_STATE_DIR"} {
+		assert.Contains(t, allowedVars, v)
+	}
+
 	// Locale variables
 	assert.Contains(t, allowedVars, "LC_ALL")
 	assert.Contains(t, allowedVars, "LC_CTYPE")

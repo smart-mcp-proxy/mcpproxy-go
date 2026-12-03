@@ -1542,6 +1542,7 @@ See [Docker Recovery Documentation](docker-recovery-phase3.md) for complete deta
 - Windows-specific: `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMFILES`, `SYSTEMROOT`, `COMSPEC`, `PATHEXT`
 - Unix/XDG: `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR`
 - Locale: all `LC_*` variables (e.g., `LC_ALL`, `LC_CTYPE`, …)
+- Tool homes: `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`, `NVM_DIR`, `ASDF_DIR`, `PYENV_ROOT`, `VOLTA_HOME`, `HOMEBREW_PREFIX`, `COLIMA_HOME`, `MISE_DATA_DIR`, `MISE_CONFIG_DIR`, `MISE_CACHE_DIR`, `MISE_STATE_DIR`
 - Custom additions: `custom_vars` merged on top
 
 > **Proxy variables are never inherited by default.** `HTTP_PROXY`, `HTTPS_PROXY`,
