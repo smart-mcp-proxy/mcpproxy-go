@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -152,7 +154,7 @@ func runStdioRoot(t *testing.T, args ...string) (code int, sinkOut, rootErr stri
 	old := stdioSinkOut
 	stdioSinkOut = buf
 	t.Cleanup(func() { stdioSinkOut = old })
-	root := newRootCmd()
+	root := newStdioTestRoot(t)
 	root.SetArgs(args)
 	var stderr bytes.Buffer
 	code = executeRoot(root, &stderr)
@@ -215,7 +217,7 @@ func TestStdioWaitExhaustedThroughRoot(t *testing.T) {
 }
 
 func TestStdioCommand_HelpListsFlags(t *testing.T) {
-	root := newRootCmd()
+	root := newStdioTestRoot(t)
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetArgs([]string{"stdio", "--help"})
@@ -311,7 +313,7 @@ func TestStdioInvalidLogLevelRefused(t *testing.T) {
 func TestRootHelpWithStdioFlagValueKeepsListing(t *testing.T) {
 	oldConfig := configFile // the flag writes a package global
 	t.Cleanup(func() { configFile = oldConfig })
-	root := newRootCmd()
+	root := newStdioTestRoot(t)
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetArgs([]string{"--config", "stdio", "--help"})
@@ -408,7 +410,7 @@ func TestStdioRejectionNeverPrintsShortCredential(t *testing.T) {
 }
 
 func TestStdioSelectedIgnoresFlagValue(t *testing.T) {
-	root := newRootCmd()
+	root := newStdioTestRoot(t)
 	assert.False(t, stdioSelected(root, []string{"--config", "stdio", "--unknown"}))
 	assert.True(t, stdioSelected(root, []string{"stdio", "--key", "x"}))
 	assert.True(t, stdioSelected(root, []string{"--bogus", "stdio"}), "an unknown flag is taken to have no value")
@@ -442,7 +444,7 @@ func TestUnknownRootFlagBeforeStdioWithholdsIt(t *testing.T) {
 func TestDoubleDashAsFlagValueKeepsStdioHandling(t *testing.T) {
 	oldConfig, oldDataDir := configFile, dataDir
 	t.Cleanup(func() { configFile, dataDir = oldConfig, oldDataDir })
-	root := newRootCmd()
+	root := newStdioTestRoot(t)
 	assert.True(t, stdioSelected(root, []string{"--config", "--", "--review-secret-7f91", "stdio", "--key", "review-secret-7f91"}))
 	assert.False(t, stdioSelected(root, []string{"upstream", "--", "stdio"}), "a real terminator still ends the flags")
 
@@ -472,7 +474,7 @@ func TestStdioRootErrorCobraWritesNothing(t *testing.T) {
 		rootArgsFn = func() []string { return args }
 		buf := &syncBuffer{}
 		stdioSinkOut = buf
-		root := newRootCmd()
+		root := newStdioTestRoot(t)
 		root.SetArgs(args)
 		var cobraOut, stderr bytes.Buffer
 		root.SetOut(&cobraOut)
@@ -586,7 +588,7 @@ func TestStdioSinkNewlineOnlyCredential(t *testing.T) {
 // Cobra takes "--key" as the unknown flag's value and then reports the
 // credential as an unknown command: the stdio handling must still engage.
 func TestUnknownFlagSwallowsKeyFlagWithholdsCredential(t *testing.T) {
-	root := newRootCmd()
+	root := newStdioTestRoot(t)
 	assert.True(t, stdioSelected(root, []string{"--typo", "--key", "synthetic-secret", "stdio"}))
 	old := stdioRawArgs
 	t.Cleanup(func() { stdioRawArgs = old })
@@ -658,4 +660,28 @@ func TestStdioSinkFinalLineKeepsTail(t *testing.T) {
 	s.Close(time.Second)
 	assert.Contains(t, buf.String(), "pass --config")
 	assert.Contains(t, buf.String(), "Error: the data dir /")
+}
+
+// newStdioTestRoot builds the real root command for a test. newRootCmd
+// attaches the package's global subcommands (activityCmd, …) to the new root,
+// and cobra always executes from the root with the root's own args: left
+// attached, a later test running such a subcommand would replay this test's
+// stdio args. The root's persistent flags write package globals
+// (globalOutputFormat, logToFile, …) that later tests read. Cleanup detaches
+// the subcommands and puts every root flag back to its default.
+func newStdioTestRoot(t *testing.T) *cobra.Command {
+	t.Helper()
+	root := newRootCmd()
+	t.Cleanup(func() {
+		root.PersistentFlags().VisitAll(func(fl *pflag.Flag) {
+			if sv, ok := fl.Value.(pflag.SliceValue); ok {
+				_ = sv.Replace(nil)
+			} else {
+				_ = fl.Value.Set(fl.DefValue)
+			}
+			fl.Changed = false
+		})
+		root.RemoveCommand(root.Commands()...)
+	})
+	return root
 }
