@@ -5,12 +5,14 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,10 +67,13 @@ func (s *Supervisor) start(ctx context.Context, svc config.ServiceConfig, out *r
 	envCfg.CustomVars = custom
 
 	p := &process{env: secureenv.NewManager(envCfg).BuildSecureEnvironment()}
-	args := svc.Args
-	if isDockerRun(svc.Command, svc.Args) && s.opts.DataDir != "" {
-		p.docker = svc.Command
-		if filepath.Base(svc.Command) == "docker" {
+	command, args := svc.Command, svc.Args
+	if svc.Image != "" {
+		command, args = "docker", imageRunArgs(svc)
+	}
+	if isDockerRun(command, args) && s.opts.DataDir != "" {
+		p.docker = command
+		if filepath.Base(command) == "docker" {
 			// mcpproxy's own PATH may lack docker (a GUI launch on macOS).
 			if path, err := shellwrap.ResolveDockerPath(s.log); err == nil {
 				p.docker = path
@@ -87,12 +92,21 @@ func (s *Supervisor) start(ctx context.Context, svc config.ServiceConfig, out *r
 		// A container left by an earlier run (mcpproxy was killed) would
 		// hold the name and ports: remove it before starting a new one.
 		removeContainer(ctx, p, s.log)
-		args = append([]string{"run", "--cidfile", p.cidFile}, svc.Args[1:]...)
+		args = append([]string{"run", "--cidfile", p.cidFile}, args[1:]...)
 	}
 
-	shell, shellArgs := shellwrap.WrapWithUserShell(s.log, svc.Command, args)
-	cmd := exec.Command(shell, shellArgs...)
-	shellwrap.UseVerbatimCmdLine(cmd)
+	var cmd *exec.Cmd
+	if svc.Image != "" {
+		if p.cidFile == "" {
+			return nil, errors.New("a container service needs mcpproxy's data directory")
+		}
+		// docker itself, not through a shell: nothing to quote in a health command.
+		cmd = exec.Command(p.docker, args...)
+	} else {
+		shell, shellArgs := shellwrap.WrapWithUserShell(s.log, command, args)
+		cmd = exec.Command(shell, shellArgs...)
+		shellwrap.UseVerbatimCmdLine(cmd)
+	}
 	cmd.Env = p.env
 	cmd.Dir = svc.WorkingDir
 
@@ -102,6 +116,32 @@ func (s *Supervisor) start(ctx context.Context, svc config.ServiceConfig, out *r
 	}
 	p.handle = h
 	return p, nil
+}
+
+// imageRunArgs is the docker command line of an image service. Env values stay
+// out of it: `-e KEY` takes them from docker's own environment.
+func imageRunArgs(svc config.ServiceConfig) []string {
+	args := []string{
+		"run", "--rm", "--label", "com.mcpproxy.service=" + svc.Name,
+		// Check every second while starting, whatever interval the image's own
+		// health check has (Docker 25+). Without a health check it does nothing.
+		"--health-start-period", "10m", "--health-start-interval", "1s",
+	}
+	if svc.HealthCmd != "" {
+		args = append(args, "--health-cmd", svc.HealthCmd)
+	}
+	for _, spec := range svc.Ports {
+		if port, err := config.ParseServicePort(spec); err == nil {
+			args = append(args, "-p", port.PublishArg())
+		}
+	}
+	for _, v := range svc.Volumes {
+		args = append(args, "-v", v)
+	}
+	for _, k := range slices.Sorted(maps.Keys(svc.Env)) {
+		args = append(args, "-e", k)
+	}
+	return append(append(args, svc.Image), svc.Args...)
 }
 
 // isDockerRun reports whether command and args are `docker run ...` or
@@ -163,20 +203,69 @@ var probeClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// waitReady returns true once readyURL answers (immediately when it is
-// empty), false when ctx ends or the process exits first.
-func waitReady(ctx context.Context, readyURL string, exited <-chan struct{}) bool {
-	if readyURL == "" {
-		return true
+// readyCheck tells when svc is ready: its ready_url answers; or, for an image,
+// the container is running and healthy, or, when it has no health check, its
+// first published tcp port holds a connection. Nil: ready once started.
+func readyCheck(svc config.ServiceConfig, p *process) func(context.Context) bool {
+	if svc.ReadyURL != "" {
+		u, err := url.Parse(svc.ReadyURL)
+		return func(ctx context.Context) bool { return err == nil && probe(ctx, u) }
 	}
-	u, err := url.Parse(readyURL)
+	if svc.Image == "" {
+		return nil
+	}
+	addr := ""
+	for _, spec := range svc.Ports {
+		if port, err := config.ParseServicePort(spec); err == nil && port.Proto == "tcp" {
+			addr = net.JoinHostPort(reachableIP(port.HostIP), strconv.Itoa(port.HostPort))
+			break
+		}
+	}
+	return func(ctx context.Context) bool { return containerReady(ctx, p, addr) }
+}
+
+// reachableIP is where to reach a port published on ip: a wildcard address
+// is reached on loopback.
+func reachableIP(ip string) string {
+	switch ip {
+	case "0.0.0.0":
+		return "127.0.0.1"
+	case "::":
+		return "::1"
+	}
+	return ip
+}
+
+func containerReady(ctx context.Context, p *process, addr string) bool {
+	cid := readCID(p.cidFile)
+	if cid == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := dockerCmd(ctx, p, "inspect", "--format", "{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}", cid).Output()
 	if err != nil {
 		return false
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "true healthy":
+		return true
+	case "true": // no health check
+		return addr == "" || probeTCP(ctx, addr)
+	}
+	return false
+}
+
+// waitReady returns true once check passes (immediately when it is nil),
+// false when ctx ends or the process exits first.
+func waitReady(ctx context.Context, check func(context.Context) bool, exited <-chan struct{}) bool {
+	if check == nil {
+		return true
 	}
 	t := time.NewTicker(probeInterval)
 	defer t.Stop()
 	for {
-		if probe(ctx, u) {
+		if check(ctx) {
 			return true
 		}
 		select {

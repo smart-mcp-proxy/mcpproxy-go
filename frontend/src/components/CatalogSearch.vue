@@ -412,10 +412,10 @@ const CatalogResultCard = defineComponent({
                 'p',
                 {
                   class: 'text-xs text-base-content/60 mt-1 truncate',
-                  title: [svc.command, ...(svc.args ?? [])].join(' '),
+                  title: [svc.command || svc.image, ...(svc.args ?? [])].join(' '),
                   'data-test': `catalog-result-service-${svc.name}`,
                 },
-                `Also adds and runs the service ${svc.name} (${svc.command})`
+                `Also adds and runs the service ${svc.name} (${svc.command || svc.image})`
               )
             ),
             h('div', { class: 'card-actions justify-end mt-2' }, [

@@ -25,6 +25,7 @@ type ServicesAPI interface {
 	Delete(ctx context.Context, a runtime.Actor, name string) error
 	Restart(name string) error
 	Logs(name string, n int) ([]string, error)
+	InspectImage(ctx context.Context, image string) (*services.ImageInfo, error)
 }
 
 var _ ServicesAPI = (*runtime.ServicesService)(nil)
@@ -39,6 +40,7 @@ func (s *Server) registerServiceRoutes(r chi.Router) {
 		r.Use(s.requireAdminReadMiddleware("services are administrator-only"))
 		r.Get("/", s.handleListServices)
 		r.Post("/", s.requireServerOp(auth.ServerOpConfigWrite, s.handleCreateService))
+		r.Post("/inspect-image", s.requireServerOp(auth.ServerOpConfigWrite, s.handleInspectServiceImage))
 		r.Get("/{name}", s.handleGetService)
 		r.Put("/{name}", s.requireServerOp(auth.ServerOpConfigWrite, s.handleUpdateService))
 		r.Delete("/{name}", s.requireServerOp(auth.ServerOpConfigWrite, s.handleDeleteService))
@@ -285,7 +287,7 @@ func (s *Server) handleDeleteService(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} contracts.SuccessResponse "Restarting"
 // @Failure 403 {object} contracts.ErrorResponse "Administrator credentials required"
 // @Failure 404 {object} contracts.ErrorResponse "Service not found"
-// @Failure 409 {object} contracts.ErrorResponse "The service is not started (disabled, or no server needs it)"
+// @Failure 409 {object} contracts.ErrorResponse "The service is not started (disabled, no server needs it, or it waits for another service)"
 // @Router /api/v1/services/{name}/restart [post]
 func (s *Server) handleRestartService(w http.ResponseWriter, r *http.Request) {
 	api := s.servicesAPI(w, r)
@@ -298,6 +300,47 @@ func (s *Server) handleRestartService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeSuccess(w, map[string]string{"restarting": name})
+}
+
+// InspectImageRequest is the POST /services/inspect-image body.
+type InspectImageRequest struct {
+	Image string `json:"image"`
+}
+
+// handleInspectServiceImage godoc
+// @Summary Read a container image for a service
+// @Description Reads the ports an image exposes and its health check, without pulling it: from the local image, or else from its registry (which does not tell the health check). Runs docker. Administrator-only.
+// @Tags services
+// @Accept json
+// @Produce json
+// @Param body body InspectImageRequest true "The image"
+// @Security ApiKeyAuth
+// @Security ApiKeyQuery
+// @Success 200 {object} contracts.APIResponse{data=services.ImageInfo} "What the image declares"
+// @Failure 400 {object} contracts.ErrorResponse "Not an image reference"
+// @Failure 403 {object} contracts.ErrorResponse "Administrator credentials required"
+// @Failure 422 {object} contracts.ErrorResponse "Docker could not read the image"
+// @Router /api/v1/services/inspect-image [post]
+func (s *Server) handleInspectServiceImage(w http.ResponseWriter, r *http.Request) {
+	api := s.servicesAPI(w, r)
+	if api == nil {
+		return
+	}
+	var req InspectImageRequest
+	if err := decodeProfileBody(r, &req); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, "invalid request body: "+err.Error())
+		return
+	}
+	if err := config.ValidateImageRef(req.Image); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	info, err := api.InspectImage(r.Context(), req.Image)
+	if err != nil {
+		s.writeError(w, r, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	s.writeSuccess(w, info)
 }
 
 // handleServiceLogs godoc

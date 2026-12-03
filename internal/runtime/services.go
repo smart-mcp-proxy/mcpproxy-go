@@ -284,6 +284,12 @@ func (s *ServicesService) Delete(ctx context.Context, a Actor, name string) erro
 }
 
 // Restart stops and starts a running service now.
+// InspectImage reads an image's exposed ports and health check for a service
+// form, without pulling it.
+func (s *ServicesService) InspectImage(ctx context.Context, image string) (*services.ImageInfo, error) {
+	return services.InspectImage(ctx, s.rt.logger, image)
+}
+
 func (s *ServicesService) Restart(name string) error {
 	if s.rt.services == nil {
 		return &ServiceNotFoundError{Name: name}

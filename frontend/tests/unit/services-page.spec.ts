@@ -14,6 +14,7 @@ vi.mock('@/services/api', () => ({
     deleteService: vi.fn(),
     restartService: vi.fn(),
     getServiceLogs: vi.fn(),
+    inspectServiceImage: vi.fn(),
   },
 }))
 
@@ -58,7 +59,7 @@ describe('Services page', () => {
   it('offers an example when there is no service yet', async () => {
     vi.mocked(api.getServices).mockResolvedValue([])
     const w = await mountPage()
-    expect(w.get('[data-test="services-empty"]').text()).toContain('searxng')
+    expect(w.get('[data-test="services-empty"]').text()).toContain('docker.io/qdrant/qdrant')
     w.unmount()
   })
 
@@ -66,6 +67,7 @@ describe('Services page', () => {
     vi.mocked(api.getServices).mockResolvedValue([])
     const w = await mountPage()
     await w.get('[data-test="services-add"]').trigger('click')
+    await w.get('[data-test="service-form-kind-command"]').setValue(true)
     await w.get('[data-test="service-form-name"]').setValue('pf')
     await w.get('[data-test="service-form-command"]').setValue('kubectl')
     await w.get('[data-test="service-form-args"]').setValue('port-forward\r\nsvc/db\n\n5432:5432\n')
@@ -98,6 +100,7 @@ describe('Services page', () => {
     expect(vi.mocked(api.updateService).mock.calls[0][1]).toMatchObject({ enabled: false, always_on: true })
 
     await w.get('[data-test="services-add"]').trigger('click')
+    await w.get('[data-test="service-form-kind-command"]').setValue(true)
     await w.get('[data-test="service-form-name"]').setValue('tunnel')
     await w.get('[data-test="service-form-command"]').setValue('ssh')
     await w.get('[data-test="service-form-always-on"]').setValue(true)
@@ -117,6 +120,7 @@ describe('Services page', () => {
   it('refuses an environment line without "="', async () => {
     const w = await mountPage()
     await w.get('[data-test="services-add"]').trigger('click')
+    await w.get('[data-test="service-form-kind-command"]').setValue(true)
     await w.get('[data-test="service-form-name"]').setValue('x')
     await w.get('[data-test="service-form-command"]').setValue('x')
     await w.get('[data-test="service-form-env"]').setValue('NOPE')
@@ -155,6 +159,59 @@ describe('Services page', () => {
     await w.get('[data-test="service-db"]').get('[data-test="service-delete"]').trigger('click')
     expect(w.get('[data-test="service-delete-needed-by"]').text()).toContain('api starts after it')
     expect(w.get('[data-test="service-delete-confirm"]').attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  it('adds a container image service, with its ports read from the image', async () => {
+    vi.mocked(api.getServices).mockResolvedValue([])
+    vi.mocked(api.inspectServiceImage).mockReset().mockResolvedValue({ ports: ['6333/tcp', '6334/tcp'], health_check_known: true })
+    const w = await mountPage()
+    await w.get('[data-test="services-add"]').trigger('click')
+    // A new service starts on the container form.
+    expect((w.get('[data-test="service-form-kind-image"]').element as HTMLInputElement).checked).toBe(true)
+    expect(w.find('[data-test="service-form-command"]').exists()).toBe(false)
+    await w.get('[data-test="service-form-name"]').setValue('qdrant')
+    await w.get('[data-test="service-form-image"]').setValue('docker.io/qdrant/qdrant')
+    await w.get('[data-test="service-form-inspect"]').trigger('click')
+    await flushPromises()
+    expect(api.inspectServiceImage).toHaveBeenCalledWith('docker.io/qdrant/qdrant')
+    expect((w.get('[data-test="service-form-ports"]').element as HTMLTextAreaElement).value).toBe('6333\n6334')
+    expect(w.get('[data-test="service-form-image-note"]').text()).toContain('no health check')
+    await w.get('[data-test="service-form-volumes"]').setValue('qdrant-data:/qdrant/storage')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const cfg = vi.mocked(api.createService).mock.calls[0][0]
+    expect(cfg).toMatchObject({ name: 'qdrant', image: 'docker.io/qdrant/qdrant', ports: ['6333', '6334'], volumes: ['qdrant-data:/qdrant/storage'] })
+    expect(cfg.command).toBeUndefined()
+    w.unmount()
+  })
+
+  it('shows an image service and keeps its image fields on a toggle', async () => {
+    const qdrant: ServiceView = {
+      name: 'qdrant', image: 'docker.io/qdrant/qdrant', ports: ['6333'], volumes: ['q:/qdrant/storage'], health_cmd: 'true',
+      used_by: ['memory'], enabled: true, status: { name: 'qdrant', state: 'starting', restarts: 0 },
+    }
+    vi.mocked(api.getServices).mockResolvedValue([qdrant])
+    vi.mocked(api.updateService).mockReset().mockResolvedValue(qdrant)
+    const w = await mountPage()
+    const card = w.get('[data-test="service-qdrant"]')
+    expect(card.get('[data-test="service-command"]').text()).toBe('docker.io/qdrant/qdrant')
+    expect(card.get('[data-test="service-ports"]').text()).toBe('6333')
+    expect(card.get('[data-test="service-ready-when"]').text()).toBe('true succeeds in the container')
+    expect(card.get('[data-test="service-state-detail"]').text()).toContain('Waiting for the container to be ready')
+    await card.get('[data-test="service-enabled"]').setValue(false)
+    await flushPromises()
+    expect(vi.mocked(api.updateService).mock.calls[0][1]).toMatchObject({ enabled: false, image: 'docker.io/qdrant/qdrant', ports: ['6333'], volumes: ['q:/qdrant/storage'], health_cmd: 'true' })
+
+    // Switched to a command, it sends its own args and none of the image fields.
+    await card.get('[data-test="service-edit"]').trigger('click')
+    await w.get('[data-test="service-form-kind-command"]').setValue(true)
+    await w.get('[data-test="service-form-command"]').setValue('qdrant')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const cfg = vi.mocked(api.updateService).mock.calls[1][1]
+    expect(cfg).toMatchObject({ command: 'qdrant', args: [] })
+    expect(cfg.image ?? cfg.ports ?? cfg.volumes ?? cfg.health_cmd).toBeUndefined()
     w.unmount()
   })
 })

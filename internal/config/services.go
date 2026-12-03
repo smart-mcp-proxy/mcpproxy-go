@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -20,10 +21,23 @@ import (
 // on it, or always while enabled when AlwaysOn is set.
 type ServiceConfig struct {
 	Name       string            `json:"name" mapstructure:"name"`                         // Unique service name
-	Command    string            `json:"command" mapstructure:"command"`                   // Program to run; it must stay in the foreground
-	Args       []string          `json:"args,omitempty" mapstructure:"args"`               // Arguments for command
-	Env        map[string]string `json:"env,omitempty" mapstructure:"env"`                 // Extra environment; values may be ${env:NAME} or ${keyring:NAME} references
+	Command    string            `json:"command,omitempty" mapstructure:"command"`         // Program to run; it must stay in the foreground. Set this or Image
+	Args       []string          `json:"args,omitempty" mapstructure:"args"`               // Arguments for command; with Image, the container's command
+	Env        map[string]string `json:"env,omitempty" mapstructure:"env"`                 // Extra environment (with Image: the container's); values may be ${env:NAME} or ${keyring:NAME} references
 	WorkingDir string            `json:"working_dir,omitempty" mapstructure:"working_dir"` // Working directory for command
+	// Image runs this container image with docker instead of Command. The
+	// container is removed when it stops.
+	Image string `json:"image,omitempty" mapstructure:"image"`
+	// Ports publishes container ports: "8080", "8888:8080" (host:container) or
+	// "0.0.0.0:8888:8080", with an optional "/udp". Without an address a port
+	// is published on 127.0.0.1 only.
+	Ports []string `json:"ports,omitempty" mapstructure:"ports"`
+	// Volumes mounts volumes into the container, as docker run -v takes them:
+	// "name:/path" or "/host/path:/path[:ro]".
+	Volumes []string `json:"volumes,omitempty" mapstructure:"volumes"`
+	// HealthCmd is a command run inside the container to tell it is ready, in
+	// place of a health check the image declares.
+	HealthCmd string `json:"health_cmd,omitempty" mapstructure:"health_cmd"`
 	// ReadyURL tells when the service is ready: an http(s):// URL is ready once
 	// it answers with a status below 500, a tcp://host:port once the port
 	// accepts a connection. Empty: ready as soon as the process started.
@@ -72,8 +86,32 @@ func (c *Config) ValidateServices() []ValidationError {
 			add(field("name"), "duplicate service name %q (names are compared ignoring case)", s.Name)
 		}
 		seen[strings.ToLower(s.Name)] = true
-		if s.Command == "" {
-			add(field("command"), "is required")
+		switch {
+		case s.Command == "" && s.Image == "":
+			add(field("command"), "is required (or set image to run a container)")
+		case s.Command != "" && s.Image != "":
+			add(field("image"), "set either command or image, not both")
+		case s.Image != "":
+			if err := ValidateImageRef(s.Image); err != nil {
+				add(field("image"), "%v", err)
+			}
+			if s.WorkingDir != "" {
+				add(field("working_dir"), "is for command; a container's working directory comes from its image")
+			}
+			for _, spec := range s.Ports {
+				if _, err := ParseServicePort(spec); err != nil {
+					add(field("ports"), "%q: %v", spec, err)
+				}
+			}
+			for _, v := range s.Volumes {
+				if strings.HasPrefix(v, "-") || !strings.Contains(v, ":") {
+					add(field("volumes"), "%q: must be source:/container/path", v)
+				}
+			}
+		default:
+			if len(s.Ports) > 0 || len(s.Volumes) > 0 || s.HealthCmd != "" {
+				add(field("image"), "ports, volumes and health_cmd need image")
+			}
 		}
 		if s.ReadyURL != "" {
 			if err := validateReadyURL(s.ReadyURL); err != nil {
@@ -160,4 +198,61 @@ func validateReadyURL(raw string) error {
 		return fmt.Errorf("must start with http://, https:// or tcp://")
 	}
 	return nil
+}
+
+// ValidateImageRef checks that image can only be read as an image reference
+// by docker run, never as an option.
+func ValidateImageRef(image string) error {
+	if image == "" || strings.HasPrefix(image, "-") || strings.ContainsAny(image, " \t\r\n") {
+		return fmt.Errorf("must be an image reference such as docker.io/qdrant/qdrant:latest")
+	}
+	return nil
+}
+
+// ServicePort is one parsed entry of a service's ports.
+type ServicePort struct {
+	HostIP        string // 127.0.0.1 unless the entry names an address
+	HostPort      int
+	ContainerPort int
+	Proto         string // tcp or udp
+}
+
+// PublishArg is the port in docker run -p form.
+func (p ServicePort) PublishArg() string {
+	ip := p.HostIP
+	if strings.Contains(ip, ":") {
+		ip = "[" + ip + "]"
+	}
+	return fmt.Sprintf("%s:%d:%d/%s", ip, p.HostPort, p.ContainerPort, p.Proto)
+}
+
+// ParseServicePort parses "8080", "8888:8080" or "ip:8888:8080", each with an
+// optional "/tcp" or "/udp".
+func ParseServicePort(spec string) (ServicePort, error) {
+	p := ServicePort{HostIP: "127.0.0.1", Proto: "tcp"}
+	rest, proto, found := strings.Cut(spec, "/")
+	if found {
+		if proto != "tcp" && proto != "udp" {
+			return p, fmt.Errorf("protocol must be tcp or udp")
+		}
+		p.Proto = proto
+	}
+	parts := strings.Split(rest, ":")
+	if n := len(parts); n > 2 {
+		p.HostIP = strings.Trim(strings.Join(parts[:n-2], ":"), "[]")
+		if net.ParseIP(p.HostIP) == nil {
+			return p, fmt.Errorf("%q is not an IP address", p.HostIP)
+		}
+		parts = parts[n-2:]
+	}
+	ports := make([]int, len(parts))
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 1 || n > 65535 {
+			return p, fmt.Errorf("must be port, host:container or address:host:container, with ports 1-65535")
+		}
+		ports[i] = n
+	}
+	p.HostPort, p.ContainerPort = ports[0], ports[len(ports)-1]
+	return p, nil
 }
