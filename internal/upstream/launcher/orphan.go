@@ -15,6 +15,9 @@ type OrphanRecord struct {
 	Owner      int    `json:"owner"`
 	OwnerStart uint64 `json:"owner_start"`
 	Boot       string `json:"boot,omitempty"`
+	// CIDFile is the --cidfile of a `docker run` child: its container
+	// outlives the child, so the reaper removes it too.
+	CIDFile string `json:"cidfile,omitempty"`
 }
 
 // RecordFor returns the record of the running child pid, launched by this

@@ -28,7 +28,7 @@ func TestLauncherRecord_ReapedOnlyAfterItsOwnerDies(t *testing.T) {
 	const name = "team/launched" // the record's file name is escaped
 	c := newRetireCoreClient(t, &config.ServerConfig{Name: name, Protocol: "http", URL: "http://127.0.0.1:1/mcp"}, nil)
 	h := spawnSleepHelper(t)
-	c.recordLauncherChild(h)
+	c.recordLauncherChild(h, "")
 	path := launcherPIDFile(name)
 	b, err := os.ReadFile(path)
 	require.NoError(t, err, "the child is recorded")
