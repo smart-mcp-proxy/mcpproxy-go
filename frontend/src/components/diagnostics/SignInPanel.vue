@@ -45,7 +45,7 @@
           :class="isReauth ? 'btn-error' : 'btn-warning'"
           :disabled="loading"
           data-test="oauth-signin-login-btn"
-          @click="$emit('login')"
+          @click="$emit('login', signInUrl)"
         >
           <span v-if="loading" class="loading loading-spinner loading-xs"></span>
           {{ buttonLabel }}
@@ -85,8 +85,10 @@ interface Props {
 
 const props = defineProps<Props>()
 
+// login carries the sign-in URL this panel shows, if any: the only URL a
+// Log in may confirm (the user saw it here).
 defineEmits<{
-  (e: 'login'): void
+  (e: 'login', signInUrl?: string): void
 }>()
 
 const DEFAULT_DOCS_URL = 'https://docs.mcpproxy.app/features/oauth-authentication'
