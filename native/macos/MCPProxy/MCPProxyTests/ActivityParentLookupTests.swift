@@ -110,10 +110,26 @@ final class ActivityParentLookupTests: XCTestCase {
         XCTAssertEqual(out.list.map(\.id), ["n1"])
         XCTAssertEqual(reads, ["parent"])
 
-        // The reload lists it itself: the listed copy stands, nothing pinned.
+        // The reload lists it itself: the listed copy stands (no duplicate,
+        // no read) and stays the pin.
         out = await ActivityParentLookup.refreshPinned(cached, selected: { "parent" }, in: newest + [fresh], fetch: fetch)
         XCTAssertEqual(out.list.map(\.id), ["n1", "parent"])
-        XCTAssertNil(out.pin)
+        XCTAssertEqual(out.pin?.requestId, "req-parent-fresh")
+        XCTAssertEqual(reads, ["parent"])
+    }
+
+    /// A reload that lists the parent and a later one that does not: the
+    /// parent stays pinned and its detail open throughout.
+    @MainActor
+    func testConsecutiveReloadsListingThenOmittingKeepThePin() async {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let n1 = entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")
+        let fetch: (String) async -> ActivityEntry? = { _ in parent }
+        let first = await ActivityParentLookup.refreshPinned(parent, selected: { "parent" }, in: [n1, parent], fetch: fetch)
+        XCTAssertNotNil(first.pin)
+        let second = await ActivityParentLookup.refreshPinned(first.pin, selected: { "parent" }, in: [n1], fetch: fetch)
+        XCTAssertEqual(second.list.map(\.id), ["parent", "n1"])
+        XCTAssertEqual(second.pin?.id, "parent")
     }
 
     @MainActor

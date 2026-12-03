@@ -95,7 +95,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 	// The activity log write is asynchronous; poll until every nonce lands.
 	// The polling requests share the deadline, so a slow paged scan cannot
 	// overrun it (a zero timeout means one pass, unbounded).
-	deadline := time.Now().Add(timeout)
+	deadline := invariantNow().Add(timeout)
 	pollCtx := ctx
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -173,8 +173,8 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					res.Missing = append(res.Missing, call.Nonce+" (call_tool_* row)")
 					continue
 				}
-				if wrapper.ID == "" {
-					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: call_tool_* row has no id", call.Nonce))
+				if wrapper.ID == "" || wrapper.ID == rec.ID {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: call_tool_* row has no record id of its own (%q)", call.Nonce, wrapper.ID))
 					continue
 				}
 				if wrapper.RequestID != rec.RequestID {
@@ -195,15 +195,15 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				if err != nil {
 					return nil, err
 				}
-				// Any row at all fails, as in the first probe; the call's own
-				// rows are named for the report.
+				// Any row at all fails the invariant outright, as in the first
+				// probe: a later empty answer cannot undo a recorded header.
+				// The call's own rows are named for the report.
 				if len(byHeader) > 0 {
 					what := "none of them the echo call's"
 					if findByNonce(byHeader, call.Nonce) != nil || findByRecordID(byHeader, rec.ID) != nil || findByRecordID(byHeader, wrapper.ID) != nil {
 						what = "the echo call's own row among them"
 					}
-					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP probe header %s: ?request_id= returned %d row(s) (%s); /mcp records no X-Request-Id", call.HeaderRequestID, len(byHeader), what))
-					continue
+					return res, fmt.Errorf("activity invariant failed: MCP probe header %s: ?request_id= returned %d row(s) (%s); /mcp must not record X-Request-Id", call.HeaderRequestID, len(byHeader), what)
 				}
 			}
 			if call.Via == "rest" {
@@ -259,10 +259,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		}
 		// A pass that finished after the deadline (or a cancellation) is not
 		// accepted, even when its last response arrived in time.
-		if pollCtx.Err() != nil {
-			if ctx.Err() != nil {
-				return res, ctx.Err()
-			}
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		if pollCtx.Err() != nil || (timeout > 0 && !invariantNow().Before(deadline)) {
 			return deadlineFailure("finishing a polling pass")
 		}
 		if len(res.Missing) == 0 && len(res.Unresolvable) == 0 {
@@ -297,6 +297,10 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		}
 	}
 }
+
+// invariantNow is the activity invariant's clock (a test seam for the
+// end-of-pass deadline check).
+var invariantNow = time.Now
 
 // includeCallTool also returns the call_tool_* wrapper rows the default list
 // hides (include_call_tool=true).

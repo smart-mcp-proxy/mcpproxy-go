@@ -2011,18 +2011,21 @@ enum ActivityParentLookup {
         list.contains(where: { $0.id == parent.id }) ? list : [parent] + list
     }
 
-    /// After a reload, re-pins a parent found off-page only while it is the
-    /// selected row (another selection, a dismissal or a filter change lets
-    /// it go) and the reload did not list it, using the copy `fetch` reads by
-    /// id now: a record the API no longer serves (or a failed read) is
-    /// dropped rather than shown from the cache.
+    /// After a reload, keeps a parent found off-page pinned only while it is
+    /// the selected row (another selection, a dismissal or a filter change
+    /// lets it go). A reload that lists it supplies the current copy; one
+    /// that does not re-pins the copy `fetch` reads by id now, and a record
+    /// the API no longer serves (or a failed read) is dropped rather than
+    /// shown from the cache.
     /// `selected` is read again after the read: a row chosen, or the panel
     /// closed, while it was pending lets the pin go.
     @MainActor
     static func refreshPinned(_ parent: ActivityEntry?, selected: () -> String?, in list: [ActivityEntry],
                               fetch: (String) async -> ActivityEntry?) async -> (list: [ActivityEntry], pin: ActivityEntry?) {
         guard let parent, parent.id == selected() else { return (list, nil) }
-        if list.contains(where: { $0.id == parent.id }) { return (list, nil) }
+        // Listed this time: that copy is current, and it stays the pin so a
+        // later reload that no longer lists it keeps the detail open.
+        if let listed = list.first(where: { $0.id == parent.id }) { return (list, listed) }
         guard let fresh = await fetch(parent.id), fresh.id == parent.id, selected() == parent.id else { return (list, nil) }
         return (pinned(fresh, into: list), fresh)
     }

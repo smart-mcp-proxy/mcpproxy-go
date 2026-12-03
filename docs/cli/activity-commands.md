@@ -811,8 +811,8 @@ tools. Each of those sub-calls that reaches authorization or dispatch is recorde
 best-effort, as its own `tool_call` activity (a `call_tool()` refused with
 `MAX_TOOL_CALLS_EXCEEDED` writes none, and a saturated event bus can drop one) with its own `request_id`, plus a `parent_id` pointing at the `request_id` of the
 `code_execution` record that spawned it. That link is what makes a sandboxed run
-auditable instead of a single opaque row. A sub-call refused at admission (a
-queue shed or a per-token rate limit) is written directly, not through the event
+auditable instead of a single opaque row. A sub-call shed at admission (`queue_full` or
+`queue_timeout` on a queue, or `rate_limited` by a per-token limit) is written directly, not through the event
 bus, so saturation cannot drop it, but it has no `parent_id`, so `--parent-id`
 does not list it. The walkthrough below starts from the parent
 row, which has no server, so it needs an administrator: a scoped token never
@@ -844,7 +844,8 @@ mcpproxy activity list --request-id <parent-id-from-step-4> \
 In table output, sub-calls are indented with `└` in the TOOL column, and
 `activity watch` marks them inline with `[child of <parent_id>]`. In JSON output
 the `parent_id` field is present on every linked child record (not on a sub-call
-refused at admission), so the linked part of the run can be reassembled:
+shed at admission with `queue_full`, `queue_timeout` or `rate_limited`; one
+whose queue closed while it waited is a linked `error` row), so the linked part of the run can be reassembled:
 
 ```bash
 # Linked sub-calls of one run as JSON, first page (up to 100 per page;

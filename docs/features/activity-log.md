@@ -176,17 +176,19 @@ directly) as a first-class `tool_call` record with its own `request_id` and a `p
 equal to the parent `code_execution` record's `request_id` (a sub-call shed
 at admission, `queue_full` or `queue_timeout` on a queue or `rate_limited` by a
 per-token limit, is recorded without `parent_id`, while a queue that closed
-under a waiting sub-call gives a linked `server_unavailable` `error` row; `source` is
+under a waiting sub-call gives a linked `error` row (`server_unavailable` is
+the limiter's internal reason there, not a stored `error_class`); `source` is
 `internal`; a sub-call the proxy refuses to send, or to retry after a first
 attempt reached the upstream, is recorded with status `blocked` when one of
 these checks refused it: an authorization, profile or policy denial before
 dispatch, a review that was not recorded (re-checked after the slot wait and
 again as the request goes out), a connection that changed under a call pinned
 to a connection generation (also while it waited for a slot), and a tool whose
-identity changed since the call read it, before the call's first send (pinned
-or not, whether a `tools/list` refresh or a restored upstream session changed
-it) or, after an expired session was restored, before a retry of a pinned
-call. Any refusal raised inside the send itself (the review-state re-check
+identity no longer matches the snapshot the call took after admission when the
+proxy verifies it just before the first send (pinned or not, whether a
+`tools/list` refresh or a restored upstream session changed it; a change
+published after that verification is not caught, and the call goes out) or,
+after an expired session was restored, before a retry of a pinned call. Any refusal raised inside the send itself (the review-state re-check
 made as the request goes out, or the identity and pinned-generation checks) is
 an `error` row instead when the server's connection instance was retired (the
 server replaced or removed) while that send was in flight; refusals from the

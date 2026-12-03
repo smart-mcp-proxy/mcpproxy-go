@@ -1236,6 +1236,7 @@ func TestCheckActivityRequestIDs_MCPWrapperIdentity_Fails(t *testing.T) {
 		"other attempt id": {ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-other", Arguments: map[string]any{"text": "nonce-M"}},
 		"empty attempt id": {ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", Arguments: map[string]any{"text": "nonce-M"}},
 		"no record id":     {Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
+		"call's record id": {ID: "1", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
@@ -1339,6 +1340,72 @@ func TestCheckActivityRequestIDs_MCPDiscoveryRowCarriesProbeHeader_Fails(t *test
 			}
 			requireNotWrapperMiss(t, res)
 		})
+	}
+}
+
+// One repeated probe that returned a row fails the invariant for good: a later
+// pass whose probe comes back empty does not undo it.
+func TestCheckActivityRequestIDs_MCPRepeatedProbeHitIsFinal_Fails(t *testing.T) {
+	call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+	wrapper := activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+	discovery := activityRecord{ID: "d", Type: "internal_tool_call", ToolName: "retrieve_tools", RequestID: "core-id-d", TransportRequestID: "hdr-mcp"}
+	var mu sync.Mutex
+	probes := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("request_id") {
+		case "hdr-mcp":
+			mu.Lock()
+			probes++
+			n := probes
+			mu.Unlock()
+			// Only the first pass's repeated probe (the second probe) sees it;
+			// the next pass's probe comes back empty.
+			if n == 2 {
+				writeEnvelope(w, activityListResponse{Activities: []activityRecord{discovery}, Total: 1})
+				return
+			}
+			writeEnvelope(w, activityListResponse{})
+		case "":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		case "core-id-1":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call, wrapper}, Total: 2})
+		default:
+			writeEnvelope(w, activityListResponse{})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 10*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "MCP probe header hdr-mcp") {
+		t.Fatalf("err=%v want the repeated probe's hit to fail the invariant", err)
+	}
+}
+
+// A pass that completes, every lookup in time, but is accepted only after the
+// deadline is not reported as a success.
+func TestCheckActivityRequestIDs_PassFinishedAfterDeadline_Fails(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-A"}},
+	}, false)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}}
+	start := time.Now()
+	var mu sync.Mutex
+	reads := 0
+	invariantNow = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		reads++
+		if reads == 1 {
+			return start // the deadline is set from this
+		}
+		return start.Add(time.Hour) // the pass is accepted after it
+	}
+	t.Cleanup(func() { invariantNow = time.Now })
+	_, err := checkActivityRequestIDs(context.Background(), c, calls, time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "finishing a polling pass") {
+		t.Fatalf("err=%v want the late pass to fail on the deadline", err)
 	}
 }
 
