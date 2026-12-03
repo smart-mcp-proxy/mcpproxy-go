@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -14,12 +16,12 @@ import (
 )
 
 // OpenSignInURL opens a sign-in page the upstream asked the user to visit
-// (a URL-mode elicitation) in the default browser. Only an absolute http or
-// https URL is opened: the URL comes from the upstream, and the OS handler
-// would also run file: or custom-scheme URLs. HEADLESS opens nothing.
+// (a URL-mode elicitation) in the default browser, only when IsSignInURL
+// accepts it: the URL comes from the upstream, and the OS handler would also
+// run file: or custom-scheme URLs. HEADLESS opens nothing.
 func (c *Client) OpenSignInURL(rawURL string) error {
 	if !IsSignInURL(rawURL) {
-		return fmt.Errorf("refusing to open sign-in URL: not an absolute http(s) URL")
+		return fmt.Errorf("refusing to open sign-in URL: only https, or http to this machine, without user info")
 	}
 	if os.Getenv("HEADLESS") != "" {
 		return fmt.Errorf("HEADLESS mode - browser not opened")
@@ -27,11 +29,29 @@ func (c *Client) OpenSignInURL(rawURL string) error {
 	return c.openBrowser(rawURL)
 }
 
-// IsSignInURL reports whether rawURL is an absolute http or https URL with a
-// host, the only kind of upstream-provided sign-in URL mcpproxy opens.
+// ErrSignInNotConfirmed: a server's own sign-in URL is opened only for a
+// caller that echoes it back, having shown it to the user. The error text
+// carries the URL to show.
+var ErrSignInNotConfirmed = errors.New("sign-in URL not confirmed")
+
+// IsSignInURL reports whether rawURL is an upstream-provided sign-in URL
+// mcpproxy will open: absolute https with a host, or http to a loopback host
+// only, and no user info (https://github.com@evil.example/ reads as GitHub but
+// opens evil.example).
 func IsSignInURL(rawURL string) bool {
 	u, err := url.Parse(rawURL)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
+	if err != nil || u.User != nil || u.Hostname() == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		host := u.Hostname()
+		ip := net.ParseIP(host)
+		return host == "localhost" || (ip != nil && ip.IsLoopback())
+	}
+	return false
 }
 
 // openBrowser attempts to open the OAuth URL in the default browser

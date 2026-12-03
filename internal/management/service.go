@@ -180,6 +180,9 @@ type RuntimeOperations interface {
 	TriggerOAuthLogin(serverName string) error
 	// TriggerOAuthLoginQuick returns browser status immediately (Spec 020 fix)
 	TriggerOAuthLoginQuick(serverName string) (*core.OAuthStartResult, error)
+	// OpenURLSignIn opens the sign-in page a server asked for itself (URL
+	// elicitation), only when confirmedURL is that page.
+	OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error)
 	TriggerOAuthLogout(serverName string) error
 	RefreshOAuthToken(serverName string) error
 }
@@ -1175,6 +1178,20 @@ func (s *service) TriggerOAuthLogin(ctx context.Context, name string) error {
 	return nil
 }
 
+type signInURLKey struct{}
+
+// WithSignInURL carries the sign-in URL the user was shown and confirmed to
+// TriggerOAuthLoginQuick, for a server that asked for its own sign-in.
+func WithSignInURL(ctx context.Context, signInURL string) context.Context {
+	return context.WithValue(ctx, signInURLKey{}, signInURL)
+}
+
+// SignInURLFrom returns the sign-in URL WithSignInURL put in ctx, or "".
+func SignInURLFrom(ctx context.Context) string {
+	u, _ := ctx.Value(signInURLKey{}).(string)
+	return u
+}
+
 // TriggerOAuthLoginQuick initiates OAuth and returns browser status immediately (Spec 020 fix).
 // Unlike TriggerOAuthLogin which runs fully async, this returns actual browser_opened, auth_url status.
 func (s *service) TriggerOAuthLoginQuick(ctx context.Context, name string) (*core.OAuthStartResult, error) {
@@ -1186,6 +1203,13 @@ func (s *service) TriggerOAuthLoginQuick(ctx context.Context, name string) (*cor
 	// Check configuration gates (T015)
 	if err := s.checkWriteGates(); err != nil {
 		return nil, err
+	}
+
+	// A sign-in the server asked for itself opens only with the URL the
+	// user was shown (WithSignInURL); without one the runtime refuses it with
+	// the URL to show.
+	if u := SignInURLFrom(ctx); u != "" {
+		return s.runtime.OpenURLSignIn(name, u)
 	}
 
 	// Delegate to runtime's quick OAuth method

@@ -1111,7 +1111,8 @@ func TestCalculateHealth_URLSignIn(t *testing.T) {
 		}, nil)
 		assert.Equal(t, LevelDegraded, result.Level)
 		assert.Equal(t, "Sign-in required", result.Summary)
-		assert.Equal(t, "Connect your Example account. Sign in opens https://example.com/connect", result.Detail)
+		assert.Equal(t, "Connect your Example account.", result.Detail, "the URL is not in free text")
+		assert.Equal(t, "https://example.com/connect", result.SignInURL)
 		if !quarantined {
 			assert.Equal(t, StatusSignInRequired, result.Status)
 			assert.Equal(t, []string{ActionLogin}, result.Actions)
@@ -1121,5 +1122,12 @@ func TestCalculateHealth_URLSignIn(t *testing.T) {
 	result := CalculateHealth(HealthCalculatorInput{
 		Name: "files", Enabled: true, State: "ready", Connected: true, SignInURL: "https://example.com/connect",
 	}, nil)
-	assert.Equal(t, "This server requires sign-in before its tools can be called. Sign in opens https://example.com/connect", result.Detail)
+	assert.Equal(t, "This server requires sign-in before its tools can be called.", result.Detail)
+	assert.Equal(t, "https://example.com/connect", result.SignInURL)
+
+	// No login action, no URL to open: a disabled server stays disabled.
+	result = CalculateHealth(HealthCalculatorInput{
+		Name: "files", Enabled: false, State: "ready", SignInURL: "https://example.com/connect",
+	}, nil)
+	assert.Empty(t, result.SignInURL)
 }

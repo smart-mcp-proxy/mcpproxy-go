@@ -131,7 +131,8 @@
           :docs-url="server.diagnostic?.docs_url"
           :quarantined="server.quarantined"
           :loading="actionLoading"
-          :detail="server.connected ? server.health?.detail : undefined"
+          :detail="server.health?.sign_in_url ? server.health?.detail : undefined"
+          :sign-in-url="server.health?.sign_in_url"
           @login="triggerOAuth"
         />
 
@@ -3368,7 +3369,8 @@ async function triggerOAuth() {
 
   actionLoading.value = true
   try {
-    const result = await serversStore.triggerOAuthLogin(server.value.name)
+    // The sign-in panel shows health.sign_in_url in full above this button.
+    const result = await serversStore.triggerOAuthLogin(server.value.name, server.value.health?.sign_in_url)
     systemStore.addToast({
       type: result.browser_opened ? 'info' : 'warning',
       title: result.browser_opened ? 'Sign-in opened' : 'Open the sign-in page',

@@ -14,6 +14,11 @@ func TestIsSignInURL(t *testing.T) {
 	for u, want := range map[string]bool{
 		"https://example.com/login?state=1": true,
 		"http://127.0.0.1:8080/cb":          true,
+		"http://localhost/cb":               true,
+		"http://[::1]:9/cb":                 true,
+		"http://example.com/login":          false, // plain http only on this machine
+		"https://github.com@evil.example/":  false, // user info hides the real host
+		"https://u:p@example.com/":          false,
 		"file:///etc/passwd":                false,
 		"javascript:alert(1)":               false,
 		"ms-settings:":                      false,
@@ -37,4 +42,9 @@ func TestDispatchNotification_ElicitationComplete(t *testing.T) {
 	n.Params.AdditionalFields = map[string]any{}
 	c.dispatchNotification(n)
 	assert.Equal(t, []string{"e1"}, got)
+
+	// The standalone GET stream hands it over the same way.
+	n.Params.AdditionalFields = map[string]any{"elicitationId": "e2"}
+	c.onStreamNotification(nil, nil, n)
+	assert.Equal(t, []string{"e1", "e2"}, got)
 }

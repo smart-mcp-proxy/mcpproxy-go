@@ -110,12 +110,18 @@ describe('SignInPanel component (MCP-1821)', () => {
     expect(wrapper.find('[data-test="oauth-signin-login-btn"]').text()).toContain('Re-login')
   })
 
-  it("shows the server's own sign-in detail, with the URL the login opens", () => {
-    const detail = 'Connect your Example account. Sign in opens https://example.com/connect'
+  it("shows the server's own message, then the host and the full URL Log in opens", () => {
     const wrapper = mount(SignInPanel, {
-      props: { serverName: 'files', state: 'login', detail },
+      props: { serverName: 'files', state: 'login', detail: 'Connect your Example account.', signInUrl: 'https://accounts.example.com/connect?x=1' },
     })
-    expect(wrapper.find('[data-test="oauth-signin-body"]').text()).toBe(detail)
+    expect(wrapper.find('[data-test="oauth-signin-body"]').text()).toBe('Connect your Example account.')
+    expect(wrapper.find('[data-test="oauth-signin-host"]').text()).toBe('accounts.example.com')
+    expect(wrapper.find('[data-test="oauth-signin-url"]').text()).toContain('https://accounts.example.com/connect?x=1')
+  })
+
+  it('shows no URL line for an OAuth sign-in', () => {
+    const wrapper = mount(SignInPanel, { props: { serverName: 'github', state: 'login' } })
+    expect(wrapper.find('[data-test="oauth-signin-url"]').exists()).toBe(false)
   })
 
   it('never renders a file-a-bug / issues/new link', () => {

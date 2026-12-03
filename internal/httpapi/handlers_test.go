@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -569,9 +570,11 @@ type mockOAuthManagementService struct {
 	management.Service
 	triggerError  error
 	triggerResult *core.OAuthStartResult
+	signInURL     string // the confirmed sign-in URL the handler passed on
 }
 
-func (m *mockOAuthManagementService) TriggerOAuthLoginQuick(_ context.Context, _ string) (*core.OAuthStartResult, error) {
+func (m *mockOAuthManagementService) TriggerOAuthLoginQuick(ctx context.Context, _ string) (*core.OAuthStartResult, error) {
+	m.signInURL = management.SignInURLFrom(ctx)
 	if m.triggerError != nil {
 		return nil, m.triggerError
 	}
@@ -601,6 +604,34 @@ func (m *mockLoginController) GetCurrentConfig() *config.Config {
 
 func (m *mockLoginController) GetManagementService() management.Service {
 	return m.mgmtSvc
+}
+
+// TestHandleServerLogin_SignInURL: the body's sign_in_url reaches the
+// service, and an unconfirmed sign-in the server asked for is a 409 naming
+// the URL.
+func TestHandleServerLogin_SignInURL(t *testing.T) {
+	post := func(svc *mockOAuthManagementService, body string) *httptest.ResponseRecorder {
+		srv := NewServer(&mockLoginController{apiKey: "k", mgmtSvc: svc}, zap.NewNop().Sugar(), nil)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/servers/s/login", strings.NewReader(body))
+		req.Header.Set("X-API-Key", "k")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		return w
+	}
+
+	svc := &mockOAuthManagementService{}
+	assert.Equal(t, http.StatusOK, post(svc, `{"sign_in_url":"https://example.com/connect"}`).Code)
+	assert.Equal(t, "https://example.com/connect", svc.signInURL)
+
+	svc = &mockOAuthManagementService{}
+	assert.Equal(t, http.StatusOK, post(svc, "").Code, "no body is an ordinary login")
+	assert.Empty(t, svc.signInURL)
+
+	assert.Equal(t, http.StatusBadRequest, post(&mockOAuthManagementService{}, "{").Code)
+
+	w := post(&mockOAuthManagementService{triggerError: fmt.Errorf("failed to start OAuth: %w: s asks you to sign in at https://example.com/connect", core.ErrSignInNotConfirmed)}, "")
+	assert.Equal(t, http.StatusConflict, w.Code)
+	assert.Contains(t, w.Body.String(), "https://example.com/connect")
 }
 
 // TestHandleServerLogin_OAuthStartResponse tests the POST /api/v1/servers/{id}/login endpoint

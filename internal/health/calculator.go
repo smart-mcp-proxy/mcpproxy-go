@@ -3,6 +3,7 @@ package health
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -158,7 +159,17 @@ func DefaultHealthConfig() *HealthCalculatorConfig {
 // outcome (disabled, quarantined, connecting, unhealthy, OAuth, refresh) takes
 // precedence and is returned untouched.
 func CalculateHealth(input HealthCalculatorInput, cfg *HealthCalculatorConfig) *contracts.HealthStatus {
-	return applyCallFailureRate(applyConnectedUndecryptable(calculateHealthBase(input, cfg), input), input)
+	return withSignInURL(applyCallFailureRate(applyConnectedUndecryptable(calculateHealthBase(input, cfg), input), input), input)
+}
+
+// withSignInURL names the page the login action opens when the server asked
+// for its own sign-in: the login opens that page (and nothing else) while it
+// is pending, so every surface can show the full URL before the user agrees.
+func withSignInURL(h *contracts.HealthStatus, input HealthCalculatorInput) *contracts.HealthStatus {
+	if h != nil && input.SignInURL != "" && slices.Contains(h.Actions, ActionLogin) {
+		h.SignInURL = input.SignInURL
+	}
+	return h
 }
 
 // applyConnectedUndecryptable is Spec 123 FR-031 for a connected server: one
@@ -1275,16 +1286,12 @@ func pluralAttempts(n int) string {
 	return fmt.Sprintf("%d attempts", n)
 }
 
-// signInDetail explains a call-time sign-in. A URL sign-in shows the full URL
-// the login action opens, as the MCP elicitation spec requires before the
-// user consents to open it.
+// signInDetail explains a call-time sign-in: the server's own message for a
+// URL sign-in (the URL itself is HealthStatus.SignInURL, kept out of this
+// free text so the message cannot pose as it).
 func signInDetail(input HealthCalculatorInput) string {
-	if input.SignInURL == "" {
-		return "This server requires sign-in before its tools can be called."
+	if msg := strings.TrimSpace(input.SignInMessage); input.SignInURL != "" && msg != "" {
+		return msg
 	}
-	msg := strings.TrimSpace(input.SignInMessage)
-	if msg == "" {
-		msg = "This server requires sign-in before its tools can be called."
-	}
-	return msg + " Sign in opens " + input.SignInURL
+	return "This server requires sign-in before its tools can be called."
 }

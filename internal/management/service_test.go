@@ -776,6 +776,10 @@ func (m *mockRuntimeOperations) TriggerOAuthLogin(serverName string) error {
 	return nil
 }
 
+func (m *mockRuntimeOperations) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error) {
+	return &core.OAuthStartResult{AuthURL: confirmedURL, CorrelationID: "url-sign-in"}, nil
+}
+
 // TriggerOAuthLoginQuick implements RuntimeOperations for testing (Spec 020 fix)
 func (m *mockRuntimeOperations) TriggerOAuthLoginQuick(serverName string) (*core.OAuthStartResult, error) {
 	if m.failOnServer != "" && serverName == m.failOnServer {
@@ -1131,6 +1135,20 @@ func TestTriggerOAuthLogin_ValidServer(t *testing.T) {
 	err := svc.TriggerOAuthLogin(context.Background(), "test-server")
 
 	require.NoError(t, err)
+}
+
+// A confirmed sign-in URL goes to OpenURLSignIn, not the OAuth flow.
+func TestTriggerOAuthLoginQuick_ConfirmedSignInURL(t *testing.T) {
+	svc := NewService(newMockRuntime(), &config.Config{}, "", &mockEventEmitter{}, nil, zaptest.NewLogger(t).Sugar())
+	ctx := WithSignInURL(context.Background(), "https://example.com/connect")
+	res, err := svc.TriggerOAuthLoginQuick(ctx, "test-server")
+	require.NoError(t, err)
+	assert.Equal(t, "url-sign-in", res.CorrelationID)
+	assert.Equal(t, "https://example.com/connect", res.AuthURL)
+
+	res, err = svc.TriggerOAuthLoginQuick(context.Background(), "test-server")
+	require.NoError(t, err)
+	assert.Equal(t, "test-correlation-id", res.CorrelationID)
 }
 
 // T010: Unit test for TriggerOAuthLogin with disable_management enabled
