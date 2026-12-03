@@ -133,7 +133,7 @@ func (s *Supervisor) Apply(cfg *config.Config) {
 		keep[svc.Name] = true
 		r := s.runners[svc.Name]
 		if r != nil && sameProcess(r.spec, svc) {
-			r.spec = svc // enabled may have changed
+			r.spec = svc
 			continue
 		}
 		s.startLocked(svc, r)
@@ -408,19 +408,22 @@ func (s *Supervisor) Logs(name string, n int) ([]string, error) {
 	return r.tail(n), nil
 }
 
-// WaitFor says what the named server waits for before it may connect: the
-// first service in its depends_on that is not running.
-func (s *Supervisor) WaitFor(server string) *types.ServiceWait {
+// WaitFor says what a server with this depends_on waits for before it may
+// connect: the first of those services that is not running. The caller passes
+// the server's own depends_on, so a connect never reads an older copy of it.
+func (s *Supervisor) WaitFor(dependsOn []string) *types.ServiceWait {
+	if len(dependsOn) == 0 {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cfg == nil {
 		return nil
 	}
-	i := slices.IndexFunc(s.cfg.Servers, func(sc *config.ServerConfig) bool { return sc != nil && sc.Name == server })
-	if i < 0 {
-		return nil
-	}
-	for _, name := range s.cfg.Servers[i].DependsOn {
+	for _, name := range dependsOn {
+		if name == "" {
+			continue
+		}
 		svc := s.cfg.FindService(name)
 		if svc == nil {
 			return &types.ServiceWait{Service: name, Detail: "no service has this name; add it or remove it from depends_on", Problem: true}

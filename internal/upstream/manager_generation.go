@@ -376,7 +376,7 @@ func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client for server %s: %w", cfg.Name, err)
 	}
-	client.SetConnectGate(m.ServiceWait)
+	client.SetConnectGate(m.waitForServices)
 	// Spec 116 PR2b: the instance's OAuth state is bound to the committed
 	// credential binding at gen, taken from the same desired view the
 	// generation check read (never from the stored row, review R6.1).

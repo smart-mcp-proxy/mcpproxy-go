@@ -22,7 +22,6 @@ func TestServicesService_DependsOnGatesServers(t *testing.T) {
 
 	_, err := ss.Create(ctx, a, config.ServiceConfig{Name: "helper", Command: "x", Enabled: &off})
 	require.NoError(t, err)
-	assert.Nil(t, rt.services.WaitFor("a"), "no server depends on the service yet")
 
 	var exists *ServiceExistsError
 	_, err = ss.Create(ctx, a, config.ServiceConfig{Name: "helper", Command: "x"})
@@ -44,10 +43,10 @@ func TestServicesService_DependsOnGatesServers(t *testing.T) {
 		return ChangeHint{}, nil
 	}, TokenRewrite{})
 	require.NoError(t, err)
-	w := rt.services.WaitFor("a")
+	w := rt.services.WaitFor(rt.Config().Servers[0].DependsOn)
 	require.NotNil(t, w, "a server depending on a disabled service waits")
 	assert.True(t, w.Problem)
-	assert.Nil(t, rt.services.WaitFor("b"))
+	assert.Nil(t, rt.services.WaitFor(rt.Config().Servers[1].DependsOn))
 	waitServicesChanged(t, ch)
 	v, err := ss.Get("helper")
 	require.NoError(t, err)
@@ -59,7 +58,7 @@ func TestServicesService_DependsOnGatesServers(t *testing.T) {
 
 	// Deleting the service keeps the dependency: the server waits for it to come back.
 	require.NoError(t, ss.Delete(ctx, a, "helper"))
-	w = rt.services.WaitFor("a")
+	w = rt.services.WaitFor(rt.Config().Servers[0].DependsOn)
 	require.NotNil(t, w)
 	assert.True(t, w.Problem)
 	assert.Contains(t, w.Detail, "no service has this name")

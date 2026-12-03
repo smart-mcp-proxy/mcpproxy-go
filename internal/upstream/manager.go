@@ -141,7 +141,7 @@ type Manager struct {
 	globalConfig atomic.Pointer[config.Config]
 	// serviceGate holds a connect while a needed service is not ready
 	// (SetServiceGate). Nil: no gate.
-	serviceGate     atomic.Pointer[func(serverName string) *types.ServiceWait]
+	serviceGate     atomic.Pointer[func(dependsOn []string) *types.ServiceWait]
 	storage         *storage.BoltDB
 	notificationMgr *NotificationManager
 	secretResolver  *secret.Resolver
@@ -3707,7 +3707,7 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 // SetServiceGate installs the function that says whether a server must wait
 // for a service before it connects (nil: never). Every client, existing and
 // future, consults it on each connect.
-func (m *Manager) SetServiceGate(gate func(serverName string) *types.ServiceWait) {
+func (m *Manager) SetServiceGate(gate func(dependsOn []string) *types.ServiceWait) {
 	if gate == nil {
 		m.serviceGate.Store(nil)
 		return
@@ -3720,8 +3720,21 @@ func (m *Manager) ServiceWait(serverName string) *types.ServiceWait {
 	if m == nil {
 		return nil
 	}
-	if g := m.serviceGate.Load(); g != nil {
-		return (*g)(serverName)
+	client, ok := m.GetClient(serverName)
+	if !ok || client == nil {
+		return nil
+	}
+	cfg := client.GetConfig()
+	if cfg == nil {
+		return nil
+	}
+	return m.waitForServices(cfg.DependsOn)
+}
+
+// waitForServices asks the service gate about a server's depends_on.
+func (m *Manager) waitForServices(dependsOn []string) *types.ServiceWait {
+	if g := m.serviceGate.Load(); g != nil && len(dependsOn) > 0 {
+		return (*g)(dependsOn)
 	}
 	return nil
 }

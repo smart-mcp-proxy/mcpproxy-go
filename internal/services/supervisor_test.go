@@ -122,11 +122,11 @@ func TestServiceRunsWhileItsServerIsEnabled(t *testing.T) {
 	if st.PID == 0 || st.ReadyAt == nil {
 		t.Fatalf("running status lacks pid or ready time: %+v", st)
 	}
-	if w := s.WaitFor("search"); w != nil {
+	if w := s.WaitFor([]string{"backend"}); w != nil {
 		t.Fatalf("server still waits on a running service: %v", w)
 	}
-	if w := s.WaitFor("other"); w != nil {
-		t.Fatalf("a server no service lists waits: %v", w)
+	if w := s.WaitFor(nil); w != nil {
+		t.Fatalf("a server with no depends_on waits: %v", w)
 	}
 	logs, _ := s.Logs("backend", 0)
 	if !slices.ContainsFunc(logs, func(l string) bool { return strings.Contains(l, "listening on") }) {
@@ -180,7 +180,7 @@ func TestServiceThatExitsIsRestartedAndHoldsItsServers(t *testing.T) {
 	if !strings.Contains(st.LastError, "3") || st.NextStartAt == nil {
 		t.Fatalf("restarting status should carry the exit status and next start: %+v", st)
 	}
-	w := s.WaitFor("search")
+	w := s.WaitFor([]string{"flaky"})
 	if w == nil || w.Service != "flaky" || !w.Problem {
 		t.Fatalf("WaitFor = %+v, want a problem wait on flaky", w)
 	}
@@ -206,10 +206,10 @@ func TestDisabledServiceHoldsItsServers(t *testing.T) {
 	if st, _ := s.Status("backend"); st.State != StateDisabled {
 		t.Fatalf("state = %s, want disabled", st.State)
 	}
-	if w := s.WaitFor("search"); w == nil || !w.Problem {
+	if w := s.WaitFor([]string{"backend"}); w == nil || !w.Problem {
 		t.Fatalf("WaitFor = %+v, want a problem wait", w)
 	}
-	if w := s.WaitFor("typo"); w == nil || !w.Problem || w.Service != "bakend" {
+	if w := s.WaitFor([]string{"", "bakend"}); w == nil || !w.Problem || w.Service != "bakend" {
 		t.Fatalf("WaitFor of a server naming no service = %+v, want a problem wait", w)
 	}
 	if err := s.Restart("backend"); err == nil {
@@ -295,7 +295,7 @@ func TestEditingARunningServiceRestartsItAndReleasesItsServers(t *testing.T) {
 	if st, _ := s.Status("backend"); st.State != StateStarting {
 		t.Fatalf("state right after the edit = %s, want starting", st.State)
 	}
-	if w := s.WaitFor("search"); w == nil || w.Problem {
+	if w := s.WaitFor([]string{"backend"}); w == nil || w.Problem {
 		t.Fatalf("WaitFor during the edit = %+v, want a plain wait", w)
 	}
 	second := waitState(t, s, "backend", StateRunning)
@@ -315,16 +315,16 @@ func TestSlowReadinessIsReportedAsAProblem(t *testing.T) {
 	svc.ReadyURL = "tcp://" + freeAddr(t) // nothing ever listens there
 	s.Apply(&config.Config{Servers: []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"slow"}}}, Services: []config.ServiceConfig{svc}})
 	waitState(t, s, "slow", StateStarting)
-	if w := s.WaitFor("search"); w == nil || w.Problem {
+	if w := s.WaitFor([]string{"backend"}); w == nil || w.Problem {
 		t.Fatalf("WaitFor right after start = %+v, want a plain wait", w)
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if w := s.WaitFor("search"); w != nil && w.Problem && strings.Contains(w.Detail, "(for ") {
+		if w := s.WaitFor([]string{"backend"}); w != nil && w.Problem && strings.Contains(w.Detail, "(for ") {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("WaitFor = %+v, want a problem after slowStart", s.WaitFor("search"))
+			t.Fatalf("WaitFor = %+v, want a problem after slowStart", s.WaitFor([]string{"backend"}))
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

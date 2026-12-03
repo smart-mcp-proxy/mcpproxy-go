@@ -52,7 +52,7 @@ type Client struct {
 	// connectGate, when set, can refuse a connect while a service the server
 	// needs is not ready (config.ServerConfig.DependsOn). Set once, before the
 	// client is reachable.
-	connectGate func(serverName string) *types.ServiceWait
+	connectGate func(dependsOn []string) *types.ServiceWait
 
 	// instanceID identifies this instance (Spec 116 PR3, review R5.2): a
 	// process-wide counter assigned at construction and never reused. A
@@ -554,7 +554,7 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 
 // SetConnectGate installs the gate that holds a connect while a service the
 // server needs is not ready. Call it before the client is reachable.
-func (mc *Client) SetConnectGate(gate func(serverName string) *types.ServiceWait) {
+func (mc *Client) SetConnectGate(gate func(dependsOn []string) *types.ServiceWait) {
 	mc.connectGate = gate
 }
 
@@ -599,7 +599,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	// Checked before mc.mu: the gate reads the service supervisor's state.
 	if mc.connectGate != nil {
 		if cfg := mc.GetConfig(); cfg != nil {
-			if wait := mc.connectGate(cfg.Name); wait != nil {
+			if wait := mc.connectGate(cfg.DependsOn); wait != nil {
 				return wait
 			}
 		}
@@ -2714,7 +2714,7 @@ func (mc *Client) tryReconnectWithin(parent context.Context, stop <-chan struct{
 	// A server waiting for a service is reconnected by the service supervisor
 	// once the service is ready; tearing it down here on every tick is noise.
 	if mc.connectGate != nil {
-		if wait := mc.connectGate(mc.GetConfig().Name); wait != nil {
+		if wait := mc.connectGate(mc.GetConfig().DependsOn); wait != nil {
 			mc.logger.Debug("Skipping reconnection attempt - waiting for a service",
 				zap.String("server", mc.GetConfig().Name), zap.Error(wait))
 			return

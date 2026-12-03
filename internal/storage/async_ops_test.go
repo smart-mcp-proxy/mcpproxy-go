@@ -555,6 +555,43 @@ func TestForwardHeadersRoundTrip(t *testing.T) {
 	}
 }
 
+// TestDependsOnRoundTrip: depends_on survives the BBolt record, because
+// SaveConfiguration rebuilds the JSON server list from these records.
+func TestDependsOnRoundTrip(t *testing.T) {
+	manager, err := NewManager(t.TempDir(), zaptest.NewLogger(t).Sugar())
+	if err != nil {
+		t.Fatalf("Failed to create storage manager: %v", err)
+	}
+	defer manager.Close()
+
+	want := []string{"searxng", "browser"}
+	for _, sc := range []*config.ServerConfig{
+		{Name: "dep", Command: "x", Protocol: "stdio", Enabled: true, Created: time.Now(), DependsOn: want},
+		{Name: "dep-q", Command: "x", Protocol: "stdio", Enabled: true, Quarantined: true, Created: time.Now(), DependsOn: want},
+	} {
+		if err := manager.SaveUpstreamServer(sc); err != nil {
+			t.Fatalf("SaveUpstreamServer(%s): %v", sc.Name, err)
+		}
+	}
+	got, err := manager.GetUpstreamServer("dep")
+	if err != nil || !reflect.DeepEqual(got.DependsOn, want) {
+		t.Fatalf("Get: DependsOn = %v (err %v), want %v", got.DependsOn, err, want)
+	}
+	listed, err := manager.ListUpstreamServers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quarantined, err := manager.ListQuarantinedUpstreamServers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range append(listed, quarantined...) {
+		if !reflect.DeepEqual(s.DependsOn, want) {
+			t.Errorf("%s: DependsOn = %v, want %v", s.Name, s.DependsOn, want)
+		}
+	}
+}
+
 // saveServerSync is a second writer of the upstream record and must honour the
 // same invariant as Manager.SaveUpstreamServer: it never lowers a recorded
 // quarantine without an explicit decision.

@@ -9,9 +9,9 @@ keywords: [services, long-running process, docker container, kubectl port-forwar
 
 # Services
 
-Some MCP servers only work while something else is running. `mcp-searxng` needs a SearXNG instance, a Postgres MCP server needs a `kubectl port-forward` to the database, and several servers may share one local container. A **service** is such a helper process. MCPProxy starts it when a server needs it, keeps it running, restarts it when it exits, and stops it when no server needs it anymore.
+Some MCP servers only work while something else is running. `mcp-searxng` needs a SearXNG instance, a Postgres MCP server needs a `kubectl port-forward` to the database, and several servers may share one local container. A **service** is such a helper process. MCPProxy starts it when a server needs it, keeps it running, restarts it when it exits, and stops it when every server that depends on it is disabled. A service no server depends on runs whenever it is enabled.
 
-A server names the services it needs in its own `depends_on`, so the dependency goes wherever the server goes: export, import, rename. It waits for them: it does not connect until all of them are ready, it shows **Waiting for service &lt;name&gt;** meanwhile, and it disconnects when one stops. Once the service is ready again the server reconnects on its own.
+A server names the services it needs in its own `depends_on`, so the dependency stays with the server when you rename it or edit it through the `upstream_servers` tool. The server waits for them: it does not connect until all of them are ready, it shows **Waiting for service &lt;name&gt;** meanwhile, and it disconnects when one stops. Once the service is ready again the server reconnects on its own.
 
 :::tip When the process is the MCP server itself
 If the command you want to run *is* the MCP endpoint (an HTTP MCP server, or a port-forward straight to one), you don't need a service: give the server a `command` and an HTTP `url`, and MCPProxy launches it for you. Services are for what a server talks to, not for the server.
