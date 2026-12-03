@@ -37,6 +37,7 @@ func TestDefaultEnvConfig(t *testing.T) {
 		assert.Contains(t, allowedVars, "PROGRAMFILES")
 		assert.Contains(t, allowedVars, "SYSTEMROOT")
 		assert.Contains(t, allowedVars, "COMSPEC")
+		assert.Contains(t, allowedVars, "PATHEXT")
 	} else {
 		assert.Contains(t, allowedVars, "XDG_CONFIG_HOME")
 		assert.Contains(t, allowedVars, "XDG_DATA_HOME")

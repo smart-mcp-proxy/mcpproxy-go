@@ -1525,7 +1525,7 @@ See [Docker Recovery Documentation](docker-recovery-phase3.md) for complete deta
 
 **Default Allowed System Variables:**
 - Core: `PATH`, `HOME`, `TMPDIR`, `TEMP`, `TMP`, `SHELL`, `TERM`, `LANG`, `USER`, `USERNAME`
-- Windows-specific: `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMFILES`, `SYSTEMROOT`, `COMSPEC`
+- Windows-specific: `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMFILES`, `SYSTEMROOT`, `COMSPEC`, `PATHEXT`
 - Unix/XDG: `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR`
 - Locale: all `LC_*` variables (e.g., `LC_ALL`, `LC_CTYPE`, …)
 - Custom additions: `custom_vars` merged on top

@@ -73,6 +73,7 @@ func DefaultEnvConfig() *EnvConfig {
 			"PROGRAMFILES", // Program files directory
 			"SYSTEMROOT",   // System root directory
 			"COMSPEC",      // Command interpreter
+			"PATHEXT",      // Extensions a bare command name resolves to (npx -> npx.cmd)
 		)
 	}
 
