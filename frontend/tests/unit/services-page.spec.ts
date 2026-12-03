@@ -91,6 +91,7 @@ describe('Services page', () => {
     const w = await mountPage()
     const card = w.get('[data-test="service-pf"]')
     expect(card.get('[data-test="service-used-by-none"]').text()).toContain('always on')
+    expect(card.find('[data-test="service-always-on"]').exists()).toBe(true)
 
     await card.get('[data-test="service-enabled"]').setValue(false)
     await flushPromises()
@@ -103,6 +104,13 @@ describe('Services page', () => {
     await w.get('form').trigger('submit')
     await flushPromises()
     expect(vi.mocked(api.createService).mock.calls[0][0]).toMatchObject({ name: 'tunnel', always_on: true })
+    w.unmount()
+  })
+
+  it('does not say a disabled always-on service runs', async () => {
+    vi.mocked(api.getServices).mockResolvedValue([{ ...searxng, used_by: [], always_on: true, enabled: false, status: { name: 'searxng', state: 'disabled', restarts: 0 } }])
+    const w = await mountPage()
+    expect(w.get('[data-test="service-used-by-none"]').text()).toContain('does not run')
     w.unmount()
   })
 

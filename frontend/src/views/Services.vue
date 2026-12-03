@@ -32,6 +32,7 @@
           <div class="flex flex-wrap items-center gap-2">
             <h2 class="font-semibold text-lg font-mono">{{ svc.name }}</h2>
             <span class="badge" :class="stateBadge(svc)" data-test="service-state">{{ stateLabel(svc) }}</span>
+            <span v-if="svc.always_on" class="badge badge-outline" title="Runs while enabled, even when no enabled server depends on it" data-test="service-always-on">Always on</span>
             <span class="flex-1"></span>
             <label class="label cursor-pointer gap-2 min-h-11 md:min-h-0">
               <span class="text-sm">Enabled</span>
@@ -54,7 +55,7 @@
               <dd v-if="svc.used_by.length" class="flex flex-wrap gap-1" data-test="service-used-by">
                 <router-link v-for="server in svc.used_by" :key="server" :to="`/servers/${encodeURIComponent(server)}`" class="badge badge-outline link-hover">{{ server }}</router-link>
               </dd>
-              <dd v-else class="text-base-content/70" data-test="service-used-by-none">{{ svc.always_on ? 'no server depends on it; it runs because it is always on' : 'no server depends on it, so it does not run' }}</dd>
+              <dd v-else class="text-base-content/70" data-test="service-used-by-none">{{ svc.always_on && svc.enabled ? 'no server depends on it; it runs because it is always on' : 'no server depends on it, so it does not run' }}</dd>
             </div>
             <div v-if="svc.ready_url" class="flex items-center gap-1.5 min-w-0">
               <dt class="text-base-content/70">Ready when</dt>
@@ -93,11 +94,7 @@
           <input v-model.trim="form.ready_url" class="input input-bordered w-full font-mono" placeholder="http://127.0.0.1:8888/healthz or tcp://127.0.0.1:9000" data-test="service-form-ready-url" />
           <span class="label-text-alt text-base-content/70">The service counts as ready once this answers. Without it, as soon as the process starts.</span>
         </label>
-        <p class="text-xs text-base-content/70">To make a server wait for this service, pick it on the server's page under Configuration, Services. The service runs while one of those servers is enabled.</p>
-        <label class="label cursor-pointer gap-2 justify-start">
-          <input v-model="form.always_on" type="checkbox" class="checkbox checkbox-sm" data-test="service-form-always-on" />
-          <span class="text-sm">Always on: keep it running even when no enabled server depends on it</span>
-        </label>
+        <p class="text-xs text-base-content/70">To make a server wait for this service, pick it on the server's page under Configuration, Services. The service runs while one of those servers is enabled, or always with Always on below.</p>
         <details class="collapse collapse-arrow border border-base-300" :open="!!(form.env || form.working_dir)">
           <summary class="collapse-title text-sm min-h-0 py-2">Environment and working directory</summary>
           <div class="collapse-content space-y-3">
@@ -115,6 +112,10 @@
         <label class="label cursor-pointer gap-2 justify-start">
           <input v-model="form.enabled" type="checkbox" class="checkbox checkbox-sm" data-test="service-form-enabled" />
           <span class="text-sm">Enabled</span>
+        </label>
+        <label class="label cursor-pointer gap-2 justify-start">
+          <input v-model="form.always_on" type="checkbox" class="checkbox checkbox-sm" data-test="service-form-always-on" />
+          <span class="text-sm">Always on: keep it running even when no enabled server depends on it</span>
         </label>
         <p v-if="formError" role="alert" class="text-sm text-error" data-test="service-form-error">{{ formError }}</p>
         <div class="modal-action">
