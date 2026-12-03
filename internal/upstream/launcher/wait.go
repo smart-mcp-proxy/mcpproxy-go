@@ -103,6 +103,27 @@ func WaitForURLWithDial(ctx context.Context, rawURL string, timeout time.Duratio
 	}
 }
 
+// Listening reports whether rawURL's host:port accepts a TCP connection
+// right now (one dial, through dial when non-nil). An unparseable URL is
+// not listening: WaitForURL reports that error.
+func Listening(ctx context.Context, rawURL string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) bool {
+	addr, err := addrFromURL(rawURL)
+	if err != nil {
+		return false
+	}
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, defaultDialPerAttempt)
+	defer cancel()
+	conn, err := dial(dialCtx, "tcp", addr)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
 // addrFromURL extracts host:port from rawURL. If the URL omits a port, a
 // default is inferred from the scheme (http→80, https→443). Unsupported
 // schemes return an explanatory error so misconfigurations surface early.

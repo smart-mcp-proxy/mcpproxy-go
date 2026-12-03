@@ -474,6 +474,13 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 	// Set up state change callback
 	mc.StateManager.SetStateChangeCallback(mc.onStateChange)
 
+	// A launched HTTP/SSE child that exits leaves nothing behind the URL; mark
+	// the connection failed now so the reconnect path relaunches it, instead
+	// of reporting Ready until a health check notices.
+	coreClient.SetOnLauncherExit(func(err error) {
+		mc.setErrorIfCurrentConnection(err, mc.connectionEpoch.Load())
+	})
+
 	// Wire up core notification callback to forward to discovery callback
 	coreClient.SetOnToolsChangedCallback(func(serverName string) {
 		mc.mu.RLock()
@@ -641,7 +648,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		mc.logger.Debug("Disconnecting core client before reconnect to clear stale state",
 			zap.String("server", mc.GetConfig().Name),
 			zap.String("from_state", currentState.String()))
-		if err := mc.coreClient.Disconnect(); err != nil {
+		if err := mc.coreClient.DisconnectForReconnect(); err != nil {
 			mc.logger.Debug("Core client disconnect before reconnect returned",
 				zap.String("server", mc.GetConfig().Name),
 				zap.Error(err))
@@ -692,7 +699,8 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	// Disconnect landed: discard the result and close what this dial opened.
 	if mc.connectSeq == attempt && mc.unregistered.Load() {
 		mc.connectSeq++
-		if connectErr == nil && mc.coreClient != nil {
+		// A connect waiting for sign-in kept its launched child: stop it too.
+		if (connectErr == nil || core.IsOAuthPending(connectErr)) && mc.coreClient != nil {
 			_ = mc.coreClient.Disconnect()
 		}
 		mc.StateManager.Reset()
@@ -707,7 +715,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		// because a Disconnect that landed before connectCancel was
 		// registered could not abort it. A newer attempt shares the core
 		// client, so its transport is left alone.
-		if connectErr == nil && mc.coreClient != nil && mc.StateManager.GetState() == types.StateDisconnected {
+		if (connectErr == nil || core.IsOAuthPending(connectErr)) && mc.coreClient != nil && mc.StateManager.GetState() == types.StateDisconnected {
 			_ = mc.coreClient.Disconnect()
 		}
 		mc.logger.Info("Connect superseded by a concurrent disconnect or a newer attempt; discarding its result",
@@ -744,9 +752,14 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		// classifiers below match a bare "401" and would misread an address or
 		// ephemeral port in the net error text as an auth failure, sending the
 		// server onto the 5m-24h OAuth backoff ladder (GH #1537).
-		isNetworkErr := core.IsNetworkError(connectErr)
+		// A local command that did not come up (or exited) is neither: no
+		// server answered, and the error quotes the child's own output, which
+		// may say "401" or "unauthorized" for reasons of its own.
+		isLaunchErr := core.IsLaunchError(connectErr)
+		isNetworkErr := core.IsNetworkError(connectErr) && !isLaunchErr
+		noAnswer := isNetworkErr || isLaunchErr
 		// Check if this is an OAuth authorization requirement (not an error)
-		if !isNetworkErr && mc.isOAuthAuthorizationRequired(connectErr) {
+		if !noAnswer && mc.isOAuthAuthorizationRequired(connectErr) {
 			// Check if this is a token refresh scenario vs full re-auth
 			isRefreshScenario := mc.isTokenRefreshScenario(connectErr)
 			mc.logger.Info("🎯 OAuth authorization required during MCP initialization",
@@ -755,7 +768,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 			// Don't apply backoff for OAuth authorization requirement
 			mc.StateManager.SetError(connectErr)
 			return fmt.Errorf("OAuth authorization during MCP init failed: %w", connectErr)
-		} else if !isNetworkErr && mc.isOAuthError(connectErr) {
+		} else if !noAnswer && mc.isOAuthError(connectErr) {
 			// Check if this is a token refresh scenario vs full re-auth
 			isRefreshScenario := mc.isTokenRefreshScenario(connectErr)
 			mc.logger.Warn("OAuth authentication failed, applying extended backoff",
@@ -861,6 +874,26 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 
 // Disconnect closes the connection and stops monitoring
 func (mc *Client) Disconnect() error {
+	return mc.disconnect(false)
+}
+
+// StartLauncherForSignIn starts the command of a launched server that is not
+// connected, for a login (see core.Client.StartLauncherForSignIn).
+func (mc *Client) StartLauncherForSignIn(ctx context.Context) error {
+	if mc.IsConnected() || mc.IsConnecting() {
+		return nil
+	}
+	return mc.coreClient.StartLauncherForSignIn(ctx)
+}
+
+// DisconnectForReconnect is Disconnect for a caller that connects again right
+// after: a launched child kept running for sign-in stays up, so the new
+// connection reaches the process the login was made against.
+func (mc *Client) DisconnectForReconnect() error {
+	return mc.disconnect(true)
+}
+
+func (mc *Client) disconnect(forReconnect bool) error {
 	mc.cancelInFlightListTools()
 	mc.cancelInFlightConnect()
 
@@ -892,7 +925,11 @@ func (mc *Client) Disconnect() error {
 	// Disconnect core client. Nil only for hand-constructed test clients —
 	// the same fallback contract as toolInvoker/healthProbe.
 	if mc.coreClient != nil {
-		if err := mc.coreClient.Disconnect(); err != nil {
+		disconnectCore := mc.coreClient.Disconnect
+		if forReconnect {
+			disconnectCore = mc.coreClient.DisconnectForReconnect
+		}
+		if err := disconnectCore(); err != nil {
 			mc.logger.Error("Core client disconnect failed", zap.Error(err))
 		}
 	}
@@ -2066,7 +2103,7 @@ func (mc *Client) teardownForReconnect(reset func(), stop <-chan struct{}) error
 	mc.connectSeq++
 	var err error
 	if mc.coreClient != nil {
-		err = mc.coreClient.Disconnect()
+		err = mc.coreClient.DisconnectForReconnect()
 	}
 	if hook := mc.reconnectMidTeardown.Load(); hook != nil {
 		(*hook)()

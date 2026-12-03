@@ -3,12 +3,14 @@ package core
 import (
 	"context"
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secureenv"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/launcher"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -120,4 +122,33 @@ func TestBuildLauncherCmdPlainCommandStillShellWraps(t *testing.T) {
 	last := cmd.Args[len(cmd.Args)-1]
 	assert.Contains(t, last, "my-server --port 9000",
 		"plain command must be shell-wrapped, got: %v", cmd.Args)
+}
+
+// A URL another process already serves is refused before anything is
+// spawned: the readiness probe would pass against that process, and
+// mcpproxy would talk to a server it did not start.
+func TestConnectWithLauncher_PortInUse_SpawnsNothing(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+
+	spawned := false
+	prev := launcherHandleWrapHook
+	launcherHandleWrapHook = func(h launcher.Handle) launcher.Handle { spawned = true; return h }
+	defer func() { launcherHandleWrapHook = prev }()
+
+	c := newRetireCoreClient(t, &config.ServerConfig{
+		Name:     "launcher-port-in-use",
+		URL:      "http://" + ln.Addr().String() + "/mcp",
+		Protocol: "http",
+		Command:  "mcpproxy-test-command-that-must-not-run",
+		Enabled:  true,
+	}, nil)
+
+	c.mu.Lock()
+	err = c.connectWithLauncher(context.Background())
+	c.mu.Unlock()
+	require.ErrorContains(t, err, "already accepts connections from another process")
+	assert.False(t, spawned, "nothing may be spawned onto a port in use")
+	assert.Nil(t, c.launcherHandle)
 }

@@ -145,3 +145,14 @@ func TestWaitForURL_InfersDefaultPort(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not reachable", "default-port inference should reach the polling loop, not fail at parse")
 }
+
+func TestListening(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	assert.True(t, Listening(context.Background(), "http://"+addr+"/mcp", nil))
+
+	require.NoError(t, ln.Close())
+	assert.False(t, Listening(context.Background(), "http://"+addr+"/mcp", nil))
+	assert.False(t, Listening(context.Background(), "not a url", nil))
+}

@@ -501,6 +501,17 @@ func (m *Manager) resolveConnectTimeout(serverConfig *config.ServerConfig, depen
 	if dependsOnDocker && timeout < 3*time.Minute {
 		timeout = 3 * time.Minute
 	}
+	// A server mcpproxy launches first waits for its URL to come up, then
+	// runs initialize: the launcher wait must not eat the initialize budget,
+	// nor be cut short by it (a launcher_wait_timeout above init_timeout
+	// otherwise never applied).
+	if launchesLocally(serverConfig) {
+		wait := serverConfig.LauncherWaitTimeout.Duration()
+		if wait <= 0 {
+			wait = config.DefaultLauncherWaitTimeout
+		}
+		timeout += wait
+	}
 	return timeout
 }
 
@@ -2556,7 +2567,7 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 
 		// Important: Ensure a clean reconnect only if not already connected.
 		// Managed state guards above should make this idempotent.
-		if derr := client.Disconnect(); derr != nil {
+		if derr := client.DisconnectForReconnect(); derr != nil {
 			m.logger.Debug("Disconnect before retry returned",
 				zap.String("server", serverName),
 				zap.Error(derr))
@@ -3022,6 +3033,29 @@ func tokenFingerprint(tok *uptransport.Token, writtenAt time.Time) string {
 
 // StartManualOAuth performs an in-process OAuth flow for the given server.
 // This avoids cross-process DB locking by using the daemon's storage directly.
+// launchesLocally reports whether mcpproxy starts cfg's command itself and
+// talks to it over HTTP at cfg.URL.
+func launchesLocally(cfg *config.ServerConfig) bool {
+	return cfg != nil && cfg.Command != "" && cfg.URL != "" &&
+		transport.DetermineTransportType(cfg) != transport.TransportStdio
+}
+
+// startLaunchedForLogin starts the command of a launched server that is not
+// running before a login, so it serves the metadata the login reads (after a
+// logout, nothing else starts it again).
+func (m *Manager) startLaunchedForLogin(client *managed.Client) {
+	cfg := client.GetConfig()
+	if !launchesLocally(cfg) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(m.shutdownCtx, m.resolveConnectTimeout(cfg, client.DependsOnDocker()))
+	defer cancel()
+	if err := client.StartLauncherForSignIn(ctx); err != nil {
+		m.logger.Warn("Could not start the server's command before login",
+			zap.String("server", cfg.Name), zap.Error(err))
+	}
+}
+
 func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 	m.mu.RLock()
 	client, exists := m.clients[serverName]
@@ -3042,6 +3076,7 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 		m.logger.Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
 		return fmt.Errorf("OAuth is not supported or not required for server '%s'", cfg.Name)
 	}
+	m.startLaunchedForLogin(client)
 
 	// Create a transient core client that uses the daemon's storage
 	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
@@ -3077,6 +3112,9 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 		if !force {
 			cpy := *cfg
 			cpy.Headers = cfg.Headers // preserve headers
+			// Probe the running server only: a launched one is already up
+			// (kept for sign-in), and a second copy could not bind its port.
+			cpy.Command = ""
 			// Try HTTP/SSE path with no OAuth
 			noAuthTransport := transport.DetermineTransportType(&cpy)
 			if noAuthTransport == "http" || noAuthTransport == "streamable-http" || noAuthTransport == "sse" {
@@ -3138,6 +3176,7 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 		m.logger.Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
 		return nil, fmt.Errorf("OAuth is not supported or not required for server '%s'", cfg.Name)
 	}
+	m.startLaunchedForLogin(client)
 
 	// Create a transient core client that uses the daemon's storage
 	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
@@ -3257,6 +3296,7 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 		m.logger.Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
 		return nil, fmt.Errorf("OAuth is not supported or not required for server '%s'", cfg.Name)
 	}
+	m.startLaunchedForLogin(client)
 
 	// Create a transient core client that uses the daemon's storage
 	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
@@ -3285,6 +3325,7 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 	if !force {
 		cpy := *cfg
 		cpy.Headers = cfg.Headers
+		cpy.Command = "" // probe the running server; never launch a second copy
 		noAuthTransport := transport.DetermineTransportType(&cpy)
 		if noAuthTransport == "http" || noAuthTransport == "streamable-http" || noAuthTransport == "sse" {
 			m.logger.Info("Running preflight no-auth initialize to check OAuth requirement", zap.String("server", cfg.Name))

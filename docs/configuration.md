@@ -448,7 +448,7 @@ the error names the field.
 | `headers` | object | No | HTTP headers for HTTP-based protocols |
 | `working_dir` | string | No | Working directory for stdio servers, or for the locally-launched child of an HTTP/SSE server (default: current directory) |
 | `env` | object | No | Environment variables for stdio servers, or for the locally-launched child of an HTTP/SSE server |
-| `launcher_wait_timeout` | duration | No | When `command` is set together with an HTTP/SSE `url`, how long mcpproxy waits for that URL to become reachable after spawning the child (e.g. `"15s"`, default `"30s"`) |
+| `launcher_wait_timeout` | duration | No | When `command` is set together with an HTTP/SSE `url`, how long mcpproxy waits for that URL to become reachable after spawning the child (e.g. `"2m"`, default `"30s"`). Added to `init_timeout` for the connect deadline. |
 | `health_check_interval` | duration | No | Per-server override for the global [`health_check_interval`](#discovery--health-checks). `"0s"` disables the liveness probe for this server only. Range: `5s`–`1h`. Omit to inherit the global value. |
 | `tool_discovery_interval` | duration | No | Per-server override for the global [`tool_discovery_interval`](#discovery--health-checks). Overrides the global/default cadence for this server only; `"0s"` disables the periodic tool-discovery sweep for this server (connect-time and reactive `list_changed` discovery still run). Range: `30s`–`24h`. Omit to inherit the global value. |
 | `init_timeout` | duration | No | Per-server override for the global [`init_timeout`](#search--tool-limits) — the MCP `initialize` handshake deadline. Raise it for an upstream that warms up (caches/indexes data) before responding to `initialize` (e.g. `"120s"`, `"3m"`); without it such a server is killed mid-startup and, with `docker run --rm`, retries forever. Range: `1s`–`30m`. Omit to inherit the global value (30s default). Settable via the `upstream_servers` tool and `mcpproxy upstream patch --init-timeout`. |
@@ -576,15 +576,29 @@ By default `command` is only used for `stdio` servers. When you set `command`
 together with an HTTP/SSE `url` and an explicit `protocol` of `http`, `sse`,
 or `streamable-http`, mcpproxy will:
 
-1. Spawn the command (with `args`, `env`, `working_dir`, and Docker isolation
+1. Refuse to start if something already answers on `url`, since that process
+   is not the one mcpproxy would launch. The server shows an error that names
+   the address.
+2. Spawn the command (with `args`, `env`, `working_dir`, and Docker isolation
    exactly like a stdio server).
-2. Wait up to `launcher_wait_timeout` (default 30s) for `url` to accept a TCP
-   connection.
-3. Connect via the configured HTTP/SSE transport.
-4. Own the child's lifecycle — the process is stopped (`SIGTERM`, then
+3. Wait up to `launcher_wait_timeout` (default 30s) for `url` to accept a TCP
+   connection. If the command exits first, the connect fails at once with its
+   exit status and its last lines of output. The connect deadline is
+   `init_timeout` plus this wait, so a slow first start (an `npx -y` download)
+   can be given more time here without shortening `initialize`.
+4. Connect via the configured HTTP/SSE transport.
+5. Own the child's lifecycle: the process is stopped (`SIGTERM`, then
    `SIGKILL` after a grace period) on disconnect, restart, server-disable, or
-   mcpproxy shutdown. Unexpected exits trigger an automatic disconnect, which
-   the existing reconnect path picks up.
+   mcpproxy shutdown. If it exits on its own, the server is marked failed
+   (with the exit status and last output) and relaunched by the usual
+   reconnect backoff.
+
+If the server answers `401` and asks for sign-in, the server shows **Sign-in
+required** like a remote one, and the child keeps running until you sign in:
+the login reads the server's OAuth metadata from it. After the login,
+mcpproxy connects to that same process with the new token. If the command is
+not running when you sign in (after a logout, for example), the login starts
+it first.
 
 ```json
 {

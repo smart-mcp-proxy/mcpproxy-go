@@ -329,7 +329,7 @@ func (c *Client) Connect(ctx context.Context) error {
 				zap.String("transport", c.transportType))
 			if launchErr := c.connectWithLauncher(ctx); launchErr != nil {
 				c.forgetDockerInit()
-				return fmt.Errorf("failed to launch local upstream: %w", launchErr)
+				return &LaunchError{Err: fmt.Errorf("failed to launch local upstream: %w", launchErr)}
 			}
 		}
 	}
@@ -421,7 +421,14 @@ func (c *Client) Connect(ctx context.Context) error {
 		// around handle.Stop because Stop blocks until the child is
 		// reaped and we don't want to hold c.mu that long; the
 		// `connecting` flag already prevents a concurrent Connect.
-		if c.launcherHandle != nil {
+		//
+		// Except while the server waits for sign-in: the login flow reads
+		// the server's OAuth metadata from this child, so it keeps running,
+		// and the reconnect after the login uses it (DisconnectForReconnect).
+		// Disconnect (a disable, a removal, a shutdown) stops it.
+		if c.launcherHandle != nil && IsOAuthPending(err) {
+			c.launcherKeptForSignIn = true
+		} else if c.launcherHandle != nil {
 			handle := c.launcherHandle
 			cidFile := c.launcherCIDFile
 			// The child stays tracked by the gate until Stop has reaped

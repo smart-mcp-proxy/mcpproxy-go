@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -20,10 +21,9 @@ import (
 )
 
 // defaultLauncherWaitTimeout caps how long we'll wait for a locally-launched
-// HTTP/SSE upstream to bind its listener. Tight enough that a misconfigured
-// command surfaces as a connect failure within a single retry window;
-// configurable per-server via ServerConfig.LauncherWaitTimeout.
-const defaultLauncherWaitTimeout = 30 * time.Second
+// HTTP/SSE upstream to bind its listener; configurable per-server via
+// ServerConfig.LauncherWaitTimeout. A child that exits ends the wait sooner.
+const defaultLauncherWaitTimeout = config.DefaultLauncherWaitTimeout
 
 // connectWithLauncher starts the local upstream process described by
 // c.config (Command/Args/Env/WorkingDir) and waits for c.config.URL to
@@ -50,6 +50,23 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	if c.config.URL == "" {
 		return fmt.Errorf("launcher requires url for transport %q", c.transportType)
 	}
+	if c.launcherHandle != nil {
+		// The child kept running for sign-in (DisconnectForReconnect left
+		// it): connect to it. A fresh copy would be a different process,
+		// and one that is its own authorization server would not know the
+		// token the login just obtained from this one.
+		c.launcherKeptForSignIn = false
+		select {
+		case <-c.launcherHandle.Done():
+			c.launcherProc.Untrack()
+			if c.launcherCIDFile != "" {
+				_ = os.Remove(c.launcherCIDFile)
+			}
+			c.launcherHandle, c.launcherCIDFile, c.launcherProc = nil, "", nil
+		default:
+			return nil
+		}
+	}
 	if err := validateWorkingDir(c.config.WorkingDir); err != nil {
 		return fmt.Errorf("launcher working_dir invalid: %w", err)
 	}
@@ -73,6 +90,13 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		}
 	}
 
+	// Something already answering on the URL is not our child: the child
+	// would fail to bind, and the readiness probe would pass against the
+	// other process, so mcpproxy would talk to a server it did not start.
+	if launcher.Listening(ctx, c.config.URL, c.Gate().DialContext(launcherProbeDialer.DialContext)) {
+		return fmt.Errorf("%s already accepts connections from another process; stop that process or give this server a free port", c.logSafeURL())
+	}
+
 	cmd, isDocker, cidFile, err := c.buildLauncherCmd(ctx, willUseDocker)
 	if err != nil {
 		return fmt.Errorf("launcher build cmd: %w", err)
@@ -80,7 +104,10 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 
 	c.isDockerCommand = isDocker
 
-	sink := newLoggerWriter(c.upstreamLogger, c.logger)
+	c.recentStderrMu.Lock()
+	c.recentStderr = nil // the last output quoted on failure is this child's only
+	c.recentStderrMu.Unlock()
+	sink := &loggerWriter{primary: c.upstreamLogger, fallback: c.logger, record: c.recordRecentStderr}
 	spec := &launcher.Spec{
 		Cmd:        cmd,
 		LogSink:    sink,
@@ -128,8 +155,22 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		zap.Duration("timeout", waitTimeout))
 
 	// The reachability probe dials through the gate (T4.14): a retired
-	// instance stops probing its old endpoint.
-	if err := launcher.WaitForURLWithDial(ctx, c.config.URL, waitTimeout, c.Gate().DialContext(launcherProbeDialer.DialContext)); err != nil {
+	// instance stops probing its old endpoint. A child that exits ends the
+	// wait at once: polling a port nobody will open only delays the error.
+	waitCtx, cancelWait := context.WithCancelCause(ctx)
+	go func() {
+		select {
+		case <-handle.Done():
+			cancelWait(errLauncherChildExited)
+		case <-waitCtx.Done():
+		}
+	}()
+	err = launcher.WaitForURLWithDial(waitCtx, c.config.URL, waitTimeout, c.Gate().DialContext(launcherProbeDialer.DialContext))
+	if errors.Is(context.Cause(waitCtx), errLauncherChildExited) {
+		err = c.launcherExitError(handle, " before "+c.logSafeURL()+" accepted connections")
+	}
+	cancelWait(nil)
+	if err != nil {
 		// Tear down the child we just started — caller will see a
 		// failed Connect and the next attempt should start fresh.
 		// Release c.mu around handle.Stop because it blocks until the
@@ -172,6 +213,51 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	return nil
 }
 
+// StartLauncherForSignIn starts the command of a launched server that is
+// not connected, without connecting to it, and keeps it running for a login:
+// the login reads the server's OAuth metadata from it, and the connect after
+// the login uses it (DisconnectForReconnect). A no-op for other servers, and
+// while connected or connecting.
+func (c *Client) StartLauncherForSignIn(ctx context.Context) error {
+	if c.config.Command == "" || c.transportType == transportStdio {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.connected || c.connecting || c.Gate().Retired() {
+		return nil
+	}
+	if err := c.connectWithLauncher(ctx); err != nil {
+		return &LaunchError{Err: fmt.Errorf("failed to launch local upstream: %w", err)}
+	}
+	c.launcherKeptForSignIn = true
+	return nil
+}
+
+// DisconnectForReconnect is Disconnect before a reconnect: a launched child
+// kept running while the server waits for sign-in survives it, so the
+// connect after the login reaches the process the login talked to.
+// Everything else is torn down as by Disconnect.
+func (c *Client) DisconnectForReconnect() error {
+	c.mu.Lock()
+	keep := c.launcherKeptForSignIn && c.launcherHandle != nil
+	handle, cidFile, proc := c.launcherHandle, c.launcherCIDFile, c.launcherProc
+	if keep {
+		c.launcherHandle, c.launcherCIDFile, c.launcherProc = nil, "", nil
+	}
+	c.mu.Unlock()
+
+	err := c.Disconnect()
+
+	if keep {
+		c.mu.Lock()
+		c.launcherHandle, c.launcherCIDFile, c.launcherProc = handle, cidFile, proc
+		c.launcherKeptForSignIn = true
+		c.mu.Unlock()
+	}
+	return err
+}
+
 // stopLauncher tears down the spawned child, if any. Safe to call when no
 // launcher is active. Called from DisconnectWithContext and from the
 // connection-failure cleanup path in Connect.
@@ -183,6 +269,7 @@ func (c *Client) stopLauncher(ctx context.Context) {
 	c.launcherHandle = nil
 	c.launcherCIDFile = ""
 	c.launcherProc = nil
+	c.launcherKeptForSignIn = false
 	c.mu.Unlock()
 	defer proc.Untrack()
 
@@ -225,11 +312,51 @@ func (c *Client) watchLauncher(handle launcher.Handle) {
 	}
 	c.logger.Warn("upstream child exited unexpectedly, disconnecting",
 		zap.String("server", c.config.Name))
+	exitErr := &LaunchError{Err: c.launcherExitError(handle, "")}
 	if err := c.Disconnect(); err != nil {
 		c.logger.Error("disconnect after unexpected child exit failed",
 			zap.String("server", c.config.Name),
 			zap.Error(err))
 	}
+	c.mu.RLock()
+	onExit := c.onLauncherExit
+	c.mu.RUnlock()
+	if onExit != nil {
+		onExit(exitErr)
+	}
+}
+
+// errLauncherChildExited is the cause the readiness wait is cancelled with
+// when the launched child exits during it.
+var errLauncherChildExited = errors.New("launched command exited")
+
+// launcherExitError describes an exited child: its exit status, when (if
+// given) and the last lines it printed, which usually say why (a missing
+// key, a port in use).
+func (c *Client) launcherExitError(handle launcher.Handle, when string) error {
+	msg := "the command exited"
+	if err := handle.Wait(); err != nil {
+		msg += " (" + err.Error() + ")"
+	}
+	msg += when
+	if out := c.formatRecentStderr(); out != "" {
+		msg += "; its last output:\n" + out
+	}
+	return errors.New(msg)
+}
+
+// LaunchError is a failure of the local command behind an HTTP/SSE server:
+// it never started serving, or it exited. Nothing remote is involved, so it
+// is never a network failure, whatever dial error it wraps.
+type LaunchError struct{ Err error }
+
+func (e *LaunchError) Error() string { return e.Err.Error() }
+func (e *LaunchError) Unwrap() error { return e.Err }
+
+// IsLaunchError reports whether err is (or wraps) a LaunchError.
+func IsLaunchError(err error) bool {
+	var le *LaunchError
+	return errors.As(err, &le)
 }
 
 // buildLauncherCmd produces a *exec.Cmd ready to start, mirroring the
@@ -362,6 +489,9 @@ func (c *Client) buildLauncherCmd(ctx context.Context, willUseDocker bool) (*exe
 type loggerWriter struct {
 	primary  *zap.Logger
 	fallback *zap.Logger
+	// record, when set, keeps the child's own lines (not the banner) for
+	// the error that reports a failed launch.
+	record func(line string)
 }
 
 func newLoggerWriter(primary, fallback *zap.Logger) io.Writer {
@@ -408,6 +538,13 @@ func (w *loggerWriter) writeLine(line string) {
 	// fields, with no enclosing key to judge it by, so both the name rule and
 	// the value-shaped detector run. Ordinary child output is untouched by it.
 	line = oauth.ScrubUpstreamText(line)
+	if w.record != nil {
+		for _, prefix := range []string{"[launcher stderr] ", "[launcher stdout] "} {
+			if rest, ok := strings.CutPrefix(line, prefix); ok {
+				w.record(rest)
+			}
+		}
+	}
 	switch {
 	case w.primary != nil:
 		w.primary.Info("launcher", zap.String("message", line), logs.ChildOutputField())
