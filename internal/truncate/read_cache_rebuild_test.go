@@ -90,8 +90,9 @@ func joinAllPages(t *testing.T, manager *cache.Manager, key string, pageSize int
 
 // assertRebuilds is the whole read_cache contract in one place: the stored
 // entry is in text-chunk mode, every page is a string, and joining the pages in
-// order reproduces the original response byte for byte.
-func assertRebuilds(t *testing.T, content string, result *TruncationResult) {
+// order reproduces the original response byte for byte. markers name the
+// content that must survive the round trip besides the shared tail marker.
+func assertRebuilds(t *testing.T, content string, result *TruncationResult, markers ...string) {
 	t.Helper()
 
 	require.True(t, result.CacheAvailable, "an oversize response must be retrievable through read_cache")
@@ -106,7 +107,9 @@ func assertRebuilds(t *testing.T, content string, result *TruncationResult) {
 	assert.Equal(t, content, joined, "the pages must join back to the exact original response")
 	assert.Equal(t, result.TotalRecords, len(records), "the banner's chunk count must match the pages read_cache serves")
 	assert.Contains(t, joined, rebuildTailMarker, "the end of the answer must survive the round trip")
-	assert.Contains(t, joined, rebuildLastURL, "the last citation must survive the round trip")
+	for _, marker := range markers {
+		assert.Contains(t, joined, marker, "content past the cut must survive the round trip")
+	}
 
 	var want, got interface{}
 	require.NoError(t, json.Unmarshal([]byte(content), &want), "premise: the fixture is valid JSON")
@@ -231,7 +234,7 @@ func TestReadCacheRebuildsDataForSEOShapedResponse(t *testing.T) {
 	require.LessOrEqual(t, len(content), 30000, "premise: the fixture is a realistic 24-30 KB answer")
 
 	result := NewTruncator(rebuildLimit).Truncate(content, "synthetic:dataforseo", map[string]interface{}{"keyword": "synthetic"})
-	assertRebuilds(t, content, result)
+	assertRebuilds(t, content, result, rebuildLastURL)
 }
 
 // TestReadCacheRebuildsJSONWithoutArrays pins the second reported defect: a
