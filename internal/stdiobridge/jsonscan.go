@@ -273,7 +273,7 @@ func (s *scanner) hex4() (rune, bool) {
 	if s.pos+4 > len(s.buf) {
 		return 0, false
 	}
-	v, err := strconv.ParseUint(string(s.buf[s.pos:s.pos+4]), 16, 32)
+	v, err := strconv.ParseUint(string(s.buf[s.pos:s.pos+4]), 16, 16)
 	if err != nil {
 		return 0, false
 	}
