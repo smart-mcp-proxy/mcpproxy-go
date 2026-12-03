@@ -889,7 +889,7 @@ func (mc *Client) Disconnect() error {
 // StartLauncherForSignIn starts the command of a launched server that is not
 // connected, for a login (see core.Client.StartLauncherForSignIn).
 func (mc *Client) StartLauncherForSignIn(ctx context.Context) error {
-	if mc.IsConnected() || mc.IsConnecting() {
+	if mc.coreClient == nil || mc.IsConnected() || mc.IsConnecting() {
 		return nil
 	}
 	return mc.coreClient.StartLauncherForSignIn(ctx)

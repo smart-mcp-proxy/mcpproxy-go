@@ -78,7 +78,7 @@ func TestStopLauncher_StopGivesUp_KillsGroup(t *testing.T) {
 	c.logger = zap.NewNop()
 	c.launcherHandle = fake
 
-	c.stopLauncher(context.Background())
+	c.stopLauncher(context.Background(), false)
 
 	require.Equal(t, int32(1), fake.kills.Load(), "stopLauncher must Kill after Stop fails")
 	require.Eventually(t, func() bool { return !alive(pid) },
@@ -205,7 +205,7 @@ func TestDisconnectForReconnect_ReusesChildKeptForSignIn(t *testing.T) {
 }
 
 func TestStartLauncherForSignIn_KeepsChildForTheReconnect(t *testing.T) {
-	c := newRetireCoreClient(t, &config.ServerConfig{Name: "launcher-login", Protocol: "http",
+	c := newRetireCoreClient(t, &config.ServerConfig{Name: "launcher-login", Protocol: "http", Enabled: true,
 		URL: "http://" + closedPort(t) + "/mcp", Command: "/bin/sh", Args: []string{"-c", "exec sleep 300"}}, nil)
 	h, err := launcher.Spawn(context.Background(), &launcher.Spec{Cmd: exec.Command("/bin/sh", "-c", "exec sleep 300"),
 		Name: "login", StopGrace: 200 * time.Millisecond}, zap.NewNop())

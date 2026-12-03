@@ -2,12 +2,14 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,13 +19,9 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/launcher"
 )
-
-// defaultLauncherWaitTimeout caps how long we'll wait for a locally-launched
-// HTTP/SSE upstream to bind its listener; configurable per-server via
-// ServerConfig.LauncherWaitTimeout. A child that exits ends the wait sooner.
-const defaultLauncherWaitTimeout = config.DefaultLauncherWaitTimeout
 
 // connectWithLauncher starts the local upstream process described by
 // c.config (Command/Args/Env/WorkingDir) and waits for c.config.URL to
@@ -90,10 +88,15 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		}
 	}
 
+	// A child an earlier mcpproxy run left behind when it died (Unix: the
+	// child runs in its own process group) still holds the port: stop it.
+	c.reapOrphanedLauncherChild()
+
 	// Something already answering on the URL is not our child: the child
 	// would fail to bind, and the readiness probe would pass against the
 	// other process, so mcpproxy would talk to a server it did not start.
-	if launcher.Listening(ctx, c.config.URL, c.Gate().DialContext(launcherProbeDialer.DialContext)) {
+	// Our own previous child may still be exiting: give it time to let go.
+	if launcher.PortHeld(ctx, c.config.URL, c.Gate().DialContext(launcherProbeDialer.DialContext), launcherPortSettle) {
 		return fmt.Errorf("%s already accepts connections from another process; stop that process or give this server a free port", c.logSafeURL())
 	}
 
@@ -137,6 +140,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	// already places the child in its own pgroup via applyProcAttrs.
 	c.launcherHandle = handle
 	c.launcherCIDFile = cidFile
+	c.recordLauncherChild(handle)
 
 	// Watch the child for unexpected exit during connect/steady-state. If
 	// the launched process dies after Connect returns we want to react
@@ -146,7 +150,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 
 	waitTimeout := c.config.LauncherWaitTimeout.Duration()
 	if waitTimeout <= 0 {
-		waitTimeout = defaultLauncherWaitTimeout
+		waitTimeout = config.DefaultLauncherWaitTimeout
 	}
 
 	c.logger.Info("waiting for upstream URL to become reachable",
@@ -216,10 +220,12 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 // StartLauncherForSignIn starts the command of a launched server that is
 // not connected, without connecting to it, and keeps it running for a login:
 // the login reads the server's OAuth metadata from it, and the connect after
-// the login uses it (DisconnectForReconnect). A no-op for other servers, and
-// while connected or connecting.
+// the login uses it (DisconnectForReconnect). A no-op for other servers,
+// while connected or connecting, and for a server that is disabled or
+// quarantined: a login must never run a command nobody approved.
 func (c *Client) StartLauncherForSignIn(ctx context.Context) error {
-	if c.config.Command == "" || c.transportType == transportStdio {
+	if !c.config.Enabled || c.config.Quarantined || c.config.Command == "" ||
+		transport.DetermineTransportType(c.config) == transportStdio {
 		return nil
 	}
 	c.mu.Lock()
@@ -239,30 +245,18 @@ func (c *Client) StartLauncherForSignIn(ctx context.Context) error {
 // connect after the login reaches the process the login talked to.
 // Everything else is torn down as by Disconnect.
 func (c *Client) DisconnectForReconnect() error {
-	c.mu.Lock()
-	keep := c.launcherKeptForSignIn && c.launcherHandle != nil
-	handle, cidFile, proc := c.launcherHandle, c.launcherCIDFile, c.launcherProc
-	if keep {
-		c.launcherHandle, c.launcherCIDFile, c.launcherProc = nil, "", nil
-	}
-	c.mu.Unlock()
-
-	err := c.Disconnect()
-
-	if keep {
-		c.mu.Lock()
-		c.launcherHandle, c.launcherCIDFile, c.launcherProc = handle, cidFile, proc
-		c.launcherKeptForSignIn = true
-		c.mu.Unlock()
-	}
-	return err
+	return c.disconnect(true, nil)
 }
 
-// stopLauncher tears down the spawned child, if any. Safe to call when no
-// launcher is active. Called from DisconnectWithContext and from the
-// connection-failure cleanup path in Connect.
-func (c *Client) stopLauncher(ctx context.Context) {
+// stopLauncher tears down the spawned child, if any, unless keepSignInChild
+// is set and the child is kept running for sign-in. Safe to call when no
+// launcher is active. Called from disconnect.
+func (c *Client) stopLauncher(ctx context.Context, keepSignInChild bool) {
 	c.mu.Lock()
+	if keepSignInChild && c.launcherKeptForSignIn && c.launcherHandle != nil {
+		c.mu.Unlock()
+		return
+	}
 	handle := c.launcherHandle
 	cidFile := c.launcherCIDFile
 	proc := c.launcherProc
@@ -292,32 +286,25 @@ func (c *Client) stopLauncher(ctx context.Context) {
 	}
 }
 
-// watchLauncher reacts to an unexpected child exit by closing the MCP
-// client and clearing connected state. The reconnect loop in
-// internal/upstream/manager.go can then take over.
+// watchLauncher reacts to an unexpected exit of the child of a connected
+// server: it closes that connection and reports the exit, and the managed
+// client's reconnect relaunches it. Nothing is done when the exit is
+// expected (a disconnect stopped the child) or when another connect has
+// replaced the child since.
 func (c *Client) watchLauncher(handle launcher.Handle) {
 	<-handle.Done()
-	c.mu.RLock()
-	stillOurs := c.launcherHandle == handle
-	connected := c.connected
-	c.mu.RUnlock()
-	if !stillOurs {
-		// Disconnect already cleaned up — the child exit is expected.
-		return
-	}
-	if !connected {
-		// We're still inside Connect; the wait-for-url path will see
-		// the failure on its own (TCP dial will eventually fail).
-		return
-	}
-	c.logger.Warn("upstream child exited unexpectedly, disconnecting",
-		zap.String("server", c.config.Name))
+	// Read before disconnect: it reports the output of this child, which a
+	// relaunch would replace.
 	exitErr := &LaunchError{Err: c.launcherExitError(handle, "")}
-	if err := c.Disconnect(); err != nil {
+	if err := c.disconnect(false, handle); errors.Is(err, errNotCurrentChild) {
+		return
+	} else if err != nil {
 		c.logger.Error("disconnect after unexpected child exit failed",
 			zap.String("server", c.config.Name),
 			zap.Error(err))
 	}
+	c.logger.Warn("upstream child exited unexpectedly, disconnected",
+		zap.String("server", c.config.Name))
 	c.mu.RLock()
 	onExit := c.onLauncherExit
 	c.mu.RUnlock()
@@ -325,6 +312,10 @@ func (c *Client) watchLauncher(handle launcher.Handle) {
 		onExit(exitErr)
 	}
 }
+
+// errNotCurrentChild is returned by disconnect when the child it was asked to
+// disconnect for no longer serves the client's connection.
+var errNotCurrentChild = errors.New("launched child no longer serves the connection")
 
 // errLauncherChildExited is the cause the readiness wait is cancelled with
 // when the launched child exits during it.
@@ -494,13 +485,6 @@ type loggerWriter struct {
 	record func(line string)
 }
 
-func newLoggerWriter(primary, fallback *zap.Logger) io.Writer {
-	if primary == nil && fallback == nil {
-		return io.Discard
-	}
-	return &loggerWriter{primary: primary, fallback: fallback}
-}
-
 func (w *loggerWriter) Write(p []byte) (int, error) {
 	// One record per line: pumpLines already writes one line per call, and
 	// the split keeps that shape for any other producer (one record per
@@ -593,4 +577,68 @@ func (c *Client) spawnLauncherAdmitted(ctx context.Context, spec *launcher.Spec)
 	}
 	c.launcherProc = proc
 	return handle, nil
+}
+
+// launcherPortSettle is how long a port must keep answering before it counts
+// as held by another process (launcher.PortHeld).
+var launcherPortSettle = 2 * time.Second
+
+// launcherPIDFile is where the record of server's launched child is kept for
+// a later run's reaper, or "" when no data directory is known.
+func launcherPIDFile(server string) string {
+	dataDirMu.Lock()
+	dir := dataDir
+	dataDirMu.Unlock()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "launcher", url.PathEscape(server)+".json")
+}
+
+// recordLauncherChild saves the record of the child just started, so a run
+// that starts after this one dies can stop it (reapOrphanedLauncherChild).
+// Where a crash cannot orphan the child (Windows) nothing is written. A
+// record is not removed when the child stops: the reaper acts only on a dead
+// owner and a child that is still the recorded process, so a stale record is
+// harmless.
+func (c *Client) recordLauncherChild(handle launcher.Handle) {
+	path := launcherPIDFile(c.config.Name)
+	rec, ok := launcher.RecordFor(handle.Pid())
+	if path == "" || !ok {
+		return
+	}
+	b, _ := json.Marshal(rec)
+	err := os.MkdirAll(filepath.Dir(path), 0o700)
+	if err == nil {
+		err = os.WriteFile(path, b, 0o600)
+	}
+	if err != nil {
+		c.logger.Debug("could not record the launched child",
+			zap.String("server", c.config.Name), zap.Error(err))
+	}
+}
+
+// reapOrphanedLauncherChild stops the child recorded for this server when the
+// mcpproxy process that launched it is gone and the child still runs. A
+// record whose owner still runs is left alone: that process (this daemon, or
+// the daemon a CLI command shares the data directory with) manages it.
+func (c *Client) reapOrphanedLauncherChild() {
+	path := launcherPIDFile(c.config.Name)
+	if path == "" {
+		return
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var rec launcher.OrphanRecord
+	if json.Unmarshal(b, &rec) == nil && rec.OwnerAlive() {
+		return
+	}
+	if rec.KillIfOrphaned() {
+		c.logger.Warn("stopped the server's command left running by an earlier mcpproxy run",
+			zap.String("server", c.config.Name),
+			zap.Int("pid", rec.PID))
+	}
+	_ = os.Remove(path)
 }

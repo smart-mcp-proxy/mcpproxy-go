@@ -13,6 +13,8 @@ import (
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/launcher"
 )
 
 // initialize performs MCP initialization handshake
@@ -409,8 +411,22 @@ func (c *Client) Disconnect() error {
 
 // DisconnectWithContext closes the connection with context timeout
 func (c *Client) DisconnectWithContext(_ context.Context) error {
+	return c.disconnect(false, nil)
+}
+
+// disconnect closes the connection. keepSignInChild keeps a launched child
+// that runs for a sign-in (DisconnectForReconnect). onlyChild, when set,
+// closes the connection only while that launched child serves it: if another
+// connect replaced the child, or the client is not connected, nothing is
+// done and errNotCurrentChild is returned. The check and the capture of what
+// to tear down are one critical section, so a successor is never torn down.
+func (c *Client) disconnect(keepSignInChild bool, onlyChild launcher.Handle) error {
 	// Step 1: Read state under lock, then release for I/O operations
 	c.mu.Lock()
+	if onlyChild != nil && (c.launcherHandle != onlyChild || !c.connected) {
+		c.mu.Unlock()
+		return errNotCurrentChild
+	}
 	wasConnected := c.connected
 	mcpClient := c.client
 	isDocker := c.isDockerCommand
@@ -584,7 +600,7 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 	}
 
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	c.stopLauncher(stopCtx)
+	c.stopLauncher(stopCtx, keepSignInChild)
 	stopCancel()
 
 	// Step 8: Update state under lock

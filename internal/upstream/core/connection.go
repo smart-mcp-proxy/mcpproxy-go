@@ -430,6 +430,13 @@ func (c *Client) Connect(ctx context.Context) error {
 			c.launcherKeptForSignIn = true
 		} else if c.launcherHandle != nil {
 			handle := c.launcherHandle
+			// A child that died while connecting is the cause, not the
+			// refused or dropped connection it left behind.
+			select {
+			case <-handle.Done():
+				err = &LaunchError{Err: c.launcherExitError(handle, " while mcpproxy was connecting")}
+			case <-time.After(300 * time.Millisecond):
+			}
 			cidFile := c.launcherCIDFile
 			// The child stays tracked by the gate until Stop has reaped
 			// it, so a retirement during the grace period kills it at

@@ -19,6 +19,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/httpx"
 )
 
 // defaultDialPerAttempt is the per-dial timeout while polling. Kept short so
@@ -103,25 +105,39 @@ func WaitForURLWithDial(ctx context.Context, rawURL string, timeout time.Duratio
 	}
 }
 
-// Listening reports whether rawURL's host:port accepts a TCP connection
-// right now (one dial, through dial when non-nil). An unparseable URL is
-// not listening: WaitForURL reports that error.
-func Listening(ctx context.Context, rawURL string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) bool {
+// PortHeld reports whether something already listens on rawURL's
+// host:port, so that a child started for that URL could not bind it. Only a
+// loopback host is checked: the command may serve on an address mcpproxy
+// does not own the port of. A process that is still exiting (mcpproxy's own
+// previous child) releases the port within settle, so the port counts as
+// held only if it still accepts connections after settle. An unparseable
+// URL is not held: WaitForURL reports that error.
+func PortHeld(ctx context.Context, rawURL string, dial func(ctx context.Context, network, addr string) (net.Conn, error), settle time.Duration) bool {
 	addr, err := addrFromURL(rawURL)
-	if err != nil {
+	if err != nil || !httpx.IsLoopbackHost(addr) {
 		return false
 	}
 	if dial == nil {
 		dial = (&net.Dialer{}).DialContext
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, defaultDialPerAttempt)
-	defer cancel()
-	conn, err := dial(dialCtx, "tcp", addr)
-	if err != nil {
-		return false
+	deadline := time.Now().Add(settle)
+	for {
+		dialCtx, cancel := context.WithTimeout(ctx, defaultDialPerAttempt)
+		conn, err := dial(dialCtx, "tcp", addr)
+		cancel()
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+		if !time.Now().Before(deadline) {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return true
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	_ = conn.Close()
-	return true
 }
 
 // addrFromURL extracts host:port from rawURL. If the URL omits a port, a

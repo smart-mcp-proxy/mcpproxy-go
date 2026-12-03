@@ -176,7 +176,7 @@ func TestDockerRunCollision_StdioStderr_NeverAttributedToRequester(t *testing.T)
 // constant-message record stamped child_output=true.
 func TestLoggerWriter_ChildLineIsStampedFieldValue(t *testing.T) {
 	core, observed := observer.New(zap.DebugLevel)
-	w := newLoggerWriter(zap.New(core), nil)
+	w := &loggerWriter{primary: zap.New(core)}
 	_, err := w.Write([]byte("[launcher stderr] " + dockerCollisionStderr + "\n"))
 	require.NoError(t, err)
 

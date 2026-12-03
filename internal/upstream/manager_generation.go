@@ -518,14 +518,19 @@ func (m *Manager) addServerConfigAt(id string, serverConfig *config.ServerConfig
 
 // AddServerAt installs (or keeps) the instance serving id at generation gen
 // and, when the server is enabled, connects THAT instance (never whatever the
-// name resolves to later). ErrStaleGeneration when gen is not current.
+// name resolves to later), except a quarantined server whose command
+// mcpproxy launches. ErrStaleGeneration when gen is not current.
 func (m *Manager) AddServerAt(id string, serverConfig *config.ServerConfig, gen int64) error {
 	inst, err := m.addServerConfigAt(id, serverConfig, gen)
 	if err != nil {
 		return err
 	}
-	if !serverConfig.Enabled {
-		m.logger.Debug("Skipping connection for disabled server",
+	if !serverConfig.Enabled || (serverConfig.Quarantined && launchesLocally(serverConfig)) {
+		// mcpproxy does not start the command of a quarantined server it
+		// launches for an HTTP URL: the child would wait for a sign-in with
+		// nothing to tear it down. The supervisor connects one that holds an
+		// inspection exemption.
+		m.logger.Debug("Skipping connection for disabled server or quarantined launched server",
 			zap.String("id", id),
 			zap.String("name", serverConfig.Name))
 		return nil

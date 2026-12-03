@@ -146,13 +146,26 @@ func TestWaitForURL_InfersDefaultPort(t *testing.T) {
 	assert.Contains(t, err.Error(), "not reachable", "default-port inference should reach the polling loop, not fail at parse")
 }
 
-func TestListening(t *testing.T) {
+func TestPortHeld(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	addr := ln.Addr().String()
-	assert.True(t, Listening(context.Background(), "http://"+addr+"/mcp", nil))
+	assert.True(t, PortHeld(context.Background(), "http://"+addr+"/mcp", nil, 0))
+	_, port, _ := net.SplitHostPort(addr)
+	assert.True(t, PortHeld(context.Background(), "http://localhost:"+port+"/mcp", nil, 0))
 
-	require.NoError(t, ln.Close())
-	assert.False(t, Listening(context.Background(), "http://"+addr+"/mcp", nil))
-	assert.False(t, Listening(context.Background(), "not a url", nil))
+	// A remote host is not checked, whatever answers there.
+	remote := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	assert.False(t, PortHeld(context.Background(), "http://10.1.2.3:"+port+"/mcp", remote, 0))
+
+	// A listener that closes within the settle window does not hold the port.
+	go func() { time.Sleep(300 * time.Millisecond); _ = ln.Close() }()
+	start := time.Now()
+	assert.False(t, PortHeld(context.Background(), "http://"+addr+"/mcp", nil, 3*time.Second))
+	assert.Less(t, time.Since(start), 2*time.Second)
+
+	assert.False(t, PortHeld(context.Background(), "http://"+addr+"/mcp", nil, 0))
+	assert.False(t, PortHeld(context.Background(), "not a url", nil, 0))
 }
