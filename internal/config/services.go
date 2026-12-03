@@ -81,6 +81,10 @@ func validateReadyURL(raw string) error {
 	if err != nil {
 		return fmt.Errorf("invalid URL: %v", err)
 	}
+	// The address shows in server health, which scoped callers can read.
+	if u.User != nil {
+		return fmt.Errorf("must not contain a user name or password")
+	}
 	switch u.Scheme {
 	case "http", "https":
 		if u.Host == "" {

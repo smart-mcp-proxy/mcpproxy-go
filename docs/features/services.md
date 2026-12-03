@@ -9,7 +9,7 @@ keywords: [services, long-running process, docker container, kubectl port-forwar
 
 # Services
 
-Some MCP servers only work while something else is running. `mcp-searxng` needs a SearXNG instance, a Postgres MCP server needs a `kubectl port-forward` to the database, and several servers may share one local container. A **service** is such a helper process. MCPProxy starts it when a server needs it, keeps it running, restarts it when it exits, and stops it when every server that depends on it is disabled. A service no server depends on runs whenever it is enabled.
+Some MCP servers only work while something else is running. `mcp-searxng` needs a SearXNG instance, a Postgres MCP server needs a `kubectl port-forward` to the database, and several servers may share one local container. A **service** is such a helper process. MCPProxy starts it when a server needs it, keeps it running, restarts it when it exits, and stops it when no enabled server depends on it anymore.
 
 A server names the services it needs in its own `depends_on`, so the dependency stays with the server when you rename it or edit it through the `upstream_servers` tool. The server waits for them: it does not connect until all of them are ready, it shows **Waiting for service &lt;name&gt;** meanwhile, and it disconnects when one stops. Once the service is ready again the server reconnects on its own.
 
@@ -82,15 +82,14 @@ When `kubectl` exits, for example after it loses the pod, MCPProxy starts it aga
 | `command`, `args` | Required command and its arguments. It must stay in the foreground: MCPProxy treats an exit as a failure and restarts it. For Docker use `docker run --rm`, never `-d`. |
 | `env` | Extra environment variables. Values may use `${env:NAME}` and `${keyring:NAME}`. The service gets the same filtered environment as stdio servers, plus these. |
 | `working_dir` | Directory the command runs in. |
-| `ready_url` | When the service counts as ready: `http://` or `https://` (any answer below 500), or `tcp://host:port` (the port accepts a connection). Without it, the service is ready as soon as the process starts. |
+| `ready_url` | When the service counts as ready: `http://` or `https://` (any answer below 500), or `tcp://host:port` (the port accepts a connection). Without it, the service is ready as soon as the process starts. It may not contain a user name or password, because server status shows it. |
 | `enabled` | `false` stops the service and keeps its servers waiting. Default `true`. |
 
 On a server, `depends_on` lists service names. It is set like any other server field: in the file, on the server's page in the Web UI, with `PATCH /api/v1/servers/{name}` (`"depends_on": []` clears it), or with the `upstream_servers` tool (`depends_on_json`). Changing it reconnects the server.
 
 ## When a service runs
 
-- When servers depend on it, the service runs while at least one of them is enabled. A quarantined server counts, so its tools can be inspected for review. When the last one is disabled, the service stops.
-- When no server depends on it, it runs whenever it is enabled.
+- A service runs while it is enabled and at least one enabled server depends on it. A quarantined server counts, so its tools can be inspected for review. When the last such server is disabled, deleted or stops depending on it, the service stops, and the Services page shows it as **Not needed**.
 - A server whose `depends_on` names no service (a typo, or a service you deleted) does not connect, and its status says so. Add the service or remove the name.
 - A service that exits is restarted after 1 second, then 2, 4 and so on up to a minute. The wait goes back to 1 second once it has stayed up for a minute.
 - A service that takes more than a minute to become ready is reported as a problem on the servers that wait for it, with how long it has been waiting. It keeps trying: a first image pull can take that long. A wrong `ready_url` is the usual cause.

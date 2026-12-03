@@ -200,9 +200,16 @@ func TestDisabledServiceHoldsItsServers(t *testing.T) {
 	s := New(Options{})
 	off := false
 	s.Apply(&config.Config{
-		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"backend"}}, {Name: "typo", Enabled: true, DependsOn: []string{"bakend"}}},
-		Services: []config.ServiceConfig{{Name: "backend", Command: "x", Enabled: &off}},
+		Servers: []*config.ServerConfig{
+			{Name: "search", Enabled: true, DependsOn: []string{"backend"}},
+			{Name: "typo", Enabled: true, DependsOn: []string{"bakend"}},
+			{Name: "off", Enabled: false, DependsOn: []string{"idle"}},
+		},
+		Services: []config.ServiceConfig{{Name: "backend", Command: "x", Enabled: &off}, {Name: "idle", Command: "x"}},
 	})
+	if w := s.WaitFor([]string{"idle", "backend"}); w == nil || w.Service != "backend" {
+		t.Fatalf("WaitFor = %+v, want the disabled service's problem ahead of a plain wait", w)
+	}
 	if st, _ := s.Status("backend"); st.State != StateDisabled {
 		t.Fatalf("state = %s, want disabled", st.State)
 	}
@@ -231,7 +238,8 @@ func TestWanted(t *testing.T) {
 		svc  config.ServiceConfig
 		want bool
 	}{
-		{config.ServiceConfig{Name: "free"}, true},
+		// No server depends on it: nothing needs it to run.
+		{config.ServiceConfig{Name: "free"}, false},
 		{config.ServiceConfig{Name: "off", Enabled: &off}, false},
 		{config.ServiceConfig{Name: "used"}, true},
 		{config.ServiceConfig{Name: "unused"}, false},
@@ -315,16 +323,16 @@ func TestSlowReadinessIsReportedAsAProblem(t *testing.T) {
 	svc.ReadyURL = "tcp://" + freeAddr(t) // nothing ever listens there
 	s.Apply(&config.Config{Servers: []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"slow"}}}, Services: []config.ServiceConfig{svc}})
 	waitState(t, s, "slow", StateStarting)
-	if w := s.WaitFor([]string{"backend"}); w == nil || w.Problem {
+	if w := s.WaitFor([]string{"slow"}); w == nil || w.Problem {
 		t.Fatalf("WaitFor right after start = %+v, want a plain wait", w)
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if w := s.WaitFor([]string{"backend"}); w != nil && w.Problem && strings.Contains(w.Detail, "(for ") {
+		if w := s.WaitFor([]string{"slow"}); w != nil && w.Problem && strings.Contains(w.Detail, "(for ") {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("WaitFor = %+v, want a problem after slowStart", s.WaitFor([]string{"backend"}))
+			t.Fatalf("WaitFor = %+v, want a problem after slowStart", s.WaitFor([]string{"slow"}))
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -357,7 +365,7 @@ func TestReEnabledServiceWaitsForTheStoppingOne(t *testing.T) {
 	s.stopping["backend"] = stopping
 	s.mu.Unlock()
 
-	s.Apply(&config.Config{Services: []config.ServiceConfig{svc}})
+	s.Apply(&config.Config{Servers: []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"backend"}}}, Services: []config.ServiceConfig{svc}})
 	time.Sleep(500 * time.Millisecond)
 	if st, _ := s.Status("backend"); st.PID != 0 {
 		t.Fatalf("the new process started (pid %d) while the old one was still stopping", st.PID)

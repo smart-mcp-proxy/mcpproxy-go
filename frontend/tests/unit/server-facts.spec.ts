@@ -65,6 +65,16 @@ describe('ServerFacts', () => {
     expect(mount(ServerFacts, { props: { server: srv() } }).find('[data-test="fact-services"]').exists()).toBe(false)
   })
 
+  it('names the services without a state until the list has loaded', () => {
+    const store = useServicesStore()
+    store.services = []
+    store.loaded = false
+    store.fetchServices = async () => {}
+    const text = mount(ServerFacts, { props: { server: srv({ depends_on: ['searxng'] }) } }).get('[data-test="fact-services"]').text()
+    expect(text).toContain('searxng')
+    expect(text).not.toContain('no such service')
+  })
+
   it('shows no diagnostic text until the dialog is opened', () => {
     const w = mount(ServerFacts, { props: { server: srv() } })
     expect(w.find('[data-test="diagnostic-value"]').exists()).toBe(false)

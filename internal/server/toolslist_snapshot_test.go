@@ -475,13 +475,16 @@ func TestCodeExecutionDescriptions_EnumerationIsAdminOnly(t *testing.T) {
 					assert.Contains(t, props, "expose_resources",
 						"surface %s: upstream_servers carries the spec 139 parameter", surface)
 					delete(props, "expose_resources")
+					assert.Contains(t, props, "depends_on_json",
+						"surface %s: upstream_servers carries the services parameter", surface)
+					delete(props, "depends_on_json")
 					var preM map[string]interface{}
 					require.NoError(t, json.Unmarshal(pre, &preM))
 					stripServerRenameDelta(t, surface, preM, postM)
 					trimmed, err := json.Marshal(postM)
 					require.NoError(t, err)
 					assert.JSONEq(t, string(pre), string(trimmed),
-						"surface %s: upstream_servers may differ from pre-105 only by forward_headers_json, tool_argument_error_mode, expose_skills and expose_resources", surface)
+						"surface %s: upstream_servers may differ from pre-105 only by forward_headers_json, tool_argument_error_mode, expose_skills, expose_resources and depends_on_json", surface)
 					continue
 				}
 				if name == "retrieve_tools" {

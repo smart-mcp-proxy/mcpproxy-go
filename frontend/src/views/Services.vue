@@ -54,7 +54,7 @@
               <dd v-if="svc.used_by.length" class="flex flex-wrap gap-1" data-test="service-used-by">
                 <router-link v-for="server in svc.used_by" :key="server" :to="`/servers/${encodeURIComponent(server)}`" class="badge badge-outline link-hover">{{ server }}</router-link>
               </dd>
-              <dd v-else class="text-base-content/70">no server depends on it; runs whenever enabled</dd>
+              <dd v-else class="text-base-content/70">no server depends on it, so it does not run</dd>
             </div>
             <div v-if="svc.ready_url" class="flex items-center gap-1.5 min-w-0">
               <dt class="text-base-content/70">Ready when</dt>
@@ -93,7 +93,7 @@
           <input v-model.trim="form.ready_url" class="input input-bordered w-full font-mono" placeholder="http://127.0.0.1:8888/healthz or tcp://127.0.0.1:9000" data-test="service-form-ready-url" />
           <span class="label-text-alt text-base-content/70">The service counts as ready once this answers. Without it, as soon as the process starts.</span>
         </label>
-        <p class="text-xs text-base-content/70">To make a server wait for this service, pick it on the server's page under Configuration, Services. The service runs while one of those servers is enabled; with none it runs whenever it is enabled.</p>
+        <p class="text-xs text-base-content/70">To make a server wait for this service, pick it on the server's page under Configuration, Services. The service runs while one of those servers is enabled.</p>
         <details class="collapse collapse-arrow border border-base-300" :open="!!(form.env || form.working_dir)">
           <summary class="collapse-title text-sm min-h-0 py-2">Environment and working directory</summary>
           <div class="collapse-content space-y-3">

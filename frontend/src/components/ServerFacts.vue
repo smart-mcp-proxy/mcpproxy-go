@@ -41,7 +41,7 @@
       </div>
       <div v-if="myServices.length" class="flex flex-wrap items-center gap-1.5" data-test="fact-services">
         <dt class="text-base-content/70">Depends on</dt>
-        <dd v-for="dep in myServices" :key="dep.name"><router-link to="/services" class="link link-hover font-mono">{{ dep.name }}</router-link> <span :class="dep.service ? 'text-base-content/70' : 'text-error'">({{ dep.service ? serviceStateLabel(dep.service.status.state) : 'no such service' }})</span></dd>
+        <dd v-for="dep in myServices" :key="dep.name"><router-link to="/services" class="link link-hover font-mono">{{ dep.name }}</router-link> <span v-if="servicesStore.loaded" :class="dep.service ? 'text-base-content/70' : 'text-error'">({{ dep.service ? serviceStateLabel(dep.service.status.state) : 'no such service' }})</span></dd>
       </div>
       <div class="flex items-center gap-1.5" data-test="fact-activity">
         <dt class="sr-only">Activity</dt>

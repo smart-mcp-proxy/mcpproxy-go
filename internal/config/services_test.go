@@ -24,6 +24,7 @@ func TestValidateServices(t *testing.T) {
 		{Config{Services: []ServiceConfig{{Name: "x"}}}, "command"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "ftp://h"}}}, "ready_url"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "tcp://nohost"}}}, "ready_url"},
+		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "http://u:p@127.0.0.1/"}}}, "ready_url"},
 	} {
 		errs := c.cfg.ValidateServices()
 		if len(errs) == 0 || !strings.Contains(strings.ToLower(errs[0].Error()), c.want) {

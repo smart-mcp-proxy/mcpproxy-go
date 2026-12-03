@@ -168,24 +168,13 @@ func (s *Supervisor) notifyAfterStop(r *runner) {
 	s.notify(r.spec, from, to)
 }
 
-// Wanted reports whether svc should run under cfg: it is enabled and, when
-// servers depend on it, at least one of them is enabled. A quarantined server
-// counts: its tools are inspected for review through a connection that needs
-// the service too.
+// Wanted reports whether svc should run under cfg: it is enabled and an
+// enabled server depends on it. A quarantined server counts: its tools are
+// inspected for review through a connection that needs the service too.
 func Wanted(cfg *config.Config, svc *config.ServiceConfig) bool {
-	if !svc.IsEnabled() {
-		return false
-	}
-	dependents := false
-	for _, sc := range cfg.Servers {
-		if sc != nil && slices.Contains(sc.DependsOn, svc.Name) {
-			if sc.Enabled {
-				return true
-			}
-			dependents = true
-		}
-	}
-	return !dependents
+	return svc.IsEnabled() && slices.ContainsFunc(cfg.Servers, func(sc *config.ServerConfig) bool {
+		return sc != nil && sc.Enabled && slices.Contains(sc.DependsOn, svc.Name)
+	})
 }
 
 // sameProcess reports whether a and b start the same process, so a running
@@ -409,8 +398,9 @@ func (s *Supervisor) Logs(name string, n int) ([]string, error) {
 }
 
 // WaitFor says what a server with this depends_on waits for before it may
-// connect: the first of those services that is not running. The caller passes
-// the server's own depends_on, so a connect never reads an older copy of it.
+// connect: the first of those services with a problem, else the first that is
+// not running yet. The caller passes the server's own depends_on, so a connect
+// never reads an older copy of it.
 func (s *Supervisor) WaitFor(dependsOn []string) *types.ServiceWait {
 	if len(dependsOn) == 0 {
 		return nil
@@ -420,46 +410,59 @@ func (s *Supervisor) WaitFor(dependsOn []string) *types.ServiceWait {
 	if s.cfg == nil {
 		return nil
 	}
+	var first *types.ServiceWait
 	for _, name := range dependsOn {
 		if name == "" {
 			continue
 		}
-		svc := s.cfg.FindService(name)
-		if svc == nil {
-			return &types.ServiceWait{Service: name, Detail: "no service has this name; add it or remove it from depends_on", Problem: true}
+		w := s.waitLocked(name)
+		if w != nil && w.Problem {
+			return w
 		}
-		st := s.statusLocked(svc.Name)
-		switch st.State {
-		case StateRunning:
-			continue
-		case StateDisabled:
-			return &types.ServiceWait{Service: svc.Name, Detail: "the service is disabled", Problem: true}
-		case StateRestarting:
-			detail := "the service stopped"
-			if st.LastError != "" {
-				detail += ": " + st.LastError
-			}
-			if st.NextStartAt != nil {
-				detail += fmt.Sprintf("; next start in %s", time.Until(*st.NextStartAt).Round(time.Second))
-			}
-			return &types.ServiceWait{Service: svc.Name, Detail: detail, Problem: true}
-		case StateStarting:
-			detail := "the service is starting"
-			if svc.ReadyURL != "" {
-				detail = "waiting for " + svc.ReadyURL + " to answer"
-			}
-			// No time limit on readiness (a first image pull can take minutes),
-			// but a long wait is reported as a problem: often a wrong ready_url.
-			if st.StartedAt != nil && time.Since(*st.StartedAt) > s.slowStart {
-				detail += fmt.Sprintf(" (for %s)", time.Since(*st.StartedAt).Round(time.Second))
-				return &types.ServiceWait{Service: svc.Name, Detail: detail, Problem: true}
-			}
-			return &types.ServiceWait{Service: svc.Name, Detail: detail}
-		default:
-			return &types.ServiceWait{Service: svc.Name, Detail: "the service is not started yet"}
+		if first == nil {
+			first = w
 		}
 	}
-	return nil
+	return first
+}
+
+// waitLocked says what waiting for one service means right now, or nil when
+// it is running. Callers hold s.mu.
+func (s *Supervisor) waitLocked(name string) *types.ServiceWait {
+	svc := s.cfg.FindService(name)
+	if svc == nil {
+		return &types.ServiceWait{Service: name, Detail: "no service has this name; add it or remove it from depends_on", Problem: true}
+	}
+	st := s.statusLocked(svc.Name)
+	switch st.State {
+	case StateRunning:
+		return nil
+	case StateDisabled:
+		return &types.ServiceWait{Service: svc.Name, Detail: "the service is disabled", Problem: true}
+	case StateRestarting:
+		detail := "the service stopped"
+		if st.LastError != "" {
+			detail += ": " + st.LastError
+		}
+		if st.NextStartAt != nil {
+			detail += fmt.Sprintf("; next start in %s", time.Until(*st.NextStartAt).Round(time.Second))
+		}
+		return &types.ServiceWait{Service: svc.Name, Detail: detail, Problem: true}
+	case StateStarting:
+		detail := "the service is starting"
+		if svc.ReadyURL != "" {
+			detail = "waiting for " + svc.ReadyURL + " to answer"
+		}
+		// No time limit on readiness (a first image pull can take minutes),
+		// but a long wait is reported as a problem: often a wrong ready_url.
+		if st.StartedAt != nil && time.Since(*st.StartedAt) > s.slowStart {
+			detail += fmt.Sprintf(" (for %s)", time.Since(*st.StartedAt).Round(time.Second))
+			return &types.ServiceWait{Service: svc.Name, Detail: detail, Problem: true}
+		}
+		return &types.ServiceWait{Service: svc.Name, Detail: detail}
+	default:
+		return &types.ServiceWait{Service: svc.Name, Detail: "the service is not started yet"}
+	}
 }
 
 // Close stops every service and waits for their processes, those Apply already

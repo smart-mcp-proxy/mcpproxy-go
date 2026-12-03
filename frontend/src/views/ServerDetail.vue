@@ -1162,7 +1162,7 @@
                   <label v-for="dep in dependsOnChoices" :key="dep.name" class="label cursor-pointer gap-2 justify-start">
                     <input type="checkbox" class="checkbox checkbox-sm" :checked="dep.checked" :disabled="kvPatchInFlight" :data-test="`server-depends-on-${dep.name}`" @change="toggleDependsOn(dep.name)" />
                     <span class="font-mono text-sm">{{ dep.name }}</span>
-                    <span v-if="!dep.exists" class="text-xs text-error">no such service</span>
+                    <span v-if="servicesStore.loaded && !dep.exists" class="text-xs text-error">no such service</span>
                   </label>
                 </div>
               </div>
