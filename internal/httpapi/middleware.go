@@ -200,15 +200,17 @@ const maxPresentedSecrets = 32
 const maxPresentedInputBytes = 16 << 10
 
 // presentedFieldCost is what each Authorization, X-API-Key or Cookie header
-// field costs against maxPresentedInputBytes on top of its bytes, so many
-// empty fields exhaust the budget too.
+// field, and each further cookie in a Cookie field, costs against
+// maxPresentedInputBytes on top of its bytes, so many empty fields or cookies
+// exhaust the budget too, over HTTP/1 and HTTP/2 alike.
 const presentedFieldCost = 64
 
 // carriesRequestCredential reports whether id contains a credential the same
 // request presents (every Authorization token, X-API-Key and ?apikey= value,
 // and every cookie value of at least minPresentedSecretLen bytes). A query
-// string plus Authorization, X-API-Key and Cookie fields (each field also
-// charged presentedFieldCost) over maxPresentedInputBytes, or more than
+// string plus Authorization, X-API-Key and Cookie fields (each field, and each
+// further cookie in a Cookie field, also charged presentedFieldCost) over
+// maxPresentedInputBytes, or more than
 // maxPresentedSecrets such values, are treated as a match without parsing or
 // scanning further, which bounds the work done before authentication. A
 // server-edition session id is a plain UUID, the shape of an ordinary request
@@ -220,6 +222,15 @@ func carriesRequestCredential(id string, r *http.Request) bool {
 			inputBytes += len(v) + presentedFieldCost
 			if inputBytes > maxPresentedInputBytes {
 				return true
+			}
+			if name == "Cookie" {
+				// Every cookie of a field costs a field: HTTP/2 joins
+				// separate Cookie fields into one before handlers run, and
+				// they must cost what they cost over HTTP/1.
+				inputBytes += strings.Count(v, ";") * presentedFieldCost
+				if inputBytes > maxPresentedInputBytes {
+					return true
+				}
 			}
 		}
 	}

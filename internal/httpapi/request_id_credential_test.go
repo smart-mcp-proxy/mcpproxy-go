@@ -354,3 +354,54 @@ func TestRequestIDMiddleware_CombinedBudgetAtTheLimit(t *testing.T) {
 		t.Errorf("one byte over (an extra space after the scheme): id kept, want a fresh id")
 	}
 }
+
+// Over HTTP/2 the server joins separate Cookie fields into one before the
+// middleware runs; the cookies cost what separate HTTP/1 fields cost, so many
+// tiny cookies still exhaust the budget.
+func TestRequestIDMiddleware_HTTP2JoinedCookiesCostPerCookie(t *testing.T) {
+	cookies := maxPresentedInputBytes/presentedFieldCost + 1
+
+	// The joined form, as net/http hands it over for HTTP/2.
+	t.Run("joined field", func(t *testing.T) {
+		var seen string
+		h := requestIDMiddleware(nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			seen = reqcontext.GetRequestID(r.Context())
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Header.Set("Cookie", strings.TrimSuffix(strings.Repeat("p=q; ", cookies), "; "))
+		req.Header.Set(reqcontext.RequestIDHeader, "my-run-42")
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if seen == "my-run-42" {
+			t.Errorf("id kept, want a fresh id")
+		}
+	})
+
+	t.Run("real HTTP/2", func(t *testing.T) {
+		srv := httptest.NewUnstartedServer(requestIDMiddleware(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, r.ProtoMajor)
+		})))
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+		t.Cleanup(srv.Close)
+		client := srv.Client() // HTTP/2-capable when EnableHTTP2 is set
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/healthz", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < cookies; i++ {
+			req.Header.Add("Cookie", "p=q")
+		}
+		req.Header.Set(reqcontext.RequestIDHeader, "my-run-42")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.ProtoMajor != 2 {
+			t.Fatalf("protocol = %s, want HTTP/2", resp.Proto)
+		}
+		if got := resp.Header.Get(reqcontext.RequestIDHeader); got == "my-run-42" || got == "" {
+			t.Errorf("response X-Request-Id = %q, want a fresh id", got)
+		}
+	})
+}

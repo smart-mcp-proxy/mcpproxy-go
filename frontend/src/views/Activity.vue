@@ -2768,7 +2768,13 @@ async function firstLoad() {
 // The applied scope changed: a chip removed, a header chip or select set, or the
 // feature list arriving after the first fetch. Not armed before the first load,
 // so the wait above never double-fetches.
+// Bumped by every parent lookup, every filter or scope change and every
+// drawer close: a lookup still paging when the user opens another row, closes
+// the drawer or changes what the list shows must not take the selection back.
+let parentLookupSeq = 0
+
 watch(scopeKey, () => {
+  parentLookupSeq++
   if (!scopeWatchArmed) return
   currentPage.value = 1
   loadFromWatch()
@@ -3022,16 +3028,12 @@ const clearParentFilter = async () => {
  * correlation id — from the loaded rows, else straight from the API (the run may
  * be older than the 200 rows we hold).
  */
-// Bumped by every parent lookup and every filter change: a lookup still paging
-// when the user opens another row or changes the filters must not take the
-// selection back.
-let parentLookupSeq = 0
 
 const viewParentCall = async (child: ActivityRecord) => {
   const parentId = child.parent_id
   if (!parentId) return
   const seq = ++parentLookupSeq
-  const stale = () => seq !== parentLookupSeq || selectedActivity.value?.id !== child.id
+  const stale = () => seq !== parentLookupSeq || !showDetailDrawer.value || selectedActivity.value?.id !== child.id
 
   const hadParentFilter = Boolean(filterParentId.value)
   filterParentId.value = ''
@@ -3066,9 +3068,10 @@ const viewParentCall = async (child: ActivityRecord) => {
     let fetched: ActivityRecord | undefined
     for (let offset = 0, page = 0; !fetched && page < 20; offset += pageSize, page++) {
       const response = await api.getActivities({
+        // No tool filter: the server matches tool_name, and a run known only
+        // by metadata.internal_tool_name would never come back.
         request_id: parentId,
         type: 'internal_tool_call',
-        tool: 'code_execution',
         limit: pageSize,
         offset,
       })

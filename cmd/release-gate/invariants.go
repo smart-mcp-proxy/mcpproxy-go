@@ -125,9 +125,28 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: row carries transport_request_id %s, but /mcp records none", call.Nonce, rec.TransportRequestID))
 				continue
 			}
+			if call.Via == "mcp" && call.HeaderRequestID != "" {
+				// Probe again now the row exists: the first probe may have
+				// run on an empty log, where a filter that ignores an
+				// unmatched id cannot show itself.
+				byHeader, err := activityByRequestID(ctx, c, call.HeaderRequestID)
+				if err != nil {
+					return nil, err
+				}
+				if !allCarryRequestID(byHeader, call.HeaderRequestID) || findByNonce(byHeader, call.Nonce) != nil {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP probe header %s: ?request_id= returned rows that do not carry it, or the call's own row", call.HeaderRequestID))
+					continue
+				}
+			}
 			if call.Via == "rest" {
 				if call.HeaderRequestID == "" {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: no X-Request-Id recorded", call.Nonce))
+					continue
+				}
+				// The ordinary list shows the same transport id the filtered
+				// answers do.
+				if rec.TransportRequestID != call.HeaderRequestID {
+					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: listed row carries transport_request_id %q, want %s", call.Nonce, rec.TransportRequestID, call.HeaderRequestID))
 					continue
 				}
 				byHeader, err := activityByRequestID(ctx, c, call.HeaderRequestID)

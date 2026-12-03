@@ -977,3 +977,56 @@ func TestCheckActivityRequestIDs_RecordWithoutID_Fails(t *testing.T) {
 		t.Fatal("expected failure when the nonce row has no id")
 	}
 }
+
+// The MCP probe is repeated once the row exists: a filter that ignores an
+// unmatched id passes an empty first probe but not the second.
+func TestCheckActivityRequestIDs_MCPProbeRepeatedAfterRowAppears(t *testing.T) {
+	mux := http.NewServeMux()
+	var mu sync.Mutex
+	probed := false
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		row := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+		mu.Lock()
+		first := r.URL.Query().Get("request_id") == "hdr-mcp" && !probed
+		if first {
+			probed = true
+		}
+		mu.Unlock()
+		if first {
+			writeEnvelope(w, activityListResponse{})
+			return
+		}
+		// Every later query, matched or not, gets the unfiltered page.
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{row}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	if _, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0); err == nil {
+		t.Fatal("expected failure when ?request_id= answers an unmatched id with the unfiltered page")
+	}
+}
+
+// A REST row must carry the response header as transport_request_id in the
+// ordinary list too, not only in the filtered answers.
+func TestCheckActivityRequestIDs_RESTListedRowWithoutTransportID_Fails(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		row := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+		switch r.URL.Query().Get("request_id") {
+		case "":
+			row.TransportRequestID = ""
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{row}, Total: 1})
+		case "core-id-1", "rest-rid-1":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{row}, Total: 1})
+		default:
+			writeEnvelope(w, activityListResponse{})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	if _, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0); err == nil {
+		t.Fatal("expected failure when the listed REST row omits transport_request_id")
+	}
+}

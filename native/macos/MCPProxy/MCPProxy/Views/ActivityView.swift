@@ -222,8 +222,12 @@ struct ActivityView: View {
         let token = UUID()
         parentLookupToken = token
         filterParentId = nil
+        // A lookup still running when the user opens another row, sets a
+        // sub-call filter or starts another jump must not take the selection.
+        let selectionAtStart = selectedActivityID
+        let stale = { parentLookupToken != token || selectedActivityID != selectionAtStart || filterParentId != nil }
         await loadActivities()
-        guard parentLookupToken == token else { return }
+        if stale() { return }
         let isParent = { ActivityParentLookup.isParent($0, of: requestId) }
         if let parent = activities.first(where: isParent) {
             selectedActivityID = parent.id
@@ -235,10 +239,6 @@ struct ActivityView: View {
         let pageSize = 100
         let encoded = requestId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? requestId
         var offset = 0
-        // A lookup still paging when the user opens another row, sets a
-        // sub-call filter or starts another jump must not take the selection.
-        let selectionAtStart = selectedActivityID
-        let stale = { parentLookupToken != token || selectedActivityID != selectionAtStart || filterParentId != nil }
         for _ in 0..<20 {
             guard let data = try? await client.fetchRaw(path: "/api/v1/activity?request_id=\(encoded)&type=internal_tool_call&tool=code_execution&limit=\(pageSize)&offset=\(offset)"),
                   let page = (try? JSONDecoder().decode(APIResponse<ActivityListResponse>.self, from: data))?.data

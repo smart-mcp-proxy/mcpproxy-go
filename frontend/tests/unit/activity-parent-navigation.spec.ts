@@ -126,6 +126,7 @@ const state = vi.hoisted(() => ({
   withColliders: false,
   colliderLoaded: false,
   metadataOnlyParent: false,
+  metadataOnlyOffpage: false,
   // When set, the second page of the typed parent lookup waits on this.
   holdPageTwo: null as null | Promise<void>,
 }))
@@ -146,7 +147,8 @@ vi.mock('@/services/api', () => {
         if (state.colliderLoaded) listed.unshift(OWN_ID_COLLIDER)
         // Newest first, as the server orders them: the colliders precede the parent.
         const colliders = state.withColliders ? [...(state.colliderLoaded ? [] : [OWN_ID_COLLIDER]), ...RUN_COLLIDERS] : []
-        const stored = state.withOrphan ? [HEADER_COLLIDER, ...colliders, ...listed, OFFPAGE_PARENT] : listed
+        const offpage: Record<string, unknown> = state.metadataOnlyOffpage ? { ...OFFPAGE_PARENT, tool_name: undefined } : OFFPAGE_PARENT
+        const stored = state.withOrphan ? [HEADER_COLLIDER, ...colliders, ...listed, offpage] : listed
         let activities = listed
         if (params?.parent_id) {
           activities = stored.filter(a => a.parent_id === params.parent_id)
@@ -215,6 +217,7 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     state.withColliders = false
     state.colliderLoaded = false
     state.metadataOnlyParent = false
+    state.metadataOnlyOffpage = false
     state.holdPageTwo = null
   })
 
@@ -319,7 +322,7 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     await flushPromises()
 
     expect(api.getActivities).toHaveBeenCalledWith(
-      expect.objectContaining({ request_id: 'req-offpage-parent', type: 'internal_tool_call', tool: 'code_execution', offset: 100 })
+      expect.objectContaining({ request_id: 'req-offpage-parent', type: 'internal_tool_call', offset: 100 })
     )
     const drawer = wrapper.find('.drawer-side')
     expect(drawer.text()).toContain('code_execution')
@@ -382,5 +385,40 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     const drawer = wrapper.find('.drawer-side')
     expect(drawer.text()).toContain('list_repos')
     expect(drawer.text()).not.toContain('req-offpage-parent')
+  })
+
+  it('finds an off-page parent known only by metadata.internal_tool_name', async () => {
+    state.withOrphan = true
+    state.metadataOnlyOffpage = true
+    const { wrapper } = await mountActivity()
+
+    await rows(wrapper).find(r => r.text().includes('get_issue'))!.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="activity-view-parent"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.drawer-side').text()).toContain('req-offpage-parent')
+    expect(wrapper.find('[data-test="activity-view-subcalls"]').exists()).toBe(true)
+  })
+
+  it('does not reopen the drawer when it was dismissed while the lookup paged', async () => {
+    state.withOrphan = true
+    state.withColliders = true
+    let release!: () => void
+    state.holdPageTwo = new Promise<void>(resolve => { release = resolve })
+    const { wrapper } = await mountActivity()
+
+    await rows(wrapper).find(r => r.text().includes('get_issue'))!.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="activity-view-parent"]').trigger('click')
+    await flushPromises()
+
+    // Dismissed through the overlay: only the drawer toggle changes.
+    await wrapper.find('#activity-detail-drawer').setValue(false)
+    await flushPromises()
+    release()
+    await flushPromises()
+
+    expect((wrapper.find('#activity-detail-drawer').element as HTMLInputElement).checked).toBe(false)
   })
 })
