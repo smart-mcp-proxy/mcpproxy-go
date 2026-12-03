@@ -63,7 +63,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		c.launcherKeptForSignIn = false
 		select {
 		case <-c.launcherHandle.Done():
-			c.takeLauncherLocked().forget()
+			c.takeLauncherLocked().forget(c.logger, c.config.Name)
 		default:
 			return nil
 		}
@@ -143,6 +143,14 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	// already places the child in its own pgroup via applyProcAttrs.
 	c.launcherHandle = handle
 	c.launcherCIDFile = cidFile
+	if cidFile != "" {
+		env := cmd.Env // a DOCKER_HOST or DOCKER_CONTEXT in the server's env reaches the same daemon
+		c.launcherDocker = func(ctx context.Context, args ...string) *exec.Cmd {
+			d := c.newDockerCmd(ctx, args...)
+			d.Env = env
+			return d
+		}
+	}
 	c.recordLauncherChild(handle)
 
 	// Watch the child for unexpected exit during connect/steady-state. If
@@ -263,21 +271,25 @@ func (c *Client) DisconnectForReconnect() error {
 type launchedChild struct {
 	handle  launcher.Handle
 	cidFile string
+	docker  DockerCommand
 	proc    *dialgate.Process
 }
 
 // takeLauncherLocked detaches the launched child, if any, from the client;
 // the caller stops it. c.mu must be held.
 func (c *Client) takeLauncherLocked() launchedChild {
-	l := launchedChild{handle: c.launcherHandle, cidFile: c.launcherCIDFile, proc: c.launcherProc}
-	c.launcherHandle, c.launcherCIDFile, c.launcherProc = nil, "", nil
+	l := launchedChild{handle: c.launcherHandle, cidFile: c.launcherCIDFile, docker: c.launcherDocker, proc: c.launcherProc}
+	c.launcherHandle, c.launcherCIDFile, c.launcherDocker, c.launcherProc = nil, "", nil, nil
 	c.launcherKeptForSignIn = false
 	return l
 }
 
 // stop stops the child and forgets it. The gate tracks the child until it is
-// reaped, so a retirement meanwhile kills it at once (Spec 116 PR4).
+// reaped, so a retirement meanwhile kills it at once (Spec 116 PR4). The
+// container of a `docker run` child goes first: stopping the docker client
+// does not stop it, and the client exits with it.
 func (l launchedChild) stop(ctx context.Context, logger *zap.Logger, server string) {
+	l.removeContainer(logger, server)
 	if l.handle != nil {
 		if err := l.handle.Stop(ctx); err != nil {
 			logger.Warn("error stopping upstream child", zap.String("server", server), zap.Error(err))
@@ -288,14 +300,45 @@ func (l launchedChild) stop(ctx context.Context, logger *zap.Logger, server stri
 			_ = l.handle.Kill()
 		}
 	}
-	l.forget()
+	l.forget(logger, server)
 }
 
-// forget releases what the client held for a child that is gone.
-func (l launchedChild) forget() {
+// forget releases what the client held for a child that is gone, its
+// container included: a docker client that died can leave it running.
+func (l launchedChild) forget(logger *zap.Logger, server string) {
 	l.proc.Untrack()
+	l.removeContainer(logger, server)
 	if l.cidFile != "" {
 		_ = os.Remove(l.cidFile)
+	}
+}
+
+// removeContainer stops and removes the container the child's `docker run`
+// wrote to its cidfile, if it wrote one yet. The id comes from this launch's
+// own `docker run`, so the container is this server's whatever its name or
+// labels: a user's `docker run` carries no mcpproxy label, which is why the
+// ownership-checked cleanups never find it. Records name the server only.
+func (l launchedChild) removeContainer(logger *zap.Logger, server string) {
+	if l.cidFile == "" || l.docker == nil {
+		return
+	}
+	b, _ := os.ReadFile(l.cidFile)
+	cid := strings.TrimSpace(string(b))
+	if cid == "" {
+		return
+	}
+	_ = os.Remove(l.cidFile)
+	ctx, cancel := context.WithTimeout(context.Background(), dockerCleanupTimeout)
+	defer cancel()
+	if err := l.docker(ctx, "stop", "--time", containerStopTimeout, cid).Run(); err != nil {
+		logger.Debug("could not stop the container of the server's command", zap.String("server", server), zap.Error(err))
+	} else {
+		logger.Info("stopped the container of the server's command", zap.String("server", server))
+	}
+	// A `--rm` container is already gone; any other is removed here, or every
+	// launch would leave one behind.
+	if err := l.docker(ctx, "rm", "-f", cid).Run(); err != nil {
+		logger.Debug("could not remove the container of the server's command", zap.String("server", server), zap.Error(err))
 	}
 }
 

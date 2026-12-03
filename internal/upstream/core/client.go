@@ -210,6 +210,9 @@ type Client struct {
 	// these fields nil — they spawn through mcp-go's stdio transport.
 	launcherHandle  launcher.Handle
 	launcherCIDFile string
+	// launcherDocker runs the docker CLI of a `docker run` child the way it
+	// was launched, for stopping its container.
+	launcherDocker DockerCommand
 	// launcherProc is the launched child registered with the gate (Spec 116
 	// PR4). Guarded by mu like the two fields above.
 	launcherProc *dialgate.Process

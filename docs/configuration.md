@@ -591,7 +591,9 @@ or `streamable-http`, mcpproxy will:
    `SIGKILL` after a grace period) on disconnect, restart, server-disable, or
    mcpproxy shutdown. If it exits on its own, the server is marked failed
    (with the exit status and last output) and relaunched by the usual
-   reconnect backoff.
+   reconnect backoff. For a `docker run` command, stopping the docker client
+   does not stop its container, so mcpproxy also stops the container it
+   started (`docker stop`, 3s grace) and removes it, whatever its name.
 
 If the server answers `401` and asks for sign-in, the server shows **Sign-in
 required** like a remote one, and the child keeps running until you sign in:
@@ -609,7 +611,9 @@ On macOS and Linux the child runs in its own process group, so it survives
 mcpproxy if mcpproxy is killed or crashes. mcpproxy records each child under
 `<data_dir>/launcher/` and, on its next start, stops every child the previous
 run left behind, including those of servers you have since removed or
-disabled. On Windows the child stops with mcpproxy.
+disabled. On Windows the child stops with mcpproxy. The container of a
+`docker run` command is not part of that: after a crash, remove it yourself
+(`docker ps`, then `docker rm -f <id>`).
 
 ```json
 {

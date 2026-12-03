@@ -60,6 +60,7 @@ type fakeDocker struct {
 	psPath     string
 	runErrPath string
 	failPath   string
+	runCIDPath string
 }
 
 // failVerbs makes every later invocation of the listed docker verbs (stop,
@@ -78,6 +79,13 @@ func (fd *fakeDocker) swapFixtureAfterPs(t *testing.T, n int, containers []fakeC
 	require.NoError(t, os.WriteFile(fd.psPath+".swapcount", []byte(fmt.Sprintf("%d\n", n)), 0o600))
 }
 
+// runWritesCID makes every `docker run` write cid to its --cidfile and keep
+// running, like a docker client attached to its container.
+func (fd *fakeDocker) runWritesCID(t *testing.T, cid string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(fd.runCIDPath, []byte(cid), 0o600))
+}
+
 // failRunWith makes every `docker run` print stderr and exit 125.
 func (fd *fakeDocker) failRunWith(t *testing.T, stderr string) {
 	t.Helper()
@@ -89,8 +97,13 @@ LOG=%s
 PS=%s
 RUNERR=%s
 FAIL=%s
+RUNCID=%s
 printf '%%s\n' "$*" >> "$LOG"
 if [ "$1" = run ] && [ -s "$RUNERR" ]; then cat "$RUNERR" >&2; exit 125; fi
+if [ "$1" = run ] && [ -s "$RUNCID" ]; then
+  for a in "$@"; do [ "$prev" = --cidfile ] && cat "$RUNCID" > "$a"; prev="$a"; done
+  exec sleep 60
+fi
 if [ -f "$FAIL" ]; then
   read -r failverbs < "$FAIL"
   case " $failverbs " in *" $1 "*) exit 1 ;; esac
@@ -170,11 +183,12 @@ func installFakeDocker(t *testing.T, containers []fakeContainer) *fakeDocker {
 		psPath:     filepath.Join(dir, "ps.tsv"),
 		runErrPath: filepath.Join(dir, "run.stderr"),
 		failPath:   filepath.Join(dir, "fail.verbs"),
+		runCIDPath: filepath.Join(dir, "run.cid"),
 	}
 	require.NoError(t, os.WriteFile(fd.psPath, fakeFixtureTSV(containers), 0o600))
 
 	shim := filepath.Join(dir, "docker")
-	script := fmt.Sprintf(fakeDockerShim, dockerShellQuote(fd.logPath), dockerShellQuote(fd.psPath), dockerShellQuote(fd.runErrPath), dockerShellQuote(fd.failPath))
+	script := fmt.Sprintf(fakeDockerShim, dockerShellQuote(fd.logPath), dockerShellQuote(fd.psPath), dockerShellQuote(fd.runErrPath), dockerShellQuote(fd.failPath), dockerShellQuote(fd.runCIDPath))
 	require.NoError(t, os.WriteFile(shim, []byte(script), 0o755))
 
 	// PATH must expose sh and awk (the shim needs them) but never a real
@@ -183,7 +197,7 @@ func installFakeDocker(t *testing.T, containers []fakeContainer) *fakeDocker {
 	// links only the tools the shim uses.
 	toolDir := filepath.Join(dir, "path")
 	require.NoError(t, os.Mkdir(toolDir, 0o755))
-	for _, tool := range []string{"sh", "awk", "printf", "cat", "mv", "rm"} {
+	for _, tool := range []string{"sh", "awk", "printf", "cat", "mv", "rm", "sleep"} {
 		if real, err := exec.LookPath(tool); err == nil {
 			require.NoError(t, os.Symlink(real, filepath.Join(toolDir, tool)))
 		}
