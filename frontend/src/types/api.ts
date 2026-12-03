@@ -1985,6 +1985,8 @@ export interface ServiceConfig {
   enabled?: boolean
   /** Keep it running while enabled, even when no enabled server depends on it. */
   always_on?: boolean
+  /** Services that must be running before this one starts. */
+  depends_on?: string[]
 }
 
 export type ServiceState = 'disabled' | 'idle' | 'starting' | 'running' | 'restarting'
@@ -1998,6 +2000,8 @@ export interface ServiceStatus {
   restarts: number
   last_error?: string
   next_start_at?: string
+  /** The service in depends_on this one waits for before it starts. */
+  waiting_for?: string
 }
 
 export interface ServiceView extends ServiceConfig {
@@ -2005,4 +2009,6 @@ export interface ServiceView extends ServiceConfig {
   status: ServiceStatus
   /** The servers whose depends_on names this service. Read-only: set on each server. */
   used_by: string[]
+  /** The services whose depends_on names this service. */
+  needed_by?: string[]
 }

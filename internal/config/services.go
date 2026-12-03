@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -15,8 +16,8 @@ import (
 //
 // A server names the services it needs in its depends_on. A service runs while
 // it is enabled and at least one enabled server depends on it (a quarantined
-// one counts, so its tools can be inspected), or always while enabled when
-// AlwaysOn is set.
+// one counts, so its tools can be inspected), or a service that runs depends
+// on it, or always while enabled when AlwaysOn is set.
 type ServiceConfig struct {
 	Name       string            `json:"name" mapstructure:"name"`                         // Unique service name
 	Command    string            `json:"command" mapstructure:"command"`                   // Program to run; it must stay in the foreground
@@ -31,6 +32,9 @@ type ServiceConfig struct {
 	// AlwaysOn keeps the service running while it is enabled, even when no
 	// enabled server depends on it.
 	AlwaysOn bool `json:"always_on,omitempty" mapstructure:"always_on"`
+	// DependsOn names the services that must be running (ready) before this
+	// one starts. A service a needed service depends on is needed too.
+	DependsOn []string `json:"depends_on,omitempty" mapstructure:"depends_on"`
 }
 
 // IsEnabled reports whether the service may run (Enabled unset means true).
@@ -76,8 +80,62 @@ func (c *Config) ValidateServices() []ValidationError {
 				add(field("ready_url"), "%v", err)
 			}
 		}
+		for _, dep := range s.DependsOn {
+			switch {
+			case dep == s.Name:
+				add(field("depends_on"), "a service cannot depend on itself")
+			case c.FindService(dep) == nil:
+				add(field("depends_on"), "no service is named %q", dep)
+			}
+		}
+	}
+	if cycle := c.serviceCycle(); cycle != nil {
+		add("services", "depends_on forms a cycle: %s", strings.Join(cycle, " -> "))
 	}
 	return errs
+}
+
+// serviceCycle returns a cycle in the services' depends_on (first name
+// repeated at the end), or nil. A service naming itself is reported apart.
+func (c *Config) serviceCycle() []string {
+	const (
+		visiting = 1
+		done     = 2
+	)
+	mark := map[string]int{}
+	var path []string
+	var visit func(name string) []string
+	visit = func(name string) []string {
+		switch mark[name] {
+		case visiting:
+			i := slices.Index(path, name)
+			return append(slices.Clone(path[i:]), name)
+		case done:
+			return nil
+		}
+		svc := c.FindService(name)
+		if svc == nil {
+			return nil
+		}
+		mark[name] = visiting
+		path = append(path, name)
+		for _, dep := range svc.DependsOn {
+			if dep != name {
+				if cycle := visit(dep); cycle != nil {
+					return cycle
+				}
+			}
+		}
+		path = path[:len(path)-1]
+		mark[name] = done
+		return nil
+	}
+	for _, s := range c.Services {
+		if cycle := visit(s.Name); cycle != nil {
+			return cycle
+		}
+	}
+	return nil
 }
 
 func validateReadyURL(raw string) error {

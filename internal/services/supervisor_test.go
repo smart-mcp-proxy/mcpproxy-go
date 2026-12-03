@@ -417,3 +417,71 @@ func TestProbeCountsAnUnverifiedCertificateAsAnAnswer(t *testing.T) {
 		t.Fatal("a closed port counted as ready")
 	}
 }
+
+func TestServiceStartsAfterItsDependencies(t *testing.T) {
+	s := New(Options{})
+	t.Cleanup(func() { s.Close(context.Background()) })
+	off := false
+	db := helperService(t, "db", "listen", freeAddr(t))
+	db.Enabled = &off
+	api := helperService(t, "api", "listen", freeAddr(t))
+	api.DependsOn = []string{"db"}
+	cfg := &config.Config{
+		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"api"}}},
+		Services: []config.ServiceConfig{db, api},
+	}
+	s.Apply(cfg)
+
+	// api waits for db, which is disabled: nothing of api runs.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st, _ := s.Status("api")
+		if st.WaitingFor == "db" {
+			if st.State != StateStarting || st.PID != 0 {
+				t.Fatalf("api waiting for db: %+v, want starting with no process", st)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("api status %+v, want waiting_for db", st)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	w := s.WaitFor([]string{"api"})
+	if w == nil || !w.Problem || w.Service != "api" || !strings.Contains(w.Detail, "db") || !strings.Contains(w.Detail, "disabled") {
+		t.Fatalf("WaitFor(api) = %+v, want a problem naming the disabled db", w)
+	}
+
+	// Enabling db starts it, then api.
+	db.Enabled = nil
+	s.Apply(&config.Config{Servers: cfg.Servers, Services: []config.ServiceConfig{db, api}})
+	dbUp := waitState(t, s, "db", StateRunning)
+	apiUp := waitState(t, s, "api", StateRunning)
+	if apiUp.WaitingFor != "" || apiUp.StartedAt == nil || apiUp.StartedAt.Before(*dbUp.ReadyAt) {
+		t.Fatalf("api %+v started before db was ready (%v)", apiUp, dbUp.ReadyAt)
+	}
+	if w := s.WaitFor([]string{"api"}); w != nil {
+		t.Fatalf("WaitFor(api) = %+v once both run", w)
+	}
+}
+
+func TestWantedFollowsServiceDependencies(t *testing.T) {
+	off := false
+	cfg := &config.Config{
+		Servers: []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"api"}}},
+		Services: []config.ServiceConfig{
+			{Name: "api", DependsOn: []string{"cache", "db"}},
+			{Name: "cache"},
+			{Name: "db", Enabled: &off, DependsOn: []string{"disk"}},
+			{Name: "disk"}, // needed only through the disabled db
+			{Name: "spare", DependsOn: []string{"api"}},
+		},
+	}
+	want := map[string]bool{"api": true, "cache": true, "db": false, "disk": false, "spare": false}
+	for i := range cfg.Services {
+		svc := &cfg.Services[i]
+		if got := Wanted(cfg, svc); got != want[svc.Name] {
+			t.Errorf("Wanted(%s) = %v, want %v", svc.Name, got, want[svc.Name])
+		}
+	}
+}

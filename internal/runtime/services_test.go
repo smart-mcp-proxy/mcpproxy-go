@@ -128,3 +128,29 @@ func waitServicesChanged(t *testing.T, ch chan Event) {
 		}
 	}
 }
+
+func TestServicesService_ServiceDependsOnService(t *testing.T) {
+	rt := newFunnelRuntime(t)
+	ss := rt.ServicesService()
+	ctx, a := context.Background(), funnelActor()
+	off := false
+
+	_, err := ss.Create(ctx, a, config.ServiceConfig{Name: "db", Command: "x", Enabled: &off})
+	require.NoError(t, err)
+	_, err = ss.Create(ctx, a, config.ServiceConfig{Name: "api", Command: "x", DependsOn: []string{"db"}})
+	require.NoError(t, err)
+	var invalid *ValidationError
+	_, err = ss.Create(ctx, a, config.ServiceConfig{Name: "web", Command: "x", DependsOn: []string{"cache"}})
+	assert.ErrorAs(t, err, &invalid, "a dependency on no service is refused")
+
+	v, err := ss.Get("db")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"api"}, v.NeededBy)
+	assert.Empty(t, v.UsedBy)
+
+	var inUse *ServiceInUseError
+	require.ErrorAs(t, ss.Delete(ctx, a, "db"), &inUse)
+	assert.Equal(t, []string{"api"}, inUse.NeededBy)
+	require.NoError(t, ss.Delete(ctx, a, "api"))
+	require.NoError(t, ss.Delete(ctx, a, "db"))
+}

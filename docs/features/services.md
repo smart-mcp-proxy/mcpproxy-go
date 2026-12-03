@@ -76,6 +76,32 @@ and `"depends_on": ["orders-db"]` on the `orders-postgres-mcp` server.
 
 When `kubectl` exits, for example after it loses the pod, MCPProxy starts it again and the server reconnects once the port answers. MCPProxy only watches the process: it does not probe `ready_url` again after the service is ready, so a port-forward that stays up but stops forwarding goes unnoticed.
 
+## Services that need other services
+
+A service can list other services in its own `depends_on`. It starts only once each of them is running (its `ready_url` answers), and whatever needs it needs them too: a server that depends on `memory-api` also starts `qdrant` when `memory-api` depends on `qdrant`. That is the shape of many Docker Compose stacks, such as [OpenMemory](https://github.com/mem0ai/mem0/blob/main/openmemory/docker-compose.yml) (its MCP server needs a Qdrant store) or self-hosted [Firecrawl](https://github.com/firecrawl/firecrawl/blob/main/docker-compose.yaml) (its API needs Redis and a Playwright service).
+
+```json
+"services": [
+  {
+    "name": "qdrant",
+    "command": "docker",
+    "args": ["run", "--rm", "-p", "127.0.0.1:6333:6333", "docker.io/qdrant/qdrant"],
+    "ready_url": "http://127.0.0.1:6333/healthz"
+  },
+  {
+    "name": "memory-api",
+    "command": "…",
+    "depends_on": ["qdrant"],
+    "ready_url": "http://127.0.0.1:8765/"
+  }
+]
+```
+
+- While it waits, the service shows **Waiting for the service qdrant to run first** and runs nothing. A server that waits on it says why down the chain, for example `waiting for the service qdrant: the service is disabled`.
+- The order only applies when the service starts. If `qdrant` stops later, `memory-api` keeps running (as in Docker Compose); if it exits, its restart waits for `qdrant` again.
+- A name no service has, a service naming itself, and a cycle are refused when the config is saved. Deleting a service another one depends on is refused too: remove it from that service's `depends_on` first.
+- A server that MCPProxy starts itself (a `command` with an HTTP `url`, see [Locally-launched HTTP / SSE servers](../configuration.md#locally-launched-http--sse-servers)) waits for its services the same way: the command runs only once they are ready.
+
 ## Fields
 
 | Field | Meaning |
@@ -87,12 +113,13 @@ When `kubectl` exits, for example after it loses the pod, MCPProxy starts it aga
 | `ready_url` | When the service counts as ready: `http://` or `https://` (any answer below 500), or `tcp://host:port` (the port accepts a connection). Without it, the service is ready as soon as the process starts. It may not contain a user name or password, because server status shows it. |
 | `enabled` | `false` stops the service and keeps its servers waiting. Default `true`. |
 | `always_on` | `true` keeps the service running while it is enabled, even when no enabled server depends on it. Default `false`. |
+| `depends_on` | Services that must be running before this one starts ([above](#services-that-need-other-services)). Editing it does not restart a running service. |
 
 On a server, `depends_on` lists service names. It is set like any other server field: in the file, on the server's page in the Web UI, with `PATCH /api/v1/servers/{name}` (`"depends_on": []` clears it), or with the `upstream_servers` tool (`depends_on_json`). Changing it reconnects the server.
 
 ## When a service runs
 
-- A service runs while it is enabled and at least one enabled server depends on it. A quarantined server counts, so its tools can be inspected for review. When the last such server is disabled, deleted or stops depending on it, the service stops, and the Services page shows it as **Not needed**. Set `always_on` to keep it running anyway.
+- A service runs while it is enabled and at least one enabled server depends on it, or a service that runs depends on it. A quarantined server counts, so its tools can be inspected for review. When the last such server is disabled, deleted or stops depending on it, the service stops, and the Services page shows it as **Not needed**. Set `always_on` to keep it running anyway.
 - A server whose `depends_on` names no service (a typo, or a service you deleted) does not connect, and its status says so. Add the service or remove the name.
 - A service that exits is restarted after 1 second, then 2, 4 and so on up to a minute. The wait goes back to 1 second once it has stayed up for a minute.
 - A service that takes more than a minute to become ready is reported as a problem on the servers that wait for it, with how long it has been waiting. It keeps trying: a first image pull can take that long. A wrong `ready_url` is the usual cause.
@@ -117,11 +144,11 @@ Credentials in `env` and `args` are masked in every answer, as they are for serv
 
 | Method and path | Does |
 |---|---|
-| `GET /api/v1/services` | List services with their status and `used_by`, the servers whose `depends_on` names each one (read-only). |
+| `GET /api/v1/services` | List services with their status (`waiting_for` names the dependency a service waits for), `used_by`, the servers whose `depends_on` names each one, and `needed_by`, the services that do (both read-only). |
 | `POST /api/v1/services` | Add a service. `409` if the name is taken. |
 | `GET /api/v1/services/{name}` | One service. |
 | `PUT /api/v1/services/{name}` | Replace a service. A service cannot be renamed. |
-| `DELETE /api/v1/services/{name}` | Stop and remove a service. Servers that depend on it wait until a service of that name exists again. |
+| `DELETE /api/v1/services/{name}` | Stop and remove a service. Servers that depend on it wait until a service of that name exists again. `409` while another service depends on it. |
 | `POST /api/v1/services/{name}/restart` | Restart now, skipping any backoff. `409` while the service is not started. |
 | `GET /api/v1/services/{name}/logs?tail=200` | The last lines of output (up to 500), with credentials masked. |
 

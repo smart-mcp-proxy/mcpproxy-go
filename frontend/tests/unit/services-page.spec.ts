@@ -125,4 +125,31 @@ describe('Services page', () => {
     expect(api.createService).not.toHaveBeenCalled()
     w.unmount()
   })
+  it('shows and edits what a service starts after, and keeps it on a toggle', async () => {
+    const db: ServiceView = { name: 'db', command: 'docker', used_by: [], needed_by: ['api'], enabled: true, status: { name: 'db', state: 'starting', restarts: 0 } }
+    const api_: ServiceView = { name: 'api', command: 'docker', used_by: ['search'], depends_on: ['db'], enabled: true, status: { name: 'api', state: 'starting', restarts: 0, waiting_for: 'db' } }
+    vi.mocked(api.getServices).mockResolvedValue([searxng, db, api_])
+    vi.mocked(api.updateService).mockReset().mockResolvedValue(api_)
+    const w = await mountPage()
+
+    const card = w.get('[data-test="service-api"]')
+    expect(card.get('[data-test="service-state-detail"]').text()).toBe('Waiting for the service db to run first')
+    expect(card.get('[data-test="service-depends-on"]').text()).toBe('db')
+    expect(w.get('[data-test="service-db"]').get('[data-test="service-needed-by-api"]').text()).toBe('service api')
+
+    await card.get('[data-test="service-enabled"]').setValue(false)
+    await flushPromises()
+    expect(vi.mocked(api.updateService).mock.calls[0][1]).toMatchObject({ enabled: false, depends_on: ['db'] })
+
+    // Ticked out of order, saved in config order; a service never lists itself.
+    await card.get('[data-test="service-edit"]').trigger('click')
+    expect(w.find('[data-test="service-form-depends-on-api"]').exists()).toBe(false)
+    await w.get('[data-test="service-form-depends-on-db"]').setValue(false)
+    await w.get('[data-test="service-form-depends-on-db"]').setValue(true)
+    await w.get('[data-test="service-form-depends-on-searxng"]').setValue(true)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(vi.mocked(api.updateService).mock.calls[1][1]).toMatchObject({ name: 'api', depends_on: ['searxng', 'db'] })
+    w.unmount()
+  })
 })

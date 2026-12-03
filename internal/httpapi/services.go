@@ -84,11 +84,12 @@ func (s *Server) redactService(ctx context.Context, v *runtime.ServiceView) *run
 func (s *Server) writeServicesError(w http.ResponseWriter, r *http.Request, err error) {
 	var notFound *runtime.ServiceNotFoundError
 	var exists *runtime.ServiceExistsError
+	var inUse *runtime.ServiceInUseError
 	var invalid *runtime.ValidationError
 	switch {
 	case errors.As(err, &notFound), errors.Is(err, services.ErrNotFound):
 		s.writeError(w, r, http.StatusNotFound, err.Error())
-	case errors.As(err, &exists), errors.Is(err, services.ErrNotRunning):
+	case errors.As(err, &exists), errors.As(err, &inUse), errors.Is(err, services.ErrNotRunning):
 		s.writeError(w, r, http.StatusConflict, err.Error())
 	case errors.As(err, &invalid):
 		s.writeError(w, r, http.StatusBadRequest, invalid.Message)
@@ -258,6 +259,7 @@ func checkServiceMasks(svc, stored *config.ServiceConfig) error {
 // @Success 200 {object} contracts.SuccessResponse "Deleted"
 // @Failure 403 {object} contracts.ErrorResponse "Administrator credentials required"
 // @Failure 404 {object} contracts.ErrorResponse "Service not found"
+// @Failure 409 {object} contracts.ErrorResponse "Other services depend on it"
 // @Router /api/v1/services/{name} [delete]
 func (s *Server) handleDeleteService(w http.ResponseWriter, r *http.Request) {
 	api := s.servicesAPI(w, r)
