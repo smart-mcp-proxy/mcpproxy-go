@@ -1,0 +1,21 @@
+Session ws-41fbe1c0063b6fb4 · client rest · run run-before · active
+Started 2026-12-02 20:38:40Z · last activity 2026-12-02 20:38:55Z · 14s · 8 calls · 5 failures (1 blocked)
+
+After failure 5 of 5 · rows 0-14 of 15
+       #   TIME                      KIND             TARGET                   STATUS   DURATION  ID                          DETAIL
+       0   2026-12-02 20:38:40.519Z  SESSION START    -                        -        -         -                           -
+       1   2026-12-02 20:38:40.519Z  call             tickets:echo             success  9ms       01M8W7P5M8BT8AZ3R8XK3BQT2S  -
+       2   2026-12-02 20:38:40.520Z  internal_call    tickets:call_tool_read   success  79ms      01M8W7P5P19EXKEB2F1WAFWXFZ  -
+FAIL   3   2026-12-02 20:38:40.651Z  call             tickets:echo             error    -         01M8W7P5RBZQA7PAZXHGF64G2C  proxy_policy: invalid arguments for tickets:echo: at '/text': got number,
+BLOCK  4   2026-12-02 20:38:40.705Z  policy_decision  crm:echo                 blocked  -         01M8W7P5T12Z3H5SXR5V1VZ2QN  Server is quarantined for security review
+FAIL   5   2026-12-02 20:38:40.754Z  call             search-api:echo          error    -         01M8W7P5VJT1V210SDWC9ZS49B  network: Server 'search-api' is not connected (state: Error) - use 'upstre
+       6   2026-12-02 20:38:40.865Z  call             reports:echo             success  6ms       01M8W7P5Z22MAQ6EXQXM1K83ZB  -
+       7   2026-12-02 20:38:40.866Z  internal_call    reports:call_tool_read   success  55ms      01M8W7P60BM229TF78FCCXVND7  -
+       8   2026-12-02 20:38:40.967Z  UPSTREAM EVENT   reports                  error    -         01M8W7P627WP2VWVDF2N69R2R5  connection_lost · MCPX_HTTP_CONN_REFUSED · Connection refused by the ser
+FAIL   9   2026-12-02 20:38:41.016Z  call             reports:echo             error    11ms      01M8W7P63R5BCA8B0J2C7MNVHN  network: server 'reports' connection failed for tool 'echo'. Check if the
+       10  2026-12-02 20:38:41.016Z  internal_call    reports:call_tool_write  error    60ms      01M8W7P65QKJ8SZ42T133YW5M8  server 'reports' connection failed for tool 'echo'. Check if the server UR
+FAIL   11  2026-12-02 20:38:42.075Z  call             reports:echo             error    -         01M8W7P74VD5F5XEVYV8E0V4N9  network: Server 'reports' is not connected (state: Error) - use 'upstream_
+       12  2026-12-02 20:38:52.796Z  UPSTREAM EVENT   reports                  success  -         01M8W7PHKWXV9PS3EZ2TTXZXJ3  connection_restored · The connection to the upstream server was restored.
+       13  2026-12-02 20:38:55.480Z  call             reports:echo             success  1ms       01M8W7PM7REYACM3A9V9MC6S3T  -
+       14  2026-12-02 20:38:55.480Z  internal_call    reports:call_tool_read   success  37ms      01M8W7PM8RJVRQEDZQNFKWEETF  -
+Every failure with its context: mcpproxy activity session ws-41fbe1c0063b6fb4 --failures

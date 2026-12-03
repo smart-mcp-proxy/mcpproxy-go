@@ -264,10 +264,15 @@ type ActivityRecord struct {
 	Status            string                 `json:"status"`                       // Result status: "success", "error", "blocked", "rejected"
 	ErrorMessage      string                 `json:"error_message,omitempty"`      // Error details if status is "error"
 	DurationMs        int64                  `json:"duration_ms,omitempty"`        // Execution duration in milliseconds
-	Timestamp         time.Time              `json:"timestamp"`                    // When activity occurred
-	SessionID         string                 `json:"session_id,omitempty"`         // MCP transport session ID (regenerated on every reconnect)
-	RequestID         string                 `json:"request_id,omitempty"`         // HTTP request ID for correlation
-	Metadata          map[string]interface{} `json:"metadata,omitempty"`           // Additional context-specific data
+	// DurationUs is the measured run time in microseconds; nil when the call
+	// was never measured (refused before dispatch, not a call, or stored
+	// before this field existed). It is what tells a call that took under a
+	// millisecond (DurationMs 0, DurationUs set) from one with no run time.
+	DurationUs *int64                 `json:"duration_us,omitempty"`
+	Timestamp  time.Time              `json:"timestamp"`            // When activity occurred
+	SessionID  string                 `json:"session_id,omitempty"` // MCP transport session ID (regenerated on every reconnect)
+	RequestID  string                 `json:"request_id,omitempty"` // HTTP request ID for correlation
+	Metadata   map[string]interface{} `json:"metadata,omitempty"`   // Additional context-specific data
 
 	// Call-error taxonomy (Spec 113-c FR-043): what failed and whose fault it
 	// is, stamped by internal/callerr at the dispatch site. All omitempty: a

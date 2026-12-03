@@ -183,6 +183,7 @@ func (b *BoltDB) initBuckets() error {
 			WorkSessionsBucket,
 			WorkSessionRowsBucket,
 			UpstreamEventsByServerBucket,
+			WorkSessionMirrorLinksBucket,
 		}
 
 		for _, bucket := range buckets {

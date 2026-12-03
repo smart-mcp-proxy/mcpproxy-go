@@ -384,7 +384,7 @@ func (p *MCPProxyServer) handleDescribeToolOnSurface(ctx context.Context, reques
 
 	emitError := func(errMsg string, args map[string]interface{}) {
 		p.emitActivityInternalToolCall(ctx, "describe_tool", "", "", "", sessionID, requestID,
-			"error", errMsg, time.Since(startTime).Milliseconds(), args, nil, nil, "")
+			"error", errMsg, measuredSince(startTime), args, nil, nil, "")
 	}
 
 	ids, err := request.RequireStringSlice("tool_ids")
@@ -449,7 +449,7 @@ func (p *MCPProxyServer) handleDescribeToolOnSurface(ctx context.Context, reques
 
 	activityArgs := injectAuthMetadata(ctx, args)
 	p.emitActivityInternalToolCall(ctx, "describe_tool", "", "", "", sessionID, requestID,
-		"success", "", time.Since(startTime).Milliseconds(), activityArgs, response, nil, "")
+		"success", "", measuredSince(startTime), activityArgs, response, nil, "")
 
 	return mcp.NewToolResultText(string(jsonResult)), nil
 }

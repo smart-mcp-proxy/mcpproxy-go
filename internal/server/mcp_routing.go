@@ -24,6 +24,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
@@ -789,7 +790,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 			// lines down, so the two are one series to a consumer.
 			p.emitActivityToolCallStarted(ctx, serverName, toolName, sessionID, requestID, "mcp", enrichedArgs)
 			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", errMsg,
-				time.Since(startTime).Milliseconds(), enrichedArgs, "", false, "", nil,
+				runtime.NotMeasuredAfter(time.Since(startTime)), enrichedArgs, "", false, "", nil,
 				contracts.ContentTrustForTool(annotations), "", 0, 0, "", nil, "")
 
 			return invalidParamsErrorResultWithMode(entry.DisplayName, entry.ParamsJSON, detail, argumentMode), nil
@@ -842,7 +843,8 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		callerr.Observe(ctx, result, err)
 		fwdOut := fwdSink.Outbound()
 
-		durationMs := time.Since(startTime).Milliseconds()
+		callDuration := time.Since(startTime)
+		durationMs := callDuration.Milliseconds()
 
 		// Spec 035: Determine content trust based on openWorldHint
 		directContentTrust := contracts.ContentTrustForTool(annotations)
@@ -869,13 +871,13 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 					errMsg = reviewNotRecordedMessage(serverName)
 				}
 				auditNoteErrorClass(ctx, audit.ErrorClassUpstreamUnavailable)
-				p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", errMsg, durationMs, enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
+				p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", errMsg, dispatchedDuration(dispatchCtx, callDuration, err), enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
 				p.emitActivityCompanionDecision(ctx, serverName, toolName, sessionID, requestID, "blocked", errMsg, telemetry.BlockReasonToolNotCallable)
 				return mcp.NewToolResultError(errMsg), nil
 			}
 			// Emit error activity
 			auditNoteError(ctx, err)
-			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", err.Error(), durationMs, enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
+			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", err.Error(), dispatchedDuration(dispatchCtx, callDuration, err), enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
 			// Spec 085: the plain "Error calling <server>:<tool>: <err>" text
 			// carries the upstream message verbatim, so an explicit redacted
 			// policy renders an ELIGIBLE argument error through the same
@@ -912,7 +914,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 			// message, never the response (direct mode keeps no history).
 			blockMsg := firstTextOf(blockResult)
 			callerr.NoteOutcome(ctx, callerr.Outcome{Class: callerr.ClassProxyPolicy, Domain: callerr.DomainProxy})
-			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", blockMsg, durationMs, enrichedArgs, "", false, contracts.DeriveCallWith(annotations), nil, directContentTrust, "", 0, 0, "", nil, "")
+			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", blockMsg, runtime.MeasuredDuration(callDuration), enrichedArgs, "", false, contracts.DeriveCallWith(annotations), nil, directContentTrust, "", 0, 0, "", nil, "")
 			return blockResult, nil
 		}
 
@@ -1001,7 +1003,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		// Spec 069 A1: pre-truncation sizes; result was measured before the truncation loop above.
 		routingResponseBytes := rawByteSize(upstreamSizeView(result, withheld))
 		routingRequestBytes := rawByteSize(enrichedArgs)
-		p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", activityStatus, activityErrMsg, durationMs, enrichedArgs, scrubForRecord(responseText, fwdOut), truncated, toolVariant, nil, directContentTrust, "", routingRequestBytes, routingResponseBytes, "", nil, "")
+		p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", activityStatus, activityErrMsg, runtime.MeasuredDuration(callDuration), enrichedArgs, scrubForRecord(responseText, fwdOut), truncated, toolVariant, nil, directContentTrust, "", routingRequestBytes, routingResponseBytes, "", nil, "")
 
 		// Activation: same success contract as call_tool_* (usable result only).
 		if activityStatus == "success" {

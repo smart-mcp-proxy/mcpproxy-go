@@ -55,9 +55,77 @@ export function normalizeTimelineAt(raw: string | null | undefined): string {
  */
 const NOT_IN_A_TIMELINE = new Set(['client_request', 'skill_access', 'skill_quarantine_change', 'tool_title_approved', 'tool_title_withheld'])
 
-/** Whether "open the session timeline at this row" can find the row. */
+/**
+ * Whether "open the session timeline at this row" can find the row. (A
+ * call_tool_* row folded into its call's row opens at that row.)
+ */
 export function hasTimelineRow(activity: { work_session_id?: string; type?: string }): boolean {
   return !!activity.work_session_id && !NOT_IN_A_TIMELINE.has(activity.type ?? '')
+}
+
+/**
+ * call_tool_read / _write / _destructive are the built-ins an agent calls an
+ * upstream tool through. Each such call is stored twice: the upstream
+ * tool_call row and a call_tool_* row for the same dispatch (the "mirror",
+ * `storage.IsCallToolMirror`). The session timeline door leaves the mirror out.
+ */
+const CALL_TOOL_PREFIX = 'call_tool_'
+
+type CallRowFields = Pick<ActivityRecord, 'type' | 'tool_name' | 'server_name' | 'metadata'>
+
+/** Whether a row is the call_tool_* mirror of an upstream tool_call row. */
+export function isCallToolMirror(activity: { type?: string; tool_name?: string } | null | undefined): boolean {
+  return activity?.type === 'internal_tool_call' && (activity.tool_name ?? '').startsWith(CALL_TOOL_PREFIX)
+}
+
+/**
+ * The name a timeline row gives its call: `server:tool`. A built-in is named
+ * by itself (the server on its row is the one it was asked about), except a
+ * call_tool_* row, which is named by the tool it called.
+ */
+export function timelineCallName(kind: string, activity: Partial<CallRowFields> | null | undefined): string {
+  if (!activity) return ''
+  if (isCallToolMirror(activity)) {
+    const target = activity.metadata?.target_tool
+    const server = activity.server_name || activity.metadata?.target_server
+    if (typeof target === 'string' && target && typeof server === 'string' && server) return `${server}:${target}`
+  }
+  if (kind === 'internal_call' && activity.tool_name) return activity.tool_name
+  if (activity.server_name && activity.tool_name) return `${activity.server_name}:${activity.tool_name}`
+  return activity.tool_name || activity.server_name || ''
+}
+
+/**
+ * What carried a call: the call_tool_* variant, and how long that call took
+ * end to end. Read from the call_tool_* row the door folds into the call's row
+ * (`call_tool`), else from the call row's own `variant_duration_ms` / `_us`,
+ * which only the call_tool_* handler writes (with `tool_variant`). A row's
+ * `tool_variant` alone does not say a variant carried it: a call on the
+ * direct tool surface records the variant its annotations recommend. Null for
+ * a call no variant carried and for every other built-in.
+ */
+export function callToolCarrier(
+  activity: Partial<CallRowFields> | null | undefined,
+  callTool?: (Partial<CallRowFields> & { duration_ms?: number; duration_us?: number }) | null,
+): { variant: string; endToEndMs?: number } | null {
+  if (!activity) return null
+  if (isCallToolMirror(activity)) return { variant: activity.tool_name as string }
+  if (activity.type !== 'tool_call') return null
+  const meta = activity.metadata ?? {}
+  const us = meta.variant_duration_us
+  const ms = meta.variant_duration_ms
+  const ownTime = typeof us === 'number' && Number.isFinite(us) ? us / 1000
+    : typeof ms === 'number' && Number.isFinite(ms) ? ms : undefined
+  let variant: unknown
+  if (isCallToolMirror(callTool)) variant = callTool!.tool_name
+  else if (ownTime !== undefined) variant = meta.tool_variant
+  if (typeof variant !== 'string' || !variant.startsWith(CALL_TOOL_PREFIX)) return null
+  if (ownTime !== undefined) return { variant, endToEndMs: ownTime }
+  if (callTool) {
+    if (typeof callTool.duration_ms === 'number' && Number.isFinite(callTool.duration_ms)) return { variant, endToEndMs: callTool.duration_ms }
+    if (typeof callTool.duration_us === 'number' && Number.isFinite(callTool.duration_us)) return { variant, endToEndMs: callTool.duration_us / 1000 }
+  }
+  return { variant }
 }
 
 /** Quotes a word for a POSIX shell when it needs it. */
@@ -193,4 +261,30 @@ export function isRecoveryEvent(activity: ActivityRecord | undefined): boolean {
  */
 export function softBreakSegments(name: string): string[] {
   return name.match(/[^:_]*[:_]|[^:_]+/g) ?? []
+}
+
+/**
+ * Whether the response a call_tool_* row recorded says more than the call
+ * row's: not when it is the same text, or a CallToolResult of text blocks only
+ * whose text (blocks joined by a newline, as the call row joins them) is the
+ * call row's response.
+ */
+export function callToolResponseAdds(variant: string | undefined, call: string | undefined): boolean {
+  if (!variant || variant === call) return false
+  // The call row shows no response: the variant's is all there is.
+  if (!call) return true
+  let result: unknown
+  try { result = JSON.parse(variant) } catch { return true }
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return true
+  const keys = Object.keys(result)
+  if (keys.some(k => k !== 'content')) return true
+  const blocks = (result as { content?: unknown }).content
+  if (!Array.isArray(blocks)) return true
+  const texts: string[] = []
+  for (const b of blocks) {
+    // Another block, or one with annotations or _meta, says more.
+    if (!b || typeof b !== 'object' || Object.keys(b).length !== 2 || (b as any).type !== 'text' || typeof (b as any).text !== 'string') return true
+    texts.push((b as any).text)
+  }
+  return texts.join('\n') !== (call ?? '')
 }
