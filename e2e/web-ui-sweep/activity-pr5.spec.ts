@@ -129,7 +129,7 @@ test('the Time cell holds the widest timestamp and the longest run span without 
         if (isLead && !span) throw new Error('lead row has no run span')
         // the real span keeps its number with "over" (no-break space); the test must not supply that
         if (span && !span.textContent!.includes('\u00a0')) throw new Error('run span words can break apart (no no-break space)')
-        if (span) span.textContent = '· over\u00a01440h'
+        if (span) span.textContent = '· over\u00a0240000h'
         const text = Array.from(age.childNodes).find((n) => n.nodeType === Node.TEXT_NODE)
         if (text) text.textContent = ' 29d ago '
         const box = td.getBoundingClientRect()
