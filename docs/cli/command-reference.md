@@ -40,8 +40,11 @@ When `mcpproxy serve` is running, CLI commands automatically connect to it via U
 **Detection**: CLI checks for socket at `~/.mcpproxy/mcpproxy.sock` (Unix) or `\\.\pipe\mcpproxy-<username>` (Windows).
 
 ```bash
-# Start daemon
+# Start daemon, then wait until it answers on its socket and the upstream
+# is connected (a command run before that falls back to standalone mode,
+# whose JSON listing carries no `schema` at the default log level)
 mcpproxy serve &
+until mcpproxy upstream list -o json 2>/dev/null | jq -e '.[] | select(.name == "github-server" and .connected)' >/dev/null; do sleep 1; done
 
 # These commands use daemon mode automatically
 mcpproxy tools list --server=github-server -o json  # Fast - uses daemon; each tool's arguments are in its `schema` field

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1110,6 +1111,90 @@ func TestCheckActivityRequestIDs_ProbeWrapperOnlyIsNoHeaderHit(t *testing.T) {
 	}
 	if res.CorrelationMode != "recorded-id" {
 		t.Errorf("mode=%q want recorded-id: the wrapper-only probe answer is not a header hit", res.CorrelationMode)
+	}
+}
+
+// The MCP header probes ask for call_tool_* wrappers too: the default list
+// hides them, so a wrapper that recorded the probe header (appearing only
+// after the first probe) would otherwise pass unseen.
+func TestCheckActivityRequestIDs_MCPWrapperCarriesProbeHeader_Fails(t *testing.T) {
+	call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+	wrapper := activityRecord{ID: "w", Type: "internal_tool_call", ToolName: "call_tool_read", RequestID: "core-id-1", TransportRequestID: "hdr-mcp", Arguments: map[string]any{"text": "nonce-M"}}
+	var mu sync.Mutex
+	headerQueries := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		rid := q.Get("request_id")
+		withWrappers := q.Get("include_call_tool") == "true"
+		mu.Lock()
+		if rid == "hdr-mcp" {
+			headerQueries++
+		}
+		wrapperLanded := headerQueries > 1
+		mu.Unlock()
+		var out []activityRecord
+		for _, rec := range []activityRecord{call, wrapper} {
+			if rec.ID == "w" && (!withWrappers || !wrapperLanded) {
+				continue
+			}
+			if rid == "" || rec.RequestID == rid || rec.TransportRequestID == rid {
+				out = append(out, rec)
+			}
+		}
+		writeEnvelope(w, activityListResponse{Activities: out, Total: len(out)})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := newClient(srv.URL, "test-key")
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+		t.Fatal("expected failure when a call_tool_* wrapper recorded the MCP probe header")
+	}
+}
+
+// A persisted call pushed past the first 100-row page by newer traffic is
+// still found: the canonical-row search pages the tool_call rows.
+func TestCheckActivityRequestIDs_CallOnSecondPage_Passes(t *testing.T) {
+	var rows []activityRecord
+	for i := 0; i < 120; i++ {
+		rows = append(rows, activityRecord{ID: fmt.Sprintf("n%d", i), Type: "tool_call", RequestID: fmt.Sprintf("newer-%d", i), Arguments: map[string]any{"text": "other"}})
+	}
+	target := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-P"}}
+	rows = append(rows, target)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		rid := q.Get("request_id")
+		var out []activityRecord
+		for _, rec := range rows {
+			if rid == "" || rec.RequestID == rid {
+				out = append(out, rec)
+			}
+		}
+		total := len(out)
+		// The API caps a page at 100 rows.
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		if limit <= 0 || limit > 100 {
+			limit = 100
+		}
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		if offset > len(out) {
+			offset = len(out)
+		}
+		end := offset + limit
+		if end > len(out) {
+			end = len(out)
+		}
+		writeEnvelope(w, activityListResponse{Activities: out[offset:end], Total: total})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := newClient(srv.URL, "test-key")
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-P"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err != nil {
+		t.Fatalf("unexpected failure: %v (missing=%v)", err, res)
 	}
 }
 

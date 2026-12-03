@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,7 +55,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		if call.HeaderRequestID == "" {
 			continue
 		}
-		recs, err := activityByRequestID(ctx, c, call.HeaderRequestID)
+		// An MCP probe also asks for call_tool_* wrappers, which the default
+		// list hides: a wrapper that recorded the header is a failure too.
+		recs, err := activityByRequestID(ctx, c, call.HeaderRequestID, call.Via == "mcp")
 		if err != nil {
 			return nil, err
 		}
@@ -92,7 +95,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 	// The activity log write is asynchronous; poll until every nonce lands.
 	deadline := time.Now().Add(timeout)
 	for {
-		recent, err := recentToolActivities(ctx, c)
+		recent, err := recentToolActivities(ctx, c, calls)
 		if err != nil {
 			return nil, err
 		}
@@ -131,7 +134,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				// Probe again now the row exists: the first probe may have
 				// run on an empty log, where a filter that ignores an
 				// unmatched id cannot show itself.
-				byHeader, err := activityByRequestID(ctx, c, call.HeaderRequestID)
+				byHeader, err := activityByRequestID(ctx, c, call.HeaderRequestID, true)
 				if err != nil {
 					return nil, err
 				}
@@ -151,7 +154,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST nonce %s: listed row carries transport_request_id %q, want %s", call.Nonce, rec.TransportRequestID, call.HeaderRequestID))
 					continue
 				}
-				byHeader, err := activityByRequestID(ctx, c, call.HeaderRequestID)
+				byHeader, err := activityByRequestID(ctx, c, call.HeaderRequestID, false)
 				if err != nil {
 					return nil, err
 				}
@@ -167,7 +170,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 					continue
 				}
 			}
-			byID, err := activityByRequestID(ctx, c, rec.RequestID)
+			byID, err := activityByRequestID(ctx, c, rec.RequestID, false)
 			if err != nil {
 				return nil, err
 			}
@@ -208,21 +211,53 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 	}
 }
 
-func activityByRequestID(ctx context.Context, c *Client, requestID string) ([]activityRecord, error) {
+// includeCallTool also returns the call_tool_* wrapper rows the default list
+// hides (include_call_tool=true).
+func activityByRequestID(ctx context.Context, c *Client, requestID string, includeCallTool bool) ([]activityRecord, error) {
 	q := url.Values{}
 	q.Set("request_id", requestID)
 	q.Set("limit", "50")
+	if includeCallTool {
+		q.Set("include_call_tool", "true")
+	}
 	recs, _, err := c.activities(ctx, q)
 	return recs, err
 }
 
-// recentToolActivities fetches a window of recent activity records large
-// enough to cover the matrix traffic.
-func recentToolActivities(ctx context.Context, c *Client) ([]activityRecord, error) {
-	q := url.Values{}
-	q.Set("limit", "500")
-	recs, _, err := c.activities(ctx, q)
-	return recs, err
+// recentToolActivityPages bounds how far back recentToolActivities pages.
+const recentToolActivityPages = 20
+
+// recentToolActivities pages the tool_call rows, newest first, until every
+// call's nonce has its row, a short page ends the list, or the bound is
+// reached. The API caps a page at 100 rows, so newer traffic cannot push a
+// persisted call out of view.
+func recentToolActivities(ctx context.Context, c *Client, calls []issuedCall) ([]activityRecord, error) {
+	const pageSize = 100
+	var all []activityRecord
+	for page := 0; page < recentToolActivityPages; page++ {
+		q := url.Values{}
+		q.Set("type", "tool_call")
+		q.Set("limit", strconv.Itoa(pageSize))
+		q.Set("offset", strconv.Itoa(page*pageSize))
+		recs, total, err := c.activities(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, recs...)
+		if len(recs) < pageSize || (page+1)*pageSize >= total || everyCallListed(all, calls) {
+			break
+		}
+	}
+	return all, nil
+}
+
+func everyCallListed(recs []activityRecord, calls []issuedCall) bool {
+	for _, call := range calls {
+		if findToolCallByNonce(recs, call.Nonce) == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // findToolCallByNonce locates the tool_call record whose arguments embed the

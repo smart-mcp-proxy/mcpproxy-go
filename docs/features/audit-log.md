@@ -325,10 +325,12 @@ values, or a raw query string plus every `Authorization`, `X-API-Key` and
 exactly what separate fields do) over 16 KiB,
 always get a fresh id), contains the proxy's own admin API key on a socket connection
 (TCP has no separate admin-key check; see the [REST reference](/api/rest-api) for the full rule) or matches one of the masked shapes is
-replaced by a fresh UUID when the request arrives, so the `X-Request-Id` response
-header, the `request_id` log field and the activity rows' `request_id` and
-`transport_request_id` never carry it (other request data that repeats it, such
-as a `User-Agent`, is logged as usual); records written before this release may still hold such a value. Per-field mask hits are counted and surfaced by `mcpproxy doctor`.
+replaced by a fresh UUID when the request arrives, so no id taken from the
+header carries it: the `X-Request-Id` response header, the `request_id` log field
+and the activity rows' `transport_request_id` hold the fresh UUID. Other request
+data that repeats the value is recorded as usual: a `User-Agent` in the HTTP log,
+and a tool or server name in a tool call's `request_id`, which is the attempt id
+the core builds from the time, the target names and a counter; records written before this release may still hold such a value. Per-field mask hits are counted and surfaced by `mcpproxy doctor`.
 A masked span keeps its first four and last two characters only when the whole
 matched span is at least 16 characters long and, for a bearer credential, the part
 after the scheme and its whitespace is too; anything shorter is written as `***`.
