@@ -71,18 +71,28 @@ func (r *Runtime) onServiceStateChange(svc config.ServiceConfig, from, to servic
 				continue
 			}
 			if to == services.StateRunning {
-				cfg := client.GetConfig()
-				// A quarantined server connects only while exempted for inspection.
-				allowed := cfg != nil && (!cfg.Quarantined || (r.supervisor != nil && r.supervisor.IsInspectionExempted(name)))
-				if allowed && cfg.Enabled && !client.IsUserLoggedOut() {
-					_ = r.upstreamManager.RetryConnection(name)
-				}
+				r.connectReleasedServer(name)
 			} else if err := r.upstreamManager.DisconnectServerAt(name, client.Generation(), client.InstanceID()); err != nil {
 				r.logger.Debug("Disconnect after service stop failed", zap.String("server", name), zap.Error(err))
 			}
 		}
 	}
 	r.emitServersChanged("service_state", map[string]any{"service": svc.Name})
+}
+
+// connectReleasedServer connects a server that no longer waits for a service,
+// if it would connect at all.
+func (r *Runtime) connectReleasedServer(name string) {
+	client, ok := r.upstreamManager.GetClient(name)
+	if !ok || client == nil {
+		return
+	}
+	cfg := client.GetConfig()
+	// A quarantined server connects only while exempted for inspection.
+	allowed := cfg != nil && (!cfg.Quarantined || (r.supervisor != nil && r.supervisor.IsInspectionExempted(name)))
+	if allowed && cfg.Enabled && !client.IsUserLoggedOut() {
+		_ = r.upstreamManager.RetryConnection(name)
+	}
 }
 
 // closeServices stops every service process. Close runs it alongside the
@@ -200,6 +210,24 @@ func (s *ServicesService) Logs(name string, n int) ([]string, error) {
 }
 
 func (s *ServicesService) mutate(ctx context.Context, a Actor, fn func(d *config.Config) error) error {
+	// Servers a removed or edited service held connect now, not at the next sweep.
+	var held []string
+	if s.rt.services != nil {
+		for _, svc := range s.rt.Config().Services {
+			for _, name := range svc.UsedBy {
+				if !slices.Contains(held, name) && s.rt.services.WaitFor(name) != nil {
+					held = append(held, name)
+				}
+			}
+		}
+		defer func() {
+			for _, name := range held {
+				if s.rt.upstreamManager != nil && s.rt.services.WaitFor(name) == nil {
+					s.rt.connectReleasedServer(name)
+				}
+			}
+		}()
+	}
 	_, _, err := s.rt.MutateConfig(ctx, a, func(d *config.Config) (ChangeHint, error) {
 		if err := fn(d); err != nil {
 			return ChangeHint{}, err

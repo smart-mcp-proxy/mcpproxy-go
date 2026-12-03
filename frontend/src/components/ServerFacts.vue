@@ -41,7 +41,7 @@
       </div>
       <div v-if="myServices.length" class="flex flex-wrap items-center gap-1.5" data-test="fact-services">
         <dt class="text-base-content/70">Uses</dt>
-        <dd v-for="svc in myServices" :key="svc.name"><router-link to="/services" class="link link-hover font-mono">{{ svc.name }}</router-link> <span class="text-base-content/70">({{ svc.status.state }})</span></dd>
+        <dd v-for="svc in myServices" :key="svc.name"><router-link to="/services" class="link link-hover font-mono">{{ svc.name }}</router-link> <span class="text-base-content/70">({{ serviceStateLabel(svc.status.state) }})</span></dd>
       </div>
       <div class="flex items-center gap-1.5" data-test="fact-activity">
         <dt class="sr-only">Activity</dt>
@@ -92,7 +92,7 @@ import type { Server } from '@/types'
 import UiIcon from '@/components/UiIcon.vue'
 import { attentionLines, diagnosticSections, heldCounts, type AttentionTarget } from '@/utils/serverDetailFacts'
 import { securityLine, securityTone, trustBadge } from '@/utils/serverFacts'
-import { useServicesStore } from '@/stores/services'
+import { serviceStateLabel, useServicesStore } from '@/stores/services'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ server: Server; primaryAction?: string; primaryLabel?: string; adminState?: string; adminStateDesc?: string; adminTone?: string; toolCount?: number; disabledTools?: number }>()

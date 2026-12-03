@@ -15,6 +15,7 @@ func TestValidateServices(t *testing.T) {
 		want string
 	}{
 		{[]ServiceConfig{ok, ok}, "duplicate"},
+		{[]ServiceConfig{ok, {Name: "SearXNG", Command: "x"}}, "duplicate"},
 		{[]ServiceConfig{{Name: "-bad", Command: "x"}}, "name"},
 		{[]ServiceConfig{{Name: "x"}}, "command"},
 		{[]ServiceConfig{{Name: "x", Command: "x", ReadyURL: "ftp://h"}}, "ready_url"},

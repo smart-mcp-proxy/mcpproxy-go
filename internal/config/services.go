@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"strings"
 )
 
 // ServiceConfig is a long-running helper process that mcpproxy starts, keeps
@@ -13,7 +14,8 @@ import (
 // is not an MCP server itself.
 //
 // A service runs while it is enabled and, when UsedBy is set, while at least
-// one of those servers is enabled and not quarantined. Those servers connect
+// one of those servers is enabled (a quarantined one counts, so its tools can
+// be inspected). Those servers connect
 // only once the service is ready and disconnect when it stops.
 type ServiceConfig struct {
 	Name       string            `json:"name" mapstructure:"name"`                         // Unique service name
@@ -58,10 +60,11 @@ func ValidateServices(services []ServiceConfig) []ValidationError {
 	for i, s := range services {
 		if !serviceNamePattern.MatchString(s.Name) {
 			add(i, "name", "must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit")
-		} else if seen[s.Name] {
-			add(i, "name", "duplicate service name %q", s.Name)
+		} else if seen[strings.ToLower(s.Name)] {
+			// Case-blind: the name is also a file name (services/<name>.cid).
+			add(i, "name", "duplicate service name %q (names are compared ignoring case)", s.Name)
 		}
-		seen[s.Name] = true
+		seen[strings.ToLower(s.Name)] = true
 		if s.Command == "" {
 			add(i, "command", "is required")
 		}

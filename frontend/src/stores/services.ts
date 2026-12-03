@@ -7,6 +7,11 @@ import api from '@/services/api'
 // the servers that need them. `services.changed` is an invalidation: the store
 // refetches. Administrator-only: a scoped caller gets 403 and an empty list.
 export const SERVICES_CHANGED_EVENT = 'mcpproxy:services.changed'
+
+const STATE_LABELS: Record<string, string> = { running: 'Running', starting: 'Starting', restarting: 'Restarting', idle: 'Not needed', disabled: 'Disabled' }
+export function serviceStateLabel(state: string): string {
+  return STATE_LABELS[state] ?? state
+}
 const REFETCH_DEBOUNCE_MS = 250
 
 export const useServicesStore = defineStore('services', () => {

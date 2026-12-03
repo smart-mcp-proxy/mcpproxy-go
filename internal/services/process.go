@@ -29,8 +29,9 @@ import (
 // process is one started service process.
 type process struct {
 	handle  launcher.Handle
-	docker  string // docker or podman binary of a `docker run` service
-	cidFile string // where that container's id is written
+	docker  string   // docker or podman binary of a `docker run` service
+	cidFile string   // where that container's id is written
+	env     []string // the service's environment (DOCKER_HOST, DOCKER_CONTEXT, ...)
 }
 
 // start launches svc's command through the user's login shell (the same way
@@ -63,7 +64,7 @@ func (s *Supervisor) start(ctx context.Context, svc config.ServiceConfig, out *r
 	}
 	envCfg.CustomVars = custom
 
-	p := &process{}
+	p := &process{env: secureenv.NewManager(envCfg).BuildSecureEnvironment()}
 	args := svc.Args
 	if isDockerRun(svc.Command, svc.Args) && s.opts.DataDir != "" {
 		p.docker = svc.Command
@@ -85,14 +86,14 @@ func (s *Supervisor) start(ctx context.Context, svc config.ServiceConfig, out *r
 		}
 		// A container left by an earlier run (mcpproxy was killed) would
 		// hold the name and ports: remove it before starting a new one.
-		removeContainer(ctx, p.docker, p.cidFile, s.log)
+		removeContainer(ctx, p, s.log)
 		args = append([]string{"run", "--cidfile", p.cidFile}, svc.Args[1:]...)
 	}
 
 	shell, shellArgs := shellwrap.WrapWithUserShell(s.log, svc.Command, args)
 	cmd := exec.Command(shell, shellArgs...)
 	shellwrap.UseVerbatimCmdLine(cmd)
-	cmd.Env = secureenv.NewManager(envCfg).BuildSecureEnvironment()
+	cmd.Env = p.env
 	cmd.Dir = svc.WorkingDir
 
 	h, err := launcher.Spawn(ctx, &launcher.Spec{Cmd: cmd, LogSink: out, Name: "service " + svc.Name}, s.log)
@@ -118,22 +119,31 @@ func readCID(cidFile string) string {
 	return strings.TrimSpace(string(b))
 }
 
+// dockerCmd runs the service's docker binary with the service's environment,
+// so a DOCKER_HOST or DOCKER_CONTEXT in its env reaches the same daemon.
+func dockerCmd(ctx context.Context, p *process, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, p.docker, args...)
+	cmd.Env = p.env
+	return cmd
+}
+
 // stopContainer stops the container a `docker run` service started, so the
 // docker client exits with it.
-func stopContainer(ctx context.Context, docker, cidFile string, log *zap.Logger) {
-	cid := readCID(cidFile)
+func stopContainer(ctx context.Context, p *process, log *zap.Logger) {
+	cid := readCID(p.cidFile)
 	if cid == "" {
 		return
 	}
-	if out, err := exec.CommandContext(ctx, docker, "stop", "--time", strconv.Itoa(int(shutdown.ContainerStop/time.Second)), cid).CombinedOutput(); err != nil {
+	if out, err := dockerCmd(ctx, p, "stop", "--time", strconv.Itoa(int(shutdown.ContainerStop/time.Second)), cid).CombinedOutput(); err != nil {
 		log.Warn("Could not stop service container", zap.String("container", cid), zap.Error(err), zap.ByteString("output", out))
 	}
 }
 
-// removeContainer removes the container named in cidFile, if any, and the file.
-func removeContainer(ctx context.Context, docker, cidFile string, log *zap.Logger) {
+// removeContainer removes the container named in p.cidFile, if any, and the file.
+func removeContainer(ctx context.Context, p *process, log *zap.Logger) {
+	cidFile := p.cidFile
 	if cid := readCID(cidFile); cid != "" {
-		if out, err := exec.CommandContext(ctx, docker, "rm", "--force", cid).CombinedOutput(); err != nil {
+		if out, err := dockerCmd(ctx, p, "rm", "--force", cid).CombinedOutput(); err != nil {
 			log.Debug("Could not remove earlier service container", zap.String("container", cid), zap.Error(err), zap.ByteString("output", out))
 		}
 	}

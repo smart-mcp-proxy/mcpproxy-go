@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -166,5 +167,29 @@ func TestServicesREST_MasksCredentials(t *testing.T) {
 	body, err = json.Marshal(got.Data.ServiceConfig)
 	require.NoError(t, err)
 	rec = do(http.MethodPut, "/api/v1/services/a", string(body))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+
+	// Leaving args out (the Web UI's Enable toggle) keeps the stored ones.
+	got.Data.Args = nil
+	body, err = json.Marshal(got.Data.ServiceConfig)
+	require.NoError(t, err)
+	rec = do(http.MethodPut, "/api/v1/services/a", string(body))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, []string{"--token", serviceSecret}, fake.updated.Args)
+
+	// [] clears them.
+	rec = do(http.MethodPut, "/api/v1/services/a", `{"command":"x","args":[]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Empty(t, fake.updated.Args)
+	assert.NotNil(t, fake.updated.Args)
+
+	// A masked env value under a new key has nothing to bind to: refused.
+	renamed := got.Data.ServiceConfig
+	renamed.Env = map[string]string{"GH_TOKEN": got.Data.Env["GITHUB_TOKEN"]}
+	body, err = json.Marshal(renamed)
+	require.NoError(t, err)
+	rec = do(http.MethodPut, "/api/v1/services/a", string(body))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	rec = do(http.MethodPost, "/api/v1/services", strings.Replace(string(body), `"name":"a"`, `"name":"b"`, 1))
 	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 }

@@ -169,7 +169,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
-	if err := oauth.CheckArgvMaskEcho("args", svc.Args, nil); err != nil {
+	if err := checkServiceMasks(&svc, nil); err != nil {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -183,7 +183,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request) {
 
 // handleUpdateService godoc
 // @Summary Replace a service
-// @Description Replaces the named service. A change to how it starts (command, args, env, working_dir, ready_url) restarts it. A service cannot be renamed. Administrator-only.
+// @Description Replaces the named service. Omitting args (or sending null) keeps the stored arguments; send [] to clear them. A change to how it starts (command, args, env, working_dir, ready_url) restarts it. A service cannot be renamed. Administrator-only.
 // @Tags services
 // @Accept json
 // @Produce json
@@ -210,15 +210,12 @@ func (s *Server) handleUpdateService(w http.ResponseWriter, r *http.Request) {
 	if svc.Name == "" {
 		svc.Name = name
 	}
-	// The body is usually a masked view sent back whole: a masked env value
-	// keeps the stored one, a masked argument is refused (no key to bind it to).
 	stored, err := api.Get(name)
 	if err != nil {
 		s.writeServicesError(w, r, err)
 		return
 	}
-	svc.Env = oauth.UnmaskEnvValues(oauth.UnmaskLiveEnvValues(svc.Env, stored.Env), stored.Env)
-	if err := oauth.CheckArgvMaskEcho("args", svc.Args, stored.Args); err != nil {
+	if err := checkServiceMasks(&svc, &stored.ServiceConfig); err != nil {
 		s.writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -228,6 +225,26 @@ func (s *Server) handleUpdateService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeSuccess(w, s.redactService(r.Context(), v))
+}
+
+// checkServiceMasks prepares a written service that may be a masked view sent
+// back: absent args keep the stored ones, a masked env value keeps the stored
+// one, and any mask left (an argument, a renamed env key) is refused rather
+// than saved as the value. stored is nil on create.
+func checkServiceMasks(svc, stored *config.ServiceConfig) error {
+	var storedArgs []string
+	var storedEnv map[string]string
+	if stored != nil {
+		storedArgs, storedEnv = stored.Args, stored.Env
+		if svc.Args == nil {
+			svc.Args = stored.Args
+		}
+		svc.Env = oauth.UnmaskEnvValues(oauth.UnmaskLiveEnvValues(svc.Env, storedEnv), storedEnv)
+	}
+	if err := oauth.CheckArgvMaskEcho("args", svc.Args, storedArgs); err != nil {
+		return err
+	}
+	return oauth.CheckServerWriteMasks("service.", svc)
 }
 
 // handleDeleteService godoc

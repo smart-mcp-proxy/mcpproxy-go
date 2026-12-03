@@ -1032,6 +1032,11 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	}
 	if r.services != nil {
 		r.services.Apply(tx.next)
+		// A config edit that changes no service state (used_by, a disabled
+		// service added or removed) still changes what the services page shows.
+		if oldCfg == nil || !reflect.DeepEqual(oldCfg.Services, tx.next.Services) {
+			r.publishEvent(newEvent(EventTypeServicesChanged, map[string]any{"reason": "config"}))
+		}
 	}
 	if tx.bootstrap {
 		r.bootstrapped.Store(true)

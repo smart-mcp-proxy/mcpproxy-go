@@ -91,6 +91,7 @@ When `kubectl` exits, for example after it loses the pod, MCPProxy starts it aga
 - With no `used_by`, it runs whenever it is enabled.
 - A service that exits is restarted after 1 second, then 2, 4 and so on up to a minute. The wait goes back to 1 second once it has stayed up for a minute.
 - A service that takes more than a minute to become ready is reported as a problem on the servers that wait for it, with how long it has been waiting. It keeps trying: a first image pull can take that long. A wrong `ready_url` is the usual cause.
+- `ready_url` only checks that something answers, not that it is this service. If another program already holds the port (a copy you started by hand, or one left running after mcpproxy was killed), the service looks ready, then fails to bind and restarts, and its servers connect and drop each time. Stop the other program.
 - Editing how a service starts (`command`, `args`, `env`, `working_dir`, `ready_url`) restarts it. Changing only `used_by` does not.
 - Renaming a server updates the `used_by` lists that name it.
 
@@ -98,11 +99,11 @@ Like stdio servers, a service runs through your login shell and stops with its p
 
 ### Docker containers
 
-For `docker run` and `podman run`, MCPProxy also adds `--cidfile` and stops the container with `docker stop` rather than by killing the CLI, so the container gets a clean shutdown. If mcpproxy was killed and left a container running, the next start removes it before running a new one, so its name and ports are free.
+For `docker run` and `podman run`, MCPProxy also adds `--cidfile` and stops the container with `docker stop` (with the service's `env`, so `DOCKER_HOST` and `DOCKER_CONTEXT` apply) rather than by killing the CLI, so the container gets a clean shutdown. If mcpproxy was killed and left a container running, the next start removes it before running a new one, so its name and ports are free.
 
 ## Web UI
 
-**Services** in the sidebar lists every service with its state, process id, uptime, restart count, the last error and the servers that use it. From there you can add, edit, enable, disable, restart and delete a service, and read the last 500 lines it wrote. A server's detail page shows the services it uses, and its status says when it is waiting for one.
+**Services** in the sidebar lists every service with its state, process id, uptime, restart count, the last error and the servers that use it. From there you can add, edit, enable, disable, restart and delete a service, and read the last 200 lines it wrote (mcpproxy keeps 500). A server's detail page shows the services it uses, and its status says when it is waiting for one.
 
 ## REST API
 

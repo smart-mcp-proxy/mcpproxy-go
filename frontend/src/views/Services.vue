@@ -35,7 +35,7 @@
             <span class="flex-1"></span>
             <label class="label cursor-pointer gap-2 min-h-11 md:min-h-0">
               <span class="text-sm">Enabled</span>
-              <input type="checkbox" class="toggle toggle-sm toggle-success" :checked="svc.enabled" :disabled="busy === svc.name" data-test="service-enabled" @change="toggleEnabled(svc)" />
+              <input type="checkbox" class="toggle toggle-sm toggle-success" :checked="svc.enabled" :disabled="busy === svc.name" data-test="service-enabled" @change="toggleEnabled(svc, $event)" />
             </label>
             <button type="button" class="btn btn-sm btn-outline min-h-11 md:min-h-8" :disabled="!canRestart(svc) || busy === svc.name" data-test="service-restart" @click="restart(svc)">Restart</button>
             <button type="button" class="btn btn-sm btn-outline min-h-11 md:min-h-8" :aria-expanded="logsFor === svc.name" data-test="service-logs-toggle" @click="toggleLogs(svc.name)">Logs</button>
@@ -149,7 +149,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import BaseDialog from '@/components/BaseDialog.vue'
 import api from '@/services/api'
-import { useServicesStore } from '@/stores/services'
+import { serviceStateLabel, useServicesStore } from '@/stores/services'
 import { useServersStore } from '@/stores/servers'
 import { useSystemStore } from '@/stores/system'
 import type { ServiceConfig, ServiceView } from '@/types/api'
@@ -184,7 +184,7 @@ onUnmounted(() => {
 })
 
 function stateLabel(svc: ServiceView): string {
-  return { running: 'Running', starting: 'Starting', restarting: 'Restarting', idle: 'Not needed', disabled: 'Disabled' }[svc.status.state] ?? svc.status.state
+  return serviceStateLabel(svc.status.state)
 }
 function stateBadge(svc: ServiceView): string {
   return { running: 'badge-success', starting: 'badge-info', restarting: 'badge-error', idle: 'badge-ghost', disabled: 'badge-ghost' }[svc.status.state] ?? 'badge-ghost'
@@ -240,9 +240,12 @@ async function run(name: string, fn: () => Promise<unknown>, done: string): Prom
   }
 }
 
-function toggleEnabled(svc: ServiceView): void {
-  const cfg = { ...configOf(svc), enabled: !svc.enabled }
-  void run(svc.name, () => api.updateService(svc.name, cfg), cfg.enabled ? 'Service enabled' : 'Service disabled')
+async function toggleEnabled(svc: ServiceView, e: Event): Promise<void> {
+  // Without args the stored ones are kept, so masked credentials need no retyping.
+  const { args: _args, ...cfg } = { ...configOf(svc), enabled: !svc.enabled }
+  if (!(await run(svc.name, () => api.updateService(svc.name, cfg), cfg.enabled ? 'Service enabled' : 'Service disabled'))) {
+    ;(e.target as HTMLInputElement).checked = svc.enabled
+  }
 }
 function restart(svc: ServiceView): void {
   void run(svc.name, () => api.restartService(svc.name), 'Restarting service')
@@ -313,7 +316,8 @@ async function save(): Promise<void> {
   const cfg: ServiceConfig = {
     name: form.name,
     command: form.command,
-    args: lines(form.args),
+    // Unchanged args are left out so their masked credentials keep the stored values.
+    args: editing.value && form.args === (editing.value.args ?? []).join('\n') ? undefined : lines(form.args),
     env: Object.keys(env).length ? env : undefined,
     working_dir: form.working_dir || undefined,
     ready_url: form.ready_url || undefined,

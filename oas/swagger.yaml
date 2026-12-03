@@ -13229,7 +13229,8 @@ paths:
       tags:
       - services
     put:
-      description: Replaces the named service. A change to how it starts (command,
+      description: Replaces the named service. Omitting args (or sending null) keeps
+        the stored arguments; send [] to clear them. A change to how it starts (command,
         args, env, working_dir, ready_url) restarts it. A service cannot be renamed.
         Administrator-only.
       parameters:

@@ -482,7 +482,7 @@ func (s *Supervisor) stop(p *process) {
 	ctx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 	defer cancel()
 	if p.cidFile != "" {
-		stopContainer(ctx, p.docker, p.cidFile, s.log)
+		stopContainer(ctx, p, s.log)
 	}
 	if err := p.handle.Stop(ctx); err != nil {
 		_ = p.handle.Kill()
