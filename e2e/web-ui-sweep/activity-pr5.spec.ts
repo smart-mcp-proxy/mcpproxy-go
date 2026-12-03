@@ -42,8 +42,8 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage: false })
 }
 
-/** Makes >= 50 calls over /mcp: one long repeated run, a second tool, a few more. */
-async function seedCalls() {
+/** An MCP session over /mcp and a `call` that makes one call_tool_read call. */
+async function callSession() {
   const rpc = async (body: unknown, sid?: string) => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }
     if (KEY) headers['X-API-Key'] = KEY
@@ -56,14 +56,16 @@ async function seedCalls() {
   await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, sid)
   let id = 2
   const call = (tool: string, args: unknown) => rpc({ jsonrpc: '2.0', id: id++, method: 'tools/call', params: { name: 'call_tool_read', arguments: { name: tool, args, intent: { operation_type: 'read', reason: `sweep ${id}` } } } }, sid)
+  return call
+}
+
+/** Makes >= 50 calls over /mcp: one long repeated run, a second tool, a few more. */
+async function seedCalls() {
+  const call = await callSession()
   for (let i = 0; i < 14; i++) await call(`${SERVER}:echo`, { msg: 'repeat' })
   for (let i = 0; i < 6; i++) await call(`${SERVER}:ping`, {})
   for (let i = 0; i < 30; i++) await call(`${SERVER}:echo`, { msg: `m${i}` })
   await call(`${SERVER}:no_such_tool`, {})
-  // a folded run whose span is always shown (formatRunSpan hides spans under 1 s)
-  await call(`${SERVER}:ping`, {})
-  await new Promise((r) => setTimeout(r, 1200))
-  await call(`${SERVER}:ping`, {})
 }
 
 test.beforeAll(async () => {
@@ -98,6 +100,12 @@ test('1280 px: five data columns and one action column, no horizontal scroll, no
 // in an expanded member row (indented, so it has the least room), at both widths
 // where the calls table is laid out (390 px keeps only the time of day).
 test('the Time cell holds the widest timestamp and the longest run span without clipping', async ({ page }) => {
+  // its own run with a span that is always shown (formatRunSpan hides spans under 1 s),
+  // whatever else the core already holds
+  const timed = await callSession()
+  await timed(`${SERVER}:ping`, {})
+  await new Promise((r) => setTimeout(r, 1200))
+  await timed(`${SERVER}:ping`, {})
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await open(page, '/activity')
