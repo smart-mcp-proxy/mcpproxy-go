@@ -187,13 +187,15 @@ to a connection generation (also while it waited for a slot), and a tool whose
 identity no longer matches the snapshot the call took after admission when the
 proxy verifies it just before the first send (pinned or not, whether a
 `tools/list` refresh or a restored upstream session changed it; a `tools/list` update on
-the same session published after that verification is not caught, and the
-call goes out, while a session re-initialized in that gap makes the proxy
-verify again before anything is sent) or,
+the same session published after that verification does not by itself trigger
+another identity comparison, though the review re-check as the request goes
+out still applies,
+while a session re-initialized in that gap makes the proxy verify again before
+anything is sent) or,
 after an expired session was restored, before a retry of a pinned call. Any refusal raised inside the send itself (the review-state re-check
 made as the request goes out, or the identity and pinned-generation checks) is
 an `error` row instead when the server's connection instance was retired (the
-server replaced or removed) while that send was in flight; refusals from the
+server replaced, removed, quarantined or disabled) while that send was in flight; refusals from the
 checks made right after the slot wait stay `blocked`. A send given up
 because the upstream session was re-initialized repeatedly before it could go
 out, and a retry the proxy skips after restoring an expired upstream session

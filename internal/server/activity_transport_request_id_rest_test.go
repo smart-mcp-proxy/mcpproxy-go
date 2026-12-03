@@ -216,3 +216,37 @@ func assertSubCallOutcomes(t *testing.T, rec *httptest.ResponseRecorder) {
 	assert.True(t, v.A, "first sub-call dispatches")
 	assert.False(t, v.B, "second sub-call is shed")
 }
+
+// A successful REST call_tool_read stores a call_tool_read wrapper row beside
+// its tool_call row, with the same transport id. The request-id lookup hides
+// the wrapper by default and shows it with include_call_tool=true.
+func TestActivity_TransportRequestIDREST_WrapperOnlyWithIncludeCallTool(t *testing.T) {
+	f := newProfilesV3RESTFixture(t, nil)
+	key := restV3AdminKey
+	rec := f.callTool(key, "call_tool_read", map[string]interface{}{"name": "github:list_issues", "args_json": "{}"}, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	reqID := rec.Header().Get("X-Request-Id")
+	require.NotEmpty(t, reqID)
+
+	calls := f.waitRESTActivity(key, "request_id="+reqID+"&type=tool_call", 1)
+	require.Len(t, calls, 1)
+	f.waitRESTActivity(key, "request_id="+reqID+"&include_call_tool=true&type=internal_tool_call", 1)
+	f.settle()
+
+	isWrapper := func(r contracts.ActivityRecord) bool {
+		return string(r.Type) == string(storage.ActivityTypeInternalToolCall) && r.ToolName == "call_tool_read"
+	}
+	for _, r := range f.restActivityByRequestID(key, "request_id="+reqID) {
+		assert.False(t, isWrapper(r), "the default lookup hides the wrapper: %+v", r)
+	}
+	var wrappers []contracts.ActivityRecord
+	for _, r := range f.restActivityByRequestID(key, "request_id="+reqID+"&include_call_tool=true") {
+		if isWrapper(r) {
+			wrappers = append(wrappers, r)
+		}
+	}
+	require.Len(t, wrappers, 1, "include_call_tool=true shows the wrapper")
+	assert.Equal(t, reqID, wrappers[0].TransportRequestID)
+	assert.Equal(t, calls[0].RequestID, wrappers[0].RequestID, "the wrapper shares the call's attempt id")
+	assert.NotEqual(t, calls[0].ID, wrappers[0].ID)
+}

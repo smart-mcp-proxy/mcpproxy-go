@@ -221,6 +221,20 @@ struct ActivityView: View {
     /// that id, so only a code_execution row (stored as an
     /// internal_tool_call with tool_name code_execution) carrying it as its
     /// own request_id counts as the parent.
+    /// The search text. A new search supersedes a parent lookup still paging
+    /// (the search may hide the parent's row), so the lookup token changes in
+    /// the same write, before a pending page can resume and select it.
+    private var searchText: Binding<String> {
+        Binding(
+            get: { filterText },
+            set: { newValue in
+                guard newValue != filterText else { return }
+                parentLookupToken = UUID()
+                filterText = newValue
+            }
+        )
+    }
+
     private func showParent(requestId: String) async {
         let token = UUID()
         parentLookupToken = token
@@ -364,11 +378,7 @@ struct ActivityView: View {
         .onChange(of: selectedActivityID) { _ in
             parentLookupToken = UUID()
         }
-        // A new text search supersedes a parent lookup still paging: the
-        // search may hide the parent's row, so the lookup must not select it.
-        .onChange(of: filterText) { _ in
-            parentLookupToken = UUID()
-        }
+
         // The scope filters appear (and are sent) once the core lists them.
         .onChange(of: appState.scopeFiltersAvailable) { _ in
             scheduleReload()
@@ -694,11 +704,11 @@ struct ActivityView: View {
                 HStack {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("Search by server, tool, or type...", text: $filterText)
+                    TextField("Search by server, tool, or type...", text: searchText)
                         .textFieldStyle(.plain)
                     if !filterText.isEmpty {
                         Button {
-                            filterText = ""
+                            searchText.wrappedValue = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)

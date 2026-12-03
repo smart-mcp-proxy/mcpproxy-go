@@ -1588,7 +1588,9 @@ func TestCheckActivityRequestIDs_SharedAttemptID_Fails(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected failure when two calls share one attempt id")
 	}
-	if res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "also the attempt id of nonce") {
+	// Both calls are refused: the first by the second row its attempt id
+	// finds, the second as the first's attempt id.
+	if res == nil || len(res.Unresolvable) != 2 || !strings.Contains(res.Unresolvable[1], "also the attempt id of nonce nonce-R1") {
 		t.Fatalf("unresolvable=%v want the shared attempt id named", res)
 	}
 }
@@ -1618,5 +1620,27 @@ func TestCheckActivityRequestIDs_CancelDuringFinalCheck_ReturnsCanceled(t *testi
 	_, err := checkActivityRequestIDs(ctx, c, calls, time.Minute)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err=%v want context.Canceled", err)
+	}
+}
+
+// Call B's newest row has its own attempt id, but an older tool_call row of B
+// carries A's: the lookup by A's id returns two tool_call rows, and the gate
+// refuses it.
+func TestCheckActivityRequestIDs_OlderRowSharesAttemptID_Fails(t *testing.T) {
+	c := activityFake(t, []activityRecord{
+		{ID: "3", Type: "tool_call", RequestID: "core-id-B", TransportRequestID: "rest-rid-B", Arguments: map[string]any{"text": "nonce-B"}},
+		{ID: "2", Type: "tool_call", RequestID: "core-id-A", TransportRequestID: "rest-rid-A", Arguments: map[string]any{"text": "nonce-A"}},
+		{ID: "1", Type: "tool_call", RequestID: "core-id-A", TransportRequestID: "rest-rid-B", Arguments: map[string]any{"text": "nonce-B"}},
+	}, false)
+	calls := []issuedCall{
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-A", HeaderRequestID: "rest-rid-A"},
+		{Cell: "stdio", Via: "rest", Nonce: "nonce-B", HeaderRequestID: "rest-rid-B"},
+	}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when another call's older row carries the attempt id")
+	}
+	if res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "also carried by tool_call row 1") {
+		t.Fatalf("unresolvable=%v want the duplicate row named", res)
 	}
 }

@@ -263,6 +263,13 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				res.Unresolvable = append(res.Unresolvable, rec.RequestID)
 				continue
 			}
+			// The attempt id names one tool_call row: another one carrying it
+			// as its own request_id (say, an older row of another call) means
+			// two attempts share it.
+			if dup := otherToolCallWithRequestID(byID, rec); dup != nil {
+				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: request_id %s is also carried by tool_call row %s", call.Nonce, rec.RequestID, dup.ID))
+				continue
+			}
 			res.Resolved++
 		}
 		// A pass that finished after the deadline (or a cancellation) is not
@@ -307,6 +314,18 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// otherToolCallWithRequestID returns a tool_call row other than rec whose own
+// request_id is rec's.
+func otherToolCallWithRequestID(recs []activityRecord, rec *activityRecord) *activityRecord {
+	for i := range recs {
+		r := &recs[i]
+		if r.Type == "tool_call" && r.RequestID == rec.RequestID && r.ID != rec.ID {
+			return r
+		}
+	}
+	return nil
 }
 
 // invariantNow is the activity invariant's clock (a test seam for the
