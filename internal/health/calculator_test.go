@@ -1130,4 +1130,15 @@ func TestCalculateHealth_URLSignIn(t *testing.T) {
 		Name: "files", Enabled: false, State: "ready", SignInURL: "https://example.com/connect",
 	}, nil)
 	assert.Empty(t, result.SignInURL)
+
+	// The server's own OAuth login goes first: its Log in must not open the
+	// server's page instead.
+	for _, in := range []HealthCalculatorInput{
+		{Name: "files", Enabled: true, State: "pending_auth", OAuthRequired: true, SignInURL: "https://example.com/connect"},
+		{Name: "files", Enabled: true, State: "ready", Connected: true, OAuthRequired: true, CallTimeOAuthRequired: true, SignInURL: "https://example.com/connect"},
+	} {
+		result = CalculateHealth(in, nil)
+		assert.Contains(t, result.Actions, ActionLogin, in.State)
+		assert.Empty(t, result.SignInURL, in.State)
+	}
 }

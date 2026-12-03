@@ -109,6 +109,11 @@ type Service interface {
 	// Used by HTTP handler to return accurate OAuthStartResponse (Spec 020 fix).
 	TriggerOAuthLoginQuick(ctx context.Context, name string) (*core.OAuthStartResult, error)
 
+	// OpenURLSignIn opens the sign-in page a server asked for itself (a URL
+	// elicitation, health.sign_in_url). signInURL is the page the user was
+	// shown; a different or no longer pending one wraps core.ErrSignInNotConfirmed.
+	OpenURLSignIn(ctx context.Context, name, signInURL string) (*core.OAuthStartResult, error)
+
 	// TriggerOAuthLogout clears OAuth token and disconnects a specific server.
 	// This operation respects disable_management and read_only configuration gates.
 	// Emits "servers.changed" event on successful logout.
@@ -1178,18 +1183,16 @@ func (s *service) TriggerOAuthLogin(ctx context.Context, name string) error {
 	return nil
 }
 
-type signInURLKey struct{}
-
-// WithSignInURL carries the sign-in URL the user was shown and confirmed to
-// TriggerOAuthLoginQuick, for a server that asked for its own sign-in.
-func WithSignInURL(ctx context.Context, signInURL string) context.Context {
-	return context.WithValue(ctx, signInURLKey{}, signInURL)
-}
-
-// SignInURLFrom returns the sign-in URL WithSignInURL put in ctx, or "".
-func SignInURLFrom(ctx context.Context) string {
-	u, _ := ctx.Value(signInURLKey{}).(string)
-	return u
+// OpenURLSignIn opens the sign-in page a server asked for itself, behind the
+// same write gates as a login.
+func (s *service) OpenURLSignIn(_ context.Context, name, signInURL string) (*core.OAuthStartResult, error) {
+	if name == "" {
+		return nil, fmt.Errorf("server name required")
+	}
+	if err := s.checkWriteGates(); err != nil {
+		return nil, err
+	}
+	return s.runtime.OpenURLSignIn(name, signInURL)
 }
 
 // TriggerOAuthLoginQuick initiates OAuth and returns browser status immediately (Spec 020 fix).
@@ -1203,13 +1206,6 @@ func (s *service) TriggerOAuthLoginQuick(ctx context.Context, name string) (*cor
 	// Check configuration gates (T015)
 	if err := s.checkWriteGates(); err != nil {
 		return nil, err
-	}
-
-	// A sign-in the server asked for itself opens only with the URL the
-	// user was shown (WithSignInURL); without one the runtime refuses it with
-	// the URL to show.
-	if u := SignInURLFrom(ctx); u != "" {
-		return s.runtime.OpenURLSignIn(name, u)
 	}
 
 	// Delegate to runtime's quick OAuth method

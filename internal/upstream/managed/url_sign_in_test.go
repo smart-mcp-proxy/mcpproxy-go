@@ -24,6 +24,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
 
 func signInErrID(id, url string) error {
@@ -34,27 +35,29 @@ func signInErrID(id, url string) error {
 
 func signInErr(url string) error { return signInErrID("e1", url) }
 
-func TestFirstURLElicitation(t *testing.T) {
-	el, ok := firstURLElicitation(signInErr("https://example.com/login"))
-	require.True(t, ok)
-	assert.Equal(t, "https://example.com/login", el.URL)
-
-	form := fmt.Errorf("x: %w", mcp.URLElicitationRequiredError{Elicitations: []mcp.ElicitationParams{
-		{Mode: mcp.ElicitationModeForm, ElicitationID: "e1", URL: "https://example.com/login"},
+func TestURLElicitations(t *testing.T) {
+	two := fmt.Errorf("x: %w", mcp.URLElicitationRequiredError{Elicitations: []mcp.ElicitationParams{
+		{Mode: mcp.ElicitationModeURL, ElicitationID: "a", URL: "https://example.com/a"},
+		{Mode: mcp.ElicitationModeForm, ElicitationID: "f", URL: "https://example.com/form"},
+		{Mode: mcp.ElicitationModeURL, ElicitationID: "u", URL: "https://github.com@evil.example/"},
+		{Mode: mcp.ElicitationModeURL, ElicitationID: "b", URL: "https://example.com/b"},
 	}})
+	els := urlElicitations(two)
+	require.Len(t, els, 2, "form mode and unsafe URLs are dropped, the rest kept in order")
+	assert.Equal(t, "a", els[0].ElicitationID)
+	assert.Equal(t, "b", els[1].ElicitationID)
+
 	for _, err := range []error{
 		nil,
 		errors.New("URL elicitation required"), // text only, no typed error
-		form,                                    // not URL mode
 		signInErr("file:///etc/passwd"),
 		signInErr("javascript:alert(1)"),
 		signInErr("/relative"),
-		signInErr("https://github.com@evil.example/"), // reads as GitHub, opens evil.example
-		signInErr("http://example.com/login"),         // plain http off the machine
-		mcp.URLElicitationRequiredError{},             // no elicitations
+		signInErr("http://example.com/login"), // plain http off the machine
+		signInErr("https://g\u0456thub.com/"), // Cyrillic i
+		mcp.URLElicitationRequiredError{},     // no elicitations
 	} {
-		_, ok := firstURLElicitation(err)
-		assert.False(t, ok, "%v", err)
+		assert.Empty(t, urlElicitations(err), "%v", err)
 	}
 }
 
@@ -67,9 +70,17 @@ func TestDisplayMessage(t *testing.T) {
 
 func pending(mc *Client) bool { u, _ := mc.PendingURLSignIn(); return u != "" }
 
+func listed(names ...string) []*config.ToolMetadata {
+	out := make([]*config.ToolMetadata, 0, len(names))
+	for _, n := range names {
+		out = append(out, &config.ToolMetadata{Name: n})
+	}
+	return out
+}
+
 // TestURLSignIn_ClearRules: a success clears only what it proves (the refused
-// tool, or tools/list); a completion for any elicitation id the sign-in used
-// ends it, even after the server minted a new one.
+// tool, or tools/list); a tool the list no longer has stops holding it; a
+// completion for any elicitation id the page used ends it.
 func TestURLSignIn_ClearRules(t *testing.T) {
 	mc := newTestClientForOAuth(t)
 
@@ -82,19 +93,23 @@ func TestURLSignIn_ClearRules(t *testing.T) {
 	assert.True(t, pending(mc), "another error leaves the sign-in pending")
 
 	mc.recordURLSignIn(signInErr("https://example.com/a"), "mail")
-	mc.signInSucceeded("echo")
+	mc.toolSucceeded("echo")
 	assert.True(t, pending(mc), "a tool that never asked for the sign-in proves nothing")
-	mc.signInSucceeded("")
-	assert.True(t, pending(mc), "a tools/list success says nothing about refused tools")
-	mc.signInSucceeded("files")
+	mc.listSucceeded(listed("files", "mail", "echo"))
+	assert.True(t, pending(mc), "a tools/list success says nothing about refused tools it still lists")
+	mc.toolSucceeded("files")
 	assert.True(t, pending(mc), "mail is still refused")
-	mc.signInSucceeded("mail")
+	mc.toolSucceeded("mail")
 	assert.False(t, pending(mc), "every refused tool now works")
 
+	mc.recordURLSignIn(signInErr("https://example.com/a"), "files")
+	mc.listSucceeded(listed("echo"))
+	assert.False(t, pending(mc), "a refused tool the server no longer lists stops holding it")
+
 	mc.recordURLSignIn(signInErr("https://example.com/b"), "")
-	mc.signInSucceeded("files")
+	mc.toolSucceeded("files")
 	assert.True(t, pending(mc), "a tool call says nothing about a refused tools/list")
-	mc.signInSucceeded("")
+	mc.listSucceeded(nil)
 	assert.False(t, pending(mc), "a tools/list success lifts a refused tools/list")
 
 	mc.recordURLSignIn(signInErrID("e1", "https://example.com/c"), "files")
@@ -103,6 +118,105 @@ func TestURLSignIn_ClearRules(t *testing.T) {
 	assert.True(t, pending(mc), "a completion for another elicitation leaves it pending")
 	mc.elicitationCompleted("e1")
 	assert.False(t, pending(mc), "the completion for the first id still counts after a new one")
+}
+
+// TestURLSignIn_EveryPageMustComplete: a refusal can name several pages; they
+// are shown one at a time and the sign-in ends only when all are done.
+func TestURLSignIn_EveryPageMustComplete(t *testing.T) {
+	mc := newTestClientForOAuth(t)
+	mc.recordURLSignIn(fmt.Errorf("x: %w", mcp.URLElicitationRequiredError{Elicitations: []mcp.ElicitationParams{
+		{Mode: mcp.ElicitationModeURL, ElicitationID: "a", URL: "https://example.com/a", Message: "First"},
+		{Mode: mcp.ElicitationModeURL, ElicitationID: "b", URL: "https://example.com/b", Message: "Second"},
+	}}), "files")
+
+	url, msg := mc.PendingURLSignIn()
+	assert.Equal(t, "https://example.com/a", url)
+	assert.Equal(t, "First", msg)
+	mc.elicitationCompleted("b")
+	url, _ = mc.PendingURLSignIn()
+	assert.Equal(t, "https://example.com/a", url, "the first page is still to do")
+	mc.elicitationCompleted("a")
+	assert.False(t, pending(mc), "both pages done")
+
+	mc.recordURLSignIn(signInErrID("a", "https://example.com/a"), "files")
+	mc.recordURLSignIn(signInErrID("b", "https://example.com/b"), "mail")
+	mc.elicitationCompleted("a")
+	url, msg = mc.PendingURLSignIn()
+	assert.Equal(t, "https://example.com/b", url, "the next page is shown once the first is done")
+	assert.Equal(t, "Sign in to Example.", msg)
+}
+
+// TestURLSignIn_OnlyWhileConnectedAndOAuthFine: a stale sign-in never stands
+// in for the server's own OAuth login or for a reconnect.
+func TestURLSignIn_OnlyWhileConnectedAndOAuthFine(t *testing.T) {
+	mc := newTestClientForOAuth(t)
+	mc.recordURLSignIn(signInErr("https://example.com/a"), "files")
+	require.True(t, pending(mc))
+
+	mc.oauthCallRequired.Store(true)
+	assert.False(t, pending(mc), "OAuth goes first")
+	_, ok, err := mc.StartURLSignIn("https://example.com/a")
+	assert.False(t, ok, "the login falls through to OAuth")
+	assert.NoError(t, err)
+	mc.oauthCallRequired.Store(false)
+
+	mc.StateManager.TransitionTo(types.StateDisconnected)
+	assert.False(t, pending(mc), "a disconnected server has no sign-in to offer")
+}
+
+// TestURLSignIn_ChangedCallback: the callback runs only when the page shown
+// appears, changes or goes away.
+func TestURLSignIn_ChangedCallback(t *testing.T) {
+	mc := newTestClientForOAuth(t)
+	var calls atomic.Int32
+	mc.SetSignInChangedCallback(func() { calls.Add(1) })
+
+	mc.recordURLSignIn(signInErrID("e1", "https://example.com/a"), "files")
+	assert.EqualValues(t, 1, calls.Load(), "appeared")
+	mc.recordURLSignIn(signInErrID("e2", "https://example.com/a"), "mail")
+	mc.recordURLSignIn(errors.New("boom"), "files")
+	mc.toolSucceeded("files")
+	assert.EqualValues(t, 1, calls.Load(), "same page shown: no change")
+	mc.recordURLSignIn(signInErrID("b", "https://example.com/b"), "files")
+	mc.elicitationCompleted("e1")
+	assert.EqualValues(t, 2, calls.Load(), "page a done, page b shown")
+	mc.resetURLSignIn()
+	assert.EqualValues(t, 3, calls.Load(), "went away")
+	mc.resetURLSignIn()
+	assert.EqualValues(t, 3, calls.Load(), "nothing to forget")
+}
+
+// TestURLSignIn_RefusedToolsDropAfterOpening: a tools/call cannot be probed, so
+// after the user opened the page refused tools stop holding the sign-in; a
+// refusal after the opening keeps it.
+func TestURLSignIn_RefusedToolsDropAfterOpening(t *testing.T) {
+	prev := dropToolsAfter
+	dropToolsAfter = 50 * time.Millisecond
+	t.Cleanup(func() { dropToolsAfter = prev })
+	t.Cleanup(core.SetBrowserStartForTest(func(*exec.Cmd) error { return nil }))
+	mc := newTestClientForOAuth(t)
+	cc, err := core.NewClientWithOptions("s", &config.ServerConfig{Name: "s", Command: "unused"}, zap.NewNop(), nil, &config.Config{}, nil, false, secret.NewTestWildcardResolver())
+	require.NoError(t, err)
+	mc.coreClient = cc
+
+	mc.recordURLSignIn(signInErr("https://example.com/a"), "files")
+	_, _, err = mc.StartURLSignIn("https://example.com/a")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return !pending(mc) }, 2*time.Second, 10*time.Millisecond)
+
+	mc.recordURLSignIn(signInErr("https://example.com/a"), "files")
+	_, _, err = mc.StartURLSignIn("https://example.com/a")
+	require.NoError(t, err)
+	mc.recordURLSignIn(signInErr("https://example.com/a"), "files") // refused again after opening
+	time.Sleep(4 * dropToolsAfter)
+	assert.True(t, pending(mc), "a newer refusal is not dropped")
+
+	mc.recordURLSignIn(signInErr("https://example.com/b"), "")
+	mc.signInRecheck.Store(true) // no upstream to relist here
+	_, _, err = mc.StartURLSignIn("https://example.com/a")
+	require.NoError(t, err)
+	time.Sleep(4 * dropToolsAfter)
+	assert.True(t, pending(mc), "a refused tools/list is never dropped by time")
 }
 
 // TestURLSignIn_OpensOnlyTheConfirmedURL: the URL opens only for a caller
@@ -203,8 +317,9 @@ func TestURLSignIn_RecheckThroughRealListTools(t *testing.T) {
 	hs := signInListUpstream(t, &signedIn, &lists)
 	defer closeHTTPFixture(hs)
 	mc := connectSignInClient(t, hs.URL)
-	var tools atomic.Int32
+	var tools, discoveries atomic.Int32
 	mc.toolDiscoveryCallback = func(ctx context.Context, _ string) error {
+		discoveries.Add(1)
 		list, err := mc.ListTools(ctx)
 		tools.Store(int32(len(list)))
 		return err
@@ -222,9 +337,39 @@ func TestURLSignIn_RecheckThroughRealListTools(t *testing.T) {
 	require.True(t, ok)
 	time.AfterFunc(400*time.Millisecond, func() { signedIn.Store(true) })
 
-	require.Eventually(t, func() bool { return !pending(mc) && !mc.signInRecheck.Load() }, 5*time.Second, 20*time.Millisecond)
-	assert.EqualValues(t, 1, tools.Load(), "the tools are listed once the user signed in")
-	assert.GreaterOrEqual(t, lists.Load(), int32(4), "refused several times before the sign-in, then let through")
+	require.Eventually(t, func() bool { return !pending(mc) && !mc.signInRecheck.Load() && tools.Load() == 1 }, 5*time.Second, 20*time.Millisecond)
+	refusedUntil := lists.Load()
+	assert.GreaterOrEqual(t, refusedUntil, int32(4), "refused several times before the sign-in, then let through")
+	time.Sleep(200 * time.Millisecond)
+	assert.EqualValues(t, 1, discoveries.Load(), "the tools are re-indexed once, after the recheck's own list went through")
+	assert.Equal(t, refusedUntil, lists.Load(), "nothing lists again after that")
+}
+
+// TestURLSignIn_ResetBeforeReady: Connect forgets the old sign-in before the
+// client turns Ready, so a refusal recorded on the way to Ready (the first
+// tools/list) survives.
+func TestURLSignIn_ResetBeforeReady(t *testing.T) {
+	var signedIn atomic.Bool
+	signedIn.Store(true)
+	var lists atomic.Int32
+	hs := signInListUpstream(t, &signedIn, &lists)
+	defer closeHTTPFixture(hs)
+	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
+	cfg := &config.ServerConfig{Name: "s", Protocol: "streamable-http", URL: hs.URL, Enabled: true}
+	mc, err := NewClient("s", cfg, zap.NewNop(), nil, &config.Config{}, nil, secret.NewTestWildcardResolver())
+	require.NoError(t, err)
+	mc.recordURLSignIn(signInErr("https://example.com/old"), "files")
+	mc.SetStateChangeCallback(func(_, newState types.ConnectionState, _ *types.ConnectionInfo) {
+		if newState == types.StateReady {
+			mc.recordURLSignIn(signInErr("https://example.com/new"), "")
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	require.NoError(t, mc.Connect(ctx))
+	t.Cleanup(func() { _ = mc.Disconnect() })
+	url, _ := mc.PendingURLSignIn()
+	assert.Equal(t, "https://example.com/new", url, "the old sign-in is gone, the one recorded at Ready kept")
 }
 
 // TestURLSignIn_FromRealUpstream runs the signal over a real MCP connection:
@@ -268,4 +413,13 @@ func TestURLSignIn_FromRealUpstream(t *testing.T) {
 		srv.SendNotificationToAllClients(string(mcp.MethodNotificationElicitationComplete), map[string]any{"elicitationId": "e1"})
 		return !pending(mc)
 	}, 5*time.Second, 100*time.Millisecond)
+
+	// A disconnect forgets it: the next connection starts clean.
+	_, err = mc.CallTool(ctx, "files", nil)
+	require.Error(t, err)
+	require.True(t, pending(mc))
+	require.NoError(t, mc.Disconnect())
+	mc.signInMu.Lock()
+	assert.Nil(t, mc.signIn, "a disconnect forgets the sign-in")
+	mc.signInMu.Unlock()
 }

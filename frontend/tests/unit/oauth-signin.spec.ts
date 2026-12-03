@@ -119,6 +119,15 @@ describe('SignInPanel component (MCP-1821)', () => {
     expect(wrapper.find('[data-test="oauth-signin-url"]').text()).toContain('https://accounts.example.com/connect?x=1')
   })
 
+  it('still shows the full URL when it does not parse in the browser', () => {
+    const wrapper = mount(SignInPanel, {
+      props: { serverName: 'files', state: 'login', signInUrl: 'https://exa mple.com/connect' },
+    })
+    expect(wrapper.find('[data-test="oauth-signin-host"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="oauth-signin-url"]').text()).toContain('Log in opens this page:')
+    expect(wrapper.find('[data-test="oauth-signin-full-url"]').text()).toBe('https://exa mple.com/connect')
+  })
+
   it('shows no URL line for an OAuth sign-in', () => {
     const wrapper = mount(SignInPanel, { props: { serverName: 'github', state: 'login' } })
     expect(wrapper.find('[data-test="oauth-signin-url"]').exists()).toBe(false)

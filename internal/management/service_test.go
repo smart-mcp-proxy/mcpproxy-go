@@ -1137,18 +1137,17 @@ func TestTriggerOAuthLogin_ValidServer(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// A confirmed sign-in URL goes to OpenURLSignIn, not the OAuth flow.
-func TestTriggerOAuthLoginQuick_ConfirmedSignInURL(t *testing.T) {
+// OpenURLSignIn goes to the runtime behind the write gates.
+func TestOpenURLSignIn(t *testing.T) {
 	svc := NewService(newMockRuntime(), &config.Config{}, "", &mockEventEmitter{}, nil, zaptest.NewLogger(t).Sugar())
-	ctx := WithSignInURL(context.Background(), "https://example.com/connect")
-	res, err := svc.TriggerOAuthLoginQuick(ctx, "test-server")
+	res, err := svc.OpenURLSignIn(context.Background(), "test-server", "https://example.com/connect")
 	require.NoError(t, err)
 	assert.Equal(t, "url-sign-in", res.CorrelationID)
 	assert.Equal(t, "https://example.com/connect", res.AuthURL)
 
-	res, err = svc.TriggerOAuthLoginQuick(context.Background(), "test-server")
-	require.NoError(t, err)
-	assert.Equal(t, "test-correlation-id", res.CorrelationID)
+	ro := NewService(newMockRuntime(), &config.Config{ReadOnlyMode: true}, "", &mockEventEmitter{}, nil, zaptest.NewLogger(t).Sugar())
+	_, err = ro.OpenURLSignIn(context.Background(), "test-server", "https://example.com/connect")
+	assert.Error(t, err, "read-only mode refuses it like a login")
 }
 
 // T010: Unit test for TriggerOAuthLogin with disable_management enabled

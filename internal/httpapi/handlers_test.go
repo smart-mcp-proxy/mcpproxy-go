@@ -573,8 +573,12 @@ type mockOAuthManagementService struct {
 	signInURL     string // the confirmed sign-in URL the handler passed on
 }
 
-func (m *mockOAuthManagementService) TriggerOAuthLoginQuick(ctx context.Context, _ string) (*core.OAuthStartResult, error) {
-	m.signInURL = management.SignInURLFrom(ctx)
+func (m *mockOAuthManagementService) OpenURLSignIn(ctx context.Context, name, signInURL string) (*core.OAuthStartResult, error) {
+	m.signInURL = signInURL
+	return m.TriggerOAuthLoginQuick(ctx, name)
+}
+
+func (m *mockOAuthManagementService) TriggerOAuthLoginQuick(_ context.Context, _ string) (*core.OAuthStartResult, error) {
 	if m.triggerError != nil {
 		return nil, m.triggerError
 	}

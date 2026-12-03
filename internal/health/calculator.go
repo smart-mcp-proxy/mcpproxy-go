@@ -165,8 +165,11 @@ func CalculateHealth(input HealthCalculatorInput, cfg *HealthCalculatorConfig) *
 // withSignInURL names the page the login action opens when the server asked
 // for its own sign-in: the login opens that page (and nothing else) while it
 // is pending, so every surface can show the full URL before the user agrees.
+// Only for a connected server whose own MCP sign-in is fine: otherwise the
+// login is OAuth's.
 func withSignInURL(h *contracts.HealthStatus, input HealthCalculatorInput) *contracts.HealthStatus {
-	if h != nil && input.SignInURL != "" && slices.Contains(h.Actions, ActionLogin) {
+	if h != nil && input.SignInURL != "" && input.Connected && !input.CallTimeOAuthRequired &&
+		slices.Contains(h.Actions, ActionLogin) {
 		h.SignInURL = input.SignInURL
 	}
 	return h

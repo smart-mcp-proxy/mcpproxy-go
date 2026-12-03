@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
@@ -438,4 +439,22 @@ func TestVisibleServers_NeverCompactsInPlace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"servers":[]`,
 		"an empty subset must marshal as [] and not null — the Swift tray decodes this strictly")
+}
+
+// TestVisibleServers_HidesSignInURLFromScopedCallers: the page a server asks
+// the user to open is for the administrator's surfaces only, and the shared
+// health is not changed in place.
+func TestVisibleServers_HidesSignInURLFromScopedCallers(t *testing.T) {
+	input := scopeFixtureServers()
+	input[1].Health = &contracts.HealthStatus{Summary: "Sign-in required", SignInURL: "https://example.com/connect"}
+
+	agent := auth.WithAuthContext(t.Context(), &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"beta"}})
+	out := visibleServers(agent, input)
+	require.Len(t, out, 1)
+	assert.Equal(t, "Sign-in required", out[0].Health.Summary)
+	assert.Empty(t, out[0].Health.SignInURL)
+	assert.Equal(t, "https://example.com/connect", input[1].Health.SignInURL, "the shared health is untouched")
+
+	admin := visibleServers(auth.WithAuthContext(t.Context(), auth.AdminContext()), input)
+	assert.Equal(t, "https://example.com/connect", admin[1].Health.SignInURL)
 }

@@ -284,18 +284,25 @@ func runAuthLoginAll(ctx context.Context, cfg *config.Config) error {
 	for i, serverName := range serversNeedingAuth {
 		fmt.Printf("[%d/%d] Authenticating %s...\n", i+1, len(serversNeedingAuth), serverName)
 
+		var result *cliclient.OAuthLoginResult
 		var err error
 		if u := signInURLs[serverName]; u != "" {
-			_, err = client.TriggerURLSignIn(ctx, serverName, u) // shown above
+			result, err = client.TriggerURLSignIn(ctx, serverName, u) // shown above
 		} else {
-			err = client.TriggerOAuthLogin(ctx, serverName)
+			result, err = client.TriggerOAuthLoginWithResult(ctx, serverName)
 		}
-		if err != nil {
+		switch {
+		case err != nil:
 			fmt.Printf("  ❌ Failed: %v\n", err)
 			failed++
 			failedServers[serverName] = err.Error()
-		} else {
-			fmt.Printf("  ✅ Success\n")
+		case result != nil && !result.BrowserOpened && result.AuthURL != "":
+			// Started, but nothing opened (HEADLESS, no browser): the URL is
+			// the only way on.
+			fmt.Printf("  ⚠️  Started, but no browser opened. Open: %s\n", result.AuthURL)
+			successful++
+		default:
+			fmt.Printf("  ✅ Opened in the browser\n")
 			successful++
 		}
 		fmt.Println()
@@ -691,17 +698,9 @@ func runAuthLoginClientMode(ctx context.Context, client *cliclient.Client, serve
 		signInURL = serverSignInURLs(servers)[serverName]
 	}
 	if signInURL != "" {
-		fmt.Printf("%s asks you to sign in on %s:\n   %s\n\n", serverName, signInHost(signInURL), signInURL)
-		if !authForce {
-			fmt.Print("Open this page? (yes/no): ")
-			var response string
-			if _, err := fmt.Scanln(&response); err != nil {
-				return fmt.Errorf("failed to read confirmation: %w", err)
-			}
-			if r := strings.ToLower(strings.TrimSpace(response)); r != "yes" && r != "y" {
-				fmt.Println("❌ Sign-in cancelled")
-				return nil
-			}
+		ok, err := confirmSignInURL(os.Stdin, os.Stdout, serverName, signInURL, authForce)
+		if err != nil || !ok {
+			return err
 		}
 	}
 
@@ -751,6 +750,26 @@ func serverSignInURLs(servers []map[string]interface{}) map[string]string {
 		}
 	}
 	return urls
+}
+
+// confirmSignInURL shows the page a server asks the user to sign in on (host
+// and full URL, as the MCP elicitation spec requires) and asks before it is
+// opened, unless force. ok is false when the user declined.
+func confirmSignInURL(in io.Reader, out io.Writer, serverName, signInURL string, force bool) (ok bool, err error) {
+	fmt.Fprintf(out, "%s asks you to sign in on %s:\n   %s\n\n", serverName, signInHost(signInURL), signInURL)
+	if force {
+		return true, nil
+	}
+	fmt.Fprint(out, "Open this page? (yes/no): ")
+	var response string
+	if _, err := fmt.Fscanln(in, &response); err != nil {
+		return false, fmt.Errorf("failed to read confirmation: %w", err)
+	}
+	if r := strings.ToLower(strings.TrimSpace(response)); r != "yes" && r != "y" {
+		fmt.Fprintln(out, "❌ Sign-in cancelled")
+		return false, nil
+	}
+	return true, nil
 }
 
 // signInHost is the host a sign-in URL opens, shown apart from the URL.

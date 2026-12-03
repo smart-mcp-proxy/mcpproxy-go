@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
@@ -36,12 +38,25 @@ var ErrSignInNotConfirmed = errors.New("sign-in URL not confirmed")
 
 // IsSignInURL reports whether rawURL is an upstream-provided sign-in URL
 // mcpproxy will open: absolute https with a host, or http to a loopback host
-// only, and no user info (https://github.com@evil.example/ reads as GitHub but
-// opens evil.example).
+// only. Refused, because what the user is shown would not be where it goes:
+// user info (https://github.com@evil.example/ reads as GitHub but opens
+// evil.example), anything outside printable ASCII (control characters, bidi
+// overrides, look-alike letters; an internationalized domain comes as
+// Punycode), an invalid port or an IPv6 zone, which browsers reject.
 func IsSignInURL(rawURL string) bool {
+	for i := 0; i < len(rawURL); i++ {
+		if rawURL[i] <= ' ' || rawURL[i] > '~' {
+			return false
+		}
+	}
 	u, err := url.Parse(rawURL)
-	if err != nil || u.User != nil || u.Hostname() == "" {
+	if err != nil || u.User != nil || u.Hostname() == "" || strings.Contains(u.Host, "%") {
 		return false
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return false
+		}
 	}
 	switch u.Scheme {
 	case "https":

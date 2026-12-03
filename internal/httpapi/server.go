@@ -4052,12 +4052,13 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx := r.Context()
+	var result *core.OAuthStartResult
+	var err error
 	if req.SignInURL != "" {
-		ctx = management.WithSignInURL(ctx, req.SignInURL)
+		result, err = mgmtSvc.OpenURLSignIn(r.Context(), serverID, req.SignInURL)
+	} else {
+		result, err = mgmtSvc.TriggerOAuthLoginQuick(r.Context(), serverID)
 	}
-
-	result, err := mgmtSvc.TriggerOAuthLoginQuick(ctx, serverID)
 	if err != nil {
 		s.logger.Errorw("Failed to trigger OAuth login", "server", serverID, "error", err)
 
@@ -4128,6 +4129,9 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 
 	// Determine appropriate message based on browser status
 	message := fmt.Sprintf("OAuth authentication started for server '%s'. Please complete authentication in browser.", serverID)
+	if req.SignInURL != "" {
+		message = fmt.Sprintf("Opened the sign-in page server '%s' asked for. Finish signing in in your browser.", serverID)
+	}
 	if !browserOpened && authURL != "" {
 		message = fmt.Sprintf("Could not open browser automatically. Please open this URL manually: %s", authURL)
 	}

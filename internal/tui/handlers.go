@@ -139,6 +139,9 @@ func (m model) handleNormalMode(key string) (model, tea.Cmd) {
 		visible := m.getVisibleServers()
 		if m.activeTab == tabServers && m.cursor < len(visible) {
 			s := visible[m.cursor]
+			if s.SignInURL != "" {
+				return m, signInURLMsg(s)
+			}
 			if s.HealthAction == "login" {
 				return m, oauthLoginCmd(m.client, m.ctx, s.Name)
 			}
@@ -147,7 +150,9 @@ func (m model) handleNormalMode(key string) (model, tea.Cmd) {
 	case "L":
 		var cmds []tea.Cmd
 		for _, s := range m.servers {
-			if s.HealthAction == "login" {
+			if s.SignInURL != "" {
+				cmds = append(cmds, signInURLMsg(s))
+			} else if s.HealthAction == "login" {
 				cmds = append(cmds, oauthLoginCmd(m.client, m.ctx, s.Name))
 			}
 		}

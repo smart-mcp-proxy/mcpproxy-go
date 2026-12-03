@@ -21,8 +21,9 @@
 
       <!-- A server's own sign-in page: the user sees where Log in goes (host
            first, then the full URL) before agreeing to open it. -->
-      <p v-if="signInHost" class="text-sm mt-2" data-test="oauth-signin-url">
-        Log in opens a page on <strong data-test="oauth-signin-host">{{ signInHost }}</strong>:
+      <p v-if="signInUrl" class="text-sm mt-2" data-test="oauth-signin-url">
+        <template v-if="signInHost">Log in opens a page on <strong data-test="oauth-signin-host">{{ signInHost }}</strong>:</template>
+        <template v-else>Log in opens this page:</template>
         <span class="block break-all font-mono text-xs mt-1" data-test="oauth-signin-full-url">{{ signInUrl }}</span>
       </p>
 

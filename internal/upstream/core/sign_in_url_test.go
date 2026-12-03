@@ -25,6 +25,17 @@ func TestIsSignInURL(t *testing.T) {
 		"https:///nohost":                   false,
 		"/relative":                         false,
 		"":                                  false,
+		"https://xn--gthub-n4a.com/":        true, // punycode shows what it is
+		"https://example.com:443/x":         true,
+		"https://example.com:99999/x":       false, // port out of range
+		"https://example.com:0/x":           false,
+		"https://exa\u202emple.com/":        false, // bidi override in the host
+		"https://example.com\uff0fevil/":    false, // fullwidth slash
+		"https://[fe80::1%25eth0]/":         false, // zone id
+		"https://example.com/\u0080":        false, // C1 control
+		"https://example.com/\u009b31m":     false, // C1 CSI
+		"https://g\u0456thub.com/":          false, // Cyrillic i
+		"https://example.com/a b":           false,
 	} {
 		assert.Equal(t, want, IsSignInURL(u), u)
 	}

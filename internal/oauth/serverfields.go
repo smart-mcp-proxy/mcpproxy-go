@@ -394,7 +394,8 @@ var ServerFieldMaskDecisions = map[string]MaskDecision{
 	"health.actions":     MaskDecisionNotSecret,
 	// The page a server asked the user to open (MCP URL elicitation). The
 	// user must see it in full and the login echoes it back to confirm it, so
-	// it is not scrubbed; read-only.
+	// it is not scrubbed; read-only. Scoped callers never get it
+	// (httpapi.visibleServers, the MCP upstream list).
 	"health.sign_in_url": MaskDecisionNotSecret,
 
 	// Spec 044 diagnostic: a classified failure. `cause` echoes the raw connect

@@ -201,10 +201,12 @@ type Client struct {
 
 	// signIn is the sign-in a tools/list or tools/call asked for with a
 	// URLElicitationRequiredError (url_sign_in.go), guarded by signInMu; nil
-	// when none is pending. signInRecheck is set while recheckSignIn runs.
-	signInMu      sync.Mutex
-	signIn        *urlSignIn
-	signInRecheck atomic.Bool
+	// when none is pending. signInRecheck is set while recheckSignIn runs;
+	// onSignInChanged (also under signInMu) is told when the page shown changes.
+	signInMu        sync.Mutex
+	signIn          *urlSignIn
+	onSignInChanged func()
+	signInRecheck   atomic.Bool
 
 	// warnedForwardInert / warnedForwardPlain gate the one-time, name-only
 	// Spec 112 warnings (FR-014): an allowlist on a transport that cannot
@@ -896,6 +898,9 @@ func (mc *Client) Disconnect() error {
 	// Stop background monitoring
 	mc.stopBackgroundMonitoring()
 
+	// A sign-in the server asked for belongs to this connection.
+	mc.resetURLSignIn()
+
 	mc.epochMu.Lock()
 	mc.disconnecting.Store(true)
 	mc.epochMu.Unlock()
@@ -1574,7 +1579,7 @@ func (mc *Client) runListToolsAsLeader(listCtx context.Context, release func() b
 		return nil, fmt.Errorf("ListTools failed: %w", err)
 	}
 
-	mc.signInSucceeded("")
+	mc.listSucceeded(tools)
 	mc.setToolCountCache(len(tools))
 	return tools, nil
 }
@@ -1786,7 +1791,7 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 		return nil, err
 	}
 
-	mc.signInSucceeded(toolName)
+	mc.toolSucceeded(toolName)
 	// A successful call means OAuth (if it was ever required at call time) is now
 	// satisfied — clear the Sign-in CTA flag. MCP-2084.
 	if mc.oauthCallRequired.CompareAndSwap(true, false) {

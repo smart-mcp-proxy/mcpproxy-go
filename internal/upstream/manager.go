@@ -158,6 +158,9 @@ type Manager struct {
 	// the health calculator's failure-rate rule (Spec 113-d). In memory only.
 	callStats  *callstats.Registry
 	callHealth callHealthNotifier
+	// signInObserver is told when a server's own sign-in request (URL
+	// elicitation) appears, changes page or ends (SetSignInObserver).
+	signInObserver atomic.Pointer[func(server string)]
 
 	// tokenReconnect keeps last reconnect trigger time per server when detecting
 	// newly available OAuth tokens without explicit DB events (e.g., when CLI
@@ -3158,8 +3161,8 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	// The server asked for a sign-in of its own with a URL elicitation
 	// (stdio servers included): that page opens only through OpenURLSignIn,
 	// with the URL the user was shown. Refused here with the URL to show.
-	if _, ok, err := client.StartURLSignIn(""); ok {
-		return nil, err
+	if url, _ := client.PendingURLSignIn(); url != "" {
+		return nil, fmt.Errorf("%w: %s asks you to sign in at %s", core.ErrSignInNotConfirmed, cfg.Name, url)
 	}
 
 	m.logger.Info("Starting quick OAuth flow (returns browser status immediately)",
