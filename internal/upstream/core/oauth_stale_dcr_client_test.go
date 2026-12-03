@@ -565,4 +565,55 @@ func testSignInOnNewPortReRegisters(t *testing.T, legacy bool) {
 	rec, err = f.db.GetOAuthToken(f.key)
 	require.NoError(t, err)
 	assert.NotEqual(t, port, rec.CallbackPort, "the new registration records the port it was made for")
+	// Exact match: the redirect_uri registered, sent and stored are one string.
+	registered, ok := f.srv.Server.GetClient(newID)
+	require.True(t, ok)
+	sent := authURLParam(result.AuthURL, "redirect_uri")
+	assert.Equal(t, []string{sent}, registered.RedirectURIs)
+	assert.Equal(t, sent, rec.RedirectURI)
+}
+
+// The promise of keeping the client through a port change: a sign-in on the
+// new port that is abandoned after re-registering leaves the stored refresh
+// token usable, so an expired access token still refreshes.
+func TestStaleDCRClient_RefreshAfterAbandonedSignInOnNewPort(t *testing.T) {
+	f := newStaleDCRFixture(t, oauthserver.ErrorMode{}, "kept-dcr-abandoned")
+	c := f.client(t, &config.OAuthConfig{Scopes: []string{"read"}})
+
+	// A real first sign-in, so the stored refresh token belongs to a client
+	// the authorization server knows.
+	first, err := quickLogin(t, c)
+	require.NoError(t, err)
+	status, body := browserApprove(t, f.srv, first.AuthURL)
+	require.Equal(t, http.StatusOK, status, body)
+	var rec *storage.OAuthTokenRecord
+	require.Eventually(t, func() bool {
+		rec, err = f.db.GetOAuthToken(f.key)
+		return err == nil && rec.RefreshToken != "" && rec.CallbackPort > 0
+	}, 10*time.Second, 20*time.Millisecond)
+	oldID := rec.ClientID
+
+	// Another process takes the stored port, and the access token expires.
+	require.NoError(t, oauth.GetGlobalCallbackManager().StopCallbackServer(f.name))
+	var squatter net.Listener
+	require.Eventually(t, func() bool {
+		squatter, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", rec.CallbackPort))
+		return err == nil
+	}, 5*time.Second, 20*time.Millisecond)
+	t.Cleanup(func() { _ = squatter.Close() })
+	rec.ExpiresAt = time.Now().Add(-time.Minute)
+	require.NoError(t, f.db.SaveOAuthToken(rec))
+
+	// A sign-in on the new port re-registers, then the user walks away.
+	second, err := quickLogin(t, c)
+	require.NoError(t, err)
+	newID := clientIDOf(t, second.AuthURL)
+	require.NotEqual(t, oldID, newID)
+
+	rec, err = f.db.GetOAuthToken(f.key)
+	require.NoError(t, err)
+	require.Equal(t, oldID, rec.ClientID)
+	tok, err := c.oauthRefreshOnce(newStaleDCRHelperHandler(f, newID))(context.Background(), rec)
+	require.NoError(t, err, "the refresh token was issued to the stored client and must still refresh")
+	assert.NotEmpty(t, tok.AccessToken)
 }
