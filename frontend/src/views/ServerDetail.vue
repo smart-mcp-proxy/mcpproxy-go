@@ -1627,10 +1627,12 @@
       </div>
     </div>
 
+    <!-- Kept mounted while open: the rename's servers.changed can drop the
+         old name from the list before the POST answers. -->
     <RenameServerDialog
-      v-if="server"
+      v-if="server || renameOpen"
       :open="renameOpen"
-      :server-name="server.name"
+      :server-name="server?.name ?? props.serverName"
       @close="renameOpen = false"
       @renamed="onServerRenamed"
     />
