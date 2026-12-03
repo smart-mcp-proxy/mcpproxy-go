@@ -3,7 +3,7 @@ package types
 import "fmt"
 
 // ServiceWait says why a server may not connect yet: a service it needs
-// (config.ServiceConfig.UsedBy) is not ready. It is the error Connect returns
+// (config.ServerConfig.DependsOn) is not ready. It is the error Connect returns
 // while the wait lasts, and the fact health reports for the server.
 type ServiceWait struct {
 	Service string // the service the server waits for

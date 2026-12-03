@@ -133,7 +133,7 @@ func (s *Supervisor) Apply(cfg *config.Config) {
 		keep[svc.Name] = true
 		r := s.runners[svc.Name]
 		if r != nil && sameProcess(r.spec, svc) {
-			r.spec = svc // used_by may have changed
+			r.spec = svc // enabled may have changed
 			continue
 		}
 		s.startLocked(svc, r)
@@ -168,27 +168,28 @@ func (s *Supervisor) notifyAfterStop(r *runner) {
 	s.notify(r.spec, from, to)
 }
 
-// Wanted reports whether svc should run under cfg: it is enabled and, when it
-// names servers in used_by, at least one of them is enabled. A quarantined
-// server counts: its tools are inspected for review through a connection that
-// needs the service too.
+// Wanted reports whether svc should run under cfg: it is enabled and, when
+// servers depend on it, at least one of them is enabled. A quarantined server
+// counts: its tools are inspected for review through a connection that needs
+// the service too.
 func Wanted(cfg *config.Config, svc *config.ServiceConfig) bool {
 	if !svc.IsEnabled() {
 		return false
 	}
-	if len(svc.UsedBy) == 0 {
-		return true
-	}
+	dependents := false
 	for _, sc := range cfg.Servers {
-		if sc != nil && sc.Enabled && slices.Contains(svc.UsedBy, sc.Name) {
-			return true
+		if sc != nil && slices.Contains(sc.DependsOn, svc.Name) {
+			if sc.Enabled {
+				return true
+			}
+			dependents = true
 		}
 	}
-	return false
+	return !dependents
 }
 
 // sameProcess reports whether a and b start the same process, so a running
-// service is not restarted for an edit of used_by or enabled.
+// service is not restarted for an edit of enabled.
 func sameProcess(a, b config.ServiceConfig) bool {
 	return a.Command == b.Command && slices.Equal(a.Args, b.Args) && maps.Equal(a.Env, b.Env) &&
 		a.WorkingDir == b.WorkingDir && a.ReadyURL == b.ReadyURL
@@ -237,7 +238,7 @@ func (s *Supervisor) startLocked(svc config.ServiceConfig, prev *runner) {
 // exit, back off, start again.
 func (s *Supervisor) run(ctx context.Context, r *runner) {
 	defer close(r.done)
-	// Apply only ever changes used_by of a live runner (sameProcess), so the
+	// Apply only ever changes enabled of a live runner (sameProcess), so the
 	// fields that start the process are read once.
 	s.mu.Lock()
 	spec, out := r.spec, s.logs[r.spec.Name]
@@ -408,16 +409,21 @@ func (s *Supervisor) Logs(name string, n int) ([]string, error) {
 }
 
 // WaitFor says what the named server waits for before it may connect: the
-// first service in config order that lists it in used_by and is not running.
+// first service in its depends_on that is not running.
 func (s *Supervisor) WaitFor(server string) *types.ServiceWait {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cfg == nil {
 		return nil
 	}
-	for _, svc := range s.cfg.Services {
-		if !slices.Contains(svc.UsedBy, server) {
-			continue
+	i := slices.IndexFunc(s.cfg.Servers, func(sc *config.ServerConfig) bool { return sc != nil && sc.Name == server })
+	if i < 0 {
+		return nil
+	}
+	for _, name := range s.cfg.Servers[i].DependsOn {
+		svc := s.cfg.FindService(name)
+		if svc == nil {
+			return &types.ServiceWait{Service: name, Detail: "no service has this name; add it or remove it from depends_on", Problem: true}
 		}
 		st := s.statusLocked(svc.Name)
 		switch st.State {

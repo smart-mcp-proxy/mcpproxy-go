@@ -2556,6 +2556,10 @@ func applyServerUpdates(existing, updates *config.ServerConfig) {
 	if updates.ForwardHeaders != nil {
 		existing.ForwardHeaders = append([]string{}, updates.ForwardHeaders...)
 	}
+	// DependsOn: same nil-means-unchanged rule.
+	if updates.DependsOn != nil {
+		existing.DependsOn = append([]string{}, updates.DependsOn...)
+	}
 
 	// TrustMode (spec 086) is a plain string: empty means "leave unchanged"; a
 	// non-empty value is applied. The PATCH handler preserves the existing value

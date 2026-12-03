@@ -145,6 +145,7 @@ func upstreamRecordFromConfig(serverConfig *config.ServerConfig) *UpstreamRecord
 		EnabledTools:           serverConfig.EnabledTools,
 		DisabledTools:          serverConfig.DisabledTools,
 		ForwardHeaders:         serverConfig.ForwardHeaders,
+		DependsOn:              serverConfig.DependsOn,
 
 		SourceRegistryID:         serverConfig.SourceRegistryID,
 		SourceRegistryProvenance: serverConfig.SourceRegistryProvenance,
@@ -188,6 +189,7 @@ func serverConfigFromRecord(record *UpstreamRecord) *config.ServerConfig {
 		EnabledTools:           record.EnabledTools,
 		DisabledTools:          record.DisabledTools,
 		ForwardHeaders:         record.ForwardHeaders,
+		DependsOn:              record.DependsOn,
 
 		SourceRegistryID:         record.SourceRegistryID,
 		SourceRegistryProvenance: record.SourceRegistryProvenance,
@@ -315,6 +317,7 @@ func (m *Manager) ListQuarantinedUpstreamServers() ([]*config.ServerConfig, erro
 				EnabledTools:          record.EnabledTools,
 				DisabledTools:         record.DisabledTools,
 				ForwardHeaders:        record.ForwardHeaders,
+				DependsOn:             record.DependsOn,
 				ToolArgumentErrorMode: record.ToolArgumentErrorMode,
 
 				SourceRegistryID:         record.SourceRegistryID,

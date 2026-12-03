@@ -850,6 +850,12 @@ type ServerConfig struct {
 	// regardless of what is configured here.
 	ForwardHeaders []string `json:"forward_headers,omitempty" mapstructure:"forward_headers"`
 
+	// DependsOn names the services (config "services") this server needs. It
+	// connects only once all of them are ready and disconnects when one stops.
+	// A name no service has keeps the server waiting. A change reconnects the
+	// server (ConnectionEquivalent), so the wait applies at once.
+	DependsOn []string `json:"depends_on,omitempty" mapstructure:"depends_on"`
+
 	// LauncherWaitTimeout caps how long mcpproxy will wait for a locally-launched
 	// HTTP/SSE upstream's URL to become reachable after Spawn(). Only consulted
 	// when the server is configured with both Command and an HTTP/SSE URL — i.e.,
@@ -3235,7 +3241,7 @@ func (c *Config) validateDetailedCore() []ValidationError {
 	// door - boot, PATCH and /config/apply.
 	errors = append(errors, validateAuditLog(c)...)
 
-	errors = append(errors, ValidateServices(c.Services)...)
+	errors = append(errors, c.ValidateServices()...)
 
 	// NOTE: profiles (Spec 108 FR-007) are deliberately NOT validated here —
 	// see ValidateDetailed's doc comment for why folding it into this

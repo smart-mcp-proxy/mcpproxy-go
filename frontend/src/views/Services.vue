@@ -5,7 +5,7 @@
         <h1 class="text-3xl font-bold">Services</h1>
         <p class="text-base-content/70 mt-1 max-w-3xl">
           Helper processes MCPProxy keeps running for your servers, like a search container or a <code>kubectl port-forward</code>.
-          A server that uses a service connects once the service is ready.
+          A server lists the services it needs on its own page (Configuration, Services) and connects once they are ready.
         </p>
       </div>
       <button type="button" class="btn btn-primary min-h-11 md:min-h-8" data-test="services-add" @click="openEditor(null)">Add service</button>
@@ -51,13 +51,10 @@
           <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm">
             <div class="flex flex-wrap items-center gap-1.5">
               <dt class="text-base-content/70">Used by</dt>
-              <dd v-if="svc.used_by?.length" class="flex flex-wrap gap-1" data-test="service-used-by">
-                <template v-for="server in svc.used_by" :key="server">
-                  <span v-if="svc.unknown_servers?.includes(server)" class="badge badge-warning badge-outline" :title="'No server is named ' + server">{{ server }} (unknown)</span>
-                  <router-link v-else :to="`/servers/${encodeURIComponent(server)}`" class="badge badge-outline link-hover">{{ server }}</router-link>
-                </template>
+              <dd v-if="svc.used_by.length" class="flex flex-wrap gap-1" data-test="service-used-by">
+                <router-link v-for="server in svc.used_by" :key="server" :to="`/servers/${encodeURIComponent(server)}`" class="badge badge-outline link-hover">{{ server }}</router-link>
               </dd>
-              <dd v-else class="text-base-content/70">no server; runs whenever enabled</dd>
+              <dd v-else class="text-base-content/70">no server depends on it; runs whenever enabled</dd>
             </div>
             <div v-if="svc.ready_url" class="flex items-center gap-1.5 min-w-0">
               <dt class="text-base-content/70">Ready when</dt>
@@ -96,17 +93,7 @@
           <input v-model.trim="form.ready_url" class="input input-bordered w-full font-mono" placeholder="http://127.0.0.1:8888/healthz or tcp://127.0.0.1:9000" data-test="service-form-ready-url" />
           <span class="label-text-alt text-base-content/70">The service counts as ready once this answers. Without it, as soon as the process starts.</span>
         </label>
-        <fieldset class="space-y-1">
-          <legend class="label-text">Used by</legend>
-          <p class="text-xs text-base-content/70">These servers wait for the service and connect once it is ready. The service runs while one of them is enabled; with none picked it runs whenever it is enabled.</p>
-          <div class="flex flex-wrap gap-x-4 gap-y-1 max-h-40 overflow-y-auto" data-test="service-form-used-by">
-            <label v-for="name in serverNames" :key="name" class="label cursor-pointer gap-2 justify-start">
-              <input v-model="form.used_by" type="checkbox" class="checkbox checkbox-sm" :value="name" />
-              <span class="font-mono text-sm">{{ name }}</span>
-            </label>
-            <span v-if="!serverNames.length" class="text-sm text-base-content/70">No servers configured yet.</span>
-          </div>
-        </fieldset>
+        <p class="text-xs text-base-content/70">To make a server wait for this service, pick it on the server's page under Configuration, Services. The service runs while one of those servers is enabled; with none it runs whenever it is enabled.</p>
         <details class="collapse collapse-arrow border border-base-300" :open="!!(form.env || form.working_dir)">
           <summary class="collapse-title text-sm min-h-0 py-2">Environment and working directory</summary>
           <div class="collapse-content space-y-3">
@@ -136,7 +123,7 @@
     </BaseDialog>
 
     <BaseDialog :open="!!deleting" :title="`Delete ${deleting?.name ?? ''}?`" test-id="service-delete-dialog" @close="deleting = null">
-      <p class="text-sm">The service is stopped and removed from the configuration.<span v-if="deleting?.used_by?.length"> {{ deleting.used_by.join(', ') }} will no longer wait for it.</span></p>
+      <p class="text-sm">The service is stopped and removed from the configuration.<span v-if="deleting?.used_by.length"> {{ deleting.used_by.join(', ') }} still {{ deleting.used_by.length === 1 ? 'depends' : 'depend' }} on it and will not connect until you add it back or remove it from {{ deleting.used_by.length === 1 ? 'that server' : 'those servers' }}.</span></p>
       <template #actions>
         <button type="button" class="btn" @click="deleting = null">Cancel</button>
         <button type="button" class="btn btn-error" :disabled="busy === deleting?.name" data-test="service-delete-confirm" @click="remove">Delete</button>
@@ -146,17 +133,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import BaseDialog from '@/components/BaseDialog.vue'
 import api from '@/services/api'
 import { serviceStateLabel, useServicesStore } from '@/stores/services'
-import { useServersStore } from '@/stores/servers'
 import { useSystemStore } from '@/stores/system'
 import type { ServiceConfig, ServiceView } from '@/types/api'
 import { useNow } from '@/composables/useNow'
 
 const store = useServicesStore()
-const serversStore = useServersStore()
 const systemStore = useSystemStore()
 const now = useNow()
 
@@ -165,17 +150,10 @@ const deleting = ref<ServiceView | null>(null)
 const logsFor = ref('')
 const logs = ref<string[]>([])
 
-const serverNames = computed(() => {
-  const names = new Set(serversStore.servers.map(s => s.name))
-  for (const name of form.used_by) names.add(name)
-  return [...names].sort()
-})
-
 let stopListening: (() => void) | null = null
 let logsTimer: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
   void store.fetchServices()
-  if (!serversStore.servers.length) void serversStore.fetchServers()
   stopListening = store.listen()
 })
 onUnmounted(() => {
@@ -208,7 +186,7 @@ function stateDetail(svc: ServiceView): string {
       return `Stopped; starting again in ${next}s${restarts}`
     }
     case 'idle': return 'Not running: none of the servers that use it is enabled.'
-    case 'disabled': return 'Not running: disabled.' + (svc.used_by?.length ? ' The servers that use it wait.' : '')
+    case 'disabled': return 'Not running: disabled.' + (svc.used_by.length ? ' The servers that use it wait.' : '')
   }
   return ''
 }
@@ -221,8 +199,8 @@ function commandLine(svc: ServiceConfig): string {
 }
 
 function configOf(svc: ServiceView): ServiceConfig {
-  const { name, command, args, env, working_dir, ready_url, used_by, enabled } = svc
-  return { name, command, args, env, working_dir, ready_url, used_by, enabled }
+  const { name, command, args, env, working_dir, ready_url, enabled } = svc
+  return { name, command, args, env, working_dir, ready_url, enabled }
 }
 
 async function run(name: string, fn: () => Promise<unknown>, done: string): Promise<boolean> {
@@ -281,7 +259,7 @@ const editorOpen = ref(false)
 const editing = ref<ServiceView | null>(null)
 const saving = ref(false)
 const formError = ref('')
-const form = reactive({ name: '', command: '', args: '', env: '', working_dir: '', ready_url: '', used_by: [] as string[], enabled: true })
+const form = reactive({ name: '', command: '', args: '', env: '', working_dir: '', ready_url: '', enabled: true })
 
 function openEditor(svc: ServiceView | null): void {
   editing.value = svc
@@ -293,7 +271,6 @@ function openEditor(svc: ServiceView | null): void {
     env: Object.entries(svc?.env ?? {}).map(([k, v]) => `${k}=${v}`).join('\n'),
     working_dir: svc?.working_dir ?? '',
     ready_url: svc?.ready_url ?? '',
-    used_by: [...(svc?.used_by ?? [])],
     enabled: svc?.enabled ?? true,
   })
   editorOpen.value = true
@@ -321,7 +298,6 @@ async function save(): Promise<void> {
     env: Object.keys(env).length ? env : undefined,
     working_dir: form.working_dir || undefined,
     ready_url: form.ready_url || undefined,
-    used_by: form.used_by.length ? form.used_by : undefined,
     enabled: form.enabled,
   }
   saving.value = true

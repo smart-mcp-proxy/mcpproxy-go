@@ -117,7 +117,7 @@ type HealthCalculatorInput struct {
 	CallFailuresInWindow    int
 	DominantCallFailureKind string
 
-	// WaitingForService names the service (config services[].used_by) this
+	// WaitingForService names the service (config mcpServers[].depends_on) this
 	// server waits for before it connects; empty when it waits for none.
 	// ServiceWaitDetail says what the service is doing, and
 	// ServiceWaitProblem is set when the wait will not end on its own.
@@ -408,7 +408,7 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 		}
 	}
 
-	// 3c. Waiting for a service (config services[].used_by): the server is
+	// 3c. Waiting for a service (config mcpServers[].depends_on): the server is
 	// held until the service is ready, so its own connection state says
 	// nothing. A starting service resolves on its own; a disabled or failing
 	// one is reported, and the fix is on the service, not on this server.

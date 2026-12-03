@@ -734,6 +734,10 @@
           "description": "Command to run for stdio servers (e.g., 'uvx', 'python')",
           "type": "string"
         },
+        "depends_on_json": {
+          "description": "Services (config \"services\": helper processes mcpproxy runs) this server needs, as a JSON array of service names, e.g. [\"searxng\"]. The server connects only once they are ready. Patch: omit to leave unchanged, '[]' to clear. Used with add/update/patch.",
+          "type": "string"
+        },
         "enabled": {
           "description": "Whether server should be enabled (default: true)",
           "type": "boolean"

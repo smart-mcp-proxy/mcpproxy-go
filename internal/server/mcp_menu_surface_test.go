@@ -364,6 +364,13 @@ func assertUpstreamServersDelta(t *testing.T, surface string, preM, curM map[str
 		assert.Equal(t, "boolean", prop["type"], "surface %s: expose_resources is a boolean", surface)
 		assert.NotContains(t, requiredParams(curM), "expose_resources", "surface %s: expose_resources is optional", surface)
 	}
+	// Services add the optional depends_on_json string (a JSON array of names).
+	if assert.Contains(t, curProps, "depends_on_json",
+		"surface %s: upstream_servers must expose the depends_on_json parameter", surface) {
+		prop, _ := curProps["depends_on_json"].(map[string]interface{})
+		assert.Equal(t, "string", prop["type"], "surface %s: depends_on_json is a JSON-array string", surface)
+		assert.NotContains(t, requiredParams(curM), "depends_on_json", "surface %s: depends_on_json is optional", surface)
+	}
 	// Compare the two schemas with only the validated additions removed from the
 	// current side; everything else must be identical apart from the description.
 	curWithout := schemaWithout(curM, "description")
@@ -375,7 +382,7 @@ func assertUpstreamServersDelta(t *testing.T, surface string, preM, curM map[str
 		if props, ok := schema["properties"].(map[string]interface{}); ok {
 			np := make(map[string]interface{}, len(props))
 			for k, v := range props {
-				if k != spec112Param && k != "tool_argument_error_mode" && k != "expose_skills" && k != "expose_resources" {
+				if k != spec112Param && k != "tool_argument_error_mode" && k != "expose_skills" && k != "expose_resources" && k != "depends_on_json" {
 					np[k] = v
 				}
 			}
@@ -384,7 +391,7 @@ func assertUpstreamServersDelta(t *testing.T, surface string, preM, curM map[str
 		curWithout["inputSchema"] = trimmed
 	}
 	assert.Equal(t, schemaWithout(preM, "description"), curWithout,
-		"surface %s: only upstream_servers' description, forward_headers_json, tool_argument_error_mode, expose_skills and expose_resources may move", surface)
+		"surface %s: only upstream_servers' description, forward_headers_json, tool_argument_error_mode, expose_skills, expose_resources and depends_on_json may move", surface)
 
 	assert.Contains(t, curM["description"], upstreamServersRedactionMarker,
 		"surface %s: upstream_servers must document that update/patch mask secret values in the diff", surface)

@@ -209,20 +209,6 @@ func renameServerReferences(cfg *config.Config, from, to string, tools []string)
 		}
 	}
 
-	// A service started for the server keeps running for it under its new name.
-	for si := range cfg.Services {
-		svc := &cfg.Services[si]
-		if i := slices.Index(svc.UsedBy, from); i >= 0 {
-			usedBy := slices.Clone(svc.UsedBy)
-			if slices.Contains(usedBy, to) {
-				usedBy = slices.Delete(usedBy, i, i+1)
-			} else {
-				usedBy[i] = to
-			}
-			svc.UsedBy = usedBy
-		}
-	}
-
 	if err := renameServerEditionReferences(cfg, from, to, conflict); err != nil {
 		return nil, err
 	}

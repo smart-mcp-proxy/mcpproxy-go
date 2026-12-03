@@ -635,6 +635,9 @@ func (s *service) ListServers(ctx context.Context) ([]*contracts.Server, *contra
 		if names, ok := srvRaw["forward_headers"].([]string); ok && len(names) > 0 {
 			srv.ForwardHeaders = append([]string(nil), names...)
 		}
+		if names, ok := srvRaw["depends_on"].([]string); ok && len(names) > 0 {
+			srv.DependsOn = append([]string(nil), names...)
+		}
 
 		// #1964: project which client features the server may use.
 		if names, ok := srvRaw["client_features"].([]string); ok && len(names) > 0 {

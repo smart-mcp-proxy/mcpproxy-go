@@ -1873,6 +1873,9 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 			mcp.WithString("forward_headers_json",
 				mcp.Description("Client header forwarding allowlist (Spec 112) as a JSON array of inbound MCP client header NAMES to copy into this server's tools/call requests, e.g. [\"X-User-Id\",\"X-Tenant-Id\"]. Names only, never values; exact names, case-insensitive, at most 32, no wildcards. Authorization, Host, Cookie, X-API-Key, hop-by-hop and proxy headers are never forwarded. Only HTTP-based upstreams forward. Patch: omit to leave unchanged, '[]' to clear (the array replaces entirely). Used with add/update/patch."),
 			),
+			mcp.WithString("depends_on_json",
+				mcp.Description("Services (config \"services\": helper processes mcpproxy runs) this server needs, as a JSON array of service names, e.g. [\"searxng\"]. The server connects only once they are ready. Patch: omit to leave unchanged, '[]' to clear. Used with add/update/patch."),
+			),
 			mcp.WithString("tool_argument_error_mode",
 				mcp.Description("Per-server tool argument error policy: omitted or detailed preserves detailed errors; redacted opts into redaction. On update/patch, omit to leave the policy unchanged; detailed explicitly resets a redacted policy. Used with add/update/patch."),
 				mcp.Enum(config.ToolArgumentErrorModeDetailed, config.ToolArgumentErrorModeRedacted),
@@ -6541,6 +6544,13 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 		}
 		serverConfig.ForwardHeaders = names
 	}
+	if raw := request.GetString("depends_on_json", ""); raw != "" {
+		names, err := parseDependsOnJSON(raw)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		serverConfig.DependsOn = names
+	}
 
 	// #1148 round 6 (finding 4): on CREATE there is no stored value to bind a
 	// mask back to, so ANY mask this proxy rendered can only be a placeholder
@@ -7137,6 +7147,13 @@ func (p *MCPProxyServer) buildPatchConfigFromRequest(request mcp.CallToolRequest
 			return nil, opts, ferr
 		}
 		patch.ForwardHeaders = names
+	}
+	if raw := request.GetString("depends_on_json", ""); raw != "" {
+		names, err := parseDependsOnJSON(raw)
+		if err != nil {
+			return nil, opts, err
+		}
+		patch.DependsOn = names
 	}
 
 	// Handle oauth JSON string - deep merge for nested config
@@ -9128,6 +9145,16 @@ func parseForwardHeadersJSON(raw string) ([]string, error) {
 	}
 	if names == nil {
 		names = []string{}
+	}
+	return names, nil
+}
+
+// parseDependsOnJSON decodes the depends_on_json argument; '[]' stays non-nil
+// so MergeServerConfig treats it as "clear".
+func parseDependsOnJSON(raw string) ([]string, error) {
+	names := []string{}
+	if err := json.Unmarshal([]byte(raw), &names); err != nil || names == nil {
+		return nil, fmt.Errorf("invalid depends_on_json format: expected a JSON array of service names")
 	}
 	return names, nil
 }

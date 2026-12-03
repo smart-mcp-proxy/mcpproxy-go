@@ -387,6 +387,7 @@ func TestSaveServerSyncFieldCoverage(t *testing.T) {
 		"ExposeSkills":    true, // Spec 125: persisted to BBolt so excluding a server from skills survives restarts
 		"ClientFeatures":  true, // #1964: persisted to BBolt so a server's granted client features survive restarts
 		"ForwardHeaders":  true, // Spec 112: persisted to BBolt so the header-forwarding allowlist survives restarts and SaveConfiguration rebuilds
+		"DependsOn":       true, // persisted to BBolt so a server keeps waiting for its services after restarts and SaveConfiguration rebuilds
 	}
 
 	// Get all fields from ServerConfig

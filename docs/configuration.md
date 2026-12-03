@@ -468,6 +468,7 @@ the error names the field.
 | `toon_output` | string | No | Per-server override for the global [`toon_output`](#toon-output-adaptive-result-encoding): `off`, `adaptive`, or `always`. Non-empty value wins over the global for this server's tools; omit to inherit. See [TOON Output](features/toon-output.md). |
 | `tool_argument_error_mode` | string | No | Argument-error policy for this upstream: omitted, empty, or `detailed` retains diagnostic messages; `redacted` replaces eligible argument-error messages with `Invalid tool arguments.`. See [Tool Argument Errors](#tool-argument-errors). |
 | `forward_headers` | array | No | Names of inbound MCP client HTTP headers to forward to this server on `tools/call`. Exact names only. See [Client Header Forwarding](#client-header-forwarding). Ignored for `stdio` and `sse`. `[]` clears it. |
+| `depends_on` | array | No | Names of [services](features/services.md) this server needs. It connects once they are ready and disconnects when one stops. `[]` clears it. |
 | `created` | string | No | ISO 8601 timestamp (auto-generated) |
 | `updated` | string | No | ISO 8601 timestamp (auto-updated) |
 
@@ -957,7 +958,7 @@ With `require_mcp_auth` off, a change that would let a client bound to a profile
 
 ## Services (`services`)
 
-A service is a helper process MCPProxy keeps running for the servers listed in its `used_by`, such as a SearXNG container or a `kubectl port-forward`. Those servers wait until the service is ready, connect once it is, and disconnect when it stops. The service runs while one of them is enabled. Full guide: [Services](features/services.md).
+A service is a helper process MCPProxy keeps running for the servers that name it in their `depends_on`, such as a SearXNG container or a `kubectl port-forward`. Those servers wait until the service is ready, connect once it is, and disconnect when it stops. The service runs while one of them is enabled. Full guide: [Services](features/services.md).
 
 ```json
 {
@@ -966,14 +967,16 @@ A service is a helper process MCPProxy keeps running for the servers listed in i
       "name": "searxng",
       "command": "docker",
       "args": ["run", "--rm", "-p", "127.0.0.1:8888:8080", "docker.io/searxng/searxng"],
-      "ready_url": "http://127.0.0.1:8888/healthz",
-      "used_by": ["searxng-search"]
+      "ready_url": "http://127.0.0.1:8888/healthz"
     }
+  ],
+  "mcpServers": [
+    { "name": "searxng-search", "command": "npx", "args": ["-y", "mcp-searxng"], "depends_on": ["searxng"] }
   ]
 }
 ```
 
-Fields: `name`, `command` (required), `args`, `env` (`${env:…}` and `${keyring:…}` allowed), `working_dir`, `ready_url` (`http(s)://…` or `tcp://host:port`), `used_by`, `enabled` (default `true`). Changes apply without a restart.
+Fields: `name`, `command` (required), `args`, `env` (`${env:…}` and `${keyring:…}` allowed), `working_dir`, `ready_url` (`http(s)://…` or `tcp://host:port`), `enabled` (default `true`). On a server, `depends_on` lists service names. Changes apply without a restart.
 
 ## Security Settings
 

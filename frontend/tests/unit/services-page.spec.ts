@@ -4,7 +4,6 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import Services from '@/views/Services.vue'
 import api from '@/services/api'
-import { useServersStore } from '@/stores/servers'
 import type { ServiceView } from '@/types/api'
 
 vi.mock('@/services/api', () => ({
@@ -15,7 +14,6 @@ vi.mock('@/services/api', () => ({
     deleteService: vi.fn(),
     restartService: vi.fn(),
     getServiceLogs: vi.fn(),
-    getServers: vi.fn(async () => ({ success: true, data: { servers: [] } })),
   },
 }))
 
@@ -24,9 +22,8 @@ const searxng: ServiceView = {
   command: 'docker',
   args: ['run', '--rm', '-p', '127.0.0.1:8888:8080', 'docker.io/searxng/searxng'],
   ready_url: 'http://127.0.0.1:8888/healthz',
-  used_by: ['search', 'gone'],
+  used_by: ['search'],
   enabled: true,
-  unknown_servers: ['gone'],
   status: { name: 'searxng', state: 'running', pid: 42, started_at: new Date().toISOString(), restarts: 0 },
 }
 
@@ -55,7 +52,6 @@ describe('Services page', () => {
     expect(card.get('[data-test="service-command"]').text()).toBe('docker run --rm -p 127.0.0.1:8888:8080 docker.io/searxng/searxng')
     const usedBy = card.get('[data-test="service-used-by"]')
     expect(usedBy.get('a').attributes('href')).toBe('/servers/search')
-    expect(usedBy.text()).toContain('gone (unknown)')
     w.unmount()
   })
 
@@ -68,14 +64,12 @@ describe('Services page', () => {
 
   it('adds a service with one argument per line and KEY=value environment', async () => {
     vi.mocked(api.getServices).mockResolvedValue([])
-    useServersStore().servers = [{ name: 'search' } as never]
     const w = await mountPage()
     await w.get('[data-test="services-add"]').trigger('click')
     await w.get('[data-test="service-form-name"]').setValue('pf')
     await w.get('[data-test="service-form-command"]').setValue('kubectl')
     await w.get('[data-test="service-form-args"]').setValue('port-forward\r\nsvc/db\n\n5432:5432\n')
     await w.get('[data-test="service-form-env"]').setValue('KUBECONFIG=/a=b')
-    await w.get('[data-test="service-form-used-by"] input[value="search"]').setValue(true)
     await w.get('form').trigger('submit')
     await flushPromises()
     expect(api.createService).toHaveBeenCalledWith({
@@ -85,7 +79,6 @@ describe('Services page', () => {
       env: { KUBECONFIG: '/a=b' },
       working_dir: undefined,
       ready_url: undefined,
-      used_by: ['search'],
       enabled: true,
     })
     w.unmount()

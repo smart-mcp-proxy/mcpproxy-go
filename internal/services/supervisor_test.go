@@ -55,7 +55,7 @@ func freeAddr(t *testing.T) string {
 	return addr
 }
 
-func helperService(t *testing.T, name, mode, addr string, usedBy ...string) config.ServiceConfig {
+func helperService(t *testing.T, name, mode, addr string) config.ServiceConfig {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -66,7 +66,6 @@ func helperService(t *testing.T, name, mode, addr string, usedBy ...string) conf
 		Command: exe,
 		Args:    []string{addr},
 		Env:     map[string]string{"SERVICES_TEST_HELPER": mode},
-		UsedBy:  usedBy,
 	}
 	if mode == "listen" {
 		svc.ReadyURL = "tcp://" + addr
@@ -114,8 +113,8 @@ func TestServiceRunsWhileItsServerIsEnabled(t *testing.T) {
 	t.Cleanup(func() { s.Close(context.Background()) })
 
 	cfg := &config.Config{
-		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true}},
-		Services: []config.ServiceConfig{helperService(t, "backend", "listen", addr, "search")},
+		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"backend"}}},
+		Services: []config.ServiceConfig{helperService(t, "backend", "listen", addr)},
 	}
 	s.Apply(cfg)
 
@@ -136,7 +135,7 @@ func TestServiceRunsWhileItsServerIsEnabled(t *testing.T) {
 
 	// Disabling the only server that uses it stops the service.
 	off := &config.Config{
-		Servers:  []*config.ServerConfig{{Name: "search", Enabled: false}},
+		Servers:  []*config.ServerConfig{{Name: "search", Enabled: false, DependsOn: []string{"backend"}}},
 		Services: cfg.Services,
 	}
 	s.Apply(off)
@@ -173,8 +172,8 @@ func TestServiceThatExitsIsRestartedAndHoldsItsServers(t *testing.T) {
 	t.Cleanup(func() { s.Close(context.Background()) })
 
 	s.Apply(&config.Config{
-		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true}},
-		Services: []config.ServiceConfig{helperService(t, "flaky", "exit", "unused", "search")},
+		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"flaky"}}},
+		Services: []config.ServiceConfig{helperService(t, "flaky", "exit", "unused")},
 	})
 
 	st := waitState(t, s, "flaky", StateRestarting)
@@ -201,14 +200,17 @@ func TestDisabledServiceHoldsItsServers(t *testing.T) {
 	s := New(Options{})
 	off := false
 	s.Apply(&config.Config{
-		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true}},
-		Services: []config.ServiceConfig{{Name: "backend", Command: "x", UsedBy: []string{"search"}, Enabled: &off}},
+		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"backend"}}, {Name: "typo", Enabled: true, DependsOn: []string{"bakend"}}},
+		Services: []config.ServiceConfig{{Name: "backend", Command: "x", Enabled: &off}},
 	})
 	if st, _ := s.Status("backend"); st.State != StateDisabled {
 		t.Fatalf("state = %s, want disabled", st.State)
 	}
 	if w := s.WaitFor("search"); w == nil || !w.Problem {
 		t.Fatalf("WaitFor = %+v, want a problem wait", w)
+	}
+	if w := s.WaitFor("typo"); w == nil || !w.Problem || w.Service != "bakend" {
+		t.Fatalf("WaitFor of a server naming no service = %+v, want a problem wait", w)
 	}
 	if err := s.Restart("backend"); err == nil {
 		t.Fatal("Restart of a disabled service succeeded")
@@ -221,9 +223,9 @@ func TestDisabledServiceHoldsItsServers(t *testing.T) {
 func TestWanted(t *testing.T) {
 	off := false
 	cfg := &config.Config{Servers: []*config.ServerConfig{
-		{Name: "on", Enabled: true},
-		{Name: "disabled", Enabled: false},
-		{Name: "quarantined", Enabled: true, Quarantined: true},
+		{Name: "on", Enabled: true, DependsOn: []string{"used", "used-off"}},
+		{Name: "disabled", Enabled: false, DependsOn: []string{"used", "unused"}},
+		{Name: "quarantined", Enabled: true, Quarantined: true, DependsOn: []string{"quarantined"}},
 	}}
 	cases := []struct {
 		svc  config.ServiceConfig
@@ -231,11 +233,11 @@ func TestWanted(t *testing.T) {
 	}{
 		{config.ServiceConfig{Name: "free"}, true},
 		{config.ServiceConfig{Name: "off", Enabled: &off}, false},
-		{config.ServiceConfig{Name: "used", UsedBy: []string{"disabled", "on"}}, true},
-		{config.ServiceConfig{Name: "unused", UsedBy: []string{"disabled", "missing"}}, false},
+		{config.ServiceConfig{Name: "used"}, true},
+		{config.ServiceConfig{Name: "unused"}, false},
 		// A quarantined server is inspected for review through the service.
-		{config.ServiceConfig{Name: "quarantined", UsedBy: []string{"quarantined"}}, true},
-		{config.ServiceConfig{Name: "used-off", UsedBy: []string{"on"}, Enabled: &off}, false},
+		{config.ServiceConfig{Name: "quarantined"}, true},
+		{config.ServiceConfig{Name: "used-off", Enabled: &off}, false},
 	}
 	for _, c := range cases {
 		if got := Wanted(cfg, &c.svc); got != c.want {
@@ -283,8 +285,8 @@ func TestEditingARunningServiceRestartsItAndReleasesItsServers(t *testing.T) {
 	s := New(Options{OnChange: tr.record})
 	t.Cleanup(func() { s.Close(context.Background()) })
 
-	svc := helperService(t, "backend", "listen", addr, "search")
-	servers := []*config.ServerConfig{{Name: "search", Enabled: true}}
+	svc := helperService(t, "backend", "listen", addr)
+	servers := []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"backend"}}}
 	s.Apply(&config.Config{Servers: servers, Services: []config.ServiceConfig{svc}})
 	first := waitState(t, s, "backend", StateRunning)
 
@@ -309,9 +311,9 @@ func TestSlowReadinessIsReportedAsAProblem(t *testing.T) {
 	s := New(Options{})
 	s.slowStart = 200 * time.Millisecond
 	t.Cleanup(func() { s.Close(context.Background()) })
-	svc := helperService(t, "slow", "listen", freeAddr(t), "search")
+	svc := helperService(t, "slow", "listen", freeAddr(t))
 	svc.ReadyURL = "tcp://" + freeAddr(t) // nothing ever listens there
-	s.Apply(&config.Config{Servers: []*config.ServerConfig{{Name: "search", Enabled: true}}, Services: []config.ServiceConfig{svc}})
+	s.Apply(&config.Config{Servers: []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"slow"}}}, Services: []config.ServiceConfig{svc}})
 	waitState(t, s, "slow", StateStarting)
 	if w := s.WaitFor("search"); w == nil || w.Problem {
 		t.Fatalf("WaitFor right after start = %+v, want a plain wait", w)

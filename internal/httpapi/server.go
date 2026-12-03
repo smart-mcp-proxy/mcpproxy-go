@@ -2327,6 +2327,10 @@ type AddServerRequest struct {
 	// unchanged and an empty array ([]) clears it. Invalid, denied, duplicate
 	// and static-header-colliding names are rejected with 400.
 	ForwardHeaders []string `json:"forward_headers,omitempty"`
+	// DependsOn names the services this server waits for (config "services").
+	// On PATCH a nil slice (field omitted) leaves the stored list unchanged and
+	// [] clears it.
+	DependsOn []string `json:"depends_on,omitempty"`
 	// TrustMode is the per-server trust tier (spec 086): "auto", "scan", or
 	// "manual". Empty means "leave unchanged" on PATCH (and inherit the migrated
 	// default on create). A non-empty value is applied to ServerConfig.TrustMode
@@ -2720,6 +2724,7 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 		}
 		serverConfig.ForwardHeaders = append([]string(nil), req.ForwardHeaders...)
 	}
+	serverConfig.DependsOn = append([]string(nil), req.DependsOn...)
 	// Spec 086: carry the per-server trust_mode through on create. Empty means
 	// "not specified" — leave it for the loader's legacy-flag migration to
 	// populate; a present value wins.
@@ -3065,6 +3070,12 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 			}
 			updates.ForwardHeaders = existingSrv.ForwardHeaders
 		}
+	}
+	if req.DependsOn != nil {
+		updates.DependsOn = append([]string{}, req.DependsOn...)
+		hasUpdates = true
+	} else if existingSrv != nil {
+		updates.DependsOn = existingSrv.DependsOn
 	}
 	// Spec 086: trust_mode is a plain string — empty means "leave unchanged", so
 	// preserve the existing value when the request omits it (a bare PATCH of an

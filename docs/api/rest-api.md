@@ -1268,7 +1268,7 @@ Administrator-only routes for [services](../features/services.md), the helper pr
 
 | Method and path | Does |
 |---|---|
-| `GET /api/v1/services` | `{ "services": [ServiceView] }`: each service's config plus `enabled`, `status` (`state` = `disabled`, `idle`, `starting`, `running` or `restarting`, `pid`, `started_at`, `ready_at`, `restarts`, `last_error`, `next_start_at`) and `unknown_servers` (`used_by` names no server has). |
+| `GET /api/v1/services` | `{ "services": [ServiceView] }`: each service's config plus `enabled`, `status` (`state` = `disabled`, `idle`, `starting`, `running` or `restarting`, `pid`, `started_at`, `ready_at`, `restarts`, `last_error`, `next_start_at`) and `used_by` (the servers whose `depends_on` names it; read-only). |
 | `POST /api/v1/services` | Add a service (body: the service config). `201`; `400` when invalid; `409` when the name is taken. |
 | `GET /api/v1/services/{name}` | One `ServiceView`; `404` when unknown. |
 | `PUT /api/v1/services/{name}` | Replace a service. A change to `command`, `args`, `env`, `working_dir` or `ready_url` restarts it. A service cannot be renamed (`400`). |

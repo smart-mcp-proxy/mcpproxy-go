@@ -3367,6 +3367,9 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		if serverStatus.Config != nil && len(serverStatus.Config.ForwardHeaders) > 0 {
 			serverMap["forward_headers"] = append([]string(nil), serverStatus.Config.ForwardHeaders...)
 		}
+		if serverStatus.Config != nil && len(serverStatus.Config.DependsOn) > 0 {
+			serverMap["depends_on"] = append([]string(nil), serverStatus.Config.DependsOn...)
+		}
 		if serverStatus.Config != nil && serverStatus.Config.ToolArgumentErrorMode != "" {
 			serverMap["tool_argument_error_mode"] = serverStatus.Config.ToolArgumentErrorMode
 		}
@@ -3726,6 +3729,9 @@ func (r *Runtime) getAllServersLegacy() ([]map[string]interface{}, error) {
 		// Spec 112: forward_headers allowlist in parity with the StateView path.
 		if len(srv.ForwardHeaders) > 0 {
 			serverInfo["forward_headers"] = append([]string(nil), srv.ForwardHeaders...)
+		}
+		if len(srv.DependsOn) > 0 {
+			serverInfo["depends_on"] = append([]string(nil), srv.DependsOn...)
 		}
 		if srv.ToolArgumentErrorMode != "" {
 			serverInfo["tool_argument_error_mode"] = srv.ToolArgumentErrorMode

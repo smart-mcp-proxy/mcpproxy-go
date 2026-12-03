@@ -38,9 +38,9 @@ export const useServicesStore = defineStore('services', () => {
     }
   }
 
-  /** The services that list server in used_by. */
-  function forServer(server: string): ServiceView[] {
-    return services.value.filter(s => s.used_by?.includes(server))
+  /** Each name in a server's depends_on with its service, if one has that name. */
+  function forServer(dependsOn: string[] | undefined): Array<{ name: string; service?: ServiceView }> {
+    return (dependsOn ?? []).map(name => ({ name, service: services.value.find(s => s.name === name) }))
   }
 
   let timer: ReturnType<typeof setTimeout> | null = null

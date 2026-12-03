@@ -1308,6 +1308,16 @@ components:
           type: string
         created:
           type: string
+        depends_on:
+          description: |-
+            DependsOn names the services (config "services") this server needs. It
+            connects only once all of them are ready and disconnects when one stops.
+            A name no service has keeps the server waiting. A change reconnects the
+            server (ConnectionEquivalent), so the wait applies at once.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         disabled_tools:
           description: 'Denylist: these tools are hidden; mutually exclusive with
             enabled_tools'
@@ -1508,14 +1518,6 @@ components:
             it answers with a status below 500, a tcp://host:port once the port
             accepts a connection. Empty: ready as soon as the process started.
           type: string
-        used_by:
-          description: |-
-            UsedBy names the servers that need this service. Empty: the service runs
-            whenever it is enabled.
-          items:
-            type: string
-          type: array
-          uniqueItems: false
         working_dir:
           description: Working directory for command
           type: string
@@ -3401,6 +3403,14 @@ components:
           type: boolean
         created:
           type: string
+        depends_on:
+          description: |-
+            DependsOn mirrors config.ServerConfig.DependsOn: the services this server
+            waits for. Omitted when none.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         diagnostic:
           $ref: '#/components/schemas/contracts.Diagnostic'
         enabled:
@@ -4704,6 +4714,15 @@ components:
           uniqueItems: false
         command:
           type: string
+        depends_on:
+          description: |-
+            DependsOn names the services this server waits for (config "services").
+            On PATCH a nil slice (field omitted) leaves the stored list unchanged and
+            [] clears it.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         enabled:
           type: boolean
         env:
@@ -6445,16 +6464,10 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/services.Status'
-        unknown_servers:
-          description: UnknownServers lists used_by names no configured server has.
-          items:
-            type: string
-          type: array
-          uniqueItems: false
         used_by:
           description: |-
-            UsedBy names the servers that need this service. Empty: the service runs
-            whenever it is enabled.
+            UsedBy lists the servers whose depends_on names the service. Read-only:
+            the dependency is set on each server.
           items:
             type: string
           type: array

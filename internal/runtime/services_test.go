@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
-func TestServicesService_WritesGateServers(t *testing.T) {
+func TestServicesService_DependsOnGatesServers(t *testing.T) {
 	rt := newFunnelRuntime(t)
 	ss := rt.ServicesService()
 	ctx, a := context.Background(), funnelActor()
@@ -19,10 +20,9 @@ func TestServicesService_WritesGateServers(t *testing.T) {
 	ch := rt.SubscribeEvents()
 	defer rt.UnsubscribeEvents(ch)
 
-	_, err := ss.Create(ctx, a, config.ServiceConfig{Name: "helper", Command: "x", UsedBy: []string{"a"}, Enabled: &off})
+	_, err := ss.Create(ctx, a, config.ServiceConfig{Name: "helper", Command: "x", Enabled: &off})
 	require.NoError(t, err)
-	assert.NotNil(t, rt.services.WaitFor("a"), "a disabled service holds its server")
-	assert.Nil(t, rt.services.WaitFor("b"))
+	assert.Nil(t, rt.services.WaitFor("a"), "no server depends on the service yet")
 
 	var exists *ServiceExistsError
 	_, err = ss.Create(ctx, a, config.ServiceConfig{Name: "helper", Command: "x"})
@@ -36,16 +36,33 @@ func TestServicesService_WritesGateServers(t *testing.T) {
 	_, err = ss.Update(ctx, a, "nope", config.ServiceConfig{Name: "nope", Command: "x"})
 	assert.ErrorAs(t, err, &missing)
 
-	// A used_by edit changes no service state, but the services page must still hear of it.
+	// A depends_on edit on a server changes no service state, but the services
+	// page must still hear of it, and the file holds it.
 	drain(ch)
-	_, err = ss.Update(ctx, a, "helper", config.ServiceConfig{Name: "helper", Command: "x", UsedBy: []string{"b"}, Enabled: &off})
+	_, _, err = rt.MutateConfig(ctx, a, func(d *config.Config) (ChangeHint, error) {
+		d.Servers[0].DependsOn = []string{"helper"}
+		return ChangeHint{}, nil
+	}, TokenRewrite{})
 	require.NoError(t, err)
-	assert.Nil(t, rt.services.WaitFor("a"), "a server dropped from used_by is released")
-	assert.NotNil(t, rt.services.WaitFor("b"))
-	waitServicesChanged(t, ch)
-
-	require.NoError(t, ss.Delete(ctx, a, "helper"))
+	w := rt.services.WaitFor("a")
+	require.NotNil(t, w, "a server depending on a disabled service waits")
+	assert.True(t, w.Problem)
 	assert.Nil(t, rt.services.WaitFor("b"))
+	waitServicesChanged(t, ch)
+	v, err := ss.Get("helper")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a"}, v.UsedBy)
+	file, err := os.ReadFile(rt.ConfigPath())
+	require.NoError(t, err)
+	assert.Contains(t, string(file), `"depends_on"`)
+	assert.Contains(t, string(file), `"services"`)
+
+	// Deleting the service keeps the dependency: the server waits for it to come back.
+	require.NoError(t, ss.Delete(ctx, a, "helper"))
+	w = rt.services.WaitFor("a")
+	require.NotNil(t, w)
+	assert.True(t, w.Problem)
+	assert.Contains(t, w.Detail, "no service has this name")
 	_, err = ss.Get("helper")
 	assert.ErrorAs(t, err, &missing)
 	assert.ErrorAs(t, ss.Delete(ctx, a, "helper"), &missing)

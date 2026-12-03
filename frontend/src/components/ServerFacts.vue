@@ -40,8 +40,8 @@
         </dd>
       </div>
       <div v-if="myServices.length" class="flex flex-wrap items-center gap-1.5" data-test="fact-services">
-        <dt class="text-base-content/70">Uses</dt>
-        <dd v-for="svc in myServices" :key="svc.name"><router-link to="/services" class="link link-hover font-mono">{{ svc.name }}</router-link> <span class="text-base-content/70">({{ serviceStateLabel(svc.status.state) }})</span></dd>
+        <dt class="text-base-content/70">Depends on</dt>
+        <dd v-for="dep in myServices" :key="dep.name"><router-link to="/services" class="link link-hover font-mono">{{ dep.name }}</router-link> <span :class="dep.service ? 'text-base-content/70' : 'text-error'">({{ dep.service ? serviceStateLabel(dep.service.status.state) : 'no such service' }})</span></dd>
       </div>
       <div class="flex items-center gap-1.5" data-test="fact-activity">
         <dt class="sr-only">Activity</dt>
@@ -110,7 +110,7 @@ const securityToneClass = computed(() => securityTone(props.server))
 const held = computed(() => heldCounts(props.server))
 // Services (config "services") this server waits for; administrator-only.
 const servicesStore = useServicesStore()
-const myServices = computed(() => servicesStore.forServer(props.server.name))
+const myServices = computed(() => servicesStore.forServer(props.server.depends_on))
 // A tenant (server-edition non-admin) would only get 403s.
 if (useAuthStore().principalKind !== 'tenant') {
   let stopListening: (() => void) | null = null

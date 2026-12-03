@@ -17,8 +17,9 @@ type ServiceView struct {
 	config.ServiceConfig
 	Enabled bool            `json:"enabled"`
 	Status  services.Status `json:"status"`
-	// UnknownServers lists used_by names no configured server has.
-	UnknownServers []string `json:"unknown_servers,omitempty"`
+	// UsedBy lists the servers whose depends_on names the service. Read-only:
+	// the dependency is set on each server.
+	UsedBy []string `json:"used_by"`
 }
 
 // ServiceNotFoundError is returned for a name no service has.
@@ -65,7 +66,7 @@ func (r *Runtime) initServices(cfg *config.Config) {
 func (r *Runtime) onServiceStateChange(svc config.ServiceConfig, from, to services.State) {
 	r.publishEvent(newEvent(EventTypeServicesChanged, map[string]any{"service": svc.Name, "state": string(to)}))
 	if r.upstreamManager != nil && (to == services.StateRunning || from == services.StateRunning) {
-		for _, name := range svc.UsedBy {
+		for _, name := range dependents(r.Config(), svc.Name) {
 			client, ok := r.upstreamManager.GetClient(name)
 			if !ok || client == nil {
 				continue
@@ -138,12 +139,33 @@ func (s *ServicesService) view(cfg *config.Config, svc config.ServiceConfig) Ser
 	if v.Status.Name == "" {
 		v.Status = services.Status{Name: svc.Name, State: services.StateIdle}
 	}
-	for _, name := range svc.UsedBy {
-		if !slices.ContainsFunc(cfg.Servers, func(sc *config.ServerConfig) bool { return sc != nil && sc.Name == name }) {
-			v.UnknownServers = append(v.UnknownServers, name)
+	v.UsedBy = dependents(cfg, svc.Name)
+	return v
+}
+
+// dependsOnOf maps each server that depends on a service to its depends_on.
+func dependsOnOf(cfg *config.Config) map[string][]string {
+	out := map[string][]string{}
+	for _, sc := range cfg.Servers {
+		if sc != nil && len(sc.DependsOn) > 0 {
+			out[sc.Name] = sc.DependsOn
 		}
 	}
-	return v
+	return out
+}
+
+// dependents returns the servers whose depends_on names service, in config order.
+func dependents(cfg *config.Config, service string) []string {
+	out := []string{}
+	if cfg == nil {
+		return out
+	}
+	for _, sc := range cfg.Servers {
+		if sc != nil && slices.Contains(sc.DependsOn, service) {
+			out = append(out, sc.Name)
+		}
+	}
+	return out
 }
 
 // Create adds a service.
@@ -181,7 +203,8 @@ func (s *ServicesService) Update(ctx context.Context, a Actor, name string, svc 
 	return s.Get(name)
 }
 
-// Delete removes the named service; its process is stopped.
+// Delete removes the named service; its process is stopped. Servers that depend
+// on it keep waiting until a service of that name is added again.
 func (s *ServicesService) Delete(ctx context.Context, a Actor, name string) error {
 	return s.mutate(ctx, a, func(d *config.Config) error {
 		i := slices.IndexFunc(d.Services, func(svc config.ServiceConfig) bool { return svc.Name == name })
@@ -210,29 +233,11 @@ func (s *ServicesService) Logs(name string, n int) ([]string, error) {
 }
 
 func (s *ServicesService) mutate(ctx context.Context, a Actor, fn func(d *config.Config) error) error {
-	// Servers a removed or edited service held connect now, not at the next sweep.
-	var held []string
-	if s.rt.services != nil {
-		for _, svc := range s.rt.Config().Services {
-			for _, name := range svc.UsedBy {
-				if !slices.Contains(held, name) && s.rt.services.WaitFor(name) != nil {
-					held = append(held, name)
-				}
-			}
-		}
-		defer func() {
-			for _, name := range held {
-				if s.rt.upstreamManager != nil && s.rt.services.WaitFor(name) == nil {
-					s.rt.connectReleasedServer(name)
-				}
-			}
-		}()
-	}
 	_, _, err := s.rt.MutateConfig(ctx, a, func(d *config.Config) (ChangeHint, error) {
 		if err := fn(d); err != nil {
 			return ChangeHint{}, err
 		}
-		if errs := config.ValidateServices(d.Services); len(errs) > 0 {
+		if errs := d.ValidateServices(); len(errs) > 0 {
 			return ChangeHint{}, &ValidationError{Field: errs[0].Field, Message: errs[0].Error()}
 		}
 		return ChangeHint{}, nil

@@ -50,7 +50,7 @@ type Client struct {
 	coreClient *core.Client
 
 	// connectGate, when set, can refuse a connect while a service the server
-	// needs is not ready (config.ServiceConfig.UsedBy). Set once, before the
+	// needs is not ready (config.ServerConfig.DependsOn). Set once, before the
 	// client is reachable.
 	connectGate func(serverName string) *types.ServiceWait
 

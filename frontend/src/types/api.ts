@@ -297,6 +297,8 @@ export interface Server {
   // as "io.github.owner/repo").
   title?: string
   url?: string
+  /** Services (config "services") this server waits for before it connects. */
+  depends_on?: string[]
   command?: string
   args?: string[]
   working_dir?: string
@@ -1954,7 +1956,7 @@ export type SkillCopy = 'current' | 'approved'
 /** A response of the skills routes: a failure also carries the body's stable error_code. */
 export type SkillsResponse<T> = APIResponse<T> & { errorCode?: string }
 
-/** A service: a long-running helper process mcpproxy keeps running for the servers in used_by (config "services"). */
+/** A service: a long-running helper process mcpproxy keeps running for the servers whose depends_on names it (config "services"). */
 export interface ServiceConfig {
   name: string
   command: string
@@ -1962,7 +1964,6 @@ export interface ServiceConfig {
   env?: Record<string, string>
   working_dir?: string
   ready_url?: string
-  used_by?: string[]
   enabled?: boolean
 }
 
@@ -1982,6 +1983,6 @@ export interface ServiceStatus {
 export interface ServiceView extends ServiceConfig {
   enabled: boolean
   status: ServiceStatus
-  /** used_by names that no configured server has. */
-  unknown_servers?: string[]
+  /** The servers whose depends_on names this service. Read-only: set on each server. */
+  used_by: string[]
 }

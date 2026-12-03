@@ -286,6 +286,14 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 		copy(merged.ForwardHeaders, patch.ForwardHeaders)
 	}
 
+	// DependsOn: same patch semantics as ForwardHeaders.
+	if patch.DependsOn != nil {
+		if diff != nil && !slices.Equal(base.DependsOn, patch.DependsOn) {
+			diff.Modified["depends_on"] = FieldChange{Path: "depends_on", From: base.DependsOn, To: patch.DependsOn}
+		}
+		merged.DependsOn = slices.Clone(patch.DependsOn)
+	}
+
 	// Map fields - deep merge with RFC 7396 null-means-remove support
 	envRemovalKeys := opts.GetRemoveMarkersForMap("env")
 	if patch.Env != nil || len(envRemovalKeys) > 0 {
@@ -705,6 +713,7 @@ func CopyServerConfig(src *ServerConfig) *ServerConfig {
 		dst.ForwardHeaders = make([]string, len(src.ForwardHeaders))
 		copy(dst.ForwardHeaders, src.ForwardHeaders)
 	}
+	dst.DependsOn = slices.Clone(src.DependsOn)
 
 	// Copy maps
 	if src.Env != nil {
