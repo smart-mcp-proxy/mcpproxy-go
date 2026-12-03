@@ -110,14 +110,21 @@ func renameServerTx(tx *bbolt.Tx, k *tokenseal.Key, oldName, newName string, sc 
 	note(IntegrityBaselinesBucket, n)
 
 	// Scan reports and jobs are keyed by id, not by name: only the record's
-	// server_name moves.
+	// server_name moves. Jobs and reports are also re-bound to the new row's
+	// incarnation: the approval flow counts a scan only when its job carries
+	// the server's current incarnation (scanner reportIsForIncarnation).
+	rebind := map[string]any{"server_name": newName, "incarnation": stamp.Incarnation}
 	for _, bucket := range []string{ScanReportsBucket, ScanJobsBucket, ScanJobIndexBucket} {
+		fields := rebind
+		if bucket == ScanJobIndexBucket {
+			fields = setName
+		}
 		n, err := moveKeysTx(tx, bucket, func(key, v []byte) ([]byte, bool) {
 			var r struct {
 				ServerName string `json:"server_name"`
 			}
 			return key, json.Unmarshal(v, &r) == nil && r.ServerName == oldName
-		}, setName)
+		}, fields)
 		if err != nil {
 			return PurgeReport{}, fmt.Errorf("%s: %w", bucket, err)
 		}

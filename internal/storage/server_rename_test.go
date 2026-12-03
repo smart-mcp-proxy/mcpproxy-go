@@ -170,3 +170,24 @@ func TestRename_RefusesTokenThatNamesTarget(t *testing.T) {
 	require.ErrorIs(t, err, storage.ErrRenameTargetReferenced)
 	purgetest.AssertSeeded(t, m, "acme")
 }
+
+// Moved scan evidence is re-bound to the new row's incarnation: the approval
+// flow only counts a scan whose job carries the server's current incarnation,
+// so evidence left on the old one would make a clean scan count for nothing.
+func TestRename_RebindsScanEvidenceToNewIncarnation(t *testing.T) {
+	m := newPurgeTestManager(t)
+	seedRows(t, m, 1, "acme")
+	purgetest.Seed(t, m, "acme")
+
+	_, err := m.ApplyServerCommitWithReport(renameBatch("acme", "acme2"))
+	require.NoError(t, err)
+
+	jobs, err := m.ListScanJobs("acme2")
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	assert.Equal(t, int64(2), jobs[0].Incarnation, "the job is bound to the new incarnation")
+	reports, err := m.ListScanReports("acme2")
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	assert.Equal(t, int64(2), reports[0].Incarnation, "the report is bound to the new incarnation")
+}
