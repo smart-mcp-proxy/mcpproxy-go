@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -11,6 +12,27 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"go.uber.org/zap"
 )
+
+// OpenSignInURL opens a sign-in page the upstream asked the user to visit
+// (a URL-mode elicitation) in the default browser. Only an absolute http or
+// https URL is opened: the URL comes from the upstream, and the OS handler
+// would also run file: or custom-scheme URLs. HEADLESS opens nothing.
+func (c *Client) OpenSignInURL(rawURL string) error {
+	if !IsSignInURL(rawURL) {
+		return fmt.Errorf("refusing to open sign-in URL: not an absolute http(s) URL")
+	}
+	if os.Getenv("HEADLESS") != "" {
+		return fmt.Errorf("HEADLESS mode - browser not opened")
+	}
+	return c.openBrowser(rawURL)
+}
+
+// IsSignInURL reports whether rawURL is an absolute http or https URL with a
+// host, the only kind of upstream-provided sign-in URL mcpproxy opens.
+func IsSignInURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
+}
 
 // openBrowser attempts to open the OAuth URL in the default browser
 func (c *Client) openBrowser(authURL string) error {

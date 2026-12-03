@@ -286,6 +286,24 @@ actionable **Sign-in** state:
   is quarantined, but its tools stay blocked until you **Approve** the server.
   The panel makes both gates explicit.
 
+### Servers that ask you to sign in themselves (stdio)
+
+MCP authorization covers HTTP servers only; a stdio server gets its credentials from its environment. A server that needs the user to sign in somewhere (its own OAuth with a third-party API, an account link) says so with the standard [URL elicitation required error](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation#url-elicitation-required-error) (JSON-RPC `-32042`): it keeps running and answers `tools/list` or `tools/call` with
+
+```json
+{"code": -32042, "message": "Sign-in required", "data": {"elicitations": [
+  {"mode": "url", "elicitationId": "e1", "url": "https://example.com/connect", "message": "Connect your Example account."}
+]}}
+```
+
+The MCP SDKs have this error built in (`URLElicitationRequiredError`). It works for stdio and HTTP servers alike. MCPProxy then:
+
+- Shows the server as **Sign-in required**, with the server's message and the full URL in the health detail. The process is not restarted.
+- Opens the URL in the browser when you press **Sign in** (Web UI, tray) or run `mcpproxy auth login --server <name>`. Only `http` and `https` URLs are opened; with `HEADLESS` set, the URL is returned for you to open.
+- Clears the state when a tool call to the server succeeds, when the server sends `notifications/elicitation/complete` for that `elicitationId`, or on reconnect. If `tools/list` was refused, MCPProxy lists the tools again every 5 seconds for 10 minutes after you press **Sign in**, so the server's tools appear once you finish.
+
+A server that exits when it isn't signed in can't be told apart from one that crashed, so it is retried like any other failure.
+
 ### Switching accounts and retrying sign-in
 
 To switch accounts or recover an OAuth error, use **Sign in again** in the

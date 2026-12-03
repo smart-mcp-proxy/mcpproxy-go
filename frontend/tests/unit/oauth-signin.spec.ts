@@ -110,6 +110,14 @@ describe('SignInPanel component (MCP-1821)', () => {
     expect(wrapper.find('[data-test="oauth-signin-login-btn"]').text()).toContain('Re-login')
   })
 
+  it("shows the server's own sign-in detail, with the URL the login opens", () => {
+    const detail = 'Connect your Example account. Sign in opens https://example.com/connect'
+    const wrapper = mount(SignInPanel, {
+      props: { serverName: 'files', state: 'login', detail },
+    })
+    expect(wrapper.find('[data-test="oauth-signin-body"]').text()).toBe(detail)
+  })
+
   it('never renders a file-a-bug / issues/new link', () => {
     const wrapper = mount(SignInPanel, {
       props: { serverName: 'github', state: 'login', docsUrl: 'https://docs.mcpproxy.app/oauth' },

@@ -3130,6 +3130,16 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	}
 
 	cfg := client.GetConfig()
+
+	// The server asked for a sign-in of its own with a URL elicitation
+	// (stdio servers included): signing in means opening that page.
+	if result, ok := client.StartURLSignIn(); ok {
+		m.logger.Info("Starting the sign-in the server asked for",
+			zap.String("server", cfg.Name),
+			zap.Bool("browser_opened", result.BrowserOpened))
+		return result, nil
+	}
+
 	m.logger.Info("Starting quick OAuth flow (returns browser status immediately)",
 		zap.String("server", cfg.Name))
 
