@@ -96,6 +96,7 @@ A service can list other services in its own `depends_on`. It starts only once e
 ```
 
 - While it waits, the service shows **Waiting for the service qdrant to run first** and runs nothing. A server that waits on it says why down the chain, for example `waiting for the service qdrant: the service is disabled`.
+- Give a service that others depend on a `ready_url` (a database: its `tcp://` port). Without one it counts as running as soon as its process starts, before it accepts connections.
 - The order only applies when the service starts. If `qdrant` stops later, `memory-api` keeps running (as in Docker Compose); if it exits, its restart waits for `qdrant` again.
 - A name no service has, a service naming itself, and a cycle are refused when the config is saved. Deleting a service another one depends on is refused too: remove it from that service's `depends_on` first.
 - A server that MCPProxy starts itself (a `command` with an HTTP `url`, see [Locally-launched HTTP / SSE servers](../configuration.md#locally-launched-http--sse-servers)) waits for its services the same way: the command runs only once they are ready.

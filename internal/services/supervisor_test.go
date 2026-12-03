@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -255,30 +256,28 @@ func TestDisabledServiceHoldsItsServers(t *testing.T) {
 
 func TestWanted(t *testing.T) {
 	off := false
-	cfg := &config.Config{Servers: []*config.ServerConfig{
-		{Name: "on", Enabled: true, DependsOn: []string{"used", "used-off"}},
-		{Name: "disabled", Enabled: false, DependsOn: []string{"used", "unused"}},
-		{Name: "quarantined", Enabled: true, Quarantined: true, DependsOn: []string{"quarantined"}},
-	}}
-	cases := []struct {
-		svc  config.ServiceConfig
-		want bool
-	}{
-		// No server depends on it: nothing needs it to run.
-		{config.ServiceConfig{Name: "free"}, false},
-		{config.ServiceConfig{Name: "free", AlwaysOn: true}, true},
-		{config.ServiceConfig{Name: "free", AlwaysOn: true, Enabled: &off}, false},
-		{config.ServiceConfig{Name: "unused", AlwaysOn: true}, true},
-		{config.ServiceConfig{Name: "off", Enabled: &off}, false},
-		{config.ServiceConfig{Name: "used"}, true},
-		{config.ServiceConfig{Name: "unused"}, false},
-		// A quarantined server is inspected for review through the service.
-		{config.ServiceConfig{Name: "quarantined"}, true},
-		{config.ServiceConfig{Name: "used-off", Enabled: &off}, false},
+	cfg := &config.Config{
+		Servers: []*config.ServerConfig{
+			{Name: "on", Enabled: true, DependsOn: []string{"used", "used-off"}},
+			{Name: "disabled", Enabled: false, DependsOn: []string{"used", "unused", "always"}},
+			{Name: "quarantined", Enabled: true, Quarantined: true, DependsOn: []string{"quarantined"}},
+		},
+		Services: []config.ServiceConfig{
+			{Name: "free"}, // no server depends on it: nothing needs it to run
+			{Name: "always", AlwaysOn: true},
+			{Name: "always-off", AlwaysOn: true, Enabled: &off},
+			{Name: "off", Enabled: &off},
+			{Name: "used"},
+			{Name: "unused"},
+			{Name: "quarantined"}, // a quarantined server is inspected for review through it
+			{Name: "used-off", Enabled: &off},
+		},
 	}
-	for _, c := range cases {
-		if got := Wanted(cfg, &c.svc); got != c.want {
-			t.Errorf("Wanted(%s) = %v, want %v", c.svc.Name, got, c.want)
+	want := map[string]bool{"always": true, "used": true, "quarantined": true}
+	got := wantedServices(cfg)
+	for _, svc := range cfg.Services {
+		if got[svc.Name] != want[svc.Name] {
+			t.Errorf("wanted %s = %v, want %v", svc.Name, got[svc.Name], want[svc.Name])
 		}
 	}
 }
@@ -452,6 +451,9 @@ func TestServiceStartsAfterItsDependencies(t *testing.T) {
 	if w == nil || !w.Problem || w.Service != "api" || !strings.Contains(w.Detail, "db") || !strings.Contains(w.Detail, "disabled") {
 		t.Fatalf("WaitFor(api) = %+v, want a problem naming the disabled db", w)
 	}
+	if err := s.Restart("api"); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("Restart(api) while it waits = %v, want ErrNotRunning", err)
+	}
 
 	// Enabling db starts it, then api.
 	db.Enabled = nil
@@ -479,10 +481,10 @@ func TestWantedFollowsServiceDependencies(t *testing.T) {
 		},
 	}
 	want := map[string]bool{"api": true, "cache": true, "db": false, "disk": false, "spare": false}
-	for i := range cfg.Services {
-		svc := &cfg.Services[i]
-		if got := Wanted(cfg, svc); got != want[svc.Name] {
-			t.Errorf("Wanted(%s) = %v, want %v", svc.Name, got, want[svc.Name])
+	got := wantedServices(cfg)
+	for _, svc := range cfg.Services {
+		if got[svc.Name] != want[svc.Name] {
+			t.Errorf("wanted %s = %v, want %v", svc.Name, got[svc.Name], want[svc.Name])
 		}
 	}
 }
@@ -526,4 +528,28 @@ func TestProbeTCPNeedsAHeldConnection(t *testing.T) {
 	if probeTCP(ctx, freeAddr(t)) {
 		t.Error("a closed port counted as ready")
 	}
+}
+
+// TestDependsOnEditReleasesAWaitingService: an edit that drops the dependency a
+// service waits for starts it, with nothing else changing state.
+func TestDependsOnEditReleasesAWaitingService(t *testing.T) {
+	s := New(Options{})
+	t.Cleanup(func() { s.Close(context.Background()) })
+	off := false
+	db := helperService(t, "db", "listen", freeAddr(t))
+	db.Enabled = &off
+	api := helperService(t, "api", "listen", freeAddr(t))
+	api.DependsOn = []string{"db"}
+	servers := []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"api"}}}
+	s.Apply(&config.Config{Servers: servers, Services: []config.ServiceConfig{db, api}})
+	deadline := time.Now().Add(5 * time.Second)
+	for st, _ := s.Status("api"); st.WaitingFor != "db"; st, _ = s.Status("api") {
+		if time.Now().After(deadline) {
+			t.Fatalf("api status %+v, want waiting_for db", st)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	api.DependsOn = nil
+	s.Apply(&config.Config{Servers: servers, Services: []config.ServiceConfig{db, api}})
+	waitState(t, s, "api", StateRunning)
 }
