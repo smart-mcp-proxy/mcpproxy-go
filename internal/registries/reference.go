@@ -90,8 +90,9 @@ var curatedReferenceServers = []referenceServer{
 			// SearXNG answers JSON only when search.formats lists it, and only
 			// settings.yml can say so. The image's entrypoint keeps an existing
 			// settings.yml, so this writes one first and sets a random secret.
-			// No argument starts with "/": Git Bash, the login shell on
-			// Windows, would rewrite it into a Windows path.
+			// On Windows the args go through the user's login shell: no
+			// argument may start with "/" (Git Bash rewrites it into a Windows
+			// path) or hold a '"' (cmd.exe quoting would end there).
 			Args: []string{
 				"run", "--rm", "-p", "127.0.0.1:8888:8080", "--entrypoint", "sh",
 				"docker.io/searxng/searxng:latest", "-c", searxngStart,
@@ -112,7 +113,7 @@ var curatedReferenceServers = []referenceServer{
 // container: a settings.yml with JSON results on and the limiter off (it is a
 // private instance), a random secret, then the image's own entrypoint.
 const searxngStart = `printf 'use_default_settings: true\nserver:\n  limiter: false\nsearch:\n  formats: [html, json]\n' > /etc/searxng/settings.yml && ` +
-	`export SEARXNG_SECRET="$(head -c 24 /dev/urandom | base64 | tr -dc a-zA-Z0-9)" && exec /usr/local/searxng/entrypoint.sh`
+	`export SEARXNG_SECRET=$(head -c 24 /dev/urandom | base64 | tr -dc a-zA-Z0-9) && exec /usr/local/searxng/entrypoint.sh`
 
 // referenceServers returns a fresh copy of the curated reference set as
 // ServerEntry values (local/stdio, URL empty).

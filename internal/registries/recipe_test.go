@@ -21,6 +21,7 @@ func TestReferenceSearxngRecipe(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:8888/healthz", svc.ReadyURL)
 	for _, arg := range svc.Args {
 		assert.False(t, strings.HasPrefix(arg, "/"), "Git Bash would rewrite %q into a Windows path", arg)
+		assert.NotContains(t, arg, `"`, "cmd.exe quoting would end at the double quote")
 	}
 	assert.Equal(t, "http://127.0.0.1:8888", entry.Env["SEARXNG_URL"])
 

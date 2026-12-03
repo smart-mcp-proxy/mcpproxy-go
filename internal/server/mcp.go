@@ -2150,13 +2150,20 @@ func (p *MCPProxyServer) handleSearchServers(ctx context.Context, request mcp.Ca
 		p.emitActivityInternalToolCall(ctx, "search_servers", "", "", "", sessionID, requestID, "error", err.Error(), measuredSince(startTime), args, nil, nil, "")
 		return mcp.NewToolResultError(fmt.Sprintf("Search failed: %v", err)), nil
 	}
+	type registryServerEntry struct {
+		registries.ServerEntry
+		// Services a built-in recipe also adds and starts; ServerEntry keeps
+		// them out of its JSON.
+		Services []config.ServiceConfig `json:"services,omitempty"`
+	}
+	out := make([]registryServerEntry, len(servers))
 	for i := range servers {
-		servers[i] = catalogServerEntryWithSecretLike(servers[i])
+		out[i] = registryServerEntry{catalogServerEntryWithSecretLike(servers[i]), servers[i].Services}
 	}
 
 	// Format response
 	response := map[string]interface{}{
-		"servers":  servers,
+		"servers":  out,
 		"registry": registry,
 		"total":    len(servers),
 		"query":    search,

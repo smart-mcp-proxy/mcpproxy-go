@@ -292,8 +292,18 @@ func TestSearchServers_AllSources_ShowsRecipeServices(t *testing.T) {
 	t.Cleanup(func() { registries.SetRegistriesFromConfig(nil) })
 	proxy := createTestMCPProxyServer(t)
 
+	for _, args := range []map[string]interface{}{
+		{"search": "searxng"},                          // every source
+		{"search": "searxng", "registry": "reference"}, // one source
+	} {
+		assertRecipeServices(t, proxy, args)
+	}
+}
+
+func assertRecipeServices(t *testing.T, proxy *MCPProxyServer, args map[string]interface{}) {
+	t.Helper()
 	result, err := proxy.handleSearchServers(context.Background(), mcp.CallToolRequest{Params: mcp.CallToolParams{
-		Name: "search_servers", Arguments: map[string]interface{}{"search": "searxng"},
+		Name: "search_servers", Arguments: args,
 	}})
 	require.NoError(t, err)
 	type hit struct {

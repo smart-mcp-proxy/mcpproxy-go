@@ -60,6 +60,9 @@ you add.
 - A different service with the same name refuses the add with
   `service_conflict` (HTTP 409) and writes nothing. Rename or remove that
   service, then add again.
+- To use another port than 8888 (Jupyter's default too), change it in three
+  places after adding: the service's `-p` argument and `ready_url`, and the
+  server's `SEARXNG_URL`.
 - The server is quarantined as usual. Its services still start, because a
   quarantined server counts as a dependent so its tools can be inspected.
 - With [Docker isolation](../docker-isolation.md) on, the server runs in a
