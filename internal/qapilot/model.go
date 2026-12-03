@@ -55,6 +55,16 @@ type Contract struct {
 	Key     string
 	Verdict Verdict
 	Shape   string
+	// Title is the key of the display title the definition carries (a
+	// TitleFixture key, "" for none). It is not part of the contract: two
+	// definitions that differ only in Title have the same Key (Spec 137 D5).
+	Title string
+}
+
+// WithTitle returns c carrying the display title key title.
+func (c Contract) WithTitle(title string) Contract {
+	c.Title = title
+	return c
 }
 
 // Widens reports whether live widens approved's structural shape (spec 120
@@ -108,6 +118,48 @@ type Tool struct {
 	// "scan", "server-approval". It explains a promotion in failure output and
 	// is not compared (the implementation uses its own labels).
 	ApprovedBy string
+
+	// Spec 137: display-title review. CurrentTitle is the title key the
+	// upstream last presented, ApprovedTitle the last approved one. A title
+	// never changes Status. Observed is the process-local observation gate
+	// (FR-008): a restart clears it, the next capture sets it, and a title
+	// is emitted only while it is set.
+	CurrentTitle  string
+	ApprovedTitle string
+	Observed      bool
+}
+
+// EmittedTitle is the title key agents may see (Spec 137 FR-008): the live
+// title when it is the approved one and this process has observed the tool.
+func (t *Tool) EmittedTitle() string {
+	if t.Observed && t.CurrentTitle != "" && t.CurrentTitle == t.ApprovedTitle {
+		return t.CurrentTitle
+	}
+	return ""
+}
+
+// titlePending reports a live title that is not the approved one.
+func (t *Tool) titlePending() bool {
+	return t.CurrentTitle != "" && t.CurrentTitle != t.ApprovedTitle
+}
+
+// decideTitle is Spec 137 FR-010: with quarantine off every title is
+// adopted, whatever the status; otherwise a pending or changed record waits
+// for its contract; auto adopts; scan adopts a title whose own scan is clean;
+// manual withholds until a reviewer approves it.
+func (s *Server) decideTitle(t *Tool) {
+	if !t.titlePending() {
+		return
+	}
+	switch {
+	case !s.GlobalQuarantine:
+		t.ApprovedTitle = t.CurrentTitle
+	case t.Status == StatusPending || t.Status == StatusChanged:
+	case s.Trust == TrustAuto:
+		t.ApprovedTitle = t.CurrentTitle
+	case s.Trust == TrustScan && TitleVerdicts[t.CurrentTitle] == VerdictClean:
+		t.ApprovedTitle = t.CurrentTitle
+	}
 }
 
 // Server is the model state for one upstream server.
@@ -262,6 +314,14 @@ func (s *Server) Discover(inventory map[string]Contract) {
 			break
 		}
 	}
+	// Spec 137: the title step runs after every contract decision of the
+	// pass and records this process's observation.
+	for _, name := range sortedKeys(inventory) {
+		t := s.Tools[name]
+		t.CurrentTitle = inventory[name].Title
+		t.Observed = true
+		s.decideTitle(t)
+	}
 }
 
 func (t *Tool) approve(by string) {
@@ -286,8 +346,33 @@ func (s *Server) ApproveTools(names ...string) []string {
 			promoted = append(promoted, name)
 		}
 		t.approve("operator")
+		// Spec 137 FR-012: an approval without the title intent approves
+		// the contract only; the now-approved record's title follows FR-010.
+		s.decideTitle(t)
 	}
 	return promoted
+}
+
+// ApproveTitles is the review-bound approval with the title intent (Spec
+// 137 FR-012) naming names: when every named tool has a record, a pending
+// title, is observed by this process and is not blocked, each is approved
+// (contract and title in one write); otherwise the whole request is refused
+// and nothing changes.
+func (s *Server) ApproveTitles(names ...string) bool {
+	for _, name := range names {
+		t := s.Tools[name]
+		if t == nil || t.Disabled || !t.Observed || !t.titlePending() {
+			return false
+		}
+	}
+	for _, name := range names {
+		t := s.Tools[name]
+		if t.Status != StatusApproved {
+			t.approve("operator")
+		}
+		t.ApprovedTitle = t.CurrentTitle
+	}
+	return true
 }
 
 // ApproveAll approves every pending and changed record (REST approve_all,
@@ -299,6 +384,7 @@ func (s *Server) ApproveAll() []string {
 		if t.Status == StatusPending || t.Status == StatusChanged {
 			t.approve("operator")
 			promoted = append(promoted, name)
+			s.decideTitle(t)
 		}
 	}
 	return promoted
@@ -345,7 +431,14 @@ func (s *Server) SetToolDisabled(name string, disabled bool) {
 // "what must survive restart"), so the model state is unchanged. The adapter
 // closes and reopens the implementation and the comparison after this action
 // is what verifies persistence.
-func (s *Server) Restart() {}
+//
+// Spec 137 FR-008: the title observation is process-local, so a restart
+// clears it; no title is emitted until the next capture.
+func (s *Server) Restart() {
+	for _, t := range s.Tools {
+		t.Observed = false
+	}
+}
 
 // Dispatch is the policy's dispatch classification for one tool of this
 // server, by the published first-match precedence (internal/preflight is the
@@ -404,6 +497,9 @@ type Snapshot struct {
 	// approved or changed.
 	Current  map[string]string `json:"current,omitempty"`
 	Approved map[string]string `json:"approved,omitempty"`
+	// Titles is the emitted display title key per tool (Spec 137 FR-008);
+	// a tool with no emitted title is absent.
+	Titles map[string]string `json:"titles,omitempty"`
 }
 
 // Snapshot projects the model state.
@@ -418,8 +514,12 @@ func (s *Server) Snapshot() Snapshot {
 		Dispatch:        map[string]DispatchClass{},
 		Current:         map[string]string{},
 		Approved:        map[string]string{},
+		Titles:          map[string]string{},
 	}
 	for name, t := range s.Tools {
+		if e := t.EmittedTitle(); e != "" {
+			snap.Titles[name] = e
+		}
 		snap.Tools[name] = t.Status
 		snap.Current[name] = t.Current.Key
 		if t.Status == StatusApproved || t.Status == StatusChanged {
@@ -478,6 +578,9 @@ func Diff(expected, actual Snapshot) []string {
 		}
 		if ea, aa := expected.Approved[n], actual.Approved[n]; ea != aa {
 			out = append(out, fmt.Sprintf("tool %q: expected approved contract %q, actual %q", n, ea, aa))
+		}
+		if et, at := expected.Titles[n], actual.Titles[n]; et != at {
+			out = append(out, fmt.Sprintf("tool %q: expected emitted title %q, actual %q", n, et, at))
 		}
 		if ed, ad := expected.Dispatch[n], actual.Dispatch[n]; ed != ad {
 			out = append(out, fmt.Sprintf("tool %q: expected dispatch %q, actual %q", n, ed, ad))

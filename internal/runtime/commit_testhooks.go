@@ -34,6 +34,11 @@ type commitTestHooks struct {
 	// of the absent-tool removal (op "delete-record", "delete-hash",
 	// "delete-index"), for Spec 117 FR-018/FR-032a tests.
 	toolApprovalWriteFault func(serverName, toolName, op string) error
+	// bulkToggleStep runs after each per-tool write of SetAllToolsEnabledAt
+	// (outside the approval lock), for Spec 137 FR-013 event tests.
+	bulkToggleStep func(serverName, toolName string)
+	// titleScan replaces the title-only scan (Spec 137 FR-009).
+	titleScan titleScanFunc
 	// toolIndexWriteFault injects a failure into a discovery pass's index
 	// writes (BatchIndexTools), for Spec 117 FR-018 tests.
 	toolIndexWriteFault func(serverName string) error

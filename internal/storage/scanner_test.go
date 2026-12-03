@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"go.uber.org/zap"
 )
@@ -727,5 +728,78 @@ func TestScanJobIndex_BackfillFromExistingJobs(t *testing.T) {
 	}
 	if len(metas) != 1 || metas[0].ID != "legacy-1" {
 		t.Fatalf("expected backfilled meta legacy-1, got %+v", metas)
+	}
+}
+
+// Spec 137 FR-010b (review round 28): the server-approval block transaction is
+// a contract write too, so a pre-upgrade record's legacy annotations.title is
+// not carried back into the stored snapshot; hints and title fields stay.
+func TestSaveIntegrityBaselineWithBlocksStripsLegacyAnnotationTitle(t *testing.T) {
+	db := newTestDB(t)
+	now := time.Now().UTC()
+	ro := true
+	if err := db.SaveToolApproval(&ToolApprovalRecord{
+		ServerName: "github", ToolName: "delete_issue", Status: ToolApprovalStatusPending,
+		CurrentHash: "current-hash", CurrentDescription: "Delete an issue",
+		CurrentAnnotations: &config.ToolAnnotations{Title: "Legacy title", ReadOnlyHint: &ro},
+		CurrentTitle:       "Top",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	baseline := &scanner.IntegrityBaseline{ServerName: "github", ApprovedAt: now, ApprovedBy: "reviewer"}
+	if err := db.SaveIntegrityBaselineWithBlocks(baseline, []scanner.ToolApprovalBlock{{
+		ToolName: "delete_issue", ApprovedAt: now, ApprovedBy: "reviewer",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetToolApproval("github", "delete_issue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CurrentAnnotations == nil || got.CurrentAnnotations.ReadOnlyHint == nil || !*got.CurrentAnnotations.ReadOnlyHint {
+		t.Fatalf("safety hint lost: %#v", got.CurrentAnnotations)
+	}
+	if got.CurrentAnnotations.Title != "" {
+		t.Fatalf("legacy annotations.title persisted: %q", got.CurrentAnnotations.Title)
+	}
+	if got.CurrentTitle != "Top" {
+		t.Fatalf("dedicated title field changed: %q", got.CurrentTitle)
+	}
+}
+
+// Spec 137 FR-010b (review round 30): the pre-105 identity stamp re-encodes
+// the record, so it writes a title-free annotation snapshot too (an
+// unlisted legacy record never passes through the runtime's write seams).
+func TestStampToolApprovalsIdentityKeyedStripsLegacyAnnotationTitle(t *testing.T) {
+	db := newTestDB(t)
+	ro := true
+	if err := db.SaveToolApproval(&ToolApprovalRecord{
+		ServerName: "github", ToolName: "legacy", Status: ToolApprovalStatusApproved,
+		CurrentHash: "h", ApprovedHash: "h",
+		CurrentAnnotations:  &config.ToolAnnotations{Title: "Legacy title", ReadOnlyHint: &ro},
+		PreviousAnnotations: &config.ToolAnnotations{Title: "Older title"},
+		CurrentTitle:        "Top",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stamped, err := db.StampToolApprovalsIdentityKeyed("github", []string{"legacy"})
+	if err != nil || len(stamped) != 1 {
+		t.Fatalf("stamp: %v %v", stamped, err)
+	}
+	got, err := db.GetToolApproval("github", "legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.IdentityKeyed {
+		t.Fatal("record not stamped")
+	}
+	if got.CurrentAnnotations == nil || got.CurrentAnnotations.Title != "" || got.CurrentAnnotations.ReadOnlyHint == nil {
+		t.Fatalf("current snapshot: %#v", got.CurrentAnnotations)
+	}
+	if got.PreviousAnnotations != nil && got.PreviousAnnotations.Title != "" {
+		t.Fatalf("previous snapshot kept a title: %#v", got.PreviousAnnotations)
+	}
+	if got.CurrentTitle != "Top" {
+		t.Fatalf("dedicated title field changed: %q", got.CurrentTitle)
 	}
 }

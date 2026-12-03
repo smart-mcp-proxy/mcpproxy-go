@@ -638,6 +638,25 @@ client showed (see [Review-bound approvals](#review-bound-approvals)):
 With `tools`, every requested tool that has a record must still match its
 fingerprint; with `approve_all`, every pending and changed tool must. A
 mismatch answers `409 review_out_of_date` and approves nothing.
+
+A bound request may also carry `approve_titles`, the tools whose pending titles
+the client showed in this confirmation ([Tool titles are
+reviewed](../features/security-quarantine.md#tool-titles)):
+```json
+{
+  "tools": ["create_issue"],
+  "expected_hashes": {"create_issue": "rv3-3f1c..."},
+  "approve_titles": ["create_issue"]
+}
+```
+With `tools`, each named title must also be in `tools`; with `approve_all`, an
+approved tool whose only review item is its title is added to the candidates
+when it is named. Each named tool must have a pending valid title, a matching
+fingerprint and no block, else the whole request is refused with
+`409 review_out_of_date`. Its titles are approved in the same write as its
+contract; an already approved tool gets its titles approved alone. Without
+`approve_titles` no title is approved. `approve_titles` on an unbound request
+is `400`.
 Either form also takes an optional `"expected_incarnation"`
 ([Removal and incarnation](#removal-and-incarnation)). The two bindings are
 independent and may be sent together: a server removed and re-added since the
@@ -879,8 +898,9 @@ pins. Agent tokens never receive hashes.
 with fields beyond `annotations`: a top-level `title`, `icons`, `_meta`,
 `defer_loading` and `execution.taskSupport`. mcpproxy captures them at
 discovery, validates and caps them, and shows them to administrators on both
-tool listings. Agent tokens do not receive any of these fields yet. Each field
-is omitted when the upstream does not set it.
+tool listings. Agent tokens do not receive any of these fields yet, except the
+`title_pending` flag (never the text); their `annotations.title` is the emitted
+(approved) value. Each field is omitted when the upstream does not set it.
 
 | Field | Meaning |
 |-------|---------|
@@ -890,7 +910,9 @@ is omitted when the upstream does not set it.
 | `meta_dropped` | `too_large` (over 16 KiB) or `server_budget`. One server's icons and `_meta` together are capped at 2 MiB per discovery. The first tool over the cap, and every tool after it, loses both. |
 | `defer_loading` | The upstream's `defer_loading` hint. |
 | `task_support` | `forbidden`, `optional`, `required`, or `unknown` for any other value. mcpproxy does not support tasks yet, so it never forwards the value. |
-| `pending_title` | The captured top-level `title`. It is upstream text that no review has approved yet. |
+| `title` | The emitted top-level title: approved and servable (Spec 137). |
+| `approved_title`, `approved_annotations_title` | The last approved values. |
+| `pending_title`, `pending_annotations_title` | Valid captured titles that no review has approved yet. Upstream text. |
 | `title_invalid`, `annotations_title_invalid` | `{reason, preview}` for a title that failed validation. The reason is `too_long` (over 256 characters), `control_char` or `bidi_control`. The preview has at most 64 characters, with control characters written as `\u{XXXX}`. The raw value is not kept. |
 
 A title is trimmed of leading and trailing spaces. A title that is empty, or
