@@ -188,14 +188,14 @@ describe('Services page', () => {
 
   it('shows an image service and keeps its image fields on a toggle', async () => {
     const qdrant: ServiceView = {
-      name: 'qdrant', image: 'docker.io/qdrant/qdrant', ports: ['6333'], volumes: ['q:/qdrant/storage'], health_cmd: 'true',
+      name: 'qdrant', image: 'docker.io/qdrant/qdrant', args: ['./entrypoint.sh'], ports: ['6333'], volumes: ['q:/qdrant/storage'], health_cmd: 'true',
       used_by: ['memory'], enabled: true, status: { name: 'qdrant', state: 'starting', restarts: 0 },
     }
     vi.mocked(api.getServices).mockResolvedValue([qdrant])
     vi.mocked(api.updateService).mockReset().mockResolvedValue(qdrant)
     const w = await mountPage()
     const card = w.get('[data-test="service-qdrant"]')
-    expect(card.get('[data-test="service-command"]').text()).toBe('docker.io/qdrant/qdrant')
+    expect(card.get('[data-test="service-command"]').text()).toBe('docker.io/qdrant/qdrant ./entrypoint.sh')
     expect(card.get('[data-test="service-ports"]').text()).toBe('6333')
     expect(card.get('[data-test="service-ready-when"]').text()).toBe('true succeeds in the container')
     expect(card.get('[data-test="service-state-detail"]').text()).toContain('Waiting for the container to be ready')
@@ -205,6 +205,12 @@ describe('Services page', () => {
 
     // Switched to a command, it sends its own args and none of the image fields.
     await card.get('[data-test="service-edit"]').trigger('click')
+    const args = () => (w.get('[data-test="service-form-args"]').element as HTMLTextAreaElement).value
+    expect(args()).toBe('./entrypoint.sh')
+    await w.get('[data-test="service-form-kind-command"]').setValue(true)
+    expect(args()).toBe('') // the container's command is not the program's arguments
+    await w.get('[data-test="service-form-kind-image"]').setValue(true)
+    expect(args()).toBe('./entrypoint.sh')
     await w.get('[data-test="service-form-kind-command"]').setValue(true)
     await w.get('[data-test="service-form-command"]').setValue('qdrant')
     await w.get('form').trigger('submit')

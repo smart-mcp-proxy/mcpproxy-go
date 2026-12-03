@@ -99,11 +99,11 @@
         <fieldset class="flex flex-wrap gap-x-4" data-test="service-form-kind">
           <legend class="label-text mb-1">Runs</legend>
           <label class="label cursor-pointer gap-2 justify-start py-0.5">
-            <input v-model="form.kind" type="radio" class="radio radio-sm" value="image" data-test="service-form-kind-image" />
+            <input v-model="form.kind" type="radio" class="radio radio-sm" value="image" @change="switchKind" data-test="service-form-kind-image" />
             <span class="text-sm">A container image</span>
           </label>
           <label class="label cursor-pointer gap-2 justify-start py-0.5">
-            <input v-model="form.kind" type="radio" class="radio radio-sm" value="command" data-test="service-form-kind-command" />
+            <input v-model="form.kind" type="radio" class="radio radio-sm" value="command" @change="switchKind" data-test="service-form-kind-command" />
             <span class="text-sm">A command</span>
           </label>
         </fieldset>
@@ -284,7 +284,8 @@ function readyWhen(svc: ServiceConfig): string {
   if (svc.ready_url) return `${svc.ready_url} answers`
   if (!svc.image) return ''
   if (svc.health_cmd) return `${svc.health_cmd} succeeds in the container`
-  const port = svc.ports?.[0]?.split('/')[0].split(':').slice(-2)[0]
+  // The first tcp port, as the backend probes it.
+  const port = svc.ports?.find(p => !p.endsWith('/udp'))?.split('/')[0].split(':').slice(-2)[0]
   return port ? `its health check passes or, with none, port ${port} accepts connections` : 'its health check passes, or it runs'
 }
 
@@ -382,6 +383,12 @@ async function inspectImage(): Promise<void> {
   } finally {
     inspecting.value = false
   }
+}
+// Args mean another thing for the other kind: they start empty there, and the
+// stored ones come back on switching back.
+function switchKind(): void {
+  const svc = editing.value
+  form.args = svc && !!svc.image === (form.kind === 'image') ? (svc.args ?? []).join('\n') : ''
 }
 // The services this one may start after: every other one, in config order.
 const otherServices = computed(() => store.services.map(s => s.name).filter(n => n !== form.name))

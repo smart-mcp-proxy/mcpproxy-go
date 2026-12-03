@@ -50,11 +50,12 @@ func TestMain(m *testing.M) {
 }
 
 func TestImageRunArgs(t *testing.T) {
-	got := imageRunArgs(config.ServiceConfig{
+	svc := config.ServiceConfig{
 		Name: "qdrant", Image: "docker.io/qdrant/qdrant:latest", Args: []string{"./entrypoint.sh", "--debug"},
 		Ports: []string{"6333", "0.0.0.0:6334:6334"}, Volumes: []string{"qdrant:/qdrant/storage"},
 		Env: map[string]string{"TOKEN": "secret", "A": "1"}, HealthCmd: "curl -f localhost:6333",
-	})
+	}
+	got := imageRunArgs(svc, true)
 	want := []string{
 		"run", "--rm", "--label", "com.mcpproxy.service=qdrant",
 		"--health-start-period", "10m", "--health-start-interval", "1s",
@@ -66,6 +67,44 @@ func TestImageRunArgs(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("imageRunArgs =\n%q\nwant\n%q", got, want)
+	}
+	// Docker before 25 refuses the whole run with --health-start-interval.
+	if got := imageRunArgs(svc, false); slices.Contains(got, "--health-start-interval") || !slices.Contains(got, "--health-start-period") {
+		t.Errorf("imageRunArgs without the start interval = %q", got)
+	}
+}
+
+func TestAPIAtLeast(t *testing.T) {
+	for v, want := range map[string]bool{"1.44": true, "1.51": true, "2.0": true, "1.43": false, "1.9": false, "": false, "1": false, "x.44": false} {
+		if got := apiAtLeast(v, 1, 44); got != want {
+			t.Errorf("apiAtLeast(%q, 1, 44) = %v, want %v", v, got, want)
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The test binary stands in for docker: `version` prints "<client> <server>".
+	for out, want := range map[string]bool{"1.44 1.51": true, "1.43 1.51": false, "1.51 1.43": false, "1.51": false} {
+		p := &process{docker: exe, env: append(os.Environ(), "SERVICES_TEST_HELPER=inspect", "SERVICES_TEST_INSPECT="+out)}
+		if got := startIntervalSupported(context.Background(), p); got != want {
+			t.Errorf("startIntervalSupported with docker version %q = %v, want %v", out, got, want)
+		}
+	}
+}
+
+// TestReadyAddr: the first tcp port, reached on loopback when published on a wildcard.
+func TestReadyAddr(t *testing.T) {
+	for ports, want := range map[string]string{
+		"":                    "",
+		"53/udp":              "",
+		"53/udp,8080:80":      "127.0.0.1:8080",
+		"0.0.0.0:6333:6333":   "127.0.0.1:6333",
+		"[::]:6333:6333,9000": "[::1]:6333",
+	} {
+		if got := readyAddr(config.ServiceConfig{Ports: strings.Split(ports, ",")}); got != want {
+			t.Errorf("readyAddr(%q) = %q, want %q", ports, got, want)
+		}
 	}
 }
 

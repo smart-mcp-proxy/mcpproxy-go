@@ -10,8 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-
-	"go.uber.org/zap"
+	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
@@ -34,24 +33,37 @@ type imageConfig struct {
 	Healthcheck  *struct{ Test []string }
 }
 
+// inspectTimeout bounds Read image: a registry that doesn't answer must not
+// leave the form waiting.
+const inspectTimeout = 30 * time.Second
+
 // InspectImage reads image's exposed ports and health check without pulling
-// it: from the local image when there is one, otherwise from its registry.
-func InspectImage(ctx context.Context, log *zap.Logger, image string) (*ImageInfo, error) {
+// it: from the local image when there is one, otherwise from its registry. It
+// runs docker with the environment services get, so a DOCKER_HOST or
+// DOCKER_CONTEXT in environment.custom_vars reaches the same daemon.
+func (s *Supervisor) InspectImage(ctx context.Context, image string) (*ImageInfo, error) {
 	if err := config.ValidateImageRef(image); err != nil {
 		return nil, err
 	}
-	docker, err := shellwrap.ResolveDockerPath(log)
+	docker, err := shellwrap.ResolveDockerPath(s.log)
 	if err != nil {
 		return nil, fmt.Errorf("docker not found: %w", err)
 	}
-	if out, err := exec.CommandContext(ctx, docker, "image", "inspect", "--format", "{{json .Config}}", image).Output(); err == nil {
+	env, err := s.environment(ctx, config.ServiceConfig{})
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, inspectTimeout)
+	defer cancel()
+	p := &process{docker: docker, env: env}
+	if out, err := dockerCmd(ctx, p, "image", "inspect", "--format", "{{json .Config}}", image).Output(); err == nil {
 		var c imageConfig
 		if err := json.Unmarshal(out, &c); err != nil {
 			return nil, fmt.Errorf("read image config: %w", err)
 		}
 		return c.info(true), nil
 	}
-	out, err := exec.CommandContext(ctx, docker, "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", image).Output()
+	out, err := dockerCmd(ctx, p, "buildx", "imagetools", "inspect", "--format", "{{json .Image}}", image).Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && len(ee.Stderr) > 0 {

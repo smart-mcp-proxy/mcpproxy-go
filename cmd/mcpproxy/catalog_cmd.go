@@ -508,7 +508,7 @@ func renderCatalogShow(formatter clioutput.OutputFormatter, result registries.Ca
 		}
 		for _, svc := range result.Services {
 			fmt.Printf("  service:     %s: %s\n", escapeCatalogText(svc.Name),
-				escapeCatalogText(strings.Join(append([]string{cmp.Or(svc.Command, "docker image "+svc.Image)}, svc.Args...), " ")))
+				escapeCatalogText(strings.Join(append([]string{cmp.Or(svc.Command, "image "+svc.Image)}, svc.Args...), " ")))
 		}
 		fmt.Printf("  added:       %v\n", result.Added)
 		return nil

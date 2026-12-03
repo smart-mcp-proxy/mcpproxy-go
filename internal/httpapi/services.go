@@ -186,7 +186,7 @@ func (s *Server) handleCreateService(w http.ResponseWriter, r *http.Request) {
 
 // handleUpdateService godoc
 // @Summary Replace a service
-// @Description Replaces the named service. Omitting args (or sending null) keeps the stored arguments; send [] to clear them. A change to how it starts (command, args, env, working_dir, ready_url) restarts it. A service cannot be renamed. Administrator-only.
+// @Description Replaces the named service. Omitting args (or sending null) keeps the stored arguments; send [] to clear them. A change to how it starts (command, args, env, working_dir, image, ports, volumes, health_cmd, ready_url) restarts it. A service cannot be renamed. Administrator-only.
 // @Tags services
 // @Accept json
 // @Produce json

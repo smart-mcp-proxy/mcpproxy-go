@@ -13422,8 +13422,8 @@ paths:
     put:
       description: Replaces the named service. Omitting args (or sending null) keeps
         the stored arguments; send [] to clear them. A change to how it starts (command,
-        args, env, working_dir, ready_url) restarts it. A service cannot be renamed.
-        Administrator-only.
+        args, env, working_dir, image, ports, volumes, health_cmd, ready_url) restarts
+        it. A service cannot be renamed. Administrator-only.
       parameters:
       - description: Service name
         in: path
