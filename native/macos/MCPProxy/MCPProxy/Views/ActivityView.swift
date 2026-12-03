@@ -219,7 +219,8 @@ struct ActivityView: View {
     private func showParent(requestId: String) async {
         filterParentId = nil
         await loadActivities()
-        if let parent = activities.first(where: { $0.requestId == requestId }) {
+        let isParent = { ActivityParentLookup.isParent($0, of: requestId) }
+        if let parent = activities.first(where: isParent) {
             selectedActivityID = parent.id
             return
         }
@@ -233,7 +234,7 @@ struct ActivityView: View {
             guard let data = try? await client.fetchRaw(path: "/api/v1/activity?request_id=\(encoded)&type=internal_tool_call&tool=code_execution&limit=\(pageSize)&offset=\(offset)"),
                   let page = (try? JSONDecoder().decode(APIResponse<ActivityListResponse>.self, from: data))?.data
             else { return }
-            if let parent = page.activities.first(where: { $0.requestId == requestId && $0.type == "internal_tool_call" && $0.toolName == "code_execution" }) {
+            if let parent = page.activities.first(where: isParent) {
                 activities.insert(parent, at: 0)
                 selectedActivityID = parent.id
                 return
@@ -1926,5 +1927,16 @@ struct ActivityDetailView: View {
         case "tool_description_changed": return .yellow
         default: return .gray
         }
+    }
+}
+
+/// Which row is a sub-call's parent run. `?request_id=` also matches a REST
+/// row whose X-Request-Id reused the id, and a REST preflight stores its
+/// caller's X-Request-Id as its own request_id, so the id alone is not enough:
+/// the parent is the code_execution row (an internal_tool_call) whose own
+/// request_id is the child's parent_id.
+enum ActivityParentLookup {
+    static func isParent(_ entry: ActivityEntry, of requestId: String) -> Bool {
+        entry.requestId == requestId && entry.type == "internal_tool_call" && entry.toolName == "code_execution"
     }
 }

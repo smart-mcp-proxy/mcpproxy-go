@@ -121,7 +121,7 @@ const RUN_COLLIDERS = Array.from({ length: 150 }, (_, i) => ({
   metadata: { internal_tool_name: 'code_execution' },
 }))
 
-const state = vi.hoisted(() => ({ withOrphan: false, withColliders: false }))
+const state = vi.hoisted(() => ({ withOrphan: false, withColliders: false, colliderLoaded: false }))
 
 vi.mock('@/services/api', () => {
   const ok = (data: unknown) => Promise.resolve({ success: true, data })
@@ -134,8 +134,10 @@ vi.mock('@/services/api', () => {
       }) => {
         const listed: Array<Record<string, unknown>> = [PARENT, CHILD_A, CHILD_B, UNRELATED]
         if (state.withOrphan) listed.push(ORPHAN_CHILD)
+        // The newer preflight sharing the parent's id is on the loaded page.
+        if (state.colliderLoaded) listed.unshift(OWN_ID_COLLIDER)
         // Newest first, as the server orders them: the colliders precede the parent.
-        const colliders = state.withColliders ? [OWN_ID_COLLIDER, ...RUN_COLLIDERS] : []
+        const colliders = state.withColliders ? [...(state.colliderLoaded ? [] : [OWN_ID_COLLIDER]), ...RUN_COLLIDERS] : []
         const stored = state.withOrphan ? [HEADER_COLLIDER, ...colliders, ...listed, OFFPAGE_PARENT] : listed
         let activities = listed
         if (params?.parent_id) {
@@ -201,6 +203,8 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     state.withOrphan = false
+    state.withColliders = false
+    state.colliderLoaded = false
   })
 
   it('badges sub-call rows and the code_execution parent row', async () => {
@@ -311,5 +315,24 @@ describe('Activity Log — code_execution parent/sub-call navigation', () => {
     expect(drawer.text()).not.toContain('preflight_probe')
     expect(drawer.text()).not.toContain('req-run-collider')
     state.withColliders = false
+  })
+
+  it('skips a loaded newer row whose own request_id is the parent id', async () => {
+    state.withOrphan = true
+    state.withColliders = true
+    state.colliderLoaded = true
+    const { wrapper } = await mountActivity()
+    expect(rows(wrapper).some(r => r.text().includes('preflight_probe'))).toBe(true)
+
+    const childRow = rows(wrapper).find(r => r.text().includes('get_issue'))!
+    await childRow.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="activity-view-parent"]').trigger('click')
+    await flushPromises()
+
+    const drawer = wrapper.find('.drawer-side')
+    expect(drawer.text()).toContain('code_execution')
+    expect(drawer.text()).toContain('req-offpage-parent')
+    expect(drawer.text()).not.toContain('preflight_probe')
   })
 })

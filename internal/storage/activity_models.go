@@ -442,6 +442,18 @@ func (o *ActivityIdentityOwner) Owns(r *ActivityRecord) bool {
 		r.EffectiveTokenName() == o.TokenName
 }
 
+// OwnsTransportRequestID is Owns without the legacy `_auth_*` argument
+// fallback: only the token fields the proxy recorded on the row count. Those
+// arguments are part of what a caller sent (a code_execution script can pass
+// them to a tool), so they cannot hand another caller's X-Request-Id to a
+// token; rows that carry transport_request_id always record the token fields.
+func (o *ActivityIdentityOwner) OwnsTransportRequestID(r *ActivityRecord) bool {
+	if o == nil || o.TokenPrefix == "" || r.TokenPrefix == "" {
+		return false
+	}
+	return r.TokenPrefix == o.TokenPrefix && r.TokenName == o.TokenName
+}
+
 // EffectiveProfile is the first-class profile, else the legacy metadata.profile
 // (Spec 057) that every record with a resolved profile has carried.
 func (a *ActivityRecord) EffectiveProfile() string {
@@ -524,7 +536,7 @@ func (f *ActivityFilter) matchesTransportRequestID(record *ActivityRecord) bool 
 	if record.TransportRequestID == "" || record.TransportRequestID != f.RequestID {
 		return false
 	}
-	return f.IdentityOwner == nil || f.IdentityOwner.Owns(record)
+	return f.IdentityOwner == nil || f.IdentityOwner.OwnsTransportRequestID(record)
 }
 
 // ActivityFilter represents query parameters for filtering activity records

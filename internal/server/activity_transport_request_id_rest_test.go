@@ -10,8 +10,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/limiter"
 )
@@ -93,15 +95,28 @@ func TestActivity_TransportRequestIDREST_LimiterRejection(t *testing.T) {
 	for _, r := range all {
 		assert.Equal(t, reqID, r.TransportRequestID)
 	}
+
+	// Once everything queued is persisted, the attempt is one row, by either
+	// id and with no status filter: no extra error row for the same attempt.
+	f.settle()
+	for _, q := range []string{"request_id=" + reqID, "request_id=" + rows[0].RequestID} {
+		got := f.restActivityByRequestID(key, q+"&type=tool_call")
+		require.Len(t, got, 1, q)
+		assert.Equal(t, storage.ActivityStatusRejected, got[0].Status, q)
+		assert.Equal(t, rows[0].ID, got[0].ID, q)
+	}
 }
 
 // A caller-sent X-Request-Id that contains the credential the same request
 // presents is replaced by ingress. The row is found by the response id, never
-// by the submitted value.
+// by the submitted value. The key is a plain one (no credential shape), sent
+// over TCP, so only the same-request check can catch it.
 func TestActivity_TransportRequestIDREST_CredentialReplaced(t *testing.T) {
 	f := newProfilesV3RESTFixture(t, nil)
-	key := f.mint("ci-bot", "work-readonly")
+	key := restV3AdminKey
 	sent := "trace-" + key
+	require.True(t, reqcontext.IsValidRequestID(sent), "the submitted id is otherwise a valid request id")
+	require.False(t, audit.LooksLikeCredential(sent), "and has no credential shape")
 
 	rec := f.callTool(key, "call_tool_read", map[string]interface{}{"name": "github:list_issues", "args_json": "{}"}, sent)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -183,6 +198,12 @@ func TestActivity_TransportRequestIDREST_CodeExecutionSubCalls(t *testing.T) {
 	}
 	assert.Equal(t, []string{dispatched.RequestID}, got, "parent_id returns only the dispatched (linked) child")
 	assert.Empty(t, shed.ParentID, "the shed sub-call is not linked to the run")
+
+	// The run's own row has no server, so only an administrator lists it.
+	runs := f.waitRESTActivity(restV3AdminKey, "request_id="+reqID+"&type=internal_tool_call&tool=code_execution", 1)
+	require.Len(t, runs, 1)
+	assert.Equal(t, dispatched.ParentID, runs[0].RequestID, "the run's request_id is the child's parent_id")
+	assert.Equal(t, reqID, runs[0].TransportRequestID)
 }
 
 func assertSubCallOutcomes(t *testing.T, rec *httptest.ResponseRecorder) {

@@ -257,3 +257,60 @@ func TestRequestIDMiddleware_BudgetCoversFieldsAndAuthorization(t *testing.T) {
 		}
 	}
 }
+
+// A bearer token after a tab is presented like one after a space: an id
+// carrying it is replaced.
+func TestRequestIDMiddleware_TabSeparatedAuthorization(t *testing.T) {
+	token := "opaque-" + strings.Repeat("t0k3n", 6)
+	var seen string
+	h := requestIDMiddleware(nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		seen = reqcontext.GetRequestID(r.Context())
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req.Header.Set("Authorization", "Bearer\t"+token)
+	req.Header.Set(reqcontext.RequestIDHeader, "trace-"+token)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if strings.Contains(seen, token) {
+		t.Errorf("id %q kept the tab-separated bearer token", seen)
+	}
+}
+
+// The budget is one total over the raw query and every Authorization,
+// X-API-Key and Cookie field (its untrimmed bytes plus presentedFieldCost): an
+// ordinary id survives at exactly the limit, and one more byte anywhere, here
+// a second space after the Bearer scheme, replaces it.
+func TestRequestIDMiddleware_CombinedBudgetAtTheLimit(t *testing.T) {
+	const apiKey = "short-key"
+	build := func(authSep string) *http.Request {
+		auth := "Bearer" + authSep + "tok"
+		cookie := "a=b"
+		// Sized so the single-space request totals exactly the limit.
+		fixed := len(apiKey) + len("Bearer tok") + len(cookie) + 3*presentedFieldCost
+		query := "q=" + strings.Repeat("x", maxPresentedInputBytes-fixed-len("q="))
+		req := httptest.NewRequest(http.MethodGet, "/healthz?"+query, nil)
+		req.Header.Set("X-API-Key", apiKey)
+		req.Header.Set("Authorization", auth)
+		req.Header.Set("Cookie", cookie)
+		req.Header.Set(reqcontext.RequestIDHeader, "my-run-42")
+		return req
+	}
+	run := func(req *http.Request) string {
+		var seen string
+		h := requestIDMiddleware(nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			seen = reqcontext.GetRequestID(r.Context())
+		}))
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		return seen
+	}
+	atLimit := build(" ")
+	total := len(atLimit.URL.RawQuery) + len(apiKey) + len("Bearer tok") + len("a=b") + 3*presentedFieldCost
+	if total != maxPresentedInputBytes {
+		t.Fatalf("fixture total = %d, want %d", total, maxPresentedInputBytes)
+	}
+	if got := run(atLimit); got != "my-run-42" {
+		t.Errorf("at the limit: id = %q, want it kept", got)
+	}
+	if got := run(build("  ")); got == "my-run-42" {
+		t.Errorf("one byte over (an extra space after the scheme): id kept, want a fresh id")
+	}
+}

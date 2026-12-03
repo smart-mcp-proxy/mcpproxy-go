@@ -176,12 +176,14 @@ directly) as a first-class `tool_call` record with its own `request_id` and a `p
 equal to the parent `code_execution` record's `request_id` (a sub-call refused
 at admission, by a queue shed or a per-token rate limit, is recorded without
 `parent_id`; `source` is
-`internal`; a sub-call a policy recheck refuses to send, or to retry after a
-first attempt reached the upstream (the connection changed, or a review was not
-recorded), is recorded with status `blocked` (a write the proxy declines to
-retry after restoring an expired upstream session is an `error` row, and one
-whose upstream response output sanitisation blocks is a linked `error` row next
-to a separate `blocked` policy decision); when
+`internal`; a sub-call the proxy refuses to send (an authorization or
+profile denial, or a policy recheck), or to retry after a first attempt reached
+the upstream (the connection changed, including a tool whose identity changed
+when an expired upstream session was restored, or a review was not recorded),
+is recorded with status `blocked` (a retry declined because the tool is not
+read-only, after an expired upstream session was restored, is an `error` row,
+and a call whose upstream response output sanitisation blocks is a linked
+`error` row next to a separate `blocked` policy decision); when
 the refusal comes from the caller's profile it also carries `block_reason`:
 `profile_tier`, `profile_rule` or `profile_unannotated`; a sub-call to a
 server outside the caller's profile carries `profile_server_scope`. The
@@ -195,7 +197,8 @@ child's `parent_id` still lists its stored siblings when the parent row was lost
 `request_id=` also matches a REST row whose `X-Request-Id` reused that id, so
 the Web UI drawer and the macOS Activity window take only an `internal_tool_call`
 row with tool `code_execution` whose own `request_id` is that id, and page past
-other matches) — the Web UI drawer, the
+other matches, up to 2,000 of them; past that, list it with
+`mcpproxy activity list --request-id <id> --type internal_tool_call`) — the Web UI drawer, the
 macOS Activity window, and `mcpproxy activity list --parent-id` all expose the
 same navigation (see the "Drill into a code_execution" workflow in the CLI
 activity commands reference).
@@ -316,7 +319,7 @@ See [Intent Declaration](/features/intent-declaration) for details on the intent
 
 ### Request ID Correlation
 
-Most activity records written for a request carry a `request_id`; system events such as `system_start` have none, and some request-caused rows store no id at all (a `tool_quarantine_change` written by a REST tool approval, for one), so no id lookup finds them. For a tool call dispatched through `call_tool_*` (MCP or REST) it is the id of that attempt, minted by MCPProxy: every row the attempt wrote (the `tool_call`, a blocking `policy_decision`, the `call_tool_*` row) carries it. Tool-call rows written for a REST request (from this release on; older rows are not backfilled) also carry that request's `X-Request-Id` as `transport_request_id`; a caller-sent `X-Request-Id` that contains a credential the same request presents (any non-empty `Authorization` token, `X-API-Key` or `?apikey=` value, whatever its length, or a cookie value of 16 bytes or more), contains the admin API key on a socket connection (TCP has no separate admin-key check: there the key counts only when the request presents it), or is credential-shaped (the shapes the audit log masks) is replaced by a fresh UUID when the request arrives, as is one sent with more than 32 such values or with a query string and `Cookie` headers that together exceed 16 KiB (the [REST reference](/api/rest-api) has the full rule), so always look up the `X-Request-Id` the **response** returned; some other REST-written rows (a preflight, a configuration change) use the `X-Request-Id` as their `request_id` directly. The `request_id` filter matches either field, so the `X-Request-Id` of a REST response finds the rows that request wrote and the reader may see (a request refused before anything was recorded, such as a malformed body, wrote none; `call_tool_*` rows are listed only with `include_call_tool=true`). On `/mcp` an `X-Request-Id` the client sends is not recorded as `transport_request_id`, so it plays no part in activity lookups; use the row's `request_id` for MCP calls. A non-administrator caller sees and matches `transport_request_id` only on rows its own token wrote, and the filter never widens the rows it may see (a refused call on a server outside its reach can leave a row it cannot list). A caller that sends its own `X-Request-Id` and reuses a value can match rows from more than one request. This is useful for:
+Most activity records written for a request carry a `request_id`; system events such as `system_start` have none, and some request-caused rows store no id at all (a `tool_quarantine_change` written by a REST tool approval, for one), so no id lookup finds them. For a tool call dispatched through `call_tool_*` (MCP or REST) it is the id of that attempt, minted by MCPProxy: every row the attempt wrote (the `tool_call`, a blocking `policy_decision`, the `call_tool_*` row) carries it. Tool-call rows written for a REST request (from this release on; older rows are not backfilled) also carry that request's `X-Request-Id` as `transport_request_id`; a caller-sent `X-Request-Id` that contains a credential the same request presents (any non-empty `Authorization` token, `X-API-Key` or `?apikey=` value, whatever its length, or a cookie value of 16 bytes or more), contains the admin API key on a socket connection (TCP has no separate admin-key check: there the key counts only when the request presents it), or is credential-shaped (the shapes the audit log masks) is replaced by a fresh UUID when the request arrives, as is one sent with more than 32 such values or whose raw query string plus every `Authorization`, `X-API-Key` and `Cookie` header field (each counted at its length plus 64 bytes) exceed 16 KiB (the [REST reference](/api/rest-api) has the full rule), so always look up the `X-Request-Id` the **response** returned; some other REST-written rows (a preflight, a configuration change) use the `X-Request-Id` as their `request_id` directly. The `request_id` filter matches either field, so the `X-Request-Id` of a REST response finds the rows that request wrote and the reader may see (a request refused before anything was recorded, such as a malformed body, wrote none; `call_tool_*` rows are listed only with `include_call_tool=true`). On `/mcp` an `X-Request-Id` the client sends is not recorded as `transport_request_id`, so it plays no part in activity lookups; use the row's `request_id` for MCP calls. A non-administrator caller sees and matches `transport_request_id` only on rows its own token wrote, and the filter never widens the rows it may see (a refused call on a server outside its reach can leave a row it cannot list). A caller that sends its own `X-Request-Id` and reuses a value can match rows from more than one request. This is useful for:
 
 - **Error debugging**: When an API error occurs, the error response includes the `request_id`. Use it to find related activity:
 

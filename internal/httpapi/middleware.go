@@ -240,9 +240,11 @@ func carriesRequestCredential(id string, r *http.Request) bool {
 		return true
 	}
 	for _, auth := range r.Header.Values("Authorization") {
+		// The scheme ends at the first space or tab (RFC 9110 allows
+		// either): a token after a tab is still the one the id must not carry.
 		token := auth
-		if _, t, ok := strings.Cut(auth, " "); ok {
-			token = strings.TrimSpace(t)
+		if i := strings.IndexAny(auth, " \t"); i >= 0 {
+			token = strings.Trim(auth[i+1:], " \t")
 		}
 		if !add(token, 1) {
 			return true

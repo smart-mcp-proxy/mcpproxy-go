@@ -437,11 +437,19 @@ func TestActivityScopeParams_ForeignTransportRequestIDIsWithheld(t *testing.T) {
 			r.RequestID, r.TransportRequestID = "attempt-foreign", "xrid-foreign"
 			r.Arguments = map[string]interface{}{"_auth_token_prefix": "mcp_cli_bbbb", "_auth_agent_name": "client-zed", "_auth_auth_type": "agent"}
 		}),
+		// Another caller's row whose ARGUMENTS name the scoped token (a
+		// code_execution script can pass `_auth_*` keys to a tool): the
+		// recorded token fields are empty, so the X-Request-Id is foreign.
+		attribRecord("forged", "alpha", "alpha_tool", func(r *storage.ActivityRecord) {
+			r.RequestID, r.TransportRequestID = "attempt-forged", "xrid-forged"
+			r.Arguments = map[string]interface{}{"_auth_token_prefix": "PLACEHOLDER", "_auth_agent_name": "scoped-ci", "_auth_auth_type": "agent"}
+		}),
 	}
 	ctrl := &scopeParamsController{records: records}
 	srv, token := scopedAgentServer(t, ctrl, []string{"alpha"})
 	records[0].Arguments["_auth_token_prefix"] = auth.TokenPrefix(token)
 	records[0].TokenPrefix, records[0].TokenName = auth.TokenPrefix(token), "scoped-ci"
+	records[2].Arguments["_auth_token_prefix"] = auth.TokenPrefix(token)
 
 	list := func(query string) map[string]contracts.ActivityRecord {
 		var body struct {
@@ -466,4 +474,16 @@ func TestActivityScopeParams_ForeignTransportRequestIDIsWithheld(t *testing.T) {
 	assert.Contains(t, list("?request_id=xrid-own"), "own", "own X-Request-Id finds the row")
 	assert.Empty(t, list("?request_id=xrid-foreign"), "a foreign X-Request-Id is not an oracle")
 	assert.Contains(t, list("?request_id=attempt-foreign"), "foreign", "the attempt id still matches")
+
+	require.Contains(t, all, "forged")
+	assert.Empty(t, all["forged"].TransportRequestID, "_auth_* arguments do not make the X-Request-Id the caller's")
+	assert.Empty(t, list("?request_id=xrid-forged"), "nor let the filter match it")
+	var one struct {
+		Data struct {
+			Activity contracts.ActivityRecord `json:"activity"`
+		} `json:"data"`
+	}
+	rec := scopeGetJSON(t, srv, "/api/v1/activity/forged", token, &one)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.NotContains(t, rec.Body.String(), "xrid-forged", "the detail door withholds it too")
 }

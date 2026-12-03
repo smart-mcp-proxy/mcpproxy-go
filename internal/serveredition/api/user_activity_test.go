@@ -295,3 +295,27 @@ func TestUserActivity_ProjectorCopyOmitsTransportRequestID(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), "agent-token-private-label")
 	assert.Contains(t, w.Body.String(), "attempt-1")
 }
+
+// A provider that returns a nil entry (an embedder's own storage) is served as
+// before: the entry stays null instead of the copy panicking.
+func TestUserActivity_RawFallbackKeepsNilEntry(t *testing.T) {
+	records := []*storage.ActivityRecord{nil, {
+		ID:                 "rec1",
+		Type:               storage.ActivityTypeToolCall,
+		Status:             "success",
+		Timestamp:          time.Now().UTC(),
+		UserID:             testUserID,
+		RequestID:          "attempt-1",
+		TransportRequestID: "agent-token-private-label",
+	}}
+	handlers, _ := activityTestSetup(t, records, nil)
+	router := activityTestRouter(handlers, defaultAuthContext())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/user/activity", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "[null,")
+	assert.Contains(t, w.Body.String(), "attempt-1")
+	assert.NotContains(t, w.Body.String(), "agent-token-private-label")
+}

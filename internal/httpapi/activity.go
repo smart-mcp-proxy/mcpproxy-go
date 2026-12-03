@@ -528,6 +528,9 @@ func redactForeignIdentity(ctx context.Context, stored *storage.ActivityRecord, 
 		return
 	}
 	record.Arguments = security.StripInternalArgs(record.Arguments)
+	if !callerSeesTransportRequestID(ctx, stored) {
+		record.TransportRequestID = ""
+	}
 	if callerOwnsActivity(ctx, stored) {
 		return
 	}
@@ -808,7 +811,13 @@ func (s *Server) handleExportActivity(w http.ResponseWriter, r *http.Request) {
 	for activity := range activityCh {
 		var line string
 		if format == "csv" {
-			line = activityToCSVRow(activity, auth.IsScopedCaller(r.Context()) && !callerOwnsActivity(r.Context(), activity))
+			row := activity
+			if row.TransportRequestID != "" && !callerSeesTransportRequestID(r.Context(), row) {
+				c := *row
+				c.TransportRequestID = ""
+				row = &c
+			}
+			line = activityToCSVRow(row, auth.IsScopedCaller(r.Context()) && !callerOwnsActivity(r.Context(), activity))
 		} else {
 			// JSON Lines format - one JSON object per line
 			contractActivity := storageToContractActivityForExport(activity, includeBodies)

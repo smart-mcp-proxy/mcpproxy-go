@@ -319,8 +319,9 @@ already reaches the activity log and `authz` lines. A REST `X-Request-Id` that
 contains a credential the same request presents (any non-empty `Authorization`
 token, `X-API-Key` or `?apikey=` value whatever its length, or a cookie value of 16
 bytes or more; more than 32 such
-values, or a query string and `Cookie` headers that together exceed 16 KiB, always
-get a fresh id), contains the proxy's own admin API key on a socket connection
+values, or a raw query string plus every `Authorization`, `X-API-Key` and
+`Cookie` header field (each counted at its length plus 64 bytes) over 16 KiB,
+always get a fresh id), contains the proxy's own admin API key on a socket connection
 (TCP has no separate admin-key check; see the [REST reference](/api/rest-api) for the full rule) or matches one of the masked shapes is
 replaced by a fresh UUID when the request arrives, before any log or activity row
 sees it; records written before this release may still hold such a value. Per-field mask hits are counted and surfaced by `mcpproxy doctor`.

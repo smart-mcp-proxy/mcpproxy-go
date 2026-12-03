@@ -214,11 +214,15 @@ func (h *UserActivityHandlers) getUserActivity(w http.ResponseWriter, r *http.Re
 		// transport_request_id is a label of the credential that sent the
 		// row's X-Request-Id, which this door cannot identify: served on
 		// copies with the field blanked, as the projector does.
-		raw := make([]storage.ActivityRecord, 0, len(records))
+		raw := make([]*storage.ActivityRecord, 0, len(records))
 		for _, record := range records {
+			if record == nil {
+				raw = append(raw, nil)
+				continue
+			}
 			c := *record
 			c.TransportRequestID = ""
-			raw = append(raw, c)
+			raw = append(raw, &c)
 		}
 		items = raw
 	}

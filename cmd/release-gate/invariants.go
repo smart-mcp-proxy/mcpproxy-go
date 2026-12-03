@@ -122,7 +122,9 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				// Its request_id must stay the attempt id the dispatch
 				// minted, the one the unfiltered list shows: a row with the
 				// header in both fields, or none, lost it.
-				if hit := findByNonce(byHeader, call.Nonce); hit == nil || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || hit.RequestID != rec.RequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
+				// It must also be the very record found by nonce, not another
+				// row that happens to repeat its fields.
+				if hit := findByRecordID(byHeader, rec.ID); hit == nil || !activityMatchesNonce(hit, call.Nonce) || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || hit.RequestID != rec.RequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST X-Request-Id %s: no activity record", call.HeaderRequestID))
 					continue
 				}
@@ -132,8 +134,14 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				return nil, err
 			}
 			// The answer must hold the very record found by nonce, not only a
-			// companion row (e.g. a policy_decision) sharing its request_id.
-			if !anyCarriesAttemptID(byID, rec.RequestID) || !allCarryRequestID(byID, rec.RequestID) || !containsRecordID(byID, rec.ID) {
+			// companion row (e.g. a policy_decision) sharing its request_id,
+			// and that record must read the same there: its attempt id, and
+			// the transport id its door records (none on /mcp).
+			wantTransport := ""
+			if call.Via == "rest" {
+				wantTransport = call.HeaderRequestID
+			}
+			if got := findByRecordID(byID, rec.ID); got == nil || got.RequestID != rec.RequestID || got.TransportRequestID != wantTransport || !allCarryRequestID(byID, rec.RequestID) {
 				res.Unresolvable = append(res.Unresolvable, rec.RequestID)
 				continue
 			}
@@ -195,26 +203,14 @@ func carriesRequestID(rec *activityRecord, id string) bool {
 	return id != "" && (rec.RequestID == id || rec.TransportRequestID == id)
 }
 
-// anyCarriesAttemptID reports whether the ?request_id= answer holds a row
-// whose own request_id is id, so a filter that answers every query with the
-// same page does not pass.
-func anyCarriesAttemptID(recs []activityRecord, id string) bool {
-	for i := range recs {
-		if recs[i].RequestID == id {
-			return true
-		}
-	}
-	return false
-}
-
-// containsRecordID reports whether recs holds the activity record with id.
-func containsRecordID(recs []activityRecord, id string) bool {
+// findByRecordID returns the activity record with id from recs, or nil.
+func findByRecordID(recs []activityRecord, id string) *activityRecord {
 	for i := range recs {
 		if recs[i].ID == id {
-			return true
+			return &recs[i]
 		}
 	}
-	return false
+	return nil
 }
 
 // allCarryRequestID reports whether every row ?request_id=<id> returned holds

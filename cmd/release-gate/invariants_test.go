@@ -866,3 +866,54 @@ func TestCheckActivityRequestIDs_AttemptLookupReturnsOnlyCompanion_Fails(t *test
 		t.Fatal("expected failure when the attempt-id lookup omits the nonce-bearing row")
 	}
 }
+
+// An MCP row read clean in the recent list but carrying a transport id in the
+// attempt-id answer fails: the record must read the same through both doors.
+func TestCheckActivityRequestIDs_MCPAttemptLookupCarriesTransportID_Fails(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-M"}}
+		switch r.URL.Query().Get("request_id") {
+		case "":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		case "core-id-1":
+			call.TransportRequestID = "hdr-mcp"
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		default:
+			writeEnvelope(w, activityListResponse{})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := newClient(srv.URL, "test-key")
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-M", HeaderRequestID: "hdr-mcp"}}
+	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+		t.Fatal("expected failure when the attempt-id lookup shows a transport id on an MCP row")
+	}
+}
+
+// The REST header lookup must return the record found by nonce, not another
+// record repeating its nonce and correlation fields.
+func TestCheckActivityRequestIDs_RESTHeaderLookupReturnsOtherRecord_Fails(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		call := activityRecord{ID: "1", Type: "tool_call", RequestID: "core-id-1", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+		twin := call
+		twin.ID = "2"
+		switch r.URL.Query().Get("request_id") {
+		case "", "core-id-1":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		case "rest-rid-1":
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{twin}, Total: 1})
+		default:
+			writeEnvelope(w, activityListResponse{})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := newClient(srv.URL, "test-key")
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	if _, err := checkActivityRequestIDs(context.Background(), c, calls, 0); err == nil {
+		t.Fatal("expected failure when the header lookup returns a different record")
+	}
+}

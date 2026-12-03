@@ -51,10 +51,10 @@ MCPPROXY_TRAY_ENDPOINT="" mcpproxy code exec --code="..." --input='{...}'
 
 ### `mcpproxy call tool-read` / `tool-write` / `tool-destructive`
 
-Call upstream tools (the legacy `mcpproxy call tool` has been removed):
+Call upstream tools (the legacy `mcpproxy call tool` has been removed). These need client mode: in standalone mode no upstream server is connected, so a call cannot be dispatched.
 
 ```bash
-# Client mode if daemon running
+# Requires a running daemon
 mcpproxy call tool-read --tool-name=github:get_user --json_args='{"username":"octocat"}'
 ```
 
