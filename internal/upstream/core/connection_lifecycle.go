@@ -436,7 +436,9 @@ func (c *Client) disconnect(keepSignInChild bool, onlyChild launcher.Handle) err
 		c.mu.Unlock()
 		return errNotCurrentChild
 	}
-	c.teardownGen++
+	if !keepSignInChild {
+		c.teardownGen++ // a reconnect's disconnect must not abandon a relaunch
+	}
 	wasConnected := c.connected
 	mcpClient := c.client
 	isDocker := c.isDockerCommand

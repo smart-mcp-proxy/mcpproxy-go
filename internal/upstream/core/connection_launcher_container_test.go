@@ -66,12 +66,17 @@ func freeAddr(t *testing.T) string {
 // in for the container's published port: the port check before the launch
 // sees it free. Receive the listener on the test goroutine.
 func listenOnceRunStarts(fd *fakeDocker, addr string) <-chan net.Listener {
+	return listenOnceRunsStart(fd, addr, 1)
+}
+
+// listenOnceRunsStart is listenOnceRunStarts for the n-th `docker run`.
+func listenOnceRunsStart(fd *fakeDocker, addr string, n int) <-chan net.Listener {
 	ch := make(chan net.Listener, 1)
 	go func() {
 		defer close(ch)
 		for i := 0; i < 1000; i++ {
 			raw, _ := os.ReadFile(fd.logPath)
-			if strings.Contains(string(raw), "run ") {
+			if strings.Count("\n"+string(raw), "\nrun ") >= n {
 				if ln, err := net.Listen("tcp", addr); err == nil {
 					ch <- ln
 				}

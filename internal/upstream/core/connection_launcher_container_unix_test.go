@@ -4,6 +4,7 @@ package core
 
 import (
 	"context"
+	"net"
 	"os"
 	"strings"
 	"syscall"
@@ -30,11 +31,12 @@ func (fd *fakeDocker) blockInspect(t *testing.T) (blocked <-chan struct{}, relea
 	return ch, func() { _ = os.WriteFile(releasePath, []byte("go\n"), 0o600) }
 }
 
-// The sign-in start finds its kept child dead and removes the child's
-// container with c.mu released. A disconnect in that window has nothing to
-// stop, so the start must not launch the command again afterwards: the user
-// disconnected the server.
-func TestStartLauncherForSignIn_DisconnectDuringCleanupCancelsRelaunch(t *testing.T) {
+// signInStartDuringCleanup leaves c with a kept sign-in child that died, its
+// port free, and runs StartLauncherForSignIn. While the start checks the
+// dead child's container (with c.mu released), it calls during, then lets the
+// start go on, and returns the start's result.
+func signInStartDuringCleanup(t *testing.T, during func(c *Client, fd *fakeDocker, addr string)) (*Client, *fakeDocker, error) {
+	t.Helper()
 	fd := installFakeDocker(t, nil)
 	fd.runWritesCID(t, launchedCID)
 	addr := freeAddr(t)
@@ -63,7 +65,7 @@ func TestStartLauncherForSignIn_DisconnectDuringCleanupCancelsRelaunch(t *testin
 	case <-time.After(30 * time.Second):
 		t.Fatal("the sign-in start never checked the dead child's container")
 	}
-	require.NoError(t, c.Disconnect())
+	during(c, fd, addr)
 	release()
 
 	select {
@@ -71,16 +73,48 @@ func TestStartLauncherForSignIn_DisconnectDuringCleanupCancelsRelaunch(t *testin
 	case <-time.After(30 * time.Second):
 		t.Fatal("the sign-in start did not return")
 	}
-	require.ErrorIs(t, err, errLaunchAbandoned)
+	assert.Equal(t, removedLaunchedContainer, fd.mutationsOf(t, launchedCID), "the dead child's container is removed")
+	return c, fd, err
+}
+
+func runCount(t *testing.T, fd *fakeDocker) int {
+	t.Helper()
 	runs := 0
 	for _, line := range fd.invocations(t) {
 		if strings.HasPrefix(line, "run ") {
 			runs++
 		}
 	}
-	assert.Equal(t, 1, runs, "the command must not run again after the disconnect")
-	assert.Equal(t, removedLaunchedContainer, fd.mutationsOf(t, launchedCID), "the dead child's container is still removed")
+	return runs
+}
+
+// A disconnect in that window has nothing to stop, so the start must not
+// launch the command again afterwards: the user disconnected the server.
+func TestStartLauncherForSignIn_DisconnectDuringCleanupCancelsRelaunch(t *testing.T) {
+	c, fd, err := signInStartDuringCleanup(t, func(c *Client, _ *fakeDocker, _ string) { require.NoError(t, c.Disconnect()) })
+	require.ErrorIs(t, err, errLaunchAbandoned)
+	assert.Equal(t, 1, runCount(t, fd), "the command must not run again after the disconnect")
 	c.mu.RLock()
 	assert.Nil(t, c.launcherHandle)
 	c.mu.RUnlock()
+}
+
+// A reconnect's disconnect (the 60 s connect sweep, a retry) in that window
+// is followed by a connect anyway: the sign-in start still relaunches.
+func TestStartLauncherForSignIn_DisconnectForReconnectDuringCleanupRelaunches(t *testing.T) {
+	var lnCh <-chan net.Listener
+	c, fd, err := signInStartDuringCleanup(t, func(c *Client, fd *fakeDocker, addr string) {
+		require.NoError(t, c.DisconnectForReconnect())
+		lnCh = listenOnceRunsStart(fd, addr, 2)
+	})
+	if ln := <-lnCh; ln != nil {
+		t.Cleanup(func() { _ = ln.Close() })
+	}
+	require.NoError(t, err)
+	assert.Equal(t, 2, runCount(t, fd))
+	c.mu.RLock()
+	assert.NotNil(t, c.launcherHandle)
+	assert.True(t, c.launcherKeptForSignIn)
+	c.mu.RUnlock()
+	t.Cleanup(func() { _ = c.Disconnect() })
 }
