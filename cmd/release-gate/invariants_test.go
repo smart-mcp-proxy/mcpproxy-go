@@ -2478,6 +2478,84 @@ func TestCheckActivityRequestIDs_ProbeDuplicateOnMalformedPage_Fails(t *testing.
 	}
 }
 
+// The first REST probe's page shows a duplicate attempt id but carries no
+// usable total; polling later sees only the call's row. The rows that came
+// with the bad total are still checked, so the duplicate fails the invariant.
+func TestCheckActivityRequestIDs_ProbeDuplicateWithoutTotal_Fails(t *testing.T) {
+	call := activityRecord{ID: "call-R", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	dup := activityRecord{ID: "dup", Type: "tool_call", RequestID: "core-id-R", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-old"}}
+	for name, payload := range map[string]map[string]any{
+		"missing total":  {"activities": []any{call, dup}},
+		"string total":   {"activities": []any{call, dup}, "total": "2"},
+		"negative total": {"activities": []any{call, dup}, "total": -1},
+	} {
+		var mu sync.Mutex
+		probed := false
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("request_id") == "rest-rid-1" {
+				mu.Lock()
+				first := !probed
+				probed = true
+				mu.Unlock()
+				if first {
+					writeEnvelope(w, payload)
+					return
+				}
+			}
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{call}, Total: 1})
+		})
+		srv := httptest.NewServer(mux)
+		calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+		_, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 5*time.Second)
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), "returned tool_call rows call-R and dup") {
+			t.Fatalf("%s: err=%v want the duplicate on the page without a total to fail the invariant", name, err)
+		}
+	}
+}
+
+// Only the ordinary list shows the duplicate: the call's newest row plus two
+// older rows of the same nonce sharing another attempt id. Every filtered
+// lookup returns the newest row alone; the listed retries still fail it.
+func TestCheckActivityRequestIDs_ListedOlderRetriesShareAttemptID_Fails(t *testing.T) {
+	newest := activityRecord{ID: "r3", Type: "tool_call", RequestID: "core-id-3", TransportRequestID: "rest-rid-1", Arguments: map[string]any{"text": "nonce-R"}}
+	older1 := activityRecord{ID: "r2", Type: "tool_call", RequestID: "core-id-old", TransportRequestID: "rest-rid-0", Arguments: map[string]any{"text": "nonce-R"}}
+	older2 := activityRecord{ID: "r1", Type: "tool_call", RequestID: "core-id-old", TransportRequestID: "rest-rid-9", Arguments: map[string]any{"text": "nonce-R"}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("request_id") == "" {
+			writeEnvelope(w, activityListResponse{Activities: []activityRecord{newest, older1, older2}, Total: 3})
+			return
+		}
+		writeEnvelope(w, activityListResponse{Activities: []activityRecord{newest}, Total: 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	calls := []issuedCall{{Cell: "stdio", Via: "rest", Nonce: "nonce-R", HeaderRequestID: "rest-rid-1"}}
+	res, err := checkActivityRequestIDs(context.Background(), newClient(srv.URL, "test-key"), calls, 0)
+	if err == nil || res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "listed tool_call rows r2 and r1 share request_id core-id-old") {
+		t.Fatalf("res=%+v err=%v want the listed retries' shared id to fail the check", res, err)
+	}
+}
+
+// A lone null element is rejected by the payload check itself, not only by
+// the pager finding no progress.
+func TestCheckActivityRequestIDs_NullElementDiagnostic(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		writeEnvelope(w, map[string]any{"activities": []any{nil}, "total": 1})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	q := url.Values{}
+	q.Set("request_id", "hdr-mcp")
+	recs, total, err := newClient(srv.URL, "test-key").activitiesStrict(context.Background(), q)
+	if err == nil || !strings.Contains(err.Error(), "activities holds a null element") || len(recs) != 0 || total != 1 {
+		t.Fatalf("recs=%+v total=%d err=%v want the null-element diagnostic and no rows", recs, total, err)
+	}
+}
+
 // Polling's header lookup returns three rows of one REST call: the newest
 // (listed) one and two older retries sharing an attempt id of their own. The
 // shared id fails the check although the newest row resolves.

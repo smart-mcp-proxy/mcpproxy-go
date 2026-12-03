@@ -382,7 +382,8 @@ companion row sharing the id, and that record must read the same there: a
 `tool_call` with the nonce, its attempt id, and an empty `transport_request_id`
 for MCP). A REST call's
 `X-Request-Id` lookup must likewise return that same record. Each attempt id
-names one call: two calls whose rows share one, or another `tool_call` row
+names one call: two calls whose rows share one, two listed `tool_call` rows of
+one call (its retries) that share one, or another `tool_call` row
 with the same `request_id` (in the listed rows or a lookup; a row that only
 matches through `transport_request_id`, such as a later REST call that reused
 the attempt id as its `X-Request-Id`, does not count), fail the check. A lookup
@@ -397,7 +398,9 @@ probe also fails the check outright when it returns two distinct `tool_call`
 rows with one `request_id`, even if a later lookup no longer shows them, and a
 polling pass that sees a shared attempt id (in any lookup, an incomplete one
 included) fails the check at the end of that pass. A list element that is
-`null` makes a lookup incomplete. Because MCP calls
+`null` makes a lookup incomplete. The rows of an incomplete answer (a bad
+element, or a missing or invalid total) are still checked for shared attempt
+ids. Because MCP calls
 are never found by their header, a passing run with any MCP call reports
 correlation mode `recorded-id` and says so in `details.limitation` (how many
 header lookups matched) rather than hiding it. A failing run may leave both

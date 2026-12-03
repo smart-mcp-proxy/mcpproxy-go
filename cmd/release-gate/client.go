@@ -212,23 +212,32 @@ func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]acti
 	if err := c.getJSON(ctx, path, &data); err != nil {
 		return nil, 0, err
 	}
-	var resp struct {
-		Activities json.RawMessage `json:"activities"`
-		Total      *int            `json:"total"`
+	// The fields are taken apart one by one, so a bad total does not hide
+	// the rows that came with it.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		fields = nil
 	}
-	if err := json.Unmarshal(data, &resp); err != nil || resp.Total == nil || *resp.Total < 0 || len(resp.Activities) == 0 {
-		return nil, 0, fmt.Errorf("%w: ?request_id=%s answered without an activity list and a total", errLookupIncomplete, query.Get("request_id"))
+	activities, hasActivities := fields["activities"]
+	var total int
+	var bad error
+	if raw, ok := fields["total"]; !ok || json.Unmarshal(raw, &total) != nil || total < 0 || !hasActivities {
+		total = 0
+		bad = fmt.Errorf("%w: ?request_id=%s answered without an activity list and a total", errLookupIncomplete, query.Get("request_id"))
+	}
+	if !hasActivities {
+		return nil, 0, bad
 	}
 	// Each element must be a record: a null element would decode to a zero
 	// record that reads as an unrelated row.
 	var elems []json.RawMessage
-	if err := json.Unmarshal(resp.Activities, &elems); err != nil {
+	if err := json.Unmarshal(activities, &elems); err != nil {
 		return nil, 0, fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
 	}
-	// A malformed element makes the answer incomplete; the decodable rows
-	// are still returned with that error, so the caller can check them.
+	// A malformed element or total makes the answer incomplete; the
+	// decodable rows are still returned with that error, so the caller can
+	// check them.
 	recs := make([]activityRecord, 0, len(elems))
-	var bad error
 	for _, e := range elems {
 		if string(bytes.TrimSpace(e)) == "null" {
 			if bad == nil {
@@ -245,7 +254,7 @@ func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]acti
 		}
 		recs = append(recs, r)
 	}
-	return recs, *resp.Total, bad
+	return recs, total, bad
 }
 
 type tokenStats struct {

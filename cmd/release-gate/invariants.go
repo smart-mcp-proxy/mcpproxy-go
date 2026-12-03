@@ -191,6 +191,13 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				dupThisPass = true
 				continue
 			}
+			// The call's older listed rows (retries) must not share an
+			// attempt id among themselves either.
+			if a, b := toolCallsSharingAttemptID(toolCallsByNonce(recent, call.Nonce)); a != nil {
+				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: listed tool_call rows %s and %s share request_id %s", call.Nonce, a.ID, b.ID, a.RequestID))
+				dupThisPass = true
+				continue
+			}
 			// An MCP attempt id is minted by the dispatch, never the probe
 			// header (checked here too: the probe may have run before the row
 			// was written).
@@ -578,6 +585,17 @@ func everyCallListed(recs []activityRecord, calls []issuedCall) bool {
 
 // findToolCallByNonce locates the tool_call record whose arguments embed the
 // nonce: the canonical row of the upstream call.
+// toolCallsByNonce returns every tool_call row of recs that carries the nonce.
+func toolCallsByNonce(recs []activityRecord, nonce string) []activityRecord {
+	var out []activityRecord
+	for i := range recs {
+		if recs[i].Type == "tool_call" && activityMatchesNonce(&recs[i], nonce) {
+			out = append(out, recs[i])
+		}
+	}
+	return out
+}
+
 func findToolCallByNonce(recs []activityRecord, nonce string) *activityRecord {
 	for i := range recs {
 		if recs[i].Type == "tool_call" && activityMatchesNonce(&recs[i], nonce) {
