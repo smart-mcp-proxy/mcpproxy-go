@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -39,6 +40,9 @@ func TestIsSignInURL(t *testing.T) {
 	} {
 		assert.Equal(t, want, IsSignInURL(u), u)
 	}
+	base := "https://example.com/?s="
+	assert.True(t, IsSignInURL(base+strings.Repeat("a", MaxSignInURLLength-len(base))), "at the cap")
+	assert.False(t, IsSignInURL(base+strings.Repeat("a", MaxSignInURLLength-len(base)+1)), "over the cap")
 	c := &Client{config: &config.ServerConfig{Name: "s"}, logger: zap.NewNop()}
 	assert.Error(t, c.OpenSignInURL("file:///etc/passwd"))
 }

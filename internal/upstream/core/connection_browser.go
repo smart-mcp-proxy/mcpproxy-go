@@ -36,14 +36,24 @@ func (c *Client) OpenSignInURL(rawURL string) error {
 // carries the URL to show.
 var ErrSignInNotConfirmed = errors.New("sign-in URL not confirmed")
 
+// MaxSignInURLLength is the longest sign-in URL mcpproxy opens, in bytes:
+// nginx's default request-line buffer (large_client_header_buffers 8k), so a
+// longer URL fails at most servers anyway, and every surface that shows the
+// URL in full before opening it stays on screen.
+const MaxSignInURLLength = 8192
+
 // IsSignInURL reports whether rawURL is an upstream-provided sign-in URL
 // mcpproxy will open: absolute https with a host, or http to a loopback host
 // only. Refused, because what the user is shown would not be where it goes:
 // user info (https://github.com@evil.example/ reads as GitHub but opens
 // evil.example), anything outside printable ASCII (control characters, bidi
 // overrides, look-alike letters; an internationalized domain comes as
-// Punycode), an invalid port or an IPv6 zone, which browsers reject.
+// Punycode), an invalid port or an IPv6 zone, which browsers reject. Also
+// refused: a URL longer than MaxSignInURLLength.
 func IsSignInURL(rawURL string) bool {
+	if len(rawURL) > MaxSignInURLLength {
+		return false
+	}
 	for i := 0; i < len(rawURL); i++ {
 		if rawURL[i] <= ' ' || rawURL[i] > '~' {
 			return false

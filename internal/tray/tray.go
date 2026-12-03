@@ -1933,9 +1933,8 @@ func (a *App) handleOAuthLogin(serverName string) error {
 		return err
 	}
 
-	a.logger.Info("Found server for OAuth",
-		zap.String("server", serverName),
-		zap.Any("server_data", targetServer))
+	// Name only: health can carry a sign-in URL with one-time state.
+	a.logger.Info("Found server for OAuth", zap.String("server", serverName))
 
 	// A server that asked for its own sign-in names the page in health: the
 	// user sees it and agrees before the core opens it.

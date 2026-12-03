@@ -31,6 +31,8 @@ final class URLSignInTests: XCTestCase {
         XCTAssertEqual(URLSignIn.body(serverName: "docs", detail: "Connect your account."), "Connect your account.")
         XCTAssertEqual(URLSignIn.destination(of: "https://auth.example.com:8443/start?x=1"), "Log in opens a page on auth.example.com:8443:")
         XCTAssertEqual(URLSignIn.destination(of: "not a url"), "Log in opens this page:")
+        XCTAssertEqual(URLSignIn.host(of: "http://[::1]:8080/cb"), "[::1]:8080")
+        XCTAssertEqual(URLSignIn.host(of: "https://example.com/x"), "example.com")
     }
 
     func testLoginSendsTheConfirmedURLBack() async throws {
@@ -53,6 +55,16 @@ final class URLSignInTests: XCTestCase {
 
         XCTAssertTrue(started)
         XCTAssertEqual(HomeReviewActionStubURLProtocol.requests.count, 1)
+        XCTAssertNil(HomeReviewActionStubURLProtocol.requestBodies.first ?? nil)
+    }
+
+    /// A server the app's list does not hold yet signs in as OAuth would.
+    func testLoginByUnknownIDPostsNoBody() async throws {
+        let client = HomeReviewActionStubURLProtocol.makeClient()
+        let started = try await URLSignIn.login(id: "docs", in: [], client: client)
+
+        XCTAssertTrue(started)
+        XCTAssertTrue(try XCTUnwrap(HomeReviewActionStubURLProtocol.requests.first).url.hasSuffix("/api/v1/servers/docs/login"))
         XCTAssertNil(HomeReviewActionStubURLProtocol.requestBodies.first ?? nil)
     }
 }

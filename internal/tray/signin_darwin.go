@@ -4,6 +4,9 @@ package tray
 
 import "os/exec"
 
+// signInButton is the confirm button the dialog script shows.
+const signInButton = "Log in"
+
 // The text goes in as arguments, never into the script, so a URL cannot
 // change what runs. osascript exits non-zero on Cancel.
 const signInDialogScript = `on run argv
