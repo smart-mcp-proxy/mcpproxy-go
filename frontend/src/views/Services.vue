@@ -52,10 +52,17 @@
           <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm">
             <div class="flex flex-wrap items-center gap-1.5">
               <dt class="text-base-content/70">Used by</dt>
-              <dd v-if="svc.used_by.length" class="flex flex-wrap gap-1" data-test="service-used-by">
+              <dd v-if="svc.used_by.length || svc.needed_by?.length" class="flex flex-wrap gap-1" data-test="service-used-by">
                 <router-link v-for="server in svc.used_by" :key="server" :to="`/servers/${encodeURIComponent(server)}`" class="badge badge-outline link-hover">{{ server }}</router-link>
+                <span v-for="other in svc.needed_by ?? []" :key="`service:${other}`" class="badge badge-outline font-mono" title="A service that starts after this one" :data-test="`service-needed-by-${other}`">service {{ other }}</span>
               </dd>
-              <dd v-else class="text-base-content/70" data-test="service-used-by-none">{{ svc.always_on && svc.enabled ? 'no server depends on it; it runs because it is always on' : 'no server depends on it, so it does not run' }}</dd>
+              <dd v-else class="text-base-content/70" data-test="service-used-by-none">{{ svc.always_on && svc.enabled ? 'nothing depends on it; it runs because it is always on' : 'no server or service depends on it, so it does not run' }}</dd>
+            </div>
+            <div v-if="svc.depends_on?.length" class="flex flex-wrap items-center gap-1.5">
+              <dt class="text-base-content/70">Starts after</dt>
+              <dd class="flex flex-wrap gap-1" data-test="service-depends-on">
+                <span v-for="dep in svc.depends_on" :key="dep" class="badge badge-outline font-mono">{{ dep }}</span>
+              </dd>
             </div>
             <div v-if="svc.ready_url" class="flex items-center gap-1.5 min-w-0">
               <dt class="text-base-content/70">Ready when</dt>
@@ -94,6 +101,16 @@
           <input v-model.trim="form.ready_url" class="input input-bordered w-full font-mono" placeholder="http://127.0.0.1:8888/healthz or tcp://127.0.0.1:9000" data-test="service-form-ready-url" />
           <span class="label-text-alt text-base-content/70">The service counts as ready once this answers. Without it, as soon as the process starts.</span>
         </label>
+        <fieldset v-if="otherServices.length" class="space-y-1" data-test="service-form-depends-on">
+          <legend class="label-text">Starts after (optional)</legend>
+          <div class="flex flex-wrap gap-x-4">
+            <label v-for="other in otherServices" :key="other" class="label cursor-pointer gap-2 justify-start py-0.5">
+              <input v-model="form.depends_on" type="checkbox" class="checkbox checkbox-sm" :value="other" :data-test="`service-form-depends-on-${other}`" />
+              <span class="text-sm font-mono">{{ other }}</span>
+            </label>
+          </div>
+          <p class="label-text-alt text-base-content/70">This service starts only once those run (are ready), and running this one runs them too. Example: a database the service needs.</p>
+        </fieldset>
         <p class="text-xs text-base-content/70">To make a server wait for this service, pick it on the server's page under Configuration, Services. The service runs while one of those servers is enabled, or always with Always on below.</p>
         <details class="collapse collapse-arrow border border-base-300" :open="!!(form.env || form.working_dir)">
           <summary class="collapse-title text-sm min-h-0 py-2">Environment and working directory</summary>
@@ -128,6 +145,7 @@
     </BaseDialog>
 
     <BaseDialog :open="!!deleting" :title="`Delete ${deleting?.name ?? ''}?`" test-id="service-delete-dialog" @close="deleting = null">
+      <p v-if="deleting?.needed_by?.length" role="alert" class="text-sm text-error mb-2" data-test="service-delete-needed-by">{{ deleting.needed_by.join(', ') }} {{ deleting.needed_by.length === 1 ? 'starts after it. Remove it from its' : 'start after it. Remove it from their' }} Starts after first.</p>
       <p class="text-sm">The service is stopped and removed from the configuration.<span v-if="deleting?.used_by.length"> {{ deleting.used_by.join(', ') }} still {{ deleting.used_by.length === 1 ? 'depends' : 'depend' }} on it and will not connect until you add it back or remove it from {{ deleting.used_by.length === 1 ? 'that server' : 'those servers' }}.</span></p>
       <template #actions>
         <button type="button" class="btn" @click="deleting = null">Cancel</button>
@@ -138,7 +156,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import BaseDialog from '@/components/BaseDialog.vue'
 import api from '@/services/api'
 import { serviceStateLabel, useServicesStore } from '@/stores/services'
@@ -185,7 +203,9 @@ function stateDetail(svc: ServiceView): string {
   const restarts = st.restarts ? `, ${st.restarts} restart${st.restarts === 1 ? '' : 's'}` : ''
   switch (st.state) {
     case 'running': return `Up ${ago(st.started_at)}, PID ${st.pid}${restarts}`
-    case 'starting': return svc.ready_url ? `Waiting for ${svc.ready_url} to answer (PID ${st.pid ?? '…'})` : 'Starting'
+    case 'starting':
+      if (st.waiting_for) return `Waiting for the service ${st.waiting_for} to run first`
+      return svc.ready_url ? `Waiting for ${svc.ready_url} to answer (PID ${st.pid ?? '…'})` : 'Starting'
     case 'restarting': {
       const next = st.next_start_at ? Math.max(0, Math.round((Date.parse(st.next_start_at) - now.value) / 1000)) : 0
       return `Stopped; starting again in ${next}s${restarts}`
@@ -204,8 +224,8 @@ function commandLine(svc: ServiceConfig): string {
 }
 
 function configOf(svc: ServiceView): ServiceConfig {
-  const { name, command, args, env, working_dir, ready_url, enabled, always_on } = svc
-  return { name, command, args, env, working_dir, ready_url, enabled, always_on }
+  const { name, command, args, env, working_dir, ready_url, enabled, always_on, depends_on } = svc
+  return { name, command, args, env, working_dir, ready_url, enabled, always_on, depends_on }
 }
 
 async function run(name: string, fn: () => Promise<unknown>, done: string): Promise<boolean> {
@@ -264,7 +284,9 @@ const editorOpen = ref(false)
 const editing = ref<ServiceView | null>(null)
 const saving = ref(false)
 const formError = ref('')
-const form = reactive({ name: '', command: '', args: '', env: '', working_dir: '', ready_url: '', enabled: true, always_on: false })
+const form = reactive({ name: '', command: '', args: '', env: '', working_dir: '', ready_url: '', enabled: true, always_on: false, depends_on: [] as string[] })
+// The services this one may start after: every other one, in config order.
+const otherServices = computed(() => store.services.map(s => s.name).filter(n => n !== form.name))
 
 function openEditor(svc: ServiceView | null): void {
   editing.value = svc
@@ -278,6 +300,7 @@ function openEditor(svc: ServiceView | null): void {
     ready_url: svc?.ready_url ?? '',
     enabled: svc?.enabled ?? true,
     always_on: svc?.always_on ?? false,
+    depends_on: [...(svc?.depends_on ?? [])],
   })
   editorOpen.value = true
 }
@@ -306,6 +329,8 @@ async function save(): Promise<void> {
     ready_url: form.ready_url || undefined,
     enabled: form.enabled,
     always_on: form.always_on || undefined,
+    // In config order, whatever order they were ticked in.
+    depends_on: form.depends_on.length ? otherServices.value.filter(n => form.depends_on.includes(n)) : undefined,
   }
   saving.value = true
   formError.value = ''

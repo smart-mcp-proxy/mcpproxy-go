@@ -1505,6 +1505,14 @@ components:
         command:
           description: Program to run; it must stay in the foreground
           type: string
+        depends_on:
+          description: |-
+            DependsOn names the services that must be running (ready) before this
+            one starts. A service a needed service depends on is needed too.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         enabled:
           description: Default true
           type: boolean
@@ -6504,6 +6512,14 @@ components:
         command:
           description: Program to run; it must stay in the foreground
           type: string
+        depends_on:
+          description: |-
+            DependsOn names the services that must be running (ready) before this
+            one starts. A service a needed service depends on is needed too.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         enabled:
           type: boolean
         env:
@@ -6515,6 +6531,12 @@ components:
         name:
           description: Unique service name
           type: string
+        needed_by:
+          description: NeededBy lists the services whose depends_on names this one.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         ready_url:
           description: |-
             ReadyURL tells when the service is ready: an http(s):// URL is ready once
@@ -6851,6 +6873,11 @@ components:
           type: string
         state:
           $ref: '#/components/schemas/services.State'
+        waiting_for:
+          description: |-
+            WaitingFor names the service in depends_on that holds this one's start
+            because it is not running yet.
+          type: string
       type: object
     storage.ClientCredentialObservation:
       properties:
@@ -13256,6 +13283,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
           description: Service not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Other services depend on it
       security:
       - ApiKeyAuth: []
       - ApiKeyQuery: []

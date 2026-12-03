@@ -42,6 +42,9 @@ type Status struct {
 	Restarts    int        `json:"restarts"`
 	LastError   string     `json:"last_error,omitempty"`
 	NextStartAt *time.Time `json:"next_start_at,omitempty"`
+	// WaitingFor names the service in depends_on that holds this one's start
+	// because it is not running yet.
+	WaitingFor string `json:"waiting_for,omitempty"`
 }
 
 // ErrNotRunning is returned by Restart for a service that is not started.
@@ -77,6 +80,9 @@ type Supervisor struct {
 	// its process may still be stopping, so a new runner for the name waits.
 	stopping map[string]chan struct{}
 	closed   bool
+	// changed is closed and replaced on every state or config change, so a
+	// service waiting for its dependencies looks again.
+	changed chan struct{}
 	// wg counts the runner goroutines, removed ones still stopping included.
 	wg sync.WaitGroup
 	// restartBackoff is the first wait after an exit; it doubles up to maxBackoff.
@@ -98,6 +104,7 @@ func New(opts Options) *Supervisor {
 		runners:        map[string]*runner{},
 		stopping:       map[string]chan struct{}{},
 		logs:           map[string]*ring{},
+		changed:        make(chan struct{}),
 		restartBackoff: time.Second,
 		maxBackoff:     time.Minute,
 		slowStart:      time.Minute,
@@ -125,9 +132,11 @@ func (s *Supervisor) Apply(cfg *config.Config) {
 		return
 	}
 	s.cfg = cfg
+	s.broadcastLocked() // a depends_on may have changed
+	wanted := wantedServices(cfg)
 	keep := map[string]bool{}
 	for _, svc := range cfg.Services {
-		if !Wanted(cfg, &svc) {
+		if !wanted[svc.Name] {
 			continue
 		}
 		keep[svc.Name] = true
@@ -169,13 +178,51 @@ func (s *Supervisor) notifyAfterStop(r *runner) {
 }
 
 // Wanted reports whether svc should run under cfg: it is enabled, and it is
-// always on or an enabled server depends on it. A quarantined server counts:
-// its tools are inspected for review through a connection that needs the
-// service too.
+// always on, an enabled server depends on it, or a service that should run
+// depends on it. A quarantined server counts: its tools are inspected for
+// review through a connection that needs the service too.
 func Wanted(cfg *config.Config, svc *config.ServiceConfig) bool {
-	return svc.IsEnabled() && (svc.AlwaysOn || slices.ContainsFunc(cfg.Servers, func(sc *config.ServerConfig) bool {
+	if !svc.IsEnabled() {
+		return false
+	}
+	if svc.AlwaysOn || slices.ContainsFunc(cfg.Servers, func(sc *config.ServerConfig) bool {
 		return sc != nil && sc.Enabled && slices.Contains(sc.DependsOn, svc.Name)
-	}))
+	}) {
+		return true
+	}
+	wanted := wantedServices(cfg)
+	return slices.ContainsFunc(cfg.Services, func(other config.ServiceConfig) bool {
+		return wanted[other.Name] && slices.Contains(other.DependsOn, svc.Name)
+	})
+}
+
+// wantedServices is Wanted for every service of cfg, by name.
+func wantedServices(cfg *config.Config) map[string]bool {
+	wanted := map[string]bool{}
+	var want func(name string)
+	want = func(name string) {
+		svc := cfg.FindService(name)
+		if svc == nil || !svc.IsEnabled() || wanted[name] {
+			return
+		}
+		wanted[name] = true
+		for _, dep := range svc.DependsOn {
+			want(dep)
+		}
+	}
+	for _, svc := range cfg.Services {
+		if svc.AlwaysOn {
+			want(svc.Name)
+		}
+	}
+	for _, sc := range cfg.Servers {
+		if sc != nil && sc.Enabled {
+			for _, name := range sc.DependsOn {
+				want(name)
+			}
+		}
+	}
+	return wanted
 }
 
 // sameProcess reports whether a and b start the same process, so a running
@@ -237,6 +284,9 @@ func (s *Supervisor) run(ctx context.Context, r *runner) {
 	backoff := s.restartBackoff
 	for ctx.Err() == nil {
 		s.setState(r, func(st *Status) { st.State = StateStarting; st.NextStartAt = nil })
+		if !s.waitForDependencies(ctx, r) {
+			return
+		}
 		p, err := s.start(ctx, spec, out)
 		if err == nil {
 			now := time.Now()
@@ -276,6 +326,53 @@ func (s *Supervisor) run(ctx context.Context, r *runner) {
 			backoff = min(backoff*2, s.maxBackoff)
 		}
 	}
+}
+
+// waitForDependencies holds r's start until every service in its depends_on
+// is running, naming the one it waits for in its status. It reads depends_on
+// from the current config, so an edit applies to a start not made yet. False
+// when ctx ends first.
+func (s *Supervisor) waitForDependencies(ctx context.Context, r *runner) bool {
+	for {
+		s.mu.Lock()
+		dep := s.unreadyDependencyLocked(r.spec.Name)
+		r.status.WaitingFor = dep
+		changed := s.changed
+		s.mu.Unlock()
+		if dep == "" {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-changed:
+		case <-r.restart: // nothing runs to restart; the start comes when the dependency is ready
+		}
+	}
+}
+
+// unreadyDependencyLocked returns the first service in name's depends_on that
+// is not running, or "". Callers hold s.mu.
+func (s *Supervisor) unreadyDependencyLocked(name string) string {
+	if s.cfg == nil {
+		return ""
+	}
+	svc := s.cfg.FindService(name)
+	if svc == nil {
+		return ""
+	}
+	for _, dep := range svc.DependsOn {
+		if s.statusLocked(dep).State != StateRunning {
+			return dep
+		}
+	}
+	return ""
+}
+
+// broadcastLocked wakes every service waiting for a dependency. Callers hold s.mu.
+func (s *Supervisor) broadcastLocked() {
+	close(s.changed)
+	s.changed = make(chan struct{})
 }
 
 // supervise waits for p to become ready and then to exit. It returns why the
@@ -326,6 +423,9 @@ func (s *Supervisor) setState(r *runner, fn func(*Status)) {
 	fn(&r.status)
 	to := r.status.State
 	spec := r.spec
+	if from != to {
+		s.broadcastLocked()
+	}
 	s.mu.Unlock()
 	if from != to {
 		s.notify(spec, from, to)
@@ -430,6 +530,12 @@ func (s *Supervisor) WaitFor(dependsOn []string) *types.ServiceWait {
 // waitLocked says what waiting for one service means right now, or nil when
 // it is running. Callers hold s.mu.
 func (s *Supervisor) waitLocked(name string) *types.ServiceWait {
+	return s.waitDepthLocked(name, len(s.cfg.Services))
+}
+
+// waitDepthLocked is waitLocked following at most depth services that wait
+// for a dependency (config validation refuses a cycle; this bounds one anyway).
+func (s *Supervisor) waitDepthLocked(name string, depth int) *types.ServiceWait {
 	svc := s.cfg.FindService(name)
 	if svc == nil {
 		return &types.ServiceWait{Service: name, Detail: "no service has this name; add it or remove it from depends_on", Problem: true}
@@ -450,6 +556,12 @@ func (s *Supervisor) waitLocked(name string) *types.ServiceWait {
 		}
 		return &types.ServiceWait{Service: svc.Name, Detail: detail, Problem: true}
 	case StateStarting:
+		if st.WaitingFor != "" && depth > 0 {
+			// It has not started: say what it waits for, and why.
+			if w := s.waitDepthLocked(st.WaitingFor, depth-1); w != nil {
+				return &types.ServiceWait{Service: svc.Name, Detail: "waiting for the service " + w.Service + ": " + w.Detail, Problem: w.Problem}
+			}
+		}
 		detail := "the service is starting"
 		if svc.ReadyURL != "" {
 			detail = "waiting for " + svc.ReadyURL + " to answer"

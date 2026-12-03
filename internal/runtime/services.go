@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.uber.org/zap"
 
@@ -20,6 +21,8 @@ type ServiceView struct {
 	// UsedBy lists the servers whose depends_on names the service. Read-only:
 	// the dependency is set on each server.
 	UsedBy []string `json:"used_by"`
+	// NeededBy lists the services whose depends_on names this one.
+	NeededBy []string `json:"needed_by"`
 }
 
 // ServiceNotFoundError is returned for a name no service has.
@@ -31,6 +34,16 @@ func (e *ServiceNotFoundError) Error() string { return fmt.Sprintf("service %q n
 type ServiceExistsError struct{ Name string }
 
 func (e *ServiceExistsError) Error() string { return fmt.Sprintf("service %q already exists", e.Name) }
+
+// ServiceInUseError is returned when deleting a service other services depend on.
+type ServiceInUseError struct {
+	Name     string
+	NeededBy []string
+}
+
+func (e *ServiceInUseError) Error() string {
+	return fmt.Sprintf("service %q is needed by %s: remove it from their depends_on first", e.Name, strings.Join(e.NeededBy, ", "))
+}
 
 // ServicesService is behind every services operation (REST and Web UI).
 // Writes go through MutateConfig, so they are saved to the config file and
@@ -140,7 +153,19 @@ func (s *ServicesService) view(cfg *config.Config, svc config.ServiceConfig) Ser
 		v.Status = services.Status{Name: svc.Name, State: services.StateIdle}
 	}
 	v.UsedBy = dependents(cfg, svc.Name)
+	v.NeededBy = neededBy(cfg, svc.Name)
 	return v
+}
+
+// neededBy returns the services whose depends_on names service, in config order.
+func neededBy(cfg *config.Config, service string) []string {
+	out := []string{}
+	for _, other := range cfg.Services {
+		if slices.Contains(other.DependsOn, service) {
+			out = append(out, other.Name)
+		}
+	}
+	return out
 }
 
 // dependsOnOf maps each server that depends on a service to its depends_on.
@@ -210,6 +235,9 @@ func (s *ServicesService) Delete(ctx context.Context, a Actor, name string) erro
 		i := slices.IndexFunc(d.Services, func(svc config.ServiceConfig) bool { return svc.Name == name })
 		if i < 0 {
 			return &ServiceNotFoundError{Name: name}
+		}
+		if needed := neededBy(d, name); len(needed) > 0 {
+			return &ServiceInUseError{Name: name, NeededBy: needed}
 		}
 		d.Services = slices.Delete(slices.Clone(d.Services), i, i+1)
 		return nil
