@@ -160,6 +160,11 @@ func TestPortHeld(t *testing.T) {
 	}
 	assert.False(t, PortHeld(context.Background(), "http://10.1.2.3:"+port+"/mcp", remote, 0))
 
+	// A check cut short says nothing about the port.
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(150 * time.Millisecond); cancel() }()
+	assert.False(t, PortHeld(ctx, "http://"+addr+"/mcp", nil, 3*time.Second))
+
 	// A listener that closes within the settle window does not hold the port.
 	go func() { time.Sleep(300 * time.Millisecond); _ = ln.Close() }()
 	start := time.Now()

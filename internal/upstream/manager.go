@@ -322,6 +322,9 @@ func NewManager(logger *zap.Logger, globalConfig *config.Config, boltStorage *st
 	// point every entry point (serve, tray, CLI subcommands) has the loaded
 	// config available.
 	core.SetInstanceDataDir(globalConfig.DataDir)
+	// Children an earlier run left behind when it died would hold their ports;
+	// some belong to servers this run never launches again.
+	core.ReapOrphanedLaunchedChildren(logger)
 
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	manager := &Manager{
@@ -3088,9 +3091,6 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 		m.logger.Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
 		return fmt.Errorf("OAuth is not supported or not required for server '%s'", cfg.Name)
 	}
-	if err := m.startLaunchedForLogin(client); err != nil {
-		return err
-	}
 
 	// Create a transient core client that uses the daemon's storage
 	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
@@ -3110,6 +3110,10 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 	// not logged inside the goroutine.
 	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
 		return guardErr
+	}
+	// Only a login that may go ahead starts the server's command.
+	if err := m.startLaunchedForLogin(client); err != nil {
+		return err
 	}
 
 	go func() {
@@ -3222,9 +3226,6 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 		m.logger.Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
 		return nil, fmt.Errorf("OAuth is not supported or not required for server '%s'", cfg.Name)
 	}
-	if err := m.startLaunchedForLogin(client); err != nil {
-		return nil, err
-	}
 
 	// Create a transient core client that uses the daemon's storage
 	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
@@ -3234,6 +3235,13 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	// Spec 116 PR4 (FR-024): behind the registered instance's gate.
 	coreClient.SetGate(client.Gate())
 	coreClient.SetCredentialBinding(client.CredentialBinding())
+	// Only a login that may go ahead starts the server's command.
+	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
+		return nil, guardErr
+	}
+	if err := m.startLaunchedForLogin(client); err != nil {
+		return nil, err
+	}
 	if qahooks.ParkLogin != nil {
 		qahooks.ParkLogin(cfg.Name)
 	}
@@ -3344,9 +3352,6 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 		m.logger.Info("OAuth not applicable based on config", zap.String("server", cfg.Name))
 		return nil, fmt.Errorf("OAuth is not supported or not required for server '%s'", cfg.Name)
 	}
-	if err := m.startLaunchedForLogin(client); err != nil {
-		return nil, err
-	}
 
 	// Create a transient core client that uses the daemon's storage
 	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
@@ -3360,6 +3365,13 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to create core client for OAuth: %w", err)
+	}
+	// Only a login that may go ahead starts the server's command.
+	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
+		return nil, guardErr
+	}
+	if err := m.startLaunchedForLogin(client); err != nil {
+		return nil, err
 	}
 
 	if qahooks.ParkLogin != nil {

@@ -32,3 +32,9 @@ func processStartTime(pid int) (uint64, bool) {
 }
 
 func killGroup(pgid int) error { return syscall.Kill(-pgid, syscall.SIGKILL) }
+
+// bootID identifies this boot: /proc start times count from it.
+func bootID() string {
+	b, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	return strings.TrimSpace(string(b))
+}

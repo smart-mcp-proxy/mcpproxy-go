@@ -598,7 +598,18 @@ required** like a remote one, and the child keeps running until you sign in:
 the login reads the server's OAuth metadata from it. After the login,
 mcpproxy connects to that same process with the new token. If the command is
 not running when you sign in (after a logout, for example), the login starts
-it first.
+it first. A `docker run` command keeps its container for the sign-in too.
+
+A quarantined server's command never runs: not at startup, on a restart, a
+retry or a sign-in. It runs once you approve the server, and before that only
+while mcpproxy reads its tools for your review (for a while after you add the
+server, or when you ask to inspect it).
+
+On macOS and Linux the child runs in its own process group, so it survives
+mcpproxy if mcpproxy is killed or crashes. mcpproxy records each child under
+`<data_dir>/launcher/` and, on its next start, stops every child the previous
+run left behind, including those of servers you have since removed or
+disabled. On Windows the child stops with mcpproxy.
 
 ```json
 {

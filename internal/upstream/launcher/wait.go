@@ -111,7 +111,8 @@ func WaitForURLWithDial(ctx context.Context, rawURL string, timeout time.Duratio
 // does not own the port of. A process that is still exiting (mcpproxy's own
 // previous child) releases the port within settle, so the port counts as
 // held only if it still accepts connections after settle. An unparseable
-// URL is not held: WaitForURL reports that error.
+// URL is not held: WaitForURL reports that error. Neither is a port whose
+// check ctx ended before settle.
 func PortHeld(ctx context.Context, rawURL string, dial func(ctx context.Context, network, addr string) (net.Conn, error), settle time.Duration) bool {
 	addr, err := addrFromURL(rawURL)
 	if err != nil || !httpx.IsLoopbackHost(addr) {
@@ -134,7 +135,8 @@ func PortHeld(ctx context.Context, rawURL string, dial func(ctx context.Context,
 		}
 		select {
 		case <-ctx.Done():
-			return true
+			// Not known to be held: the caller's own launch fails on ctx.
+			return false
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

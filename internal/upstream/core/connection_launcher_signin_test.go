@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	mcpclient "github.com/mark3labs/mcp-go/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -157,7 +158,7 @@ func TestWatchLauncher_ReportsOnlyTheCurrentChild(t *testing.T) {
 	c := newRetireCoreClient(t, &config.ServerConfig{Name: "watch-exit", Protocol: "http", Enabled: true,
 		URL: "http://127.0.0.1:1/mcp", Command: os.Args[0]}, nil)
 	reported := make(chan error, 2)
-	c.SetOnLauncherExit(func(err error) { reported <- err })
+	c.SetOnLauncherExit(func() func(error) { return func(err error) { reported <- err } })
 
 	old := spawnSleepHelper(t)
 	current := spawnSleepHelper(t)
@@ -192,4 +193,98 @@ func TestWatchLauncher_ReportsOnlyTheCurrentChild(t *testing.T) {
 	c.mu.RLock()
 	assert.False(t, c.connected)
 	c.mu.RUnlock()
+}
+
+// Every launch path ends in connectWithLauncher: a quarantined server's
+// command runs only for a connect the supervisor allowed for inspection.
+func TestConnect_RunsAQuarantinedCommandOnlyForInspection(t *testing.T) {
+	var launches atomic.Int32
+	t.Cleanup(SetLaunchObserverForTest(func(string, string) { launches.Add(1) }))
+	cfg := &config.ServerConfig{Name: "quarantined-connect", Protocol: "http", Enabled: true, Quarantined: true,
+		URL:     "http://127.0.0.1:" + strconv.Itoa(freeLoopbackPort(t)) + "/mcp",
+		Command: os.Args[0], Args: []string{"-test.run=^$"}}
+
+	c := newRetireCoreClient(t, cfg, nil)
+	err := c.Connect(context.Background())
+	require.Error(t, err)
+	assert.True(t, IsLaunchError(err), "%v", err)
+	assert.Contains(t, err.Error(), "quarantined")
+	assert.Zero(t, launches.Load(), "the command must not run")
+
+	c = newRetireCoreClient(t, cfg, nil)
+	err = c.Connect(WithQuarantineInspection(context.Background()))
+	require.Error(t, err, "the command exits without serving")
+	assert.Contains(t, err.Error(), "the command exited")
+	assert.EqualValues(t, 1, launches.Load(), "an inspection connect runs it")
+}
+
+// A launched `docker run` server kept for sign-in keeps its container through
+// the disconnect before a reconnect; a real disconnect stops it.
+func TestDisconnectForReconnect_KeepsTheSignInContainer(t *testing.T) {
+	fd := installFakeDocker(t, ownFixtureNamed(ownContainerID, ownContainerName, "a"))
+	c, _, _ := newOwnershipClient("a", nil)
+	c.isDockerCommand = true
+	c.containerID = ownContainerID
+	c.containerName = ownContainerName
+	c.containerOwner = "a"
+	h := spawnSleepHelper(t)
+	c.mu.Lock()
+	c.launcherHandle = h
+	c.launcherKeptForSignIn = true
+	c.mu.Unlock()
+
+	require.NoError(t, c.DisconnectForReconnect())
+	assert.Empty(t, fd.mutationsOf(t, ownContainerID), "the container the sign-in talks to must survive")
+	c.mu.RLock()
+	assert.Equal(t, ownContainerID, c.containerID, "a later disconnect still knows the container")
+	assert.Same(t, h, c.launcherHandle)
+	c.mu.RUnlock()
+
+	require.NoError(t, c.Disconnect())
+	assert.Contains(t, fd.mutationsOf(t, ownContainerID), "stop "+ownContainerID)
+	select {
+	case <-h.Done():
+	case <-time.After(15 * time.Second):
+		t.Fatal("Disconnect must stop the child kept for sign-in")
+	}
+}
+
+// The disconnect after a child's exit tears down only that child's
+// connection: a connect that replaced it while the teardown ran keeps its
+// child and its state.
+func TestDisconnectOnlyChild_LeavesASuccessorAlone(t *testing.T) {
+	c := newRetireCoreClient(t, &config.ServerConfig{Name: "only-child", Protocol: "http", Enabled: true,
+		URL: "http://127.0.0.1:1/mcp", Command: os.Args[0]}, nil)
+	old := spawnSleepHelper(t)
+	successor := spawnSleepHelper(t)
+	successorClient := &mcpclient.Client{}
+	c.mu.Lock()
+	c.connected = true
+	c.launcherHandle = old
+	c.mu.Unlock()
+
+	prev := disconnectAfterReapHook
+	disconnectAfterReapHook = func() {
+		c.mu.Lock()
+		c.launcherHandle, c.client, c.connected = successor, successorClient, true
+		c.mu.Unlock()
+	}
+	t.Cleanup(func() { disconnectAfterReapHook = prev })
+
+	require.NoError(t, c.disconnect(false, old))
+	select {
+	case <-old.Done():
+	case <-time.After(15 * time.Second):
+		t.Fatal("the exited connection's child must be stopped")
+	}
+	select {
+	case <-successor.Done():
+		t.Fatal("the successor's child was stopped")
+	default:
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	assert.Same(t, successor, c.launcherHandle)
+	assert.Same(t, successorClient, c.client)
+	assert.True(t, c.connected, "the successor's connection must survive")
 }

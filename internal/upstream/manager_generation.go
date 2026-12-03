@@ -12,6 +12,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
@@ -524,19 +525,14 @@ func (m *Manager) addServerConfigAt(id string, serverConfig *config.ServerConfig
 
 // AddServerAt installs (or keeps) the instance serving id at generation gen
 // and, when the server is enabled, connects THAT instance (never whatever the
-// name resolves to later), except a quarantined server whose command
-// mcpproxy launches. ErrStaleGeneration when gen is not current.
+// name resolves to later). ErrStaleGeneration when gen is not current.
 func (m *Manager) AddServerAt(id string, serverConfig *config.ServerConfig, gen int64) error {
 	inst, err := m.addServerConfigAt(id, serverConfig, gen)
 	if err != nil {
 		return err
 	}
-	if !serverConfig.Enabled || (serverConfig.Quarantined && launchesLocally(serverConfig)) {
-		// mcpproxy does not start the command of a quarantined server it
-		// launches for an HTTP URL: the child would wait for a sign-in with
-		// nothing to tear it down. The supervisor connects one that holds an
-		// inspection exemption.
-		m.logger.Debug("Skipping connection for disabled server or quarantined launched server",
+	if !serverConfig.Enabled {
+		m.logger.Debug("Skipping connection for disabled server",
 			zap.String("id", id),
 			zap.String("name", serverConfig.Name))
 		return nil
@@ -561,7 +557,9 @@ func (m *Manager) ConnectServerAt(ctx context.Context, name string, gen int64) e
 	if gen > 0 && client.Generation() != gen {
 		return ErrStaleGeneration
 	}
-	return m.connectInstanceCtx(ctx, name, client)
+	// Only the supervisor connects through here, and only a server that is
+	// not quarantined or that it exempted for inspection.
+	return m.connectInstanceCtx(core.WithQuarantineInspection(ctx), name, client)
 }
 
 // DisconnectServerAt disconnects the exact instance inst serving name at
@@ -715,6 +713,13 @@ func (m *Manager) connectInstanceCtx(parent context.Context, name string, inst *
 	serverName := name
 	if cfg != nil && cfg.Name != "" {
 		serverName = cfg.Name
+	}
+	if cfg != nil && cfg.Quarantined && launchesLocally(cfg) && !core.QuarantineInspection(parent) {
+		// Connecting would start the command of a server nobody approved.
+		m.logger.Debug("Skipping connection for quarantined launched server",
+			zap.String("id", name),
+			zap.String("name", serverName))
+		return nil
 	}
 	if inst.IsConnected() {
 		m.logger.Debug("Server is already connected, skipping connection attempt",

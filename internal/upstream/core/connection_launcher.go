@@ -20,6 +20,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/dialgate"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/launcher"
 )
 
@@ -41,6 +42,12 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	if c.config.Command == "" {
 		return nil // launcher not requested
 	}
+	// Every launch comes through here: a quarantined server's command runs
+	// only for a connect the supervisor allowed under an inspection
+	// exemption (WithQuarantineInspection).
+	if c.config.Quarantined && !QuarantineInspection(ctx) {
+		return errQuarantinedLaunch
+	}
 
 	if err := validateStdioConfig(c.config); err != nil {
 		return fmt.Errorf("launcher config invalid: %w", err)
@@ -56,11 +63,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		c.launcherKeptForSignIn = false
 		select {
 		case <-c.launcherHandle.Done():
-			c.launcherProc.Untrack()
-			if c.launcherCIDFile != "" {
-				_ = os.Remove(c.launcherCIDFile)
-			}
-			c.launcherHandle, c.launcherCIDFile, c.launcherProc = nil, "", nil
+			c.takeLauncherLocked().forget()
 		default:
 			return nil
 		}
@@ -185,28 +188,14 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		// The child stays tracked by the gate until Stop has reaped it
 		// (Spec 116 PR4): a retirement during Stop's grace period kills
 		// the group at once instead of finding nothing to kill.
-		proc := c.launcherProc
-		c.launcherHandle = nil
-		c.launcherCIDFile = ""
-		c.launcherProc = nil
+		child := c.takeLauncherLocked()
 		c.mu.Unlock()
 		if hook := launcherBeforeStopHook; hook != nil {
 			hook()
 		}
 		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if stopErr := handle.Stop(stopCtx); stopErr != nil {
-			c.logger.Warn("failed to stop launcher after wait-for-url failure",
-				zap.String("server", c.config.Name),
-				zap.Error(stopErr))
-			// Stop gave up (context expired): hard-kill the recorded group
-			// so a descendant the launcher left behind is not orphaned.
-			_ = handle.Kill()
-		}
+		child.stop(stopCtx, c.logger, c.config.Name)
 		cancel()
-		proc.Untrack()
-		if cidFile != "" {
-			_ = os.Remove(cidFile)
-		}
 		c.mu.Lock()
 		return fmt.Errorf("launcher wait-for-url: %w", err)
 	}
@@ -233,11 +222,33 @@ func (c *Client) StartLauncherForSignIn(ctx context.Context) error {
 	if c.connected || c.connecting || c.Gate().Retired() {
 		return nil
 	}
+	// connectWithLauncher releases c.mu while it stops a child that never
+	// became reachable; connecting keeps a Connect out meanwhile.
+	c.connecting = true
+	defer func() { c.connecting = false }()
 	if err := c.connectWithLauncher(ctx); err != nil {
 		return &LaunchError{Err: fmt.Errorf("failed to launch local upstream: %w", err)}
 	}
 	c.launcherKeptForSignIn = true
 	return nil
+}
+
+// errQuarantinedLaunch refuses to run the command of a quarantined server.
+var errQuarantinedLaunch = errors.New("the server is quarantined: approve it before mcpproxy runs its command")
+
+type quarantineInspectionKey struct{}
+
+// WithQuarantineInspection marks a connect that may run a quarantined
+// server's command: the supervisor's connect of a server it exempted for
+// inspection.
+func WithQuarantineInspection(ctx context.Context) context.Context {
+	return context.WithValue(ctx, quarantineInspectionKey{}, true)
+}
+
+// QuarantineInspection reports whether ctx carries WithQuarantineInspection.
+func QuarantineInspection(ctx context.Context) bool {
+	ok, _ := ctx.Value(quarantineInspectionKey{}).(bool)
+	return ok
 }
 
 // DisconnectForReconnect is Disconnect before a reconnect: a launched child
@@ -248,41 +259,43 @@ func (c *Client) DisconnectForReconnect() error {
 	return c.disconnect(true, nil)
 }
 
-// stopLauncher tears down the spawned child, if any, unless keepSignInChild
-// is set and the child is kept running for sign-in. Safe to call when no
-// launcher is active. Called from disconnect.
-func (c *Client) stopLauncher(ctx context.Context, keepSignInChild bool) {
-	c.mu.Lock()
-	if keepSignInChild && c.launcherKeptForSignIn && c.launcherHandle != nil {
-		c.mu.Unlock()
-		return
-	}
-	handle := c.launcherHandle
-	cidFile := c.launcherCIDFile
-	proc := c.launcherProc
-	c.launcherHandle = nil
-	c.launcherCIDFile = ""
-	c.launcherProc = nil
+// launchedChild is a launched child taken off the client to be stopped.
+type launchedChild struct {
+	handle  launcher.Handle
+	cidFile string
+	proc    *dialgate.Process
+}
+
+// takeLauncherLocked detaches the launched child, if any, from the client;
+// the caller stops it. c.mu must be held.
+func (c *Client) takeLauncherLocked() launchedChild {
+	l := launchedChild{handle: c.launcherHandle, cidFile: c.launcherCIDFile, proc: c.launcherProc}
+	c.launcherHandle, c.launcherCIDFile, c.launcherProc = nil, "", nil
 	c.launcherKeptForSignIn = false
-	c.mu.Unlock()
-	defer proc.Untrack()
+	return l
+}
 
-	if handle == nil {
-		return
+// stop stops the child and forgets it. The gate tracks the child until it is
+// reaped, so a retirement meanwhile kills it at once (Spec 116 PR4).
+func (l launchedChild) stop(ctx context.Context, logger *zap.Logger, server string) {
+	if l.handle != nil {
+		if err := l.handle.Stop(ctx); err != nil {
+			logger.Warn("error stopping upstream child", zap.String("server", server), zap.Error(err))
+			// Stop gave up (context expired) before the group was down: Kill
+			// signals the recorded process group, which Handle.Kill guards
+			// against a reused group number, so a descendant left behind by a
+			// launcher that exited first is not orphaned (#1614).
+			_ = l.handle.Kill()
+		}
 	}
+	l.forget()
+}
 
-	if err := handle.Stop(ctx); err != nil {
-		c.logger.Warn("error stopping upstream child",
-			zap.String("server", c.config.Name),
-			zap.Error(err))
-		// Stop gave up (context expired) before the group was down: Kill
-		// signals the recorded process group, which Handle.Kill guards
-		// against a reused group number, so a descendant left behind by a
-		// launcher that exited first is not orphaned (#1614).
-		_ = handle.Kill()
-	}
-	if cidFile != "" {
-		_ = os.Remove(cidFile)
+// forget releases what the client held for a child that is gone.
+func (l launchedChild) forget() {
+	l.proc.Untrack()
+	if l.cidFile != "" {
+		_ = os.Remove(l.cidFile)
 	}
 }
 
@@ -296,6 +309,13 @@ func (c *Client) watchLauncher(handle launcher.Handle) {
 	// Read before disconnect: it reports the output of this child, which a
 	// relaunch would replace.
 	exitErr := &LaunchError{Err: c.launcherExitError(handle, "")}
+	c.mu.RLock()
+	onExit := c.onLauncherExit
+	c.mu.RUnlock()
+	var report func(error)
+	if onExit != nil {
+		report = onExit()
+	}
 	if err := c.disconnect(false, handle); errors.Is(err, errNotCurrentChild) {
 		return
 	} else if err != nil {
@@ -305,11 +325,8 @@ func (c *Client) watchLauncher(handle launcher.Handle) {
 	}
 	c.logger.Warn("upstream child exited unexpectedly, disconnected",
 		zap.String("server", c.config.Name))
-	c.mu.RLock()
-	onExit := c.onLauncherExit
-	c.mu.RUnlock()
-	if onExit != nil {
-		onExit(exitErr)
+	if report != nil {
+		report(exitErr)
 	}
 }
 
@@ -583,16 +600,26 @@ func (c *Client) spawnLauncherAdmitted(ctx context.Context, spec *launcher.Spec)
 // as held by another process (launcher.PortHeld).
 var launcherPortSettle = 2 * time.Second
 
-// launcherPIDFile is where the record of server's launched child is kept for
-// a later run's reaper, or "" when no data directory is known.
-func launcherPIDFile(server string) string {
+// launcherRecordDir holds the records of launched children for a later
+// run's reaper, or is "" when no data directory is known.
+func launcherRecordDir() string {
 	dataDirMu.Lock()
 	dir := dataDir
 	dataDirMu.Unlock()
 	if dir == "" {
 		return ""
 	}
-	return filepath.Join(dir, "launcher", url.PathEscape(server)+".json")
+	return filepath.Join(dir, "launcher")
+}
+
+// launcherPIDFile is where the record of server's launched child is kept, or
+// "" when no data directory is known.
+func launcherPIDFile(server string) string {
+	dir := launcherRecordDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, url.PathEscape(server)+".json")
 }
 
 // recordLauncherChild saves the record of the child just started, so a run
@@ -619,26 +646,47 @@ func (c *Client) recordLauncherChild(handle launcher.Handle) {
 }
 
 // reapOrphanedLauncherChild stops the child recorded for this server when the
-// mcpproxy process that launched it is gone and the child still runs. A
-// record whose owner still runs is left alone: that process (this daemon, or
-// the daemon a CLI command shares the data directory with) manages it.
+// mcpproxy process that launched it is gone and the child still runs.
 func (c *Client) reapOrphanedLauncherChild() {
-	path := launcherPIDFile(c.config.Name)
-	if path == "" {
+	if path := launcherPIDFile(c.config.Name); path != "" {
+		reapLauncherRecord(path, c.logger)
+	}
+}
+
+// ReapOrphanedLaunchedChildren stops every launched child an earlier mcpproxy
+// run on this data directory left running when it died, including those of
+// servers since removed, disabled or no longer launched. Call it once at
+// startup, after SetInstanceDataDir and before any server connects.
+func ReapOrphanedLaunchedChildren(logger *zap.Logger) {
+	dir := launcherRecordDir()
+	if dir == "" {
 		return
 	}
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, path := range paths {
+		reapLauncherRecord(path, logger)
+	}
+}
+
+// reapLauncherRecord applies the record at path (launcher.OrphanRecord.Reap)
+// and removes it once spent. A record whose owner still runs is left alone:
+// that process (this daemon, or the daemon a CLI command shares the data
+// directory with) manages the child.
+func reapLauncherRecord(path string, logger *zap.Logger) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
 	var rec launcher.OrphanRecord
-	if json.Unmarshal(b, &rec) == nil && rec.OwnerAlive() {
-		return
-	}
-	if rec.KillIfOrphaned() {
-		c.logger.Warn("stopped the server's command left running by an earlier mcpproxy run",
-			zap.String("server", c.config.Name),
+	_ = json.Unmarshal(b, &rec) // a record that does not parse is spent
+	killed, spent := rec.Reap()
+	if killed {
+		server, _ := url.PathUnescape(strings.TrimSuffix(filepath.Base(path), ".json"))
+		logger.Warn("stopped the server's command left running by an earlier mcpproxy run",
+			zap.String("server", server),
 			zap.Int("pid", rec.PID))
 	}
-	_ = os.Remove(path)
+	if spent {
+		_ = os.Remove(path)
+	}
 }

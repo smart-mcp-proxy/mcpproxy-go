@@ -8,3 +8,5 @@ package launcher
 func processStartTime(int) (uint64, bool) { return 0, false }
 
 func killGroup(int) error { return nil }
+
+func bootID() string { return "" }

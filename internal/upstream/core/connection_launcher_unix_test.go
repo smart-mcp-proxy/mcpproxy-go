@@ -69,7 +69,7 @@ func (h *giveUpHandle) Kill() error {
 	return h.Handle.Kill()
 }
 
-// When Stop gives up, stopLauncher must hard-kill the group (#1614).
+// When Stop gives up, the teardown must hard-kill the group (#1614).
 func TestStopLauncher_StopGivesUp_KillsGroup(t *testing.T) {
 	h, pid := spawnBackgroundingLauncher(t)
 	fake := &giveUpHandle{Handle: h}
@@ -78,9 +78,12 @@ func TestStopLauncher_StopGivesUp_KillsGroup(t *testing.T) {
 	c.logger = zap.NewNop()
 	c.launcherHandle = fake
 
-	c.stopLauncher(context.Background(), false)
+	c.mu.Lock()
+	child := c.takeLauncherLocked()
+	c.mu.Unlock()
+	child.stop(context.Background(), c.logger, "test")
 
-	require.Equal(t, int32(1), fake.kills.Load(), "stopLauncher must Kill after Stop fails")
+	require.Equal(t, int32(1), fake.kills.Load(), "the teardown must Kill after Stop fails")
 	require.Eventually(t, func() bool { return !alive(pid) },
 		5*time.Second, 20*time.Millisecond, "descendant must not outlive launcher teardown")
 }
@@ -146,7 +149,7 @@ func TestConnectWithLauncher_ChildExits_FailsFastWithOutput(t *testing.T) {
 func TestWatchLauncher_ChildExitReportsLaunchError(t *testing.T) {
 	c := newRetireCoreClient(t, &config.ServerConfig{Name: "launcher-crash", Protocol: "http", URL: "http://" + closedPort(t) + "/mcp"}, nil)
 	got := make(chan error, 1)
-	c.SetOnLauncherExit(func(err error) { got <- err })
+	c.SetOnLauncherExit(func() func(error) { return func(err error) { got <- err } })
 
 	cmd := exec.Command("/bin/sh", "-c", "echo 'panic: out of memory' >&2; exit 4")
 	h, err := launcher.Spawn(context.Background(), &launcher.Spec{Cmd: cmd, Name: "crash",

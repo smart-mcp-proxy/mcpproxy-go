@@ -20,3 +20,7 @@ func processStartTime(pid int) (uint64, bool) {
 }
 
 func killGroup(pgid int) error { return syscall.Kill(-pgid, syscall.SIGKILL) }
+
+// bootID is empty: start times here are absolute, so a reboot cannot make an
+// unrelated process match a record.
+func bootID() string { return "" }

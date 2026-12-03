@@ -422,11 +422,13 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 }
 
 // disconnect closes the connection. keepSignInChild keeps a launched child
-// that runs for a sign-in (DisconnectForReconnect). onlyChild, when set,
-// closes the connection only while that launched child serves it: if another
-// connect replaced the child, or the client is not connected, nothing is
-// done and errNotCurrentChild is returned. The check and the capture of what
-// to tear down are one critical section, so a successor is never torn down.
+// that runs for a sign-in, and its container (DisconnectForReconnect).
+// onlyChild, when set, closes the connection only while that launched child
+// serves it: if another connect replaced the child, or the client is not
+// connected, nothing is done and errNotCurrentChild is returned. The check
+// and the capture of what to tear down are one critical section, and the
+// final state reset only applies while that connection is still the
+// client's, so a successor is never torn down.
 func (c *Client) disconnect(keepSignInChild bool, onlyChild launcher.Handle) error {
 	// Step 1: Read state under lock, then release for I/O operations
 	c.mu.Lock()
@@ -445,6 +447,11 @@ func (c *Client) disconnect(keepSignInChild bool, onlyChild launcher.Handle) err
 	serverName := c.config.Name
 	stdioProc := c.stdioProc
 	c.stdioProc = nil
+	keepChild := keepSignInChild && c.launcherKeptForSignIn && c.launcherHandle != nil
+	var child launchedChild
+	if !keepChild {
+		child = c.takeLauncherLocked()
+	}
 	c.mu.Unlock()
 
 	c.logger.Info("Disconnecting from upstream MCP server",
@@ -500,7 +507,7 @@ func (c *Client) disconnect(keepSignInChild bool, onlyChild launcher.Handle) err
 	// Step 4: A Docker container gets the same order: stop it only if closing
 	// its stdin did not end it.
 	exited := isDocker && stdioProc != nil && c.containerExitsWithin(containerID, stdinCloseGrace, closeDone)
-	if isDocker && !exited {
+	if isDocker && !exited && !keepChild {
 		c.logger.Debug("Disconnecting Docker command, attempting container cleanup",
 			zap.String("server", serverName),
 			zap.Bool("has_container_id", containerID != ""))
@@ -607,20 +614,25 @@ func (c *Client) disconnect(keepSignInChild bool, onlyChild launcher.Handle) err
 	}
 
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	c.stopLauncher(stopCtx, keepSignInChild)
+	child.stop(stopCtx, c.logger, serverName)
 	stopCancel()
 
-	// Step 8: Update state under lock
+	// Step 8: Update state under lock, unless a connect has replaced the
+	// connection of the child this disconnect was for.
 	c.mu.Lock()
-	c.client = nil
-	c.serverInfo = nil
-	c.connected = false
-	c.authStrategy.Store("")
-	c.cachedTools = nil
-	c.processGroupID = 0
-	c.processCmd = nil
-	c.containerID = ""
-	c.containerOwner = ""
+	if onlyChild == nil || c.client == mcpClient {
+		c.client = nil
+		c.serverInfo = nil
+		c.connected = false
+		c.authStrategy.Store("")
+		c.cachedTools = nil
+		c.processGroupID = 0
+		c.processCmd = nil
+		if !keepChild {
+			c.containerID = ""
+			c.containerOwner = ""
+		}
+	}
 	c.mu.Unlock()
 
 	// Step 9: release the per-server log sink (issue #1266). Every

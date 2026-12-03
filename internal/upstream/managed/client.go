@@ -485,9 +485,12 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 
 	// A launched HTTP/SSE child that exits leaves nothing behind the URL; mark
 	// the connection failed now so the reconnect path relaunches it, instead
-	// of reporting Ready until a health check notices.
-	coreClient.SetOnLauncherExit(func(err error) {
-		mc.setErrorIfCurrentConnection(err, mc.connectionEpoch.Load())
+	// of reporting Ready until a health check notices. The epoch is read
+	// when the child exits, before the core closes its connection, so a
+	// connect that follows is not the one marked failed.
+	coreClient.SetOnLauncherExit(func() func(error) {
+		epoch := mc.connectionEpoch.Load()
+		return func(err error) { mc.setErrorIfCurrentConnection(err, epoch) }
 	})
 
 	coreClient.SetOnElicitationCompleteCallback(mc.elicitationCompleted)
