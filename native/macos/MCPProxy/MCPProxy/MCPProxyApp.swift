@@ -2035,7 +2035,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 case .enable: try await client.enableServer(id)
                 case .disable: try await client.disableServer(id)
                 case .restart: try await client.restartServer(id)
-                case .login: try await client.loginServer(id)
+                case .login:
+                    // A server's own sign-in page is confirmed first; Cancel ends here.
+                    if let server = self?.appState.servers.first(where: { $0.id == id }) {
+                        guard try await URLSignIn.login(server, client: client) else { return }
+                    } else {
+                        try await client.loginServer(id)
+                    }
                 case .approve: return  // review is a human decision — never dispatched
                 }
                 NSLog("[MCPProxy] %@ %@: ok", action.rawValue, name)

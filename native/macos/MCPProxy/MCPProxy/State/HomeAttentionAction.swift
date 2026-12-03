@@ -21,7 +21,11 @@ enum HomeAttentionAction {
             do {
                 switch item.fix.verb {
                 case "login":
-                    try await client.loginServer(item.subject.id)
+                    if let server = appState.servers.first(where: { $0.id == item.subject.id }) {
+                        try await URLSignIn.login(server, client: client)
+                    } else {
+                        try await client.loginServer(item.subject.id)
+                    }
                 case "restart":
                     try await client.restartServer(item.subject.id)
                 case "enable":
