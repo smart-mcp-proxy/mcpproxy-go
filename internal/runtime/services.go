@@ -218,7 +218,7 @@ func (s *ServicesService) Create(ctx context.Context, a Actor, svc config.Servic
 
 // Ensure adds each of svcs that is missing, in one config write. A service
 // that already exists is kept as it is when it starts the same process (its
-// enabled and always_on stay the user's), and refused with
+// enabled, always_on and depends_on stay the user's), and refused with
 // *ServiceConflictError when it does not, or when only its name's case
 // differs (names are unique ignoring case); then nothing is written.
 func (s *ServicesService) Ensure(ctx context.Context, a Actor, svcs []config.ServiceConfig) error {
