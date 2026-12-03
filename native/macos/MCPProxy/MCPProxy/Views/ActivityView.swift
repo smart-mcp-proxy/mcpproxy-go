@@ -241,8 +241,12 @@ struct ActivityView: View {
         filterParentId = nil
         // A lookup still running when the user opens another row, sets a
         // sub-call filter or starts another jump must not take the selection.
+        // The scope is compared directly too: the picker writes it before its
+        // onChange changes the token, and a page resuming in between must not
+        // act for the old scope.
         let selectionAtStart = selectedActivityID
-        let stale = { parentLookupToken != token || selectedActivityID != selectionAtStart || filterParentId != nil }
+        let scopeAtStart = scope
+        let stale = { parentLookupToken != token || selectedActivityID != selectionAtStart || filterParentId != nil || scope != scopeAtStart }
         await loadActivities()
         if stale() { return }
         let isParent = { ActivityParentLookup.isParent($0, of: requestId) }

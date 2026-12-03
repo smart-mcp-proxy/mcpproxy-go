@@ -1588,10 +1588,9 @@ func TestCheckActivityRequestIDs_SharedAttemptID_Fails(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected failure when two calls share one attempt id")
 	}
-	// Both calls are refused: the first by the second row its attempt id
-	// finds, the second as the first's attempt id.
-	if res == nil || len(res.Unresolvable) != 2 || !strings.Contains(res.Unresolvable[1], "also the attempt id of nonce nonce-R1") {
-		t.Fatalf("unresolvable=%v want the shared attempt id named", res)
+	// Both calls are refused as one conflicting group.
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 2 || !strings.Contains(res.Unresolvable[0], "every one of nonces [nonce-R1 nonce-R2]") {
+		t.Fatalf("res=%+v want both calls refused for the shared attempt id", res)
 	}
 }
 
@@ -1642,5 +1641,83 @@ func TestCheckActivityRequestIDs_OlderRowSharesAttemptID_Fails(t *testing.T) {
 	}
 	if res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "also carried by tool_call row 1") {
 		t.Fatalf("unresolvable=%v want the duplicate row named", res)
+	}
+}
+
+// pagedActivityFake serves rows newest first and honors limit (capped at 100)
+// and offset. filtered decides which rows a request_id query returns.
+func pagedActivityFake(t *testing.T, rows []activityRecord, filtered func(rec activityRecord, rid string) bool) *Client {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/activity", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		rid := q.Get("request_id")
+		var out []activityRecord
+		for _, rec := range rows {
+			if rid == "" || filtered(rec, rid) {
+				out = append(out, rec)
+			}
+		}
+		total := len(out)
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		if limit <= 0 || limit > 100 {
+			limit = 100
+		}
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		offset = min(offset, len(out))
+		end := min(offset+limit, len(out))
+		writeEnvelope(w, activityListResponse{Activities: out[offset:end], Total: total})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return newClient(srv.URL, "test-key")
+}
+
+func matchesEitherID(rec activityRecord, rid string) bool {
+	return rec.RequestID == rid || (rec.TransportRequestID != "" && rec.TransportRequestID == rid)
+}
+
+// The older tool_call row sharing the attempt id sits past the first page of
+// the attempt-id lookup (behind rows that reused the id as their X-Request-Id):
+// the lookup pages to it.
+func TestCheckActivityRequestIDs_SharedAttemptIDOnSecondPage_Fails(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "call-A", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-A"}},
+	}
+	for i := 0; i < 120; i++ {
+		rows = append(rows, activityRecord{ID: "pd-" + strconv.Itoa(i), Type: "policy_decision", RequestID: "other-" + strconv.Itoa(i), TransportRequestID: "core-id-A"})
+	}
+	rows = append(rows, activityRecord{ID: "old", Type: "tool_call", RequestID: "core-id-A", Arguments: map[string]any{"text": "nonce-old"}})
+	c := pagedActivityFake(t, rows, matchesEitherID)
+	calls := []issuedCall{{Cell: "stdio", Via: "mcp", Nonce: "nonce-A"}}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when an older tool_call row on page two shares the attempt id")
+	}
+	if res == nil || len(res.Unresolvable) != 1 || !strings.Contains(res.Unresolvable[0], "also carried by tool_call row old") {
+		t.Fatalf("res=%+v want the page-two row named", res)
+	}
+}
+
+// The ordinary list shows two calls with one attempt id, but the filtered
+// lookups return only the first call's row: neither call is resolved.
+func TestCheckActivityRequestIDs_SharedAttemptIDFilteredOmitsOne_Fails(t *testing.T) {
+	rows := []activityRecord{
+		{ID: "1", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-1"}},
+		{ID: "2", Type: "tool_call", RequestID: "core-id-1", Arguments: map[string]any{"text": "nonce-2"}},
+	}
+	c := pagedActivityFake(t, rows, func(rec activityRecord, rid string) bool {
+		return rec.ID == "1" && matchesEitherID(rec, rid)
+	})
+	calls := []issuedCall{
+		{Cell: "stdio", Via: "mcp", Nonce: "nonce-1"},
+		{Cell: "stdio", Via: "mcp", Nonce: "nonce-2"},
+	}
+	res, err := checkActivityRequestIDs(context.Background(), c, calls, 0)
+	if err == nil {
+		t.Fatal("expected failure when two listed calls share an attempt id")
+	}
+	if res == nil || res.Resolved != 0 || len(res.Unresolvable) != 2 {
+		t.Fatalf("res=%+v want both calls refused", res)
 	}
 }

@@ -375,6 +375,8 @@ lookup must return the same activity record that was found by nonce, not only a
 companion row sharing the id, and that record must read the same there: its
 attempt id, and an empty `transport_request_id` for MCP). A REST call's
 `X-Request-Id` lookup must likewise return that same record. Because MCP calls
-are never found by their header, a run with any MCP call reports correlation
-mode `recorded-id` and says so in `details.limitation` (how many header lookups
-matched) rather than hiding it.
+are never found by their header, a passing run with any MCP call reports
+correlation mode `recorded-id` and says so in `details.limitation` (how many
+header lookups matched) rather than hiding it. A failing run may leave both
+empty (for example when the first MCP header probe returns a row); its failure
+reason carries the diagnosis.

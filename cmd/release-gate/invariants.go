@@ -130,8 +130,15 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 		res.Unresolvable = res.Unresolvable[:0]
 		res.Resolved = 0
 		// Each issued call gets an attempt id of its own: two calls sharing
-		// one would each still find their own row by it.
-		attemptOwner := map[string]string{}
+		// one would each still find their own row by it. The listed rows are
+		// grouped first, so every call of a conflicting group is refused,
+		// whatever the filtered lookups return.
+		attemptOwners := map[string][]string{}
+		for _, call := range calls {
+			if rec := findToolCallByNonce(recent, call.Nonce); rec != nil && rec.RequestID != "" {
+				attemptOwners[rec.RequestID] = append(attemptOwners[rec.RequestID], call.Nonce)
+			}
+		}
 		for _, call := range calls {
 			// The upstream tool_call row, not a wrapper (call_tool_*,
 			// internal_tool_call) that carries the same arguments.
@@ -149,14 +156,13 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: activity record has no id", call.Nonce))
 				continue
 			}
+			if owners := attemptOwners[rec.RequestID]; len(owners) > 1 {
+				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: request_id %s is the attempt id of every one of nonces %v", call.Nonce, rec.RequestID, owners))
+				continue
+			}
 			// An MCP attempt id is minted by the dispatch, never the probe
 			// header (checked here too: the probe may have run before the row
 			// was written).
-			if other, ok := attemptOwner[rec.RequestID]; ok {
-				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("nonce %s: request_id %s is also the attempt id of nonce %s", call.Nonce, rec.RequestID, other))
-				continue
-			}
-			attemptOwner[rec.RequestID] = call.Nonce
 			if call.Via == "mcp" && call.HeaderRequestID != "" && rec.RequestID == call.HeaderRequestID {
 				res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: request_id is the probe header %s", call.Nonce, call.HeaderRequestID))
 				continue
@@ -334,16 +340,33 @@ var invariantNow = time.Now
 
 // includeCallTool also returns the call_tool_* wrapper rows the default list
 // hides (include_call_tool=true).
+// It pages through every match (up to requestIDLookupPages pages of 100), so
+// a row past the first page is still seen.
 func activityByRequestID(ctx context.Context, c *Client, requestID string, includeCallTool bool) ([]activityRecord, error) {
-	q := url.Values{}
-	q.Set("request_id", requestID)
-	q.Set("limit", "50")
-	if includeCallTool {
-		q.Set("include_call_tool", "true")
+	const pageSize = 100
+	var all []activityRecord
+	for page := 0; page < requestIDLookupPages; page++ {
+		q := url.Values{}
+		q.Set("request_id", requestID)
+		q.Set("limit", strconv.Itoa(pageSize))
+		q.Set("offset", strconv.Itoa(page*pageSize))
+		if includeCallTool {
+			q.Set("include_call_tool", "true")
+		}
+		recs, total, err := c.activities(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, recs...)
+		if len(recs) < pageSize || len(all) >= total {
+			return all, nil
+		}
 	}
-	recs, _, err := c.activities(ctx, q)
-	return recs, err
+	return all, nil
 }
+
+// requestIDLookupPages bounds how far activityByRequestID pages.
+const requestIDLookupPages = 20
 
 // recentToolActivityPages bounds how far back recentToolActivities pages.
 const recentToolActivityPages = 20
