@@ -297,6 +297,43 @@ final class ActivityParentLookupTests: XCTestCase {
             fetch: { _ in .gone }, superseded: { false })
         XCTAssertEqual(out?.list.map(\.id), ["n1"])
         XCTAssertNil(out?.pin)
+        XCTAssertEqual(out?.gone, "parent")
+    }
+
+    /// After a 404 dropped the pin and cleared the selection, a reload whose
+    /// list request fails falls back to the cache that still holds the parent:
+    /// with nothing selected and nothing pinned, its detail is not reopened.
+    @MainActor
+    func testFailedReloadAfterA404DoesNotReopenTheCachedParent() async {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let page = [entry("n1", type: "tool_call", tool: "get_issue", requestId: "req-n1")]
+        var pin: ActivityEntry? = parent
+        var selection: String? = "parent"
+        let out = await ActivityParentLookup.publishReload(
+            page: page, current: { pin }, selected: { selection },
+            fetch: { _ in .gone }, superseded: { false })
+        pin = out?.pin
+        if let gone = out?.gone, selection == gone { selection = nil }
+        XCTAssertNil(selection)
+        let cache = [parent] + page
+        let fallback = ActivityParentLookup.reconcile((cache, nil), pinAtStart: nil, current: pin,
+                                                      selected: selection, page: cache)
+        XCTAssertNil(fallback.pin)
+        XCTAssertNil(selection)
+    }
+
+    /// A transient failure or a selection change is not "gone".
+    @MainActor
+    func testPublishReloadNamesGoneOnlyForADefinitiveRead() async {
+        let parent = entry("parent", type: "internal_tool_call", tool: "code_execution", requestId: "req-parent")
+        let failed = await ActivityParentLookup.publishReload(
+            page: [], current: { parent }, selected: { "parent" }, fetch: { _ in .failed }, superseded: { false })
+        XCTAssertNil(failed?.gone)
+        var selection = "parent"
+        let moved = await ActivityParentLookup.publishReload(
+            page: [], current: { parent }, selected: { selection },
+            fetch: { _ in selection = "other"; return .gone }, superseded: { false })
+        XCTAssertNil(moved?.gone)
     }
 
     /// A jump that pins another parent while the reload's detail read is

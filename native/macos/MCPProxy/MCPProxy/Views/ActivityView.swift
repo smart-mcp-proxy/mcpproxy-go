@@ -1052,6 +1052,7 @@ struct ActivityView: View {
                 superseded: { Task.isCancelled || ticket != loadGeneration })
             else { return }
             pinnedParent = published.pin
+            if let gone = published.gone, selectedActivityID == gone { selectedActivityID = nil }
             activities = published.list
             totalCount = page.total
         } catch {
@@ -2084,16 +2085,26 @@ enum ActivityParentLookup {
     /// it (so a parent a jump pinned while the list request was in flight is
     /// the one refreshed, and dropped on a 404), then publishes against that
     /// snapshot, so only a pin changed during the detail read wins over the
-    /// refresh. Nil when the reload was superseded meanwhile.
+    /// refresh. `gone` names a pinned, selected parent the read found gone.
+    /// Nil when the reload was superseded meanwhile.
     @MainActor
     static func publishReload(page: [ActivityEntry], current: () -> ActivityEntry?, selected: () -> String?,
                               fetch: (String) async -> PinnedRead,
-                              superseded: () -> Bool) async -> (list: [ActivityEntry], pin: ActivityEntry?)? {
+                              superseded: () -> Bool) async -> (list: [ActivityEntry], pin: ActivityEntry?, gone: String?)? {
         let pinBeforeRefresh = current()?.id
         let refreshed = await refreshPinned(current(), selected: selected, in: page, fetch: fetch)
         guard !superseded() else { return nil }
-        return reconcile(refreshed, pinAtStart: pinBeforeRefresh, current: current(),
-                         selected: selected(), page: page)
+        let out = reconcile(refreshed, pinAtStart: pinBeforeRefresh, current: current(),
+                            selected: selected(), page: page)
+        // The read found the pinned parent gone (4xx) while it stayed pinned
+        // and selected: name it, so the caller clears the selection and a
+        // later cached fallback cannot reopen its detail.
+        var gone: String?
+        if let id = pinBeforeRefresh, refreshed.pin == nil, out.pin == nil,
+           current()?.id == id, selected() == id, !page.contains(where: { $0.id == id }) {
+            gone = id
+        }
+        return (out.list, out.pin, gone)
     }
 
     @MainActor

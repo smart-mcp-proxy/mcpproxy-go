@@ -65,13 +65,21 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 	// A deadline reached inside a pass reports the last complete pass, whose
 	// findings say why the calls did not resolve.
 	var last *activityCheckResult
-	deadlineFailure := func(during string) (*activityCheckResult, error) {
+	// useLastPass reports the last completed pass (or nothing) instead of a
+	// partial one.
+	useLastPass := func() {
 		if last == nil {
-			// Nothing a partial pass found is reported as resolved.
 			res.Missing, res.Unresolvable, res.Resolved = nil, nil, 0
-			return res, fmt.Errorf("activity invariant failed: polling deadline reached while %s, before a full pass completed", during)
+			return
 		}
 		res.Missing, res.Unresolvable, res.Resolved = last.Missing, last.Unresolvable, last.Resolved
+	}
+	deadlineFailure := func(during string) (*activityCheckResult, error) {
+		useLastPass()
+		if last == nil {
+			// Nothing a partial pass found is reported as resolved.
+			return res, fmt.Errorf("activity invariant failed: polling deadline reached while %s, before a full pass completed", during)
+		}
 		return res, fmt.Errorf("activity invariant failed: polling deadline reached while %s; last pass: %d/%d calls resolved (missing nonces: %v; unresolvable request ids: %v)",
 			during, res.Resolved, len(calls), res.Missing, res.Unresolvable)
 	}
@@ -275,7 +283,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				// The wrapper-inclusive answer must hold the call's own row as
 				// the default lookups do: the nonce-bearing tool_call with its
 				// attempt id and no transport id (none on /mcp).
-				if got := findByRecordID(all, rec.ID); got == nil || got.Type != "tool_call" || !activityMatchesNonce(got, call.Nonce) || got.RequestID != rec.RequestID || got.TransportRequestID != "" {
+				if got := findByRecordID(all, rec.ID); got == nil || got.Type != "tool_call" || !echoArgumentIs(got, call.Nonce) || got.RequestID != rec.RequestID || got.TransportRequestID != "" {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("MCP nonce %s: ?request_id=%s&include_call_tool=true does not return the call's tool_call row %s as listed", call.Nonce, rec.RequestID, rec.ID))
 					continue
 				}
@@ -312,6 +320,11 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				// read may be the header.
 				if errors.Is(err, errLookupIncomplete) {
 					reconcileObserved()
+					// An answer that finished after the deadline still fails
+					// the check, but the counts are the last completed pass's.
+					if pollCtx.Err() != nil || (timeout > 0 && !invariantNow().Before(deadline)) {
+						useLastPass()
+					}
 					return res, fmt.Errorf("activity invariant failed: MCP probe header %s: %v; /mcp must not record X-Request-Id", call.HeaderRequestID, err)
 				}
 				if err != nil {
@@ -326,6 +339,11 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 						what = "the echo call's own row among them"
 					}
 					reconcileObserved()
+					// An answer that finished after the deadline still fails
+					// the check, but the counts are the last completed pass's.
+					if pollCtx.Err() != nil || (timeout > 0 && !invariantNow().Before(deadline)) {
+						useLastPass()
+					}
 					return res, fmt.Errorf("activity invariant failed: MCP probe header %s: ?request_id= returned %d row(s) (%s); /mcp must not record X-Request-Id", call.HeaderRequestID, len(byHeader), what)
 				}
 			}
@@ -371,7 +389,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 				// header in both fields, or none, lost it.
 				// It must also be the very record found by nonce, not another
 				// row that happens to repeat its fields.
-				if hit := findByRecordID(byHeader, rec.ID); hit == nil || hit.Type != "tool_call" || !activityMatchesNonce(hit, call.Nonce) || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || hit.RequestID != rec.RequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
+				if hit := findByRecordID(byHeader, rec.ID); hit == nil || hit.Type != "tool_call" || !echoArgumentIs(hit, call.Nonce) || hit.TransportRequestID != call.HeaderRequestID || hit.RequestID == call.HeaderRequestID || hit.RequestID != rec.RequestID || !allCarryRequestID(byHeader, call.HeaderRequestID) {
 					res.Unresolvable = append(res.Unresolvable, fmt.Sprintf("REST X-Request-Id %s: no activity record", call.HeaderRequestID))
 					continue
 				}
@@ -409,7 +427,7 @@ func checkActivityRequestIDs(ctx context.Context, c *Client, calls []issuedCall,
 			if call.Via == "rest" {
 				wantTransport = call.HeaderRequestID
 			}
-			if got := findByRecordID(byID, rec.ID); got == nil || got.Type != "tool_call" || !activityMatchesNonce(got, call.Nonce) || got.RequestID != rec.RequestID || got.TransportRequestID != wantTransport || !allCarryRequestID(byID, rec.RequestID) {
+			if got := findByRecordID(byID, rec.ID); got == nil || got.Type != "tool_call" || !echoArgumentIs(got, call.Nonce) || got.RequestID != rec.RequestID || got.TransportRequestID != wantTransport || !allCarryRequestID(byID, rec.RequestID) {
 				res.Unresolvable = append(res.Unresolvable, rec.RequestID)
 				continue
 			}
@@ -707,6 +725,25 @@ func allCarryRequestID(recs []activityRecord, id string) bool {
 		}
 	}
 	return true
+}
+
+// echoArgumentIs reports whether the row's echo argument (text, or message
+// on cells whose echo takes that; at the top level or under the args object
+// some recorders nest them in) is exactly the nonce: the call's own tool_call
+// row, unlike a wrapper, holds it there and nowhere else counts.
+func echoArgumentIs(rec *activityRecord, nonce string) bool {
+	holders := []map[string]any{rec.Arguments}
+	if nested, ok := rec.Arguments["args"].(map[string]any); ok {
+		holders = append(holders, nested)
+	}
+	for _, h := range holders {
+		for _, k := range []string{"text", "message"} {
+			if v, ok := h[k].(string); ok && v == nonce {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func activityMatchesNonce(rec *activityRecord, nonce string) bool {

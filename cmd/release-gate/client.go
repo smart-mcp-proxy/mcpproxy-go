@@ -253,18 +253,31 @@ func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]acti
 			}
 			continue
 		}
+		// Numbers stay exact (json.Number): a valid number past float64's
+		// range (1e309) does not drop the row, and copies that differ only in
+		// a large number still compare unequal.
 		var r activityRecord
-		if err := json.Unmarshal(e, &r); err != nil {
+		if err := decodeExact(e, &r); err != nil {
 			if bad == nil {
 				bad = fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
 			}
+			// A row with one malformed field (say, arguments) still hands
+			// over its correlation fields, so the duplicate checks see it;
+			// the answer stays incomplete.
+			var ids struct {
+				ID                 string `json:"id"`
+				Type               string `json:"type"`
+				RequestID          string `json:"request_id"`
+				TransportRequestID string `json:"transport_request_id"`
+			}
+			if decodeExact(e, &ids) == nil {
+				r = activityRecord{ID: ids.ID, Type: ids.Type, RequestID: ids.RequestID, TransportRequestID: ids.TransportRequestID}
+				_ = decodeExact(e, &r.raw)
+				recs = append(recs, r)
+			}
 			continue
 		}
-		// Numbers stay exact (json.Number), so copies that differ only in
-		// a large number still compare unequal.
-		dec := json.NewDecoder(bytes.NewReader(e))
-		dec.UseNumber()
-		if err := dec.Decode(&r.raw); err != nil {
+		if err := decodeExact(e, &r.raw); err != nil {
 			if bad == nil {
 				bad = fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
 			}
@@ -472,4 +485,11 @@ func truncateStr(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
+}
+
+// decodeExact decodes data into v keeping numbers as json.Number.
+func decodeExact(data []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	return dec.Decode(v)
 }
