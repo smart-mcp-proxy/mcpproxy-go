@@ -21,11 +21,7 @@ enum HomeAttentionAction {
             do {
                 switch item.fix.verb {
                 case "login":
-                    if let server = appState.servers.first(where: { $0.id == item.subject.id }) {
-                        try await URLSignIn.login(server, client: client)
-                    } else {
-                        try await client.loginServer(item.subject.id)
-                    }
+                    try await URLSignIn.login(id: item.subject.id, in: appState.servers, client: client)
                 case "restart":
                     try await client.restartServer(item.subject.id)
                 case "enable":
@@ -34,7 +30,12 @@ enum HomeAttentionAction {
                     break
                 }
             } catch {
-                // Action errors are visible via the attention list's own refresh.
+                // A refused sign-in (e.g. a 409: the server moved on to its next
+                // page) changes nothing the list shows, so say it. Other action
+                // errors are visible via the attention list's own refresh.
+                if item.fix.verb == "login" {
+                    URLSignIn.presentFailure(server: item.subject.name, error: error)
+                }
             }
         case "set_secret", "configure":
             // These require a form (the secret value or configuration

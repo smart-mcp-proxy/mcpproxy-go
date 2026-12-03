@@ -9,9 +9,12 @@
 import AppKit
 
 enum URLSignIn {
-    /// The page's host (with its port), or nil when the URL has none.
+    /// The page's host (with its port; an IPv6 host in brackets, as the Web UI
+    /// shows it), or nil when the URL has none.
     static func host(of url: String) -> String? {
-        guard let parts = URLComponents(string: url), let host = parts.host, !host.isEmpty else { return nil }
+        guard let parts = URLComponents(string: url), let raw = parts.host, !raw.isEmpty else { return nil }
+        let bare = raw.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let host = bare.contains(":") ? "[\(bare)]" : bare
         return parts.port.map { "\(host):\($0)" } ?? host
     }
 
@@ -45,6 +48,41 @@ enum URLSignIn {
         return true
     }
 
+    /// `login` for a caller that has only the id: the server comes from
+    /// `servers` (the app's current list); one that is not there yet signs in
+    /// as OAuth would.
+    @MainActor
+    @discardableResult
+    static func login(id: String, in servers: [ServerStatus], client: APIClient) async throws -> Bool {
+        guard let server = servers.first(where: { $0.id == id }) else {
+            try await client.loginServer(id)
+            return true
+        }
+        return try await login(server, client: client)
+    }
+
+    /// `login` for a surface with no error display of its own: a refusal (a
+    /// 409 when the server moved on to its next page) is said out loud, with
+    /// the menu bar's wording, instead of the click doing nothing.
+    @MainActor
+    static func loginShowingFailure(_ server: ServerStatus, client: APIClient) async {
+        do {
+            try await login(server, client: client)
+        } catch {
+            presentFailure(server: server.name, error: error)
+        }
+    }
+
+    @MainActor
+    static func presentFailure(server: String, error: Error) {
+        let alert = NSAlert()
+        alert.messageText = TrayServerActionFailure.title(action: .login, server: server)
+        alert.informativeText = TrayServerActionFailure.message(action: .login, server: server, error: error)
+        alert.alertStyle = .warning
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
     @MainActor
     private static func confirm(_ server: ServerStatus, url: String) -> Bool {
         let alert = NSAlert()
@@ -60,17 +98,17 @@ enum URLSignIn {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    /// The host in bold, then the full URL in monospace, selectable so it can
-    /// be copied and checked.
+    /// `destination(of:)` with the host in bold, then the full URL in
+    /// monospace, selectable so it can be copied and checked.
     private static func urlLabel(_ url: String) -> NSTextField {
         let size = NSFont.smallSystemFontSize
-        let text = NSMutableAttributedString()
+        let lead = destination(of: url)
+        let text = NSMutableAttributedString(string: lead + "\n", attributes: [.font: NSFont.systemFont(ofSize: size)])
         if let host = host(of: url) {
-            text.append(NSAttributedString(string: "Log in opens a page on ", attributes: [.font: NSFont.systemFont(ofSize: size)]))
-            text.append(NSAttributedString(string: host, attributes: [.font: NSFont.boldSystemFont(ofSize: size)]))
-            text.append(NSAttributedString(string: ":\n", attributes: [.font: NSFont.systemFont(ofSize: size)]))
-        } else {
-            text.append(NSAttributedString(string: destination(of: url) + "\n", attributes: [.font: NSFont.systemFont(ofSize: size)]))
+            let range = (lead as NSString).range(of: host, options: .backwards)
+            if range.location != NSNotFound {
+                text.addAttribute(.font, value: NSFont.boldSystemFont(ofSize: size), range: range)
+            }
         }
         text.append(NSAttributedString(string: url, attributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular)]))
 
@@ -78,6 +116,7 @@ enum URLSignIn {
         label.attributedStringValue = text
         label.lineBreakMode = .byCharWrapping
         label.isSelectable = true
+        label.allowsEditingTextAttributes = true // keeps bold and monospace once clicked
         label.preferredMaxLayoutWidth = 300
         label.setAccessibilityIdentifier("url-sign-in-page")
         label.frame.size = label.fittingSize

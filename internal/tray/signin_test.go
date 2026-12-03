@@ -16,13 +16,13 @@ func TestSignInPrompt(t *testing.T) {
 		t.Errorf("title = %q", title)
 	}
 	want := "docs needs you to sign in before mcpproxy can connect and discover its tools.\n\n" +
-		"Log in opens a page on auth.example.com:8443:\nhttps://auth.example.com:8443/start?x=1"
+		signInButton + " opens a page on auth.example.com:8443:\nhttps://auth.example.com:8443/start?x=1"
 	if msg != want {
 		t.Errorf("message = %q, want %q", msg, want)
 	}
 
 	_, msg = signInPrompt("docs", "Connect your account.", "not a url")
-	if want := "Connect your account.\n\nLog in opens this page:\nnot a url"; msg != want {
+	if want := "Connect your account.\n\n" + signInButton + " opens this page:\nnot a url"; msg != want {
 		t.Errorf("message = %q, want %q", msg, want)
 	}
 }
@@ -51,7 +51,7 @@ func TestHandleOAuthLogin_SignInURL(t *testing.T) {
 			defer func() { confirmSignIn = orig }()
 			confirmSignIn = func(_, message string) bool {
 				asked = true
-				if want := "Log in opens a page on auth.example.com:\n" + page; !strings.Contains(message, want) {
+				if want := signInButton + " opens a page on auth.example.com:\n" + page; !strings.Contains(message, want) {
 					t.Errorf("prompt %q lacks %q", message, want)
 				}
 				return tc.answer
