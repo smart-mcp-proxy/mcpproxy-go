@@ -145,8 +145,9 @@ func TestToolBaselineMarkerFault_HintUpdateWritesNothing(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, toolreview.BaselineSourceInferred, d.Source)
 	rec := approvalOf(t, rt, "read_note")
-	require.NotNil(t, rec.CurrentAnnotations)
-	assert.Equal(t, "Read a note (renamed)", rec.CurrentAnnotations.Title, "the healed pass records the new annotations")
+	// Spec 137: the live annotations.title is kept beside the contract
+	// snapshot, never in it.
+	assert.Equal(t, "Read a note (renamed)", rec.CurrentAnnotationsTitle, "the healed pass records the new title")
 }
 
 // FR-027a: a failed prior-record listing must not read as "no baseline" (main

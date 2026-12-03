@@ -197,6 +197,9 @@ var adminConfigEventTypes = map[internalRuntime.EventType]struct{}{
 	// A client request row is about another caller's client (#1964):
 	// administrator-only, like the stored row.
 	internalRuntime.EventTypeActivityClientRequest: {},
+	// A tool title decision carries the title text, which may be unreviewed
+	// (Spec 137 FR-010a): administrator-only, like the stored row.
+	internalRuntime.EventTypeActivityToolTitleChange: {},
 }
 
 // identityBearingEventTypes are the event types whose payload is ABOUT one

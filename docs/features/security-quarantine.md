@@ -871,6 +871,67 @@ Every changed tool contract is held in `manual` mode; in `scan` mode (the defaul
 
 A server you trust to update freely can opt out of the hold with `auto_approve_tool_changes: true` on its entry (or `trust_mode: auto`). The hold messages in the Web UI, the CLI and the refusal an MCP client receives name this option.
 
+### Tool titles are reviewed {#tool-titles}
+
+A tool has two titles an agent can read: the top-level `title` and
+`annotations.title`. A title is text a model reads, like a description, so it
+is reviewed. It is not part of the tool's contract, so **a title never holds
+the tool**: an unreviewed or changed title is **withheld** from every agent
+surface (the direct surface, `/mcp/s/<server>`, `retrieve_tools`,
+`describe_tool`, code execution, the agent-token REST views) while the tool
+stays callable under its approved description and schema.
+
+| Setting | What happens to a new or changed title |
+|---|---|
+| `quarantine_enabled: false` | Adopted at once, whatever the tool's status. |
+| `trust_mode: auto` | Adopted at once. |
+| `trust_mode: scan` (default) | Scanned on its own (a title-only scan, separate from the scan of the description and schemas). Adopted when the scan is clean and complete; otherwise withheld, with the findings shown to administrators. |
+| `trust_mode: manual` | Withheld until you approve it. |
+
+A title of a tool that is pending or changed waits for its contract. Approving
+the contract without the title intent (below) approves the contract only; the
+title is then decided by the table above, so under `scan` a clean title is
+adopted right away and under `manual` it stays withheld.
+
+**Approving a title.** Only a review-bound approval that names the tool's
+title approves it: `POST /api/v1/servers/{id}/tools/approve` with
+`expected_hashes` and `approve_titles`, or `mcpproxy review approve <server>
+--approve-titles`, which prints every title it will approve (approved and
+pending value, scan findings) before the confirmation, also under `--yes`.
+Approvals without it (`mcpproxy tools approve`, the MCP `quarantine_security`
+tool, the macOS app, `--yes` alone, a bound request without `approve_titles`)
+approve contracts only. The review fingerprint (`current_hash`, now `rv3-…`)
+covers the live titles, so a title that changes after you opened the review
+makes the approval fail as out of date. An `rv2-` fingerprint from a review
+opened before the upgrade is refused the same way; reload the review.
+
+**Invalid titles.** A title longer than 256 characters, or containing a
+control character, a line break or a bidirectional override, is never shown
+to agents and cannot be approved. Administrators see its reason and an escaped
+preview.
+
+**Who sees what.** Pending and invalid title text is shown to administrators
+only: the review screen and `GET /api/v1/servers/{id}/review` (pending,
+approved and evidence fields), the tool listings (`pending_title`,
+`approved_title`, `pending_annotations_title`, `approved_annotations_title`),
+and the administrator-only activity rows `tool_title_approved` and
+`tool_title_withheld`. Agent tokens and every MCP caller of
+`quarantine_security` get the emitted titles and a `title_pending` flag, never
+the pending text, and no `current_hash` (it is a digest over the hidden title).
+Scanner input carries no titles.
+
+**After a restart** no title is served until the first discovery of the tool
+in the new process. **After a failed title write** the tool's titles are
+withheld until a later discovery records them; the tool stays callable.
+
+**Upgrading.** No title is grandfathered and no tool changes status: every
+title, including an `annotations.title` agents saw before the upgrade, goes
+through the table above on the first discovery. Under `scan` clean titles are
+adopted on that discovery. Under `manual` they are withheld until you run
+`mcpproxy review approve <server> --approve-titles`. An older mcpproxy that
+rewrites an approval record drops its title fields; the next discovery decides
+the titles again.
+
 ### Structural changes are held {#structural-gate}
 
 Since spec 120 the `scan` gate compares the changed contract with the approved

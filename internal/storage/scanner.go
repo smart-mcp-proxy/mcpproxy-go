@@ -460,6 +460,10 @@ func (b *BoltDB) SaveIntegrityBaselineWithBlocks(baseline *scanner.IntegrityBase
 			record.PreviousAnnotations = nil
 			record.PreviousSchema = ""
 			record.PreviousOutputSchema = ""
+			// Spec 137 FR-010b: a contract write persists a title-free
+			// annotation snapshot (a pre-upgrade record may still hold a
+			// title there); the dedicated title fields stay as they are.
+			record.stripLegacyAnnotationTitles()
 			record.ClearScanHold()
 			record.Disabled = true
 			data, err := record.MarshalBinary()

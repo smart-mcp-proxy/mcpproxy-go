@@ -3,8 +3,10 @@ package storage
 import (
 	"encoding/json"
 	"errors"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 )
 
 // ErrToolApprovalNotFound is returned by GetToolApproval when no record
@@ -481,6 +483,58 @@ type ToolApprovalRecord struct {
 	// neither inherit nor disturb the record of a sibling). Additive and
 	// omitempty: pre-105 records decode with it false.
 	IdentityKeyed bool `json:"identity_keyed,omitempty"`
+
+	// Spec 137 PR-2: display-text review of the two titles (the top-level
+	// title and annotations.title). A title is never part of the contract,
+	// the approval hash or the scan of the contract: these fields hold its
+	// own approved/live pair. The live annotations.title is kept here, not in
+	// CurrentAnnotations, so that the contract path never reads or writes
+	// title text (FR-010b). All additive and omitempty: an older binary drops
+	// them on its next write, and the next capture decides the titles again
+	// (FR-016, fail-closed).
+	//
+	// CurrentTitle / CurrentAnnotationsTitle are the live, valid, normalised
+	// values ("" = absent or invalid); *Invalid carry the FR-002 reason and
+	// preview when the live value is invalid. ApprovedTitle /
+	// ApprovedAnnotationsTitle are the last approved values ("" = none).
+	CurrentTitle                   string             `json:"current_title,omitempty"`
+	CurrentTitleInvalid            *TitleInvalid      `json:"current_title_invalid,omitempty"`
+	ApprovedTitle                  string             `json:"approved_title,omitempty"`
+	CurrentAnnotationsTitle        string             `json:"current_annotations_title,omitempty"`
+	CurrentAnnotationsTitleInvalid *TitleInvalid      `json:"current_annotations_title_invalid,omitempty"`
+	ApprovedAnnotationsTitle       string             `json:"approved_annotations_title,omitempty"`
+	TitleHeldEvidence              *TitleHoldEvidence `json:"title_held_evidence,omitempty"`
+	AnnotationsTitleHeldEvidence   *TitleHoldEvidence `json:"annotations_title_held_evidence,omitempty"`
+}
+
+// TitleInvalid is why a live title was refused (FR-002) plus a bounded,
+// escaped preview. The raw value is never stored.
+type TitleInvalid = toollisting.InvalidTitle
+
+// Title hold reasons (Spec 137 FR-010): why a live title is withheld.
+const (
+	// TitleHeldReasonScanFindings: the title-only scan reported a tiered
+	// finding.
+	TitleHeldReasonScanFindings = "scan_findings"
+	// TitleHeldReasonScanCoverage: the title-only scan could not be trusted.
+	TitleHeldReasonScanCoverage = "scan_coverage"
+	// TitleHeldReasonManual: trust_mode manual; a reviewer approves titles.
+	TitleHeldReasonManual = "manual"
+	// TitleHeldReasonInvalid: the live title failed FR-002.
+	TitleHeldReasonInvalid = "invalid"
+	// TitleHeldReasonAwaitingContract: the record is pending or changed; its
+	// titles are approved together with its contract.
+	TitleHeldReasonAwaitingContract = "awaiting_contract"
+)
+
+// TitleHoldEvidence explains why one title field is withheld. ValueDigest is
+// the SHA-256 of the withheld live value, so evidence is never shown for a
+// value it was not computed on.
+type TitleHoldEvidence struct {
+	Reason      string   `json:"reason"`
+	Verdict     string   `json:"verdict,omitempty"`
+	Signals     []string `json:"signals,omitempty"`
+	ValueDigest string   `json:"value_digest,omitempty"`
 }
 
 // Restricts reports whether the record carries a fact that binds the tool
@@ -751,4 +805,21 @@ func (d *DockerRecoveryState) MarshalBinary() ([]byte, error) {
 // UnmarshalBinary implements encoding.BinaryUnmarshaler
 func (d *DockerRecoveryState) UnmarshalBinary(data []byte) error {
 	return json.Unmarshal(data, d)
+}
+
+// stripLegacyAnnotationTitles clears a pre-upgrade annotations.title from
+// both annotation snapshots (Spec 137 FR-010b: a write persists title-free
+// snapshots; the dedicated title fields are the title authority and stay as
+// they are). Safety hints are kept.
+func (r *ToolApprovalRecord) stripLegacyAnnotationTitles() {
+	if a := r.CurrentAnnotations; a != nil && a.Title != "" {
+		c := *a
+		c.Title = ""
+		r.CurrentAnnotations = &c
+	}
+	if a := r.PreviousAnnotations; a != nil && a.Title != "" {
+		c := *a
+		c.Title = ""
+		r.PreviousAnnotations = &c
+	}
 }

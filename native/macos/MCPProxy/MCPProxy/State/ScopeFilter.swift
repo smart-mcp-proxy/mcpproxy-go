@@ -97,6 +97,8 @@ struct ScopeFilter: Equatable {
         "skill_quarantine_change", "skill_access",
         // #1964: an upstream asked the client for elicitation, sampling or roots.
         "client_request",
+        // Spec 137: administrator-only tool title decisions.
+        "tool_title_approved", "tool_title_withheld",
     ]
 
     static let systemTypes = knownTypes.filter { !callTypes.contains($0) }
