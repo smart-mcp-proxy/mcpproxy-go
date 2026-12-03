@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -250,7 +251,7 @@ func TestIsDockerRun(t *testing.T) {
 		want bool
 	}{
 		{"docker", []string{"run", "--rm", "img"}, true},
-		{`C:\Program Files\Docker\docker.exe`, []string{"run", "img"}, true},
+		{filepath.Join("Docker", "docker.exe"), []string{"run", "img"}, true},
 		{"/usr/bin/podman", []string{"run", "img"}, true},
 		{"docker", []string{"compose", "up"}, false},
 		{"kubectl", []string{"run"}, false},
