@@ -527,7 +527,7 @@ See [Upstream requests to the client](/features/client-requests).
 
 ### Services (`services`) {#services}
 
-Helper processes MCPProxy keeps running for the servers that need them, such as a SearXNG container or a `kubectl port-forward`. Each entry takes `name`, `command`, `args`, `env`, `working_dir`, `ready_url` (`http(s)://` or `tcp://`) and `enabled`. A server names the services it needs in its `depends_on`. Hot-reloaded.
+Helper processes MCPProxy keeps running for the servers that need them, such as a SearXNG container or a `kubectl port-forward`. Each entry takes `name`, `command`, `args`, `env`, `working_dir`, `ready_url` (`http(s)://` or `tcp://`), `enabled` and `always_on`. A server names the services it needs in its `depends_on`; an `always_on` service runs without one. Hot-reloaded.
 
 See [Services](/features/services).
 

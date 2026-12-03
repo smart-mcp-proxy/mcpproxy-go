@@ -1491,6 +1491,11 @@ components:
       type: object
     config.ServiceConfig:
       properties:
+        always_on:
+          description: |-
+            AlwaysOn keeps the service running while it is enabled, even when no
+            enabled server depends on it.
+          type: boolean
         args:
           description: Arguments for command
           items:
@@ -6436,6 +6441,11 @@ components:
       type: object
     runtime.ServiceView:
       properties:
+        always_on:
+          description: |-
+            AlwaysOn keeps the service running while it is enabled, even when no
+            enabled server depends on it.
+          type: boolean
         args:
           description: Arguments for command
           items:

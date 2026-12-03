@@ -166,6 +166,31 @@ func TestServiceRunsWhileItsServerIsEnabled(t *testing.T) {
 	}
 }
 
+// An always-on service runs with no server depending on it, and turning
+// always_on off neither restarts it while a server still needs it nor keeps it
+// once none does.
+func TestAlwaysOnServiceRunsWithoutServers(t *testing.T) {
+	s := New(Options{})
+	t.Cleanup(func() { s.Close(context.Background()) })
+
+	svc := helperService(t, "backend", "listen", freeAddr(t))
+	svc.AlwaysOn = true
+	s.Apply(&config.Config{Services: []config.ServiceConfig{svc}})
+	pid := waitState(t, s, "backend", StateRunning).PID
+
+	svc.AlwaysOn = false
+	s.Apply(&config.Config{
+		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"backend"}}},
+		Services: []config.ServiceConfig{svc},
+	})
+	if st, _ := s.Status("backend"); st.State != StateRunning || st.PID != pid {
+		t.Fatalf("turning always_on off restarted a needed service: %+v, want running with PID %d", st, pid)
+	}
+
+	s.Apply(&config.Config{Services: []config.ServiceConfig{svc}})
+	waitState(t, s, "backend", StateIdle)
+}
+
 func TestServiceThatExitsIsRestartedAndHoldsItsServers(t *testing.T) {
 	s := New(Options{})
 	s.restartBackoff, s.maxBackoff = 200*time.Millisecond, 200*time.Millisecond
@@ -240,6 +265,9 @@ func TestWanted(t *testing.T) {
 	}{
 		// No server depends on it: nothing needs it to run.
 		{config.ServiceConfig{Name: "free"}, false},
+		{config.ServiceConfig{Name: "free", AlwaysOn: true}, true},
+		{config.ServiceConfig{Name: "free", AlwaysOn: true, Enabled: &off}, false},
+		{config.ServiceConfig{Name: "unused", AlwaysOn: true}, true},
 		{config.ServiceConfig{Name: "off", Enabled: &off}, false},
 		{config.ServiceConfig{Name: "used"}, true},
 		{config.ServiceConfig{Name: "unused"}, false},

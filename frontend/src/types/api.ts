@@ -1965,6 +1965,8 @@ export interface ServiceConfig {
   working_dir?: string
   ready_url?: string
   enabled?: boolean
+  /** Keep it running while enabled, even when no enabled server depends on it. */
+  always_on?: boolean
 }
 
 export type ServiceState = 'disabled' | 'idle' | 'starting' | 'running' | 'restarting'

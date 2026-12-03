@@ -14,8 +14,9 @@ import (
 // is not an MCP server itself.
 //
 // A server names the services it needs in its depends_on. A service runs while
-// it is enabled and, when servers depend on it, while at least one of them is
-// enabled (a quarantined one counts, so its tools can be inspected).
+// it is enabled and at least one enabled server depends on it (a quarantined
+// one counts, so its tools can be inspected), or always while enabled when
+// AlwaysOn is set.
 type ServiceConfig struct {
 	Name       string            `json:"name" mapstructure:"name"`                         // Unique service name
 	Command    string            `json:"command" mapstructure:"command"`                   // Program to run; it must stay in the foreground
@@ -27,6 +28,9 @@ type ServiceConfig struct {
 	// accepts a connection. Empty: ready as soon as the process started.
 	ReadyURL string `json:"ready_url,omitempty" mapstructure:"ready_url"`
 	Enabled  *bool  `json:"enabled,omitempty" mapstructure:"enabled"` // Default true
+	// AlwaysOn keeps the service running while it is enabled, even when no
+	// enabled server depends on it.
+	AlwaysOn bool `json:"always_on,omitempty" mapstructure:"always_on"`
 }
 
 // IsEnabled reports whether the service may run (Enabled unset means true).

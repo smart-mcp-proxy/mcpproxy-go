@@ -168,17 +168,18 @@ func (s *Supervisor) notifyAfterStop(r *runner) {
 	s.notify(r.spec, from, to)
 }
 
-// Wanted reports whether svc should run under cfg: it is enabled and an
-// enabled server depends on it. A quarantined server counts: its tools are
-// inspected for review through a connection that needs the service too.
+// Wanted reports whether svc should run under cfg: it is enabled, and it is
+// always on or an enabled server depends on it. A quarantined server counts:
+// its tools are inspected for review through a connection that needs the
+// service too.
 func Wanted(cfg *config.Config, svc *config.ServiceConfig) bool {
-	return svc.IsEnabled() && slices.ContainsFunc(cfg.Servers, func(sc *config.ServerConfig) bool {
+	return svc.IsEnabled() && (svc.AlwaysOn || slices.ContainsFunc(cfg.Servers, func(sc *config.ServerConfig) bool {
 		return sc != nil && sc.Enabled && slices.Contains(sc.DependsOn, svc.Name)
-	})
+	}))
 }
 
 // sameProcess reports whether a and b start the same process, so a running
-// service is not restarted for an edit of enabled.
+// service is not restarted for an edit of enabled or always_on.
 func sameProcess(a, b config.ServiceConfig) bool {
 	return a.Command == b.Command && slices.Equal(a.Args, b.Args) && maps.Equal(a.Env, b.Env) &&
 		a.WorkingDir == b.WorkingDir && a.ReadyURL == b.ReadyURL
@@ -227,7 +228,7 @@ func (s *Supervisor) startLocked(svc config.ServiceConfig, prev *runner) {
 // exit, back off, start again.
 func (s *Supervisor) run(ctx context.Context, r *runner) {
 	defer close(r.done)
-	// Apply only ever changes enabled of a live runner (sameProcess), so the
+	// Apply only ever changes enabled or always_on of a live runner (sameProcess), so the
 	// fields that start the process are read once.
 	s.mu.Lock()
 	spec, out := r.spec, s.logs[r.spec.Name]

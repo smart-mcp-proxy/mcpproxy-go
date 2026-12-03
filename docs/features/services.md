@@ -9,7 +9,7 @@ keywords: [services, long-running process, docker container, kubectl port-forwar
 
 # Services
 
-Some MCP servers only work while something else is running. `mcp-searxng` needs a SearXNG instance, a Postgres MCP server needs a `kubectl port-forward` to the database, and several servers may share one local container. A **service** is such a helper process. MCPProxy starts it when a server needs it, keeps it running, restarts it when it exits, and stops it when no enabled server depends on it anymore.
+Some MCP servers only work while something else is running. `mcp-searxng` needs a SearXNG instance, a Postgres MCP server needs a `kubectl port-forward` to the database, and several servers may share one local container. A **service** is such a helper process. MCPProxy starts it when a server needs it, keeps it running, restarts it when it exits, and stops it when no enabled server depends on it anymore. A service marked `always_on` runs whenever it is enabled, with or without servers.
 
 A server names the services it needs in its own `depends_on`, so the dependency stays with the server when you rename it or edit it through the `upstream_servers` tool. The server waits for them: it does not connect until all of them are ready, it shows **Waiting for service &lt;name&gt;** meanwhile, and it disconnects when one stops. Once the service is ready again the server reconnects on its own.
 
@@ -84,17 +84,18 @@ When `kubectl` exits, for example after it loses the pod, MCPProxy starts it aga
 | `working_dir` | Directory the command runs in. |
 | `ready_url` | When the service counts as ready: `http://` or `https://` (any answer below 500), or `tcp://host:port` (the port accepts a connection). Without it, the service is ready as soon as the process starts. It may not contain a user name or password, because server status shows it. |
 | `enabled` | `false` stops the service and keeps its servers waiting. Default `true`. |
+| `always_on` | `true` keeps the service running while it is enabled, even when no enabled server depends on it. Default `false`. |
 
 On a server, `depends_on` lists service names. It is set like any other server field: in the file, on the server's page in the Web UI, with `PATCH /api/v1/servers/{name}` (`"depends_on": []` clears it), or with the `upstream_servers` tool (`depends_on_json`). Changing it reconnects the server.
 
 ## When a service runs
 
-- A service runs while it is enabled and at least one enabled server depends on it. A quarantined server counts, so its tools can be inspected for review. When the last such server is disabled, deleted or stops depending on it, the service stops, and the Services page shows it as **Not needed**.
+- A service runs while it is enabled and at least one enabled server depends on it. A quarantined server counts, so its tools can be inspected for review. When the last such server is disabled, deleted or stops depending on it, the service stops, and the Services page shows it as **Not needed**. Set `always_on` to keep it running anyway.
 - A server whose `depends_on` names no service (a typo, or a service you deleted) does not connect, and its status says so. Add the service or remove the name.
 - A service that exits is restarted after 1 second, then 2, 4 and so on up to a minute. The wait goes back to 1 second once it has stayed up for a minute.
 - A service that takes more than a minute to become ready is reported as a problem on the servers that wait for it, with how long it has been waiting. It keeps trying: a first image pull can take that long. A wrong `ready_url` is the usual cause.
 - `ready_url` only checks that something answers, not that it is this service. If another program already holds the port (a copy you started by hand, or one left running after mcpproxy was killed), the service looks ready, then fails to bind and restarts, and its servers connect and drop each time. Stop the other program.
-- Editing how a service starts (`command`, `args`, `env`, `working_dir`, `ready_url`) restarts it. Changing a server's `depends_on` does not.
+- Editing how a service starts (`command`, `args`, `env`, `working_dir`, `ready_url`) restarts it. Changing a server's `depends_on` or the service's `always_on` does not.
 
 Like stdio servers, a service runs through your login shell and stops with its process tree on mcpproxy shutdown and when no server needs it. If mcpproxy is killed outright, Windows takes the service down with it (a Job Object); on macOS and Linux the process keeps running, so stop it yourself, except for a Docker container, which the next start removes (below).
 

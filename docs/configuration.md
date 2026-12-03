@@ -976,7 +976,7 @@ A service is a helper process MCPProxy keeps running for the servers that name i
 }
 ```
 
-Fields: `name`, `command` (required), `args`, `env` (`${env:…}` and `${keyring:…}` allowed), `working_dir`, `ready_url` (`http(s)://…` or `tcp://host:port`), `enabled` (default `true`). On a server, `depends_on` lists service names. Changes apply without a restart.
+Fields: `name`, `command` (required), `args`, `env` (`${env:…}` and `${keyring:…}` allowed), `working_dir`, `ready_url` (`http(s)://…` or `tcp://host:port`), `enabled` (default `true`), `always_on` (run with no dependent server, default `false`). On a server, `depends_on` lists service names. Changes apply without a restart.
 
 ## Security Settings
 

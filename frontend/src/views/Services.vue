@@ -54,7 +54,7 @@
               <dd v-if="svc.used_by.length" class="flex flex-wrap gap-1" data-test="service-used-by">
                 <router-link v-for="server in svc.used_by" :key="server" :to="`/servers/${encodeURIComponent(server)}`" class="badge badge-outline link-hover">{{ server }}</router-link>
               </dd>
-              <dd v-else class="text-base-content/70">no server depends on it, so it does not run</dd>
+              <dd v-else class="text-base-content/70" data-test="service-used-by-none">{{ svc.always_on ? 'no server depends on it; it runs because it is always on' : 'no server depends on it, so it does not run' }}</dd>
             </div>
             <div v-if="svc.ready_url" class="flex items-center gap-1.5 min-w-0">
               <dt class="text-base-content/70">Ready when</dt>
@@ -94,6 +94,10 @@
           <span class="label-text-alt text-base-content/70">The service counts as ready once this answers. Without it, as soon as the process starts.</span>
         </label>
         <p class="text-xs text-base-content/70">To make a server wait for this service, pick it on the server's page under Configuration, Services. The service runs while one of those servers is enabled.</p>
+        <label class="label cursor-pointer gap-2 justify-start">
+          <input v-model="form.always_on" type="checkbox" class="checkbox checkbox-sm" data-test="service-form-always-on" />
+          <span class="text-sm">Always on: keep it running even when no enabled server depends on it</span>
+        </label>
         <details class="collapse collapse-arrow border border-base-300" :open="!!(form.env || form.working_dir)">
           <summary class="collapse-title text-sm min-h-0 py-2">Environment and working directory</summary>
           <div class="collapse-content space-y-3">
@@ -199,8 +203,8 @@ function commandLine(svc: ServiceConfig): string {
 }
 
 function configOf(svc: ServiceView): ServiceConfig {
-  const { name, command, args, env, working_dir, ready_url, enabled } = svc
-  return { name, command, args, env, working_dir, ready_url, enabled }
+  const { name, command, args, env, working_dir, ready_url, enabled, always_on } = svc
+  return { name, command, args, env, working_dir, ready_url, enabled, always_on }
 }
 
 async function run(name: string, fn: () => Promise<unknown>, done: string): Promise<boolean> {
@@ -259,7 +263,7 @@ const editorOpen = ref(false)
 const editing = ref<ServiceView | null>(null)
 const saving = ref(false)
 const formError = ref('')
-const form = reactive({ name: '', command: '', args: '', env: '', working_dir: '', ready_url: '', enabled: true })
+const form = reactive({ name: '', command: '', args: '', env: '', working_dir: '', ready_url: '', enabled: true, always_on: false })
 
 function openEditor(svc: ServiceView | null): void {
   editing.value = svc
@@ -272,6 +276,7 @@ function openEditor(svc: ServiceView | null): void {
     working_dir: svc?.working_dir ?? '',
     ready_url: svc?.ready_url ?? '',
     enabled: svc?.enabled ?? true,
+    always_on: svc?.always_on ?? false,
   })
   editorOpen.value = true
 }
@@ -299,6 +304,7 @@ async function save(): Promise<void> {
     working_dir: form.working_dir || undefined,
     ready_url: form.ready_url || undefined,
     enabled: form.enabled,
+    always_on: form.always_on || undefined,
   }
   saving.value = true
   formError.value = ''

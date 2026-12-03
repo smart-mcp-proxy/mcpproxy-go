@@ -84,6 +84,28 @@ describe('Services page', () => {
     w.unmount()
   })
 
+  it('saves always_on from the form and keeps it when the service is toggled', async () => {
+    const pf: ServiceView = { ...searxng, name: 'pf', used_by: [], always_on: true }
+    vi.mocked(api.getServices).mockResolvedValue([pf])
+    vi.mocked(api.updateService).mockReset().mockResolvedValue(pf)
+    const w = await mountPage()
+    const card = w.get('[data-test="service-pf"]')
+    expect(card.get('[data-test="service-used-by-none"]').text()).toContain('always on')
+
+    await card.get('[data-test="service-enabled"]').setValue(false)
+    await flushPromises()
+    expect(vi.mocked(api.updateService).mock.calls[0][1]).toMatchObject({ enabled: false, always_on: true })
+
+    await w.get('[data-test="services-add"]').trigger('click')
+    await w.get('[data-test="service-form-name"]').setValue('tunnel')
+    await w.get('[data-test="service-form-command"]').setValue('ssh')
+    await w.get('[data-test="service-form-always-on"]').setValue(true)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(vi.mocked(api.createService).mock.calls[0][0]).toMatchObject({ name: 'tunnel', always_on: true })
+    w.unmount()
+  })
+
   it('refuses an environment line without "="', async () => {
     const w = await mountPage()
     await w.get('[data-test="services-add"]').trigger('click')
