@@ -421,3 +421,40 @@ func NormalizeForRedaction(v interface{}) interface{} {
 	}
 	return out
 }
+
+// ResolveOAuthWrite prepares an oauth block that a write door (REST PATCH,
+// MCP upstream_servers update/patch) received to REPLACE the stored block:
+// masks echoed from a read are reverted to the stored values, then the block
+// is validated as on create. Validation errors quote field values, and a
+// restored value is one the read door withheld (a hand-edited redirect_uri
+// with a token in its query is tolerated on load but refused here), so a
+// refusal is explained from the block with the restored values cleared: its
+// message can quote only what the caller sent.
+func ResolveOAuthWrite(incoming, stored *config.OAuthConfig) error {
+	sent := *incoming
+	if err := UnmaskLiveOAuth(incoming, stored); err != nil {
+		return err
+	}
+	validate := func(o *config.OAuthConfig) error {
+		if err := o.Validate(); err != nil {
+			return err
+		}
+		return o.ValidateRefreshReplay()
+	}
+	err := validate(incoming)
+	if err == nil {
+		return nil
+	}
+	cleared, names := ClearRestoredOAuthValues(&sent, incoming)
+	if len(names) == 0 {
+		return err
+	}
+	if cerr := validate(cleared); cerr != nil {
+		return cerr
+	}
+	if len(names) == 1 {
+		return fmt.Errorf("the stored value of %s is not valid; it is masked on read, so send a new value instead of the mask", names[0])
+	}
+	return fmt.Errorf("at least one stored value among %s is not valid; they are masked on read, so send a new value for the invalid one instead of its mask",
+		strings.Join(names, ", "))
+}

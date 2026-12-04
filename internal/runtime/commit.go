@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -1223,18 +1225,50 @@ func (r *Runtime) commitOAuthClearSet(tx *CommitTx, stored map[string]*storage.S
 			continue
 		}
 		name := next.Name
-		clear := false
-		if prev := baseEntry(tx.base.Config, name); prev != nil && config.OAuthConfigChanged(prev.OAuth, next.OAuth) {
-			clear = true
-		}
-		if row, ok := stored[name]; ok && row.Config != nil && config.OAuthConfigChanged(row.Config.OAuth, next.OAuth) {
-			clear = true
+		// The comparison can read a secret store under the commit lock, so a
+		// stored row that holds the base's own block is not compared again.
+		prev := baseEntry(tx.base.Config, name)
+		clear := prev != nil && r.oauthCredentialChanged(prev.OAuth, next.OAuth)
+		if row, ok := stored[name]; !clear && ok && row.Config != nil &&
+			(prev == nil || !reflect.DeepEqual(row.Config.OAuth, prev.OAuth)) {
+			clear = r.oauthCredentialChanged(row.Config.OAuth, next.OAuth)
 		}
 		if clear {
 			set[name] = true
 		}
 	}
 	return set
+}
+
+// oauthCredentialChanged is config.OAuthConfigChanged, except that a client
+// secret whose text changed while its resolved value did not is no change: a
+// literal moved into the keyring (config-to-secret, or the same edit by hand)
+// still sends the provider the same secret, so the grant stays. A reference
+// that does not resolve counts as a change.
+func (r *Runtime) oauthCredentialChanged(old, next *config.OAuthConfig) bool {
+	if !config.OAuthConfigChanged(old, next) {
+		return false
+	}
+	if old == nil || next == nil || old.ClientSecret == next.ClientSecret {
+		return true
+	}
+	sameSecret := *old
+	sameSecret.ClientSecret = next.ClientSecret
+	if config.OAuthConfigChanged(&sameSecret, next) {
+		return true // more than the secret changed
+	}
+	res := r.secretResolver.Load()
+	if res == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	was, err := res.ExpandSecretRefs(ctx, old.ClientSecret)
+	if err != nil {
+		return true
+	}
+	now, err := res.ExpandSecretRefs(ctx, next.ClientSecret)
+	return err != nil || was != now
 }
 
 // commitOAuthClears returns the sorted names of set whose row this commit
