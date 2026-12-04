@@ -93,6 +93,14 @@ and turning a switch off saves it as `false`. An empty block is not the same as
 no block: it still makes the server use OAuth, and the card says so. To delete
 the block, use **Remove settings**, which asks you to confirm first.
 
+Agents edit the same block through the `upstream_servers` MCP tool. On `update`
+and `patch`, `oauth_json` replaces the whole block, so a field left out is
+cleared; read the block with `list` and send it back whole. A masked value
+copied from `list` keeps the stored secret unless an endpoint override moves
+to another host (then send the secret again), any other mask is refused, and
+`oauth_json: "null"` removes the block. A credential change signs the server
+out, exactly as described next for the Web UI.
+
 Saving writes the whole block through `PATCH /api/v1/servers/{name}` (see the
 [REST API](../api/rest-api.md#patch-apiv1serversname)). Changing anything but
 **Refresh replay** and **Skip issuer validation** signs the server out, and so

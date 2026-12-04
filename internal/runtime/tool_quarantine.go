@@ -562,7 +562,7 @@ func (r *Runtime) refreshHeldContractSnapshot(serverName, toolName string, exist
 	contentMoved := existing.CurrentDescription != tool.Description ||
 		existing.CurrentSchema != schemaJSON ||
 		existing.CurrentOutputSchema != outputSchemaJSON ||
-		!reflect.DeepEqual(existing.CurrentAnnotations, tool.Annotations)
+		!reflect.DeepEqual(titleFreeAnnotations(existing.CurrentAnnotations), tool.Annotations)
 	oldHash, oldDesc, oldSchema := existing.CurrentHash, existing.CurrentDescription, existing.CurrentSchema
 	existing.CurrentHash = currentHash
 	existing.CurrentHashSchemaVersion = storage.ToolApprovalHashSchemaVersion
@@ -981,7 +981,14 @@ func (r *Runtime) checkToolApprovalsResolved(serverName string, tools []*config.
 	outputSchemaHashMigration := schemaVersionErr == nil && schemaVersion < storage.OutputSchemaHashSchemaVersion
 	migratedOutputSchemaApprovals := false
 
-	for _, tool := range tools {
+	for _, liveTool := range tools {
+		// Spec 137 FR-010b: the contract path sees the tool without its
+		// annotations.title. Titles are decided by captureTitlesHeld after
+		// the loop; no contract comparison or contract write reads or writes
+		// title text. liveTool keeps the title for the legacy
+		// whole-annotations hash formula, so a legacy migration's outcome is
+		// the previous release's (FR-011).
+		tool := contractViewOf(liveTool)
 		// Spec 105 FR-009: every approval record is keyed by the tool's RAW
 		// upstream name, exactly as dispatched — never by a suffix guessed from
 		// the first colon. A raw "ns:erase" is therefore filed under
@@ -1299,7 +1306,7 @@ func (r *Runtime) checkToolApprovalsResolved(serverName string, tools []*config.
 			if outputSchemaHashMigration && existing.HashSchemaVersion < storage.OutputSchemaHashSchemaVersion {
 				migratedOutputSchemaApprovals = true
 			}
-			r.adoptLegacyLockOrBaseline(serverName, existing, wasUnstamped, priorByName, tool, currentHash, schemaJSON, outputSchemaJSON, neverBaselinedGate{
+			r.adoptLegacyLockOrBaseline(serverName, existing, wasUnstamped, priorByName, tool, liveTool.Annotations, currentHash, schemaJSON, outputSchemaJSON, neverBaselinedGate{
 				enforceNewTools:    enforceNewTools,
 				autoApproveChanges: autoApproveChanges,
 				scanMode:           scanMode,
@@ -1369,9 +1376,15 @@ func (r *Runtime) checkToolApprovalsResolved(serverName string, tools []*config.
 				existing.CurrentOutputSchema = outputSchemaJSON
 				needsSave = true
 			}
-			if !reflect.DeepEqual(existing.CurrentAnnotations, tool.Annotations) {
+			// Spec 137 FR-010b: compared title-free on both sides. A title an
+			// older binary left in the stored snapshot is not a reason to
+			// write (a failed write would mark the server review-dirty); it
+			// is dropped when the record is saved for another reason.
+			if !reflect.DeepEqual(titleFreeAnnotations(existing.CurrentAnnotations), tool.Annotations) {
 				existing.CurrentAnnotations = cloneToolAnnotations(tool.Annotations)
 				needsSave = true
+			} else if needsSave && existing.CurrentAnnotations != nil && existing.CurrentAnnotations.Title != "" {
+				existing.CurrentAnnotations = cloneToolAnnotations(tool.Annotations)
 			}
 			if needsSave {
 				if saveErr := r.saveReadToolApproval(existing, wasUnstamped); saveErr != nil {
@@ -1662,7 +1675,7 @@ func (r *Runtime) checkToolApprovalsResolved(serverName string, tools []*config.
 
 			// Also check legacy and with-annotations formulas
 			legacyHash := calculateLegacyToolApprovalHash(toolName, tool.Description, schemaJSON)
-			annotationsHash := calculateHashWithAnnotations(toolName, tool.Description, schemaJSON, tool.Annotations)
+			annotationsHash := calculateHashWithAnnotations(toolName, tool.Description, schemaJSON, liveTool.Annotations)
 
 			// A v4 record (issue #1606) is re-baselined under the v5 formula
 			// only when its pipe-joined ApprovedHash covers the stored
@@ -1910,7 +1923,9 @@ func (r *Runtime) checkToolApprovalsResolved(serverName string, tools []*config.
 
 			existing.Status = storage.ToolApprovalStatusChanged
 			existing.PreviousDescription = oldDesc
-			existing.PreviousAnnotations = cloneToolAnnotations(existing.CurrentAnnotations)
+			// Spec 137: snapshots copied into a contract write are
+			// title-free (a pre-upgrade record may still hold a title).
+			existing.PreviousAnnotations = cloneToolAnnotations(titleFreeAnnotations(existing.CurrentAnnotations))
 			if existing.PreviousAnnotations == nil && existing.HashSchemaVersion >= storage.AnnotationHashSchemaVersion {
 				// The approved contract's hints were hashed: nil means "all
 				// defaults", which the revert check must still compare (RT-03).
@@ -1974,6 +1989,11 @@ func (r *Runtime) checkToolApprovalsResolved(serverName string, tools []*config.
 	if migratedOutputSchemaApprovals {
 		r.markOutputSchemaHashMigrationCompleteIfReady()
 	}
+
+	// Spec 137 FR-008/FR-010: the title step, after every contract decision
+	// of the pass, under the same approval lock. Its writes are title-only
+	// and never count toward this pass's write failures (FR-010b).
+	r.captureTitlesHeld(serverName, tools, gate)
 
 	r.stampRemainingLegacyToolApprovals(serverName)
 
@@ -2136,6 +2156,11 @@ func (r *Runtime) saveToolApproval(record *storage.ToolApprovalRecord) error {
 // discovery pass whose record writes did not all land reports an incomplete
 // capture (Spec 117 FR-018) instead of a logged and ignored error.
 func (r *Runtime) persistToolApproval(record *storage.ToolApprovalRecord) error {
+	// Spec 137 FR-010b: every contract write persists title-free annotation
+	// snapshots (a pre-upgrade record may still hold a title there); the
+	// dedicated title fields are left as they are.
+	record.CurrentAnnotations = cloneToolAnnotations(titleFreeAnnotations(record.CurrentAnnotations))
+	record.PreviousAnnotations = cloneToolAnnotations(titleFreeAnnotations(record.PreviousAnnotations))
 	var err error
 	if f := r.testHooks.toolApprovalWriteFault; f != nil {
 		err = f(record.ServerName, record.ToolName, "save")
@@ -2452,7 +2477,11 @@ func (g neverBaselinedGate) lifted() bool {
 // correctly, and the next pass retries the write. The record then flows
 // through the ordinary approved / pending / changed handling in
 // checkToolApprovals.
-func (r *Runtime) adoptLegacyLockOrBaseline(serverName string, existing *storage.ToolApprovalRecord, wasUnstamped bool, prior map[string]*storage.ToolApprovalRecord, tool *config.ToolMetadata, currentHash, schemaJSON, outputSchemaJSON string, gate neverBaselinedGate) {
+//
+// legacyAnnotations are the live annotations WITH their title, used only by
+// the oldest whole-annotations hash formula (Spec 137 FR-011: a legacy
+// migration's outcome is the previous release's).
+func (r *Runtime) adoptLegacyLockOrBaseline(serverName string, existing *storage.ToolApprovalRecord, wasUnstamped bool, prior map[string]*storage.ToolApprovalRecord, tool *config.ToolMetadata, legacyAnnotations *config.ToolAnnotations, currentHash, schemaJSON, outputSchemaJSON string, gate neverBaselinedGate) {
 	toolName := existing.ToolName
 	existing.CurrentHash = currentHash
 	existing.CurrentHashSchemaVersion = storage.ToolApprovalHashSchemaVersion
@@ -2475,7 +2504,7 @@ func (r *Runtime) adoptLegacyLockOrBaseline(serverName string, existing *storage
 	case sibling != nil && (sibling.Status == storage.ToolApprovalStatusPending || sibling.Status == storage.ToolApprovalStatusChanged):
 		existing.Status = sibling.Status
 		existing.PreviousDescription = sibling.PreviousDescription
-		existing.PreviousAnnotations = cloneToolAnnotations(sibling.PreviousAnnotations)
+		existing.PreviousAnnotations = cloneToolAnnotations(titleFreeAnnotations(sibling.PreviousAnnotations))
 		existing.PreviousSchema = sibling.PreviousSchema
 		existing.PreviousOutputSchema = sibling.PreviousOutputSchema
 		existing.HeldReason = sibling.HeldReason
@@ -2487,7 +2516,7 @@ func (r *Runtime) adoptLegacyLockOrBaseline(serverName string, existing *storage
 			zap.String("legacy_key", sibling.ToolName),
 			zap.String("adopted_status", sibling.Status))
 	case sibling != nil && sibling.Status == storage.ToolApprovalStatusApproved && sibling.ApprovedHash != "":
-		if legacySiblingApprovesContract(sibling, tool, schemaJSON, outputSchemaJSON) {
+		if legacySiblingApprovesContract(sibling, tool, legacyAnnotations, schemaJSON, outputSchemaJSON) {
 			existing.ApprovedHash = currentHash
 			r.logger.Info("Never-baselined exact approval record baselined from its legacy collapsed record's approved contract; rug-pull detection resumes",
 				zap.String("server", serverName),
@@ -2501,7 +2530,7 @@ func (r *Runtime) adoptLegacyLockOrBaseline(serverName string, existing *storage
 		// the evidence, as the collapsed record itself would have been marked.
 		existing.Status = storage.ToolApprovalStatusChanged
 		existing.PreviousDescription = sibling.CurrentDescription
-		existing.PreviousAnnotations = cloneToolAnnotations(sibling.CurrentAnnotations)
+		existing.PreviousAnnotations = cloneToolAnnotations(titleFreeAnnotations(sibling.CurrentAnnotations))
 		existing.PreviousSchema = sibling.CurrentSchema
 		existing.PreviousOutputSchema = sibling.CurrentOutputSchema
 		existing.ClearScanHold()
@@ -2599,8 +2628,8 @@ func (r *Runtime) adoptLegacyLockForNewTool(serverName, toolName string, prior m
 		ApprovedAt:           sibling.ApprovedAt,
 		ApprovedBy:           sibling.ApprovedBy,
 		PreviousDescription:  sibling.PreviousDescription,
-		PreviousAnnotations:  cloneToolAnnotations(sibling.PreviousAnnotations),
-		CurrentAnnotations:   cloneToolAnnotations(sibling.CurrentAnnotations),
+		PreviousAnnotations:  cloneToolAnnotations(titleFreeAnnotations(sibling.PreviousAnnotations)),
+		CurrentAnnotations:   cloneToolAnnotations(titleFreeAnnotations(sibling.CurrentAnnotations)),
 		PreviousSchema:       sibling.PreviousSchema,
 		PreviousOutputSchema: sibling.PreviousOutputSchema,
 		HeldReason:           sibling.HeldReason,
@@ -2661,7 +2690,7 @@ func (r *Runtime) adoptLegacyLockForNewTool(serverName, toolName string, prior m
 // record (current, legacy, with-annotations); as a last resort the stored
 // text is compared when the sibling's stored current contract is the one it
 // approved. Anything else is a contract the operator never approved.
-func legacySiblingApprovesContract(sibling *storage.ToolApprovalRecord, tool *config.ToolMetadata, schemaJSON, outputSchemaJSON string) bool {
+func legacySiblingApprovesContract(sibling *storage.ToolApprovalRecord, tool *config.ToolMetadata, legacyAnnotations *config.ToolAnnotations, schemaJSON, outputSchemaJSON string) bool {
 	collapsed := sibling.ToolName
 	if legacyHintsKnownToDiffer(sibling.CurrentAnnotations, sibling.HashSchemaVersion, tool.Annotations) {
 		// Every formula below except the current one is hint-free (or, for
@@ -2696,7 +2725,7 @@ func legacySiblingApprovesContract(sibling *storage.ToolApprovalRecord, tool *co
 	}
 	if sibling.HashSchemaVersion < storage.OutputSchemaHashSchemaVersion && storedAgrees {
 		if sibling.ApprovedHash == calculateLegacyToolApprovalHash(collapsed, tool.Description, schemaJSON) ||
-			sibling.ApprovedHash == calculateHashWithAnnotations(collapsed, tool.Description, schemaJSON, tool.Annotations) {
+			sibling.ApprovedHash == calculateHashWithAnnotations(collapsed, tool.Description, schemaJSON, legacyAnnotations) {
 			return true
 		}
 	}
@@ -2936,56 +2965,112 @@ func (r *Runtime) approveToolsLocked(serverName string, toolNames []string, appr
 		return 0, err
 	}
 	approved := 0
+	var approvedNames []string
 	for _, toolName := range toolNames {
-		record, err := r.storageManager.GetToolApproval(serverName, toolName)
+		if pendingOnly {
+			if record, err := r.storageManager.GetToolApproval(serverName, toolName); err == nil && record.Status != storage.ToolApprovalStatusPending {
+				continue
+			}
+		}
+		n, err := r.approveOneToolLocked(serverName, toolName, approvedBy, nil)
+		approved += n
+		if n > 0 {
+			approvedNames = append(approvedNames, toolName)
+		}
 		if err != nil {
-			r.logger.Warn("Tool approval record not found for approval",
-				zap.String("server", serverName),
-				zap.String("tool", toolName),
-				zap.Error(err))
-			continue
-		}
-		if pendingOnly && record.Status != storage.ToolApprovalStatusPending {
-			continue
-		}
-
-		if err := r.enforceInvariant(serverName, toolName, record.Status, storage.ToolApprovalStatusApproved, ReasonUserApprove); err != nil {
+			// The records committed before the failure still get their
+			// titles decided.
+			if !pendingOnly {
+				r.reevaluateTitlesHeld(serverName, approvedNames)
+			}
 			return approved, err
 		}
-
-		// Spec 105 FR-009: an operator write on a pre-105 record must not
-		// end its legacy consult while it still restricts (saveReadToolApproval).
-		wasUnstamped := !record.IdentityKeyed
-
-		record.Status = storage.ToolApprovalStatusApproved
-		record.ApproveCurrentHash()
-		// HashSchemaVersion follows the copied hash (ApproveCurrentHash):
-		// a legacy hint-free CurrentHash keeps its legacy version (Sol r2
-		// P1), a CurrentHash this binary recomputed carries the current one
-		// (Sol r4 P1).
-		record.ApprovedAt = time.Now().UTC()
-		record.ApprovedBy = approvedBy
-		record.PreviousDescription = ""
-		record.PreviousAnnotations = nil
-		record.PreviousSchema = ""
-		record.PreviousOutputSchema = ""
-		record.ClearScanHold()
-
-		if err := r.saveReadToolApproval(record, wasUnstamped); err != nil {
-			return approved, err
-		}
-		approved++
-
-		r.logger.Info("Tool approved",
-			zap.String("server", serverName),
-			zap.String("tool", toolName),
-			zap.String("approved_by", approvedBy))
-
-		// Emit activity event
-		r.emitToolQuarantineEvent(serverName, toolName, "tool_approved",
-			"", record.ApprovedHash, "", record.CurrentDescription, "", record.CurrentSchema)
+	}
+	// Spec 137 FR-010/FR-012: an approval without the title intent approves
+	// contracts only; afterwards the now-approved records' titles are
+	// decided by the title rule (adopted under auto / quarantine off, by a
+	// clean title-only scan under scan, withheld under manual). Not during a
+	// server approval's pre-commit promotion (pendingOnly): those titles are
+	// decided by the next capture, after the commit.
+	if !pendingOnly {
+		r.reevaluateTitlesHeld(serverName, approvedNames)
 	}
 	return approved, nil
+}
+
+// approveOneToolLocked approves one record by name (re-read under the lock,
+// as approveToolsLocked does). mutate, when non-nil, runs on the record just
+// before its write, so a caller can approve its titles in the same write
+// (Spec 137 FR-012). Returns 1 when the record was written approved, 0 when
+// it has no record.
+func (r *Runtime) approveOneToolLocked(serverName, toolName, approvedBy string, mutate func(*storage.ToolApprovalRecord)) (int, error) {
+	record, err := r.storageManager.GetToolApproval(serverName, toolName)
+	if f := r.testHooks.toolApprovalWriteFault; f != nil && err == nil {
+		err = f(serverName, toolName, "approve-read")
+	}
+	if err != nil && mutate != nil {
+		// A review-bound approval (Spec 137 FR-012) validated this record
+		// under the same lock: losing it now fails the request instead of
+		// skipping a target the caller named.
+		return 0, fmt.Errorf("read tool approval %s:%s: %w", serverName, toolName, err)
+	}
+	if err != nil {
+		r.logger.Warn("Tool approval record not found for approval",
+			zap.String("server", serverName),
+			zap.String("tool", toolName),
+			zap.Error(err))
+		return 0, nil
+	}
+
+	if err := r.enforceInvariant(serverName, toolName, record.Status, storage.ToolApprovalStatusApproved, ReasonUserApprove); err != nil {
+		return 0, err
+	}
+
+	// Spec 105 FR-009: an operator write on a pre-105 record must not
+	// end its legacy consult while it still restricts (saveReadToolApproval).
+	wasUnstamped := !record.IdentityKeyed
+
+	record.Status = storage.ToolApprovalStatusApproved
+	record.ApproveCurrentHash()
+	// HashSchemaVersion follows the copied hash (ApproveCurrentHash):
+	// a legacy hint-free CurrentHash keeps its legacy version (Sol r2
+	// P1), a CurrentHash this binary recomputed carries the current one
+	// (Sol r4 P1).
+	record.ApprovedAt = time.Now().UTC()
+	record.ApprovedBy = approvedBy
+	record.PreviousDescription = ""
+	record.PreviousAnnotations = nil
+	record.PreviousSchema = ""
+	record.PreviousOutputSchema = ""
+	record.ClearScanHold()
+	// Spec 137 FR-010b: the contract snapshot a contract write persists is
+	// title-free (a pre-upgrade record may still hold a title).
+	record.CurrentAnnotations = cloneToolAnnotations(titleFreeAnnotations(record.CurrentAnnotations))
+	if mutate != nil {
+		mutate(record)
+		titleGate := r.titleGate.gate(record.ServerName)
+		titleGate.mu.Lock()
+		err = r.saveReadToolApproval(record, wasUnstamped)
+		if err == nil {
+			r.titleGate.noteShowingLocked(record)
+		}
+		titleGate.mu.Unlock()
+	} else {
+		err = r.saveReadToolApproval(record, wasUnstamped)
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	r.logger.Info("Tool approved",
+		zap.String("server", serverName),
+		zap.String("tool", toolName),
+		zap.String("approved_by", approvedBy))
+
+	// Emit activity event
+	r.emitToolQuarantineEvent(serverName, toolName, "tool_approved",
+		"", record.ApprovedHash, "", record.CurrentDescription, "", record.CurrentSchema)
+	return 1, nil
 }
 
 // notifyToolsApproved publishes the approval to SSE subscribers and reindexes.
@@ -3260,6 +3345,12 @@ func (r *Runtime) SetToolEnabledAt(serverName, toolName string, enabled bool, up
 		"updated_by": updatedBy,
 	})
 
+	// Spec 137 FR-013: a blocked tool's pending title is not a review item,
+	// so the toggle may have changed the queue.
+	if rec, err := r.storageManager.GetToolApproval(serverName, toolName); err == nil && recordTitlesPending(rec) {
+		r.emitReviewChanged(serverName)
+	}
+
 	// Reconcile the index with the new visibility state (issue #873): a disabled
 	// tool is removed, a re-enabled tool re-indexed.
 	go r.reindexServerToolsAfterApprovalChange(serverName)
@@ -3318,6 +3409,8 @@ func (r *Runtime) SetAllToolsEnabledAt(serverName string, enabled bool, updatedB
 		attempted++
 		flipped, setErr := r.setToolEnabledNoEmit(serverName, toolName, enabled, updatedBy, inc)
 		if errors.Is(setErr, ErrServerReplaced) || errors.Is(setErr, toolreview.ErrReviewNotRecorded) {
+			// The writes already committed are announced all the same.
+			r.publishBulkToggle(serverName, enabled, updatedBy, changed)
 			return changed, setErr
 		}
 		if setErr != nil {
@@ -3331,6 +3424,9 @@ func (r *Runtime) SetAllToolsEnabledAt(serverName string, enabled bool, updatedB
 		if flipped {
 			changed++
 		}
+		if h := r.testHooks.bulkToggleStep; h != nil {
+			h(serverName, toolName)
+		}
 	}
 	if attempted == 0 {
 		// No per-tool write ran, so no write checked the incarnation: an
@@ -3342,20 +3438,7 @@ func (r *Runtime) SetAllToolsEnabledAt(serverName string, enabled bool, updatedB
 		return 0, nil
 	}
 
-	if changed > 0 {
-		action := "tools_enabled"
-		if !enabled {
-			action = "tools_disabled"
-		}
-		r.emitServersChanged(action, map[string]any{
-			"server":     serverName,
-			"enabled":    enabled,
-			"changed":    changed,
-			"updated_by": updatedBy,
-		})
-		// Reconcile the index with the bulk visibility change (issue #873).
-		go r.reindexServerToolsAfterApprovalChange(serverName)
-	}
+	r.publishBulkToggle(serverName, enabled, updatedBy, changed)
 
 	return changed, nil
 }
@@ -3604,6 +3687,11 @@ func (r *Runtime) BlockToolsAt(serverName string, toolNames []string, blockedBy 
 // tool-approval lock; each record is re-read under it.
 func (r *Runtime) blockToolsLocked(serverName string, toolNames []string, blockedBy string) (int, error) {
 	blocked := 0
+	// A block approves the contract, so the committed records' titles follow
+	// FR-010 like any other contract approval (Spec 137 review round 29),
+	// also when a later record fails.
+	var committed []string
+	defer func() { r.reevaluateTitlesHeld(serverName, committed) }()
 	for _, toolName := range toolNames {
 		record, err := r.storageManager.GetToolApproval(serverName, toolName)
 		if err != nil {
@@ -3644,6 +3732,7 @@ func (r *Runtime) blockToolsLocked(serverName string, toolNames []string, blocke
 			return blocked, err
 		}
 		blocked++
+		committed = append(committed, toolName)
 
 		r.logger.Info("Tool blocked (approved + disabled)",
 			zap.String("server", serverName),
@@ -3862,4 +3951,34 @@ func (r *Runtime) ClassifyDisabledTool(serverName, toolName string) contracts.Di
 	// 5. Indeterminate (storage error, or no concrete reason found) — never
 	//    emit a wrong remediation.
 	return contracts.DisabledStatusUnknown
+}
+
+// publishBulkToggle announces the committed writes of a bulk enable or
+// disable (changed of them): servers.changed, review.changed when a pending
+// title may have moved in or out of the review queue (Spec 137 FR-013), and
+// the index reconciliation (issue #873). It also runs when the loop stopped
+// part way, so committed writes are never left unannounced.
+func (r *Runtime) publishBulkToggle(serverName string, enabled bool, updatedBy string, changed int) {
+	if changed == 0 {
+		return
+	}
+	action := "tools_enabled"
+	if !enabled {
+		action = "tools_disabled"
+	}
+	r.emitServersChanged(action, map[string]any{
+		"server":     serverName,
+		"enabled":    enabled,
+		"changed":    changed,
+		"updated_by": updatedBy,
+	})
+	if records, err := r.storageManager.ListToolApprovals(serverName); err == nil {
+		for _, rec := range records {
+			if recordTitlesPending(rec) {
+				r.emitReviewChanged(serverName)
+				break
+			}
+		}
+	}
+	go r.reindexServerToolsAfterApprovalChange(serverName)
 }

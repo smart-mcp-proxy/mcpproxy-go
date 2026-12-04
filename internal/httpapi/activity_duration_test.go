@@ -73,8 +73,9 @@ func TestActivityDuration_ReadDoorsCarryMeasurement(t *testing.T) {
 			}
 			assert.Equal(t, tc.csvMs, col("duration_ms"))
 			assert.Equal(t, tc.csvUs, col("duration_us"))
-			// Existing columns keep their positions; duration_us is appended.
-			assert.Equal(t, "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us",
+			// Existing columns keep their positions; duration_us is appended,
+			// then transport_request_id.
+			assert.Equal(t, "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id",
 				strings.TrimSpace(activityExportCSVHeader))
 		})
 	}

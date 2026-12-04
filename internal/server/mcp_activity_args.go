@@ -158,6 +158,7 @@ var activityAttributedOps = map[string]bool{
 	// upstream_servers
 	operationAdd:        true,
 	operationRemove:     true,
+	"rename":            true,
 	"update":            true,
 	"patch":             true,
 	"tail_log":          true,

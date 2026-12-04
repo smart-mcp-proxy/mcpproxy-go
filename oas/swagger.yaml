@@ -1765,8 +1765,12 @@ components:
       type: object
     contracts.ActivityRecord:
       description: |-
-        Activity is the stored row; absent on a session_start or session_end
-        row.
+        CallTool is, on a call made through call_tool_read / _write /
+        _destructive, the row MCPProxy stores for that built-in call, folded
+        into the call's own row: the timeline shows the call once. Its
+        tool_name is the variant and its duration the time the whole call took;
+        with include_bodies its response is what the variant recorded (the
+        upstream result before the reply to the agent was shortened).
       properties:
         agent_name:
           description: Agent token name when auth_type is "agent"
@@ -1857,7 +1861,9 @@ components:
             zero would read as a costless call and silently understate the workload.
           type: integer
         request_id:
-          description: HTTP request ID for correlation
+          description: 'Correlation id: for a call_tool_* dispatch the attempt id
+            MCPProxy mints; some REST-written rows (skill access, config change) use
+            the X-Request-Id here'
           type: string
         response:
           description: Tool response (potentially truncated)
@@ -1887,6 +1893,10 @@ components:
           type: string
         tool_name:
           description: Name of tool called
+          type: string
+        transport_request_id:
+          description: X-Request-Id of the REST request that caused the row (empty
+            for /mcp); differs from request_id on call_tool_* rows
           type: string
         type:
           $ref: '#/components/schemas/contracts.ActivityType'
@@ -3895,6 +3905,12 @@ components:
           $ref: '#/components/schemas/contracts.ToolTitleInvalid'
         approval_status:
           type: string
+        approved_annotations_title:
+          type: string
+        approved_title:
+          description: ApprovedTitle / ApprovedAnnotationsTitle are the last approved
+            values.
+          type: string
         config_denied:
           description: |-
             ConfigDenied is true when the tool is denied by the server's static
@@ -3963,10 +3979,13 @@ components:
           type: string
         name:
           type: string
+        pending_annotations_title:
+          type: string
         pending_title:
           description: |-
-            PendingTitle is the captured, valid top-level title that no review has
-            approved yet. Upstream-controlled text: never shown to agents.
+            PendingTitle / PendingAnnotationsTitle are the captured, valid titles
+            that no review has approved yet. Upstream-controlled text: never shown
+            to agents.
           type: string
         profile_tier:
           description: |-
@@ -4001,8 +4020,18 @@ components:
           type: string
         tier:
           $ref: '#/components/schemas/contracts.Tier'
+        title:
+          description: |-
+            Title is the emitted top-level title (Spec 137): approved and servable.
+            Administrator-only until the re-emission release.
+          type: string
         title_invalid:
           $ref: '#/components/schemas/contracts.ToolTitleInvalid'
+        title_pending:
+          description: |-
+            TitlePending is true when either title waits for review. Every caller
+            gets it; the text itself is administrator-only (FR-013a).
+          type: boolean
         usage:
           type: integer
       type: object
@@ -4557,6 +4586,13 @@ components:
             BodiesRemoved is true when retention removed the row's argument and
             response bodies to keep the row.
           type: boolean
+        call_tool:
+          $ref: '#/components/schemas/contracts.ActivityRecord'
+        call_tool_bodies_removed:
+          description: |-
+            CallToolBodiesRemoved is true when retention removed the argument and
+            response bodies of the call_tool row, to keep it.
+          type: boolean
         failed:
           description: |-
             Failed marks the counted row of a failed attempt; PolicyBlock marks a
@@ -4579,7 +4615,7 @@ components:
     data:
       properties:
         data:
-          $ref: '#/components/schemas/contracts.InfoResponse'
+          $ref: '#/components/schemas/httpapi.ServerRenameData'
       type: object
     httpapi.AccessExplanationData:
       properties:
@@ -5651,6 +5687,11 @@ components:
         new_name:
           type: string
       type: object
+    httpapi.RenameServerRequest:
+      properties:
+        new_name:
+          type: string
+      type: object
     httpapi.RevokeCredentialResponse:
       properties:
         changed:
@@ -5680,6 +5721,33 @@ components:
     httpapi.RotationState:
       properties:
         state:
+          type: string
+      type: object
+    httpapi.ServerRenameData:
+      properties:
+        from:
+          type: string
+        moved:
+          additionalProperties:
+            type: integer
+          description: |-
+            Moved counts, per store, the records that moved to the new name; Purged
+            what the purge of the old name deleted (history that is keyed by the
+            name and not moved).
+          type: object
+        profiles:
+          description: |-
+            Profiles lists the profiles whose server list or tool rules were
+            rewritten.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        purged:
+          additionalProperties:
+            type: integer
+          type: object
+        to:
           type: string
       type: object
     httpapi.SetActiveProfileRequest:
@@ -5770,6 +5838,19 @@ components:
       properties:
         approve_all:
           type: boolean
+        approve_titles:
+          description: |-
+            ApproveTitles is the Spec 137 FR-012 title intent: the tools whose
+            titles the client displayed in this confirmation. Only a bound request
+            (expected_hashes) may carry it; each named tool must also be in tools
+            (or, with approve_all, have a pending title). The valid pending titles
+            of the named tools are approved together with their contracts; an
+            approved tool named here gets its titles approved alone. Absent or
+            empty approves contracts only.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         expected_hashes:
           additionalProperties:
             type: string
@@ -7061,7 +7142,9 @@ paths:
           - write
           - destructive
           type: string
-      - description: Filter by HTTP request ID for log correlation (Spec 021)
+      - description: 'Filter by request ID: matches a row''s request_id (for a call_tool_*
+          dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id;
+          non-administrators match it only on their own rows)'
         in: query
         name: request_id
         schema:
@@ -7330,7 +7413,9 @@ paths:
         name: status
         schema:
           type: string
-      - description: Filter by HTTP request ID for log correlation (Spec 021)
+      - description: 'Filter by request ID: matches a row''s request_id (for a call_tool_*
+          dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id;
+          non-administrators match it only on their own rows)'
         in: query
         name: request_id
         schema:
@@ -11643,6 +11728,87 @@ paths:
       summary: Refresh a server's tools
       tags:
       - servers
+  /api/v1/servers/{id}/rename:
+    post:
+      description: 'Renames a server in one config commit. Its tool, prompt and skill
+        approvals, quarantine state, OAuth tokens and DCR client, scan evidence and
+        integrity baseline move to the new name in the same storage transaction, and
+        every reference follows: profile server lists and allow/deny/classify rules,
+        server-edition access grants and the scope of ownerless agent tokens. Tool-call
+        history is purged as for a removal; activity rows keep the name they were
+        recorded under, and a config_change server_renamed row links the two. A running
+        server reconnects under the new name; agents see its tools as <new>:<tool>.
+        409 when the new name is taken or already referenced, a wildcard rule matches
+        the two names differently, or a security scan of the server is still running.'
+      parameters:
+      - description: Server name
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.RenameServerRequest'
+        description: new_name
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Renamed; moved and purged count the records per store
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: new_name missing or invalid
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Forbidden (agent tokens cannot mutate servers)
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Server not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: The new name is taken or already referenced, or a scan of the
+            server is running
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Internal server error
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Rename an upstream server
+      tags:
+      - servers
   /api/v1/servers/{id}/restart:
     post:
       description: Restart the connection to a specific upstream MCP server
@@ -12282,7 +12448,9 @@ paths:
         approve_all). With expected_hashes (tool name -> the review''s current_hash)
         the approval is bound to the reviewed definitions: when a requested tool (approve_all:
         any pending or changed tool) no longer matches, the response is 409 review_out_of_date
-        and nothing is approved.'
+        and nothing is approved. approve_titles (bound requests only) names the tools
+        whose pending titles the client showed; their titles are approved in the same
+        write (Spec 137). Without it no title is approved.'
       parameters:
       - description: Server name
         in: path

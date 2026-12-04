@@ -1910,6 +1910,11 @@ func displayActivityEvent(eventType, eventData, outputFormat string) {
 	if len(parts) >= 2 {
 		eventCategory = parts[1]
 	}
+	// Spec 137: title decisions share one stream event; the recorded type
+	// (tool_title_approved / tool_title_withheld) is in the payload.
+	if eventCategory == "tool_title_change" {
+		eventCategory = getStringField(event, "activity_type")
+	}
 
 	// Apply client-side filters
 	if activityServer != "" {
@@ -2278,6 +2283,11 @@ func runActivityShow(cmd *cobra.Command, args []string) error {
 	requestID := getStringField(activity, "request_id")
 	if requestID != "" {
 		fmt.Printf("Request ID:   %s\n", requestID)
+	}
+	// The X-Request-Id of the REST call that wrote the row, when it differs
+	// from the attempt id above; `--request-id` accepts either.
+	if xrid := getStringField(activity, "transport_request_id"); xrid != "" && xrid != requestID {
+		fmt.Printf("HTTP request: %s\n", xrid)
 	}
 
 	// Activity transparency: both directions of the code_execution ↔ sub-call

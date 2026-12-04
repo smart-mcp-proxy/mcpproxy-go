@@ -463,9 +463,10 @@ type Tool struct {
 	// hashes existed).
 	Hash string `json:"hash,omitempty"`
 
-	// Listing fields (Spec 137 FR-020). In this release every one of them is
-	// filled for a positively authenticated ADMINISTRATOR only and omitted for
-	// agent tokens; the agent-facing projection arrives with the title review.
+	// Listing fields (Spec 137 FR-020). In this release every one of them
+	// except title_pending is filled for a positively authenticated
+	// ADMINISTRATOR only and omitted for agent tokens; the agent-facing
+	// re-emission arrives in a later release.
 	// All are omitted when the upstream does not set them, so a tool without
 	// extras is byte-identical to before.
 
@@ -483,9 +484,20 @@ type Tool struct {
 	// MetaDropped is too_large or server_budget when it was not stored.
 	Meta        json.RawMessage `json:"meta,omitempty" swaggertype:"object"`
 	MetaDropped string          `json:"meta_dropped,omitempty"`
-	// PendingTitle is the captured, valid top-level title that no review has
-	// approved yet. Upstream-controlled text: never shown to agents.
-	PendingTitle string `json:"pending_title,omitempty"`
+	// Title is the emitted top-level title (Spec 137): approved and servable.
+	// Administrator-only until the re-emission release.
+	Title string `json:"title,omitempty"`
+	// TitlePending is true when either title waits for review. Every caller
+	// gets it; the text itself is administrator-only (FR-013a).
+	TitlePending bool `json:"title_pending,omitempty"`
+	// ApprovedTitle / ApprovedAnnotationsTitle are the last approved values.
+	ApprovedTitle            string `json:"approved_title,omitempty"`
+	ApprovedAnnotationsTitle string `json:"approved_annotations_title,omitempty"`
+	// PendingTitle / PendingAnnotationsTitle are the captured, valid titles
+	// that no review has approved yet. Upstream-controlled text: never shown
+	// to agents.
+	PendingTitle            string `json:"pending_title,omitempty"`
+	PendingAnnotationsTitle string `json:"pending_annotations_title,omitempty"`
 	// TitleInvalid / AnnotationsTitleInvalid report a live title that failed
 	// validation (too long, control or bidi character): the reason and an
 	// escaped preview of at most 64 characters, never the raw value.

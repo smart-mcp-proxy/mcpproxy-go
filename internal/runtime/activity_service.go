@@ -454,6 +454,14 @@ func (s *ActivityService) prepareWorkSessions(ctx context.Context) {
 	} else if n > 0 {
 		s.logger.Info("Corrected work-session counts of validation refusals", zap.Int("rows", n))
 	}
+	// Entries indexed without the call_tool_* mirror mark (by an older
+	// version) get it, so the timeline shows such a call once, as its
+	// tool_call row. Each start reads only entries newer than the last pass.
+	if n, err := s.storage.MarkCallToolMirrorEntries(ctx.Done()); err != nil {
+		s.logger.Warn("Failed to pair call_tool_* rows in work-session indexes", zap.Error(err))
+	} else if n > 0 {
+		s.logger.Info("Paired call_tool_* rows with their tool_call rows in work-session indexes", zap.Int("rows", n))
+	}
 	// The summaries the repair and the backfill just built belong to the
 	// previous process too, and were not there for the first closing.
 	if _, err := s.storage.CloseOpenWorkSessionsAtStart(s.createdAt); err != nil {
@@ -595,6 +603,8 @@ func (s *ActivityService) handleEvent(evt Event) {
 		s.handleToolQuarantineChange(evt)
 	case EventTypeActivitySkillQuarantineChange:
 		s.handleSkillQuarantineChange(evt)
+	case EventTypeActivityToolTitleChange:
+		s.handleToolTitleChange(evt)
 	case EventTypeActivitySkillAccess:
 		s.handleSkillAccess(evt)
 	// Spec 077 US4: one settled activity record per server per scan replaces the
@@ -783,6 +793,16 @@ func (s *ActivityService) handleToolCallCompleted(evt Event) {
 		if blockReason != "" {
 			metadata[storage.MetadataKeyBlockReason] = blockReason
 		}
+	}
+	// The end-to-end time of the call_tool_* call that carried this dispatch
+	// (ActivityCallOutcome.VariantDuration): the timeline shows this row and
+	// leaves the call_tool_* mirror out, so the row keeps what it would add.
+	if us, ok := evt.Payload[payloadKeyVariantDurationUs]; ok {
+		if metadata == nil {
+			metadata = make(map[string]interface{})
+		}
+		metadata[payloadKeyVariantDurationMs] = getInt64Payload(evt.Payload, payloadKeyVariantDurationMs)
+		metadata[payloadKeyVariantDurationUs] = us
 	}
 	// Name the MCP client on the record itself, so it survives session eviction.
 	metadata = s.withClientInfo(metadata, sessionID)
@@ -1563,6 +1583,39 @@ func (s *ActivityService) handleToolQuarantineChange(evt Event) {
 			zap.String("server_name", serverName),
 			zap.String("tool_name", toolName),
 			zap.String("action", action))
+	}
+}
+
+// handleToolTitleChange persists a tool title decision (Spec 137 FR-010a):
+// tool_title_approved or tool_title_withheld, administrator-only.
+func (s *ActivityService) handleToolTitleChange(evt Event) {
+	serverName := getStringPayload(evt.Payload, "server_name")
+	toolName := getStringPayload(evt.Payload, "tool_name")
+	activityType := storage.ActivityType(getStringPayload(evt.Payload, "activity_type"))
+	if activityType != storage.ActivityTypeToolTitleApproved && activityType != storage.ActivityTypeToolTitleWithheld {
+		return
+	}
+	metadata, _ := evt.Payload["metadata"].(map[string]any)
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	status := "withheld"
+	if activityType == storage.ActivityTypeToolTitleApproved {
+		status = "approved"
+	}
+	record := &storage.ActivityRecord{
+		Type:       activityType,
+		ServerName: serverName,
+		ToolName:   toolName,
+		Status:     status,
+		Metadata:   metadata,
+		Timestamp:  evt.Timestamp,
+	}
+	if err := s.storage.SaveActivity(record); err != nil {
+		s.logger.Error("Failed to save tool title activity",
+			zap.Error(err),
+			zap.String("server_name", serverName),
+			zap.String("tool_name", toolName))
 	}
 }
 

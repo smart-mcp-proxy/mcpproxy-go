@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -46,6 +47,28 @@ func (m *toolHashMgmtService) GetServerTools(_ context.Context, name string) ([]
 type toolHashController struct {
 	globalToolsController
 	mgmt *toolHashMgmtService
+	// emitted is the runtime's title projection (Spec 137): server\x00tool
+	// -> {top, annotations}.
+	emitted map[string][2]string
+}
+
+func (c *toolHashController) ToolTitlesAt(serverName, toolName string, _ int64) internalRuntime.ToolTitleReview {
+	var v internalRuntime.ToolTitleReview
+	rec := c.approvals[serverName+"\x00"+toolName]
+	if rec == nil {
+		return v
+	}
+	e := c.emitted[serverName+"\x00"+toolName]
+	v.Title, v.AnnotationsTitle = e[0], e[1]
+	v.ApprovedTitle, v.ApprovedAnnotationsTitle = rec.ApprovedTitle, rec.ApprovedAnnotationsTitle
+	if rec.CurrentTitle != rec.ApprovedTitle {
+		v.PendingTitle = rec.CurrentTitle
+	}
+	if rec.CurrentAnnotationsTitle != rec.ApprovedAnnotationsTitle {
+		v.PendingAnnotationsTitle = rec.CurrentAnnotationsTitle
+	}
+	v.TitleInvalid, v.AnnotationsTitleInvalid = rec.CurrentTitleInvalid, rec.CurrentAnnotationsTitleInvalid
+	return v
 }
 
 func (c *toolHashController) GetCurrentConfig() *config.Config {

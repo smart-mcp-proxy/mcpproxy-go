@@ -1,0 +1,18 @@
+Session ws-41fbe1c0063b6fb4 · client rest · run run-before · ended
+Started 2026-12-02 20:38:40Z · last activity 2026-12-02 20:38:55Z · 14s · 8 calls · 5 failures (1 blocked)
+
+After failure 5 of 5 · rows 0-11 of 12
+       #   TIME                      KIND             TARGET           STATUS   DURATION  ID                          DETAIL
+       0   2026-12-02 20:38:40.519Z  SESSION START    -                -        -         -                           -
+       1   2026-12-02 20:38:40.519Z  call             tickets:echo     success  9ms       01M8W7P5M8BT8AZ3R8XK3BQT2S  via call_tool_read 79ms
+FAIL   2   2026-12-02 20:38:40.651Z  call             tickets:echo     error    -         01M8W7P5RBZQA7PAZXHGF64G2C  proxy_policy: invalid arguments for tickets:echo: at '/text': got number, want str
+BLOCK  3   2026-12-02 20:38:40.705Z  policy_decision  crm:echo         blocked  -         01M8W7P5T12Z3H5SXR5V1VZ2QN  Server is quarantined for security review
+FAIL   4   2026-12-02 20:38:40.754Z  call             search-api:echo  error    -         01M8W7P5VJT1V210SDWC9ZS49B  network: Server 'search-api' is not connected (state: Error) - use 'upstream_serve
+       5   2026-12-02 20:38:40.865Z  call             reports:echo     success  6ms       01M8W7P5Z22MAQ6EXQXM1K83ZB  via call_tool_read 55ms
+       6   2026-12-02 20:38:40.967Z  UPSTREAM EVENT   reports          error    -         01M8W7P627WP2VWVDF2N69R2R5  connection_lost · MCPX_HTTP_CONN_REFUSED · Connection refused by the server at t
+FAIL   7   2026-12-02 20:38:41.016Z  call             reports:echo     error    11ms      01M8W7P63R5BCA8B0J2C7MNVHN  via call_tool_write 60ms · network: server 'reports' connection failed for tool '
+FAIL   8   2026-12-02 20:38:42.075Z  call             reports:echo     error    -         01M8W7P74VD5F5XEVYV8E0V4N9  network: Server 'reports' is not connected (state: Error) - use 'upstream_servers'
+       9   2026-12-02 20:38:52.796Z  UPSTREAM EVENT   reports          success  -         01M8W7PHKWXV9PS3EZ2TTXZXJ3  connection_restored · The connection to the upstream server was restored.
+       10  2026-12-02 20:38:55.480Z  call             reports:echo     success  1ms       01M8W7PM7REYACM3A9V9MC6S3T  via call_tool_read 37ms
+       11  2026-12-02 20:38:55.480Z  SESSION END      -                -        -         -                           -
+Every failure with its context: mcpproxy activity session ws-41fbe1c0063b6fb4 --failures

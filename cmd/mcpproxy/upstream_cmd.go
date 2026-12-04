@@ -120,6 +120,25 @@ Examples:
 		RunE: runUpstreamRemove,
 	}
 
+	upstreamRenameCmd = &cobra.Command{
+		Use:   "rename <name> <new-name>",
+		Short: "Rename an upstream MCP server",
+		Long: `Rename an upstream MCP server, keeping its tool approvals, quarantine
+state and OAuth login. Every reference follows in the same write: profile
+server lists and tool rules, and the scope of agent tokens that name it.
+A running server reconnects under the new name; agents see its tools as
+<new-name>:<tool>. The activity log keeps past calls under the old name;
+the server's own tool-call history is cleared.
+
+The rename needs the running daemon: editing the name in mcp_config.json by
+hand is a removal plus an add, which drops the server's approvals and login.
+
+Examples:
+  mcpproxy upstream rename gh github`,
+		Args: cobra.ExactArgs(2),
+		RunE: runUpstreamRename,
+	}
+
 	upstreamAddJSONCmd = &cobra.Command{
 		Use:   "add-json <name> <json>",
 		Short: "Add an upstream server using JSON configuration",
@@ -370,6 +389,7 @@ func init() {
 	upstreamCmd.AddCommand(upstreamRestartCmd)
 	upstreamCmd.AddCommand(upstreamAddCmd)
 	upstreamCmd.AddCommand(upstreamRemoveCmd)
+	upstreamCmd.AddCommand(upstreamRenameCmd)
 	upstreamCmd.AddCommand(upstreamAddJSONCmd)
 	upstreamCmd.AddCommand(upstreamPatchCmd)
 	upstreamCmd.AddCommand(upstreamInspectCmd)
@@ -1895,6 +1915,43 @@ func runUpstreamRemove(cmd *cobra.Command, args []string) error {
 
 	// Direct config file mode
 	return runUpstreamRemoveConfigMode(serverName, globalConfig)
+}
+
+func runUpstreamRename(_ *cobra.Command, args []string) error {
+	from, to := args[0], args[1]
+	ctx := reqcontext.WithMetadata(context.Background(), reqcontext.SourceCLI)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	globalConfig, err := loadUpstreamConfig()
+	if err != nil {
+		return outputError(output.NewStructuredError(output.ErrCodeConfigNotFound, err.Error()).
+			WithGuidance("Check that your config file exists and is valid").
+			WithRecoveryCommand("mcpproxy doctor"), output.ErrCodeConfigNotFound)
+	}
+	client, ok := newDaemonClient(globalConfig, nil)
+	if !ok {
+		return outputError(output.NewStructuredError(output.ErrCodeOperationFailed, "renaming a server requires the running daemon").
+			WithGuidance("The daemon moves the server's approvals and login to the new name; a hand edit of mcp_config.json drops them").
+			WithRecoveryCommand("mcpproxy serve"), output.ErrCodeOperationFailed)
+	}
+	res, err := client.RenameServer(ctx, from, to)
+	if err != nil {
+		return outputError(output.NewStructuredError(output.ErrCodeOperationFailed, err.Error()).
+			WithGuidance("Check the server name and that no profile, rule or token already names the new one"), output.ErrCodeOperationFailed)
+	}
+	outputFormat := ResolveOutputFormat()
+	if outputFormat == "json" || outputFormat == "yaml" {
+		formatter, _ := GetOutputFormatter()
+		out, _ := formatter.Format(res)
+		fmt.Println(out)
+		return nil
+	}
+	fmt.Printf("✅ Renamed server '%s' to '%s'\n", from, to)
+	if len(res.Profiles) > 0 {
+		fmt.Printf("   Profiles updated: %s\n", strings.Join(res.Profiles, ", "))
+	}
+	return nil
 }
 
 func runUpstreamRemoveDaemonMode(ctx context.Context, client *cliclient.Client, serverName string) error {
