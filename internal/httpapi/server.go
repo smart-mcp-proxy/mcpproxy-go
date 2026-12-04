@@ -1192,6 +1192,7 @@ func (s *Server) setupRoutes() {
 			r.Patch("/", s.requireServerOp(auth.ServerOpPatch, s.handlePatchServer))                                   // Partial update server config
 			r.Delete("/", s.requireServerOp(auth.ServerOpRemove, s.handleRemoveServer))                                // T002: Remove server
 			r.Post("/config-to-secret", s.requireServerOp(auth.ServerOpConfigToSecret, s.handleConvertConfigToSecret)) // Move a header / env value into OS keyring
+			r.Post("/rename", s.requireServerOp(auth.ServerOpRename, s.handleRenameServer))
 			r.Post("/enable", s.requireServerOp(auth.ServerOpEnable, s.handleEnableServer))
 			r.Post("/disable", s.requireServerOp(auth.ServerOpDisable, s.handleDisableServer))
 			r.Post("/restart", s.requireServerOp(auth.ServerOpRestart, s.handleRestartServer))

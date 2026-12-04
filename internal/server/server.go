@@ -2730,6 +2730,19 @@ func (s *Server) RemoveServer(ctx context.Context, serverName string) error {
 	return nil
 }
 
+// RenameServer renames an upstream server, moving its approvals, quarantine
+// state, OAuth login and every reference to it (runtime.RenameServer).
+func (s *Server) RenameServer(ctx context.Context, from, to string) (*runtime.RenameServerResult, error) {
+	res, err := s.runtime.RenameServer(from, to)
+	if err != nil {
+		return nil, err
+	}
+	s.OnUpstreamServerChange()
+	s.runtime.EmitActivityServerRenamedCtx(ctx, from, to, res.Purged)
+	s.logger.Info("Server renamed", zap.String("from", from), zap.String("to", to), zap.Any("moved", res.Moved))
+	return res, nil
+}
+
 // EnableServer enables/disables a server and ensures all state is synchronized.
 // It acts as the entry point for changes originating from the UI or API.
 func (s *Server) EnableServer(serverName string, enabled bool) error {

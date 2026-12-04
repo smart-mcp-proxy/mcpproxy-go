@@ -53,6 +53,12 @@ func (g *globMatcher) match(identity string) bool {
 	return g.re.MatchString(identity)
 }
 
+// PatternMatches reports whether the "server:tool" rule pattern matches
+// identity, exactly as policy evaluation matches it.
+func PatternMatches(pattern, identity string) bool {
+	return compileGlob(pattern).match(identity)
+}
+
 // matchAny reports whether identity matches any of matchers.
 func matchAny(matchers []*globMatcher, identity string) bool {
 	for _, m := range matchers {

@@ -41,6 +41,10 @@ const (
 type PurgeReport struct {
 	Server  string         `json:"server"`
 	Deleted map[string]int `json:"deleted"`
+	// RenamedTo and Moved are set when the server was renamed: the new name
+	// and, per bucket, how many records moved to it (server_rename.go).
+	RenamedTo string         `json:"renamed_to,omitempty"`
+	Moved     map[string]int `json:"moved,omitempty"`
 }
 
 // Total returns the number of keys the purge deleted.
