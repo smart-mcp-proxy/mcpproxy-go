@@ -113,7 +113,8 @@ func (r *Runtime) connectReleasedServer(name string) {
 	cfg := client.GetConfig()
 	// A quarantined server connects only while exempted for inspection.
 	allowed := cfg != nil && (!cfg.Quarantined || (r.supervisor != nil && r.supervisor.IsInspectionExempted(name)))
-	if allowed && cfg.Enabled && !client.IsUserLoggedOut() {
+	// Another service it depends on may still be starting.
+	if allowed && cfg.Enabled && !client.IsUserLoggedOut() && r.services.WaitFor(cfg.DependsOn) == nil {
 		_ = r.upstreamManager.RetryConnection(name)
 	}
 }

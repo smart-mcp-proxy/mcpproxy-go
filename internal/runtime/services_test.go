@@ -2,12 +2,18 @@ package runtime
 
 import (
 	"context"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
@@ -153,4 +159,58 @@ func TestServicesService_ServiceDependsOnService(t *testing.T) {
 	assert.Equal(t, []string{"api"}, inUse.NeededBy)
 	require.NoError(t, ss.Delete(ctx, a, "api"))
 	require.NoError(t, ss.Delete(ctx, a, "db"))
+}
+
+// serviceHelperEnv makes the test binary a service process (see TestMain).
+const serviceHelperEnv = "RUNTIME_TEST_SERVICE"
+
+// A server that depends on a service connects once the service runs, is
+// disconnected when the service stops, and connects again when it is back.
+func TestServices_ServerFollowsItsService(t *testing.T) {
+	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
+	mcpSrv := mcpserver.NewMCPServer("svc-dep", "0.0.1")
+	mcpSrv.AddTool(mcp.NewTool("ping"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return mcp.NewToolResultText("ok"), nil
+	})
+	upstream := httptest.NewServer(mcpserver.NewStreamableHTTPServer(mcpSrv))
+	t.Cleanup(upstream.Close)
+
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	svc := config.ServiceConfig{
+		Name:     "helper",
+		Command:  exe,
+		Env:      map[string]string{serviceHelperEnv: "1"},
+		ReadyURL: "tcp://" + strings.TrimPrefix(upstream.URL, "http://"),
+	}
+	srv := &config.ServerConfig{Name: "dep", URL: upstream.URL, Protocol: "streamable-http", Enabled: true, DependsOn: []string{"helper"}}
+	dir := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.DataDir, cfg.Listen = dir, "127.0.0.1:0"
+	off := false // quarantine has its own connection rules; this is about the service
+	cfg.QuarantineEnabled = &off
+	cfg.Servers, cfg.Services = []*config.ServerConfig{srv}, []config.ServiceConfig{svc}
+	rt, err := New(cfg, filepath.Join(dir, "mcp_config.json"), zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+	rt.SetBindingGuard(stubGuard{})
+	rt.StartBackgroundInitialization()
+
+	connected := func() bool {
+		c, ok := rt.UpstreamManager().GetClient("dep")
+		return ok && c.IsConnected()
+	}
+	require.Eventually(t, connected, 20*time.Second, 50*time.Millisecond, "connects once the service runs")
+
+	setEnabled := func(on bool) {
+		_, _, err := rt.MutateConfig(context.Background(), funnelActor(), func(d *config.Config) (ChangeHint, error) {
+			d.Services[0].Enabled = &on
+			return ChangeHint{}, nil
+		}, TokenRewrite{})
+		require.NoError(t, err)
+	}
+	setEnabled(false)
+	require.Eventually(t, func() bool { return !connected() }, 20*time.Second, 50*time.Millisecond, "disconnects when the service stops")
+	setEnabled(true)
+	require.Eventually(t, connected, 20*time.Second, 50*time.Millisecond, "connects again when the service is back")
 }
