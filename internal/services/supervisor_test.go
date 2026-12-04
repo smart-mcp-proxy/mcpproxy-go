@@ -390,7 +390,7 @@ func TestReEnabledServiceWaitsForTheStoppingOne(t *testing.T) {
 	// before this re-enable).
 	stopping := make(chan struct{})
 	s.mu.Lock()
-	s.stopping["backend"] = stopping
+	s.stopping["backend"] = &runner{spec: svc, cancel: func() {}, done: stopping, status: Status{Name: "backend", State: StateIdle}}
 	s.mu.Unlock()
 
 	s.Apply(&config.Config{Servers: []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"backend"}}}, Services: []config.ServiceConfig{svc}})
@@ -400,6 +400,28 @@ func TestReEnabledServiceWaitsForTheStoppingOne(t *testing.T) {
 	}
 	close(stopping)
 	waitState(t, s, "backend", StateRunning)
+}
+
+// A disable and re-enable faster than the old process stops must still tell
+// the runtime the service left running, so its servers drop the connection.
+func TestQuickDisableAndEnableReportsTheServiceLeavingRunning(t *testing.T) {
+	addr := freeAddr(t)
+	tr := &transitions{}
+	s := New(Options{OnChange: tr.record})
+	t.Cleanup(func() { s.Close(context.Background()) })
+
+	svc := helperService(t, "backend", "listen", addr)
+	on := &config.Config{Servers: []*config.ServerConfig{{Name: "search", Enabled: true, DependsOn: []string{"backend"}}}, Services: []config.ServiceConfig{svc}}
+	s.Apply(on)
+	waitState(t, s, "backend", StateRunning)
+
+	s.Apply(&config.Config{Services: []config.ServiceConfig{svc}})
+	s.Apply(on)
+	waitState(t, s, "backend", StateRunning)
+	got := tr.list()
+	if !slices.ContainsFunc(got[2:], func(t string) bool { return strings.HasPrefix(t, "backend:running->") }) {
+		t.Fatalf("transitions %q never leave running after the first start", got)
+	}
 }
 
 func TestProbeCountsAnUnverifiedCertificateAsAnAnswer(t *testing.T) {
