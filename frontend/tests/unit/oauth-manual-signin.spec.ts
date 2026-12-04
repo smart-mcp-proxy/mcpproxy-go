@@ -89,6 +89,7 @@ describe('manual OAuth sign-in', () => {
     await flushPromises(); await flushPromises()
 
     const panelLogin = detail.find('[data-test="oauth-signin-login-btn"]')
+    expect(detail.find('[data-test="server-detail-menu-login"]').text()).toBe('Sign in') // connected, but never signed in
     for (const sel of ['server-detail-primary-action', 'server-detail-menu-login']) {
       const button = detail.find(`[data-test="${sel}"]`)
       expect(button.exists(), sel).toBe(true)
