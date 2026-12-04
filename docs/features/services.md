@@ -19,7 +19,7 @@ If the command you want to run *is* the MCP endpoint (an HTTP MCP server, or a p
 
 ## Example: SearXNG for mcp-searxng
 
-The quickest way is the catalog: add `reference/searxng` (**+ Add → Server** in the Web UI, or `mcpproxy catalog add reference/reference/searxng`: the source, then the entry's id). It adds the server and a `searxng` service that writes its own settings file in the container, so there is nothing to prepare. See [Recipes](registry-add.md#recipes-servers-that-bring-their-services).
+The quickest way is the catalog: add `reference/searxng` (**+ Add → Server** in the Web UI, or `mcpproxy catalog add reference/searxng`). It adds the server and a `searxng` service that writes its own settings file in the container, so there is nothing to prepare. See [Recipes](registry-add.md#recipes-servers-that-bring-their-services).
 
 To set it up by hand instead, SearXNG answers the JSON API only when `json` is in `search.formats`, so put a small settings file next to your config, for example `~/searxng/settings.yml`:
 
