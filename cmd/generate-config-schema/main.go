@@ -87,6 +87,9 @@ func generate(root string) ([]byte, error) {
 	s.Title = "MCPProxy configuration"
 	s.Description = "mcp_config.json. Settings left out take their default value, so the file only needs the ones you change. Comments and trailing commas are allowed."
 	relax(s)
+	// VS Code keywords: without them it marks comments and trailing commas,
+	// which the loader accepts, as errors.
+	s.Extra = map[string]any{"allowComments": true, "allowTrailingCommas": true}
 	s.Properties["$schema"] = &jsonschema.Schema{Type: "string", Description: "The JSON Schema this file follows, for editor completion and validation."}
 
 	out, err := json.MarshalIndent(s, "", "  ")

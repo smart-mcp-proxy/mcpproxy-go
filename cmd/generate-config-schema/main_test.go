@@ -53,6 +53,13 @@ func TestSchemaAcceptsExamples(t *testing.T) {
 			t.Errorf("schema rejects %s: %v", doc, err)
 		}
 	}
+	// VS Code reads these from the root to allow JSONC, which the loader accepts.
+	got, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(outputPath)))
+	for _, kw := range []string{`"allowComments": true`, `"allowTrailingCommas": true`} {
+		if !strings.Contains(string(got), kw) {
+			t.Errorf("schema lacks %s", kw)
+		}
+	}
 	bad, _ := jsonschema.UnmarshalJSON(strings.NewReader(`{"tools_limit": "fifteen"}`))
 	if sch.Validate(bad) == nil {
 		t.Error("schema accepts a string tools_limit")

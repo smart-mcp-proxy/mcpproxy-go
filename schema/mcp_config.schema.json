@@ -1786,5 +1786,7 @@
   "$id": "https://raw.githubusercontent.com/smart-mcp-proxy/mcpproxy-go/main/schema/mcp_config.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "MCPProxy configuration",
-  "description": "mcp_config.json. Settings left out take their default value, so the file only needs the ones you change. Comments and trailing commas are allowed."
+  "description": "mcp_config.json. Settings left out take their default value, so the file only needs the ones you change. Comments and trailing commas are allowed.",
+  "allowComments": true,
+  "allowTrailingCommas": true
 }
