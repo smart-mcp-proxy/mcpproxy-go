@@ -3016,12 +3016,12 @@ func (r *Runtime) EmitServersChanged(reason string, extra map[string]any) {
 	r.emitServersChanged(reason, extra)
 }
 
-// GetAllServers implements RuntimeOperations interface for management service.
-// Returns all servers with their current status using the Supervisor's StateView.
 // lastOAuthDiscovery is oauth.LastDiscovery; a test replaces it to check what
 // GetAllServers reports without running a sign-in.
 var lastOAuthDiscovery = oauth.LastDiscovery
 
+// GetAllServers implements RuntimeOperations interface for management service.
+// Returns all servers with their current status using the Supervisor's StateView.
 func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 	r.logger.Debug("Runtime.GetAllServers called")
 

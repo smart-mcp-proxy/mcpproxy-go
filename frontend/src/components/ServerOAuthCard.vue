@@ -263,6 +263,8 @@ const stateRows = computed(() => {
   }
   if (!props.server.authenticated) add('Status', 'Not signed in')
   else if (o.token_valid === false) add('Status', 'Expired')
+  // A stored, unexpired token the server refuses (revoked or rotated).
+  else if (props.server.oauth_status === 'error') add('Status', 'Refused by the server: sign in again')
   else add('Status', 'Signed in')
   if (props.server.authenticated) {
     add('Expires', o.token_expires_at ? formatDateTime(o.token_expires_at) : 'never')
