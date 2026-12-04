@@ -387,6 +387,7 @@ func TestSaveServerSyncFieldCoverage(t *testing.T) {
 		"ExposeSkills":    true, // Spec 125: persisted to BBolt so excluding a server from skills survives restarts
 		"ClientFeatures":  true, // #1964: persisted to BBolt so a server's granted client features survive restarts
 		"ForwardHeaders":  true, // Spec 112: persisted to BBolt so the header-forwarding allowlist survives restarts and SaveConfiguration rebuilds
+		"DependsOn":       true, // persisted to BBolt so a server keeps waiting for its services after restarts and SaveConfiguration rebuilds
 	}
 
 	// Get all fields from ServerConfig
@@ -551,6 +552,43 @@ func TestForwardHeadersRoundTrip(t *testing.T) {
 	}
 	if !found {
 		t.Error("quarantined server not listed")
+	}
+}
+
+// TestDependsOnRoundTrip: depends_on survives the BBolt record, because
+// SaveConfiguration rebuilds the JSON server list from these records.
+func TestDependsOnRoundTrip(t *testing.T) {
+	manager, err := NewManager(t.TempDir(), zaptest.NewLogger(t).Sugar())
+	if err != nil {
+		t.Fatalf("Failed to create storage manager: %v", err)
+	}
+	defer manager.Close()
+
+	want := []string{"searxng", "browser"}
+	for _, sc := range []*config.ServerConfig{
+		{Name: "dep", Command: "x", Protocol: "stdio", Enabled: true, Created: time.Now(), DependsOn: want},
+		{Name: "dep-q", Command: "x", Protocol: "stdio", Enabled: true, Quarantined: true, Created: time.Now(), DependsOn: want},
+	} {
+		if err := manager.SaveUpstreamServer(sc); err != nil {
+			t.Fatalf("SaveUpstreamServer(%s): %v", sc.Name, err)
+		}
+	}
+	got, err := manager.GetUpstreamServer("dep")
+	if err != nil || !reflect.DeepEqual(got.DependsOn, want) {
+		t.Fatalf("Get: DependsOn = %v (err %v), want %v", got.DependsOn, err, want)
+	}
+	listed, err := manager.ListUpstreamServers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quarantined, err := manager.ListQuarantinedUpstreamServers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range append(listed, quarantined...) {
+		if !reflect.DeepEqual(s.DependsOn, want) {
+			t.Errorf("%s: DependsOn = %v, want %v", s.Name, s.DependsOn, want)
+		}
 	}
 }
 

@@ -340,6 +340,9 @@ type UpstreamRecord struct {
 	// Persisted here because SaveConfiguration rebuilds the JSON server list
 	// from these records: a field absent here is wiped on the next mutation.
 	ForwardHeaders []string `json:"forward_headers,omitempty"`
+	// DependsOn names the services the server waits for; persisted for the
+	// same reason as ForwardHeaders.
+	DependsOn []string `json:"depends_on,omitempty"`
 
 	// Generation and Incarnation are the committed ServerGen of the config
 	// commit that last wrote this row (Spec 116). A row written before Spec

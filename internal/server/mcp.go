@@ -1878,6 +1878,9 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 			mcp.WithString("forward_headers_json",
 				mcp.Description("Client header forwarding allowlist (Spec 112) as a JSON array of inbound MCP client header NAMES to copy into this server's tools/call requests, e.g. [\"X-User-Id\",\"X-Tenant-Id\"]. Names only, never values; exact names, case-insensitive, at most 32, no wildcards. Authorization, Host, Cookie, X-API-Key, hop-by-hop and proxy headers are never forwarded. Only HTTP-based upstreams forward. Patch: omit to leave unchanged, '[]' to clear (the array replaces entirely). Used with add/update/patch."),
 			),
+			mcp.WithString("depends_on_json",
+				mcp.Description("Services (config \"services\": helper processes mcpproxy runs) this server needs, as a JSON array of service names, e.g. [\"searxng\"]. The server connects only once they are ready. Patch: omit to leave unchanged, '[]' to clear. Used with add/update/patch."),
+			),
 			mcp.WithString("tool_argument_error_mode",
 				mcp.Description("Per-server tool argument error policy: omitted or detailed preserves detailed errors; redacted opts into redaction. On update/patch, omit to leave the policy unchanged; detailed explicitly resets a redacted policy. Used with add/update/patch."),
 				mcp.Enum(config.ToolArgumentErrorModeDetailed, config.ToolArgumentErrorModeRedacted),
@@ -2152,13 +2155,20 @@ func (p *MCPProxyServer) handleSearchServers(ctx context.Context, request mcp.Ca
 		p.emitActivityInternalToolCall(ctx, "search_servers", "", "", "", sessionID, requestID, "error", err.Error(), measuredSince(startTime), args, nil, nil, "")
 		return mcp.NewToolResultError(fmt.Sprintf("Search failed: %v", err)), nil
 	}
+	type registryServerEntry struct {
+		registries.ServerEntry
+		// Services a built-in recipe also adds and starts; ServerEntry keeps
+		// them out of its JSON.
+		Services []config.ServiceConfig `json:"services,omitempty"`
+	}
+	out := make([]registryServerEntry, len(servers))
 	for i := range servers {
-		servers[i] = catalogServerEntryWithSecretLike(servers[i])
+		out[i] = registryServerEntry{catalogServerEntryWithSecretLike(servers[i]), servers[i].Services}
 	}
 
 	// Format response
 	response := map[string]interface{}{
-		"servers":  servers,
+		"servers":  out,
 		"registry": registry,
 		"total":    len(servers),
 		"query":    search,
@@ -2206,6 +2216,9 @@ type mcpCatalogServerEntry struct {
 	// because its live search failed (Spec 109 D35); the source is then also in
 	// the response's unavailable[] with fallback "cached_listing".
 	FromCache bool `json:"from_cache,omitempty"`
+	// Services are the helper processes adding this entry also adds and
+	// starts (built-in recipes only); ServerEntry keeps them out of its JSON.
+	Services []config.ServiceConfig `json:"services,omitempty"`
 }
 
 // catalogServerEntryWithSecretLike returns a copy of entry whose
@@ -2257,6 +2270,7 @@ func (p *MCPProxyServer) handleSearchServersAllSources(ctx context.Context, sess
 			Popularity:  h.Popularity,
 			Source:      h.Source,
 			FromCache:   h.FromCache,
+			Services:    h.Entry.Services,
 		})
 	}
 
@@ -5554,6 +5568,9 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 			RetryStoppedReason: retryStoppedReason,
 			RetryCount:         retryCount,
 		}
+		if w := p.upstreamManager.ServiceWait(server.Name); w != nil {
+			healthInput.WaitingForService, healthInput.ServiceWaitDetail, healthInput.ServiceWaitProblem = w.Service, w.Detail, w.Problem
+		}
 
 		// Spec 113-d: rolling tool-call failure rate (same source at all sites).
 		if p.upstreamManager != nil {
@@ -6565,6 +6582,13 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 		}
 		serverConfig.ForwardHeaders = names
 	}
+	if raw := request.GetString("depends_on_json", ""); raw != "" {
+		names, err := parseDependsOnJSON(raw)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		serverConfig.DependsOn = names
+	}
 
 	// #1148 round 6 (finding 4): on CREATE there is no stored value to bind a
 	// mask back to, so ANY mask this proxy rendered can only be a placeholder
@@ -7154,6 +7178,13 @@ func (p *MCPProxyServer) buildPatchConfigFromRequest(request mcp.CallToolRequest
 			return nil, opts, ferr
 		}
 		patch.ForwardHeaders = names
+	}
+	if raw := request.GetString("depends_on_json", ""); raw != "" {
+		names, err := parseDependsOnJSON(raw)
+		if err != nil {
+			return nil, opts, err
+		}
+		patch.DependsOn = names
 	}
 
 	// oauth_json REPLACES the stored block, as REST PATCH does (MergeServerConfig
@@ -9147,6 +9178,16 @@ func parseForwardHeadersJSON(raw string) ([]string, error) {
 	}
 	if names == nil {
 		names = []string{}
+	}
+	return names, nil
+}
+
+// parseDependsOnJSON decodes the depends_on_json argument; '[]' stays non-nil
+// so MergeServerConfig treats it as "clear".
+func parseDependsOnJSON(raw string) ([]string, error) {
+	names := []string{}
+	if err := json.Unmarshal([]byte(raw), &names); err != nil || names == nil {
+		return nil, fmt.Errorf("invalid depends_on_json format: expected a JSON array of service names")
 	}
 	return names, nil
 }

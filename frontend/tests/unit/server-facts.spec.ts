@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import ServerFacts from '@/components/ServerFacts.vue'
+import { useServicesStore } from '@/stores/services'
 import type { Server } from '@/types'
 
 // Spec 134 PR 2 (FR-020, inventory P2-30, P2-46, P2-49, P2-60): the facts the
@@ -11,6 +13,8 @@ function srv(over: Record<string, unknown> = {}): Server {
 }
 
 describe('ServerFacts', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
   it('always shows the id, and the title beside it only when it differs (PR 3)', () => {
     const plain = mount(ServerFacts, { props: { server: srv() } })
     expect(plain.get('[data-test="fact-id"]').text()).toBe('io.github/x')
@@ -47,6 +51,28 @@ describe('ServerFacts', () => {
     expect(text).toContain('It broke')
     expect(text).toContain('MCPX_X')
     w.unmount()
+  })
+
+  it('lists the services in depends_on with their state, and names one that does not exist', () => {
+    const store = useServicesStore()
+    store.services = [{ name: 'searxng', command: 'docker', enabled: true, used_by: ['io.github/x'], status: { name: 'searxng', state: 'running', restarts: 0 } }]
+    store.loaded = true
+    const w = mount(ServerFacts, { props: { server: srv({ depends_on: ['searxng', 'gone'] }) } })
+    const text = w.get('[data-test="fact-services"]').text()
+    expect(text).toContain('Depends on')
+    expect(text).toContain('searxng (Running)')
+    expect(text).toContain('gone (no such service)')
+    expect(mount(ServerFacts, { props: { server: srv() } }).find('[data-test="fact-services"]').exists()).toBe(false)
+  })
+
+  it('names the services without a state until the list has loaded', () => {
+    const store = useServicesStore()
+    store.services = []
+    store.loaded = false
+    store.fetchServices = async () => {}
+    const text = mount(ServerFacts, { props: { server: srv({ depends_on: ['searxng'] }) } }).get('[data-test="fact-services"]').text()
+    expect(text).toContain('searxng')
+    expect(text).not.toContain('no such service')
   })
 
   it('shows no diagnostic text until the dialog is opened', () => {

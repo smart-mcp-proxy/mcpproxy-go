@@ -120,8 +120,11 @@ type Server struct {
 	// ForwardHeaders mirrors config.ServerConfig.ForwardHeaders (Spec 112): the
 	// allowlist of inbound MCP client header NAMES forwarded to this server on
 	// tools/call. Names only, never values. Omitted when empty.
-	ForwardHeaders []string             `json:"forward_headers,omitempty"`
-	SecurityScan   *SecurityScanSummary `json:"security_scan,omitempty"` // Latest security scan results summary
+	ForwardHeaders []string `json:"forward_headers,omitempty"`
+	// DependsOn mirrors config.ServerConfig.DependsOn: the services this server
+	// waits for. Omitted when none.
+	DependsOn    []string             `json:"depends_on,omitempty"`
+	SecurityScan *SecurityScanSummary `json:"security_scan,omitempty"` // Latest security scan results summary
 	// Spec 044 — structured diagnostic error and stable error code. Both
 	// are populated when the server is in a failed state and the error
 	// has been classified by internal/diagnostics. Healthy servers omit

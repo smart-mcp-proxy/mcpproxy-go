@@ -297,6 +297,8 @@ export interface Server {
   // as "io.github.owner/repo").
   title?: string
   url?: string
+  /** Services (config "services") this server waits for before it connects. */
+  depends_on?: string[]
   command?: string
   args?: string[]
   working_dir?: string
@@ -1113,6 +1115,8 @@ export interface CatalogResult {
    * search failed (Spec 109 D35). The source is then also in `unavailable`.
    */
   from_cache?: boolean
+  /** Helper processes adding this entry also adds and starts (built-in recipes only). */
+  services?: ServiceConfig[]
 }
 
 export interface CatalogSourceError {
@@ -1969,3 +1973,42 @@ export type SkillCopy = 'current' | 'approved'
 
 /** A response of the skills routes: a failure also carries the body's stable error_code. */
 export type SkillsResponse<T> = APIResponse<T> & { errorCode?: string }
+
+/** A service: a long-running helper process mcpproxy keeps running for the servers whose depends_on names it (config "services"). */
+export interface ServiceConfig {
+  name: string
+  command: string
+  args?: string[]
+  env?: Record<string, string>
+  working_dir?: string
+  ready_url?: string
+  enabled?: boolean
+  /** Keep it running while enabled, even when no enabled server depends on it. */
+  always_on?: boolean
+  /** Services that must be running before this one starts. */
+  depends_on?: string[]
+}
+
+export type ServiceState = 'disabled' | 'idle' | 'starting' | 'running' | 'restarting'
+
+export interface ServiceStatus {
+  name: string
+  state: ServiceState
+  pid?: number
+  started_at?: string
+  ready_at?: string
+  restarts: number
+  last_error?: string
+  next_start_at?: string
+  /** The service in depends_on this one waits for before it starts. */
+  waiting_for?: string
+}
+
+export interface ServiceView extends ServiceConfig {
+  enabled: boolean
+  status: ServiceStatus
+  /** The servers whose depends_on names this service. Read-only: set on each server. */
+  used_by: string[]
+  /** The services whose depends_on names this service. */
+  needed_by?: string[]
+}

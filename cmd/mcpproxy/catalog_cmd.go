@@ -255,6 +255,17 @@ func parseCatalogRef(ref string) (source, id string, err error) {
 	return parts[0], parts[1], nil
 }
 
+// catalogRef is the '<source>/<id>' ref to print for an entry. The built-in
+// reference entries' ids already start with "reference/", so their id alone is
+// the ref (FindServerByID also accepts the doubled form). Other sources keep
+// both parts: there an exact id "<id>" would win over "<source>/<id>".
+func catalogRef(source, id string) string {
+	if source == "reference" && strings.HasPrefix(id, "reference/") {
+		return id
+	}
+	return source + "/" + id
+}
+
 // catalogSearch is daemon-first with an in-process fallback (mirrors
 // 'registry search'), so catalog discovery works whether or not a daemon is
 // running.
@@ -436,7 +447,11 @@ func printCatalogTable(formatter clioutput.OutputFormatter, results []registries
 	if err == nil {
 		fmt.Print(out)
 	}
-	fmt.Printf("Found %d results. Add one with: mcpproxy catalog add <source>/<id>\n", len(results))
+	ref := "<source>/<id>"
+	if len(results) > 0 {
+		ref = escapeCatalogText(catalogRef(results[0].Source, results[0].ID))
+	}
+	fmt.Printf("Found %d results. Add one with: mcpproxy catalog add %s\n", len(results), ref)
 }
 
 // escapeCatalogText escapes control and format runes in registry-supplied
@@ -483,7 +498,7 @@ func renderCatalogShow(formatter clioutput.OutputFormatter, result registries.Ca
 		// Every string below comes from a remote registry; escape it like
 		// upstream tool text so it cannot drive the terminal (GH #938).
 		fmt.Printf("%s\n", escapeCatalogProse(result.Title))
-		fmt.Printf("  ref:         %s/%s\n", result.Source, escapeCatalogText(result.ID))
+		fmt.Printf("  ref:         %s\n", escapeCatalogText(catalogRef(result.Source, result.ID)))
 		if result.Publisher != "" {
 			fmt.Printf("  publisher:   %s\n", escapeCatalogText(result.Publisher))
 		}
@@ -504,6 +519,10 @@ func renderCatalogShow(formatter clioutput.OutputFormatter, result registries.Ca
 				secret = " (secret)"
 			}
 			fmt.Printf("  requires:    %s%s\n", escapeCatalogText(in.Name), secret)
+		}
+		for _, svc := range result.Services {
+			fmt.Printf("  service:     %s: %s\n", escapeCatalogText(svc.Name),
+				escapeCatalogText(strings.Join(append([]string{svc.Command}, svc.Args...), " ")))
 		}
 		fmt.Printf("  added:       %v\n", result.Added)
 		return nil

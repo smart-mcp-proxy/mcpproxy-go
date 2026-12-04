@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secretlike"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwords"
 )
@@ -89,8 +90,11 @@ type CatalogResult struct {
 	Transport      string         `json:"transport"`
 	Install        CatalogInstall `json:"install"`
 	RequiredInputs []CatalogInput `json:"required_inputs,omitempty"`
-	SourceCodeURL  string         `json:"source_code_url,omitempty"`
-	Added          bool           `json:"added"`
+	// Services are the helper processes adding this entry also adds and
+	// starts (built-in recipes only), shown so the user sees what will run.
+	Services      []config.ServiceConfig `json:"services,omitempty"`
+	SourceCodeURL string                 `json:"source_code_url,omitempty"`
+	Added         bool                   `json:"added"`
 	// AddedServerName identifies the one visible installed server that made
 	// Added true. It is intentionally omitted when no unique match exists.
 	// This lets clients open a credential-bearing install without attempting to
@@ -935,6 +939,7 @@ func ToCatalogResult(h CatalogHit, added bool) CatalogResult {
 		Transport:      transport,
 		Install:        install,
 		RequiredInputs: inputs,
+		Services:       h.Entry.Services,
 		SourceCodeURL:  h.Entry.SourceCodeURL,
 		Added:          added,
 		FromCache:      h.FromCache,
