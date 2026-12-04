@@ -108,6 +108,16 @@ does removing a block that holds anything else: its stored tokens and dynamic
 client registration are cleared, and you sign in again. An edit made in `mcp_config.json` while mcpproxy runs (or while it is
 stopped) is applied the same way when the file is reloaded.
 
+A client secret typed as plain text sits in `mcp_config.json`. **Convert to
+secret**, next to it on the card, moves it into the OS keyring and leaves a
+`${keyring:<name>}` reference in its place (through
+[`config-to-secret`](../api/rest-api.md#post-apiv1serversnameconfig-to-secret)
+with `scope: "oauth"`). The server stays signed in: a client secret whose text
+changes but whose resolved value does not is not a credential change, whether
+the change comes from this button or from editing the file by hand. A reference
+that resolves to a different value, or that cannot be resolved, still signs the
+server out.
+
 ## Authentication Flow
 
 ### Initial Authentication
