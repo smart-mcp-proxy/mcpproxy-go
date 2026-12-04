@@ -91,7 +91,7 @@
               <li v-if="canSignIn">
                 <button @click="startSignIn" :disabled="actionLoading" data-test="server-detail-menu-login">
                   <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                  {{ server.authenticated || server.connected ? 'Sign in again' : 'Sign in' }}
+                  {{ !server.health?.sign_in_url && (server.authenticated || server.connected) ? 'Sign in again' : 'Sign in' }}
                 </button>
               </li>
               <li v-if="server.enabled && server.connected">

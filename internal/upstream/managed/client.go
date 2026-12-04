@@ -1597,7 +1597,9 @@ func (mc *Client) runListToolsAsLeader(listCtx context.Context, release func() b
 	mc.publishListToolsResult(tools, err)
 
 	if err != nil {
-		mc.recordURLSignIn(err, "")
+		if mc.connectionEpoch.Load() == listEpoch { // not a refusal from a replaced connection
+			mc.recordURLSignIn(err, "")
+		}
 		// Debug for the same reason as the core layer: this is the middle of
 		// three logs of one failure. A ListTools miss that matters is either
 		// re-logged by the caller or promoted by the isConnectionError branch
@@ -1773,7 +1775,9 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 			return nil, err
 		}
 		mc.recordCallToolOAuthSignal(toolName, err)
-		mc.recordURLSignIn(err, toolName)
+		if mc.connectionEpoch.Load() == callEpoch { // not a refusal from a replaced connection
+			mc.recordURLSignIn(err, toolName)
+		}
 		// A 429 answered to a tools/call is the same instruction as one answered
 		// to connect (#1040). Recording it here does NOT mark the server
 		// unhealthy — the classification below owns that — it only makes sure
