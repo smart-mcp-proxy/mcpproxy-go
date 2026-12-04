@@ -50,6 +50,10 @@ enum WindowPresence {
             NSWindow.didBecomeKeyNotification,
             NSWindow.didBecomeMainNotification,
             NSWindow.willCloseNotification,
+            // orderOut (the first-run dialog) hides a window without closing
+            // it; the occlusion change is the notification that follows.
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.didResignKeyNotification,
             NSWindow.didMiniaturizeNotification,
             NSWindow.didDeminiaturizeNotification,
             NSApplication.didHideNotification,
