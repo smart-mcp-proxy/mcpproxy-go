@@ -41,7 +41,7 @@ SOURCE     ID                                 TITLE                    TRANSPORT
 official   io.github.github/github-mcp-server  GitHub                   http
 official   io.github.example/github-notes     GitHub Notes             stdio
 community  acme/github-fork                   GitHub (community fork)  http
-Found 3 results. Add one with: mcpproxy catalog add <source>/<id>
+Found 3 results. Add one with: mcpproxy catalog add official/io.github.github/github-mcp-server
 ```
 
 With no query the output has two blocks, `Popular:` first when any server has a popularity signal, then `Official:` (the curated reference servers first); an empty block is not printed. A source that did not answer prints `⚠ <source> unavailable: <reason>` after the table. When the daemon holds a recent listing of that source, its matches are shown instead, their SOURCE reads `<source> (cached)` and the line ends `; showing matches from its cached list`. The listing cache lives in the daemon, so `catalog search` without a running daemon has none. `-o json` adds `official`, `verified`, `publisher`, `popularity` and `from_cache` to every result, and `fallback` and `cached_at` to the `unavailable` entry.
@@ -52,7 +52,7 @@ With no query the output has two blocks, `Popular:` first when any server has a 
 mcpproxy catalog show official/io.github.github/github-mcp-server
 ```
 
-The reference is `<source>/<id>`. It splits on the **first** slash only, because an official-registry id is itself reverse-DNS shaped and contains further slashes. The output names the title, the reference, publisher, official and verified flags, transport, install URL or command, description, each required input (marked `(secret)` when its name looks like a secret) and whether the server is already added. A recipe also prints one `service:` line per service it adds, with its command.
+The reference is `<source>/<id>`. It splits on the **first** slash only, because an official-registry id is itself reverse-DNS shaped and contains further slashes. The built-in reference servers' ids already start with `reference/`, so their id is the whole reference: `reference/filesystem` (the doubled `reference/reference/filesystem` also works). The output names the title, the reference, publisher, official and verified flags, transport, install URL or command, description, each required input (marked `(secret)` when its name looks like a secret) and whether the server is already added. A recipe also prints one `service:` line per service it adds, with its command.
 
 ## catalog add
 
