@@ -62,9 +62,9 @@ type ServicesService struct{ rt *Runtime }
 // ServicesService returns the runtime's services service.
 func (r *Runtime) ServicesService() *ServicesService { return &ServicesService{rt: r} }
 
-// initServices builds the supervisor, holds servers that need a service until
-// it is ready, and starts the services cfg needs. Called once from New, before
-// any server connects.
+// initServices builds the supervisor and holds servers that need a service
+// until it is ready. Called once from New, before any server connects; New
+// starts the services once the runtime is wired.
 func (r *Runtime) initServices(cfg *config.Config) {
 	r.services = services.New(services.Options{
 		Logger:  r.logger,
@@ -80,7 +80,6 @@ func (r *Runtime) initServices(cfg *config.Config) {
 	if r.upstreamManager != nil {
 		r.upstreamManager.SetServiceGate(r.services.WaitFor)
 	}
-	r.services.Apply(cfg)
 }
 
 // onServiceStateChange connects the servers of a service that became ready
