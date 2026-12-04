@@ -340,6 +340,28 @@ final class APIClientProfilesTests: XCTestCase {
                       "the core maps this to surface=macos on profile_change records")
     }
 
+    func testWindowHeaderIsSentOnlyWhileAWindowIsOpen() async throws {
+        ConnectStubURLProtocol.responseBody = ConnectStubURLProtocol.envelope(#"{"profiles":[]}"#)
+        defer { WindowPresence.set(false) }
+
+        WindowPresence.set(false)
+        _ = try await client.profilesV3()
+        XCTAssertNil(last?.headers[WindowPresence.headerName], "menu-only requests carry no window header")
+
+        WindowPresence.set(true)
+        _ = try await client.profilesV3()
+        XCTAssertEqual(last?.headers[WindowPresence.headerName], "1")
+        XCTAssertTrue(last?.headers["X-MCPProxy-Client"]?.hasPrefix("tray/") ?? false,
+                      "the window header rides beside the tray header, it does not replace it")
+    }
+
+    func testOnlyAVisibleTitledNonPanelWindowCounts() {
+        XCTAssertTrue(WindowPresence.counts(isVisible: true, isTitled: true, isPanel: false))
+        XCTAssertFalse(WindowPresence.counts(isVisible: false, isTitled: true, isPanel: false), "closed or minimised")
+        XCTAssertFalse(WindowPresence.counts(isVisible: true, isTitled: false, isPanel: false), "menu or popover")
+        XCTAssertFalse(WindowPresence.counts(isVisible: true, isTitled: true, isPanel: true), "alert or panel")
+    }
+
     // MARK: Connect with a binding (T042m)
 
     func testConnectPreviewCarriesTheBindingAsQuery() async throws {
