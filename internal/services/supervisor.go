@@ -76,9 +76,9 @@ type Supervisor struct {
 	cfg     *config.Config
 	runners map[string]*runner
 	logs    map[string]*ring
-	// stopping holds, by name, the done channel of a runner Apply removed while
-	// its process may still be stopping, so a new runner for the name waits.
-	stopping map[string]chan struct{}
+	// stopping holds, by name, a runner Apply removed while its process may
+	// still be stopping, so a new runner for the name waits for it.
+	stopping map[string]*runner
 	closed   bool
 	// changed is closed and replaced on every state or config change, so a
 	// service waiting for its dependencies looks again.
@@ -102,7 +102,7 @@ func New(opts Options) *Supervisor {
 		opts:           opts,
 		log:            log.Named("services"),
 		runners:        map[string]*runner{},
-		stopping:       map[string]chan struct{}{},
+		stopping:       map[string]*runner{},
 		logs:           map[string]*ring{},
 		changed:        make(chan struct{}),
 		restartBackoff: time.Second,
@@ -151,7 +151,7 @@ func (s *Supervisor) Apply(cfg *config.Config) {
 		if !keep[name] {
 			r.cancel()
 			delete(s.runners, name)
-			s.stopping[name] = r.done
+			s.stopping[name] = r
 			s.wg.Add(1)
 			go s.notifyAfterStop(r)
 		}
@@ -168,7 +168,7 @@ func (s *Supervisor) notifyAfterStop(r *runner) {
 	defer s.wg.Done()
 	<-r.done
 	s.mu.Lock()
-	if s.stopping[r.spec.Name] == r.done {
+	if s.stopping[r.spec.Name] == r {
 		delete(s.stopping, r.spec.Name)
 	}
 	from := r.status.State
@@ -234,7 +234,7 @@ func (s *Supervisor) startLocked(svc config.ServiceConfig, prev *runner) {
 		restart: make(chan struct{}, 1),
 		status:  Status{Name: svc.Name, State: StateIdle},
 	}
-	prevDone := s.stopping[svc.Name] // a runner Apply removed, maybe still stopping
+	var prevDone chan struct{}
 	prevState := StateIdle
 	if prev != nil {
 		prev.cancel()
@@ -242,6 +242,13 @@ func (s *Supervisor) startLocked(svc config.ServiceConfig, prev *runner) {
 		prevState = prev.status.State
 		r.status.State = StateStarting
 		r.status.Restarts = prev.status.Restarts
+	} else if old := s.stopping[svc.Name]; old != nil {
+		// Removed by Apply and maybe still stopping, never reported as stopped
+		// (notifyAfterStop skips a replaced runner): report the hand-off here.
+		prev = old
+		prevDone = old.done
+		prevState = old.status.State
+		r.status.State = StateStarting
 	}
 	if s.logs[svc.Name] == nil {
 		s.logs[svc.Name] = newRing(logLines)
