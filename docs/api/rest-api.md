@@ -366,9 +366,10 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   `token_endpoint`, `registration_endpoint`, `auth_server_metadata_url`) moves
   to another origin or is added or removed: the stored secret is never sent to
   a new host, so type it again. An unknown key in the block is refused with
-  `400` naming the key; the read-only fields `GET` adds (`auth_url`,
-  `token_url`, `token_expires_at`, `token_valid`, `redirect_port`) are
-  accepted and ignored, and a block with `"autodiscovery": true` is refused.
+  `400` naming the key; the read-only fields `GET` adds (`discovery`,
+  `registered_client_id`, `registered_redirect_uri`, `has_refresh_token`,
+  `token_expires_at`, `token_valid`, `redirect_port`) are accepted and
+  ignored, and a block with `"autodiscovery": true` is refused.
   The block is validated as on create. `"oauth": null` deletes the block; an
   empty object `{}` is kept, and any `oauth` block, even an empty one, makes
   the server use OAuth. Omitting `oauth` leaves the block unchanged. Changing a

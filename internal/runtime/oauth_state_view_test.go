@@ -53,6 +53,21 @@ func TestGetAllServers_ReportsOAuthRegistrationWithoutSecrets(t *testing.T) {
 	}
 }
 
+// What discovery last found is reported under the server's oauth object.
+func TestGetAllServers_ReportsOAuthDiscovery(t *testing.T) {
+	found := map[string]interface{}{"issuer": "https://as.example.com", "token_endpoint": "https://as.example.com/token"}
+	orig := lastOAuthDiscovery
+	lastOAuthDiscovery = func(sc *config.ServerConfig) map[string]interface{} {
+		if sc != nil && sc.Name == "o" {
+			return found
+		}
+		return nil
+	}
+	t.Cleanup(func() { lastOAuthDiscovery = orig })
+	o := oauthView(t, oauthHTTP("o", "read"), &storage.OAuthTokenRecord{AccessToken: "a", TokenType: "Bearer", ExpiresAt: time.Now().Add(time.Hour)})
+	assert.Equal(t, found, o["discovery"])
+}
+
 // oauthView returns the oauth object GetAllServers reports for sc after the
 // given record is stored.
 func oauthView(t *testing.T, sc *config.ServerConfig, rec *storage.OAuthTokenRecord) map[string]interface{} {

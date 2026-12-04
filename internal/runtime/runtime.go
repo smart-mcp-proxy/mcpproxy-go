@@ -3018,6 +3018,10 @@ func (r *Runtime) EmitServersChanged(reason string, extra map[string]any) {
 
 // GetAllServers implements RuntimeOperations interface for management service.
 // Returns all servers with their current status using the Supervisor's StateView.
+// lastOAuthDiscovery is oauth.LastDiscovery; a test replaces it to check what
+// GetAllServers reports without running a sign-in.
+var lastOAuthDiscovery = oauth.LastDiscovery
+
 func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 	r.logger.Debug("Runtime.GetAllServers called")
 
@@ -3272,7 +3276,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			if hasRefreshToken {
 				oauthConfig["has_refresh_token"] = true
 			}
-			if d := oauth.LastDiscovery(serverStatus.Config); d != nil {
+			if d := lastOAuthDiscovery(serverStatus.Config); d != nil {
 				oauthConfig["discovery"] = d
 			}
 		}
