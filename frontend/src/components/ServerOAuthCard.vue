@@ -84,7 +84,8 @@
         <p v-else class="text-base-content/60 text-xs" data-test="server-oauth-hint">
           Leave a field empty for discovery and dynamic client registration to fill it in. Changing anything
           but the two switches signs this server out: its stored tokens and registered client are cleared, and
-          you sign in again.
+          you sign in again. Replacing the secret with a reference that resolves to the same value keeps the
+          sign-in.
         </p>
         <div class="flex gap-2">
           <button type="submit" class="btn btn-primary btn-sm" :disabled="saving" data-test="server-oauth-save">Save</button>
@@ -112,7 +113,20 @@
         <dl v-else class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm" data-test="server-oauth-view">
           <template v-for="row in rows" :key="row.label">
             <dt class="text-base-content/60">{{ row.label }}</dt>
-            <dd><code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">{{ row.value }}</code></dd>
+            <dd class="flex flex-wrap items-center gap-2">
+              <code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">{{ row.value }}</code>
+              <button
+                v-if="row.label === 'Client secret' && secretIsLiteral"
+                type="button"
+                class="btn btn-ghost btn-xs"
+                title="Move the secret into the OS keyring and reference it as ${keyring:name}. The server stays signed in."
+                data-test="server-oauth-convert-secret"
+                @click="emit('convertSecret')"
+              >
+                <UiIcon name="lock" class="w-4 h-4" />
+                <span class="hidden md:inline ml-1">Convert to secret</span>
+              </button>
+            </dd>
           </template>
         </dl>
       </template>
@@ -135,12 +149,13 @@
 import { computed, ref } from 'vue'
 import type { Server } from '@/types'
 import api from '@/services/api'
+import UiIcon from '@/components/UiIcon.vue'
 import BaseDialog from '@/components/BaseDialog.vue'
 import { useSystemStore } from '@/stores/system'
 import { draftFromOAuth, oauthSaveValue, type OAuthDraft } from '@/utils/oauthConfigDraft'
 
 const props = defineProps<{ server: Server }>()
-const emit = defineEmits<{ saved: [] }>()
+const emit = defineEmits<{ saved: []; convertSecret: [] }>()
 const systemStore = useSystemStore()
 
 type TextKey = Exclude<keyof OAuthDraft, 'pkce_enabled' | 'refresh_replay_enabled' | 'skip_issuer_validation' | 'extra_params'>
@@ -173,6 +188,15 @@ const oauth = computed(() => props.server.oauth)
 // A configured block, even an empty one, forces OAuth on the server; an object
 // marked autodiscovery only reports OAuth found at runtime.
 const configured = computed(() => !!oauth.value && !oauth.value.autodiscovery)
+
+// The read path shows a whole ${keyring:…} or ${env:…} reference as itself and
+// masks everything else, so anything else is offered for conversion. A masked
+// ${file:…} reference is offered too, and the server refuses it with a clear
+// error.
+const secretIsLiteral = computed(() => {
+  const v = oauth.value?.client_secret
+  return !!v && !/\$\{[^:}]+:[^}]+\}/.test(v)
+})
 
 const rows = computed(() => {
   const o = oauth.value

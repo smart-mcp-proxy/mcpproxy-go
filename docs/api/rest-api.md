@@ -396,8 +396,8 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
 
 #### POST /api/v1/servers/{name}/config-to-secret
 
-Atomically move a header or env value out of `mcp_config.json` and into the
-OS keyring. The backend reads the real value from the loaded config, stores
+Atomically move a header or env value, or the OAuth client secret, out of
+`mcp_config.json` and into the OS keyring. The backend reads the real value from the loaded config, stores
 it in the keyring under `secret_name`, and rewrites the config field with
 `${keyring:<secret_name>}`. The client never needs to possess the plaintext
 — useful when the API redacts sensitive header values on the read path.
@@ -414,8 +414,8 @@ it in the keyring under `secret_name`, and rewrites the config field with
 
 | Field | Type | Description |
 |---|---|---|
-| `scope` | string | `header` or `env` |
-| `key` | string | The key on the server's headers / env map |
+| `scope` | string | `header`, `env` or `oauth` |
+| `key` | string | The key on the server's headers / env map; `client_secret` for `oauth` |
 | `secret_name` | string | Name to store the value under in the OS keyring |
 
 **Response (200 OK):**
@@ -434,13 +434,16 @@ it in the keyring under `secret_name`, and rewrites the config field with
 
 | Status | Cause |
 |---|---|
-| 400 | Missing `scope` / `key` / `secret_name`, invalid scope, value is already a `${keyring:…}` or `${env:…}` reference, or value is empty |
-| 404 | Server or key not found |
+| 400 | Missing `scope` / `key` / `secret_name`, invalid scope, a `key` other than `client_secret` for `oauth`, value is already a `${keyring:…}` or `${env:…}` reference, or value is empty |
+| 404 | Server or key not found (for `oauth`: the server has no `oauth` block) |
+| 409 | `oauth` only: the client secret changed between the read and the save; the config is unchanged and the stored keyring entry is not referenced |
 | 500 | Secret resolver unavailable, keyring store failed, or config update failed |
 
 This endpoint is what the Web UI and macOS tray "Convert to secret" button
 calls. It works even for headers the API redacts (the backend has the real
-value on disk).
+value on disk). Moving `oauth.client_secret` keeps the server signed in: the
+reference resolves to the same secret, so its stored tokens and client
+registration are kept.
 
 #### POST /api/v1/servers/{name}/enable
 

@@ -927,6 +927,7 @@
               :key="server.name"
               :server="server"
               @saved="onOAuthSaved"
+              @convert-secret="openConvertModal('oauth', 'client_secret', '')"
             />
 
             <!-- Process (stdio). Issue #2008: the command and its arguments are
@@ -3704,7 +3705,7 @@ const newEnvKey = ref('')
 const newEnvValue = ref('')
 const newEnvKeyInput = ref<HTMLInputElement | null>(null)
 
-const convertModal = ref<{ open: boolean; scope: 'header' | 'env'; key: string; rawValue: string; secretName: string; busy: boolean }>({
+const convertModal = ref<{ open: boolean; scope: 'header' | 'env' | 'oauth'; key: string; rawValue: string; secretName: string; busy: boolean }>({
   open: false,
   scope: 'header',
   key: '',
@@ -4102,11 +4103,11 @@ async function commitNewEnv() {
 // KIND (env vs header) in the name, so a header and an env var with the same
 // key never collide on one keyring entry — the bug this used to have before
 // it was switched to refName.
-function suggestSecretName(scope: 'header' | 'env', k: string): string {
+function suggestSecretName(scope: 'header' | 'env' | 'oauth', k: string): string {
   return refName(server.value?.name || 'server', scope, k)
 }
 
-function openConvertModal(scope: 'header' | 'env', k: string, rawValue: string) {
+function openConvertModal(scope: 'header' | 'env' | 'oauth', k: string, rawValue: string) {
   convertModal.value = {
     open: true,
     scope,
@@ -4137,7 +4138,8 @@ async function commitConvert() {
       systemStore.addToast({ type: 'error', title: 'Convert failed', message: resp.error || 'Unknown error' })
       return
     }
-    await serversStore.fetchServers(true)
+    if (m.scope === 'oauth') await onOAuthSaved()
+    else await serversStore.fetchServers(true)
     systemStore.addToast({ type: 'success', title: `Converted ${m.key} to secret`, message: '' })
     closeConvertModal()
   } catch (e: any) {

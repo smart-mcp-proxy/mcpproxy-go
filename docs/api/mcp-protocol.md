@@ -155,8 +155,9 @@ Uses deep merge semantics - only specify fields you want to change:
 | Scalars | Replace | `enabled: true` |
 | Maps (env, headers) | Merge | New keys added, existing updated |
 | Arrays (args) | Replace entirely | All args replaced |
-| Objects (isolation, oauth) | Deep merge | Only specified fields change |
-| Explicit `null` | Remove field | `isolation_json: "null"` removes isolation |
+| Object (isolation) | Deep merge | Only specified fields change |
+| Object (oauth) | Replace entirely | A field left out of `oauth_json` is cleared; a masked value copied from `list` keeps the stored secret |
+| Explicit `null` | Remove field | `isolation_json: "null"` removes isolation, `oauth_json: "null"` removes OAuth |
 
 **Example (patch - toggle enabled):**
 ```json

@@ -496,16 +496,28 @@ func (m *Manager) getRecords(key string, offset, limit int, guard func(header re
 		return nil, err
 	}
 
-	// Parse the full content as JSON
-	var fullData interface{}
-	if err := json.Unmarshal([]byte(record.FullContent), &fullData); err != nil {
-		return nil, fmt.Errorf("failed to parse cached content as JSON: %w", err)
-	}
+	var records []interface{}
+	if record.RecordPath == TextChunksRecordPath {
+		// Text-chunk entry: no array to page and nothing to parse (the stored
+		// text need not be JSON at all). Its records are consecutive slices of
+		// the response text, which the reader joins back into the original.
+		chunks := TextChunks(record.FullContent)
+		records = make([]interface{}, len(chunks))
+		for i, chunk := range chunks {
+			records[i] = chunk
+		}
+	} else {
+		// Parse the full content as JSON
+		var fullData interface{}
+		if err := json.Unmarshal([]byte(record.FullContent), &fullData); err != nil {
+			return nil, fmt.Errorf("failed to parse cached content as JSON: %w", err)
+		}
 
-	// Extract records array
-	records, err := extractRecordsArray(fullData, record.RecordPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to extract records: %w", err)
+		// Extract records array
+		records, err = extractRecordsArray(fullData, record.RecordPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to extract records: %w", err)
+		}
 	}
 
 	// Apply pagination
@@ -794,6 +806,15 @@ func (m *Manager) saveStats(tx *bbolt.Tx) error {
 // Close stops the cache manager
 func (m *Manager) Close() {
 	close(m.stopCh)
+}
+
+// ExtractRecords returns the elements of the record array at path in data — the
+// same walk read_cache performs when it pages an entry. Callers that must
+// decide whether record paging can serve a payload (the truncator) use it so
+// their judgement is made on exactly the elements a page would return, without
+// duplicating the path syntax.
+func ExtractRecords(data interface{}, path string) ([]interface{}, error) {
+	return extractRecordsArray(data, path)
 }
 
 // extractRecordsArray extracts an array from JSON data using a path
