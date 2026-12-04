@@ -11528,10 +11528,13 @@ paths:
       - servers
   /api/v1/servers/{id}/config-to-secret:
     post:
-      description: Atomically reads the real value from the server config, stores
+      description: 'Atomically reads the real value from the server config, stores
         it in the OS keyring, and rewrites the config field to `${keyring:<name>}`.
-        Unblocks the UI's Convert-to-secret affordance for values the API redacts
-        on the read path.
+        The body is `{"scope": "header"|"env"|"oauth", "key": "<header or env name,
+        or client_secret>", "secret_name": "<keyring name>"}`. Moving `oauth.client_secret`
+        keeps the server signed in, since the reference resolves to the same secret.
+        Unblocks the UI''s Convert-to-secret affordance for values the API redacts
+        on the read path.'
       parameters:
       - description: Server ID or name
         in: path
@@ -11571,6 +11574,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
           description: Server or key not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: The OAuth client secret changed while it was being stored
         "500":
           content:
             application/json:
@@ -11580,7 +11589,8 @@ paths:
       security:
       - ApiKeyAuth: []
       - ApiKeyQuery: []
-      summary: Convert a header / env value to a keyring secret
+      summary: Convert a header / env value or the OAuth client secret to a keyring
+        secret
       tags:
       - servers
   /api/v1/servers/{id}/disable:

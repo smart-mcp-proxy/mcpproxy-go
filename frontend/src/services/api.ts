@@ -536,14 +536,15 @@ class APIService {
   }
 
   // convertConfigToSecret asks the backend to atomically (a) read the real
-  // value of a header / env key from the server config, (b) store it in
+  // value of a header / env key, or the OAuth client secret (scope 'oauth',
+  // key 'client_secret'), from the server config, (b) store it in
   // the OS keyring under `secretName`, and (c) rewrite the config field
   // with the `${keyring:<name>}` reference. The client never has to
   // possess the real value — which matters when the API redacts
   // sensitive header values on the read path.
   async convertConfigToSecret(
     serverName: string,
-    scope: 'header' | 'env',
+    scope: 'header' | 'env' | 'oauth',
     key: string,
     secretName: string
   ): Promise<APIResponse<{ reference?: string }>> {

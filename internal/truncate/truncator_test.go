@@ -165,7 +165,7 @@ func TestAnalyzeJSONStructure(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path, count, err := truncator.analyzeJSONStructure(tt.content, "")
+			analysis, err := truncator.analyzeJSONStructure(tt.content, "")
 
 			if tt.expectError {
 				if err == nil {
@@ -179,12 +179,12 @@ func TestAnalyzeJSONStructure(t *testing.T) {
 				return
 			}
 
-			if path != tt.expectedPath {
-				t.Errorf("Expected path '%s', got '%s'", tt.expectedPath, path)
+			if analysis.best.Path != tt.expectedPath {
+				t.Errorf("Expected path '%s', got '%s'", tt.expectedPath, analysis.best.Path)
 			}
 
-			if count != tt.expectedCount {
-				t.Errorf("Expected count %d, got %d", tt.expectedCount, count)
+			if analysis.best.Count != tt.expectedCount {
+				t.Errorf("Expected count %d, got %d", tt.expectedCount, analysis.best.Count)
 			}
 		})
 	}
@@ -373,18 +373,18 @@ func TestMultipleArrayFields(t *testing.T) {
 		"results": [{"name": "x"}]
 	}`
 
-	path, count, err := truncator.analyzeJSONStructure(content, "")
+	analysis, err := truncator.analyzeJSONStructure(content, "")
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
 
 	// Should find the largest array by size
-	if path != "data" {
-		t.Errorf("Expected 'data' (largest array), got '%s'", path)
+	if analysis.best.Path != "data" {
+		t.Errorf("Expected 'data' (largest array), got '%s'", analysis.best.Path)
 	}
 
-	if count != 3 {
-		t.Errorf("Expected count 3 for data array, got %d", count)
+	if analysis.best.Count != 3 {
+		t.Errorf("Expected count 3 for data array, got %d", analysis.best.Count)
 	}
 }
 
