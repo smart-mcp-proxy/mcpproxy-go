@@ -15,7 +15,7 @@ export type NavIcon =
   | 'home' | 'clients' | 'profiles' | 'servers' | 'services' | 'tools' | 'review'
   | 'secrets' | 'activity' | 'usage' | 'settings' | 'docs' | 'feedback' | 'theme'
 
-export type NavBadge = 'attention' | 'clients' | 'servers' | 'tools' | 'review' | 'secrets'
+export type NavBadge = 'attention' | 'clients' | 'servers' | 'services' | 'tools' | 'review' | 'secrets'
 
 export interface NavItem {
   id: string
@@ -55,7 +55,7 @@ export const SIDEBAR_GROUPS: NavGroup[] = [
     label: '',
     items: [
       { id: 'servers', label: 'Servers', path: '/servers', icon: 'servers', badge: 'servers' },
-      { id: 'services', label: 'Services', path: '/services', icon: 'services' },
+      { id: 'services', label: 'Services', path: '/services', icon: 'services', badge: 'services' },
       { id: 'tools', label: 'Tools', path: '/tools', icon: 'tools', badge: 'tools' },
       { id: 'clients', label: 'Clients', path: '/clients', icon: 'clients', badge: 'clients' },
       { id: 'profiles', label: 'Profiles', path: '/profiles', icon: 'profiles', requiresRoutePath: '/profiles' },
