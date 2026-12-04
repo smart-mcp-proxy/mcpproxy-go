@@ -397,6 +397,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useOnboardingStore } from '@/stores/onboarding'
 import { useAttentionStore } from '@/stores/attention'
 import { useClientsStore } from '@/stores/clients'
+import { useServicesStore } from '@/stores/services'
 import api from '@/services/api'
 import { useSidebarDrawer } from '@/composables/useSidebarDrawer'
 import { reviewQueueScopeText, summarizeReviewQueue } from '@/utils/reviewQueue'
@@ -419,6 +420,7 @@ const authStore = useAuthStore()
 const onboardingStore = useOnboardingStore()
 const attentionStore = useAttentionStore()
 const clientsStore = useClientsStore()
+const servicesStore = useServicesStore()
 const { sidebarInert } = useSidebarDrawer()
 
 // Spec 046 v2: badge count drives the sidebar Setup entry's pulse + count.
@@ -469,6 +471,7 @@ function loadBadgeCounts() {
     void fetchToolCount()
     void fetchReviewCount()
     void fetchSecretCount()
+    void servicesStore.fetchServices()
     // Clients badge (personal edition only: the server edition has no
     // Clients surface). Silent refresh — never touches the page's loading state.
     if (!authStore.isTeamsEdition) void clientsStore.refreshPresence()
@@ -479,6 +482,8 @@ function loadBadgeCounts() {
 // so refresh on tool-call activity (debounced) and on a slow tick. Personal
 // edition only, and always silent (see clientsStore.refreshPresence).
 const PRESENCE_TICK_MS = 30_000
+// The Services badge follows services.changed while the sidebar is mounted.
+let stopServices: (() => void) | null = null
 let presenceTimer: ReturnType<typeof setTimeout> | null = null
 let presenceTick: ReturnType<typeof setInterval> | null = null
 function refreshPresenceSoon() {
@@ -504,9 +509,11 @@ onMounted(() => {
   // first — the badge must be correct on every page, not only "/".
   attentionStore.fetchAttention()
   window.addEventListener('mcpproxy:review-changed', fetchReviewCount)
+  stopServices = servicesStore.listen()
 })
 
 onUnmounted(() => {
+  stopServices?.()
   window.removeEventListener('mcpproxy:review-changed', fetchReviewCount)
   window.removeEventListener('mcpproxy:activity-completed', refreshPresenceSoon)
   window.removeEventListener('mcpproxy:activity-started', refreshPresenceSoon)
@@ -739,6 +746,7 @@ function badgeValue(item: NavItem): number {
   switch (item.badge) {
     case 'clients': return clientsStore.liveCount
     case 'servers': return serverCount.value
+    case 'services': return servicesStore.services.length
     case 'tools': return toolCount.value
     case 'review': return reviewCount.value
     case 'secrets': return secretCount.value

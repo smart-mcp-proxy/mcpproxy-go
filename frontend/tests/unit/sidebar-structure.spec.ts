@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   getGlobalTools: vi.fn(),
   getConfigSecrets: vi.fn(),
   getClients: vi.fn(),
+  getServices: vi.fn(),
 }))
 
 vi.mock('@/services/api', () => {
@@ -73,6 +74,7 @@ describe('sidebar structure (Spec 109-i FR-050)', () => {
     mocks.getGlobalTools.mockReset().mockResolvedValue({ success: true, data: { stats: { total: 0 } } })
     mocks.getConfigSecrets.mockReset().mockResolvedValue({ success: true, data: { total_secrets: 0 } })
     mocks.getClients.mockReset().mockResolvedValue({ success: true, data: { clients: [] } })
+    mocks.getServices.mockReset().mockResolvedValue([])
   })
 
   it('renders an unlabeled primary block, then PROTECT and MONITOR (Spec 134 FR-010)', async () => {
@@ -168,6 +170,25 @@ describe('sidebar structure (Spec 109-i FR-050)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('badges Services with the number of services and follows services.changed', async () => {
+    mocks.getServices.mockResolvedValue([{ name: 'searxng' }, { name: 'qdrant' }])
+    const wrapper = await mountSidebar()
+    expect(wrapper.get('[data-test="sidebar-services-badge"]').text()).toBe('2')
+    vi.useFakeTimers()
+    mocks.getServices.mockResolvedValue([{ name: 'searxng' }])
+    window.dispatchEvent(new Event('mcpproxy:services.changed'))
+    await vi.advanceTimersByTimeAsync(300)
+    vi.useRealTimers()
+    await flushPromises()
+    expect(wrapper.get('[data-test="sidebar-services-badge"]').text()).toBe('1')
+    mocks.getServices.mockResolvedValue([])
+    window.dispatchEvent(new Event('mcpproxy:services.changed'))
+    await new Promise(r => setTimeout(r, 300))
+    await flushPromises()
+    expect(wrapper.find('[data-test="sidebar-services-badge"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('hides the Clients badge at zero live clients', async () => {
