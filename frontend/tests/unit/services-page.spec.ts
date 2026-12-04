@@ -138,6 +138,9 @@ describe('Services page', () => {
 
     const card = w.get('[data-test="service-api"]')
     expect(card.get('[data-test="service-state-detail"]').text()).toBe('Waiting for the service db to run first')
+    // The API refuses to restart a start held for another service.
+    expect(card.get('[data-test="service-restart"]').attributes('disabled')).toBeDefined()
+    expect(w.get('[data-test="service-db"]').get('[data-test="service-restart"]').attributes('disabled')).toBeUndefined()
     expect(card.get('[data-test="service-depends-on"]').text()).toBe('db')
     expect(w.get('[data-test="service-db"]').get('[data-test="service-needed-by-api"]').text()).toBe('service api')
 

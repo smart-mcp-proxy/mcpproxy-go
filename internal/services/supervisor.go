@@ -319,7 +319,7 @@ func (s *Supervisor) run(ctx context.Context, r *runner) {
 			return
 		case <-r.restart:
 			backoff = s.restartBackoff
-		case <-time.After(backoff):
+		case <-time.After(time.Until(next)): // setState above may have spent time disconnecting servers
 			backoff = min(backoff*2, s.maxBackoff)
 		}
 	}
@@ -399,6 +399,8 @@ func (s *Supervisor) supervise(ctx context.Context, r *runner, p *process, check
 		case <-p.handle.Done():
 			return exitError(p.handle.Wait())
 		case <-r.restart:
+			// Starting before the stop, so its servers let go of the old process.
+			s.setState(r, func(st *Status) { st.State = StateStarting; st.ReadyAt = nil })
 			s.stop(p)
 			return errRestartRequested
 		case <-ctx.Done():

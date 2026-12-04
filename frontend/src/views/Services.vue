@@ -274,7 +274,8 @@ function stateDetail(svc: ServiceView): string {
   return ''
 }
 function canRestart(svc: ServiceView): boolean {
-  return ['running', 'starting', 'restarting'].includes(svc.status.state)
+  // A start held for another service is refused (409) until it runs.
+  return ['running', 'starting', 'restarting'].includes(svc.status.state) && !svc.status.waiting_for
 }
 function commandLine(svc: ServiceConfig): string {
   const quote = (a: string) => (/[\s"'$]/.test(a) || a === '' ? JSON.stringify(a) : a)
