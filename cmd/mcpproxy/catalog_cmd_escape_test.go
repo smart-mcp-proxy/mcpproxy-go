@@ -86,5 +86,11 @@ func TestCatalogTableHintIsCopyPasteable(t *testing.T) {
 		if !strings.HasSuffix(out, want) {
 			t.Errorf("footer for %s/%s: want suffix %q, got:\n%s", r.Source, r.ID, want, out)
 		}
+		// catalog show prints the same ref.
+		ref := strings.TrimSuffix(strings.TrimPrefix(want, "mcpproxy catalog add "), "\n")
+		show := captureOutput(func() { _ = renderCatalogShow(formatter, r) })
+		if !strings.Contains(show, "  ref:         "+ref+"\n") {
+			t.Errorf("show for %s/%s: want ref %q, got:\n%s", r.Source, r.ID, ref, show)
+		}
 	}
 }

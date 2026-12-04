@@ -14,8 +14,9 @@ it is exposed to agents.
 
 The `serverId` is the entry's id as search returns it. When no entry has that
 exact id, `<registryId>/<serverId>` is tried as well, so the built-in reference
-servers, whose ids already start with `reference/`, can be named as
-`reference` + `filesystem`.
+servers, whose ids already start with `reference/`, can be added with
+`mcpproxy catalog add reference/filesystem` or
+`POST /api/v1/registries/reference/servers/filesystem/add`.
 
 The same operation is available from the CLI, the REST API, and the MCP
 `upstream_servers` tool. All three surfaces call one server-side core operation
