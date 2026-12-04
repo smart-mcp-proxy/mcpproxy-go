@@ -5313,6 +5313,22 @@ func (p *MCPProxyServer) handleSetToolEnabledByName(request mcp.CallToolRequest,
 	return mcp.NewToolResultText(fmt.Sprintf("Tool '%s' on server '%s' has been %s.", toolName, serverName, action)), nil
 }
 
+// mcpListHealth copies a server's runtime health for upstream_servers list.
+// No MCP tool can open a sign-in page, and the page and its message come from
+// the upstream server, so both stay away from every agent, admin included.
+func mcpListHealth(canonical *contracts.HealthStatus, revealHeaders, scopedCaller bool) *contracts.HealthStatus {
+	hs := *canonical
+	if !revealHeaders {
+		hs.Summary = scrubUpstreamText(hs.Summary)
+		hs.Detail = scrubUpstreamText(hs.Detail)
+	}
+	if scopedCaller {
+		hs.Summary = logs.RedactContainerMentions(hs.Summary)
+		hs.Detail = logs.RedactContainerMentions(hs.Detail)
+	}
+	return health.ForScopedCaller(&hs)
+}
+
 func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallToolResult, error) {
 	servers, err := p.storage.ListUpstreamServers()
 	if err != nil {
@@ -5577,18 +5593,7 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 		if canonical := runtimeHealth[server.Name]; canonical != nil {
 			// Keep the MCP visibility/redaction boundary: copy only health, never
 			// the runtime's secret-bearing config fields or an out-of-scope server.
-			hs := *canonical
-			if !revealHeaders {
-				hs.Summary = scrubUpstreamText(hs.Summary)
-				hs.Detail = scrubUpstreamText(hs.Detail)
-			}
-			out := &hs
-			if scopedCaller {
-				hs.Summary = logs.RedactContainerMentions(hs.Summary)
-				hs.Detail = logs.RedactContainerMentions(hs.Detail)
-				out = health.ForScopedCaller(out)
-			}
-			serverMap["health"] = out
+			serverMap["health"] = mcpListHealth(canonical, revealHeaders, scopedCaller)
 		} else {
 			// During startup (or in a standalone proxy) no runtime snapshot may
 			// exist yet. Preserve the conservative connection-based fallback.
