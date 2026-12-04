@@ -65,7 +65,7 @@ you add.
   server's `SEARXNG_URL`.
 - The server is quarantined as usual. Its services still start, because a
   quarantined server counts as a dependent so its tools can be inspected.
-- With [Docker isolation](../docker-isolation.md) on, the server runs in a
+- With [Docker isolation](docker-isolation.md) on, the server runs in a
   container where `127.0.0.1` is the container itself, so it can't reach the
   service. Turn isolation off for that server with
   `"isolation": {"mode": "none"}`.
