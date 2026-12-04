@@ -70,3 +70,20 @@ func TestCatalogOutput_EscapingDoesNotTruncate(t *testing.T) {
 		}
 	}
 }
+
+// The search footer must print a ref 'catalog add' accepts as-is, not the
+// doubled "reference/reference/..." that <source>/<id> spells for a
+// reference entry, nor a placeholder.
+func TestCatalogTableHintIsCopyPasteable(t *testing.T) {
+	formatter := &clioutput.TableFormatter{}
+	cases := map[string]registries.CatalogResult{
+		"mcpproxy catalog add reference/filesystem\n": {Source: "reference", ID: "reference/filesystem"},
+		"mcpproxy catalog add official/io.github.x/y\n": {Source: "official", ID: "io.github.x/y"},
+	}
+	for want, r := range cases {
+		out := captureOutput(func() { printCatalogTable(formatter, []registries.CatalogResult{r}) })
+		if !strings.HasSuffix(out, want) {
+			t.Errorf("footer for %s/%s: want suffix %q, got:\n%s", r.Source, r.ID, want, out)
+		}
+	}
+}

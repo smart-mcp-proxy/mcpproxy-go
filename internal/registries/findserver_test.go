@@ -113,3 +113,23 @@ func TestFetchServers_NoKeyNoAuthHeader(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, gotAuth, "no Authorization header should be sent without a configured key")
 }
+
+// The built-in reference entries' ids already start with "reference/", so the
+// CLI ref "reference/filesystem" reaches FindServerByID as source "reference",
+// id "filesystem". Both that short form and the full id must resolve.
+func TestFindServerByID_ReferenceShortID(t *testing.T) {
+	saved := registryList
+	t.Cleanup(func() { registryList = saved })
+	registryList = []RegistryEntry{
+		{ID: "reference", Name: "Reference Servers", ServersURL: "builtin://reference", Protocol: protocolReference},
+	}
+
+	for _, id := range []string{"filesystem", "reference/filesystem"} {
+		got, err := FindServerByID(context.Background(), "reference", id, nil)
+		require.NoError(t, err, id)
+		assert.Equal(t, "reference/filesystem", got.ID, id)
+	}
+
+	_, err := FindServerByID(context.Background(), "reference", "reference/reference/filesystem", nil)
+	assert.ErrorIs(t, err, ErrServerNotFound)
+}

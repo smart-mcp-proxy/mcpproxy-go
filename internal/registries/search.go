@@ -263,7 +263,7 @@ func FindServerByID(ctx context.Context, registryID, serverID string, guesser *e
 // regardless of its position in the listing.
 func findServerByIDFetch(ctx context.Context, reg *RegistryEntry, serverID string) (*ServerEntry, error) {
 	if servers, err := fetchServers(ctx, reg, nil, serverID, 0); err == nil {
-		if match, err := findServerByIDIn(servers, serverID); err == nil {
+		if match, err := findServerByIDIn(servers, reg.ID, serverID); err == nil {
 			return match, nil
 		}
 	}
@@ -271,16 +271,21 @@ func findServerByIDFetch(ctx context.Context, reg *RegistryEntry, serverID strin
 	if err != nil {
 		return nil, err
 	}
-	return findServerByIDIn(servers, serverID)
+	return findServerByIDIn(servers, reg.ID, serverID)
 }
 
-// findServerByIDIn returns the first server whose ID exactly matches serverID.
+// findServerByIDIn returns the first server whose ID exactly matches serverID,
+// or else "<registryID>/<serverID>": the built-in reference entries' ids
+// already start with "reference/", so the CLI ref "reference/filesystem"
+// (split into source "reference" and id "filesystem") still names the entry.
 // Pure (no network) so the not-found path is unit-testable.
-func findServerByIDIn(servers []ServerEntry, serverID string) (*ServerEntry, error) {
-	for i := range servers {
-		if servers[i].ID == serverID {
-			match := servers[i] // copy to avoid aliasing the slice backing array
-			return &match, nil
+func findServerByIDIn(servers []ServerEntry, registryID, serverID string) (*ServerEntry, error) {
+	for _, id := range []string{serverID, registryID + "/" + serverID} {
+		for i := range servers {
+			if servers[i].ID == id {
+				match := servers[i] // copy to avoid aliasing the slice backing array
+				return &match, nil
+			}
 		}
 	}
 	return nil, ErrServerNotFound
