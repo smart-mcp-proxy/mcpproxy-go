@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -334,11 +335,27 @@ func (mc *Client) StartURLSignIn(confirmedURL string) (result *core.OAuthStartRe
 	return result, true, nil
 }
 
+// signInsInProgress holds the name of each server whose sign-in the user
+// started and whose tools recheckSignIn lists again until it completes.
+var signInsInProgress sync.Map
+
+// URLSignInInProgress reports whether the user started name's URL sign-in and
+// the server has not let its tools through yet (for at most signInRecheckFor).
+// Lock-free: the supervisor asks it, under its own lock, to keep a quarantined
+// server's inspection exemption while the user signs in, as for OAuth.
+func URLSignInInProgress(name string) bool {
+	_, ok := signInsInProgress.Load(name)
+	return ok
+}
+
 // recheckSignIn lists the tools again while a sign-in tools/list was refused
 // for is pending, for at most signInRecheckFor, and has the tools re-indexed
 // once the list goes through.
 func (mc *Client) recheckSignIn() {
 	defer mc.signInRecheck.Store(false)
+	name := mc.GetConfig().Name
+	signInsInProgress.Store(name, mc)
+	defer signInsInProgress.CompareAndDelete(name, mc)
 	ctx, cancel := context.WithTimeout(context.Background(), signInRecheckFor)
 	defer cancel()
 	tick := time.NewTicker(signInRecheckEvery)

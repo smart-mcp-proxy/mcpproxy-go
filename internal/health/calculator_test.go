@@ -1137,10 +1137,13 @@ func TestCalculateHealth_URLSignIn(t *testing.T) {
 	for _, in := range []HealthCalculatorInput{
 		{Name: "files", Enabled: true, State: "pending_auth", OAuthRequired: true, SignInURL: "https://example.com/connect"},
 		{Name: "files", Enabled: true, State: "ready", Connected: true, OAuthRequired: true, CallTimeOAuthRequired: true, SignInURL: "https://example.com/connect"},
+		{Name: "files", Enabled: true, State: "ready", Connected: true, CallTimeOAuthRequired: true,
+			SignInURL: "https://example.com/connect", SignInMessage: "Continue at https://example.com/connect"},
 	} {
 		result = CalculateHealth(in, nil)
 		assert.Contains(t, result.Actions, ActionLogin, in.State)
 		assert.Empty(t, result.SignInURL, in.State)
+		assert.NotContains(t, result.Detail, "example.com", "no URL, so not the server's message either: agents would get it")
 	}
 }
 

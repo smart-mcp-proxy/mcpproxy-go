@@ -88,12 +88,15 @@ describe('manual OAuth sign-in', () => {
     const detail = mount(ServerDetail, { props: { serverName: 'files' }, global: { plugins: [pinia, router] }, attachTo: document.body })
     await flushPromises(); await flushPromises()
 
-    const primary = detail.find('[data-test="server-detail-primary-action"]')
-    expect(primary.exists()).toBe(true)
-    await primary.trigger('click'); await flushPromises()
-    expect(spy).not.toHaveBeenCalled()
     const panelLogin = detail.find('[data-test="oauth-signin-login-btn"]')
-    expect(document.activeElement).toBe(panelLogin.element)
+    for (const sel of ['server-detail-primary-action', 'server-detail-menu-login']) {
+      const button = detail.find(`[data-test="${sel}"]`)
+      expect(button.exists(), sel).toBe(true)
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      await button.trigger('click'); await flushPromises()
+      expect(spy, sel).not.toHaveBeenCalled()
+      expect(document.activeElement, sel).toBe(panelLogin.element)
+    }
 
     expect(detail.find('[data-test="oauth-signin-full-url"]').text()).toBe(url)
     await panelLogin.trigger('click'); await flushPromises()
