@@ -15,7 +15,7 @@
       },
       "current_schema": "{\"type\":\"object\"}"
     },
-    "fingerprint": "rv2-de9f9dd42f6d3786f3371e9e422630b9a1818ceb52cd9b3e55089147379dd248"
+    "fingerprint": "rv3-860d4283fd6ab5e23f6009280b384d55c1c5fc4baec85bf0f3fc59a579d478d8"
   },
   {
     "name": "no annotations",
@@ -28,7 +28,7 @@
       "approved_at": "0001-01-01T00:00:00Z",
       "approved_by": ""
     },
-    "fingerprint": "rv2-c26ef12bd6d75fe0b141fc20e54257a656eec3049245703a56e1d7bf76be70ef"
+    "fingerprint": "rv3-6a454b9f86d44a79dda0ced8c043b1de0078b8ea6a5cc0850d6f57b5f8fb7425"
   },
   {
     "name": "destructive",
@@ -47,7 +47,7 @@
         "openWorldHint": true
       }
     },
-    "fingerprint": "rv2-82e058a251d50169377fedc584e21df5315416cdeaf54de635b89dec084dbd09"
+    "fingerprint": "rv3-158741ac92b1b24269458185305f2a0be6b5b8be91628ac25a1d31034d5c99f0"
   },
   {
     "name": "hashless",
@@ -65,6 +65,24 @@
       },
       "current_schema": "{\"type\":\"object\"}"
     },
-    "fingerprint": "rv2-218d266580fc8c67c51660acd87336066b13f523823e82374f360dc17a8d7361"
+    "fingerprint": "rv3-b26daf187dfee5de5cbb4f9ab8bf96c5fab573c3c6b59f44927e20c984987801"
+  },
+  {
+    "name": "titled",
+    "record": {
+      "server_name": "s",
+      "tool_name": "t",
+      "approved_hash": "",
+      "current_hash": "h",
+      "status": "",
+      "approved_at": "0001-01-01T00:00:00Z",
+      "approved_by": "",
+      "current_title": "Read a note",
+      "current_annotations_title_invalid": {
+        "reason": "bidi_control",
+        "preview": "x"
+      }
+    },
+    "fingerprint": "rv3-c877bdddcef0aae00dc190a374f8a05d8e7256c32f109c5846818318ab562f8b"
   }
 ]

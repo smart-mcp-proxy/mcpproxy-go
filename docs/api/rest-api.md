@@ -63,6 +63,7 @@ curl -H "X-API-Key: your-api-key" \
 - Pattern: `^[a-zA-Z0-9_-]{1,256}$`
 - Max length: 256 characters
 - If missing or invalid, MCPProxy generates a UUID v4
+- If it contains, anywhere, a credential the same request presents (for example `trace-<key>` sent with that key: any non-empty `Authorization` token, `X-API-Key` or `?apikey=` value, with no minimum length, or a cookie value of 16 bytes or more, whatever the cookie's name, such as a Server Edition session id; a request presenting more than 32 such values, or whose raw query string plus every `Authorization`, `X-API-Key` and `Cookie` header field (each field counted at its raw length plus 64 bytes, and every `;` in a `Cookie` field at another 62, so HTTP/2's `; `-joined `Cookie` field costs exactly what separate fields do) exceed 16 KiB, always gets a fresh id), contains the admin API key on a socket connection (which needs no key; TCP has no separate admin-key check, so an admin key is caught there as a presented credential and the check cannot be used to test key guesses), or looks like a credential the audit log masks (for example `mcp_agt_…`, `ghp_…`, `sk-…`), MCPProxy ignores it and generates a UUID v4, so no id taken from the header carries the rejected value: the `X-Request-Id` response header, the `request_id` field of the request-scoped logger (handler log lines for that request; the HTTP access log records no id, and activity debug lines carry the attempt id in their own `request_id`) and activity rows' `transport_request_id` hold the fresh UUID (other request data that repeats it is recorded as usual: a `User-Agent` in the HTTP log, and a tool or server name in a tool call's `request_id`, the attempt id the core builds from the time, the target names and a counter)
 
 ### Response Header
 
@@ -86,14 +87,17 @@ Error responses include the `request_id` in the JSON body for easy correlation:
 
 ### Log Correlation
 
-Use the request ID to find related activity logs:
+Use the request ID to find the activity a request wrote. The filter matches a row whose own `request_id` (for a tool call, the attempt id) or whose `transport_request_id` (the `X-Request-Id` of the REST request that wrote it) equals the given id, so the `X-Request-Id` of a REST tool call finds its rows that stored it and the caller may see (rows written before `transport_request_id` existed are not backfilled, and some request-caused rows such as `tool_quarantine_change` store no id); the filter never widens what a caller can list. A request that wrote no activity (a plain read such as `GET /api/v1/status`) contributes no rows; the filter compares stored values, so a caller that reuses an `X-Request-Id` across requests can match rows from the other requests. A non-administrator caller matches `transport_request_id` only on rows its own token wrote, and sees it blanked on other rows. A REST `call_tool_*` call may also store an `internal_tool_call` wrapper row with the same transport id. Wrapper and `policy_decision` rows are written from activity events on a best-effort basis (an event dropped under load leaves no row, which `include_call_tool=true` cannot recover), and whether a wrapper is emitted at all depends on the outcome: a successful call stores one, and so can a call rejected by a rate limit, which never reached the upstream; a call refused by a policy check before dispatch (such as one to a quarantined server) stores only a `policy_decision`, and one refused by the review or connection-generation re-check after its slot wait stores a `tool_call` and a `policy_decision`; neither stores a wrapper. The list hides wrappers by default for every caller; `include_call_tool=true` includes the ones that were stored:
 
 ```bash
-# Via CLI
+# Via CLI (default lookup: wrappers hidden)
 mcpproxy activity list --request-id a1b2c3d4-e5f6-7890-abcd-ef1234567890
 
-# Via API
-curl "http://127.0.0.1:8080/api/v1/activity?request_id=a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+# Via API (default lookup: wrappers hidden)
+curl -H "X-API-Key: $KEY" "http://127.0.0.1:8080/api/v1/activity?request_id=a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+
+# Via API, with the stored call_tool_* wrapper rows
+curl -H "X-API-Key: $KEY" "http://127.0.0.1:8080/api/v1/activity?request_id=a1b2c3d4-e5f6-7890-abcd-ef1234567890&include_call_tool=true"
 ```
 
 ## Endpoints
@@ -536,6 +540,26 @@ OAuth errors return structured error responses for better debugging:
 
 Clear OAuth tokens and disconnect a server.
 
+#### POST /api/v1/servers/{name}/rename
+
+Rename a server, keeping its approvals, quarantine state and OAuth login. Body:
+`{"new_name": "github"}`. One config commit renames the entry and rewrites every
+reference (profile server lists, allow/deny/classify rules, server-edition access
+grants, the `allowed_servers` of ownerless agent tokens); in the same storage
+transaction the server's approvals, tool hashes, baseline marker, skill reviews,
+OAuth tokens and DCR client (re-sealed when encrypted), integrity baseline and scan
+evidence move to the new name. Tool-call history is purged with the old name.
+
+```json
+{"success": true, "data": {"from": "gh", "to": "github",
+  "moved": {"tool_approvals": 2, "oauth_tokens": 1, "agent_token_scopes": 1},
+  "purged": {"server_identities": 1, "upstreams": 1}, "profiles": ["work"]}}
+```
+
+`404` unknown server; `400` missing or invalid `new_name`; `409` when the new name
+is taken or already referenced, or a wildcard rule matches the two names
+differently; `403` for agent tokens. See [Renaming a server](../features/server-rename.md).
+
 #### Removal and incarnation
 
 Removing a server (`DELETE /api/v1/servers/{id}`, MCP `upstream_servers remove`,
@@ -634,6 +658,25 @@ client showed (see [Review-bound approvals](#review-bound-approvals)):
 With `tools`, every requested tool that has a record must still match its
 fingerprint; with `approve_all`, every pending and changed tool must. A
 mismatch answers `409 review_out_of_date` and approves nothing.
+
+A bound request may also carry `approve_titles`, the tools whose pending titles
+the client showed in this confirmation ([Tool titles are
+reviewed](../features/security-quarantine.md#tool-titles)):
+```json
+{
+  "tools": ["create_issue"],
+  "expected_hashes": {"create_issue": "rv3-3f1c..."},
+  "approve_titles": ["create_issue"]
+}
+```
+With `tools`, each named title must also be in `tools`; with `approve_all`, an
+approved tool whose only review item is its title is added to the candidates
+when it is named. Each named tool must have a pending valid title, a matching
+fingerprint and no block, else the whole request is refused with
+`409 review_out_of_date`. Its titles are approved in the same write as its
+contract; an already approved tool gets its titles approved alone. Without
+`approve_titles` no title is approved. `approve_titles` on an unbound request
+is `400`.
 Either form also takes an optional `"expected_incarnation"`
 ([Removal and incarnation](#removal-and-incarnation)). The two bindings are
 independent and may be sent together: a server removed and re-added since the
@@ -875,8 +918,9 @@ pins. Agent tokens never receive hashes.
 with fields beyond `annotations`: a top-level `title`, `icons`, `_meta`,
 `defer_loading` and `execution.taskSupport`. mcpproxy captures them at
 discovery, validates and caps them, and shows them to administrators on both
-tool listings. Agent tokens do not receive any of these fields yet. Each field
-is omitted when the upstream does not set it.
+tool listings. Agent tokens do not receive any of these fields yet, except the
+`title_pending` flag (never the text); their `annotations.title` is the emitted
+(approved) value. Each field is omitted when the upstream does not set it.
 
 | Field | Meaning |
 |-------|---------|
@@ -886,7 +930,9 @@ is omitted when the upstream does not set it.
 | `meta_dropped` | `too_large` (over 16 KiB) or `server_budget`. One server's icons and `_meta` together are capped at 2 MiB per discovery. The first tool over the cap, and every tool after it, loses both. |
 | `defer_loading` | The upstream's `defer_loading` hint. |
 | `task_support` | `forbidden`, `optional`, `required`, or `unknown` for any other value. mcpproxy does not support tasks yet, so it never forwards the value. |
-| `pending_title` | The captured top-level `title`. It is upstream text that no review has approved yet. |
+| `title` | The emitted top-level title: approved and servable (Spec 137). |
+| `approved_title`, `approved_annotations_title` | The last approved values. |
+| `pending_title`, `pending_annotations_title` | Valid captured titles that no review has approved yet. Upstream text. |
 | `title_invalid`, `annotations_title_invalid` | `{reason, preview}` for a title that failed validation. The reason is `too_long` (over 256 characters), `control_char` or `bidi_control`. The preview has at most 64 characters, with control characters written as `\u{XXXX}`. The raw value is not kept. |
 
 A title is trimmed of leading and trailing spaces. A title that is empty, or
@@ -2282,6 +2328,7 @@ List activity records with filtering and pagination.
 | `server` | string | Filter by server name |
 | `tool` | string | Filter by tool name |
 | `session_id` | string | Filter by MCP session ID |
+| `request_id` | string | Filter by request ID: matches a row's `request_id` (for a `call_tool_*` dispatch, the attempt id) or its `transport_request_id` (the REST `X-Request-Id`). A non-administrator caller matches `transport_request_id` only on rows its own token wrote; the filter never widens the rows a caller may see |
 | `status` | string | Filter by status: `success`, `error`, `blocked` |
 | `profile` | string | Filter by the profile in effect when the call ran (also matches the legacy `metadata.profile`); `-` selects records with none |
 | `client` | string | Filter by client id (the client's binding); `-` selects records with none |
@@ -2296,7 +2343,7 @@ List activity records with filtering and pagination.
 
 A non-administrator caller sees another token's `profile`, `profile_source`, `client_id` and `token_name` blanked, and its own `profile`, `client` and `token` filters evaluate that same view, so a filter cannot be used to learn what another token did.
 
-The same `profile`, `client` and `token` filters (and the `agent` alias) apply to `GET /api/v1/activity/summary`, `GET /api/v1/activity/usage` and `GET /api/v1/activity/export`; `client_name` is rejected on `/activity/summary` and `/activity/usage` with `400`. Under a scope filter `/activity/usage` is computed from the matching records of the requested window (per-tool figures are window-bounded rather than lifetime, and the global tokens-saved headline is omitted). Export CSV appends `profile,profile_source,client_id,client_name,token_name,block_reason` after `parent_id`, then `duration_us`.
+The same `profile`, `client` and `token` filters (and the `agent` alias) apply to `GET /api/v1/activity/summary`, `GET /api/v1/activity/usage` and `GET /api/v1/activity/export`; `client_name` is rejected on `/activity/summary` and `/activity/usage` with `400`. Under a scope filter `/activity/usage` is computed from the matching records of the requested window (per-tool figures are window-bounded rather than lifetime, and the global tokens-saved headline is omitted). Export CSV appends `profile,profile_source,client_id,client_name,token_name,block_reason` after `parent_id`, then `duration_us`, then `transport_request_id` (blanked, like the identity columns, on another token's rows for a non-administrator).
 
 **Duration.** `duration_ms` is the run time in whole milliseconds and is left out when it is 0. `duration_us` is the run time in microseconds. It is present only when the call was measured, and it can be 0. So a call that took under a millisecond has `duration_us` and no `duration_ms`. A row with neither was not measured: a call refused before it was sent (a blocking `policy_decision`, an `invalid_params` refusal, a sandbox sub-call the policy gate blocked), a call that failed before any request reached the upstream (cancelled while queued, server disconnected), a row that is not a call, or a fast call stored before `duration_us` existed. `tool_call`, `internal_tool_call`, `prompt_get`, `resource_read` and `skill_access` rows carry it; the same keys are on the SSE `activity.*` events, the work-session timeline rows and the export (an empty CSV cell means not measured).
 

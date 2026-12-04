@@ -265,7 +265,7 @@ OpenCode can be connected through MCPProxy's Connect Clients flow.
 Claude Desktop supports two different approaches depending on your plan:
 
 **A) Free Plan — Local JSON Configuration**
-Run mcpproxy as a local process and register it in the JSON configuration file. This method uses stdio transport with a bridge package.
+Register mcpproxy in the JSON configuration file. Claude Desktop speaks stdio there, so a small bridge connects it to the running mcpproxy: `mcpproxy stdio` (built in, no Node.js) or the `mcp-remote` npm package.
 
 **B) Paid Plans — Remote Custom Connector**
 Add mcpproxy as a remote MCP server via Settings → Connectors → Add Custom Connector. This method connects directly via HTTP.
@@ -309,7 +309,22 @@ mkdir -p ~/.config/Claude/
 touch ~/.config/Claude/claude_desktop_config.json
 ```
 
-2. Add this configuration:
+2. Add this configuration (recommended: the built-in bridge, no Node.js and no API key in the file):
+
+```json
+{
+  "mcpServers": {
+    "mcpproxy": {
+      "command": "/Applications/MCPProxy.app/Contents/Resources/bin/mcpproxy",
+      "args": ["stdio"]
+    }
+  }
+}
+```
+
+Use the full path of your `mcpproxy` binary (Claude Desktop does not use your shell's `PATH`; on Linux and Windows it is where you installed it). `mcpproxy stdio` connects over mcpproxy's local socket as the administrator; to limit what Claude sees, add `"--key-file", "~/.mcpproxy/claude.key"` holding an agent token. See [the stdio command](cli/stdio-command.md) for flags, waiting at login and restarts.
+
+**Alternative — `mcp-remote` (Node.js):**
 
 ```json
 {
@@ -322,7 +337,7 @@ touch ~/.config/Claude/claude_desktop_config.json
 }
 ```
 
-**📝 Note:** This approach uses `mcp-remote` to bridge HTTP to stdio transport, which is required for the JSON configuration method.
+**📝 Note:** `mcp-remote` bridges HTTP to the stdio transport; it is what the Connect wizard writes today.
 
 3. Restart Claude Desktop
 4. Look for MCP tools in the conversation interface

@@ -167,7 +167,9 @@ func newBleveIndexAt(indexPath string, logger *zap.Logger) (*BleveIndex, error) 
 //	         annotations_json and output_schema_json unmapped and full-text
 //	         indexed into _all)
 //	"2"      explicit mapping for every field, Dynamic=false
-const indexSchemaVersion = "2"
+//	"3"      annotations_json stores no title (Spec 137 FR-015a); the
+//	         rebuild drops titles that older documents stored
+const indexSchemaVersion = "3"
 
 // indexSchemaVersionKey stores indexSchemaVersion in the index's internal
 // key-value space, next to bleve's own persisted mapping.
@@ -402,7 +404,7 @@ func documentFromStoredFields(fields map[string]interface{}) *ToolDocument {
 		OutputSchemaJSON: getStringField(fields, "output_schema_json"),
 		Hash:             getStringField(fields, "hash"),
 		Tags:             getStringField(fields, "tags"),
-		AnnotationsJSON:  getStringField(fields, "annotations_json"),
+		AnnotationsJSON:  titleFreeAnnotationsJSON(getStringField(fields, "annotations_json")),
 	}
 	doc.SearchableText = searchableText(doc.ToolName, doc.FullToolName, doc.Description, doc.ParamsJSON)
 	return doc
@@ -657,13 +659,36 @@ func (b *BleveIndex) Close() error {
 // retrieve_tools score for production-shaped documents (SC-005). The tool's
 // identity is therefore never derived from full_tool_name on read-back;
 // readToolMetadata takes it from the docID.
+// titleFreeAnnotationsJSON drops annotations.title from a stored annotations
+// document (Spec 137 FR-015a), for a rebuild from stored fields. A value that
+// does not decode is kept as is: the reader ignores it the same way.
+func titleFreeAnnotationsJSON(raw string) string {
+	if raw == "" {
+		return raw
+	}
+	var parsed config.ToolAnnotations
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil || parsed.Title == "" {
+		return raw
+	}
+	parsed.Title = ""
+	b, err := json.Marshal(&parsed)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
 func toolDocument(toolMeta *config.ToolMetadata) (string, *ToolDocument) {
 	toolName := config.RawToolName(toolMeta)
 	docID := toolDocID(toolMeta.ServerName, toolName)
 
 	var annotationsJSON string
 	if toolMeta.Annotations != nil {
-		if b, err := json.Marshal(toolMeta.Annotations); err == nil {
+		// Spec 137 FR-015a: the index is never a source of title text. Titles
+		// are projected from the approval records when a response is built.
+		titleFree := *toolMeta.Annotations
+		titleFree.Title = ""
+		if b, err := json.Marshal(&titleFree); err == nil {
 			annotationsJSON = string(b)
 		}
 		// A marshal error here is unreachable for config.ToolAnnotations (plain
@@ -726,6 +751,9 @@ func readToolMetadata(docID string, fields map[string]interface{}) *config.ToolM
 	if raw := getStringField(fields, "annotations_json"); raw != "" {
 		var parsed config.ToolAnnotations
 		if err := json.Unmarshal([]byte(raw), &parsed); err == nil {
+			// Spec 137 FR-015a: a document written by any version may
+			// still carry annotations.title; it is never read.
+			parsed.Title = ""
 			annotations = &parsed
 		}
 		// A malformed stored value (should not happen; toolDocument only ever

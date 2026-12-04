@@ -82,11 +82,13 @@ func TestCaptureFault_RecordWriteFailureMarksServerDirty(t *testing.T) {
 	snapBefore := lastGood(rt)
 	recBefore := recordJSON(t, rt, "read_note")
 
-	// C2 lists read_note with a destructive hint (the approval hash is
-	// unchanged, so only the record's hint refresh records it) and that
-	// write fails.
+	// C2 lists read_note with a hint spelled out at its default (the
+	// approval hash and the dispatch tier are unchanged, so only the
+	// record's hint refresh records it) and that write fails. A title-only
+	// change would not do: titles never take the contract write (Spec 137
+	// FR-010b).
 	failWrites(rt, "read_note", "save")
-	_, err := captureAt(t, rt, 2, readNoteRetitled())
+	_, err := captureAt(t, rt, 2, readNoteHintSpelled())
 	require.ErrorIs(t, err, errCaptureIncomplete)
 
 	applied, dirtyAt, dirty := lockState(rt)
@@ -141,8 +143,11 @@ func TestCaptureFault_RecordWriteFailureMarksServerDirty(t *testing.T) {
 	require.NoError(t, err)
 	svHealed, _, _ := stateViewTools(t, rt)
 	title, found := titleOf(svHealed, "read_note")
-	require.True(t, found)
-	assert.Equal(t, "Read a note (renamed)", title, "the healed capture publishes the retitled definition")
+	require.True(t, found, "the healed capture publishes the definition")
+	// Spec 137: the StateView caches no title; the retitled annotations.title
+	// is on the approval record, the only title authority.
+	assert.Empty(t, title)
+	assert.Equal(t, "Read a note (renamed)", approvalOf(t, rt, "read_note").CurrentAnnotationsTitle)
 }
 
 // A pending tool's approval is refused while dirty, from every entry point.
@@ -179,23 +184,24 @@ func TestCaptureFault_ApprovalOfPendingToolRefusedWhileDirty(t *testing.T) {
 
 // A failed index write after every record landed is an incomplete capture
 // too (spec review r4 #1), and a fault-free repeat of the same seq does not
-// clear it: only a newer one does.
+// clear it: only a newer one does. The index write is forced by a hint-only
+// annotation change: a title-only one never writes the index (Spec 137).
 func TestCaptureFault_IndexWriteFailureMarksServerDirty(t *testing.T) {
 	rt := seedApproved(t)
 	svBefore, _, _ := stateViewTools(t, rt)
 	rt.testHooks.toolIndexWriteFault = func(string) error { return errInjectedWrite }
 
-	_, err := captureAt(t, rt, 2, readNoteRetitled())
+	_, err := captureAt(t, rt, 2, readNoteHintSpelled())
 	require.Error(t, err)
 	assert.True(t, rt.ToolReviewDirty(baselineServer))
 	svAfter, _, _ := stateViewTools(t, rt)
 	assert.Equal(t, svBefore, svAfter, "nothing published after a failed index write")
 
 	healWrites(rt)
-	_, err = captureAt(t, rt, 2, readNoteRetitled())
+	_, err = captureAt(t, rt, 2, readNoteHintSpelled())
 	require.NoError(t, err)
 	assert.True(t, rt.ToolReviewDirty(baselineServer), "a capture at the failed seq does not clear dirty")
-	_, err = captureAt(t, rt, 3, readNoteRetitled())
+	_, err = captureAt(t, rt, 3, readNoteHintSpelled())
 	require.NoError(t, err)
 	assert.False(t, rt.ToolReviewDirty(baselineServer))
 }
@@ -483,17 +489,17 @@ func TestCaptureFault_FailedIndexDeleteKeepsRecord(t *testing.T) {
 func TestCaptureFault_ReviewCaptureOfEligibleServerDoesNotClearDirty(t *testing.T) {
 	rt := seedApproved(t)
 	rt.testHooks.toolIndexWriteFault = func(string) error { return errInjectedWrite }
-	_, err := captureAt(t, rt, 2, readNoteRetitled())
+	_, err := captureAt(t, rt, 2, readNoteHintSpelled())
 	require.Error(t, err)
 	require.True(t, rt.ToolReviewDirty(baselineServer))
 	healWrites(rt)
 
-	_, err = rt.persistInventoryDefinitions(baselineServer, []*config.ToolMetadata{readNoteRetitled()},
+	_, err = rt.persistInventoryDefinitions(baselineServer, []*config.ToolMetadata{readNoteHintSpelled()},
 		rt.committedGenForTest(baselineServer), managed.InventoryCapture{Seq: 3})
 	require.NoError(t, err)
 	assert.True(t, rt.ToolReviewDirty(baselineServer), "a review capture of an eligible server does not clear dirty")
 
-	_, err = captureAt(t, rt, 4, readNoteRetitled())
+	_, err = captureAt(t, rt, 4, readNoteHintSpelled())
 	require.NoError(t, err)
 	assert.False(t, rt.ToolReviewDirty(baselineServer))
 }
@@ -507,20 +513,20 @@ func TestCaptureFault_UnpublishedSweepCaptureDoesNotClearDirty(t *testing.T) {
 	require.NotNil(t, rt.supervisor, "the fixture publishes into a StateView")
 	svBefore, _, _ := stateViewTools(t, rt)
 	rt.testHooks.toolIndexWriteFault = func(string) error { return errInjectedWrite }
-	_, err := captureAt(t, rt, 2, readNoteRetitled())
+	_, err := captureAt(t, rt, 2, readNoteHintSpelled())
 	require.Error(t, err)
 	require.True(t, rt.ToolReviewDirty(baselineServer))
 	healWrites(rt)
 
 	// The sweep's no-generation case: capture == nil.
-	_, _, err = rt.commitInventoryAt(context.Background(), baselineServer, []*config.ToolMetadata{readNoteRetitled()},
+	_, _, err = rt.commitInventoryAt(context.Background(), baselineServer, []*config.ToolMetadata{readNoteHintSpelled()},
 		rt.committedGenForTest(baselineServer), nil, inventoryRef{capture: managed.InventoryCapture{Seq: 3}})
 	require.NoError(t, err)
 	svAfter, _, _ := stateViewTools(t, rt)
 	require.Equal(t, svBefore, svAfter, "the pass published nothing into the StateView")
 	assert.True(t, rt.ToolReviewDirty(baselineServer), "an unpublished capture does not clear dirty")
 
-	published, err := captureAt(t, rt, 4, readNoteRetitled())
+	published, err := captureAt(t, rt, 4, readNoteHintSpelled())
 	require.NoError(t, err)
 	require.True(t, published)
 	assert.False(t, rt.ToolReviewDirty(baselineServer), "the published re-list clears it")

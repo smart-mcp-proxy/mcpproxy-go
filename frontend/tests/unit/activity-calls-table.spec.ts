@@ -287,7 +287,7 @@ describe('A5-35 Group repeats (FR-048)', () => {
   it('expands every member of a run and keeps the run summary', async () => {
     const w = await mountAt()
     const lead = rows(w).find(r => r.find('[data-test="activity-run-count"]').exists())!
-    expect(lead.text()).toContain('over 2m')
+    expect(lead.text()).toContain('over\u00a02m')
     expect(lead.text()).toContain('4ms–6ms')
     await w.find('[data-test="activity-run-count"]').trigger('click')
     const members = w.findAll('[data-test="activity-run-member"]')

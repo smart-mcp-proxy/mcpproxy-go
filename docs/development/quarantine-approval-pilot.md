@@ -16,8 +16,8 @@ does not prove the implementation correct.
 |---|---|
 | `internal/qapilot/model.go` | The reference state machine (server quarantine, enablement, trust mode, tool records, dispatch classification). Imports no production package; computes every expectation from its own state, the action and the encoded policy. |
 | `internal/qapilot/policy.go` | Decision tables: add-time admission, the agent deny-list, permitted approval-transition reasons, the 896-cell dispatch classification table. |
-| `internal/qapilot/scenarios.go` | The **mandatory deterministic scenario inventory** (S01…S31), fixture contracts, and the recorded known deviations. |
-| `internal/qapilot/requirements.go` | Selected requirements QP-01…QP-20 with their policy sources, and the list of mandatory standalone checks. |
+| `internal/qapilot/scenarios.go` | The **mandatory deterministic scenario inventory** (S01…S37), fixture contracts, and the recorded known deviations. |
+| `internal/qapilot/requirements.go` | Selected requirements QP-01…QP-23 with their policy sources, and the list of mandatory standalone checks. |
 | `internal/qapilot/ledger.go` | `qapilot.Track(t, id, reqs…)` records each check's real outcome (passed / failed / skipped) to `$QAPILOT_REPORT_DIR`. |
 | `internal/runtime/qapilot_conformance_test.go` | Runtime **adapter**: maps model actions onto `checkToolApprovals`, `ApproveTools`, `ApproveAllTools`, `QuarantineServer`, `EnableServer`, `BlockTools`, `SetToolEnabled` and a real close/reopen restart; projects storage into a snapshot and compares after every step. Also the invariant table, the stale-review and server-replaced denial checks, the fixture-verdict check, the known-deviation test and the rapid exploration lane. |
 | `internal/preflight/qapilot_classify_test.go` | Every dispatch decision cell against the model. |
@@ -55,6 +55,9 @@ The IDs, titles and sources are in `internal/qapilot/requirements.go`
 | QP-18 | Wrong `expected_incarnation` → `server_replaced`, nothing written | server-replaced check |
 | QP-19 | Fixture contracts carry the scan verdict the model assumes | fixture-verdict check |
 | QP-20 | Under scan a change that widens the approved contract (spec 120 structural gate) is held whatever the verdict; a narrowing with a clean verdict is approved | S28, S29 |
+| QP-21 | A tool title reaches agents only once approved and never holds its tool: quarantine off and `auto` adopt, `scan` adopts a clean title-only scan, `manual` withholds; a pending/changed record's title waits for its contract (spec 137) | S32, S33, S34, S35, S37 |
+| QP-22 | Only a review-bound approval naming the tool in `approve_titles` approves its title; other approvals approve contracts only | S32, S36, S37 |
+| QP-23 | A title is served only after the current process captured the tool (restart) | S33 |
 
 ### Policy readings the pilot had to choose
 

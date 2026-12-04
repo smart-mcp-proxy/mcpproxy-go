@@ -209,6 +209,22 @@ Remove server 'notion'? [y/N]: y
 
 ---
 
+### `mcpproxy upstream rename`
+
+Rename an upstream server, keeping its tool approvals, quarantine state and OAuth
+login. Profiles, tool rules and agent tokens that name it are updated in the same
+write. Needs the running daemon: editing the name in `mcp_config.json` by hand is a
+removal plus an add and drops that state.
+
+```bash
+mcpproxy upstream rename gh github
+mcpproxy upstream rename gh github -o json   # what moved, per store
+```
+
+See [Renaming a server](features/server-rename.md).
+
+---
+
 ### `mcpproxy upstream add-json`
 
 Add an upstream server using a JSON configuration object.
@@ -615,6 +631,10 @@ mcpproxy skills unblock <server>:<skill> [<server>:<skill>...]
 
 The `profile`, `client` (bindings), `access explain` and `token --profile` commands are documented on the published site: <https://docs.mcpproxy.app/cli/profile-commands> (source: `docs/cli/profile-commands.md`).
 
+### Stdio bridge for stdio-only clients (Spec 141)
+
+`mcpproxy stdio` connects an MCP client that only speaks stdio (e.g. Claude Desktop) to the running core over its socket, without Node.js or an API key in the client config. Flags, authentication, endpoints and exit codes: <https://docs.mcpproxy.app/cli/stdio-command> (source: `docs/cli/stdio-command.md`).
+
 ## Common Workflows
 
 ### Debugging Server Connection Issues
@@ -643,7 +663,7 @@ mcpproxy upstream list
 mcpproxy upstream logs github-server --follow
 
 # In terminal 2, trigger operations
-mcpproxy call tool --tool-name=github:get_user --json_args='{"username":"octocat"}'
+mcpproxy call tool-read --tool-name=github-server:get_user --json_args='{"username":"octocat"}'
 
 # Watch logs update in real-time
 ```
@@ -688,6 +708,7 @@ mcpproxy upstream list
 |---------|-------------|-----------------|-------|
 | `upstream add` | ✅ Via API | ✅ Config file | Both modes supported |
 | `upstream remove` | ✅ Via API | ✅ Config file | Both modes supported |
+| `upstream rename` | ✅ Via API | ❌ | Requires daemon (moves stored state) |
 | `upstream add-json` | ✅ Via API | ✅ Config file | Both modes supported |
 | `upstream list` | ✅ Full status | ✅ Config only | Standalone shows "unknown" |
 | `upstream logs` | ✅ Via API | ✅ File read | Follow requires daemon |

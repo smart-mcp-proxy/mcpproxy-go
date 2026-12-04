@@ -929,6 +929,14 @@ func (r *Runtime) EmitActivityServerRemovedCtx(ctx context.Context, name string,
 	r.emitConfigChange(ctx, "server_removed", name, "", nil, nil, nil, purged)
 }
 
+// EmitActivityServerRenamedCtx records a server rename as a config_change on
+// the new name, carrying the old one: activity rows written before the rename
+// keep the name they were recorded under, and this row links the two.
+func (r *Runtime) EmitActivityServerRenamedCtx(ctx context.Context, from, to string, purged map[string]int) {
+	r.emitConfigChange(ctx, "server_renamed", to, "", []string{"name"},
+		map[string]interface{}{"name": from}, map[string]interface{}{"name": to}, purged)
+}
+
 // emitConfigChange is the one builder behind the config_change emitters. An
 // empty source is derived from the actor's surface when ctx names one and is
 // "api" otherwise (the pre-#1698 default of the REST door).

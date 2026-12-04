@@ -600,11 +600,17 @@ func ConvertGenericToolsToTyped(genericTools []map[string]interface{}) []Tool {
 		}
 
 		// Extract annotations — may be a struct pointer or a map depending on source
+		// Spec 137 FR-020: the generic converter is title-blind. A title in a
+		// generic map comes from a cache (StateView, the index), which is
+		// never a title authority; the request-aware HTTP layer sets the
+		// emitted titles from the approval record.
 		if annotations, ok := generic["annotations"].(map[string]interface{}); ok {
 			tool.Annotations = convertMapToToolAnnotation(annotations)
+			if tool.Annotations != nil {
+				tool.Annotations.Title = ""
+			}
 		} else if annotationsPtr, ok := generic["annotations"].(*config.ToolAnnotations); ok && annotationsPtr != nil {
 			tool.Annotations = &ToolAnnotation{
-				Title:           annotationsPtr.Title,
 				ReadOnlyHint:    annotationsPtr.ReadOnlyHint,
 				DestructiveHint: annotationsPtr.DestructiveHint,
 				IdempotentHint:  annotationsPtr.IdempotentHint,
@@ -650,13 +656,43 @@ func ApplyToolListingAdminFields(tool *Tool, e *config.ToolListingExtras) {
 		tool.Meta = append([]byte(nil), e.Meta...)
 	}
 	tool.MetaDropped = e.MetaDropped
-	tool.PendingTitle = e.Title
-	if e.TitleInvalid != nil {
-		tool.TitleInvalid = &ToolTitleInvalid{Reason: e.TitleInvalid.Reason, Preview: e.TitleInvalid.Preview}
+	// Titles and their diagnostics come from the approval record
+	// (ApplyToolTitleFields), never from the cached extras (Spec 137 FR-008).
+}
+
+// ToolTitleFields are a tool's title fields as the approval record holds them
+// (Spec 137): the emitted values (already through the runtime's servable
+// gate) and, for administrators, the approved and pending values and the
+// invalid-title diagnostics.
+type ToolTitleFields struct {
+	Title, AnnotationsTitle                 string
+	ApprovedTitle, ApprovedAnnotationsTitle string
+	PendingTitle, PendingAnnotationsTitle   string
+	TitleInvalid, AnnotationsTitleInvalid   *ToolTitleInvalid
+}
+
+// ApplyToolTitleFields sets tool's titles. Every caller gets the emitted
+// annotations.title and the title_pending flag; admin (a positively
+// authenticated administrator, never defaulted to true) also gets the
+// emitted top-level title, the approved and pending values and the
+// diagnostics (FR-013a, FR-020).
+func ApplyToolTitleFields(tool *Tool, f ToolTitleFields, admin bool) {
+	if tool == nil {
+		return
 	}
-	if e.AnnotationsTitleInvalid != nil {
-		tool.AnnotationsTitleInvalid = &ToolTitleInvalid{Reason: e.AnnotationsTitleInvalid.Reason, Preview: e.AnnotationsTitleInvalid.Preview}
+	if tool.Annotations != nil {
+		tool.Annotations.Title = f.AnnotationsTitle
+	} else if f.AnnotationsTitle != "" {
+		tool.Annotations = &ToolAnnotation{Title: f.AnnotationsTitle}
 	}
+	tool.TitlePending = f.PendingTitle != "" || f.PendingAnnotationsTitle != ""
+	if !admin {
+		return
+	}
+	tool.Title = f.Title
+	tool.ApprovedTitle, tool.ApprovedAnnotationsTitle = f.ApprovedTitle, f.ApprovedAnnotationsTitle
+	tool.PendingTitle, tool.PendingAnnotationsTitle = f.PendingTitle, f.PendingAnnotationsTitle
+	tool.TitleInvalid, tool.AnnotationsTitleInvalid = f.TitleInvalid, f.AnnotationsTitleInvalid
 }
 
 // ConvertGenericSearchResultsToTyped converts []map[string]interface{} to []SearchResult

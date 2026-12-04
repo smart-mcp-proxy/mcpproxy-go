@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qapilot"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toolreview"
 )
 
 // Quarantine/approval testing pilot — runtime conformance.
@@ -93,9 +95,17 @@ func qapilotTools(inventory map[string]qapilot.Contract) []*config.ToolMetadata 
 		if !ok {
 			panic("qapilot: contract without text: " + c.Key)
 		}
-		tools = append(tools, &config.ToolMetadata{
+		tool := &config.ToolMetadata{
 			ServerName: qapilotServer, Name: n, Description: text, ParamsJSON: qapilot.ContractInputSchema(c.Key),
-		})
+		}
+		if c.Title != "" {
+			title, ok := qapilot.TitleText[c.Title]
+			if !ok {
+				panic("qapilot: title without text: " + c.Title)
+			}
+			tool.Annotations = &config.ToolAnnotations{Title: title}
+		}
+		tools = append(tools, tool)
 	}
 	return tools
 }
@@ -125,6 +135,22 @@ func (h *qapilotHarness) apply(a qapilot.Action) error {
 		_, err = rt.BlockTools(qapilotServer, a.Names, "admin")
 	case qapilot.ActUnblockTool:
 		err = rt.SetToolEnabled(qapilotServer, a.Names[0], true, "admin")
+	case qapilot.ActApproveTitles:
+		// The review-bound approval with the Spec 137 title intent, bound
+		// to the fingerprints of the records as they are now (what a client
+		// that just loaded the review sends). A refusal leaves the model
+		// unchanged too.
+		expected := map[string]string{}
+		for _, name := range a.Names {
+			if rec, gerr := rt.storageManager.GetToolApproval(qapilotServer, name); gerr == nil {
+				expected[name] = reviewFingerprint(rec)
+			}
+		}
+		_, err = rt.ApproveToolsReviewedWithTitlesAt(qapilotServer, a.Names, expected, a.Names, "admin", 0)
+		var stale *toolreview.StaleToolReviewError
+		if errors.As(err, &stale) {
+			err = nil
+		}
 	case qapilot.ActRestart:
 		// Persist the live config the way the daemon does, close, reopen.
 		require.NoError(h.t, config.SaveConfig(rt.Config(), h.cfgPath))
@@ -197,9 +223,18 @@ func (h *qapilotHarness) actual() (qapilot.Snapshot, []string) {
 		Dispatch:        map[string]qapilot.DispatchClass{},
 		Current:         map[string]string{},
 		Approved:        map[string]string{},
+		Titles:          map[string]string{},
 	}
 	quarantineEnabled := rt.Config().IsQuarantineEnabled()
 	for _, rec := range records {
+		// Spec 137: the emitted title through the runtime projection every
+		// agent surface uses, mapped back to its fixture key.
+		if top, ann := rt.EmittedToolTitles(qapilotServer, rec.ToolName); ann != "" || top != "" {
+			snap.Titles[rec.ToolName] = qapilotTitleKey(ann)
+			if top != "" {
+				problems = append(problems, fmt.Sprintf("tool %q: unexpected top-level title %q (the fixtures send none)", rec.ToolName, top))
+			}
+		}
 		snap.Tools[rec.ToolName] = qapilot.Status(rec.Status)
 		// Stored contract state: map each stored hash back to the fixture
 		// contract that produces it for this tool, so a regression that
@@ -249,6 +284,16 @@ func qapilotContractKey(toolName, hash string) string {
 		}
 	}
 	return "?" + hash
+}
+
+// qapilotTitleKey names the title fixture whose text is title.
+func qapilotTitleKey(title string) string {
+	for key, text := range qapilot.TitleText {
+		if text == title {
+			return key
+		}
+	}
+	return "?" + title
 }
 
 // persistedState is the full persisted approval state of the pilot server:
@@ -323,6 +368,16 @@ func TestQAPilot_FixtureVerdicts(t *testing.T) {
 			require.Equal(t, "clean", verdict, "fixture %s must scan clean", c.Key)
 		case qapilot.VerdictDangerous:
 			require.NotEqual(t, "clean", verdict, "fixture %s must not scan clean", c.Key)
+		}
+	}
+	// Spec 137: the title fixtures carry the verdict of the title-only scan.
+	for key, text := range qapilot.TitleText {
+		verdict, _, coverageOK := scanner.ScanTitleVerdict(qapilotServer, text)
+		require.True(t, coverageOK, "title fixture %s: scanner coverage must be complete", key)
+		if qapilot.TitleVerdicts[key] == qapilot.VerdictClean {
+			require.Equal(t, "clean", verdict, "title fixture %s must scan clean", key)
+		} else {
+			require.NotEqual(t, "clean", verdict, "title fixture %s must not scan clean", key)
 		}
 	}
 }

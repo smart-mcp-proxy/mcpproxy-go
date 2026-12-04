@@ -1181,6 +1181,10 @@ export type ActivityType =
   | 'skill_access'
   /** #1964: an upstream server asked the calling client for elicitation, sampling or roots. */
   | 'client_request'
+  /** Spec 137: a tool title was approved (administrator-only; carries the title text). */
+  | 'tool_title_approved'
+  /** Spec 137: a tool title is withheld until reviewed (administrator-only; carries the title text). */
+  | 'tool_title_withheld'
 
 export type ActivitySource = 'mcp' | 'cli' | 'api'
 
@@ -1214,7 +1218,10 @@ export interface ActivityRecord {
   session_id?: string
   /** Spec 082: one client, one project, across reconnects. Absent on pre-082 records. */
   work_session_id?: string
+  /** Attempt id: every row of one tool-call attempt carries it (Spec 124 D2). */
   request_id?: string
+  /** X-Request-Id of the REST request that wrote the row; absent for /mcp. `?request_id=` matches it too. */
+  transport_request_id?: string
   /**
    * Correlation id of the parent `code_execution` call this record was
    * dispatched from — equal to the parent record's `request_id`. Present only on
@@ -1757,6 +1764,9 @@ export interface ProfileConfig {
 
 export type ProfileMoved = { clients: string[]; tokens: string[] }
 export interface ProfileRenameResult { profile: ProfileView; moved: ProfileMoved }
+// ServerRenameResult is the data of POST /api/v1/servers/{id}/rename: per store,
+// what moved to the new name and what was purged with the old one.
+export interface ServerRenameResult { from: string; to: string; moved: Record<string, number>; purged: Record<string, number>; profiles: string[] }
 export interface ProfileDeleteResult { deleted: string; moved: ProfileMoved; anonymous_profile_moved_to?: string }
 
 /** One retrieve_tools hit as POST /profiles/try returns it (consumers read the nested `tool`). */
