@@ -2467,3 +2467,46 @@ func (c *Client) Preflight(ctx context.Context, request *contracts.PreflightRequ
 	}
 	return apiResp.Data, nil
 }
+
+// RenameServerResult is the data of POST /api/v1/servers/{id}/rename.
+type RenameServerResult struct {
+	From     string         `json:"from"`
+	To       string         `json:"to"`
+	Moved    map[string]int `json:"moved"`
+	Purged   map[string]int `json:"purged"`
+	Profiles []string       `json:"profiles"`
+}
+
+// RenameServer renames an upstream server via the daemon API.
+func (c *Client) RenameServer(ctx context.Context, from, to string) (*RenameServerResult, error) {
+	body, err := json.Marshal(map[string]string{"new_name": to})
+	if err != nil {
+		return nil, err
+	}
+	endpoint := fmt.Sprintf("%s/api/v1/servers/%s/rename", c.baseURL, url.PathEscape(from))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c.prepareRequest(ctx, req)
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to call rename server API: %w", err)
+	}
+	defer resp.Body.Close()
+	var apiResp struct {
+		Success   bool               `json:"success"`
+		Data      RenameServerResult `json:"data"`
+		Error     string             `json:"error"`
+		RequestID string             `json:"request_id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
+		return nil, fmt.Errorf("API returned status %d with an unreadable body: %w", resp.StatusCode, err)
+	}
+	if !apiResp.Success {
+		return nil, parseAPIError(apiResp.Error, apiResp.RequestID)
+	}
+	return &apiResp.Data, nil
+}

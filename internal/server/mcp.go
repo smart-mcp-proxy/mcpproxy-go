@@ -1813,11 +1813,14 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 			mcp.WithOpenWorldHintAnnotation(false),
 			mcp.WithString("operation",
 				mcp.Required(),
-				mcp.Description("Operation: list, add, remove, update, patch, tail_log, add_from_registry, enable, disable, restart, refresh. 'update' and 'patch' use smart merge - only specified fields change, others preserved. 'add_from_registry' adds an upstream from a registry reference (registry+id) so you need not hand-construct command/args/url - the server re-derives the runnable config and quarantines it. 'refresh' re-discovers and re-indexes a server's tools without changing any security state - use it to make just-approved tools searchable immediately. For quarantine operations, use the 'quarantine_security' tool."),
-				mcp.Enum("list", "add", "remove", "update", "patch", "tail_log", "add_from_registry", "enable", "disable", "restart", "refresh"),
+				mcp.Description("Operation: list, add, remove, rename, update, patch, tail_log, add_from_registry, enable, disable, restart, refresh. 'rename' renames server 'name' to 'new_name', keeping its approvals, quarantine state and OAuth login and updating every profile, rule and agent-token reference to it. 'update' and 'patch' use smart merge - only specified fields change, others preserved. 'add_from_registry' adds an upstream from a registry reference (registry+id) so you need not hand-construct command/args/url - the server re-derives the runnable config and quarantines it. 'refresh' re-discovers and re-indexes a server's tools without changing any security state - use it to make just-approved tools searchable immediately. For quarantine operations, use the 'quarantine_security' tool."),
+				mcp.Enum("list", "add", "remove", "rename", "update", "patch", "tail_log", "add_from_registry", "enable", "disable", "restart", "refresh"),
 			),
 			mcp.WithString("name",
-				mcp.Description("Server name (required for add/remove/update/patch/tail_log operations; optional name override for add_from_registry)"),
+				mcp.Description("Server name (required for add/remove/rename/update/patch/tail_log operations; optional name override for add_from_registry)"),
+			),
+			mcp.WithString("new_name",
+				mcp.Description("New server name - required for rename"),
 			),
 			mcp.WithString("registry",
 				mcp.Description("Registry id to add from (e.g. 'pulse') - required for add_from_registry. Use the 'list_registries'/'search_servers' tools to discover registries and server ids."),
@@ -4883,6 +4886,13 @@ func (p *MCPProxyServer) handleUpstreamServers(ctx context.Context, request mcp.
 			p.emitActivityInternalToolCall(withPolicyRefusal(ctx), "upstream_servers", targetServer, "", "", sessionID, requestID, "error", "Removing servers is not allowed", measuredSince(startTime), args, nil, nil, "")
 			return mcp.NewToolResultError("Removing servers is not allowed"), nil
 		}
+	case "rename":
+		// A rename removes the old name (and purges its call history) and adds
+		// the new one, so it needs both settings.
+		if !p.config.AllowServerRemove || !p.config.AllowServerAdd {
+			p.emitActivityInternalToolCall(withPolicyRefusal(ctx), "upstream_servers", targetServer, "", "", sessionID, requestID, "error", "Renaming servers is not allowed", measuredSince(startTime), args, nil, nil, "")
+			return mcp.NewToolResultError("Renaming servers is not allowed"), nil
+		}
 	}
 
 	// Spec 028: Agent tokens can only list servers (filtered to allowed) — block
@@ -4913,6 +4923,8 @@ func (p *MCPProxyServer) handleUpstreamServers(ctx context.Context, request mcp.
 		result, opErr = p.handleAddUpstream(ctx, request)
 	case operationRemove:
 		result, opErr = p.handleRemoveUpstream(ctx, request)
+	case "rename":
+		result, opErr = p.handleRenameUpstream(ctx, request)
 	case "update":
 		result, configDiff, opErr = p.handleUpdateUpstream(ctx, request)
 	case "patch":
@@ -6712,6 +6724,31 @@ func (p *MCPProxyServer) handleRemoveUpstream(ctx context.Context, request mcp.C
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to serialize result: %v", err)), nil
 	}
 
+	return mcp.NewToolResultText(string(jsonResult)), nil
+}
+
+// handleRenameUpstream renames server 'name' to 'new_name' (runtime.RenameServer):
+// one config commit that moves the server's records and references.
+func (p *MCPProxyServer) handleRenameUpstream(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	name, err := request.RequireString("name")
+	if err != nil {
+		return mcp.NewToolResultError("Missing required parameter 'name'"), nil
+	}
+	newName, err := request.RequireString("new_name")
+	if err != nil {
+		return mcp.NewToolResultError("Missing required parameter 'new_name'"), nil
+	}
+	if p.mainServer == nil {
+		return mcp.NewToolResultError(errNoUpstreamWriter.Error()), nil
+	}
+	res, err := p.mainServer.RenameServer(mcpActorContext(ctx), name, newName)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to rename upstream: %v", err)), nil
+	}
+	jsonResult, err := json.Marshal(res)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to serialize result: %v", err)), nil
+	}
 	return mcp.NewToolResultText(string(jsonResult)), nil
 }
 

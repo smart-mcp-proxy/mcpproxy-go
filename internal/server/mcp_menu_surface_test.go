@@ -349,6 +349,7 @@ func assertUpstreamServersDelta(t *testing.T, surface string, preM, curM map[str
 		assert.NotContains(t, requiredParams(curM), spec112Param, "surface %s: forward_headers_json is optional", surface)
 	}
 	assertArgumentErrorModeSchema(t, surface, curM)
+	stripServerRenameDelta(t, surface, preM, curM)
 	// Spec 125 adds the optional boolean expose_skills.
 	if assert.Contains(t, curProps, "expose_skills",
 		"surface %s: upstream_servers must expose the spec 125 expose_skills parameter", surface) {
