@@ -173,8 +173,13 @@ func (s *Supervisor) notifyAfterStop(r *runner) {
 	}
 	from := r.status.State
 	to := s.idleStateLocked(r.spec.Name)
+	// A runner started for the service since then reports its own states; a
+	// late "stopped" from this one would contradict them.
+	replaced := s.runners[r.spec.Name] != nil
 	s.mu.Unlock()
-	s.notify(r.spec, from, to)
+	if !replaced {
+		s.notify(r.spec, from, to)
+	}
 }
 
 // wantedServices reports, by name, which services of cfg should run: those
@@ -319,14 +324,15 @@ func (s *Supervisor) run(ctx context.Context, r *runner) {
 func (s *Supervisor) waitForDependencies(ctx context.Context, r *runner) bool {
 	for {
 		s.mu.Lock()
-		dep := s.unreadyDependencyLocked(r.spec.Name)
+		spec := r.spec // Apply may replace it once the lock is released
+		dep := s.unreadyDependencyLocked(spec.Name)
 		moved := r.status.WaitingFor != dep
 		r.status.WaitingFor = dep
 		changed := s.changed
 		s.mu.Unlock()
 		if moved && s.opts.OnChange != nil {
 			// No state change, but the status a page shows did change.
-			s.opts.OnChange(r.spec, StateStarting, StateStarting)
+			s.opts.OnChange(spec, StateStarting, StateStarting)
 		}
 		if dep == "" {
 			return true
