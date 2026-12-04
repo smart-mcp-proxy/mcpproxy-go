@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/services"
 )
 
 func TestServicesService_DependsOnGatesServers(t *testing.T) {
@@ -166,7 +167,10 @@ const serviceHelperEnv = "RUNTIME_TEST_SERVICE"
 
 // A server that depends on a service connects once the service runs, is
 // disconnected when the service stops, and connects again when it is back.
-func TestServices_ServerFollowsItsService(t *testing.T) {
+// serviceFixture starts a runtime with one server, dep, that depends on one
+// service, helper, which "runs" while the server's upstream answers.
+func serviceFixture(t *testing.T, quarantine bool) (*Runtime, func() bool) {
+	t.Helper()
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
 	mcpSrv := mcpserver.NewMCPServer("svc-dep", "0.0.1")
 	mcpSrv.AddTool(mcp.NewTool("ping"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -187,8 +191,7 @@ func TestServices_ServerFollowsItsService(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.DefaultConfig()
 	cfg.DataDir, cfg.Listen = dir, "127.0.0.1:0"
-	off := false // quarantine has its own connection rules; this is about the service
-	cfg.QuarantineEnabled = &off
+	cfg.QuarantineEnabled = &quarantine
 	cfg.Servers, cfg.Services = []*config.ServerConfig{srv}, []config.ServiceConfig{svc}
 	rt, err := New(cfg, filepath.Join(dir, "mcp_config.json"), zap.NewNop())
 	require.NoError(t, err)
@@ -196,10 +199,14 @@ func TestServices_ServerFollowsItsService(t *testing.T) {
 	rt.SetBindingGuard(stubGuard{})
 	rt.StartBackgroundInitialization()
 
-	connected := func() bool {
+	return rt, func() bool {
 		c, ok := rt.UpstreamManager().GetClient("dep")
 		return ok && c.IsConnected()
 	}
+}
+
+func TestServices_ServerFollowsItsService(t *testing.T) {
+	rt, connected := serviceFixture(t, false) // quarantine has its own test below
 	require.Eventually(t, connected, 20*time.Second, 50*time.Millisecond, "connects once the service runs")
 
 	setEnabled := func(on bool) {
@@ -213,4 +220,18 @@ func TestServices_ServerFollowsItsService(t *testing.T) {
 	require.Eventually(t, func() bool { return !connected() }, 20*time.Second, 50*time.Millisecond, "disconnects when the service stops")
 	setEnabled(true)
 	require.Eventually(t, connected, 20*time.Second, 50*time.Millisecond, "connects again when the service is back")
+}
+
+// A hand-added server is held for review: its service runs, it stays
+// unconnected, and approving it connects it at once.
+func TestServices_QuarantinedServerConnectsWhenApproved(t *testing.T) {
+	rt, connected := serviceFixture(t, true)
+	require.Eventually(t, func() bool {
+		st, _ := rt.services.Status("helper")
+		return st.State == services.StateRunning
+	}, 20*time.Second, 50*time.Millisecond)
+	require.Never(t, connected, 500*time.Millisecond, 50*time.Millisecond, "a server held for review connects")
+
+	require.NoError(t, rt.QuarantineServer("dep", false))
+	require.Eventually(t, connected, 20*time.Second, 50*time.Millisecond, "connects once approved")
 }
