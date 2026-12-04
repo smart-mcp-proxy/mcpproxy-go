@@ -253,6 +253,30 @@ func TestMergeServerConfig_ArrayFieldsReplaced(t *testing.T) {
 	}
 }
 
+// depends_on: an omitted (nil) list keeps the base, an empty one clears it.
+func TestMergeServerConfig_DependsOn(t *testing.T) {
+	base := &ServerConfig{Name: "s", DependsOn: []string{"db"}}
+	for _, tc := range []struct {
+		name  string
+		patch []string
+		want  []string
+	}{
+		{"omitted keeps", nil, []string{"db"}},
+		{"replaced", []string{"cache"}, []string{"cache"}},
+		{"empty clears", []string{}, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merged, _, err := MergeServerConfig(base, &ServerConfig{DependsOn: tc.patch}, DefaultMergeOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(merged.DependsOn, tc.want) {
+				t.Errorf("DependsOn = %#v, want %#v", merged.DependsOn, tc.want)
+			}
+		})
+	}
+}
+
 // T3.5: Test omitted fields are preserved
 func TestMergeServerConfig_OmittedFieldsPreserved(t *testing.T) {
 	base := &ServerConfig{

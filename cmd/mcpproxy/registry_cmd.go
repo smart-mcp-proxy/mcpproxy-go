@@ -432,7 +432,7 @@ inputs, supply them with --env KEY=VALUE.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
 			registryID, serverID := args[0], args[1]
-			printCatalogDeprecationNotice("registry add", fmt.Sprintf("catalog add %s/%s", registryID, serverID))
+			printCatalogDeprecationNotice("registry add", "catalog add "+catalogRef(registryID, serverID))
 
 			env, err := parseRegistryEnv(registryAddEnv)
 			if err != nil {
@@ -513,6 +513,9 @@ func registryAddErrorOutput(err error) error {
 	case "duplicate_name":
 		return outputError(clioutput.NewStructuredError(clioutput.ErrCodeOperationFailed, addErr.Message).
 			WithGuidance("Choose a different name with --name, or remove the existing server"), clioutput.ErrCodeOperationFailed)
+	case "service_conflict":
+		return outputError(clioutput.NewStructuredError(clioutput.ErrCodeOperationFailed, addErr.Message).
+			WithGuidance("A service of that name already runs something else: rename or remove it on the Services page, then add again"), clioutput.ErrCodeOperationFailed)
 	case "registry_not_found", "server_not_found":
 		return outputError(clioutput.NewStructuredError(clioutput.ErrCodeServerNotFound, addErr.Message).
 			WithGuidance("Check the ids with 'mcpproxy registry list' and 'mcpproxy registry search'"), clioutput.ErrCodeServerNotFound)

@@ -525,6 +525,12 @@ See [Skills over MCP](/features/skills).
 
 See [Upstream requests to the client](/features/client-requests).
 
+### Services (`services`) {#services}
+
+Helper processes MCPProxy keeps running for the servers that need them, such as a SearXNG container or a `kubectl port-forward`. Each entry takes `name`, `command` or `image` (a container run with Docker, with `ports`, `volumes` and `health_cmd`), `args`, `env`, `working_dir`, `ready_url` (`http(s)://` or `tcp://`), `enabled`, `always_on` and `depends_on` (services that must run first). A server names the services it needs in its `depends_on`; an `always_on` service runs without one. Hot-reloaded.
+
+See [Services](/features/services).
+
 ### MCP Servers
 
 See [Upstream Servers](/configuration/upstream-servers) for detailed server configuration.

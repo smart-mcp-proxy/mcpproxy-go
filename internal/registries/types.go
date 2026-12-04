@@ -1,6 +1,9 @@
 package registries
 
-import "github.com/smart-mcp-proxy/mcpproxy-go/internal/experiments"
+import (
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/experiments"
+)
 
 // RegistryEntry represents a registry in the embedded registry list
 type RegistryEntry struct {
@@ -46,6 +49,15 @@ type ServerEntry struct {
 	// ${VAR} / $VAR placeholders (see DetectRequiredInputs). Empty for most
 	// servers in this spec — no rich per-registry schema yet (decision O1).
 	RequiredInputs []RequiredInput `json:"required_inputs,omitempty"`
+
+	// Env is fixed environment for the added server, such as the address of a
+	// service it uses. Services are the helper processes (config "services")
+	// the added server depends on; adding the entry adds them too. Only the
+	// built-in reference source sets them. Both are `json:"-"` because several
+	// sources decode registry JSON straight into ServerEntry: a service runs a
+	// command on the user's machine, so no network source may supply one.
+	Env      map[string]string      `json:"-"`
+	Services []config.ServiceConfig `json:"-"`
 
 	// Popularity carries a source-NATIVE popularity signal discovered while
 	// parsing this entry (Spec 110 FR-001) — currently only parseDocker's

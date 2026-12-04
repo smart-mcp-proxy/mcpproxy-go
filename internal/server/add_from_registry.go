@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/registries"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwords"
 )
 
@@ -76,6 +79,10 @@ func RegistryAddErrorCode(err error) string {
 	case errors.Is(err, ErrDuplicateName):
 		return "duplicate_name"
 	}
+	var conflict *runtime.ServiceConflictError
+	if errors.As(err, &conflict) {
+		return "service_conflict"
+	}
 	var missing *MissingRequiredInputError
 	if errors.As(err, &missing) {
 		return "missing_required_input"
@@ -128,6 +135,21 @@ func (s *Server) AddServerFromRegistry(ctx context.Context, req *AddFromRegistry
 	// a trust_mode admit auto servers unquarantined without touching this site.
 	if cfg := s.runtime.Config(); cfg != nil {
 		serverCfg.Quarantined = cfg.QuarantineDefaultForServer(serverCfg)
+	}
+
+	// A recipe's services go in first, so the server finds them when it
+	// connects. A taken name is refused before anything is written; a service
+	// left by a later failure does not run, since no server depends on it.
+	if len(entry.Services) > 0 {
+		if cfg := s.runtime.Config(); cfg != nil && slices.ContainsFunc(cfg.Servers, func(sc *config.ServerConfig) bool {
+			return sc != nil && sc.Name == serverCfg.Name
+		}) {
+			return nil, fmt.Errorf("%w: %s", ErrDuplicateName, serverCfg.Name)
+		}
+		actor, _ := runtime.RequestActor(ctx)
+		if err := s.runtime.ServicesService().Ensure(ctx, actor, entry.Services); err != nil {
+			return nil, err
+		}
 	}
 
 	// Persist via the shared add path (duplicate check + storage + runtime sync).
@@ -215,12 +237,16 @@ func buildServerConfigFromEntry(entry *registries.ServerEntry, req *AddFromRegis
 		cfg.Enabled = *req.Enabled
 	}
 
-	// Carry any supplied env (overrides + required-input values).
-	if len(req.Env) > 0 {
-		cfg.Env = make(map[string]string, len(req.Env))
-		for k, v := range req.Env {
-			cfg.Env[k] = v
+	// The entry's fixed env, then any supplied env (overrides + required-input values).
+	if len(entry.Env)+len(req.Env) > 0 {
+		cfg.Env = maps.Clone(entry.Env)
+		if cfg.Env == nil {
+			cfg.Env = make(map[string]string, len(req.Env))
 		}
+		maps.Copy(cfg.Env, req.Env)
+	}
+	for _, svc := range entry.Services {
+		cfg.DependsOn = append(cfg.DependsOn, svc.Name)
 	}
 
 	// Derive transport: prefer a stdio install command, else an http/remote URL.

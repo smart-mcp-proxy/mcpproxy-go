@@ -12,6 +12,12 @@ server by `(registryId, serverId)`; the daemon re-derives the runnable config
 from the registry entry and adds it **quarantined** so you can review it before
 it is exposed to agents.
 
+The `serverId` is the entry's id as search returns it. When no entry has that
+exact id, `<registryId>/<serverId>` is tried as well, so the built-in reference
+servers, whose ids already start with `reference/`, can be added with
+`mcpproxy catalog add reference/filesystem` or
+`POST /api/v1/registries/reference/servers/filesystem/add`.
+
 The same operation is available from the CLI, the REST API, and the MCP
 `upstream_servers` tool. All three surfaces call one server-side core operation
 (`AddServerFromRegistry`), so behaviour and error codes are identical everywhere
@@ -43,6 +49,37 @@ From the CLI see [Catalog Commands](../cli/catalog-commands.md); the
 `catalog search` and `catalog add`. The REST route is
 `GET /api/v1/catalog/search` ([REST API](../api/rest-api.md#catalog)) and the MCP
 tool is `search_servers`.
+
+## Recipes: servers that bring their services
+
+Some built-in entries are recipes: a server plus the [services](services.md)
+it needs. Adding `reference/searxng` adds a server named `searxng` that runs
+`npx -y mcp-searxng`, with `SEARXNG_URL` set and `depends_on: ["searxng"]`,
+and adds a `searxng` service that runs a private SearXNG instance in Docker on
+`127.0.0.1:8888`. The Web UI card, `catalog show`, and the `services` field
+of a REST catalog result or a `search_servers` item name each service before
+you add.
+
+- A service that already exists with the same command, args, env, working
+  directory and `ready_url` is reused, and its other settings (such as
+  `enabled`) are left as you set them.
+- A different service with the same name refuses the add with
+  `service_conflict` (HTTP 409) and writes nothing. Rename or remove that
+  service, then add again.
+- To use another port than 8888 (Jupyter's default too), change it in three
+  places after adding: the service's `-p` argument and `ready_url`, and the
+  server's `SEARXNG_URL`.
+- The server is quarantined as usual. Its services still start, because a
+  quarantined server counts as a dependent so its tools can be inspected.
+- With [Docker isolation](docker-isolation.md) on, the server runs in a
+  container where `127.0.0.1` is the container itself, so it can't reach the
+  service. Turn isolation off for that server with
+  `"isolation": {"mode": "none"}`.
+
+Only the built-in reference source has recipes. A service runs a command on
+your machine, so a catalog source fetched over the network can never supply
+one: the services and env of a recipe are not part of the registry JSON
+format.
 
 ## Security model
 
@@ -157,6 +194,8 @@ Failure carries the cross-surface error code:
 ```
 
 `missing_inputs` is present only for `code == "missing_required_input"`.
+A recipe whose service name is taken by a different service fails with
+`409` and `code: "service_conflict"`.
 
 ### Refresh a registry's cache
 

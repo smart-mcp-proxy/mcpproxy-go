@@ -267,6 +267,9 @@ type Config struct {
 	// (Spec 057). Absent/empty is fully supported — /mcp is unchanged and configs
 	// without this key serialize byte-identically (SC-004).
 	Profiles []ProfileConfig `json:"profiles,omitempty" mapstructure:"profiles"`
+	// Services are long-running helper processes mcpproxy keeps running for
+	// the servers that need them (see ServiceConfig). Absent means none.
+	Services []ServiceConfig `json:"services,omitempty" mapstructure:"services"`
 	// AnonymousProfile confines every caller whose request authenticates as
 	// credential kind "anonymous" (no credential, or an unrecognised
 	// non-agent token accepted by the require_mcp_auth:false back-compat
@@ -846,6 +849,12 @@ type ServerConfig struct {
 	// deny list (Authorization, Host, hop-by-hop, ...) is enforced at runtime
 	// regardless of what is configured here.
 	ForwardHeaders []string `json:"forward_headers,omitempty" mapstructure:"forward_headers"`
+
+	// DependsOn names the services (config "services") this server needs. It
+	// connects only once all of them are ready and disconnects when one stops.
+	// A name no service has keeps the server waiting. A change reconnects the
+	// server (ConnectionEquivalent), so the wait applies at once.
+	DependsOn []string `json:"depends_on,omitempty" mapstructure:"depends_on"`
 
 	// LauncherWaitTimeout caps how long mcpproxy will wait for a locally-launched
 	// HTTP/SSE upstream's URL to become reachable after Spawn(). Only consulted
@@ -1848,7 +1857,7 @@ func DefaultRegistries() []RegistryEntry {
 		{
 			ID:          "reference",
 			Name:        "Reference Servers",
-			Description: "Curated @modelcontextprotocol reference servers, shipped built-in for offline discovery",
+			Description: "Curated servers shipped built-in for offline discovery: the @modelcontextprotocol reference servers, and recipes that bring the services they need",
 			URL:         "https://github.com/modelcontextprotocol/servers",
 			ServersURL:  "builtin://reference",
 			Tags:        []string{"verified", "official", "reference"},
@@ -3231,6 +3240,8 @@ func (c *Config) validateDetailedCore() []ValidationError {
 	// Spec 107 FR-014/FR-019: audit_log validated (never mutated) on every
 	// door - boot, PATCH and /config/apply.
 	errors = append(errors, validateAuditLog(c)...)
+
+	errors = append(errors, c.ValidateServices()...)
 
 	// NOTE: profiles (Spec 108 FR-007) are deliberately NOT validated here —
 	// see ValidateDetailed's doc comment for why folding it into this

@@ -406,6 +406,18 @@ const CatalogResultCard = defineComponent({
               ]),
             ]),
             r.description ? h('p', { class: 'text-sm text-base-content/70 mt-1 line-clamp-2' }, r.description) : null,
+            // A recipe also adds and starts its services: say so before Add.
+            ...(r.services ?? []).map(svc =>
+              h(
+                'p',
+                {
+                  class: 'text-xs text-base-content/60 mt-1 truncate',
+                  title: [svc.command || svc.image, ...(svc.args ?? [])].join(' '),
+                  'data-test': `catalog-result-service-${svc.name}`,
+                },
+                `Also adds and runs the service ${svc.name} (${svc.command || svc.image})`
+              )
+            ),
             h('div', { class: 'card-actions justify-end mt-2' }, [
               h(
                 'button',

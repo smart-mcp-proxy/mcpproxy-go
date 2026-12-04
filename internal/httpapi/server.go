@@ -353,6 +353,7 @@ type Server struct {
 	// (to inject a revoke failure after a completed disconnect).
 	forgetClientCredential func(ctx context.Context, a internalRuntime.Actor, clientID string, disconnected bool) (*internalRuntime.ClientCredentialView, error)
 	profilesService        ProfilesAPI        // Profiles service (Spec 108-f FR-034)
+	servicesService        ServicesAPI        // Configured helper processes (config "services")
 	securityController     SecurityController // Security scanner operations (Spec 039)
 
 	// sensitiveMasker masks detected secrets out of payloads before they are
@@ -1124,6 +1125,8 @@ func (s *Server) setupRoutes() {
 		// Routing mode endpoint
 		r.Get("/routing", s.handleGetRouting)
 		s.registerClientRoutes(r)
+
+		s.registerServiceRoutes(r)
 
 		// Profiles (Profiles v2 T2) — list + default active get/set for UI surfaces
 		r.Get("/profiles", s.handleListProfiles)
@@ -2325,6 +2328,10 @@ type AddServerRequest struct {
 	// unchanged and an empty array ([]) clears it. Invalid, denied, duplicate
 	// and static-header-colliding names are rejected with 400.
 	ForwardHeaders []string `json:"forward_headers,omitempty"`
+	// DependsOn names the services this server waits for (config "services").
+	// On PATCH a nil slice (field omitted) leaves the stored list unchanged and
+	// [] clears it.
+	DependsOn []string `json:"depends_on,omitempty"`
 	// TrustMode is the per-server trust tier (spec 086): "auto", "scan", or
 	// "manual". Empty means "leave unchanged" on PATCH (and inherit the migrated
 	// default on create). A non-empty value is applied to ServerConfig.TrustMode
@@ -2718,6 +2725,7 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 		}
 		serverConfig.ForwardHeaders = append([]string(nil), req.ForwardHeaders...)
 	}
+	serverConfig.DependsOn = append([]string(nil), req.DependsOn...)
 	// Spec 086: carry the per-server trust_mode through on create. Empty means
 	// "not specified" — leave it for the loader's legacy-flag migration to
 	// populate; a present value wins.
@@ -3063,6 +3071,12 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 			}
 			updates.ForwardHeaders = existingSrv.ForwardHeaders
 		}
+	}
+	if req.DependsOn != nil {
+		updates.DependsOn = append([]string{}, req.DependsOn...)
+		hasUpdates = true
+	} else if existingSrv != nil {
+		updates.DependsOn = existingSrv.DependsOn
 	}
 	// Spec 086: trust_mode is a plain string — empty means "leave unchanged", so
 	// preserve the existing value when the request omits it (a bare PATCH of an
@@ -7251,7 +7265,7 @@ func registryAddErrorStatus(code string) int {
 		return http.StatusBadRequest
 	case "registries_locked":
 		return http.StatusForbidden
-	case "registry_shadows_builtin", "duplicate_registry":
+	case "registry_shadows_builtin", "duplicate_registry", "service_conflict":
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError
