@@ -1806,7 +1806,7 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 	var tools []mcpserver.ServerTool
 	{
 		upstreamServersTool := mcp.NewTool("upstream_servers",
-			mcp.WithDescription("Manage upstream MCP servers - add, remove, update, and list servers. Includes Docker isolation configuration and connection status monitoring. SECURITY: Newly added servers are automatically quarantined to prevent Tool Poisoning Attacks (TPAs). Use 'quarantine_security' tool to review and manage quarantined servers. NOTE: Unquarantining servers is only available through manual config editing or system tray UI for security.\n\nDocker Isolation: Use 'isolation_json' parameter to configure per-server Docker images, CPU/memory limits, and network isolation. Example: {\"enabled\": true, \"image\": \"node:20\", \"network_mode\": \"bridge\"}.\n\nSMART PATCHING (update/patch): Uses deep merge - only specify fields you want to change. Omitted fields are PRESERVED, not removed. Examples:\n- Enable server: {\"operation\": \"patch\", \"name\": \"my-server\", \"enabled\": true} - only enabled changes\n- Enable isolation: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"enabled\\\": true}\"} - enables isolation with defaults\n- Update image: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"image\\\": \\\"python:3.12\\\"}\"} - other isolation fields preserved\n- Add env var: env_json merges with existing vars\n- Replace args: args_json replaces entirely (arrays not merged)\n- Remove field: use 'null' (e.g., isolation_json: \"null\" removes isolation)\n\nREDACTION (update/patch): the returned 'changes' diff keeps every field PATH exact, but MASKS values under secret-bearing keys (env vars, headers, oauth secrets, credential-shaped argv tokens) in both this response and the activity log. Non-secret values round-trip unchanged; do not read a masked value back as what was stored."),
+			mcp.WithDescription("Manage upstream MCP servers - add, remove, update, and list servers. Includes Docker isolation configuration and connection status monitoring. SECURITY: Newly added servers are automatically quarantined to prevent Tool Poisoning Attacks (TPAs). Use 'quarantine_security' tool to review and manage quarantined servers. NOTE: Unquarantining servers is only available through manual config editing or system tray UI for security.\n\nDocker Isolation: Use 'isolation_json' parameter to configure per-server Docker images, CPU/memory limits, and network isolation. Example: {\"enabled\": true, \"image\": \"node:20\", \"network_mode\": \"bridge\"}.\n\nSMART PATCHING (update/patch): Uses deep merge - only specify fields you want to change. Omitted fields are PRESERVED, not removed. Examples:\n- Enable server: {\"operation\": \"patch\", \"name\": \"my-server\", \"enabled\": true} - only enabled changes\n- Enable isolation: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"enabled\\\": true}\"} - enables isolation with defaults\n- Update image: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"image\\\": \\\"python:3.12\\\"}\"} - other isolation fields preserved\n- Add env var: env_json merges with existing vars\n- Replace args: args_json replaces entirely (arrays not merged)\n- Remove field: use 'null' (e.g., isolation_json: \"null\" removes isolation)\n\nREDACTION (update/patch): the returned 'changes' diff keeps every field PATH exact, but MASKS values under secret-bearing keys (env vars, headers, oauth secrets, credential-shaped argv tokens) in both this response and the activity log. Non-secret values round-trip unchanged; do not read a masked value back as what was stored.\n\nOAUTH (update/patch): oauth_json is the exception to deep merge. It REPLACES the whole OAuth block, so send it whole (read it from 'list'; a masked value copied from there keeps the stored secret)."),
 			mcp.WithTitleAnnotation("Upstream Servers"),
 			mcp.WithDestructiveHintAnnotation(true),
 			mcp.WithReadOnlyHintAnnotation(false),
@@ -1854,7 +1854,7 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 				mcp.Description("Docker isolation config as JSON object. MERGES with existing settings - only provided fields change. Use 'null' to remove isolation entirely. Example: '{\"image\": \"python:3.12\"}' updates only the image."),
 			),
 			mcp.WithString("oauth_json",
-				mcp.Description("OAuth config as JSON object. MERGES with existing settings. Use 'null' to remove OAuth entirely. Fields: client_id, client_secret, scopes (array - replaces)."),
+				mcp.Description("OAuth config as JSON object. For update/patch it REPLACES the whole stored OAuth block, unlike the other *_json parameters: any field you leave out is cleared. To change one field, read the block from 'list' and send it back whole with that field changed. A masked value copied from 'list' (such as client_secret) keeps the stored value; any other mask is refused. Use 'null' to remove OAuth entirely. Changing client_id, client_secret, scopes, redirect_uri, callback_base_url, extra_params, pkce_enabled, an endpoint or auth_server_metadata_url signs the server out (its stored tokens and registered client are cleared), and so does adding or removing the block; refresh_replay_enabled and skip_issuer_validation do not. Fields: client_id, client_secret, scopes, redirect_uri, callback_base_url, extra_params, pkce_enabled, authorization_endpoint, token_endpoint, registration_endpoint, auth_server_metadata_url, refresh_replay_enabled, skip_issuer_validation."),
 			),
 			mcp.WithBoolean("enabled",
 				mcp.Description("Whether server should be enabled (default: true)"),
@@ -5442,6 +5442,11 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 		if server.ToolArgumentErrorMode != "" {
 			serverMap["tool_argument_error_mode"] = server.ToolArgumentErrorMode
 		}
+		// update/patch replace the oauth block, so an agent reads it here
+		// (masked; an unedited mask sent back keeps the stored value).
+		if server.OAuth != nil {
+			serverMap["oauth"] = viewField(view, "oauth", map[string]interface{}{})
+		}
 
 		// Add connection status information and calculate health
 		var connState string
@@ -6800,13 +6805,6 @@ func (p *MCPProxyServer) mergeUpstreamPatch(name string, request mcp.CallToolReq
 				return &mcpUserError{msg: err.Error()}
 			}
 		}
-		// The replay opt-in is validated on the merged block: a partial patch
-		// may inherit its token_endpoint from the stored config.
-		if patch.OAuth != nil {
-			if err := m.OAuth.ValidateRefreshReplay(); err != nil {
-				return &mcpUserError{msg: err.Error()}
-			}
-		}
 		m.Name = cur.Name
 		*cur = *m
 		merged = config.CopyServerConfig(m)
@@ -7178,27 +7176,29 @@ func (p *MCPProxyServer) buildPatchConfigFromRequest(request mcp.CallToolRequest
 		patch.DependsOn = names
 	}
 
-	// Handle oauth JSON string - deep merge for nested config
+	// oauth_json REPLACES the stored block, as REST PATCH does (MergeServerConfig
+	// copies it whole); 'null' removes it.
 	if oauthJSON := request.GetString("oauth_json", ""); oauthJSON != "" {
-		// Check for explicit null removal
-		if oauthJSON == "null" {
+		// Check for explicit null removal. Decoding a padded null into the
+		// struct would succeed and REPLACE the block with an empty one.
+		if strings.TrimSpace(oauthJSON) == "null" {
 			opts = opts.WithRemoveMarker("oauth")
 		} else {
-			var oauth config.OAuthConfig
-			if err := json.Unmarshal([]byte(oauthJSON), &oauth); err != nil {
-				return nil, opts, fmt.Errorf("invalid oauth_json format: %v", err)
-			}
-			// #1148 round 2 (finding 6): list_quarantined renders the WHOLE
-			// config, so client_secret is masked on the read surface — and
-			// oauth_json REPLACES the block, so an unedited echo would persist
-			// the mask over the real secret. Revert it, bound to the field.
-			if err := unmaskLiveOAuth(&oauth, existingServer.OAuth); err != nil {
-				return nil, opts, err
-			}
-			if err := oauth.Validate(); err != nil {
+			if err := oauth.CheckOAuthWriteKeys(json.RawMessage(oauthJSON)); err != nil {
 				return nil, opts, fmt.Errorf("invalid oauth_json: %w", err)
 			}
-			patch.OAuth = &oauth
+			var o config.OAuthConfig
+			if err := json.Unmarshal([]byte(oauthJSON), &o); err != nil {
+				return nil, opts, fmt.Errorf("invalid oauth_json format: %v", err)
+			}
+			// #1148 round 2 (finding 6): the read surfaces mask client_secret,
+			// and an unedited echo would persist the mask over the real
+			// secret. The shared REST resolve reverts it, bound to the field,
+			// then validates the block as on create.
+			if err := oauth.ResolveOAuthWrite(&o, existingServer.OAuth); err != nil {
+				return nil, opts, fmt.Errorf("invalid oauth_json: %w", err)
+			}
+			patch.OAuth = &o
 		}
 	}
 
