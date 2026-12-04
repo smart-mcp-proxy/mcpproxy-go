@@ -77,8 +77,9 @@ func TestCatalogOutput_EscapingDoesNotTruncate(t *testing.T) {
 func TestCatalogTableHintIsCopyPasteable(t *testing.T) {
 	formatter := &clioutput.TableFormatter{}
 	cases := map[string]registries.CatalogResult{
-		"mcpproxy catalog add reference/filesystem\n": {Source: "reference", ID: "reference/filesystem"},
+		"mcpproxy catalog add reference/filesystem\n":   {Source: "reference", ID: "reference/filesystem"},
 		"mcpproxy catalog add official/io.github.x/y\n": {Source: "official", ID: "io.github.x/y"},
+		"mcpproxy catalog add acme/acme/foo\n":          {Source: "acme", ID: "acme/foo"},
 	}
 	for want, r := range cases {
 		out := captureOutput(func() { printCatalogTable(formatter, []registries.CatalogResult{r}) })

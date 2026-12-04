@@ -45,13 +45,13 @@ func TestDetectRequiredInputs_None(t *testing.T) {
 func TestFindServerByIDIn(t *testing.T) {
 	servers := []ServerEntry{{ID: "a"}, {ID: "b"}, {ID: "c"}}
 
-	got, err := findServerByIDIn(servers, "", "b")
+	got, err := findServerByIDIn(servers, "b")
 	require.NoError(t, err)
 	assert.Equal(t, "b", got.ID)
 
-	_, err = findServerByIDIn(servers, "", "missing")
+	_, err = findServerByIDIn(servers, "missing")
 	assert.ErrorIs(t, err, ErrServerNotFound)
 
-	_, err = findServerByIDIn(nil, "", "a")
+	_, err = findServerByIDIn(nil, "a")
 	assert.ErrorIs(t, err, ErrServerNotFound)
 }

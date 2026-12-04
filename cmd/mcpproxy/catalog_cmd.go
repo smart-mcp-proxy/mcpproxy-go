@@ -255,11 +255,12 @@ func parseCatalogRef(ref string) (source, id string, err error) {
 	return parts[0], parts[1], nil
 }
 
-// catalogRef is the shortest '<source>/<id>' ref that resolves to the entry:
-// the built-in reference entries' ids already start with "reference/", so
-// their id alone is the ref (FindServerByID also accepts the doubled form).
+// catalogRef is the '<source>/<id>' ref to print for an entry. The built-in
+// reference entries' ids already start with "reference/", so their id alone is
+// the ref (FindServerByID also accepts the doubled form). Other sources keep
+// both parts: there an exact id "<id>" would win over "<source>/<id>".
 func catalogRef(source, id string) string {
-	if strings.HasPrefix(id, source+"/") {
+	if source == "reference" && strings.HasPrefix(id, "reference/") {
 		return id
 	}
 	return source + "/" + id

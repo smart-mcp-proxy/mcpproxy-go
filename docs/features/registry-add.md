@@ -12,6 +12,11 @@ server by `(registryId, serverId)`; the daemon re-derives the runnable config
 from the registry entry and adds it **quarantined** so you can review it before
 it is exposed to agents.
 
+The `serverId` is the entry's id as search returns it. When no entry has that
+exact id, `<registryId>/<serverId>` is tried as well, so the built-in reference
+servers, whose ids already start with `reference/`, can be named as
+`reference` + `filesystem`.
+
 The same operation is available from the CLI, the REST API, and the MCP
 `upstream_servers` tool. All three surfaces call one server-side core operation
 (`AddServerFromRegistry`), so behaviour and error codes are identical everywhere
