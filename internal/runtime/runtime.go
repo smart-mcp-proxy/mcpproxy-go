@@ -664,8 +664,11 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	actorPool := supervisor.NewActorPoolSimple(upstreamManager, logger)
 	supervisorInstance := supervisor.New(configSvc, actorPool, logger)
 	// GH #1722: a quarantined server's inspection exemption must not expire
-	// underneath an OAuth login the operator is completing for it.
-	supervisorInstance.SetInspectionExemptionHold(oauth.IsManualFlowActive)
+	// underneath a login the operator is completing for it: OAuth, or a sign-in
+	// page the server asked for (expiry would disconnect it and drop the page).
+	supervisorInstance.SetInspectionExemptionHold(func(name string) bool {
+		return oauth.IsManualFlowActive(name) || managed.URLSignInInProgress(name)
+	})
 
 	// Initialize OAuth refresh manager for proactive token refresh
 	// Uses storageManager as the token store and global coordinator for flow coordination

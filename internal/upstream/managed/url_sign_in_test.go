@@ -342,9 +342,12 @@ func TestURLSignIn_RecheckThroughRealListTools(t *testing.T) {
 	_, ok, err := mc.StartURLSignIn(url)
 	require.NoError(t, err)
 	require.True(t, ok)
+	require.Eventually(t, func() bool { return URLSignInInProgress(mc.GetConfig().Name) }, 2*time.Second, 10*time.Millisecond,
+		"a started sign-in holds a quarantined server's inspection exemption")
 	time.AfterFunc(400*time.Millisecond, func() { signedIn.Store(true) })
 
 	require.Eventually(t, func() bool { return !pending(mc) && !mc.signInRecheck.Load() && tools.Load() == 1 }, 5*time.Second, 20*time.Millisecond)
+	assert.False(t, URLSignInInProgress(mc.GetConfig().Name), "and lets it go once the tools come through")
 	refusedUntil := lists.Load()
 	assert.GreaterOrEqual(t, refusedUntil, int32(4), "refused several times before the sign-in, then let through")
 	time.Sleep(200 * time.Millisecond)

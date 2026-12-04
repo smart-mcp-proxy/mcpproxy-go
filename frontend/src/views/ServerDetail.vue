@@ -2197,7 +2197,9 @@ const logTail = ref(100)
 const isHttpProtocol = computed(() => {
   return server.value?.protocol === 'http' || server.value?.protocol === 'streamable-http'
 })
-const canSignIn = computed(() => !!server.value && canStartOAuthLogin(server.value))
+// A server's own sign-in page (stdio included) is offered too; the menu item
+// then takes you to the panel that shows its URL.
+const canSignIn = computed(() => !!server.value && (canStartOAuthLogin(server.value) || !!server.value.health?.sign_in_url))
 
 // Suggested action from unified health status
 const healthAction = computed(() => {
