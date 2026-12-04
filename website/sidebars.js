@@ -102,6 +102,7 @@ const sidebars = {
       items: [
         'features/routing-modes',
         'features/single-server-endpoints',
+        'features/server-rename',
         'features/client-requests',
         'features/schema-deferred-direct-mode',
         'features/search-discovery',

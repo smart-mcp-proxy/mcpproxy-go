@@ -1761,6 +1761,9 @@ export interface ProfileConfig {
 
 export type ProfileMoved = { clients: string[]; tokens: string[] }
 export interface ProfileRenameResult { profile: ProfileView; moved: ProfileMoved }
+// ServerRenameResult is the data of POST /api/v1/servers/{id}/rename: per store,
+// what moved to the new name and what was purged with the old one.
+export interface ServerRenameResult { from: string; to: string; moved: Record<string, number>; purged: Record<string, number>; profiles: string[] }
 export interface ProfileDeleteResult { deleted: string; moved: ProfileMoved; anonymous_profile_moved_to?: string }
 
 /** One retrieve_tools hit as POST /profiles/try returns it (consumers read the nested `tool`). */
