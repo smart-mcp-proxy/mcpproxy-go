@@ -171,8 +171,10 @@ page disagree):
   a seeded HTTP server's `oauth` block is shown with the client secret masked,
   an edit is saved through PATCH, the stored secret survives the round trip, the
   secret field is a password input with a Show toggle, a foreign mask is
-  refused, an emptied form keeps an empty block, and Remove deletes the block
-  only after its confirm dialog. Needs no fixture upstream.
+  refused, an emptied form keeps an empty block, Remove deletes the block only
+  after its confirm dialog, and "Convert to secret" sends the literal client
+  secret to `config-to-secret` (answered by the test: the sweep has no keyring).
+  Needs no fixture upstream.
 - `client-oauth-consent.spec.ts` (spec 132): the browser-login consent page.
   The sweep core runs with `MCPPROXY_MCP_OAUTH_ENABLED=true`; a scripted public
   client registers and authorizes, then the page is approved on the per-client
