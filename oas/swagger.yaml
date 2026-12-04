@@ -4606,7 +4606,7 @@ components:
     data:
       properties:
         data:
-          $ref: '#/components/schemas/contracts.InfoResponse'
+          $ref: '#/components/schemas/httpapi.ServerRenameData'
       type: object
     httpapi.AccessExplanationData:
       properties:
@@ -5678,6 +5678,11 @@ components:
         new_name:
           type: string
       type: object
+    httpapi.RenameServerRequest:
+      properties:
+        new_name:
+          type: string
+      type: object
     httpapi.RevokeCredentialResponse:
       properties:
         changed:
@@ -5707,6 +5712,33 @@ components:
     httpapi.RotationState:
       properties:
         state:
+          type: string
+      type: object
+    httpapi.ServerRenameData:
+      properties:
+        from:
+          type: string
+        moved:
+          additionalProperties:
+            type: integer
+          description: |-
+            Moved counts, per store, the records that moved to the new name; Purged
+            what the purge of the old name deleted (history that is keyed by the
+            name and not moved).
+          type: object
+        profiles:
+          description: |-
+            Profiles lists the profiles whose server list or tool rules were
+            rewritten.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        purged:
+          additionalProperties:
+            type: integer
+          type: object
+        to:
           type: string
       type: object
     httpapi.SetActiveProfileRequest:
@@ -11686,6 +11718,87 @@ paths:
       - ApiKeyAuth: []
       - ApiKeyQuery: []
       summary: Refresh a server's tools
+      tags:
+      - servers
+  /api/v1/servers/{id}/rename:
+    post:
+      description: 'Renames a server in one config commit. Its tool, prompt and skill
+        approvals, quarantine state, OAuth tokens and DCR client, scan evidence and
+        integrity baseline move to the new name in the same storage transaction, and
+        every reference follows: profile server lists and allow/deny/classify rules,
+        server-edition access grants and the scope of ownerless agent tokens. Tool-call
+        history is purged as for a removal; activity rows keep the name they were
+        recorded under, and a config_change server_renamed row links the two. A running
+        server reconnects under the new name; agents see its tools as <new>:<tool>.
+        409 when the new name is taken or already referenced, a wildcard rule matches
+        the two names differently, or a security scan of the server is still running.'
+      parameters:
+      - description: Server name
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.RenameServerRequest'
+        description: new_name
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Renamed; moved and purged count the records per store
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: new_name missing or invalid
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Forbidden (agent tokens cannot mutate servers)
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Server not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: The new name is taken or already referenced, or a scan of the
+            server is running
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Internal server error
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Rename an upstream server
       tags:
       - servers
   /api/v1/servers/{id}/restart:
