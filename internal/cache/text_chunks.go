@@ -24,7 +24,10 @@ const TextChunkSize = 1000
 // rune start at all, the cut falls at the window end so the scan always makes
 // progress. Empty input yields an empty (non-nil) slice.
 func TextChunks(s string) []string {
-	chunks := make([]string, 0, (len(s)+TextChunkSize-1)/TextChunkSize)
+	// A capacity hint only: a division cannot overflow, and append grows the
+	// slice for any further chunks (a remainder, or chunks cut short to keep
+	// a UTF-8 sequence whole).
+	chunks := make([]string, 0, len(s)/TextChunkSize)
 	for len(s) > 0 {
 		if len(s) <= TextChunkSize {
 			chunks = append(chunks, s)
