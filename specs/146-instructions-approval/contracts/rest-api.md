@@ -12,6 +12,8 @@ Agent tokens get 403 before any runtime call on every door below.
   "status": "changed",
   "blocked": false,
   "approved": { "text": "…", "hash": "in1-…", "approved_at": "…", "approved_by": "baseline" },
+  "previous_approved": { "text": "…", "hash": "in1-…", "approved_at": "…", "approved_by": "scan" },
+  "approved_history": [ { "hash": "in1-…", "text": "…", "approved_at": "…", "approved_by": "scan" } ],
   "current":  { "text": "…", "hash": "in1-…", "bytes": 412 },
   "unusable_reason": null,
   "operator_review_required": false,
@@ -20,7 +22,7 @@ Agent tokens get 403 before any runtime call on every door below.
   "served": true
 }
 ```
-`served` says whether agents receive the approved copy now. 404 when the server does not exist; `status: "none"` when it never sent instructions.
+`served` says whether agents receive the approved copy now. 404 when the server does not exist; `status: "none"` only before the server's first handshake; a handshake without instructions creates an `absent` record. `previous_approved` is the copy the last approval replaced (the before-state of an automatic approval) and `approved_history` lists up to 10 recent approved copies with their hashes, approver and time.
 
 ## POST /api/v1/servers/{id}/instructions/approve
 
@@ -41,7 +43,7 @@ New optional field `expected_instructions_hash`. Semantics: spec FR-009. Respons
 
 ## Server payloads
 
-`GET /api/v1/servers` and `/servers/{id}` gain `instructions_status` (`none|pending|approved|changed|unusable|absent|blocked|off`) for administrators only.
+`GET /api/v1/servers` and `/servers/{id}` gain `instructions_status` (`none|checking|pending|approved|changed|unusable|absent|blocked|off`) for administrators only.
 
 ## SSE
 

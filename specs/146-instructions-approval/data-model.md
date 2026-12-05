@@ -7,7 +7,8 @@ Key: exact server name (server names cannot contain `:`; no prefix scan is used)
 ```go
 type InstructionsRecord struct {
     ServerName        string             `json:"server_name"`
-    Status            string             `json:"status"`             // pending|approved|changed|unusable|absent
+    Status            string             `json:"status"`             // checking|pending|approved|changed|unusable|absent
+    StatusBeforeCheck string             `json:"status_before_check,omitempty"` // status a `checking` record had; phase 2 compares with it
     Blocked           bool               `json:"blocked,omitempty"`
     OperatorReviewRequired bool          `json:"operator_review_required,omitempty"` // set while the server is quarantined; cleared only by a hash-bound operator approval
     HadText           bool               `json:"had_text"`          // some capture was non-empty (baseline eligibility)
@@ -22,6 +23,7 @@ type InstructionsRecord struct {
     ApprovedBy        string             `json:"approved_by,omitempty"` // baseline|scan|auto|<actor>
     PreviousApproved  *string            `json:"previous_approved,omitempty"`      // approved copy before the last approval (diff of an automatic approval)
     PreviousApprovedHash string          `json:"previous_approved_hash,omitempty"`
+    ApprovedHistory   []ApprovedCopy     `json:"approved_history,omitempty"` // last 10 approved copies {text, hash, approved_at, approved_by}
     HashSchemaVersion int                `json:"hash_schema_version"` // 1
     Incarnation       int64              `json:"incarnation"`
     Scan              *InstructionsScan  `json:"scan,omitempty"`         // evidence for Current
@@ -33,6 +35,7 @@ type InstructionsRecord struct {
 
 type InstructionsScan struct {
     Hash         string    `json:"hash"`          // the text it scanned
+    HoldReason   string    `json:"hold_reason,omitempty"` // e.g. scan_inputs_moving
     BundleDigest string    `json:"bundle_digest"` // returned by the scanner for the snapshot it used
     OwnToolsDigest string  `json:"own_tools_digest"`
     PeersDigest  string    `json:"peers_digest"`
@@ -61,7 +64,10 @@ type InstructionsScan struct {
 pending(operator_review_required) --any automatic rule--> stays pending (auto mode included)
 (no text yet) --first text, trusted, clean+complete--> approved(baseline)
 (no text yet) --first text, otherwise----------> pending
-any capture, phase 1 (scan unknown) never approves in any mode except restore; in scan mode phase 1 of a change writes no row and no attention
+any capture, phase 1 (scan unknown) never approves in any mode except restore; a scan-dependent text becomes `checking` (no row, no attention)
+checking --phase 2, inputs unchanged--> decided by rules 6-8 (row compared with status_before_check)
+checking --phase 2, inputs moved ×3---> changed (hold_reason scan_inputs_moving)
+approved --different text, auto, phase 2-> approved(auto); served only if served_check clean+complete
 pending (no operator flag) --scan mode clean+complete--> approved(scan)
 pending|changed --operator approve(hash)-------> approved(<actor>)
 approved --different text, manual---------------> changed
@@ -80,8 +86,8 @@ blocked flag: orthogonal; while set nothing is served
 |---|---|
 | server disabled / quarantined / `upstream_instructions: off` | nothing |
 | `Blocked` | nothing |
-| status `pending` or `absent` | nothing |
-| status `approved`, `changed`, `unusable` with an approved copy | approved copy, unless `served_check` of an automatic approval is not clean+complete |
+| status `pending`, `absent`, or `checking` without an approved copy | nothing |
+| status `approved`, `changed`, `unusable`, `checking` with an approved copy | approved copy, unless `served_check` of an automatic approval is not clean+complete |
 
 ## Activity row `instructions_change` (administrator-only)
 
