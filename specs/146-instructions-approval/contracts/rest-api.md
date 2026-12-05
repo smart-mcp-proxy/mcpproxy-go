@@ -22,14 +22,14 @@ Agent tokens get 403 before any runtime call on every door below.
   "served": true
 }
 ```
-`served` says whether agents receive the approved copy now. 404 when the server does not exist; `status: "none"` only before the server's first handshake; a handshake without instructions creates an `absent` record. `previous_approved` is the copy the last approval replaced (the before-state of an automatic approval) and `approved_history` lists up to 10 recent approved copies with their hashes, approver and time.
+`served` says whether agents receive the approved copy now. 404 when the server does not exist; `status: "off"` whenever `upstream_instructions` is `off` (with the dormant record, if any); otherwise `status: "none"` only before the server's first handshake with capture enabled; a handshake without instructions creates an `absent` record. `previous_approved` is the copy the last approval replaced (the before-state of an automatic approval) and `approved_history` lists up to 11 recent approved copies with their hashes, approver and time.
 
 ## POST /api/v1/servers/{id}/instructions/approve
 
 Body: `{"expected_hash": "in1-…", "expected_incarnation": 7}` (`expected_hash` required).
 Checked in this order:
 1. 409 `{"error_code": "server_replaced"}` on incarnation mismatch
-2. 422 `{"error_code": "instructions_unusable"}` for `unusable` / `absent` / `none`
+2. 422 `{"error_code": "instructions_unusable"}` for `unusable` / `absent` / `none` / `off` (`checking` is approvable: a hash-bound operator decision does not wait for the scan)
 3. 409 `{"error_code": "review_out_of_date", "stale": {"instructions": "changed"}}` when `expected_hash` ≠ current hash (the newest handshake text, FR-012)
 4. 200 `{"success": true, "status": "approved"}`
 

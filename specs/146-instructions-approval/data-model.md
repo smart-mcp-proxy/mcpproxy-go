@@ -8,7 +8,8 @@ Key: exact server name (server names cannot contain `:`; no prefix scan is used)
 type InstructionsRecord struct {
     ServerName        string             `json:"server_name"`
     Status            string             `json:"status"`             // checking|pending|approved|changed|unusable|absent
-    StatusBeforeCheck string             `json:"status_before_check,omitempty"` // status a `checking` record had; phase 2 compares with it
+    StatusBeforeCheck string             `json:"status_before_check,omitempty"` // status a `checking` record had
+    HashBeforeCheck   string             `json:"hash_before_check,omitempty"`   // its current hash; phase 2 row novelty compares (status, hash)
     Blocked           bool               `json:"blocked,omitempty"`
     OperatorReviewRequired bool          `json:"operator_review_required,omitempty"` // set while the server is quarantined; cleared only by a hash-bound operator approval
     HadText           bool               `json:"had_text"`          // some capture was non-empty (baseline eligibility)
@@ -23,7 +24,7 @@ type InstructionsRecord struct {
     ApprovedBy        string             `json:"approved_by,omitempty"` // baseline|scan|auto|<actor>
     PreviousApproved  *string            `json:"previous_approved,omitempty"`      // approved copy before the last approval (diff of an automatic approval)
     PreviousApprovedHash string          `json:"previous_approved_hash,omitempty"`
-    ApprovedHistory   []ApprovedCopy     `json:"approved_history,omitempty"` // last 10 approved copies {text, hash, approved_at, approved_by}
+    ApprovedHistory   []ApprovedCopy     `json:"approved_history,omitempty"` // last 11 approved copies {text, hash, approved_at, approved_by}
     HashSchemaVersion int                `json:"hash_schema_version"` // 1
     Incarnation       int64              `json:"incarnation"`
     Scan              *InstructionsScan  `json:"scan,omitempty"`         // evidence for Current
@@ -66,7 +67,8 @@ pending(operator_review_required) --any automatic rule--> stays pending (auto mo
 (no text yet) --first text, otherwise----------> pending
 any capture, phase 1 (scan unknown) never approves in any mode except restore; a scan-dependent text becomes `checking` (no row, no attention)
 checking --phase 2, inputs unchanged--> decided by rules 6-8 (row compared with status_before_check)
-checking --phase 2, inputs moved ×3---> changed (hold_reason scan_inputs_moving)
+checking --operator approve(hash)------> approved(<actor>); phase 2 then writes evidence only
+checking --phase 2, inputs moved ×3---> rules run with scan incomplete (hold_reason scan_inputs_moving)
 approved --different text, auto, phase 2-> approved(auto); served only if served_check clean+complete
 pending (no operator flag) --scan mode clean+complete--> approved(scan)
 pending|changed --operator approve(hash)-------> approved(<actor>)
