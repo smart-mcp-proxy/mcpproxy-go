@@ -5316,6 +5316,30 @@ func (s *Server) ApproveSkillsReviewedAt(ctx context.Context, serverName string,
 	return s.runtime.ApproveSkillsReviewedAt(ctx, serverName, skillPaths, expected, approvedBy, expectedIncarnation)
 }
 
+// InstructionsView returns a server's upstream instructions review data
+// (Spec 146).
+func (s *Server) InstructionsView(serverName string) (runtime.InstructionsView, error) {
+	return s.runtime.InstructionsView(serverName)
+}
+
+// InstructionsStatusOf is the instructions_status of a server for
+// administrator server payloads (Spec 146 FR-013).
+func (s *Server) InstructionsStatusOf(serverName string) string {
+	return s.runtime.InstructionsStatusOf(serverName)
+}
+
+// ApproveInstructionsReviewedAt approves a server's instructions bound to the
+// reviewed hash (Spec 146 FR-010).
+func (s *Server) ApproveInstructionsReviewedAt(ctx context.Context, serverName, expectedHash, approvedBy string, expectedIncarnation int64) (bool, error) {
+	return s.runtime.ApproveInstructionsReviewedAt(ctx, serverName, expectedHash, approvedBy, expectedIncarnation)
+}
+
+// SetInstructionsBlockedAt sets or clears the blocked mark on a server's
+// instructions (Spec 146 FR-010).
+func (s *Server) SetInstructionsBlockedAt(ctx context.Context, serverName string, blocked bool, by string, expectedIncarnation int64) (bool, error) {
+	return s.runtime.SetInstructionsBlockedAt(ctx, serverName, blocked, by, expectedIncarnation)
+}
+
 // SetSkillsBlockedAt sets or clears the blocked mark on skills (Spec 125 PR-2).
 func (s *Server) SetSkillsBlockedAt(ctx context.Context, serverName string, skillPaths []string, blocked bool, by string, expectedIncarnation int64) (int, error) {
 	return s.runtime.SetSkillsBlockedAt(ctx, serverName, skillPaths, blocked, by, expectedIncarnation)
@@ -5620,6 +5644,28 @@ var _ scanner.ToolBlockRecorder = (*serverUnquarantinerAdapter)(nil)
 var _ scanner.ToolApprovalLocker = (*serverUnquarantinerAdapter)(nil)
 var _ scanner.ServerApprovalCommitter = (*serverUnquarantinerAdapter)(nil)
 var _ scanner.ReviewedServerApprover = (*serverUnquarantinerAdapter)(nil)
+var _ scanner.InstructionsApprovalBinder = (*serverUnquarantinerAdapter)(nil)
+
+// The REST instructions doors find this capability by assertion (Spec 146).
+var _ httpapi.InstructionsController = (*Server)(nil)
+
+// CheckServerApprovalInstructions is the Spec 146 pre-check of a server
+// approval bound to expected_instructions_hash.
+func (a *serverUnquarantinerAdapter) CheckServerApprovalInstructions(serverName, expectedHash string) error {
+	if a.server == nil || a.server.runtime == nil {
+		return fmt.Errorf("instructions-bound approval unavailable: runtime not initialized")
+	}
+	return a.server.runtime.CheckServerApprovalInstructions(serverName, expectedHash)
+}
+
+// ApproveServerApprovalInstructionsHeld approves the reviewed instructions
+// inside the server approval's critical section (Spec 146 FR-009).
+func (a *serverUnquarantinerAdapter) ApproveServerApprovalInstructionsHeld(serverName, expectedHash, by string) error {
+	if a.server == nil || a.server.runtime == nil {
+		return fmt.Errorf("instructions-bound approval unavailable: runtime not initialized")
+	}
+	return a.server.runtime.ApproveServerApprovalInstructionsHeld(serverName, expectedHash, by)
+}
 
 // scanSummaryEnricherAdapter bridges scanner.Service.GetScanSummary (which
 // returns the scanner-internal *scanner.ScanSummary type) to

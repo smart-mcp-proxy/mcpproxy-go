@@ -242,6 +242,32 @@ type reviewedServerApprovalFinisher interface {
 	FinishServerApprovalCtx(ctx context.Context, serverName string) error
 }
 
+// InstructionsApprovalBinder binds a server approval to the upstream
+// instructions the operator reviewed (Spec 146 FR-009): the pre-check runs
+// before the commit (nothing written on an ordinary mismatch); the held
+// approval runs inside the commit's critical section and re-checks.
+type InstructionsApprovalBinder interface {
+	CheckServerApprovalInstructions(serverName, expectedHash string) error
+	ApproveServerApprovalInstructionsHeld(serverName, expectedHash, by string) error
+}
+
+type expectedInstructionsKey struct{}
+
+// WithExpectedInstructionsHash returns ctx carrying the instructions hash a
+// server approval is bound to (expected_instructions_hash).
+func WithExpectedInstructionsHash(ctx context.Context, hash string) context.Context {
+	return context.WithValue(ctx, expectedInstructionsKey{}, hash)
+}
+
+// ExpectedInstructionsHash returns the hash WithExpectedInstructionsHash set.
+func ExpectedInstructionsHash(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	h, ok := ctx.Value(expectedInstructionsKey{}).(string)
+	return h, ok
+}
+
 // IncarnationServerApprovalCommitter extends ServerApprovalCommitter with the
 // Spec 116 incarnation binding: CommitServerApprovalAt runs the same locked
 // section but first checks (under the approval lock) that the stored row
@@ -2471,6 +2497,28 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 	save := func() error { return s.storage.SaveIntegrityBaseline(baseline) }
 	if len(blocks) > 0 {
 		save = func() error { return s.storage.SaveIntegrityBaselineWithBlocks(baseline, blocks) }
+	}
+	// Spec 146 FR-009: an approval that carries expected_instructions_hash
+	// approves the reviewed instructions in the same critical section, and is
+	// refused whole when they changed. Without the hash they are untouched.
+	if expInstr, ok := ExpectedInstructionsHash(ctx); ok {
+		ib, has := s.unquarantiner.(InstructionsApprovalBinder)
+		if !has {
+			return fmt.Errorf("instructions-bound approval is not supported for server %q by this core", serverName)
+		}
+		if err := ib.CheckServerApprovalInstructions(serverName, expInstr); err != nil {
+			return err
+		}
+		baseSave := save
+		save = func() error {
+			if err := ib.CheckServerApprovalInstructions(serverName, expInstr); err != nil {
+				return err
+			}
+			if err := baseSave(); err != nil {
+				return err
+			}
+			return ib.ApproveServerApprovalInstructionsHeld(serverName, expInstr, approvedBy)
+		}
 	}
 	if approver, ok := s.unquarantiner.(ReviewedServerApprover); ok {
 		return s.approveServerReviewed(ctx, approver, serverName, approvedBy, blocks, expected, save, bound, inc)

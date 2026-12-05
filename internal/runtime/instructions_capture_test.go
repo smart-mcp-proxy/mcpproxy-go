@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -282,4 +283,63 @@ func TestInstructions_ScanInputsMovingHolds(t *testing.T) {
 	require.NotNil(t, r.Scan)
 	assert.Equal(t, "scan_inputs_moving", r.Scan.HoldReason)
 	assert.False(t, r.Scan.Complete)
+}
+
+// D7: the server approval's held step approves the reviewed text, clears the
+// operator-review flag, and a changed text is refused by the pre-check.
+func TestInstructions_ServerApprovalBinding(t *testing.T) {
+	g := newInstrRig(t, func(sc *config.ServerConfig) { sc.TrustMode = string(config.TrustModeScan); sc.Quarantined = true }, nil)
+	g.capture("A")
+	require.True(t, g.rec(t).OperatorReviewRequired)
+	assert.Equal(t, []string{InstructionsActionPending}, actionNames(g.actions()))
+
+	var stale *StaleInstructionsReviewError
+	require.ErrorAs(t, g.rt.CheckServerApprovalInstructions(instrSrv, storage.InstructionsHash("B")), &stale)
+	require.NoError(t, g.rt.CheckServerApprovalInstructions(instrSrv, storage.InstructionsHash("A")))
+
+	require.NoError(t, g.rt.ApproveServerApprovalInstructionsHeld(instrSrv, storage.InstructionsHash("A"), "api"))
+	g.rt.waitInstructionsCaptures()
+	r := g.rec(t)
+	assert.Equal(t, storage.InstructionsStatusApproved, r.Status)
+	assert.False(t, r.OperatorReviewRequired)
+	assert.Equal(t, "api", r.ApprovedBy)
+	assert.Equal(t, "A", *r.Approved)
+	rows := g.actions()
+	require.Equal(t, []string{InstructionsActionApproved}, actionNames(rows))
+	assert.Equal(t, "server_approval", rows[0]["reason"])
+}
+
+// D7 while off: the binding is ignored and the dormant record never written.
+func TestInstructions_ServerApprovalBindingIgnoredWhenOff(t *testing.T) {
+	g := newInstrRig(t, func(sc *config.ServerConfig) { sc.UpstreamInstructions = config.UpstreamInstructionsOff }, nil)
+	require.NoError(t, g.rt.CheckServerApprovalInstructions(instrSrv, "in1-anything"))
+	require.NoError(t, g.rt.ApproveServerApprovalInstructionsHeld(instrSrv, "in1-anything", "api"))
+	assert.Nil(t, g.rec(t))
+}
+
+// Two handshakes racing: whatever the interleaving, the record ends on the
+// text of the higher sequence number.
+func TestInstructions_ConcurrentCapturesNewestWins(t *testing.T) {
+	g := newInstrRig(t, trust(config.TrustModeManual), nil)
+	g.capture("base")
+	for i := 0; i < 20; i++ {
+		s1 := g.rt.instructions.seq.Add(1)
+		s2 := g.rt.instructions.seq.Add(1)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			g.rt.captureInstructions(context.Background(), instrSrv, "late-"+fmt.Sprint(i), nil, s2)
+		}()
+		go func() {
+			defer wg.Done()
+			g.rt.captureInstructions(context.Background(), instrSrv, "early-"+fmt.Sprint(i), nil, s1)
+		}()
+		wg.Wait()
+		r := g.rec(t)
+		require.Equal(t, "late-"+fmt.Sprint(i), r.Current, "iteration %d", i)
+		require.Equal(t, s2, r.CaptureSeq)
+	}
+	text, _ := g.served()
+	assert.Equal(t, "base", text, "manual keeps serving the approved copy")
 }

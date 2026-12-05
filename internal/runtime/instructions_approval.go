@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -146,4 +147,148 @@ func (r *Runtime) mutateInstructionsAt(ctx context.Context, serverName string, e
 	}
 	r.flushInstructionsEmits(ctx, []instructionsEmit{*emit})
 	return true, nil
+}
+
+// --- Server approval binding (Spec 146 FR-009, plan D7) ---
+
+// checkServerApprovalInstructions returns a *StaleInstructionsReviewError
+// when expectedHash is not the current hash of serverName's instructions
+// record, nil when it is or when upstream_instructions is "off" (the binding
+// is ignored then). Caller may or may not hold L1: it only reads.
+func (r *Runtime) checkServerApprovalInstructions(serverName, expectedHash string) error {
+	if r.storageManager == nil {
+		return nil
+	}
+	_, entry := r.instructionsPolicyHeld(serverName)
+	if entry != nil && entry.UpstreamInstructionsOff() {
+		return nil
+	}
+	rec, err := r.getInstructionsRecord(serverName)
+	if err != nil {
+		return err
+	}
+	current := ""
+	if rec != nil {
+		current = rec.CurrentHash
+	}
+	if current != expectedHash || current == "" {
+		return &StaleInstructionsReviewError{Server: serverName, Expected: expectedHash, CurrentHash: current}
+	}
+	return nil
+}
+
+// CheckServerApprovalInstructions is the unlocked pre-check a server
+// approval that carries expected_instructions_hash runs before its commit,
+// so an ordinary mismatch writes nothing at all.
+func (r *Runtime) CheckServerApprovalInstructions(serverName, expectedHash string) error {
+	return r.checkServerApprovalInstructions(serverName, expectedHash)
+}
+
+// ApproveServerApprovalInstructionsHeld runs inside the server approval's
+// critical section (the caller holds serverName's approval lock): it
+// re-checks the binding and approves the current text as the server
+// approval's approver, clearing operator_review_required. While
+// upstream_instructions is "off" it does nothing. Activity rows are
+// published after the caller's lock is released.
+func (r *Runtime) ApproveServerApprovalInstructionsHeld(serverName, expectedHash, by string) error {
+	if err := r.checkServerApprovalInstructions(serverName, expectedHash); err != nil {
+		return err
+	}
+	_, entry := r.instructionsPolicyHeld(serverName)
+	if entry != nil && entry.UpstreamInstructionsOff() {
+		return nil
+	}
+	rec, err := r.getInstructionsRecord(serverName)
+	if err != nil || rec == nil {
+		return err
+	}
+	if rec.Status == storage.InstructionsStatusUnusable || rec.Status == storage.InstructionsStatusAbsent || rec.Current == "" {
+		return fmt.Errorf("%w: upstream instructions of server %s cannot be approved", ErrInstructionsUnusable, serverName)
+	}
+	now := time.Now().UTC()
+	previous := rec.ApprovedHash
+	if rec.ApprovedHash != rec.CurrentHash {
+		approveInstructionsCopy(rec, by, now)
+	} else if rec.AutomaticallyApproved() || rec.OperatorReviewRequired {
+		rec.ApprovedBy, rec.ApprovedAt = by, now
+	}
+	rec.Status = storage.InstructionsStatusApproved
+	rec.StatusBeforeCheck, rec.HashBeforeCheck = "", ""
+	rec.OperatorReviewRequired = false
+	rec.HadText = true
+	rec.ServedCheck = nil
+	rec.UpdatedAt = now
+	if enforceInstructionsInvariant(rec, r.logger) {
+		return fmt.Errorf("instructions of server %s could not be approved", serverName)
+	}
+	if err := r.storageManager.SaveInstructionsRecord(rec); err != nil {
+		return err
+	}
+	emit := instructionsEmit{server: serverName, action: InstructionsActionApproved, previousHash: previous, currentHash: rec.CurrentHash,
+		approvedBy: by, reason: "server_approval", changed: true, status: rec.Status}
+	r.instructions.wg.Add(1)
+	go func() {
+		defer r.instructions.wg.Done()
+		r.flushInstructionsEmits(context.Background(), []instructionsEmit{emit})
+	}()
+	return nil
+}
+
+// InstructionsView is what the administrator REST door shows (FR-013).
+type InstructionsView struct {
+	Server      string
+	Incarnation int64
+	Off         bool
+	Record      *storage.InstructionsRecord
+	Served      bool
+}
+
+// InstructionsView returns serverName's instructions review data, or
+// ErrServerNotFound when the server is not configured.
+func (r *Runtime) InstructionsView(serverName string) (InstructionsView, error) {
+	v := InstructionsView{Server: serverName}
+	if r.storageManager == nil {
+		return v, errors.New("storage not initialised")
+	}
+	_, entry := r.instructionsPolicyHeld(serverName)
+	if entry == nil {
+		return v, fmt.Errorf("%w: %s", ErrServerNotFound, serverName)
+	}
+	if inc, ok := r.ServerIncarnation(serverName); ok {
+		v.Incarnation = inc
+	}
+	v.Off = entry.UpstreamInstructionsOff()
+	rec, err := r.getInstructionsRecord(serverName)
+	if err != nil {
+		return v, err
+	}
+	v.Record = rec
+	_, _, v.Served = r.ApprovedInstructions(serverName)
+	return v, nil
+}
+
+// InstructionsStatusFor is the instructions_status of serverName for server
+// payloads (FR-013): none|checking|pending|approved|changed|unusable|absent|blocked|off.
+func (r *Runtime) InstructionsStatusFor(sc *config.ServerConfig) string {
+	if sc == nil || r.storageManager == nil {
+		return ""
+	}
+	rec, err := r.getInstructionsRecord(sc.Name)
+	if err != nil {
+		return ""
+	}
+	return InstructionsDisplayStatus(rec, sc.UpstreamInstructionsOff())
+}
+
+// InstructionsStatusOf is InstructionsStatusFor by server name, from the
+// committed configuration; "" when the server is not configured.
+func (r *Runtime) InstructionsStatusOf(serverName string) string {
+	if r == nil || r.storageManager == nil {
+		return ""
+	}
+	sc, err := r.storageManager.GetUpstreamServer(serverName)
+	if err != nil || sc == nil {
+		return ""
+	}
+	return r.InstructionsStatusFor(sc)
 }
