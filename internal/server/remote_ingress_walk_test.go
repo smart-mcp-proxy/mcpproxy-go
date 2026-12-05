@@ -165,8 +165,8 @@ func pathVariants(p string) []string {
 }
 
 func walkExpect(method, target string) int {
-	if method != http.MethodGet {
-		return http.StatusNotFound
+	if method != http.MethodGet || !oauthLoginEditionSupported {
+		return http.StatusNotFound // the server edition serves nothing remote
 	}
 	if target == remoteASMetadataPath || target == remoteResourceMetadataPath+"sample" {
 		return http.StatusOK
@@ -281,7 +281,7 @@ func TestRemoteWalk_ConfigurationMatrix(t *testing.T) {
 		"routing_code_exec":    func(c *config.Config) { c.RoutingMode = config.RoutingModeCodeExecution },
 		"routing_retrieve":     func(c *config.Config) { c.RoutingMode = config.RoutingModeRetrieveTools },
 		"enable_skills":        func(c *config.Config) { c.EnableSkills = true },
-		"web_ui_on":            func(c *config.Config) { ff := config.DefaultFeatureFlags(); ff.EnableWebUI = true; c.Features = &ff },
+		"web_ui_on":            func(c *config.Config) { ff := config.DefaultFeatureFlags(); ff.EnableWebUI = true; c.Features = &ff }, //nolint:staticcheck // SA1019: the only Web UI switch the config has
 		"mcp_reject_query_key": func(c *config.Config) { c.MCPRejectQueryAPIKey = true },
 	}
 	for name, mut := range variants {

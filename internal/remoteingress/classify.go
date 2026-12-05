@@ -13,7 +13,6 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"strings"
 )
 
@@ -74,7 +73,11 @@ func Classify(r *http.Request, ipc bool, extraHeaders []string) Result {
 func authorityIsLocal(r *http.Request, ipc bool) bool {
 	hostFields, hasHostField := r.Header["Host"]
 	if r.Host == "" {
-		if !ipc || hasHostField {
+		// Only a truly absent authority on IPC is local: an HTTP/1.0 request
+		// without Host. HTTP/1.1 requires the field, so an empty r.Host there
+		// means an explicitly empty Host field (Go drops it from the map),
+		// which is not a strict loopback authority.
+		if !ipc || hasHostField || r.ProtoAtLeast(1, 1) {
 			return false
 		}
 		return true
@@ -267,11 +270,58 @@ func CarriesRemoteCredential(r *http.Request) bool {
 		if containsRemotePrefix(r.URL.RawQuery) {
 			return true
 		}
-		if dec, err := url.QueryUnescape(r.URL.RawQuery); err == nil && containsRemotePrefix(dec) {
+		// Decode leniently (a malformed escape elsewhere must not hide a
+		// credential) and also check what the query parser recovers.
+		if containsRemotePrefix(lenientUnescape(r.URL.RawQuery)) {
 			return true
+		}
+		for k, vs := range r.URL.Query() {
+			if containsRemotePrefix(k) {
+				return true
+			}
+			for _, v := range vs {
+				if containsRemotePrefix(v) {
+					return true
+				}
+			}
 		}
 	}
 	return false
+}
+
+// lenientUnescape decodes every valid %XX escape and '+' and keeps anything
+// else as it is.
+func lenientUnescape(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '+':
+			b.WriteByte(' ')
+		case c == '%' && i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2]):
+			b.WriteByte(unhex(s[i+1])<<4 | unhex(s[i+2]))
+			i += 2
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func isHex(c byte) bool {
+	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
+}
+
+func unhex(c byte) byte {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0'
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10
+	default:
+		return c - 'A' + 10
+	}
 }
 
 func containsRemotePrefix(v string) bool {

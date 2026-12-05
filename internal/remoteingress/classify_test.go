@@ -2,6 +2,7 @@ package remoteingress
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -59,7 +60,13 @@ func TestClassify(t *testing.T) {
 		{name: "mapped peer is loopback", mod: func(r *http.Request) { r.RemoteAddr = "[::ffff:127.0.0.1]:5000" }},
 		{name: "public host", mod: func(r *http.Request) { r.Host = "mcp.example.com" }, remote: true, signal: SignalAuthority},
 		{name: "missing host on tcp", mod: func(r *http.Request) { r.Host = "" }, remote: true, signal: SignalAuthority},
-		{name: "missing host on ipc", ipc: true, mod: func(r *http.Request) { r.Host = ""; r.RemoteAddr = "" }},
+		{name: "missing host on ipc http/1.0", ipc: true, mod: func(r *http.Request) {
+			r.Host = ""
+			r.RemoteAddr = ""
+			r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/1.0", 1, 0
+		}},
+		{name: "empty host field on ipc http/1.1", ipc: true, mod: func(r *http.Request) { r.Host = ""; r.RemoteAddr = "" }, remote: true, signal: SignalAuthority},
+		{name: "long-s localhost", mod: func(r *http.Request) { r.Host = "localho\u017ft:8080" }, remote: true, signal: SignalAuthority},
 		{name: "public host on ipc", ipc: true, mod: func(r *http.Request) { r.Host = "mcp.example.com"; r.RemoteAddr = "@" }, remote: true, signal: SignalAuthority},
 		{name: "ipc ignores peer", ipc: true, mod: func(r *http.Request) { r.RemoteAddr = "" }},
 		{name: "h2 host header differs from authority", mod: func(r *http.Request) { r.Header["Host"] = []string{"evil.com"} }, remote: true, signal: SignalAuthority},
@@ -127,6 +134,13 @@ func TestCarriesRemoteCredential(t *testing.T) {
 		r = newReq(http.MethodGet, "/mcp?apikey="+tok, "localhost")
 		if !CarriesRemoteCredential(r) {
 			t.Errorf("apikey query %s not detected", tok)
+		}
+		// an escaped credential next to a malformed escape (QueryUnescape of
+		// the whole query fails; the MCP handler still recovers apikey)
+		esc := strings.Replace(tok, "_", "%5F", 1)
+		r = newReq(http.MethodGet, "/mcp?bad=%zz&apikey="+esc, "localhost")
+		if !CarriesRemoteCredential(r) {
+			t.Errorf("escaped apikey %s next to a malformed escape not detected", tok)
 		}
 		r = newReq(http.MethodGet, "/mcp", "localhost")
 		r.Header["authorization"] = []string{"x", "bearer " + upper(tok)}

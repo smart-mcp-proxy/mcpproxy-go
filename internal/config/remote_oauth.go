@@ -164,6 +164,15 @@ func normalizePublicOrigin(raw string) (string, error) {
 	if strings.Contains(lh, "%") {
 		return "", originError("must not contain percent-encoding or a zone")
 	}
+	// A public DNS name: at least two labels and a top-level label that
+	// starts with a letter. This refuses every numeric spelling a browser or
+	// resolver may read as an address (0x7f000001, 2130706433, 127.1,
+	// 1.2.3.0x4) and IP literals, which are no tunnel origin.
+	if dot := strings.LastIndexByte(strings.TrimSuffix(lh, "."), '.'); dot <= 0 {
+		return "", originError("must be a DNS name with a domain (e.g. mcp.example.com)")
+	} else if tld := strings.TrimSuffix(lh, ".")[dot+1:]; tld == "" || tld[0] < 'a' || tld[0] > 'z' {
+		return "", originError("must be a DNS name, not an address")
+	}
 	return "https://" + strings.ToLower(u.Host), nil
 }
 

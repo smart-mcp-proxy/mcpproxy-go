@@ -144,6 +144,28 @@ func localReq(method, target string) *http.Request {
 	return r
 }
 
+// skipUnlessRemoteServes skips tests that need the remote router to answer:
+// a server-edition binary never serves remote mode (oauthLoginEditionSupported).
+func skipUnlessRemoteServes(t *testing.T) {
+	t.Helper()
+	if !oauthLoginEditionSupported {
+		t.Skip("the server edition never serves remote mode (TestRemoteChoke_ServerEditionNeverServes)")
+	}
+}
+
+func TestRemoteChoke_ServerEditionNeverServes(t *testing.T) {
+	if oauthLoginEditionSupported {
+		t.Skip("server edition only")
+	}
+	rig := newRemoteTestRig(t, remoteOnConfig())
+	for _, p := range []string{remoteASMetadataPath, remoteResourceMetadataPath + "claude-code", "/mcp", "/api/v1/status"} {
+		r := localReq(http.MethodGet, p)
+		r.Header.Set("CF-Ray", "1")
+		assert.Equal(t, http.StatusNotFound, rig.serve(r).Code, p)
+	}
+	assert.Zero(t, rig.local.Load())
+}
+
 // --- FR-003: never used = nothing changes -------------------------------------------
 
 func TestRemoteChoke_NeverUsedPassesEverythingThrough(t *testing.T) {
@@ -209,6 +231,7 @@ func TestRemoteChoke_OptionsStarMatchesNetHTTP(t *testing.T) {
 // --- remote mode on ---------------------------------------------------------------------
 
 func TestRemoteChoke_RemoteGetsOnlyMetadata(t *testing.T) {
+	skipUnlessRemoteServes(t)
 	rig := newRemoteTestRig(t, remoteOnConfig())
 	remote := func(method, target string) *http.Request {
 		r := localReq(method, target)
@@ -313,6 +336,7 @@ func TestRemoteChoke_LocalStillServedWhileOn(t *testing.T) {
 // FR-025a: off after use -> every remote request 404, local unchanged, until
 // reset; reset is refused while on.
 func TestRemoteChoke_OffAfterUseAndReset(t *testing.T) {
+	skipUnlessRemoteServes(t)
 	rig := newRemoteTestRig(t, remoteOnConfig())
 	r := localReq(http.MethodGet, "/.well-known/oauth-authorization-server")
 	r.Header.Set("CF-Ray", "1")
@@ -364,6 +388,7 @@ func TestRemoteChoke_ClientIPHeaderIsRemembered(t *testing.T) {
 // A marker that cannot be written: remote mode does not serve, everything
 // remote is refused, local continues.
 func TestRemoteChoke_MarkerWriteFailureRefusesRemote(t *testing.T) {
+	skipUnlessRemoteServes(t)
 	rig := newRemoteTestRig(t, remoteOnConfig())
 	rig.store.writeErr = errors.New("disk full")
 	r := localReq(http.MethodGet, "/.well-known/oauth-authorization-server")
@@ -405,6 +430,7 @@ func TestRemoteChoke_UnusableConfigNeverServes(t *testing.T) {
 }
 
 func TestRemoteChoke_CountersAndInflight(t *testing.T) {
+	skipUnlessRemoteServes(t)
 	rig := newRemoteTestRig(t, remoteOnConfig())
 	r := localReq(http.MethodGet, "/api/v1/status")
 	r.Header.Set("CF-Ray", "1")
@@ -427,6 +453,7 @@ func TestRemoteChoke_CountersAndInflight(t *testing.T) {
 }
 
 func TestRemoteChoke_BodyOnMetadataIsRefusedUnread(t *testing.T) {
+	skipUnlessRemoteServes(t)
 	rig := newRemoteTestRig(t, remoteOnConfig())
 	var read atomic.Int64
 	body := readCounter{n: &read, r: strings.NewReader(strings.Repeat("x", 1000))}
@@ -454,6 +481,7 @@ func (c readCounter) Read(p []byte) (int, error) {
 // flips; -race checks the shared state. Once used, no remote request ever
 // reaches the local chain.
 func TestRemoteChoke_ReloadRace(t *testing.T) {
+	skipUnlessRemoteServes(t)
 	rig := newRemoteTestRig(t, remoteOnConfig())
 	r := localReq(http.MethodGet, "/.well-known/oauth-authorization-server")
 	r.Header.Set("CF-Ray", "1")
@@ -541,4 +569,92 @@ func TestRemoteChoke_ReloadRace(t *testing.T) {
 	close(stop)
 	wg.Wait()
 	assert.Zero(t, rig.local.Load(), "no remote request reached the local chain without a reset")
+}
+
+// --- review round 1 ---------------------------------------------------------------
+
+// The pre-publish observer has written the marker for an enable that is not
+// published yet: reset must be refused, or the marker would be gone while
+// the enabled config goes live.
+func TestRemoteChoke_ResetRefusedBetweenObserverAndPublish(t *testing.T) {
+	rig := newRemoteTestRig(t, config.DefaultConfig())
+	rig.s.remote.observe(remoteOnConfig()) // about to be published
+	assert.True(t, rig.store.present())
+	err := rig.s.remote.reset(rig.cfg.Load) // live config is still off
+	assert.ErrorIs(t, err, errRemoteModeOn)
+	assert.True(t, rig.store.present())
+
+	rig.s.remote.observe(config.DefaultConfig()) // publication of an off config
+	require.NoError(t, rig.s.remote.reset(rig.cfg.Load))
+	assert.False(t, rig.store.present())
+}
+
+// The first marker write fails and remote mode is switched off before a
+// retry succeeds: this process still classifies (and keeps trying to write
+// the marker), so the tunnel never reaches the local chain.
+func TestRemoteChoke_FailedFirstWriteThenOffStillClassifies(t *testing.T) {
+	rig := newRemoteTestRig(t, remoteOnConfig())
+	rig.store.writeErr = errors.New("disk full")
+	rig.s.remote.observe(remoteOnConfig())
+	r := localReq(http.MethodGet, "/mcp")
+	r.Header.Set("CF-Ray", "1")
+	assert.Equal(t, http.StatusNotFound, rig.serve(r).Code)
+
+	rig.cfg.Store(config.DefaultConfig())
+	rig.s.remote.observe(config.DefaultConfig())
+	r = localReq(http.MethodGet, "/mcp")
+	r.Header.Set("CF-Ray", "1")
+	assert.Equal(t, http.StatusNotFound, rig.serve(r).Code, "used in this process: still classified")
+	assert.Zero(t, rig.local.Load())
+
+	rig.store.mu.Lock()
+	rig.store.writeErr = nil
+	rig.store.mu.Unlock()
+	r = localReq(http.MethodGet, "/mcp")
+	r.Header.Set("CF-Ray", "1")
+	assert.Equal(t, http.StatusNotFound, rig.serve(r).Code)
+	assert.True(t, rig.store.present(), "the marker is written once storage recovers")
+}
+
+// A client-IP header configured only while remote mode is off after use is
+// recorded in the marker, so removing the block later keeps the signal.
+func TestRemoteChoke_HeaderConfiguredWhileOffIsRecorded(t *testing.T) {
+	rig := newRemoteTestRig(t, remoteOnConfig())
+	rig.s.remote.observe(remoteOnConfig())
+	off := config.DefaultConfig()
+	off.RemoteOAuth = &config.RemoteOAuthConfig{ClientIPHeader: "X-Visitor-IP"}
+	rig.cfg.Store(off)
+	rig.s.remote.observe(off)
+	rig.store.mu.Lock()
+	hs := append([]string(nil), rig.store.marker.ClientIPHeaders...)
+	rig.store.mu.Unlock()
+	assert.Contains(t, hs, "x-visitor-ip")
+
+	// a fresh process (empty caches) with the block removed
+	rig2 := newRemoteTestRig(t, config.DefaultConfig())
+	rig2.store = rig.store
+	rig2.s.remote = newRemoteMode(func() remoteMarkerStore { return rig.store }, zap.NewNop())
+	rig2.h = rig2.s.remoteChokePoint(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { rig2.local.Add(1) }))
+	r := localReq(http.MethodGet, "/mcp")
+	r.Header.Set("X-Visitor-IP", "1.2.3.4")
+	assert.Equal(t, http.StatusNotFound, rig2.serve(r).Code)
+	assert.Zero(t, rig2.local.Load())
+}
+
+// A header recorded in this process survives a marker that later becomes
+// unreadable.
+func TestRemoteChoke_StickyHeaderSurvivesReadFailure(t *testing.T) {
+	cfg := remoteOnConfig()
+	cfg.RemoteOAuth.ClientIPHeader = "X-Visitor-IP"
+	rig := newRemoteTestRig(t, cfg)
+	rig.s.remote.observe(cfg)
+	rig.cfg.Store(config.DefaultConfig())
+	rig.s.remote.observe(config.DefaultConfig())
+	rig.store.mu.Lock()
+	rig.store.readErr = errors.New("io")
+	rig.store.mu.Unlock()
+	rig.s.remote.view.Store(nil)
+	r := localReq(http.MethodGet, "/mcp")
+	r.Header.Set("X-Visitor-IP", "1.2.3.4")
+	assert.Equal(t, http.StatusNotFound, rig.serve(r).Code)
 }

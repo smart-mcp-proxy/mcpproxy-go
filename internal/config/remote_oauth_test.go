@@ -43,6 +43,9 @@ func TestRemoteOAuth_DefaultIsOffAndValid(t *testing.T) {
 }
 
 func TestRemoteOAuth_Validation(t *testing.T) {
+	if isServerEditionBuild {
+		t.Skip("personal edition only: the server edition refuses remote_oauth (TestRemoteOAuth_ServerEditionRefused)")
+	}
 	ok := "https://mcp.example.com"
 	cases := []struct {
 		name   string
@@ -67,6 +70,11 @@ func TestRemoteOAuth_Validation(t *testing.T) {
 		{name: "localhost dot", r: RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://localhost."}, field: "remote_oauth.public_origin"},
 		{name: "sub.localhost", r: RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://a.localhost"}, field: "remote_oauth.public_origin"},
 		{name: "127.0.0.1", r: RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://127.0.0.1"}, field: "remote_oauth.public_origin"},
+		{name: "hex address", r: RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://0x7f000001"}, field: "remote_oauth.public_origin"},
+		{name: "decimal address", r: RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://2130706433"}, field: "remote_oauth.public_origin"},
+		{name: "public ip", r: RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://203.0.113.7"}, field: "remote_oauth.public_origin"},
+		{name: "hex last label", r: RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://1.2.3.0x4"}, field: "remote_oauth.public_origin"},
+		{name: "single label", r: RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://intranet"}, field: "remote_oauth.public_origin"},
 		{name: "127.1", r: RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://127.1"}, field: "remote_oauth.public_origin"},
 		{name: "::1", r: RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://[::1]"}, field: "remote_oauth.public_origin"},
 		{name: "mapped", r: RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://[::ffff:127.0.0.1]"}, field: "remote_oauth.public_origin"},
@@ -104,6 +112,9 @@ func TestRemoteOAuth_Validation(t *testing.T) {
 
 // FR-002: Validate (load and reload) refuses an enabled-but-invalid block.
 func TestRemoteOAuth_ValidateIsFatal(t *testing.T) {
+	if isServerEditionBuild {
+		t.Skip("personal edition only: the server edition refuses remote_oauth (TestRemoteOAuth_ServerEditionRefused)")
+	}
 	c := remoteCfg(&RemoteOAuthConfig{Enabled: true, PublicOrigin: "http://insecure.example"})
 	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "remote_oauth.public_origin") {
 		t.Fatalf("Validate must fail on the origin, got %v", err)
@@ -131,6 +142,9 @@ func TestRemoteOAuth_NormalizedOriginAndDefaults(t *testing.T) {
 }
 
 func TestRemoteOAuth_EnvOverrideIsProcessOnly(t *testing.T) {
+	if isServerEditionBuild {
+		t.Skip("personal edition only: the server edition refuses remote_oauth (TestRemoteOAuth_ServerEditionRefused)")
+	}
 	t.Setenv(EnvRemoteOAuthEnabled, "")
 	t.Setenv(EnvRemoteOAuthPublicOrigin, "")
 	path := filepath.Join(t.TempDir(), "mcp_config.json")
@@ -158,5 +172,21 @@ func TestRemoteOAuth_EnvOverrideIsProcessOnly(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "env.example.com") || strings.Contains(string(raw), "remote_oauth") {
 		t.Fatalf("env override persisted: %s", raw)
+	}
+}
+
+func TestRemoteOAuth_ServerEditionRefused(t *testing.T) {
+	if !isServerEditionBuild {
+		t.Skip("server edition only")
+	}
+	c := DefaultConfig()
+	c.MCPOAuthEnabled = true
+	c.RemoteOAuth = &RemoteOAuthConfig{Enabled: true, PublicOrigin: "https://mcp.example.com"}
+	found := false
+	for _, e := range c.remoteOAuthErrors() {
+		found = found || e.Field == "remote_oauth.enabled"
+	}
+	if !found {
+		t.Fatalf("the server edition must refuse remote_oauth.enabled: %v", c.remoteOAuthErrors())
 	}
 }

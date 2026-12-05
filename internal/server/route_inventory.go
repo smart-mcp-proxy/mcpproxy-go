@@ -5,7 +5,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -78,15 +77,9 @@ func (s *Server) installRemoteMode() {
 		return
 	}
 	if svc := s.runtime.ConfigService(); svc != nil {
-		svc.AddPrePublishObserver(func(cfg *config.Config) {
-			if cfg.RemoteOAuthEnabled() {
-				_, _ = s.remote.ensure(configuredClientIPHeader(cfg))
-			}
-		})
+		svc.AddPrePublishObserver(s.remote.observe)
 	}
-	if cfg := s.liveConfig(); cfg.RemoteOAuthEnabled() {
-		_, _ = s.remote.ensure(configuredClientIPHeader(cfg))
-	}
+	s.remote.observe(s.liveConfig())
 }
 
 // ResetRemoteOAuth implements `mcpproxy oauth remote reset` (FR-025a): it is

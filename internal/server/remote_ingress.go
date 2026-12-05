@@ -99,6 +99,21 @@ type remoteMode struct {
 	mu   sync.Mutex
 	view atomic.Pointer[remoteMarkerView]
 
+	// observedOn is the remote-mode state of the last configuration the
+	// pre-publish observer saw (guarded by mu). Reset is refused while it is
+	// true, so a reset cannot slip between an enable's marker write and the
+	// publication of that enabled configuration.
+	observedOn bool
+	// sticky holds every client-IP header name this process was asked to
+	// record, written to the marker or not. It is merged into the
+	// classification for the life of the process, so a failed marker write
+	// (or a later unreadable marker) never forgets a tunnel header.
+	sticky atomic.Pointer[[]string]
+	// used is set once this process has tried to switch remote mode on
+	// (marker written or not) and cleared only by a successful reset, so a
+	// failed first marker write never leaves the install "never used".
+	used atomic.Bool
+
 	inflight atomic.Int64
 	counters *remoteCounters
 
@@ -155,7 +170,7 @@ func (m *remoteMode) decide(cfg *config.Config) remoteDecision {
 	hdr := configuredClientIPHeader(cfg)
 	if on {
 		v, ok := m.ensure(hdr)
-		d := remoteDecision{classify: true, headers: withHeader(v.headers, hdr)}
+		d := remoteDecision{classify: true, headers: m.withSticky(withHeader(v.headers, hdr))}
 		if !ok {
 			d.markerFailed = true
 			return d
@@ -165,10 +180,59 @@ func (m *remoteMode) decide(cfg *config.Config) remoteDecision {
 		return d
 	}
 	v := m.current()
-	if !v.present {
+	if !v.present && !m.used.Load() {
 		return remoteDecision{}
 	}
-	return remoteDecision{classify: true, headers: withHeader(v.headers, hdr)}
+	if !v.present || (hdr != "" && !v.readErr && !slices.Contains(v.headers, hdr)) {
+		// Off after use: keep the marker written and recording every
+		// client-IP header the configuration names, so removing the
+		// remote_oauth block later never forgets a tunnel signal.
+		v, _ = m.ensure(hdr)
+	}
+	return remoteDecision{classify: true, headers: m.withSticky(withHeader(v.headers, hdr))}
+}
+
+// withSticky adds the header names remembered by this process.
+func (m *remoteMode) withSticky(headers []string) []string {
+	if p := m.sticky.Load(); p != nil {
+		for _, h := range *p {
+			headers = withHeader(headers, h)
+		}
+	}
+	return headers
+}
+
+// remember records hdr in the process-lifetime sticky set (caller holds mu).
+func (m *remoteMode) remember(hdr string) {
+	if hdr == "" {
+		return
+	}
+	var cur []string
+	if p := m.sticky.Load(); p != nil {
+		cur = *p
+	}
+	if slices.Contains(cur, hdr) {
+		return
+	}
+	next := append(slices.Clone(cur), hdr)
+	m.sticky.Store(&next)
+}
+
+// observe is the pre-publish configuration observer: it records whether the
+// configuration about to be published switches remote mode on and, if so,
+// writes the marker before any request can see that configuration.
+func (m *remoteMode) observe(cfg *config.Config) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	on := cfg.RemoteOAuthEnabled()
+	m.observedOn = on
+	hdr := configuredClientIPHeader(cfg)
+	switch {
+	case on:
+		_, _ = m.ensureLocked(hdr)
+	case hdr != "" && (m.used.Load() || m.loadLocked().present):
+		_, _ = m.ensureLocked(hdr) // off after use: record the header too
+	}
 }
 
 func withHeader(headers []string, h string) []string {
@@ -229,6 +293,12 @@ func (m *remoteMode) ensure(hdr string) (*remoteMarkerView, bool) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.ensureLocked(hdr)
+}
+
+func (m *remoteMode) ensureLocked(hdr string) (*remoteMarkerView, bool) {
+	m.used.Store(true)
+	m.remember(hdr)
 	v := m.loadLocked()
 	if v.present && !v.readErr && (hdr == "" || slices.Contains(v.headers, hdr)) {
 		return v, true
@@ -264,7 +334,7 @@ var errRemoteModeOn = errors.New("remote mode is on: switch remote_oauth.enabled
 func (m *remoteMode) reset(cfg func() *config.Config) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if cfg().RemoteOAuthEnabled() {
+	if m.observedOn || cfg().RemoteOAuthEnabled() {
 		return errRemoteModeOn
 	}
 	st := m.storeOrNil()
@@ -275,6 +345,8 @@ func (m *remoteMode) reset(cfg func() *config.Config) error {
 		return fmt.Errorf("delete the remote-mode marker: %w", err)
 	}
 	m.view.Store(&remoteMarkerView{})
+	m.used.Store(false)
+	m.sticky.Store(nil)
 	return nil
 }
 
@@ -456,10 +528,10 @@ func writeRefusalAndLinger(conn net.Conn, brw *bufio.ReadWriter, r *http.Request
 		b.WriteString(body)
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(remoteLinger))
-	if _, err := brw.Writer.WriteString(b.String()); err != nil {
+	if _, err := brw.WriteString(b.String()); err != nil {
 		return
 	}
-	if err := brw.Writer.Flush(); err != nil {
+	if err := brw.Flush(); err != nil {
 		return
 	}
 	closeWrite(conn)
@@ -467,7 +539,7 @@ func writeRefusalAndLinger(conn net.Conn, brw *bufio.ReadWriter, r *http.Request
 	// remoteLinger, so the peer sees the response rather than a reset.
 	deadline := time.Now().Add(remoteLinger)
 	_ = conn.SetReadDeadline(deadline)
-	_, _ = brw.Reader.Discard(brw.Reader.Buffered())
+	_, _ = brw.Discard(brw.Reader.Buffered())
 	buf := make([]byte, 4096)
 	for time.Now().Before(deadline) {
 		if _, err := conn.Read(buf); err != nil {
