@@ -275,6 +275,7 @@ var ServerFieldMaskDecisions = map[string]MaskDecision{
 	"expose_skills":              MaskDecisionNotSecret,
 	"client_features":            MaskDecisionNotSecret,
 	"forward_headers":            MaskDecisionNotSecret, // Spec 112: header NAMES only, never values
+	"depends_on":                 MaskDecisionNotSecret, // service names
 	"launcher_wait_timeout":      MaskDecisionNotSecret,
 	"health_check_interval":      MaskDecisionNotSecret,
 	"tool_discovery_interval":    MaskDecisionNotSecret,

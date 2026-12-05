@@ -303,7 +303,7 @@ export const useSystemStore = defineStore('system', () => {
     // receive either event, so nothing relies on them for correctness.
     // Spec 115: credentials.changed (issue/revoke/forget on any surface) is the
     // same kind of invalidation.
-    for (const name of ['profiles.changed', 'client.binding_changed', 'credentials.changed']) {
+    for (const name of ['profiles.changed', 'client.binding_changed', 'credentials.changed', 'services.changed']) {
       es.addEventListener(name, (event) => {
         let detail: unknown = null
         try { detail = JSON.parse((event as MessageEvent).data) } catch { /* the event is a bare invalidation */ }

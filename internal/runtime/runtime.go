@@ -46,6 +46,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/server/tokens"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/services"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shutdown"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
@@ -468,7 +469,9 @@ type Runtime struct {
 	oauthLoginService *OAuthLoginService
 	// profilesService is Spec 108-f's single profiles service; the evaluator
 	// and session hook are installed by the server.
-	profilesService    *ProfilesService
+	profilesService *ProfilesService
+	// services runs the configured helper processes (config "services").
+	services           *services.Supervisor
 	profileEvaluatorMu sync.RWMutex
 	profileEvaluator   ProfileEvaluator
 	profileSessionHook ProfileSessionHook
@@ -844,6 +847,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	rt.repairOAuthBindings()
 
 	rt.profilesService = newProfilesService(rt)
+	rt.initServices(cfg)
 
 	// Spec 047: drainer goroutine that publishes coalesced servers.changed
 	// events. Lifetime is tied to appCtx so it shuts down with the runtime.
@@ -866,6 +870,9 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	// covered by construction.
 	rt.installRejectionObserver()
 	rt.installUpstreamEventObserver()
+
+	// Last: a starting service reports through the coalescer and observers above.
+	rt.services.Apply(cfg)
 
 	return rt, nil
 }
@@ -1332,6 +1339,13 @@ func (r *Runtime) Close() error {
 		}
 	}
 
+	// Services stop alongside the servers (shutdown.Services <= shutdown.Upstreams).
+	servicesClosed := make(chan struct{})
+	go func() {
+		defer close(servicesClosed)
+		r.closeServices()
+	}()
+
 	if r.upstreamManager != nil {
 		// Use ShutdownAll instead of DisconnectAll to ensure proper container cleanup
 		// ShutdownAll handles both graceful disconnection and Docker container cleanup
@@ -1354,6 +1368,8 @@ func (r *Runtime) Close() error {
 			r.verifyContainerCleanup(shutdownCtx)
 		}
 	}
+
+	<-servicesClosed
 
 	if r.cacheManager != nil {
 		r.cacheManager.Close()
@@ -3386,6 +3402,9 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		if serverStatus.Config != nil && len(serverStatus.Config.ForwardHeaders) > 0 {
 			serverMap["forward_headers"] = append([]string(nil), serverStatus.Config.ForwardHeaders...)
 		}
+		if serverStatus.Config != nil && len(serverStatus.Config.DependsOn) > 0 {
+			serverMap["depends_on"] = append([]string(nil), serverStatus.Config.DependsOn...)
+		}
 		if serverStatus.Config != nil && serverStatus.Config.ToolArgumentErrorMode != "" {
 			serverMap["tool_argument_error_mode"] = serverStatus.Config.ToolArgumentErrorMode
 		}
@@ -3546,6 +3565,12 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			healthInput.RefreshRetryCount = refreshState.RetryCount
 			healthInput.RefreshLastError = refreshState.LastError
 			healthInput.RefreshNextAttempt = refreshState.NextAttempt
+		}
+
+		if r.upstreamManager != nil {
+			if w := r.upstreamManager.ServiceWait(serverStatus.Name); w != nil {
+				healthInput.WaitingForService, healthInput.ServiceWaitDetail, healthInput.ServiceWaitProblem = w.Service, w.Detail, w.Problem
+			}
 		}
 
 		healthStatus := health.CalculateHealth(healthInput, healthConfig)
@@ -3739,6 +3764,9 @@ func (r *Runtime) getAllServersLegacy() ([]map[string]interface{}, error) {
 		// Spec 112: forward_headers allowlist in parity with the StateView path.
 		if len(srv.ForwardHeaders) > 0 {
 			serverInfo["forward_headers"] = append([]string(nil), srv.ForwardHeaders...)
+		}
+		if len(srv.DependsOn) > 0 {
+			serverInfo["depends_on"] = append([]string(nil), srv.DependsOn...)
 		}
 		if srv.ToolArgumentErrorMode != "" {
 			serverInfo["tool_argument_error_mode"] = srv.ToolArgumentErrorMode

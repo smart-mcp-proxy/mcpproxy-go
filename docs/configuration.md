@@ -8,18 +8,19 @@ Complete reference for MCPProxy configuration file (`mcp_config.json`). This doc
 2. [Basic Configuration](#basic-configuration)
 3. [Server Configuration](#server-configuration)
 4. [Profiles](#profiles-profiles-and-anonymous_profile)
-5. [Security Settings](#security-settings)
-6. [Tokenizer Configuration](#tokenizer-configuration)
-7. [TLS/HTTPS Configuration](#tlshttps-configuration)
-8. [Logging Configuration](#logging-configuration)
-9. [Docker Isolation](#docker-isolation)
-10. [Docker Recovery](#docker-recovery)
-11. [Environment Configuration](#environment-configuration)
-12. [Code Execution](#code-execution)
-13. [Feature Flags](#feature-flags)
-14. [Registries](#registries)
-15. [Update Check](#update-check)
-16. [Complete Example](#complete-example)
+5. [Services](#services-services)
+6. [Security Settings](#security-settings)
+7. [Tokenizer Configuration](#tokenizer-configuration)
+8. [TLS/HTTPS Configuration](#tlshttps-configuration)
+9. [Logging Configuration](#logging-configuration)
+10. [Docker Isolation](#docker-isolation)
+11. [Docker Recovery](#docker-recovery)
+12. [Environment Configuration](#environment-configuration)
+13. [Code Execution](#code-execution)
+14. [Feature Flags](#feature-flags)
+15. [Registries](#registries)
+16. [Update Check](#update-check)
+17. [Complete Example](#complete-example)
 
 ---
 
@@ -467,6 +468,7 @@ the error names the field.
 | `toon_output` | string | No | Per-server override for the global [`toon_output`](#toon-output-adaptive-result-encoding): `off`, `adaptive`, or `always`. Non-empty value wins over the global for this server's tools; omit to inherit. See [TOON Output](features/toon-output.md). |
 | `tool_argument_error_mode` | string | No | Argument-error policy for this upstream: omitted, empty, or `detailed` retains diagnostic messages; `redacted` replaces eligible argument-error messages with `Invalid tool arguments.`. See [Tool Argument Errors](#tool-argument-errors). |
 | `forward_headers` | array | No | Names of inbound MCP client HTTP headers to forward to this server on `tools/call`. Exact names only. See [Client Header Forwarding](#client-header-forwarding). Ignored for `stdio` and `sse`. `[]` clears it. |
+| `depends_on` | array | No | Names of [services](features/services.md) this server needs. It connects once they are ready and disconnects when one stops. `[]` clears it. |
 | `created` | string | No | ISO 8601 timestamp (auto-generated) |
 | `updated` | string | No | ISO 8601 timestamp (auto-updated) |
 
@@ -953,6 +955,28 @@ A profile that sets only `name` and `servers` behaves exactly as before: no cap,
 With `require_mcp_auth` off, a change that would let a client bound to a profile escape it by omitting its credential is refused with `409 binding_bypassable_without_auth` (see [Profiles, the binding guard](features/profiles.md#the-binding-guard)). **Before downgrading to a pre-profiles-v3 binary, turn `require_mcp_auth` on**; the older binary does not know client credentials or `anonymous_profile`.
 
 ---
+
+## Services (`services`)
+
+A service is a helper process MCPProxy keeps running for the servers that name it in their `depends_on`, such as a SearXNG container or a `kubectl port-forward`. Those servers wait until the service is ready, connect once it is, and disconnect when it stops. The service runs while one of them is enabled. Full guide: [Services](features/services.md).
+
+```json
+{
+  "services": [
+    {
+      "name": "searxng",
+      "command": "docker",
+      "args": ["run", "--rm", "-p", "127.0.0.1:8888:8080", "docker.io/searxng/searxng"],
+      "ready_url": "http://127.0.0.1:8888/healthz"
+    }
+  ],
+  "mcpServers": [
+    { "name": "searxng-search", "command": "npx", "args": ["-y", "mcp-searxng"], "depends_on": ["searxng"] }
+  ]
+}
+```
+
+Fields: `name`, `command` (required), `args`, `env` (`${env:…}` and `${keyring:…}` allowed), `working_dir`, `ready_url` (`http(s)://…` or `tcp://host:port`), `enabled` (default `true`), `always_on` (run with no dependent server, default `false`), `depends_on` (services that must run before this one starts). On a server, `depends_on` lists service names. Changes apply without a restart.
 
 ## Security Settings
 
