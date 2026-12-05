@@ -52,7 +52,7 @@
 
       <!-- Spec 146 story 1a: the before-state of the last automatic approval. -->
       <details v-if="lastAutomaticChange" class="rounded border border-base-300 p-3" data-test="instructions-last-auto-change">
-        <summary class="cursor-pointer text-sm font-medium">Last automatic change ({{ approvedByLabel(view.approved?.approved_by) }})</summary>
+        <summary class="cursor-pointer text-sm font-medium">Last automatic change: approved {{ approvedByLabel(view.approved?.approved_by) }}</summary>
         <div class="mt-2"><InstructionsDiffView :before="lastAutomaticChange.before" :after="lastAutomaticChange.after" before-label="Previously approved" after-label="Approved now" test-id="instructions-auto-diff" /></div>
       </details>
 
