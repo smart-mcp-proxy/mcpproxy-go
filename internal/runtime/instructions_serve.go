@@ -128,11 +128,15 @@ func (r *Runtime) servedCheckFor(serverName string, rec *storage.InstructionsRec
 		return c
 	}
 	check := r.runInstructionsScan(serverName, *rec.Approved, rec.ApprovedHash, in, rec.CaptureSeq)
+	if !r.ownToolsDiscovered(serverName, nil) {
+		// Without the server's own inventory the check is not complete,
+		// and it is not stored as a reusable result (HoldReason set).
+		check.Complete = false
+		check.HoldReason = "own_tools_pending"
+	}
 	store := func() { r.storeServedCheck(serverName, rec.ApprovedHash, check) }
 	if async {
-		ctx := r.lifetimeContext()
-		if ctx.Err() == nil {
-			r.instructions.wg.Add(1)
+		if r.instructions.begin() {
 			go func() { defer r.instructions.wg.Done(); store() }()
 		}
 	} else {
@@ -191,14 +195,13 @@ func (r *Runtime) recheckServedInstructions() {
 	}
 	st.recheckRunning = true
 	st.recheckMu.Unlock()
-	ctx := r.lifetimeContext()
-	if ctx.Err() != nil {
+	ctx := st.workerContext()
+	if !st.begin() {
 		st.recheckMu.Lock()
 		st.recheckRunning = false
 		st.recheckMu.Unlock()
 		return
 	}
-	st.wg.Add(1)
 	go func() {
 		defer st.wg.Done()
 		for {

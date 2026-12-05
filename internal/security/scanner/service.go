@@ -251,6 +251,15 @@ type InstructionsApprovalBinder interface {
 	ApproveServerApprovalInstructionsHeld(serverName, expectedHash, by string) error
 }
 
+// InstructionsReviewKeeper is implemented by a runtime that keeps a
+// quarantined server's unreviewed instructions held when the server is
+// approved WITHOUT expected_instructions_hash (Spec 146 FR-009): the text,
+// recorded or still queued, waits for an operator instead of being
+// baselined as a trusted server's first text. Runs inside the commit.
+type InstructionsReviewKeeper interface {
+	KeepInstructionsReviewHeld(serverName string) error
+}
+
 type expectedInstructionsKey struct{}
 
 // WithExpectedInstructionsHash returns ctx carrying the instructions hash a
@@ -2518,6 +2527,14 @@ func (s *Service) approveServer(ctx context.Context, serverName string, force bo
 				return err
 			}
 			return ib.ApproveServerApprovalInstructionsHeld(serverName, expInstr, approvedBy)
+		}
+	} else if keeper, has := s.unquarantiner.(InstructionsReviewKeeper); has {
+		baseSave := save
+		save = func() error {
+			if err := baseSave(); err != nil {
+				return err
+			}
+			return keeper.KeepInstructionsReviewHeld(serverName)
 		}
 	}
 	if approver, ok := s.unquarantiner.(ReviewedServerApprover); ok {

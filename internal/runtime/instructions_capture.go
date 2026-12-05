@@ -64,9 +64,47 @@ type instructionsState struct {
 	// handshake whose phase 1 has not finished. An approval refuses while a
 	// handshake newer than the record's is still queued (FR-010).
 	inflight map[string]map[uint64]bool
-	// quarantinedAt records, per server and sequence, that the server was
-	// quarantined when the handshake completed.
-	quarantinedAt map[string]uint64
+	// quarantinedAt records, per server, the capture sequences whose
+	// handshake completed while the server was quarantined; an entry lives
+	// until its capture finishes both phases.
+	quarantinedAt map[string]map[uint64]bool
+
+	// closed is set (under mu) when the runtime closes: no new worker joins
+	// wg after it, so Close can wait without racing an Add.
+	closed bool
+	// ctx/cancel scope capture and check workers; Close cancels it before
+	// the lifetime context, joins the workers, and only then stops the
+	// activity consumer.
+	ctxOnce sync.Once
+	ctx     context.Context
+	cancel  context.CancelFunc
+}
+
+// workerContext is the context instructions workers run under.
+func (s *instructionsState) workerContext() context.Context {
+	s.ctxOnce.Do(func() { s.ctx, s.cancel = context.WithCancel(context.Background()) })
+	return s.ctx
+}
+
+// begin registers a worker; false once the runtime is closing.
+func (s *instructionsState) begin() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.workerContext().Err() != nil {
+		return false
+	}
+	s.wg.Add(1)
+	return true
+}
+
+// shutdown stops new workers, cancels running ones and waits for them.
+func (s *instructionsState) shutdown() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.workerContext()
+	s.cancel()
+	s.wg.Wait()
 }
 
 // stamp records seq as serverName's newest handshake.
@@ -75,14 +113,17 @@ func (s *instructionsState) stamp(server string, seq uint64, quarantined bool) {
 	defer s.mu.Unlock()
 	if s.inflight == nil {
 		s.inflight = map[string]map[uint64]bool{}
-		s.quarantinedAt = map[string]uint64{}
+		s.quarantinedAt = map[string]map[uint64]bool{}
 	}
 	if s.inflight[server] == nil {
 		s.inflight[server] = map[uint64]bool{}
 	}
 	s.inflight[server][seq] = true
 	if quarantined {
-		s.quarantinedAt[server] = seq
+		if s.quarantinedAt[server] == nil {
+			s.quarantinedAt[server] = map[uint64]bool{}
+		}
+		s.quarantinedAt[server][seq] = true
 	}
 }
 
@@ -114,7 +155,17 @@ func (s *instructionsState) newestInflight(server string) uint64 {
 func (s *instructionsState) wasQuarantinedAt(server string, seq uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.quarantinedAt[server] == seq && seq != 0
+	return s.quarantinedAt[server][seq]
+}
+
+// forget drops what was kept for seq once its capture finished both phases.
+func (s *instructionsState) forget(server string, seq uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.quarantinedAt[server], seq)
+	if len(s.quarantinedAt[server]) == 0 {
+		delete(s.quarantinedAt, server)
+	}
 }
 
 // instructionsCaptureQueued reports that a handshake of serverName newer than
@@ -163,12 +214,12 @@ func (r *Runtime) onUpstreamInstructions(serverName, text string, source *manage
 		}
 	}
 	r.instructions.stamp(serverName, seq, quarantined)
-	ctx := r.lifetimeContext()
-	if ctx.Err() != nil {
+	if !r.instructions.begin() {
 		r.instructions.unstamp(serverName, seq)
+		r.instructions.forget(serverName, seq)
 		return
 	}
-	r.instructions.wg.Add(1)
+	ctx := r.instructions.workerContext()
 	go func() {
 		defer r.instructions.wg.Done()
 		r.captureInstructions(ctx, serverName, text, source, seq)
@@ -297,6 +348,7 @@ func (r *Runtime) captureInstructions(ctx context.Context, serverName, text stri
 		if !phase1Done {
 			r.instructions.unstamp(serverName, seq)
 		}
+		r.instructions.forget(serverName, seq)
 	}()
 	if r.storageManager == nil {
 		return
@@ -369,7 +421,7 @@ func (r *Runtime) captureInstructions(ctx context.Context, serverName, text stri
 	}
 	r.flushInstructionsEmits(ctx, emits)
 	if usable {
-		r.scanCapturedInstructions(ctx, serverName, text, hash, boot, seq, inc)
+		r.scanCapturedInstructions(ctx, serverName, text, hash, boot, seq, inc, source)
 	}
 }
 
@@ -410,6 +462,8 @@ type instructionsScanInputs struct {
 	ownDigest    string
 	peersDigest  string
 	bundleDigest string
+	// coverageDegraded is the bundle coverage read before the scan.
+	coverageDegraded bool
 }
 
 func (r *Runtime) currentInstructionsScanInputs(serverName string) instructionsScanInputs {
@@ -420,15 +474,16 @@ func (r *Runtime) currentInstructionsScanInputs(serverName string) instructionsS
 	if movingBundle != nil {
 		in.bundleDigest = movingBundle()
 	}
-	in.bundleDigest = withBundleCoverage(in.bundleDigest)
+	in.coverageDegraded, _ = scanner.BundleCoverageDegraded()
+	in.bundleDigest = withBundleCoverage(in.bundleDigest, in.coverageDegraded)
 	return in
 }
 
 // withBundleCoverage keys a bundle digest with its coverage state, so a
 // check made under complete coverage is not reused once the same bundle's
 // coverage degrades (and the other way round).
-func withBundleCoverage(digest string) string {
-	if degraded, _ := scanner.BundleCoverageDegraded(); degraded {
+func withBundleCoverage(digest string, degraded bool) string {
+	if degraded {
 		return digest + "+degraded"
 	}
 	return digest
@@ -505,8 +560,9 @@ func writeDigestField(h hash.Hash, s string) {
 }
 
 // ownToolsDiscovered reports that serverName's tool discovery has completed
-// for its current connection.
-func (r *Runtime) ownToolsDiscovered(serverName string) bool {
+// for its live connection: the published discovery carries the live
+// client's connection epoch (source, or the manager's current client).
+func (r *Runtime) ownToolsDiscovered(serverName string, source *managed.Client) bool {
 	if r.instructions.ownToolsReady != nil {
 		return r.instructions.ownToolsReady(serverName)
 	}
@@ -518,15 +574,23 @@ func (r *Runtime) ownToolsDiscovered(serverName string) bool {
 		return false
 	}
 	status := snapshot.Servers[serverName]
-	return status != nil && status.ToolsDiscovered
+	if status == nil || !status.ToolsDiscovered {
+		return false
+	}
+	if source == nil && r.upstreamManager != nil {
+		if cur, ok := r.upstreamManager.GetClient(serverName); ok {
+			source = cur
+		}
+	}
+	return source == nil || status.DiscoveryEpoch == source.ConnectionEpoch()
 }
 
 // waitOwnToolsDiscovered waits up to instructionsOwnToolsWait for
 // serverName's tool discovery; false when it did not complete.
-func (r *Runtime) waitOwnToolsDiscovered(ctx context.Context, serverName string) bool {
+func (r *Runtime) waitOwnToolsDiscovered(ctx context.Context, serverName string, source *managed.Client) bool {
 	deadline := time.Now().Add(instructionsOwnToolsWait)
 	for {
-		if r.ownToolsDiscovered(serverName) {
+		if r.ownToolsDiscovered(serverName, source) {
 			return true
 		}
 		if time.Now().After(deadline) {
@@ -554,7 +618,13 @@ func (r *Runtime) runInstructionsScan(serverName, text, hash string, in instruct
 	if sc.BundleDigest == "" {
 		sc.BundleDigest = in.bundleDigest
 	} else {
-		sc.BundleDigest = withBundleCoverage(sc.BundleDigest)
+		sc.BundleDigest = withBundleCoverage(sc.BundleDigest, in.coverageDegraded)
+	}
+	// Coverage that moved during the scan: the result describes neither
+	// state, so it is incomplete and never reused (HoldReason set).
+	if after, _ := scanner.BundleCoverageDegraded(); after != in.coverageDegraded {
+		sc.Complete = false
+		sc.HoldReason = "scan_inputs_moving"
 	}
 	const maxFindings = 20
 	for i, f := range findings {
@@ -571,8 +641,13 @@ func (r *Runtime) runInstructionsScan(serverName, text, hash string, in instruct
 }
 
 // scanCapturedInstructions is phase 2 (FR-012).
-func (r *Runtime) scanCapturedInstructions(ctx context.Context, serverName, text, hash, boot string, seq uint64, inc int64) {
-	ownReady := r.waitOwnToolsDiscovered(ctx, serverName)
+func (r *Runtime) scanCapturedInstructions(ctx context.Context, serverName, text, hash, boot string, seq uint64, inc int64, source *managed.Client) {
+	// A quarantined server's text is pending whatever the scan says, and its
+	// tools are captured for review outside the live inventory: no wait.
+	ownReady := true
+	if !r.instructions.wasQuarantinedAt(serverName, seq) {
+		ownReady = r.waitOwnToolsDiscovered(ctx, serverName, source)
+	}
 	for attempt := 1; attempt <= instructionsScanRetries; attempt++ {
 		if ctx.Err() != nil {
 			return

@@ -251,12 +251,12 @@ func runInstructionsBlock(server string, block bool) error {
 // `review approve --approve-instructions`, prints the text that will be
 // approved and returns its hash. ok is false when there is nothing to
 // approve (no text, or the review is switched off); that is printed too.
-func reviewInstructionsBinding(server string) (hash string, ok bool, err error) {
+func reviewInstructionsBinding(server string) (hash string, incarnation int64, ok bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), skillsCallTimeout)
 	defer cancel()
 	_, v, err := fetchInstructions(ctx, server)
 	if err != nil {
-		return "", false, err
+		return "", 0, false, err
 	}
 	out := os.Stdout
 	if structuredOutput() {
@@ -264,16 +264,16 @@ func reviewInstructionsBinding(server string) (hash string, ok bool, err error) 
 	}
 	if v.Status == "off" {
 		fmt.Fprintf(out, "Instructions review is off for %s; --approve-instructions has nothing to approve.\n", termSafe(server))
-		return "", false, nil
+		return "", 0, false, nil
 	}
 	if v.Current == nil || v.Current.Text == "" {
 		fmt.Fprintf(out, "Server %s has no approvable instructions (status %s).\n", termSafe(server), v.Status)
-		return "", false, nil
+		return "", 0, false, nil
 	}
 	if _, werr := fmt.Fprintf(out, "Instructions to approve (hash %s):\n%s\n", v.Current.Hash, termSafeText(v.Current.Text)); werr != nil {
-		return "", false, cliRefusalError{fmt.Errorf("the review could not be written (%v); nothing was approved", werr)}
+		return "", 0, false, cliRefusalError{fmt.Errorf("the review could not be written (%v); nothing was approved", werr)}
 	}
-	return v.Current.Hash, true, nil
+	return v.Current.Hash, v.Incarnation, true, nil
 }
 
 // approveReviewedInstructions approves hash on a trusted server after its

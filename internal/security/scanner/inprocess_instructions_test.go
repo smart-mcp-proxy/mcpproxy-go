@@ -43,3 +43,11 @@ func TestScanInstructionsVerdict(t *testing.T) {
 	assert.NotEqual(t, "clean", v)
 	assert.NotEmpty(t, f)
 }
+
+// A real tool named like the synthetic entry never collides with it.
+func TestInstructionsScanName_AvoidsRealTools(t *testing.T) {
+	peers := map[string][]*config.ToolMetadata{"p": {{Name: InstructionsScanToolName}}}
+	name := instructionsScanName(nil, peers)
+	assert.NotEqual(t, InstructionsScanToolName, name)
+	assert.Equal(t, InstructionsScanToolName, instructionsScanName(nil, nil))
+}

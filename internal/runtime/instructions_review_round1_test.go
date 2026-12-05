@@ -106,3 +106,62 @@ func TestInstructions_RecheckSkipsOffRecords(t *testing.T) {
 	after := g.rec(t)
 	assert.Equal(t, before.UpdatedAt, after.UpdatedAt, "off record not rewritten")
 }
+
+// An unbound release keeps unreviewed instructions held: a text recorded
+// (or queued) after it is pending, not baselined as a trusted first text.
+func TestInstructions_UnboundReleaseKeepsReviewHeld(t *testing.T) {
+	g := newInstrRig(t, trust(config.TrustModeScan), nil)
+	require.NoError(t, g.rt.KeepInstructionsReviewHeld(instrSrv))
+	r := g.rec(t)
+	require.NotNil(t, r)
+	assert.True(t, r.OperatorReviewRequired)
+	assert.Equal(t, storage.InstructionsStatusAbsent, r.Status)
+	g.capture("A")
+	assert.Equal(t, storage.InstructionsStatusPending, g.rec(t).Status)
+
+	// An already approved current text is left alone.
+	g2 := newInstrRig(t, trust(config.TrustModeScan), nil)
+	g2.capture("A")
+	before := g2.rec(t)
+	require.NoError(t, g2.rt.KeepInstructionsReviewHeld(instrSrv))
+	assert.False(t, g2.rec(t).OperatorReviewRequired)
+	assert.Equal(t, before.UpdatedAt, g2.rec(t).UpdatedAt)
+}
+
+// Every quarantined handshake keeps its own marker, released when its
+// capture finishes.
+func TestInstructions_QuarantineMarkersPerSequence(t *testing.T) {
+	var s instructionsState
+	s.stamp("a", 1, true)
+	s.stamp("a", 2, true)
+	assert.True(t, s.wasQuarantinedAt("a", 1))
+	assert.True(t, s.wasQuarantinedAt("a", 2))
+	s.forget("a", 1)
+	s.forget("a", 2)
+	s.unstamp("a", 1)
+	s.unstamp("a", 2)
+	assert.Empty(t, s.quarantinedAt)
+	assert.Empty(t, s.inflight)
+}
+
+// Inside the commit the bound approval does not refuse on a handshake
+// stamped after the pre-check (that would strand the tool writes).
+func TestInstructions_HeldApprovalIgnoresLateStamp(t *testing.T) {
+	g := newInstrRig(t, func(sc *config.ServerConfig) { sc.Quarantined = true }, nil)
+	g.capture("A")
+	h := storage.InstructionsHash("A")
+	require.NoError(t, g.rt.CheckServerApprovalInstructions(instrSrv, h))
+	g.rt.instructions.stamp(instrSrv, g.rt.instructions.seq.Add(1), true)
+	require.NoError(t, g.rt.ApproveServerApprovalInstructionsHeld(instrSrv, h, "api"))
+	g.rt.waitInstructionsCaptures()
+	assert.Equal(t, storage.InstructionsStatusApproved, g.rec(t).Status)
+}
+
+// After shutdown no worker can register.
+func TestInstructions_ShutdownRefusesNewWorkers(t *testing.T) {
+	var s instructionsState
+	require.True(t, s.begin())
+	s.wg.Done()
+	s.shutdown()
+	assert.False(t, s.begin())
+}
