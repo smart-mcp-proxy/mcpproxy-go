@@ -256,7 +256,8 @@ func TestAttentionSkillReviewRanksBetweenToolReviewAndClientNeverSeen(t *testing
 		}
 	}
 	assert.Equal(t, toolAt+1, skillAt)
-	assert.Equal(t, skillAt+1, neverAt)
+	// Spec 146: instructions_review sits between skill_review and client_never_seen.
+	assert.Equal(t, skillAt+2, neverAt)
 }
 
 func TestAttentionSubscriber_RecomputesOnSkillsChanged(t *testing.T) {
