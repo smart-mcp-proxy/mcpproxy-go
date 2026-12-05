@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -491,10 +490,17 @@ const serverInstructionsNote = " SERVER INSTRUCTIONS: 'server_instructions' hold
 // server instructions are a few paragraphs; a larger blob is withheld.
 const maxUpstreamInstructionsBytes = 8 * 1024
 
-// screenedInstructions is the last screening of one server's instructions:
-// key is the text plus the scan rules and coverage it was screened with.
+// instructionsScreenKey identifies one screening of a server's instructions:
+// the text and the scan rules and coverage it was screened with.
+type instructionsScreenKey struct {
+	text             [sha256.Size]byte
+	bundle, loadErr  string
+	coverageDegraded bool
+}
+
 type screenedInstructions struct {
-	key, result string
+	key    instructionsScreenKey
+	result string
 }
 
 // screenUpstreamInstructions applies to upstream instructions the same
@@ -504,43 +510,38 @@ type screenedInstructions struct {
 // than approved once; a change that makes them hostile stops being forwarded
 // the next time a client initializes or a retrieve_tools result carries them.
 // The scan takes ~20 ms for a few hundred bytes, and retrieve_tools needs it on
-// every call, so a verdict is reused while the text, the active rule bundle
-// and its coverage stay the same. A scan that could not cover the text is not
-// reused: the next use scans again.
+// every call, so each server's last verdict is reused while the text, the
+// active rule bundle and its coverage stay the same. The verdict depends on
+// nothing else, so a withheld text is not scanned or logged again either.
 func (p *MCPProxyServer) screenUpstreamInstructions(name, text string) string {
 	if text == "" {
 		return ""
 	}
-	if len(text) > maxUpstreamInstructionsBytes {
-		p.logger.Warn("withholding upstream instructions: too large",
-			zap.String("server", name), zap.Int("bytes", len(text)))
-		return ""
-	}
 	bundle := scanner.BundleStatus()
-	key := text + "\x00" + bundle.Fingerprint + "\x00" + bundle.LoadError + "\x00" + strconv.FormatBool(bundle.CoverageDegraded)
+	key := instructionsScreenKey{sha256.Sum256([]byte(text)), bundle.Fingerprint, bundle.LoadError, bundle.CoverageDegraded}
 	p.instrScreenMu.Lock()
 	cached, ok := p.instrScreen[name]
 	p.instrScreenMu.Unlock()
 	if ok && cached.key == key {
 		return cached.result
 	}
-	result, covered := p.scanUpstreamInstructions(name, text)
+	result := p.scanUpstreamInstructions(name, text)
 	p.instrScreenMu.Lock()
 	if p.instrScreen == nil {
 		p.instrScreen = make(map[string]screenedInstructions)
 	}
-	if covered {
-		p.instrScreen[name] = screenedInstructions{key: key, result: result}
-	} else {
-		delete(p.instrScreen, name)
-	}
+	p.instrScreen[name] = screenedInstructions{key: key, result: result}
 	p.instrScreenMu.Unlock()
 	return result
 }
 
-// scanUpstreamInstructions scans text and returns it, or "" when it is
-// withheld; covered reports whether the scan covered the text fully.
-func (p *MCPProxyServer) scanUpstreamInstructions(name, text string) (result string, covered bool) {
+// scanUpstreamInstructions is screenUpstreamInstructions without the cache.
+func (p *MCPProxyServer) scanUpstreamInstructions(name, text string) string {
+	if len(text) > maxUpstreamInstructionsBytes {
+		p.logger.Warn("withholding upstream instructions: too large",
+			zap.String("server", name), zap.Int("bytes", len(text)))
+		return ""
+	}
 	verdict, findings, coverageOK := scanner.ScanToolMetadataVerdict(name, []*config.ToolMetadata{{
 		ServerName:  name,
 		Name:        "initialize_instructions",
@@ -554,9 +555,9 @@ func (p *MCPProxyServer) scanUpstreamInstructions(name, text string) (result str
 		p.logger.Warn("withholding upstream instructions: scan was not clean",
 			zap.String("server", name), zap.String("verdict", verdict),
 			zap.Bool("coverage_ok", coverageOK), zap.Strings("tpa_signals", signals))
-		return "", coverageOK
+		return ""
 	}
-	return text, true
+	return text
 }
 
 // describeConfinedServerKey confines describe_tool resolution to one server.

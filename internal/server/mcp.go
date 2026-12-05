@@ -3102,6 +3102,15 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	activityArgs := injectAuthMetadata(ctx, args)
 
 	jsonResult, err := json.Marshal(response)
+	// server_instructions sorts before "tools", and truncation keeps a prefix:
+	// over the response limit, the tools the agent searched for come first.
+	if _, ok := response["server_instructions"]; ok && err == nil && routingMode != config.RoutingModeCodeExecution {
+		if tr := p.truncatorForProfile(profileIdx, profileName); tr != nil && tr.ShouldTruncate(string(jsonResult)) {
+			delete(response, "server_instructions")
+			response["usage_instructions"] = usageInstructions
+			jsonResult, err = json.Marshal(response)
+		}
+	}
 	if err != nil {
 		p.emitActivityInternalToolCall(ctx, "retrieve_tools", "", "", "", sessionID, requestID, "error", err.Error(), measuredSince(startTime), activityArgs, nil, nil, "")
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to serialize results: %v", err)), nil

@@ -71,3 +71,28 @@ func TestE2E_UpstreamInstructionsInRetrieveAndDescribe(t *testing.T) {
 	got = call("describe_tool", map[string]any{"tool_ids": []any{"guided:forecast", "plain:weather_now"}})
 	assert.Equal(t, map[string]any{"guided": guidance}, got["server_instructions"])
 }
+
+// Truncation keeps the start of the response, where server_instructions sorts:
+// over tool_response_limit the instructions are dropped so the tools fit.
+func TestE2E_UpstreamInstructionsGiveWayToTheResponseLimit(t *testing.T) {
+	const guidance = "Forecasts come from a regional weather service that updates every hour, so a second call within the hour returns the same data. " +
+		"Ask for one city at a time; a request for several cities is answered for the first one only. " +
+		"Temperatures are in Celsius and wind speeds in kilometres per hour unless the request names other units. " +
+		"When the service is down the tool says so in its result instead of failing, and the agent should tell the user and try again later. " +
+		"Alerts cover storms, floods and heat waves for the next two days and are empty when there are none."
+	servers := []*config.ServerConfig{fwdServerCfg("guided", instructionsUpstream(t, "guided", "forecast", guidance))}
+	env := startFwdEnv(t, servers, func(cfg *config.Config, _ string) { cfg.ToolResponseLimit = 1500 })
+	c := env.fwdClient("/mcp", nil)
+
+	req := mcp.CallToolRequest{}
+	req.Params.Name = "retrieve_tools"
+	req.Params.Arguments = map[string]any{"query": "weather forecast"}
+	res, err := c.CallTool(context.Background(), req)
+	require.NoError(t, err)
+	text := fwdText(res)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal([]byte(text), &got), "the response fits without truncation: %s", text)
+	require.Len(t, got["tools"], 1)
+	assert.NotContains(t, got, "server_instructions")
+	assert.NotContains(t, got["usage_instructions"], "SERVER INSTRUCTIONS")
+}
