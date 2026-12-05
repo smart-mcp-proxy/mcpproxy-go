@@ -340,8 +340,6 @@ export interface DeepScanDescriptor {
 }
 
 export interface OAuthConfig {
-  auth_url?: string;
-  token_url?: string;
   client_id: string;
   client_secret?: string; // masked unless the caller may reveal secrets
   redirect_uri?: string;
@@ -359,6 +357,19 @@ export interface OAuthConfig {
   token_expires_at?: string;
   token_valid?: boolean;
   autodiscovery?: boolean; // no oauth block configured; OAuth found at runtime
+  // Read-only runtime state; a write ignores it.
+  discovery?: OAuthDiscovery; // what the last connection or sign-in discovered
+  registered_client_id?: string; // dynamic client registration (never its secret)
+  registered_redirect_uri?: string;
+  has_refresh_token?: boolean;
+}
+
+export interface OAuthDiscovery {
+  metadata_url?: string;
+  issuer?: string;
+  authorization_endpoint?: string;
+  token_endpoint?: string;
+  registration_endpoint?: string;
 }
 
 export interface IsolationConfig {
