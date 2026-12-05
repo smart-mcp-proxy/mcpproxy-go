@@ -311,7 +311,7 @@ func (m *remoteMode) storeOrNil() remoteMarkerStore {
 // ensure makes sure the marker exists and records hdr. It reports false when
 // the marker could not be written (remote mode must then not serve).
 func (m *remoteMode) ensure(hdr string) (*remoteMarkerView, bool) {
-	if v := m.view.Load(); v != nil && v.present && !v.readErr && (hdr == "" || slices.Contains(v.headers, hdr)) {
+	if v := m.view.Load(); v != nil && v.present && !v.readErr && coversAll(v.headers, m.withSticky(withHeader(nil, hdr))) {
 		return v, true
 	}
 	m.mu.Lock()

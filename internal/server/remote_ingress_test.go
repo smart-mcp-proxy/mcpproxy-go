@@ -703,3 +703,29 @@ func TestRemoteChoke_OffRequestDoesNotUndoReset(t *testing.T) {
 	assert.False(t, v.present)
 	assert.False(t, rig.store.present(), "reset stays effective")
 }
+
+// While remote mode stays on, a header whose write failed is retried even
+// after the configuration stops naming it.
+func TestRemoteChoke_StickyHeaderRetriedWhileOn(t *testing.T) {
+	skipUnlessRemoteServes(t)
+	rig := newRemoteTestRig(t, remoteOnConfig())
+	rig.s.remote.observe(remoteOnConfig())
+	withHdr := remoteOnConfig()
+	withHdr.RemoteOAuth.ClientIPHeader = "X-Visitor-IP"
+	rig.store.mu.Lock()
+	rig.store.writeErr = errors.New("disk full")
+	rig.store.mu.Unlock()
+	rig.s.remote.observe(withHdr) // write fails
+
+	rig.store.mu.Lock()
+	rig.store.writeErr = nil
+	rig.store.mu.Unlock()
+	rig.cfg.Store(remoteOnConfig()) // header removed, mode still on
+	r := localReq(http.MethodGet, "/.well-known/oauth-authorization-server")
+	r.Header.Set("CF-Ray", "1")
+	assert.Equal(t, http.StatusOK, rig.serve(r).Code)
+	rig.store.mu.Lock()
+	hs := append([]string(nil), rig.store.marker.ClientIPHeaders...)
+	rig.store.mu.Unlock()
+	assert.Contains(t, hs, "x-visitor-ip")
+}
