@@ -11,7 +11,7 @@ type InstructionsRecord struct {
     Blocked           bool               `json:"blocked,omitempty"`
     OperatorReviewRequired bool          `json:"operator_review_required,omitempty"` // set while the server is quarantined; cleared only by a hash-bound operator approval
     HadText           bool               `json:"had_text"`          // some capture was non-empty (baseline eligibility)
-    ConnGeneration    int64              `json:"conn_generation"`
+    CaptureBootID     string             `json:"capture_boot_id"`  // runtime boot that wrote the last capture
     UnusableReason    string             `json:"unusable_reason,omitempty"` // size
     Current           string             `json:"current"`            // latest captured text ("" when absent; not stored when unusable:size, only its hash and length)
     CurrentHash       string             `json:"current_hash"`       // in1-<hex>; "" when absent
@@ -20,19 +20,23 @@ type InstructionsRecord struct {
     ApprovedHash      string             `json:"approved_hash,omitempty"`
     ApprovedAt        time.Time          `json:"approved_at,omitempty"`
     ApprovedBy        string             `json:"approved_by,omitempty"` // baseline|scan|auto|<actor>
+    PreviousApproved  *string            `json:"previous_approved,omitempty"`      // approved copy before the last approval (diff of an automatic approval)
+    PreviousApprovedHash string          `json:"previous_approved_hash,omitempty"`
     HashSchemaVersion int                `json:"hash_schema_version"` // 1
     Incarnation       int64              `json:"incarnation"`
     Scan              *InstructionsScan  `json:"scan,omitempty"`         // evidence for Current
     ServedCheck       *InstructionsScan  `json:"served_check,omitempty"` // evidence for Approved (automatic approvals only)
     FirstSeen         time.Time          `json:"first_seen"`
     UpdatedAt         time.Time          `json:"updated_at"`
-    CaptureSeq        uint64             `json:"capture_seq"`
+    CaptureSeq        uint64             `json:"capture_seq"`      // per-boot monotonic; ordered only within CaptureBootID
 }
 
 type InstructionsScan struct {
     Hash         string    `json:"hash"`          // the text it scanned
     BundleDigest string    `json:"bundle_digest"` // returned by the scanner for the snapshot it used
+    OwnToolsDigest string  `json:"own_tools_digest"`
     PeersDigest  string    `json:"peers_digest"`
+    CaptureSeq   uint64    `json:"capture_seq"` // the capture this scan belongs to
     Verdict      string    `json:"verdict"`       // clean|warnings|dangerous
     Complete     bool      `json:"complete"`
     Signals      []string  `json:"signals,omitempty"`
@@ -46,22 +50,27 @@ type InstructionsScan struct {
 - `Status == approved` ⇒ `Approved != nil && ApprovedHash == CurrentHash` (guard demotes to `changed` or `pending` and logs at error level).
 - `Blocked` is written only by operator block/unblock; `decideInstructions` never touches it.
 - A scan is evidence for the current text only when `Scan.Hash == CurrentHash`.
-- `CaptureSeq` only grows; a capture with a lower sequence is dropped.
+- Within one `CaptureBootID`, `CaptureSeq` only grows and a lower one is dropped; a capture from the current boot always replaces a record from an earlier boot.
+- `HadText` is set only by a final (scan-informed or scan-independent) decision on a non-empty text.
+- An automatic approval writes `ServedCheck` from the scan that approved it.
 
 ## State transitions
 
 ```
 (no text yet) --first text, quarantined-------> pending(operator_review_required)
+pending(operator_review_required) --any automatic rule--> stays pending (auto mode included)
 (no text yet) --first text, trusted, clean+complete--> approved(baseline)
 (no text yet) --first text, otherwise----------> pending
-any capture, phase 1 (scan unknown) never approves in manual/scan except restore
+any capture, phase 1 (scan unknown) never approves in any mode except restore; in scan mode phase 1 of a change writes no row and no attention
 pending (no operator flag) --scan mode clean+complete--> approved(scan)
 pending|changed --operator approve(hash)-------> approved(<actor>)
-approved --different text (manual/scan)--------> changed           [Q1]
+approved --different text, manual---------------> changed
+approved --different text, scan, clean+complete-> approved(scan), previous_approved = old copy
+approved --different text, scan, otherwise------> changed
 approved --different text (auto/quarantine off)-> approved(auto)
 changed|unusable|absent --text == approved-----> approved (restored)
 any --empty text------------------------------> absent
-any --oversize/invalid------------------------> unusable
+any --oversize--------------------------------> unusable
 blocked flag: orthogonal; while set nothing is served
 ```
 
