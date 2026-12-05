@@ -336,8 +336,8 @@ func (m *remoteMode) ensureLocked(hdr string) (*remoteMarkerView, bool) {
 	}
 	mk, err := st.EnsureRemoteOAuthMarker(hs, m.now())
 	if err != nil {
-		now := m.now().UnixNano()
-		if last := m.lastWriteErrLog.Load(); now-last > int64(time.Minute) && m.lastWriteErrLog.CompareAndSwap(last, now) {
+		now := m.now().UnixMilli()
+		if last := m.lastWriteErrLog.Load(); now-last > time.Minute.Milliseconds() && m.lastWriteErrLog.CompareAndSwap(last, now) {
 			m.logger.Error("cannot write the remote-mode marker; remote requests are refused until it is written", zap.Error(err))
 		}
 		return v, false
