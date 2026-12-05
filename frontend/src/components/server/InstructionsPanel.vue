@@ -11,7 +11,7 @@
         </div>
         <p class="text-sm text-base-content/70">The server sends these instructions when an agent connects. They are written by the server, so they are reviewed like a tool: agents only ever receive an approved copy.</p>
         <p class="text-sm font-medium" data-test="instructions-served" v-text="instructionsServedText(view)"></p>
-        <p v-if="view.blocked && view.record_status && view.record_status !== 'approved'" class="text-xs text-base-content/70" data-test="instructions-record-status">Underneath the block the text is: {{ instructionsStatusLabel(view.record_status) }}. Unblock to review it.</p>
+        <p v-if="view.blocked && view.record_status && view.record_status !== 'approved'" class="text-xs text-base-content/70" data-test="instructions-record-status">Underneath the block the text is: {{ instructionsStatusLabel(view.record_status) }}. Approving it below keeps the block; agents receive nothing until you unblock.</p>
       </header>
 
       <p v-if="notice" class="text-sm" :class="noticeKind === 'ok' ? 'text-success' : 'text-warning'" role="status" data-test="instructions-notice" v-text="notice"></p>

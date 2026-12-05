@@ -150,7 +150,7 @@
           <InstructionsScan :scan="instructions.scan && instructions.scan.hash === instructions.current?.hash ? instructions.scan : null" title="Scan of this text" test-id="review-instructions-scan" />
         </template>
         <p v-else-if="instructions.status === 'off'" class="text-sm text-base-content/70">Review is switched off for this server; nothing is sent to agents.</p>
-        <p v-else-if="instructions.status === 'blocked'" class="text-sm text-base-content/70">Blocked: the server approval does not approve them.</p>
+        <p v-else-if="instructions.status === 'blocked'" class="text-sm text-base-content/70">Blocked: the server approval does not approve them. Review them on the Instructions tab.</p>
         <InstructionsText v-else-if="instructions.approved" :text="instructions.approved.text" test-id="review-instructions-approved" />
       </div>
 
@@ -159,8 +159,8 @@
         <p v-if="notice" class="text-sm text-warning" role="status" data-test="review-stale-force-notice">{{ notice }}</p>
         <p v-if="approveNotice" class="text-sm text-warning w-full" role="alert" data-test="review-approve-notice">{{ approveNotice }}</p>
         <div class="flex flex-wrap gap-2">
-          <button class="btn btn-sm sm:btn-md min-h-11" :class="review.server.definitions_captured ? 'btn-primary' : 'btn-outline'" :disabled="approving || refreshing" data-test="review-approve-server" @click="requestApprove(false)">{{ primaryLabel }}</button>
-          <button v-if="showApproveAll" class="btn btn-outline btn-sm sm:btn-md" :disabled="approving || refreshing" :title="APPROVE_ALL_HINT" data-test="review-approve-all" @click="requestApprove(true)">{{ approveAllLabel(review.tools.length) }}</button>
+          <button class="btn btn-sm sm:btn-md min-h-11" :class="review.server.definitions_captured ? 'btn-primary' : 'btn-outline'" :disabled="approving || refreshing || instructionsLoading" data-test="review-approve-server" @click="requestApprove(false)">{{ primaryLabel }}</button>
+          <button v-if="showApproveAll" class="btn btn-outline btn-sm sm:btn-md" :disabled="approving || refreshing || instructionsLoading" :title="APPROVE_ALL_HINT" data-test="review-approve-all" @click="requestApprove(true)">{{ approveAllLabel(review.tools.length) }}</button>
           <button class="btn btn-outline btn-error btn-sm sm:btn-md" :disabled="approving" @click="rejectServer">Reject server</button>
         </div>
       </div>
@@ -203,15 +203,22 @@ const instructions = ref<InstructionsResponse | null>(null)
 const instructionsShown = computed(() => !!instructions.value && instructions.value.status !== 'none')
 const instructionsBoundHash = computed(() => serverApprovalInstructionsHash(instructions.value))
 let instructionsSeq = 0
+// instructionsLoading holds the approval (like refreshing) until the instructions on screen are the newest: an
+// approval sent before they load would carry no hash and leave a pending text unapproved.
+const instructionsLoading = ref(false)
 async function loadInstructions() {
   const server = props.serverName
   const mine = ++instructionsSeq
-  if (typeof api.getServerInstructions !== 'function' || useAuthStore().principalKind === 'tenant') { instructions.value = null; return }
+  if (typeof api.getServerInstructions !== 'function' || useAuthStore().principalKind === 'tenant') { instructions.value = null; instructionsLoading.value = false; return }
+  instructionsLoading.value = true
   const res = await api.getServerInstructions(server)
   if (mine !== instructionsSeq || server !== props.serverName) return
+  instructionsLoading.value = false
   instructions.value = res.success && res.data ? res.data : null
 }
-function refreshAfterInstructionsChange(event: Event) { if (instructionsChangeIncludesServer(event, props.serverName)) void loadInstructions() }
+// The instructions load is part of load(): approval waits for both (refreshing), and a change that arrives while the
+// blind-approval confirmation is open closes it, so the approval never carries a text the operator did not see.
+function refreshAfterInstructionsChange(event: Event) { if (instructionsChangeIncludesServer(event, props.serverName)) void load() }
 // refreshing: a load is in flight. The list on screen may predate a tool the server just added, and the
 // block list is the complement of what is on screen, so approval waits for the newest load to settle.
 const STALE_FORCE_NOTICE = 'The review changed after the approval attempt. Review the updated list and approve again.'
@@ -250,7 +257,7 @@ const allowedTools = ref<string[]>([]); const choices = new Map<string, Selectio
 let lastExpected: Record<string, string> | undefined
 let lastInstructionsHash: string | undefined
 // The blind confirmation is bound to the (empty) review that opened it and to the choice made at click time.
-let blindReview: ServerReviewResponse | null = null; let blindEverything = false
+let blindReview: ServerReviewResponse | null = null; let blindEverything = false; let blindInstructionsHash = ''
 const tiers = ['read', 'write', 'destructive', 'unannotated', 'unknown']
 const headline = computed(() => review.value ? reviewHeadline(review.value) : { state: 'review', title: '', subtitle: '' })
 const banner = computed(() => {
@@ -375,7 +382,7 @@ async function refreshReadiness() {
 }
 // Each visit (a serverName change) takes a generation too: a response that started in an earlier visit is dropped even when the screen is back on the same server name (A -> B -> A).
 let visitGeneration = 0
-async function load() { if (typeof api.getServerReview !== 'function') return; void loadInstructions(); readinessChecks = 0; readinessRequestGeneration++; const server = props.serverName; const generation = ++loadGeneration; if (!review.value) loading.value = true; refreshing.value = true; invalidateForceRetry(); if (confirmOpen.value) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; error.value = ''; const res = await api.getServerReview(server); if (server !== props.serverName || generation !== loadGeneration) return; loading.value = false; refreshing.value = false; if (!res.success || !res.data) { error.value = res.error || 'Failed to load review'; return }; if (review.value && review.value.server.incarnation !== res.data.server.incarnation) { choices.clear(); fetchAttempt.value = null; fetchSeq++; noScanRefused.value = false }; review.value = res.data; allowedTools.value = mergeSelection(res.data.tools, choices); invalidateForceRetry(); if (confirmOpen.value && blindReview !== res.data) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; scheduleReadinessRefresh(); emit('refreshed') }
+async function load() { if (typeof api.getServerReview !== 'function') return; readinessChecks = 0; readinessRequestGeneration++; const server = props.serverName; const generation = ++loadGeneration; if (!review.value) loading.value = true; refreshing.value = true; invalidateForceRetry(); if (confirmOpen.value) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; error.value = ''; void loadInstructions(); const res = await api.getServerReview(server); if (server !== props.serverName || generation !== loadGeneration) return; loading.value = false; refreshing.value = false; if (!res.success || !res.data) { error.value = res.error || 'Failed to load review'; return }; if (review.value && review.value.server.incarnation !== res.data.server.incarnation) { choices.clear(); fetchAttempt.value = null; fetchSeq++; noScanRefused.value = false }; review.value = res.data; allowedTools.value = mergeSelection(res.data.tools, choices); invalidateForceRetry(); if (confirmOpen.value && blindReview !== res.data) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; scheduleReadinessRefresh(); emit('refreshed') }
 async function rescan() {
   const server = props.serverName
   const visit = visitGeneration
@@ -415,18 +422,18 @@ async function fetchDefinitions() {
   // reloaded `definitions_captured` does (Spec 134 FR-032).
   fetchAttempt.value = { failure }
 }
-function requestApprove(everything: boolean) { if (refreshing.value) return; if (!review.value?.server.definitions_captured) { blindReview = review.value; blindEverything = everything; confirmOpen.value = true; confirmDialog.value?.showModal(); return }; void approve(false, everything ? [] : undefined) }
+function requestApprove(everything: boolean) { if (refreshing.value || instructionsLoading.value) return; if (!review.value?.server.definitions_captured) { blindReview = review.value; blindInstructionsHash = instructionsBoundHash.value; blindEverything = everything; confirmOpen.value = true; confirmDialog.value?.showModal(); return }; void approve(false, everything ? [] : undefined) }
 function closeConfirm() { confirmOpen.value = false; blindReview = null; confirmDialog.value?.close?.() }
 // Confirming a blind approval only counts for the review that opened the dialog; a refresh in between may have captured tools the operator has not seen.
 function confirmBlindApprove() {
-  if (refreshing.value) return
-  if (blindReview === null || blindReview !== review.value) { closeConfirm(); notice.value = STALE_FORCE_NOTICE; return }
+  if (refreshing.value || instructionsLoading.value) return
+  if (blindReview === null || blindReview !== review.value || blindInstructionsHash !== instructionsBoundHash.value) { closeConfirm(); notice.value = STALE_FORCE_NOTICE; return }
   const everything = blindEverything
   void approve(false, everything ? [] : undefined)
 }
 // The force retry re-sends the block list of the attempt that triggered it (D43.5).
 async function approve(force: boolean, block?: string[]) {
-  if (refreshing.value) return // never derive a block list from a list a refresh is about to replace
+  if (refreshing.value || instructionsLoading.value) return // never derive a block list from a list a refresh is about to replace
   if (force && !lastBlock.value) { notice.value = STALE_FORCE_NOTICE; return } // stale force retry: needs a fresh decision
   const server = props.serverName // a response for a server the screen no longer shows is dropped below
   const visit = visitGeneration

@@ -1677,7 +1677,7 @@ import ServerOAuthCard from '@/components/ServerOAuthCard.vue'
 import type { AttentionTarget } from '@/utils/serverDetailFacts'
 import SkillsPanel from '@/components/skills/SkillsPanel.vue'
 import InstructionsPanel from '@/components/server/InstructionsPanel.vue'
-import { instructionsTabVisible } from '@/utils/instructions'
+import { instructionsChangeIncludesServer, instructionsTabVisible } from '@/utils/instructions'
 import { useAuthStore } from '@/stores/auth'
 import { skillsChangeIncludesServer, skillsTabVisible as listingOffersSkills } from '@/utils/skills'
 import type { Hint } from '@/components/CollapsibleHintsPanel.vue'
@@ -1780,6 +1780,10 @@ const activeTab = ref<'tools' | 'logs' | 'config' | 'security' | 'review' | 'ski
 // tab shown while the status loads.
 const instructionsTabShown = computed(() => !isTenant.value && (instructionsTabVisible(server.value?.instructions_status) || activeTab.value === 'instructions'))
 const instructionsHeld = computed(() => ['pending', 'changed'].includes(server.value?.instructions_status ?? ''))
+// The tab dot reads instructions_status from the server list; refresh it when this server's instructions change.
+function handleInstructionsChangedEvent(event: Event) {
+  if (!isTenant.value && server.value && instructionsChangeIncludesServer(event, server.value.name)) void serversStore.fetchServers(true)
+}
 
 // Spec 125: the Skills tab. The skills routes are administrator-only, so a
 // tenant principal never sees the tab and never triggers the request (a 403
@@ -1870,6 +1874,10 @@ async function checkSkillsTab(reset = true) {
 // Leaving Skills clears its queue filter so an ordinary tab click opens All skills.
 watch(activeTab, (tab) => {
   if (route.query.tab !== tab) writeTabToQuery(tab)
+})
+// A link to another tab of the same server (the review's "Open the Instructions tab") changes only the query.
+watch(() => route.query.tab, (tab) => {
+  if (typeof tab === 'string' && tab !== activeTab.value) readTabFromQuery()
 })
 // Sets activeTab from `?tab=` (or resets it to the default when absent),
 // shared by onMounted and the props.serverName watch below. App.vue's
@@ -4673,6 +4681,7 @@ onMounted(() => {
   window.addEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.addEventListener('mcpproxy:servers-changed', handleServersChangedEvent)
   window.addEventListener('mcpproxy:skills-changed', handleSkillsChangedEvent)
+  window.addEventListener('mcpproxy:instructions-changed', handleInstructionsChangedEvent)
 })
 
 // Cleanup polling on unmount
@@ -4683,5 +4692,6 @@ onUnmounted(() => {
   window.removeEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.removeEventListener('mcpproxy:servers-changed', handleServersChangedEvent)
   window.removeEventListener('mcpproxy:skills-changed', handleSkillsChangedEvent)
+  window.removeEventListener('mcpproxy:instructions-changed', handleInstructionsChangedEvent)
 })
 </script>

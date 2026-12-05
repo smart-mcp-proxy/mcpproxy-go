@@ -9,7 +9,7 @@ import * as contracts from '@/types/contracts'
 import {
   INSTRUCTIONS_STATUS_LABELS, approvableInstructionsHash, hasHiddenCharacters, instructionsActivitySummary,
   instructionsChangeIncludesServer, instructionsDiff, instructionsErrorNotice, instructionsNeedReview,
-  instructionsTabVisible, instructionsWithheld, mergeInstructionsReviews, revealHidden, serverApprovalInstructionsHash,
+  instructionsServedText, instructionsTabVisible, instructionsWithheld, mergeInstructionsReviews, revealHidden, serverApprovalInstructionsHash,
 } from '@/utils/instructions'
 import { reviewQueueRowLink, reviewQueueRowSubtitle, sortReviewRows } from '@/utils/reviewQueue'
 
@@ -63,6 +63,27 @@ describe('revealHidden', () => {
   })
   it('shows trailing spaces of a line', () => {
     expect(revealHidden('end  \nnext')).toBe('end··\nnext')
+  })
+})
+
+describe('review round 1 fixes', () => {
+  it('shows the Arabic letter mark and invisible musical formatting characters', () => {
+    expect(revealHidden(`a${cp(0x61c)}b`)).toBe('a⟦U+061C⟧b')
+    expect(revealHidden(`a${cp(0x1d173)}b`)).toBe('a⟦U+1D173⟧b')
+  })
+  it('a blocked record still offers its held text for review, but the server approval never binds it', () => {
+    const blockedChanged = changed({ status: 'blocked', blocked: true, record_status: 'changed', served: false })
+    expect(approvableInstructionsHash(blockedChanged)).toBe('in1-bbbbbbbbbbbbbbbbbbbb')
+    expect(serverApprovalInstructionsHash(blockedChanged)).toBe('')
+    expect(approvableInstructionsHash(record({ status: 'blocked', blocked: true, record_status: 'approved' }))).toBe('')
+  })
+  it('says why nothing is served when the server sent no usable text', () => {
+    expect(instructionsServedText(record({ status: 'absent', served: false }))).toMatch(/sent no instructions/)
+    expect(instructionsServedText(record({ status: 'unusable', served: false }))).toMatch(/cannot be used/)
+    expect(instructionsServedText(record({ served: false }))).toMatch(/disabled or quarantined/)
+  })
+  it('a resync frame (event stream reconnected) reaches every server', () => {
+    expect(instructionsChangeIncludesServer(new CustomEvent('x', { detail: { payload: { resync: true } } }), 'weather')).toBe(true)
   })
 })
 
@@ -268,6 +289,26 @@ describe('ReviewScreen server approval binds the instructions (FR-009)', () => {
     const w = mount(ReviewScreen, { props: { serverName: 'weather' }, ...stubs }); await flushPromises()
     await w.get('[data-test="review-approve-server"]').trigger('click'); await flushPromises()
     expect(api.securityApprove).toHaveBeenCalledWith('weather', false, [], 7, { get_forecast: 'rv1-f' })
+  })
+
+  it('approval waits for the instructions to load, so it never goes out without their hash', async () => {
+    let resolve!: (v: unknown) => void
+    ;(api.getServerInstructions as any).mockReturnValue(new Promise(r => { resolve = r }))
+    const w = mount(ReviewScreen, { props: { serverName: 'weather' }, ...stubs }); await flushPromises()
+    expect(w.get('[data-test="review-approve-server"]').attributes('disabled')).toBeDefined()
+    await w.get('[data-test="review-approve-server"]').trigger('click'); await flushPromises()
+    expect(api.securityApprove).not.toHaveBeenCalled()
+    resolve({ success: true, data: changed({ status: 'pending', approved: null }) }); await flushPromises()
+    await w.get('[data-test="review-approve-server"]').trigger('click'); await flushPromises()
+    expect(api.securityApprove).toHaveBeenCalledWith('weather', false, [], 7, { get_forecast: 'rv1-f' }, 'in1-bbbbbbbbbbbbbbbbbbbb')
+  })
+
+  it('an instructions change reloads the whole review', async () => {
+    ;(api.getServerInstructions as any).mockResolvedValue({ success: true, data: record() })
+    mount(ReviewScreen, { props: { serverName: 'weather' }, ...stubs }); await flushPromises()
+    const before = (api.getServerReview as any).mock.calls.length
+    window.dispatchEvent(new CustomEvent('mcpproxy:instructions-changed', { detail: { payload: { server: 'weather' } } })); await flushPromises()
+    expect((api.getServerReview as any).mock.calls.length).toBe(before + 1)
   })
 
   it('a changed text refuses the approval as out of date and reloads', async () => {

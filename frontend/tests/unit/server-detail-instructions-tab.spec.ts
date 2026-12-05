@@ -92,6 +92,21 @@ describe('ServerDetail Instructions tab (Spec 146)', () => {
     expect(router.currentRoute.value.query.tab).toBe('instructions')
   })
 
+  it('follows a query-only link to the tab from the same server page', async () => {
+    const { wrapper, router } = await mountServerDetail('/servers/alpha?tab=review')
+    await router.push('/servers/alpha?tab=instructions'); await flushPromises()
+    expect(wrapper.get('[data-test="instructions-tab"]').classes()).toContain('tab-active')
+  })
+
+  it('refreshes the review dot when this server\'s instructions change', async () => {
+    const { wrapper } = await mountServerDetail('/servers/alpha')
+    expect(wrapper.find('[data-test="instructions-tab-dot"]').exists()).toBe(true)
+    instructionsStatus = 'approved'
+    window.dispatchEvent(new CustomEvent('mcpproxy:instructions-changed', { detail: { payload: { server: 'alpha', status: 'approved' } } }))
+    await flushPromises(); await flushPromises()
+    expect(wrapper.find('[data-test="instructions-tab-dot"]').exists()).toBe(false)
+  })
+
   it('a tenant never gets the tab or the request', async () => {
     const { wrapper } = await mountServerDetail('/servers/alpha?tab=instructions', true)
     expect(wrapper.find('[data-test="instructions-tab"]').exists()).toBe(false)

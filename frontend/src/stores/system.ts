@@ -211,6 +211,9 @@ export const useSystemStore = defineStore('system', () => {
       // the detail and just refetches (silent), so an extra one on first
       // connect is harmless.
       window.dispatchEvent(new CustomEvent('mcpproxy:attention-changed'))
+      // Spec 146: an instructions.changed frame missed while disconnected leaves an open Instructions
+      // panel or review stale; a resync frame makes every listener reload.
+      window.dispatchEvent(new CustomEvent('mcpproxy:instructions-changed', { detail: { payload: { resync: true } } }))
     }
 
     es.onmessage = (event) => {
