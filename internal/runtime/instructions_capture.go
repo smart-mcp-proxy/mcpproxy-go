@@ -758,7 +758,7 @@ func (r *Runtime) scanCapturedInstructions(ctx context.Context, serverName, text
 	// A quarantined server's text is pending whatever the scan says, and its
 	// tools are captured for review outside the live inventory: no wait.
 	quarantined := r.instructions.wasQuarantinedAt(serverName, seq)
-	ownReady := true
+	var ownReady bool
 	if quarantined {
 		ownReady = r.ownToolsDiscovered(serverName, source)
 	} else {
