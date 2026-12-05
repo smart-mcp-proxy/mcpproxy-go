@@ -376,6 +376,22 @@ func TestTenantSessionSkillsRoutesAreRefused(t *testing.T) {
 	}
 }
 
+// Upstream instructions (Spec 146) are administrator-only like the skills
+// catalog: a tenant session gets the fixed 403 on every instructions route.
+func TestTenantSessionInstructionsRoutesAreRefused(t *testing.T) {
+	srv := newTenantWalkServer(t)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/servers/" + tenantEntitledServer + "/instructions"},
+		{http.MethodPost, "/api/v1/servers/" + tenantEntitledServer + "/instructions/approve"},
+		{http.MethodGet, "/api/v1/servers/io.github.owner%2Frepo/instructions"},
+		{http.MethodGet, "/api/v1/servers/" + tenantEntitledServer + "/instructions/anything/deeper"},
+	} {
+		w := doTenantRequest(t, srv, tc.method, tc.path, false)
+		require.Equalf(t, http.StatusForbidden, w.Code, "%s %s: got %d body=%s", tc.method, tc.path, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), tenantForbiddenErrorField)
+	}
+}
+
 // TestTenantSessionCanRevealSecretsFalse: session principals never satisfy
 // CanRevealSecrets (constraint 11) — pinned directly against the AuthContext
 // the resolver hands back, independent of any specific route's behaviour.
