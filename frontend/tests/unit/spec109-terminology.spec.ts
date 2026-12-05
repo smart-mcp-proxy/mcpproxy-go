@@ -37,6 +37,7 @@ const TS_FAMILIES: Record<string, [string, string]> = {
   activity_view: ['ActivityView', 'ActivityView'],
   client_presence: ['ClientPresence', 'ClientPresenceState'],
   hold_signal: ['HoldSignal', 'HoldSignal'],
+  instructions_status: ['InstructionsStatus', 'InstructionsStatus'],
 }
 
 function unionMembers(typeName: string): string[] {

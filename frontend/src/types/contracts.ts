@@ -461,6 +461,27 @@ export type HoldSignal =
   | typeof HoldSignalGateSchemaShape
   | typeof HoldSignalGateOutputSchema;
 
+// Upstream instructions review states (instructions_status, spec 146) - generated from internal/contracts/terminology.go
+export const InstructionsStatusNone = 'none' as const;
+export const InstructionsStatusChecking = 'checking' as const;
+export const InstructionsStatusPending = 'pending' as const;
+export const InstructionsStatusApproved = 'approved' as const;
+export const InstructionsStatusChanged = 'changed' as const;
+export const InstructionsStatusUnusable = 'unusable' as const;
+export const InstructionsStatusAbsent = 'absent' as const;
+export const InstructionsStatusBlocked = 'blocked' as const;
+export const InstructionsStatusOff = 'off' as const;
+export type InstructionsStatus =
+  | typeof InstructionsStatusNone
+  | typeof InstructionsStatusChecking
+  | typeof InstructionsStatusPending
+  | typeof InstructionsStatusApproved
+  | typeof InstructionsStatusChanged
+  | typeof InstructionsStatusUnusable
+  | typeof InstructionsStatusAbsent
+  | typeof InstructionsStatusBlocked
+  | typeof InstructionsStatusOff;
+
 export interface Tool {
   name: string;
   server_name: string;

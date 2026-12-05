@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
@@ -235,4 +236,17 @@ func TestInstructions_StatusOnServerPayloadIsAdminOnly(t *testing.T) {
 	require.Equal(t, "changed", find(scopeAdminAPIKey)["instructions_status"])
 	_, has := find(token)["instructions_status"]
 	require.False(t, has, "a scoped caller never sees instructions_status")
+}
+
+// The terminology family mirrors the record and display statuses.
+func TestInstructions_TerminologyMirrorsStorage(t *testing.T) {
+	require.Equal(t, storage.InstructionsStatusChecking, contracts.InstructionsStatusChecking)
+	require.Equal(t, storage.InstructionsStatusPending, contracts.InstructionsStatusPending)
+	require.Equal(t, storage.InstructionsStatusApproved, contracts.InstructionsStatusApproved)
+	require.Equal(t, storage.InstructionsStatusChanged, contracts.InstructionsStatusChanged)
+	require.Equal(t, storage.InstructionsStatusUnusable, contracts.InstructionsStatusUnusable)
+	require.Equal(t, storage.InstructionsStatusAbsent, contracts.InstructionsStatusAbsent)
+	require.Equal(t, internalRuntime.InstructionsDisplayNone, contracts.InstructionsStatusNone)
+	require.Equal(t, internalRuntime.InstructionsDisplayBlocked, contracts.InstructionsStatusBlocked)
+	require.Equal(t, internalRuntime.InstructionsDisplayOff, contracts.InstructionsStatusOff)
 }

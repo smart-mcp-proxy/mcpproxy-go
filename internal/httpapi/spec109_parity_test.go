@@ -57,6 +57,7 @@ type p109Terminology struct {
 	ActivityView   p109Family `json:"activity_view"`
 	ClientPresence p109Family `json:"client_presence"`
 	HoldSignal     p109Family `json:"hold_signal"`
+	Instructions   p109Family `json:"instructions_status"`
 }
 
 // families returns every family keyed by its golden name, with the generated
@@ -76,6 +77,7 @@ func (g *p109Terminology) families() []struct {
 		{"activity_view", "ActivityView", "ActivityView", &g.ActivityView},
 		{"client_presence", "ClientPresence", "ClientPresenceState", &g.ClientPresence},
 		{"hold_signal", "HoldSignal", "HoldSignal", &g.HoldSignal},
+		{"instructions_status", "InstructionsStatus", "InstructionsStatus", &g.Instructions},
 	}
 }
 
@@ -98,13 +100,14 @@ func p109GoValues() map[string][]string {
 		tiers = append(tiers, string(tier))
 	}
 	return map[string][]string{
-		"health_status":   append([]string(nil), health.StatusOrder...),
-		"attention_kind":  runtime.AttentionKinds(),
-		"tier":            tiers,
-		"tool_approval":   contracts.AllToolApprovalStates(),
-		"activity_view":   contracts.AllActivityViews(),
-		"client_presence": contracts.AllClientPresenceStates(),
-		"hold_signal":     contracts.AllHoldSignals(),
+		"health_status":       append([]string(nil), health.StatusOrder...),
+		"attention_kind":      runtime.AttentionKinds(),
+		"tier":                tiers,
+		"tool_approval":       contracts.AllToolApprovalStates(),
+		"activity_view":       contracts.AllActivityViews(),
+		"client_presence":     contracts.AllClientPresenceStates(),
+		"hold_signal":         contracts.AllHoldSignals(),
+		"instructions_status": contracts.AllInstructionsStatuses(),
 	}
 }
 
@@ -125,6 +128,7 @@ func p109AttentionRanks() map[string]int {
 		runtime.AttentionKindServerReview:                  runtime.AttentionRankServerReview,
 		runtime.AttentionKindToolReview:                    runtime.AttentionRankToolReviewChanged,
 		runtime.AttentionKindSkillReview:                   runtime.AttentionRankSkillReviewChanged,
+		runtime.AttentionKindInstructionsReview:            runtime.AttentionRankInstructionsReview,
 		runtime.AttentionKindClientNeverSeen:               runtime.AttentionRankClientNeverSeen,
 	}
 }
@@ -254,7 +258,7 @@ func p109TSUnion(ordered []string, name string) []string {
 // TestSpec109ContractsTSExactLines pins every enum value against the generated
 // contracts.ts with an EXACT line per constant and an exact union per family
 // (never strings.Contains). It folds in 109-l's
-// TestAttention108KindsMatchGeneratedTypeScript unchanged: the 14 attention
+// TestAttention108KindsMatchGeneratedTypeScript unchanged: the 15 attention
 // kinds and the AttentionSubject `setting` type.
 func TestSpec109ContractsTSExactLines(t *testing.T) {
 	g := p109ReadTerminology(t)
@@ -277,7 +281,7 @@ func TestSpec109ContractsTSExactLines(t *testing.T) {
 
 	// 109-l P13, folded: the attention subject union lists `setting`.
 	assert.True(t, lines["  type: 'server' | 'tool' | 'client' | 'setting';"], "AttentionSubject.type must list setting")
-	assert.Len(t, runtime.AttentionKinds(), 14)
+	assert.Len(t, runtime.AttentionKinds(), 15)
 }
 
 // TestSpec109TerminologyGoldenSelfCheck proves the checks above bite: a
