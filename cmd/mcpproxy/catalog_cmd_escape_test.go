@@ -94,3 +94,16 @@ func TestCatalogTableHintIsCopyPasteable(t *testing.T) {
 		}
 	}
 }
+
+// A registry-supplied id with shell metacharacters must not be offered as a
+// ready-to-paste command; the footer keeps the placeholder.
+func TestCatalogTableHintRefusesShellUnsafeID(t *testing.T) {
+	formatter := &clioutput.TableFormatter{}
+	for _, id := range []string{"x;touch /tmp/p", "$(id)", "a`b`", "a b", "a'b", "a|b", "a\nb"} {
+		r := registries.CatalogResult{Source: "acme", ID: id}
+		out := captureOutput(func() { printCatalogTable(formatter, []registries.CatalogResult{r}) })
+		if !strings.HasSuffix(out, "Add one with: mcpproxy catalog add <source>/<id>\n") {
+			t.Errorf("footer for id %q: want placeholder, got:\n%s", id, out)
+		}
+	}
+}

@@ -266,6 +266,25 @@ func catalogRef(source, id string) string {
 	return source + "/" + id
 }
 
+// isShellSafeCatalogRef reports whether ref can be printed as part of a
+// ready-to-paste shell command. The id comes from a registry, so an id with
+// shell metacharacters (spaces, quotes, $, ;, backticks, ...) keeps the
+// '<source>/<id>' placeholder in the search footer instead.
+func isShellSafeCatalogRef(ref string) bool {
+	if ref == "" {
+		return false
+	}
+	for _, r := range ref {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("._-/@:+", r):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // catalogSearch is daemon-first with an in-process fallback (mirrors
 // 'registry search'), so catalog discovery works whether or not a daemon is
 // running.
@@ -449,7 +468,9 @@ func printCatalogTable(formatter clioutput.OutputFormatter, results []registries
 	}
 	ref := "<source>/<id>"
 	if len(results) > 0 {
-		ref = escapeCatalogText(catalogRef(results[0].Source, results[0].ID))
+		if r := catalogRef(results[0].Source, results[0].ID); isShellSafeCatalogRef(r) {
+			ref = r
+		}
 	}
 	fmt.Printf("Found %d results. Add one with: mcpproxy catalog add %s\n", len(results), ref)
 }
