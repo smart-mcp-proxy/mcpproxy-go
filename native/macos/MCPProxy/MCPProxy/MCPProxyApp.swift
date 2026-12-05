@@ -236,6 +236,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // Set up the app's main menu bar with View > Text Size commands
         setupMainMenu()
 
+        // Issue #2140: track whether a real window is open for telemetry.
+        WindowPresence.startObserving()
+
         // The SwiftUI Settings scene window is owned by SwiftUI, not us, so it
         // never hits our NSWindowDelegate. Observe all window closes so we can
         // drop back to a menu-bar-only app when the Settings window is dismissed.

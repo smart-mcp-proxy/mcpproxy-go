@@ -84,7 +84,8 @@
         <p v-else class="text-base-content/60 text-xs" data-test="server-oauth-hint">
           Leave a field empty for discovery and dynamic client registration to fill it in. Changing anything
           but the two switches signs this server out: its stored tokens and registered client are cleared, and
-          you sign in again.
+          you sign in again. Replacing the secret with a reference that resolves to the same value keeps the
+          sign-in.
         </p>
         <div class="flex gap-2">
           <button type="submit" class="btn btn-primary btn-sm" :disabled="saving" data-test="server-oauth-save">Save</button>
@@ -112,9 +113,54 @@
         <dl v-else class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm" data-test="server-oauth-view">
           <template v-for="row in rows" :key="row.label">
             <dt class="text-base-content/60">{{ row.label }}</dt>
-            <dd><code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">{{ row.value }}</code></dd>
+            <dd class="flex flex-wrap items-center gap-2">
+              <code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">{{ row.value }}</code>
+              <button
+                v-if="row.label === 'Client secret' && secretIsLiteral"
+                type="button"
+                class="btn btn-ghost btn-xs"
+                title="Move the secret into the OS keyring and reference it as ${keyring:name}. The server stays signed in."
+                data-test="server-oauth-convert-secret"
+                @click="emit('convertSecret')"
+              >
+                <UiIcon name="lock" class="w-4 h-4" />
+                <span class="hidden md:inline ml-1">Convert to secret</span>
+              </button>
+            </dd>
           </template>
         </dl>
+
+        <!-- What the runtime knows: discovery and the stored sign-in. Read only;
+             never a token or a secret. -->
+        <div v-if="oauth" class="mt-4 pt-3 border-t border-base-200" data-test="server-oauth-state">
+          <h4 class="text-sm font-semibold">Sign-in</h4>
+          <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
+            <template v-for="row in stateRows" :key="row.label">
+              <dt class="text-base-content/60">{{ row.label }}</dt>
+              <dd><code class="bg-base-200 px-1.5 py-0.5 rounded text-xs break-all">{{ row.value }}</code></dd>
+            </template>
+          </dl>
+          <p v-if="!oauth.discovery" class="text-xs text-base-content/60 mt-2" data-test="server-oauth-not-discovered">
+            No authorization server was discovered in this session yet, or the last attempt failed (the
+            server's log says why). mcpproxy discovers it when the server connects or you sign in.
+          </p>
+          <template v-if="oauth.registered_client_id">
+            <div v-if="!confirmingForget" class="mt-3">
+              <button
+                type="button"
+                class="btn btn-ghost btn-xs text-error"
+                :disabled="forgetting"
+                data-test="server-oauth-forget"
+                @click="confirmingForget = true"
+              >Forget registration</button>
+            </div>
+            <div v-else class="mt-3 flex flex-wrap items-center gap-2 text-sm" role="alert" data-test="server-oauth-forget-confirm">
+              <span>Forget the registered client and sign out? The next sign-in registers a new client.</span>
+              <button type="button" class="btn btn-error btn-xs" :disabled="forgetting" data-test="server-oauth-forget-yes" @click="forget">Forget</button>
+              <button type="button" class="btn btn-ghost btn-xs" :disabled="forgetting" @click="confirmingForget = false">Cancel</button>
+            </div>
+          </template>
+        </div>
       </template>
       <BaseDialog :open="removeOpen" :title="`Remove OAuth settings of ${server.name}?`" test-id="server-oauth-remove-dialog" @close="removeOpen = false">
         <p class="text-sm">
@@ -135,12 +181,14 @@
 import { computed, ref } from 'vue'
 import type { Server } from '@/types'
 import api from '@/services/api'
+import UiIcon from '@/components/UiIcon.vue'
 import BaseDialog from '@/components/BaseDialog.vue'
+import { formatDateTime } from '@/utils/datetime'
 import { useSystemStore } from '@/stores/system'
 import { draftFromOAuth, oauthSaveValue, type OAuthDraft } from '@/utils/oauthConfigDraft'
 
 const props = defineProps<{ server: Server }>()
-const emit = defineEmits<{ saved: [] }>()
+const emit = defineEmits<{ saved: []; convertSecret: [] }>()
 const systemStore = useSystemStore()
 
 type TextKey = Exclude<keyof OAuthDraft, 'pkce_enabled' | 'refresh_replay_enabled' | 'skip_issuer_validation' | 'extra_params'>
@@ -174,6 +222,15 @@ const oauth = computed(() => props.server.oauth)
 // marked autodiscovery only reports OAuth found at runtime.
 const configured = computed(() => !!oauth.value && !oauth.value.autodiscovery)
 
+// The read path shows a whole ${keyring:…} or ${env:…} reference as itself and
+// masks everything else, so anything else is offered for conversion. A masked
+// ${file:…} reference is offered too, and the server refuses it with a clear
+// error.
+const secretIsLiteral = computed(() => {
+  const v = oauth.value?.client_secret
+  return !!v && !/\$\{[^:}]+:[^}]+\}/.test(v)
+})
+
 const rows = computed(() => {
   const o = oauth.value
   if (!o) return []
@@ -196,6 +253,57 @@ const rows = computed(() => {
   add('Skip issuer validation', o.skip_issuer_validation)
   return out
 })
+
+const stateRows = computed(() => {
+  const o = oauth.value
+  if (!o) return []
+  const out: { label: string; value: string }[] = []
+  const add = (label: string, value?: string) => {
+    if (value) out.push({ label, value })
+  }
+  if (!props.server.authenticated) add('Status', 'Not signed in')
+  else if (o.token_valid === false) add('Status', 'Expired')
+  // A stored, unexpired token the server refuses (revoked or rotated).
+  else if (props.server.oauth_status === 'error') add('Status', 'Refused by the server: sign in again')
+  else add('Status', 'Signed in')
+  if (props.server.authenticated) {
+    add('Expires', o.token_expires_at ? formatDateTime(o.token_expires_at) : 'never')
+    add('Refresh token', o.has_refresh_token ? 'yes' : 'no')
+  }
+  add('Registered client ID', o.registered_client_id)
+  add('Registered redirect URI', o.registered_redirect_uri)
+  // As discovered; an endpoint override in the settings above wins at sign-in.
+  const d = o.discovery
+  add('Issuer', d?.issuer)
+  add('Discovered authorization endpoint', d?.authorization_endpoint)
+  add('Discovered token endpoint', d?.token_endpoint)
+  add('Discovered registration endpoint', d?.registration_endpoint)
+  add('Metadata URL', d?.metadata_url) // the configured one when auth_server_metadata_url is set
+  return out
+})
+
+const confirmingForget = ref(false)
+const forgetting = ref(false)
+
+// Forget registration signs the server out through the logout door, which
+// deletes the stored record: tokens and the registered client alike.
+async function forget() {
+  forgetting.value = true
+  try {
+    const resp = await api.triggerOAuthLogout(props.server.name)
+    if (!resp.success) {
+      systemStore.addToast({ type: 'error', title: 'Could not forget the registration', message: resp.error || '' })
+      return
+    }
+    systemStore.addToast({ type: 'success', title: 'Forgot the registration', message: 'The next sign-in registers a new client.' })
+    confirmingForget.value = false
+    emit('saved')
+  } catch (e: any) {
+    systemStore.addToast({ type: 'error', title: 'Could not forget the registration', message: e?.message || String(e) })
+  } finally {
+    forgetting.value = false
+  }
+}
 
 const editing = ref(false)
 const saving = ref(false)

@@ -34,16 +34,8 @@ func TestSkipIssuerValidation_JSONAndMerge(t *testing.T) {
 	require.NotNil(t, sc.OAuth.SkipIssuerValidation)
 	assert.True(t, *sc.OAuth.SkipIssuerValidation)
 
-	on, off := true, false
+	on := true
 	base := &OAuthConfig{ClientID: "a", SkipIssuerValidation: &on}
-	// Omitted in a patch: unchanged.
-	merged := MergeOAuthConfig(base, &OAuthConfig{ClientID: "a"}, false)
-	require.NotNil(t, merged.SkipIssuerValidation)
-	assert.True(t, *merged.SkipIssuerValidation)
-	// Explicit false: set.
-	merged = MergeOAuthConfig(base, &OAuthConfig{ClientID: "a", SkipIssuerValidation: &off}, false)
-	require.NotNil(t, merged.SkipIssuerValidation)
-	assert.False(t, *merged.SkipIssuerValidation)
 	// The copy does not alias the source.
 	cp := copyOAuthConfig(base)
 	*cp.SkipIssuerValidation = false

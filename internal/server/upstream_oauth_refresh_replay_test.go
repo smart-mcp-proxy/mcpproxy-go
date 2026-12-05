@@ -63,14 +63,11 @@ func TestHandlePatchUpstream_RefreshReplayNeedsTokenEndpoint(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, res.IsError, fwdResultText(t, res))
 	})
-	t.Run("flag inherits the stored endpoint", func(t *testing.T) {
+	t.Run("flag with its endpoint in the replacing block", func(t *testing.T) {
+		// oauth_json replaces the block, so the endpoint the flag needs
+		// travels with it; a block that leaves it out is refused above.
 		res, _, err := p.handlePatchUpstream(context.Background(), fwdRequest(map[string]interface{}{
-			"operation": "patch", "name": "patchme", "oauth_json": `{"token_endpoint":"https://as.example/token"}`,
-		}))
-		require.NoError(t, err)
-		require.False(t, res.IsError, fwdResultText(t, res))
-		res, _, err = p.handlePatchUpstream(context.Background(), fwdRequest(map[string]interface{}{
-			"operation": "patch", "name": "patchme", "oauth_json": `{"refresh_replay_enabled":true}`,
+			"operation": "patch", "name": "patchme", "oauth_json": `{"refresh_replay_enabled":true,"token_endpoint":"https://as.example/token"}`,
 		}))
 		require.NoError(t, err)
 		require.False(t, res.IsError, fwdResultText(t, res))

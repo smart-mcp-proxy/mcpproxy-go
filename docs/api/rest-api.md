@@ -366,9 +366,10 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   `token_endpoint`, `registration_endpoint`, `auth_server_metadata_url`) moves
   to another origin or is added or removed: the stored secret is never sent to
   a new host, so type it again. An unknown key in the block is refused with
-  `400` naming the key; the read-only fields `GET` adds (`auth_url`,
-  `token_url`, `token_expires_at`, `token_valid`, `redirect_port`) are
-  accepted and ignored, and a block with `"autodiscovery": true` is refused.
+  `400` naming the key; the read-only fields `GET` adds (`discovery`,
+  `registered_client_id`, `registered_redirect_uri`, `has_refresh_token`,
+  `token_expires_at`, `token_valid`, `redirect_port`) are accepted and
+  ignored, and a block with `"autodiscovery": true` is refused.
   The block is validated as on create. `"oauth": null` deletes the block; an
   empty object `{}` is kept, and any `oauth` block, even an empty one, makes
   the server use OAuth. Omitting `oauth` leaves the block unchanged. Changing a
@@ -381,7 +382,14 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   an `oauth` object with `"autodiscovery": true` means the server has no block
   configured and OAuth was found at runtime. With `reveal_secret_headers: true`
   an authenticated admin gets `client_secret` from `GET` in clear, like
-  headers. The request body is limited to 1 MiB (`413` above it).
+  headers. `GET` also reports read-only runtime state, which a write ignores:
+  `discovery` (`metadata_url`, `issuer`, `authorization_endpoint`,
+  `token_endpoint`, `registration_endpoint`: what the last connection or
+  sign-in of this process discovered, absent until one ran),
+  `registered_client_id` and `registered_redirect_uri` (the client a dynamic
+  registration stored, never its secret), `has_refresh_token`,
+  `token_expires_at` and `token_valid`. No token is ever returned. The request
+  body is limited to 1 MiB (`413` above it).
 
   ```bash
   curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
@@ -396,8 +404,8 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
 
 #### POST /api/v1/servers/{name}/config-to-secret
 
-Atomically move a header or env value out of `mcp_config.json` and into the
-OS keyring. The backend reads the real value from the loaded config, stores
+Atomically move a header or env value, or the OAuth client secret, out of
+`mcp_config.json` and into the OS keyring. The backend reads the real value from the loaded config, stores
 it in the keyring under `secret_name`, and rewrites the config field with
 `${keyring:<secret_name>}`. The client never needs to possess the plaintext
 — useful when the API redacts sensitive header values on the read path.
@@ -414,8 +422,8 @@ it in the keyring under `secret_name`, and rewrites the config field with
 
 | Field | Type | Description |
 |---|---|---|
-| `scope` | string | `header` or `env` |
-| `key` | string | The key on the server's headers / env map |
+| `scope` | string | `header`, `env` or `oauth` |
+| `key` | string | The key on the server's headers / env map; `client_secret` for `oauth` |
 | `secret_name` | string | Name to store the value under in the OS keyring |
 
 **Response (200 OK):**
@@ -434,13 +442,16 @@ it in the keyring under `secret_name`, and rewrites the config field with
 
 | Status | Cause |
 |---|---|
-| 400 | Missing `scope` / `key` / `secret_name`, invalid scope, value is already a `${keyring:…}` or `${env:…}` reference, or value is empty |
-| 404 | Server or key not found |
+| 400 | Missing `scope` / `key` / `secret_name`, invalid scope, a `key` other than `client_secret` for `oauth`, value is already a `${keyring:…}` or `${env:…}` reference, or value is empty |
+| 404 | Server or key not found (for `oauth`: the server has no `oauth` block) |
+| 409 | `oauth` only: the client secret changed between the read and the save; the config is unchanged and the stored keyring entry is not referenced |
 | 500 | Secret resolver unavailable, keyring store failed, or config update failed |
 
 This endpoint is what the Web UI and macOS tray "Convert to secret" button
 calls. It works even for headers the API redacts (the backend has the real
-value on disk).
+value on disk). Moving `oauth.client_secret` keeps the server signed in: the
+reference resolves to the same secret, so its stored tokens and client
+registration are kept.
 
 #### POST /api/v1/servers/{name}/enable
 
@@ -538,7 +549,10 @@ OAuth errors return structured error responses for better debugging:
 
 #### POST /api/v1/servers/{name}/logout
 
-Clear OAuth tokens and disconnect a server.
+Clear OAuth tokens and disconnect a server. This deletes the server's whole
+stored OAuth record, including a dynamically registered client, so the next
+sign-in registers a new client. It works without a completed sign-in too, which
+clears a registration left over from a sign-in that never finished.
 
 #### POST /api/v1/servers/{name}/rename
 

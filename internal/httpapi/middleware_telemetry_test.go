@@ -120,3 +120,45 @@ func contains(haystack, needle string) bool {
 	}
 	return false
 }
+
+// A macOS app request made while one of its windows is open counts under
+// tray AND tray_window, so the menu-only share stays readable (issue #2140).
+func TestSurfaceClassifierMiddlewareTrayWindow(t *testing.T) {
+	cases := []struct {
+		name       string
+		client     string
+		window     string
+		wantTray   int64
+		wantWindow int64
+	}{
+		{"tray, no window header", "tray/v0.80.0", "", 1, 0},
+		{"tray with window open", "tray/v0.80.0", "1", 1, 1},
+		{"tray with another value", "tray/v0.80.0", "yes", 1, 0},
+		{"window header from the web ui is ignored", "webui/web", "1", 0, 0},
+		{"window header with no client is ignored", "", "1", 0, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			reg := telemetry.NewCounterRegistry()
+			handler := SurfaceClassifierMiddleware(func() *telemetry.CounterRegistry { return reg })(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
+			)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/status", nil)
+			if c.client != "" {
+				req.Header.Set(XMCPProxyClientHeader, c.client)
+			}
+			if c.window != "" {
+				req.Header.Set(XMCPProxyTrayWindowHeader, c.window)
+			}
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+
+			snap := reg.Snapshot()
+			if got := snap.SurfaceCounts["tray"]; got != c.wantTray {
+				t.Errorf("tray = %d, want %d", got, c.wantTray)
+			}
+			if got := snap.SurfaceCounts["tray_window"]; got != c.wantWindow {
+				t.Errorf("tray_window = %d, want %d", got, c.wantWindow)
+			}
+		})
+	}
+}
