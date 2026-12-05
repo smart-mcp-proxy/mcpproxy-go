@@ -122,8 +122,12 @@ func (r *Runtime) instructionsDormant(serverName string) bool {
 // matches, otherwise a fresh scan, which is stored (asynchronously when
 // async is set, so a serve never waits for the approval lock).
 func (r *Runtime) servedCheckFor(serverName string, rec *storage.InstructionsRecord, async bool) *storage.InstructionsScan {
+	// Readiness is read before and after the inventory: a discovery
+	// published in between makes the inventory not the certified one.
+	epochBefore, readyBefore := r.ownDiscoveryEpoch(serverName)
 	in := r.currentInstructionsScanInputs(serverName)
-	if !r.ownToolsDiscovered(serverName, nil) {
+	epochAfter, readyAfter := r.ownDiscoveryEpoch(serverName)
+	if !readyBefore || !readyAfter || epochBefore != epochAfter || !r.ownToolsDiscovered(serverName, nil) {
 		// Until the live connection's tools are discovered no check is
 		// complete, cached or not (a reconnect keeps the old inventory and
 		// its digest). Not stored.

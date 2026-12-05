@@ -68,6 +68,9 @@ type instructionsState struct {
 	// handshake completed while the server was quarantined; an entry lives
 	// until its capture finishes both phases.
 	quarantinedAt map[string]map[uint64]bool
+	// stampInc records, per server and sequence, the server incarnation the
+	// handshake completed under (0 when unknown); dropped with quarantinedAt.
+	stampInc map[string]map[uint64]int64
 
 	// closed is set (under mu) when the runtime closes: no new worker joins
 	// wg after it, so Close can wait without racing an Add.
@@ -109,8 +112,22 @@ func (s *instructionsState) shutdown() {
 
 // stamp records seq as serverName's newest handshake.
 func (s *instructionsState) stamp(server string, seq uint64, quarantined bool) {
+	s.stampAt(server, seq, quarantined, 0)
+}
+
+// stampAt is stamp with the incarnation the handshake completed under.
+func (s *instructionsState) stampAt(server string, seq uint64, quarantined bool, inc int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if inc > 0 {
+		if s.stampInc == nil {
+			s.stampInc = map[string]map[uint64]int64{}
+		}
+		if s.stampInc[server] == nil {
+			s.stampInc[server] = map[uint64]int64{}
+		}
+		s.stampInc[server][seq] = inc
+	}
 	if s.inflight == nil {
 		s.inflight = map[string]map[uint64]bool{}
 		s.quarantinedAt = map[string]map[uint64]bool{}
@@ -166,6 +183,17 @@ func (s *instructionsState) forget(server string, seq uint64) {
 	if len(s.quarantinedAt[server]) == 0 {
 		delete(s.quarantinedAt, server)
 	}
+	delete(s.stampInc[server], seq)
+	if len(s.stampInc[server]) == 0 {
+		delete(s.stampInc, server)
+	}
+}
+
+// incarnationAt is the incarnation stamped for seq (0 when unknown).
+func (s *instructionsState) incarnationAt(server string, seq uint64) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stampInc[server][seq]
 }
 
 // instructionsCaptureQueued reports that a handshake of serverName newer than
@@ -213,7 +241,8 @@ func (r *Runtime) onUpstreamInstructions(serverName, text string, source *manage
 			}
 		}
 	}
-	r.instructions.stamp(serverName, seq, quarantined)
+	stampedInc, _ := r.ServerIncarnation(serverName)
+	r.instructions.stampAt(serverName, seq, quarantined, stampedInc)
 	if !r.instructions.begin() {
 		r.instructions.unstamp(serverName, seq)
 		r.instructions.forget(serverName, seq)
@@ -355,7 +384,7 @@ func (r *Runtime) captureInstructions(ctx context.Context, serverName, text stri
 	}
 	// A late callback from a retired client never reaches the record of the
 	// server that replaced it (FR-001).
-	if !r.instructionsSourceCurrent(serverName, source) {
+	if !r.instructionsSourceCurrent(serverName, source) && !r.sameIncarnationAsStamp(serverName, seq) {
 		return
 	}
 	inc, err := r.CaptureApprovalIncarnation(serverName, 0)
@@ -374,7 +403,11 @@ func (r *Runtime) captureInstructions(ctx context.Context, serverName, text stri
 		}
 		// Re-checked under L1: a server removed and re-added between the
 		// first check and the incarnation read has a new client (FR-001).
-		if !r.instructionsSourceCurrent(serverName, source) {
+		// A client retired by a reconnect of the SAME server (a release
+		// reconnects it) still records its handshake: the newer one wins
+		// by sequence, and a quarantined text is never dropped by the
+		// release that retired it.
+		if !r.instructionsSourceCurrent(serverName, source) && (inc <= 0 || r.instructions.incarnationAt(serverName, seq) != inc) {
 			return errInstructionsSkip
 		}
 		// A server quarantined when the handshake completed is reviewed with
@@ -426,6 +459,14 @@ func (r *Runtime) captureInstructions(ctx context.Context, serverName, text stri
 }
 
 var errInstructionsSkip = errors.New("instructions capture skipped")
+
+// sameIncarnationAsStamp reports that serverName's current incarnation is
+// the one handshake seq completed under (false when either is unknown).
+func (r *Runtime) sameIncarnationAsStamp(serverName string, seq uint64) bool {
+	stamped := r.instructions.incarnationAt(serverName, seq)
+	cur, ok := r.ServerIncarnation(serverName)
+	return ok && stamped > 0 && cur == stamped
+}
 
 // instructionsSourceCurrent reports that source is still serverName's
 // managed client (true when either is unknown, as in tests).
@@ -593,6 +634,23 @@ func (r *Runtime) ownToolsDiscovered(serverName string, source *managed.Client) 
 	return status.DiscoveryEpoch == source.ConnectionEpoch()
 }
 
+// ownDiscoveryEpoch returns the published discovery epoch of serverName and
+// whether a discovery is published at all.
+func (r *Runtime) ownDiscoveryEpoch(serverName string) (int64, bool) {
+	if r.instructions.ownToolsReady != nil || r.supervisor == nil {
+		return 0, true
+	}
+	snapshot := r.supervisor.StateView().Snapshot()
+	if snapshot == nil {
+		return 0, false
+	}
+	status := snapshot.Servers[serverName]
+	if status == nil || !status.ToolsDiscovered {
+		return 0, false
+	}
+	return status.DiscoveryEpoch, true
+}
+
 // waitOwnToolsDiscovered waits up to instructionsOwnToolsWait for
 // serverName's tool discovery; false when it did not complete.
 func (r *Runtime) waitOwnToolsDiscovered(ctx context.Context, serverName string, source *managed.Client) bool {
@@ -632,9 +690,15 @@ func (r *Runtime) runInstructionsScan(serverName, text, hash string, in instruct
 	// trusted when coverage was complete before, inside (the scanner's own
 	// snapshot, part of coverageOK) and after the scan; otherwise it is
 	// incomplete and never reused (HoldReason set).
-	if after, _ := scanner.BundleCoverageDegraded(); after != in.coverageDegraded || (coverageOK && in.coverageDegraded) {
+	after, _ := scanner.BundleCoverageDegraded()
+	if after != in.coverageDegraded || (coverageOK && in.coverageDegraded) {
 		sc.Complete = false
 		sc.HoldReason = "scan_inputs_moving"
+	} else if !coverageOK && !in.coverageDegraded {
+		// Incomplete for a reason the surrounding reads did not see (the
+		// scanner's snapshot was degraded, or checks failed): never reused,
+		// so a recovered coverage is checked again.
+		sc.HoldReason = "scan_incomplete"
 	}
 	const maxFindings = 20
 	for i, f := range findings {

@@ -194,3 +194,16 @@ func TestInstructions_ShutdownRefusesNewWorkers(t *testing.T) {
 	s.shutdown()
 	assert.False(t, s.begin())
 }
+
+// The incarnation a handshake completed under is kept until its capture
+// finishes, so a reconnect of the same server never drops its text.
+func TestInstructions_StampKeepsIncarnation(t *testing.T) {
+	var s instructionsState
+	s.stampAt("a", 1, true, 7)
+	assert.EqualValues(t, 7, s.incarnationAt("a", 1))
+	assert.EqualValues(t, 0, s.incarnationAt("a", 2))
+	s.forget("a", 1)
+	s.unstamp("a", 1)
+	assert.EqualValues(t, 0, s.incarnationAt("a", 1))
+	assert.Empty(t, s.stampInc)
+}
