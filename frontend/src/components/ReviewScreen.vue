@@ -134,6 +134,26 @@
         </label>
       </nav>
 
+      <!-- Spec 146 FR-009: the server's upstream instructions are reviewed with the server. Approving the
+           server approves exactly the text shown here (its hash is sent); a text that changed since answers
+           "out of date" and nothing is approved. Administrators only (the door is administrator-only). -->
+      <div v-if="instructions && instructionsShown" class="rounded border border-base-300 p-3 space-y-2" data-test="review-instructions">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="font-semibold">Server instructions</h3>
+          <StateTag :tone="instructionsStatusTone(instructions.status)" data-test="review-instructions-status"><span v-text="instructionsStatusLabel(instructions.status)"></span></StateTag>
+          <router-link :to="`/servers/${encodeURIComponent(serverName)}?tab=instructions`" class="link text-sm" data-test="review-instructions-link">Open the Instructions tab</router-link>
+        </div>
+        <template v-if="instructionsBoundHash">
+          <p class="text-sm text-base-content/70" data-test="review-instructions-binding">{{ review.server.quarantined ? 'Approving the server also approves this text, exactly as shown.' : 'Approve it on the Instructions tab.' }}</p>
+          <InstructionsDiffView v-if="instructions.approved && instructions.current" :before="instructions.approved.text" :after="instructions.current.text" before-label="Approved" after-label="New" test-id="review-instructions-diff" />
+          <InstructionsText v-if="instructions.current" :text="instructions.current.text" test-id="review-instructions-current" />
+          <InstructionsScan :scan="instructions.scan && instructions.scan.hash === instructions.current?.hash ? instructions.scan : null" title="Scan of this text" test-id="review-instructions-scan" />
+        </template>
+        <p v-else-if="instructions.status === 'off'" class="text-sm text-base-content/70">Review is switched off for this server; nothing is sent to agents.</p>
+        <p v-else-if="instructions.status === 'blocked'" class="text-sm text-base-content/70">Blocked: the server approval does not approve them.</p>
+        <InstructionsText v-else-if="instructions.approved" :text="instructions.approved.text" test-id="review-instructions-approved" />
+      </div>
+
       <div v-if="review.server.quarantined" class="sticky bottom-0 z-10 -mx-4 sm:-mx-6 border-t border-base-300 bg-base-100 px-4 sm:px-6 py-2 space-y-2" data-test="review-decision-bar">
         <p class="text-sm" data-test="review-decision-summary" aria-live="polite"><span class="font-medium" data-test="review-allowed-count">Allowed {{ allowedTools.length }}</span> · <span class="font-medium" data-test="review-blocked-count">Blocked {{ blockedCount }}</span> of {{ review.tools.length }}</p>
         <p v-if="notice" class="text-sm text-warning" role="status" data-test="review-stale-force-notice">{{ notice }}</p>
@@ -163,6 +183,13 @@ import api from '@/services/api'
 import { incarnationArgs } from '@/utils/incarnation'
 import type { ReviewTool, ServerReviewResponse } from '@/types'
 import ToolDefinitionText from '@/components/ToolDefinitionText.vue'
+import StateTag from '@/components/StateTag.vue'
+import InstructionsText from '@/components/server/InstructionsText.vue'
+import InstructionsDiffView from '@/components/server/InstructionsDiffView.vue'
+import InstructionsScan from '@/components/server/InstructionsScan.vue'
+import { instructionsChangeIncludesServer, instructionsStatusLabel, instructionsStatusTone, serverApprovalInstructionsHash } from '@/utils/instructions'
+import { useAuthStore } from '@/stores/auth'
+import type { InstructionsResponse } from '@/types'
 import ScanHistory from '@/components/ScanHistory.vue'
 import { scanReportPath } from '@/utils/serverRoute'
 import { HELD_CHANGE_DOCS, HELD_CHANGE_HINT, approveUpdateLabel, changedToolNames, summarizeToolChange, APPROVE_ALL_HINT, REVIEW_PAGE_SIZES, selectionHint, sortReviewTools, REVIEW_SORT_OPTIONS, type ReviewSortOrder, REVIEW_SELECTION_HINT, approveAllLabel, approveLabel, clampPage, expectedHashes, filterReviewTools, formatLaunchCommand, hasActiveFilters, isStaleReviewError, mergeSelection, reviewHeadline, scanBanner, toolState, type SelectionChoice } from '@/utils/reviewPresentation'
@@ -170,6 +197,21 @@ import { HELD_CHANGE_DOCS, HELD_CHANGE_HINT, approveUpdateLabel, changedToolName
 const props = defineProps<{ serverName: string; change?: string }>()
 const emit = defineEmits<{ approved: []; refreshed: [] }>()
 const review = ref<ServerReviewResponse | null>(null)
+// Spec 146: the server's upstream instructions as the core reports them now. Read with every review load and
+// on instructions.changed; null when the door is unavailable (an older core, a scoped session).
+const instructions = ref<InstructionsResponse | null>(null)
+const instructionsShown = computed(() => !!instructions.value && instructions.value.status !== 'none')
+const instructionsBoundHash = computed(() => serverApprovalInstructionsHash(instructions.value))
+let instructionsSeq = 0
+async function loadInstructions() {
+  const server = props.serverName
+  const mine = ++instructionsSeq
+  if (typeof api.getServerInstructions !== 'function' || useAuthStore().principalKind === 'tenant') { instructions.value = null; return }
+  const res = await api.getServerInstructions(server)
+  if (mine !== instructionsSeq || server !== props.serverName) return
+  instructions.value = res.success && res.data ? res.data : null
+}
+function refreshAfterInstructionsChange(event: Event) { if (instructionsChangeIncludesServer(event, props.serverName)) void loadInstructions() }
 // refreshing: a load is in flight. The list on screen may predate a tool the server just added, and the
 // block list is the complement of what is on screen, so approval waits for the newest load to settle.
 const STALE_FORCE_NOTICE = 'The review changed after the approval attempt. Review the updated list and approve again.'
@@ -206,6 +248,7 @@ const rescanning = ref(false); const requarantining = ref(false); const requaran
 const allowedTools = ref<string[]>([]); const choices = new Map<string, SelectionChoice>(); const lastBlock = ref<string[] | null>(null); const confirmDialog = ref<HTMLDialogElement | null>(null); const forceDialog = ref<HTMLDialogElement | null>(null); const confirmOpen = ref(false)
 // The review binding (Spec 117 PR-2) of the attempt the force retry belongs to: the retry re-sends it with lastBlock.
 let lastExpected: Record<string, string> | undefined
+let lastInstructionsHash: string | undefined
 // The blind confirmation is bound to the (empty) review that opened it and to the choice made at click time.
 let blindReview: ServerReviewResponse | null = null; let blindEverything = false
 const tiers = ['read', 'write', 'destructive', 'unannotated', 'unknown']
@@ -332,7 +375,7 @@ async function refreshReadiness() {
 }
 // Each visit (a serverName change) takes a generation too: a response that started in an earlier visit is dropped even when the screen is back on the same server name (A -> B -> A).
 let visitGeneration = 0
-async function load() { if (typeof api.getServerReview !== 'function') return; readinessChecks = 0; readinessRequestGeneration++; const server = props.serverName; const generation = ++loadGeneration; if (!review.value) loading.value = true; refreshing.value = true; invalidateForceRetry(); if (confirmOpen.value) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; error.value = ''; const res = await api.getServerReview(server); if (server !== props.serverName || generation !== loadGeneration) return; loading.value = false; refreshing.value = false; if (!res.success || !res.data) { error.value = res.error || 'Failed to load review'; return }; if (review.value && review.value.server.incarnation !== res.data.server.incarnation) { choices.clear(); fetchAttempt.value = null; fetchSeq++; noScanRefused.value = false }; review.value = res.data; allowedTools.value = mergeSelection(res.data.tools, choices); invalidateForceRetry(); if (confirmOpen.value && blindReview !== res.data) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; scheduleReadinessRefresh(); emit('refreshed') }
+async function load() { if (typeof api.getServerReview !== 'function') return; void loadInstructions(); readinessChecks = 0; readinessRequestGeneration++; const server = props.serverName; const generation = ++loadGeneration; if (!review.value) loading.value = true; refreshing.value = true; invalidateForceRetry(); if (confirmOpen.value) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; error.value = ''; const res = await api.getServerReview(server); if (server !== props.serverName || generation !== loadGeneration) return; loading.value = false; refreshing.value = false; if (!res.success || !res.data) { error.value = res.error || 'Failed to load review'; return }; if (review.value && review.value.server.incarnation !== res.data.server.incarnation) { choices.clear(); fetchAttempt.value = null; fetchSeq++; noScanRefused.value = false }; review.value = res.data; allowedTools.value = mergeSelection(res.data.tools, choices); invalidateForceRetry(); if (confirmOpen.value && blindReview !== res.data) { closeConfirm(); notice.value = STALE_FORCE_NOTICE }; scheduleReadinessRefresh(); emit('refreshed') }
 async function rescan() {
   const server = props.serverName
   const visit = visitGeneration
@@ -402,7 +445,14 @@ async function approve(force: boolean, block?: string[]) {
   // re-add of the name since it rendered answers 409 server_replaced) and, unless the review has no
   // fingerprints (an older core), the reviewed definitions (Spec 117 PR-2: 409 review_out_of_date).
   const inc = review.value?.server.incarnation
-  const res = expected ? await api.securityApprove(server, force, blocked, inc, expected) : await api.securityApprove(server, force, blocked, ...incarnationArgs(inc))
+  // Spec 146 FR-009: the instructions text shown on this screen travels with the approval (its hash), so the
+  // server approval approves exactly that text; nothing is sent when no text waits for review.
+  // A force retry re-sends the instructions binding of the attempt that triggered it, like the tool binding.
+  const instructionsHash = retry ? lastInstructionsHash : (instructionsBoundHash.value || undefined)
+  lastInstructionsHash = instructionsHash
+  const res = expected
+    ? await (instructionsHash ? api.securityApprove(server, force, blocked, inc, expected, instructionsHash) : api.securityApprove(server, force, blocked, inc, expected))
+    : await (instructionsHash ? api.securityApprove(server, force, blocked, inc, undefined, instructionsHash) : api.securityApprove(server, force, blocked, ...incarnationArgs(inc)))
   if (!isCurrent(server, visit)) return // the watcher on serverName already reset approving and the force state
   approving.value = false
   if (!res.success) {
@@ -502,12 +552,13 @@ async function refreshAfterScanSettled(event: Event) {
   void load()
 }
 // Component reuse across /review/A -> /review/B: scan state and any pending force retry belong to the old server.
-watch(() => props.serverName, () => { visitGeneration++; readinessChecks = 0; if (readinessTimer) clearTimeout(readinessTimer); readinessTimer = null; choices.clear(); review.value = null; allowedTools.value = []; clearFilters(); stateFilter.value = initialStateFilter(props.change); lastBlock.value = null; notice.value = ''; toolNotice.value = ''; approving.value = false; requarantining.value = false; refreshing.value = false; forceDialog.value?.close?.(); closeConfirm(); scanning.value = false; rescanning.value = false; fetchAttempt.value = null; noScanRefused.value = false; error.value = ''; void load() })
+watch(() => props.serverName, () => { visitGeneration++; instructions.value = null; readinessChecks = 0; if (readinessTimer) clearTimeout(readinessTimer); readinessTimer = null; choices.clear(); review.value = null; allowedTools.value = []; clearFilters(); stateFilter.value = initialStateFilter(props.change); lastBlock.value = null; notice.value = ''; toolNotice.value = ''; approving.value = false; requarantining.value = false; refreshing.value = false; forceDialog.value?.close?.(); closeConfirm(); scanning.value = false; rescanning.value = false; fetchAttempt.value = null; noScanRefused.value = false; error.value = ''; void load() })
 onMounted(() => {
   void load()
   window.addEventListener('mcpproxy:review-changed', refreshAfterReviewChange)
   window.addEventListener('mcpproxy:scan-settled', refreshAfterScanSettled)
   window.addEventListener('mcpproxy:servers-changed', refreshAfterServersChange)
+  window.addEventListener('mcpproxy:instructions-changed', refreshAfterInstructionsChange)
 })
 onUnmounted(() => {
   active = false
@@ -518,5 +569,6 @@ onUnmounted(() => {
   window.removeEventListener('mcpproxy:review-changed', refreshAfterReviewChange)
   window.removeEventListener('mcpproxy:scan-settled', refreshAfterScanSettled)
   window.removeEventListener('mcpproxy:servers-changed', refreshAfterServersChange)
+  window.removeEventListener('mcpproxy:instructions-changed', refreshAfterInstructionsChange)
 })
 </script>

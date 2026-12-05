@@ -40,6 +40,15 @@ extension Notification.Name {
 /// where it is reviewed, since the app has no Skills tab.
 enum ReviewQueuePresentation {
     static let skillReviewKind = "skill_review"
+    /// Spec 146: held or withheld upstream instructions. Reviewed on the Web
+    /// UI's Server Detail Instructions tab (the app has no instructions view).
+    static let instructionsReviewKind = "instructions_review"
+
+    /// Whether an attention item of this kind is reviewed in the Web UI (its
+    /// `fix.target`) rather than in the native tool review sheet.
+    static func opensInWebUI(_ kind: String) -> Bool {
+        kind == skillReviewKind || kind == instructionsReviewKind
+    }
 
     static func heldSkills(_ row: ReviewQueueRow) -> Int {
         (row.skillsPending ?? 0) + (row.skillsChanged ?? 0)

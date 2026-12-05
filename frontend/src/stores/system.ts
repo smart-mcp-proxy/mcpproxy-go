@@ -290,6 +290,17 @@ export const useSystemStore = defineStore('system', () => {
 
     // Spec 125: an administrator-only invalidation of a server's skills
     // ({server, counts}); the Skills tab reloads when the server is its own.
+    // Spec 146: an administrator-only change of a server's upstream
+    // instructions record ({server, status}); the Instructions tab and an open
+    // review of that server reload.
+    es.addEventListener('instructions.changed', (event) => {
+      try {
+        window.dispatchEvent(new CustomEvent('mcpproxy:instructions-changed', { detail: JSON.parse(event.data) }))
+      } catch (error) {
+        console.error('Failed to parse SSE instructions.changed event:', error)
+      }
+    })
+
     es.addEventListener('skills.changed', (event) => {
       try {
         window.dispatchEvent(new CustomEvent('mcpproxy:skills-changed', { detail: JSON.parse(event.data) }))
