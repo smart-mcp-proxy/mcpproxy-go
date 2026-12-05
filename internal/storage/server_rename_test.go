@@ -65,6 +65,7 @@ func TestRename_MovesTrustStateAndPurgesTheRest(t *testing.T) {
 		purgetest.ToolApprovals, purgetest.SkillApprovals, purgetest.SkillFiles, purgetest.SkillsAnnounced,
 		purgetest.OAuthTokens, purgetest.Baselines, purgetest.ScanReports, purgetest.ScanJobs,
 		purgetest.ScanJobIndex, purgetest.ToolHash, purgetest.ToolBaseline, purgetest.Upstream,
+		purgetest.Instructions,
 	} {
 		assert.Equal(t, 1, moved[bucket], "%s must move to the new name", bucket)
 	}
@@ -78,6 +79,14 @@ func TestRename_MovesTrustStateAndPurgesTheRest(t *testing.T) {
 	assert.Equal(t, "acme2", rep.RenamedTo)
 	assert.Equal(t, 1, rep.Moved[storage.RenameReportKey], "one ownerless token scope rewritten")
 	assert.Equal(t, 1, rep.Deleted[purgetest.Identities], "the identity is purged")
+
+	// Spec 146 FR-002: the instructions record moves and is re-bound to the
+	// destination's incarnation.
+	ins, err := m.GetInstructionsRecord("acme2")
+	require.NoError(t, err)
+	assert.Equal(t, "acme2", ins.ServerName)
+	assert.Equal(t, storage.InstructionsStatusApproved, ins.Status)
+	assert.Equal(t, int64(2), ins.Incarnation, "the record takes the destination's incarnation")
 
 	rec, err := m.GetToolApproval("acme2", "echo")
 	require.NoError(t, err)

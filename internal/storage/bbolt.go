@@ -169,6 +169,7 @@ func (b *BoltDB) initBuckets() error {
 			SkillApprovalBucket,
 			SkillFileBucket,
 			SkillsAnnouncedBucket,
+			InstructionsBucket,
 			OAuthTokenBucket,
 			MetaBucket,
 			ActivityRecordsBucket,
