@@ -114,6 +114,10 @@ var oauthReadPathInventory = []string{
 	"internal/oauth/config.go:GetPersistedRefreshToken",
 	"internal/oauth/config.go:HasPersistedToken",
 	"internal/oauth/config.go:HasPersistedTokenBound",
+	// Only reached when the row was readable a moment earlier (a stored
+	// callback port); any read error keeps the old behaviour: clear the
+	// registration, never "keep it".
+	"internal/oauth/config.go:registrationHoldsRefreshGrant",
 	"internal/oauth/persistent_token_store.go:PersistentTokenStore.GetToken",
 	"internal/oauth/persistent_token_store.go:PersistentTokenStore.loadRecord",
 	"internal/oauth/refresh_manager.go:RefreshManager.lookupToken",
