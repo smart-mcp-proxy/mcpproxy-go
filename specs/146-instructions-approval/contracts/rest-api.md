@@ -39,7 +39,7 @@ Body: `{"expected_incarnation": 7}` (optional). 200 / 409 `server_replaced`.
 
 ## POST /api/v1/servers/{id}/security/approve (extended)
 
-New optional field `expected_instructions_hash`. Semantics: spec FR-009. Response adds `instructions_pending: bool`. 409 `stale` gains `instructions: "changed"`.
+New optional field `expected_instructions_hash`. Semantics: spec FR-009. Response adds `instructions_pending: bool` and `instructions_off: bool`; while `upstream_instructions` is `off` the field is ignored and the dormant record is never written. 409 `stale` gains `instructions: "changed"`.
 
 ## Server payloads
 
