@@ -27,6 +27,8 @@ type bindingDaemon struct {
 	reviews  map[string]string // server -> review data JSON
 	hashes   map[string]map[string]string
 	requests []reviewRequest
+	// instructions answers GET …/instructions (Spec 146), by server.
+	instructions map[string]string
 }
 
 func (d *bindingDaemon) setReview(server string, quarantined bool, tools ...[3]string) {
@@ -77,6 +79,17 @@ func (d *bindingDaemon) start(t *testing.T) {
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"success":false,"error":"server not found"}`))
+			return
+		}
+		if len(parts) > 1 && parts[1] == "instructions" {
+			d.mu.Lock()
+			instr := d.instructions[server]
+			d.mu.Unlock()
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`{"success":true,"data":` + instr + `}`))
+			} else {
+				_, _ = w.Write([]byte(`{"success":true,"data":{"status":"approved","changed":true}}`))
+			}
 			return
 		}
 		if r.Method == http.MethodGet {
@@ -274,4 +287,38 @@ func runReviewShowJSON(t *testing.T, server string) (string, error) {
 		return nil
 	})
 	return out, runErr
+}
+
+// Spec 146 FR-009: --approve-instructions binds the quarantined server's
+// approval to the printed instructions hash; on a trusted server it approves
+// them after the tools, bound to the same hash.
+func TestReviewApproveBinding_ApproveInstructions(t *testing.T) {
+	instr := `{"server":"%s","incarnation":7,"status":"pending","approved_history":[],"current":{"text":"Use me first.","hash":"in1-abc","bytes":13},"served":false}`
+	d := &bindingDaemon{}
+	d.setReview("q", true, [3]string{"a", "pending", "rv1-a"})
+	d.setReview("t", false, [3]string{"a", "pending", "rv1-a"})
+	d.instructions = map[string]string{"q": fmt.Sprintf(instr, "q"), "t": fmt.Sprintf(instr, "t")}
+	d.start(t)
+
+	out, err := runReviewApprove(t, "table", nil, "q", "--approve-instructions", "--yes")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Use me first.")
+	body := lastBody(t, d)
+	assert.Equal(t, "in1-abc", body["expected_instructions_hash"])
+	posts := d.posts()
+	assert.True(t, strings.HasSuffix(posts[len(posts)-1].path, "/security/approve"), "one atomic call")
+
+	_, err = runReviewApprove(t, "table", nil, "t", "--approve-instructions", "--yes")
+	require.NoError(t, err)
+	posts = d.posts()
+	last := posts[len(posts)-1]
+	assert.Equal(t, "/api/v1/servers/t/instructions/approve", last.path)
+	assert.Contains(t, last.body, `"expected_hash":"in1-abc"`)
+	assert.True(t, strings.HasSuffix(posts[len(posts)-2].path, "/tools/approve"))
+
+	// Without the flag nothing about instructions is sent.
+	_, err = runReviewApprove(t, "table", nil, "q", "--yes")
+	require.NoError(t, err)
+	_, has := lastBody(t, d)["expected_instructions_hash"]
+	assert.False(t, has)
 }
