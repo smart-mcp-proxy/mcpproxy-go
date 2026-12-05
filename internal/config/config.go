@@ -420,6 +420,10 @@ type Config struct {
 	// with it off nothing changes. Env override MCPPROXY_MCP_OAUTH_ENABLED is
 	// process-only and never persisted. Live, no restart needed.
 	MCPOAuthEnabled bool `json:"mcp_oauth_enabled,omitempty" mapstructure:"mcp-oauth-enabled"`
+	// RemoteOAuth is Spec 145 remote mode: browser login through a tunnel the
+	// user runs, on the existing listener. Off by default; requires
+	// MCPOAuthEnabled; personal edition only. Live, no restart needed.
+	RemoteOAuth *RemoteOAuthConfig `json:"remote_oauth,omitempty" mapstructure:"remote-oauth"`
 	// TrustedHosts lists non-loopback Host header values accepted on loopback
 	// listeners (GH #898). DNS-rebinding protection rejects requests whose Host
 	// header is not a loopback address when mcpproxy listens on loopback; a
@@ -2876,6 +2880,10 @@ func (c *Config) IsClientHeaderForwardingEnabled() bool {
 
 func (c *Config) validateDetailedCore() []ValidationError {
 	var errors []ValidationError
+
+	// Spec 145 FR-002: remote mode refuses to start (or a reload is rejected)
+	// rather than serve a partial surface.
+	errors = append(errors, c.remoteOAuthErrors()...)
 
 	// Validate listen address format
 	if c.Listen != "" {

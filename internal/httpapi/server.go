@@ -346,6 +346,8 @@ type Server struct {
 	clientsService    *internalRuntime.ClientsService // Client credentials and bindings (Spec 108 FR-026)
 	// oauthLoginService is the Spec 132 browser-login service (admin REST).
 	oauthLoginService *internalRuntime.OAuthLoginService
+	// remoteOAuthReset is Spec 145 `mcpproxy oauth remote reset` (FR-025a).
+	remoteOAuthReset func() error
 	// credentialsService is the Spec 115 issue/revoke path shared with the
 	// MCP `credentials` tool (tokens and custom clients).
 	credentialsService *internalRuntime.CredentialsService
@@ -530,6 +532,11 @@ func (s *Server) SetCredentialsService(svc *internalRuntime.CredentialsService) 
 func (s *Server) SetClientsService(svc *internalRuntime.ClientsService) {
 	s.clientsService = svc
 	s.wireClientsService()
+}
+
+// SetRemoteOAuthReset configures the Spec 145 remote-mode reset (FR-025a).
+func (s *Server) SetRemoteOAuthReset(reset func() error) {
+	s.remoteOAuthReset = reset
 }
 
 // SetOAuthLoginService configures the Spec 132 browser-login service behind the
