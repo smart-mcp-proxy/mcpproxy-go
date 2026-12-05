@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
@@ -329,7 +328,7 @@ func (c *Client) Connect(ctx context.Context) error {
 				zap.String("transport", c.transportType))
 			if launchErr := c.connectWithLauncher(ctx); launchErr != nil {
 				c.forgetDockerInit()
-				return fmt.Errorf("failed to launch local upstream: %w", launchErr)
+				return &LaunchError{Err: fmt.Errorf("failed to launch local upstream: %w", launchErr)}
 			}
 		}
 	}
@@ -359,9 +358,16 @@ func (c *Client) Connect(ctx context.Context) error {
 		// Log connection failure to server-specific log
 		c.recordConnectionFailure(err)
 
+		// While the server waits for sign-in, its launched child keeps
+		// running: the login reads the server's OAuth metadata from it, and
+		// the reconnect after the login uses it (DisconnectForReconnect). A
+		// `docker run` child keeps its container too. Disconnect (a disable,
+		// a removal, a shutdown) stops both.
+		keepForSignIn := c.launcherHandle != nil && IsOAuthPending(err)
+
 		// CRITICAL FIX: Cleanup Docker containers when any connection type fails
 		// This prevents container accumulation when connections fail after Docker setup
-		if c.isDockerCommand {
+		if c.isDockerCommand && !keepForSignIn {
 			// Spec 105 D8: name a container here only with evidence — see
 			// dockerContainerLogFields. c.containerName alone can be a
 			// generated name never observed from Docker.
@@ -411,41 +417,29 @@ func (c *Client) Connect(ctx context.Context) error {
 		}
 
 		// Stop any locally-launched upstream child the HTTP/SSE path
-		// started — connectWithLauncher itself only stops it on
-		// wait-for-url failure, not on subsequent transport-level
-		// connect failure.
-		//
-		// IMPORTANT: c.mu is held for the duration of Connect (see
-		// the c.mu.Lock at the top of this function), so we can read
-		// the launcher fields directly. We release the lock briefly
-		// around handle.Stop because Stop blocks until the child is
-		// reaped and we don't want to hold c.mu that long; the
-		// `connecting` flag already prevents a concurrent Connect.
-		if c.launcherHandle != nil {
-			handle := c.launcherHandle
-			cidFile := c.launcherCIDFile
-			// The child stays tracked by the gate until Stop has reaped
-			// it, so a retirement during the grace period kills it at
-			// once (Spec 116 PR4).
-			proc := c.launcherProc
-			c.launcherHandle = nil
-			c.launcherCIDFile = ""
-			c.launcherProc = nil
+		// started: connectWithLauncher itself only stops it on wait-for-url
+		// failure, not on a later transport-level connect failure. c.mu is
+		// held for the whole Connect; it is released while the child is
+		// awaited and stopped, and the `connecting` flag keeps a concurrent
+		// Connect out meanwhile.
+		if keepForSignIn {
+			c.launcherKeptForSignIn = true
+		} else if c.launcherHandle != nil {
+			child := c.takeLauncherLocked()
 			c.mu.Unlock()
+			// A child that died while connecting is the cause, not the
+			// refused or dropped connection it left behind.
+			select {
+			case <-child.handle.Done():
+				err = &LaunchError{Err: c.launcherExitError(child.handle, " while mcpproxy was connecting")}
+			case <-time.After(300 * time.Millisecond):
+			}
 			if hook := launcherBeforeStopHook; hook != nil {
 				hook()
 			}
 			stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
-			if stopErr := handle.Stop(stopCtx); stopErr != nil {
-				c.logger.Warn("error stopping launcher during connect-failure cleanup",
-					zap.String("server", c.config.Name),
-					zap.Error(stopErr))
-			}
+			child.stop(stopCtx, c.logger, c.config.Name)
 			stopCancel()
-			proc.Untrack()
-			if cidFile != "" {
-				_ = os.Remove(cidFile)
-			}
 			c.mu.Lock()
 		}
 

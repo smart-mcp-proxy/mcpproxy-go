@@ -2,11 +2,14 @@ package core
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,14 +19,10 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/dialgate"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/launcher"
 )
-
-// defaultLauncherWaitTimeout caps how long we'll wait for a locally-launched
-// HTTP/SSE upstream to bind its listener. Tight enough that a misconfigured
-// command surfaces as a connect failure within a single retry window;
-// configurable per-server via ServerConfig.LauncherWaitTimeout.
-const defaultLauncherWaitTimeout = 30 * time.Second
 
 // connectWithLauncher starts the local upstream process described by
 // c.config (Command/Args/Env/WorkingDir) and waits for c.config.URL to
@@ -43,12 +42,44 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	if c.config.Command == "" {
 		return nil // launcher not requested
 	}
+	// Every launch comes through here: a quarantined server's command runs
+	// only for a connect the supervisor allowed under an inspection
+	// exemption (WithQuarantineInspection).
+	if c.config.Quarantined && !QuarantineInspection(ctx) {
+		return errQuarantinedLaunch
+	}
 
 	if err := validateStdioConfig(c.config); err != nil {
 		return fmt.Errorf("launcher config invalid: %w", err)
 	}
 	if c.config.URL == "" {
 		return fmt.Errorf("launcher requires url for transport %q", c.transportType)
+	}
+	if c.launcherHandle != nil {
+		// The child kept running for sign-in (DisconnectForReconnect left
+		// it): connect to it. A fresh copy would be a different process,
+		// and one that is its own authorization server would not know the
+		// token the login just obtained from this one.
+		c.launcherKeptForSignIn = false
+		select {
+		case <-c.launcherHandle.Done():
+			// Its container may still run: remove it before the relaunch's
+			// port check, without holding c.mu (connecting keeps another
+			// connect out meanwhile). A disconnect meanwhile found nothing
+			// to stop, so the relaunch must not start what it tore down.
+			child := c.takeLauncherLocked()
+			gen := c.teardownGen
+			c.mu.Unlock()
+			forgetCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			child.forget(forgetCtx, c.logger, c.config.Name)
+			cancel()
+			c.mu.Lock()
+			if c.teardownGen != gen {
+				return errLaunchAbandoned
+			}
+		default:
+			return nil
+		}
 	}
 	if err := validateWorkingDir(c.config.WorkingDir); err != nil {
 		return fmt.Errorf("launcher working_dir invalid: %w", err)
@@ -73,6 +104,18 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		}
 	}
 
+	// A child an earlier mcpproxy run left behind when it died (Unix: the
+	// child runs in its own process group) still holds the port: stop it.
+	c.reapOrphanedLauncherChild()
+
+	// Something already answering on the URL is not our child: the child
+	// would fail to bind, and the readiness probe would pass against the
+	// other process, so mcpproxy would talk to a server it did not start.
+	// Our own previous child may still be exiting: give it time to let go.
+	if launcher.PortHeld(ctx, c.config.URL, c.Gate().DialContext(launcherProbeDialer.DialContext), launcherPortSettle) {
+		return fmt.Errorf("%s already accepts connections from another process; stop that process or give this server a free port", c.logSafeURL())
+	}
+
 	cmd, isDocker, cidFile, err := c.buildLauncherCmd(ctx, willUseDocker)
 	if err != nil {
 		return fmt.Errorf("launcher build cmd: %w", err)
@@ -80,7 +123,10 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 
 	c.isDockerCommand = isDocker
 
-	sink := newLoggerWriter(c.upstreamLogger, c.logger)
+	c.recentStderrMu.Lock()
+	c.recentStderr = nil // the last output quoted on failure is this child's only
+	c.recentStderrMu.Unlock()
+	sink := &loggerWriter{primary: c.upstreamLogger, fallback: c.logger, record: c.recordRecentStderr}
 	spec := &launcher.Spec{
 		Cmd:        cmd,
 		LogSink:    sink,
@@ -110,6 +156,16 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	// already places the child in its own pgroup via applyProcAttrs.
 	c.launcherHandle = handle
 	c.launcherCIDFile = cidFile
+	if cidFile != "" {
+		env := cmd.Env // a DOCKER_HOST or DOCKER_CONTEXT in the server's env reaches the same daemon
+		c.launcherDocker = func(ctx context.Context, args ...string) *exec.Cmd {
+			d := c.newDockerCmd(ctx, args...)
+			d.Env = env
+			d.WaitDelay = time.Second // a killed shell or docker.exe wrapper can leave its child holding the output pipe
+			return d
+		}
+	}
+	c.recordLauncherChild(handle, cidFile)
 
 	// Watch the child for unexpected exit during connect/steady-state. If
 	// the launched process dies after Connect returns we want to react
@@ -119,7 +175,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 
 	waitTimeout := c.config.LauncherWaitTimeout.Duration()
 	if waitTimeout <= 0 {
-		waitTimeout = defaultLauncherWaitTimeout
+		waitTimeout = config.DefaultLauncherWaitTimeout
 	}
 
 	c.logger.Info("waiting for upstream URL to become reachable",
@@ -128,8 +184,22 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		zap.Duration("timeout", waitTimeout))
 
 	// The reachability probe dials through the gate (T4.14): a retired
-	// instance stops probing its old endpoint.
-	if err := launcher.WaitForURLWithDial(ctx, c.config.URL, waitTimeout, c.Gate().DialContext(launcherProbeDialer.DialContext)); err != nil {
+	// instance stops probing its old endpoint. A child that exits ends the
+	// wait at once: polling a port nobody will open only delays the error.
+	waitCtx, cancelWait := context.WithCancelCause(ctx)
+	go func() {
+		select {
+		case <-handle.Done():
+			cancelWait(errLauncherChildExited)
+		case <-waitCtx.Done():
+		}
+	}()
+	err = launcher.WaitForURLWithDial(waitCtx, c.config.URL, waitTimeout, c.Gate().DialContext(launcherProbeDialer.DialContext))
+	if errors.Is(context.Cause(waitCtx), errLauncherChildExited) {
+		err = c.launcherExitError(handle, " before "+c.logSafeURL()+" accepted connections")
+	}
+	cancelWait(nil)
+	if err != nil {
 		// Tear down the child we just started — caller will see a
 		// failed Connect and the next attempt should start fresh.
 		// Release c.mu around handle.Stop because it blocks until the
@@ -140,28 +210,14 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 		// The child stays tracked by the gate until Stop has reaped it
 		// (Spec 116 PR4): a retirement during Stop's grace period kills
 		// the group at once instead of finding nothing to kill.
-		proc := c.launcherProc
-		c.launcherHandle = nil
-		c.launcherCIDFile = ""
-		c.launcherProc = nil
+		child := c.takeLauncherLocked()
 		c.mu.Unlock()
 		if hook := launcherBeforeStopHook; hook != nil {
 			hook()
 		}
 		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if stopErr := handle.Stop(stopCtx); stopErr != nil {
-			c.logger.Warn("failed to stop launcher after wait-for-url failure",
-				zap.String("server", c.config.Name),
-				zap.Error(stopErr))
-			// Stop gave up (context expired): hard-kill the recorded group
-			// so a descendant the launcher left behind is not orphaned.
-			_ = handle.Kill()
-		}
+		child.stop(stopCtx, c.logger, c.config.Name)
 		cancel()
-		proc.Untrack()
-		if cidFile != "" {
-			_ = os.Remove(cidFile)
-		}
 		c.mu.Lock()
 		return fmt.Errorf("launcher wait-for-url: %w", err)
 	}
@@ -172,64 +228,253 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	return nil
 }
 
-// stopLauncher tears down the spawned child, if any. Safe to call when no
-// launcher is active. Called from DisconnectWithContext and from the
-// connection-failure cleanup path in Connect.
-func (c *Client) stopLauncher(ctx context.Context) {
+// StartLauncherForSignIn starts the command of a launched server that is
+// not connected, without connecting to it, and keeps it running for a login:
+// the login reads the server's OAuth metadata from it, and the connect after
+// the login uses it (DisconnectForReconnect). A no-op for other servers,
+// while connected or connecting, and for a server that is disabled or
+// quarantined: a login must never run a command nobody approved.
+func (c *Client) StartLauncherForSignIn(ctx context.Context) error {
+	if !c.config.Enabled || c.config.Quarantined || c.config.Command == "" ||
+		transport.DetermineTransportType(c.config) == transportStdio {
+		return nil
+	}
 	c.mu.Lock()
-	handle := c.launcherHandle
-	cidFile := c.launcherCIDFile
-	proc := c.launcherProc
-	c.launcherHandle = nil
-	c.launcherCIDFile = ""
-	c.launcherProc = nil
-	c.mu.Unlock()
-	defer proc.Untrack()
+	defer c.mu.Unlock()
+	if c.connected || c.connecting || c.Gate().Retired() {
+		return nil
+	}
+	// connectWithLauncher releases c.mu while it stops a child that never
+	// became reachable; connecting keeps a Connect out meanwhile.
+	c.connecting = true
+	defer func() { c.connecting = false }()
+	if err := c.connectWithLauncher(ctx); err != nil {
+		return &LaunchError{Err: fmt.Errorf("failed to launch local upstream: %w", err)}
+	}
+	c.launcherKeptForSignIn = true
+	return nil
+}
 
-	if handle == nil {
+// errQuarantinedLaunch refuses to run the command of a quarantined server.
+var errQuarantinedLaunch = errors.New("the server is quarantined: approve it before mcpproxy runs its command")
+
+// errLaunchAbandoned ends a relaunch the client was disconnected during.
+var errLaunchAbandoned = errors.New("the server was disconnected while its command was being restarted")
+
+type quarantineInspectionKey struct{}
+
+// WithQuarantineInspection marks a connect that may run a quarantined
+// server's command: the supervisor's connect of a server it exempted for
+// inspection.
+func WithQuarantineInspection(ctx context.Context) context.Context {
+	return context.WithValue(ctx, quarantineInspectionKey{}, true)
+}
+
+// QuarantineInspection reports whether ctx carries WithQuarantineInspection.
+func QuarantineInspection(ctx context.Context) bool {
+	ok, _ := ctx.Value(quarantineInspectionKey{}).(bool)
+	return ok
+}
+
+// DisconnectForReconnect is Disconnect before a reconnect: a launched child
+// kept running while the server waits for sign-in survives it, so the
+// connect after the login reaches the process the login talked to.
+// Everything else is torn down as by Disconnect.
+func (c *Client) DisconnectForReconnect() error {
+	return c.disconnect(true, nil)
+}
+
+// launchedChild is a launched child taken off the client to be stopped.
+type launchedChild struct {
+	handle  launcher.Handle
+	cidFile string
+	docker  DockerCommand
+	proc    *dialgate.Process
+}
+
+// takeLauncherLocked detaches the launched child, if any, from the client;
+// the caller stops it. c.mu must be held.
+func (c *Client) takeLauncherLocked() launchedChild {
+	l := launchedChild{handle: c.launcherHandle, cidFile: c.launcherCIDFile, docker: c.launcherDocker, proc: c.launcherProc}
+	c.launcherHandle, c.launcherCIDFile, c.launcherDocker, c.launcherProc = nil, "", nil, nil
+	c.launcherKeptForSignIn = false
+	return l
+}
+
+// stop stops the child and forgets it. The gate tracks the child until it is
+// reaped, so a retirement meanwhile kills it at once (Spec 116 PR4). The
+// container of a `docker run` child goes first: stopping the docker client
+// does not stop it, and the client exits with it.
+func (l launchedChild) stop(ctx context.Context, logger *zap.Logger, server string) {
+	if l.cidFile != "" && l.docker != nil {
+		removeLaunchedContainer(ctx, l.docker, l.cidFile, logger, server)
+	}
+	if l.handle != nil {
+		if err := l.handle.Stop(ctx); err != nil {
+			logger.Warn("error stopping upstream child", zap.String("server", server), zap.Error(err))
+			// Stop gave up (context expired) before the group was down: Kill
+			// signals the recorded process group, which Handle.Kill guards
+			// against a reused group number, so a descendant left behind by a
+			// launcher that exited first is not orphaned (#1614).
+			_ = l.handle.Kill()
+		}
+	}
+	l.forget(ctx, logger, server)
+}
+
+// forget releases what the client held for a child that is gone, its
+// container included: a docker client that died can leave it running, and
+// one stopped while it created its container wrote the id only then. A
+// cidfile whose container could not be checked stays for the sweep of the
+// next start (reapLauncherRecord).
+func (l launchedChild) forget(ctx context.Context, logger *zap.Logger, server string) {
+	l.proc.Untrack()
+	if l.cidFile == "" {
 		return
 	}
-
-	if err := handle.Stop(ctx); err != nil {
-		c.logger.Warn("error stopping upstream child",
-			zap.String("server", c.config.Name),
-			zap.Error(err))
-		// Stop gave up (context expired) before the group was down: Kill
-		// signals the recorded process group, which Handle.Kill guards
-		// against a reused group number, so a descendant left behind by a
-		// launcher that exited first is not orphaned (#1614).
-		_ = handle.Kill()
-	}
-	if cidFile != "" {
-		_ = os.Remove(cidFile)
+	if l.docker == nil || !removeLaunchedContainer(ctx, l.docker, l.cidFile, logger, server) {
+		_ = os.Remove(l.cidFile)
 	}
 }
 
-// watchLauncher reacts to an unexpected child exit by closing the MCP
-// client and clearing connected state. The reconnect loop in
-// internal/upstream/manager.go can then take over.
+// launcherCIDPrefix starts the name of every launch's cidfile.
+const launcherCIDPrefix = "mcpproxy-cid-"
+
+// removeLaunchedContainer stops (docker stop, 3s grace) and removes the
+// container a launch's own `docker run` wrote to cidFile; it does nothing
+// until docker has written it. Anyone who can write the file (a container
+// that mounts its directory) could name another container in it, so the
+// container is touched only when Docker reports cidFile as the file it was
+// created with: then it is this launch's, whatever its name or labels. Only
+// the file name, random per launch, is compared: a docker CLI wrapper
+// reports the path translated (WSL's docker behind a Windows docker.exe
+// reports /mnt/c/...). A user's `docker run` carries no mcpproxy label,
+// which is why the ownership-checked cleanups never find it. Records name
+// the server only.
+//
+// The file is deleted once the answer is definite. keep reports a container
+// whose state Docker could not tell (a deadline, a daemon that is down): its
+// file stays, the only handle on it, so a later call can try again.
+func removeLaunchedContainer(ctx context.Context, docker DockerCommand, cidFile string, logger *zap.Logger, server string) (keep bool) {
+	b, _ := os.ReadFile(cidFile)
+	cid := strings.TrimSpace(string(b))
+	if cid == "" {
+		return false
+	}
+	if !isFullContainerID(cid) {
+		logger.Warn("the container id file of the server's command holds no container id; leaving containers alone", zap.String("server", server))
+		_ = os.Remove(cidFile)
+		return false
+	}
+	out, err := docker(ctx, "inspect", "--format", "{{.HostConfig.ContainerIDFile}}", cid).Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && strings.Contains(strings.ToLower(string(exitErr.Stderr)), "no such") {
+			logger.Debug("the container of the server's command is gone", zap.String("server", server))
+			_ = os.Remove(cidFile)
+			return false
+		}
+		logger.Warn("could not check the container of the server's command; will try again", zap.String("server", server), zap.Error(err))
+		return true
+	}
+	_ = os.Remove(cidFile)
+	if filepath.Base(strings.TrimSpace(string(out))) != filepath.Base(cidFile) {
+		logger.Warn("the container id file of the server's command names a container it did not start; leaving it alone", zap.String("server", server))
+		return false
+	}
+	if err := docker(ctx, "stop", "--time", containerStopTimeout, cid).Run(); err != nil {
+		logger.Warn("could not stop the container of the server's command", zap.String("server", server), zap.Error(err))
+	} else {
+		logger.Info("stopped the container of the server's command", zap.String("server", server))
+	}
+	// A `--rm` container is already gone; any other is removed here, or every
+	// launch would leave one behind.
+	if err := docker(ctx, "rm", "-f", cid).Run(); err != nil {
+		logger.Debug("could not remove the container of the server's command", zap.String("server", server), zap.Error(err))
+	}
+	return false
+}
+
+// isFullContainerID reports whether s is a full container id (64 lowercase
+// hex characters), the only thing docker writes to a cidfile.
+func isFullContainerID(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// watchLauncher reacts to an unexpected exit of the child of a connected
+// server: it closes that connection and reports the exit, and the managed
+// client's reconnect relaunches it. Nothing is done when the exit is
+// expected (a disconnect stopped the child) or when another connect has
+// replaced the child since.
 func (c *Client) watchLauncher(handle launcher.Handle) {
 	<-handle.Done()
+	// Read before disconnect: it reports the output of this child, which a
+	// relaunch would replace.
+	exitErr := &LaunchError{Err: c.launcherExitError(handle, "")}
 	c.mu.RLock()
-	stillOurs := c.launcherHandle == handle
-	connected := c.connected
+	onExit := c.onLauncherExit
 	c.mu.RUnlock()
-	if !stillOurs {
-		// Disconnect already cleaned up — the child exit is expected.
-		return
+	var report func(error)
+	if onExit != nil {
+		report = onExit()
 	}
-	if !connected {
-		// We're still inside Connect; the wait-for-url path will see
-		// the failure on its own (TCP dial will eventually fail).
+	if err := c.disconnect(false, handle); errors.Is(err, errNotCurrentChild) {
 		return
-	}
-	c.logger.Warn("upstream child exited unexpectedly, disconnecting",
-		zap.String("server", c.config.Name))
-	if err := c.Disconnect(); err != nil {
+	} else if err != nil {
 		c.logger.Error("disconnect after unexpected child exit failed",
 			zap.String("server", c.config.Name),
 			zap.Error(err))
 	}
+	c.logger.Warn("upstream child exited unexpectedly, disconnected",
+		zap.String("server", c.config.Name))
+	if report != nil {
+		report(exitErr)
+	}
+}
+
+// errNotCurrentChild is returned by disconnect when the child it was asked to
+// disconnect for no longer serves the client's connection.
+var errNotCurrentChild = errors.New("launched child no longer serves the connection")
+
+// errLauncherChildExited is the cause the readiness wait is cancelled with
+// when the launched child exits during it.
+var errLauncherChildExited = errors.New("launched command exited")
+
+// launcherExitError describes an exited child: its exit status, when (if
+// given) and the last lines it printed, which usually say why (a missing
+// key, a port in use).
+func (c *Client) launcherExitError(handle launcher.Handle, when string) error {
+	msg := "the command exited"
+	if err := handle.Wait(); err != nil {
+		msg += " (" + err.Error() + ")"
+	}
+	msg += when
+	if out := c.formatRecentStderr(); out != "" {
+		msg += "; its last output:\n" + out
+	}
+	return errors.New(msg)
+}
+
+// LaunchError is a failure of the local command behind an HTTP/SSE server:
+// it never started serving, or it exited. Nothing remote is involved, so it
+// is never a network failure, whatever dial error it wraps.
+type LaunchError struct{ Err error }
+
+func (e *LaunchError) Error() string { return e.Err.Error() }
+func (e *LaunchError) Unwrap() error { return e.Err }
+
+// IsLaunchError reports whether err is (or wraps) a LaunchError.
+func IsLaunchError(err error) bool {
+	var le *LaunchError
+	return errors.As(err, &le)
 }
 
 // buildLauncherCmd produces a *exec.Cmd ready to start, mirroring the
@@ -264,7 +509,14 @@ func (c *Client) buildLauncherCmd(ctx context.Context, willUseDocker bool) (*exe
 	var cidFile string
 
 	if willUseDocker {
-		if tmp, err := os.CreateTemp("", "mcpproxy-cid-*.txt"); err == nil {
+		// In the private launcher directory, not the shared temp directory,
+		// which a launched `docker run` may well mount. "" (no data
+		// directory) is the temp directory.
+		dir := launcherRecordDir()
+		if dir != "" && os.MkdirAll(dir, 0o700) != nil {
+			dir = ""
+		}
+		if tmp, err := os.CreateTemp(dir, launcherCIDPrefix+"*.txt"); err == nil {
 			cidFile = tmp.Name()
 			tmp.Close()
 			os.Remove(cidFile)
@@ -362,13 +614,9 @@ func (c *Client) buildLauncherCmd(ctx context.Context, willUseDocker bool) (*exe
 type loggerWriter struct {
 	primary  *zap.Logger
 	fallback *zap.Logger
-}
-
-func newLoggerWriter(primary, fallback *zap.Logger) io.Writer {
-	if primary == nil && fallback == nil {
-		return io.Discard
-	}
-	return &loggerWriter{primary: primary, fallback: fallback}
+	// record, when set, keeps the child's own lines (not the banner) for
+	// the error that reports a failed launch.
+	record func(line string)
 }
 
 func (w *loggerWriter) Write(p []byte) (int, error) {
@@ -408,6 +656,13 @@ func (w *loggerWriter) writeLine(line string) {
 	// fields, with no enclosing key to judge it by, so both the name rule and
 	// the value-shaped detector run. Ordinary child output is untouched by it.
 	line = oauth.ScrubUpstreamText(line)
+	if w.record != nil {
+		for _, prefix := range []string{"[launcher stderr] ", "[launcher stdout] "} {
+			if rest, ok := strings.CutPrefix(line, prefix); ok {
+				w.record(rest)
+			}
+		}
+	}
 	switch {
 	case w.primary != nil:
 		w.primary.Info("launcher", zap.String("message", line), logs.ChildOutputField())
@@ -456,4 +711,135 @@ func (c *Client) spawnLauncherAdmitted(ctx context.Context, spec *launcher.Spec)
 	}
 	c.launcherProc = proc
 	return handle, nil
+}
+
+// launcherPortSettle is how long a port must keep answering before it counts
+// as held by another process (launcher.PortHeld).
+var launcherPortSettle = 2 * time.Second
+
+// launcherRecordDir holds the records of launched children for a later
+// run's reaper, or is "" when no data directory is known.
+func launcherRecordDir() string {
+	dataDirMu.Lock()
+	dir := dataDir
+	dataDirMu.Unlock()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "launcher")
+}
+
+// launcherPIDFile is where the record of server's launched child is kept, or
+// "" when no data directory is known.
+func launcherPIDFile(server string) string {
+	dir := launcherRecordDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, url.PathEscape(server)+".json")
+}
+
+// recordLauncherChild saves the record of the child just started, so a run
+// that starts after this one dies can stop it (reapOrphanedLauncherChild).
+// Where a crash cannot orphan the child (Windows) nothing is written. A
+// record is not removed when the child stops: the reaper acts only on a dead
+// owner and a child that is still the recorded process, so a stale record is
+// harmless.
+func (c *Client) recordLauncherChild(handle launcher.Handle, cidFile string) {
+	path := launcherPIDFile(c.config.Name)
+	rec, ok := launcher.RecordFor(handle.Pid())
+	if path == "" || !ok {
+		return
+	}
+	rec.CIDFile = cidFile
+	b, _ := json.Marshal(rec)
+	err := os.MkdirAll(filepath.Dir(path), 0o700)
+	if err == nil {
+		err = os.WriteFile(path, b, 0o600)
+	}
+	if err != nil {
+		c.logger.Debug("could not record the launched child",
+			zap.String("server", c.config.Name), zap.Error(err))
+	}
+}
+
+// reapOrphanedLauncherChild stops the child recorded for this server when the
+// mcpproxy process that launched it is gone and the child still runs.
+func (c *Client) reapOrphanedLauncherChild() {
+	if path := launcherPIDFile(c.config.Name); path != "" {
+		reapLauncherRecord(path, c.logger)
+	}
+}
+
+// ReapOrphanedLaunchedChildren stops every launched child an earlier mcpproxy
+// run on this data directory left running when it died, including those of
+// servers since removed, disabled or no longer launched. Call it once at
+// startup, after SetInstanceDataDir and before any server connects.
+func ReapOrphanedLaunchedChildren(logger *zap.Logger) {
+	dir := launcherRecordDir()
+	if dir == "" {
+		return
+	}
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, path := range paths {
+		reapLauncherRecord(path, logger)
+	}
+}
+
+// reapLauncherRecord applies the record at path (launcher.OrphanRecord.Reap)
+// and removes it once spent. A record whose owner still runs is left alone:
+// that process (this daemon, or the daemon a CLI command shares the data
+// directory with) manages the child.
+func reapLauncherRecord(path string, logger *zap.Logger) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var rec launcher.OrphanRecord
+	_ = json.Unmarshal(b, &rec) // a record that does not parse is spent
+	killed, spent := rec.Reap()
+	server, _ := url.PathUnescape(strings.TrimSuffix(filepath.Base(path), ".json"))
+	if killed {
+		logger.Warn("stopped the server's command left running by an earlier mcpproxy run",
+			zap.String("server", server),
+			zap.Int("pid", rec.PID))
+	}
+	// The docker client is gone, but not its container: remove it too. The
+	// record sits where a container mounting the directory could write it,
+	// so only a cidfile of ours, in that same directory, is used.
+	cidFile := rec.CIDFile
+	if filepath.Dir(cidFile) != launcherRecordDir() || !strings.HasPrefix(filepath.Base(cidFile), launcherCIDPrefix) {
+		cidFile = ""
+	}
+	if spent && cidFile != "" && reapLaunchedContainer(cidFile, logger, server) {
+		return // keep the record: the next start tries again
+	}
+	if spent {
+		_ = os.Remove(path)
+	}
+}
+
+// reapLaunchedContainer removes the container named in cidFile, of a launch
+// whose mcpproxy is gone, with the host's docker and environment, and
+// reports whether the file must stay for a later try (removeLaunchedContainer).
+func reapLaunchedContainer(cidFile string, logger *zap.Logger, server string) (keep bool) {
+	b, _ := os.ReadFile(cidFile)
+	if strings.TrimSpace(string(b)) == "" {
+		_ = os.Remove(cidFile)
+		return false
+	}
+	dockerBin, err := resolveDockerBinary(logger)
+	if err != nil {
+		logger.Warn("could not find docker to remove the container of the server's command left by an earlier mcpproxy run",
+			zap.String("server", server), zap.Error(err))
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), dockerCleanupTimeout)
+	defer cancel()
+	hostDocker := func(ctx context.Context, args ...string) *exec.Cmd {
+		d := exec.CommandContext(ctx, dockerBin, args...)
+		d.WaitDelay = time.Second // a docker.exe wrapper's child can hold the output pipe
+		return d
+	}
+	return removeLaunchedContainer(ctx, hostDocker, cidFile, logger, server)
 }

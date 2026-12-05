@@ -23,6 +23,10 @@ import (
 const (
 	defaultPort = "127.0.0.1:8080" // Localhost-only binding by default for security
 
+	// DefaultLauncherWaitTimeout is how long mcpproxy waits for a launched
+	// HTTP/SSE server's URL when launcher_wait_timeout is unset.
+	DefaultLauncherWaitTimeout = 30 * time.Second
+
 	// Routing mode constants (Spec 031)
 	RoutingModeRetrieveTools = "retrieve_tools" // Default: BM25 search via retrieve_tools + call_tool_read/write/destructive
 	RoutingModeDirect        = "direct"         // All upstream tools exposed directly with serverName__toolName naming
@@ -851,7 +855,8 @@ type ServerConfig struct {
 	// HTTP/SSE upstream's URL to become reachable after Spawn(). Only consulted
 	// when the server is configured with both Command and an HTTP/SSE URL — i.e.,
 	// mcpproxy starts the process AND connects via network. Stdio servers ignore
-	// this field. Zero or unset → 30s default.
+	// this field. Zero or unset → 30s (DefaultLauncherWaitTimeout). The connect
+	// deadline of such a server is init_timeout plus this wait.
 	LauncherWaitTimeout Duration `json:"launcher_wait_timeout,omitempty" mapstructure:"launcher_wait_timeout" swaggertype:"string"`
 
 	// Per-server discovery & health-check overrides (spec 074). Same *Duration

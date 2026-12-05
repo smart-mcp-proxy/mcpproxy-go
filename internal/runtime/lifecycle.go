@@ -191,6 +191,14 @@ func (r *Runtime) StartBackgroundInitialization() {
 		})
 	}
 
+	// A server's own sign-in request (URL elicitation) flips its health with
+	// no state event either; the managed client reports only real changes.
+	if r.upstreamManager != nil {
+		r.upstreamManager.SetSignInObserver(func(serverName string) {
+			r.emitServersChanged("sign_in", map[string]any{"server": serverName})
+		})
+	}
+
 	// Watch the config file for external edits (editors, CLI, `jq > tmp && mv`)
 	// and hot-reload them through the canonical disk-reload path. Failure
 	// degrades gracefully to no hot-reload (warning logged inside).

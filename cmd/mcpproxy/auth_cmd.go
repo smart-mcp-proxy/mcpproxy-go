@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -103,7 +104,7 @@ func init() {
 	// Define flags for auth login command
 	authLoginCmd.Flags().StringVarP(&authServerName, "server", "s", "", "Server name to authenticate with")
 	authLoginCmd.Flags().BoolVar(&authAll, "all", false, "Authenticate all servers that require OAuth")
-	authLoginCmd.Flags().BoolVar(&authForce, "force", false, "Skip confirmation prompt when using --all")
+	authLoginCmd.Flags().BoolVar(&authForce, "force", false, "Skip the confirmation prompt (--all, or a sign-in page the server asked for)")
 	authLoginCmd.Flags().StringVarP(&authLogLevel, "log-level", "l", "info", "Log level (trace, debug, info, warn, error)")
 	addConfigFlag(authLoginCmd.Flags(), &authConfigPath, "Path to MCP configuration file (default: ~/.mcpproxy/mcp_config.json)")
 	authLoginCmd.Flags().DurationVar(&authTimeout, "timeout", 5*time.Minute, "Authentication timeout")
@@ -224,6 +225,7 @@ func runAuthLoginAll(ctx context.Context, cfg *config.Config) error {
 
 	// Filter servers that need login (health.action == "login")
 	var serversNeedingAuth []string
+	signInURLs := serverSignInURLs(servers)
 	for _, srv := range servers {
 		name, _ := srv["name"].(string)
 		if health, ok := srv["health"].(map[string]interface{}); ok && health != nil {
@@ -246,6 +248,9 @@ func runAuthLoginAll(ctx context.Context, cfg *config.Config) error {
 	fmt.Printf("\nThe following %d server(s) require authentication:\n", len(serversNeedingAuth))
 	for i, name := range serversNeedingAuth {
 		fmt.Printf("  %d. %s\n", i+1, name)
+		if u := signInURLs[name]; u != "" {
+			fmt.Printf("     opens a page on %s: %s\n", signInHost(u), u)
+		}
 	}
 	fmt.Println()
 
@@ -279,12 +284,25 @@ func runAuthLoginAll(ctx context.Context, cfg *config.Config) error {
 	for i, serverName := range serversNeedingAuth {
 		fmt.Printf("[%d/%d] Authenticating %s...\n", i+1, len(serversNeedingAuth), serverName)
 
-		if err := client.TriggerOAuthLogin(ctx, serverName); err != nil {
+		var result *cliclient.OAuthLoginResult
+		var err error
+		if u := signInURLs[serverName]; u != "" {
+			result, err = client.TriggerURLSignIn(ctx, serverName, u) // shown above
+		} else {
+			result, err = client.TriggerOAuthLoginWithResult(ctx, serverName)
+		}
+		switch {
+		case err != nil:
 			fmt.Printf("  ❌ Failed: %v\n", err)
 			failed++
 			failedServers[serverName] = err.Error()
-		} else {
-			fmt.Printf("  ✅ Success\n")
+		case result != nil && !result.BrowserOpened && result.AuthURL != "":
+			// Started, but nothing opened (HEADLESS, no browser): the URL is
+			// the only way on.
+			fmt.Printf("  ⚠️  Started, but no browser opened. Open: %s\n", result.AuthURL)
+			successful++
+		default:
+			fmt.Printf("  ✅ Opened in the browser\n")
 			successful++
 		}
 		fmt.Println()
@@ -680,8 +698,26 @@ func runAuthLoginClientMode(ctx context.Context, client *cliclient.Client, serve
 
 	fmt.Fprintf(os.Stderr, "ℹ️  Using daemon mode - coordinating OAuth with running server\n\n")
 
+	// A server that asked for its own sign-in names the page to open: show
+	// it in full and ask before opening it (MCP URL elicitation consent).
+	var signInURL string
+	if servers, err := client.GetServers(ctx); err == nil {
+		signInURL = serverSignInURLs(servers)[serverName]
+	}
+	if signInURL != "" {
+		ok, err := confirmSignInURL(os.Stdin, os.Stdout, serverName, signInURL, authForce)
+		if err != nil || !ok {
+			return err
+		}
+	}
+
 	// Trigger OAuth via daemon
-	result, err := client.TriggerOAuthLoginWithResult(ctx, serverName)
+	var result *cliclient.OAuthLoginResult
+	if signInURL != "" {
+		result, err = client.TriggerURLSignIn(ctx, serverName, signInURL)
+	} else {
+		result, err = client.TriggerOAuthLoginWithResult(ctx, serverName)
+	}
 	if err != nil {
 		if refusal := oauthRefusalFromAPIError(err, serverName); refusal != nil {
 			return refusal
@@ -706,6 +742,49 @@ func runAuthLoginClientMode(ctx context.Context, client *cliclient.Client, serve
 	printDaemonOAuthLoginResult(os.Stdout, serverName, result)
 
 	return nil
+}
+
+// serverSignInURLs maps each server that asked for its own sign-in to the
+// page its login opens (health.sign_in_url).
+func serverSignInURLs(servers []map[string]interface{}) map[string]string {
+	urls := map[string]string{}
+	for _, srv := range servers {
+		name, _ := srv["name"].(string)
+		if health, ok := srv["health"].(map[string]interface{}); ok {
+			if u, _ := health["sign_in_url"].(string); u != "" {
+				urls[name] = u
+			}
+		}
+	}
+	return urls
+}
+
+// confirmSignInURL shows the page a server asks the user to sign in on (host
+// and full URL, as the MCP elicitation spec requires) and asks before it is
+// opened, unless force. ok is false when the user declined.
+func confirmSignInURL(in io.Reader, out io.Writer, serverName, signInURL string, force bool) (ok bool, err error) {
+	fmt.Fprintf(out, "%s asks you to sign in on %s:\n   %s\n\n", serverName, signInHost(signInURL), signInURL)
+	if force {
+		return true, nil
+	}
+	fmt.Fprint(out, "Open this page? (yes/no): ")
+	var response string
+	if _, err := fmt.Fscanln(in, &response); err != nil {
+		return false, fmt.Errorf("failed to read confirmation: %w", err)
+	}
+	if r := strings.ToLower(strings.TrimSpace(response)); r != "yes" && r != "y" {
+		fmt.Fprintln(out, "❌ Sign-in cancelled")
+		return false, nil
+	}
+	return true, nil
+}
+
+// signInHost is the host a sign-in URL opens, shown apart from the URL.
+func signInHost(rawURL string) string {
+	if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return rawURL
 }
 
 // printDaemonOAuthLoginResult reports the outcome of a daemon-mode login trigger.

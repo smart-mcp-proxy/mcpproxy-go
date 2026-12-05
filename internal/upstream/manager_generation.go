@@ -12,6 +12,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
@@ -403,6 +404,12 @@ func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen 
 		})
 	}
 	m.wireTransitionObserverLocked(client, cfg.Name, serverTransport(cfg))
+	// A server's own sign-in request changes its health with no state event.
+	client.SetSignInChangedCallback(func() {
+		if !client.Unregistered() {
+			m.noteSignIn(cfg.Name)
+		}
+	})
 	// Tool discovery callback for notifications/tools/list_changed.
 	if m.toolDiscoveryCallback != nil {
 		client.SetToolDiscoveryCallback(m.toolDiscoveryCallback)
@@ -550,7 +557,9 @@ func (m *Manager) ConnectServerAt(ctx context.Context, name string, gen int64) e
 	if gen > 0 && client.Generation() != gen {
 		return ErrStaleGeneration
 	}
-	return m.connectInstanceCtx(ctx, name, client)
+	// Only the supervisor connects through here, and only a server that is
+	// not quarantined or that it exempted for inspection.
+	return m.connectInstanceCtx(core.WithQuarantineInspection(ctx), name, client)
 }
 
 // DisconnectServerAt disconnects the exact instance inst serving name at
@@ -704,6 +713,13 @@ func (m *Manager) connectInstanceCtx(parent context.Context, name string, inst *
 	serverName := name
 	if cfg != nil && cfg.Name != "" {
 		serverName = cfg.Name
+	}
+	if cfg != nil && cfg.Quarantined && launchesLocally(cfg) && !core.QuarantineInspection(parent) {
+		// Connecting would start the command of a server nobody approved.
+		m.logger.Debug("Skipping connection for quarantined launched server",
+			zap.String("id", name),
+			zap.String("name", serverName))
+		return nil
 	}
 	if inst.IsConnected() {
 		m.logger.Debug("Server is already connected, skipping connection attempt",

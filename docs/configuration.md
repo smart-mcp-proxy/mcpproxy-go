@@ -448,7 +448,7 @@ the error names the field.
 | `headers` | object | No | HTTP headers for HTTP-based protocols |
 | `working_dir` | string | No | Working directory for stdio servers, or for the locally-launched child of an HTTP/SSE server (default: current directory) |
 | `env` | object | No | Environment variables for stdio servers, or for the locally-launched child of an HTTP/SSE server |
-| `launcher_wait_timeout` | duration | No | When `command` is set together with an HTTP/SSE `url`, how long mcpproxy waits for that URL to become reachable after spawning the child (e.g. `"15s"`, default `"30s"`) |
+| `launcher_wait_timeout` | duration | No | When `command` is set together with an HTTP/SSE `url`, how long mcpproxy waits for that URL to become reachable after spawning the child (e.g. `"2m"`, default `"30s"`). Added to `init_timeout` for the connect deadline. |
 | `health_check_interval` | duration | No | Per-server override for the global [`health_check_interval`](#discovery--health-checks). `"0s"` disables the liveness probe for this server only. Range: `5s`–`1h`. Omit to inherit the global value. |
 | `tool_discovery_interval` | duration | No | Per-server override for the global [`tool_discovery_interval`](#discovery--health-checks). Overrides the global/default cadence for this server only; `"0s"` disables the periodic tool-discovery sweep for this server (connect-time and reactive `list_changed` discovery still run). Range: `30s`–`24h`. Omit to inherit the global value. |
 | `init_timeout` | duration | No | Per-server override for the global [`init_timeout`](#search--tool-limits) — the MCP `initialize` handshake deadline. Raise it for an upstream that warms up (caches/indexes data) before responding to `initialize` (e.g. `"120s"`, `"3m"`); without it such a server is killed mid-startup and, with `docker run --rm`, retries forever. Range: `1s`–`30m`. Omit to inherit the global value (30s default). Settable via the `upstream_servers` tool and `mcpproxy upstream patch --init-timeout`. |
@@ -576,15 +576,49 @@ By default `command` is only used for `stdio` servers. When you set `command`
 together with an HTTP/SSE `url` and an explicit `protocol` of `http`, `sse`,
 or `streamable-http`, mcpproxy will:
 
-1. Spawn the command (with `args`, `env`, `working_dir`, and Docker isolation
+1. Refuse to start if something already answers on `url`, since that process
+   is not the one mcpproxy would launch. The server shows an error that names
+   the address.
+2. Spawn the command (with `args`, `env`, `working_dir`, and Docker isolation
    exactly like a stdio server).
-2. Wait up to `launcher_wait_timeout` (default 30s) for `url` to accept a TCP
-   connection.
-3. Connect via the configured HTTP/SSE transport.
-4. Own the child's lifecycle — the process is stopped (`SIGTERM`, then
+3. Wait up to `launcher_wait_timeout` (default 30s) for `url` to accept a TCP
+   connection. If the command exits first, the connect fails at once with its
+   exit status and its last lines of output. The connect deadline is
+   `init_timeout` plus this wait, so a slow first start (an `npx -y` download)
+   can be given more time here without shortening `initialize`.
+4. Connect via the configured HTTP/SSE transport.
+5. Own the child's lifecycle: the process is stopped (`SIGTERM`, then
    `SIGKILL` after a grace period) on disconnect, restart, server-disable, or
-   mcpproxy shutdown. Unexpected exits trigger an automatic disconnect, which
-   the existing reconnect path picks up.
+   mcpproxy shutdown. If it exits on its own, the server is marked failed
+   (with the exit status and last output) and relaunched by the usual
+   reconnect backoff. For a `docker run` command, stopping the docker client
+   does not stop its container, so mcpproxy also stops the container it
+   started (`docker stop`, 3s grace) and removes it, whatever its name. It
+   finds the container through the `--cidfile` of that launch and checks
+   that Docker created it with that file (see
+   [container ownership](/features/docker-isolation#container-ownership)).
+
+If the server answers `401` and asks for sign-in, the server shows **Sign-in
+required** like a remote one, and the child keeps running until you sign in:
+the login reads the server's OAuth metadata from it. After the login,
+mcpproxy connects to that same process with the new token. If the command is
+not running when you sign in (after a logout, for example), the login starts
+it first. A `docker run` command keeps its container for the sign-in too.
+
+A quarantined server's command never runs: not at startup, on a restart, a
+retry or a sign-in. It runs once you approve the server, and before that only
+while mcpproxy reads its tools for your review (for a while after you add the
+server, or when you ask to inspect it).
+
+On macOS and Linux the child runs in its own process group, so it survives
+mcpproxy if mcpproxy is killed or crashes. mcpproxy records each child under
+`<data_dir>/launcher/` and, on its next start, stops every child the previous
+run left behind, including those of servers you have since removed or
+disabled, and the container of a `docker run` command with it. That sweep
+uses mcpproxy's own environment, so it cannot reach a container on a daemon
+that only the server's `env` names (`DOCKER_HOST`, `DOCKER_CONTEXT`). On
+Windows the child stops with mcpproxy, but a container does not: after a
+crash, remove it yourself (`docker ps`, then `docker rm -f <id>`).
 
 ```json
 {
@@ -1525,10 +1559,19 @@ See [Docker Recovery Documentation](docker-recovery-phase3.md) for complete deta
 
 **Default Allowed System Variables:**
 - Core: `PATH`, `HOME`, `TMPDIR`, `TEMP`, `TMP`, `SHELL`, `TERM`, `LANG`, `USER`, `USERNAME`
-- Windows-specific: `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMFILES`, `SYSTEMROOT`, `COMSPEC`
+- Windows-specific: `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `PROGRAMFILES`, `SYSTEMROOT`, `COMSPEC`, `PATHEXT`
 - Unix/XDG: `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR`
 - Locale: all `LC_*` variables (e.g., `LC_ALL`, `LC_CTYPE`, …)
+- Tool homes: `DOCKER_HOST`, `DOCKER_CONTEXT`, `DOCKER_CONFIG`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`, `NVM_DIR`, `ASDF_DIR`, `PYENV_ROOT`, `VOLTA_HOME`, `HOMEBREW_PREFIX`, `COLIMA_HOME`, `MISE_DATA_DIR`, `MISE_CONFIG_DIR`, `MISE_CACHE_DIR`, `MISE_STATE_DIR`
 - Custom additions: `custom_vars` merged on top
+
+Releases before the sparse config save (#2122) wrote the default list into the
+config file, so later additions to the default (such as `PATHEXT` and the
+`MISE_*` variables) never reached those installs. On load, an
+`allowed_system_vars` that exactly matches a list an earlier release shipped as
+its default, in any order, is replaced by the current default. A list you
+trimmed or extended is kept as it is. To pick up future defaults, remove
+`allowed_system_vars` from the file.
 
 > **Proxy variables are never inherited by default.** `HTTP_PROXY`, `HTTPS_PROXY`,
 > `NO_PROXY`, `ALL_PROXY`, and `FTP_PROXY` are deliberately excluded from the

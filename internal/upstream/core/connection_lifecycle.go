@@ -13,6 +13,8 @@ import (
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/launcher"
 )
 
 // initialize performs MCP initialization handshake
@@ -297,6 +299,19 @@ func (c *Client) registerNotificationHandler() {
 	}
 }
 
+// elicitationComplete handles notifications/elicitation/complete from either
+// stream: it releases a relayed URL elicitation waiting for it and tells the
+// managed client (a sign-in the server asked for). Neither blocks.
+func (c *Client) elicitationComplete(n mcp.JSONRPCNotification) {
+	c.urlElicitations.Complete(n)
+	c.mu.RLock()
+	callback := c.onElicitationComplete
+	c.mu.RUnlock()
+	if id, _ := n.Params.AdditionalFields["elicitationId"].(string); callback != nil && id != "" {
+		callback(id)
+	}
+}
+
 // dispatchNotification routes one upstream notification. mcp-go calls it for
 // notifications on a request's response stream; the standalone GET stream of a
 // streamable-HTTP upstream (GH #1910, list_changed_stream.go) calls it too.
@@ -309,7 +324,7 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 	case string(mcp.MethodNotificationResourcesListChanged):
 		c.handleResourcesListChangedNotification()
 	case string(mcp.MethodNotificationElicitationComplete):
-		c.urlElicitations.Complete(notification)
+		c.elicitationComplete(notification)
 	case string(mcp.MethodNotificationProgress):
 		c.progress.Dispatch(notification) // GH #1967
 	default:
@@ -403,8 +418,27 @@ func (c *Client) Disconnect() error {
 
 // DisconnectWithContext closes the connection with context timeout
 func (c *Client) DisconnectWithContext(_ context.Context) error {
+	return c.disconnect(false, nil)
+}
+
+// disconnect closes the connection. keepSignInChild keeps a launched child
+// that runs for a sign-in, and its container (DisconnectForReconnect).
+// onlyChild, when set, closes the connection only while that launched child
+// serves it: if another connect replaced the child, or the client is not
+// connected, nothing is done and errNotCurrentChild is returned. The check
+// and the capture of what to tear down are one critical section, and the
+// final state reset only applies while that connection is still the
+// client's, so a successor is never torn down.
+func (c *Client) disconnect(keepSignInChild bool, onlyChild launcher.Handle) error {
 	// Step 1: Read state under lock, then release for I/O operations
 	c.mu.Lock()
+	if onlyChild != nil && (c.launcherHandle != onlyChild || !c.connected) {
+		c.mu.Unlock()
+		return errNotCurrentChild
+	}
+	if !keepSignInChild {
+		c.teardownGen++ // a reconnect's disconnect must not abandon a relaunch
+	}
 	wasConnected := c.connected
 	mcpClient := c.client
 	isDocker := c.isDockerCommand
@@ -416,6 +450,11 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 	serverName := c.config.Name
 	stdioProc := c.stdioProc
 	c.stdioProc = nil
+	keepChild := keepSignInChild && c.launcherKeptForSignIn && c.launcherHandle != nil
+	var child launchedChild
+	if !keepChild {
+		child = c.takeLauncherLocked()
+	}
 	c.mu.Unlock()
 
 	c.logger.Info("Disconnecting from upstream MCP server",
@@ -471,7 +510,7 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 	// Step 4: A Docker container gets the same order: stop it only if closing
 	// its stdin did not end it.
 	exited := isDocker && stdioProc != nil && c.containerExitsWithin(containerID, stdinCloseGrace, closeDone)
-	if isDocker && !exited {
+	if isDocker && !exited && !keepChild {
 		c.logger.Debug("Disconnecting Docker command, attempting container cleanup",
 			zap.String("server", serverName),
 			zap.Bool("has_container_id", containerID != ""))
@@ -578,20 +617,25 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 	}
 
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	c.stopLauncher(stopCtx)
+	child.stop(stopCtx, c.logger, serverName)
 	stopCancel()
 
-	// Step 8: Update state under lock
+	// Step 8: Update state under lock, unless a connect has replaced the
+	// connection of the child this disconnect was for.
 	c.mu.Lock()
-	c.client = nil
-	c.serverInfo = nil
-	c.connected = false
-	c.authStrategy.Store("")
-	c.cachedTools = nil
-	c.processGroupID = 0
-	c.processCmd = nil
-	c.containerID = ""
-	c.containerOwner = ""
+	if onlyChild == nil || c.client == mcpClient {
+		c.client = nil
+		c.serverInfo = nil
+		c.connected = false
+		c.authStrategy.Store("")
+		c.cachedTools = nil
+		c.processGroupID = 0
+		c.processCmd = nil
+		if !keepChild {
+			c.containerID = ""
+			c.containerOwner = ""
+		}
+	}
 	c.mu.Unlock()
 
 	// Step 9: release the per-server log sink (issue #1266). Every

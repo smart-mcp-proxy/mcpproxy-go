@@ -199,6 +199,15 @@ type Client struct {
 	// successful call or a fresh Connect clears it. MCP-2084.
 	oauthCallRequired atomic.Bool
 
+	// signIn is the sign-in a tools/list or tools/call asked for with a
+	// URLElicitationRequiredError (url_sign_in.go), guarded by signInMu; nil
+	// when none is pending. signInRecheck is set while recheckSignIn runs;
+	// onSignInChanged (also under signInMu) is told when the page shown changes.
+	signInMu        sync.Mutex
+	signIn          *urlSignIn
+	onSignInChanged func()
+	signInRecheck   atomic.Bool
+
 	// warnedForwardInert / warnedForwardPlain gate the one-time, name-only
 	// Spec 112 warnings (FR-014): an allowlist on a transport that cannot
 	// forward, and forwarding to a non-loopback plain-HTTP upstream.
@@ -474,6 +483,18 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 	// Set up state change callback
 	mc.StateManager.SetStateChangeCallback(mc.onStateChange)
 
+	// A launched HTTP/SSE child that exits leaves nothing behind the URL; mark
+	// the connection failed now so the reconnect path relaunches it, instead
+	// of reporting Ready until a health check notices. The epoch is read
+	// when the child exits, before the core closes its connection, so a
+	// connect that follows is not the one marked failed.
+	coreClient.SetOnLauncherExit(func() func(error) {
+		epoch := mc.connectionEpoch.Load()
+		return func(err error) { mc.setErrorIfCurrentConnection(err, epoch) }
+	})
+
+	coreClient.SetOnElicitationCompleteCallback(mc.elicitationCompleted)
+
 	// Wire up core notification callback to forward to discovery callback
 	coreClient.SetOnToolsChangedCallback(func(serverName string) {
 		mc.mu.RLock()
@@ -641,7 +662,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		mc.logger.Debug("Disconnecting core client before reconnect to clear stale state",
 			zap.String("server", mc.GetConfig().Name),
 			zap.String("from_state", currentState.String()))
-		if err := mc.coreClient.Disconnect(); err != nil {
+		if err := mc.coreClient.DisconnectForReconnect(); err != nil {
 			mc.logger.Debug("Core client disconnect before reconnect returned",
 				zap.String("server", mc.GetConfig().Name),
 				zap.Error(err))
@@ -692,7 +713,8 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	// Disconnect landed: discard the result and close what this dial opened.
 	if mc.connectSeq == attempt && mc.unregistered.Load() {
 		mc.connectSeq++
-		if connectErr == nil && mc.coreClient != nil {
+		// A connect waiting for sign-in kept its launched child: stop it too.
+		if (connectErr == nil || core.IsOAuthPending(connectErr)) && mc.coreClient != nil {
 			_ = mc.coreClient.Disconnect()
 		}
 		mc.StateManager.Reset()
@@ -707,7 +729,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		// because a Disconnect that landed before connectCancel was
 		// registered could not abort it. A newer attempt shares the core
 		// client, so its transport is left alone.
-		if connectErr == nil && mc.coreClient != nil && mc.StateManager.GetState() == types.StateDisconnected {
+		if (connectErr == nil || core.IsOAuthPending(connectErr)) && mc.coreClient != nil && mc.StateManager.GetState() == types.StateDisconnected {
 			_ = mc.coreClient.Disconnect()
 		}
 		mc.logger.Info("Connect superseded by a concurrent disconnect or a newer attempt; discarding its result",
@@ -744,9 +766,14 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		// classifiers below match a bare "401" and would misread an address or
 		// ephemeral port in the net error text as an auth failure, sending the
 		// server onto the 5m-24h OAuth backoff ladder (GH #1537).
-		isNetworkErr := core.IsNetworkError(connectErr)
+		// A local command that did not come up (or exited) is neither: no
+		// server answered, and the error quotes the child's own output, which
+		// may say "401" or "unauthorized" for reasons of its own.
+		isLaunchErr := core.IsLaunchError(connectErr)
+		isNetworkErr := core.IsNetworkError(connectErr) && !isLaunchErr
+		noAnswer := isNetworkErr || isLaunchErr
 		// Check if this is an OAuth authorization requirement (not an error)
-		if !isNetworkErr && mc.isOAuthAuthorizationRequired(connectErr) {
+		if !noAnswer && mc.isOAuthAuthorizationRequired(connectErr) {
 			// Check if this is a token refresh scenario vs full re-auth
 			isRefreshScenario := mc.isTokenRefreshScenario(connectErr)
 			mc.logger.Info("🎯 OAuth authorization required during MCP initialization",
@@ -755,7 +782,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 			// Don't apply backoff for OAuth authorization requirement
 			mc.StateManager.SetError(connectErr)
 			return fmt.Errorf("OAuth authorization during MCP init failed: %w", connectErr)
-		} else if !isNetworkErr && mc.isOAuthError(connectErr) {
+		} else if !noAnswer && mc.isOAuthError(connectErr) {
 			// Check if this is a token refresh scenario vs full re-auth
 			isRefreshScenario := mc.isTokenRefreshScenario(connectErr)
 			mc.logger.Warn("OAuth authentication failed, applying extended backoff",
@@ -813,15 +840,18 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	// transport that loses it before the first managed request can recover.
 	_, _, _ = mc.sessionState()
 
+	// A fresh connection (e.g. a post-sign-in reconnect that now carries a token)
+	// starts clean: clear any stale call-time OAuth-required flag so the Sign-in
+	// CTA doesn't linger after the user has authenticated. MCP-2084. Before
+	// Ready: its state callback may start a tools/list whose sign-in refusal
+	// must not be erased.
+	mc.oauthCallRequired.Store(false)
+	mc.resetURLSignIn()
+
 	// Transition to ready state only if not already ready
 	if mc.StateManager.GetState() != types.StateReady {
 		mc.StateManager.TransitionTo(types.StateReady)
 	}
-
-	// A fresh connection (e.g. a post-sign-in reconnect that now carries a token)
-	// starts clean: clear any stale call-time OAuth-required flag so the Sign-in
-	// CTA doesn't linger after the user has authenticated. MCP-2084.
-	mc.oauthCallRequired.Store(false)
 
 	// Update state manager with server info
 	if serverInfo := mc.coreClient.GetServerInfo(); serverInfo != nil {
@@ -861,6 +891,26 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 
 // Disconnect closes the connection and stops monitoring
 func (mc *Client) Disconnect() error {
+	return mc.disconnect(false)
+}
+
+// StartLauncherForSignIn starts the command of a launched server that is not
+// connected, for a login (see core.Client.StartLauncherForSignIn).
+func (mc *Client) StartLauncherForSignIn(ctx context.Context) error {
+	if mc.coreClient == nil || mc.IsConnected() || mc.IsConnecting() {
+		return nil
+	}
+	return mc.coreClient.StartLauncherForSignIn(ctx)
+}
+
+// DisconnectForReconnect is Disconnect for a caller that connects again right
+// after: a launched child kept running for sign-in stays up, so the new
+// connection reaches the process the login was made against.
+func (mc *Client) DisconnectForReconnect() error {
+	return mc.disconnect(true)
+}
+
+func (mc *Client) disconnect(forReconnect bool) error {
 	mc.cancelInFlightListTools()
 	mc.cancelInFlightConnect()
 
@@ -884,6 +934,9 @@ func (mc *Client) Disconnect() error {
 	// Stop background monitoring
 	mc.stopBackgroundMonitoring()
 
+	// A sign-in the server asked for belongs to this connection.
+	mc.resetURLSignIn()
+
 	mc.epochMu.Lock()
 	mc.disconnecting.Store(true)
 	mc.epochMu.Unlock()
@@ -892,7 +945,11 @@ func (mc *Client) Disconnect() error {
 	// Disconnect core client. Nil only for hand-constructed test clients —
 	// the same fallback contract as toolInvoker/healthProbe.
 	if mc.coreClient != nil {
-		if err := mc.coreClient.Disconnect(); err != nil {
+		disconnectCore := mc.coreClient.Disconnect
+		if forReconnect {
+			disconnectCore = mc.coreClient.DisconnectForReconnect
+		}
+		if err := disconnectCore(); err != nil {
 			mc.logger.Error("Core client disconnect failed", zap.Error(err))
 		}
 	}
@@ -1540,6 +1597,9 @@ func (mc *Client) runListToolsAsLeader(listCtx context.Context, release func() b
 	mc.publishListToolsResult(tools, err)
 
 	if err != nil {
+		if mc.connectionEpoch.Load() == listEpoch { // not a refusal from a replaced connection
+			mc.recordURLSignIn(err, "")
+		}
 		// Debug for the same reason as the core layer: this is the middle of
 		// three logs of one failure. A ListTools miss that matters is either
 		// re-logged by the caller or promoted by the isConnectionError branch
@@ -1561,6 +1621,7 @@ func (mc *Client) runListToolsAsLeader(listCtx context.Context, release func() b
 		return nil, fmt.Errorf("ListTools failed: %w", err)
 	}
 
+	mc.listSucceeded(tools)
 	mc.setToolCountCache(len(tools))
 	return tools, nil
 }
@@ -1714,6 +1775,9 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 			return nil, err
 		}
 		mc.recordCallToolOAuthSignal(toolName, err)
+		if mc.connectionEpoch.Load() == callEpoch { // not a refusal from a replaced connection
+			mc.recordURLSignIn(err, toolName)
+		}
 		// A 429 answered to a tools/call is the same instruction as one answered
 		// to connect (#1040). Recording it here does NOT mark the server
 		// unhealthy — the classification below owns that — it only makes sure
@@ -1771,6 +1835,7 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 		return nil, err
 	}
 
+	mc.toolSucceeded(toolName)
 	// A successful call means OAuth (if it was ever required at call time) is now
 	// satisfied — clear the Sign-in CTA flag. MCP-2084.
 	if mc.oauthCallRequired.CompareAndSwap(true, false) {
@@ -2066,7 +2131,7 @@ func (mc *Client) teardownForReconnect(reset func(), stop <-chan struct{}) error
 	mc.connectSeq++
 	var err error
 	if mc.coreClient != nil {
-		err = mc.coreClient.Disconnect()
+		err = mc.coreClient.DisconnectForReconnect()
 	}
 	if hook := mc.reconnectMidTeardown.Load(); hook != nil {
 		(*hook)()

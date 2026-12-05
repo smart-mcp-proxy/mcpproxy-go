@@ -779,6 +779,10 @@ func (m *mockRuntimeOperations) TriggerOAuthLogin(serverName string) error {
 	return nil
 }
 
+func (m *mockRuntimeOperations) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error) {
+	return &core.OAuthStartResult{AuthURL: confirmedURL, CorrelationID: "url-sign-in"}, nil
+}
+
 // TriggerOAuthLoginQuick implements RuntimeOperations for testing (Spec 020 fix)
 func (m *mockRuntimeOperations) TriggerOAuthLoginQuick(serverName string) (*core.OAuthStartResult, error) {
 	if m.failOnServer != "" && serverName == m.failOnServer {
@@ -1134,6 +1138,19 @@ func TestTriggerOAuthLogin_ValidServer(t *testing.T) {
 	err := svc.TriggerOAuthLogin(context.Background(), "test-server")
 
 	require.NoError(t, err)
+}
+
+// OpenURLSignIn goes to the runtime behind the write gates.
+func TestOpenURLSignIn(t *testing.T) {
+	svc := NewService(newMockRuntime(), &config.Config{}, "", &mockEventEmitter{}, nil, zaptest.NewLogger(t).Sugar())
+	res, err := svc.OpenURLSignIn(context.Background(), "test-server", "https://example.com/connect")
+	require.NoError(t, err)
+	assert.Equal(t, "url-sign-in", res.CorrelationID)
+	assert.Equal(t, "https://example.com/connect", res.AuthURL)
+
+	ro := NewService(newMockRuntime(), &config.Config{ReadOnlyMode: true}, "", &mockEventEmitter{}, nil, zaptest.NewLogger(t).Sugar())
+	_, err = ro.OpenURLSignIn(context.Background(), "test-server", "https://example.com/connect")
+	assert.Error(t, err, "read-only mode refuses it like a login")
 }
 
 // T010: Unit test for TriggerOAuthLogin with disable_management enabled

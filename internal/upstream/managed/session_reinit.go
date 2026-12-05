@@ -250,7 +250,7 @@ func (mc *Client) verifyToolset(ctx context.Context) error {
 		return err
 	}
 	if changed, _ := mc.publishBaseline(tools, gen); changed {
-		mc.scheduleToolRefresh()
+		mc.refreshTools("session re-initialize")
 	}
 	return nil
 }
@@ -261,7 +261,9 @@ func (mc *Client) sessionVerified(gen uint64) bool {
 	return mc.sess.verifiedGen == gen
 }
 
-func (mc *Client) scheduleToolRefresh() {
+// refreshTools runs tool discovery in the background; reason names what
+// prompted it in the failure log.
+func (mc *Client) refreshTools(reason string) {
 	mc.mu.RLock()
 	cb := mc.toolDiscoveryCallback
 	mc.mu.RUnlock()
@@ -273,8 +275,8 @@ func (mc *Client) scheduleToolRefresh() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := cb(ctx, name); err != nil {
-			mc.logger.Warn("Tool refresh after session re-initialize failed",
-				zap.String("server", name), zap.Error(err))
+			mc.logger.Warn("Tool refresh failed",
+				zap.String("server", name), zap.String("after", reason), zap.Error(err))
 		}
 	}()
 }
