@@ -63,31 +63,10 @@ func TestRefreshReplayConfigRoundTripAndCopy(t *testing.T) {
 	require.NotContains(t, string(empty), "refresh_replay_enabled")
 }
 
-func TestRefreshReplayConfigMergeCanDisable(t *testing.T) {
-	base := &OAuthConfig{RefreshReplayEnabled: replayBool(true), TokenEndpoint: "https://example.com/token"}
-	kept := MergeOAuthConfig(base, &OAuthConfig{ClientID: "client"}, false)
-	require.True(t, *kept.RefreshReplayEnabled)
-	patch := &OAuthConfig{RefreshReplayEnabled: replayBool(false)}
-	changed := MergeOAuthConfig(base, patch, false)
-	require.False(t, *changed.RefreshReplayEnabled)
-	*changed.RefreshReplayEnabled = true
-	require.False(t, *patch.RefreshReplayEnabled)
-	require.True(t, *base.RefreshReplayEnabled)
-}
-
 func TestRefreshReplayConfigPolicyChangePreservesGrantIdentity(t *testing.T) {
 	off := &ServerConfig{Name: "fixture", OAuth: &OAuthConfig{TokenEndpoint: "https://example.com/token"}}
 	on := CopyServerConfig(off)
 	on.OAuth.RefreshReplayEnabled = replayBool(true)
 	require.False(t, OAuthConfigChanged(off.OAuth, on.OAuth))
 	require.False(t, ConnectionEquivalent(off, on))
-}
-
-func TestRefreshReplayPartialPatchInheritsEndpoint(t *testing.T) {
-	base := &OAuthConfig{TokenEndpoint: "https://example.com/token"}
-	patch := &OAuthConfig{RefreshReplayEnabled: replayBool(true)}
-	require.NoError(t, patch.Validate())
-	merged := MergeOAuthConfig(base, patch, false)
-	require.NoError(t, merged.ValidateRefreshReplay())
-	require.True(t, merged.RefreshReplayAllowed())
 }

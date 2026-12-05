@@ -43,12 +43,18 @@ type ActivityRecord struct {
 	Status            string                 `json:"status"`                                   // Result status: "success", "error", "blocked", "rejected"
 	ErrorMessage      string                 `json:"error_message,omitempty"`                  // Error details if status is "error"
 	DurationMs        int64                  `json:"duration_ms,omitempty"`                    // Execution duration in milliseconds
-	Timestamp         time.Time              `json:"timestamp"`                                // When activity occurred
-	SessionID         string                 `json:"session_id,omitempty"`                     // MCP transport session ID (regenerated on every reconnect)
-	WorkSessionID     string                 `json:"work_session_id,omitempty"`                // Spec 082: one client, one project, across reconnects
-	RequestID         string                 `json:"request_id,omitempty"`                     // HTTP request ID for correlation
-	ParentID          string                 `json:"parent_id,omitempty"`                      // Correlation id of the parent call (the code_execution whose sandbox issued this sub-call)
-	Metadata          map[string]interface{} `json:"metadata,omitempty" swaggertype:"object"`  // Additional context-specific data
+	// DurationUs is the measured run time in microseconds, present only when
+	// the call was measured: a call that took under a millisecond has no
+	// duration_ms but a duration_us (0 or more). Absent on rows with no run
+	// time (refused before dispatch, not a call) and on rows stored before it.
+	DurationUs         *int64                 `json:"duration_us,omitempty"`
+	Timestamp          time.Time              `json:"timestamp"`                               // When activity occurred
+	SessionID          string                 `json:"session_id,omitempty"`                    // MCP transport session ID (regenerated on every reconnect)
+	WorkSessionID      string                 `json:"work_session_id,omitempty"`               // Spec 082: one client, one project, across reconnects
+	RequestID          string                 `json:"request_id,omitempty"`                    // Correlation id: for a call_tool_* dispatch the attempt id MCPProxy mints; some REST-written rows (skill access, config change) use the X-Request-Id here
+	TransportRequestID string                 `json:"transport_request_id,omitempty"`          // X-Request-Id of the REST request that caused the row (empty for /mcp); differs from request_id on call_tool_* rows
+	ParentID           string                 `json:"parent_id,omitempty"`                     // Correlation id of the parent call (the code_execution whose sandbox issued this sub-call)
+	Metadata           map[string]interface{} `json:"metadata,omitempty" swaggertype:"object"` // Additional context-specific data
 
 	// Caller identity (Spec 028), lifted out of the internal `_auth_*` argument
 	// keys that the REST boundary strips. Only these two filterable fields are
@@ -192,9 +198,15 @@ type ActivityTopServer struct {
 // ActivityPerServer is one server's call/error/recency counters within the
 // summary period (Spec 109 FR-013, additive to ActivitySummaryResponse).
 type ActivityPerServer struct {
-	Name   string `json:"name"`   // Server name
-	Calls  int    `json:"calls"`  // Calls counted per storage.CountsAsCall
-	Errors int    `json:"errors"` // Of those calls, how many failed
+	Name  string `json:"name"`  // Server name
+	Calls int    `json:"calls"` // Calls counted per storage.CountsAsCall
+	// Errors is how many of those calls failed, policy blocks excepted.
+	Errors int `json:"errors"`
+	// Blocked is how many of those calls MCPProxy's own policy refused
+	// (quarantine, a profile, a token, a limit, an output policy), by the rule
+	// the work sessions use (storage.IsPolicyBlock). Errors + Blocked is every
+	// failed call. A call whose arguments failed validation is an error.
+	Blocked int `json:"blocked"`
 	// LastCallAt is RFC3339, or "" if the server had no call in the period
 	// (PerServer only lists servers that did, so this is always set).
 	LastCallAt string `json:"last_call_at"`

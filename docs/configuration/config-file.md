@@ -58,14 +58,49 @@ MCPProxy uses a JSON configuration file located at `~/.mcpproxy/mcp_config.json`
 |--------|------|---------|-------------|
 | `listen` | string | `127.0.0.1:8080` | Address and port to listen on |
 | `data_dir` | string | `~/.mcpproxy` | Directory for data storage |
+| `secret_file_dirs` | string[] | platform defaults | Where `${file:}` references may read on disk. See [Secret file directories](#secret-file-directories-secret_file_dirs). |
 | `api_key` | string | auto-generated | API key for REST API authentication |
 | `oauth_token_encryption_key` | string | `""` (off) | Key that encrypts the upstream OAuth tokens in `config.db` (AES-256-GCM): 32 random bytes, base64. A literal key or one reference: `${file:/abs/path}`, `${env:NAME}`, `${keyring:NAME}`. Env `MCPPROXY_OAUTH_TOKEN_ENCRYPTION_KEY` / `MCPPROXY_OAUTH_TOKEN_ENCRYPTION_KEY_FILE` override it. A key that cannot be resolved stops startup with exit code 4 before `config.db` is opened. Needs a restart. Masked in the REST API and the Web UI. See [OAuth Token Encryption](/features/oauth-token-encryption) |
 | `trusted_hosts` | string[] | `[]` | Non-loopback `Host` header values accepted on a loopback listener. Needed when running behind a reverse proxy — see [Reverse Proxy Deployment](/operations/reverse-proxy). This is DNS-rebinding protection only; it is **not** the control for forwarded headers (see `trusted_proxies`) |
 | `trusted_proxies` | string[] | `[]` (trust nobody) | CIDRs or IP addresses whose `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Proto` and `X-Forwarded-Host` headers are believed. Headers from any other peer are ignored and the direct `RemoteAddr` is used. Env `MCPPROXY_TRUSTED_PROXIES` (comma list). Live (hot-reload, no restart). Validation: `trusted_proxies[N] "value" is not a valid CIDR or IP address` — refused identically at boot, `PATCH /api/v1/config` and `/config/apply`. See [Reverse Proxy Deployment](/operations/reverse-proxy#trusted_proxies-forwarded-headers) |
 | `require_mcp_auth` | boolean | `false` | Require an API key on the `/mcp` endpoint (off by default for client compatibility). Enable when exposing MCPProxy beyond localhost. **Server edition:** forced to `true` whenever `server_edition.enabled` is `true` — an explicit `false` is not an error, but boot logs `require_mcp_auth: false is overridden to true because server_edition.enabled is true` and `mcpproxy doctor` reports the same finding |
 | `mcp_reject_query_apikey` | boolean | `false` | Refuse a `?apikey=` query parameter on every MCP endpoint (`/mcp*` and the legacy `/v1/tool_code` aliases) with a 401, forcing clients onto `Authorization: Bearer <token>` or `X-API-Key` so tokens stop appearing in access logs, proxy logs and browser history (a URL already sent is still logged in transit; the option makes the client fail until it is migrated). MCP endpoints only: the REST API, the Web UI and `/events` keep accepting the query form. Entries written by an older Connect wizard with `?apikey=` in the URL (Codex, the generic fallback) must be reconnected first; current versions write an `X-API-Key` header. Live, no restart |
+| `mcp_oauth_enabled` | boolean | `false` | Experimental. Opt-in browser login (OAuth 2.1 + PKCE) for MCP clients, served only to loopback peers and loopback `Host` values, personal edition only. With it off and never used nothing changes: no new route behaves differently and nothing is stored. After a login was stored, off means the OAuth paths answer `404`, the stored records are kept and pending sign-in requests are cancelled. Env `MCPPROXY_MCP_OAUTH_ENABLED=true\|false` overrides it for the process (never persisted). Live, no restart. Backend and administrator REST only for now (no consent page): see [Browser Login for MCP Clients](../features/client-oauth-login.md) |
 | `enable_socket` | boolean | `true` | Enable the Unix socket/named pipe the tray uses. Socket connections are trusted **without the API key**, including stdio servers spawned under `none` or `sandbox` isolation, which can then mint agent tokens. Set `false` on headless installs and whenever untrusted stdio servers run outside `docker` isolation. |
 | `forward_client_headers` | boolean | `true` | Master switch for [client header forwarding](/configuration/upstream-servers#client-header-forwarding). Nothing is forwarded until a server lists names in `forward_headers`. Env `MCPPROXY_FORWARD_CLIENT_HEADERS=false` disables it for the process (never persisted). |
+
+### Secret file directories (`secret_file_dirs`) {#secret-file-directories-secret_file_dirs}
+
+`secret_file_dirs` is the allow-list of absolute directories from which `${file:/absolute/path}` references may read a secret. It applies to proxy-owned fields (`api_key`, a `${file:}` in `data_dir`, and similar) and to every field on an upstream server entry (see [Upstream servers — Secret references](/configuration/upstream-servers#secret-references)). Upstream `${file:}` reads still refuse proxy state files even when a path lies under an allowed root.
+
+**Defaults when the key is omitted:**
+
+| Platform | Roots |
+|----------|--------|
+| Linux | `/run/secrets`, `/run/credentials`, and `<data-dir>/secrets` once `data_dir` is resolved |
+| macOS | `<data-dir>/secrets` |
+| Windows | `<data-dir>\secrets` |
+
+If `CREDENTIALS_DIRECTORY` is set to an absolute path (systemd user credentials, some container layouts), that directory is added to the effective list on every platform.
+
+| Value | Meaning |
+|-------|---------|
+| *(omitted)* | Platform defaults in the table above |
+| `[]` | Every `${file:}` reference is refused |
+| `["*"]` | Compatibility mode: any absolute regular file may be read (upstream deny rules still apply). Emits a startup **warning** |
+| `["/var/lib/secrets", ...]` | Only files contained in the listed absolute directories |
+
+Validation rejects JSON `null`, relative paths, and a list that mixes `*` with other entries. A configured root that does not exist yet produces a startup warning; reads under that root fail until the directory appears.
+
+**Upgrading (breaking change):** releases before #1721 resolved any absolute `${file:}` path in an upstream server entry. After the upgrade, a reference outside the effective allow-list stops resolving and that server fails to connect; with the key omitted, macOS and Windows allow only `<data-dir>/secrets`. Startup logs one warning naming every affected server (`upstream ${file:} references are outside secret_file_dirs and will not resolve`). **Migration:** add the file's directory to `secret_file_dirs` in this file (an explicit list replaces the platform defaults, so include `<data-dir>/secrets` if you use it), or move the file under `<data-dir>/secrets`. A secret file with more than one hard link is refused, so copy a hardlinked secret instead of linking it. `["*"]` restores the old behaviour for every path; the upstream deny rules still apply, but there is no allowed root to hold the open inside, so a concurrent writer can retarget a path between the check and the open (the deny rules are still decided on the opened file).
+
+**OAuth token encryption key:** `oauth_token_encryption_key` and `MCPPROXY_OAUTH_TOKEN_ENCRYPTION_KEY_FILE` are proxy-owned operator keys, like `MCPPROXY_API_KEY_FILE`, and are **not** gated by `secret_file_dirs`: the recommended key location is outside `data_dir` (see [OAuth Token Encryption](/features/oauth-token-encryption)), and the key is never shown or sent anywhere, so an unreadable or wrong file only stops startup with exit code 4.
+
+**Operator policy, not management API (v1):** `secret_file_dirs` cannot be changed or widened through `PATCH /api/v1/config`, `POST /api/v1/config/apply`, or any management merge that would persist a different value than the on-disk file — each save restores the file’s setting (`PersistableConfig`). Hot reload: editing the key in `mcp_config.json` rebuilds the upstream secret resolver without a process restart. For v1, anyone who can replace the entire config file is trusted to set policy directly in that file.
+
+**Admin API key and `MCPPROXY_API_KEY_FILE`:** The environment variable `MCPPROXY_API_KEY_FILE` is operator-controlled and is **not** gated by `secret_file_dirs` (it uses the same absolute-path read rules as other admin key files). It is refused when it resolves to the active config file or to anything under `data_dir` except `<data-dir>/secrets`. A `${file:}` in the `api_key` field **is** gated by `secret_file_dirs`. Setting both `MCPPROXY_API_KEY` and `MCPPROXY_API_KEY_FILE` to non-empty values still fails startup; an unusable key file still fails startup with no generated-key fallback.
+
+See [Environment variables — API key from a file](/configuration/environment-variables#api-key-from-a-file) for `MCPPROXY_API_KEY_FILE` examples.
 
 ### `audit_log` (edition-neutral JSONL audit record)
 
@@ -116,7 +151,7 @@ the read timeout — see its row). Valid range: `1s`–`24h`, or `0s`.
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `tools_limit` | integer | `15` | Maximum tools to return in a single request |
-| `tool_response_limit` | integer | `20000` | Maximum characters in tool response |
+| `tool_response_limit` | integer | `20000` | Maximum characters in tool response (0 = unlimited). When no record list can rebuild a JSON response, `read_cache` returns the full text as consecutive chunks (`record_path` `"(text)"`), joined in order to rebuild the response. Also bounds `structuredContent`: when its JSON is longer than the limit it is withheld and delivered as a text block (sanitised, then truncated with a `read_cache` handle), or left out when a text block already carries the same JSON. On the direct surface a tool listed with an `outputSchema` keeps its `structuredContent`. A profile can replace this limit for its own callers with `profiles[].tool_response_limit` |
 | `instructions` | string | _(built-in)_ | Custom text for the MCP `initialize` response, sent verbatim to every client. Do not put server names or secrets in it. A per-caller access block is always appended; see [Agent Instructions](/features/agent-instructions). |
 | `advertise_upstream_servers` | boolean | `true` | Name the caller's reachable upstream servers in the initialize instructions and the `retrieve_tools` description, filtered to its profile and agent-token scope. Set `false` to keep server names out of client context. Hot-reloadable. See [Agent Instructions](/features/agent-instructions). |
 
@@ -465,9 +500,10 @@ A profile is a named view over your upstream servers with a tool policy. The ful
 | `profiles[].code_execution` | boolean | off under a `read` or `write` cap, otherwise inherits `enable_code_execution` | `false` removes the `code_execution` tool for the profile; the global flag always wins |
 | `profiles[].management_tools` | boolean | inherit | `true` shows `upstream_servers` and `quarantine_security` (still limited by the caller's own permissions); `false` hides them |
 | `profiles[].switchable_to` | string[] | unset (none) | Profiles a client bound to this profile, or a confined anonymous caller, may switch to with `set_profile` |
+| `profiles[].tool_response_limit` | integer | inherit | Response limit in characters for calls served under this profile, replacing the global `tool_response_limit`. `0` means no limit: text blocks and `structuredContent` arrive whole. Use it for a script that parses whole results; see [Response limit per profile](/features/profiles#response-limit-per-profile) |
 | `anonymous_profile` | string | empty (unconfined) | Confines every caller that presents no credential, or an unrecognised token while `require_mcp_auth` is off, to this profile. A missing profile denies everything and logs a warning |
 
-A profile that sets only `name` and `servers` behaves exactly as before: no cap, unannotated tools count as read, no rules. Invalid input (an unknown tier or `unannotated` value, a malformed pattern, `switchable_to` naming the profile itself) is refused with the same message on every surface. Both `profiles` and `anonymous_profile` are **live**: an edit takes effect without a restart, and `PATCH /api/v1/config` reports them in `changed_fields`.
+A profile that sets only `name` and `servers` behaves exactly as before: no cap, unannotated tools count as read, no rules. Invalid input (an unknown tier or `unannotated` value, a malformed pattern, `switchable_to` naming the profile itself, a negative `tool_response_limit`) is refused with the same message on every surface. Both `profiles` and `anonymous_profile` are **live**: an edit takes effect without a restart, and `PATCH /api/v1/config` reports them in `changed_fields`.
 
 With `require_mcp_auth` off, a change that would let a client bound to a profile escape it by omitting its credential is refused with `409 binding_bypassable_without_auth` (see [Profiles, the binding guard](/features/profiles#the-binding-guard)). **Before downgrading to a pre-profiles-v3 binary, turn `require_mcp_auth` on**; the older binary does not know client credentials or `anonymous_profile`.
 
@@ -475,10 +511,19 @@ With `require_mcp_auth` off, a change that would let a client bound to a profile
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `enable_skills` | boolean | `false` | Read the skills that upstream servers expose through the MCP skills extension. In this release they are shown to administrators only and are not offered to agents. Hot-reloaded. |
+| `enable_skills` | boolean | `true` (when omitted) | Read the skills that upstream servers expose through the MCP skills extension, hold them for approval and offer the approved ones to agents. `false` turns it off. Settings → General → Skills over MCP. Hot-reloaded. |
 | `mcpServers[].expose_skills` | boolean | follows `enable_skills` | Per-server override. `false` excludes the server: it is not asked for skills. Hot-reloaded. |
 
 See [Skills over MCP](/features/skills).
+
+### Upstream requests to the client (`enable_client_features`) {#client-features}
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `enable_client_features` | boolean | `true` | Kill switch. `false` offers the calling MCP client's elicitation, sampling and roots to no server, whatever its `client_features`. Takes effect after a restart. |
+| `mcpServers[].client_features` | array | none | What this server may use of the calling MCP client: any of `"elicitation"`, `"sampling"`, `"roots"`. A change reconnects the server. |
+
+See [Upstream requests to the client](/features/client-requests).
 
 ### MCP Servers
 

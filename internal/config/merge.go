@@ -344,8 +344,9 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 			merged.OAuth = nil
 		}
 	} else if patch.OAuth != nil {
-		// Deep merge OAuth configs
-		newOAuth := MergeOAuthConfig(base.OAuth, patch.OAuth, false)
+		// A present OAuth block REPLACES the stored one, as REST PATCH does,
+		// so a field the patch leaves out is cleared.
+		newOAuth := copyOAuthConfig(patch.OAuth)
 		if diff != nil && !reflect.DeepEqual(base.OAuth, newOAuth) {
 			diff.Modified["oauth"] = FieldChange{Path: "oauth", From: base.OAuth, To: newOAuth}
 		}
@@ -374,6 +375,15 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 		merged.ExposePrompts = &v
 	}
 
+	// ExposeResources (Spec 139): same tri-state patch semantics as ExposePrompts.
+	if patch.ExposeResources != nil {
+		v := *patch.ExposeResources
+		if diff != nil && (base.ExposeResources == nil || *base.ExposeResources != v) {
+			diff.Modified["expose_resources"] = FieldChange{Path: "expose_resources", From: base.ExposeResources, To: patch.ExposeResources}
+		}
+		merged.ExposeResources = &v
+	}
+
 	// ExposeSkills: same tri-state patch semantics as ExposePrompts.
 	if patch.ExposeSkills != nil {
 		v := *patch.ExposeSkills
@@ -381,6 +391,14 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 			diff.Modified["expose_skills"] = FieldChange{Path: "expose_skills", From: base.ExposeSkills, To: patch.ExposeSkills}
 		}
 		merged.ExposeSkills = &v
+	}
+
+	// ClientFeatures: same patch semantics as ForwardHeaders.
+	if patch.ClientFeatures != nil {
+		if diff != nil && !slices.Equal(base.ClientFeatures, patch.ClientFeatures) {
+			diff.Modified["client_features"] = FieldChange{Path: "client_features", From: base.ClientFeatures, To: patch.ClientFeatures}
+		}
+		merged.ClientFeatures = append([]string{}, patch.ClientFeatures...)
 	}
 
 	// Per-server concurrency overrides (spec 093, FR-020(c)): same tri-state
@@ -567,78 +585,6 @@ func MergeIsolationConfig(base, patch *IsolationConfig, removeIfNil bool) *Isola
 	return result
 }
 
-// MergeOAuthConfig deep merges patch into base OAuth config.
-// Returns nil if both are nil, or if removeIfNil is true and patch is nil.
-func MergeOAuthConfig(base, patch *OAuthConfig, removeIfNil bool) *OAuthConfig {
-	if base == nil && patch == nil {
-		return nil
-	}
-
-	if patch == nil {
-		if removeIfNil {
-			return nil
-		}
-		// Return a copy of base
-		return copyOAuthConfig(base)
-	}
-
-	if base == nil {
-		// Return a copy of patch
-		return copyOAuthConfig(patch)
-	}
-
-	// Deep merge
-	result := copyOAuthConfig(base)
-
-	// Merge scalar fields - non-zero values override
-	if patch.ClientID != "" {
-		result.ClientID = patch.ClientID
-	}
-	if patch.ClientSecret != "" {
-		result.ClientSecret = patch.ClientSecret
-	}
-	if patch.RedirectURI != "" {
-		result.RedirectURI = patch.RedirectURI
-	}
-	if patch.CallbackBaseURL != "" {
-		result.CallbackBaseURL = patch.CallbackBaseURL
-	}
-
-	if patch.AuthorizationEndpoint != "" {
-		result.AuthorizationEndpoint = patch.AuthorizationEndpoint
-	}
-	if patch.TokenEndpoint != "" {
-		result.TokenEndpoint = patch.TokenEndpoint
-	}
-	if patch.RegistrationEndpoint != "" {
-		result.RegistrationEndpoint = patch.RegistrationEndpoint
-	}
-	if patch.AuthServerMetadataURL != "" {
-		result.AuthServerMetadataURL = patch.AuthServerMetadataURL
-	}
-
-	if patch.RefreshReplayEnabled != nil {
-		enabled := *patch.RefreshReplayEnabled
-		result.RefreshReplayEnabled = &enabled
-	}
-
-	// Boolean - always take patch value
-	result.PKCEEnabled = patch.PKCEEnabled
-
-	// Array fields - replace entirely if provided
-	if patch.Scopes != nil {
-		result.Scopes = make([]string, len(patch.Scopes))
-		copy(result.Scopes, patch.Scopes)
-	}
-
-	// Map fields - deep merge
-	if patch.ExtraParams != nil {
-		result.ExtraParams = MergeMap(base.ExtraParams, patch.ExtraParams)
-	}
-
-	return result
-}
-
 // Helper functions to copy configs (avoiding pointer aliasing)
 
 func CopyServerConfig(src *ServerConfig) *ServerConfig {
@@ -745,9 +691,16 @@ func CopyServerConfig(src *ServerConfig) *ServerConfig {
 		exposePrompts := *src.ExposePrompts
 		dst.ExposePrompts = &exposePrompts
 	}
+	if src.ExposeResources != nil {
+		exposeResources := *src.ExposeResources
+		dst.ExposeResources = &exposeResources
+	}
 	if src.ExposeSkills != nil {
 		exposeSkills := *src.ExposeSkills
 		dst.ExposeSkills = &exposeSkills
+	}
+	if src.ClientFeatures != nil {
+		dst.ClientFeatures = append([]string{}, src.ClientFeatures...)
 	}
 
 	// Copy nested structs
@@ -826,6 +779,10 @@ func copyOAuthConfig(src *OAuthConfig) *OAuthConfig {
 	if src.RefreshReplayEnabled != nil {
 		enabled := *src.RefreshReplayEnabled
 		dst.RefreshReplayEnabled = &enabled
+	}
+	if src.SkipIssuerValidation != nil {
+		skip := *src.SkipIssuerValidation
+		dst.SkipIssuerValidation = &skip
 	}
 
 	if src.Scopes != nil {

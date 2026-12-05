@@ -372,7 +372,7 @@ func (m *Manager) installLocked(name string, client *managed.Client) {
 // the manager's callbacks and admission control into it before it becomes
 // reachable. Caller holds mu.
 func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen int64) (*managed.Client, error) {
-	client, err := managed.NewClientAt(id, cfg, gen, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, m.secretResolver)
+	client, err := managed.NewClientAt(id, cfg, gen, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, m.currentSecretResolver())
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client for server %s: %w", cfg.Name, err)
 	}
@@ -410,6 +410,18 @@ func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen 
 	// Prompts-changed callback for notifications/prompts/list_changed (F13).
 	if m.promptsChangedCallback != nil {
 		client.SetPromptsChangedCallback(m.promptsChangedCallback)
+	}
+	if m.sessionReinitializedCallback != nil {
+		client.SetSessionReinitializedCallback(m.sessionReinitializedCallback)
+	}
+	if m.resourcesChangedCallback != nil {
+		client.SetResourcesChangedCallback(m.resourcesChangedCallback)
+	}
+	if m.skillsAnnouncedHook != nil {
+		client.SetSkillsAnnouncedHook(m.skillsAnnouncedHook)
+	}
+	if m.clientRequestObserver != nil {
+		client.SetClientRequestObserver(m.clientRequestObserver)
 	}
 	// Spec 093: install admission control before the client becomes
 	// reachable, so no dispatch can ever see a client without its limiter.

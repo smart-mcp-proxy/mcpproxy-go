@@ -2,6 +2,7 @@
 package contracts
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -106,9 +107,16 @@ type Server struct {
 	// default aggregation". Surfaced on GET so a caller that PATCHed the override
 	// can read it back; PATCH/POST accept it via AddServerRequest.
 	ExposePrompts *bool `json:"expose_prompts,omitempty"`
+	// ExposeResources mirrors config.ServerConfig.ExposeResources (Spec 139):
+	// the per-server resource-aggregation override. nil/omitted = inherit.
+	ExposeResources *bool `json:"expose_resources,omitempty"`
 	// ExposeSkills mirrors config.ServerConfig.ExposeSkills: the per-server
 	// skills override. Tri-state *bool; nil/omitted means "inherit".
 	ExposeSkills *bool `json:"expose_skills,omitempty"`
+	// ClientFeatures mirrors config.ServerConfig.ClientFeatures: which of the
+	// calling client's elicitation, sampling and roots this server may use.
+	// Omitted when none.
+	ClientFeatures []string `json:"client_features,omitempty"`
 	// ForwardHeaders mirrors config.ServerConfig.ForwardHeaders (Spec 112): the
 	// allowlist of inbound MCP client header NAMES forwarded to this server on
 	// tools/call. Names only, never values. Omitted when empty.
@@ -226,14 +234,21 @@ type QuarantineStats struct {
 
 // OAuthConfig represents OAuth configuration for a server
 type OAuthConfig struct {
-	AuthURL              string            `json:"auth_url"`
-	TokenURL             string            `json:"token_url"`
-	ClientID             string            `json:"client_id"`
+	AuthURL  string `json:"auth_url"`
+	TokenURL string `json:"token_url"`
+	ClientID string `json:"client_id"`
+	// ClientSecret is the configured secret as the read door renders it:
+	// masked (or a ${keyring:…} reference) unless the caller may reveal
+	// secrets. Echoing the masked value back on PATCH keeps the stored one.
+	ClientSecret         string            `json:"client_secret,omitempty"`
+	RedirectURI          string            `json:"redirect_uri,omitempty"`
+	CallbackBaseURL      string            `json:"callback_base_url,omitempty"`
 	Scopes               []string          `json:"scopes,omitempty"`
 	ExtraParams          map[string]string `json:"extra_params,omitempty"`
 	RedirectPort         int               `json:"redirect_port,omitempty"`
 	PKCEEnabled          bool              `json:"pkce_enabled,omitempty"`
 	RefreshReplayEnabled *bool             `json:"refresh_replay_enabled,omitempty"`
+	SkipIssuerValidation *bool             `json:"skip_issuer_validation,omitempty"`
 	// Spec 113-b operator overrides of OAuth discovery (https-or-loopback URLs,
 	// never credentials). Empty means "use discovery".
 	AuthorizationEndpoint string     `json:"authorization_endpoint,omitempty"`
@@ -242,6 +257,10 @@ type OAuthConfig struct {
 	AuthServerMetadataURL string     `json:"auth_server_metadata_url,omitempty"`
 	TokenExpiresAt        *time.Time `json:"token_expires_at,omitempty"` // When the OAuth token expires
 	TokenValid            bool       `json:"token_valid,omitempty"`      // Whether token is currently valid
+	// Autodiscovery is true when the server has no oauth block in its config
+	// and this object only reports OAuth detected at runtime; false means
+	// the block is configured (possibly empty, which still forces OAuth).
+	Autodiscovery bool `json:"autodiscovery,omitempty"`
 }
 
 // IsolationConfig represents Docker isolation configuration as it is
@@ -422,6 +441,77 @@ type Tool struct {
 	// no stored hash (no approval record yet, or a record written before
 	// hashes existed).
 	Hash string `json:"hash,omitempty"`
+
+	// Listing fields (Spec 137 FR-020). In this release every one of them
+	// except title_pending is filled for a positively authenticated
+	// ADMINISTRATOR only and omitted for agent tokens; the agent-facing
+	// re-emission arrives in a later release.
+	// All are omitted when the upstream does not set them, so a tool without
+	// extras is byte-identical to before.
+
+	// Icons are the validated icons (https or image data: URIs, never fetched
+	// by mcpproxy); IconsDropped records why others were dropped (src never
+	// kept).
+	Icons        []ToolIcon        `json:"icons,omitempty"`
+	IconsDropped *ToolIconsDropped `json:"icons_dropped,omitempty"`
+	// DeferLoading is the upstream's defer_loading hint.
+	DeferLoading bool `json:"defer_loading,omitempty"`
+	// TaskSupport is execution.taskSupport: forbidden, optional, required or
+	// unknown (any other value). Shown, never forwarded (#2043).
+	TaskSupport string `json:"task_support,omitempty"`
+	// Meta is the upstream _meta object minus progressToken (at most 16 KiB);
+	// MetaDropped is too_large or server_budget when it was not stored.
+	Meta        json.RawMessage `json:"meta,omitempty" swaggertype:"object"`
+	MetaDropped string          `json:"meta_dropped,omitempty"`
+	// Title is the emitted top-level title (Spec 137): approved and servable.
+	// Administrator-only until the re-emission release.
+	Title string `json:"title,omitempty"`
+	// TitlePending is true when either title waits for review. Every caller
+	// gets it; the text itself is administrator-only (FR-013a).
+	TitlePending bool `json:"title_pending,omitempty"`
+	// ApprovedTitle / ApprovedAnnotationsTitle are the last approved values.
+	ApprovedTitle            string `json:"approved_title,omitempty"`
+	ApprovedAnnotationsTitle string `json:"approved_annotations_title,omitempty"`
+	// PendingTitle / PendingAnnotationsTitle are the captured, valid titles
+	// that no review has approved yet. Upstream-controlled text: never shown
+	// to agents.
+	PendingTitle            string `json:"pending_title,omitempty"`
+	PendingAnnotationsTitle string `json:"pending_annotations_title,omitempty"`
+	// TitleInvalid / AnnotationsTitleInvalid report a live title that failed
+	// validation (too long, control or bidi character): the reason and an
+	// escaped preview of at most 64 characters, never the raw value.
+	TitleInvalid            *ToolTitleInvalid `json:"title_invalid,omitempty"`
+	AnnotationsTitleInvalid *ToolTitleInvalid `json:"annotations_title_invalid,omitempty"`
+}
+
+// ToolIcon is one validated tool icon (Spec 137 FR-003).
+type ToolIcon struct {
+	Src      string   `json:"src"`
+	MIMEType string   `json:"mime_type,omitempty"`
+	Sizes    []string `json:"sizes,omitempty"`
+	Theme    string   `json:"theme,omitempty"`
+}
+
+// ToolIconsDropped is the bounded icon drop diagnostic: the first drops (at
+// most 8) and the exact total.
+type ToolIconsDropped struct {
+	Count int            `json:"count"`
+	Items []ToolIconDrop `json:"items,omitempty"`
+}
+
+// ToolIconDrop is one dropped icon: its upstream index and the reason
+// (scheme, too_long, bad_data_uri, mime, mime_mismatch, sizes, theme, count,
+// tool_budget, server_budget).
+type ToolIconDrop struct {
+	Index  int    `json:"index"`
+	Reason string `json:"reason"`
+}
+
+// ToolTitleInvalid is why a live title was refused (too_long, control_char,
+// bidi_control) and a preview with control characters escaped as \u{XXXX}.
+type ToolTitleInvalid struct {
+	Reason  string `json:"reason"`
+	Preview string `json:"preview"`
 }
 
 // DisabledToolStatus is the single machine-branchable reason a tool exists but

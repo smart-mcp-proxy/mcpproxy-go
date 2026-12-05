@@ -135,6 +135,10 @@ type Service interface {
 	// config.DoctorFindings over the live config; PR-D adds the audit sink's
 	// failure counter). Sources are consulted in registration order.
 	AddRuntimeWarningSource(source func() []string)
+	// AddAdminRuntimeWarningSource registers a producer whose warnings only
+	// an administrator's Doctor sees (scoped callers learn nothing new,
+	// Spec 133 FR-019).
+	AddAdminRuntimeWarningSource(source func() []string)
 }
 
 // EventEmitter defines the interface for emitting runtime events.
@@ -198,8 +202,9 @@ type service struct {
 	scanEnricherMu sync.RWMutex
 
 	// warningSources feed Doctor's RuntimeWarnings; guarded like scanEnricher.
-	warningSources   []func() []string
-	warningSourcesMu sync.RWMutex
+	warningSources      []func() []string
+	adminWarningSources []func() []string
+	warningSourcesMu    sync.RWMutex
 }
 
 // AddRuntimeWarningSource registers one Doctor runtime-warning producer. A nil
@@ -211,6 +216,28 @@ func (s *service) AddRuntimeWarningSource(source func() []string) {
 	s.warningSourcesMu.Lock()
 	s.warningSources = append(s.warningSources, source)
 	s.warningSourcesMu.Unlock()
+}
+
+// AddAdminRuntimeWarningSource registers an administrator-only producer.
+func (s *service) AddAdminRuntimeWarningSource(source func() []string) {
+	if source == nil {
+		return
+	}
+	s.warningSourcesMu.Lock()
+	s.adminWarningSources = append(s.adminWarningSources, source)
+	s.warningSourcesMu.Unlock()
+}
+
+// adminRuntimeWarningsFromSources evaluates every administrator-only source.
+func (s *service) adminRuntimeWarningsFromSources() []string {
+	s.warningSourcesMu.RLock()
+	sources := append([]func() []string(nil), s.adminWarningSources...)
+	s.warningSourcesMu.RUnlock()
+	var out []string
+	for _, src := range sources {
+		out = append(out, src()...)
+	}
+	return out
 }
 
 // runtimeWarningsFromSources evaluates every registered source.
@@ -484,6 +511,15 @@ func (s *service) ListServers(ctx context.Context) ([]*contracts.Server, *contra
 			if clientID, ok := oauthRaw["client_id"].(string); ok {
 				oauthCfg.ClientID = clientID
 			}
+			if v, ok := oauthRaw["client_secret"].(string); ok {
+				oauthCfg.ClientSecret = v
+			}
+			if v, ok := oauthRaw["redirect_uri"].(string); ok {
+				oauthCfg.RedirectURI = v
+			}
+			if v, ok := oauthRaw["callback_base_url"].(string); ok {
+				oauthCfg.CallbackBaseURL = v
+			}
 			// Try both []string (from runtime) and []interface{} (from generic conversion)
 			if scopes, ok := oauthRaw["scopes"].([]string); ok {
 				oauthCfg.Scopes = scopes
@@ -518,6 +554,9 @@ func (s *service) ListServers(ctx context.Context) ([]*contracts.Server, *contra
 			if enabled, ok := oauthRaw["refresh_replay_enabled"].(bool); ok {
 				oauthCfg.RefreshReplayEnabled = &enabled
 			}
+			if skip, ok := oauthRaw["skip_issuer_validation"].(bool); ok {
+				oauthCfg.SkipIssuerValidation = &skip
+			}
 			if pkceEnabled, ok := oauthRaw["pkce_enabled"].(bool); ok {
 				oauthCfg.PKCEEnabled = pkceEnabled
 			}
@@ -540,6 +579,9 @@ func (s *service) ListServers(ctx context.Context) ([]*contracts.Server, *contra
 			}
 			if tokenValid, ok := oauthRaw["token_valid"].(bool); ok {
 				oauthCfg.TokenValid = tokenValid
+			}
+			if v, ok := oauthRaw["autodiscovery"].(bool); ok {
+				oauthCfg.Autodiscovery = v
 			}
 			srv.OAuth = oauthCfg
 		}
@@ -592,6 +634,11 @@ func (s *service) ListServers(ctx context.Context) ([]*contracts.Server, *contra
 		// Spec 112: project the forward_headers allowlist (names only).
 		if names, ok := srvRaw["forward_headers"].([]string); ok && len(names) > 0 {
 			srv.ForwardHeaders = append([]string(nil), names...)
+		}
+
+		// #1964: project which client features the server may use.
+		if names, ok := srvRaw["client_features"].([]string); ok && len(names) > 0 {
+			srv.ClientFeatures = append([]string(nil), names...)
 		}
 
 		// Spec 086: project the per-server trust tier (auto|scan|manual) so the

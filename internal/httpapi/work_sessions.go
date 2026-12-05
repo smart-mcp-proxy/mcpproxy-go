@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"sort"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -38,7 +40,7 @@ const (
 	// no activity for this long is over.
 	workSessionIdleWindow = 30 * time.Minute
 
-	workSessionNotFound = "Work session not found"
+	workSessionNotFound = contracts.WorkSessionNotFoundMessage
 )
 
 // workSessionController is the storage a work-session door reads. It is an
@@ -512,10 +514,6 @@ func (s *Server) handleWorkSessionTimeline(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// One pass over the session's index, in time order, merging the events
-	// in. Nothing but the page is kept: the pass counts rows and failures and
-	// finds the position, so a page of one row of a very long session costs
-	// index keys, not memory.
 	// Release QA F2 (SC-005): a server the session failed on that was already
 	// down when the session started has its cause before the span. The latest
 	// event of each such server before the start is placed ahead of the start
@@ -530,10 +528,12 @@ func (s *Server) handleWorkSessionTimeline(w http.ResponseWriter, r *http.Reques
 			causes[server] = []string{"connection_lost", "process_exited"}
 		}
 	}
+	var open []storage.WorkSessionRowRef
 	if len(causes) > 0 {
 		// processStart: the recovery after a restart is not recorded, so an
 		// event from before this process is no evidence the server was down.
-		open, err := c.OpenUpstreamEventsBefore(causes, session.StartedAt, spanEnd, s.eventsSince, func(owner string) bool {
+		var err error
+		open, err = c.OpenUpstreamEventsBefore(causes, session.StartedAt, spanEnd, s.eventsSince, func(owner string) bool {
 			return owner == "" || viewer == nil || viewer.UserID == owner
 		})
 		if err != nil {
@@ -546,27 +546,52 @@ func (s *Server) handleWorkSessionTimeline(w http.ResponseWriter, r *http.Reques
 			}
 			return bytes.Compare(open[i].ActivityKey, open[j].ActivityKey) < 0
 		})
+	}
+
+	// One pass over the session's index, in time order, merging the events
+	// in. Nothing but the page is kept: the pass counts rows and failures and
+	// finds the position, so a page of one row of a very long session costs
+	// index keys, not memory. It returns the id of the tool_call row a
+	// row:<id> position names when <id> is a call_tool_* row folded into it.
+	collect := func(col *timelineCollector) (foldedInto string, err error) {
 		for _, ref := range open {
 			col.add(timelineEntry{ref: ref, precedes: true})
 		}
-	}
-	col.add(timelineEntry{kind: contracts.TimelineKindSessionStart, at: session.StartedAt})
-	scanned := 0
-	walkErr := c.WalkWorkSessionTimeline(id, eventServers, session.StartedAt, spanEnd, func(ref storage.WorkSessionRowRef) bool {
-		scanned++
-		if scanned%4096 == 0 && ctx.Err() != nil {
-			return false
-		}
-		if ref.Event {
-			if ref.Owner != "" && viewer != nil && viewer.UserID != ref.Owner {
-				return true // another user's credential (FR-025)
+		col.add(timelineEntry{kind: contracts.TimelineKindSessionStart, at: session.StartedAt})
+		scanned := 0
+		err = c.WalkWorkSessionTimeline(id, eventServers, session.StartedAt, spanEnd, func(ref storage.WorkSessionRowRef) bool {
+			scanned++
+			if scanned%4096 == 0 && ctx.Err() != nil {
+				return false
 			}
-		} else if !reach.allows(ref.Server) {
-			return true // outside reach: never seen, counted or positioned on
+			if ref.Event {
+				if ref.Owner != "" && viewer != nil && viewer.UserID != ref.Owner {
+					return true // another user's credential (FR-025)
+				}
+			} else if !reach.allows(ref.Server) {
+				return true // outside reach: never seen, counted or positioned on
+			} else if ref.CallToolMirror {
+				// A call through call_tool_read / _write / _destructive is
+				// shown once, as its tool_call row (server:tool), into which
+				// the door folds this call_tool_* row (call_tool). It is no
+				// row of its own while that row is stored (storage pairs the
+				// two by request id): not shown, counted or positioned on; a
+				// position at it is the position of that row. A mirror whose
+				// tool_call row is gone is the record of its call and stays.
+				if col.mode == "row" && activityKeyID(ref.ActivityKey) == col.rowID {
+					foldedInto = activityKeyID(ref.MirrorOf)
+				}
+				return true
+			}
+			col.add(timelineEntry{ref: ref})
+			return true
+		})
+		if err == nil && session.EndedAt != nil {
+			col.add(timelineEntry{kind: contracts.TimelineKindSessionEnd, at: *session.EndedAt})
 		}
-		col.add(timelineEntry{ref: ref})
-		return true
-	})
+		return foldedInto, err
+	}
+	foldedInto, walkErr := collect(col)
 	if walkErr != nil {
 		s.writeError(w, r, http.StatusInternalServerError, "Failed to read work session")
 		return
@@ -574,30 +599,81 @@ func (s *Server) handleWorkSessionTimeline(w http.ResponseWriter, r *http.Reques
 	if ctx.Err() != nil {
 		return
 	}
-	if session.EndedAt != nil {
-		col.add(timelineEntry{kind: contracts.TimelineKindSessionEnd, at: *session.EndedAt})
-	}
 	page, from, position, okPos := col.finish()
+	if !okPos && foldedInto != "" {
+		// row:<id of a folded call_tool_* row>: the position is its call's row.
+		alias := col.rowID
+		col, _ = newTimelineCollector("row:"+foldedInto, before, after)
+		col.altRowID = alias
+		if _, err := collect(col); err != nil {
+			s.writeError(w, r, http.StatusInternalServerError, "Failed to read work session")
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		page, from, position, okPos = col.finish()
+	}
 	if !okPos {
-		s.writeError(w, r, http.StatusBadRequest, "Invalid at. No such failure or row in this session")
+		s.writeError(w, r, http.StatusBadRequest, contracts.WorkSessionNoSuchPositionMessage)
 		return
 	}
 
 	keys := make([][]byte, 0, len(page))
+	var mirrorKeys [][]byte
 	for _, e := range page {
 		if e.kind == "" {
 			keys = append(keys, e.ref.ActivityKey)
+			if e.ref.FoldedMirror != nil {
+				mirrorKeys = append(mirrorKeys, e.ref.FoldedMirror)
+			}
 		}
 	}
-	records, err := c.GetActivitiesByKeys(keys)
+	records, err := c.GetActivitiesByKeys(append(keys, mirrorKeys...))
 	if err != nil {
 		s.writeError(w, r, http.StatusInternalServerError, "Failed to read activity rows")
 		return
+	}
+	folded := make(map[string]*storage.ActivityRecord, len(mirrorKeys))
+	for i, k := range mirrorKeys {
+		folded[string(k)] = records[len(keys)+i]
+	}
+	records = records[:len(keys)]
+	// project renders a stored row for this caller, as every row of the page is.
+	project := func(rec *storage.ActivityRecord) contracts.ActivityRecord {
+		record := storageToContractActivity(rec)
+		// Bodies that are not returned are not masked either.
+		if !includeBodies {
+			record.Arguments, record.Response = nil, ""
+		}
+		if storage.IsCallToolMirror(rec) && record.Response != "" && callToolResponseHoldsSensitiveData(s.sensitiveMasker, record.Response) {
+			// A call_tool_* row's response is the stored CallToolResult as
+			// JSON, never scanned for sensitive data itself. Redacting values
+			// inside it cannot catch a secret split across them, so it is
+			// served only when the masker finds nothing in it; otherwise it
+			// is withheld (the call's own response is served masked).
+			record.Response = contracts.CallToolResponseWithheld
+		}
+		if storage.IsCallToolMirror(rec) && !record.HasSensitiveData {
+			// A call_tool_* row is never scanned for sensitive data itself
+			// (its tool_call row is, and only the reply the agent got), so
+			// its bodies are always masked here; its own flag is kept.
+			record.HasSensitiveData = true
+			s.maskActivityPayloads(&record)
+			record.HasSensitiveData = false
+		} else {
+			s.maskActivityPayloads(&record)
+		}
+		redactForeignIdentity(ctx, rec, &record)
+		return record
 	}
 
 	rows := make([]contracts.WorkSessionTimelineRow, 0, len(page))
 	next := 0
 	for i, e := range page {
+		if ctx.Err() != nil {
+			return // the caller is gone; no partly checked page is served
+		}
 		if e.kind != "" {
 			rows = append(rows, contracts.WorkSessionTimelineRow{Index: from + i, Kind: e.kind, At: e.at})
 			continue
@@ -615,11 +691,17 @@ func (s *Server) handleWorkSessionTimeline(w http.ResponseWriter, r *http.Reques
 		if !reach.allows(rec.ServerName) || !viewer.MaySee(rec) || !reach.ownsRow(rec) {
 			continue
 		}
-		record := storageToContractActivity(rec)
-		s.maskActivityPayloads(&record)
-		redactForeignIdentity(ctx, rec, &record)
-		if !includeBodies {
-			record.Arguments, record.Response = nil, ""
+		record := project(rec)
+		// The call_tool_* row left out for this call, under the same checks.
+		var callTool *contracts.ActivityRecord
+		callToolBodiesRemoved := false
+		if e.ref.FoldedMirror != nil {
+			if m := folded[string(e.ref.FoldedMirror)]; m != nil && storage.IsCallToolMirror(m) &&
+				m.ServerName == rec.ServerName && reach.allows(m.ServerName) && viewer.MaySee(m) && reach.ownsRow(m) {
+				mr := project(m)
+				callTool = &mr
+				callToolBodiesRemoved = m.BodiesRemoved
+			}
 		}
 		rows = append(rows, contracts.WorkSessionTimelineRow{
 			Index:           from + i,
@@ -630,6 +712,9 @@ func (s *Server) handleWorkSessionTimeline(w http.ResponseWriter, r *http.Reques
 			BodiesRemoved:   rec.BodiesRemoved,
 			PrecedesSession: e.precedes,
 			Activity:        &record,
+			CallTool:        callTool,
+
+			CallToolBodiesRemoved: callToolBodiesRemoved,
 		})
 	}
 
@@ -645,6 +730,169 @@ func (s *Server) handleWorkSessionTimeline(w http.ResponseWriter, r *http.Reques
 		HasBefore:                from > 0,
 		HasAfter:                 from+len(page) < col.total,
 	})
+}
+
+// maxNestedJSONDepth bounds how deep jsonStringValues looks into JSON text
+// held in a string value (a tool that returns a JSON document as text).
+const maxNestedJSONDepth = 3
+
+// maxScannedJSONStrings bounds the values and keys of one folded response
+// that are checked one by one; a response with more is withheld unchecked.
+const maxScannedJSONStrings = 4096
+
+// callToolResponseHoldsSensitiveData reports whether the masker would change
+// anything in a stored call_tool_* response, or cannot be shown all of it: in
+// the whole text, in one of its JSON values or keys (also those of JSON
+// documents held in them), in all its values joined, or in its text blocks
+// joined as the call row joins them (one newline). A JSON document nested
+// deeper than maxNestedJSONDepth counts as sensitive: it was not looked into.
+// A response cut by the storage limit is read up to the cut.
+func callToolResponseHoldsSensitiveData(masker *security.Detector, text string) bool {
+	if masker == nil {
+		return false
+	}
+	if _, changed := masker.MaskText(text); changed {
+		return true
+	}
+	var scan jsonStrings
+	scan.read(strings.TrimSuffix(text, storage.ActivityResponseTruncationMarker), 0)
+	if scan.tooDeep || scan.tooMany {
+		return true
+	}
+	for _, list := range [][]string{scan.values, scan.keys} {
+		for _, v := range list {
+			if _, changed := masker.MaskText(v); changed {
+				return true
+			}
+		}
+	}
+	for _, joined := range []string{strings.Join(scan.values, "\n"), strings.Join(scan.texts, "\n")} {
+		if _, changed := masker.MaskText(joined); changed {
+			return true
+		}
+	}
+	return false
+}
+
+// jsonStrings collects the decoded string values of a JSON text (whole, or
+// cut short inside a value) and of JSON documents held in them.
+type jsonStrings struct {
+	// values are the string and number values, in document order; keys are
+	// the object keys.
+	values []string
+	keys   []string
+	// texts are the content[i].text values of the outer object, in order:
+	// the text blocks of a CallToolResult.
+	texts []string
+	// tooDeep: a value held a JSON document past maxNestedJSONDepth.
+	tooDeep bool
+	// tooMany: more than maxScannedJSONStrings values and keys; the scan
+	// stopped.
+	tooMany bool
+}
+
+func (js *jsonStrings) full() bool {
+	if len(js.values)+len(js.keys) >= maxScannedJSONStrings {
+		js.tooMany = true
+	}
+	return js.tooMany
+}
+
+func (js *jsonStrings) read(text string, depth int) {
+	// The containers open at the current point, each with the key last read
+	// in it (objects only), so content[i].text of the outer object can be
+	// told from any other "text" key, also in a text cut short.
+	type container struct {
+		object bool
+		key    string
+	}
+	var stack []container
+	i := 0
+	for i < len(text) && !js.full() {
+		switch text[i] {
+		case '{', '[':
+			stack = append(stack, container{object: text[i] == '{'})
+			i++
+			continue
+		case '}', ']':
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+			i++
+			continue
+		case '"':
+		default:
+			// A number (or true/false/null): a value of its own, as written.
+			if c := text[i]; c == '-' || (c >= '0' && c <= '9') {
+				j := i + 1
+				for j < len(text) && strings.IndexByte("0123456789+-.eE", text[j]) >= 0 {
+					j++
+				}
+				js.values = append(js.values, text[i:j])
+				i = j
+				continue
+			}
+			i++
+			continue
+		}
+		start := i
+		j, closed := start+1, false
+		for j < len(text) {
+			if text[j] == '\\' {
+				j += 2
+				continue
+			}
+			j++
+			if text[j-1] == '"' {
+				closed = true
+				break
+			}
+		}
+		if j > len(text) {
+			j = len(text)
+		}
+		i = j
+		v, ok := decodeJSONStringLiteral(text[start:j], closed)
+		if !ok {
+			continue
+		}
+		if rest := strings.TrimLeft(text[j:], " \t\r\n"); strings.HasPrefix(rest, ":") {
+			js.keys = append(js.keys, v)
+			if n := len(stack); n > 0 && stack[n-1].object {
+				stack[n-1].key = v
+			}
+			continue
+		}
+		js.values = append(js.values, v)
+		// content[i].text of the outer object: a text block.
+		if depth == 0 && len(stack) == 3 && stack[0].object && stack[0].key == "content" &&
+			!stack[1].object && stack[2].object && stack[2].key == "text" {
+			js.texts = append(js.texts, v)
+		}
+		if t := strings.TrimSpace(v); t != "" && (t[0] == '{' || t[0] == '[' || t[0] == '"') {
+			if depth >= maxNestedJSONDepth {
+				js.tooDeep = true
+				continue
+			}
+			js.read(v, depth+1)
+		}
+	}
+}
+
+// decodeJSONStringLiteral decodes one literal; an unterminated one (the text
+// was cut inside it) is read up to the cut, before a broken escape if need be.
+func decodeJSONStringLiteral(lit string, closed bool) (string, bool) {
+	var v string
+	if closed {
+		return v, json.Unmarshal([]byte(lit), &v) == nil
+	}
+	if json.Unmarshal([]byte(lit+`"`), &v) == nil {
+		return v, true
+	}
+	if k := strings.LastIndexByte(lit, '\\'); k >= 0 && json.Unmarshal([]byte(lit[:k]+`"`), &v) == nil {
+		return v, true
+	}
+	return "", false
 }
 
 // timelineEntry is one row of the merged timeline: a stored row or event
@@ -667,6 +915,10 @@ type timelineCollector struct {
 	mode      string // "first_failure", "failure", "row", "end"
 	failureNo int
 	rowID     string
+	// altRowID is a second id the row position may name: the call_tool_*
+	// row a first pass resolved to its call's row, in case that row was
+	// removed meanwhile and the mirror is a row of its own now.
+	altRowID string
 
 	total, failures    int
 	failuresAtPosition int
@@ -717,6 +969,9 @@ func (c *timelineCollector) add(e timelineEntry) {
 	keep := func() timelineEntry {
 		if e.kind == "" {
 			e.ref.ActivityKey = append([]byte(nil), e.ref.ActivityKey...)
+			if e.ref.FoldedMirror != nil {
+				e.ref.FoldedMirror = append([]byte(nil), e.ref.FoldedMirror...)
+			}
 		}
 		return e
 	}
@@ -736,7 +991,8 @@ func (c *timelineCollector) add(e timelineEntry) {
 	case "failure":
 		hit = e.failed() && c.failures == c.failureNo
 	case "row":
-		hit = e.kind == "" && activityKeyID(e.ref.ActivityKey) == c.rowID
+		id := activityKeyID(e.ref.ActivityKey)
+		hit = e.kind == "" && (id == c.rowID || (c.altRowID != "" && id == c.altRowID))
 	}
 	if hit {
 		c.position = index

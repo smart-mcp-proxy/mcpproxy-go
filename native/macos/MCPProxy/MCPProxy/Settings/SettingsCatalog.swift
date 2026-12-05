@@ -31,6 +31,7 @@ struct ConfigField: Identifiable {
     // never nudged (F13).
     var step: Double? = nil
     var restart: Bool = false
+    var badge: String? = nil        // short label beside the name, e.g. "Experimental"
     var docs: String? = nil         // doc path on docs.mcpproxy.app
     var valueKind: ConfigValueKind? = nil
     var optional: Bool = false
@@ -87,6 +88,13 @@ enum SettingsCatalog {
             label: "Require API key for MCP clients",
             help: "When on, AI clients connecting to the /mcp endpoint must send the API key above (as an \"Authorization: Bearer <key>\" header). Use \u{201C}Connect a client\u{201D} to configure this automatically. When off, any local client can connect without a key.",
             control: .toggle
+        ),
+        ConfigField(
+            key: "mcp_oauth_enabled",
+            label: "Browser login for MCP clients",
+            help: "Lets an MCP client that supports it sign in through your browser: you approve each request on a consent page in this UI, and the approval can be revoked later. Off by default; turning it on or off needs no restart, and existing logins stay listed either way.",
+            control: .toggle,
+            badge: "Experimental"
         ),
         ConfigField(
             key: "quarantine_enabled",
@@ -260,6 +268,13 @@ enum SettingsCatalog {
             label: "Expose MCP prompts to clients",
             help: "Advertises mcpproxy\u{2019}s built-in guided prompts to connected AI clients: \u{201C}setup-new-mcp-server\u{201D} (add a server) and \u{201C}troubleshoot-mcp-server\u{201D} (diagnose connection issues).",
             control: .toggle
+        ),
+        ConfigField(
+            key: "enable_skills",
+            label: "Skills over MCP",
+            help: "Reads the skills that upstream servers publish and offers the approved ones to AI clients (retrieve_skills, load_skill, read_skill_file). Whether a new or changed skill waits for your review depends on the server\u{2019}s trust mode and the quarantine setting; held skills are listed on the server\u{2019}s Skills tab. Turn it off to stop reading skills and withdraw the skill tools; a server can opt out on its own with expose_skills: false.",
+            control: .toggle,
+            docs: "/features/skills"
         ),
     ]
 

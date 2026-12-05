@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -171,6 +170,15 @@ func (r *Runtime) StartBackgroundInitialization() {
 			r.promptsRefresh.trigger()
 		})
 		r.logger.Info("Upstream prompts-changed callback registered on upstream manager")
+
+		// #1964: record every request an upstream sends to a client.
+		r.upstreamManager.SetClientRequestObserver(r.EmitActivityClientRequest)
+		// Spec 139: an in-place session re-initialize invalidates the resource
+		// inventory listed on the old session.
+		r.upstreamManager.SetSessionReinitializedCallback(r.onUpstreamSessionReinitialized)
+		// Spec 139 FR-025: an upstream resources/list_changed asks for a
+		// debounced rebuild of the aggregated set.
+		r.upstreamManager.SetResourcesChangedCallback(r.onUpstreamResourcesListChanged)
 	}
 
 	// Spec 113-d FR-068: a rolling call-failure-rate flip changes a server's
@@ -906,7 +914,10 @@ func (r *Runtime) verifyQuarantinedServerContracts(ctx context.Context, serverNa
 		return true
 	}
 	if len(tools) == 0 {
-		return false
+		// Spec 137 FR-008: the empty listing is admitted as an observation,
+		// so no title of a tool it no longer lists stays served; retained
+		// contract records are kept (no prune).
+		return r.observeQuarantinedEmptyListing(serverName, client, capture, instanceGen, inv)
 	}
 	published, err := r.captureQuarantinedToolDefinitionsFromCurrentClient(serverName, client, capture, instanceGen, tools, inv)
 	if err != nil {
@@ -920,6 +931,45 @@ func (r *Runtime) verifyQuarantinedServerContracts(ctx context.Context, serverNa
 	r.logger.Info("Verified quarantined server tool contracts against approvals (not indexed)",
 		zap.String("server", serverName), zap.Int("tools", len(tools)))
 	return false
+}
+
+// observeQuarantinedEmptyListing admits an empty tools/list of a quarantined
+// server as an observation (Spec 137 FR-008) under the same currency checks
+// a non-empty capture uses: the current client on its epoch, the captured
+// discovery generation, and the committed instance generation, all checked
+// under the server's approval lock. It drops every title observation and
+// writes no approval record. superseded is true when the listing's client,
+// epoch or generation is no longer current (the caller re-lists); an empty
+// capture older than one already applied is dropped without a re-list.
+func (r *Runtime) observeQuarantinedEmptyListing(serverName string, client *managed.Client, capture supervisor.DiscoveryCapture, instanceGen int64, inv managed.InventoryCapture) (superseded bool) {
+	r.inventoryBeforeApply(serverName, inv)
+	if r.upstreamManager == nil {
+		return false
+	}
+	observed := false
+	current, err := r.upstreamManager.WithCurrentClientOnEpoch(serverName, client, capture.Epoch, func() error {
+		if r.discoveryGeneration(serverName) != capture {
+			return nil
+		}
+		defer r.lockToolApprovals(serverName)()
+		if !r.discoveryCaptureCurrentHeld(serverName, instanceGen) {
+			return nil
+		}
+		switch r.admitInventoryHeld(serverName, inventoryRef{capture: inv, mode: inventoryObservation}) {
+		case inventoryAdmitted:
+			r.captureTitlesHeld(serverName, nil, toolQuarantineGate{})
+			observed = true
+		case inventoryStale:
+			observed = true // a newer capture stands: nothing to re-list
+		}
+		return nil
+	})
+	if err != nil {
+		r.logger.Debug("Quarantined empty listing not observed",
+			zap.String("server", serverName), zap.Error(err))
+		return false
+	}
+	return !current || !observed
 }
 
 // serverHasApprovedBaseline reports whether any of the server's tool-approval
@@ -1015,6 +1065,14 @@ func (r *Runtime) pruneAbsentUndecidedApprovals(serverName string, tools []*conf
 		return !rec.Disabled && rec.Status == storage.ToolApprovalStatusPending
 	}
 	var first error
+	// A record deleted before a later deletion failed is a review item that
+	// went away: the review stream hears of it either way.
+	removedAny := false
+	defer func() {
+		if removedAny && first != nil {
+			r.emitReviewChanged(serverName)
+		}
+	}()
 	for _, rec := range records {
 		if !undecidedAbsent(rec) {
 			continue
@@ -1030,7 +1088,9 @@ func (r *Runtime) pruneAbsentUndecidedApprovals(serverName string, tools []*conf
 			derr = f(serverName, rec.ToolName, "delete-record")
 		}
 		if derr == nil {
-			_, derr = r.storageManager.DeleteToolApprovalIf(serverName, rec.ToolName, undecidedAbsent)
+			var deleted bool
+			deleted, derr = r.storageManager.DeleteToolApprovalIf(serverName, rec.ToolName, undecidedAbsent)
+			removedAny = removedAny || (derr == nil && deleted)
 		}
 		if derr != nil {
 			r.noteFailedTool(serverName, rec.ToolName)
@@ -1085,11 +1145,14 @@ func (r *Runtime) persistToolDefinitionsLocked(serverName string, tools []*confi
 	if r.admitInventoryHeld(serverName, inventoryRef{capture: inv}) != inventoryAdmitted {
 		return false, nil
 	}
+	// Spec 137 FR-008: the title step has not run for this admitted capture.
+	r.toolApprovalServerState(serverName).titleStepRan = false
 	if _, err := r.checkToolApprovalsHeld(serverName, tools); err != nil {
 		// Spec 117 FR-018: an incomplete review capture marks the server
 		// review-dirty, so neither a server approval nor a tool approval can
 		// act on records older than what the upstream now serves.
 		r.markReviewDirtyHeld(serverName, inv.Seq, err)
+		r.dropTitleObservationsIfSkippedHeld(serverName, tools)
 		return false, fmt.Errorf("capture review definitions for %s: %w", serverName, err)
 	}
 	if err := r.pruneAbsentUndecidedApprovals(serverName, tools); err != nil {
@@ -1566,6 +1629,9 @@ func (r *Runtime) markServerZeroToolsDiscoveredWith(serverName string, gens map[
 	case inventoryNotCurrent:
 		return false
 	}
+	// Spec 137 FR-008: the admitted empty observation lists no tool, so no
+	// title stays observed (servable or approvable) for this server.
+	r.captureTitlesHeld(serverName, nil, toolQuarantineGate{})
 	if r.supervisor == nil {
 		return true
 	}
@@ -1729,9 +1795,14 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 	if err := inventoryVerdictErr(r.admitInventoryHeld(serverName, inv)); err != nil {
 		return err
 	}
+	// Spec 137 FR-008: the title step has not run for this admitted capture.
+	r.toolApprovalServerState(serverName).titleStepRan = false
 	// FR-018: from here on a failure leaves the capture incomplete.
 	incomplete := func(err error) error {
 		r.markReviewDirtyHeld(serverName, inv.capture.Seq, err)
+		// Spec 137 FR-008: titles observed before this admitted capture are
+		// not served when its title step never ran.
+		r.dropTitleObservationsIfSkippedHeld(serverName, newTools)
 		return err
 	}
 	// complete publishes the capture (held) and, for a fresh capture, clears
@@ -1855,7 +1926,10 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 		} else if oldTool.Hash != newTool.Hash {
 			// Tool exists but has changed (different hash)
 			modifiedTools = append(modifiedTools, newTool)
-		} else if !reflect.DeepEqual(oldTool.Annotations, newTool.Annotations) {
+		} else if indexAnnotationsDiffer(oldTool.Annotations, newTool.Annotations) {
+			// Spec 137 FR-006(a): titles are never stored in the index (and
+			// are stripped on read), so a title-only change never takes the
+			// index write path.
 			annotationsOnlyTools = append(annotationsOnlyTools, newTool)
 		}
 		// else: tool unchanged, no action needed
@@ -1930,6 +2004,15 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 			removalErr = err
 		}
 	}
+	// removedTitleItem: an approved record with a pending title was removed
+	// with its tool, so the review queue lost a title item (Spec 137 FR-013).
+	removedTitleItem := false
+	noteTitleItem := func(rec *storage.ToolApprovalRecord, removable bool) bool {
+		if removable && recordTitlesPending(rec) {
+			removedTitleItem = true
+		}
+		return removable
+	}
 	for _, toolName := range removedTools {
 		r.logger.Info("Removing tool from index",
 			zap.String("server", serverName),
@@ -1946,7 +2029,7 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 		// a pending, changed or user-disabled record whose stale index
 		// document survived an earlier failed removal keeps the decision.
 		noteRemoval(r.removeAbsentTool(serverName, toolName, !keepRecord, func(rec *storage.ToolApprovalRecord) bool {
-			return absentApprovedRemovable(rec, newToolsMap)
+			return noteTitleItem(rec, absentApprovedRemovable(rec, newToolsMap))
 		}))
 	}
 	for _, toolName := range recordOnlyRemoved {
@@ -1954,8 +2037,13 @@ func (r *Runtime) applyInventoryGuarded(ctx context.Context, serverName string, 
 			zap.String("server", serverName),
 			zap.String("tool", toolName))
 		noteRemoval(r.removeAbsentTool(serverName, toolName, true, func(rec *storage.ToolApprovalRecord) bool {
-			return absentApprovedRemovable(rec, newToolsMap)
+			return noteTitleItem(rec, absentApprovedRemovable(rec, newToolsMap))
 		}))
+	}
+	if removedTitleItem {
+		// Spec 137 FR-013: a removed record took a title review item with
+		// it; published also when another removal of the pass failed.
+		r.emitReviewChanged(serverName)
 	}
 	if removalErr != nil {
 		return incomplete(fmt.Errorf("%w: remove absent tools of %s: %v", errCaptureIncomplete, serverName, removalErr))

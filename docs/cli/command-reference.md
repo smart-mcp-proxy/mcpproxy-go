@@ -27,7 +27,7 @@ These flags are available for all commands:
 
 ## Execution Modes
 
-CLI commands like `tools list`, `call tool`, `code exec`, and `auth login` support two execution modes:
+CLI commands like `tools list`, `code exec`, and `auth login` support two execution modes. `call tool-read`, `call tool-write` and `call tool-destructive` need daemon mode: without a running `mcpproxy serve` they have no connected upstream servers to dispatch to.
 
 ### Daemon Mode (Default)
 
@@ -40,13 +40,42 @@ When `mcpproxy serve` is running, CLI commands automatically connect to it via U
 **Detection**: CLI checks for socket at `~/.mcpproxy/mcpproxy.sock` (Unix) or `\\.\pipe\mcpproxy-<username>` (Windows).
 
 ```bash
-# Start daemon
+# Assumes an enabled, approved (not quarantined) server named github-server
+# in the config. In a script: start the daemon, then wait (60 s by the clock)
+# until `tools preflight` reports the tool ready. Preflight needs the daemon
+# (it never falls back to standalone mode) and checks the connection state
+# the daemon has recorded, approval and policy, not only the persisted index
+# (it sends nothing upstream, so a connection lost a moment ago can still
+# read as ready).
+# A probe still running at the deadline is not cut short (the CLI has its own
+# request timeout), but an answer is ignored once `SECONDS` (whole seconds)
+# has reached the deadline.
 mcpproxy serve &
+deadline=$((SECONDS + 60))
+ready=
+while (( SECONDS < deadline )); do
+  if mcpproxy tools preflight github-server:search_repositories --wait 5s >/dev/null 2>&1; then
+    (( SECONDS < deadline )) && ready=1
+    break
+  fi
+  sleep 1
+done
+if [ -z "$ready" ]; then
+  echo "github-server:search_repositories is not ready; run: mcpproxy tools preflight github-server:search_repositories" >&2
+  exit 1
+fi
 
 # These commands use daemon mode automatically
-mcpproxy tools list --server=github-server    # Fast - uses daemon
-mcpproxy auth login --server=oauth-server     # OAuth tokens shared with daemon
-mcpproxy call tool --tool-name=github:search --json_args='{}'  # Uses daemon's connection pool
+mcpproxy tools list --server=github-server -o json  # Fast - uses daemon; each tool's arguments are in its `schema` field
+mcpproxy call tool-read --tool-name=github-server:search_repositories \
+  --json_args='{"query":"mcpproxy"}'                # Uses daemon's connection pool (name and arguments from the listing above)
+```
+
+OAuth login also goes through the daemon, which keeps the tokens. This
+assumes a separate OAuth-protected server named `oauth-server` in the config:
+
+```bash
+mcpproxy auth login --server=oauth-server
 ```
 
 ### Standalone Mode (Direct Connection)
@@ -175,7 +204,7 @@ Review quarantined servers and new or changed tools through the scan gate. See [
 mcpproxy review list
 mcpproxy review show <server> [--full]
 mcpproxy review fetch <server> [--wait 30s]
-mcpproxy review approve <server> [--all | --tools a,b] [--except a,b] [--force] [--yes]
+mcpproxy review approve <server> [--all | --tools a,b] [--except a,b] [--approve-titles] [--force] [--yes]
 mcpproxy review reject <server> [--tools a,b] [--yes]
 ```
 
@@ -309,7 +338,7 @@ mcpproxy upstream import <path> [flags]
 | Flag | Description | Default |
 |------|-------------|---------|
 | `--server, -s` | Import only a specific server by name | all |
-| `--format` | Force format (claude-desktop, claude-code, cursor, codex, gemini) | auto-detect |
+| `--format` | Force format (claude-desktop, claude-code, cursor, codex, gemini, mcpproxy) | auto-detect |
 | `--dry-run` | Preview import without making changes | `false` |
 | `--no-quarantine` | Don't quarantine imported servers (use with caution) | `false` |
 
@@ -411,34 +440,15 @@ The `TIER` column is computed once by the core, so it agrees with the Web UI, ma
 
 ### activity list `--view`
 
-`mcpproxy activity list --view calls|system|all` selects the same views as the Web UI and macOS Activity page: `calls` is tool calls only, `system` is system events, `all` is everything (the default, so scripts keep working). The CLI has no `sessions` view; use `--session <id>` for one session's history. `--from` and `--to` take RFC 3339 or relative times (`-24h`). See [Activity Commands](/cli/activity-commands).
+`mcpproxy activity list --view calls|system|all` selects the same views as the Web UI and macOS Activity page: `calls` is tool calls only, `system` is system events, `all` is everything (the default, so scripts keep working). Sessions have their own commands: `mcpproxy activity sessions` lists work sessions with their failure facts, and `mcpproxy activity session <id>` prints one session's timeline around its failures (`--session <id>` on `activity list` still filters the list to one session). `--from` and `--to` take RFC 3339 or relative times (`-24h`). See [Activity Commands](/cli/activity-commands).
 
-### call tool
+### call tool (removed)
 
-Execute a tool:
-
-```bash
-mcpproxy call tool --tool-name=<server:tool> [flags]
-```
-
-| Flag | Description | Default |
-|------|-------------|---------|
-| `--tool-name` | Tool name in format `server:tool` or built-in tool name | - |
-| `--json_args, -j` | JSON arguments for the tool | `{}` |
-| `--output, -o` | Output format: pretty, json | `pretty` |
-
-**Examples:**
-```bash
-# Call a built-in tool
-mcpproxy call tool --tool-name=upstream_servers --json_args='{"operation":"list"}'
-
-# Call an upstream server tool
-mcpproxy call tool --tool-name=github:list_repos --json_args='{"owner":"myorg"}'
-```
+The legacy `mcpproxy call tool` command has been removed: an invocation that supplies `--tool-name` fails with a message naming the intent-based variants below (without it, the required-flag check fails first). Use `mcpproxy call tool-read`, `tool-write` or `tool-destructive` for upstream tools, and the management commands (for example `mcpproxy upstream list`) instead of calling built-in tools.
 
 ### Intent-Based Tool Variants
 
-For granular permission control, use intent-based tool variants:
+For granular permission control, use intent-based tool variants. They run through a running `mcpproxy serve` (see [Execution Modes](#execution-modes)):
 
 ```bash
 # Read-only operations (safe, no side effects)
@@ -581,7 +591,7 @@ mcpproxy secrets set <key> [value] [flags]
 
 On macOS, storing from a terminal needs an explicit opt-in: run `MCPPROXY_KEYRING_WRITE=1 mcpproxy secrets set <key>`. Without it the command stops before asking for the value and prints that command; see [macOS: storing a secret from a terminal](../features/keyring-integration.md#macos-storing-a-secret-from-a-terminal). Linux and Windows need no opt-in.
 
-Omit `value` to enter it at the prompt. The current CLI prompt echoes typed characters in the terminal. A literal value argument may be retained in shell history or exposed in process listings; use `--from-stdin` with a trusted secret source when that matters.
+Omit `value` to enter it at the prompt. When stdin is a terminal, typed characters are not echoed. When stdin is not a terminal, the CLI reads the secret from stdin; use `--from-stdin` to make that input mode explicit. A literal value argument may be retained in shell history or exposed in process listings.
 
 | Flag | Description |
 |------|-------------|

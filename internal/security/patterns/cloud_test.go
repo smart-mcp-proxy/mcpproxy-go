@@ -9,11 +9,11 @@ import (
 // Test AWS credential detection patterns
 func TestAWSAccessKeyPattern(t *testing.T) {
 	tests := []struct {
-		name          string
-		input         string
-		wantMatch     bool
-		wantExample   bool
-		description   string
+		name        string
+		input       string
+		wantMatch   bool
+		wantExample bool
+		description string
 	}{
 		// Valid AWS access keys
 		{

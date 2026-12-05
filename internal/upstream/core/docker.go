@@ -34,6 +34,7 @@ func (c *Client) newDockerCmd(ctx context.Context, args ...string) *exec.Cmd {
 	// interactive PATH the user sees in Terminal.
 	shell, shellArgs := c.wrapWithUserShell("docker", args)
 	cmd := exec.CommandContext(ctx, shell, shellArgs...)
+	shellwrap.UseVerbatimCmdLine(cmd)
 	if c.envManager != nil {
 		cmd.Env = c.envManager.BuildSecureEnvironment()
 	}
@@ -198,6 +199,22 @@ func (c *Client) trackCidfileContainer(ctx context.Context, containerID string, 
 			containerOwnerField(owned.Owner),
 			zap.Int("attempt", attempt))
 	}
+}
+
+// containerExitsWithin reports whether the container ends by itself within d. closed is the MCP
+// client's close: while the container id is unknown, or `docker wait` fails, its docker client
+// exiting is the only sign, and the caller must not stop the container before its stdin is closed.
+func (c *Client) containerExitsWithin(containerID string, d time.Duration, closed <-chan struct{}) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	if containerID != "" && c.newDockerCmd(ctx, "wait", containerID).Run() == nil {
+		return true
+	}
+	select {
+	case <-closed:
+	case <-ctx.Done():
+	}
+	return false // the caller still looks for the container
 }
 
 // killDockerContainerWithContext stops (then kills) the tracked container

@@ -15,6 +15,10 @@ talks to the proxy instead of to each upstream server directly. It is available
 from the Web UI wizard, the macOS tray ("Connect Client…"), and the
 `mcpproxy connect` CLI.
 
+:::tip Client hides `retrieve_tools`?
+Claude Code, Copilot CLI, pi, opencode and others defer MCP tools behind their own search. Pin the MCPProxy server as always loaded: [Clients that defer MCP tools](/features/clients-that-defer-tools).
+:::
+
 :::tip Agents not using your servers?
 If Claude Code or Codex reaches for `gh` or `curl` instead of the proxied tools, add the
 snippet from [Agent Instructions](/features/agent-instructions) to its `CLAUDE.md` / `AGENTS.md`.
@@ -132,6 +136,7 @@ touched and its live sessions are notified.
 |----|-----------------|-----|
 | Connect a client to a profile | Connect sheet: choose a profile and Locked or Switchable | `mcpproxy connect cursor --profile work-readonly --lock` |
 | Connect without a credential (only while `require_mcp_auth` is off) | "Keyless" in the advanced options | `mcpproxy connect cursor --keyless` |
+| Connect with a browser sign-in instead of a key (experimental; Claude Code only so far) | Connect sheet: "Sign in with browser", shown only while browser login is on | `mcpproxy connect claude-code --auth oauth`; see [Browser Login](./client-oauth-login.md#connecting-a-client-to-browser-login) |
 | Move a client to another profile, or lock it | The profile chip on the client's row, the lock switch; the macOS tray Clients submenu | `mcpproxy client set-profile cursor work-full`, `client lock`, `client unlock` |
 | Move every client of one profile to another | Bulk move on the Clients page | `mcpproxy client set-profile --from-profile X --to-profile Y` |
 | Add a client that has no config file (a script, a CI job) | "Other client": the credential and a header snippet are shown once | `mcpproxy client add ci-bot --profile work-readonly` |

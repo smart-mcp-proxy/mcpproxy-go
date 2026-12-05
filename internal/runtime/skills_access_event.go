@@ -54,9 +54,9 @@ type SkillAccessActivity struct {
 	Results   int   // retrieve_skills: skills returned
 	Matches   int   // retrieve_skills: matches available to the caller
 
-	SessionID  string
-	RequestID  string
-	DurationMs int64
+	SessionID string
+	RequestID string
+	Duration  ActivityDuration
 	// DetectionText is the text delivered to the agent, for the sensitive-data
 	// scan. It is not stored.
 	DetectionText string
@@ -75,13 +75,13 @@ func (r *Runtime) EmitActivitySkillAccess(a SkillAccessActivity) {
 		"outcome":     a.Outcome,
 		"session_id":  a.SessionID,
 		"request_id":  a.RequestID,
-		"duration_ms": a.DurationMs,
 		"offset":      a.Offset,
 		"bytes":       a.Bytes,
 		"total_bytes": a.TotalSize,
 		"results":     a.Results,
 		"matches":     a.Matches,
 	}
+	a.Duration.putPayload(payload)
 	for k, v := range map[string]string{
 		"skill_id": a.SkillID, "skill": a.SkillName, "file": a.File, "query": a.Query,
 		"hash": a.Hash, "detection_text": a.DetectionText,
@@ -153,6 +153,7 @@ func (s *ActivityService) handleSkillAccess(evt Event) {
 		Status:        status,
 		ErrorMessage:  errMsg,
 		DurationMs:    getInt64Payload(evt.Payload, "duration_ms"),
+		DurationUs:    getDurationUsPayload(evt.Payload),
 		Metadata:      metadata,
 		Timestamp:     evt.Timestamp,
 		SessionID:     sessionID,
@@ -174,7 +175,7 @@ func (s *ActivityService) handleSkillAccess(evt Event) {
 		s.workersWG.Add(1)
 		go func() {
 			defer s.workersWG.Done()
-			s.runAsyncDetection(record.ID, nil, text, record.ServerName)
+			s.runAsyncDetection(record, nil, text)
 		}()
 	}
 }

@@ -166,27 +166,144 @@ func (d *Detector) scanPatterns(content, location string, result *Result) {
 			continue
 		}
 
-		matches := pattern.Match(content)
-		for _, match := range matches {
-			if len(result.Detections) >= MaxDetectionsPerScan {
-				break
-			}
-
-			// Validate if validator exists
-			if !pattern.IsValid(match) {
+		// Result keeps one detection per type and location, so classify every
+		// match first: a real key anywhere wins over a known example or an
+		// identifier-glued match, whichever came first.
+		found, real := false, false
+		for _, m := range pattern.reportMatches(content) {
+			if !pattern.IsValid(m.text) {
 				continue
 			}
-
-			detection := Detection{
-				Type:            pattern.Name,
-				Category:        string(pattern.Category),
-				Severity:        string(pattern.Severity),
-				Location:        location,
-				IsLikelyExample: pattern.IsKnownExample(match),
+			found = true
+			if !m.glued && !pattern.IsKnownExample(m.text) {
+				real = true
+				break
 			}
-			result.AddDetection(detection)
 		}
+		if !found {
+			continue
+		}
+		result.AddDetection(Detection{
+			Type:            pattern.Name,
+			Category:        string(pattern.Category),
+			Severity:        string(pattern.Severity),
+			Location:        location,
+			IsLikelyExample: !real,
+		})
 	}
+}
+
+// reportMatch is one match as the reporting path sees it.
+type reportMatch struct {
+	text  string
+	glued bool // continues an identifier (see gluedToIdentifier)
+}
+
+// reportMatches returns the pattern's matches for Scan. For a pattern with a
+// fixed credential prefix each match also says whether it is glued to an
+// identifier. Every match Match returns is still returned: this only
+// classifies, so Scan's Detected stays fail-closed.
+func (p *Pattern) reportMatches(content string) []reportMatch {
+	if p.delegate == nil || !p.delegate.IdentifierBoundary() {
+		ms := p.Match(content)
+		out := make([]reportMatch, len(ms))
+		for i, m := range ms {
+			out[i] = reportMatch{text: m}
+		}
+		return out
+	}
+	locs := p.delegate.MatchIndex(content)
+	out := make([]reportMatch, len(locs))
+	for i, loc := range locs {
+		out[i] = reportMatch{text: content[loc[0]:loc[1]], glued: p.gluedMatch(content, loc[0], loc[1])}
+	}
+	return out
+}
+
+// maxGluedRetries bounds the re-search inside a glued match; past it the
+// match is reported as real (the fail-closed direction).
+const maxGluedRetries = 8
+
+// gluedLookahead is how far past a glued match's end a key that starts inside
+// it may extend. Regex matches do not overlap, so a key that starts inside a
+// glued match can end after it (a fixed-width AIza… key whose first bytes a
+// glued match consumed); 256 bytes covers every fixed-width built-in pattern.
+const gluedLookahead = 256
+
+// gluedMatch reports whether the match content[start:end] is glued to an
+// identifier. A word that ends in the prefix can swallow a real key right
+// after it ("risk-" + "sk-proj-…" matches from the "sk" of "risk"), so a glued
+// match is searched again from its next byte: if another match starts inside
+// it on a boundary, it is real. Each search covers the rest of the match plus
+// gluedLookahead bytes, at most maxGluedRetries+1 times.
+func (p *Pattern) gluedMatch(content string, start, end int) bool {
+	for range maxGluedRetries + 1 {
+		if !gluedToIdentifier(content, start) {
+			return false
+		}
+		limit := min(len(content), end+gluedLookahead)
+		if start+1 >= limit {
+			return true
+		}
+		sub := p.delegate.MatchIndex(content[start+1 : limit])
+		if len(sub) == 0 || start+1+sub[0][0] >= end {
+			// Nothing starts inside this match; a later match is found by
+			// the outer FindAll and classified on its own.
+			return true
+		}
+		start += 1 + sub[0][0]
+	}
+	return false
+}
+
+// gluedToIdentifier reports whether a match starting at content[start]
+// continues an identifier rather than starting a value: the byte before it is
+// an identifier byte ([A-Za-z0-9_$]), or a '.' of member access (after an
+// identifier byte, ')' or ']'). Scanned content is often JSON-encoded, so a
+// JSON escape right before the match (\n, \t, \uXXXX, …) counts as the
+// character it decodes to. One look back, no scan: bounded by construction.
+// Anything else — start of content, whitespace, quotes, '=', ':', '-', a
+// non-ASCII byte — is a boundary, the fail-closed (reported) direction.
+func gluedToIdentifier(content string, start int) bool {
+	if start <= 0 || start > len(content) {
+		return false
+	}
+	c, width := charBefore(content, start)
+	if isIdentifierByte(c) {
+		return true
+	}
+	if c == '.' && width == 1 && start >= 2 {
+		prev, _ := charBefore(content, start-1)
+		return isIdentifierByte(prev) || prev == ')' || prev == ']'
+	}
+	return false
+}
+
+// charBefore returns the character that ends right before content[i] and how
+// many raw bytes it takes, decoding a JSON escape (\n, \t, \uXXXX, … via
+// escapeEndingAt, plus \b and \f, which that shared helper does not decode;
+// both are control characters, returned as 0). A non-ASCII escape is 0 too.
+func charBefore(content string, i int) (byte, int) {
+	if i <= 0 || i > len(content) {
+		return 0, 0
+	}
+	if b, ok := escapeEndingAt(content, i); ok {
+		if i >= 6 {
+			if _, uok := decodeJSONUnicodeEscape(content, i-6); uok {
+				return b, 6
+			}
+		}
+		return b, 2
+	}
+	if c := content[i-1]; (c == 'b' || c == 'f') && i >= 2 && content[i-2] == '\\' {
+		return 0, 2
+	}
+	return content[i-1], 1
+}
+
+func isIdentifierByte(c byte) bool {
+	return c == '_' || c == '$' ||
+		(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 // scanFilePaths checks for sensitive file path access

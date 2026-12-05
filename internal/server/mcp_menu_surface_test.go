@@ -349,12 +349,20 @@ func assertUpstreamServersDelta(t *testing.T, surface string, preM, curM map[str
 		assert.NotContains(t, requiredParams(curM), spec112Param, "surface %s: forward_headers_json is optional", surface)
 	}
 	assertArgumentErrorModeSchema(t, surface, curM)
+	stripServerRenameDelta(t, surface, preM, curM)
 	// Spec 125 adds the optional boolean expose_skills.
 	if assert.Contains(t, curProps, "expose_skills",
 		"surface %s: upstream_servers must expose the spec 125 expose_skills parameter", surface) {
 		prop, _ := curProps["expose_skills"].(map[string]interface{})
 		assert.Equal(t, "boolean", prop["type"], "surface %s: expose_skills is a boolean", surface)
 		assert.NotContains(t, requiredParams(curM), "expose_skills", "surface %s: expose_skills is optional", surface)
+	}
+	// Spec 139 adds the optional boolean expose_resources.
+	if assert.Contains(t, curProps, "expose_resources",
+		"surface %s: upstream_servers must expose the spec 139 expose_resources parameter", surface) {
+		prop, _ := curProps["expose_resources"].(map[string]interface{})
+		assert.Equal(t, "boolean", prop["type"], "surface %s: expose_resources is a boolean", surface)
+		assert.NotContains(t, requiredParams(curM), "expose_resources", "surface %s: expose_resources is optional", surface)
 	}
 	// Compare the two schemas with only the validated additions removed from the
 	// current side; everything else must be identical apart from the description.
@@ -367,16 +375,30 @@ func assertUpstreamServersDelta(t *testing.T, surface string, preM, curM map[str
 		if props, ok := schema["properties"].(map[string]interface{}); ok {
 			np := make(map[string]interface{}, len(props))
 			for k, v := range props {
-				if k != spec112Param && k != "tool_argument_error_mode" && k != "expose_skills" {
+				if k != spec112Param && k != "tool_argument_error_mode" && k != "expose_skills" && k != "expose_resources" {
 					np[k] = v
 				}
+			}
+			// oauth_json's description moved when update/patch began replacing
+			// the whole OAuth block, as REST PATCH does; its type did not.
+			if prop, ok := np["oauth_json"].(map[string]interface{}); ok {
+				desc, _ := prop["description"].(string)
+				assert.Contains(t, desc, "REPLACES the whole stored OAuth block",
+					"surface %s: oauth_json must tell agents it replaces the block", surface)
+				preProp, _ := schemaProps(preM)["oauth_json"].(map[string]interface{})
+				onlyDesc := make(map[string]interface{}, len(prop))
+				for k, v := range prop {
+					onlyDesc[k] = v
+				}
+				onlyDesc["description"] = preProp["description"]
+				np["oauth_json"] = onlyDesc
 			}
 			trimmed["properties"] = np
 		}
 		curWithout["inputSchema"] = trimmed
 	}
 	assert.Equal(t, schemaWithout(preM, "description"), curWithout,
-		"surface %s: only upstream_servers' description, forward_headers_json, tool_argument_error_mode and expose_skills may move", surface)
+		"surface %s: only upstream_servers' description, oauth_json's description, forward_headers_json, tool_argument_error_mode, expose_skills and expose_resources may move", surface)
 
 	assert.Contains(t, curM["description"], upstreamServersRedactionMarker,
 		"surface %s: upstream_servers must document that update/patch mask secret values in the diff", surface)

@@ -186,15 +186,18 @@ func TestMergeServerConfig_NestedStructDeepMerge(t *testing.T) {
 		t.Errorf("Isolation.WorkingDir not preserved: got %s, want /app", merged.Isolation.WorkingDir)
 	}
 
-	// Verify OAuth is deep merged
+	// OAuth is replaced, not merged: a field the patch leaves out is cleared.
 	if merged.OAuth == nil {
 		t.Fatal("OAuth should not be nil")
 	}
 	if merged.OAuth.ClientID != "new-client" {
 		t.Errorf("OAuth.ClientID not updated: got %s, want new-client", merged.OAuth.ClientID)
 	}
-	if merged.OAuth.ClientSecret != "secret" {
-		t.Errorf("OAuth.ClientSecret not preserved: got %s, want secret", merged.OAuth.ClientSecret)
+	if merged.OAuth.ClientSecret != "" || merged.OAuth.Scopes != nil {
+		t.Errorf("OAuth not replaced: secret %q, scopes %v", merged.OAuth.ClientSecret, merged.OAuth.Scopes)
+	}
+	if merged.OAuth == patch.OAuth {
+		t.Error("OAuth aliases the patch")
 	}
 	if !merged.OAuth.PKCEEnabled {
 		t.Error("OAuth.PKCEEnabled not updated: should be true")
@@ -731,15 +734,15 @@ func TestMergeServerConfig_ComplexNestedMerge(t *testing.T) {
 		t.Errorf("Isolation.ExtraArgs not replaced: got %v", merged.Isolation.ExtraArgs)
 	}
 
-	// Verify nested struct deep merge - OAuth
+	// OAuth is replaced by the patch's block, not merged.
 	if merged.OAuth == nil {
 		t.Fatal("OAuth should not be nil")
 	}
 	if merged.OAuth.ClientID != "new-client" {
 		t.Errorf("OAuth.ClientID not updated")
 	}
-	if merged.OAuth.ClientSecret != "secret" {
-		t.Errorf("OAuth.ClientSecret not preserved")
+	if merged.OAuth.ClientSecret != "" {
+		t.Errorf("OAuth.ClientSecret kept from the base block")
 	}
 	if !merged.OAuth.PKCEEnabled {
 		t.Errorf("OAuth.PKCEEnabled not updated")
@@ -830,37 +833,6 @@ func TestMergeIsolationConfig(t *testing.T) {
 	}
 	if !reflect.DeepEqual(result.ExtraArgs, []string{"--new"}) {
 		t.Errorf("ExtraArgs not replaced: got %v", result.ExtraArgs)
-	}
-}
-
-// Test MergeOAuthConfig function directly
-func TestMergeOAuthConfig(t *testing.T) {
-	base := &OAuthConfig{
-		ClientID:     "old-client",
-		ClientSecret: "secret",
-		Scopes:       []string{"read", "write"},
-		PKCEEnabled:  false,
-	}
-
-	patch := &OAuthConfig{
-		ClientID:    "new-client",
-		PKCEEnabled: true,
-	}
-
-	result := MergeOAuthConfig(base, patch, false)
-
-	if result.ClientID != "new-client" {
-		t.Errorf("ClientID not updated: got %s", result.ClientID)
-	}
-	if result.ClientSecret != "secret" {
-		t.Errorf("ClientSecret not preserved: got %s", result.ClientSecret)
-	}
-	if !result.PKCEEnabled {
-		t.Errorf("PKCEEnabled not updated")
-	}
-	// Scopes should be preserved since patch.Scopes is nil
-	if !reflect.DeepEqual(result.Scopes, []string{"read", "write"}) {
-		t.Errorf("Scopes not preserved: got %v", result.Scopes)
 	}
 }
 

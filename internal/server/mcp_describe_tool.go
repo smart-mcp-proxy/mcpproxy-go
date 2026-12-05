@@ -162,7 +162,7 @@ func (p *MCPProxyServer) resolveDescribeDefinition(
 		// builder fall back to its StateView lookup would silently downgrade a
 		// listed-but-pending destructive tool to call_with "read", because the
 		// StateView does not carry it (D10).
-		return entry.toolMetadata(), toolEntryOpts{annotationsOverride: entry.Annotations}, entry.DisplayName, nil
+		return entry.toolMetadata(), toolEntryOpts{annotationsOverride: entry.Annotations, direct: true}, entry.DisplayName, nil
 	}
 
 	serverName, toolName, ok := splitServerTool(id)
@@ -384,7 +384,7 @@ func (p *MCPProxyServer) handleDescribeToolOnSurface(ctx context.Context, reques
 
 	emitError := func(errMsg string, args map[string]interface{}) {
 		p.emitActivityInternalToolCall(ctx, "describe_tool", "", "", "", sessionID, requestID,
-			"error", errMsg, time.Since(startTime).Milliseconds(), args, nil, nil, "")
+			"error", errMsg, measuredSince(startTime), args, nil, nil, "")
 	}
 
 	ids, err := request.RequireStringSlice("tool_ids")
@@ -449,7 +449,7 @@ func (p *MCPProxyServer) handleDescribeToolOnSurface(ctx context.Context, reques
 
 	activityArgs := injectAuthMetadata(ctx, args)
 	p.emitActivityInternalToolCall(ctx, "describe_tool", "", "", "", sessionID, requestID,
-		"success", "", time.Since(startTime).Milliseconds(), activityArgs, response, nil, "")
+		"success", "", measuredSince(startTime), activityArgs, response, nil, "")
 
 	return mcp.NewToolResultText(string(jsonResult)), nil
 }

@@ -254,7 +254,7 @@ Every surface offers the same four decisions. Only the scan-gated approval can r
 | Surface | Where |
 |---------|-------|
 | Web UI | The **Review queue** (`/review`) and one server's review screen (`/review/<server>`, also the **Review** tab of the server detail page). The Tools page links each new or changed tool to it, and its "Needs review" count opens the queue |
-| macOS app | Sidebar **Review Queue** and its review sheet. The tray item "Review Queue… (N)" and the Needs Attention rows open the sheet |
+| macOS app | Sidebar **Review Queue** and its review sheet. The tray item "Review Queue… (N)" and the Needs Attention rows open the sheet. On an approved server with new or changed tools the sheet opens on **Needs review (N)**, only the tools waiting for Approve/Reject; **All tools (M)** lists every tool with those first. A quarantined server's sheet always lists every tool |
 | CLI | `mcpproxy review list`, `show`, `approve`, `reject` ([Review Commands](/cli/review-commands)) |
 | Tray on Windows and Linux (Go tray) | A server in the "Security Quarantine" submenu opens the Web UI at `/review/<name>` |
 | MCP | `quarantine_security` with `list_quarantined`, `inspect_quarantined`, `inspect_tools`, `approve_tool`, `approve_all_tools`, `block_tool`, `block_all_tools` (admin only). There is no server-level approve over MCP by design: an agent cannot release a quarantined server |
@@ -466,7 +466,7 @@ block approval, and three **soft** checks that raise a human-review item:
 | Check | Tier | Catches |
 |-------|------|---------|
 | `unicode.hidden` | hard | Zero-width / bidi / TAG-block / PUA character smuggling |
-| `shadowing.cross_server` | hard / soft | Hard: impersonation clone (same name + near-duplicate description on another server) or exclusive cross-server reference. Soft (review only, R2-5): a distinctive name another server also exposes with a genuinely different description that does not name its own server (name squat) |
+| `shadowing.cross_server` | hard / soft | Hard: impersonation clone (same name + near-duplicate description on another server) or exclusive cross-server reference written as a tool name (identifier, code-marked, or beside the word "tool"). Soft (review only): the same reference as a plain word of a sentence; and (R2-5) a distinctive name another server also exposes with a genuinely different description that does not name its own server (name squat) |
 | `payload.decoded` | hard | base64/hex blob that decodes to a shell/exfil command |
 | `phrase.injection` | hard | Curated instruction-override / exfiltration directives |
 | `directive.imperative` | soft | Injection directives, secrecy imperatives, instruction overrides |
@@ -870,6 +870,67 @@ not from this field, and is unchanged.
 Every changed tool contract is held in `manual` mode; in `scan` mode (the default) a change is held when the offline scan flags it, cannot cover it, or the [structural gate](#structural-gate) returns a signal (a hint change, a widened input schema, an output-schema change). To keep review cheap, the Web review screen and `mcpproxy review show <server>` show what differs from the approved definition: the description, parameters added, removed, retyped or newly required, output schema changes, and flips of the four safety hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). **Approve update (N changed tools)** on the Web review screen approves exactly those tools in one click. The approval is bound to the definitions and the server incarnation on screen, so if a tool changes again, or the server is removed and re-added, between viewing and clicking, the request is refused with 409 and nothing is approved; reload and review again.
 
 A server you trust to update freely can opt out of the hold with `auto_approve_tool_changes: true` on its entry (or `trust_mode: auto`). The hold messages in the Web UI, the CLI and the refusal an MCP client receives name this option.
+
+### Tool titles are reviewed {#tool-titles}
+
+A tool has two titles an agent can read: the top-level `title` and
+`annotations.title`. A title is text a model reads, like a description, so it
+is reviewed. It is not part of the tool's contract, so **a title never holds
+the tool**: an unreviewed or changed title is **withheld** from every agent
+surface (the direct surface, `/mcp/s/<server>`, `retrieve_tools`,
+`describe_tool`, code execution, the agent-token REST views) while the tool
+stays callable under its approved description and schema.
+
+| Setting | What happens to a new or changed title |
+|---|---|
+| `quarantine_enabled: false` | Adopted at once, whatever the tool's status. |
+| `trust_mode: auto` | Adopted at once. |
+| `trust_mode: scan` (default) | Scanned on its own (a title-only scan, separate from the scan of the description and schemas). Adopted when the scan is clean and complete; otherwise withheld, with the findings shown to administrators. |
+| `trust_mode: manual` | Withheld until you approve it. |
+
+A title of a tool that is pending or changed waits for its contract. Approving
+the contract without the title intent (below) approves the contract only; the
+title is then decided by the table above, so under `scan` a clean title is
+adopted right away and under `manual` it stays withheld.
+
+**Approving a title.** Only a review-bound approval that names the tool's
+title approves it: `POST /api/v1/servers/{id}/tools/approve` with
+`expected_hashes` and `approve_titles`, or `mcpproxy review approve <server>
+--approve-titles`, which prints every title it will approve (approved and
+pending value, scan findings) before the confirmation, also under `--yes`.
+Approvals without it (`mcpproxy tools approve`, the MCP `quarantine_security`
+tool, the macOS app, `--yes` alone, a bound request without `approve_titles`)
+approve contracts only. The review fingerprint (`current_hash`, now `rv3-…`)
+covers the live titles, so a title that changes after you opened the review
+makes the approval fail as out of date. An `rv2-` fingerprint from a review
+opened before the upgrade is refused the same way; reload the review.
+
+**Invalid titles.** A title longer than 256 characters, or containing a
+control character, a line break or a bidirectional override, is never shown
+to agents and cannot be approved. Administrators see its reason and an escaped
+preview.
+
+**Who sees what.** Pending and invalid title text is shown to administrators
+only: the review screen and `GET /api/v1/servers/{id}/review` (pending,
+approved and evidence fields), the tool listings (`pending_title`,
+`approved_title`, `pending_annotations_title`, `approved_annotations_title`),
+and the administrator-only activity rows `tool_title_approved` and
+`tool_title_withheld`. Agent tokens and every MCP caller of
+`quarantine_security` get the emitted titles and a `title_pending` flag, never
+the pending text, and no `current_hash` (it is a digest over the hidden title).
+Scanner input carries no titles.
+
+**After a restart** no title is served until the first discovery of the tool
+in the new process. **After a failed title write** the tool's titles are
+withheld until a later discovery records them; the tool stays callable.
+
+**Upgrading.** No title is grandfathered and no tool changes status: every
+title, including an `annotations.title` agents saw before the upgrade, goes
+through the table above on the first discovery. Under `scan` clean titles are
+adopted on that discovery. Under `manual` they are withheld until you run
+`mcpproxy review approve <server> --approve-titles`. An older mcpproxy that
+rewrites an approval record drops its title fields; the next discovery decides
+the titles again.
 
 ### Structural changes are held {#structural-gate}
 

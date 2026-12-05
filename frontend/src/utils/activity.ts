@@ -4,6 +4,7 @@
  */
 
 import { formatDateTime } from './datetime'
+import type { UiIconName } from './uiIcons'
 import {
   ActivityViewAll,
   ActivityViewCalls,
@@ -39,10 +40,14 @@ export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   'security_scan': 'Security Scan', // Spec 077
   'credential_broker': 'Credential Broker', // Spec 074, server edition only
   'prompt_get': 'Prompt Fetch',
+  'resource_read': 'Resource Read', // Spec 139: an aggregated upstream resources/read
   'profile_change': 'Profile Change', // Spec 108: client binding / credential change
   'upstream_event': 'Upstream Event', // Spec 124: connection lost/restored, process exited, OAuth refresh failed, login required
   'skill_quarantine_change': 'Skill Approval Change', // Spec 125: a skill's approval state (administrator-only)
-  'skill_access': 'Skill Access' // Spec 125: an agent searched, loaded or read a skill
+  'skill_access': 'Skill Access', // Spec 125: an agent searched, loaded or read a skill
+  'client_request': 'Client Request', // #1964: an upstream asked the client for elicitation, sampling or roots
+  'tool_title_approved': 'Tool Title Approved', // Spec 137: a tool title was approved (administrator-only)
+  'tool_title_withheld': 'Tool Title Withheld' // Spec 137: a tool title is withheld until reviewed (administrator-only)
 }
 
 const typeLabels = ACTIVITY_TYPE_LABELS
@@ -84,24 +89,28 @@ export function activityViewTypes(view: string): string[] | undefined {
 
 // Activity type icons. Same keys as ACTIVITY_TYPE_LABELS; each distinct, so a
 // glyph identifies the type on its own.
-const typeIcons: Record<string, string> = {
-  'tool_call': '🔧',
-  'system_start': '🚀',
-  'system_stop': '🛑',
-  'internal_tool_call': '⚙️',
-  'config_change': '⚡',
-  'policy_decision': '🛡️',
-  'quarantine_change': '⚠️',
-  'server_change': '🔄',
-  'preflight': '🛫',
-  'tool_quarantine_change': '🧪',
-  'security_scan': '🔎',
-  'credential_broker': '🔑',
-  'prompt_get': '💬',
-  'profile_change': '🪪',
-  'upstream_event': '🔌',
-  'skill_quarantine_change': '📚',
-  'skill_access': '📖'
+const typeIcons: Record<string, UiIconName> = {
+  'tool_call': 'wrench',
+  'system_start': 'play',
+  'system_stop': 'stop',
+  'internal_tool_call': 'cog',
+  'config_change': 'bolt',
+  'policy_decision': 'shield',
+  'quarantine_change': 'alert',
+  'server_change': 'refresh',
+  'preflight': 'send',
+  'tool_quarantine_change': 'flask',
+  'security_scan': 'search',
+  'credential_broker': 'key',
+  'prompt_get': 'chat',
+  'resource_read': 'package',
+  'profile_change': 'idCard',
+  'upstream_event': 'plug',
+  'skill_quarantine_change': 'book',
+  'skill_access': 'bookOpen',
+  'client_request': 'hand',
+  'tool_title_approved': 'eye',
+  'tool_title_withheld': 'eyeOff'
 }
 
 // Status labels
@@ -123,10 +132,10 @@ const statusClasses: Record<string, string> = {
 }
 
 // Intent operation type icons
-const intentIcons: Record<string, string> = {
-  'read': '📖',
-  'write': '✏️',
-  'destructive': '⚠️'
+const intentIcons: Record<string, UiIconName> = {
+  'read': 'eye',
+  'write': 'pencil',
+  'destructive': 'alert'
 }
 
 // Intent badge classes
@@ -159,9 +168,12 @@ export const formatType = (type: string): string => {
 /**
  * Get icon for activity type
  */
-export const getTypeIcon = (type: string): string => {
-  return typeIcons[type] || '📋'
+export const getTypeIcon = (type: string): UiIconName => {
+  return typeIcons[type] || 'clipboard'
 }
+
+/** Icon name for an activity type (alias kept for the icon-map contract). */
+export const getActivityTypeIcon = getTypeIcon
 
 /**
  * Format status for display
@@ -257,8 +269,8 @@ export const statusPresentation = (status: string): StatusPresentation => {
 /**
  * Get icon for intent operation type
  */
-export const getIntentIcon = (operationType: string): string => {
-  return intentIcons[operationType] || '❓'
+export const getIntentIcon = (operationType: string): UiIconName => {
+  return intentIcons[operationType] || 'question'
 }
 
 /**
@@ -268,7 +280,7 @@ export const getIntentIcon = (operationType: string): string => {
  * badges is unreadable without one (F26, #1046).
  */
 export interface ActivityLegendEntry {
-  icon: string
+  icon: UiIconName
   term: string
   description: string
 }
@@ -280,10 +292,10 @@ export const INTENT_LEGEND: ActivityLegendEntry[] = [
 ]
 
 export const SENSITIVE_LEGEND: ActivityLegendEntry[] = [
-  { icon: '☢️', term: 'critical', description: 'cloud credentials, private keys' },
-  { icon: '⚠️', term: 'high', description: 'API tokens, connection strings' },
-  { icon: '⚡', term: 'medium', description: 'card numbers, sensitive paths' },
-  { icon: 'ℹ️', term: 'low', description: 'high-entropy strings worth a look' },
+  { icon: 'alertOctagon', term: 'critical', description: 'cloud credentials, private keys' },
+  { icon: 'alert', term: 'high', description: 'API tokens, connection strings' },
+  { icon: 'bolt', term: 'medium', description: 'card numbers, sensitive paths' },
+  { icon: 'info', term: 'low', description: 'high-entropy strings worth a look' },
 ]
 
 /**
@@ -316,7 +328,7 @@ export interface IntentPresentation {
   /** False when the record declared no operation type — render a muted dash. */
   present: boolean
   /** Operation glyph: book / pencil / warning. Empty when absent. */
-  icon: string
+  icon: UiIconName | ''
   /**
    * Operation type, e.g. "read". PAINTED beside the glyph, not only announced:
    * 📖 / ✏️ / ⚠️ with no key and no word left the column decodable only by
@@ -727,6 +739,7 @@ export interface ActivityRunFields {
   status?: string
   timestamp?: string
   duration_ms?: number
+  duration_us?: number
   parent_id?: string
   has_sensitive_data?: boolean
   max_severity?: string
@@ -925,8 +938,8 @@ export const runDurationRange = (rows: ActivityRunFields[]): DurationRange | nul
   let min: number | null = null
   let max: number | null = null
   for (const row of rows) {
-    const ms = row.duration_ms
-    if (ms === undefined || ms === null || !Number.isFinite(ms)) continue
+    const ms = activityDurationMs(row)
+    if (ms === undefined) continue
     if (min === null || ms < min) min = ms
     if (max === null || ms > max) max = ms
   }
@@ -942,8 +955,10 @@ export const runDurationRange = (rows: ActivityRunFields[]): DurationRange | nul
 export const formatRunDuration = (rows: ActivityRunFields[]): string => {
   const range = runDurationRange(rows)
   if (!range) return ''
-  if (range.min === range.max) return formatDuration(range.min)
-  return `${formatDuration(range.min)}–${formatDuration(range.max)}`
+  const min = formatDuration(range.min)
+  const max = formatDuration(range.max)
+  // Compare what is printed: two fast calls of 0.2 and 0.4 ms both read "<1ms".
+  return min === max ? min : `${min}–${max}`
 }
 
 /**
@@ -1024,7 +1039,7 @@ export const activeFilterChips = (state: ActivityFilterState): ActiveFilterChip[
     chips.push({
       kind: 'type',
       key: `type:${type}`,
-      label: `${getTypeIcon(type)} ${formatType(type)}`,
+      label: formatType(type),
       value: type,
     })
   }
@@ -1058,7 +1073,7 @@ export const activeFilterChips = (state: ActivityFilterState): ActiveFilterChip[
     chips.push({
       kind: 'auth',
       key: 'auth',
-      label: `Auth: ${state.authType === 'admin' ? '🔑 Admin' : '🤖 Agent'}`,
+      label: `Auth: ${state.authType === 'admin' ? 'Admin' : 'Agent'}`,
     })
   }
   if (state.agentName) {
@@ -1068,7 +1083,7 @@ export const activeFilterChips = (state: ActivityFilterState): ActiveFilterChip[
     chips.push({
       kind: 'sensitive',
       key: 'sensitive',
-      label: `Sensitive: ${state.sensitiveData === 'true' ? '⚠️ Detected' : 'Clean'}`,
+      label: `Sensitive: ${state.sensitiveData === 'true' ? 'Detected' : 'Clean'}`,
     })
   }
   // Severity only narrows the list while the sensitive-data filter is
@@ -1234,11 +1249,36 @@ export const formatRelativeTime = (timestamp: string): string => {
 }
 
 /**
- * Format duration in milliseconds for display
+ * Format duration in milliseconds for display. A measured call that took
+ * under a millisecond reads "<1ms" (it is not "0ms", and not "nothing").
+ * The one duration formatter of the Web UI: the Activity table, the row
+ * detail, runs and the session timeline all render through it.
  */
 export const formatDuration = (ms: number): string => {
+  if (ms < 1) return '<1ms'
   if (ms < 1000) return `${Math.round(ms)}ms`
   return `${(ms / 1000).toFixed(2)}s`
+}
+
+/** The duration fields of an activity row. */
+export interface ActivityDurationFields {
+  /** Whole milliseconds; absent when 0 or not measured. */
+  duration_ms?: number
+  /** Microseconds; present only when the call was measured (0 allowed). */
+  duration_us?: number
+}
+
+/**
+ * How long a row's call ran, in milliseconds, or undefined when it was never
+ * measured: a call refused before dispatch, a row that is not a call, or a
+ * sub-millisecond call stored before duration_us existed. duration_ms wins
+ * when present, so a 4 ms call reads "4ms" exactly as the CLI and REST say;
+ * duration_us fills in only the calls under a millisecond (fractional ms).
+ */
+export const activityDurationMs = (row: ActivityDurationFields): number | undefined => {
+  if (typeof row.duration_ms === 'number' && Number.isFinite(row.duration_ms)) return row.duration_ms
+  if (typeof row.duration_us === 'number' && Number.isFinite(row.duration_us)) return row.duration_us / 1000
+  return undefined
 }
 
 /**

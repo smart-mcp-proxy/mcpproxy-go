@@ -106,7 +106,7 @@ A running MCPProxy core watches `mcp_config.json` and hot-reloads external edits
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `tools_limit` | integer | `15` | Maximum number of tools to return per request (1-1000) |
-| `tool_response_limit` | integer | `20000` | Maximum characters in tool responses (0 = unlimited). Applies to built-in tools too: an oversize `retrieve_tools` result is truncated and the full payload is retrievable via `read_cache` (except on the code-execution surface, which does not expose `read_cache`) |
+| `tool_response_limit` | integer | `20000` | Maximum characters in tool responses (0 = unlimited). Applies to built-in tools too: an oversize `retrieve_tools` result is truncated and the full payload is retrievable via `read_cache` (except on the code-execution surface, which does not expose `read_cache`). When no record list can rebuild a JSON response — its arrays are not record lists, or one record is too large for a page — `read_cache` returns the full text as consecutive chunks instead (`record_path` `"(text)"`), which the caller joins in order to rebuild the response. Also bounds a tool's `structuredContent`: when its JSON is longer than the limit it is withheld and delivered as a text block instead (sanitised, then truncated with a `read_cache` handle like any other block), or left out when a text block already carries the same JSON. Results within the limit are forwarded unchanged. On the direct surface a tool listed with an `outputSchema` keeps its `structuredContent`, because MCP clients require it; other direct tools get the text block cut plainly, since that surface has no `read_cache`. A profile can replace this limit for its own callers with `profiles[].tool_response_limit` |
 | `call_tool_timeout` | string | `"2m"` | Timeout for tool calls (e.g., `"30s"`, `"2m"`, `"5m"`). **Note**: When using agents like Codex or Claude as MCP servers, you may need to increase this timeout significantly, even up to 10 minutes (`"10m"`), as these agents may require longer processing times for complex operations |
 | `init_timeout` | duration | `"30s"` | Deadline for an upstream's MCP `initialize` handshake (e.g. `"30s"`, `"120s"`, `"3m"`). Raise this for servers that do legitimate first-run warmup — building a cache/index or prefetching — before they answer `initialize`, so they are not killed mid-startup. Global default; can be overridden per server (see [Server Fields](#server-fields)). Range: `1s`–`30m`; `"0s"`/unset uses the 30s default. |
 
@@ -396,6 +396,7 @@ the error names the field.
   "debug_search": false,
   "enable_prompts": true,
   "aggregate_upstream_prompts": false,
+  "aggregate_upstream_resources": false,
   "check_server_repo": true
 }
 ```
@@ -405,7 +406,9 @@ the error names the field.
 | `debug_search` | boolean | `false` | Enable debug logging for search operations |
 | `enable_prompts` | boolean | `true` | Enable mcpproxy's built-in prompts (setup / troubleshoot workflows) and advertise the MCP `prompts` capability. Governs only the built-ins; upstream aggregation is controlled separately by `aggregate_upstream_prompts`. |
 | `aggregate_upstream_prompts` | boolean | `false` | **Opt-in.** When `true`, aggregate every connected upstream server's MCP prompts into mcpproxy's own `prompts/list` (exposed as `<server>__<prompt>`). Off by default so users are safe until they deliberately enable it. Requires `enable_prompts: true` (the default) to have any effect. Hot-reloadable. The per-server [`expose_prompts`](#per-server-settings) override further filters which servers contribute once this is on. |
-| `enable_skills` | boolean | `false` | **Opt-in.** When `true`, mcpproxy reads the skills that upstream servers expose through the MCP skills extension. In this release they are visible to administrators only and are not offered to agents. Hot-reloadable. The per-server `expose_skills` override further filters which servers contribute once this is on. See [Skills over MCP](features/skills.md). |
+| `aggregate_upstream_resources` | boolean | `false` | **Opt-in.** When `true`, list every eligible upstream server's MCP resources and resource templates on mcpproxy's `/mcp` endpoint under `mcpproxy://upstream/<server>/<uri>` addresses and read them for the client, with quarantine, agent-token and profile reach, output policy, an 8 MiB response limit and a `resource_read` activity row. Hot-reloadable. See [Upstream Resources](features/upstream-resources.md). |
+| `enable_skills` | boolean | `true` (when omitted) | mcpproxy reads the skills that upstream servers expose through the MCP skills extension, holds them for approval by the server's trust mode, and offers the approved ones to agents (`retrieve_skills`, `load_skill`, `read_skill_file`). On when the key is omitted; `false` turns it off (also the **Skills over MCP** switch in Settings → General). On the first start of this version an existing install's `"enable_skills": false` (written by v0.74/v0.75 on every save) is turned on once; a marker in `config.db` records this, so a `false` set afterwards stays (see [Skills over MCP](features/skills.md)). Hot-reloadable. The per-server `expose_skills` override further filters which servers contribute once this is on. See [Skills over MCP](features/skills.md). |
+| `enable_client_features` | boolean | `true` | Kill switch for the per-server `client_features`. `false` offers the calling MCP client's elicitation, sampling and roots to no server. Takes effect after a restart. See [Upstream requests to the client](features/client-requests.md). |
 | `check_server_repo` | boolean | `true` | Enable repository detection for MCP servers (shows install commands) |
 
 ---
@@ -457,8 +460,10 @@ the error names the field.
 | `enabled` | boolean | No | Enable/disable server (default: `true`) |
 | `quarantined` | boolean | No | Security quarantine status. The default depends on how the server arrives. A server added through the UI, CLI, REST API or an AI agent follows its [trust mode](features/security-quarantine.md#trust-modes-auto--scan--manual) at add time (quarantined under the default tier until you approve it; an explicit `trust_mode: scan` releases it automatically on a clean scan). A server you add by editing this file, with no `quarantined` key and no prior `config.db` record, is **held for review** on first load when quarantine is enabled and its trust mode is not `auto` (no `trust_mode` means `scan`, unless a legacy `auto_approve_tool_changes` resolves it — `true` to `auto`, `false` to `manual` — or `skip_quarantine: true` resolves it to `auto`). An explicit `"quarantined": false` admits it, and an explicit `true` holds it. A server that is already recorded in `config.db` keeps its recorded state. See [Servers added by hand-editing `mcp_config.json`](features/security-quarantine.md#servers-added-by-hand-editing-mcp_configjson) for the full admission rules. |
 | `reconnect_on_use` | boolean | No | When `true`, tool calls to a disconnected server trigger an immediate reconnect attempt (15s timeout) before failing (default: `false`) |
+| `expose_resources` | boolean | No | Per-server override for whether this server's MCP resources and resource templates are aggregated. Only takes effect when `aggregate_upstream_resources` is on. Omit to include them whenever the server announces the resources capability; `false` opts this server out. |
 | `expose_prompts` | boolean | No | Per-server override for whether this server's MCP prompts are aggregated into mcpproxy's `prompts/list`. Only takes effect when the global `aggregate_upstream_prompts` master switch is on. Omit to expose prompts whenever the server advertises `Capabilities.Prompts`; `false` opts this server out even if it does. |
 | `expose_skills` | boolean | No | Per-server override for whether mcpproxy reads this server's skills (MCP skills extension). Only takes effect when the global `enable_skills` switch is on. Omit to read skills whenever the server supports them; `false` opts this server out. See [Skills over MCP](features/skills.md). |
+| `client_features` | array | No | **Opt-in.** What this server may use of the calling MCP client: any of `"elicitation"`, `"sampling"`, `"roots"`. Omit or `[]` for none. A change reconnects the server. See [Upstream requests to the client](features/client-requests.md). |
 | `toon_output` | string | No | Per-server override for the global [`toon_output`](#toon-output-adaptive-result-encoding): `off`, `adaptive`, or `always`. Non-empty value wins over the global for this server's tools; omit to inherit. See [TOON Output](features/toon-output.md). |
 | `tool_argument_error_mode` | string | No | Argument-error policy for this upstream: omitted, empty, or `detailed` retains diagnostic messages; `redacted` replaces eligible argument-error messages with `Invalid tool arguments.`. See [Tool Argument Errors](#tool-argument-errors). |
 | `forward_headers` | array | No | Names of inbound MCP client HTTP headers to forward to this server on `tools/call`. Exact names only. See [Client Header Forwarding](#client-header-forwarding). Ignored for `stdio` and `sse`. `[]` clears it. |
@@ -638,6 +643,7 @@ explicitly to one of `http`, `sse`, or `streamable-http`.
 | `authorization_endpoint` | string | No | Overrides the authorization endpoint the authorization server advertises (see [Overriding OAuth discovery](#overriding-oauth-discovery)) |
 | `token_endpoint` | string | No | Overrides the token endpoint |
 | `refresh_replay_enabled` | boolean | No | Disabled by default. Allows one bounded transport retry only for an explicit `token_endpoint` that supports idempotent refresh replay |
+| `skip_issuer_validation` | boolean | No | Disabled by default. Accepts a sign-in response whose RFC 9207 `iss` is wrong, or missing although the metadata advertises it, with a warning, for a provider known to misreport it. Such sign-ins are not mix-up protected; toggling it does not sign the server out. See [OAuth Authentication](features/oauth-authentication.md#which-authorization-server-answered-rfc-9207-iss) |
 | `registration_endpoint` | string | No | Overrides the Dynamic Client Registration endpoint |
 | `auth_server_metadata_url` | string | No | Authorization server metadata URL to use instead of discovering one |
 
@@ -737,6 +743,44 @@ the stored grant. Changing the endpoint itself follows the existing OAuth
 reconfiguration lifecycle and can require sign-in.
 This option does not recover a grant already lost, change token lifetimes or
 scopes, or guarantee recovery after provider restarts or longer outages.
+
+#### Reading refresh attempts in the logs
+
+Every refresh leaves INFO lines in the main log and in that server's own log
+file, so a rejection seen by the provider can be matched to one client attempt:
+
+- `OAuth refresh flight started`: `trigger` (`proactive` for the schedule,
+  `reactive` when a request needed a token), `flight` (a number that grows with
+  each flight that may send a request, unique while the process runs) and
+  `prior_transient_failures`. It is written before any request is sent.
+- `OAuth token request finished`: one line per request to the token endpoint,
+  with `grant_type` (`refresh_token`, `authorization_code`, ... or `other`),
+  the `flight` and `trigger` that sent it (`0` and `none` for a request outside
+  a refresh, such as a sign-in), `http_status`, `outcome` (`http_response` when
+  an answer arrived, `retired` when the server instance was replaced under it,
+  else the failure class such as `network`) and `duration`. When the token
+  endpoint redirects to itself, each hop gets its own line (the `3xx`, then the
+  final answer) under the same `flight`. For a client registered on the fly
+  (dynamic client registration), a followed redirect shares one line, and a
+  redirect that cannot be followed shows as a `network` failure.
+- `OAuth token save finished`: written when a token response that was read is
+  stored or dropped, with `result` (`saved`; `superseded` when the stored
+  refresh token or client ID no longer matches the one the refresh flight
+  started with, or the record is gone, for example after a sign-in, another
+  flight, a sign-out or connection recovery; `instance_replaced` when the server was removed or reconfigured
+  meanwhile; `cancelled` when the request's context ended before the answer
+  could be stored, such as the refresh flight's deadline; `failed` when
+  reading or writing the stored record failed), the `flight` and `trigger`
+  (`0` and `none` for a sign-in) and `refresh_token_changed` (on `saved`: the
+  saved refresh token is non-empty and differs from the one stored before,
+  which may have been empty, as on a first sign-in).
+  After a server instance is retired its lines may reach only the main log.
+- `OAuth refresh flight finished`: the same `flight` with its `outcome` class.
+
+With `refresh_replay_enabled` a flight can send two token requests; both carry
+the flight's number, and so do its `OAuth refresh attempt finished` and
+`OAuth quick retry skipped` lines. None of these lines contain URLs, tokens,
+codes or error text.
 
 #### Discovery caching
 
@@ -901,9 +945,10 @@ A profile is a named view over your upstream servers with a tool policy. The ful
 | `profiles[].code_execution` | boolean | off under a `read` or `write` cap, otherwise inherits `enable_code_execution` | `false` removes the `code_execution` tool for the profile; the global flag always wins |
 | `profiles[].management_tools` | boolean | inherit | `true` shows `upstream_servers` and `quarantine_security` (still limited by the caller's own permissions); `false` hides them |
 | `profiles[].switchable_to` | string[] | unset (none) | Profiles a client bound to this profile, or a confined anonymous caller, may switch to with `set_profile` |
+| `profiles[].tool_response_limit` | integer | inherit | Response limit in characters for calls served under this profile, replacing the global `tool_response_limit`. `0` means no limit: text blocks and `structuredContent` arrive whole. Use it for a script that parses whole results; see [Response limit per profile](/features/profiles#response-limit-per-profile) |
 | `anonymous_profile` | string | empty (unconfined) | Confines every caller that presents no credential, or an unrecognised token while `require_mcp_auth` is off, to this profile. A missing profile denies everything and logs a warning |
 
-A profile that sets only `name` and `servers` behaves exactly as before: no cap, unannotated tools count as read, no rules. Invalid input (an unknown tier or `unannotated` value, a malformed pattern, `switchable_to` naming the profile itself) is refused with the same message on every surface. Both `profiles` and `anonymous_profile` are **live**: an edit takes effect without a restart, and `PATCH /api/v1/config` reports them in `changed_fields`.
+A profile that sets only `name` and `servers` behaves exactly as before: no cap, unannotated tools count as read, no rules. Invalid input (an unknown tier or `unannotated` value, a malformed pattern, `switchable_to` naming the profile itself, a negative `tool_response_limit`) is refused with the same message on every surface. Both `profiles` and `anonymous_profile` are **live**: an edit takes effect without a restart, and `PATCH /api/v1/config` reports them in `changed_fields`.
 
 With `require_mcp_auth` off, a change that would let a client bound to a profile escape it by omitting its credential is refused with `409 binding_bypassable_without_auth` (see [Profiles, the binding guard](features/profiles.md#the-binding-guard)). **Before downgrading to a pre-profiles-v3 binary, turn `require_mcp_auth` on**; the older binary does not know client credentials or `anonymous_profile`.
 

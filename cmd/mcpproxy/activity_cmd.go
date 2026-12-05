@@ -599,6 +599,34 @@ func formatActivityDuration(ms int64) string {
 	return fmt.Sprintf("%.1fs", float64(ms)/1000)
 }
 
+// formatMeasuredDuration renders a row's run time. A measured call that took
+// under a millisecond (durationUs set, durationMs 0) is "<1ms"; everything
+// else is formatActivityDuration(durationMs) as before.
+func formatMeasuredDuration(durationMs int64, durationUs *int64) string {
+	if durationUs != nil && durationMs == 0 && *durationUs < 1000 {
+		return "<1ms"
+	}
+	return formatActivityDuration(durationMs)
+}
+
+// activityDurationCell is formatMeasuredDuration for an activity decoded as a
+// map (activity list/show, and activity watch events, which carry the same
+// duration_ms and duration_us keys). A row with no measurement (neither key,
+// or a 0 duration_ms without duration_us) is "-", as in `activity session`:
+// "0ms" would read as a measured call.
+func activityDurationCell(act map[string]interface{}) string {
+	ms := int64(getIntField(act, "duration_ms"))
+	var us *int64
+	if v, ok := act["duration_us"].(float64); ok {
+		n := int64(v)
+		us = &n
+	}
+	if us == nil && ms <= 0 {
+		return "-"
+	}
+	return formatMeasuredDuration(ms, us)
+}
+
 // formatSourceIndicator returns an icon/abbreviation for the activity source
 func formatSourceIndicator(source string) string {
 	switch source {
@@ -1269,6 +1297,9 @@ func init() {
 	activityCmd.AddCommand(activityShowCmd)
 	activityCmd.AddCommand(activitySummaryCmd)
 	activityCmd.AddCommand(activityExportCmd)
+	// Spec 124 PR-2: work sessions and the failure timeline.
+	activityCmd.AddCommand(newActivitySessionsCmd())
+	activityCmd.AddCommand(newActivitySessionCmd())
 
 	// List command flags
 	activityListCmd.Flags().StringVarP(&activityType, "type", "t", "", "Filter by type (comma-separated for multiple): tool_call, system_start, system_stop, internal_tool_call, config_change, policy_decision, quarantine_change, server_change, preflight, profile_change, upstream_event")
@@ -1549,7 +1580,6 @@ func activityListRows(activities []map[string]interface{}) (headers []string, ro
 		server := getStringField(act, "server_name")
 		tool := getStringField(act, "tool_name")
 		status := getStringField(act, "status")
-		durationMs := getIntField(act, "duration_ms")
 		timestamp := getStringField(act, "timestamp")
 
 		// Spec 098: a preflight is set-scoped — server_name/tool_name are empty
@@ -1594,7 +1624,7 @@ func activityListRows(activities []map[string]interface{}) (headers []string, ro
 			intentStr,
 			sensitiveStr, // Spec 026: Show sensitive data indicator
 			status,
-			formatActivityDuration(int64(durationMs)),
+			activityDurationCell(act),
 			timeStr,
 		})
 	}
@@ -1880,6 +1910,11 @@ func displayActivityEvent(eventType, eventData, outputFormat string) {
 	if len(parts) >= 2 {
 		eventCategory = parts[1]
 	}
+	// Spec 137: title decisions share one stream event; the recorded type
+	// (tool_title_approved / tool_title_withheld) is in the payload.
+	if eventCategory == "tool_title_change" {
+		eventCategory = getStringField(event, "activity_type")
+	}
 
 	// Apply client-side filters
 	if activityServer != "" {
@@ -2014,13 +2049,12 @@ func formatToolCallEvent(event map[string]interface{}, timestamp string) string 
 	server := getStringField(event, "server_name")
 	tool := getStringField(event, "tool_name")
 	status := getStringField(event, "status")
-	durationMs := getIntField(event, "duration_ms")
 	errMsg := getStringField(event, "error_message")
 
 	sourceIcon := formatSourceIndicator(source)
 	statusIcon := formatStatusIcon(status)
 
-	line := fmt.Sprintf("[%s] [%s] %s:%s %s %s", timestamp, sourceIcon, server, tool, statusIcon, formatActivityDuration(int64(durationMs)))
+	line := fmt.Sprintf("[%s] [%s] %s:%s %s %s", timestamp, sourceIcon, server, tool, statusIcon, activityDurationCell(event))
 	// Activity transparency: mark sub-calls made from inside a code_execution.
 	line += formatParentMarker(event)
 	if errMsg != "" {
@@ -2041,7 +2075,6 @@ func formatInternalToolCallEvent(event map[string]interface{}, timestamp string)
 	targetServer := getStringField(event, "target_server")
 	targetTool := getStringField(event, "target_tool")
 	status := getStringField(event, "status")
-	durationMs := getIntField(event, "duration_ms")
 	errMsg := getStringField(event, "error_message")
 
 	statusIcon := formatStatusIcon(status)
@@ -2054,7 +2087,7 @@ func formatInternalToolCallEvent(event map[string]interface{}, timestamp string)
 		target = fmt.Sprintf(" -> %s", targetServer)
 	}
 
-	line := fmt.Sprintf("[%s] [INT] %s%s %s %s", timestamp, internalTool, target, statusIcon, formatActivityDuration(int64(durationMs)))
+	line := fmt.Sprintf("[%s] [INT] %s%s %s %s", timestamp, internalTool, target, statusIcon, activityDurationCell(event))
 	line += formatParentMarker(event)
 	if errMsg != "" {
 		line += " " + errMsg
@@ -2237,7 +2270,7 @@ func runActivityShow(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Server:       %s\n", getStringField(activity, "server_name"))
 	fmt.Printf("Tool:         %s\n", getStringField(activity, "tool_name"))
 	fmt.Printf("Status:       %s\n", getStringField(activity, "status"))
-	fmt.Printf("Duration:     %s\n", formatActivityDuration(int64(getIntField(activity, "duration_ms"))))
+	fmt.Printf("Duration:     %s\n", activityDurationCell(activity))
 	fmt.Printf("Timestamp:    %s\n", getStringField(activity, "timestamp"))
 
 	if sessionID := getStringField(activity, "session_id"); sessionID != "" {
@@ -2250,6 +2283,11 @@ func runActivityShow(cmd *cobra.Command, args []string) error {
 	requestID := getStringField(activity, "request_id")
 	if requestID != "" {
 		fmt.Printf("Request ID:   %s\n", requestID)
+	}
+	// The X-Request-Id of the REST call that wrote the row, when it differs
+	// from the attempt id above; `--request-id` accepts either.
+	if xrid := getStringField(activity, "transport_request_id"); xrid != "" && xrid != requestID {
+		fmt.Printf("HTTP request: %s\n", xrid)
 	}
 
 	// Activity transparency: both directions of the code_execution ↔ sub-call

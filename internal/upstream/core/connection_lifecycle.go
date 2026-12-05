@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
 )
@@ -29,6 +30,8 @@ func (c *Client) initialize(ctx context.Context) error {
 		Name:    "mcpproxy-go",
 		Version: "1.0.0",
 	}
+	// Empty on purpose: what mcpproxy declares (elicitation, sampling, roots)
+	// was set on the mcp-go client by relayOptions, and is kept by this merge.
 	initRequest.Params.Capabilities = mcp.ClientCapabilities{}
 
 	// Log request for trace debugging - use main logger for CLI debug mode
@@ -127,7 +130,12 @@ func (c *Client) initialize(ctx context.Context) error {
 			negotiated, initRequest.Params.ProtocolVersion)
 	}
 
+	// Connect holds c.mu here, so the hook field is read directly.
+	if err := c.latchSkillsAnnounced(serverInfo, c.onSkillsAnnounced); err != nil {
+		return err
+	}
 	c.serverInfo = serverInfo
+	c.capsUnknown.Store(false)
 	c.logger.Info("MCP initialization successful",
 		zap.String("server_name", serverInfo.ServerInfo.Name),
 		zap.String("server_version", serverInfo.ServerInfo.Version))
@@ -226,6 +234,47 @@ func isTransportClosedErr(err error) bool {
 		strings.Contains(lmsg, "use of closed")
 }
 
+// notificationHandler handles the notifications of connection cl. GH #1968:
+// log messages are bound to cl, the connection that received them, never to
+// whichever connection is current when a delayed callback runs.
+func (c *Client) notificationHandler(cl *client.Client) func(mcp.JSONRPCNotification) {
+	return func(n mcp.JSONRPCNotification) {
+		if n.Method == string(mcp.MethodNotificationMessage) {
+			c.dispatchLog(cl, n)
+			return
+		}
+		// A response-stream notification is stamped with the connection it
+		// arrived on and the session generation current when it was read.
+		c.dispatchStampedNotification(n, notificationStamp{cl: cl, gen: c.sessionGen.Load()})
+	}
+}
+
+// currentNotificationStamp is the connection and session generation that are
+// current now.
+func (c *Client) currentNotificationStamp() notificationStamp {
+	c.mu.RLock()
+	cl := c.client
+	c.mu.RUnlock()
+	return notificationStamp{cl: cl, gen: c.sessionGen.Load()}
+}
+
+// dispatchStampedNotification routes a notification that arrived at stamp.
+// A resources notification is admitted only while stamp is still current: one
+// from a replaced connection or a re-initialized (retired) session is dropped
+// (Spec 139 FR-025). Other notifications keep their routing unchanged.
+func (c *Client) dispatchStampedNotification(n mcp.JSONRPCNotification, stamp notificationStamp) {
+	if n.Method == string(mcp.MethodNotificationResourcesListChanged) {
+		// A retired instance (removed or replaced) asks for nothing, even with
+		// its connection still in place while it is torn down.
+		if cur := c.currentNotificationStamp(); stamp.cl == nil || cur != stamp || c.Gate().Retired() {
+			c.logger.Debug("dropping resources/list_changed from a retired upstream session",
+				zap.String("server", c.config.Name))
+			return
+		}
+	}
+	c.dispatchNotification(n)
+}
+
 // registerNotificationHandler registers a handler for MCP notifications.
 // This should be called after client.Start() and initialize() succeed.
 // It handles notifications/tools/list_changed to trigger reactive tool discovery.
@@ -236,7 +285,7 @@ func (c *Client) registerNotificationHandler() {
 		return
 	}
 
-	c.client.OnNotification(c.dispatchNotification)
+	c.client.OnNotification(c.notificationHandler(c.client))
 
 	// Log capability status after registration
 	if c.serverInfo != nil && c.serverInfo.Capabilities.Tools != nil && c.serverInfo.Capabilities.Tools.ListChanged {
@@ -257,9 +306,24 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 		c.handleToolsListChangedNotification()
 	case string(mcp.MethodNotificationPromptsListChanged):
 		c.handlePromptsListChangedNotification()
+	case string(mcp.MethodNotificationResourcesListChanged):
+		c.handleResourcesListChangedNotification()
+	case string(mcp.MethodNotificationElicitationComplete):
+		c.urlElicitations.Complete(notification)
+	case string(mcp.MethodNotificationProgress):
+		c.progress.Dispatch(notification) // GH #1967
 	default:
-		// Ignore all other notifications (logging, resources, progress, ...).
+		// Ignore all other notifications (resources/updated until Spec 139
+		// PR-3, ...).
 	}
+}
+
+// clearCallRelays forgets the progress tokens and log receivers of every
+// call in flight. The connection's log messages stop first, so its teardown
+// neither registers new receivers nor uses the next connection's budget.
+func (c *Client) clearCallRelays() {
+	c.endConnLogs()
+	c.progress.Clear()
 }
 
 // handleToolsListChangedNotification forwards a notifications/tools/list_changed
@@ -287,6 +351,20 @@ func (c *Client) handleToolsListChangedNotification() {
 	} else {
 		c.logger.Debug("No onToolsChanged callback set - notification ignored",
 			zap.String("server", c.config.Name))
+	}
+}
+
+// handleResourcesListChangedNotification forwards an upstream
+// notifications/resources/list_changed (Spec 139 FR-025) to the
+// onResourcesChanged callback; the runtime debounces and rebuilds.
+func (c *Client) handleResourcesListChangedNotification() {
+	c.mu.RLock()
+	callback := c.onResourcesChanged
+	c.mu.RUnlock()
+	c.logger.Debug("Received resources/list_changed notification from upstream server",
+		zap.String("server", c.config.Name))
+	if callback != nil {
+		callback(c.config.Name)
 	}
 }
 
@@ -343,6 +421,12 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 	c.logger.Info("Disconnecting from upstream MCP server",
 		zap.Bool("was_connected", wasConnected))
 
+	// GH #1967, #1968: forget the progress tokens and log receivers of the
+	// calls in flight now. A
+	// call that registers while the teardown runs is removed when its
+	// CallTool returns, like any other.
+	c.clearCallRelays()
+
 	// GH #1910: end the standalone GET stream before the transport closes.
 	// c.mu is not held here, so the wait cannot block the listener's dispatch.
 	c.stopListChangedStream(true)
@@ -356,8 +440,38 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 	c.StopStderrMonitoring()
 	c.StopProcessMonitoring()
 
-	// Step 3: For Docker containers, use Docker-specific cleanup
-	if isDocker {
+	// The stdio child is this teardown's from here: the gate stops
+	// tracking it BEFORE the close below reaps it (Spec 116 PR4, review
+	// round 2). Once reaped, its process-group ID may be handed to an
+	// unrelated process, which a retirement's kill must never signal. A
+	// retirement before this line kills the group itself; after it, the
+	// close and the force-kill below end the child, and the gate already
+	// refuses every write to it.
+	stdioProc.Untrack()
+
+	// Step 3: Close the MCP client. For stdio this follows the MCP lifecycle:
+	// it closes the server's stdin at once, waits, then (Unix) sends SIGTERM
+	// and finally SIGKILL to the process.
+	held := false
+	if stdioProc != nil && !isDocker && pgid > 0 {
+		release, ok := holdProcessID(pgid) // before the close reaps it: step 5 may still signal its PID
+		defer release()
+		held = ok
+	}
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		if mcpClient != nil {
+			c.logger.Debug("Attempting graceful MCP client close",
+				zap.String("server", serverName))
+			mcpClient.Close()
+		}
+	}()
+
+	// Step 4: A Docker container gets the same order: stop it only if closing
+	// its stdin did not end it.
+	exited := isDocker && stdioProc != nil && c.containerExitsWithin(containerID, stdinCloseGrace, closeDone)
+	if isDocker && !exited {
 		c.logger.Debug("Disconnecting Docker command, attempting container cleanup",
 			zap.String("server", serverName),
 			zap.Bool("has_container_id", containerID != ""))
@@ -391,41 +505,35 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 		}
 	}
 
-	// The stdio child is this teardown's from here: the gate stops
-	// tracking it BEFORE the close below reaps it (Spec 116 PR4, review
-	// round 2). Once reaped, its process-group ID may be handed to an
-	// unrelated process, which a retirement's kill must never signal. A
-	// retirement before this line kills the group itself; after it, the
-	// close and the force-kill below end the child, and the gate already
-	// refuses every write to it.
-	stdioProc.Untrack()
-
-	// Step 4: Try graceful close via MCP client FIRST
-	// This gives the subprocess a chance to exit cleanly via stdin/stdout close
-	gracefulCloseSucceeded := false
-	if mcpClient != nil {
-		c.logger.Debug("Attempting graceful MCP client close",
-			zap.String("server", serverName))
-
-		closeDone := make(chan struct{})
-		go func() {
-			mcpClient.Close()
-			close(closeDone)
-		}()
-
+	// Step 5: Wait for the close, which lets the subprocess exit cleanly.
+	if stdioProc != nil && !isDocker && pgid > 0 {
 		select {
 		case <-closeDone:
-			c.logger.Debug("MCP client closed gracefully",
-				zap.String("server", serverName))
-			gracefulCloseSucceeded = true
-		case <-time.After(mcpClientCloseTimeout):
-			c.logger.Warn("MCP client close timed out",
-				zap.String("server", serverName),
-				zap.Duration("timeout", mcpClientCloseTimeout))
+		case <-time.After(stdinCloseGrace):
+			select {
+			case <-closeDone: // both were ready: the child is reaped, nothing left to ask
+			default:
+				// Windows has no SIGTERM: ask the process tree to exit in its place,
+				// unless its PID could not be held and may be another process's.
+				if held {
+					requestProcessTreeExit(pgid)
+				}
+			}
 		}
 	}
+	gracefulCloseSucceeded := false
+	select {
+	case <-closeDone:
+		c.logger.Debug("MCP client closed gracefully",
+			zap.String("server", serverName))
+		gracefulCloseSucceeded = mcpClient != nil
+	case <-time.After(mcpClientCloseTimeout):
+		c.logger.Warn("MCP client close timed out",
+			zap.String("server", serverName),
+			zap.Duration("timeout", mcpClientCloseTimeout))
+	}
 
-	// Step 5: Force kill process group only if graceful close failed
+	// Step 6: Force kill process group only if graceful close failed
 	// For non-Docker stdio processes that didn't exit gracefully
 	if !gracefulCloseSucceeded && !isDocker && pgid > 0 {
 		c.logger.Info("Graceful close failed, force killing process group",
@@ -449,7 +557,7 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 		}
 	}
 
-	// Step 5b: Release the platform process-group resource regardless of
+	// Step 6b: Release the platform process-group resource regardless of
 	// how the close went. No-op on Unix. On Windows this terminates the
 	// Job Object (reaching grandchildren mcp-go's Close never touches —
 	// it only kills the immediate cmd.exe) and drops its registry entry;
@@ -461,7 +569,7 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 		releaseProcessGroup(pgid, processCmd, c.logger, serverName)
 	}
 
-	// Step 6: Stop any locally-launched HTTP/SSE upstream. We do this
+	// Step 7: Stop any locally-launched HTTP/SSE upstream. We do this
 	// AFTER closing the MCP client — the child should see the network
 	// transport go away first, giving it a clean shutdown signal before
 	// we send SIGTERM.
@@ -473,7 +581,7 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 	c.stopLauncher(stopCtx)
 	stopCancel()
 
-	// Step 7: Update state under lock
+	// Step 8: Update state under lock
 	c.mu.Lock()
 	c.client = nil
 	c.serverInfo = nil
@@ -482,9 +590,11 @@ func (c *Client) DisconnectWithContext(_ context.Context) error {
 	c.cachedTools = nil
 	c.processGroupID = 0
 	c.processCmd = nil
+	c.containerID = ""
+	c.containerOwner = ""
 	c.mu.Unlock()
 
-	// Step 8: release the per-server log sink (issue #1266). Every
+	// Step 9: release the per-server log sink (issue #1266). Every
 	// teardown path — RemoveServer, ShutdownAll, a reconnect — comes
 	// through here, and this is the last line this Disconnect writes to it.
 	// lumberjack reopens the file on the next write, so a server that
@@ -505,6 +615,8 @@ func (c *Client) closeUpstreamLog() {
 		_ = c.upstreamLogger.Sync()
 	}
 	if c.upstreamLogCloser != nil {
+		c.upstreamLogSinkMu.Lock()
+		defer c.upstreamLogSinkMu.Unlock()
 		if err := c.upstreamLogCloser.Close(); err != nil {
 			c.logger.Debug("Failed to close upstream log sink", zap.Error(err))
 		}

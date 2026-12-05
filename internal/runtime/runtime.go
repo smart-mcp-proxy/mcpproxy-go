@@ -47,6 +47,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/server/tokens"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shutdown"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/stringutil"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
@@ -186,13 +187,20 @@ type Runtime struct {
 	// promptsRefresh debounces upstream prompts/list_changed notifications into a
 	// single RefreshPrompts fan-out (F13). Nil until lifecycle registration.
 	promptsRefresh *promptsRefreshDebouncer
+	// resourcesRefresh debounces upstream resources/list_changed (Spec 139
+	// FR-025); built on first use.
+	resourcesRefresh     *promptsRefreshDebouncer
+	resourcesRefreshOnce sync.Once
+	// resourcesRefresher is the MCP layer's coalesced rebuild request
+	// (SetResourcesRefresher); nil until the MCP layer is built.
+	resourcesRefresher atomic.Pointer[func()]
 	// truncator is swapped on config hot-reload (tool_response_limit) while the
 	// MCP serving path reads it via Truncator(). An atomic.Pointer makes the
 	// swap/read race-free (#861) and independent of r.mu, so the accessor stays
 	// lock-free on the hot path and composes with the config commit serialization.
 	truncator      atomic.Pointer[truncate.Truncator]
-	sigCache       *toolsig.Cache // Spec 085 FR-008: single process-wide signature cache (indexing warms, MCP reads)
-	secretResolver *secret.Resolver
+	sigCache       *toolsig.Cache                  // Spec 085 FR-008: single process-wide signature cache (indexing warms, MCP reads)
+	secretResolver atomic.Pointer[secret.Resolver] // swapped on secret_file_dirs hot reload
 	tokenizer      tokens.Tokenizer
 
 	// tokenSavingsCache holds the last tokenized savings estimate and
@@ -203,6 +211,13 @@ type Runtime struct {
 	refreshManager    *oauth.RefreshManager // Proactive OAuth token refresh
 	updateChecker     *updatecheck.Checker  // Background version checking
 	telemetryService  *telemetry.Service    // Anonymous usage telemetry (Spec 036)
+	// starterClassifier decides starter-ness of a (server, incarnation) for the
+	// schema-17 completion counters (Spec 126 FR-037). nil: the default, which
+	// answers false. See upstream_outcome.go.
+	starterClassifier atomic.Pointer[starterClassifierHolder]
+	// successScopeReached caches the success_scope_ever ordinal this process
+	// has persisted, so RecordUpstreamOutcome skips the store once reached.
+	successScopeReached atomic.Uint32
 
 	// bundleRefresher is the TPA bundle refresh scheduler (Spec 087 / Spec 101
 	// US3 B19), registered by the server and started in
@@ -302,6 +317,10 @@ type Runtime struct {
 	// name, value: *toolApprovalServerLock (the mutex plus the Spec 117
 	// PR-3 capture-order state it guards). See lockToolApprovals.
 	toolApprovalLocks sync.Map
+
+	// titleGate is the process-local observation and suppression state of
+	// tool titles (Spec 137 FR-008, FR-010b). Zero value is ready.
+	titleGate titleGateState
 
 	// toolApprovalReadHook, when set (tests only), runs inside
 	// checkToolApprovals right after each approval record is read, so tests
@@ -441,6 +460,12 @@ type Runtime struct {
 	// credentialsService is Spec 115's issuance/revocation facade over both
 	// credential kinds; it shares bindingWriteMu with clientsService.
 	credentialsService *CredentialsService
+	// adminAudit is the late-bound Spec 133 admin_action writer, shared by
+	// the services that report committed administrative effects.
+	adminAudit *adminAuditHolder
+	// oauthLoginService is Spec 132's browser-login service; it shares
+	// bindingWriteMu with the two services above.
+	oauthLoginService *OAuthLoginService
 	// profilesService is Spec 108-f's single profiles service; the evaluator
 	// and session hook are installed by the server.
 	profilesService    *ProfilesService
@@ -482,6 +507,14 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	if cfg == nil {
 		return nil, fmt.Errorf("config cannot be nil")
 	}
+
+	config.SetLoadWarningRecorder(func(message, key, value string) {
+		logger.Warn(message, zap.String("key", key), zap.String("value", value))
+	})
+	for _, w := range config.DrainLoadWarnings() {
+		logger.Warn(w.Message, zap.String("key", w.Key), zap.String("value", w.Value))
+	}
+	warnUpstreamFileRefsOutsideAllowList(logger, cfg)
 
 	// Spec 123 FR-020/FR-022: resolve the OAuth token key once, before
 	// config.db is opened. An unresolvable or malformed key stops here with a
@@ -541,6 +574,23 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 			zap.String("key_id", oauthTokenKey.ID()), zap.Int("sealed_plaintext_rows", sealed))
 	}
 
+	// Spec 126 FR-033: record the install anchor right after the shutdown
+	// marker (Spec 080 FR-010 keeps that the first DB operation) and the
+	// Spec 123 OAuth boot sweep, and before every other startup write, before
+	// telemetry is wired (SetTelemetry reads the anchor once, for day_two and
+	// window_age) and before the HTTP server and MCP initialisation. Emptiness
+	// was decided when the store opened, so those earlier writes cannot change
+	// it; an early write only shrinks the window in which a crash would leave
+	// a new store without an anchor. Whatever the telemetry opt-out setting.
+	ensureInstallAnchor(storageManager, logger)
+
+	// One-time: turn Skills over MCP on for an existing install whose config
+	// holds the "enable_skills": false that v0.74/v0.75 wrote on every save.
+	// Before anything reads the setting (config service, MCP surfaces, skills
+	// catalog). A known previous shutdown outcome means a core ran on this
+	// config.db before.
+	migrateSkillsDefaultOnce(storageManager, cfg, cfgPath, previousShutdown != telemetry.PreviousShutdownUnknown, logger)
+
 	// Close any stale sessions from previous runs
 	if err := storageManager.CloseAllActiveSessions(); err != nil {
 		logger.Warn("Failed to close stale sessions on startup", zap.Error(err))
@@ -552,8 +602,8 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		return nil, fmt.Errorf("failed to initialize index manager: %w", err)
 	}
 
-	// Initialize secret resolver
-	secretResolver := secret.NewResolver()
+	// Initialize secret resolver (upstream scope: server entries + guards).
+	secretResolver := config.BuildSecretResolver(cfg, cfgPath, secret.ScopeUpstream)
 
 	if hook := runtimeNewStageHook; hook != nil {
 		hook(runtimeStageUpstreamManager, storageManager)
@@ -688,6 +738,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	}
 
 	rt := &Runtime{
+		adminAudit:     &adminAuditHolder{},
 		oauthTokenKey:  oauthTokenKey,
 		oauthKeySource: oauthKeySource,
 		cfg:            cfg,
@@ -702,7 +753,6 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		cacheManager:       cacheManager,
 		popularityProvider: popularityProvider,
 		sigCache:           toolsig.NewCache(),
-		secretResolver:     secretResolver,
 		tokenizer:          tokenizer,
 		refreshManager:     refreshManager,
 		activityService:    activityService,
@@ -724,6 +774,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		lastGoodTools:     make(map[string][]*config.ToolMetadata),
 		profileMembership: make(map[string][]string),
 	}
+	rt.secretResolver.Store(secretResolver)
 	rt.truncator.Store(truncator)
 
 	// Spec 108 FR-026: the one clients service behind every client-credential
@@ -743,11 +794,17 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Logger:   logger,
 	})
 
+	// Spec 139 FR-017: wired before any server can connect, so every
+	// handshake that announces skills is recorded before it is published,
+	// whatever the skills switch.
+	upstreamManager.SetSkillsAnnouncedHook(rt.markSkillsAnnounced)
+
 	// Spec 115: one issuance and revocation path for client credentials and
 	// agent tokens (MCP, REST, CLI). Same mutex as the clients service.
 	rt.credentialsService = NewCredentialsService(CredentialsServiceDeps{
-		Tokens:  storageManager,
-		Clients: rt.clientsService,
+		adminAudit: rt.adminAudit,
+		Tokens:     storageManager,
+		Clients:    rt.clientsService,
 		HMACKey: func() ([]byte, error) {
 			return auth.GetOrCreateHMACKey(rt.Config().DataDir)
 		},
@@ -758,6 +815,33 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Mu:       &rt.bindingWriteMu,
 		Logger:   logger,
 	})
+
+	// Spec 132: the browser-login service. Same mutex as the two services
+	// above (the one lock order is documented on OAuthLoginService); revoking
+	// or forgetting a client cancels that client's pending sign-in requests
+	// through it.
+	rt.oauthLoginService = NewOAuthLoginService(OAuthLoginDeps{
+		Store: storageManager,
+		Presence: func() map[string]time.Time {
+			if st, err := rt.GetOnboardingState(); err == nil && st != nil {
+				return st.ClientLastSeen
+			}
+			return nil
+		},
+		HMACKey: func() ([]byte, error) {
+			return auth.GetOrCreateHMACKey(rt.Config().DataDir)
+		},
+		Config:           rt.Config,
+		Guard:            rt.BindingGuard,
+		Activity:         storageManager.SaveActivity,
+		Publish:          rt.publishEvent,
+		Mu:               &rt.bindingWriteMu,
+		Logger:           logger,
+		ConfigCommitLock: &rt.configCommitMu,
+	})
+	rt.clientsService.SetLoginCanceler(func(clientID string) { rt.oauthLoginService.CancelForClient(clientID) })
+	rt.credentialsService.SetOAuthLogin(rt.oauthLoginService)
+	rt.repairOAuthBindings()
 
 	rt.profilesService = newProfilesService(rt)
 
@@ -1251,8 +1335,7 @@ func (r *Runtime) Close() error {
 	if r.upstreamManager != nil {
 		// Use ShutdownAll instead of DisconnectAll to ensure proper container cleanup
 		// ShutdownAll handles both graceful disconnection and Docker container cleanup
-		// Use 45-second timeout to allow parallel container cleanup to complete
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 45*time.Second)
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdown.Upstreams)
 		defer shutdownCancel()
 
 		if err := r.upstreamManager.ShutdownAll(shutdownCtx); err != nil {
@@ -1484,7 +1567,7 @@ func extractToolCount(stats map[string]interface{}) int {
 
 // GetSecretResolver returns the secret resolver instance
 func (r *Runtime) GetSecretResolver() *secret.Resolver {
-	return r.secretResolver
+	return r.secretResolver.Load()
 }
 
 // NotifySecretsChanged notifies the runtime that secrets have changed and restarts affected servers.
@@ -3032,10 +3115,14 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			// Serialize OAuth config if present (explicit config)
 			if serverStatus.Config.OAuth != nil {
 				oauthConfig = map[string]interface{}{
-					"client_id":    serverStatus.Config.OAuth.ClientID,
-					"scopes":       serverStatus.Config.OAuth.Scopes,
-					"extra_params": serverStatus.Config.OAuth.ExtraParams,
-					"pkce_enabled": serverStatus.Config.OAuth.PKCEEnabled,
+					"client_id": serverStatus.Config.OAuth.ClientID,
+					// Raw here; every read door masks it (oauth.RedactServerSecretFields).
+					"client_secret":     serverStatus.Config.OAuth.ClientSecret,
+					"redirect_uri":      serverStatus.Config.OAuth.RedirectURI,
+					"callback_base_url": serverStatus.Config.OAuth.CallbackBaseURL,
+					"scopes":            serverStatus.Config.OAuth.Scopes,
+					"extra_params":      serverStatus.Config.OAuth.ExtraParams,
+					"pkce_enabled":      serverStatus.Config.OAuth.PKCEEnabled,
 					// Spec 113-b discovery overrides (not secret; omitted when empty by the contracts projection)
 					"authorization_endpoint":   serverStatus.Config.OAuth.AuthorizationEndpoint,
 					"token_endpoint":           serverStatus.Config.OAuth.TokenEndpoint,
@@ -3047,6 +3134,9 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 				}
 				if enabled := serverStatus.Config.OAuth.RefreshReplayEnabled; enabled != nil {
 					oauthConfig["refresh_replay_enabled"] = *enabled
+				}
+				if skip := serverStatus.Config.OAuth.SkipIssuerValidation; skip != nil {
+					oauthConfig["skip_issuer_validation"] = *skip
 				}
 			}
 
@@ -3254,8 +3344,14 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		if serverStatus.Config != nil && serverStatus.Config.ExposePrompts != nil {
 			serverMap["expose_prompts"] = *serverStatus.Config.ExposePrompts
 		}
+		if serverStatus.Config != nil && serverStatus.Config.ExposeResources != nil {
+			serverMap["expose_resources"] = *serverStatus.Config.ExposeResources
+		}
 		if serverStatus.Config != nil && serverStatus.Config.ExposeSkills != nil {
 			serverMap["expose_skills"] = *serverStatus.Config.ExposeSkills
+		}
+		if serverStatus.Config != nil && len(serverStatus.Config.ClientFeatures) > 0 {
+			serverMap["client_features"] = append([]string(nil), serverStatus.Config.ClientFeatures...)
 		}
 
 		// Spec 112: surface the forward_headers allowlist (names only).
@@ -3602,8 +3698,14 @@ func (r *Runtime) getAllServersLegacy() ([]map[string]interface{}, error) {
 		if srv.ExposePrompts != nil {
 			serverInfo["expose_prompts"] = *srv.ExposePrompts
 		}
+		if srv.ExposeResources != nil {
+			serverInfo["expose_resources"] = *srv.ExposeResources
+		}
 		if srv.ExposeSkills != nil {
 			serverInfo["expose_skills"] = *srv.ExposeSkills
+		}
+		if len(srv.ClientFeatures) > 0 {
+			serverInfo["client_features"] = append([]string(nil), srv.ClientFeatures...)
 		}
 
 		// Spec 112: forward_headers allowlist in parity with the StateView path.
@@ -3697,6 +3799,13 @@ func (r *Runtime) GetServerTools(serverName string) ([]map[string]interface{}, e
 		if tool.Annotations != nil {
 			toolMap["annotations"] = tool.Annotations
 		}
+		// Spec 137 PR-1: the captured listing extras, for the REST layer to
+		// project. They carry upstream-controlled text (a pending title,
+		// _meta), so the generic converter never copies them; only the
+		// administrator branch of enrichServerTools reads this key.
+		if tool.Listing != nil {
+			toolMap["listing"] = tool.Listing
+		}
 		tools = append(tools, toolMap)
 	}
 
@@ -3735,6 +3844,9 @@ func (r *Runtime) GetServerTools(serverName string) ([]map[string]interface{}, e
 				if tool.Annotations != nil {
 					toolMap["annotations"] = tool.Annotations
 				}
+				// Spec 137 FR-020: an index row carries no incarnation of its
+				// own, so the REST layer cannot bind its titles to it.
+				toolMap["titles_unverified"] = true
 				tools = append(tools, toolMap)
 			}
 			r.logger.Debug("GetServerTools: StateView empty, served tools from search index fallback",
@@ -4140,6 +4252,14 @@ func (r *Runtime) applyComponentConfigLocked(oldCfg, newCfg *config.Config) {
 			zap.Duration("new_interval", newCfg.Observability.UsagePersistInterval.Duration()))
 		r.activityService.SetUsagePersistInterval(newCfg.Observability.UsagePersistInterval.Duration())
 	}
+
+	if oldCfg.DataDir != newCfg.DataDir || !config.SecretFileDirsEqual(oldCfg.SecretFileDirs, newCfg.SecretFileDirs) {
+		resolver := config.BuildSecretResolver(newCfg, r.cfgPath, secret.ScopeUpstream)
+		r.secretResolver.Store(resolver)
+		if r.upstreamManager != nil {
+			r.upstreamManager.SetSecretResolver(resolver)
+		}
+	}
 }
 
 // GetVersionInfo returns the current version information from the update checker.
@@ -4287,6 +4407,10 @@ func (r *Runtime) SetTelemetry(version, edition string) {
 			if err := funnelStore.RecordActivity(db, time.Now().UTC()); err != nil {
 				r.logger.Debug("Failed to record funnel activity at startup", zap.Error(err))
 			}
+
+			// Spec 126 (schema 17): install anchor provider for day_two and
+			// window_age, and the first counter window's coverage.
+			r.wireDayTwoTelemetry()
 		}
 	}
 

@@ -24,6 +24,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/headerfwd"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
@@ -129,7 +130,9 @@ func (p *MCPProxyServer) buildDirectModeTools() ([]mcpserver.ServerTool, *direct
 		return p.withDirectBuiltins(nil), emptyDirectCatalog(mode, p.logger), nil
 	}
 
-	cat := buildDirectCatalog(tools, p.logger)
+	// Spec 137 FR-017: the live listing may carry titles no review
+	// approved; the catalog holds only emitted ones.
+	cat := buildDirectCatalog(p.projectDirectToolTitles(tools), p.logger)
 	cat.mode = mode
 	return p.withDirectBuiltins(p.renderDirectTools(cat)), cat, unlisted
 }
@@ -347,6 +350,11 @@ func (p *MCPProxyServer) renderDirectTools(cat *directCatalog) []mcpserver.Serve
 		// the filter runs (see directToolStamp's doc comment). The terminal
 		// stripDirectToolStampFilter removes it before any response reaches a
 		// client.
+		// Issue #1932: what the listing published decides whether the handler
+		// may withhold an oversize structured result (deferred entries and
+		// invalid schemas publish none).
+		entry.OutputSchemaListed = len(mcpTool.RawOutputSchema) > 0
+
 		mcpTool = stampDirectTool(mcpTool, entry)
 
 		serverTools = append(serverTools, mcpserver.ServerTool{
@@ -782,7 +790,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 			// lines down, so the two are one series to a consumer.
 			p.emitActivityToolCallStarted(ctx, serverName, toolName, sessionID, requestID, "mcp", enrichedArgs)
 			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", errMsg,
-				time.Since(startTime).Milliseconds(), enrichedArgs, "", false, "", nil,
+				runtime.NotMeasuredAfter(time.Since(startTime)), enrichedArgs, "", false, "", nil,
 				contracts.ContentTrustForTool(annotations), "", 0, 0, "", nil, "")
 
 			return invalidParamsErrorResultWithMode(entry.DisplayName, entry.ParamsJSON, detail, argumentMode), nil
@@ -818,16 +826,25 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		dispatchCtx, fwdSink := headerfwd.WithSink(ctx)
 		dispatchCtx = callerr.BeginDispatch(dispatchCtx) // Spec 113-c FR-042
 		dispatchCtx = p.withReviewDirtyRecheck(dispatchCtx, serverName)
+		dispatchCtx = p.withProgressRelay(dispatchCtx, request, serverName, toolName, contracts.ContentTrustForTool(annotations)) // GH #1967
+		dispatchCtx = p.withLogRelay(dispatchCtx, serverName)                                                                     // GH #1968
+		// Spec 126 FR-037: the incarnation the call is dispatched against, read
+		// BEFORE the dispatch so a remove + re-add while the call is in flight
+		// cannot reclassify its outcome against the replacement.
+		callInc := p.toolCallIncarnation(serverName)
 		if epoch, ok := p.liveConnectionEpoch(serverName); ok {
 			result, err = p.upstreamManager.CallToolOnEpoch(dispatchCtx, qualifiedName, args, epoch)
 		} else {
 			result, err = p.upstreamManager.CallTool(dispatchCtx, qualifiedName, args)
 		}
 		p.noteUpstreamDispatched(dispatchCtx) // one attempt per request that reached the transport
+		outcome := p.beginUpstreamOutcome(dispatchCtx, serverName, callInc)
+		defer outcome.record() // Spec 126 FR-035: one outcome on every exit below
 		callerr.Observe(ctx, result, err)
 		fwdOut := fwdSink.Outbound()
 
-		durationMs := time.Since(startTime).Milliseconds()
+		callDuration := time.Since(startTime)
+		durationMs := callDuration.Milliseconds()
 
 		// Spec 035: Determine content trust based on openWorldHint
 		directContentTrust := contracts.ContentTrustForTool(annotations)
@@ -854,13 +871,13 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 					errMsg = reviewNotRecordedMessage(serverName)
 				}
 				auditNoteErrorClass(ctx, audit.ErrorClassUpstreamUnavailable)
-				p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", errMsg, durationMs, enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
+				p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", errMsg, dispatchedDuration(dispatchCtx, callDuration, err), enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
 				p.emitActivityCompanionDecision(ctx, serverName, toolName, sessionID, requestID, "blocked", errMsg, telemetry.BlockReasonToolNotCallable)
 				return mcp.NewToolResultError(errMsg), nil
 			}
 			// Emit error activity
 			auditNoteError(ctx, err)
-			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", err.Error(), durationMs, enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
+			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", err.Error(), dispatchedDuration(dispatchCtx, callDuration, err), enrichedArgs, "", false, "", nil, directContentTrust, "", 0, 0, "", nil, "")
 			// Spec 085: the plain "Error calling <server>:<tool>: <err>" text
 			// carries the upstream message verbatim, so an explicit redacted
 			// policy renders an ELIGIBLE argument error through the same
@@ -882,12 +899,22 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		// do. Direct mode previously skipped this, so output_sanitisation never
 		// applied to /mcp/all. Applied to the RAW result before the activity
 		// classification and truncation below; a non-nil result means blocked.
+		// Issue #1932: tool_response_limit bounds structuredContent too, before
+		// sanitisation (see withholdOversizeStructured) — except for a tool whose
+		// listing carries an outputSchema: MCP clients require such a tool to
+		// return structured content.
+		// Issue #2027: the effective profile may carry its own limit.
+		responseLimit := responseLimitForProfile(profileIndex, profileSlug, p.config.ToolResponseLimit)
+		var withheld withheldStructured
+		if !entry.OutputSchemaListed {
+			withheld = withholdOversizeStructured(result, structuredWithholdLimit(responseLimit, p.config.ToolResponseLimit, p.outputSanitisationRewrites()), p.logger, toolName)
+		}
 		if blockResult := p.applyOutputSanitisation(ctx, serverName, toolName, requestID, directContentTrust, result); blockResult != nil {
 			// The upstream ran, so the started record is closed with the block
 			// message, never the response (direct mode keeps no history).
 			blockMsg := firstTextOf(blockResult)
 			callerr.NoteOutcome(ctx, callerr.Outcome{Class: callerr.ClassProxyPolicy, Domain: callerr.DomainProxy})
-			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", blockMsg, durationMs, enrichedArgs, "", false, contracts.DeriveCallWith(annotations), nil, directContentTrust, "", 0, 0, "", nil, "")
+			p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", blockMsg, runtime.MeasuredDuration(callDuration), enrichedArgs, "", false, contracts.DeriveCallWith(annotations), nil, directContentTrust, "", 0, 0, "", nil, "")
 			return blockResult, nil
 		}
 
@@ -912,7 +939,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		if ctr, ok := result.(*mcp.CallToolResult); ok && ctr != nil {
 			newContent := make([]mcp.Content, 0, len(ctr.Content))
 			var parts []string
-			limit := p.config.ToolResponseLimit
+			limit := responseLimit
 			for _, c := range ctr.Content {
 				switch tc := c.(type) {
 				case mcp.TextContent:
@@ -957,8 +984,8 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 					responseText = string(responseBytes)
 				}
 			}
-			if p.config.ToolResponseLimit > 0 && len(responseText) > p.config.ToolResponseLimit {
-				responseText = responseText[:p.config.ToolResponseLimit]
+			if responseLimit > 0 && len(responseText) > responseLimit {
+				responseText = responseText[:responseLimit]
 				truncated = true
 			}
 			forwarded = mcp.NewToolResultText(responseText)
@@ -974,13 +1001,14 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		// Emit completion activity (success, or error when the upstream itself
 		// reported one — issue #935).
 		// Spec 069 A1: pre-truncation sizes; result was measured before the truncation loop above.
-		routingResponseBytes := rawByteSize(result)
+		routingResponseBytes := rawByteSize(upstreamSizeView(result, withheld))
 		routingRequestBytes := rawByteSize(enrichedArgs)
-		p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", activityStatus, activityErrMsg, durationMs, enrichedArgs, scrubForRecord(responseText, fwdOut), truncated, toolVariant, nil, directContentTrust, "", routingRequestBytes, routingResponseBytes, "", nil, "")
+		p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", activityStatus, activityErrMsg, runtime.MeasuredDuration(callDuration), enrichedArgs, scrubForRecord(responseText, fwdOut), truncated, toolVariant, nil, directContentTrust, "", routingRequestBytes, routingResponseBytes, "", nil, "")
 
 		// Activation: same success contract as call_tool_* (usable result only).
 		if activityStatus == "success" {
 			p.recordRealToolCallSuccess()
+			outcome.markUsable(forwarded, nil)
 		}
 
 		return forwarded, nil
@@ -1374,6 +1402,9 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	opts := []mcpserver.ServerOption{
 		mcpserver.WithToolCapabilities(true),
 		mcpserver.WithRecovery(),
+		// GH #1968: upstream log messages reach the sessions calling that
+		// upstream, filtered by each session's own logging/setLevel.
+		mcpserver.WithLogging(),
 	}
 	// Spec 058 FR-019: private short-lived cache hints on every routing-mode
 	// server (shared opts, so directOpts inherits them too).
@@ -1438,6 +1469,9 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	directOpts = append(directOpts,
 		mcpserver.WithToolFilter(p.filterDirectModeToolsForAuth),
 		mcpserver.WithToolFilter(p.filterDirectToolsForAgentCallability),
+		// Spec 137 FR-017a: the response-time title check, before the
+		// stamp strip because it reads the stamp.
+		mcpserver.WithToolFilter(p.filterDirectToolTitles),
 		// Spec 105 FR-008: TERMINAL filter, registered last so it runs after
 		// the two above — mcp-go feeds each filter's output to the next, both
 		// for tools/list and for the call-time re-evaluation of one tool — and
@@ -1455,6 +1489,7 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 		mcpServerVersion(),
 		directOpts...,
 	)
+	watchClientRoots(p.directServer, p.upstreamManager)
 
 	// Single-server surfaces (/mcp/s/<server>) run the SAME discovery filter
 	// chain as the direct server, in the same order with the stamp strip last,
@@ -1464,6 +1499,7 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	p.singleServerOpts = append(singleBase,
 		mcpserver.WithToolFilter(p.filterDirectModeToolsForAuth),
 		mcpserver.WithToolFilter(p.filterDirectToolsForAgentCallability),
+		mcpserver.WithToolFilter(p.filterDirectToolTitles),
 		mcpserver.WithToolFilter(stripDirectToolStampFilter),
 	)
 
@@ -1489,6 +1525,8 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 		mcpServerVersion(),
 		append(append([]mcpserver.ServerOption{}, opts...), sharedInstructions)...,
 	)
+	watchClientRoots(p.codeExecServer, p.upstreamManager)
+	watchClientRoots(p.callToolServer, p.upstreamManager)
 
 	// Register tools for code execution mode (static tools that don't change)
 	codeExecTools := p.buildCodeExecModeTools()
@@ -1822,6 +1860,11 @@ func (p *MCPProxyServer) RefreshSkillsAvailability() {
 		}
 		p.directRefreshMu.Unlock()
 	}
+
+	// Spec 125 D14: a single-server instance's capabilities are fixed when it
+	// is built, so an endpoint whose native skills surface no longer matches
+	// the switch is retired and rebuilt on its next request.
+	p.retireStaleNativeSurfaces()
 }
 
 // buildAggregatedServerPrompts combines built-in prompts with upstream

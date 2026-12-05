@@ -45,6 +45,23 @@ type ClientDef struct {
 	// a live client in this environment); see the per-client comment for its
 	// source.
 	ReloadHint string
+	// SupportsBrowserLogin marks a client that Connect may point at its
+	// per-client browser login address (`/mcp/oauth/<client-id>`, Spec 132).
+	// A client is added here only after a recorded real-client check of its
+	// login flow (specs/132-client-oauth-login/verification/real-clients.md);
+	// the MCP SDK passing is not enough. Every other client stays false.
+	SupportsBrowserLogin bool
+	// OAuthRegistrationNames lists extra names this client is known to report
+	// as its OAuth dynamic-registration `client_name` (Spec 132 consent page).
+	// They are separate from ClientInfoNames on purpose: the registration name
+	// and the MCP `clientInfo.name` are different signals, and presence
+	// matching must keep using only ClientInfoNames. The consent page matches a
+	// reported name against both lists.
+	OAuthRegistrationNames []string
+	// PreferredForRegistration breaks a tie when one reported name matches
+	// several clients and no other evidence separates them (the VS Code
+	// default harness).
+	PreferredForRegistration bool
 }
 
 // allClients defines all known MCP client applications.
@@ -59,6 +76,9 @@ var allClients = []ClientDef{
 		// clientInfo.name observed from Claude Code's own MCP client.
 		ClientInfoNames: []string{"claude-code"},
 		ReloadHint:      "Run /mcp in Claude Code (or restart it) to load MCPProxy",
+		// Claude Code CLI 2.1.318 completed the login flow over plain HTTP
+		// loopback (real-clients.md). The only client that has.
+		SupportsBrowserLogin: true,
 	},
 	{
 		ID:        "claude-desktop",
@@ -103,7 +123,7 @@ var allClients = []ClientDef{
 		ServerKey:       "servers",
 		Supported:       true,
 		Icon:            "vscode",
-		ClientInfoNames: []string{"Visual Studio Code", "visual-studio-code", "vscode"},
+		ClientInfoNames: []string{"Visual Studio Code", "Visual Studio Code - Insiders", "visual-studio-code", "vscode"},
 		ReloadHint:      "Run \"MCP: List Servers\" → Restart (or reload the window) in VS Code to load MCPProxy",
 	},
 	{
@@ -119,9 +139,16 @@ var allClients = []ClientDef{
 		// Local harness, which the "vscode" client above still serves (#1896).
 		//
 		// Presence is matched exactly against clientInfo.name: the Copilot CLI
-		// sends "copilot-cli", other Copilot hosts "github-copilot-developer".
-		ClientInfoNames: []string{"copilot-cli", "github-copilot-developer", "copilot"},
-		ReloadHint:      "Reload the VS Code window (or restart Copilot CLI) to load MCPProxy",
+		// sends "copilot-cli", VS Code's agent host "vscode-agent-host" (#1959),
+		// other Copilot hosts "github-copilot-developer".
+		ClientInfoNames: []string{"copilot-cli", "vscode-agent-host", "github-copilot-developer", "copilot"},
+		// VS Code registers as "Visual Studio Code" over OAuth on this harness
+		// too (reported in #1971; the Local harness's name is unverified), so
+		// the name is shared with the "vscode" client above. The Copilot harness
+		// is VS Code's default, hence the preferred tie-break.
+		OAuthRegistrationNames:   []string{"Visual Studio Code"},
+		PreferredForRegistration: true,
+		ReloadHint:               "Reload the VS Code window (or restart Copilot CLI) to load MCPProxy",
 	},
 	{
 		ID:        "codex",
@@ -192,6 +219,9 @@ func cloneClientDef(c ClientDef) ClientDef {
 	if c.ClientInfoNames != nil {
 		c.ClientInfoNames = append([]string(nil), c.ClientInfoNames...)
 	}
+	if c.OAuthRegistrationNames != nil {
+		c.OAuthRegistrationNames = append([]string(nil), c.OAuthRegistrationNames...)
+	}
 	return c
 }
 
@@ -221,6 +251,52 @@ func copilotHomeOverride() string {
 	return filepath.Clean(dir)
 }
 
+// connectGOOS is the OS the Claude Desktop path is resolved for; a variable so
+// tests can exercise the Windows branch of ConfigPath on any host.
+var connectGOOS = runtime.GOOS
+
+// claudeDesktopWindowsConfigPath resolves the Claude Desktop config on Windows.
+// Classic installs use %APPDATA%\Claude; installs such as the WinGet one in
+// issue #1957 keep it at %LOCALAPPDATA%\Claude-Data\claude_<id>\ and the app
+// ignores the roaming file. An existing Claude-Data config wins (the newest
+// when several exist), then the roaming one; with neither present the roaming
+// path is returned. Precedence is deliberately NOT cross-location mtime:
+// earlier MCPProxy versions wrote the roaming file the WinGet app ignores, so a
+// newer roaming file is exactly the broken state of issue #1957. Known
+// tradeoff: someone who moved from a WinGet to a classic install and kept the
+// old Claude-Data dir gets the stale path. Not windows-tagged so it is
+// testable on any OS.
+func claudeDesktopWindowsConfigPath(homeDir, appData, localAppData string) string {
+	if appData == "" {
+		appData = filepath.Join(homeDir, "AppData", "Roaming")
+	}
+	if localAppData == "" {
+		localAppData = filepath.Join(homeDir, "AppData", "Local")
+	}
+	const file = "claude_desktop_config.json"
+	// ReadDir, not Glob: LOCALAPPDATA is env-derived and may contain glob
+	// metacharacters ('[' is legal in a Windows user name).
+	entries, _ := os.ReadDir(filepath.Join(localAppData, "Claude-Data"))
+	best, bestMod := "", int64(0)
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(strings.ToLower(e.Name()), "claude_") {
+			continue
+		}
+		m := filepath.Join(localAppData, "Claude-Data", e.Name(), file)
+		fi, err := os.Stat(m)
+		if err != nil || fi.IsDir() {
+			continue
+		}
+		if mod := fi.ModTime().UnixNano(); best == "" || mod > bestMod || (mod == bestMod && m < best) {
+			best, bestMod = m, mod
+		}
+	}
+	if best != "" {
+		return best
+	}
+	return filepath.Join(appData, "Claude", file)
+}
+
 // ConfigPath returns the expected configuration file path for the given client
 // on the current operating system. homeDir overrides os.UserHomeDir when non-empty
 // (useful for testing).
@@ -243,15 +319,11 @@ func ConfigPath(clientID, homeDir string) string {
 		return filepath.Join(homeDir, ".claude.json")
 
 	case "claude-desktop":
-		switch runtime.GOOS {
+		switch connectGOOS {
 		case "darwin":
 			return filepath.Join(homeDir, "Library", "Application Support", "Claude", "claude_desktop_config.json")
 		case "windows":
-			appData := os.Getenv("APPDATA")
-			if appData == "" {
-				appData = filepath.Join(homeDir, "AppData", "Roaming")
-			}
-			return filepath.Join(appData, "Claude", "claude_desktop_config.json")
+			return claudeDesktopWindowsConfigPath(homeDir, os.Getenv("APPDATA"), os.Getenv("LOCALAPPDATA"))
 		default: // linux
 			return filepath.Join(homeDir, ".config", "Claude", "claude_desktop_config.json")
 		}

@@ -258,6 +258,36 @@ func parseCatalogRef(ref string) (source, id string, err error) {
 	return parts[0], parts[1], nil
 }
 
+// catalogRef is the '<source>/<id>' ref to print for an entry. The built-in
+// reference entries' ids already start with "reference/", so their id alone is
+// the ref (FindServerByID also accepts the doubled form). Other sources keep
+// both parts: there an exact id "<id>" would win over "<source>/<id>".
+func catalogRef(source, id string) string {
+	if source == "reference" && strings.HasPrefix(id, "reference/") {
+		return id
+	}
+	return source + "/" + id
+}
+
+// isShellSafeCatalogRef reports whether ref can be printed as part of a
+// ready-to-paste shell command. The id comes from a registry, so an id with
+// shell metacharacters (spaces, quotes, $, ;, backticks, ...) keeps the
+// '<source>/<id>' placeholder in the search footer instead.
+func isShellSafeCatalogRef(ref string) bool {
+	if ref == "" {
+		return false
+	}
+	for _, r := range ref {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("._-/@:+", r):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // catalogSearch is daemon-first with an in-process fallback (mirrors
 // 'registry search'), so catalog discovery works whether or not a daemon is
 // running.
@@ -439,7 +469,13 @@ func printCatalogTable(formatter clioutput.OutputFormatter, results []registries
 	if err == nil {
 		fmt.Print(out)
 	}
-	fmt.Printf("Found %d results. Add one with: mcpproxy catalog add <source>/<id>\n", len(results))
+	ref := "<source>/<id>"
+	if len(results) > 0 {
+		if r := catalogRef(results[0].Source, results[0].ID); isShellSafeCatalogRef(r) {
+			ref = r
+		}
+	}
+	fmt.Printf("Found %d results. Add one with: mcpproxy catalog add %s\n", len(results), ref)
 }
 
 // escapeCatalogText escapes control and format runes in registry-supplied
@@ -486,7 +522,7 @@ func renderCatalogShow(formatter clioutput.OutputFormatter, result registries.Ca
 		// Every string below comes from a remote registry; escape it like
 		// upstream tool text so it cannot drive the terminal (GH #938).
 		fmt.Printf("%s\n", escapeCatalogProse(result.Title))
-		fmt.Printf("  ref:         %s/%s\n", result.Source, escapeCatalogText(result.ID))
+		fmt.Printf("  ref:         %s\n", escapeCatalogText(catalogRef(result.Source, result.ID)))
 		if result.Publisher != "" {
 			fmt.Printf("  publisher:   %s\n", escapeCatalogText(result.Publisher))
 		}

@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
+	"time"
 
 	"go.uber.org/zap"
 )
@@ -30,6 +32,14 @@ type multiplexListener struct {
 	started   bool // guarded by mu
 	mu        sync.RWMutex
 	loops     sync.WaitGroup
+
+	// Retry backoff for temporary Accept errors; zero means the
+	// acceptRetryMinDelay / acceptRetryMaxDelay defaults (tests override).
+	retryMinDelay time.Duration
+	retryMaxDelay time.Duration
+	// retryWaitHook, when set, runs just before an accept loop waits out a
+	// retry delay (tests only).
+	retryWaitHook func()
 }
 
 // init allocates the channels. The mux is built as a struct literal, so this
@@ -74,9 +84,42 @@ func (m *multiplexListener) Accept() (net.Conn, error) {
 	}
 }
 
-// acceptLoop continuously accepts connections from a single listener
+// Accept retry backoff for temporary errors, as in net/http.Server.Serve.
+const (
+	acceptRetryMinDelay = 5 * time.Millisecond
+	acceptRetryMaxDelay = time.Second
+)
+
+// isTemporaryAcceptError reports whether an Accept error is transient
+// (EMFILE/ENFILE at the descriptor limit, ENOBUFS/ENOMEM, a timeout, and the
+// Winsock exhaustion codes on Windows), the class
+// net/http.Server.Serve sleeps on and retries. Matched through an interface of
+// our own rather than net.Error, whose Temporary method is deprecated.
+func isTemporaryAcceptError(err error) bool {
+	var temp interface{ Temporary() bool }
+	if errors.As(err, &temp) && temp.Temporary() {
+		return true
+	}
+	return isPlatformTemporaryAcceptError(err)
+}
+
+// acceptLoop continuously accepts connections from a single listener.
+//
+// Each listener's loop is started once, so a transient Accept error is retried
+// here with a capped backoff instead of ending the loop: returning would leave
+// that listener (TCP or the tray socket) dead until the process restarts, even
+// though http.Server.Serve retries the mux. Other errors are handed to Accept
+// and end the loop.
 func (m *multiplexListener) acceptLoop(ln *Listener) {
 	defer m.loops.Done()
+	minDelay, maxDelay := m.retryMinDelay, m.retryMaxDelay
+	if minDelay <= 0 {
+		minDelay = acceptRetryMinDelay
+	}
+	if maxDelay <= 0 {
+		maxDelay = acceptRetryMaxDelay
+	}
+	var retryDelay time.Duration
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -84,6 +127,34 @@ func (m *multiplexListener) acceptLoop(ln *Listener) {
 			case <-m.done:
 				return // Expected error during shutdown
 			default:
+			}
+
+			if isTemporaryAcceptError(err) {
+				if retryDelay == 0 {
+					retryDelay = minDelay
+				} else {
+					retryDelay *= 2
+				}
+				if retryDelay > maxDelay {
+					retryDelay = maxDelay
+				}
+				m.logger.Warn("Listener accept error; retrying",
+					zap.Error(err),
+					zap.String("source", string(ln.Source)),
+					zap.String("address", ln.Address),
+					zap.Duration("retry_in", retryDelay))
+
+				if m.retryWaitHook != nil {
+					m.retryWaitHook()
+				}
+				timer := time.NewTimer(retryDelay)
+				select {
+				case <-timer.C:
+					continue
+				case <-m.done:
+					timer.Stop()
+					return
+				}
 			}
 
 			m.logger.Error("Listener accept error",
@@ -97,6 +168,7 @@ func (m *multiplexListener) acceptLoop(ln *Listener) {
 			}
 			return
 		}
+		retryDelay = 0
 
 		// Wrap connection with source tag
 		var tagged net.Conn = &taggedConn{

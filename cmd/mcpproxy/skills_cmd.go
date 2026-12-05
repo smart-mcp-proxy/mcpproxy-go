@@ -25,7 +25,7 @@ import (
 
 const skillsCallTimeout = 30 * time.Second
 
-const skillsDisabledLine = "Skills over MCP is off. Set enable_skills: true in the configuration to turn it on."
+const skillsDisabledLine = "Skills over MCP is off (enable_skills: false). Turn it on in the Web UI under Settings > General, or set enable_skills: true in the configuration."
 
 // GetSkillsCommand returns the `skills` command group.
 func GetSkillsCommand() *cobra.Command {
@@ -34,12 +34,14 @@ func GetSkillsCommand() *cobra.Command {
 		Short: "Inspect the skills that upstream servers serve (administrators)",
 		Long: `Inspect the agent skills that upstream MCP servers serve through the skills
 extension. mcpproxy reads each skill, checks the size and SHA-256 of every file
-and keeps a record you can list and read. A skill stays held until an
-administrator approves the exact content that was reviewed; skills are not
-offered to agents yet.
+and keeps a record you can list and read. Whether a new or changed skill is
+held for an administrator depends on the server's trust mode and the
+quarantine setting; an approval covers one exact content, and only approved
+skills are offered to agents.
 
-Skills over MCP is off by default. Set enable_skills: true in the configuration
-to turn it on, and expose_skills: false on a server to exclude that server.
+Skills over MCP is on by default. Set enable_skills: false in the configuration
+(or use the switch in Settings > General) to turn it off, and expose_skills:
+false on a server to exclude that server.
 
 Examples:
   mcpproxy skills list

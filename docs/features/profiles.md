@@ -65,6 +65,7 @@ See [Profile and client commands](../cli/profile-commands.md) for every command,
 | `code_execution` | `true`, `false` | inherit | Whether the `code_execution` tool exists for the profile |
 | `management_tools` | `true`, `false` | inherit | Whether `upstream_servers` and `quarantine_security` are visible under the profile |
 | `switchable_to` | list of profile names | none | The profiles a client bound to this profile (or a confined anonymous caller) may switch to with `set_profile` |
+| `tool_response_limit` | `0` or a positive number of characters | inherit | The response limit for calls served under the profile, in place of the global `tool_response_limit`. `0` means no limit. See [Response limit per profile](#response-limit-per-profile) |
 
 The field names are identical in the config file, REST, the CLI (as kebab-case flags, `--max-tier`), the MCP `profiles` tool and the UIs. Enum values are spelled the same everywhere (`as_write`, `as_read`).
 
@@ -143,6 +144,37 @@ It lists the bindings concerned and two fixes: turn `require_mcp_auth` on, or se
 
 `management_tools` decides whether `upstream_servers` and `quarantine_security` are visible under a profile: `false` hides and refuses them, `true` shows them, unset keeps the pre-profile behaviour. It never widens a credential: an agent token or client credential, and a confined anonymous caller, can only `list` and `tail_log` servers inside their scope, and `quarantine_security` stays administrator-only; adding, changing, restarting or removing servers remains an operator action. The `profiles` tool is separate: it is listed only for an administrator session (API key or socket), and only when the session's effective profile is none or sets `management_tools: true`. The `credentials` tool, which issues, lists and revokes the locked client credentials and profile-pinned agent tokens a profile is used through, follows exactly the same rule; see [Credential lifecycle over MCP](./mcp-credential-lifecycle.md).
 
+## Response limit per profile
+
+The global [`tool_response_limit`](../configuration/config-file.md) bounds tool responses, `structuredContent` included, so that one large answer does not fill an agent's context. A program that parses the JSON itself needs the opposite: the whole result, with every field in place. `read_cache` cannot rebuild it, because it pages one array of records and leaves out the fields beside it.
+
+Set `tool_response_limit` on a profile to give the callers of that profile their own limit:
+
+```json
+{
+  "tool_response_limit": 20000,
+  "profiles": [
+    { "name": "script", "servers": ["workiq", "tickets"], "max_tier": "read", "tool_response_limit": 0 }
+  ]
+}
+```
+
+```bash
+mcpproxy profile create script --servers workiq,tickets --max-tier read --tool-response-limit 0
+```
+
+The script connects to `/mcp/p/script` (or uses a client credential or agent token bound to `script`) and receives whole answers. Chats on other profiles, or on none, keep the global limit.
+
+- Unset: the profile inherits the global limit. `0`: no limit. A positive number: that many characters, which may be larger or smaller than the global limit.
+- It applies wherever the global limit does for a call under the profile: `call_tool_read`, `call_tool_write`, `call_tool_destructive`, the direct tools, `retrieve_tools` and `read_cache`.
+- It changes only how much of a response is delivered. It is not an access rule: it does not change which tools the profile admits, and setting it alone leaves a profile "legacy".
+- [Output sanitisation](./output-sanitisation.md) reads text blocks. While it is set to block, redact or strip, a structured result larger than the **global** limit is still turned into a text block so that it is sanitised, exactly as without the profile; the profile's limit then decides how much of that text is delivered. Under a "no limit" profile the JSON arrives complete and parseable, but in `content`, not in `structuredContent`. With sanitisation in its default mode, a structured result within the profile's limit (any size under "no limit") stays in `structuredContent`.
+- A structured result larger than the profile's own limit is handled as under the global limit: through `call_tool_*` it is delivered as a text block and cut, with a `read_cache` handle. On the direct surface the text is cut plainly (that surface has no `read_cache`), and a tool listed with an `outputSchema` always keeps its `structuredContent`.
+- The profile that applies is the one [resolved for the request](#which-profile-applies). When no profile applies, or the name no longer exists, the global limit is used.
+- Any caller that can select the profile gets its limit, so give a "no limit" profile only the servers the script needs.
+
+The CLI flag is `--tool-response-limit <n|inherit>` on `profile create` and `profile update` (`--clear-tool-response-limit` returns to inherit); the Web UI and macOS profile editors have the same three choices: Inherit, No limit, Custom.
+
 ## Managing profiles from every surface
 
 | | Web UI | macOS | CLI | MCP | REST |
@@ -191,7 +223,7 @@ The `set_profile` MCP tool switches the active profile **inside a live session**
 
 - The selection is keyed by the MCP session id of a **legacy-era** connection (MCP `2025-11-25` and earlier, where streamable-HTTP and SSE bind a stable id at `initialize`) and persists for the lifetime of that session. The `2026-07-28` revision has no sessions, so `set_profile` cannot persist anything there — see [Protocol eras](#protocol-eras).
 - It applies to subsequent `retrieve_tools`, `call_tool_*`, `code_execution`, direct-mode (`server__tool`) calls and `prompts/get` on the base `/mcp` endpoint — `retrieve_tools` searches the profile's per-profile index directly. It does **not** change what `tools/list` or `prompts/list` return: list responses are the same for every connection, whatever it selected (MCP `2026-07-28` forbids per-connection list variation, and MCPProxy applies that rule in both eras). The one exception during the deprecation window is the visibility of the built-in administration tools (`profiles`, `credentials`, `code_execution`, `upstream_servers`, `quarantine_security`), which a legacy session's selected profile still governs at list time.
-- Passing an empty string (`""`) clears the selection and returns to all servers. `active_profile` always reports the **stored session selection** — `""` after a clear, even for a token with a [`profile_pin`](./agent-tokens.md#profile-pinning) — while `servers` reports the **effective scope** the session can actually reach after the update: the pin's servers for a pinned token (nothing once the pinned profile has been deleted), the URL profile on a `/mcp/p/<slug>` endpoint, otherwise the selection or every configured server.
+- Passing an empty string (`""`) clears the selection and returns the session to its base: the pin, the client binding or `anonymous_profile` when one applies, otherwise all servers. `active_profile` always reports the **stored session selection** — `""` after a clear, even for a token with a [`profile_pin`](./agent-tokens.md#profile-pinning) — while `servers` reports the **effective scope** the session can actually reach after the update: the pin's servers for a pinned token (nothing once the pinned profile has been deleted), the URL profile on a `/mcp/p/<slug>` endpoint, for a caller confined by `anonymous_profile` the profile it switched to, or that profile's own servers when it has no selection (nothing once the profile has been deleted; its name is not reported), otherwise the selection or every configured server.
 - The `servers` list is always bounded by the caller's credential, using the same rule that scopes `retrieve_tools`: for an [agent token](./agent-tokens.md) scoped to specific servers it is the intersection of the effective profile (resolved pin > URL > session, see [Which profile applies](#which-profile-applies)) with the token's `allowed_servers`, so a token restricted to one server is never told about the others. On a `/mcp/p/<slug>` endpoint the URL still governs the request, so `set_profile("other")` there stores `other` as `active_profile` but reports `<slug> ∩ allowed_servers` in `servers`. API-key and socket callers see the full lists.
 - An unknown slug is rejected. An administrator (API key, socket, anonymous back-compat) gets the discovery affordance: `unknown profile '<slug>' (available: research, deploy)`. An agent token gets `unknown profile '<slug>'` with no list at all: it may select only the profiles overlapping its `allowed_servers` (or its pin while the pin still has reach), and a profile entirely outside its reach (an empty profile, a profile whose servers are all outside `allowed_servers`, or the token's own pin once it no longer exists or no longer overlaps the token's servers) is rejected with that same error rather than confirmed as existing. A pinned token asking for any profile OTHER than its pin (see [profile pinning](./agent-tokens.md#profile-pinning)) is rejected with that same `unknown profile '<slug>'` error too — never a distinct "pinned to..." message, which would let the token confirm from the wording alone that it is pinned, and to what, from a refusal aimed at a different slug. The check looks only at the requested slug (and the token's pin) and tests the token's own `allowed_servers` against that profile's precomputed server set — its cost does not depend on how many other profiles are configured, on how many servers the requested profile declares or on how many servers are configured at all, only on the size of the token's own grant — so a token cannot learn which profiles or servers exist, or whether it is pinned, from `set_profile`, by body or by timing.
 - A [client credential](#client-credentials-and-bindings) (`mcp_cli_...`) is told why a switch failed, by its own binding mode alone: a locked client gets `cannot switch to profile '<slug>': this client's profile is locked`, a switchable client `cannot switch to profile '<slug>': it is not a profile this client may switch to`. The text never depends on whether the slug exists or is in `switchable_to` (every refused slug gets the same text with the slug substituted) and never names the bound profile. Setting `profile` to the client's own bound profile is still admitted.

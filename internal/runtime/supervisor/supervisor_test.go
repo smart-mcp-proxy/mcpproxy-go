@@ -1137,6 +1137,31 @@ func TestToolInfosFromMetadata_ParsesParamsJSON(t *testing.T) {
 	require.Equal(t, []interface{}{"path"}, required)
 }
 
+// Spec 137 (PR-1): the captured listing extras reach StateView, which the
+// REST tool listings read. A tool without extras keeps a nil Listing.
+func TestToolInfosFromMetadata_CarriesListingExtras(t *testing.T) {
+	extras := &config.ToolListingExtras{Title: "Read a file", DeferLoading: true, TaskSupport: "optional"}
+	infos := toolInfosFromMetadata([]*config.ToolMetadata{
+		{Name: "read_file", ServerName: "fs", Listing: extras},
+		{Name: "plain", ServerName: "fs"},
+	})
+	require.Len(t, infos, 2)
+	// Spec 137 PR-2: StateView caches no title; the rest is carried.
+	require.NotNil(t, infos[0].Listing)
+	assert.Empty(t, infos[0].Listing.Title)
+	assert.True(t, infos[0].Listing.DeferLoading)
+	assert.Equal(t, "optional", infos[0].Listing.TaskSupport)
+	assert.Equal(t, "Read a file", extras.Title, "the discovery metadata is never mutated")
+	require.Nil(t, infos[1].Listing)
+
+	ann := toolInfosFromMetadata([]*config.ToolMetadata{{Name: "t", Annotations: &config.ToolAnnotations{Title: "T"}}})
+	require.NotNil(t, ann[0].Annotations)
+	assert.Empty(t, ann[0].Annotations.Title)
+	assert.True(t, ann[0].AnnotationsTitled, "the presence of a title (no text) is kept")
+	plain := toolInfosFromMetadata([]*config.ToolMetadata{{Name: "t", Annotations: &config.ToolAnnotations{}}})
+	assert.False(t, plain[0].AnnotationsTitled)
+}
+
 // TestToolInfosFromMetadata_EmptyAndMalformed asserts we never fabricate a
 // placeholder schema: an absent or unparsable ParamsJSON leaves InputSchema
 // nil so the field is omitted downstream rather than reported as an empty

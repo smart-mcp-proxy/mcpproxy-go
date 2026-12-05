@@ -12,6 +12,12 @@ server by `(registryId, serverId)`; the daemon re-derives the runnable config
 from the registry entry and adds it **quarantined** so you can review it before
 it is exposed to agents.
 
+The `serverId` is the entry's id as search returns it. When no entry has that
+exact id, `<registryId>/<serverId>` is tried as well, so the built-in reference
+servers, whose ids already start with `reference/`, can be added with
+`mcpproxy catalog add reference/filesystem` or
+`POST /api/v1/registries/reference/servers/filesystem/add`.
+
 The same operation is available from the CLI, the REST API, and the MCP
 `upstream_servers` tool. All three surfaces call one server-side core operation
 (`AddServerFromRegistry`), so behaviour and error codes are identical everywhere
@@ -22,9 +28,12 @@ The same operation is available from the CLI, the REST API, and the MCP
 The Web UI's **+ Add → Server** page, the macOS Add Server sheet and the CLI's
 `mcpproxy catalog` commands are a **catalog** over every enabled registry
 (each registry is a *catalog source*). One search merges the sources and ranks
-the results: the official source first, then verified publishers, then
-popularity, then text relevance, then title. Every surface shows the same order
-and the same words:
+the results first by how well the name matches the query (publisher match,
+exact name, prefix, name token, substring or description, then namespace-only),
+then official source, verified publisher, popularity, title and id. With an
+empty query there is no ranked list; the catalog shows two sections instead:
+Official (curated order) and Popular (sorted by popularity). Every surface
+shows the same order and the same words:
 
 - A result shows its title (the id as secondary text), publisher, a verified
   badge and the stars or installs when the source provides them.
@@ -96,7 +105,7 @@ mcpproxy registry add official io.github.example/github-mcp --env 'GITHUB_TOKEN=
 # ✅ Added github-mcp to MCPProxy (quarantined for review — inspect with: mcpproxy review show github-mcp, then approve with: mcpproxy review approve github-mcp --yes)
 ```
 
-For credentials, avoid putting a literal value in `--env`: it is a command-line argument and may be retained in shell history or exposed in process listings. Store the value with `mcpproxy secrets set github-token`, then use a quoted keyring reference such as `--env 'GITHUB_TOKEN=${keyring:github-token}'`. The current interactive prompt echoes typed characters in the terminal; use `--from-stdin` with a trusted secret source when that is unsuitable.
+For credentials, avoid putting a literal value in `--env`: it is a command-line argument and may be retained in shell history or exposed in process listings. Store the value with `mcpproxy secrets set github-token`, then use a quoted keyring reference such as `--env 'GITHUB_TOKEN=${keyring:github-token}'`. When stdin is a terminal, typed characters are not echoed. When stdin is not a terminal, the CLI reads the secret from stdin; use `--from-stdin` to make that mode explicit with a trusted secret source.
 
 Notes:
 

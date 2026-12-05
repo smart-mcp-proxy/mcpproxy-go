@@ -197,6 +197,53 @@ final class ReviewPresentationTests: XCTestCase {
         for tool in tools { XCTAssertEqual(ReviewPresentation.toolState(tool, quarantined: true), .allowToggle) }
     }
 
+    // MARK: Needs-review filter
+
+    func testNeedsReviewFirstPutsChangedThenPendingAndKeepsServerOrder() throws {
+        let tools = try review(quarantined: false, tools: [("a1", "approved", false), ("p1", "pending", false), ("c1", "changed", false), ("b1", "approved", true), ("p2", "pending", false), ("c2", "changed", false)]).tools
+        XCTAssertEqual(ReviewPresentation.needsReviewFirst(tools).map(\.name), ["c1", "c2", "p1", "p2", "a1", "b1"])
+    }
+
+    func testScopeDefaultsToNeedsReviewAndHidesDecidedTools() throws {
+        let tools = try review(quarantined: false, tools: [("a1", "approved", false), ("c1", "changed", false), ("b1", "approved", true)]).tools
+        let scope = ReviewPresentation.effectiveScope(tools, quarantined: false, chosen: nil)
+        XCTAssertEqual(scope, .needsReview)
+        XCTAssertEqual(ReviewPresentation.visibleTools(tools, scope: scope).map(\.name), ["c1"])
+        XCTAssertEqual(ReviewPresentation.scopeLabel(.needsReview, tools: tools), "Needs review (1)")
+        XCTAssertEqual(ReviewPresentation.scopeLabel(.all, tools: tools), "All tools (3)")
+    }
+
+    func testAllToolsScopeShowsEverythingWithNeedsReviewFirst() throws {
+        let tools = try review(quarantined: false, tools: [("a1", "approved", false), ("c1", "changed", false)]).tools
+        let scope = ReviewPresentation.effectiveScope(tools, quarantined: false, chosen: .all)
+        XCTAssertEqual(scope, .all)
+        XCTAssertEqual(ReviewPresentation.visibleTools(tools, scope: scope).map(\.name), ["c1", "a1"])
+    }
+
+    func testNoScopeWhenNothingNeedsReview() throws {
+        let tools = try review(quarantined: false, tools: [("b", "approved", false), ("a", "approved", true)]).tools
+        // An explicit "Needs review" pick does not leave an empty list behind once the last tool is decided.
+        let scope = ReviewPresentation.effectiveScope(tools, quarantined: false, chosen: .needsReview)
+        XCTAssertNil(scope)
+        XCTAssertEqual(ReviewPresentation.visibleTools(tools, scope: scope).map(\.name), ["b", "a"])
+    }
+
+    func testNeedsReviewIsPendingOrChangedLikeTheHeadline() throws {
+        // One definition for the filter, the sort and the headline count, as on the Web screen.
+        let fixture = try review(quarantined: false, tools: [("a1", "approved", false), ("x1", "unknown", false), ("p1", "pending", false), ("c1", "changed", false)])
+        XCTAssertEqual(fixture.tools.filter(ReviewPresentation.needsReview).map(\.name), ["p1", "c1"])
+        XCTAssertEqual(ReviewPresentation.needsReviewFirst(fixture.tools).map(\.name), ["c1", "p1", "a1", "x1"])
+        XCTAssertEqual(ReviewPresentation.scopeLabel(.needsReview, tools: fixture.tools), "Needs review (2)")
+        XCTAssertEqual(ReviewPresentation.headline(fixture).subtitle, "2 tools need review. Agents cannot call them until approved.")
+    }
+
+    func testQuarantinedServerIsNeverFiltered() throws {
+        // Every row on a quarantined server is part of "Approve Server": a hidden unchecked row would be blocked unseen.
+        let tools = try review(quarantined: true, tools: [("a1", "approved", false), ("p1", "pending", false)]).tools
+        XCTAssertNil(ReviewPresentation.effectiveScope(tools, quarantined: true, chosen: .needsReview))
+        XCTAssertEqual(ReviewPresentation.visibleTools(tools, scope: nil).map(\.name), ["a1", "p1"])
+    }
+
     // MARK: UX-02 cross-review r4: the decision is the one on screen at the click
 
     private func hashedReview(server: String, captured: Bool = true, tools: [(String, String)]) throws -> ServerReviewResponse {

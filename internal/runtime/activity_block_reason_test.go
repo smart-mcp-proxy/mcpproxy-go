@@ -38,7 +38,7 @@ func TestActivityService_ToolCallCompletedPersistsBlockReason(t *testing.T) {
 			defer rt.UnsubscribeEvents(sub)
 
 			rt.EmitActivityToolCallCompletedAttributed(
-				"github", "create_issue", "", "req-1", "internal", "blocked", "blocked by profile", 0,
+				"github", "create_issue", "", "req-1", "internal", "blocked", "blocked by profile", NotMeasured(),
 				nil, "", false, "", nil, "", "", 0, 0,
 				"", nil, "p-1", tc.blockReason,
 				ActivityAttribution{Profile: "x", ProfileSource: "pin"},

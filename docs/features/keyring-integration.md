@@ -59,9 +59,11 @@ The same rules apply wherever it is used:
 
 - The path must be absolute. A symlink is followed (Kubernetes secret volumes are symlinks) but must
   point at a regular file. On Windows an absolute path has a drive letter (`C:\ProgramData\mcpproxy\key`
-  or `C:/ProgramData/mcpproxy/key`); a path that starts with `/` and has no drive is not absolute. In
-  `mcp_config.json` a backslash must be escaped (`"${file:C:\\ProgramData\\mcpproxy\\key}"`), so forward
-  slashes are easier.
+  or `C:/ProgramData/mcpproxy/key`); a path that starts with `/` and has no drive is not absolute. UNC
+  paths (`\\server\share\...`, `//server/share/...`) and device namespaces (`\\?\`, `\\.\`, and the
+  forward-slash or mixed spellings) are refused so a `${file:}` reference cannot trigger SMB or bypass
+  containment. In `mcp_config.json` a backslash must be escaped
+  (`"${file:C:\\ProgramData\\mcpproxy\\key}"`), so forward slashes are easier.
 - At most 64 KiB is read. A larger file is an error, never a truncated secret.
 - One trailing newline is removed, LF or CRLF, so a file written on Windows resolves to the same value
   as one written on Linux. Leading and inner whitespace are kept.
@@ -144,7 +146,7 @@ MCPPROXY_KEYRING_WRITE=1 mcpproxy secrets set my-api-key
 
 Without it the command stops before asking for the value and prints this command. See [macOS: storing a secret from a terminal](#macos-storing-a-secret-from-a-terminal) for the reason. Linux and Windows need no opt-in, and neither does reading a secret.
 
-Avoid putting a literal secret in the command arguments: shells may keep it in history and processes may expose their arguments. The interactive prompt avoids a secret command argument, but the current CLI echoes typed characters in the terminal. Use `--from-stdin` with a trusted secret source when terminal echo is unsuitable.
+Avoid putting a literal secret in the command arguments: shells may keep it in history and processes may expose their arguments. When stdin is a terminal, the prompt reads the secret without echoing typed characters. Otherwise, the CLI reads the secret from stdin; `--from-stdin` explicitly selects that input mode for a trusted secret source.
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -443,7 +445,7 @@ mcpproxy doctor
 
 ```bash
 mcpproxy secrets set my-api-key
-# Enter secret value: (typed characters are echoed in the terminal)
+# Enter secret value: (input is hidden)
 ```
 
 On macOS, run it as `MCPPROXY_KEYRING_WRITE=1 mcpproxy secrets set my-api-key` ([why](#macos-storing-a-secret-from-a-terminal)).

@@ -108,6 +108,9 @@ type countingUpstream struct {
 	// okMeta, when set, is attached as the successful answer's result _meta
 	// (Spec 058 FR-016b: what the proxy relays, and what it must strip).
 	okMeta atomic.Pointer[mcp.Meta]
+	// okStructured, when set, is attached as the successful answer's
+	// structuredContent.
+	okStructured atomic.Pointer[map[string]any]
 }
 
 // serve registers one more tool on the running stub upstream, for tests
@@ -142,6 +145,9 @@ func (u *countingUpstream) serve(spec toolSpec) {
 			}
 			res := mcp.NewToolResultText(body)
 			res.Meta = u.okMeta.Load()
+			if structured := u.okStructured.Load(); structured != nil {
+				res.StructuredContent = *structured
+			}
 			return res, nil
 		})
 }
@@ -169,6 +175,10 @@ func startCountingUpstream(t *testing.T, proxy *MCPProxyServer, rt *runtime.Runt
 	// Close, not Shutdown: the proxy may still hold this upstream's
 	// standalone GET stream (GH #1910), and Shutdown waits for it.
 	t.Cleanup(func() { _ = httpSrv.Close() })
+	// Runs before the close above: the proxy's client leaves while the stub
+	// still listens instead of redialing its closed port until the manager
+	// shuts down.
+	stopUpstreamBeforeFixtureClose(t, proxy.upstreamManager, server)
 	up.URL = fmt.Sprintf("http://%s", ln.Addr().String())
 
 	serverCfg := &config.ServerConfig{Name: server, URL: up.URL, Protocol: "streamable-http", Enabled: true}

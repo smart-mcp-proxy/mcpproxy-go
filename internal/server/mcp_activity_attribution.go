@@ -2,11 +2,12 @@ package server
 
 import (
 	"context"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/audit"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
@@ -69,6 +70,9 @@ func (p *MCPProxyServer) activityAttribution(ctx context.Context, sessionID stri
 		if attr.ClientID == "" && ac.IsClientCredential() {
 			attr.ClientID = ac.ClientID
 		}
+		if attr.GrantID == "" {
+			attr.GrantID = ac.GrantID
+		}
 	}
 
 	if sessionID == "" {
@@ -98,6 +102,9 @@ func (p *MCPProxyServer) activityAttribution(ctx context.Context, sessionID stri
 			}
 			if attr.ClientID == "" && sessionCredential {
 				attr.ClientID = info.ClientID
+			}
+			if attr.GrantID == "" && sessionCredential {
+				attr.GrantID = info.GrantID
 			}
 			if attr.ProfileSource == "" {
 				attr.Profile = info.Profile
@@ -142,6 +149,16 @@ func (p *MCPProxyServer) activityAttribution(ctx context.Context, sessionID stri
 	}
 	if attr.Surface == "" {
 		attr.Surface = reqcontext.ClientSurface(ctx)
+	}
+	if attr.TransportRequestID == "" {
+		// The response's X-Request-Id, so `activity list --request-id` finds
+		// the rows of a REST call (REST only, like the audit line's field).
+		// A credential-shaped id is masked on the audit line; the row would
+		// show it whole in list, detail and exports, so it is left out (the
+		// masked audit value does not join either).
+		if id := auditTransportRequestID(ctx); !audit.LooksLikeCredential(id) {
+			attr.TransportRequestID = id
+		}
 	}
 	attr.PolicyRefusal = isPolicyRefusal(ctx)
 	return attr

@@ -163,8 +163,18 @@ type CallbackServer struct {
 	logger *zap.Logger
 
 	waitersMu         sync.Mutex
-	waiters           map[string]chan map[string]string
+	waiters           map[string]chan CallbackResult
 	remoteCallbackURL string // protected by waitersMu
+	// issuerChecks holds the RFC 9207 expectation each flow armed for its
+	// state (Spec 135 FR-002/FR-003). Protected by waitersMu; an entry lives
+	// exactly as long as the state's waiter.
+	issuerChecks map[string]IssuerExpectation
+	// reserved holds states a flow has claimed before its authorization URL
+	// (and so its issuer check) exists. A reserved state keeps the listener
+	// in use (waiterCount) but cannot take a callback: no URL carrying it
+	// has left the flow yet. RegisterArmedState turns it into a waiter.
+	// Protected by waitersMu.
+	reserved map[string]struct{}
 	// invalidated maps a state whose flow gave up (its instance was retired
 	// while it waited, GH #1722) to the reason, so the callback that arrives
 	// later can say why the login was invalidated. Protected by waitersMu;
@@ -713,8 +723,14 @@ func CreateOAuthConfigWithEnv(env Env, serverConfig *config.ServerConfig, storag
 
 	// Priority 2 & 3: Auto-detect resource if not manually specified
 	if _, hasResource := extraParams["resource"]; !hasResource {
-		detectedResource := autoDetectResource(env, serverConfig, logger)
-		if detectedResource != "" {
+		// The well-known metadata first: autoDetectResource sends an
+		// unauthenticated POST, which some servers count as a failed login.
+		if metadata := wellKnownPRM(env, serverConfig.URL, overridesFromConfig(serverConfig), resourceDetectRequestTimeout, logger); metadata != nil {
+			extraParams["resource"] = metadata.Resource
+			logger.Info("Auto-detected resource parameter from well-known Protected Resource Metadata (RFC 9728)",
+				zap.String("server", serverConfig.Name),
+				zap.String("resource", logSafeURL(metadata.Resource)))
+		} else if detectedResource := autoDetectResource(env, serverConfig, logger); detectedResource != "" {
 			extraParams["resource"] = detectedResource
 		}
 	}
@@ -1436,7 +1452,7 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 	// Use persistent token store to persist tokens across daemon restarts if storage is available
 	var tokenStore client.TokenStore
 	if storage != nil {
-		tokenStore = NewBoundPersistentTokenStore(serverConfig.Name, serverConfig.URL, storage, env.Binding)
+		tokenStore = NewBoundPersistentTokenStoreWithLogger(serverConfig.Name, serverConfig.URL, storage, env.Binding, logger)
 		logger.Info("🔧 Using persistent token store for OAuth tokens",
 			zap.String("server", serverConfig.Name),
 			zap.String("storage", "BBolt database"))
@@ -1544,6 +1560,12 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 		PKCEEnabled:           true,                  // Always enable PKCE for security
 		AuthServerMetadataURL: authServerMetadataURL, // Explicit metadata URL for proper discovery
 		HTTPClient:            httpClient,            // Custom HTTP client with transport wrapper (extra params + status normalization)
+		// Spec 135 FR-019 (research R1a): mcp-go v1.0 always sent a client
+		// secret in the token request body. v1.2+ follows the registration
+		// response or the metadata, and mcpproxy does not persist the
+		// registered method, so a reconnect could switch methods mid-grant.
+		// Without a secret this still sends none.
+		TokenEndpointAuthMethod: "client_secret_post",
 	}
 
 	logger.Info("OAuth config created successfully",
@@ -1773,7 +1795,7 @@ func (m *CallbackServerManager) StartCallbackServerOnHost(serverName string, bin
 		BindHost:    bindHost,
 		Path:        path,
 		logger:      logger.With(zap.String("server", serverName), zap.String("bind_host", bindHost), zap.Int("port", port), zap.String("path", path)),
-		waiters:     make(map[string]chan map[string]string),
+		waiters:     make(map[string]chan CallbackResult),
 	}
 
 	// The handler is a plain http.HandlerFunc, deliberately NOT registered
@@ -1830,7 +1852,7 @@ func (m *CallbackServerManager) StartCallbackServerOnHost(serverName string, bin
 // Registering the same state twice returns the same channel, which lets the
 // flow that mints the state register early and the goroutine that waits for it
 // obtain the same channel later without a second buffer.
-func (c *CallbackServer) RegisterState(state string) <-chan map[string]string {
+func (c *CallbackServer) RegisterState(state string) <-chan CallbackResult {
 	c.waitersMu.Lock()
 	defer c.waitersMu.Unlock()
 
@@ -1838,7 +1860,7 @@ func (c *CallbackServer) RegisterState(state string) <-chan map[string]string {
 		return ch
 	}
 
-	ch := make(chan map[string]string, 1)
+	ch := make(chan CallbackResult, 1)
 	c.waiters[state] = ch
 	c.logger.Debug("Registered OAuth callback waiter", zap.String("state", StateFingerprint(state)))
 	return ch
@@ -1850,10 +1872,69 @@ func (c *CallbackServer) UnregisterState(state string) {
 	c.waitersMu.Lock()
 	defer c.waitersMu.Unlock()
 
+	delete(c.reserved, state)
 	if _, exists := c.waiters[state]; exists {
 		delete(c.waiters, state)
+		delete(c.issuerChecks, state)
 		c.logger.Debug("Unregistered OAuth callback waiter", zap.String("state", StateFingerprint(state)))
 	}
+}
+
+// ReserveState claims state for the flow that minted it before its
+// authorization URL exists (Spec 135 FR-002). The reservation keeps this
+// listener from being replaced by another flow's binding in that window
+// (waiterCount counts it), but it is not a waiter: a callback for a reserved
+// state is refused as unknown, because no issuer check exists for it yet.
+// RegisterArmedState completes it; UnregisterState releases it.
+func (c *CallbackServer) ReserveState(state string) {
+	c.waitersMu.Lock()
+	defer c.waitersMu.Unlock()
+	if _, exists := c.waiters[state]; exists {
+		return
+	}
+	if c.reserved == nil {
+		c.reserved = make(map[string]struct{})
+	}
+	c.reserved[state] = struct{}{}
+}
+
+// RegisterArmedState registers the waiter for state and records its issuer
+// expectation in one step under one lock (Spec 135 FR-002), so no callback can
+// take the waiter before the issuer check exists. Registering a state that
+// already has a waiter returns that waiter and replaces its expectation.
+func (c *CallbackServer) RegisterArmedState(state string, e IssuerExpectation) <-chan CallbackResult {
+	c.waitersMu.Lock()
+	defer c.waitersMu.Unlock()
+	ch, exists := c.waiters[state]
+	if !exists {
+		ch = make(chan CallbackResult, 1)
+		c.waiters[state] = ch
+	}
+	delete(c.reserved, state)
+	if c.issuerChecks == nil {
+		c.issuerChecks = make(map[string]IssuerExpectation)
+	}
+	c.issuerChecks[state] = e
+	c.logger.Debug("Registered OAuth callback waiter with its issuer check", zap.String("state", StateFingerprint(state)))
+	return ch
+}
+
+// ArmIssuerCheck records the issuer expectation of the flow that registered
+// state (Spec 135 FR-002). The flow calls it after its authorization URL is
+// built and before the URL leaves it, so the callback handler decides the
+// response's iss for that flow before choosing the page (FR-003). It returns
+// false, storing nothing, when no waiter is registered for state.
+func (c *CallbackServer) ArmIssuerCheck(state string, e IssuerExpectation) bool {
+	c.waitersMu.Lock()
+	defer c.waitersMu.Unlock()
+	if _, exists := c.waiters[state]; !exists {
+		return false
+	}
+	if c.issuerChecks == nil {
+		c.issuerChecks = make(map[string]IssuerExpectation)
+	}
+	c.issuerChecks[state] = e
+	return true
 }
 
 // InvalidateState drops the waiter for a state whose flow cannot finish any
@@ -1868,6 +1949,7 @@ func (c *CallbackServer) InvalidateState(state, reason string) {
 		return
 	}
 	delete(c.waiters, state)
+	delete(c.issuerChecks, state)
 	if c.invalidated == nil {
 		c.invalidated = make(map[string]string)
 	}
@@ -1899,7 +1981,7 @@ func (c *CallbackServer) invalidationReason(state string) string {
 func (c *CallbackServer) waiterCount() int {
 	c.waitersMu.Lock()
 	defer c.waitersMu.Unlock()
-	return len(c.waiters)
+	return len(c.waiters) + len(c.reserved)
 }
 
 // HasState reports whether a flow is currently waiting for this state.
@@ -1910,14 +1992,17 @@ func (c *CallbackServer) HasState(state string) bool {
 	return exists
 }
 
-// deliver hands the callback params to the flow that registered this state.
-// The waiter is single-use: it is removed on delivery so a replayed callback
-// cannot be delivered twice. Returns false when no flow is waiting.
-func (c *CallbackServer) deliver(state string, params map[string]string) bool {
+// take removes the waiter for state together with its armed issuer
+// expectation, atomically, so one callback alone can consume a flow. The
+// waiter is single-use: a replayed callback cannot be delivered twice.
+// Returns false when no flow is waiting.
+func (c *CallbackServer) take(state string) (chan CallbackResult, IssuerExpectation, bool) {
 	c.waitersMu.Lock()
 	ch, exists := c.waiters[state]
+	exp := c.issuerChecks[state]
 	if exists {
 		delete(c.waiters, state)
+		delete(c.issuerChecks, state)
 	}
 	waiterCount := len(c.waiters)
 	c.waitersMu.Unlock()
@@ -1926,11 +2011,15 @@ func (c *CallbackServer) deliver(state string, params map[string]string) bool {
 		c.logger.Warn("OAuth callback carries a state no flow is waiting for",
 			zap.String("state", StateFingerprint(state)),
 			zap.Int("other_waiters", waiterCount))
-		return false
+		return nil, IssuerExpectation{}, false
 	}
+	return ch, exp, true
+}
 
+// send hands a result to a waiter channel taken by take.
+func (c *CallbackServer) send(state string, ch chan CallbackResult, result CallbackResult) bool {
 	select {
-	case ch <- params:
+	case ch <- result:
 		return true
 	default:
 		// Cannot happen: the channel is buffered and single-use.
@@ -1948,7 +2037,9 @@ func (c *CallbackServer) dropAllWaiters() int {
 	defer c.waitersMu.Unlock()
 
 	dropped := len(c.waiters)
-	c.waiters = make(map[string]chan map[string]string)
+	c.waiters = make(map[string]chan CallbackResult)
+	c.issuerChecks = nil
+	c.reserved = nil
 	return dropped
 }
 
@@ -2003,6 +2094,8 @@ func (c *CallbackServer) handleCallback(w http.ResponseWriter, r *http.Request) 
 }
 
 func (c *CallbackServer) handleCallbackWithFailureNotification(w http.ResponseWriter, r *http.Request, notifyFailure bool) {
+	// The remote callback reaches here without handleRequest, so this line
+	// logs the query too (each value scrubbed by its name).
 	c.logger.Info("🎯 OAuth callback received",
 		zap.String("method", r.Method),
 		zap.String("path", LogSafeRequestPath(r.URL.Path)),
@@ -2010,13 +2103,28 @@ func (c *CallbackServer) handleCallbackWithFailureNotification(w http.ResponseWr
 		zap.String("remote_addr", r.RemoteAddr),
 		zap.String("user_agent", r.UserAgent()))
 
-	// Extract query parameters
-	params := make(map[string]string)
-	for key, values := range r.URL.Query() {
-		if len(values) > 0 {
-			params[key] = values[0]
+	// Spec 135 FR-001: one strict parse before any waiter is taken, any
+	// provider error is reported or any page is chosen.
+	query, err := ParseCallbackQuery(r.URL.RawQuery)
+	if err != nil {
+		c.logger.Warn("❌ OAuth callback rejected before delivery", zap.Error(err))
+		if notifyFailure {
+			GetTokenStoreManager().RecordOAuthFailure(c.ServerName,
+				fmt.Errorf("OAuth callback for server %q was rejected: %w", c.ServerName, err))
 		}
+		c.writePage(w, http.StatusBadRequest, callbackPage(callbackTitleFailed,
+			fmt.Sprintf("The sign-in response was malformed (%s). Nothing was signed in. Start the login again from mcpproxy for '%s'.",
+				err.Error(), c.ServerName)))
+		return
 	}
+	c.handleParsedCallback(w, query, notifyFailure)
+}
+
+// handleParsedCallback routes a query ParseCallbackQuery accepted to the flow
+// that minted its state and writes the browser page.
+func (c *CallbackServer) handleParsedCallback(w http.ResponseWriter, query url.Values, notifyFailure bool) {
+	params := query
+	_, issPresent := query["iss"]
 
 	// Log specific OAuth parameters
 	// Issue #1158 (review round 2, finding B1): the authorization CODE is a
@@ -2026,27 +2134,29 @@ func (c *CallbackServer) handleCallbackWithFailureNotification(w http.ResponseWr
 	// keeps the one thing an operator debugging a callback needs from the code:
 	// whether the provider sent one at all.
 	c.logger.Info("🔍 OAuth callback parameters extracted",
-		zap.Bool("code_present", params["code"] != ""),
-		zap.String("code", callbackParamField("code", params["code"])),
-		zap.String("state", StateFingerprint(params["state"])),
-		zap.String("error", ScrubUpstreamText(params["error"])),
-		zap.String("error_description", ScrubUpstreamText(params["error_description"])),
+		zap.Bool("code_present", params.Get("code") != ""),
+		zap.String("code", callbackParamField("code", params.Get("code"))),
+		zap.String("state", StateFingerprint(params.Get("state"))),
+		// Spec 135 FR-005: the provider's error is reported only once the
+		// issuer decision has passed (logged in the provider-error branch).
+		zap.Bool("error_present", params.Get("error") != ""),
+		zap.Bool("iss_present", issPresent),
 		zap.Int("total_params", len(params)))
 
-	state := params["state"]
+	state := params.Get("state")
 
 	// Route the params to the flow that minted this state. A callback nobody is
 	// waiting for is NOT delivered to some other flow and NOT reported to the
 	// user as a success (issue #975).
-	if !c.deliver(state, params) {
+	ch, issuerCheck, taken := c.take(state)
+	if !taken {
 		reason := fmt.Errorf("OAuth callback for server %q could not be delivered: state %s is unknown or expired "+
 			"(the sign-in may have timed out, or it was started by a different mcpproxy session)", c.ServerName, StateFingerprint(state))
-		if state == "" {
-			reason = fmt.Errorf("OAuth callback for server %q carried no state parameter and was rejected", c.ServerName)
-		}
 		c.logger.Error("❌ OAuth callback dropped - no flow is waiting for this state",
 			zap.String("state", StateFingerprint(state)),
-			zap.String("error", ScrubUpstreamText(params["error"])))
+			// No flow, so no issuer decision: the provider error is not
+			// reported (Spec 135 FR-005), only its presence.
+			zap.Bool("error_present", params.Get("error") != ""))
 
 		// Surface it to the operator instead of burying it in the log (issue #975).
 		if notifyFailure {
@@ -2063,14 +2173,60 @@ func (c *CallbackServer) handleCallbackWithFailureNotification(w http.ResponseWr
 		return
 	}
 
+	// The received iss is never logged: it is attacker-controlled free text
+	// that no masker reliably covers (query, fragment, encodings). Logs say
+	// only whether it was present.
+	//
+	// Spec 135 FR-003/FR-005: the issuer decision runs for the flow this
+	// state selects, before the provider's error is reported and before the
+	// page is chosen. A refusal reaches the flow as CallbackResult.Err, so
+	// the code is never exchanged; the flow records it.
+	if issuerCheck.Armed() {
+		decision, issErr := DecideAuthorizationResponseIssuer(query, issuerCheck.Expected, issuerCheck.Skip)
+		if issErr != nil {
+			c.send(state, ch, CallbackResult{Query: query, Err: issErr})
+			c.logger.Warn("❌ OAuth callback refused: the response's issuer does not match the flow",
+				zap.String("state", StateFingerprint(state)),
+				zap.String("expected_issuer_origin", issuerOriginOrUnknown(issuerCheck.Expected.Issuer)),
+				zap.String("issuer_source", string(issuerCheck.Expected.Source)),
+				zap.Bool("iss_present", issPresent))
+			// Not recorded here: the flow that owns this state receives the
+			// refusal and records it once, on the loopback and the remote
+			// callback alike, under its own retirement rules.
+			c.writePage(w, http.StatusBadRequest, callbackPage(callbackTitleFailed,
+				fmt.Sprintf("The sign-in response could not be confirmed as coming from the expected authorization server (%s). "+
+					"Nothing was signed in. Start the sign-in again from mcpproxy for '%s'.",
+					issuerOriginOrUnknown(issuerCheck.Expected.Issuer), c.ServerName)))
+			return
+		}
+		switch {
+		case decision.Waived != "":
+			c.logger.Warn("⚠️ OAuth callback issuer check waived; this login is not mix-up protected",
+				zap.String("reason", decision.Waived),
+				zap.String("state", StateFingerprint(state)),
+				zap.String("expected_issuer_origin", issuerOriginOrUnknown(issuerCheck.Expected.Issuer)),
+				zap.Bool("iss_present", issPresent))
+		case issPresent && issuerCheck.Expected.Source == IssuerSourceSynthetic:
+			// FR-004: a present iss on a synthetic flow is logged, never kept.
+			c.logger.Info("OAuth callback carries an iss for an endpoint-override (synthetic) issuer; not used as provenance",
+				zap.String("state", StateFingerprint(state)),
+				zap.String("expected_issuer_origin", issuerOriginOrUnknown(issuerCheck.Expected.Issuer)))
+		}
+	}
+	c.send(state, ch, CallbackResult{Query: query})
+
 	c.logger.Info("✅ OAuth callback parameters delivered to the waiting flow",
 		zap.String("state", StateFingerprint(state)))
 
 	// The provider itself reported a failure: the flow was told, but the user
 	// must not see a success page.
-	if providerErr := params["error"]; providerErr != "" {
+	if providerErr := params.Get("error"); providerErr != "" {
+		c.logger.Warn("OAuth provider returned an error to the sign-in",
+			zap.String("state", StateFingerprint(state)),
+			zap.String("error", ScrubUpstreamText(providerErr)),
+			zap.String("error_description", ScrubUpstreamText(params.Get("error_description"))))
 		message := providerErr
-		if desc := params["error_description"]; desc != "" {
+		if desc := params.Get("error_description"); desc != "" {
 			message = providerErr + ": " + desc
 		}
 		c.writePage(w, http.StatusBadRequest, callbackPage(
@@ -2355,12 +2511,21 @@ func preflightMetadataURL(env Env, serverConfig *config.ServerConfig, ov discove
 	v, err := globalDiscoveryCache.doWith(key, serverConfig.URL, func() (any, time.Duration, []discoverySeed, error) {
 		// First, try to discover the auth server URL from Protected Resource Metadata
 		// This is necessary for servers like Smithery that use separate domains
-		authServerURL := discoverAuthServerURL(env, serverConfig.URL, 5*time.Second, func(prmURL string) (*ProtectedResourceMetadata, error) {
-			// Record the advertised PRM URL so a later 401 that advertises a
-			// different one invalidates this result (FR-026).
-			globalDiscoveryCache.noteResourceMetadataURL(serverConfig.URL, prmURL)
-			return cachedPRM(env, serverConfig.URL, ov, prmURL, 5*time.Second)
-		})
+		// The well-known metadata first: discoverAuthServerURL sends an
+		// unauthenticated POST, which some servers count as a failed login.
+		var authServerURL string
+		if prm := wellKnownPRM(env, serverConfig.URL, ov, 5*time.Second, logger); prm != nil {
+			if len(prm.AuthorizationServers) > 0 {
+				authServerURL = prm.AuthorizationServers[0]
+			}
+		} else {
+			authServerURL = discoverAuthServerURL(env, serverConfig.URL, 5*time.Second, func(prmURL string) (*ProtectedResourceMetadata, error) {
+				// Record the advertised PRM URL so a later 401 that advertises a
+				// different one invalidates this result (FR-026).
+				globalDiscoveryCache.noteResourceMetadataURL(serverConfig.URL, prmURL)
+				return cachedPRM(env, serverConfig.URL, ov, prmURL, 5*time.Second)
+			})
+		}
 		urlToUse := serverConfig.URL
 		if authServerURL != "" {
 			urlToUse = authServerURL

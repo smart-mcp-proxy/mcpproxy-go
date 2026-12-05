@@ -2,16 +2,19 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"reflect"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -126,9 +129,10 @@ type CommitTx struct {
 	next   *config.Config
 
 	baseNames map[string]bool
-	created   map[string]bool // created in this tx and absent from base
-	removed   map[string]bool // present in base and removed in this tx
-	replaced  map[string]bool // removed and re-created in this tx (review R8.2)
+	created   map[string]bool   // created in this tx and absent from base
+	removed   map[string]bool   // present in base and removed in this tx
+	replaced  map[string]bool   // removed and re-created in this tx (review R8.2)
+	renamed   map[string]string // old name -> new name (RenameServer); old is in removed, new in created
 	// quarantineDecided: servers an UpdateServer or SetQuarantined in this tx
 	// left explicitly quarantined (#1561): the index purge covers them even
 	// when the admission gate had quarantined the entry implicitly, and even
@@ -194,6 +198,26 @@ func (tx *CommitTx) Base() *config.Config { return tx.base.Config }
 // it only through the CommitTx operations (or MutateGlobal for global fields).
 func (tx *CommitTx) Config() *config.Config { return tx.next }
 
+func (tx *CommitTx) commitConfigPath() string {
+	if tx.path != "" {
+		return tx.path
+	}
+	if tx.r != nil {
+		return tx.r.cfgPath
+	}
+	return ""
+}
+
+func (tx *CommitTx) validateServerSecretPolicy(sc *config.ServerConfig) error {
+	if sc == nil {
+		return nil
+	}
+	if errs := config.ServerSecretPolicyErrors(tx.next, tx.commitConfigPath(), sc); len(errs) > 0 {
+		return &config.InvalidServerUpdateError{Server: sc.Name, Errors: errs}
+	}
+	return nil
+}
+
 func (tx *CommitTx) entry(name string) *config.ServerConfig {
 	for _, sc := range tx.next.Servers {
 		if sc != nil && sc.Name == name {
@@ -247,6 +271,9 @@ func (tx *CommitTx) CreateServer(sc *config.ServerConfig) error {
 			return &ServerExistsError{Name: sc.Name}
 		}
 	}
+	if err := tx.validateServerSecretPolicy(sc); err != nil {
+		return err
+	}
 	tx.next.Servers = append(tx.next.Servers, config.CopyServerConfig(sc))
 	if tx.removed[sc.Name] {
 		delete(tx.removed, sc.Name)
@@ -270,6 +297,9 @@ func (tx *CommitTx) UpdateServer(name string, fn func(cur *config.ServerConfig) 
 	}
 	if cp.Name != name {
 		return fmt.Errorf("%w: UpdateServer cannot rename %q to %q", ErrCommitInvariant, name, cp.Name)
+	}
+	if err := tx.validateServerSecretPolicy(cp); err != nil {
+		return err
 	}
 	if cp.Quarantined && cp.QuarantineExplicitlySet() {
 		if tx.quarantineDecided == nil {
@@ -329,6 +359,7 @@ func (tx *CommitTx) ReplaceConfig(cfg *config.Config) {
 	tx.created = map[string]bool{}
 	tx.removed = map[string]bool{}
 	tx.replaced = map[string]bool{}
+	tx.renamed = nil
 	tx.quarantineDecided = nil
 }
 
@@ -655,6 +686,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		storedCfg[name] = s.Config
 	}
 	if r.storageManager != nil {
+		storedCfg = renamedStoredView(storedCfg, tx.renamed)
 		if gated, changed := r.applyConfigLoadAdmissionGate(tx.next, storedCfg, storageOK); changed {
 			tx.next = gated
 		}
@@ -735,6 +767,9 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		}
 		sort.Strings(batch.Removes)
 		sort.Strings(batch.Replaces)
+		if len(tx.renamed) > 0 {
+			batch.Renames = tx.renamed
+		}
 		// The boot-time empty-set guard (as in commitOrphanGC): a startup
 		// commit that loads no server at all deletes the stale rows but keeps
 		// their approvals and credentials, so a configuration that came up
@@ -956,6 +991,22 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		h(reason)
 	}
 
+	// Spec 132 R15: a commit in which browser login goes from on to off cancels
+	// every pending and approved sign-in request BEFORE the new configuration
+	// becomes visible, on the API update path and the file-reload path alike
+	// (both end here). It does not depend on config.reloaded, which is
+	// asynchronous and may be dropped. The lifecycle lock taken here is held until
+	// the function returns, that is, past the publish below and the r.cfg swap, so
+	// a BeginAuthorization either created its request before this ran or sees the
+	// switch off. See the lock-order note on OAuthLoginService.
+	disablePublished := func() {}
+	if base.Config != nil && base.Config.MCPOAuthEnabled && !tx.next.MCPOAuthEnabled && r.oauthLoginService != nil {
+		defer r.oauthLoginService.beginDisable("feature_disabled")()
+		// The disable epoch counts the switch-off only after a successful
+		// publish (below); the lock above is released either way.
+		disablePublished = r.oauthLoginService.disablePublished
+	}
+
 	// Step 8: publish.
 	snap, perr := r.configSvc.Publish(prepared)
 	if perr != nil {
@@ -978,6 +1029,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		fn(oldCfg, tx.next)
 	}
 	r.mu.Unlock()
+	disablePublished()
 	if r.upstreamManager != nil {
 		r.upstreamManager.SetGlobalConfig(tx.next)
 	}
@@ -1164,18 +1216,50 @@ func (r *Runtime) commitOAuthClearSet(tx *CommitTx, stored map[string]*storage.S
 			continue
 		}
 		name := next.Name
-		clear := false
-		if prev := baseEntry(tx.base.Config, name); prev != nil && config.OAuthConfigChanged(prev.OAuth, next.OAuth) {
-			clear = true
-		}
-		if row, ok := stored[name]; ok && row.Config != nil && config.OAuthConfigChanged(row.Config.OAuth, next.OAuth) {
-			clear = true
+		// The comparison can read a secret store under the commit lock, so a
+		// stored row that holds the base's own block is not compared again.
+		prev := baseEntry(tx.base.Config, name)
+		clear := prev != nil && r.oauthCredentialChanged(prev.OAuth, next.OAuth)
+		if row, ok := stored[name]; !clear && ok && row.Config != nil &&
+			(prev == nil || !reflect.DeepEqual(row.Config.OAuth, prev.OAuth)) {
+			clear = r.oauthCredentialChanged(row.Config.OAuth, next.OAuth)
 		}
 		if clear {
 			set[name] = true
 		}
 	}
 	return set
+}
+
+// oauthCredentialChanged is config.OAuthConfigChanged, except that a client
+// secret whose text changed while its resolved value did not is no change: a
+// literal moved into the keyring (config-to-secret, or the same edit by hand)
+// still sends the provider the same secret, so the grant stays. A reference
+// that does not resolve counts as a change.
+func (r *Runtime) oauthCredentialChanged(old, next *config.OAuthConfig) bool {
+	if !config.OAuthConfigChanged(old, next) {
+		return false
+	}
+	if old == nil || next == nil || old.ClientSecret == next.ClientSecret {
+		return true
+	}
+	sameSecret := *old
+	sameSecret.ClientSecret = next.ClientSecret
+	if config.OAuthConfigChanged(&sameSecret, next) {
+		return true // more than the secret changed
+	}
+	res := r.secretResolver.Load()
+	if res == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	was, err := res.ExpandSecretRefs(ctx, old.ClientSecret)
+	if err != nil {
+		return true
+	}
+	now, err := res.ExpandSecretRefs(ctx, next.ClientSecret)
+	return err != nil || was != now
 }
 
 // commitOAuthClears returns the sorted names of set whose row this commit
@@ -1281,21 +1365,45 @@ func (r *Runtime) afterCommitFunc(tx *CommitTx, res *CommitResult, snap *configs
 				}
 				extra["servers"], extra["generation"] = names, res.Generation
 				r.emitServersChanged(tx.reason, extra)
-			}
-			for name, ch := range res.Changes {
-				prev, next := baseEntry(tx.base.Config, name), tx.entry(name)
-				quarantineMoved := ch.QuarantineRaised || (prev != nil && next != nil && prev.Quarantined != next.Quarantined)
-				if quarantineMoved || ch.Kind == configsvc.ChangeRemoved || ch.Kind == configsvc.ChangeReplaced {
-					r.emitReviewChanged(name)
+
+				var reviewNames []string
+				for _, name := range names {
+					ch := res.Changes[name]
+					prev, next := baseEntry(tx.base.Config, name), tx.entry(name)
+					quarantineMoved := ch.QuarantineRaised || (prev != nil && next != nil && prev.Quarantined != next.Quarantined)
+					// Spec 137 FR-013: a tool filter change moves pending titles
+					// in or out of the review queue (title_approvable).
+					filterMoved := prev != nil && next != nil &&
+						(!slices.Equal(prev.EnabledTools, next.EnabledTools) || !slices.Equal(prev.DisabledTools, next.DisabledTools))
+					if quarantineMoved || filterMoved || ch.Kind == configsvc.ChangeRemoved || ch.Kind == configsvc.ChangeReplaced {
+						reviewNames = append(reviewNames, name)
+					}
+				}
+				// A bulk commit can affect more servers than fit in an event buffer.
+				// Keep one invalidation so config.saved and Skills events can follow.
+				switch len(reviewNames) {
+				case 0:
+				case 1:
+					r.emitReviewChanged(reviewNames[0])
+				default:
+					r.publishEvent(newEvent(EventTypeReviewChanged, map[string]any{"servers": reviewNames}))
 				}
 			}
 		}
 		if res.DiskWritten {
 			r.emitConfigSaved(r.configSvc.Current().Path)
 		}
+		// Spec 125: the skills announcements of an exposure change go out
+		// after the commit's own events: the skills-marked review.changed
+		// here, the one skills.changed list after tx.after.
+		var skillsTabs []string
+		if res.Published && tx.base != nil {
+			skillsTabs = r.announceSkillsExposureChanges(tx.base.Config, tx.next)
+		}
 		for _, fn := range tx.after {
 			fn(res)
 		}
+		r.publishSkillsExposureChanged(skillsTabs)
 	}
 }
 

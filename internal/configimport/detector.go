@@ -11,7 +11,7 @@ import (
 )
 
 // ErrUnknownFormat is returned when the configuration format cannot be detected.
-var ErrUnknownFormat = fmt.Errorf("unable to detect configuration format: supported formats are Claude Desktop, Claude Code, Cursor IDE, Codex CLI, Gemini CLI, a pasted URL, or a pasted command line")
+var ErrUnknownFormat = fmt.Errorf("unable to detect configuration format: supported formats are Claude Desktop, Claude Code, Cursor IDE, Codex CLI, Gemini CLI, MCPProxy, a pasted URL, or a pasted command line")
 
 // DetectFormat identifies the configuration format from content.
 // It tries TOML first (for Codex), then JSON (for all other formats), then
@@ -157,6 +157,19 @@ func tryDetectJSON(content []byte) *DetectionResult {
 		}
 	}
 
+	// mcpproxy's own shape, only on keys no other client's dialect uses.
+	for _, server := range serversMap {
+		if serverMap, ok := server.(map[string]interface{}); ok {
+			if key := nativeServerIndicator(serverMap); key != "" {
+				return &DetectionResult{
+					Format:     FormatMCPProxy,
+					Confidence: "high",
+					Indicators: []string{"json_format", "mcpServers_key", key + "_field"},
+				}
+			}
+		}
+	}
+
 	// Check server-level indicators
 	for _, server := range serversMap {
 		serverMap, ok := server.(map[string]interface{})
@@ -267,6 +280,38 @@ func tryDetectJSON(content []byte) *DetectionResult {
 			Format:     FormatGemini,
 			Confidence: "medium",
 			Indicators: []string{"json_format", "mcpServers_key", "mcp_global_config"},
+		}
+	}
+
+	// Claude Code: an oauth object. Gemini has one too, told apart by its
+	// "enabled" key; Cursor's equivalent is "auth".
+	for _, server := range serversMap {
+		serverMap, ok := server.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if oauth, hasOAuth := serverMap["oauth"].(map[string]interface{}); hasOAuth {
+			// Keys only Gemini's oauth block has (Claude Code keeps no secret
+			// or redirect URI in its config).
+			isGemini := false
+			for _, k := range []string{"enabled", "clientSecret", "redirectUri"} {
+				if _, ok := oauth[k]; ok {
+					isGemini = true
+				}
+			}
+			_, hasPort := oauth["callbackPort"]
+			_, hasMetadata := oauth["authServerMetadataUrl"]
+			_, scopesString := oauth["scopes"].(string)
+			_, clientIDString := oauth["clientId"].(string)
+			_, scopesList := oauth["scopes"].([]interface{})
+			// A scopes array is Gemini's dialect; Claude Code's is a string.
+			if !isGemini && !scopesList && (hasPort || hasMetadata || scopesString || clientIDString) {
+				return &DetectionResult{
+					Format:     FormatClaudeCode,
+					Confidence: "medium",
+					Indicators: []string{"json_format", "mcpServers_key", "oauth_object"},
+				}
+			}
 		}
 	}
 

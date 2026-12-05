@@ -38,6 +38,12 @@ type apiEnvelope struct {
 
 // do issues a request and decodes the envelope's data into out (if non-nil).
 func (c *Client) do(ctx context.Context, method, path string, body, out any, headers map[string]string) error {
+	return c.doCapture(ctx, method, path, body, out, headers, nil)
+}
+
+// doCapture is do that also hands back the response headers when respHeader
+// is non-nil (set even when the call fails).
+func (c *Client) doCapture(ctx context.Context, method, path string, body, out any, headers map[string]string, respHeader *http.Header) error {
 	var rdr io.Reader
 	if body != nil {
 		buf, err := json.Marshal(body)
@@ -64,6 +70,9 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, hea
 		return err
 	}
 	defer resp.Body.Close()
+	if respHeader != nil {
+		*respHeader = resp.Header.Clone()
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
 		return fmt.Errorf("%s %s: read body: %w", method, path, err)
@@ -78,6 +87,12 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, hea
 			msg = env.Message
 		}
 		return &apiError{Status: resp.StatusCode, Msg: msg, Path: path}
+	}
+	// A *json.RawMessage takes the data as sent (possibly empty), for callers
+	// that classify the payload's shape themselves.
+	if raw, ok := out.(*json.RawMessage); ok {
+		*raw = append((*raw)[:0], env.Data...)
+		return nil
 	}
 	if out != nil {
 		if err := json.Unmarshal(env.Data, out); err != nil {
@@ -153,14 +168,21 @@ func (c *Client) server(ctx context.Context, name string) (*serverInfo, error) {
 }
 
 type activityRecord struct {
-	ID         string         `json:"id"`
-	Type       string         `json:"type"`
-	Source     string         `json:"source"`
-	ServerName string         `json:"server_name"`
-	ToolName   string         `json:"tool_name"`
-	Status     string         `json:"status"`
-	RequestID  string         `json:"request_id"`
-	Arguments  map[string]any `json:"arguments"`
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	Source     string `json:"source"`
+	ServerName string `json:"server_name"`
+	ToolName   string `json:"tool_name"`
+	Status     string `json:"status"`
+	RequestID  string `json:"request_id"`
+	// TransportRequestID is the X-Request-Id of the REST call that wrote the
+	// row; ?request_id= matches it as well as the attempt id.
+	TransportRequestID string         `json:"transport_request_id"`
+	Arguments          map[string]any `json:"arguments"`
+	// raw is the whole decoded row as the API sent it (set by
+	// activitiesStrict), so two copies of one record are compared on every
+	// field, including ones this struct does not model.
+	raw any
 }
 
 type activityListResponse struct {
@@ -178,6 +200,100 @@ func (c *Client) activities(ctx context.Context, query url.Values) ([]activityRe
 		return nil, 0, err
 	}
 	return resp.Activities, resp.Total, nil
+}
+
+// activitiesStrict is activities for the request-id lookups, whose
+// completeness matters: the payload must carry both an activities list (null
+// is allowed: an empty Go slice may encode that way) and a total. Anything
+// else (data null or {}, a missing total) is not an answer, and is reported
+// as an incomplete lookup.
+func (c *Client) activitiesStrict(ctx context.Context, query url.Values) ([]activityRecord, int, error) {
+	path := "/api/v1/activity?" + query.Encode()
+	// The HTTP status and the envelope are checked by getJSON; the payload's
+	// shape is checked here, so any malformed payload (missing, an array, a
+	// total of the wrong type) is an incomplete answer, not an abort.
+	var data json.RawMessage
+	if err := c.getJSON(ctx, path, &data); err != nil {
+		return nil, 0, err
+	}
+	// The fields are taken apart one by one, so a bad total does not hide
+	// the rows that came with it.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		fields = nil
+	}
+	activities, hasActivities := fields["activities"]
+	// A null total decodes to no value, not zero.
+	var totalPtr *int
+	var bad error
+	total := 0
+	if raw, ok := fields["total"]; !ok || json.Unmarshal(raw, &totalPtr) != nil || totalPtr == nil || *totalPtr < 0 || !hasActivities {
+		bad = fmt.Errorf("%w: ?request_id=%s answered without an activity list and a total", errLookupIncomplete, query.Get("request_id"))
+	}
+	if !hasActivities {
+		return nil, 0, bad
+	}
+	if bad == nil {
+		total = *totalPtr
+	}
+	// Each element must be a record: a null element would decode to a zero
+	// record that reads as an unrelated row.
+	var elems []json.RawMessage
+	if err := json.Unmarshal(activities, &elems); err != nil {
+		return nil, 0, fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
+	}
+	// A malformed element or total makes the answer incomplete; the
+	// decodable rows are still returned with that error, so the caller can
+	// check them.
+	recs := make([]activityRecord, 0, len(elems))
+	for _, e := range elems {
+		if string(bytes.TrimSpace(e)) == "null" {
+			if bad == nil {
+				bad = fmt.Errorf("%w: ?request_id=%s: activities holds a null element", errLookupIncomplete, query.Get("request_id"))
+			}
+			continue
+		}
+		// Numbers stay exact (json.Number): a valid number past float64's
+		// range (1e309) does not drop the row, and copies that differ only in
+		// a large number still compare unequal.
+		var r activityRecord
+		if err := decodeExact(e, &r); err != nil {
+			if bad == nil {
+				bad = fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
+			}
+			// A row with one malformed field (say, arguments) still hands
+			// over its correlation fields, so the duplicate checks see it;
+			// the answer stays incomplete.
+			// Each field is decoded on its own, so one malformed id does not
+			// lose the others.
+			var fields map[string]json.RawMessage
+			if decodeExact(e, &fields) == nil {
+				str := func(k string) string {
+					var v string
+					_ = json.Unmarshal(fields[k], &v)
+					return v
+				}
+				r = activityRecord{ID: str("id"), Type: str("type"), RequestID: str("request_id"), TransportRequestID: str("transport_request_id")}
+				// The arguments too, when they decode: they tie a retry to
+				// its call for the duplicate checks.
+				var args map[string]any
+				if decodeExact(fields["arguments"], &args) == nil {
+					r.Arguments = args
+				}
+				_ = decodeExact(e, &r.raw)
+				recs = append(recs, r)
+			}
+			continue
+		}
+		if err := decodeExact(e, &r.raw); err != nil {
+			if bad == nil {
+				bad = fmt.Errorf("%w: ?request_id=%s: activities: %v", errLookupIncomplete, query.Get("request_id"), err)
+			}
+			continue
+		}
+		recs = append(recs, r)
+	}
+	return recs, total, bad
 }
 
 type tokenStats struct {
@@ -278,6 +394,14 @@ type contentBlock struct {
 // using the call_tool_read variant (Spec 018), sending the given
 // X-Request-Id header, and returns the concatenated text content.
 func (c *Client) callToolREST(ctx context.Context, qualifiedTool string, args map[string]any, requestID string) (string, error) {
+	text, _, err := c.callToolRESTCorrelated(ctx, qualifiedTool, args, requestID)
+	return text, err
+}
+
+// callToolRESTCorrelated is callToolREST that also returns the X-Request-Id
+// the server answered with: the id a client holding the response would use
+// with `activity list --request-id` (FR-011).
+func (c *Client) callToolRESTCorrelated(ctx context.Context, qualifiedTool string, args map[string]any, requestID string) (string, string, error) {
 	body := map[string]any{
 		"tool_name": "call_tool_read",
 		"arguments": map[string]any{
@@ -290,14 +414,15 @@ func (c *Client) callToolREST(ctx context.Context, qualifiedTool string, args ma
 		headers = map[string]string{"X-Request-Id": requestID}
 	}
 	var blocks []contentBlock
-	if err := c.do(ctx, http.MethodPost, "/api/v1/tools/call", body, &blocks, headers); err != nil {
-		return "", err
+	var respHeader http.Header
+	if err := c.doCapture(ctx, http.MethodPost, "/api/v1/tools/call", body, &blocks, headers, &respHeader); err != nil {
+		return "", respHeader.Get("X-Request-Id"), err
 	}
 	var sb strings.Builder
 	for _, b := range blocks {
 		sb.WriteString(b.Text)
 	}
-	return sb.String(), nil
+	return sb.String(), respHeader.Get("X-Request-Id"), nil
 }
 
 // addServerRequest mirrors the POST /api/v1/servers body fields we use.
@@ -368,4 +493,11 @@ func truncateStr(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
+}
+
+// decodeExact decodes data into v keeping numbers as json.Number.
+func decodeExact(data []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	return dec.Decode(v)
 }

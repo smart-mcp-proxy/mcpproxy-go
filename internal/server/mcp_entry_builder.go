@@ -38,6 +38,11 @@ type toolEntryOpts struct {
 	// Deliberately unused on the retrieve path, so the full-mode goldens pass
 	// unregenerated on both surfaces.
 	annotationsOverride *config.ToolAnnotations
+
+	// direct marks a direct-surface entry (Spec 137 FR-017b): its catalog
+	// entry is the only title source, nil annotations included, so the
+	// builder never looks a title up for it.
+	direct bool
 }
 
 // buildToolEntry renders ONE search result as a response entry for the given
@@ -171,14 +176,35 @@ func (p *MCPProxyServer) buildFullToolEntry(result *config.SearchResult, opts to
 		}
 	}
 
+	// Spec 137 FR-008/FR-018: annotations.title is the emitted value from
+	// the approval record, never a cached one. call_with is derived from the
+	// hints alone, before the title is set on the emitted copy.
+	rawName := toolName
+	if result.Tool.ServerName != "" {
+		rawName = config.RawToolName(result.Tool)
+	}
 	switch {
 	case opts.annotationsOverride != nil:
-		mcpTool["annotations"] = opts.annotationsOverride
+		// Direct describe_tool: the catalog entry's rendered title is
+		// re-checked at response time (FR-017a/FR-017b).
+		_, ann := p.emittedToolTitlesLive(serverName, rawName, "", opts.annotationsOverride.Title)
+		mcpTool["annotations"] = withAnnotationsTitle(opts.annotationsOverride, ann)
 		mcpTool["call_with"] = contracts.DeriveCallWith(opts.annotationsOverride)
-	case serverName != "":
+	case opts.direct:
+		// A direct entry without catalog annotations keeps today's hint
+		// lookup for call_with but carries no title.
 		annotations := p.lookupToolAnnotations(serverName, toolName)
 		if annotations != nil {
-			mcpTool["annotations"] = annotations
+			mcpTool["annotations"] = titleFreeToolAnnotations(annotations)
+		}
+		mcpTool["call_with"] = contracts.DeriveCallWith(annotations)
+	case serverName != "":
+		annotations := p.lookupToolAnnotations(serverName, toolName)
+		// The emitted title does not depend on the StateView (which may be
+		// empty after a disconnect while the index still answers).
+		_, ann := p.emittedToolTitles(serverName, rawName)
+		if emitted := withAnnotationsTitle(annotations, ann); emitted != nil {
+			mcpTool["annotations"] = emitted
 		}
 		// Add call_with recommendation based on annotations
 		mcpTool["call_with"] = contracts.DeriveCallWith(annotations)

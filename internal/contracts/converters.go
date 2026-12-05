@@ -50,8 +50,10 @@ func ConvertServerConfig(cfg *config.ServerConfig, globalIsolation *config.Docke
 		InitTimeout: cfg.InitTimeout,
 		// F9: surface the per-server prompt-aggregation override so a caller that
 		// PATCHed it can read it back.
-		ExposePrompts: cfg.ExposePrompts,
-		ExposeSkills:  cfg.ExposeSkills,
+		ExposePrompts:   cfg.ExposePrompts,
+		ExposeResources: cfg.ExposeResources,
+		ExposeSkills:    cfg.ExposeSkills,
+		ClientFeatures:  append([]string(nil), cfg.ClientFeatures...),
 		// Spec 112: allowlist of forwarded client header names (no values).
 		ForwardHeaders: append([]string(nil), cfg.ForwardHeaders...),
 		// Spec 093: surface the per-server concurrency overrides (tri-state) so a
@@ -73,6 +75,10 @@ func ConvertServerConfig(cfg *config.ServerConfig, globalIsolation *config.Docke
 		if cfg.OAuth.RefreshReplayEnabled != nil {
 			enabled := *cfg.OAuth.RefreshReplayEnabled
 			server.OAuth.RefreshReplayEnabled = &enabled
+		}
+		if cfg.OAuth.SkipIssuerValidation != nil {
+			skip := *cfg.OAuth.SkipIssuerValidation
+			server.OAuth.SkipIssuerValidation = &skip
 		}
 	}
 
@@ -304,10 +310,15 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 			v := exposePrompts
 			server.ExposePrompts = &v
 		}
+		if exposeResources, ok := generic["expose_resources"].(bool); ok {
+			v := exposeResources
+			server.ExposeResources = &v
+		}
 		if exposeSkills, ok := generic["expose_skills"].(bool); ok {
 			v := exposeSkills
 			server.ExposeSkills = &v
 		}
+		server.ClientFeatures = stringListFromAny(generic["client_features"])
 		// Spec 112: forward_headers is a list of header names. The generic map
 		// carries []string from the runtime projection or []interface{} after a
 		// JSON round-trip.
@@ -438,6 +449,18 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 			if clientID, ok := oauth["client_id"].(string); ok {
 				server.OAuth.ClientID = clientID
 			}
+			if v, ok := oauth["client_secret"].(string); ok {
+				server.OAuth.ClientSecret = v
+			}
+			if v, ok := oauth["redirect_uri"].(string); ok {
+				server.OAuth.RedirectURI = v
+			}
+			if v, ok := oauth["callback_base_url"].(string); ok {
+				server.OAuth.CallbackBaseURL = v
+			}
+			if v, ok := oauth["autodiscovery"].(bool); ok {
+				server.OAuth.Autodiscovery = v
+			}
 			if scopes, ok := oauth["scopes"].([]interface{}); ok {
 				server.OAuth.Scopes = make([]string, len(scopes))
 				for i, scope := range scopes {
@@ -459,6 +482,9 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 			}
 			if enabled, ok := oauth["refresh_replay_enabled"].(bool); ok {
 				server.OAuth.RefreshReplayEnabled = &enabled
+			}
+			if skip, ok := oauth["skip_issuer_validation"].(bool); ok {
+				server.OAuth.SkipIssuerValidation = &skip
 			}
 			if pkceEnabled, ok := oauth["pkce_enabled"].(bool); ok {
 				server.OAuth.PKCEEnabled = pkceEnabled
@@ -574,11 +600,17 @@ func ConvertGenericToolsToTyped(genericTools []map[string]interface{}) []Tool {
 		}
 
 		// Extract annotations — may be a struct pointer or a map depending on source
+		// Spec 137 FR-020: the generic converter is title-blind. A title in a
+		// generic map comes from a cache (StateView, the index), which is
+		// never a title authority; the request-aware HTTP layer sets the
+		// emitted titles from the approval record.
 		if annotations, ok := generic["annotations"].(map[string]interface{}); ok {
 			tool.Annotations = convertMapToToolAnnotation(annotations)
+			if tool.Annotations != nil {
+				tool.Annotations.Title = ""
+			}
 		} else if annotationsPtr, ok := generic["annotations"].(*config.ToolAnnotations); ok && annotationsPtr != nil {
 			tool.Annotations = &ToolAnnotation{
-				Title:           annotationsPtr.Title,
 				ReadOnlyHint:    annotationsPtr.ReadOnlyHint,
 				DestructiveHint: annotationsPtr.DestructiveHint,
 				IdempotentHint:  annotationsPtr.IdempotentHint,
@@ -593,6 +625,74 @@ func ConvertGenericToolsToTyped(genericTools []map[string]interface{}) []Tool {
 	}
 
 	return tools
+}
+
+// ApplyToolListingAdminFields copies the captured listing extras (Spec 137)
+// onto tool. It is the ADMINISTRATOR projection: the caller must have decided
+// that the request is positively authenticated as an administrator
+// (FR-020); ConvertGenericToolsToTyped never copies these fields. nil extras
+// leave tool untouched. Slices are copied, never shared with the stored
+// extras.
+func ApplyToolListingAdminFields(tool *Tool, e *config.ToolListingExtras) {
+	if tool == nil || e == nil {
+		return
+	}
+	if len(e.Icons) > 0 {
+		tool.Icons = make([]ToolIcon, len(e.Icons))
+		for i, ic := range e.Icons {
+			tool.Icons[i] = ToolIcon{Src: ic.Src, MIMEType: ic.MIMEType, Sizes: append([]string(nil), ic.Sizes...), Theme: ic.Theme}
+		}
+	}
+	if e.IconsDropped != nil {
+		d := &ToolIconsDropped{Count: e.IconsDropped.Count}
+		for _, it := range e.IconsDropped.Items {
+			d.Items = append(d.Items, ToolIconDrop{Index: it.Index, Reason: it.Reason})
+		}
+		tool.IconsDropped = d
+	}
+	tool.DeferLoading = e.DeferLoading
+	tool.TaskSupport = e.TaskSupport
+	if len(e.Meta) > 0 {
+		tool.Meta = append([]byte(nil), e.Meta...)
+	}
+	tool.MetaDropped = e.MetaDropped
+	// Titles and their diagnostics come from the approval record
+	// (ApplyToolTitleFields), never from the cached extras (Spec 137 FR-008).
+}
+
+// ToolTitleFields are a tool's title fields as the approval record holds them
+// (Spec 137): the emitted values (already through the runtime's servable
+// gate) and, for administrators, the approved and pending values and the
+// invalid-title diagnostics.
+type ToolTitleFields struct {
+	Title, AnnotationsTitle                 string
+	ApprovedTitle, ApprovedAnnotationsTitle string
+	PendingTitle, PendingAnnotationsTitle   string
+	TitleInvalid, AnnotationsTitleInvalid   *ToolTitleInvalid
+}
+
+// ApplyToolTitleFields sets tool's titles. Every caller gets the emitted
+// annotations.title and the title_pending flag; admin (a positively
+// authenticated administrator, never defaulted to true) also gets the
+// emitted top-level title, the approved and pending values and the
+// diagnostics (FR-013a, FR-020).
+func ApplyToolTitleFields(tool *Tool, f ToolTitleFields, admin bool) {
+	if tool == nil {
+		return
+	}
+	if tool.Annotations != nil {
+		tool.Annotations.Title = f.AnnotationsTitle
+	} else if f.AnnotationsTitle != "" {
+		tool.Annotations = &ToolAnnotation{Title: f.AnnotationsTitle}
+	}
+	tool.TitlePending = f.PendingTitle != "" || f.PendingAnnotationsTitle != ""
+	if !admin {
+		return
+	}
+	tool.Title = f.Title
+	tool.ApprovedTitle, tool.ApprovedAnnotationsTitle = f.ApprovedTitle, f.ApprovedAnnotationsTitle
+	tool.PendingTitle, tool.PendingAnnotationsTitle = f.PendingTitle, f.PendingAnnotationsTitle
+	tool.TitleInvalid, tool.AnnotationsTitleInvalid = f.TitleInvalid, f.AnnotationsTitleInvalid
 }
 
 // ConvertGenericSearchResultsToTyped converts []map[string]interface{} to []SearchResult

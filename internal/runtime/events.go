@@ -54,6 +54,15 @@ const (
 	// prefix, purpose or expiry: subscribers refetch. It names identities and
 	// profiles, so it is administrator-only on SSE.
 	EventTypeCredentialsChanged EventType = "credentials.changed"
+	// EventTypeOAuthAuthorizationPending is emitted (Spec 132) when a browser
+	// sign-in request waits for an administrator. Payload: {request_id,
+	// client_id, client_label}; the label is the sanitised, unverified name the
+	// client reported. It names a client, so it is administrator-only on SSE.
+	EventTypeOAuthAuthorizationPending EventType = "oauth.authorization_pending"
+	// EventTypeOAuthAuthorizationDecided is emitted (Spec 132) when a sign-in
+	// request leaves the pending state. Payload: {request_id, status} with
+	// status approved, denied or cancelled. Administrator-only on SSE.
+	EventTypeOAuthAuthorizationDecided EventType = "oauth.authorization_decided"
 
 	// Activity logging events (RFC-003)
 	// EventTypeActivityToolCallStarted is emitted when a tool execution begins.
@@ -82,15 +91,29 @@ const (
 	EventTypeActivityConfigChange EventType = "activity.config_change"
 	// EventTypeActivityPromptGet is emitted when an upstream prompts/get completes (Finding F10).
 	EventTypeActivityPromptGet EventType = "activity.prompt_get.completed"
+	// EventTypeActivityResourceRead is emitted when an aggregated upstream
+	// resources/read completes (Spec 139).
+	EventTypeActivityResourceRead EventType = "activity.resource_read.completed"
+	// EventTypeActivityClientRequest is emitted when an upstream's request to a
+	// client (elicitation, sampling, roots) has been answered (#1964).
+	EventTypeActivityClientRequest EventType = "activity.client_request.completed"
 	// EventTypeUpstreamPromptsChanged is emitted (debounced) when a connected
 	// upstream sends notifications/prompts/list_changed, so the aggregated prompt
 	// set is rebuilt without waiting for an unrelated servers.changed (F13).
 	// Carries no payload — RefreshPrompts re-aggregates from live state.
 	EventTypeUpstreamPromptsChanged EventType = "upstream.prompts_changed"
+	// EventTypeUpstreamResourcesChanged is emitted when an upstream's session
+	// was re-initialized in place, so the aggregated resources (bound to the
+	// session they were listed on) are rebuilt (Spec 139). No payload.
+	EventTypeUpstreamResourcesChanged EventType = "upstream.resources_changed"
 
 	// EventTypeSkillsChanged is emitted when a skills refresh (or a damaged
 	// stored copy) changes a server's skill records. Payload:
 	// {server, counts{available, pending, changed, unusable, blocked}} (Spec 125).
+	// A commit that changes whether skills are read (enable_skills, a server's
+	// enabled, quarantine or expose_skills) sends ONE event for all affected
+	// servers instead: {servers: [sorted names]}, no server key.
+	// Administrator-only on SSE.
 	EventTypeSkillsChanged EventType = "skills.changed"
 
 	// Spec 026: Sensitive data detection event
@@ -107,6 +130,11 @@ const (
 	// approve / block / unblock). It names a skill that may be unapproved, so it
 	// is administrator-only (FR-019a).
 	EventTypeActivitySkillQuarantineChange EventType = "activity.skill_quarantine_change"
+
+	// EventTypeActivityToolTitleChange is emitted when a tool title is
+	// approved or withheld (Spec 137 FR-010a). Administrator-only: it carries
+	// title text that may be unreviewed.
+	EventTypeActivityToolTitleChange EventType = "activity.tool_title_change"
 
 	// EventTypeActivitySkillAccess is emitted for every agent search, load or
 	// file read of a skill (Spec 125 FR-024). server_name is the skill's origin

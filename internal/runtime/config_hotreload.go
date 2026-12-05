@@ -189,6 +189,13 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 
 	// Track hot-reloadable changes
 
+	// secret_file_dirs (issue #1721 — hot-reloadable). Rebuilds the upstream
+	// secret resolver when the allow-list changes; an explicit [] disables
+	// ${file:} without a restart.
+	if !config.SecretFileDirsEqual(oldCfg.SecretFileDirs, newCfg.SecretFileDirs) {
+		result.ChangedFields = append(result.ChangedFields, "secret_file_dirs")
+	}
+
 	// Server configuration changes (can be hot-reloaded).
 	//
 	// Compared via jsonEqual, not reflect.DeepEqual, for the same reason as
@@ -317,6 +324,11 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 	// toggling it is a restart concern.
 	if oldCfg.AggregateUpstreamPrompts != newCfg.AggregateUpstreamPrompts {
 		result.ChangedFields = append(result.ChangedFields, "aggregate_upstream_prompts")
+	}
+	// Spec 139: aggregate_upstream_resources is hot-reloadable; a lone toggle
+	// must reach config.reloaded so RefreshResources re-runs.
+	if oldCfg.AggregateUpstreamResources != newCfg.AggregateUpstreamResources {
+		result.ChangedFields = append(result.ChangedFields, "aggregate_upstream_resources")
 	}
 
 	// Upstream skills (spec 125 - hot-reloadable, opt-in). A lone enable_skills
@@ -611,7 +623,7 @@ func (r *ConfigApplyResult) FormatChangedFields() string {
 // adopted into the live config, and reported by its JSON key.
 var undiffedHotConfigFields = []string{
 	"EnableTray", "TopK", "MaxResultSizeChars", "InitTimeout", "ForwardProxyEnv",
-	"RequireMCPAuth", "MCPRejectQueryAPIKey", "CheckServerRepo", "DockerRecovery",
+	"RequireMCPAuth", "MCPRejectQueryAPIKey", "MCPOAuthEnabled", "CheckServerRepo", "DockerRecovery",
 	"RegistriesLocked", "AllowPrivateRegistryFetch", "Features",
 	"ToolResponseSessionRiskWarning", "OAuthExpiryWarningHours",
 	"ActivityRetentionDays", "ActivityMaxRecords", "ActivityMaxSizeMB",
@@ -626,8 +638,9 @@ var undiffedHotConfigFields = []string{
 // OAuthTokenEncryptionKey (Spec 123 FR-023) is resolved once when config.db
 // is opened; adopting a new key mid-process would split oauth_tokens between
 // two keys. SessionRetentionDays (Spec 124) sets the work-session window once
-// in Runtime.New (ActivityService.SetSessionWindow).
-var restartGatedConfigFields = []string{"TrayEndpoint", "EnableSocket", "DebugSearch", "Tokenizer", "EnablePrompts", "Instructions", "OAuthTokenEncryptionKey", "SessionRetentionDays"}
+// in Runtime.New (ActivityService.SetSessionWindow). EnableClientFeatures is
+// declared to each upstream at initialize.
+var restartGatedConfigFields = []string{"TrayEndpoint", "EnableSocket", "DebugSearch", "Tokenizer", "EnablePrompts", "Instructions", "OAuthTokenEncryptionKey", "SessionRetentionDays", "EnableClientFeatures"}
 
 func configFieldValue(cfg *config.Config, goName string) interface{} {
 	return reflect.ValueOf(cfg).Elem().FieldByName(goName).Interface()

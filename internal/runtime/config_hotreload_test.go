@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,6 +17,19 @@ import (
 // the observability usage cadence must be detected as a hot-reloadable change so
 // ApplyConfig can push the new persist interval to the running ActivityService.
 // SetUsagePersistInterval advertises hot-reload; the detector must back it.
+func TestDetectConfigChanges_SecretFileDirsHotReloadable(t *testing.T) {
+	a := config.SecretFileDirs{"/run/secrets"}
+	b := config.SecretFileDirs{"/etc/mcpproxy/secrets"}
+	old := &config.Config{DataDir: "/d", Listen: ":8080"}
+	old.SecretFileDirs = &a
+	changed := &config.Config{DataDir: "/d", Listen: ":8080"}
+	changed.SecretFileDirs = &b
+	result := DetectConfigChanges(old, changed)
+	require.True(t, result.Success)
+	assert.Contains(t, result.ChangedFields, "secret_file_dirs")
+	assert.False(t, result.RequiresRestart)
+}
+
 func TestDetectConfigChanges_Observability(t *testing.T) {
 	base := &config.Config{
 		Listen: "127.0.0.1:8080", DataDir: "/d", TLS: &config.TLSConfig{},
@@ -71,6 +86,22 @@ func TestDetectConfigChanges_EnableSkills(t *testing.T) {
 			EnableSkills: on,
 		}
 	}
+	t.Run("file reload: omitted vs explicit false is a change, omitted vs true is not", func(t *testing.T) {
+		load := func(doc string) *config.Config {
+			path := filepath.Join(t.TempDir(), "mcp_config.json")
+			require.NoError(t, os.WriteFile(path, []byte(doc), 0o600))
+			cfg, err := config.LoadFromFile(path)
+			require.NoError(t, err)
+			return cfg
+		}
+		omitted := load(`{"listen":"127.0.0.1:8080"}`)
+		explicitTrue := load(`{"listen":"127.0.0.1:8080","enable_skills":true}`)
+		explicitFalse := load(`{"listen":"127.0.0.1:8080","enable_skills":false}`)
+		assert.NotContains(t, DetectConfigChanges(omitted, explicitTrue).ChangedFields, "enable_skills")
+		result := DetectConfigChanges(omitted, explicitFalse)
+		assert.Contains(t, result.ChangedFields, "enable_skills")
+		assert.False(t, result.RequiresRestart)
+	})
 	t.Run("toggle detected, hot-reloadable", func(t *testing.T) {
 		result := DetectConfigChanges(mk(false), mk(true))
 		require.True(t, result.Success)

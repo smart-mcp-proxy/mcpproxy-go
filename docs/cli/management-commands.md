@@ -82,7 +82,7 @@ mcpproxy secrets set weather-api-key
 mcpproxy upstream add weather --env 'WEATHER_API_KEY=${keyring:weather-api-key}' -- npx -y weather-mcp
 ```
 
-For manual setup, `mcpproxy secrets set <name>` prompts for the value and stores it in the OS keyring; the current CLI prompt echoes typed characters in the terminal. Reference it with `${keyring:<name>}` in `--header` or `--env`; quote the reference so the shell passes it literally. Use `--from-stdin` with a trusted secret source when terminal echo is unsuitable. The `--secret-env KEY=VALUE` and `--secret-header "Name: value"` flags (both repeatable) also store values in the keyring, but the supplied value is still a command-line argument and may be recorded in shell history or exposed in process listings. New servers are quarantined. To pick a server from a catalog instead of typing its command, see [Catalog Commands](/cli/catalog-commands).
+For manual setup, `mcpproxy secrets set <name>` prompts without echoing typed characters and stores the value in the OS keyring. Reference it with `${keyring:<name>}` in `--header` or `--env`; quote the reference so the shell passes it literally. Use `--from-stdin` with a trusted secret source for non-interactive input. The `--secret-env KEY=VALUE` and `--secret-header "Name: value"` flags (both repeatable) also store values in the keyring, but the supplied value is still a command-line argument and may be recorded in shell history or exposed in process listings. New servers are quarantined. To pick a server from a catalog instead of typing its command, see [Catalog Commands](/cli/catalog-commands).
 
 A successful add prints the next commands, so you can review and admit the server without leaving the terminal:
 
@@ -139,6 +139,69 @@ mcpproxy upstream enable server-name
 mcpproxy upstream disable server-name
 ```
 
+### Change Command / Args
+
+`mcpproxy upstream patch` also changes the program and the arguments of a
+stdio server, so you do not have to remove and re-add it.
+
+```bash
+# Replace the whole command line: everything after -- is the new command
+mcpproxy upstream patch sqlite -- uvx mcp-server-sqlite --db-path /data/new.db
+
+# Change only the program; the stored arguments are kept
+mcpproxy upstream patch sqlite --command /usr/local/bin/uvx
+
+# Replace only the arguments (repeat --arg, in order)
+mcpproxy upstream patch sqlite --arg mcp-server-sqlite --arg=--db-path --arg /data/new.db
+
+# Remove all arguments
+mcpproxy upstream patch sqlite --clear-args
+```
+
+| Flag | Semantics |
+|---|---|
+| `-- command [args...]` | Replace the command and all arguments. A bare command removes the stored arguments |
+| `--command PROGRAM` | Replace the program only |
+| `--arg VALUE` | One argument (repeatable, in order). Replaces **all** stored arguments; write `--arg=--flag` when the value starts with a dash |
+| `--clear-args` | Remove all arguments |
+
+**Notes:**
+
+- Arguments are replaced as a whole list, never merged: give every
+  argument you want to keep.
+- The `--` form cannot be combined with `--command`, `--arg` or
+  `--clear-args`. It can be combined with `--env` and `--header` flags,
+  which must come before the `--`.
+- The server restarts with the new command line.
+- `mcpproxy upstream list -o json` and the Web UI show the current
+  command line with credential-shaped arguments masked. A masked value
+  is refused on write: type the real value.
+- A server whose name starts with a dash is named behind `--`
+  (`mcpproxy upstream patch --env A=b -- -name`); to change its command
+  use `--command` / `--arg`.
+- The same change is available in the Web UI: **Servers → (server) →
+  Configuration → Process → Edit**.
+
+### Change OAuth Settings
+
+`--oauth-json` replaces a server's `oauth` block. Fields the block leaves out
+are cleared, so send all of it: read it with `mcpproxy upstream list -o json`,
+where `client_secret` is masked, and send that mask back unchanged to keep
+the stored secret.
+
+```bash
+mcpproxy upstream patch ha --oauth-json '{"client_id":"my-client","client_secret":"••••ef (19 chars)","scopes":["read","write"]}'
+
+# Remove the block (an empty one, '{}', still makes the server use OAuth)
+mcpproxy upstream patch ha --oauth-json null
+```
+
+Changing a credential field (anything but `refresh_replay_enabled` and
+`skip_issuer_validation`) clears the server's stored tokens and dynamic client
+registration, so sign in again with `mcpproxy auth login --server=ha`. The
+same change is available in the Web UI: **Servers → (server) → Configuration →
+OAuth → Edit**. See [OAuth Authentication](../features/oauth-authentication.md#viewing-and-editing-a-servers-oauth-settings).
+
 ### Patch Headers / Env
 
 `mcpproxy upstream patch` updates HTTP `headers` and stdio `env` on an
@@ -151,16 +214,16 @@ touching any other header. The same applies to env vars on stdio servers.
 
 ```bash
 # Rotate the Authorization header on a connected server
-mcpproxy upstream patch synapbus --header "Authorization: Bearer new-token"
+mcpproxy upstream patch my-server --header "Authorization: Bearer new-token"
 
 # Add a custom header without disturbing existing ones
-mcpproxy upstream patch synapbus --header "X-Trace: on"
+mcpproxy upstream patch my-server --header "X-Trace: on"
 
 # Remove a stale header
-mcpproxy upstream patch synapbus --header-remove "X-Old"
+mcpproxy upstream patch my-server --header-remove "X-Old"
 
 # Set + remove in one round-trip
-mcpproxy upstream patch synapbus --header "X-New: v" --header-remove "X-Old"
+mcpproxy upstream patch my-server --header "X-New: v" --header-remove "X-Old"
 
 # Update env vars on a stdio server
 mcpproxy upstream patch obsidian-pilot \
@@ -200,7 +263,7 @@ CLI commands automatically detect and use Unix socket/named pipe communication w
 **Commands with socket support:**
 - `upstream list/logs/enable/disable/restart/patch`
 - `doctor` (requires daemon)
-- `call tool`
+- `call tool-read` / `tool-write` / `tool-destructive`
 - `code exec`
 - `tools list`
 - `auth login/status`

@@ -16,6 +16,9 @@ struct ActivityView: View {
     @Environment(\.fontScale) var fontScale
     @State private var activities: [ActivityEntry] = []
     @State private var selectedActivityID: String?
+    /// Parents a detail read found gone: cached fallbacks leave them out
+    /// until a fresh list serves them again.
+    @State private var goneParentIDs: Set<String> = []
     @State private var isLoading = false
     @State private var totalCount: Int = 0
     @State private var isExporting = false
@@ -35,6 +38,11 @@ struct ActivityView: View {
     /// (records whose parent_id equals it). Set by "View sub-calls" in the
     /// detail panel; cleared by the filter chip or "View parent call".
     @State private var filterParentId: String?
+    /// Identifies the newest parent lookup; an older one still paging stops.
+    @State private var parentLookupToken = UUID()
+    /// A parent found past the loaded page and pinned to the top; a live
+    /// reload keeps it while it is still the selected row.
+    @State private var pinnedParent: ActivityEntry?
     /// Monotonic ticket for loadActivities: only the NEWEST in-flight load may
     /// publish its results, so a slow unfiltered fetch can never overwrite the
     /// sub-call view the user just asked for (or vice versa).
@@ -211,21 +219,54 @@ struct ActivityView: View {
     /// Jump from a child back to its parent code_execution record: drop the
     /// sub-call filter, reload the normal list, and select the parent. When
     /// the parent has already scrolled past the 100-row page, fetch it by
-    /// request_id and pin it to the top so the jump never dead-ends.
+    /// request_id and pin it to the top so the jump never dead-ends. The
+    /// request_id filter also matches a REST row whose X-Request-Id reused
+    /// that id, so only a code_execution row (stored as an
+    /// internal_tool_call with tool_name code_execution) carrying it as its
+    /// own request_id counts as the parent.
+    /// The search text. A new search supersedes a parent lookup still paging
+    /// (the search may hide the parent's row), so the lookup token changes in
+    /// the same write, before a pending page can resume and select it.
+    private var searchText: Binding<String> {
+        Binding(
+            get: { filterText },
+            set: { newValue in
+                guard newValue != filterText else { return }
+                parentLookupToken = UUID()
+                filterText = newValue
+            }
+        )
+    }
+
     private func showParent(requestId: String) async {
+        let token = UUID()
+        parentLookupToken = token
         filterParentId = nil
+        // A lookup still running when the user opens another row, sets a
+        // sub-call filter or starts another jump must not take the selection.
+        // The scope is compared directly too: the picker writes it before its
+        // onChange changes the token, and a page resuming in between must not
+        // act for the old scope.
+        let selectionAtStart = selectedActivityID
+        let scopeAtStart = scope
+        let stale = { parentLookupToken != token || selectedActivityID != selectionAtStart || filterParentId != nil || scope != scopeAtStart }
         await loadActivities()
-        if let parent = activities.first(where: { $0.requestId == requestId }) {
+        if stale() { return }
+        let isParent = { ActivityParentLookup.isParent($0, of: requestId) }
+        if let parent = activities.first(where: isParent) {
             selectedActivityID = parent.id
             return
         }
         guard let client = apiClient else { return }
-        if let data = try? await client.fetchRaw(path: "/api/v1/activity?request_id=\(requestId)&limit=1"),
-           let wrapper = try? JSONDecoder().decode(APIResponse<ActivityListResponse>.self, from: data),
-           let parent = wrapper.data?.activities.first {
-            activities.insert(parent, at: 0)
-            selectedActivityID = parent.id
-        }
+        let encoded = requestId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? requestId
+        let found = await ActivityParentLookup.pageForParent(of: requestId, fetchPage: { offset, limit in
+            guard let data = try? await client.fetchRaw(path: "/api/v1/activity?request_id=\(encoded)&type=internal_tool_call&tool=code_execution&limit=\(limit)&offset=\(offset)") else { return nil }
+            return (try? JSONDecoder().decode(APIResponse<ActivityListResponse>.self, from: data))?.data
+        }, stale: stale)
+        guard let parent = found, !stale() else { return }
+        activities = ActivityParentLookup.pinned(parent, into: activities)
+        pinnedParent = parent
+        selectedActivityID = parent.id
     }
 
     // MARK: - Column widths
@@ -301,7 +342,10 @@ struct ActivityView: View {
                 ActivityDetailView(
                     entry: selected,
                     recentSessions: appState.recentSessions,
-                    onDismiss: { selectedActivityID = nil },
+                    onDismiss: {
+                        parentLookupToken = UUID()
+                        selectedActivityID = nil
+                    },
                     onShowSubCalls: { parentRequestId in
                         showSubCalls(of: parentRequestId)
                     },
@@ -323,11 +367,25 @@ struct ActivityView: View {
             scheduleReload()
             await loadSummary()
         }
+        // Leaving Activity (another sidebar tab) ends a parent lookup still
+        // paging, so it neither fetches on nor selects after the view is gone.
+        .onDisappear {
+            parentLookupToken = UUID()
+        }
         // One reload per filter change, whichever control made it.
         .onChange(of: scope) { _ in
+            parentLookupToken = UUID()
+            pinnedParent = nil
             selectedActivityID = nil
             scheduleReload()
         }
+        // Any selection or dismissal supersedes a parent lookup still running
+        // (the lookup's own final selection comes after its last check), so a
+        // child dismissed and reopened is not taken over by the old lookup.
+        .onChange(of: selectedActivityID) { _ in
+            parentLookupToken = UUID()
+        }
+
         // The scope filters appear (and are sent) once the core lists them.
         .onChange(of: appState.scopeFiltersAvailable) { _ in
             scheduleReload()
@@ -367,6 +425,9 @@ struct ActivityView: View {
         .padding(.leading, indent ? 16 : 0)
         .contentShape(Rectangle())
         .onTapGesture {
+            // Synchronously, so re-clicking the row already selected (no
+            // onChange) still supersedes a parent lookup in flight.
+            parentLookupToken = UUID()
             selectedActivityID = entry.id
         }
 
@@ -650,11 +711,11 @@ struct ActivityView: View {
                 HStack {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("Search by server, tool, or type...", text: $filterText)
+                    TextField("Search by server, tool, or type...", text: searchText)
                         .textFieldStyle(.plain)
                     if !filterText.isEmpty {
                         Button {
-                            filterText = ""
+                            searchText.wrappedValue = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
@@ -945,10 +1006,13 @@ struct ActivityView: View {
         isLoading = true
         defer { if ticket == loadGeneration { isLoading = false } }
         guard let client = apiClient else {
-            activities = appState.recentActivity
+            activities = ActivityParentLookup.excludingGone(appState.recentActivity, goneParentIDs)
             return
         }
 
+        // The pin as this reload found it: a parent jump that pins another
+        // while the reload is in flight wins over what the reload publishes.
+        let pinAtStart = pinnedParent?.id
         do {
             let query = (["limit=100"] + activeFilterParams).joined(separator: "&")
             let data = try await client.fetchRaw(path: "/api/v1/activity?\(query)")
@@ -957,17 +1021,57 @@ struct ActivityView: View {
             // the one the current filter state describes, not this one.
             guard ticket == loadGeneration else { return }
             let decoder = JSONDecoder()
+            let page: ActivityListResponse?
             if let wrapper = try? decoder.decode(APIResponse<ActivityListResponse>.self, from: data),
                let payload = wrapper.data {
-                activities = payload.activities
-                totalCount = payload.total
-            } else if let direct = try? decoder.decode(ActivityListResponse.self, from: data) {
-                activities = direct.activities
-                totalCount = direct.total
+                page = payload
+            } else {
+                page = try? decoder.decode(ActivityListResponse.self, from: data)
             }
+            guard let page else { return }
+            // A live reload replaces the list with the newest page; an
+            // off-page parent the user jumped to stays listed (and its detail
+            // open) while it is still selected, re-read by id so the row shows
+            // what the API serves now (masking applied after the jump, a
+            // record that is gone).
+            // Refresh the pin as it stands now (a jump may have pinned a
+            // parent during the list request) and publish against that
+            // snapshot; a pin changed during the detail read wins.
+            guard let published = await ActivityParentLookup.publishReload(
+                page: page.activities, current: { pinnedParent }, selected: { selectedActivityID },
+                fetch: { id in
+                    let path = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+                    let data: Data
+                    do {
+                        data = try await client.fetchRaw(path: "/api/v1/activity/\(path)")
+                    } catch {
+                        return ActivityParentLookup.pinnedReadFailure(error)
+                    }
+                    return ActivityParentLookup.pinnedRead(from: data, decoder: decoder)
+                },
+                // A superseded (canceled) reload turns its detail read into
+                // "not found"; it must not publish, or drop the pin, before
+                // the newer reload has even bumped the generation.
+                superseded: { Task.isCancelled || ticket != loadGeneration })
+            else { return }
+            pinnedParent = published.pin
+            // A fresh list that serves a parent again lifts its exclusion.
+            goneParentIDs.subtract(page.activities.map(\.id))
+            if let gone = published.gone {
+                goneParentIDs.insert(gone)
+                if selectedActivityID == gone { selectedActivityID = nil }
+            }
+            activities = published.list
+            totalCount = page.total
         } catch {
-            guard ticket == loadGeneration else { return }
-            activities = appState.recentActivity
+            guard !Task.isCancelled, ticket == loadGeneration else { return }
+            // No fresh copy to show: an off-page parent pinned before this
+            // reload is not re-pinned, but one a jump pinned (and still
+            // selects) while it was in flight stays listed.
+            let cache = ActivityParentLookup.excludingGone(appState.recentActivity, goneParentIDs)
+            activities = ActivityParentLookup.reconcile(
+                (cache, nil), pinAtStart: pinAtStart, current: pinnedParent,
+                selected: selectedActivityID, page: cache).list
         }
     }
 
@@ -1147,47 +1251,12 @@ struct ActivityTableRow: View {
         return parts.isEmpty ? "No attribution recorded" : parts.joined(separator: ", ")
     }
 
-    private var typeIcon: String {
-        switch entry.type {
-        case "tool_call": return "wrench.fill"
-        case "internal_tool_call": return "gearshape.fill"
-        case "tool_quarantine_change": return "shield.fill"
-        case "system_start": return "play.circle.fill"
-        case "system_stop": return "stop.circle.fill"
-        case "config_change": return "slider.horizontal.3"
-        case "policy_decision": return "hand.raised.fill"
-        case "server_change": return "arrow.triangle.2.circlepath"
-        default: return "circle.fill"
-        }
-    }
+    // Every core activity type has an explicit case (ActivityTypePresentation).
+    private var typeIcon: String { ActivityTypePresentation.icon(entry.type) }
 
-    private var typeIconColor: Color {
-        switch entry.type {
-        case "tool_call": return .blue
-        case "internal_tool_call": return .indigo
-        case "tool_quarantine_change": return .orange
-        case "system_start": return .green
-        case "system_stop": return .red
-        case "config_change": return .purple
-        case "policy_decision": return .orange
-        case "server_change": return .teal
-        default: return .gray
-        }
-    }
+    private var typeIconColor: Color { ActivityTypePresentation.color(entry.type) }
 
-    private var displayType: String {
-        switch entry.type {
-        case "tool_call": return "Tool Call"
-        case "internal_tool_call": return "Internal Tool"
-        case "tool_quarantine_change": return "Quarantine"
-        case "system_start": return "System Start"
-        case "system_stop": return "System Stop"
-        case "config_change": return "Config Change"
-        case "policy_decision": return "Policy"
-        case "server_change": return "Server Change"
-        default: return entry.type
-        }
-    }
+    private var displayType: String { ActivityTypePresentation.label(entry.type) }
 
     private func relativeTime(_ timestamp: String) -> String {
         let formatter = ISO8601DateFormatter()
@@ -1947,4 +2016,159 @@ struct ActivityDetailView: View {
         default: return .gray
         }
     }
+}
+
+/// Which row is a sub-call's parent run. `?request_id=` also matches a REST
+/// row whose X-Request-Id reused the id, and a REST preflight stores its
+/// caller's X-Request-Id as its own request_id, so the id alone is not enough:
+/// the parent is the code_execution row (an internal_tool_call) whose own
+/// request_id is the child's parent_id.
+enum ActivityParentLookup {
+    static func isParent(_ entry: ActivityEntry, of requestId: String) -> Bool {
+        entry.requestId == requestId && entry.type == "internal_tool_call" && entry.toolName == "code_execution"
+    }
+
+    /// Pages the request_id lookup for the parent run: newer REST
+    /// code_execution runs that sent this id as their X-Request-Id share the
+    /// filter, so it pages past them (bounded). Returns nil when a page fails,
+    /// the bound is reached, or `stale()` turns true after any page (another
+    /// row was selected, the same child was selected again, the panel closed).
+    @MainActor
+    static func pageForParent(of requestId: String, pageSize: Int = 100, maxPages: Int = 20,
+                              fetchPage: (_ offset: Int, _ limit: Int) async -> ActivityListResponse?,
+                              stale: () -> Bool) async -> ActivityEntry? {
+        var offset = 0
+        for _ in 0..<maxPages {
+            guard let page = await fetchPage(offset, pageSize) else { return nil }
+            if stale() { return nil }
+            if let parent = page.activities.first(where: { isParent($0, of: requestId) }) {
+                return parent
+            }
+            offset += page.activities.count
+            if page.activities.count < pageSize || offset >= page.total { return nil }
+        }
+        return nil
+    }
+
+    /// Pins a parent found off-page to the top, unless a live refresh already
+    /// put that record in the list (two rows with one id break the table).
+    static func pinned(_ parent: ActivityEntry, into list: [ActivityEntry]) -> [ActivityEntry] {
+        list.contains(where: { $0.id == parent.id }) ? list : [parent] + list
+    }
+
+    /// After a reload, keeps a parent found off-page pinned only while it is
+    /// the selected row (another selection, a dismissal or a filter change
+    /// lets it go). A reload that lists it supplies the current copy; one
+    /// that does not re-pins the copy `fetch` reads by id now, and a record
+    /// the API no longer serves (or a failed read) is dropped rather than
+    /// shown from the cache.
+    /// `selected` is read again after the read: a row chosen, or the panel
+    /// closed, while it was pending lets the pin go.
+    @MainActor
+    /// The answer to the pinned parent's detail read.
+    enum PinnedRead {
+        /// The API served the record.
+        case found(ActivityEntry)
+        /// The API refused it for good (gone, or no longer visible).
+        case gone
+        /// The read failed for a reason that may pass (network, 5xx).
+        case failed
+    }
+
+    /// What a reload publishes: its own refreshed list and pin, unless the
+    /// pin changed while the reload's read was suspended (a parent jump that
+    /// finished, a scope change that cleared it). Then the current pin wins:
+    /// it is listed on the new page while it is still selected, and a cleared
+    /// pin stays cleared.
+    @MainActor
+    static func reconcile(_ refreshed: (list: [ActivityEntry], pin: ActivityEntry?), pinAtStart: String?,
+                          current: ActivityEntry?, selected: String?,
+                          page: [ActivityEntry]) -> (list: [ActivityEntry], pin: ActivityEntry?) {
+        guard current?.id != pinAtStart else { return refreshed }
+        guard let current, current.id == selected else { return (page, nil) }
+        if let listed = page.first(where: { $0.id == current.id }) { return (page, listed) }
+        return (pinned(current, into: page), current)
+    }
+
+    /// A live reload's pin step: snapshots the pin right before refreshing
+    /// it (so a parent a jump pinned while the list request was in flight is
+    /// the one refreshed, and dropped on a 404), then publishes against that
+    /// snapshot, so only a pin changed during the detail read wins over the
+    /// refresh. `gone` names a pinned, selected parent the read found gone.
+    /// Nil when the reload was superseded meanwhile.
+    @MainActor
+    static func publishReload(page: [ActivityEntry], current: () -> ActivityEntry?, selected: () -> String?,
+                              fetch: (String) async -> PinnedRead,
+                              superseded: () -> Bool) async -> (list: [ActivityEntry], pin: ActivityEntry?, gone: String?)? {
+        let pinBeforeRefresh = current()?.id
+        // A definitive answer (4xx) is kept whatever the selection does
+        // during the read: the record is gone even if the user dismissed its
+        // detail meanwhile.
+        var goneRead: String?
+        let refreshed = await refreshPinned(current(), selected: selected, in: page, fetch: { id in
+            let read = await fetch(id)
+            if case .gone = read { goneRead = id }
+            return read
+        })
+        guard !superseded() else { return nil }
+        let out = reconcile(refreshed, pinAtStart: pinBeforeRefresh, current: current(),
+                            selected: selected(), page: page)
+        // Name the parent the read found gone, so the caller leaves it out of
+        // cached fallbacks and clears the selection if it still names it;
+        // unless the reload published it anyway (a jump re-pinned it).
+        var gone: String?
+        if let id = goneRead, out.pin?.id != id, !out.list.contains(where: { $0.id == id }) {
+            gone = id
+        }
+        return (out.list, out.pin, gone)
+    }
+
+    /// The cached list without the parents a detail read found gone.
+    static func excludingGone(_ list: [ActivityEntry], _ gone: Set<String>) -> [ActivityEntry] {
+        gone.isEmpty ? list : list.filter { !gone.contains($0.id) }
+    }
+
+    @MainActor
+    static func refreshPinned(_ parent: ActivityEntry?, selected: () -> String?, in list: [ActivityEntry],
+                              fetch: (String) async -> PinnedRead) async -> (list: [ActivityEntry], pin: ActivityEntry?) {
+        guard let parent, parent.id == selected() else { return (list, nil) }
+        // Listed this time: that copy is current, and it stays the pin so a
+        // later reload that no longer lists it keeps the detail open.
+        if let listed = list.first(where: { $0.id == parent.id }) { return (list, listed) }
+        let read = await fetch(parent.id)
+        guard selected() == parent.id else { return (list, nil) }
+        switch read {
+        case .found(let fresh) where fresh.id == parent.id:
+            return (pinned(fresh, into: list), fresh)
+        case .found, .failed:
+            // A failed read, or an answer for another record: the old copy is
+            // not shown (it may no longer be what the API serves), but the pin
+            // stays, so the next reload reads it again.
+            return (list, parent)
+        case .gone:
+            return (list, nil)
+        }
+    }
+
+    /// Reads a 2xx detail answer. A body that does not decode to a record is
+    /// treated as a read that may pass, not as a record that is gone: only a
+    /// 4xx answer (pinnedReadFailure) drops the pin.
+    static func pinnedRead(from data: Data, decoder: JSONDecoder) -> PinnedRead {
+        guard let entry = (try? decoder.decode(APIResponse<ActivityDetailEnvelope>.self, from: data))?.data?.activity else { return .failed }
+        return .found(entry)
+    }
+
+    /// Classifies a failed detail read: a 4xx answer means the record is gone
+    /// or no longer visible, except 408 and 429; anything else may pass.
+    static func pinnedReadFailure(_ error: Error) -> PinnedRead {
+        // 408 (timeout) and 429 (rate limited) are 4xx answers that pass.
+        if case APIClientError.httpError(let status, _) = error, (400...499).contains(status),
+           status != 408, status != 429 { return .gone }
+        return .failed
+    }
+}
+
+/// `GET /api/v1/activity/{id}` payload.
+struct ActivityDetailEnvelope: Decodable {
+    let activity: ActivityEntry
 }

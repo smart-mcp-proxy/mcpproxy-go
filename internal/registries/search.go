@@ -221,7 +221,8 @@ func entryMatchesQuery(e *ServerEntry, query string) bool {
 		strings.Contains(strings.ToLower(e.Description), q)
 }
 
-// FindServerByID resolves a single server within a registry by its exact ID.
+// FindServerByID resolves a single server within a registry by its exact ID,
+// or else by "<registryID>/<serverID>" (see findServerByIDFetch).
 // It performs a live registry fetch and is the shared resolution path used by
 // every add-from-registry surface (CN-001/CN-004). Returns ErrRegistryNotFound
 // when registryID does not resolve and ErrServerNotFound when no server matches.
@@ -260,10 +261,13 @@ func FindServerByID(ctx context.Context, registryID, serverID string, guesser *e
 // first forwards serverID as a server-side `search` hint (cheap for the
 // paginating official protocol) and falls back to a full unfiltered fetch when
 // the hinted search does not surface the exact entry — so the match is found
-// regardless of its position in the listing.
+// regardless of its position in the listing. Only when no entry has that exact
+// ID does it try "<registry>/<serverID>": the built-in reference entries' ids
+// already start with "reference/", so the CLI ref "reference/filesystem"
+// (split into source "reference" and id "filesystem") still names the entry.
 func findServerByIDFetch(ctx context.Context, reg *RegistryEntry, serverID string) (*ServerEntry, error) {
 	if servers, err := fetchServers(ctx, reg, nil, serverID, 0); err == nil {
-		if match, err := findServerByIDInSource(servers, reg.ID, serverID); err == nil {
+		if match, err := findServerByIDIn(servers, serverID); err == nil {
 			return match, nil
 		}
 	}
@@ -271,7 +275,10 @@ func findServerByIDFetch(ctx context.Context, reg *RegistryEntry, serverID strin
 	if err != nil {
 		return nil, err
 	}
-	return findServerByIDInSource(servers, reg.ID, serverID)
+	if match, err := findServerByIDIn(servers, serverID); err == nil {
+		return match, nil
+	}
+	return findServerByIDIn(servers, reg.ID+"/"+serverID)
 }
 
 // findServerByIDIn returns the first server whose ID exactly matches serverID.
@@ -769,22 +776,4 @@ func derivePulseServerDetailsWithoutGuesser(itemMap map[string]interface{}) (ins
 	}
 
 	return installCmd, connectURL
-}
-
-// findServerByIDInSource resolves serverID within one source's listing. An
-// exact id always wins. Failing that, it accepts the id with the source
-// prefix added: the compiled-in reference catalog gives every entry an id
-// that already starts with its source ("reference/time"), and `catalog
-// search` prints that id, so a user who copies it into `catalog add
-// reference/time` passes source "reference" and id "time". The alias is
-// looked up in the same listing, so it never costs a second fetch, and it
-// cannot match an entry of another source.
-func findServerByIDInSource(servers []ServerEntry, sourceID, serverID string) (*ServerEntry, error) {
-	if match, err := findServerByIDIn(servers, serverID); err == nil {
-		return match, nil
-	}
-	if sourceID == "" || strings.HasPrefix(serverID, sourceID+"/") {
-		return nil, ErrServerNotFound
-	}
-	return findServerByIDIn(servers, sourceID+"/"+serverID)
 }

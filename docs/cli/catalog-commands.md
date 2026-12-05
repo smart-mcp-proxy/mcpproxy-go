@@ -41,7 +41,7 @@ SOURCE     ID                                 TITLE                    TRANSPORT
 official   io.github.github/github-mcp-server  GitHub                   http
 official   io.github.example/github-notes     GitHub Notes             stdio
 community  acme/github-fork                   GitHub (community fork)  http
-Found 3 results. Add one with: mcpproxy catalog add <source>/<id>
+Found 3 results. Add one with: mcpproxy catalog add official/io.github.github/github-mcp-server
 ```
 
 With no query the output has two blocks, `Popular:` first when any server has a popularity signal, then `Official:` (the curated reference servers first); an empty block is not printed. A source that did not answer prints `⚠ <source> unavailable: <reason>` after the table. When the daemon holds a recent listing of that source, its matches are shown instead, their SOURCE reads `<source> (cached)` and the line ends `; showing matches from its cached list`. The listing cache lives in the daemon, so `catalog search` without a running daemon has none. `-o json` adds `official`, `verified`, `publisher`, `popularity` and `from_cache` to every result, and `fallback` and `cached_at` to the `unavailable` entry.
@@ -52,7 +52,7 @@ With no query the output has two blocks, `Popular:` first when any server has a 
 mcpproxy catalog show official/io.github.github/github-mcp-server
 ```
 
-The reference is `<source>/<id>`. It splits on the **first** slash only, because an official-registry id is itself reverse-DNS shaped and contains further slashes. The output names the title, the reference, publisher, official and verified flags, transport, install URL or command, description, each required input (marked `(secret)` when its name looks like a secret) and whether the server is already added.
+The reference is `<source>/<id>`. It splits on the **first** slash only, because an official-registry id is itself reverse-DNS shaped and contains further slashes. The built-in reference servers' ids already start with `reference/`, so their id is the whole reference: `reference/filesystem` (the doubled `reference/reference/filesystem` also works). The output names the title, the reference, publisher, official and verified flags, transport, install URL or command, description, each required input (marked `(secret)` when its name looks like a secret) and whether the server is already added.
 
 ## catalog add
 
@@ -87,7 +87,7 @@ mcpproxy secrets set weather-api-key
 mcpproxy upstream add weather --env 'WEATHER_API_KEY=${keyring:weather-api-key}' -- npx -y weather-mcp
 ```
 
-For manual setup, `mcpproxy secrets set <name>` prompts for the value; the current CLI prompt echoes typed characters in the terminal. You can also use `--from-stdin` with a trusted secret source when terminal echo is unsuitable. Reference a stored value with `${keyring:<name>}` in `--header` or `--env`; quote the reference so the shell passes it literally. The `--secret-env` and `--secret-header` flags also write values to the keyring, but take the secret as a command-line argument, which may be retained in shell history or exposed in process listings. The Web UI and macOS Add Server forms offer the same choice as a **Value · Secret** toggle that defaults to Secret for names like `*_TOKEN`, `*_KEY`, `*SECRET*` and `*PASSWORD*`. The value is masked while you type it (Show reveals it). See [Keyring Integration](/features/keyring-integration).
+For manual setup, `mcpproxy secrets set <name>` prompts for the value without echoing typed characters when stdin is a terminal. You can also use `--from-stdin` with a trusted secret source to read the value from piped input. Reference a stored value with `${keyring:<name>}` in `--header` or `--env`; quote the reference so the shell passes it literally. The `--secret-env` and `--secret-header` flags also write values to the keyring, but take the secret as a command-line argument, which may be retained in shell history or exposed in process listings. The Web UI and macOS Add Server forms offer the same choice as a **Value · Secret** toggle that defaults to Secret for names like `*_TOKEN`, `*_KEY`, `*SECRET*` and `*PASSWORD*`. The value is masked while you type it (Show reveals it). See [Keyring Integration](/features/keyring-integration).
 
 ## Catalog sources and the older commands
 

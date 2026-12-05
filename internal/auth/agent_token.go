@@ -7,8 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -135,6 +133,23 @@ type AgentToken struct {
 	PendingHash       string     `json:"pending_hash,omitempty"`
 	PendingPrefix     string     `json:"pending_prefix,omitempty"`
 	RotationStartedAt *time.Time `json:"rotation_started_at,omitempty"`
+
+	// AuditRef is the token's opaque audit identifier (Spec 133 §Target):
+	// assigned at create, kept across rotation, never derived from the name.
+	// An admin_action line names the token by it, so two names that look
+	// alike once capped stay distinguishable. A legacy record gets one the
+	// first time a transaction that a line reports touches it. Additive and
+	// omitempty.
+	AuditRef string `json:"audit_ref,omitempty"`
+	// RotatedAt is when the token's secret was last regenerated (UTC),
+	// stamped inside the rotating transaction, so the token.rotate audit line
+	// carries the commit time (Spec 133 FR-016b). Additive and omitempty.
+	RotatedAt *time.Time `json:"rotated_at,omitempty"`
+	// CommittedAt is the time a storage report stamped right after its
+	// transaction committed, still under the store's write lock (create,
+	// rotate, revoke and delete reports), for the audit line's commit time
+	// (Spec 133 FR-016b). Never stored.
+	CommittedAt time.Time `json:"-"`
 
 	// MatchedPrefix is the display prefix of the secret that authenticated
 	// this request. It is set by validation, never stored. It differs from
@@ -340,29 +355,96 @@ func (t *AgentToken) AuthContext() *AuthContext {
 	if t == nil {
 		return nil
 	}
-	return &AuthContext{
-		Type:            AuthTypeAgent,
+	return ClientAuthContext(ClientIdentity{
 		AgentName:       t.Name,
+		TokenKind:       normalizeKind(t.Kind),
+		ClientID:        t.ClientID,
+		ProfilePin:      t.ProfilePin,
+		ProfileMode:     t.ProfileMode,
+		CredentialKind:  CredentialKindAgentToken,
 		TokenPrefix:     t.authenticatedPrefix(),
 		TokenGeneration: t.MatchedGeneration,
 		AllowedServers:  t.AllowedServers,
 		Permissions:     t.Permissions,
-		ProfilePin:      t.ProfilePin,
-		Email:           t.OwnerEmail,
-		Provider:        t.OwnerProvider,
-		Role:            t.OwnerRole,
-		CredentialKind:  CredentialKindAgentToken,
-		TokenKind:       normalizeKind(t.Kind),
-		ClientID:        t.ClientID,
-		ProfileMode:     t.ProfileMode,
-		RateLimit:       t.RateLimit.clone(),
+		RateLimit:       t.RateLimit,
 		// UserID carries the owning tenant (server edition). Without it an
 		// agent-token request had no tenant identity at all, so its activity
 		// could not be attributed or scoped. It does NOT confer the user tier:
 		// Type stays AuthTypeAgent, so IsUser()/IsAdmin() remain false, and
 		// every per-user surface must gate on IsUser() rather than on a
 		// non-empty UserID.
-		UserID: t.UserID,
+		UserID:   t.UserID,
+		Email:    t.OwnerEmail,
+		Provider: t.OwnerProvider,
+		Role:     t.OwnerRole,
+	})
+}
+
+// ClientIdentity is everything the one AuthContext builder needs. Both the
+// stored-token path ((*AgentToken).AuthContext) and a browser login (Spec 132)
+// fill it, so no path can silently drop a field.
+type ClientIdentity struct {
+	// AgentName is the context's AgentName. Empty means ClientTokenName(ClientID)
+	// (what a client credential's record is named, so activity and filters match).
+	AgentName string
+	// TokenKind is KindAgent or KindClient. Empty means KindClient.
+	TokenKind string
+	// ClientID, ProfilePin and ProfileMode are the client binding.
+	ClientID, ProfilePin, ProfileMode string
+	// CredentialKind is the source credential (agent_token or oauth).
+	CredentialKind CredentialKind
+	// GrantID is the browser-login grant id (oauth only).
+	GrantID string
+	// TokenPrefix is the display prefix; TokenGeneration identifies the
+	// authenticated secret (a browser login uses its grant id).
+	TokenPrefix, TokenGeneration string
+	// AllowedServers and Permissions are the token's own scope. For a browser
+	// login (CredentialKindOAuth) nil means "*" and all three tiers: its
+	// reach comes from the client's profile binding only.
+	AllowedServers, Permissions []string
+	// RateLimit is the credential's own call budget (copied, never aliased).
+	RateLimit *TokenRateLimit
+	// UserID, Email, Provider and Role are the owning tenant (server edition).
+	UserID, Email, Provider, Role string
+}
+
+// ClientAuthContext is the single builder of the agent-tier AuthContext.
+func ClientAuthContext(id ClientIdentity) *AuthContext {
+	kind := id.TokenKind
+	if kind == "" {
+		kind = KindClient
+	}
+	name := id.AgentName
+	if name == "" && id.ClientID != "" {
+		name = ClientTokenName(id.ClientID)
+	}
+	servers, perms := id.AllowedServers, id.Permissions
+	if id.CredentialKind == CredentialKindOAuth {
+		if servers == nil {
+			servers = []string{"*"}
+		}
+		if perms == nil {
+			perms = []string{PermRead, PermWrite, PermDestructive}
+		}
+	}
+	return &AuthContext{
+		Type:            AuthTypeAgent,
+		AgentName:       name,
+		TokenPrefix:     id.TokenPrefix,
+		TokenGeneration: id.TokenGeneration,
+		AllowedServers:  servers,
+		Permissions:     perms,
+		ProfilePin:      id.ProfilePin,
+		Email:           id.Email,
+		Provider:        id.Provider,
+		Role:            id.Role,
+		CredentialKind:  id.CredentialKind,
+		GrantID:         id.GrantID,
+		TokenKind:       kind,
+		ClientID:        id.ClientID,
+		ProfileMode:     id.ProfileMode,
+		RateLimit:       id.RateLimit.clone(),
+		UserID:          id.UserID,
 	}
 }
 
@@ -573,37 +655,6 @@ func TokenPrefix(token string) string {
 
 // hmacKeyFile is the filename for the persisted HMAC key.
 const hmacKeyFile = ".token_key"
-
-// GetOrCreateHMACKey reads the HMAC key from <dataDir>/.token_key.
-// If the file does not exist, it generates a 32-byte random key,
-// writes it with 0600 permissions, and returns it.
-func GetOrCreateHMACKey(dataDir string) ([]byte, error) {
-	keyPath := filepath.Join(dataDir, hmacKeyFile)
-
-	// Try to read existing key
-	data, err := os.ReadFile(keyPath)
-	if err == nil && len(data) == 32 {
-		return data, nil
-	}
-
-	// Generate new key
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, fmt.Errorf("failed to generate HMAC key: %w", err)
-	}
-
-	// Ensure directory exists
-	if err := os.MkdirAll(dataDir, 0700); err != nil {
-		return nil, fmt.Errorf("failed to create data directory: %w", err)
-	}
-
-	// Write key file with restrictive permissions
-	if err := os.WriteFile(keyPath, key, 0600); err != nil {
-		return nil, fmt.Errorf("failed to write HMAC key file: %w", err)
-	}
-
-	return key, nil
-}
 
 // ValidatePermissions checks that the given permissions list is valid.
 // It must contain "read" and only contain valid permission values.

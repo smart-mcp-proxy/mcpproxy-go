@@ -7,6 +7,8 @@
 
 **Related**: Spec 032 (tool-level quarantine), Spec 100 (per-prompt baseline, the closest precedent), Spec 105 and Spec 118 (agent-token and pin scoping), Spec 108 (profiles), Spec 117 (review-bound approvals), Spec 119/120 (scan trust mode and structural holds), Spec 058 (upstream protocol pin).
 
+**Web UI follow-ups**: [Spec 130](../130-skills-review-ux/spec.md) defines the filtered Review queue entry and responsive Skills detail navigation. [Spec 131](../131-skills-card-ux/spec.md) defines the card layout for scan evidence, file viewing, and collapsed metadata.
+
 ---
 
 ## What a skill is, and the one rule that shapes this spec
@@ -208,7 +210,7 @@ A developer uses a client that consumes the skills extension itself. They connec
 
 **Control**
 
-- **FR-026**: The feature MUST be controlled by one global switch, off by default, applied without a restart. With it off, no skill tool is offered and no skill request is sent upstream; stored approvals are kept.
+- **FR-026**: The feature MUST be controlled by one global switch, off by default, applied without a restart. *(Superseded for the default: the switch, `enable_skills`, is on by default since the release after v0.76.0-rc.1, with a one-time turn-on for configurations that older versions saved with `false`; see `docs/features/skills.md` "Turn it on or off". The rest of this requirement stands.)* With it off, no skill tool is offered and no skill request is sent upstream; stored approvals are kept.
 - **FR-027**: Each server MUST have its own setting to include or exclude it from skills, defaulting to "follow the global switch".
 - **FR-028**: Skills MUST be refreshed on connect and reconnect, on the periodic discovery pass, and on an explicit request; refreshes of one server MUST be applied in the order they were captured.
 

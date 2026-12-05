@@ -92,3 +92,10 @@ func activityIdentityOwner(ctx context.Context) *storage.ActivityIdentityOwner {
 func callerOwnsActivity(ctx context.Context, a *storage.ActivityRecord) bool {
 	return activityIdentityOwner(ctx).Owns(a)
 }
+
+// callerSeesTransportRequestID reports whether the caller in ctx may see the
+// record's transport_request_id: an administrator always, a scoped caller only
+// on a row whose recorded token fields (not `_auth_*` arguments) are its own.
+func callerSeesTransportRequestID(ctx context.Context, a *storage.ActivityRecord) bool {
+	return !auth.IsScopedCaller(ctx) || activityIdentityOwner(ctx).OwnsTransportRequestID(a)
+}

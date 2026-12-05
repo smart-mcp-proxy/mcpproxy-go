@@ -240,7 +240,7 @@ func TestGCPCredentialPaths(t *testing.T) {
 		{
 			name:      "service account in path",
 			content:   "config: /path/to/service_account_key.json",
-			wantMatch: false, // Pattern *service_account*.json uses glob but path doesn't match
+			wantMatch: true, // *service_account*.json is matched against the file name (issue #2113)
 		},
 		// Should not match
 		{
@@ -386,27 +386,26 @@ func TestEnvironmentFilePaths(t *testing.T) {
 		content   string
 		wantMatch bool
 	}{
-		// Note: .env files without path separators are extracted via the fileNamePattern
-		// which looks for extensions like .env
+		// Bare dotenv names are extracted as dotfiles (issue #2113).
 		{
-			name:      "basic env file - not extracted without separator",
+			name:      "basic env file without separator",
 			content:   "loading .env",
-			wantMatch: false, // ExtractPaths doesn't find ".env" without separator
+			wantMatch: true,
 		},
 		{
-			name:      "env local file - not extracted without separator",
+			name:      "env local file without separator",
 			content:   "config: .env.local",
-			wantMatch: false, // ExtractPaths doesn't find ".env.local" without separator
+			wantMatch: true,
 		},
 		{
-			name:      "env production file - not extracted without separator",
+			name:      "env production file without separator",
 			content:   "using .env.production",
-			wantMatch: false, // ExtractPaths doesn't find ".env.production"
+			wantMatch: true,
 		},
 		{
-			name:      "env development file - not extracted without separator",
+			name:      "env development file without separator",
 			content:   "loading .env.development",
-			wantMatch: false, // ExtractPaths doesn't find ".env.development"
+			wantMatch: true,
 		},
 		{
 			name:      "custom env file with extension",

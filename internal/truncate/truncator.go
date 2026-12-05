@@ -2,6 +2,7 @@ package truncate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -30,8 +31,12 @@ func NewTruncator(limit int) *Truncator {
 	return &Truncator{limit: limit}
 }
 
-// Limit returns the character limit this truncator applies.
+// Limit returns the character limit this truncator applies. A nil truncator
+// applies none (0).
 func (t *Truncator) Limit() int {
+	if t == nil {
+		return 0
+	}
 	return t.limit
 }
 
@@ -51,9 +56,12 @@ func (t *Truncator) Truncate(content, toolName string, args map[string]interface
 // records the banner never advertised, and the records it did advertise would
 // be unreachable past the cut.
 //
-// An empty pinnedPath keeps the inferred behaviour. A pinnedPath that is not
-// an array in content falls back to simple truncation with no cache handle at
-// all, so a banner can never advertise a contract that does not hold.
+// An empty pinnedPath keeps the inferred behaviour, which falls back to
+// text-chunk paging (cache.TextChunksRecordPath) when no record list can
+// rebuild the response: the arrays it found are not record lists, or one record
+// is too large for a read_cache page. A pinnedPath that is not an array in
+// content falls back to simple truncation with no cache handle at all, so a
+// banner can never advertise a contract that does not hold.
 func (t *Truncator) TruncateWithRecordPath(content, toolName string, args map[string]interface{}, pinnedPath string) *TruncationResult {
 	result := &TruncationResult{
 		TotalSize: len(content),
@@ -65,37 +73,170 @@ func (t *Truncator) TruncateWithRecordPath(content, toolName string, args map[st
 		return result
 	}
 
-	// Try to analyze JSON structure for record splitting
-	recordPath, totalRecords, err := t.analyzeJSONStructure(content, pinnedPath)
-	if err != nil {
-		// JSON analysis failed, do simple truncation
+	analysis, err := t.analyzeJSONStructure(content, pinnedPath)
+
+	// A pin is a contract the caller already advertised, so it never switches
+	// shape: either it resolves to the array it names, or the response is cut
+	// plainly with no handle.
+	if pinnedPath != "" {
+		if err != nil {
+			result.TruncatedContent = t.simpleTruncate(content)
+			return result
+		}
+		return t.truncateWithRecords(content, t.newCacheKey(toolName, args), analysis.best)
+	}
+
+	// Content that is not JSON keeps the plain truncation path: Spec 084's TOON
+	// budget invariant (SimpleTruncateBudget) is defined against it, and a
+	// text-chunk handle would not help a caller holding an encoded non-JSON
+	// block anyway.
+	if err != nil && !errors.Is(err, errNoRecordArray) {
 		result.TruncatedContent = t.simpleTruncate(content)
-		result.CacheAvailable = false
 		return result
 	}
 
-	// Generate cache key. NextUniqueTimestamp guarantees same-tick calls
-	// (coarse Windows clock) still produce distinct keys per block.
-	timestamp := cache.NextUniqueTimestamp()
-	cacheKey := cache.GenerateKey(toolName, args, timestamp)
+	cacheKey := t.newCacheKey(toolName, args)
 
-	// Create truncated content with cache instructions
-	truncated := t.createTruncatedWithCache(content, cacheKey, totalRecords, len(content))
+	if err == nil && analysis.best.Path != cache.TextChunksRecordPath {
+		// Below minTextChunkLimit the fallback cannot carry even one chunk, so
+		// record paging stays the answer: at small limits it still returns the
+		// records that fit where text chunks could return nothing at all.
+		if t.limit < minTextChunkLimit || t.recordPagingCanRebuild(analysis, cacheKey) {
+			return t.truncateWithRecords(content, cacheKey, analysis.best)
+		}
+	}
+
+	return t.truncateWithTextChunks(content, cacheKey)
+}
+
+// newCacheKey mints a fresh read_cache key. NextUniqueTimestamp guarantees
+// same-tick calls (coarse Windows clock) still produce distinct keys per block.
+func (t *Truncator) newCacheKey(toolName string, args map[string]interface{}) string {
+	return cache.GenerateKey(toolName, args, cache.NextUniqueTimestamp())
+}
+
+// truncateWithRecords is the record-mode result: the banner advertises
+// best.Path and best.Count, and read_cache pages that array. When the limit
+// cannot carry the banner, the answer is bounded plain truncation with no
+// handle — a banner that itself violates the ceiling helps nobody.
+func (t *Truncator) truncateWithRecords(content, cacheKey string, best ArrayInfo) *TruncationResult {
+	result := &TruncationResult{TotalSize: len(content)}
+
+	truncated := t.createTruncatedWithCache(content, cacheKey, best.Count, len(content))
 	if len(truncated) > t.limit {
-		// The limit is too small to carry even the cache banner. The limit is
-		// the contract, so fall back to bounded simple truncation and mint no
-		// handle — a banner that itself violates the ceiling helps nobody.
 		result.TruncatedContent = t.simpleTruncate(content)
-		result.CacheAvailable = false
 		return result
 	}
+
 	result.TruncatedContent = truncated
 	result.CacheKey = cacheKey
-	result.RecordPath = recordPath
-	result.TotalRecords = totalRecords
+	result.RecordPath = best.Path
+	result.TotalRecords = best.Count
 	result.CacheAvailable = true
-
 	return result
+}
+
+// truncateWithTextChunks is the fallback result: no record list can rebuild the
+// response, so read_cache returns its full text as consecutive chunks the
+// reader joins in order. The limit must be able to carry one chunk once JSON
+// escaping has grown it (minTextChunkLimit); below that — and when the banner
+// plus a preview would overflow — the response is cut plainly and no handle is
+// minted, because a key that cannot hold a chunk only promises what it cannot
+// deliver.
+func (t *Truncator) truncateWithTextChunks(content, cacheKey string) *TruncationResult {
+	result := &TruncationResult{TotalSize: len(content)}
+
+	if t.limit < minTextChunkLimit {
+		result.TruncatedContent = t.simpleTruncate(content)
+		return result
+	}
+
+	totalChunks := len(cache.TextChunks(content))
+	truncated := t.previewThenBanner(content, t.textChunkBanner(cacheKey, len(content), totalChunks))
+	if len(truncated) > t.limit {
+		result.TruncatedContent = t.simpleTruncate(content)
+		return result
+	}
+
+	result.TruncatedContent = truncated
+	result.CacheKey = cacheKey
+	result.RecordPath = cache.TextChunksRecordPath
+	result.TotalRecords = totalChunks
+	result.CacheAvailable = true
+	return result
+}
+
+// readCachePageOverhead is the room a read_cache page needs on top of its
+// records for the {"records":[...],"meta":{...}} wrapper.
+const readCachePageOverhead = 1024
+
+// minTextChunkLimit is the smallest response limit that can carry one text
+// chunk: cache.TextChunkSize raw bytes worst-case escaped at 6 bytes per byte
+// (JSON escapes such as \u003c for "<"), plus the page wrapper.
+const minTextChunkLimit = 6*cache.TextChunkSize + readCachePageOverhead
+
+// recordPagingCanRebuild reports whether paging the array the heuristic picked
+// can actually rebuild content for the agent. Both conditions must hold:
+//
+//   - The bytes outside the chosen array fit the preview. The agent receives a
+//     preview prefix plus the records; when the rest of the payload is longer
+//     than that preview, part of it can never be returned at all.
+//   - Every record fits one read_cache page once the page wrapper is
+//     subtracted. A page holding a single record larger than the limit is cut
+//     plainly by read_cache's recursion guard, so that record could never be
+//     returned.
+//
+// The first condition is measured in the RAW bytes of the original text: the
+// preview is a raw prefix of it, so the bytes outside the chosen array are the
+// whole length minus the array's own span. A re-encode answers in a different
+// size space — Go rewrites whitespace and escape sequences, writing \uXXXX as
+// UTF-8 (three times smaller for Cyrillic) and <, > and & as six bytes each — so
+// it would miss an escaped answer and reject markup that pages fine today.
+//
+// The second condition stays on the compact form: read_cache encodes a page
+// itself, so a record's cost in a page is its compact marshal.
+//
+// The first condition is skipped for an array that lives inside a JSON string
+// field (a "(parsed)" path): the raw walk does not follow that syntax, so the
+// page-size condition is the only judgement there and today's record paging is
+// kept.
+//
+// When a condition fails the response is paged as text chunks instead.
+func (t *Truncator) recordPagingCanRebuild(analysis *jsonAnalysis, cacheKey string) bool {
+	best := analysis.best
+	previewBudget := t.limit - len(t.recordBanner(cacheKey, best.Count, analysis.size))
+
+	if !strings.Contains(best.Path, "(parsed)") {
+		raw, err := cache.RawRecordsArray(analysis.raw, best.Path)
+		if err != nil {
+			// Without the array's raw span there is no way to prove the response
+			// is rebuildable, and text chunks are the lossless answer.
+			return false
+		}
+		if len(analysis.raw)-len(raw) > previewBudget {
+			return false
+		}
+	}
+
+	records, err := cache.ExtractRecords(analysis.data, best.Path)
+	if err != nil {
+		return false
+	}
+
+	pageBudget := t.limit - readCachePageOverhead
+	if pageBudget <= 0 {
+		return false
+	}
+	for _, record := range records {
+		encoded, err := json.Marshal(record)
+		if err != nil {
+			return false
+		}
+		if len(encoded) > pageBudget {
+			return false
+		}
+	}
+	return true
 }
 
 // ArrayInfo holds information about found arrays
@@ -254,35 +395,57 @@ func (t *Truncator) chooseBestArray(arrays []ArrayInfo, _ string) ArrayInfo {
 	return bestArray
 }
 
+// jsonAnalysis is what the structure walk learned about a payload: the parsed
+// value, the array record paging would use, and the raw text itself. size is the
+// text length the truncation banner reports; raw is kept because the preview the
+// agent receives is a RAW prefix of that text, so the bytes outside the record
+// array must be counted there and not on a re-encode of the parsed value.
+type jsonAnalysis struct {
+	data interface{}
+	best ArrayInfo
+	size int
+	raw  []byte
+}
+
+// errNoRecordArray reports valid JSON that holds no array the walk can page
+// (within its depth). Callers distinguish it from invalid JSON: an arrayless
+// response can still be cached and paged as text chunks, whereas content that
+// is not JSON at all keeps the bounded plain truncation that Spec 084's TOON
+// budget invariant (SimpleTruncateBudget) is defined against.
+var errNoRecordArray = errors.New("no record array found")
+
 // analyzeJSONStructure analyzes JSON content to find record arrays. A
 // non-empty pinnedPath selects that array instead of the heuristic pick and
 // errors when it is not one of the arrays found — the caller then falls back
 // to simple truncation rather than emitting a cache handle for the wrong
 // records.
-func (t *Truncator) analyzeJSONStructure(content, pinnedPath string) (recordPath string, totalRecords int, err error) {
+func (t *Truncator) analyzeJSONStructure(content, pinnedPath string) (*jsonAnalysis, error) {
 	var data interface{}
 	if err := json.Unmarshal([]byte(content), &data); err != nil {
-		return "", 0, fmt.Errorf("invalid JSON: %w", err)
+		return nil, fmt.Errorf("invalid JSON: %w", err)
 	}
 
 	// Find all arrays recursively up to level 4 (to handle deep nesting)
 	arrays := t.findArraysRecursive(data, "", 0, 4)
 	if len(arrays) == 0 {
-		return "", 0, fmt.Errorf("no record array found")
+		return nil, errNoRecordArray
 	}
+
+	analysis := &jsonAnalysis{data: data, size: len(content), raw: []byte(content)}
 
 	if pinnedPath != "" {
 		for _, arr := range arrays {
 			if arr.Path == pinnedPath {
-				return arr.Path, arr.Count, nil
+				analysis.best = arr
+				return analysis, nil
 			}
 		}
-		return "", 0, fmt.Errorf("pinned record path %q is not an array in the payload", pinnedPath)
+		return nil, fmt.Errorf("pinned record path %q is not an array in the payload", pinnedPath)
 	}
 
 	// Choose the largest array by size
-	bestArray := t.chooseBestArray(arrays, content)
-	return bestArray.Path, bestArray.Count, nil
+	analysis.best = t.chooseBestArray(arrays, content)
+	return analysis, nil
 }
 
 // SimpleTruncate cuts content to the limit and appends the plain
@@ -333,9 +496,12 @@ func (t *Truncator) simpleTruncate(content string) string {
 	return utf8Prefix(content, truncatePoint) + notice
 }
 
-// createTruncatedWithCache creates a truncated response with cache instructions
-func (t *Truncator) createTruncatedWithCache(content, cacheKey string, totalRecords, totalSize int) string {
-	instructions := fmt.Sprintf(`
+// recordBanner is the pagination notice appended to a record-mode truncation.
+// createTruncatedWithCache appends it verbatim; the inference step measures it
+// first (recordPagingCanRebuild) so the bytes outside the chosen array are
+// known to fit in the preview.
+func (t *Truncator) recordBanner(cacheKey string, totalRecords, totalSize int) string {
+	return fmt.Sprintf(`
 
 ... [truncated by mcpproxy]
 
@@ -343,10 +509,55 @@ Response truncated (limit: %d chars, actual: %d chars, records: %d)
 Use read_cache tool: key="%s", offset=0, limit=50
 Returns: {"records": [...], "meta": {"total_records": %d, "total_size": %d}}`,
 		t.limit, totalSize, totalRecords, cacheKey, totalRecords, totalSize)
+}
 
+// textChunkBanner is the pagination notice appended to a text-chunk
+// truncation. It spells out the join order because these records are not JSON
+// values an agent can iterate: they are consecutive slices of the response
+// text, and only their concatenation is the original response.
+func (t *Truncator) textChunkBanner(cacheKey string, totalSize, totalChunks int) string {
+	return fmt.Sprintf(`
+
+... [truncated by mcpproxy]
+
+Response truncated (limit: %d chars, actual: %d chars, text chunks: %d)
+No record list can rebuild this response, so read_cache returns its full text as consecutive chunks of up to %d chars.
+Use read_cache tool: key=%q, offset=0, limit=%d
+Join the "records" strings of every page in order to rebuild the full response.
+Returns: {"records": ["<text>", ...], "meta": {"total_records": %d, "total_size": %d, "record_path": %q}}`,
+		t.limit, totalSize, totalChunks, cache.TextChunkSize, cacheKey, t.suggestedTextChunkPageSize(), totalChunks, totalSize, cache.TextChunksRecordPath)
+}
+
+// readCacheMaxPageRecords is read_cache's own ceiling on the limit parameter:
+// it refuses a page size above this, so a suggestion must never exceed it.
+const readCacheMaxPageRecords = 1000
+
+// suggestedTextChunkPageSize is the chunks-per-page the banner suggests: the
+// room a page has after its wrapper divided by the typical 2x JSON escaping of
+// one chunk, clamped to read_cache's ceiling. A page that still overflows is
+// re-paged by read_cache's existing child-page logic, so a slightly optimistic
+// suggestion costs one extra call, never a lost byte.
+func (t *Truncator) suggestedTextChunkPageSize() int {
+	page := (t.limit - readCachePageOverhead) / (2 * cache.TextChunkSize)
+	if page > readCacheMaxPageRecords {
+		page = readCacheMaxPageRecords
+	}
+	if page < 1 {
+		page = 1
+	}
+	return page
+}
+
+// createTruncatedWithCache creates a truncated response with cache instructions
+func (t *Truncator) createTruncatedWithCache(content, cacheKey string, totalRecords, totalSize int) string {
+	return t.previewThenBanner(content, t.recordBanner(cacheKey, totalRecords, totalSize))
+}
+
+// previewThenBanner returns banner preceded by as much of content as fits under
+// the limit, cut back to a JSON break point when one is available.
+func (t *Truncator) previewThenBanner(content, banner string) string {
 	// Calculate how much content we can show (ensure result fits within limit)
-	instructionsSize := len(instructions)
-	availableSize := t.limit - instructionsSize
+	availableSize := t.limit - len(banner)
 
 	if availableSize < 0 {
 		availableSize = 0
@@ -367,7 +578,7 @@ Returns: {"records": [...], "meta": {"total_records": %d, "total_size": %d}}`,
 		}
 	}
 
-	return truncated + instructions
+	return truncated + banner
 }
 
 // ShouldTruncate returns true if content should be truncated

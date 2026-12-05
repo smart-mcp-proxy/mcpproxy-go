@@ -34,7 +34,7 @@ fragments against a hardcoded manifest and exits per the verdict.
 | `suite-scan-eval` | `suite/scan-eval` | 10 min | `go run ./cmd/scan-eval --gate --min-recall 0.90 --max-fp 0.05` over the detect corpus — runs on **every** tag regardless of changed paths (FR-015). |
 | `matrix-invariants` | `matrix/{stdio,http,sse,docker,oauth}`, `invariant/{activity-request-id,counters,quarantine-flow,upgrade-in-place}` | 20 min | Boots the candidate against five local fixture upstreams (connect → list → call → kill/reconnect) and asserts the US2 invariants against the live instance. |
 | `surface-consistency` | `invariant/surface-consistency` (T4) | 20 min | Boots the same matrix, adds quarantined/disabled/unhealthy/live servers and asserts the CLI, MCP and rendered Web UI agree with the core on every server's state — see [Surface consistency](#surface-consistency-t4--blocking). |
-| `web-ui-sweep` | — (advisory `advisory/web-ui-sweep`, T2) | 20 min | Playwright sweep over the Web UI **served by the candidate binary**, with a live stdio fixture upstream. `continue-on-error: true` — see [Web UI sweep](#web-ui-sweep-t2--advisory). |
+| `web-ui-sweep` | — (advisory `advisory/web-ui-sweep`, T2, and `advisory/skills-tab-sweep`, spec 125) | 35 min | Playwright sweep over the Web UI **served by the candidate binary**, with a live stdio fixture upstream. `continue-on-error: true` — see [Web UI sweep](#web-ui-sweep-t2--advisory). |
 | `verdict` | (merges all) | 10 min | `release-gate report` → `gate-report.json` + `$GITHUB_STEP_SUMMARY`; its exit code **is** the gate verdict. |
 
 Every job uploads its fragment with `if: always()`, so a job that dies before
@@ -110,16 +110,26 @@ The `web-ui-sweep` job runs the Playwright sweep
 see [Web UI verification](web-ui-verification.md)) against the Web UI **served by
 the candidate binary** — embedded frontend, never a dev server — with a live
 `mcpfixture` stdio upstream so the servers/tools screens have real data. It
-runs six spec files (the launcher's `playwright test` line is the list, and
-`TestWebUISweepSpecListIsComplete` fails when it, `e2e/web-ui-sweep` and this
+runs the spec files below (the launchers' `playwright test` lines are the list, and
+`TestWebUISweepSpecListIsComplete` fails when they, `e2e/web-ui-sweep` and this
 page disagree):
 
 - `web-ui-sweep.spec.ts`: servers list, server detail (+ security tab), tools
   page and its search, activity log, and settings; fails on uncaught page
   exceptions.
+- `connect-browser-login.spec.ts` (Spec 132, run by `scripts/run-connect-sweep.sh` against
+  scratch-HOME cores with browser login on and off): the Connect dialog's
+  browser-login choice, diff preview, connect and Undo.
 - `visual-a11y-sweep.spec.ts`: WCAG contrast, layouts, accessible names, themes.
 - `navigation-consistency.spec.ts`: Spec 109 sidebar, header, command palette,
   `+ Add` menu, redirects and filtered deep links.
+- `shell-pr1.spec.ts`: Spec 134 PR 1 shell: skip link, command palette keys,
+  phone menu overlay and focus, footer disclosure, theme menu by keyboard, View as
+  placement, carried scope chips, the 390 px header and no dead shell links.
+- `settings-pr8.spec.ts`: Spec 134 PR 8: Settings opens on General, sections as a
+  side list (a select at 390 px), full field help one activation away, Save and
+  Discard in flow under the last field, `?tab=` and `?focus=` links, and the
+  profile editor's action row after the tool rules.
 - `profiles-clients.spec.ts`: Spec 108 Profiles and Clients screens, the goal
   flow, the binding-guard refusal, the Viewing chip, dialogs and layout.
 - `profiles-scope.spec.ts`: Spec 108 profile scope on Tools, Activity, Sessions
@@ -127,17 +137,77 @@ page disagree):
   `/usage?profile=` and `/sessions?client=` load filtered, with a removable
   chip that survives navigation and Back).
 - `profiles-unhide.spec.ts`: Spec 109-l un-hide of Spec 108 (Profiles in the
+
+- `shell-pr1.spec.ts` (Spec 134 shell: skip link, palette, phone menu, footer, theme menu, 390px) and `tools-pr6.spec.ts` (Spec 134 Tools: grouped default, Details, filters, Flat list, batch across collapsed sections, 390px) run in the same advisory sweep.
+
   sidebar and `+ Add`, the Viewing chip across pages, Clients-row and
   agent-token-row links, `/servers?profile=`, a Spec 108 warning surfacing as a
   needs-attention item, layout and keyboard order).
+- `clients-tokens-usage-pr7.spec.ts`: Spec 134 PR 7: the Clients table (one row and
+  one button per client), the Manage side panel opened by keyboard with its four
+  groups, `?focus=` opening it, the agent-tokens table at 1280 px (no horizontal
+  scroll, no clipped cell) and 390 px, and the four Usage charts with data.
+- `shell-pr1.spec.ts`: the Spec 134 shell (skip link, palette never opens on Tab, phone menu, footer disclosure, header Add server, theme menu by keyboard, no sideways scroll at 390 px).
+- `home-pr4.spec.ts`: Spec 134 Home (section order, attention list visible without scrolling at 1440 and 390, See all, shortcuts and the collapsed topology by keyboard, 44 px buttons at 390).
+- `activity-pr5.spec.ts`: the Activity calls view (Spec 134 PR 5): five data columns, row detail, Sort control, filter popover over the results, chip overflow at 390 px, Group repeats default.
+- `sessions-timeline.spec.ts`: the work-session list and failure timeline (Spec 124 PR-3): "Failed only" then the row reaches the first failure of a seeded run, the Tool-calls link by session, row kinds told apart, failure steps, bodies on request, the not-found state, 390 px layouts, the dark theme.
 - `demo-ux-fixes.spec.ts`: the layout findings of the live Web UI demo, measured
   at 1440 and 900 px: the token Profile chip is one line inside its cell, and
   radio labels sit next to their radios in the create-profile, custom-client and
   bulk-move dialogs.
+- `shell-pr1.spec.ts`: the Spec 134 shell: skip link and first Tab, the palette
+  never opening on Tab, the phone menu overlay, the footer disclosure, "Add
+  server" in the header, and "View as" in the page filter rows.
+- `servers-pr2.spec.ts`: the Spec 134 Servers table: 14 rows in the first screen
+  with a 34-server fleet and all unusable servers among them, a 300-server fleet
+  (first row within 2 s, a scripted scroll sees exactly the fleet's ids), filter
+  chips and legacy `?status=`, the keyboard path to a menu item, and the 390 px
+  layout.
 - `usertest-web-fixes.spec.ts`: the first-run user test findings, at 1440 and
   900 px: the header status pill names servers awaiting review, a secret-like
   Manual-add value is masked with a Show toggle, and profile Try it is readable
   and labels unsaved edits.
+- `server-oauth-card.spec.ts`: the OAuth card of Server Detail → Configuration:
+  a seeded HTTP server's `oauth` block is shown with the client secret masked,
+  an edit is saved through PATCH, the stored secret survives the round trip, the
+  secret field is a password input with a Show toggle, a foreign mask is
+  refused, an emptied form keeps an empty block, Remove deletes the block only
+  after its confirm dialog, and "Convert to secret" sends the literal client
+  secret to `config-to-secret` (answered by the test: the sweep has no keyring).
+  Needs no fixture upstream.
+- `client-oauth-consent.spec.ts` (spec 132): the browser-login consent page.
+  The sweep core runs with `MCPPROXY_MCP_OAUTH_ENABLED=true`; a scripted public
+  client registers and authorizes, then the page is approved on the per-client
+  and generic addresses (name suggestion, new client), denied, opened without
+  an API key, shown a markup-shaped client name, and checked for frame headers.
+- `skills-tab.spec.ts` (spec 125): the Skills tab of Server Detail, run by its
+  own launcher [`scripts/run-skills-tab-sweep.sh`](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/main/scripts/run-skills-tab-sweep.sh)
+  as a second step of the same job (it needs `enable_skills` and a
+  skills-capable upstream, `cmd/skillsfixture`, which `build-candidate` builds
+  into `gate-candidate`). It lists, views and pages skills, approves one, shows
+  a change made while the skill is open as a stale review, then the diff, and
+  blocks and unblocks. It writes `skills-sweep-results.json` (checked commit,
+  fixture command line and port, each scenario's pass/fail, and the skill
+  records read back after the approve, block and unblock steps) under
+  `tmp/web-smoke-artifacts/skills-sweep/`, so it is uploaded with the
+  `web-ui-sweep-playwright-report` artifact. It runs with `--self-test-first`,
+  which first proves (no browser) that no ambient `MCPPROXY_*` variable
+  (decoys for `MCPPROXY_DATA_DIR` / `MCPPROXY_DATA`, `MCPPROXY_AUDIT_LOG_PATH`,
+  `MCPPROXY_TPA_BUNDLE_PATH`, `MCPPROXY_CERTS_DIR`) reaches the throwaway core,
+  that the results writer redacts the API key and local paths, and that a
+  `DEBUG=1` run never prints the key. The step runs even when the
+  standing sweep failed, through `release-gate run-suite --name
+  advisory/skills-tab-sweep --advisory`, so its outcome is its own
+  non-blocking manifest entry: a red run is recorded as `advisory-fail` and
+  listed in the verdict's `advisory_failures` (a run that died before writing
+  its fragment is a missing advisory entry, listed there too), and
+  `continue-on-error` keeps the job from blocking the tag. The Playwright
+  config retries a failed test once in CI, but the skills spec is one stateful
+  serial group and turns retries off for itself (a retry would replay against
+  state the first attempt already changed); the results file records the first
+  failed attempt's error. `TestEveryRunSuiteNameIsInTheManifest` fails when a
+  `run-suite --name` in the workflow is not a manifest entry, or an advisory
+  entry has no step.
 
 Setup is not duplicated in YAML: the job calls
 [`scripts/run-web-smoke.sh`](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/main/scripts/run-web-smoke.sh),
@@ -168,7 +238,7 @@ It is **advisory**, on purpose while the sweep earns its flake record:
 > `TestPublishersDoNotShipSweepArtifacts` guards this.
 
 **Promotion to blocking** is a two-line change: set `Blocking: true` on the
-`advisory/web-ui-sweep` manifest entry and drop `continue-on-error` from the job
+`advisory/web-ui-sweep` (and/or `advisory/skills-tab-sweep`) manifest entry and drop `continue-on-error` from the job
 (the FR-016 end state). Do it once the sweep has passed on three consecutive
 release tags with no flaky or infrastructure failure — the same criterion T3
 uses (FR-021).
@@ -187,7 +257,7 @@ and compares every surface against the core's `GET /api/v1/servers`:
 |---------|-----------|-----------------|
 | CLI | `mcpproxy upstream list -o json --config <gate config>` (daemon client mode) | enabled, quarantined, connected, connection state, `health.level`, `health.admin_state`, `health.status`, `tool_count` |
 | MCP | `/mcp` `upstream_servers` `operation=list` — storage + upstream manager + runtime health, an independent projection | enabled, quarantined, connection state, `health.level`, `health.admin_state`, `health.status` (the row carries no tool count) |
-| Web UI | rendered server cards on `/ui/servers`, read by `e2e/web-ui-sweep/surface-snapshot.mjs` in one long-lived Chromium page | enabled (⋯ menu Enable/Disable), quarantined (⋯ Review), tool count, status chip colour and text — the expected chip is derived from the core row with `ServerCard.vue`'s rules, because the Web UI never prints `health.level` as text |
+| Web UI | rendered server rows on `/ui/servers`, read by `e2e/web-ui-sweep/surface-snapshot.mjs` in one long-lived Chromium page | enabled (more menu Enable/Disable), quarantined (more menu Review), tool count, status chip tone and text — the expected chip is derived from the core row with `ServerRow.vue`'s rules (the status pill when `health.status` is present), because the Web UI never prints `health.level` as text |
 | macOS tray | — | not compared; recorded as `not_compared` in the fragment (T3) |
 
 Connection state is compared only for enabled, non-quarantined servers (a
@@ -272,13 +342,88 @@ heavy property/timing tests still run unguarded in `e2e-tests.yml`'s
 
 ## FR-011 correlation note
 
-The activity-log invariant (`invariant/activity-request-id`) empirically probes
-whether a caller-supplied `X-Request-Id` lands on the tool-call activity record.
-Today `internal/server/mcp.go` synthesizes its own per-call request ids for both
-MCP-native and REST tool calls, so header correlation does not round-trip; the
-check falls back to locating each call by a unique argument **nonce** and then
-proves the **core-recorded** request id resolves through
-`GET /api/v1/activity?request_id=`. The report records this as a `limitation`
-in the fragment `details` rather than hiding it. Persisting the caller's
-`X-Request-Id` end-to-end (so header correlation is exact) is a middleware change
-left out of this stage on purpose.
+The activity-log invariant (`invariant/activity-request-id`) checks that the
+`X-Request-Id` a REST tool call's response returned finds the tool-call activity
+record (the gate sends an id of its own but correlates by the returned one,
+which ingress may have replaced), and probes that the caller-supplied header it
+sends on MCP calls is never recorded.
+`internal/server/mcp.go` mints its own per-attempt request id for every tool
+call (Spec 124 D2), and a REST call's row also stores the `X-Request-Id` as
+`transport_request_id`, which `GET /api/v1/activity?request_id=` matches. So a
+REST call must be found by the `X-Request-Id` its response returned, every row
+that lookup returns must carry that id, and a call whose header lookup polling
+cannot verify by the deadline fails the invariant (a miss in the first probe,
+which may run before the row is stored, only names the correlation mode). The gate
+also sends a probe header on MCP calls, but the `/mcp` chain does not record it:
+the MCP call's own `tool_call` row (the one found by nonce) must have an empty
+`transport_request_id`, and a header probe (run once before the gate polls for
+the rows, and again once it has found both the call's `tool_call` row and its
+`call_tool_*` wrapper, which is written by its own event and must carry no
+`transport_request_id` either; both probes ask for the `call_tool_*` wrappers
+the default list hides) fails the invariant when it
+returns any row at all: the probe id is unique to the gate's MCP session,
+which also sends it on `retrieve_tools`, and `/mcp` records no
+`X-Request-Id`, so the echo call's rows, its wrapper, a discovery row or an
+argument-free copy of any of them all fail it. The wrapper must also have its own record id and the call's
+attempt id as its `request_id`, and the wrapper-inclusive answer must return
+the call's `tool_call` row as listed (its nonce, attempt id and no
+`transport_request_id`). Other companions, such as a
+`policy_decision`, are not read field by field, but one that recorded the probe
+id comes back from the probe and fails it.
+The check locates each call's `tool_call` row (never a wrapper or companion of
+another type) by a unique argument **nonce**, paging the `tool_call` rows
+(each polling pass reads up to 20 live pages of 100 rows, stopping early once
+every nonce is found; rows written during the scan shift the offsets, so a call
+near the 2,000th row can fall outside it and is reported missing; every request,
+the first header probe's included, shares the invariant's deadline, including
+the pause between passes; a pass that ends
+after the deadline is not accepted, even a passing one, and a deadline reached
+mid-pass reports the last full pass, or nothing resolved when none
+completed), and
+proves the **core-recorded** request id resolves through `?request_id=` (the
+lookup must return the same activity record that was found by nonce, not only a
+companion row sharing the id, and that record must read the same there: a
+`tool_call` with the nonce, its attempt id, and an empty `transport_request_id`
+for MCP). A REST call's
+`X-Request-Id` lookup must likewise return that same record. Each attempt id
+names one call: two calls whose rows share one, any listed `tool_call` row of
+an issued call (its retries included) that shares one with another listed
+`tool_call` row, a row of an issued call that shares one with another
+`tool_call` row seen in any answer of the same polling pass (the list or any
+lookup), or another `tool_call` row
+with the same `request_id` (in the listed rows or a lookup; a row that only
+matches through `transport_request_id`, such as a later REST call that reused
+the attempt id as its `X-Request-Id`, does not count), fail the check. A lookup
+is reported incomplete, not resolved, when it still had matches after 20 pages
+of 100 rows, when its answer is not an activity list with a total, when a page
+with rows adds no new distinct matching record, a page ends short of the
+reported total, the total shrinks or is below the distinct rows returned, or when it
+returns a matching row (one that carries the queried id) without a record id,
+or two matching copies of one record that differ in any field of the JSON the
+API sent, including fields the gate does not read and numbers compared exactly
+(both copies are kept for the checks); a `total` that is missing, `null`, not a
+number or negative also makes it incomplete. A row that carries neither
+queried id is not counted toward the answer and is not compared with other
+copies; the callers refuse it separately, since every row a lookup returns must
+carry the queried id. An MCP
+header probe passes only on a complete, empty answer. The first REST header
+probe also fails the check outright when it returns two distinct `tool_call`
+rows with one `request_id`, even if a later lookup no longer shows them, and a
+polling pass that sees a shared attempt id (in any lookup, an incomplete one
+included) fails the check at the end of that pass. A list element that is
+`null` makes a lookup incomplete. The rows of an incomplete answer (a bad
+element, or a missing or invalid total) are still checked for shared attempt
+ids; a row with one malformed field still contributes whichever of its record
+id, type, both ids and arguments decode. The call's own `tool_call` row (in the ordinary list, where a row that
+only mentions the nonce elsewhere neither selects the call nor ends the scan,
+and in every filtered lookup) and its retries counted by the shared-attempt
+checks must hold the nonce as the echo argument of the call's cell (`text`, or
+`message` on the `oauth` cell; at the top level or under `args`), not merely
+somewhere in its arguments. A probe failure returned after the deadline (a
+recorded header, an incomplete answer or an HTTP error) reports the counts of
+the last completed pass. Because MCP calls
+are never found by their header, a passing run with any MCP call reports
+correlation mode `recorded-id` and says so in `details.limitation` (how many
+header lookups matched) rather than hiding it. A failing run may leave both
+empty (for example when the first MCP header probe returns a row); its failure
+reason carries the diagnosis.

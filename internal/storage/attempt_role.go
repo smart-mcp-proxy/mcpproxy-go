@@ -6,6 +6,13 @@ import "strings"
 // It mirrors callerr.ClassProxyPolicy; storage cannot import callerr.
 const ErrorClassProxyPolicy = "proxy_policy"
 
+// FaultDomainClient is the fault domain of a call that failed through the
+// caller's own fault. It mirrors callerr.DomainClient. A proxy_policy row in
+// this domain is a call whose arguments failed MCPProxy's pre-dispatch
+// validation (callerr.ValidationOutcome, error_type invalid_params): MCPProxy
+// did not refuse it for a policy, the caller sent invalid arguments.
+const FaultDomainClient = "client"
+
 // AttemptRole says what one activity row contributes to the counts of its
 // work session (Spec 124 D2).
 //
@@ -42,7 +49,7 @@ func AttemptRoleOf(r *ActivityRecord) AttemptRole {
 	case ActivityTypeToolCall:
 		return countedRole(r)
 	case ActivityTypeInternalToolCall:
-		if strings.HasPrefix(r.ToolName, InternalCallToolPrefix) {
+		if IsCallToolMirror(r) {
 			return AttemptRole{}
 		}
 		return countedRole(r)
@@ -56,14 +63,62 @@ func AttemptRoleOf(r *ActivityRecord) AttemptRole {
 	}
 }
 
+// IsCallToolMirror reports whether a row is the call_tool_read / _write /
+// _destructive row that mirrors a tool_call row: the variant handler writes it
+// right after the upstream tool_call row of the same dispatch (same request id,
+// same work session), and a shed call's mirror follows the limiter's rejected
+// tool_call row. It is never the counted row of its attempt, and the session
+// timeline shows the call once, as its tool_call row.
+func IsCallToolMirror(r *ActivityRecord) bool {
+	return r != nil && r.Type == ActivityTypeInternalToolCall && strings.HasPrefix(r.ToolName, InternalCallToolPrefix)
+}
+
 func countedRole(r *ActivityRecord) AttemptRole {
 	role := AttemptRole{Counted: true, Failed: r.Status != ActivityStatusSuccess}
 	if role.Failed {
-		role.Block = r.Status == ActivityStatusBlocked ||
-			r.Status == ActivityStatusRejected ||
-			r.ErrorClass == ErrorClassProxyPolicy
+		role.Block = refusedByPolicy(r)
 	}
 	return role
+}
+
+// refusedByPolicy reports whether a failed tool_call or internal_tool_call row
+// is a refusal by MCPProxy's own policy (spec 124 "Failure", FR-016):
+// quarantine, a profile, a token, a limit, a blocking policy decision. A call
+// whose arguments failed pre-dispatch validation also carries the proxy_policy
+// class, in the client fault domain; the caller sent invalid arguments, so it
+// is a plain failure.
+func refusedByPolicy(r *ActivityRecord) bool {
+	if r.Status == ActivityStatusBlocked || r.Status == ActivityStatusRejected {
+		return true
+	}
+	return r.ErrorClass == ErrorClassProxyPolicy && !IsValidationRefusal(r)
+}
+
+// IsValidationRefusal reports whether a row is a call MCPProxy refused before
+// dispatch because its arguments did not match the tool's input schema
+// (Spec 085, error_type invalid_params).
+func IsValidationRefusal(r *ActivityRecord) bool {
+	return r != nil && r.ErrorClass == ErrorClassProxyPolicy && r.FaultDomain == FaultDomainClient &&
+		r.Status != ActivityStatusSuccess && r.Status != ActivityStatusBlocked && r.Status != ActivityStatusRejected
+}
+
+// IsPolicyBlock reports whether a row is a failed call attempt that MCPProxy's
+// own policy refused, by the rule the work-session counts use. Unlike
+// AttemptRoleOf it does not ask whether the row is the counted row of its
+// attempt: a blocking policy_decision is a block whether or not a tool_call row
+// stands next to it.
+func IsPolicyBlock(r *ActivityRecord) bool {
+	if r == nil {
+		return false
+	}
+	switch r.Type {
+	case ActivityTypeToolCall, ActivityTypeInternalToolCall:
+		return r.Status != ActivityStatusSuccess && refusedByPolicy(r)
+	case ActivityTypePolicyDecision:
+		return isBlockingDecision(r.Status) || r.Status == ActivityStatusRejected
+	default:
+		return false
+	}
 }
 
 // isBlockingDecision reports whether a policy_decision status is a refusal.

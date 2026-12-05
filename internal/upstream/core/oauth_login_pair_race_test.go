@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -98,13 +99,23 @@ func TestLoginCompletion_TokenAndClientStoredAsOnePair(t *testing.T) {
 	// completion time may hold a replacement listener on another port.
 	replacement, err := oauth.GetGlobalCallbackManager().StartCallbackServer(f.name, 0)
 	require.NoError(t, err)
-	cbA := &oauth.CallbackServer{Port: 41001, RedirectURI: "http://127.0.0.1:41001" + oauth.DefaultRedirectPath}
-	cbB := &oauth.CallbackServer{Port: 41002, RedirectURI: "http://127.0.0.1:41002" + oauth.DefaultRedirectPath}
+	// The OS can assign either synthetic port to the replacement listener.
+	portA, portB := 41001, 41002
+	if replacement.Port == portA || replacement.Port == portB {
+		portA, portB = 41003, 41004
+	}
+	newCallback := func(port int) *oauth.CallbackServer {
+		return &oauth.CallbackServer{
+			Port:        port,
+			RedirectURI: fmt.Sprintf("http://127.0.0.1:%d%s", port, oauth.DefaultRedirectPath),
+		}
+	}
+	cbA, cbB := newCallback(portA), newCallback(portB)
 	ctx := context.Background()
 
 	doneA := make(chan error, 1)
 	go func() {
-		stored, err := c.exchangeAuthorizationCode(ctx, hA, cbA, codeA, stateA, verA)
+		stored, err := exchangeForTest(ctx, t, c, hA, cbA, codeA, stateA, verA)
 		if err == nil && !stored { // as finishOAuth(!stored)
 			c.persistCompletedDCRCredentials(hA.GetClientID(), hA.GetClientSecret())
 		}
@@ -118,7 +129,7 @@ func TestLoginCompletion_TokenAndClientStoredAsOnePair(t *testing.T) {
 		t.Fatal("login A never reached its token save")
 	}
 
-	storedB, err := c.exchangeAuthorizationCode(ctx, hB, cbB, codeB, stateB, verB)
+	storedB, err := exchangeForTest(ctx, t, c, hB, cbB, codeB, stateB, verB)
 	require.NoError(t, err)
 	require.True(t, storedB)
 
@@ -170,7 +181,7 @@ func TestLoginCompletion_ExtraParamsClientIDNotReplacedByHandlerClient(t *testin
 	f := newStaleDCRFixture(t, oauthserver.ErrorMode{}, "login-pair-extra")
 	c := f.client(t, &config.OAuthConfig{ExtraParams: map[string]string{"client_id": "from-extra-params"}})
 	h, code, state, verifier := loginPairHandler(t, f, oauth.NewPersistentTokenStore(f.name, f.srv.MCPURL, f.db))
-	stored, err := c.exchangeAuthorizationCode(context.Background(), h, nil, code, state, verifier)
+	stored, err := exchangeForTest(context.Background(), t, c, h, nil, code, state, verifier)
 	require.NoError(t, err)
 	assert.False(t, stored, "an untagged exchange leaves the client write to finishOAuth")
 	rec, err := f.db.GetOAuthToken(f.key)

@@ -195,8 +195,17 @@ func (m *Manager) countAgentTokensForOwnerLocked(tx *bbolt.Tx, userID string) (i
 // Returns ErrAgentTokenNameExists if the same owner already has that name, or
 // ErrAgentTokenLimitReached if the deployment-wide cap is reached.
 func (m *Manager) CreateAgentToken(token auth.AgentToken, rawToken string, hmacKey []byte) error {
+	_, err := m.CreateAgentTokenReport(token, rawToken, hmacKey)
+	return err
+}
+
+// CreateAgentTokenReport is CreateAgentToken that also returns the record as
+// the transaction stored it. A zero CreatedAt is stamped inside the
+// transaction, and CommittedAt carries that time (Spec 133: the token.create
+// line's ts is the commit time).
+func (m *Manager) CreateAgentTokenReport(token auth.AgentToken, rawToken string, hmacKey []byte) (*auth.AgentToken, error) {
 	if token.Name == "" {
-		return fmt.Errorf("agent token name cannot be empty")
+		return nil, fmt.Errorf("agent token name cannot be empty")
 	}
 	// FR-021: the "client-" name prefix is reserved for kind=client
 	// credentials, minted only through MintClientCredential. A regular
@@ -204,21 +213,23 @@ func (m *Manager) CreateAgentToken(token auth.AgentToken, rawToken string, hmacK
 	// pre-108 token that already holds such a name is untouched (this guard
 	// only refuses NEW creates).
 	if token.Kind != auth.KindClient && strings.HasPrefix(token.Name, "client-") {
-		return fmt.Errorf("token names starting with \"client-\" are reserved for client credentials")
+		return nil, fmt.Errorf("token names starting with \"client-\" are reserved for client credentials")
 	}
 
 	hash := auth.HashToken(rawToken, hmacKey)
 	token.TokenHash = hash
 	token.TokenPrefix = auth.TokenPrefix(rawToken)
 
-	if token.CreatedAt.IsZero() {
-		token.CreatedAt = time.Now().UTC()
-	}
+	// Spec 133: the stable audit ref is assigned at create.
+	auth.EnsureAuditRef(&token)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	return m.db.db.Update(func(tx *bbolt.Tx) error {
+	err := m.db.db.Update(func(tx *bbolt.Tx) error {
+		if token.CreatedAt.IsZero() {
+			token.CreatedAt = time.Now().UTC()
+		}
 		tokenBucket, err := tx.CreateBucketIfNotExists([]byte(AgentTokensBucket))
 		if err != nil {
 			return fmt.Errorf("failed to create agent_tokens bucket: %w", err)
@@ -293,6 +304,13 @@ func (m *Manager) CreateAgentToken(token auth.AgentToken, rawToken string, hmacK
 
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	// Spec 133 FR-016b: stamped after the transaction committed, still under
+	// m.mu, so no other token write can commit between the two.
+	token.CommittedAt = time.Now().UTC()
+	return &token, nil
 }
 
 // claimAgentTokenNameSlot reports whether the legacy owner-blind name index may
@@ -469,6 +487,9 @@ func (m *Manager) RevokeAgentTokenReport(userID, name string) (before, after *au
 			return ErrAgentTokenNotFound
 		}
 
+		// Spec 133: a legacy record gets its audit ref the first time a
+		// reported transaction touches it, persisted with the revoke.
+		auth.EnsureAuditRef(token)
 		prior := *token
 		before = &prior
 		markRevoked(token, time.Now())
@@ -487,6 +508,7 @@ func (m *Manager) RevokeAgentTokenReport(userID, name string) (before, after *au
 	if err != nil {
 		return nil, nil, err
 	}
+	after.CommittedAt = time.Now().UTC() // after the commit, under m.mu
 	return before, after, nil
 }
 
@@ -597,14 +619,24 @@ func (m *Manager) DeleteAgentToken(name string) error {
 // userID. Returns ErrAgentTokenNotFound when the (owner, name) pair does not
 // resolve, whether because it is absent or because it belongs to someone else.
 func (m *Manager) DeleteAgentTokenForOwner(userID, name string) error {
+	_, err := m.DeleteAgentTokenReport(userID, name)
+	return err
+}
+
+// DeleteAgentTokenReport is DeleteAgentTokenForOwner that also returns the
+// record the transaction deleted (Spec 133 rule 1: the audit line reports
+// what the storage transaction changed). A legacy record with no audit ref
+// gets one for the report; it is not persisted, the record is gone.
+func (m *Manager) DeleteAgentTokenReport(userID, name string) (*auth.AgentToken, error) {
 	if name == "" {
-		return fmt.Errorf("agent token name cannot be empty")
+		return nil, fmt.Errorf("agent token name cannot be empty")
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	return m.db.db.Update(func(tx *bbolt.Tx) error {
+	var deleted *auth.AgentToken
+	err := m.db.db.Update(func(tx *bbolt.Tx) error {
 		// Resolve first; the scan must finish before any Delete below.
 		hash, token, err := m.findAgentTokenHashLocked(tx, userID, name)
 		if err != nil {
@@ -633,8 +665,15 @@ func (m *Manager) DeleteAgentTokenForOwner(userID, name string) error {
 			}
 		}
 
+		auth.EnsureAuditRef(token)
+		deleted = token
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	deleted.CommittedAt = time.Now().UTC() // after the commit, under m.mu
+	return deleted, nil
 }
 
 // RegenerateAgentToken creates a new hash for an existing token, preserving
@@ -670,8 +709,17 @@ func (m *Manager) RegenerateAgentToken(name string, newRawToken string, hmacKey 
 // held, so the caller computes the entitled set before the call and passes a
 // pure filter.
 func (m *Manager) RegenerateAgentTokenForOwner(userID, name string, newRawToken string, hmacKey []byte, narrowScope func([]string) []string) (*auth.AgentToken, error) {
+	_, after, err := m.RegenerateAgentTokenReport(userID, name, newRawToken, hmacKey, narrowScope)
+	return after, err
+}
+
+// RegenerateAgentTokenReport is RegenerateAgentTokenForOwner that also returns
+// the record as the rotating transaction read it (Spec 133: the old display
+// prefix comes from the transaction, not from a read before it). A legacy
+// record gets its audit ref here, persisted with the rotation.
+func (m *Manager) RegenerateAgentTokenReport(userID, name string, newRawToken string, hmacKey []byte, narrowScope func([]string) []string) (before, after *auth.AgentToken, err error) {
 	if name == "" {
-		return nil, fmt.Errorf("agent token name cannot be empty")
+		return nil, nil, fmt.Errorf("agent token name cannot be empty")
 	}
 
 	newHash := auth.HashToken(newRawToken, hmacKey)
@@ -680,9 +728,9 @@ func (m *Manager) RegenerateAgentTokenForOwner(userID, name string, newRawToken 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	var updated *auth.AgentToken
+	var updated, prior *auth.AgentToken
 
-	err := m.db.db.Update(func(tx *bbolt.Tx) error {
+	err = m.db.db.Update(func(tx *bbolt.Tx) error {
 		// Resolve first; the scan must finish before the Delete/Put below.
 		oldHash, token, err := m.findAgentTokenHashLocked(tx, userID, name)
 		if err != nil {
@@ -723,6 +771,10 @@ func (m *Manager) RegenerateAgentTokenForOwner(userID, name string, newRawToken 
 			return ErrAgentTokenNotFound
 		}
 
+		auth.EnsureAuditRef(token)
+		snapshot := *token
+		prior = &snapshot
+
 		// Remove old hash entry
 		if err := tokenBucket.Delete(oldHash); err != nil {
 			return fmt.Errorf("failed to delete old agent token hash: %w", err)
@@ -732,6 +784,8 @@ func (m *Manager) RegenerateAgentTokenForOwner(userID, name string, newRawToken 
 		// touched: it is false here, because a revoked token was refused above.
 		token.TokenHash = newHash
 		token.TokenPrefix = newPrefix
+		rotatedAt := time.Now().UTC()
+		token.RotatedAt = &rotatedAt
 
 		// Re-apply the caller's current server entitlement, if they supplied
 		// one. Narrowing only, enforced by the intersection below rather than
@@ -791,8 +845,11 @@ func (m *Manager) RegenerateAgentTokenForOwner(userID, name string, newRawToken 
 		updated = token
 		return nil
 	})
-
-	return updated, err
+	if err != nil {
+		return nil, nil, err
+	}
+	updated.CommittedAt = time.Now().UTC() // after the commit, under m.mu
+	return prior, updated, nil
 }
 
 // intersectAllowedServers returns the entries of proposed that the token's
@@ -1062,6 +1119,62 @@ func (m *Manager) ValidateAgentToken(rawToken string, hmacKey []byte) (*auth.Age
 		return nil, fmt.Errorf("token has expired")
 	}
 
+	return m.checkValidatedToken(token, claimedKind)
+}
+
+// RevalidateAgentToken re-checks, without the raw secret, a credential that
+// authenticated earlier with the secret of the given generation (Spec 139
+// PR-2: a long-lived MCP listener before each notification). The record
+// called name (owned by userID; "" for personal-edition tokens) must still
+// hold that secret, as its primary or (for a client credential mid staged
+// rotation) pending hash, and pass every check ValidateAgentToken applies
+// after the lookup: not revoked, not expired, the FR-021 invariants and a
+// live owner with the narrowed grant.
+func (m *Manager) RevalidateAgentToken(userID, name, generation string) (*auth.AgentToken, error) {
+	return m.RevalidateAgentTokenKind(userID, name, generation, "")
+}
+
+// RevalidateAgentTokenKind is RevalidateAgentToken that also requires the
+// record to still be of the kind that authenticated (KindAgent or
+// KindClient; "" checks nothing).
+func (m *Manager) RevalidateAgentTokenKind(userID, name, generation, kind string) (*auth.AgentToken, error) {
+	if generation == "" {
+		return nil, fmt.Errorf("token generation missing")
+	}
+	token, err := m.GetAgentTokenByOwnerAndName(userID, name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to look up token: %w", err)
+	}
+	if token == nil {
+		return nil, fmt.Errorf("token not found")
+	}
+	claimedKind := token.Kind
+	if claimedKind == "" {
+		claimedKind = auth.KindAgent
+	}
+	if kind != "" && kind != claimedKind {
+		return nil, fmt.Errorf("token kind changed")
+	}
+	switch {
+	case token.TokenHash != "" && tokenGeneration(token.TokenHash) == generation:
+	case claimedKind == auth.KindClient && token.PendingHash != "" && tokenGeneration(token.PendingHash) == generation:
+		token.MatchedPrefix = token.PendingPrefix
+	default:
+		return nil, fmt.Errorf("token secret changed")
+	}
+	token.MatchedGeneration = generation
+	if token.IsRevoked() {
+		return nil, fmt.Errorf("token has been revoked")
+	}
+	if token.IsExpired() {
+		return nil, fmt.Errorf("token has expired")
+	}
+	return m.checkValidatedToken(token, claimedKind)
+}
+
+// checkValidatedToken is the part of authentication that follows the lookup:
+// the FR-021 invariants and the owner gate.
+func (m *Manager) checkValidatedToken(token *auth.AgentToken, claimedKind string) (*auth.AgentToken, error) {
 	// FR-021 fail-closed invariants, checked on EVERY authentication (not
 	// only at mint time): a violation never degrades to a regular wildcard
 	// agent token.

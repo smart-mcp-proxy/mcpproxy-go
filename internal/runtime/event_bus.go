@@ -498,8 +498,8 @@ func (r *Runtime) EmitActivityToolCallStarted(serverName, toolName, sessionID, r
 // toonOutput is the spec-084 per-block encoding decision metadata (FR-010) - optional
 // parentID is the correlation id of the parent code_execution call for a
 // sandbox sub-call; empty for every top-level dispatch
-func (r *Runtime) EmitActivityToolCallCompleted(serverName, toolName, sessionID, requestID, source, status, errorMsg string, durationMs int64, arguments map[string]interface{}, response string, responseTruncated bool, toolVariant string, intent map[string]interface{}, contentTrust, profile string, requestBytes, responseBytes int, detectionText string, toonOutput map[string]interface{}, parentID string) {
-	r.EmitActivityToolCallCompletedAttributed(serverName, toolName, sessionID, requestID, source, status, errorMsg, durationMs, arguments, response, responseTruncated, toolVariant, intent, contentTrust, profile, requestBytes, responseBytes, detectionText, toonOutput, parentID, "", ActivityAttribution{}, ActivityCallOutcome{})
+func (r *Runtime) EmitActivityToolCallCompleted(serverName, toolName, sessionID, requestID, source, status, errorMsg string, duration ActivityDuration, arguments map[string]interface{}, response string, responseTruncated bool, toolVariant string, intent map[string]interface{}, contentTrust, profile string, requestBytes, responseBytes int, detectionText string, toonOutput map[string]interface{}, parentID string) {
+	r.EmitActivityToolCallCompletedAttributed(serverName, toolName, sessionID, requestID, source, status, errorMsg, duration, arguments, response, responseTruncated, toolVariant, intent, contentTrust, profile, requestBytes, responseBytes, detectionText, toonOutput, parentID, "", ActivityAttribution{}, ActivityCallOutcome{})
 }
 
 // ActivityCallOutcome is the call-error taxonomy of one failed tool call
@@ -511,6 +511,13 @@ type ActivityCallOutcome struct {
 	ErrorClass         string
 	FaultDomain        string
 	UpstreamHTTPStatus int
+	// VariantDuration is the end-to-end time of the call_tool_read / _write /
+	// _destructive call that carried this dispatch, the duration its
+	// call_tool_* mirror row records. It is set on success and failure alike,
+	// and only where a mirror row is written, so the tool_call row (the one
+	// row a session timeline shows) holds what the mirror would add. Zero
+	// (not measured) everywhere else.
+	VariantDuration ActivityDuration
 }
 
 // Payload keys for the taxonomy; they are also the SSE field names because
@@ -519,6 +526,10 @@ const (
 	payloadKeyErrorClass         = "error_class"
 	payloadKeyFaultDomain        = "fault_domain"
 	payloadKeyUpstreamHTTPStatus = "upstream_http_status"
+	// The end-to-end time of the call_tool_* call that carried a dispatch;
+	// stored under the same keys in the tool_call row's metadata.
+	payloadKeyVariantDurationMs = "variant_duration_ms"
+	payloadKeyVariantDurationUs = "variant_duration_us"
 )
 
 func (o ActivityCallOutcome) addTo(payload map[string]any) {
@@ -531,6 +542,10 @@ func (o ActivityCallOutcome) addTo(payload map[string]any) {
 	if o.UpstreamHTTPStatus > 0 {
 		payload[payloadKeyUpstreamHTTPStatus] = o.UpstreamHTTPStatus
 	}
+	if o.VariantDuration.Measured() {
+		payload[payloadKeyVariantDurationMs] = o.VariantDuration.Milliseconds()
+		payload[payloadKeyVariantDurationUs] = o.VariantDuration.d.Microseconds()
+	}
 }
 
 // EmitActivityToolCallCompletedAttributed is EmitActivityToolCallCompleted plus
@@ -541,7 +556,7 @@ func (o ActivityCallOutcome) addTo(payload map[string]any) {
 // the profile.BlockReason of a profile-refused sub-call, "" for everything else.
 // outcome (Spec 113-c) is the call-error taxonomy; it is the LAST parameter for
 // the same reason as attr, and its zero value adds nothing to the payload.
-func (r *Runtime) EmitActivityToolCallCompletedAttributed(serverName, toolName, sessionID, requestID, source, status, errorMsg string, durationMs int64, arguments map[string]interface{}, response string, responseTruncated bool, toolVariant string, intent map[string]interface{}, contentTrust, profile string, requestBytes, responseBytes int, detectionText string, toonOutput map[string]interface{}, parentID string, blockReason string, attr ActivityAttribution, outcome ActivityCallOutcome) {
+func (r *Runtime) EmitActivityToolCallCompletedAttributed(serverName, toolName, sessionID, requestID, source, status, errorMsg string, duration ActivityDuration, arguments map[string]interface{}, response string, responseTruncated bool, toolVariant string, intent map[string]interface{}, contentTrust, profile string, requestBytes, responseBytes int, detectionText string, toonOutput map[string]interface{}, parentID string, blockReason string, attr ActivityAttribution, outcome ActivityCallOutcome) {
 	// Spec 042: classify failed tool calls into the upstream error categories.
 	// We never record the error message itself; only a fixed enum value.
 	if status == "error" && errorMsg != "" {
@@ -563,10 +578,10 @@ func (r *Runtime) EmitActivityToolCallCompletedAttributed(serverName, toolName, 
 		"source":             source,
 		"status":             status,
 		"error_message":      errorMsg,
-		"duration_ms":        durationMs,
 		"response":           response,
 		"response_truncated": responseTruncated,
 	}
+	duration.putPayload(payload)
 	// Add arguments if provided
 	if arguments != nil {
 		payload["arguments"] = arguments
@@ -766,8 +781,8 @@ func (r *Runtime) EmitActivitySystemStop(reason, signal string, uptimeSeconds in
 // targetServer and targetTool are used for call_tool_* handlers
 // arguments contains the input parameters, response contains the output
 // intent is the intent declaration metadata
-func (r *Runtime) EmitActivityInternalToolCall(internalToolName, targetServer, targetTool, toolVariant, sessionID, requestID, status, errorMsg string, durationMs int64, arguments map[string]interface{}, response interface{}, intent map[string]interface{}, contentTrust string) {
-	r.EmitActivityInternalToolCallTruncated(internalToolName, targetServer, targetTool, toolVariant, sessionID, requestID, status, errorMsg, durationMs, arguments, response, intent, contentTrust, false)
+func (r *Runtime) EmitActivityInternalToolCall(internalToolName, targetServer, targetTool, toolVariant, sessionID, requestID, status, errorMsg string, duration ActivityDuration, arguments map[string]interface{}, response interface{}, intent map[string]interface{}, contentTrust string) {
+	r.EmitActivityInternalToolCallTruncated(internalToolName, targetServer, targetTool, toolVariant, sessionID, requestID, status, errorMsg, duration, arguments, response, intent, contentTrust, false)
 }
 
 // EmitActivityInternalToolCallTruncated is EmitActivityInternalToolCall for a
@@ -783,21 +798,21 @@ func (r *Runtime) EmitActivityInternalToolCall(internalToolName, targetServer, t
 // paid for and OVERSTATES what mcpproxy cost — the one direction of error the
 // Spec 103 token benchmark exists to prevent, and one that cannot be detected
 // after the fact.
-func (r *Runtime) EmitActivityInternalToolCallTruncated(internalToolName, targetServer, targetTool, toolVariant, sessionID, requestID, status, errorMsg string, durationMs int64, arguments map[string]interface{}, response interface{}, intent map[string]interface{}, contentTrust string, responseTruncated bool) {
-	r.EmitActivityInternalToolCallAttributed(internalToolName, targetServer, targetTool, toolVariant, sessionID, requestID, status, errorMsg, durationMs, arguments, response, intent, contentTrust, responseTruncated, ActivityAttribution{})
+func (r *Runtime) EmitActivityInternalToolCallTruncated(internalToolName, targetServer, targetTool, toolVariant, sessionID, requestID, status, errorMsg string, duration ActivityDuration, arguments map[string]interface{}, response interface{}, intent map[string]interface{}, contentTrust string, responseTruncated bool) {
+	r.EmitActivityInternalToolCallAttributed(internalToolName, targetServer, targetTool, toolVariant, sessionID, requestID, status, errorMsg, duration, arguments, response, intent, contentTrust, responseTruncated, ActivityAttribution{})
 }
 
 // EmitActivityInternalToolCallAttributed is EmitActivityInternalToolCallTruncated
 // plus the Spec 108 FR-029 scope attribution.
-func (r *Runtime) EmitActivityInternalToolCallAttributed(internalToolName, targetServer, targetTool, toolVariant, sessionID, requestID, status, errorMsg string, durationMs int64, arguments map[string]interface{}, response interface{}, intent map[string]interface{}, contentTrust string, responseTruncated bool, attr ActivityAttribution) {
+func (r *Runtime) EmitActivityInternalToolCallAttributed(internalToolName, targetServer, targetTool, toolVariant, sessionID, requestID, status, errorMsg string, duration ActivityDuration, arguments map[string]interface{}, response interface{}, intent map[string]interface{}, contentTrust string, responseTruncated bool, attr ActivityAttribution) {
 	payload := map[string]any{
 		"internal_tool_name": internalToolName,
 		"session_id":         sessionID,
 		"request_id":         requestID,
 		"status":             status,
 		"error_message":      errorMsg,
-		"duration_ms":        durationMs,
 	}
+	duration.putPayload(payload)
 	if targetServer != "" {
 		payload["target_server"] = targetServer
 	}
@@ -849,13 +864,13 @@ func (r *Runtime) EmitActivityInternalToolCallAttributed(internalToolName, targe
 // EmitActivityPromptGet emits an event when an upstream prompts/get completes
 // (Finding F10). serverName/promptName identify the prompt, arguments are the
 // prompt inputs, response is the *mcp.GetPromptResult (marshaled by the handler).
-func (r *Runtime) EmitActivityPromptGet(serverName, promptName, sessionID, requestID, status, errorMsg string, durationMs int64, arguments map[string]interface{}, response interface{}) {
-	r.EmitActivityPromptGetAttributed(serverName, promptName, sessionID, requestID, status, errorMsg, durationMs, arguments, response, ActivityAttribution{})
+func (r *Runtime) EmitActivityPromptGet(serverName, promptName, sessionID, requestID, status, errorMsg string, duration ActivityDuration, arguments map[string]interface{}, response interface{}) {
+	r.EmitActivityPromptGetAttributed(serverName, promptName, sessionID, requestID, status, errorMsg, duration, arguments, response, ActivityAttribution{})
 }
 
 // EmitActivityPromptGetAttributed is EmitActivityPromptGet plus the Spec 108
 // FR-029 scope attribution.
-func (r *Runtime) EmitActivityPromptGetAttributed(serverName, promptName, sessionID, requestID, status, errorMsg string, durationMs int64, arguments map[string]interface{}, response interface{}, attr ActivityAttribution) {
+func (r *Runtime) EmitActivityPromptGetAttributed(serverName, promptName, sessionID, requestID, status, errorMsg string, duration ActivityDuration, arguments map[string]interface{}, response interface{}, attr ActivityAttribution) {
 	payload := map[string]any{
 		"server_name":   serverName,
 		"prompt_name":   promptName,
@@ -863,8 +878,8 @@ func (r *Runtime) EmitActivityPromptGetAttributed(serverName, promptName, sessio
 		"request_id":    requestID,
 		"status":        status,
 		"error_message": errorMsg,
-		"duration_ms":   durationMs,
 	}
+	duration.putPayload(payload)
 	if arguments != nil {
 		payload["arguments"] = arguments
 	}
@@ -914,6 +929,14 @@ func (r *Runtime) EmitActivityServerRemovedCtx(ctx context.Context, name string,
 	r.emitConfigChange(ctx, "server_removed", name, "", nil, nil, nil, purged)
 }
 
+// EmitActivityServerRenamedCtx records a server rename as a config_change on
+// the new name, carrying the old one: activity rows written before the rename
+// keep the name they were recorded under, and this row links the two.
+func (r *Runtime) EmitActivityServerRenamedCtx(ctx context.Context, from, to string, purged map[string]int) {
+	r.emitConfigChange(ctx, "server_renamed", to, "", []string{"name"},
+		map[string]interface{}{"name": from}, map[string]interface{}{"name": to}, purged)
+}
+
 // emitConfigChange is the one builder behind the config_change emitters. An
 // empty source is derived from the actor's surface when ctx names one and is
 // "api" otherwise (the pre-#1698 default of the REST door).
@@ -954,10 +977,13 @@ func (r *Runtime) emitConfigChange(ctx context.Context, action, affectedEntity, 
 // detectionCount is the number of sensitive data detections found.
 // maxSeverity is the highest severity level among detections (e.g., "high", "medium", "low").
 // detectionTypes is a list of detection type names (e.g., "credit_card", "api_key").
-func (r *Runtime) EmitSensitiveDataDetected(activityID string, detectionCount int, maxSeverity string, detectionTypes []string, serverName string) {
+// activityType is the type of that row: the SSE layer withholds the event from
+// callers who may not read rows of that type (storage.IsAdminOnlyActivityType).
+func (r *Runtime) EmitSensitiveDataDetected(activityID string, activityType storage.ActivityType, detectionCount int, maxSeverity string, detectionTypes []string, serverName string) {
 	payload := map[string]any{
 		"server_name":     serverName,
 		"activity_id":     activityID,
+		"activity_type":   string(activityType),
 		"detection_count": detectionCount,
 		"max_severity":    maxSeverity,
 		"detection_types": detectionTypes,

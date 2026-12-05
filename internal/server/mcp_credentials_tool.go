@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"sort"
 	"strings"
 	"time"
@@ -162,7 +163,8 @@ func (p *MCPProxyServer) handleCredentials(ctx context.Context, request mcp.Call
 	// Defence in depth (FR-011): the filter hides the tool, the handler refuses
 	// the same way. Only an administrator credential hidden by its profile is
 	// recorded, exactly as for `profiles`.
-	if admin, visible := p.adminToolAccess(ctx); !visible {
+	admin, visible, admittedProfile := p.adminToolAccessProfile(ctx)
+	if !visible {
 		if admin {
 			p.recordProfileManagementRefusal(ctx, credentialsToolName)
 		}
@@ -171,7 +173,24 @@ func (p *MCPProxyServer) handleCredentials(ctx context.Context, request mcp.Call
 
 	start := time.Now()
 	sessionID := sessionIDFromContext(ctx)
-	requestID := mintCorrelationID(credentialsToolName)
+	// Spec 133: the profile the access decision above admitted the call
+	// under (not a second resolution), so the admin_action line names it
+	// whatever the session selects later.
+	ctx = withAdminProfile(ctx, admittedProfile)
+	// ... and the session's clientInfo as it is now, as authz lines carry it.
+	if sid := sessionIDFromContext(ctx); sid != "" && p.sessionStore != nil {
+		if sess := p.sessionStore.GetSession(sid); sess != nil {
+			ctx = withAdminClient(ctx, sess.ClientName, sess.ClientVersion)
+		}
+	}
+	// Spec 133 rule 3: reuse the request id already on the context, mint one
+	// only at an ingress that has none, and install it so the mutation — and
+	// its admin_action line — carries the wrapper row's id.
+	requestID := reqcontext.GetRequestID(ctx)
+	if requestID == "" {
+		requestID = mintCorrelationID(credentialsToolName)
+		ctx = reqcontext.WithRequestID(ctx, requestID)
+	}
 	args := request.GetArguments()
 	if args == nil {
 		args = map[string]any{}
@@ -194,13 +213,13 @@ func (p *MCPProxyServer) handleCredentials(ctx context.Context, request mcp.Call
 	}
 	if err != nil {
 		errText := credentialsErrorText(err)
-		p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "error", errText, time.Since(start).Milliseconds(), recordedArgs, nil, nil, "")
+		p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "error", errText, measuredSince(start), recordedArgs, nil, nil, "")
 		return mcp.NewToolResultError(errText), nil
 	}
 	raw, mErr := json.Marshal(data)
 	if mErr != nil {
 		errText := credentialsErrorText(mErr)
-		p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "error", errText, time.Since(start).Milliseconds(), recordedArgs, nil, nil, "")
+		p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "error", errText, measuredSince(start), recordedArgs, nil, nil, "")
 		return mcp.NewToolResultError(errText), nil
 	}
 	// FR-022: the stored response is server-built, never a redaction of the
@@ -212,7 +231,7 @@ func (p *MCPProxyServer) handleCredentials(ctx context.Context, request mcp.Call
 	} else {
 		stored = redactBuiltinResponseForActivity(string(raw))
 	}
-	p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "success", "", time.Since(start).Milliseconds(), recordedArgs, stored, nil, "")
+	p.emitActivityInternalToolCall(ctx, credentialsToolName, "", "", "", sessionID, requestID, "success", "", measuredSince(start), recordedArgs, stored, nil, "")
 	return mcp.NewToolResultText(string(raw)), nil
 }
 
@@ -355,11 +374,11 @@ func (p *MCPProxyServer) runCredentialsOperation(ctx context.Context, args map[s
 		kind, _ := str("kind")
 		prof, _ := str("profile")
 		state, _ := str("state")
-		if kind != "" && kind != "client" && kind != "token" && kind != "all" {
-			return recorded, nil, nil, &credentialsToolError{profile.CredentialErrorCodeInvalidArgument, `invalid argument "kind": must be client, token or all`, "kind"}
+		if kind != "" && kind != "client" && kind != "token" && kind != "browser_login" && kind != "all" {
+			return recorded, nil, nil, &credentialsToolError{profile.CredentialErrorCodeInvalidArgument, `invalid argument "kind": must be client, token, browser_login or all`, "kind"}
 		}
-		if state != "" && state != "active" && state != "expired" && state != "revoked" && state != "all" {
-			return recorded, nil, nil, &credentialsToolError{profile.CredentialErrorCodeInvalidArgument, `invalid argument "state": must be active, expired, revoked or all`, "state"}
+		if state != "" && state != "active" && state != "expired" && state != "lapsed" && state != "revoked" && state != "all" {
+			return recorded, nil, nil, &credentialsToolError{profile.CredentialErrorCodeInvalidArgument, `invalid argument "state": must be active, expired, lapsed, revoked or all`, "state"}
 		}
 		rows, err := cs.List(runtime.CredentialFilter{Kind: kind, Profile: prof, State: state, ExcludeClients: !clientsSupported})
 		if err != nil {
@@ -375,13 +394,32 @@ func (p *MCPProxyServer) runCredentialsOperation(ctx context.Context, args map[s
 		if client != "" && !clientsSupported {
 			return recorded, nil, nil, unsupported
 		}
-		ref := runtime.CredentialRef{Client: client, Token: token, EnforceWriteGates: op == "revoke"}
+		grant, hasGrant := str("grant")
+		if hasGrant && strings.TrimSpace(grant) == "" {
+			// A supplied blank grant is never the client-wide revoke that omitting it means.
+			return recorded, nil, nil, &credentialsToolError{profile.CredentialErrorCodeInvalidArgument, `invalid argument "grant": must not be empty`, "grant"}
+		}
+		if grant != "" && client == "" {
+			return recorded, nil, nil, &credentialsToolError{profile.CredentialErrorCodeInvalidArgument, "revoke: grant requires client", "grant"}
+		}
+		ref := runtime.CredentialRef{Client: client, Token: token, Grant: grant, EnforceWriteGates: op == "revoke"}
 		if op == "get" {
 			v, err := cs.Get(ref)
 			if err != nil {
 				return recorded, nil, nil, err
 			}
-			return recorded, map[string]any{"credential": v, "links": delivery.CredentialUILinks(client, token, v.Profile)}, nil, nil
+			out := map[string]any{"credential": v, "links": delivery.CredentialUILinks(client, token, v.Profile)}
+			if client != "" {
+				// Spec 132: the client's browser logins ride along; none = no key.
+				logins, lerr := cs.ClientLogins(client)
+				if lerr != nil {
+					return recorded, nil, nil, lerr
+				}
+				if len(logins) > 0 {
+					out["logins"] = logins
+				}
+			}
+			return recorded, out, nil, nil
 		}
 		res, err := cs.Revoke(ctx, actor, ref, false)
 		if err != nil {

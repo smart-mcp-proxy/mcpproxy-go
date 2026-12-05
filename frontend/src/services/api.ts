@@ -1,5 +1,6 @@
 import type { APIResponse, Server, Tool, ToolApproval, SearchResult, StatusUpdate, StatusResponse, SecretRef, MigrationAnalysis, ConfigSecretsResponse, GetToolCallsResponse, GetToolCallDetailResponse, GetServerToolCallsResponse, GetConfigResponse, ValidateConfigResponse, ConfigApplyResult, ServerTokenMetrics, GetRegistriesResponse, SearchRegistryServersResponse, RegistrySummary, CatalogSearchResponse, GetSessionsResponse, GetSessionDetailResponse, InfoResponse, ActivityListResponse, ActivityDetailResponse, ActivityRecord, ActivitySummaryResponse, ImportResponse, AgentTokenInfo, CreateAgentTokenRequest, CreateAgentTokenResponse, RoutingInfo, ConnectStatusResponse, ClientStatus, ConnectResult, ConnectPreview, OnboardingStateResponse, OnboardingMarkRequest, DiagnosticFixResponse, GlobalToolsResponse, UsageAggregateResponse, UsageWindow, UsageSort, UsageStatus, AttentionResponse, ReviewQueueResponse, ServerReviewResponse } from '@/types'
-import type { ProfileConfig, ProfileList, ProfileView, ProfileWriteResult, ProfileRenameResult, ProfileDeleteResult, EffectiveToolsResult, TryProfileResponse, AccessExplanation, ExplainSubjectQuery, ClientView, ClientsResponse, BulkAssignResponse, CustomClientResponse, RotateResponse, UpgradePreview, UpgradeApplyResult, ForgetClientResponse, ConnectOptions } from '@/types/api'
+import type { ProfileConfig, ProfileList, ProfileView, ProfileWriteResult, ProfileRenameResult, ProfileDeleteResult, EffectiveToolsResult, TryProfileResponse, AccessExplanation, ExplainSubjectQuery, ClientView, ClientsResponse, BulkAssignResponse, CustomClientResponse, RotateResponse, UpgradePreview, UpgradeApplyResult, ForgetClientResponse, RevokeCredentialResponse, ConnectOptions, OAuthAuthorization, OAuthApprovalBody, OAuthPreview, OAuthDecision, SkillsListResponse, SkillContentResponse, SkillCopy, SkillsResponse, WorkSession, WorkSessionListParams, WorkSessionListResponse, WorkSessionTimelineParams, WorkSessionTimelineResponse } from '@/types/api'
+import type { ServerRenameResult } from '@/types/api'
 
 import { joinHoldEvidence, type HoldEvidenceSource } from '@/utils/holdEvidence'
 
@@ -221,13 +222,14 @@ class APIService {
     }
   }
 
-  private async request<T>(endpoint: string, options: RequestInit = {}): Promise<APIResponse<T>> {
+  private async request<T>(endpoint: string, options: RequestInit = {}): Promise<APIResponse<T> & { errorCode?: string }> {
     // Ensure API key initialization is complete
     if (!this.initialized) {
       console.log('API service not initialized, initializing now...')
       this.initializeAPIKey()
     }
 
+    let errorCode: string | undefined
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -273,6 +275,7 @@ class APIService {
         // Try to extract error message from response body
         const errorData = await response.json().catch(() => ({}))
         const errorMsg = errorData.error || `HTTP ${response.status}: ${response.statusText}`
+        errorCode = typeof errorData.error_code === 'string' ? errorData.error_code : undefined
         console.error(`API request failed: ${errorMsg}`)
 
         // Special handling for authentication errors
@@ -298,6 +301,8 @@ class APIService {
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
+        // Spec 125: the stable error_code of the body, when it had one.
+        ...(errorCode ? { errorCode } : {}),
       }
     }
   }
@@ -462,6 +467,12 @@ class APIService {
     })
   }
 
+  // renameServer moves the server, its approvals, OAuth login and every
+  // reference to it to newName in one write (POST /servers/{id}/rename).
+  renameServer(serverName: string, new_name: string): Promise<ServerRenameResult> {
+    return this.data<ServerRenameResult>(`/api/v1/servers/${encodeURIComponent(serverName)}/rename`, { method: 'POST', body: JSON.stringify({ new_name }) })
+  }
+
   async deleteServer(serverName: string): Promise<APIResponse> {
     return this.callTool('upstream_servers', {
       operation: 'remove',
@@ -494,14 +505,15 @@ class APIService {
   }
 
   // convertConfigToSecret asks the backend to atomically (a) read the real
-  // value of a header / env key from the server config, (b) store it in
+  // value of a header / env key, or the OAuth client secret (scope 'oauth',
+  // key 'client_secret'), from the server config, (b) store it in
   // the OS keyring under `secretName`, and (c) rewrite the config field
   // with the `${keyring:<name>}` reference. The client never has to
   // possess the real value — which matters when the API redacts
   // sensitive header values on the read path.
   async convertConfigToSecret(
     serverName: string,
-    scope: 'header' | 'env',
+    scope: 'header' | 'env' | 'oauth',
     key: string,
     secretName: string
   ): Promise<APIResponse<{ reference?: string }>> {
@@ -607,6 +619,52 @@ class APIService {
     return this.request<{ blocked: number }>(`/api/v1/servers/${encodeURIComponent(serverName)}/tools/block`, {
       method: 'POST',
       body: JSON.stringify(withExpectedIncarnation(body, expectedIncarnation)),
+    })
+  }
+
+  // Spec 125 (skills over MCP, PR-4a): administrator-only skills routes. Failures
+  // carry `errorCode` (review_out_of_date, server_replaced, refresh_superseded,
+  // skill_unusable, ...). approve is bound to the reviewed hashes (expectedHashes:
+  // skill path -> current_hash) and to the server incarnation; the core answers
+  // 409 and writes nothing when either moved.
+  async getServerSkills(serverName: string): Promise<SkillsResponse<SkillsListResponse>> {
+    return this.request<SkillsListResponse>(`/api/v1/servers/${encodeURIComponent(serverName)}/skills`)
+  }
+
+  async refreshServerSkills(serverName: string): Promise<SkillsResponse<SkillsListResponse>> {
+    return this.request<SkillsListResponse>(`/api/v1/servers/${encodeURIComponent(serverName)}/skills/refresh`, { method: 'POST' })
+  }
+
+  async getSkillContent(
+    serverName: string,
+    q: { skill: string; file?: string; copy?: SkillCopy; offset?: number; limit?: number },
+  ): Promise<SkillsResponse<SkillContentResponse>> {
+    const params = new URLSearchParams({ skill: q.skill })
+    if (q.file) params.set('file', q.file)
+    if (q.copy) params.set('copy', q.copy)
+    if (q.offset) params.set('offset', String(q.offset))
+    if (q.limit) params.set('limit', String(q.limit))
+    return this.request<SkillContentResponse>(`/api/v1/servers/${encodeURIComponent(serverName)}/skills/content?${params.toString()}`)
+  }
+
+  async approveSkills(serverName: string, skills: string[], expectedHashes: Record<string, string>, expectedIncarnation?: number): Promise<SkillsResponse<{ approved: number }>> {
+    return this.request<{ approved: number }>(`/api/v1/servers/${encodeURIComponent(serverName)}/skills/approve`, {
+      method: 'POST',
+      body: JSON.stringify(withExpectedIncarnation({ skills, expected_hashes: expectedHashes }, expectedIncarnation)),
+    })
+  }
+
+  async blockSkills(serverName: string, skills: string[], expectedIncarnation?: number): Promise<SkillsResponse<{ changed: number }>> {
+    return this.request<{ changed: number }>(`/api/v1/servers/${encodeURIComponent(serverName)}/skills/block`, {
+      method: 'POST',
+      body: JSON.stringify(withExpectedIncarnation({ skills }, expectedIncarnation)),
+    })
+  }
+
+  async unblockSkills(serverName: string, skills: string[], expectedIncarnation?: number): Promise<SkillsResponse<{ changed: number }>> {
+    return this.request<{ changed: number }>(`/api/v1/servers/${encodeURIComponent(serverName)}/skills/unblock`, {
+      method: 'POST',
+      body: JSON.stringify(withExpectedIncarnation({ skills }, expectedIncarnation)),
     })
   }
 
@@ -829,6 +887,23 @@ class APIService {
 
   async getSessionDetail(sessionId: string): Promise<APIResponse<GetSessionDetailResponse>> {
     return this.request<GetSessionDetailResponse>(`/api/v1/sessions/${encodeURIComponent(sessionId)}`)
+  }
+
+  // Spec 124: work sessions and their failure timeline. These three throw an
+  // ApiError on failure, so a caller can tell "no such session" (404) from a
+  // bad position (400) and from a lost connection.
+  async getWorkSessions(params: WorkSessionListParams = {}): Promise<WorkSessionListResponse> {
+    return this.data<WorkSessionListResponse>(`/api/v1/work-sessions${queryString({ ...params })}`)
+  }
+
+  async getWorkSession(id: string): Promise<WorkSession> {
+    return this.data<WorkSession>(`/api/v1/work-sessions/${encodeURIComponent(id)}`)
+  }
+
+  async getWorkSessionTimeline(id: string, params: WorkSessionTimelineParams = {}): Promise<WorkSessionTimelineResponse> {
+    return this.data<WorkSessionTimelineResponse>(
+      `/api/v1/work-sessions/${encodeURIComponent(id)}/timeline${queryString({ ...params })}`,
+    )
   }
 
   // Configuration management endpoints
@@ -1480,6 +1555,34 @@ class APIService {
     return this.data<ForgetClientResponse>(`/api/v1/clients/${encodeURIComponent(id)}${queryString({ disconnect: opts.disconnect ? 'true' : undefined })}`, { method: 'DELETE' })
   }
 
+  // Spec 132: revoke one browser login, or the API key alone (the client's logins
+  // and binding stay). Administrator only.
+  revokeClientLogin(id: string, grantId: string): Promise<RevokeCredentialResponse> {
+    return this.data<RevokeCredentialResponse>(`/api/v1/clients/${encodeURIComponent(id)}/logins/${encodeURIComponent(grantId)}`, { method: 'DELETE' })
+  }
+
+  revokeClientAPIKey(id: string): Promise<RevokeCredentialResponse> {
+    return this.data<RevokeCredentialResponse>(`/api/v1/clients/${encodeURIComponent(id)}/api-key`, { method: 'DELETE' })
+  }
+
+  // Spec 132 sign-in requests (administrator only). All throw an ApiError whose
+  // `status` and `code` the consent page branches on.
+  getOAuthAuthorization(id: string): Promise<OAuthAuthorization> {
+    return this.data<OAuthAuthorization>(`/api/v1/oauth/authorizations/${encodeURIComponent(id)}`)
+  }
+
+  previewOAuthAuthorization(id: string, body: OAuthApprovalBody): Promise<OAuthPreview> {
+    return this.data<OAuthPreview>(`/api/v1/oauth/authorizations/${encodeURIComponent(id)}/preview`, { method: 'POST', body: JSON.stringify(body) })
+  }
+
+  approveOAuthAuthorization(id: string, body: OAuthApprovalBody): Promise<OAuthDecision> {
+    return this.data<OAuthDecision>(`/api/v1/oauth/authorizations/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify(body) })
+  }
+
+  denyOAuthAuthorization(id: string): Promise<OAuthDecision> {
+    return this.data<OAuthDecision>(`/api/v1/oauth/authorizations/${encodeURIComponent(id)}/deny`, { method: 'POST', body: '{}' })
+  }
+
   upgradeAdminKeyHolders(body: { profile?: string; mode?: 'locked' | 'switchable'; apply?: boolean; precondition_token?: string } = {}): Promise<UpgradePreview & UpgradeApplyResult> {
     return this.data('/api/v1/clients/upgrade-admin-key-holders', { method: 'POST', body: JSON.stringify(body) })
   }
@@ -1500,12 +1603,13 @@ class APIService {
   // masked. Like getConnectClientStatus this reads the config on demand (to
   // classify create-vs-overwrite), so on macOS it may raise an App-Data prompt;
   // a denial returns 403 with remediation (surfaced as success:false + error).
-  async getConnectPreview(clientId: string, opts: Pick<ConnectOptions, 'profile' | 'mode' | 'keyless'> = {}): Promise<APIResponse<ConnectPreview>> {
+  async getConnectPreview(clientId: string, opts: Pick<ConnectOptions, 'profile' | 'mode' | 'keyless' | 'auth'> = {}): Promise<APIResponse<ConnectPreview>> {
     // `profile: ''` is an explicit All servers, so the empty string is sent.
     const q = new URLSearchParams()
     if (opts.profile !== undefined) q.set('profile', opts.profile)
     if (opts.mode) q.set('mode', opts.mode)
     if (opts.keyless) q.set('keyless', 'true')
+    if (opts.auth) q.set('auth', opts.auth)
     const text = q.toString()
     return this.requestRaw<ConnectPreview>(`/api/v1/connect/${encodeURIComponent(clientId)}/preview${text ? `?${text}` : ''}`)
   }
@@ -1518,6 +1622,7 @@ class APIService {
     if (opts.profile !== undefined) body.profile = opts.profile
     if (opts.mode) body.mode = opts.mode
     if (opts.keyless) body.keyless = true
+    if (opts.auth) body.auth = opts.auth
     if (opts.precondition_token) body.precondition_token = opts.precondition_token
     return this.requestRaw<ConnectResult>(`/api/v1/connect/${encodeURIComponent(clientId)}`, {
       method: 'POST',

@@ -54,7 +54,15 @@ func TestActivitySummaryPerServer(t *testing.T) {
 	assert.Equal(t, 1, byName["broken-remote"].calls, "broken-remote: calls")
 	assert.Equal(t, 1, byName["broken-remote"].errors, "broken-remote: errors")
 	assert.Equal(t, 1, byName["evil"].calls, "evil: calls (a policy block is a call the user made and did not get)")
-	assert.Equal(t, 1, byName["evil"].errors, "evil: errors")
+	// QA of v0.76.0-rc.2: the block is counted as blocked, not as an error.
+	assert.Equal(t, 0, byName["evil"].errors, "evil: errors")
+	for _, ps := range summary.PerServer {
+		if ps.Name == "evil" {
+			assert.Equal(t, 1, ps.Blocked, "evil: blocked")
+		} else {
+			assert.Zero(t, ps.Blocked, "%s: blocked", ps.Name)
+		}
+	}
 
 	// The three discovery/management built-ins (retrieve_tools x2,
 	// describe_tool) carry no ServerName and must never synthesize a

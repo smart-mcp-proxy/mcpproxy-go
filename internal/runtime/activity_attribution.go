@@ -1,6 +1,9 @@
 package runtime
 
-import "github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+import (
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+)
 
 // attributionPayloadKey is the event-payload key that carries an
 // ActivityAttribution. It is a NESTED object on purpose: the legacy flat
@@ -35,6 +38,10 @@ type ActivityAttribution struct {
 	// scoped caller recognises its own policy_decision and prompt_get rows),
 	// never in any API shape, export or SSE frame for another caller.
 	TokenPrefix string
+	// GrantID is the browser-login grant that authenticated the request (Spec
+	// 132): it lands as metadata.grant_id so two logins of one client can be
+	// told apart. Not a secret.
+	GrantID string
 
 	// WorkSessionID is the work session of the request (Spec 124 D1). It is
 	// resolved at the emit site because only the request knows the credential,
@@ -52,6 +59,11 @@ type ActivityAttribution struct {
 	// Surface is where a request with no MCP connection came from: the REST
 	// client surface (webui, tray, cli, rest). Empty for an MCP connection.
 	Surface string
+	// TransportRequestID is the X-Request-Id of the REST request the row
+	// belongs to. The row's own request_id is the attempt id, which the
+	// dispatch mints (Spec 124 D2), so without this a caller holding the
+	// response header could not find the row. Empty for /mcp.
+	TransportRequestID string
 
 	// Companion marks a blocking policy decision emitted next to a tool_call
 	// row of the same attempt (Spec 124 D2); it is not counted again.
@@ -85,11 +97,13 @@ func (a ActivityAttribution) payload() map[string]any {
 	set("client_version", a.ClientVersion)
 	set("token_name", a.TokenName)
 	set("_token_prefix", a.TokenPrefix)
+	set("grant_id", a.GrantID)
 	set("_work_session_id", a.WorkSessionID)
 	set("_user_id", a.UserID)
 	set("run_name", a.RunName)
 	set("project_name", a.ProjectName)
 	set("_surface", a.Surface)
+	set("transport_request_id", a.TransportRequestID)
 	if a.Companion {
 		out["_companion"] = true
 	}
@@ -107,20 +121,22 @@ func attributionFromPayload(payload map[string]any) ActivityAttribution {
 		return ActivityAttribution{}
 	}
 	return ActivityAttribution{
-		Profile:       getStringPayload(m, "profile"),
-		ProfileSource: getStringPayload(m, "profile_source"),
-		ClientID:      getStringPayload(m, "client_id"),
-		ClientName:    getStringPayload(m, "client_name"),
-		ClientVersion: getStringPayload(m, "client_version"),
-		TokenName:     getStringPayload(m, "token_name"),
-		TokenPrefix:   getStringPayload(m, "_token_prefix"),
-		WorkSessionID: getStringPayload(m, "_work_session_id"),
-		UserID:        getStringPayload(m, "_user_id"),
-		RunName:       getStringPayload(m, "run_name"),
-		ProjectName:   getStringPayload(m, "project_name"),
-		Surface:       getStringPayload(m, "_surface"),
-		Companion:     m["_companion"] == true,
-		PolicyRefusal: m["_policy_refusal"] == true,
+		Profile:            getStringPayload(m, "profile"),
+		ProfileSource:      getStringPayload(m, "profile_source"),
+		ClientID:           getStringPayload(m, "client_id"),
+		ClientName:         getStringPayload(m, "client_name"),
+		ClientVersion:      getStringPayload(m, "client_version"),
+		TokenName:          getStringPayload(m, "token_name"),
+		TokenPrefix:        getStringPayload(m, "_token_prefix"),
+		GrantID:            getStringPayload(m, "grant_id"),
+		WorkSessionID:      getStringPayload(m, "_work_session_id"),
+		UserID:             getStringPayload(m, "_user_id"),
+		RunName:            getStringPayload(m, "run_name"),
+		ProjectName:        getStringPayload(m, "project_name"),
+		Surface:            getStringPayload(m, "_surface"),
+		TransportRequestID: getStringPayload(m, "transport_request_id"),
+		Companion:          m["_companion"] == true,
+		PolicyRefusal:      m["_policy_refusal"] == true,
 	}
 }
 
@@ -148,6 +164,7 @@ func applyAttribution(rec *storage.ActivityRecord, a ActivityAttribution) {
 	rec.RunName = a.RunName
 	rec.ProjectName = a.ProjectName
 	rec.Surface = a.Surface
+	rec.TransportRequestID = a.TransportRequestID
 	rec.Companion = a.Companion && rec.Type == storage.ActivityTypePolicyDecision
 	if a.PolicyRefusal && rec.ErrorClass == "" && rec.Status != storage.ActivityStatusSuccess {
 		rec.ErrorClass = storage.ErrorClassProxyPolicy
@@ -175,6 +192,12 @@ func applyAttribution(rec *storage.ActivityRecord, a ActivityAttribution) {
 	}
 	setMetadataIfAbsent("client_name", a.ClientName)
 	setMetadataIfAbsent("client_version", a.ClientVersion)
+	setMetadataIfAbsent("grant_id", a.GrantID)
+	// A browser login (Spec 132) is labelled as such: a row with a grant id was
+	// authenticated by an OAuth access token, never by an agent token.
+	if a.GrantID != "" {
+		setMetadataIfAbsent("credential_kind", string(auth.CredentialKindOAuth))
+	}
 }
 
 // NewUsageAggregate returns an empty aggregate at the current admission

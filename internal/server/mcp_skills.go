@@ -70,6 +70,7 @@ const (
 // it behind this interface so every handler test runs without the real catalog.
 type skillsCatalog interface {
 	AvailableSkill(serverName, skillPath string) (*runtime.AvailableSkill, error)
+	ListAvailableSkills(serverName string) ([]*runtime.AvailableSkill, error)
 	AvailableSkillFile(serverName, skillPath, relPath string) ([]byte, storage.SkillFile, *runtime.AvailableSkill, error)
 	SearchAvailableSkills(query string, limit int, reach runtime.SkillReach) ([]runtime.AvailableSkill, int, error)
 }
@@ -402,7 +403,7 @@ func (p *MCPProxyServer) handleRetrieveSkills(ctx context.Context, request mcp.C
 	if err != nil {
 		p.emitSkillAccess(ctx, runtime.SkillAccessActivity{
 			Action: runtime.SkillActionSearch, Tool: toolRetrieveSkills, Outcome: runtime.SkillAccessInvalid,
-			SessionID: sessionID, RequestID: requestID, DurationMs: time.Since(start).Milliseconds(),
+			SessionID: sessionID, RequestID: requestID, Duration: measuredSince(start),
 		})
 		return mcp.NewToolResultError(fmt.Sprintf("Missing required parameter 'query': %v", err)), nil
 	}
@@ -451,7 +452,7 @@ func (p *MCPProxyServer) handleRetrieveSkills(ctx context.Context, request mcp.C
 	}
 	hits = kept
 	act.Results, act.Matches = len(hits), total
-	act.DurationMs = time.Since(start).Milliseconds()
+	act.Duration = measuredSince(start)
 	p.emitSkillAccess(ctx, act)
 
 	return mcp.NewToolResultText(renderSkillSearch(hits, total, clean)), nil
@@ -576,7 +577,7 @@ func (p *MCPProxyServer) serveSkillText(ctx context.Context, request mcp.CallToo
 	act := runtime.SkillAccessActivity{Action: action, Tool: tool, SessionID: sessionID, RequestID: requestID}
 	finish := func(outcome string, res *mcp.CallToolResult) (*mcp.CallToolResult, error) {
 		act.Outcome = outcome
-		act.DurationMs = time.Since(start).Milliseconds()
+		act.Duration = measuredSince(start)
 		p.emitSkillAccess(ctx, act)
 		return res, nil
 	}

@@ -31,6 +31,7 @@ const (
 	PromptApprovals = "prompt_approvals"
 	SkillApprovals  = "skill_approvals"
 	SkillFiles      = "skill_files"
+	SkillsAnnounced = "skills_announced"
 	OAuthTokens     = "oauth_tokens"
 	OAuthCompletion = "oauth_completion"
 	Baselines       = "integrity_baselines"
@@ -77,6 +78,7 @@ func Seed(t *testing.T, mgr *storage.Manager, name string) {
 		Status: storage.SkillStatusPending, Listed: true, FirstSeen: now, UpdatedAt: now,
 	}), "skill approval")
 	must(mgr.PutSkillFile(name, strings.Repeat("a", 64), []byte("seed")), "skill file")
+	must(mgr.MarkSkillsAnnounced(name), "skills announced")
 	db := mgr.GetBoltDB()
 	must(db.SaveOAuthToken(&storage.OAuthTokenRecord{
 		ServerName: OAuthKey(name), DisplayName: name, AccessToken: "at-" + name,
@@ -176,6 +178,11 @@ func Counts(t *testing.T, mgr *storage.Manager, name string) map[string]int {
 			var r storage.SkillApprovalRecord
 			if json.Unmarshal(v, &r) == nil && r.ServerName == name {
 				out[SkillApprovals]++
+			}
+		})
+		each(storage.SkillsAnnouncedBucket, func(k, _ []byte) {
+			if string(k) == name {
+				out[SkillsAnnounced]++
 			}
 		})
 		each(storage.SkillFileBucket, func(k, _ []byte) {

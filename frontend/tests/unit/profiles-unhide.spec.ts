@@ -67,7 +67,7 @@ vi.mock('@/composables/useSecurityScannerStatus', () => ({
 import SidebarNav from '@/components/SidebarNav.vue'
 import AddMenu from '@/components/AddMenu.vue'
 import CommandPalette from '@/components/CommandPalette.vue'
-import ViewingFilter from '@/components/ViewingFilter.vue'
+import ViewingFilter from '@/components/ViewAs.vue'
 import Clients from '@/views/Clients.vue'
 import AgentTokens from '@/views/AgentTokens.vue'
 import Servers from '@/views/Servers.vue'
@@ -151,7 +151,7 @@ describe.each(MATRIX)('profiles un-hide: $name (Spec 109-l T151)', cell => {
     const { pinia, router } = await setup(cell, '/clients?client=cursor', Clients)
     const wrapper = mount(Clients, { global: { plugins: [pinia, router], stubs: { ClientConnectList: true, AgentTokens: true, ModeSwitcher: true } } })
     await flushPromises()
-    await wrapper.findAll('tbody tr')[0].trigger('click')
+    await wrapper.get('[data-test="client-manage-cursor"]').trigger('click')
     await flushPromises()
 
     const labels = ['activity', 'sessions', 'tools', 'usage']
@@ -197,12 +197,12 @@ describe.each(MATRIX)('profiles un-hide: $name (Spec 109-l T151)', cell => {
     }
   })
 
-  it('Servers shows the Profile select and chip only with the filters, and sends the parameter only then', async () => {
+  it('Servers shows the View as control and chip only with the filters, and sends the parameter only then', async () => {
     const { pinia, router } = await setup(cell, '/servers?profile=work-ro', Servers)
     useServersStore().$patch({ servers: [{ name: 'github', enabled: true, connected: true, quarantined: false, tool_count: 1 }] as never, loaded: true })
     const wrapper = mount(Servers, { global: { plugins: [pinia, router] } })
     await flushPromises()
-    expect(wrapper.find('[data-test="servers-profile-select"]').exists()).toBe(cell.features)
+    expect(wrapper.find('[data-test="viewing-filter-button"]').exists()).toBe(cell.features)
     expect(wrapper.find('[data-test="scope-chip-profile"]').exists()).toBe(cell.features)
     const scoped = calls.filter(call => call.fn === 'getServers' && (call.args[0] as { profile?: string } | undefined)?.profile)
     expect(scoped).toHaveLength(cell.features ? 1 : 0)

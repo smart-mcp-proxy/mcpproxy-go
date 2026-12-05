@@ -1,6 +1,7 @@
 package index
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -137,6 +138,13 @@ func writeLegacyIndex(t *testing.T, indexPath string, tools []*config.ToolMetada
 	require.NoError(t, err)
 	for _, tool := range tools {
 		docID, doc := toolDocument(tool)
+		// A legacy writer stored the whole annotations object, title
+		// included (Spec 137 strips it from every document it writes).
+		if tool.Annotations != nil {
+			raw, err := json.Marshal(tool.Annotations)
+			require.NoError(t, err)
+			doc.AnnotationsJSON = string(raw)
+		}
 		require.NoError(t, idx.Index(docID, doc))
 	}
 	require.NoError(t, idx.Close())
@@ -196,7 +204,20 @@ func TestNewBleveIndexAt_MigratesLegacyMapping(t *testing.T) {
 	assert.Equal(t, tools[0].OutputSchemaJSON, del.OutputSchemaJSON)
 	assert.Equal(t, tools[0].Hash, del.Hash)
 	require.NotNil(t, del.Annotations)
-	assert.Equal(t, tools[0].Annotations.Title, del.Annotations.Title)
+	// Spec 137 FR-015a: the migration rebuilds documents without the title a
+	// legacy document stored.
+	require.NotEmpty(t, tools[0].Annotations.Title)
+	assert.Empty(t, del.Annotations.Title)
+	// ...and the stored field itself no longer holds it (the reader clears
+	// a title on its own, so check the raw document too).
+	req := bleve.NewSearchRequest(bleve.NewDocIDQuery([]string{"github:delete_repo"}))
+	req.Fields = []string{"annotations_json"}
+	res, err := bi.index.Search(req)
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1)
+	raw, _ := res.Hits[0].Fields["annotations_json"].(string)
+	require.NotEmpty(t, raw)
+	assert.NotContains(t, raw, `"title"`, "the rebuilt document stores no title")
 	require.NotNil(t, del.Annotations.DestructiveHint)
 	assert.True(t, *del.Annotations.DestructiveHint)
 
@@ -280,12 +301,14 @@ func TestAnnotationsJSON_NeverFieldlessMatchable(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, results, "SearchTools must not match on annotation JSON")
 
-			// Still stored and read back, just not searchable.
+			// The hints are still stored and read back, just not
+			// searchable; the title never is (Spec 137 FR-015a).
 			hits, err := bi.SearchTools("delete_repo", 10)
 			require.NoError(t, err)
 			require.NotEmpty(t, hits)
 			require.NotNil(t, hits[0].Tool.Annotations)
-			assert.Equal(t, "Delete "+annotationsOnlyToken, hits[0].Tool.Annotations.Title)
+			require.NotNil(t, hits[0].Tool.Annotations.DestructiveHint)
+			assert.Empty(t, hits[0].Tool.Annotations.Title)
 		})
 	}
 }
@@ -731,4 +754,33 @@ func TestManager_RebuildIndexWithOpenProfileIndex(t *testing.T) {
 	count, err := pm.GetDocumentCount()
 	require.NoError(t, err)
 	assert.Equal(t, uint64(2), count)
+}
+
+// Spec 137 FR-015a: a v2 index (current mapping) whose documents still store
+// annotations.title is rebuilt once on open, and the rebuilt documents store
+// no title.
+func TestNewBleveIndexAt_V2DocumentsLoseStoredTitle(t *testing.T) {
+	indexPath := filepath.Join(t.TempDir(), "index.bleve")
+	bi, err := newBleveIndexAt(indexPath, zap.NewNop())
+	require.NoError(t, err)
+	tool := migrationFixtureTools()[0]
+	docID, doc := toolDocument(tool)
+	raw, err := json.Marshal(tool.Annotations)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"title"`)
+	doc.AnnotationsJSON = string(raw) // as a v2 writer stored it
+	require.NoError(t, bi.index.Index(docID, doc))
+	require.NoError(t, bi.index.SetInternal(indexSchemaVersionKey, []byte("2")))
+	require.NoError(t, bi.Close())
+
+	bi, err = newBleveIndexAt(indexPath, zap.NewNop())
+	require.NoError(t, err)
+	defer bi.Close()
+	req := bleve.NewSearchRequest(bleve.NewDocIDQuery([]string{docID}))
+	req.Fields = []string{"annotations_json"}
+	res, err := bi.index.Search(req)
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1)
+	stored, _ := res.Hits[0].Fields["annotations_json"].(string)
+	assert.NotContains(t, stored, `"title"`)
 }

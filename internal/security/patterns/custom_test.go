@@ -88,9 +88,9 @@ func TestLoadCustomPatterns_ValidRegex(t *testing.T) {
 
 func TestLoadCustomPatterns_InvalidRegex(t *testing.T) {
 	tests := []struct {
-		name        string
-		pattern     config.CustomPattern
-		wantErrMsg  string
+		name       string
+		pattern    config.CustomPattern
+		wantErrMsg string
 	}{
 		{
 			name: "unclosed bracket",

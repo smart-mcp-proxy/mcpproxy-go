@@ -19,12 +19,14 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientrelay"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qahooks"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shutdown"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/callstats"
@@ -140,6 +142,9 @@ type Manager struct {
 	storage         *storage.BoltDB
 	notificationMgr *NotificationManager
 	secretResolver  *secret.Resolver
+	// secretResolverMu guards secretResolver, which SetSecretResolver swaps on
+	// a secret_file_dirs hot reload while connects read it.
+	secretResolverMu sync.RWMutex
 
 	// lastSweptAt tracks, per server name, the last time the periodic
 	// tool-discovery sweep listed that server's tools. Used to honor per-server
@@ -215,6 +220,20 @@ type Manager struct {
 	// Prompts-changed callback for notifications/prompts/list_changed handling (F13)
 	promptsChangedCallback func(serverName string)
 
+	// sessionReinitializedCallback runs after an in-place session
+	// re-initialize succeeded (Spec 139).
+	sessionReinitializedCallback func(serverName string)
+
+	// resourcesChangedCallback runs for an upstream
+	// notifications/resources/list_changed (Spec 139 FR-025).
+	resourcesChangedCallback func(serverName string)
+	// skillsAnnouncedHook persists that a server announced skills (Spec 139).
+	skillsAnnouncedHook func(serverName string) error
+
+	// clientRequestObserver records every request an upstream sends to a
+	// client: elicitation, sampling, roots (#1964).
+	clientRequestObserver func(clientrelay.Event)
+
 	// limiters owns the spec-093 concurrency limiter instances (one per upstream
 	// plus the proxy-wide aggregate). Created once and never replaced — hot
 	// reload republishes limits INTO it so occupancy is shared across
@@ -251,6 +270,10 @@ func cloneServerConfig(cfg *config.ServerConfig) *config.ServerConfig {
 			enabled := *cfg.OAuth.RefreshReplayEnabled
 			o.RefreshReplayEnabled = &enabled
 		}
+		if cfg.OAuth.SkipIssuerValidation != nil {
+			skip := *cfg.OAuth.SkipIssuerValidation
+			o.SkipIssuerValidation = &skip
+		}
 		if cfg.OAuth.Scopes != nil {
 			o.Scopes = slices.Clone(cfg.OAuth.Scopes)
 		}
@@ -266,6 +289,24 @@ func cloneServerConfig(cfg *config.ServerConfig) *config.ServerConfig {
 	}
 
 	return &clone
+}
+
+// SetSecretResolver replaces the resolver used when expanding upstream server
+// secrets (hot-reloaded secret_file_dirs).
+func (m *Manager) SetSecretResolver(secretResolver *secret.Resolver) {
+	if m == nil {
+		return
+	}
+	m.secretResolverMu.Lock()
+	m.secretResolver = secretResolver
+	m.secretResolverMu.Unlock()
+}
+
+// currentSecretResolver returns the resolver new clients are built with.
+func (m *Manager) currentSecretResolver() *secret.Resolver {
+	m.secretResolverMu.RLock()
+	defer m.secretResolverMu.RUnlock()
+	return m.secretResolver
 }
 
 // NewManager creates a new upstream manager
@@ -617,6 +658,37 @@ func (m *Manager) SetPromptsChangedCallback(callback func(serverName string)) {
 		zap.Int("existing_clients", len(m.clients)))
 }
 
+// SetClientRequestObserver sets the sink for every request an upstream sends
+// to a client (elicitation, sampling, roots), on existing clients and on all
+// clients created later.
+func (m *Manager) SetClientRequestObserver(fn func(clientrelay.Event)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.clientRequestObserver = fn
+	for _, client := range m.clients {
+		if client != nil {
+			client.SetClientRequestObserver(fn)
+		}
+	}
+}
+
+// NotifyClientRootsChanged forwards an MCP client's
+// notifications/roots/list_changed to every upstream it was the last client to
+// call (#1966).
+func (m *Manager) NotifyClientRootsChanged(sessionID string) {
+	m.mu.RLock()
+	clients := make([]*managed.Client, 0, len(m.clients))
+	for _, client := range m.clients {
+		if client != nil {
+			clients = append(clients, client)
+		}
+	}
+	m.mu.RUnlock()
+	for _, client := range clients {
+		client.NotifyClientRootsChanged(sessionID)
+	}
+}
+
 // ShutdownAll disconnects all clients and ensures all Docker containers are stopped
 // This should be called during application shutdown to ensure clean exit
 func (m *Manager) ShutdownAll(ctx context.Context) error {
@@ -701,7 +773,8 @@ func (m *Manager) ShutdownAll(ctx context.Context) error {
 	}
 
 	// Wait for all disconnections to complete (with timeout)
-	// Use a shorter timeout (5 seconds) for the disconnect phase
+	// The phase has to outlast one container that ignores both its closed stdin
+	// and SIGTERM (see the shutdown package)
 	// If servers are stuck in "Connecting" state, their disconnection will hang
 	// In that case, we'll force-proceed to container cleanup which can handle it
 	done := make(chan struct{})
@@ -710,7 +783,7 @@ func (m *Manager) ShutdownAll(ctx context.Context) error {
 		close(done)
 	}()
 
-	disconnectTimeout := 5 * time.Second
+	disconnectTimeout := shutdown.Disconnect
 	disconnectTimer := time.NewTimer(disconnectTimeout)
 	defer disconnectTimer.Stop()
 
@@ -718,7 +791,7 @@ func (m *Manager) ShutdownAll(ctx context.Context) error {
 	case <-done:
 		m.logger.Info("All upstream servers disconnected successfully")
 	case <-disconnectTimer.C:
-		m.logger.Warn("Disconnect phase timed out after 5 seconds, forcing cleanup")
+		m.logger.Warn("Disconnect phase timed out, forcing cleanup", zap.Duration("timeout", disconnectTimeout))
 		m.logger.Warn("Some servers may not have disconnected cleanly (likely stuck in Connecting state)")
 		// Don't wait for stuck goroutines - proceed with container cleanup anyway
 	case <-ctx.Done():
@@ -939,8 +1012,7 @@ func (m *Manager) cleanupAllManagedContainers(ctx context.Context) {
 	m.logOwnerGroupedCounts("Found mcpproxy-managed containers to cleanup", m.logger.Info, owned)
 
 	// Grace period for graceful shutdown
-	gracePeriod := 10 * time.Second
-	graceCtx, graceCancel := context.WithTimeout(ctx, gracePeriod)
+	graceCtx, graceCancel := context.WithTimeout(ctx, shutdown.Sweep)
 	defer graceCancel()
 
 	// Ownership is re-established right before each mutation
@@ -975,7 +1047,7 @@ func (m *Manager) cleanupAllManagedContainers(ctx context.Context) {
 	// Force kill any remaining containers after grace period
 	m.logger.Info("Force killing any remaining containers")
 
-	killCtx, killCancel := context.WithTimeout(ctx, 5*time.Second)
+	killCtx, killCancel := context.WithTimeout(ctx, shutdown.SweepKill)
 	defer killCancel()
 
 	for _, selected := range owned {
@@ -2972,7 +3044,7 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 	}
 
 	// Create a transient core client that uses the daemon's storage
-	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.secretResolver)
+	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
 	if err == nil {
 		// Spec 116 PR4 (FR-024): the login runs behind the registered
 		// instance's gate, so retiring the instance (removal, replacement,
@@ -3009,7 +3081,7 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 			noAuthTransport := transport.DetermineTransportType(&cpy)
 			if noAuthTransport == "http" || noAuthTransport == "streamable-http" || noAuthTransport == "sse" {
 				m.logger.Info("Running preflight no-auth initialize to check OAuth requirement", zap.String("server", cfg.Name))
-				testClient, err2 := core.NewClientWithOptions(cfg.Name, &cpy, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.secretResolver)
+				testClient, err2 := core.NewClientWithOptions(cfg.Name, &cpy, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
 				if err2 == nil {
 					testClient.SetGate(client.Gate())
 					testClient.SetCredentialBinding(client.CredentialBinding())
@@ -3068,7 +3140,7 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	}
 
 	// Create a transient core client that uses the daemon's storage
-	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.secretResolver)
+	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
 	if err != nil {
 		return nil, fmt.Errorf("failed to create core client for OAuth: %w", err)
 	}
@@ -3187,7 +3259,7 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 	}
 
 	// Create a transient core client that uses the daemon's storage
-	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.secretResolver)
+	coreClient, err := core.NewClientWithOptions(cfg.Name, cfg, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
 	if err == nil {
 		// Spec 116 PR4 (FR-024): the login runs behind the registered
 		// instance's gate, so retiring the instance (removal, replacement,
@@ -3216,7 +3288,7 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 		noAuthTransport := transport.DetermineTransportType(&cpy)
 		if noAuthTransport == "http" || noAuthTransport == "streamable-http" || noAuthTransport == "sse" {
 			m.logger.Info("Running preflight no-auth initialize to check OAuth requirement", zap.String("server", cfg.Name))
-			testClient, err2 := core.NewClientWithOptions(cfg.Name, &cpy, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.secretResolver)
+			testClient, err2 := core.NewClientWithOptions(cfg.Name, &cpy, m.logger, m.logConfig, m.globalConfig.Load(), m.storage, false, m.currentSecretResolver())
 			if err2 == nil {
 				testClient.SetGate(client.Gate())
 				testClient.SetCredentialBinding(client.CredentialBinding())

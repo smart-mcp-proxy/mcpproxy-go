@@ -63,6 +63,7 @@ curl -H "X-API-Key: your-api-key" \
 - Pattern: `^[a-zA-Z0-9_-]{1,256}$`
 - Max length: 256 characters
 - If missing or invalid, MCPProxy generates a UUID v4
+- If it contains, anywhere, a credential the same request presents (for example `trace-<key>` sent with that key: any non-empty `Authorization` token, `X-API-Key` or `?apikey=` value, with no minimum length, or a cookie value of 16 bytes or more, whatever the cookie's name, such as a Server Edition session id; a request presenting more than 32 such values, or whose raw query string plus every `Authorization`, `X-API-Key` and `Cookie` header field (each field counted at its raw length plus 64 bytes, and every `;` in a `Cookie` field at another 62, so HTTP/2's `; `-joined `Cookie` field costs exactly what separate fields do) exceed 16 KiB, always gets a fresh id), contains the admin API key on a socket connection (which needs no key; TCP has no separate admin-key check, so an admin key is caught there as a presented credential and the check cannot be used to test key guesses), or looks like a credential the audit log masks (for example `mcp_agt_…`, `ghp_…`, `sk-…`), MCPProxy ignores it and generates a UUID v4, so no id taken from the header carries the rejected value: the `X-Request-Id` response header, the `request_id` field of the request-scoped logger (handler log lines for that request; the HTTP access log records no id, and activity debug lines carry the attempt id in their own `request_id`) and activity rows' `transport_request_id` hold the fresh UUID (other request data that repeats it is recorded as usual: a `User-Agent` in the HTTP log, and a tool or server name in a tool call's `request_id`, the attempt id the core builds from the time, the target names and a counter)
 
 ### Response Header
 
@@ -86,14 +87,17 @@ Error responses include the `request_id` in the JSON body for easy correlation:
 
 ### Log Correlation
 
-Use the request ID to find related activity logs:
+Use the request ID to find the activity a request wrote. The filter matches a row whose own `request_id` (for a tool call, the attempt id) or whose `transport_request_id` (the `X-Request-Id` of the REST request that wrote it) equals the given id, so the `X-Request-Id` of a REST tool call finds its rows that stored it and the caller may see (rows written before `transport_request_id` existed are not backfilled, and some request-caused rows such as `tool_quarantine_change` store no id); the filter never widens what a caller can list. A request that wrote no activity (a plain read such as `GET /api/v1/status`) contributes no rows; the filter compares stored values, so a caller that reuses an `X-Request-Id` across requests can match rows from the other requests. A non-administrator caller matches `transport_request_id` only on rows its own token wrote, and sees it blanked on other rows. A REST `call_tool_*` call may also store an `internal_tool_call` wrapper row with the same transport id. Wrapper and `policy_decision` rows are written from activity events on a best-effort basis (an event dropped under load leaves no row, which `include_call_tool=true` cannot recover), and whether a wrapper is emitted at all depends on the outcome: a successful call stores one, and so can a call rejected by a rate limit, which never reached the upstream; a call refused by a policy check before dispatch (such as one to a quarantined server) stores only a `policy_decision`, and one refused by the review or connection-generation re-check after its slot wait stores a `tool_call` and a `policy_decision`; neither stores a wrapper. The list hides wrappers by default for every caller; `include_call_tool=true` includes the ones that were stored:
 
 ```bash
-# Via CLI
+# Via CLI (default lookup: wrappers hidden)
 mcpproxy activity list --request-id a1b2c3d4-e5f6-7890-abcd-ef1234567890
 
-# Via API
-curl "http://127.0.0.1:8080/api/v1/activity?request_id=a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+# Via API (default lookup: wrappers hidden)
+curl -H "X-API-Key: $KEY" "http://127.0.0.1:8080/api/v1/activity?request_id=a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+
+# Via API, with the stored call_tool_* wrapper rows
+curl -H "X-API-Key: $KEY" "http://127.0.0.1:8080/api/v1/activity?request_id=a1b2c3d4-e5f6-7890-abcd-ef1234567890&include_call_tool=true"
 ```
 
 ## Endpoints
@@ -319,7 +323,8 @@ mask string.
   "enabled": true,
   "quarantined": false,
   "auto_approve_tool_changes": true,
-  "isolation": {"enabled_override": true, "image": "node:20"}
+  "isolation": {"enabled_override": true, "image": "node:20"},
+  "oauth": {"client_id": "my-client", "scopes": ["read"]}
 }
 ```
 
@@ -329,12 +334,12 @@ mask string.
 # Rotate a Bearer token without touching anything else on the server
 curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   -d '{"headers":{"Authorization":"Bearer new-token"}}' \
-  http://127.0.0.1:8080/api/v1/servers/synapbus
+  http://127.0.0.1:8080/api/v1/servers/my-server
 
 # Remove a stale header (the JSON null is the delete signal)
 curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   -d '{"headers":{"X-Stale":null}}' \
-  http://127.0.0.1:8080/api/v1/servers/synapbus
+  http://127.0.0.1:8080/api/v1/servers/my-server
 
 # Upsert one env var and delete another in a single round-trip
 curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
@@ -351,11 +356,48 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   present = explicit value. `auto_approve_tool_changes` is tri-state — it is
   omitted entirely from `GET /api/v1/servers` responses when never set, so a
   client can distinguish "unset" from an explicit `false`.
+- `oauth` is **not** merged: a present object **replaces** the stored block,
+  so a field it leaves out is cleared (send `""` or omit `client_secret` to
+  remove the secret). Read the block from `GET /api/v1/servers` first and send
+  it back whole. `GET` returns `client_secret` masked (`••••<last2> (<N>
+  chars)`, or the `${keyring:…}` reference as written); sending that mask back
+  unchanged keeps the stored secret, and any other mask is refused with `400`.
+  The mask is also refused when an endpoint override (`authorization_endpoint`,
+  `token_endpoint`, `registration_endpoint`, `auth_server_metadata_url`) moves
+  to another origin or is added or removed: the stored secret is never sent to
+  a new host, so type it again. An unknown key in the block is refused with
+  `400` naming the key; the read-only fields `GET` adds (`auth_url`,
+  `token_url`, `token_expires_at`, `token_valid`, `redirect_port`) are
+  accepted and ignored, and a block with `"autodiscovery": true` is refused.
+  The block is validated as on create. `"oauth": null` deletes the block; an
+  empty object `{}` is kept, and any `oauth` block, even an empty one, makes
+  the server use OAuth. Omitting `oauth` leaves the block unchanged. Changing a
+  credential field (`client_id`, `client_secret`, `scopes`, `redirect_uri`,
+  `extra_params`, `callback_base_url`, `pkce_enabled` or an endpoint override),
+  or deleting a block that holds one, clears the server's stored tokens and
+  dynamic client registration in the same commit, so it has to sign in again;
+  `refresh_replay_enabled` and `skip_issuer_validation` are request policy and
+  keep the login, also when a block holding only them is deleted. On `GET`,
+  an `oauth` object with `"autodiscovery": true` means the server has no block
+  configured and OAuth was found at runtime. With `reveal_secret_headers: true`
+  an authenticated admin gets `client_secret` from `GET` in clear, like
+  headers. The request body is limited to 1 MiB (`413` above it).
+
+  ```bash
+  curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+    -d '{"oauth":{"client_id":"my-client","client_secret":"••••ef (19 chars)","scopes":["read","write"]}}' \
+    http://127.0.0.1:8080/api/v1/servers/my-server
+
+  # Remove the oauth block
+  curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+    -d '{"oauth":null}' \
+    http://127.0.0.1:8080/api/v1/servers/my-server
+  ```
 
 #### POST /api/v1/servers/{name}/config-to-secret
 
-Atomically move a header or env value out of `mcp_config.json` and into the
-OS keyring. The backend reads the real value from the loaded config, stores
+Atomically move a header or env value, or the OAuth client secret, out of
+`mcp_config.json` and into the OS keyring. The backend reads the real value from the loaded config, stores
 it in the keyring under `secret_name`, and rewrites the config field with
 `${keyring:<secret_name>}`. The client never needs to possess the plaintext
 — useful when the API redacts sensitive header values on the read path.
@@ -366,14 +408,14 @@ it in the keyring under `secret_name`, and rewrites the config field with
 {
   "scope": "header",
   "key": "Authorization",
-  "secret_name": "synapbus-auth"
+  "secret_name": "my-server-auth"
 }
 ```
 
 | Field | Type | Description |
 |---|---|---|
-| `scope` | string | `header` or `env` |
-| `key` | string | The key on the server's headers / env map |
+| `scope` | string | `header`, `env` or `oauth` |
+| `key` | string | The key on the server's headers / env map; `client_secret` for `oauth` |
 | `secret_name` | string | Name to store the value under in the OS keyring |
 
 **Response (200 OK):**
@@ -382,8 +424,8 @@ it in the keyring under `secret_name`, and rewrites the config field with
 {
   "success": true,
   "data": {
-    "message": "header \"Authorization\" on \"synapbus\" now references keyring secret \"synapbus-auth\"",
-    "reference": "${keyring:synapbus-auth}"
+    "message": "header \"Authorization\" on \"my-server\" now references keyring secret \"my-server-auth\"",
+    "reference": "${keyring:my-server-auth}"
   }
 }
 ```
@@ -392,13 +434,16 @@ it in the keyring under `secret_name`, and rewrites the config field with
 
 | Status | Cause |
 |---|---|
-| 400 | Missing `scope` / `key` / `secret_name`, invalid scope, value is already a `${keyring:…}` or `${env:…}` reference, or value is empty |
-| 404 | Server or key not found |
+| 400 | Missing `scope` / `key` / `secret_name`, invalid scope, a `key` other than `client_secret` for `oauth`, value is already a `${keyring:…}` or `${env:…}` reference, or value is empty |
+| 404 | Server or key not found (for `oauth`: the server has no `oauth` block) |
+| 409 | `oauth` only: the client secret changed between the read and the save; the config is unchanged and the stored keyring entry is not referenced |
 | 500 | Secret resolver unavailable, keyring store failed, or config update failed |
 
 This endpoint is what the Web UI and macOS tray "Convert to secret" button
 calls. It works even for headers the API redacts (the backend has the real
-value on disk).
+value on disk). Moving `oauth.client_secret` keeps the server signed in: the
+reference resolves to the same secret, so its stored tokens and client
+registration are kept.
 
 #### POST /api/v1/servers/{name}/enable
 
@@ -498,6 +543,26 @@ OAuth errors return structured error responses for better debugging:
 
 Clear OAuth tokens and disconnect a server.
 
+#### POST /api/v1/servers/{name}/rename
+
+Rename a server, keeping its approvals, quarantine state and OAuth login. Body:
+`{"new_name": "github"}`. One config commit renames the entry and rewrites every
+reference (profile server lists, allow/deny/classify rules, server-edition access
+grants, the `allowed_servers` of ownerless agent tokens); in the same storage
+transaction the server's approvals, tool hashes, baseline marker, skill reviews,
+OAuth tokens and DCR client (re-sealed when encrypted), integrity baseline and scan
+evidence move to the new name. Tool-call history is purged with the old name.
+
+```json
+{"success": true, "data": {"from": "gh", "to": "github",
+  "moved": {"tool_approvals": 2, "oauth_tokens": 1, "agent_token_scopes": 1},
+  "purged": {"server_identities": 1, "upstreams": 1}, "profiles": ["work"]}}
+```
+
+`404` unknown server; `400` missing or invalid `new_name`; `409` when the new name
+is taken or already referenced, or a wildcard rule matches the two names
+differently; `403` for agent tokens. See [Renaming a server](../features/server-rename.md).
+
 #### Removal and incarnation
 
 Removing a server (`DELETE /api/v1/servers/{id}`, MCP `upstream_servers remove`,
@@ -596,6 +661,25 @@ client showed (see [Review-bound approvals](#review-bound-approvals)):
 With `tools`, every requested tool that has a record must still match its
 fingerprint; with `approve_all`, every pending and changed tool must. A
 mismatch answers `409 review_out_of_date` and approves nothing.
+
+A bound request may also carry `approve_titles`, the tools whose pending titles
+the client showed in this confirmation ([Tool titles are
+reviewed](../features/security-quarantine.md#tool-titles)):
+```json
+{
+  "tools": ["create_issue"],
+  "expected_hashes": {"create_issue": "rv3-3f1c..."},
+  "approve_titles": ["create_issue"]
+}
+```
+With `tools`, each named title must also be in `tools`; with `approve_all`, an
+approved tool whose only review item is its title is added to the candidates
+when it is named. Each named tool must have a pending valid title, a matching
+fingerprint and no block, else the whole request is refused with
+`409 review_out_of_date`. Its titles are approved in the same write as its
+contract; an already approved tool gets its titles approved alone. Without
+`approve_titles` no title is approved. `approve_titles` on an unbound request
+is `400`.
 Either form also takes an optional `"expected_incarnation"`
 ([Removal and incarnation](#removal-and-incarnation)). The two bindings are
 independent and may be sent together: a server removed and re-added since the
@@ -833,10 +917,38 @@ receive each approved tool's current schema-hash pin in `hash`
 (`sha256/v{N}:{hex}`) — the authoring surface for `POST /api/v1/preflight`
 pins. Agent tokens never receive hashes.
 
+**Tool listing fields (administrators only).** Newer MCP servers list tools
+with fields beyond `annotations`: a top-level `title`, `icons`, `_meta`,
+`defer_loading` and `execution.taskSupport`. mcpproxy captures them at
+discovery, validates and caps them, and shows them to administrators on both
+tool listings. Agent tokens do not receive any of these fields yet, except the
+`title_pending` flag (never the text); their `annotations.title` is the emitted
+(approved) value. Each field is omitted when the upstream does not set it.
+
+| Field | Meaning |
+|-------|---------|
+| `icons` | Up to 8 validated icons (`src`, `mime_type`, `sizes`, `theme`). A `src` is an `https` URL (at most 2048 bytes, no user info, the host an ASCII name (an IDN in punycode) or a bracketed IPv6 address, only URI characters, so non-ASCII must be percent-encoded) or an image `data:` URI (`png`, `jpeg`, `gif`, `webp`, `svg+xml`, at most 32 KiB, valid base64). mcpproxy never fetches an icon. |
+| `icons_dropped` | `{count, items[{index, reason}]}` for icons that failed a check, with at most 8 items. The reason is `scheme`, `too_long`, `bad_data_uri`, `mime`, `mime_mismatch`, `sizes`, `theme`, `count`, `tool_budget` (more than 64 KiB of icons on one tool) or `server_budget`. A dropped `src` is never stored. |
+| `meta` | The upstream `_meta` object without `progressToken`. |
+| `meta_dropped` | `too_large` (over 16 KiB) or `server_budget`. One server's icons and `_meta` together are capped at 2 MiB per discovery. The first tool over the cap, and every tool after it, loses both. |
+| `defer_loading` | The upstream's `defer_loading` hint. |
+| `task_support` | `forbidden`, `optional`, `required`, or `unknown` for any other value. mcpproxy does not support tasks yet, so it never forwards the value. |
+| `title` | The emitted top-level title: approved and servable (Spec 137). |
+| `approved_title`, `approved_annotations_title` | The last approved values. |
+| `pending_title`, `pending_annotations_title` | Valid captured titles that no review has approved yet. Upstream text. |
+| `title_invalid`, `annotations_title_invalid` | `{reason, preview}` for a title that failed validation. The reason is `too_long` (over 256 characters), `control_char` or `bidi_control`. The preview has at most 64 characters, with control characters written as `\u{XXXX}`. The raw value is not kept. |
+
+A title is trimmed of leading and trailing spaces. A title that is empty, or
+equal to the tool's name, counts as absent. The same rule now applies to
+`annotations.title`: an invalid one (too long, or containing a control, line
+break or bidirectional character) is no longer passed on anywhere, and is shown
+to administrators only as `annotations_title_invalid`. None of these fields
+changes a tool's approval hash, so upgrading holds no tool for review.
+
 #### GET /api/v1/servers/{name}/tools
 
 List tools for a specific server. Carries the same operator-tier `hash` pin
-field as the global listing.
+field and administrator-only tool listing fields as the global listing.
 
 #### POST /api/v1/preflight
 
@@ -1022,7 +1134,7 @@ listings above.
 
 The one needs-attention list every surface renders (the Web UI Home page, header pill and sidebar badge, the macOS tray and Home section, `mcpproxy attention`, the first line of `mcpproxy status` and the first section of `mcpproxy doctor`). Both editions. See [Needs Attention](../features/needs-attention.md) for the kinds, ranks and fixes.
 
-Administrators see every item. A scoped caller (an agent token, or a non-admin user session) sees only the items whose server it may enumerate, never a client or setting item, with `count` recomputed from the narrowed list.
+Administrators see every item. A scoped caller (an agent token, or a non-admin user session) sees only the items whose server it may enumerate, never a client or setting item and never a `skill_review` item (held skills, Spec 125), with `count` recomputed from the narrowed list.
 
 ```json
 {
@@ -1055,13 +1167,13 @@ Administrators see every item. A scoped caller (an agent token, or a non-admin u
 }
 ```
 
-Items are sorted by `rank` ascending, then by `subject.name`; `id` (`kind:type:subject[:state]`) is stable, so a client can diff successive lists. `fix.target` is a Web UI route, and a fix never approves anything by itself. The SSE event `attention.changed` (`{count, ids}`) is emitted when the set of ids changes; see [Real-time Updates](#real-time-updates).
+Items are sorted by `rank` ascending, then by `subject.name`; `id` (`kind:type:subject[:state]`) is stable, so a client can diff successive lists. `fix.target` is a Web UI route, and a fix never approves anything by itself. The SSE event `attention.changed` (`{count, ids}`) sends the current visible ids at connection time and when that set changes. Administrators also receive an update when item details change with the same ids, for example when a held-skill count decreases; see [Real-time Updates](#real-time-updates).
 
 ### Review
 
 #### GET /api/v1/review
 
-The review queue: one row per server awaiting review, either a quarantined server (`kind: server_review`) or a trusted server with new or changed tools (`kind: tool_review`, with `pending` and `changed` counts). `count` is the number of rows, the number the Review queue badge shows. For a scoped caller (an agent token or a non-admin user session) the queue lists only the servers that caller may see.
+The review queue: one row per server awaiting review, either a quarantined server (`kind: server_review`), a trusted server with new or changed tools (`kind: tool_review`, with `pending` and `changed` counts), or, with [Skills over MCP](../features/skills.md#held-skills-in-review) on, a server whose only owed review is held skills (`kind: skill_review`). Any row except a quarantined server's may carry `skills_pending` and `skills_changed` (omitted when zero). `count` is the number of rows, the number the Review queue badge shows. For a scoped caller (an agent token or a non-admin user session) the queue lists only the servers that caller may see, and held skills are administrator-only: the skill counts are removed, `skill_review` rows are dropped and `count` excludes them.
 
 ```json
 {
@@ -1073,7 +1185,9 @@ The review queue: one row per server awaiting review, either a quarantined serve
        "tier_counts": {"read": 9, "write": 3, "destructive": 2, "unannotated": 0, "unknown": 0},
        "scan": {"verdict": "clean", "risk_score": 0}, "since": "2026-09-25T06:01:40Z"},
       {"server": "github", "kind": "tool_review", "quarantined": false, "pending": 0, "changed": 1,
-       "since": "2026-09-25T06:10:00Z"}
+       "since": "2026-09-25T06:10:00Z"},
+      {"server": "hf", "kind": "skill_review", "quarantined": false, "skills_pending": 3, "skills_changed": 1,
+       "since": "2026-11-16T19:20:00Z"}
     ]
   }
 }
@@ -1302,6 +1416,8 @@ another port. Consumers that need the stronger claim must check
 `endpoint_match == "this"`; a UI showing a bare "Connected" on
 `endpoint_match == "other"` is reporting someone else's link as its own.
 
+The name `localhost` is treated as the loopback address for this comparison: an entry written as `http://localhost:8080/mcp` is `"this"` on an instance listening on `127.0.0.1:8080` (or `[::1]:8080`). Scheme, port and path must still be equal. Two different loopback addresses (`127.0.0.1` and `127.0.0.2`, or `127.0.0.1` and `[::1]`) are not the same endpoint. An entry that matches exactly always wins over one that matches through the alias, wherever it stands in the file. The alias decides which entry MCPProxy treats as its own when none matches exactly: this status and the `server_name` it returns (which the Web UI passes to Disconnect), and the entry whose credential is read when client credentials are reconciled. Disconnect itself removes by name, and Connect writes the requested name, adopting a differently named entry only on an exact address match.
+
 #### GET /api/v1/connect/{client}
 
 On-demand single-client status. Reads the one client's config **at request
@@ -1377,6 +1493,15 @@ profile; `409 binding_bypassable_without_auth` (`bindings`, `fixes`) when the
 binding would be bypassable while `require_mcp_auth` is off; `409` with
 `conflicting_token` when `client-<id>` is held by a regular agent token.
 
+**Browser login (Spec 132).** The body also accepts `auth`: `"key"` (default) or
+`"oauth"`. `"oauth"` writes only the client's sign-in address
+(`http://127.0.0.1:8080/mcp/oauth/<client>`), no header and no credential, and never calls the
+credential store; the result carries `auth: "oauth"` and an `auth_note` saying the client's
+existing API key is not revoked. Refused with `400` and nothing written while `mcp_oauth_enabled`
+is off, for a client without `supports_browser_login`, in the server edition, with an unknown
+value, and together with `keyless`, `profile` or `mode`. See
+[Browser Login for MCP Clients](../features/client-oauth-login.md#connecting-a-client-to-browser-login).
+
 #### PUT /api/v1/clients/{client}/binding
 
 Reassigns a client's profile and/or mode (personal edition, administrator
@@ -1408,6 +1533,13 @@ an overwrite of a same-named entry. Reads the config on demand to classify creat
 so on macOS this may raise an App-Data prompt; a denial returns `403` +
 remediation. Optional `?server_name=` mirrors the name a subsequent connect
 would use.
+
+`?auth=oauth` previews the browser-login entry (Spec 132): `auth: "oauth"`, no `credential`,
+`auth_note`, and `browser_login_available`; the same refusals as the write answer `400`. The
+`precondition_token` binds the choice. `GET /api/v1/connect` and `GET /api/v1/connect/{client}`
+carry `supports_browser_login` and `browser_login_available` (the client passed a real-client
+check and the feature is available: on, personal edition, loopback or wildcard listener); the per-client read adds
+`auth: "oauth"` when the entry holds the sign-in address. All three are omitted when false.
 
 Spec 091 adds three response fields:
 
@@ -1444,8 +1576,44 @@ component and cannot escape the config dir (defense against path injection).
 Safety semantics:
 
 - Undo **refuses with `409 Conflict`** when the config changed since the
-  connect (it verifies the current file is byte-identical to what that connect
-  wrote) — it never clobbers later edits. Fall back to
+  connect (a browser-login connect records the SHA-256 of the file it wrote in a
+  small sidecar `<config>.undo.<timestamp>`, or `<config>.undo.new.<random>` when
+  it created the file, beside the backup. Two browser-login connects that race
+  to create the same file each keep their own record and the file is untouched
+  if it matches either, never otherwise: connect takes no lock across read,
+  backup and write, so a racing pair is resolved fail-closed, not serialised; the file counts as untouched only if its
+  digest still equals it, and the sidecar is removed when the undo succeeds or
+  the entry is disconnected) — it never clobbers later edits. A record that is
+  malformed, unreadable or bound to another client, entry or backup is also a
+  conflict. A browser-login connect stages its record, marks the config's undo state
+  pending, writes the config, then commits a new generation, publishes the record
+  and retires the older records of that entry. The state lives in
+  `<config>.undo.state` (`current` generation id, `pending` flag); a created-file
+  record authorises an Undo only while the state is readable, not pending and
+  names the generation the record carries (and is strictly well formed), so a
+  record that outlives its retirement, or a crash mid-write, can never authorise
+  a replaced file (Undo answers conflict). Every writer of one config (connect,
+  disconnect and undo; each OpenCode candidate file under its own lock) holds a
+  process-wide mutex keyed by the symlink-resolved path and, on Unix, an
+  exclusive advisory lock on the config's directory (no file is created; a
+  writer waits at most about 10 seconds and then fails with nothing written), so
+  no two writers interleave their state steps. On Windows only the in-process
+  mutex applies. A pending state carries its writer's owner token as defence in
+  depth: a commit or rollback that finds another owner changes nothing (a writer
+  that already wrote the config then leaves the state pending), and a pending
+  state found at the start of a write is a crashed writer's and is taken over.
+  The state is parsed strictly (exact fields and types, a single JSON value). The
+  state and record files are fsynced before their rename and the directory after
+  it. A failure before the write restores the previous state
+  exactly. An API-key connect, a disconnect or an undo moves the state along only
+  if the file already exists; an install that never used browser login gets no
+  new file. A problem after a successful write is reported as `cleanup_error`; a
+  post-write verification error names the backup and the record note. A connect that cannot list the config's directory (a browser-login connect refuses before writing
+  anything; an API-key connect proceeds as before) or an Undo that cannot (it answers conflict)
+  fails closed; a disconnect reports `cleanup_error` and still succeeds. A backup name that
+  already has another entry's or client's record is skipped, like a name that exists.
+  An API-key connect writes no sidecar and, like a backup that has
+  none, is checked by replaying the key-path write, exactly as before. Fall back to
   `DELETE /connect/{client}` for a surgical entry removal.
 - A vanished backup returns `404`; a `backup_name` that is a path (contains a
   directory separator) or does not match `<config>.bak.*` for that client
@@ -1604,7 +1772,7 @@ binding_bypassable_without_auth` (personal edition) and writes nothing.
 `{profiles: ProfileView[], anonymous_profile?}`. A `ProfileView` has the config
 fields as stored (`name`, `title`, `description`, `servers`, `max_tier`,
 `unannotated`, `tools {allow, deny, classify}`, `code_execution`,
-`management_tools`, `switchable_to`), the derived `effective_servers`,
+`management_tools`, `switchable_to`, `tool_response_limit`), the derived `effective_servers`,
 `effective_unannotated`, `effective_code_execution`, `is_legacy`,
 `tool_counts {read, write, destructive, unannotated_hidden}` (visible tools by
 the tier the profile gives them), the deprecated v2 `tool_count`, `calls_24h`,
@@ -1684,6 +1852,52 @@ target, label}`. The chain is the one every discovery and dispatch path walks, s
 profile, anonymous is required`, `400 use client=<id> for a client credential`
 (a `client-` token name), `400 access/explain covers upstream tools (server:tool)
 only`, `404` for an unknown client, token or profile.
+
+### Browser login for MCP clients (personal edition, opt-in)
+
+Off by default (`mcp_oauth_enabled`). With it off and never used none of this
+exists and every payload is unchanged. All routes are administrator-only (an
+agent token or a client credential gets `403`); with the feature off the
+sign-in request routes answer `404` with `code: feature_disabled`. Full
+reference: the Spec 132 contracts.
+
+- `GET /api/v1/oauth/authorizations`, `GET /api/v1/oauth/authorizations/{id}`:
+  pending sign-in requests and the data the consent view needs. One uniform `404`
+  for an unknown, expired, decided or cancelled id. On the generic address the view
+  may carry `suggested_client` (`{id, matched}`, `matched` is `id`, `display_name` or
+  `known_name`): present only when the sanitised reported name (trimmed, any case; a
+  trailing parenthesised suffix is also tried without it) equals exactly one existing
+  client's id, display name or known client name, absent otherwise and never on a
+  per-client address. It is advice for the page, computed on read and never stored: preview
+  without a `client` answers `200 {"complete": false}` (no `access`, no `guard`) and
+  approve without one answers `422 client_required`. `previous_login` is
+  `{grant_id, client_id, approved_at}`: `client_id` is the client that owns that
+  login (the newest live login of this registration overall). `previous_logins` lists
+  the newest live login of this registration under each client, so the page can offer
+  replacement for whichever client is selected on the generic address. Names a client
+  reports are stripped of Unicode format characters (bidi controls, zero-width
+  characters) at registration and in a new client's display name. Preview and approve refuse (`422`, field `replace_grant`) a `replace_grant`
+  that is a live login of this registration owned by another client than the one
+  chosen; the page offers replacement only for the owning client.
+- `POST /api/v1/oauth/authorizations/{id}/preview`: read-only verdict for a
+  proposed client, profile and mode. `POST .../approve` and `POST .../deny` answer
+  `{redirect_url}`; approve refuses with `409 already_decided`, `409 binding_changed`,
+  `409 binding_bypassable_without_auth`, `422 client_required`, `profile_required`, `client_fixed`,
+  `identity_exists`, `reserved_identity` and `404 profile_not_found`.
+- `GET /api/v1/clients` and `GET /api/v1/clients/{client}` gain `credentials[]`
+  (the API key and each browser login: `kind`, `prefix`, `grant_id`, `state`,
+  times, `reported_name`, `redirect_host`, `observed_name`, `name_mismatch`) and
+  `browser_login_disabled` once browser login was used. Both reads are
+  administrator-only (an agent token or client credential gets `403`), so the
+  reported names and redirect hosts never reach a scoped caller. The strings a
+  client reported are untrusted text: render them as text.
+- `DELETE /api/v1/clients/{client}/logins/{grant_id}` revokes one login (also
+  while the feature is off after use); `DELETE /api/v1/clients/{client}/api-key`
+  revokes the API key alone.
+
+The public OAuth endpoints (`/oauth/register`, `/oauth/authorize`,
+`/oauth/token`, `/.well-known/oauth-*`, `/mcp/oauth[/<client>]`) are loopback-only
+and are not part of the `/api/v1` API.
 
 ### Tokens
 
@@ -1839,7 +2053,8 @@ read door uses):
 | `active_profile.changed` | **Yes**, but the slug is rendered per subscriber exactly as `GET /api/v1/profiles/active` answers it: `""` unless the profile is one the caller may select (a pinned token: its own pin; an unpinned scoped token: a profile its `allowed_servers` reaches). |
 | `config.reloaded`, `config.saved`, `secrets.changed` | **No.** They announce mutations of the admin config document, which `GET /api/v1/config` already answers `403` for this caller. |
 | `profiles.changed`, `client.binding_changed`, `credentials.changed` | **No.** They name profiles, clients and bindings a scoped caller may not reach. `profiles.changed {name, change: create|update|delete|anonymous, previous_name?}` is an invalidation, not a log: refetch `GET /api/v1/profiles`. One event per changed profile, published after the new configuration is live, for service writes and hand edits alike. |
-| Everything else (`activity.system.*`, `sensitive_data.detected`, `security.scanner_changed`, …) | **Yes**, unchanged: no server identity to scope. |
+| `sensitive_data.detected` (`{server_name, activity_id, activity_type, detection_count, max_severity, detection_types}`) | **Only** when the server is in scope **and** the scanned row is one the caller may read. A detection on an administrator-only row (`skill_access`, `client_request`, `skill_quarantine_change`) or one whose `activity_type` is missing is dropped, so the event never names a row the activity endpoints hide. |
+| Everything else (`activity.system.*`, `security.scanner_changed`, …) | **Yes**, unchanged: no server identity to scope. |
 
 ## Error Responses
 
@@ -2096,7 +2311,7 @@ The session's activity rows and the upstream events of the servers it called, in
 | `before`, `after` | integer | Rows before and after the position, 0-250, default 20 |
 | `include_bodies` | boolean | Include argument and response bodies (omitted by default) |
 
-The response has `session`, `rows`, `position` and `total_rows`, `failure_index` and `failure_total` (the stored failures the caller can navigate), `lifetime_failures`, `earlier_failures_not_stored`, `has_before` and `has_after`. Each row has `index`, `kind` (`call`, `internal_call`, `policy_decision`, `prompt`, `upstream_event`, `session_start`, `session_end`), `at`, `failed`, `policy_block`, `bodies_removed`, `precedes_session` and the `activity` record. `session_start` and `session_end` are synthetic rows derived from the session; they carry `at` and no `activity`. A row with `precedes_session: true` comes before `session_start`: one per server on which a call in the session failed `network`: the server's latest `connection_lost` or `process_exited` event recorded before the session (and since MCPProxy started), with no `connection_restored` after it before the session started. A page holds at most 500 rows, the positioned row included.
+The response has `session`, `rows`, `position` and `total_rows`, `failure_index` and `failure_total` (the stored failures the caller can navigate), `lifetime_failures`, `earlier_failures_not_stored`, `has_before` and `has_after`. Each row has `index`, `kind` (`call`, `internal_call`, `policy_decision`, `prompt`, `upstream_event`, `session_start`, `session_end`), `at`, `failed`, `policy_block`, `bodies_removed`, `precedes_session`, the `activity` record and, on a call made through `call_tool_read` / `_write` / `_destructive`, `call_tool`: the row stored for that built-in call, folded into the call's row (its `tool_name` is the variant, its duration the time the whole call took; with `include_bodies` its response is what the variant recorded, or a `[withheld: …]` note when the masker finds sensitive data in it; `call_tool_bodies_removed` says retention removed its bodies). A `call_tool_*` row is not a row of its own while its `tool_call` row is stored (`at=row:<its id>` opens at that row); one whose `tool_call` row is gone stays a row. `session_start` and `session_end` are synthetic rows derived from the session; they carry `at` and no `activity`. A row with `precedes_session: true` comes before `session_start`: one per server on which a call in the session failed `network`: the server's latest `connection_lost` or `process_exited` event recorded before the session (and since MCPProxy started), with no `connection_restored` after it before the session started. A page holds at most 500 rows, the positioned row included.
 
 When retention has removed some of a session's failures, positions count only the failures still stored, and `earlier_failures_not_stored` is `true` with the lifetime count in `lifetime_failures`. With no stored failure the default position is the earliest stored row.
 
@@ -2116,6 +2331,7 @@ List activity records with filtering and pagination.
 | `server` | string | Filter by server name |
 | `tool` | string | Filter by tool name |
 | `session_id` | string | Filter by MCP session ID |
+| `request_id` | string | Filter by request ID: matches a row's `request_id` (for a `call_tool_*` dispatch, the attempt id) or its `transport_request_id` (the REST `X-Request-Id`). A non-administrator caller matches `transport_request_id` only on rows its own token wrote; the filter never widens the rows a caller may see |
 | `status` | string | Filter by status: `success`, `error`, `blocked` |
 | `profile` | string | Filter by the profile in effect when the call ran (also matches the legacy `metadata.profile`); `-` selects records with none |
 | `client` | string | Filter by client id (the client's binding); `-` selects records with none |
@@ -2130,7 +2346,9 @@ List activity records with filtering and pagination.
 
 A non-administrator caller sees another token's `profile`, `profile_source`, `client_id` and `token_name` blanked, and its own `profile`, `client` and `token` filters evaluate that same view, so a filter cannot be used to learn what another token did.
 
-The same `profile`, `client` and `token` filters (and the `agent` alias) apply to `GET /api/v1/activity/summary`, `GET /api/v1/activity/usage` and `GET /api/v1/activity/export`; `client_name` is rejected on `/activity/summary` and `/activity/usage` with `400`. Under a scope filter `/activity/usage` is computed from the matching records of the requested window (per-tool figures are window-bounded rather than lifetime, and the global tokens-saved headline is omitted). Export CSV appends `profile,profile_source,client_id,client_name,token_name,block_reason` after `parent_id`.
+The same `profile`, `client` and `token` filters (and the `agent` alias) apply to `GET /api/v1/activity/summary`, `GET /api/v1/activity/usage` and `GET /api/v1/activity/export`; `client_name` is rejected on `/activity/summary` and `/activity/usage` with `400`. Under a scope filter `/activity/usage` is computed from the matching records of the requested window (per-tool figures are window-bounded rather than lifetime, and the global tokens-saved headline is omitted). Export CSV appends `profile,profile_source,client_id,client_name,token_name,block_reason` after `parent_id`, then `duration_us`, then `transport_request_id` (blanked, like the identity columns, on another token's rows for a non-administrator).
+
+**Duration.** `duration_ms` is the run time in whole milliseconds and is left out when it is 0. `duration_us` is the run time in microseconds. It is present only when the call was measured, and it can be 0. So a call that took under a millisecond has `duration_us` and no `duration_ms`. A row with neither was not measured: a call refused before it was sent (a blocking `policy_decision`, an `invalid_params` refusal, a sandbox sub-call the policy gate blocked), a call that failed before any request reached the upstream (cancelled while queued, server disconnected), a row that is not a call, or a fast call stored before `duration_us` existed. `tool_call`, `internal_tool_call`, `prompt_get`, `resource_read` and `skill_access` rows carry it; the same keys are on the SSE `activity.*` events, the work-session timeline rows and the export (an empty CSV cell means not measured).
 
 **Response:**
 ```json

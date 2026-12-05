@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/hash"
@@ -55,8 +57,18 @@ type ReviewQueueRow struct {
 	TierCounts    map[contracts.Tier]int `json:"tier_counts,omitempty"`
 	Pending       int                    `json:"pending,omitempty"`
 	Changed       int                    `json:"changed,omitempty"`
-	Scan          *ReviewScan            `json:"scan,omitempty"`
-	Since         *time.Time             `json:"since,omitempty"`
+	// SkillsPending and SkillsChanged count the server's held skills (Spec
+	// 125): pending or changed, not blocked, listed, on a server whose skills
+	// are read. Administrator-only: the REST layer removes them, and drops a
+	// skill_review row, for every scoped caller.
+	// TitlesPending counts the server's tools whose title (top-level or
+	// annotations.title) waits for review (Spec 137 FR-013). A title never
+	// holds its tool; the item is the title text alone.
+	TitlesPending int         `json:"titles_pending,omitempty"`
+	SkillsPending int         `json:"skills_pending,omitempty"`
+	SkillsChanged int         `json:"skills_changed,omitempty"`
+	Scan          *ReviewScan `json:"scan,omitempty"`
+	Since         *time.Time  `json:"since,omitempty"`
 }
 
 // Review scan coverage values (ReviewScan.Coverage). They say whether the
@@ -160,6 +172,52 @@ type ReviewTool struct {
 	// review. The /tools/{tool}/diff payload's current_hash is a different
 	// value (the storage hash).
 	CurrentHash string `json:"current_hash,omitempty"`
+
+	// Spec 137 PR-2: titles. Title / Annotations.Title are the emitted values
+	// (what agents see). TitlePending is true when either title waits for
+	// review. The remaining fields carry title text that may be unreviewed
+	// and are administrator-only: ForScopedCaller clears them.
+	Title        string `json:"title,omitempty"`
+	TitlePending bool   `json:"title_pending"`
+	// ConfigDenied: the tool is denied by enabled_tools / disabled_tools, so
+	// its title cannot be approved (a client leaves it out of approve_titles).
+	ConfigDenied bool `json:"config_denied,omitempty"`
+	// TitleApprovable: the pending titles can be named in approve_titles now
+	// (pending, not blocked, not config-denied, listed by the latest capture
+	// of this process). Clients name only such tools.
+	TitleApprovable          bool                       `json:"title_approvable,omitempty"`
+	ApprovedTitle            string                     `json:"approved_title,omitempty"`
+	PendingTitle             string                     `json:"pending_title,omitempty"`
+	TitleInvalid             *storage.TitleInvalid      `json:"title_invalid,omitempty"`
+	TitleEvidence            *storage.TitleHoldEvidence `json:"title_evidence,omitempty"`
+	ApprovedAnnotationsTitle string                     `json:"approved_annotations_title,omitempty"`
+	PendingAnnotationsTitle  string                     `json:"pending_annotations_title,omitempty"`
+	AnnotationsTitleInvalid  *storage.TitleInvalid      `json:"annotations_title_invalid,omitempty"`
+	AnnotationsTitleEvidence *storage.TitleHoldEvidence `json:"annotations_title_evidence,omitempty"`
+}
+
+// ForScopedCaller returns the agent-safe projection of a review (Spec 137
+// FR-013a, FR-013c): emitted titles and the title_pending flag only, no
+// pending or invalid title text, no title_approvable and no fingerprint (an unsalted digest over
+// the hidden title would let a caller confirm a guessed one).
+func (sr *ServerReview) ForScopedCaller() *ServerReview {
+	if sr == nil {
+		return nil
+	}
+	out := *sr
+	out.Tools = make([]ReviewTool, len(sr.Tools))
+	for i, t := range sr.Tools {
+		// The emitted top-level title is administrator-only until the
+		// re-emission release; the emitted annotations.title stays.
+		t.Title, t.ApprovedTitle, t.PendingTitle, t.TitleInvalid, t.TitleEvidence = "", "", "", nil, nil
+		t.ApprovedAnnotationsTitle, t.PendingAnnotationsTitle, t.AnnotationsTitleInvalid, t.AnnotationsTitleEvidence = "", "", nil, nil
+		// Whether this process has observed the title is administrator
+		// state, not something the scoped caller's listing shows.
+		t.TitleApprovable = false
+		t.CurrentHash = ""
+		out.Tools[i] = t
+	}
+	return &out
 }
 
 type ReviewToolPrevious struct {
@@ -176,9 +234,20 @@ type ReviewToolDiff struct {
 	Annotations  string `json:"annotations"`
 }
 
-// GetReviewQueue composes one row for each quarantined server and each
-// trusted server with pending or changed tool definitions.
+// GetReviewQueue composes one row for each quarantined server, each trusted
+// server with pending or changed tool definitions, and (Spec 125) each server
+// with held skills. A server with held tools keeps its kind and also carries
+// its skill counts; a server whose only owed review is held skills gets a
+// skill_review row.
 func (r *Runtime) GetReviewQueue(ctx context.Context) (*ReviewQueue, error) {
+	return r.GetReviewQueueWithSkills(ctx, true)
+}
+
+// GetReviewQueueWithSkills composes the queue with or without held skills.
+// Without them (a caller that may not see held skills, FR-019a) no skill
+// approval is read at all, so the cost of a scoped caller's request does not
+// depend on how many skills are held.
+func (r *Runtime) GetReviewQueueWithSkills(ctx context.Context, includeSkills bool) (*ReviewQueue, error) {
 	cfg, err := r.GetConfig()
 	if err != nil {
 		return nil, err
@@ -209,18 +278,48 @@ func (r *Runtime) GetReviewQueue(ctx context.Context) (*ReviewQueue, error) {
 			case storage.ToolApprovalStatusChanged:
 				row.Changed++
 			}
+			// Only titles that can be approved now are review items
+			// (a retained record of an unlisted tool is not one).
+			if r.TitleApprovable(record) {
+				row.TitlesPending++
+			}
 			if since := reviewOwedSince(record); !since.IsZero() && (row.Since == nil || since.Before(*row.Since)) {
 				row.Since = &since
 			}
 		}
-		if !server.Quarantined && row.Pending+row.Changed == 0 {
+		var skillsPending, skillsChanged int
+		var skillsSince time.Time
+		if includeSkills {
+			skillsPending, skillsChanged, skillsSince, err = r.heldSkills(cfg, server)
+		}
+		if err != nil {
+			// A failed skills read must not fail the whole queue: that would
+			// be a 500 for every caller, which a scoped caller could observe
+			// (FR-019a). Count no skills for this server, as the attention
+			// subscriber does; the next read tries again.
+			if r.logger != nil {
+				r.logger.Warn("Review queue: cannot read skill records; counting none",
+					zap.String("server", server.Name), zap.Error(err))
+			}
+			skillsPending, skillsChanged, skillsSince = 0, 0, time.Time{}
+		}
+		row.SkillsPending, row.SkillsChanged = skillsPending, skillsChanged
+		heldTools := row.Pending+row.Changed+row.TitlesPending > 0
+		if !server.Quarantined && !heldTools && skillsPending+skillsChanged == 0 {
 			continue
 		}
-		if server.Quarantined {
+		switch {
+		case server.Quarantined:
 			row.Kind = "server_review"
-		} else {
+		case heldTools:
 			row.Kind = "tool_review"
 			row.TierCounts = nil
+		default:
+			row.Kind = ReviewKindSkillReview
+			row.TierCounts = nil
+			if !skillsSince.IsZero() {
+				row.Since = &skillsSince
+			}
 		}
 		if server.Quarantined {
 			row.Scan, _, _ = r.reviewScanFor(ctx, server.Name, true, records)
@@ -345,14 +444,39 @@ func (r *Runtime) GetServerReview(ctx context.Context, serverName string) (*Serv
 		}
 		tool.DefaultAllowed = reviewDefaultAllowed(tool)
 		tool.CurrentHash = reviewFingerprint(record)
+		// Spec 137: titles come from the record's title fields only. A
+		// title an older binary left in an annotations snapshot is never
+		// shown; the emitted annotations.title takes its place.
+		// The row, its fingerprint and its titles come from one record
+		// snapshot; the emitted titles are given only while that snapshot
+		// is still the stored record under the title gate.
+		titles := r.titleReviewForSnapshot(record, reviewServer.Incarnation)
+		tool.Title = titles.Title
+		if tool.Annotations != nil {
+			// The diff below compares title-free snapshots; the emitted
+			// annotations.title is set after it.
+			tool.Annotations.Title = ""
+		}
+		tool.TitlePending = titles.Pending()
+		tool.ConfigDenied = r.IsToolConfigDenied(serverName, record.ToolName)
+		tool.TitleApprovable = r.TitleApprovable(record)
+		tool.ApprovedTitle, tool.PendingTitle, tool.TitleInvalid, tool.TitleEvidence = titles.ApprovedTitle, titles.PendingTitle, titles.TitleInvalid, titles.TitleEvidence
+		tool.ApprovedAnnotationsTitle, tool.PendingAnnotationsTitle, tool.AnnotationsTitleInvalid, tool.AnnotationsTitleEvidence = titles.ApprovedAnnotationsTitle, titles.PendingAnnotationsTitle, titles.AnnotationsTitleInvalid, titles.AnnotationsEvidence
 		if record.PreviousDescription != "" || record.PreviousSchema != "" || record.PreviousOutputSchema != "" || record.PreviousAnnotations != nil {
+			prevAnn := cloneToolAnnotations(record.PreviousAnnotations)
+			if prevAnn != nil {
+				prevAnn.Title = ""
+			}
 			tool.Previous = &ReviewToolPrevious{
 				Description: record.PreviousDescription, InputSchema: rawSchema(record.PreviousSchema),
-				OutputSchema: rawSchema(record.PreviousOutputSchema), Annotations: cloneToolAnnotations(record.PreviousAnnotations),
+				OutputSchema: rawSchema(record.PreviousOutputSchema), Annotations: prevAnn,
 			}
 		}
 		if tool.Previous != nil {
 			tool.Diff = buildReviewDiff(*tool.Previous, tool)
+		}
+		if tool.Annotations != nil {
+			tool.Annotations.Title = titles.AnnotationsTitle
 		}
 		result.Tools = append(result.Tools, tool)
 	}

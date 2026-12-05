@@ -18,14 +18,22 @@ struct ReviewQueueView: View {
                     .id(server)
             } else {
                 List(queue.servers) { row in
-                    Button { selected = row.server } label: {
+                    Button {
+                        // Spec 125: a skill-only row is reviewed on the Web
+                        // UI's Skills tab; the app has none.
+                        if let path = ReviewQueuePresentation.webUIPath(row) {
+                            NotificationCenter.default.post(name: .openWebUIPath, object: path)
+                        } else {
+                            selected = row.server
+                        }
+                    } label: {
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(row.server)
-                                Text(row.kind == "server_review" ? "Server awaiting review" : "\(row.pending ?? 0) new · \(row.changed ?? 0) changed")
+                                Text(ReviewQueuePresentation.subtitle(row))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
-                            Spacer(); Image(systemName: "chevron.right")
+                            Spacer(); Image(systemName: ReviewQueuePresentation.webUIPath(row) == nil ? "chevron.right" : "arrow.up.forward.square")
                         }
                     }.buttonStyle(.plain)
                 }.overlay {
@@ -95,7 +103,7 @@ enum ReviewPresentation {
         let name = review.server.name
         let reviewSubtitle = "Review tool definitions before changing what agents can call."
         if review.server.quarantined { return Headline(state: .review, title: "Review \(name)", subtitle: reviewSubtitle) }
-        let pending = review.tools.filter { $0.approvalStatus == "pending" || $0.approvalStatus == "changed" }.count
+        let pending = review.tools.filter(needsReview).count
         if pending > 0 {
             return Headline(state: .review, title: "Review \(name)", subtitle: "\(pending) \(pending == 1 ? "tool needs" : "tools need") review. Agents cannot call \(pending == 1 ? "it" : "them") until approved.")
         }
@@ -273,6 +281,49 @@ enum ReviewPresentation {
         if tool.approvalStatus == "approved" { return tool.disabled ? .blocked : .approved }
         return .approveReject
     }
+
+    // MARK: Needs-review filter
+    // On a trusted server with 100+ tools, one changed definition was buried in
+    // server order. The list opens on the tools that need a decision; "All
+    // tools" shows everything with those first, the order of the Web screen's
+    // "Needs review first" (frontend/src/utils/reviewPresentation.ts).
+
+    enum ToolScope: Hashable { case needsReview, all }
+
+    /// A tool waiting for a decision: pending or changed. The headline counts
+    /// the same tools, and so does the Web screen's `needsReview`. A status the
+    /// app does not know is not counted; it still lists under "All tools".
+    static func needsReview(_ tool: ReviewTool) -> Bool { tool.approvalStatus == "pending" || tool.approvalStatus == "changed" }
+
+    /// Changed tools, then pending ones, then the rest; server order inside each group.
+    static func needsReviewFirst(_ tools: [ReviewTool]) -> [ReviewTool] {
+        func rank(_ tool: ReviewTool) -> Int { tool.approvalStatus == "changed" ? 0 : (tool.approvalStatus == "pending" ? 1 : 2) }
+        return tools.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    }
+
+    /// The scope on screen, nil when there is nothing to choose: on a
+    /// quarantined server every row is part of the decision (a hidden unchecked
+    /// row would be blocked unseen), and with nothing to review the list is the
+    /// plain server order. Otherwise the operator's choice, needs review by default.
+    static func effectiveScope(_ tools: [ReviewTool], quarantined: Bool, chosen: ToolScope?) -> ToolScope? {
+        guard !quarantined, tools.contains(where: needsReview) else { return nil }
+        return chosen ?? .needsReview
+    }
+
+    static func visibleTools(_ tools: [ReviewTool], scope: ToolScope?) -> [ReviewTool] {
+        switch scope {
+        case nil: return tools
+        case .needsReview: return tools.filter(needsReview)
+        case .all: return needsReviewFirst(tools)
+        }
+    }
+
+    static func scopeLabel(_ scope: ToolScope, tools: [ReviewTool]) -> String {
+        switch scope {
+        case .needsReview: return "Needs review (\(tools.filter(needsReview).count))"
+        case .all: return "All tools (\(tools.count))"
+        }
+    }
 }
 
 struct ReviewSheet: View {
@@ -298,6 +349,8 @@ struct ReviewSheet: View {
     @State private var showForceApprovalConfirmation = false
     @State private var rescanning = false
     @State private var showRequarantineConfirmation = false
+    /// The operator's pick in the needs-review filter; nil = the default.
+    @State private var chosenScope: ReviewPresentation.ToolScope?
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -331,7 +384,15 @@ struct ReviewSheet: View {
                 HStack { Text(scanning ? "Scan started. Refreshing when it finishes…" : "Tool definitions have not been captured yet."); Button("Fetch tool definitions") { Task { await fetchDefinitions() } }.disabled(scanning) }.padding(.horizontal)
             }
             if let tools = review?.tools {
-                List(tools) { tool in
+                let scope = ReviewPresentation.effectiveScope(tools, quarantined: review?.server.quarantined ?? false, chosen: chosenScope)
+                if let scope {
+                    Picker("Show", selection: Binding(get: { scope }, set: { chosenScope = $0 })) {
+                        Text(ReviewPresentation.scopeLabel(.needsReview, tools: tools)).tag(ReviewPresentation.ToolScope.needsReview)
+                        Text(ReviewPresentation.scopeLabel(.all, tools: tools)).tag(ReviewPresentation.ToolScope.all)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().padding(.horizontal)
+                }
+                List(ReviewPresentation.visibleTools(tools, scope: scope)) { tool in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack { Text(tool.name).font(.headline); Spacer(); Text(tool.scanVerdict).font(.caption).foregroundStyle(.secondary); Text(tool.tier).font(.caption).padding(4).background(.quaternary).clipShape(Capsule()) }
                     Text(verbatim: tool.description)
@@ -397,7 +458,8 @@ struct ReviewSheet: View {
             }
         }
         .task(id: serverName) { await load() }
-        .onReceive(NotificationCenter.default.publisher(for: .reviewChanged)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .reviewChanged)) { note in
+            if let change = note.object as? ReviewChange, !change.affectsTools(on: serverName) { return }
             scanning = false
             rescanning = false
             Task { await load() }

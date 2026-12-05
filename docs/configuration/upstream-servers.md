@@ -29,6 +29,17 @@ Local servers that communicate via standard input/output:
 }
 ```
 
+To change `command` or `args` of a server you already added, use the Web UI
+(**Servers → (server) → Configuration → Process → Edit**, one argument per
+line) or the CLI:
+
+```bash
+mcpproxy upstream patch filesystem -- npx -y @modelcontextprotocol/server-filesystem /home/user/other
+```
+
+Arguments are replaced as a whole list, and the server restarts with the new
+command line. See [Management Commands](../cli/management-commands.md#change-command--args).
+
 ### HTTP Servers
 
 Remote servers accessible via HTTP/HTTPS:
@@ -255,16 +266,16 @@ literal, so converted headers are visually distinct.
 
 ```bash
 # Upsert one or more headers
-mcpproxy upstream patch synapbus --header "X-Trace: on"
+mcpproxy upstream patch my-server --header "X-Trace: on"
 
 # Rotate Authorization in place
-mcpproxy upstream patch synapbus --header "Authorization: Bearer new-token"
+mcpproxy upstream patch my-server --header "Authorization: Bearer new-token"
 
 # Delete one
-mcpproxy upstream patch synapbus --header-remove "X-Stale"
+mcpproxy upstream patch my-server --header-remove "X-Stale"
 
 # Mix set + delete in a single round-trip
-mcpproxy upstream patch synapbus --header "X-New: v" --header-remove "X-Old"
+mcpproxy upstream patch my-server --header "X-New: v" --header-remove "X-Old"
 
 # Env vars (stdio servers)
 mcpproxy upstream patch obsidian-pilot --env "LOG_LEVEL=debug"
@@ -282,7 +293,7 @@ for the full flag reference.
 ```bash
 curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   -d '{"headers":{"X-New":"value","X-Stale":null}}' \
-  http://127.0.0.1:8080/api/v1/servers/synapbus
+  http://127.0.0.1:8080/api/v1/servers/my-server
 ```
 
 - non-null string value → upsert
@@ -302,21 +313,119 @@ full reference, including the
 [`/config-to-secret`](../api/rest-api.md#post-apiv1serversnameconfig-to-secret)
 endpoint that backs the "Convert to secret" affordance.
 
-### Secret references
+### Secret references {#secret-references}
 
-`headers` and `env` values support three reference shapes that get resolved
-at request time rather than stored in plaintext:
+`headers`, `env`, `args`, `url`, `command`, `oauth`, and nested isolation fields
+support secret references that are resolved when mcpproxy prepares that server’s
+connection, not stored in plaintext on the wire after substitution:
 
 | Reference | Source | Lifetime |
 |---|---|---|
 | `${keyring:NAME}` | OS keyring entry called `NAME` | Persists across restarts; managed via the Secrets page or `mcpproxy secrets` CLI |
 | `${env:VAR}` | The `VAR` environment variable on the mcpproxy process | Tied to the shell/launcher that started mcpproxy |
-| `${file:/absolute/path}` | The contents of a file (Docker/Kubernetes secret, systemd credential), one trailing newline removed | Read each time the server's connection is set up, so a rotated secret is picked up when the server is next restarted |
+| `${file:/absolute/path}` | File contents (Compose/Kubernetes secret, systemd credential), one trailing newline removed | Read each time the server connection is built so a rotated file is picked up on the next connect or restart |
 
-When mcpproxy connects to an upstream it substitutes the reference with
-the actual secret. The reference itself never reaches the upstream MCP
-server. See [Keyring Integration](../features/keyring-integration.md)
-for the full secret-storage story.
+#### `secret_file_dirs` and `${file:}`
+
+Every `${file:}` path must be absolute. For upstream servers, the file must lie
+under one of the directories listed in [`secret_file_dirs`](/configuration/config-file#secret-file-directories-secret_file_dirs)
+(or under platform defaults when the key is omitted). Set `secret_file_dirs` to
+`[]` to disallow all file references; `["*"]` is compatibility mode (startup
+warning) but upstream reads still enforce the deny rules below.
+
+`CREDENTIALS_DIRECTORY`, when set, is treated like an extra allow-list root on
+load — useful for systemd user services that inject credentials beside the
+process.
+
+The proxy’s own `api_key` and `data_dir` use the same `secret_file_dirs` policy
+when they carry `${file:}` references. `MCPPROXY_API_KEY_FILE` is separate: it is
+not limited by `secret_file_dirs` (see the config-file section above).
+
+**Upgrading from a release without `secret_file_dirs`:** before #1721 any
+absolute `${file:}` path resolved. After the upgrade, a reference outside the
+effective allow-list stops resolving, and that server fails to connect with
+`secret file is missing, unreadable or outside secret_file_dirs`. With the key
+omitted, macOS and Windows allow only `<data-dir>/secrets`, so a reference such
+as `${file:/Users/me/.config/tokens/github}` is affected. At startup mcpproxy
+logs one warning naming every such server
+(`upstream ${file:} references are outside secret_file_dirs and will not resolve`).
+To migrate, either add the file's directory to `secret_file_dirs` in the config
+file (for example `"secret_file_dirs": ["/Users/me/.config/tokens"]`; the
+platform defaults are then replaced by your list, so add `<data-dir>/secrets`
+too if you use it), or move the file under `<data-dir>/secrets`. A secret file
+with more than one hard link is refused (see below), so copy a hardlinked secret
+rather than linking it.
+
+#### Reserved proxy namespace
+
+Upstream expansion refuses the whole `MCPPROXY_` environment namespace (including
+`MCPPROXY_CRED_KEY`), using Windows case rules for the prefix. Proxy-owned
+readers (`api_key`, `data_dir`, server-edition OAuth client fields) use a
+proxy-scoped resolver and may still read those variables.
+
+#### Files an upstream must never read
+
+Even when a path is under an allowed root or `secret_file_dirs` is `["*"]`, an
+upstream-scoped read refuses:
+
+- The active config file and the active admin API key source file(s)
+- Regular files directly under `<data-dir>` (except under `<data-dir>/secrets`)
+- Proxy state files under `<data-dir>` (except `<data-dir>/secrets`). Files directly in `<data-dir>`, `certs`, `index.bleve` and `tpa-lkg` are always compared with the opened file. Deeper regular files are compared too, within a fixed budget (8 levels, 4096 directory entries per read, shallow first, symlinks not followed), so the cost of that deeper pass does not grow with the data directory (the first pass reads each of those four directories once, as before). A file beyond the budget is still refused by path (anything under `<data-dir>` other than `secrets/`) and by the link-count rule; only a path swapped to it after those checks goes unmatched
+- Any file with more than one hard link
+- An earlier version of the config file that this process replaced on save, when a hardlink to it was made before the save
+
+Checks use the opened file’s identity (device and inode), so hardlinks, aliases,
+and a config file replaced by rename are refused — not only a literal path match.
+Secret files have no reason to be hard-linked: the link-count rule refuses a
+hardlink to any live proxy file, wherever it is under `<data-dir>`.
+
+Hardlink protection is best-effort against a local user who can already create
+links in an allowed directory. The list of replaced config versions lives in
+memory, holds the last 4096 saves, and is filled only by saves this process
+makes: a restart, a save by a separate process (a `mcpproxy` CLI command
+editing the config while the daemon runs) or 4096 later saves forget an older
+version, and a link to it then reads as an ordinary file with one link. The
+same is true of a hardlink to a log file that has since been rotated or
+deleted: once the original name is gone, the link is the file's only link.
+Keep allowed directories writable only by the account that runs mcpproxy.
+
+`["*"]` resolves the path and then opens it by path, so there is no allowed root to
+hold the open inside: a concurrent filesystem writer can still point the path
+somewhere else between the check and the open. The refusals above are decided on the
+opened file itself (its identity and link count), so a swap onto the config, the admin
+key source, a file in the first-pass directories or a hard-linked file is refused. A
+single-link proxy state file beyond the scan budget described above is the one case a
+swap can still reach; the allow-list mode additionally opens through the allowed root.
+
+`mcpproxy doctor` and `GET /api/v1/diagnostics` list the upstream servers whose
+`${file:}` references are outside `secret_file_dirs` as a runtime warning (server
+names only; a scoped token sees only its own servers). A `secret_file_dirs` entry
+that does not exist, or exists but is not a directory or cannot be resolved, is
+named in a startup warning. A save that cannot record the identity of the config
+file it replaces prints that warning on standard error when no core is running.
+
+#### Policy denials vs load failures
+
+A policy denial on one upstream server does **not** stop the daemon. That server
+fails to connect or spawn; status, per-server logs, and `mcpproxy doctor` show a
+fixed public message (no path or secret echoed), for example:
+
+- `secret file is missing, unreadable or outside secret_file_dirs`
+- `secret reference refused: this environment variable is reserved`
+
+Non-policy resolution failures may still use an internal placeholder until the
+reference is fixed. Failures in proxy-key or `data_dir` policy during **load**
+still abort startup.
+
+Management surfaces (`mcpproxy tools`, `mcpproxy call`, the CLI upstream client,
+and the daemon) all build the upstream resolver from the loaded config, so CLI
+and runtime enforce one policy. Changing `secret_file_dirs` in the config file
+hot-reloads the resolver; management APIs cannot widen the list.
+
+When mcpproxy connects successfully it substitutes references with the actual
+secret; the reference itself never reaches the upstream MCP server. See
+[Keyring Integration](../features/keyring-integration.md) for the full
+secret-storage story.
 
 ## Client Header Forwarding {#client-header-forwarding}
 
@@ -414,8 +523,9 @@ To turn the watcher off, set `MCPPROXY_NETWORK_RECOVERY=off` in the environment 
 
 When MCPProxy stops, it performs graceful shutdown of all subprocesses:
 
-1. **Graceful Close** (10s): Close MCP connection, wait for process to exit
-2. **Force Kill** (9s): If still running, SIGTERM → poll → SIGKILL
+1. Close the server's stdin and wait 2 seconds for it to exit
+2. Ask it to exit (SIGTERM, `CTRL_BREAK` on Windows, `docker stop` for containers)
+3. Kill it if it is still running
 
 **Process groups**: Child processes (spawned by npm/npx/uvx) are placed in a process group, ensuring all related processes are terminated together.
 

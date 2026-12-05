@@ -12,6 +12,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwrap"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/winjob"
 )
 
@@ -46,6 +47,7 @@ var (
 func createProcessGroupCommandFunc(client *Client, workingDir string, logger *zap.Logger) func(ctx context.Context, command string, env []string, args []string) (*exec.Cmd, error) {
 	return func(ctx context.Context, command string, env []string, args []string) (*exec.Cmd, error) {
 		cmd := exec.CommandContext(ctx, command, args...)
+		shellwrap.UseVerbatimCmdLine(cmd)
 		cmd.Env = env
 		// Start suspended: the child runs no code until it is in its Job
 		// Object (assignProcessTree resumes it), so it cannot fork a
@@ -301,6 +303,15 @@ func registerWindowsJob(pid int, cmd *exec.Cmd, job *winjob.Job, logger *zap.Log
 		_ = prev.job.Close()
 	}
 }
+
+// requestProcessTreeExit is the SIGTERM step of the MCP stdio shutdown, which
+// mcp-go cannot do on Windows. Without a shared console it has no effect and
+// the tree is killed a moment later, as before.
+func requestProcessTreeExit(pgid int) { _ = winjob.RequestExit(pgid) }
+
+// holdProcessID keeps pid from going to another process until release, so
+// that requestProcessTreeExit cannot reach one after the close reaps the child.
+func holdProcessID(pid int) (release func(), held bool) { return winjob.HoldPID(pid) }
 
 // killProcessTreeNow is the retirement kill (Spec 116 PR4, FR-023a): it
 // terminates the process's Job Object (the whole tree) at once, or the

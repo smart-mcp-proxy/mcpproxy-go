@@ -16,7 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
 	"github.com/spf13/viper"
 )
 
@@ -51,6 +50,7 @@ func LoadFromFile(configPath string) (*Config, error) {
 			return nil, fmt.Errorf("failed to load config file %s: %w", configPath, err)
 		}
 	}
+	cfg.loadConfigPath = configPath
 
 	// Set data directory if not specified
 	if cfg.DataDir == "" {
@@ -62,7 +62,8 @@ func LoadFromFile(configPath string) (*Config, error) {
 	}
 
 	// Expand secret/env refs in DataDir before creating it
-	expandDataDir(cfg)
+	expandDataDir(cfg, configPath)
+	emitSecretFileDirsWarnings(cfg)
 	// server_edition.oauth.client_id/client_secret are deliberately NOT
 	// expanded here (cross-review round 6, chunk 3 P2, superseding round 1's
 	// in-place expansion): this cfg is what becomes r.cfg/r.desiredCfg and is
@@ -202,6 +203,7 @@ func LoadWithPath() (*Config, string, error) {
 			fmt.Fprintf(os.Stderr, "INFO: Created default configuration file at %s\n", defaultConfigPath)
 		}
 	}
+	cfg.loadConfigPath = configPath
 
 	// Only use viper.Unmarshal if no config file was auto-loaded
 	// When config file is auto-loaded, CLI flags are handled in main.go
@@ -222,7 +224,8 @@ func LoadWithPath() (*Config, string, error) {
 	}
 
 	// Expand secret/env refs in DataDir before creating it
-	expandDataDir(cfg)
+	expandDataDir(cfg, configPath)
+	emitSecretFileDirsWarnings(cfg)
 	// server_edition.oauth.client_id/client_secret are deliberately NOT
 	// expanded here — see the matching comment in LoadFromFile (cross-review
 	// round 6, chunk 3 P2).
@@ -519,6 +522,10 @@ func atomicWriteFileMode(path string, data []byte, perm os.FileMode, exactMode b
 	}
 	tmpFile = nil // Prevent deferred cleanup
 
+	// The inode being replaced stays readable through any hardlink made to it
+	// earlier; upstream ${file:} reads refuse it from now on (#1721).
+	noteSupersededConfig(path)
+
 	// Atomic rename (POSIX guarantees atomicity, Windows is best-effort)
 	if err := os.Rename(tmpPath, path); err != nil {
 		os.Remove(tmpPath) // Clean up on rename failure
@@ -555,7 +562,10 @@ func SaveConfigWithEdits(cfg, mergeBase *Config, path string) error {
 	}
 	saveConfigMu.Lock()
 	defer saveConfigMu.Unlock()
-	persisted := PersistableConfigWithEdits(cfg, mergeBase, path)
+	persisted, err := persistableConfigWithEdits(cfg, mergeBase, path)
+	if err != nil {
+		return err
+	}
 	if saveConfigTestHook != nil {
 		saveConfigTestHook()
 	}
@@ -844,11 +854,12 @@ func SetRegistriesInitCallback(callback func(*Config)) {
 
 // expandDataDir expands secret/env refs in cfg.DataDir in place.
 // Failures are logged to stderr and the original value is kept.
-func expandDataDir(cfg *Config) {
+func expandDataDir(cfg *Config, configPath string) {
 	if cfg.DataDir == "" {
 		return
 	}
-	resolver := secret.NewResolver()
+	_ = configPath
+	resolver := BuildSecretResolverForDataDirExpand(cfg)
 	resolved, err := resolver.ExpandSecretRefs(context.Background(), cfg.DataDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "WARN: Failed to resolve secret ref in data_dir, using original value: reference=%s err=%v\n", cfg.DataDir, err)
@@ -936,6 +947,20 @@ func applyTLSEnvOverrides(cfg *Config) {
 		fwd = &off
 	}
 	envOverride(b, cfg, FieldForwardClientHeaders, fwd != nil, fwd)
+
+	// Spec 132: MCPPROXY_MCP_OAUTH_ENABLED switches browser login on or off for
+	// this process. Only the documented vocabulary overrides; a typo leaves the
+	// file value.
+	var mcpOAuth *bool
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(EnvMCPOAuthEnabled))) {
+	case trueValue, "1":
+		on := true
+		mcpOAuth = &on
+	case falseValue, "0":
+		off := false
+		mcpOAuth = &off
+	}
+	envOverride(b, cfg, FieldMCPOAuthEnabled, mcpOAuth != nil, derefBool(mcpOAuth))
 
 	// Override trusted hosts for reverse-proxy deployments (GH #898).
 	// Comma-separated list of Host header values accepted on loopback listeners.
@@ -1108,4 +1133,22 @@ func envNonNegativeDuration(name, want string) (bool, *Duration) {
 	}
 	dur := Duration(d)
 	return true, &dur
+}
+
+func derefBool(p *bool) bool { return p != nil && *p }
+
+// emitSecretFileDirsWarnings emits the secret_file_dirs load warnings: roots
+// that do not exist yet, roots that cannot serve as a directory, and the
+// wildcard notice. Both loaders (LoadFromFile and LoadWithPath) call it, so a
+// daemon started without --config warns too.
+func emitSecretFileDirsWarnings(cfg *Config) {
+	for _, root := range WarnMissingSecretFileDirRoots(cfg) {
+		emitLoadWarning("secret_file_dirs root does not exist yet", "secret_file_dirs", root)
+	}
+	for _, root := range UnusableSecretFileDirRoots(cfg) {
+		emitLoadWarning(MsgSecretFileDirsRootUnusable, "secret_file_dirs", root)
+	}
+	if cfg.SecretFileDirs != nil && SecretFileDirsWildcard([]string(*cfg.SecretFileDirs)) {
+		emitLoadWarning("secret_file_dirs is wildcard compatibility mode", "secret_file_dirs", "*")
+	}
 }

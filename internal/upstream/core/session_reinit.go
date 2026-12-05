@@ -7,6 +7,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.uber.org/zap"
@@ -152,10 +153,60 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("session re-initialize: waiting for in-flight requests: %w", err)
 	}
+	// A reconnect may have replaced the connection while this waited for the
+	// gate: the retired client is not re-initialized, and nothing it would
+	// answer may be published over the replacement's handshake.
+	if !c.isCurrentClient(cl) {
+		release()
+		return fmt.Errorf("session re-initialize: %w", ErrSessionChanged)
+	}
+	// A recovery started for a resource request (Spec 139) re-runs that
+	// request's admission once the gate is held, before initialize is sent.
+	if err := RunResourceSendCheck(ctx); err != nil {
+		release()
+		return fmt.Errorf("session re-initialize: %w", err)
+	}
 	// Initialize mutates the client's session even when it fails, so the
-	// generation moves either way.
-	c.sessionGen.Add(1)
+	// generation moves either way. It moves only while cl is still the
+	// current connection, checked together with the advance: a reconnect
+	// that installed a replacement meanwhile has stamped its notification
+	// stream with the generation as it found it (Spec 139 FR-025), and a late
+	// advance from the retired connection would make every one of its
+	// notifications look stale.
+	if !c.advanceSessionGenIfCurrent(cl) {
+		release()
+		return fmt.Errorf("session re-initialize: %w", ErrSessionChanged)
+	}
 	res, err := cl.Initialize(ctx, req)
+	// The new session's capabilities are published before the gate is
+	// released, so a request queued behind the re-initialize (a resource read
+	// checks them right before it sends, Spec 139 FR-017) never sees the old
+	// session's capabilities while it sends on the new one. A failed or
+	// refused initialize leaves the session's capabilities unknown: resource
+	// requests are refused until a later initialize succeeds.
+	// Both are published only while cl is still the current connection, and
+	// together under c.mu: a late answer on a retired connection (success or
+	// failure) never overwrites the handshake of the one that replaced it.
+	if err == nil {
+		c.mu.RLock()
+		hook := c.onSkillsAnnounced
+		c.mu.RUnlock()
+		// A session whose skill history could not be recorded is treated as
+		// a failed re-initialize: its capabilities stay unknown.
+		err = c.latchSkillsAnnounced(res, hook)
+	}
+	c.mu.Lock()
+	current := c.client == cl
+	onReinit := c.onSessionReinitialized
+	if current {
+		if err == nil && !mcp.IsModernProtocol(res.ProtocolVersion) {
+			c.serverInfo = res
+			c.capsUnknown.Store(false)
+		} else {
+			c.capsUnknown.Store(true)
+		}
+	}
+	c.mu.Unlock()
 	release()
 	if err != nil {
 		// GH #1910: the old session's GET stream is useless; a later
@@ -169,14 +220,34 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 		return fmt.Errorf("upstream answered MCP protocol version %s on session re-initialize (spec 058 FR-027)", res.ProtocolVersion)
 	}
 
-	c.mu.Lock()
-	c.serverInfo = res
-	c.mu.Unlock()
 	// GH #1910: move the GET stream to the new session (or drop it if the
 	// upstream no longer advertises tools.listChanged). The previous listener
 	// is waited for first, so this never ends with two, and nothing starts
 	// once a concurrent Disconnect has released the connection.
 	c.restartListChangedStream(cl, res)
 	c.logger.Debug("MCP session re-initialized", zap.String("server", c.config.Name))
+	if current && onReinit != nil {
+		onReinit(c.config.Name)
+	}
 	return nil
+}
+
+// advanceSessionGenIfCurrent advances the session generation when cl is the
+// current connection, under c.mu so a reconnect cannot install a replacement
+// between the check and the advance.
+func (c *Client) advanceSessionGenIfCurrent(cl *client.Client) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cl == nil || c.client != cl {
+		return false
+	}
+	c.sessionGen.Add(1)
+	return true
+}
+
+// isCurrentClient reports whether cl is still the connection's mcp-go client.
+func (c *Client) isCurrentClient(cl *client.Client) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.client == cl
 }

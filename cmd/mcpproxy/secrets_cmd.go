@@ -14,6 +14,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
+	"golang.org/x/term"
 )
 
 // GetSecretsCommand returns the secrets management command
@@ -67,7 +68,7 @@ func getSecretsSetCommand() *cobra.Command {
 			// The arguments parsed; from here a failure is about the keyring,
 			// and the usage text would only bury the explanation.
 			cmd.SilenceUsage = true
-			return runSecretsSet(secret.NewResolver(), os.Stdin, os.Stdout, args, opts)
+			return runSecretsSet(config.BuildSecretResolverForKeyringCLI(), os.Stdin, os.Stdout, args, opts)
 		},
 	}
 
@@ -187,7 +188,7 @@ func getSecretsGetCommand() *cobra.Command {
 		RunE: func(_ *cobra.Command, args []string) error {
 			name := args[0]
 
-			resolver := secret.NewResolver()
+			resolver := config.BuildSecretResolverForKeyringCLI()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 
@@ -229,7 +230,7 @@ func getSecretsDeleteCommand() *cobra.Command {
 		RunE: func(_ *cobra.Command, args []string) error {
 			name := args[0]
 
-			resolver := secret.NewResolver()
+			resolver := config.BuildSecretResolverForKeyringCLI()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 
@@ -263,7 +264,7 @@ func getSecretsListCommand() *cobra.Command {
 		Short: "List all stored secrets",
 		Long:  "List all secrets stored in available providers. Secret values are never displayed.",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			resolver := secret.NewResolver()
+			resolver := config.BuildSecretResolverForKeyringCLI()
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 
@@ -368,8 +369,8 @@ func getSecretsMigrateCommand() *cobra.Command {
 				return fmt.Errorf("failed to load config: %w", err)
 			}
 
-			// Analyze configuration for potential secrets
-			resolver := secret.NewResolver()
+			// Analyze configuration for plaintext migration hints (no upstream file reads).
+			resolver := config.BuildSecretResolverForKeyringCLI()
 			analysis := resolver.AnalyzeForMigration(cfg)
 
 			if len(analysis.Candidates) == 0 {
@@ -434,11 +435,34 @@ func shellQuoteArg(arg string) string {
 	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
-// readPassword reads a password from stdin without echoing
+// readPassword reads a secret without echoing the typed characters when the
+// input is a terminal. For piped input (including --from-stdin) there is
+// nothing to echo and the whole stream is the value.
 func readPassword(in io.Reader) (string, error) {
-	// For now, use a simple implementation
-	// In production, you'd want to use something like golang.org/x/term
-	var password string
-	_, err := fmt.Fscanln(in, &password)
-	return password, err
+	if fd, ok := terminalFd(in); ok {
+		password, err := term.ReadPassword(fd)
+		fmt.Println()
+		return string(password), err
+	}
+	return readSecretStdin(in)
+}
+
+// terminalFd reports the file descriptor of in when it is a terminal, which
+// is the only case where typed characters would otherwise be echoed.
+func terminalFd(in io.Reader) (int, bool) {
+	f, ok := in.(*os.File)
+	if !ok {
+		return 0, false
+	}
+	fd := int(f.Fd())
+	return fd, term.IsTerminal(fd)
+}
+
+// readSecretStdin reads all piped input and removes only line-ending bytes.
+func readSecretStdin(input io.Reader) (string, error) {
+	value, err := io.ReadAll(input)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(value), "\r\n"), nil
 }

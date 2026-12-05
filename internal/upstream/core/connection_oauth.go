@@ -1037,7 +1037,7 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 	// Phase 2 (Spec 020): Pre-flight OAuth metadata validation
 	// Validate metadata BEFORE starting the full OAuth flow to fail fast with clear errors
 	if c.config.URL != "" {
-		_, validationErr := oauth.ValidateOAuthMetadataWithEnv(c.oauthEnv(ctx), c.config.URL, c.config.Name, 5*time.Second)
+		_, validationErr := oauth.ValidateOAuthMetadataForServer(c.oauthEnv(ctx), c.config, 5*time.Second)
 		if validationErr != nil {
 			// Convert OAuthMetadataError to OAuthFlowError for consistent error handling
 			if metadataErr, ok := validationErr.(*oauth.OAuthMetadataError); ok {
@@ -1121,7 +1121,12 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 	if !exists {
 		return fmt.Errorf("callback server not found for %s", c.config.Name)
 	}
-	callbackCh := callbackServer.RegisterState(state)
+	// The waiter itself is registered together with its issuer expectation,
+	// once the authorization URL exists (armIssuerCheck below): a waiter
+	// that exists unarmed could take a callback without the issuer check.
+	// Until then the state is reserved, so another flow cannot replace this
+	// listener while the URL is being built.
+	callbackServer.ReserveState(state)
 	defer callbackServer.UnregisterState(state)
 
 	// Check if OAuth credentials are available (either from config or persisted DCR)
@@ -1256,6 +1261,13 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 		})
 	}
 
+	// Spec 135 FR-002: record the expected issuer as soon as the URL exists,
+	// before it reaches anyone (the stale-client probe sends it too).
+	issuerCheck, callbackCh, err := c.armIssuerCheck(ctx, oauthHandler, oauthConfig, callbackServer, state)
+	if err != nil {
+		return err
+	}
+
 	// Append extra OAuth parameters (RFC 8707 resource, oauth.extra_params) - issue #271
 	authURL = c.applyExtraParamsToAuthURL(authURL, extraParams)
 
@@ -1338,6 +1350,11 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 	// Wait for the authorization code on THIS flow's channel (registered above)
 	select {
 	case params := <-callbackCh:
+		if params.Err != nil {
+			// Connect path: the returned error is recorded by the managed
+			// client's state transition, so it is not recorded here too.
+			return fmt.Errorf("OAuth authorization response refused: %w", params.Err)
+		}
 		waitDuration := time.Since(waitStartTime)
 		c.logger.Info("🎯 OAuth callback received",
 			zap.String("server", c.config.Name),
@@ -1345,15 +1362,15 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 			zap.String("note", fmt.Sprintf("User completed authorization in %.1f seconds", waitDuration.Seconds())))
 
 		// Verify state parameter
-		if params["state"] != state {
-			return fmt.Errorf("state mismatch: expected %s, got %s", state, params["state"])
+		if params.Get("state") != state {
+			return fmt.Errorf("state mismatch: expected %s, got %s", state, params.Get("state"))
 		}
 
 		// Get authorization code
-		code := params["code"]
+		code := params.Get("code")
 		if code == "" {
-			if params["error"] != "" {
-				return fmt.Errorf("OAuth authorization failed: %s - %s", params["error"], params["error_description"])
+			if params.Get("error") != "" {
+				return fmt.Errorf("OAuth authorization failed: %s - %s", params.Get("error"), params.Get("error_description"))
 			}
 			return fmt.Errorf("no authorization code received")
 		}
@@ -1364,7 +1381,7 @@ func (c *Client) handleOAuthAuthorization(ctx context.Context, authErr error, oa
 			zap.String("code", code[:10]+"..."))
 
 		var clientStored bool
-		clientStored, err = c.exchangeAuthorizationCode(ctx, oauthHandler, callbackServer, code, state, codeVerifier)
+		clientStored, err = c.exchangeAuthorizationCode(ctx, oauthHandler, callbackServer, params.Query, issuerCheck, codeVerifier)
 		if err != nil {
 			c.logger.Error("❌ Failed to process authorization response",
 				zap.String("server", c.config.Name),
@@ -1426,7 +1443,7 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 
 	// Phase 2 (Spec 020): Pre-flight OAuth metadata validation
 	if c.config.URL != "" {
-		_, validationErr := oauth.ValidateOAuthMetadataWithEnv(c.oauthEnv(ctx), c.config.URL, c.config.Name, 5*time.Second)
+		_, validationErr := oauth.ValidateOAuthMetadataForServer(c.oauthEnv(ctx), c.config, 5*time.Second)
 		if validationErr != nil {
 			if metadataErr, ok := validationErr.(*oauth.OAuthMetadataError); ok {
 				c.logger.Warn("⚠️ OAuth metadata validation failed",
@@ -1480,7 +1497,12 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 	if !exists {
 		return result, fmt.Errorf("callback server not found for %s", c.config.Name)
 	}
-	callbackCh := callbackServer.RegisterState(state)
+	// The waiter itself is registered together with its issuer expectation,
+	// once the authorization URL exists (armIssuerCheck below): a waiter
+	// that exists unarmed could take a callback without the issuer check.
+	// Until then the state is reserved, so another flow cannot replace this
+	// listener while the URL is being built.
+	callbackServer.ReserveState(state)
 	defer callbackServer.UnregisterState(state)
 
 	// Check for existing credentials or attempt DCR
@@ -1566,6 +1588,13 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 		})
 	}
 
+	// Spec 135 FR-002: record the expected issuer as soon as the URL exists,
+	// before it reaches anyone (the stale-client probe sends it too).
+	issuerCheck, callbackCh, err := c.armIssuerCheck(ctx, oauthHandler, oauthConfig, callbackServer, state)
+	if err != nil {
+		return result, err
+	}
+
 	// Append extra OAuth parameters (RFC 8707 resource, oauth.extra_params) - issue #271
 	authURL = c.applyExtraParamsToAuthURL(authURL, extraParams)
 
@@ -1613,27 +1642,33 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 	// Wait for the callback on THIS flow's channel (registered above)
 	select {
 	case params := <-callbackCh:
+		if params.Err != nil {
+			// A forced login's caller only logs its error, so the refusal is
+			// recorded on the server status here.
+			c.reportOAuthFailure(fmt.Errorf("OAuth authorization for %s was refused: %w", c.config.Name, params.Err))
+			return result, fmt.Errorf("OAuth authorization response refused: %w", params.Err)
+		}
 		c.logger.Info("🎯 OAuth callback received",
 			zap.String("server", c.config.Name),
 			zap.String("correlation_id", result.CorrelationID))
 
 		// Verify state parameter
-		if params["state"] != state {
-			return result, fmt.Errorf("state mismatch: expected %s, got %s", state, params["state"])
+		if params.Get("state") != state {
+			return result, fmt.Errorf("state mismatch: expected %s, got %s", state, params.Get("state"))
 		}
 
 		// Get authorization code
-		code := params["code"]
+		code := params.Get("code")
 		if code == "" {
-			if params["error"] != "" {
-				return result, fmt.Errorf("OAuth authorization failed: %s - %s", params["error"], params["error_description"])
+			if params.Get("error") != "" {
+				return result, fmt.Errorf("OAuth authorization failed: %s - %s", params.Get("error"), params.Get("error_description"))
 			}
 			return result, fmt.Errorf("no authorization code received")
 		}
 
 		// Exchange the authorization code for a token
 		var clientStored bool
-		clientStored, err = c.exchangeAuthorizationCode(ctx, oauthHandler, callbackServer, code, state, codeVerifier)
+		clientStored, err = c.exchangeAuthorizationCode(ctx, oauthHandler, callbackServer, params.Query, issuerCheck, codeVerifier)
 		if err != nil {
 			return result, fmt.Errorf("failed to process authorization response: %w", err)
 		}
@@ -1675,7 +1710,24 @@ func (c *Client) handleOAuthAuthorizationWithResult(ctx context.Context, authErr
 // It reports whether the client registration was stored with the token; the
 // caller passes that to finishOAuth so this login's completion does not write
 // the client again.
-func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.OAuthHandler, cb *oauth.CallbackServer, code, state, codeVerifier string) (clientStored bool, err error) {
+//
+// Spec 135 FR-003 (plan D2): the RFC 9207 issuer decision runs again here,
+// as defence in depth behind the callback handler's, before the code is sent.
+// A flow with no recorded expectation is refused. For a discovered or
+// configured issuer in strict mode the exchange goes through mcp-go's
+// ProcessAuthorizationCallback, so the library's own iss check also runs
+// against the transaction GetAuthorizationURL saved.
+func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.OAuthHandler, cb *oauth.CallbackServer, q url.Values, exp oauth.IssuerExpectation, codeVerifier string) (clientStored bool, err error) {
+	decision, err := oauth.DecideAuthorizationResponseIssuer(q, exp.Expected, exp.Skip)
+	if err != nil {
+		return false, err
+	}
+	c.logger.Info("OAuth authorization response issuer accepted",
+		zap.String("server", c.config.Name),
+		zap.String("issuer_source", string(exp.Expected.Source)),
+		zap.Bool("iss_present", q.Has("iss")),
+		zap.String("waived", decision.Waived))
+	code, state := q.Get("code"), q.Get("state")
 	var login oauth.LoginClient
 	if !c.extraParamsClientID() {
 		login = oauth.LoginClient{ClientID: h.GetClientID(), ClientSecret: h.GetClientSecret()}
@@ -1685,10 +1737,55 @@ func (c *Client) exchangeAuthorizationCode(ctx context.Context, h *uptransport.O
 		}
 		ctx = oauth.WithLoginClient(ctx, login)
 	}
-	if err := c.annotateCodeExchangeError(h, h.ProcessAuthorizationResponse(ctx, code, state, codeVerifier)); err != nil {
+	var exchangeErr error
+	if !exp.Skip && (exp.Expected.Source == oauth.IssuerSourceDiscovered || exp.Expected.Source == oauth.IssuerSourceConfigured) {
+		exchangeErr = h.ProcessAuthorizationCallback(ctx, q, codeVerifier)
+		if errors.Is(exchangeErr, uptransport.ErrIssuerMismatch) {
+			return false, oauth.NewIssuerMismatchError(exp.Expected.Issuer, "the OAuth library refused the response's issuer")
+		}
+	} else {
+		exchangeErr = h.ProcessAuthorizationResponse(ctx, code, state, codeVerifier)
+	}
+	if err := c.annotateCodeExchangeError(h, exchangeErr); err != nil {
 		return false, err
 	}
 	return login.ClientID != "", nil
+}
+
+// armIssuerCheck records the flow's expected issuer (Spec 135 FR-002) from
+// the metadata the handler built the authorization URL with, and registers
+// the callback waiter for state on cb together with that check, atomically
+// (FR-003). Call it right after GetAuthorizationURL, before the URL is used.
+// It returns the expectation the code exchange checks again and the waiter
+// channel.
+func (c *Client) armIssuerCheck(ctx context.Context, h *uptransport.OAuthHandler, oauthConfig *client.OAuthConfig, cb *oauth.CallbackServer, state string) (oauth.IssuerExpectation, <-chan oauth.CallbackResult, error) {
+	meta, err := h.GetServerMetadata(ctx)
+	if err != nil {
+		return oauth.IssuerExpectation{}, nil, fmt.Errorf("authorization server metadata unavailable for the issuer check: %w", err)
+	}
+	source := oauth.IssuerSourceDiscovered
+	configuredURL := ""
+	switch {
+	case oauth.ServedSyntheticMetadata(oauthConfig):
+		source = oauth.IssuerSourceSynthetic
+	case c.config.OAuth != nil && c.config.OAuth.AuthServerMetadataURL != "":
+		source = oauth.IssuerSourceConfigured
+		configuredURL = c.config.OAuth.AuthServerMetadataURL
+	}
+	exp := oauth.IssuerExpectation{
+		Expected: oauth.ExpectedIssuerFromMetadata(source, meta.Issuer, meta.AuthorizationResponseIssParameterSupported,
+			configuredURL, meta.AuthorizationEndpoint, meta.TokenEndpoint, meta.RegistrationEndpoint),
+		Skip: c.config.OAuth != nil && c.config.OAuth.SkipIssuerValidation != nil && *c.config.OAuth.SkipIssuerValidation,
+	}
+	var ch <-chan oauth.CallbackResult
+	if cb != nil {
+		ch = cb.RegisterArmedState(state, exp)
+	}
+	if exp.Skip {
+		c.logger.Warn("OAuth issuer validation is relaxed for this server (oauth.skip_issuer_validation): a wrong or missing iss is accepted, and a login that relies on that is not mix-up protected",
+			zap.String("server", c.config.Name))
+	}
+	return exp, ch, nil
 }
 
 // isOAuthInProgress checks if OAuth is in progress
@@ -2019,7 +2116,7 @@ func (c *Client) StartOAuthFlowQuick(ctx context.Context) (*OAuthStartResult, er
 
 	// Phase 2 (Spec 020): Pre-flight OAuth metadata validation
 	if c.config.URL != "" {
-		_, validationErr := oauth.ValidateOAuthMetadataWithEnv(c.oauthEnv(ctx), c.config.URL, c.config.Name, 5*time.Second)
+		_, validationErr := oauth.ValidateOAuthMetadataForServer(c.oauthEnv(ctx), c.config, 5*time.Second)
 		if validationErr != nil {
 			if metadataErr, ok := validationErr.(*oauth.OAuthMetadataError); ok {
 				c.logger.Warn("⚠️ OAuth metadata validation failed",
@@ -2040,7 +2137,7 @@ func (c *Client) StartOAuthFlowQuick(ctx context.Context) (*OAuthStartResult, er
 	}
 
 	// Get authorization URL - this is the key synchronous operation
-	authURL, oauthHandler, codeVerifier, state, err := c.getAuthorizationURLQuick(ctx, oauthConfig, extraParams, result.CorrelationID)
+	authURL, oauthHandler, codeVerifier, state, waiter, err := c.getAuthorizationURLQuick(ctx, oauthConfig, extraParams, result.CorrelationID)
 	if err != nil {
 		c.logger.Error("❌ Failed to get authorization URL",
 			zap.String("server", c.config.Name),
@@ -2072,7 +2169,7 @@ func (c *Client) StartOAuthFlowQuick(ctx context.Context) (*OAuthStartResult, er
 		waiterOwnsRelease = true
 		go func() {
 			defer releaseManualFlow()
-			c.waitForOAuthCallbackAsync(ctx, oauthHandler, codeVerifier, state, result.CorrelationID)
+			c.waitForOAuthCallbackAsync(ctx, oauthHandler, codeVerifier, state, waiter, result.CorrelationID)
 		}()
 
 		return result, nil
@@ -2096,7 +2193,7 @@ func (c *Client) StartOAuthFlowQuick(ctx context.Context) (*OAuthStartResult, er
 	waiterOwnsRelease = true
 	go func() {
 		defer releaseManualFlow()
-		c.waitForOAuthCallbackAsync(ctx, oauthHandler, codeVerifier, state, result.CorrelationID)
+		c.waitForOAuthCallbackAsync(ctx, oauthHandler, codeVerifier, state, waiter, result.CorrelationID)
 	}()
 
 	return result, nil
@@ -2130,14 +2227,20 @@ func (c *Client) forcedAuthorizationRequired() error {
 
 // getAuthorizationURLQuick gets the authorization URL without starting the full OAuth flow.
 // Returns the URL, OAuth handler, code verifier, and state for later use.
-func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *client.OAuthConfig, extraParams map[string]string, correlationID string) (string, *uptransport.OAuthHandler, string, string, error) {
+//
+// The returned waiter is the callback listener and channel registered for
+// the state (nil when no callback server exists): the caller hands it to
+// waitForOAuthCallbackAsync, so a callback that arrives before that goroutine
+// runs is not lost and is exchanged with the listener it was registered on
+// (Spec 135 plan D1, one waiter per flow).
+func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *client.OAuthConfig, extraParams map[string]string, correlationID string) (string, *uptransport.OAuthHandler, string, string, *callbackWaiter, error) {
 	// Create transport config with OAuth
 	httpConfig := c.httpTransportConfig(c.config, oauthConfig)
 
 	// Create OAuth-enabled HTTP client
 	httpClient, err := transport.CreateHTTPClient(httpConfig)
 	if err != nil {
-		return "", nil, "", "", fmt.Errorf("failed to create OAuth HTTP client: %w", err)
+		return "", nil, "", "", nil, fmt.Errorf("failed to create OAuth HTTP client: %w", err)
 	}
 
 	// Store the client
@@ -2146,7 +2249,7 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 
 	// Start the client
 	if err := c.client.Start(ctx); err != nil {
-		return "", nil, "", "", fmt.Errorf("failed to start OAuth client: %w", err)
+		return "", nil, "", "", nil, fmt.Errorf("failed to start OAuth client: %w", err)
 	}
 
 	// Try to initialize - this will trigger OAuth authorization requirement
@@ -2159,32 +2262,32 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 	if err == nil {
 		// No OAuth needed - server connected without auth. Name the remedy for
 		// the one case this conclusion is wrong about (GH #1271).
-		return "", nil, "", "", fmt.Errorf("server connected without OAuth - no authentication required " +
+		return "", nil, "", "", nil, fmt.Errorf("server connected without OAuth - no authentication required " +
 			"(if this upstream accepts initialize anonymously but rejects tools/call, declare OAuth with an \"oauth\" block in its server config)")
 	}
 
 	// Check if this is an OAuth authorization error
 	if !client.IsOAuthAuthorizationRequiredError(err) && !c.isOAuthError(err) {
-		return "", nil, "", "", fmt.Errorf("initialization failed with non-OAuth error: %w", err)
+		return "", nil, "", "", nil, fmt.Errorf("initialization failed with non-OAuth error: %w", err)
 	}
 
 	// Get the OAuth handler from the error
 	oauthHandler := client.GetOAuthHandler(err)
 	if oauthHandler == nil {
-		return "", nil, "", "", fmt.Errorf("failed to get OAuth handler from error")
+		return "", nil, "", "", nil, fmt.Errorf("failed to get OAuth handler from error")
 	}
 
 	// Generate PKCE code verifier and challenge
 	codeVerifier, err := client.GenerateCodeVerifier()
 	if err != nil {
-		return "", nil, "", "", fmt.Errorf("failed to generate code verifier: %w", err)
+		return "", nil, "", "", nil, fmt.Errorf("failed to generate code verifier: %w", err)
 	}
 	codeChallenge := client.GenerateCodeChallenge(codeVerifier)
 
 	// Generate state parameter
 	state, err := client.GenerateState()
 	if err != nil {
-		return "", nil, "", "", fmt.Errorf("failed to generate state: %w", err)
+		return "", nil, "", "", nil, fmt.Errorf("failed to generate state: %w", err)
 	}
 
 	// Check for existing credentials or attempt DCR
@@ -2223,7 +2326,7 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 			clientID := oauthHandler.GetClientID()
 			clientSecret := oauthHandler.GetClientSecret()
 			if _, saveErr := c.persistDCRRegistration(clientID, clientSecret); errors.Is(saveErr, errDCRRegistrationSuperseded) {
-				return "", nil, "", "", c.supersededDCRFlowError(correlationID)
+				return "", nil, "", "", nil, c.supersededDCRFlowError(correlationID)
 			} else if saveErr != nil {
 				c.logger.Warn("Failed to persist DCR credentials",
 					zap.String("server", c.config.Name),
@@ -2245,7 +2348,7 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 	}()
 
 	if authURLErr != nil {
-		return "", nil, "", "", scrubbedFlowError(&contracts.OAuthFlowError{
+		return "", nil, "", "", nil, scrubbedFlowError(&contracts.OAuthFlowError{
 			Success:    false,
 			ErrorType:  contracts.OAuthErrorFlowFailed,
 			ErrorCode:  contracts.OAuthCodeFlowFailed,
@@ -2255,13 +2358,34 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 		})
 	}
 
+	// Claim the state on the callback server and record the expected issuer
+	// (Spec 135 FR-002) as soon as the URL exists, before it reaches anyone
+	// — the stale-client probe below sends it, and the caller opens the
+	// browser next. The callback must be routed to this flow even if the user
+	// authorizes before waitForOAuthCallbackAsync is scheduled (issue #975);
+	// that goroutine is handed this same waiter. Every failure below drops
+	// the registration, so a failed flow leaves no dangling waiter behind.
+	// No listener: no callback can reach this flow, so no URL is handed out
+	// (as in the two blocking flows).
+	callbackServer, exists := oauth.GetCallbackServer(c.config.Name)
+	if !exists {
+		return "", nil, "", "", nil, fmt.Errorf("callback server not found for %s", c.config.Name)
+	}
+	issuerCheck, ch, armErr := c.armIssuerCheck(ctx, oauthHandler, oauthConfig, callbackServer, state)
+	if armErr != nil {
+		return "", nil, "", "", nil, armErr
+	}
+	waiter := &callbackWaiter{server: callbackServer, ch: ch, issuer: issuerCheck}
+	dropWaiter := func() { waiter.server.UnregisterState(state) }
+
 	// Append extra OAuth parameters (RFC 8707 resource, oauth.extra_params) - issue #271
 	authURL = c.applyExtraParamsToAuthURL(authURL, extraParams)
 
 	// Issue #975: never hand back an authorization URL without a client_id —
 	// the provider is guaranteed to reject it (GitHub 404s on client_id=).
 	if flowErr := c.emptyClientIDFlowError(authURL, correlationID, dcrErr); flowErr != nil {
-		return "", nil, "", "", flowErr
+		dropWaiter()
+		return "", nil, "", "", nil, flowErr
 	}
 
 	// A persisted DCR client the authorization server has since deleted is
@@ -2270,22 +2394,29 @@ func (c *Client) getAuthorizationURLQuick(ctx context.Context, oauthConfig *clie
 	if !hasStaticCredentials && hasPersistedCredentials {
 		recoveredURL, staleErr := c.recoverStaleDCRClient(ctx, oauthHandler, oauthConfig.ClientID, authURL, state, codeChallenge, extraParams, correlationID)
 		if staleErr != nil {
-			return "", nil, "", "", staleErr
+			dropWaiter()
+			return "", nil, "", "", nil, staleErr
 		}
 		authURL = recoveredURL
 	}
 
-	// Claim the state on the callback server before handing the URL back — the
-	// caller opens the browser next, and the callback must be routed to this
-	// flow even if the user authorizes before waitForOAuthCallbackAsync is
-	// scheduled (issue #975). RegisterState is idempotent, so that goroutine
-	// obtains this same channel. Registering only on the success path keeps a
-	// failed flow from leaving a dangling waiter behind.
-	if callbackServer, exists := oauth.GetCallbackServer(c.config.Name); exists {
-		callbackServer.RegisterState(state)
+	// The probe above talks to the provider and can take a while; another
+	// sign-in finishing meanwhile stops the shared listener and drops its
+	// waiters. Hand out the URL only while this waiter is still parked on
+	// the listener the server's callbacks reach now.
+	if !waiterStillCurrent(c.config.Name, waiter, state) {
+		dropWaiter()
+		return "", nil, "", "", nil, fmt.Errorf("the OAuth callback listener for %s changed while the sign-in was being prepared; start the sign-in again", c.config.Name)
 	}
 
-	return authURL, oauthHandler, codeVerifier, state, nil
+	return authURL, oauthHandler, codeVerifier, state, waiter, nil
+}
+
+// waiterStillCurrent reports whether waiter is still parked for state on the
+// callback listener currently registered for serverName.
+func waiterStillCurrent(serverName string, waiter *callbackWaiter, state string) bool {
+	current, ok := oauth.GetCallbackServer(serverName)
+	return ok && waiter != nil && current == waiter.server && current.HasState(state)
 }
 
 // emptyClientIDFlowError returns a structured oauth_client_id_required error
@@ -2365,8 +2496,22 @@ func (c *Client) clientIDRequiredSuggestion() string {
 	return registerApp
 }
 
+// callbackWaiter is the callback listener a flow registered its state on and
+// the channel that state's callback is delivered to.
+type callbackWaiter struct {
+	server *oauth.CallbackServer
+	ch     <-chan oauth.CallbackResult
+	// issuer is the expectation armed for the flow's state (Spec 135
+	// FR-002); the code exchange checks the response against it again. A
+	// zero value (a waiter registered without arming) refuses the exchange.
+	issuer oauth.IssuerExpectation
+}
+
 // waitForOAuthCallbackAsync waits for OAuth callback and handles token exchange in background.
-func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *uptransport.OAuthHandler, codeVerifier, state, correlationID string) {
+//
+// waiter is the listener, channel and issuer check registered when the
+// authorization URL was built; with nil the sign-in is reported as failed.
+func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *uptransport.OAuthHandler, codeVerifier, state string, waiter *callbackWaiter, correlationID string) {
 	c.markOAuthInProgress()
 	defer func() {
 		c.oauthMu.Lock()
@@ -2387,44 +2532,54 @@ func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *up
 		zap.String("correlation_id", correlationID),
 		zap.Time("deadline", waitDeadline))
 
-	// Get or create callback server
-	callbackServer, exists := oauth.GetCallbackServer(c.config.Name)
-	if !exists {
-		c.reportOAuthFailure(fmt.Errorf("OAuth callback server not found for %s - the authorization code cannot be received", c.config.Name))
+	// The state was registered when the authorization URL was built and the
+	// listener and channel handed in (issue #975, Spec 135 plan D1).
+	// Registering it again here would lose a callback that was already
+	// delivered (delivery removes the waiter, so a second RegisterState would
+	// park on a fresh channel), and looking the listener up by name again
+	// could find a replacement that never saw this state.
+	// Spec 135: the consumer never registers a waiter of its own, which
+	// would be one without an issuer check.
+	if waiter == nil {
+		c.reportOAuthFailure(fmt.Errorf("OAuth sign-in for %s has no callback waiter - the authorization code cannot be received", c.config.Name))
 		return
 	}
-
-	// The state was registered when the authorization URL was built; this
-	// returns that same channel (issue #975).
-	callbackCh := callbackServer.RegisterState(state)
+	callbackServer, callbackCh := waiter.server, waiter.ch
 	defer callbackServer.UnregisterState(state)
 
 	select {
 	case params := <-callbackCh:
+		if params.Err != nil {
+			c.logger.Error("❌ OAuth authorization response refused",
+				zap.String("server", c.config.Name),
+				logSafeErrorField(params.Err))
+			c.reportOAuthFailure(fmt.Errorf("OAuth authorization for %s was refused: %w", c.config.Name, params.Err))
+			return
+		}
 		c.logger.Info("🎯 OAuth callback received",
 			zap.String("server", c.config.Name),
 			zap.String("correlation_id", correlationID))
 
 		// Defensive: dispatch is by state, so this cannot normally fire.
-		if params["state"] != state {
+		if params.Get("state") != state {
 			c.logger.Error("❌ State mismatch in OAuth callback",
 				zap.String("server", c.config.Name),
 				zap.String("expected", state),
-				zap.String("got", params["state"]))
+				zap.String("got", params.Get("state")))
 			c.reportOAuthFailure(fmt.Errorf("OAuth callback state mismatch for %s - the sign-in was not completed, please try again", c.config.Name))
 			return
 		}
 
 		// Get authorization code
-		code := params["code"]
+		code := params.Get("code")
 		if code == "" {
-			if params["error"] != "" {
+			if params.Get("error") != "" {
 				c.logger.Error("❌ OAuth authorization failed",
 					zap.String("server", c.config.Name),
-					zap.String("error", params["error"]),
-					zap.String("description", params["error_description"]))
+					zap.String("error", params.Get("error")),
+					zap.String("description", params.Get("error_description")))
 				c.reportOAuthFailure(fmt.Errorf("OAuth authorization failed for %s: %s - %s",
-					c.config.Name, params["error"], params["error_description"]))
+					c.config.Name, params.Get("error"), params.Get("error_description")))
 				return
 			}
 			c.reportOAuthFailure(fmt.Errorf("OAuth callback for %s carried no authorization code", c.config.Name))
@@ -2432,7 +2587,7 @@ func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *up
 		}
 
 		// Exchange the authorization code for a token
-		clientStored, err := c.exchangeAuthorizationCode(ctx, oauthHandler, callbackServer, code, state, codeVerifier)
+		clientStored, err := c.exchangeAuthorizationCode(ctx, oauthHandler, callbackServer, params.Query, waiter.issuer, codeVerifier)
 		if err != nil {
 			c.logger.Error("❌ Failed to exchange authorization code",
 				zap.String("server", c.config.Name),
