@@ -605,7 +605,7 @@ func (r *Runtime) liveConnectionAt(serverName string, discoveryEpoch int64) bool
 	}
 	cur, ok := r.upstreamManager.GetClient(serverName)
 	if !ok || cur == nil {
-		return true
+		return false // no live connection: nothing certifies the inventory
 	}
 	return !cur.ConnectInProgress() && cur.ConnectionEpoch() == discoveryEpoch
 }
