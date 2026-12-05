@@ -984,6 +984,9 @@ export interface ConfigApplyResult {
 export interface GetConfigResponse {
   config: any  // The full configuration object
   config_path: string
+  // Dotted paths of the settings the config file itself sets; every other
+  // setting is at its default.
+  file_keys?: string[]
 }
 
 export interface ValidateConfigRequest {

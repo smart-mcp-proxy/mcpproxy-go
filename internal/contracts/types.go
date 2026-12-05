@@ -1310,6 +1310,10 @@ type ConfigApplyResult struct {
 type GetConfigResponse struct {
 	Config     interface{} `json:"config" swaggertype:"object"` // The configuration object
 	ConfigPath string      `json:"config_path"`                 // Path to config file
+	// FileKeys are the dotted paths of the settings the config file itself
+	// sets ("listen", "audit_log.enabled"); every other setting is at its
+	// default. Lets a UI mark the settings the user changed.
+	FileKeys []string `json:"file_keys,omitempty"`
 }
 
 // ValidateConfigRequest is the request for POST /api/v1/config/validate

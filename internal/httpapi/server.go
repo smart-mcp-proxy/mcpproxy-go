@@ -6250,6 +6250,7 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	response := contracts.GetConfigResponse{
 		Config:     contracts.ConvertConfigToContract(published),
 		ConfigPath: s.controller.GetConfigPath(),
+		FileKeys:   config.FileSettingPaths(s.controller.GetConfigPath()),
 	}
 
 	s.writeSuccess(w, response)
