@@ -1876,7 +1876,9 @@ watch(activeTab, (tab) => {
   if (route.query.tab !== tab) writeTabToQuery(tab)
 })
 // A link to another tab of the same server (the review's "Open the Instructions tab") changes only the query.
-watch(() => route.query.tab, (tab) => {
+// A move to another server is the serverName watcher's (it re-checks the Skills tab first).
+watch(() => [route.params.serverName, route.query.tab] as const, ([name, tab], [prevName]) => {
+  if (name !== prevName) return
   if (typeof tab === 'string' && tab !== activeTab.value) readTabFromQuery()
 })
 // Sets activeTab from `?tab=` (or resets it to the default when absent),

@@ -98,6 +98,13 @@ describe('ServerDetail Instructions tab (Spec 146)', () => {
     expect(wrapper.get('[data-test="instructions-tab"]').classes()).toContain('tab-active')
   })
 
+  it('a move to another server is left to the server watcher', async () => {
+    const { wrapper, router } = await mountServerDetail('/servers/alpha?tab=tools')
+    await router.push('/servers/beta?tab=instructions'); await flushPromises()
+    // props.serverName is still alpha in this harness: the query watcher must not act on another server's URL.
+    expect(wrapper.get('[data-test="instructions-tab"]').classes()).not.toContain('tab-active')
+  })
+
   it('refreshes the review dot when this server\'s instructions change', async () => {
     const { wrapper } = await mountServerDetail('/servers/alpha')
     expect(wrapper.find('[data-test="instructions-tab-dot"]').exists()).toBe(true)

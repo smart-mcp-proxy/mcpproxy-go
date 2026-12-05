@@ -82,6 +82,12 @@ describe('review round 1 fixes', () => {
     expect(instructionsServedText(record({ status: 'unusable', served: false }))).toMatch(/cannot be used/)
     expect(instructionsServedText(record({ served: false }))).toMatch(/disabled or quarantined/)
   })
+  it('round 2: shorthand format controls, no approval while review is off, absent before withheld', () => {
+    expect(revealHidden(`a${cp(0x1bca0)}b`)).toBe('a⟦U+1BCA0⟧b')
+    expect(approvableInstructionsHash(changed({ status: 'off', blocked: true, record_status: 'changed' }))).toBe('')
+    const dirty = { hash: 'in1-aaaaaaaaaaaaaaaaaaaa', verdict: 'dangerous', complete: true, signals: [], findings: [] }
+    expect(instructionsServedText(record({ status: 'absent', served: false, served_check: dirty }))).toMatch(/sent no instructions/)
+  })
   it('a resync frame (event stream reconnected) reaches every server', () => {
     expect(instructionsChangeIncludesServer(new CustomEvent('x', { detail: { payload: { resync: true } } }), 'weather')).toBe(true)
   })
@@ -301,6 +307,12 @@ describe('ReviewScreen server approval binds the instructions (FR-009)', () => {
     resolve({ success: true, data: changed({ status: 'pending', approved: null }) }); await flushPromises()
     await w.get('[data-test="review-approve-server"]').trigger('click'); await flushPromises()
     expect(api.securityApprove).toHaveBeenCalledWith('weather', false, [], 7, { get_forecast: 'rv1-f' }, 'in1-bbbbbbbbbbbbbbbbbbbb')
+  })
+
+  it('says so when the instructions cannot be loaded', async () => {
+    ;(api.getServerInstructions as any).mockResolvedValue({ success: false, error: 'network down' })
+    const w = mount(ReviewScreen, { props: { serverName: 'weather' }, ...stubs }); await flushPromises()
+    expect(w.get('[data-test="review-instructions-load-error"]').text()).toMatch(/does not approve them/)
   })
 
   it('an instructions change reloads the whole review', async () => {

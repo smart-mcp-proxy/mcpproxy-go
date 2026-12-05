@@ -154,6 +154,8 @@
         <InstructionsText v-else-if="instructions.approved" :text="instructions.approved.text" test-id="review-instructions-approved" />
       </div>
 
+      <p v-if="instructionsLoadError" class="text-sm text-warning" role="status" data-test="review-instructions-load-error">The server instructions could not be loaded (<span v-text="instructionsLoadError"></span>). Approving the server does not approve them; review them on the Instructions tab.</p>
+
       <div v-if="review.server.quarantined" class="sticky bottom-0 z-10 -mx-4 sm:-mx-6 border-t border-base-300 bg-base-100 px-4 sm:px-6 py-2 space-y-2" data-test="review-decision-bar">
         <p class="text-sm" data-test="review-decision-summary" aria-live="polite"><span class="font-medium" data-test="review-allowed-count">Allowed {{ allowedTools.length }}</span> · <span class="font-medium" data-test="review-blocked-count">Blocked {{ blockedCount }}</span> of {{ review.tools.length }}</p>
         <p v-if="notice" class="text-sm text-warning" role="status" data-test="review-stale-force-notice">{{ notice }}</p>
@@ -206,6 +208,7 @@ let instructionsSeq = 0
 // instructionsLoading holds the approval (like refreshing) until the instructions on screen are the newest: an
 // approval sent before they load would carry no hash and leave a pending text unapproved.
 const instructionsLoading = ref(false)
+const instructionsLoadError = ref('')
 async function loadInstructions() {
   const server = props.serverName
   const mine = ++instructionsSeq
@@ -215,6 +218,7 @@ async function loadInstructions() {
   if (mine !== instructionsSeq || server !== props.serverName) return
   instructionsLoading.value = false
   instructions.value = res.success && res.data ? res.data : null
+  instructionsLoadError.value = res.success ? '' : (res.error || 'request failed')
 }
 // The instructions load is part of load(): approval waits for both (refreshing), and a change that arrives while the
 // blind-approval confirmation is open closes it, so the approval never carries a text the operator did not see.
@@ -559,7 +563,7 @@ async function refreshAfterScanSettled(event: Event) {
   void load()
 }
 // Component reuse across /review/A -> /review/B: scan state and any pending force retry belong to the old server.
-watch(() => props.serverName, () => { visitGeneration++; instructions.value = null; readinessChecks = 0; if (readinessTimer) clearTimeout(readinessTimer); readinessTimer = null; choices.clear(); review.value = null; allowedTools.value = []; clearFilters(); stateFilter.value = initialStateFilter(props.change); lastBlock.value = null; notice.value = ''; toolNotice.value = ''; approving.value = false; requarantining.value = false; refreshing.value = false; forceDialog.value?.close?.(); closeConfirm(); scanning.value = false; rescanning.value = false; fetchAttempt.value = null; noScanRefused.value = false; error.value = ''; void load() })
+watch(() => props.serverName, () => { visitGeneration++; instructions.value = null; instructionsLoadError.value = ''; readinessChecks = 0; if (readinessTimer) clearTimeout(readinessTimer); readinessTimer = null; choices.clear(); review.value = null; allowedTools.value = []; clearFilters(); stateFilter.value = initialStateFilter(props.change); lastBlock.value = null; notice.value = ''; toolNotice.value = ''; approving.value = false; requarantining.value = false; refreshing.value = false; forceDialog.value?.close?.(); closeConfirm(); scanning.value = false; rescanning.value = false; fetchAttempt.value = null; noScanRefused.value = false; error.value = ''; void load() })
 onMounted(() => {
   void load()
   window.addEventListener('mcpproxy:review-changed', refreshAfterReviewChange)

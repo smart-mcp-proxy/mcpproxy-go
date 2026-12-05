@@ -53,7 +53,7 @@ const APPROVABLE = new Set<string>([InstructionsStatusPending, InstructionsStatu
 
 /** The hash an operator approval binds to, or '' when the current text cannot be approved. */
 export function approvableInstructionsHash(v: InstructionsResponse | null | undefined): string {
-  if (!v || !v.current?.hash) return ''
+  if (!v || !v.current?.hash || v.status === InstructionsStatusOff) return ''
   // A block does not stop a review: the text underneath it (record_status) can be approved and the block stays.
   const status = v.blocked ? v.record_status : v.status
   return status && APPROVABLE.has(status) ? v.current.hash : ''
@@ -111,9 +111,9 @@ export function instructionsServedText(v: InstructionsResponse): string {
   if (v.status === InstructionsStatusOff) return 'Review is switched off for this server (upstream_instructions: off): nothing is captured or sent to agents.'
   if (v.blocked) return 'Blocked: agents receive no instructions from this server until you unblock them.'
   if (v.served && v.approved) return 'Agents receive the approved text below.'
-  if (instructionsWithheld(v)) return 'Withheld: the approved text was approved automatically and its latest scan is not clean, so agents receive nothing until you review it.'
   if (v.status === InstructionsStatusAbsent) return 'The latest connection sent no instructions, so agents receive none.'
   if (v.status === InstructionsStatusUnusable) return 'The latest text cannot be used, so agents receive none.'
+  if (instructionsWithheld(v)) return 'Withheld: the approved text was approved automatically and its latest scan is not clean, so agents receive nothing until you review it.'
   if (v.approved) return 'Agents receive nothing from this server right now (the server is disabled or quarantined).'
   return 'Agents receive no instructions from this server: no text has been approved yet.'
 }
@@ -132,7 +132,7 @@ export function hashPrefix(hash: string | undefined | null): string {
 const HIDDEN_RANGES: Array<[number, number]> = [
   [0x00, 0x09], [0x0b, 0x1f], [0x7f, 0xa0], [0xad, 0xad], [0x34f, 0x34f], [0x61c, 0x61c], [0x115f, 0x1160], [0x17b4, 0x17b5],
   [0x180b, 0x180f], [0x2000, 0x200f], [0x2028, 0x202f], [0x205f, 0x206f], [0x3000, 0x3000], [0x3164, 0x3164],
-  [0xfe00, 0xfe0f], [0xfeff, 0xfeff], [0xffa0, 0xffa0], [0xfff9, 0xfffb], [0x1d173, 0x1d17a], [0xe0000, 0xe007f], [0xe0100, 0xe01ef],
+  [0xfe00, 0xfe0f], [0xfeff, 0xfeff], [0xffa0, 0xffa0], [0xfff9, 0xfffb], [0x1bca0, 0x1bca3], [0x1d173, 0x1d17a], [0xe0000, 0xe007f], [0xe0100, 0xe01ef],
 ]
 
 function isHidden(cp: number): boolean {
