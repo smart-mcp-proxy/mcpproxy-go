@@ -158,6 +158,16 @@ func (s *instructionsState) wasQuarantinedAt(server string, seq uint64) bool {
 	return s.quarantinedAt[server][seq]
 }
 
+// quarantinedInflight reports that a handshake of server completed while
+// the server was quarantined and its capture has not finished: until it
+// has, every capture of server is decided as for a quarantined server, so a
+// handshake after an unbound release cannot baseline the same text first.
+func (s *instructionsState) quarantinedInflight(server string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.quarantinedAt[server]) > 0
+}
+
 // forget drops what was kept for seq once its capture finished both phases.
 func (s *instructionsState) forget(server string, seq uint64) {
 	s.mu.Lock()
@@ -356,6 +366,7 @@ func (r *Runtime) captureInstructions(ctx context.Context, serverName, text stri
 	// A late callback from a retired client never reaches the record of the
 	// server that replaced it (FR-001).
 	if !r.instructionsSourceCurrent(serverName, source) {
+		r.holdRetiredQuarantinedCapture(serverName, seq)
 		return
 	}
 	inc, err := r.CaptureApprovalIncarnation(serverName, 0)
@@ -375,11 +386,16 @@ func (r *Runtime) captureInstructions(ctx context.Context, serverName, text stri
 		// Re-checked under L1: a server removed and re-added between the
 		// first check and the incarnation read has a new client (FR-001).
 		if !r.instructionsSourceCurrent(serverName, source) {
+			if r.instructions.wasQuarantinedAt(serverName, seq) {
+				if err := r.markInstructionsReviewRequiredHeld(serverName); err != nil {
+					return err
+				}
+			}
 			return errInstructionsSkip
 		}
 		// A server quarantined when the handshake completed is reviewed with
 		// the server, even if an unbound release overtook this capture.
-		if r.instructions.wasQuarantinedAt(serverName, seq) {
+		if r.instructions.wasQuarantinedAt(serverName, seq) || r.instructions.quarantinedInflight(serverName) {
 			pol.serverQuarantined = true
 		}
 		prev, err := r.getInstructionsRecord(serverName)
@@ -426,6 +442,53 @@ func (r *Runtime) captureInstructions(ctx context.Context, serverName, text stri
 }
 
 var errInstructionsSkip = errors.New("instructions capture skipped")
+
+// holdRetiredQuarantinedCapture runs when a handshake that completed while
+// serverName was quarantined reaches the capture after its client was
+// retired (an unbound release reconnects the server). Its text is never
+// recorded from the retired client (FR-001), but the record is marked
+// operator_review_required under L1 before the stamp is dropped, so the
+// replacement connection's handshake (same or other text) is held for an
+// operator instead of being baselined as the first text of a trusted server.
+func (r *Runtime) holdRetiredQuarantinedCapture(serverName string, seq uint64) {
+	if !r.instructions.wasQuarantinedAt(serverName, seq) {
+		return
+	}
+	inc, err := r.CaptureApprovalIncarnation(serverName, 0)
+	if err != nil {
+		return
+	}
+	err = r.WithServerApprovalLockAt(serverName, inc, func() error {
+		return r.markInstructionsReviewRequiredHeld(serverName)
+	})
+	if err != nil && r.logger != nil {
+		r.logger.Debug("upstream instructions review hold not recorded", zap.String("server", serverName), zap.Error(err))
+	}
+}
+
+// markInstructionsReviewRequiredHeld marks serverName's record
+// operator_review_required (creating an absent record holding only the
+// mark). The caller holds serverName's approval lock.
+func (r *Runtime) markInstructionsReviewRequiredHeld(serverName string) error {
+	_, entry := r.instructionsPolicyHeld(serverName)
+	if entry == nil || entry.UpstreamInstructionsOff() {
+		return nil
+	}
+	rec, err := r.getInstructionsRecord(serverName)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if rec == nil {
+		rec = &storage.InstructionsRecord{ServerName: serverName, FirstSeen: now, Status: storage.InstructionsStatusAbsent,
+			HashSchemaVersion: storage.InstructionsHashSchemaVersion}
+	} else if rec.OperatorReviewRequired {
+		return nil
+	}
+	rec.OperatorReviewRequired = true
+	rec.UpdatedAt = now
+	return r.storageManager.SaveInstructionsRecord(rec)
+}
 
 // instructionsSourceCurrent reports that source is still serverName's
 // managed client (true when either is unknown, as in tests).
@@ -728,7 +791,7 @@ func (r *Runtime) scanCapturedInstructions(ctx context.Context, serverName, text
 			if entry == nil || entry.UpstreamInstructionsOff() {
 				return errInstructionsSkip
 			}
-			if r.instructions.wasQuarantinedAt(serverName, seq) {
+			if r.instructions.wasQuarantinedAt(serverName, seq) || r.instructions.quarantinedInflight(serverName) {
 				pol.serverQuarantined = true
 			}
 			if now := r.currentInstructionsScanInputs(serverName); !now.same(in) {
