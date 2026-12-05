@@ -39,9 +39,11 @@ func (t closeLogTransport) Close() error {
 
 // appendLine appends line to the log the fake docker also writes. On Windows, opening the file
 // can fail for a moment while another process (cmd.exe running the fake docker, or a virus
-// scanner looking at the new file) holds it, so the open is retried for a while.
+// scanner looking at the new file) holds it, so the open is retried for a while. A retry only
+// records the close later, so it cannot hide a stop that came before it; it stays under
+// stdinCloseGrace, after which the disconnect may stop the container without the close.
 func appendLine(log, line string) error {
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(stdinCloseGrace / 2)
 	for {
 		f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err == nil {
@@ -64,16 +66,14 @@ func installDockerLogging(t *testing.T, log, row, wait string) {
 	t.Helper()
 	dir := t.TempDir()
 	if runtime.GOOS == osWindows {
-		ping := filepath.Join(os.Getenv("SystemRoot"), "System32", "ping.exe")
 		onWait := map[string]string{
 			waitExits: "exit /b 0",
-			waitStays: `"` + ping + `" -n 4 127.0.0.1 >nul`,
+			waitStays: `"` + filepath.Join(os.Getenv("SystemRoot"), "System32", "ping.exe") + `" -n 4 127.0.0.1 >nul`,
 			waitFails: "exit /b 1",
 		}[wait]
-		// The append is retried (about 2 s at most) for the same reason as appendLine's.
-		script := fmt.Sprintf("@echo off\r\nset n=0\r\n:log\r\n(echo %%1>>\"%s\") && goto logged\r\n"+
-			"set /a n+=1\r\nif %%n%% lss 200 (\"%s\" -n 1 -w 10 192.0.2.1 >nul & goto log)\r\n:logged\r\n"+
-			"if %%1==ps echo %s\r\nif %%1==wait %s\r\n", log, ping, row, onWait)
+		// No retry here, unlike appendLine: a retried append would record the call late, and a stop
+		// recorded after the close would hide a stop that came first. A lost record fails the test.
+		script := fmt.Sprintf("@echo off\r\necho %%1>>\"%s\"\r\nif %%1==ps echo %s\r\nif %%1==wait %s\r\n", log, row, onWait)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "docker.cmd"), []byte(script), 0o600))
 	} else {
 		onWait := map[string]string{waitExits: "exit 0", waitStays: "exec /bin/sleep 3", waitFails: "exit 1"}[wait]
