@@ -74,15 +74,23 @@ func RedactServerSecretFields(server *contracts.Server) {
 		// Copy the struct rather than writing through the pointer: the
 		// contracts.Server may share its OAuth block with the caller's config.
 		masked := *server.OAuth
-		// auth_url / token_url are DISCOVERED endpoints, not secrets, and they
-		// exist only on this projection (config.OAuthConfig has no such
-		// fields). They take the URL rule rather than the name rule on
-		// purpose: `auth_url` contains the substring `AUTH`, so judging it by
+		// The discovered endpoints are public URLs that exist only on this
+		// projection. They take the URL rule rather than the name rule on
+		// purpose: `authorization_endpoint` contains `auth`, so judging it by
 		// its NAME would blank a public endpoint the operator needs to read,
 		// while the URL rule still masks a credential carried in its query
-		// string.
-		masked.AuthURL = LiveRedaction.URLValue(masked.AuthURL)
-		masked.TokenURL = LiveRedaction.URLValue(masked.TokenURL)
+		// string (an upstream wrote the document, not the operator).
+		if d := masked.Discovery; d != nil {
+			masked.Discovery = &contracts.OAuthDiscovery{
+				MetadataURL:           LiveRedaction.URLValue(d.MetadataURL),
+				Issuer:                LiveRedaction.URLValue(d.Issuer),
+				AuthorizationEndpoint: LiveRedaction.URLValue(d.AuthorizationEndpoint),
+				TokenEndpoint:         LiveRedaction.URLValue(d.TokenEndpoint),
+				RegistrationEndpoint:  LiveRedaction.URLValue(d.RegistrationEndpoint),
+			}
+		}
+		masked.RegisteredClientID = LiveRedaction.Leaf("client_id", masked.RegisteredClientID)
+		masked.RegisteredRedirectURI = LiveRedaction.Leaf("redirect_uri", masked.RegisteredRedirectURI)
 		// client_id takes the same leaf rule the MCP door applies to
 		// config.OAuthConfig.client_id — readable unless the value itself is
 		// credential-shaped.
@@ -314,11 +322,17 @@ var ServerFieldMaskDecisions = map[string]MaskDecision{
 	"oauth.callback_base_url": MaskDecisionRevertByKey,
 	"oauth.extra_params":      MaskDecisionRevertByKey, // bound per parameter name
 	"oauth.scopes":            MaskDecisionRefuse,      // a scope slot has no key, exactly as an argv slot has none
-	// auth_url / token_url are DISCOVERED endpoints that exist only on the
-	// contracts projection; nothing writes back through them, and a mask
-	// arriving in one is refused rather than bound.
-	"oauth.auth_url":  MaskDecisionRefuse,
-	"oauth.token_url": MaskDecisionRefuse,
+	// Runtime state that exists only on the contracts projection: what
+	// discovery found and what a dynamic client registration stored. Nothing
+	// writes back through them (PATCH decodes config.OAuthConfig, which has no
+	// such fields), and a mask arriving in one is refused rather than bound.
+	"oauth.discovery.metadata_url":           MaskDecisionRefuse,
+	"oauth.discovery.issuer":                 MaskDecisionRefuse,
+	"oauth.discovery.authorization_endpoint": MaskDecisionRefuse,
+	"oauth.discovery.token_endpoint":         MaskDecisionRefuse,
+	"oauth.discovery.registration_endpoint":  MaskDecisionRefuse,
+	"oauth.registered_client_id":             MaskDecisionRefuse,
+	"oauth.registered_redirect_uri":          MaskDecisionRefuse,
 
 	// Spec 113-b discovery overrides: https-or-loopback URLs validated at write
 	// time to carry no userinfo, query or fragment, so they hold no credential
