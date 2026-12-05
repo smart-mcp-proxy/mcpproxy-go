@@ -1,0 +1,95 @@
+# Implementation Plan: Reviewed Upstream Server Instructions
+
+**Branch**: `claude/spec-instruction-approval-3fbffb` | **Date**: 2026-12-05 | **Spec**: [spec.md](spec.md)
+
+## Summary
+
+Give upstream `initialize` instructions the same review life as a tool: captured at connect, hashed, stored in one per-server record, decided by one function per trust mode, held on change, approved only against a hash, and shown in every review surface. Agents receive only the approved copy, through one accessor. Two PRs: the backend gate (PR-1), then the operator UI (PR-2). PR #2154 rebases on PR-1 and swaps its live read + scan cache for the accessor.
+
+## Technical Context
+
+**Language/Version**: Go 1.26 (backend), TypeScript 5.9 / Vue 3.5 (Web UI), Swift 5.9 (tray, count + link only)
+**Storage**: BBolt, new bucket `upstream_instructions`
+**Testing**: `go test -race`, `./scripts/test-api-e2e.sh`, vitest, Playwright Web UI sweep, qapilot
+**Constraints**: no new dependencies; personal and server editions identical; 8 KiB text cap kept
+**Scale**: one record per server (≤ ~10 KiB each)
+
+## Constitution / project rules check
+
+- Security quarantine first: every agent-visible byte is approved text (FR-007). ✔
+- Review-bound writes and incarnation binding (Specs 116/117) reused, not re-implemented. ✔
+- Administrator-only operator data (activity, REST, SSE) as Spec 125. ✔
+- No new dependencies. ✔
+
+## Design decisions
+
+- **D1 — Template is the skills gate.** `decideInstructions` is shaped like `decideSkill`; `ApproveInstructionsReviewedAt` / `SetInstructionsBlockedAt` like `ApproveSkillsReviewedAt` / `SetSkillsBlockedAt` (capture incarnation → scan outside the lock → `WithServerApprovalLockAt` → re-read record → compare expected hash → write record + emit after unlock). New file pair `internal/runtime/instructions_quarantine.go` (rule + invariant) and `internal/runtime/instructions_approval.go` (operator writes); storage in `internal/storage/instructions.go`.
+- **D2 — Capture point.** `discoverAndIndexToolsForServerOnce` (`internal/runtime/lifecycle.go`) already runs after every successful connect with the instance generation; it reads `client.GetServerInfo().Instructions` and calls `captureInstructions(ctx, server, text, instanceGen)` after the tool update, so a stale instance generation (reconnect raced) writes nothing. A capture sequence number on the record orders racing captures (FR-001, edge case).
+- **D3 — Hash.** `in1-` + SHA-256 over `"mcpproxy/upstream-instructions/v1\x00" + text`. Exact bytes; a trailing newline is a change. `hash_schema_version: 1`.
+- **D4 — Approved copy, not live text, is served.** `Runtime.ApprovedInstructions(server)` is the only read for agent surfaces. `upstreamInstructions` / `screenUpstreamInstructions` in `internal/server/mcp_single_server.go` are deleted; `instructionsForCaller` calls the accessor. An AST test fails if any `internal/server` file other than the accessor's caller reads `GetServerInfo().Instructions`.
+- **D5 — Serve-time bundle check only for automatic approvals** (FR-011). Verdict cache keyed `(approved hash, bundle digest)`; on bundle activation the Spec 087 observer recomputes for records with `approved_by ∈ {baseline, scan, auto}`, writes evidence (`withheld_by_bundle`), raises `instructions_review`, never changes status. This keeps today's behaviour (a newer bundle withholds a now-flagged text) without revoking an approval.
+- **D6 — Peers in the scan.** `collectPeerToolMetadata(server)` passed as `peerTools`, the same cross-server context tool scans get.
+- **D7 — Server approval binding.** `securityApproveRequest` gains `expected_instructions_hash`. `ApproveServerReviewedAt` (and the bound `ApproveServerAt`) take it; inside the Spec 117 critical section the instructions record is checked and approved with the tools; mismatch adds `instructions: "changed"` to the 409 `stale` object. No hash → instructions untouched, `instructions_pending` in the response. The non-review `unquarantine` paths never approve instructions.
+- **D8 — Flood control.** One record per server (latest text wins); attention is per server; `held_changed` rows collapse per server per hour via the existing activity collapse helper used by `upstream_event` (Spec 124). `upstream_instructions: off` per server is the operator's out (Q3).
+- **D9 — Default-endpoint cost bound (for PR #2154).** A per-MCP-session set of `(server, approved hash)` already delivered in `retrieve_tools`; `describe_tool` always includes its server's text. Session-less callers (stateless HTTP without `Mcp-Session-Id`) get it every time. (Q2)
+- **D10 — Activity.** `ActivityTypeInstructionsChange = "instructions_change"`, added to `IsAdminOnlyActivityType`; text never stored in the row (hashes only).
+
+## Project Structure
+
+```text
+internal/storage/instructions.go            # record, bucket, get/put/update, purge+rename hooks
+internal/storage/purge.go, server_rename.go # add bucket
+internal/runtime/instructions_quarantine.go # decideInstructions, invariant, captureInstructions
+internal/runtime/instructions_approval.go   # approve/block/unblock (review-bound)
+internal/runtime/instructions_serve.go      # ApprovedInstructions accessor + bundle verdict cache
+internal/runtime/attention_contract.go      # AttentionKindInstructionsReview
+internal/runtime/events.go                  # EventTypeInstructionsChanged
+internal/runtime/lifecycle.go               # capture call (D2)
+internal/runtime/<security approve>         # D7 binding
+internal/server/mcp_single_server.go        # use accessor, delete live read
+internal/httpapi/instructions.go            # REST doors
+internal/httpapi/security_scanner.go        # expected_instructions_hash
+internal/contracts/terminology.go           # statuses + attention kind
+cmd/mcpproxy/upstream_instructions_cmd.go   # CLI
+cmd/mcpproxy/review_cmd.go                  # --approve-instructions
+internal/qapilot/                           # entity + scenarios
+frontend/src/components/server/InstructionsPanel.vue, views/ServerDetail.vue, views/Review.vue, stores/attention.ts, utils/reviewQueue.ts
+native/macos/MCPProxy/.../HomeAttentionAction.swift # instructions_review → Web UI path
+docs/features/security-quarantine.md ("Server instructions are reviewed"), docs/features/single-server-endpoints.md, docs/api/rest-api.md, docs/cli-management-commands.md, oas/
+```
+
+## PR split
+
+### PR-1 — backend gate (closes the security gap on `/mcp/s/<server>`)
+
+1. Storage record + bucket + purge/rename (tests: purge removes, rename moves, exact-name keys).
+2. `decideInstructions` table test covering every FR-005 row × trust mode × quarantine flag, plus invariant guard.
+3. Capture at connect (D2) with incarnation + instance-generation binding; race test with two captures.
+4. Scan with peers (D6); cross-server steering fixture held.
+5. `ApprovedInstructions` accessor + bundle verdict cache (D5); `/mcp/s` uses it; AST guard (D4).
+6. Operator writes (approve/block/unblock) with 409/422 semantics; server-approval binding (D7).
+7. REST doors + `instructions_status` on server payloads + OAS; CLI commands; activity type + SSE + attention kind; terminology contract; qapilot entity + scenarios.
+8. Upgrade baseline test (SC-002) and the PR #2154 repro as an e2e (SC-001) on `/mcp/s`.
+9. Docs.
+
+Gate: unit + race (both editions), `test-api-e2e.sh`, both golangci-lint runs.
+
+### PR-2 — Web UI + tray
+
+Server Detail Instructions panel with diff (reuse the tool-change diff component), security approval dialog sends `expected_instructions_hash`, Review queue kind, Home attention, tray attention routing; Playwright sweep (`docs/development/web-ui-verification.md`).
+
+Until PR-2 lands, held instructions are reviewable from the CLI and REST; the Web UI shows the attention item linking to the server (generic fallback).
+
+### PR #2154 on top (author: felipecrs)
+
+After PR-1 merges, #2154 rebases: its `server_instructions` map is filled from `ApprovedInstructions` (drop its live read and its per-server scan verdict cache, which FR-011 replaces), and applies the D9 once-per-session bound if Q2 is accepted. We do not push to #2154; the author is told the accessor name and the bound in the PR thread.
+
+## Risks
+
+- **Review flood for varying text** in `scan` default (Q1, D8). Mitigated by approved-copy serving + one item per server + `off`.
+- **Old tray / scripts** approving servers without the new field: instructions stay pending (not an error), visible in the response and attention list.
+- **Silent loss of guidance** for a server whose first text scans dirty: intended; attention item explains.
+
+## Complexity Tracking
+
+None beyond the skills template; no new lock, no new identity model.

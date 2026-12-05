@@ -1,0 +1,45 @@
+# REST contract: upstream instructions (administrator only)
+
+Agent tokens get 403 before any runtime call on every door below.
+
+## GET /api/v1/servers/{id}/instructions
+
+200:
+```json
+{
+  "server": "weather",
+  "incarnation": 7,
+  "status": "changed",
+  "blocked": false,
+  "approved": { "text": "…", "hash": "in1-…", "approved_at": "…", "approved_by": "baseline" },
+  "current":  { "text": "…", "hash": "in1-…", "bytes": 412 },
+  "unusable_reason": null,
+  "scan": { "hash": "in1-…", "verdict": "clean", "complete": true, "signals": [], "findings": [], "withheld_by_bundle": false },
+  "served": true
+}
+```
+`served` says whether agents receive the approved copy now. 404 when the server does not exist; `status: "none"` when it never sent instructions.
+
+## POST /api/v1/servers/{id}/instructions/approve
+
+Body: `{"expected_hash": "in1-…", "expected_incarnation": 7}` (`expected_hash` required).
+- 200 `{"success": true, "status": "approved"}`
+- 409 `{"error_code": "review_out_of_date", "stale": {"instructions": "changed"}}` when `expected_hash` ≠ current hash
+- 409 `{"error_code": "server_replaced"}` on incarnation mismatch
+- 422 `{"error_code": "instructions_unusable"}` for `unusable` / `absent` / `none`
+
+## POST /api/v1/servers/{id}/instructions/block · /unblock
+
+Body: `{"expected_incarnation": 7}` (optional). 200 / 409 `server_replaced`.
+
+## POST /api/v1/servers/{id}/security/approve (extended)
+
+New optional field `expected_instructions_hash`. Semantics: spec FR-009. Response adds `instructions_pending: bool`. 409 `stale` gains `instructions: "changed"`.
+
+## Server payloads
+
+`GET /api/v1/servers` and `/servers/{id}` gain `instructions_status` (`none|pending|approved|changed|unusable|absent|blocked`) for administrators only.
+
+## SSE
+
+`instructions.changed` `{ "server": "weather", "status": "changed" }`; not delivered to scoped callers.
