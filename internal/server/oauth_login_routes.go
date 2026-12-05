@@ -98,7 +98,7 @@ func (s *Server) oauthLoginGate(prev, served http.Handler) http.Handler {
 // "/" handler; each is the off-state fallback of its patterns. oauthMCP is the
 // MCP chain served on /mcp/oauth* while the feature is on (it authenticates
 // mcp_oat_ access tokens itself, see oauthResourceAuth).
-func (s *Server) registerOAuthLoginRoutes(mux *http.ServeMux, mcpHandler, rootHandler, oauthMCP http.Handler) {
+func (s *Server) registerOAuthLoginRoutes(mux routeRegistrar, mcpHandler, rootHandler, oauthMCP http.Handler) {
 	mcpGate := s.oauthLoginGate(mcpHandler, oauthMCP)
 	for _, p := range oauthLoginMCPPatterns {
 		mux.Handle(p, mcpGate)

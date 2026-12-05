@@ -133,7 +133,19 @@ type Server struct {
 	// oauthStreams tracks authenticated browser-login requests so a revoke or
 	// a switch-off ends what is already open (oauth_login_streams.go); nil
 	// until the first one.
-	oauthStreams         atomic.Pointer[oauthStreamRegistry]
+	oauthStreams atomic.Pointer[oauthStreamRegistry]
+	// remote is the Spec 145 remote-mode state (marker cache, counters, cap)
+	// behind remoteChokePoint, the outermost handler of the main listener.
+	remote *remoteMode
+	// remoteConfigOverride replaces the live config for the choke point in
+	// unit tests that run without a runtime. Nil in production.
+	remoteConfigOverride func() *config.Config
+	// localHandler is the handler chain every request used before Spec 145;
+	// the choke point wraps it (and HSTS, when on, wraps it inside).
+	localHandler http.Handler
+	// routes is the inventory of every pattern on the main router (Spec 145
+	// FR-008): the remote route walk enumerates it.
+	routes               *routeInventory
 	oauthStreamsMu       sync.Mutex // guards oauthStreamsStopping and the registry's creation
 	oauthStreamsRun      uint64     // server-run generation, bumped by resetOAuthStreams
 	oauthStreamsStopping bool       // set by stopOAuthStreamsOfRun, cleared by a new run
@@ -575,6 +587,7 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 	// startup snapshot now, which NewService stored without running any
 	// observer (see warmProfileIndex).
 	server.installProfilePublishObserver(mcpProxy)
+	server.installRemoteMode()
 	server.warmProfileIndex()
 
 	server.runtime.StartBackgroundInitialization()
@@ -3401,7 +3414,7 @@ func profileNotSelectable(w http.ResponseWriter, slug string) {
 // the outer mux must explicitly forward it — otherwise GET /metrics returns 404
 // even when metrics are enabled. The forward is gated on metrics actually being
 // enabled so a disabled deployment keeps /metrics unrouted (404).
-func (s *Server) registerHTTPHandlers(mux *http.ServeMux, httpAPIServer http.Handler) {
+func (s *Server) registerHTTPHandlers(mux routeRegistrar, httpAPIServer http.Handler) {
 	mux.Handle("/api/", httpAPIServer)
 	// /events is a long-lived SSE stream: it must escape http.Server.WriteTimeout
 	// (and, being a GET, ReadTimeout) or the connection dies mid-stream (GH #965).
@@ -3684,6 +3697,9 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	s.mu.Unlock()
 
 	mux := http.NewServeMux()
+	// Spec 145 FR-008: every pattern of the main router is registered
+	// through this inventory, which the remote route walk enumerates.
+	routes := newRouteInventory(mux)
 
 	// Create a logging wrapper for debugging client connections
 	loggingHandler := s.mcpLoggingHandler
@@ -3700,8 +3716,8 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// for the audit line (the mount is fixed here, never by a header).
 	tagMCP := httpapi.TagRequestMeta(reqcontext.MountMCP, s.trustedProxiesProvider())
 	mcpHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(streamableServer))))))
-	mux.Handle("/mcp", mcpHandler)
-	mux.Handle("/mcp/", mcpHandler) // Handle trailing slash
+	routes.Handle("/mcp", mcpHandler)
+	routes.Handle("/mcp/", mcpHandler) // Handle trailing slash
 
 	// Routing mode dedicated endpoints (Spec 031)
 	// Each endpoint always serves its specific routing mode regardless of config.
@@ -3709,22 +3725,22 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	directStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeDirect),
 		clientFacingStreamableOptions(s.liveConfig)...)
 	directHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(directStreamable))))))
-	mux.Handle("/mcp/all", directHandler)
-	mux.Handle("/mcp/all/", directHandler)
+	routes.Handle("/mcp/all", directHandler)
+	routes.Handle("/mcp/all/", directHandler)
 
 	// /mcp/code → code_execution mode (JS orchestration)
 	codeExecStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeCodeExecution),
 		clientFacingStreamableOptions(s.liveConfig)...)
 	codeExecHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(codeExecStreamable))))))
-	mux.Handle("/mcp/code", codeExecHandler)
-	mux.Handle("/mcp/code/", codeExecHandler)
+	routes.Handle("/mcp/code", codeExecHandler)
+	routes.Handle("/mcp/code/", codeExecHandler)
 
 	// /mcp/call → retrieve_tools mode (focused: retrieve_tools + call_tool_read/write/destructive)
 	callToolStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeRetrieveTools),
 		clientFacingStreamableOptions(s.liveConfig)...)
 	callToolHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.mcpAuthMiddleware(loggingHandler(clientFacingEraGuard(callToolStreamable))))))
-	mux.Handle("/mcp/call", callToolHandler)
-	mux.Handle("/mcp/call/", callToolHandler)
+	routes.Handle("/mcp/call", callToolHandler)
+	routes.Handle("/mcp/call/", callToolHandler)
 
 	// /mcp/p/<slug> → profile-scoped retrieve_tools mode (Spec 057)
 	// Profile resolution is done by profileMiddleware which runs AFTER mcpAuthMiddleware
@@ -3732,22 +3748,22 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	profileStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(config.RoutingModeRetrieveTools),
 		clientFacingStreamableOptions(s.liveConfig)...)
 	profileHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(s.profileMiddleware(setLevelSessionGuard(s.knownMCPSession, loggingHandler(clientFacingEraGuard(profileStreamable)))))))))
-	mux.Handle("/mcp/p/", profileHandler)
-	mux.Handle("/mcp/p", profileHandler)
+	routes.Handle("/mcp/p/", profileHandler)
+	routes.Handle("/mcp/p", profileHandler)
 
 	// /mcp/s/<server> → one upstream's tools under their own names, with the
 	// upstream's own instructions (mcp_single_server.go). The same auth,
 	// host-validation and streaming wrappers as every other MCP route.
 	singleServerHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(markOwnSetLevelGuard(s.mcpAuthMiddleware(loggingHandler(http.HandlerFunc(s.serveSingleServer)))))))
-	mux.Handle("/mcp/s/", singleServerHandler)
+	routes.Handle("/mcp/s/", singleServerHandler)
 
 	s.logger.Info("Registered routing mode MCP endpoints",
 		zap.String("default_mode", cfg.RoutingMode),
 		zap.Strings("endpoints", []string{"/mcp/all", "/mcp/code", "/mcp/call", "/mcp/p/<slug>", "/mcp/s/<server>"}))
 
 	// Legacy endpoints for backward compatibility
-	mux.Handle("/v1/tool_code", mcpHandler)
-	mux.Handle("/v1/tool-code", mcpHandler) // Alias for python client
+	routes.Handle("/v1/tool_code", mcpHandler)
+	routes.Handle("/v1/tool-code", mcpHandler) // Alias for python client
 
 	// API v1 endpoints with chi router for REST API and SSE.
 	// MCP-32: pass the observability manager so /metrics is served (and HTTP
@@ -3756,6 +3772,8 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// Spec 108-f: the profiles service behind /profiles and /access/explain
 	// (both editions: profiles are admin-owned config in either).
 	httpAPIServer.SetProfilesService(s.runtime.ProfilesService())
+	// Spec 145 FR-025a: `mcpproxy oauth remote reset`.
+	httpAPIServer.SetRemoteOAuthReset(s.ResetRemoteOAuth)
 	// Spec 108-h: the `profiles` admin MCP tool reads the same admin views the
 	// REST routes do (one implementation, FR-037).
 	s.mcpProxy.SetAdminViews(httpAPIServer)
@@ -3957,7 +3975,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 
 	// Forward REST API, events, health, and (MCP-32) /metrics onto the outer
 	// mux. Extracted so the routing is unit-testable (MCP-3135 regression).
-	s.registerHTTPHandlers(mux, httpAPIServer)
+	s.registerHTTPHandlers(routes, httpAPIServer)
 
 	// Debug / profiling endpoints (API-key gated). Block & mutex profiles
 	// default to off; we enable them when the route is hit so the running
@@ -3991,19 +4009,19 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 		gruntime.SetMutexProfileFraction(100)     // sample 1% of contention
 		pprofMux.ServeHTTP(w, r)
 	})
-	mux.Handle("/debug/pprof/", pprofGated)
+	routes.Handle("/debug/pprof/", pprofGated)
 	s.logger.Info("Registered pprof endpoints", zap.String("path", "/debug/pprof/"))
 
 	// Swagger UI (OpenAPI documentation) - mounted directly on main mux for /swagger/* access
 	swaggerHandler := httpapi.SetupSwaggerHandler(s.logger.Sugar(), s.trustedProxiesProvider())
-	mux.Handle("/swagger/", swaggerHandler)
+	routes.Handle("/swagger/", swaggerHandler)
 	s.logger.Info("Registered Swagger UI endpoint", zap.String("swagger_endpoint", "/swagger/*"))
 
 	// Web UI endpoints (serves embedded Vue.js frontend) with selective API key protection.
 	// Explicit HTTPS reverse-proxy callbacks reuse OAuth's state/PKCE flow.
 	// Providers cannot attach an API key; the callback dispatcher requires a
 	// live, single-use state and never initiates a sign-in itself.
-	mux.HandleFunc(config.OAuthRemoteCallbackPrefix, oauth.GetGlobalCallbackManager().RemoteCallbackHandler)
+	routes.HandleFunc(config.OAuthRemoteCallbackPrefix, oauth.GetGlobalCallbackManager().RemoteCallbackHandler)
 
 	// Spec 080 (FR-006): every serve of the UI entrypoint (index document)
 	// increments the persistent web_ui_opened funnel counter — independent of
@@ -4015,7 +4033,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 		}
 	})
 	selectiveProtectedWebUIHandler := s.createSelectiveWebUIProtectedHandler(http.StripPrefix("/ui", webUIHandler))
-	mux.Handle("/ui/", selectiveProtectedWebUIHandler)
+	routes.Handle("/ui/", selectiveProtectedWebUIHandler)
 	// Redirect root to web UI
 	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -4031,11 +4049,11 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 		}
 		http.NotFound(w, r)
 	})
-	mux.Handle("/", rootHandler)
+	routes.Handle("/", rootHandler)
 	// Spec 132: opt-in browser login. Behaves exactly like the handlers above
 	// until mcp_oauth_enabled is switched on (or the feature has been used).
 	oauthMCPHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.oauthResourceAuth(loggingHandler(clientFacingEraGuard(streamableServer))))))
-	s.registerOAuthLoginRoutes(mux, mcpHandler, rootHandler, oauthMCPHandler)
+	s.registerOAuthLoginRoutes(routes, mcpHandler, rootHandler, oauthMCPHandler)
 	s.logger.Info("Registered Web UI endpoints", zap.Strings("ui_endpoints", []string{"/ui/", "/"}))
 
 	// Determine actual TCP address for logging
@@ -4077,16 +4095,23 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	readTimeout, writeTimeout, idleTimeout := httpServerTimeouts(cfg)
 
 	s.mu.Lock()
+	s.localHandler = instanceGuard(newInstanceID(), mux)
+	s.routes = routes
 	s.httpServer = &http.Server{
 		Addr: cfg.Listen,
 		// Spec 141 FR-009c: a new instance id for every serving run
 		// (process start and each StopServer/StartServer cycle).
-		Handler:           instanceGuard(newInstanceID(), mux),
-		ReadHeaderTimeout: 60 * time.Second, // Slowloris guard — deliberately not configurable
-		ReadTimeout:       readTimeout,      // Full request read timeout (http_read_timeout)
-		WriteTimeout:      writeTimeout,     // Response write timeout (http_write_timeout; 0 = none; streaming routes opt out)
-		IdleTimeout:       idleTimeout,      // Keep-alive timeout for persistent connections (http_idle_timeout)
-		MaxHeaderBytes:    1 << 20,          // 1MB max header size
+		// Spec 145: the remote choke point is the outermost handler on every
+		// listener; with remote mode never used it only passes requests on.
+		Handler: s.remoteChokePoint(s.localHandler),
+		// The choke point answers `OPTIONS *` itself (exactly as net/http
+		// does while remote mode is unused; as a remote request otherwise).
+		DisableGeneralOptionsHandler: true,
+		ReadHeaderTimeout:            60 * time.Second, // Slowloris guard — deliberately not configurable
+		ReadTimeout:                  readTimeout,      // Full request read timeout (http_read_timeout)
+		WriteTimeout:                 writeTimeout,     // Response write timeout (http_write_timeout; 0 = none; streaming routes opt out)
+		IdleTimeout:                  idleTimeout,      // Keep-alive timeout for persistent connections (http_idle_timeout)
+		MaxHeaderBytes:               1 << 20,          // 1MB max header size
 		// Enable connection state tracking for better debugging
 		ConnState: s.logConnectionState,
 		// Tag connections with their source (TCP vs Tray)
@@ -4164,10 +4189,9 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 		}
 
 		// Apply HSTS middleware if enabled
-		handler := s.httpServer.Handler
 		if cfg.TLS.HSTS {
-			handler = withHSTS(handler)
-			s.httpServer.Handler = handler
+			// HSTS goes inside the choke point, which stays outermost.
+			s.httpServer.Handler = s.remoteChokePoint(withHSTS(s.localHandler))
 		}
 
 		// Issue #1623: wrap ONLY the TCP listener. The tray/Unix socket stays
