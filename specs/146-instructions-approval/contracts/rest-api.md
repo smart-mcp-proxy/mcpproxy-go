@@ -14,7 +14,9 @@ Agent tokens get 403 before any runtime call on every door below.
   "approved": { "text": "…", "hash": "in1-…", "approved_at": "…", "approved_by": "baseline" },
   "current":  { "text": "…", "hash": "in1-…", "bytes": 412 },
   "unusable_reason": null,
-  "scan": { "hash": "in1-…", "verdict": "clean", "complete": true, "signals": [], "findings": [], "withheld_by_bundle": false },
+  "operator_review_required": false,
+  "scan": { "hash": "in1-…", "bundle_digest": "…", "verdict": "clean", "complete": true, "signals": [], "findings": [] },
+  "served_check": { "hash": "in1-…", "bundle_digest": "…", "verdict": "clean", "complete": true },
   "served": true
 }
 ```
@@ -23,10 +25,11 @@ Agent tokens get 403 before any runtime call on every door below.
 ## POST /api/v1/servers/{id}/instructions/approve
 
 Body: `{"expected_hash": "in1-…", "expected_incarnation": 7}` (`expected_hash` required).
-- 200 `{"success": true, "status": "approved"}`
-- 409 `{"error_code": "review_out_of_date", "stale": {"instructions": "changed"}}` when `expected_hash` ≠ current hash
-- 409 `{"error_code": "server_replaced"}` on incarnation mismatch
-- 422 `{"error_code": "instructions_unusable"}` for `unusable` / `absent` / `none`
+Checked in this order:
+1. 409 `{"error_code": "server_replaced"}` on incarnation mismatch
+2. 422 `{"error_code": "instructions_unusable"}` for `unusable` / `absent` / `none`
+3. 409 `{"error_code": "review_out_of_date", "stale": {"instructions": "changed"}}` when `expected_hash` ≠ current hash (the newest handshake text, FR-012)
+4. 200 `{"success": true, "status": "approved"}`
 
 ## POST /api/v1/servers/{id}/instructions/block · /unblock
 
@@ -38,8 +41,8 @@ New optional field `expected_instructions_hash`. Semantics: spec FR-009. Respons
 
 ## Server payloads
 
-`GET /api/v1/servers` and `/servers/{id}` gain `instructions_status` (`none|pending|approved|changed|unusable|absent|blocked`) for administrators only.
+`GET /api/v1/servers` and `/servers/{id}` gain `instructions_status` (`none|pending|approved|changed|unusable|absent|blocked|off`) for administrators only.
 
 ## SSE
 
-`instructions.changed` `{ "server": "weather", "status": "changed" }`; not delivered to scoped callers.
+`instructions.changed` `{ "server": "weather", "status": "changed" }` on any change of status, current hash, blocked, served state or evidence; not delivered to scoped callers. `instructions_review` attention items are filtered out of the attention list and `attention.changed` for scoped callers.

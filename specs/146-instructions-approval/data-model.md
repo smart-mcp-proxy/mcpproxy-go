@@ -9,7 +9,10 @@ type InstructionsRecord struct {
     ServerName        string             `json:"server_name"`
     Status            string             `json:"status"`             // pending|approved|changed|unusable|absent
     Blocked           bool               `json:"blocked,omitempty"`
-    UnusableReason    string             `json:"unusable_reason,omitempty"` // size|encoding
+    OperatorReviewRequired bool          `json:"operator_review_required,omitempty"` // set while the server is quarantined; cleared only by a hash-bound operator approval
+    HadText           bool               `json:"had_text"`          // some capture was non-empty (baseline eligibility)
+    ConnGeneration    int64              `json:"conn_generation"`
+    UnusableReason    string             `json:"unusable_reason,omitempty"` // size
     Current           string             `json:"current"`            // latest captured text ("" when absent; not stored when unusable:size, only its hash and length)
     CurrentHash       string             `json:"current_hash"`       // in1-<hex>; "" when absent
     CurrentBytes      int                `json:"current_bytes"`
@@ -19,7 +22,8 @@ type InstructionsRecord struct {
     ApprovedBy        string             `json:"approved_by,omitempty"` // baseline|scan|auto|<actor>
     HashSchemaVersion int                `json:"hash_schema_version"` // 1
     Incarnation       int64              `json:"incarnation"`
-    Scan              *InstructionsScan  `json:"scan,omitempty"`
+    Scan              *InstructionsScan  `json:"scan,omitempty"`         // evidence for Current
+    ServedCheck       *InstructionsScan  `json:"served_check,omitempty"` // evidence for Approved (automatic approvals only)
     FirstSeen         time.Time          `json:"first_seen"`
     UpdatedAt         time.Time          `json:"updated_at"`
     CaptureSeq        uint64             `json:"capture_seq"`
@@ -27,13 +31,13 @@ type InstructionsRecord struct {
 
 type InstructionsScan struct {
     Hash         string    `json:"hash"`          // the text it scanned
-    BundleDigest string    `json:"bundle_digest"`
+    BundleDigest string    `json:"bundle_digest"` // returned by the scanner for the snapshot it used
+    PeersDigest  string    `json:"peers_digest"`
     Verdict      string    `json:"verdict"`       // clean|warnings|dangerous
     Complete     bool      `json:"complete"`
     Signals      []string  `json:"signals,omitempty"`
     Findings     []InstructionsFinding `json:"findings,omitempty"` // rule, severity, offset, evidence; capped like SkillScanFinding
     ScannedAt    time.Time `json:"scanned_at"`
-    Withheld     bool      `json:"withheld_by_bundle,omitempty"` // FR-011, automatic approvals only
 }
 ```
 
@@ -47,9 +51,11 @@ type InstructionsScan struct {
 ## State transitions
 
 ```
-(none) --first capture, trusted, clean+complete--> approved(baseline)
-(none) --first capture, otherwise--------------> pending
-pending --scan mode clean+complete-------------> approved(scan)
+(no text yet) --first text, quarantined-------> pending(operator_review_required)
+(no text yet) --first text, trusted, clean+complete--> approved(baseline)
+(no text yet) --first text, otherwise----------> pending
+any capture, phase 1 (scan unknown) never approves in manual/scan except restore
+pending (no operator flag) --scan mode clean+complete--> approved(scan)
 pending|changed --operator approve(hash)-------> approved(<actor>)
 approved --different text (manual/scan)--------> changed           [Q1]
 approved --different text (auto/quarantine off)-> approved(auto)
@@ -66,8 +72,8 @@ blocked flag: orthogonal; while set nothing is served
 | server disabled / quarantined / `upstream_instructions: off` | nothing |
 | `Blocked` | nothing |
 | status `pending` or `absent` | nothing |
-| status `approved`, `changed`, `unusable` with an approved copy | approved copy, unless FR-011 withholds an automatic approval |
+| status `approved`, `changed`, `unusable` with an approved copy | approved copy, unless `served_check` of an automatic approval is not clean+complete |
 
 ## Activity row `instructions_change` (administrator-only)
 
-Fields: `server`, `action` (baselined|auto_approved|pending|held_changed|restored|approved|blocked|unblocked|unusable|absent), `previous_hash`, `current_hash`, `reason`, actor (RequestActor or system). Never the text.
+Fields: `server`, `action` (baselined|auto_approved|pending|held_changed|restored|approved|blocked|unblocked|unusable|absent|withheld), `previous_hash`, `current_hash`, `reason`, actor (RequestActor or system). Never the text.
