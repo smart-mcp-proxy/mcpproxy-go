@@ -20,21 +20,42 @@ import (
 
 // closeLogTransport is an MCP transport that records its Close, which for stdio is what closes the
 // server's stdin, after delay. The embedded nil interface panics on anything else.
+//
+// The disconnect drops the error Close returns, so a record that could not be written is kept in
+// err for the test to check: otherwise it reads as a close that never happened (#2159).
 type closeLogTransport struct {
 	transport.Interface
 	log   string
 	delay time.Duration
+	err   chan error // receives the outcome of the one Close
 }
 
 func (t closeLogTransport) Close() error {
 	time.Sleep(t.delay)
-	f, err := os.OpenFile(t.log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.WriteString("close-stdin\n")
+	err := appendLine(t.log, "close-stdin")
+	t.err <- err
 	return err
+}
+
+// appendLine appends line to the log the fake docker also writes. On Windows, opening the file
+// can fail for a moment while another process (cmd.exe running the fake docker, or a virus
+// scanner looking at the new file) holds it, so the open is retried for a while.
+func appendLine(log, line string) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, err = f.WriteString(line + "\n")
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			return err
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // installDockerLogging puts a docker on PATH that logs the command it got, answers `ps` with row
@@ -43,12 +64,16 @@ func installDockerLogging(t *testing.T, log, row, wait string) {
 	t.Helper()
 	dir := t.TempDir()
 	if runtime.GOOS == osWindows {
+		ping := filepath.Join(os.Getenv("SystemRoot"), "System32", "ping.exe")
 		onWait := map[string]string{
 			waitExits: "exit /b 0",
-			waitStays: `"` + filepath.Join(os.Getenv("SystemRoot"), "System32", "ping.exe") + `" -n 4 127.0.0.1 >nul`,
+			waitStays: `"` + ping + `" -n 4 127.0.0.1 >nul`,
 			waitFails: "exit /b 1",
 		}[wait]
-		script := fmt.Sprintf("@echo off\r\necho %%1>>\"%s\"\r\nif %%1==ps echo %s\r\nif %%1==wait %s\r\n", log, row, onWait)
+		// The append is retried (about 2 s at most) for the same reason as appendLine's.
+		script := fmt.Sprintf("@echo off\r\nset n=0\r\n:log\r\n(echo %%1>>\"%s\") && goto logged\r\n"+
+			"set /a n+=1\r\nif %%n%% lss 200 (\"%s\" -n 1 -w 10 192.0.2.1 >nul & goto log)\r\n:logged\r\n"+
+			"if %%1==ps echo %s\r\nif %%1==wait %s\r\n", log, ping, row, onWait)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "docker.cmd"), []byte(script), 0o600))
 	} else {
 		onWait := map[string]string{waitExits: "exit 0", waitStays: "exec /bin/sleep 3", waitFails: "exit 1"}[wait]
@@ -91,11 +116,20 @@ func TestDisconnectDocker_ClosesStdinBeforeStopping(t *testing.T) {
 			c.stdioProc = proc
 			c.isDockerCommand = true
 			c.containerID, c.containerOwner = id, "smoke"
-			c.client = mcpclient.NewClient(closeLogTransport{log: log, delay: closeDelay})
+			closed := make(chan error, 1)
+			c.client = mcpclient.NewClient(closeLogTransport{log: log, delay: closeDelay, err: closed})
 
 			begin := time.Now()
 			require.NoError(t, c.DisconnectWithContext(context.Background()))
 			elapsed := time.Since(begin)
+			// The disconnect returns only after the close: a stop that does not wait for it is
+			// caught by the order below, a close that was never made by this receive.
+			select {
+			case err := <-closed:
+				require.NoError(t, err, "recording the stdin close")
+			default:
+				t.Fatal("the disconnect returned before closing the stdin")
+			}
 
 			raw, err := os.ReadFile(log)
 			require.NoError(t, err)
@@ -116,4 +150,22 @@ func TestDisconnectDocker_ClosesStdinBeforeStopping(t *testing.T) {
 			}
 		})
 	}
+}
+
+// #2159: on Windows the close's record went missing while the fake docker held the log. A log
+// that cannot be opened for a moment stands in for that here: the record is still written.
+func TestAppendLine_RetriesWhileTheLogCannotBeOpened(t *testing.T) {
+	if runtime.GOOS == osWindows || os.Geteuid() == 0 {
+		t.Skip("needs a file mode that refuses this user's writes")
+	}
+	log := filepath.Join(t.TempDir(), "calls.log")
+	require.NoError(t, os.WriteFile(log, []byte("wait\n"), 0o400))
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		_ = os.Chmod(log, 0o600)
+	}()
+	require.NoError(t, appendLine(log, "close-stdin"))
+	raw, err := os.ReadFile(log)
+	require.NoError(t, err)
+	require.Equal(t, []string{"wait", "close-stdin"}, strings.Fields(string(raw)))
 }
