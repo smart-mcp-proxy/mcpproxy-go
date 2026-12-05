@@ -90,10 +90,15 @@ func TestConvertGenericServersToTyped_OAuth(t *testing.T) {
 			"created":       time.Date(2025, 11, 29, 15, 49, 25, 0, time.UTC),
 			"updated":       time.Date(2025, 11, 29, 15, 49, 25, 0, time.UTC),
 			"oauth": map[string]interface{}{
-				"auth_url":  "https://mcp.sentry.dev/oauth/authorize",
-				"token_url": "https://mcp.sentry.dev/oauth/token",
-				"client_id": "test-client-id",
-				"scopes":    []interface{}{"read", "write"},
+				"discovery": map[string]interface{}{
+					"issuer":                 "https://mcp.sentry.dev",
+					"authorization_endpoint": "https://mcp.sentry.dev/oauth/authorize",
+					"token_endpoint":         "https://mcp.sentry.dev/oauth/token",
+				},
+				"registered_client_id": "dcr-client",
+				"has_refresh_token":    true,
+				"client_id":            "test-client-id",
+				"scopes":               []interface{}{"read", "write"},
 				"extra_params": map[string]interface{}{
 					"resource": "https://mcp.sentry.dev/mcp",
 					"audience": "sentry-api",
@@ -115,8 +120,12 @@ func TestConvertGenericServersToTyped_OAuth(t *testing.T) {
 
 	// The critical assertions: OAuth config should be extracted
 	require.NotNil(t, server.OAuth, "OAuth config should not be nil")
-	assert.Equal(t, "https://mcp.sentry.dev/oauth/authorize", server.OAuth.AuthURL)
-	assert.Equal(t, "https://mcp.sentry.dev/oauth/token", server.OAuth.TokenURL)
+	require.NotNil(t, server.OAuth.Discovery)
+	assert.Equal(t, "https://mcp.sentry.dev", server.OAuth.Discovery.Issuer)
+	assert.Equal(t, "https://mcp.sentry.dev/oauth/authorize", server.OAuth.Discovery.AuthorizationEndpoint)
+	assert.Equal(t, "https://mcp.sentry.dev/oauth/token", server.OAuth.Discovery.TokenEndpoint)
+	assert.Equal(t, "dcr-client", server.OAuth.RegisteredClientID)
+	assert.True(t, server.OAuth.HasRefreshToken)
 	assert.Equal(t, "test-client-id", server.OAuth.ClientID)
 	assert.Equal(t, []string{"read", "write"}, server.OAuth.Scopes)
 	assert.Equal(t, 8080, server.OAuth.RedirectPort)
@@ -144,7 +153,7 @@ func TestConvertGenericServersToTyped_EmptyOAuth(t *testing.T) {
 
 	require.Len(t, servers, 1)
 	require.NotNil(t, servers[0].OAuth, "Even empty oauth map should create non-nil OAuth config")
-	assert.Empty(t, servers[0].OAuth.AuthURL)
+	assert.Nil(t, servers[0].OAuth.Discovery)
 	assert.Empty(t, servers[0].OAuth.ClientID)
 }
 

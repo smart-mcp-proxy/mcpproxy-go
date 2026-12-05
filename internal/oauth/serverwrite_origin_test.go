@@ -2,12 +2,14 @@ package oauth
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 )
 
 // An echoed client_secret mask is restored only while every endpoint override
@@ -58,12 +60,24 @@ func TestUnmaskLiveOAuth_SecretStaysWithItsEndpoints(t *testing.T) {
 func TestCheckOAuthWriteKeys(t *testing.T) {
 	for _, ok := range []string{
 		`{"client_id":"c","client_secret":"s","scopes":["a"],"extra_params":{"x":"y"}}`,
-		`{"auth_url":"","token_url":"","token_expires_at":null,"token_valid":false,"redirect_port":1,"autodiscovery":false}`,
+		`{"token_expires_at":null,"token_valid":false,"redirect_port":1,"autodiscovery":false,` +
+			`"discovery":{"issuer":"https://i.example"},"registered_client_id":"r","registered_redirect_uri":"http://127.0.0.1/cb","has_refresh_token":true}`,
 		`null`, `{}`,
 	} {
 		assert.NoError(t, CheckOAuthWriteKeys(json.RawMessage(ok)), ok)
 	}
-	err := CheckOAuthWriteKeys(json.RawMessage(`{"client_secert":"s","zeta":1}`))
+	// Every key a read returns is accepted, including read-only state added later.
+	every := map[string]any{}
+	for k := range jsonKeys(reflect.TypeOf(contracts.OAuthConfig{})) {
+		every[k] = nil
+	}
+	raw, err := json.Marshal(every)
+	require.NoError(t, err)
+	assert.NoError(t, CheckOAuthWriteKeys(raw), string(raw))
+	// auth_url and token_url are no longer returned by a read.
+	require.ErrorContains(t, CheckOAuthWriteKeys(json.RawMessage(`{"auth_url":"","token_url":""}`)), "oauth.auth_url, oauth.token_url")
+
+	err = CheckOAuthWriteKeys(json.RawMessage(`{"client_secert":"s","zeta":1}`))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "oauth.client_secert, oauth.zeta")
 	err = CheckOAuthWriteKeys(json.RawMessage(`{"client_id":"c","autodiscovery":true}`))
