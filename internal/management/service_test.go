@@ -425,8 +425,10 @@ func TestListServers(t *testing.T) {
 				"oauth": map[string]interface{}{
 					"client_id": "test-client-123",
 					"scopes":    []interface{}{"read", "write"},
-					"auth_url":  "https://oauth.example.com/authorize",
-					"token_url": "https://oauth.example.com/token",
+					"discovery": map[string]interface{}{
+						"authorization_endpoint": "https://oauth.example.com/authorize",
+						"token_endpoint":         "https://oauth.example.com/token",
+					},
 				},
 			},
 		}
@@ -447,8 +449,9 @@ func TestListServers(t *testing.T) {
 		require.NotNil(t, server.OAuth, "OAuth config should be present")
 		assert.Equal(t, "test-client-123", server.OAuth.ClientID)
 		assert.Equal(t, []string{"read", "write"}, server.OAuth.Scopes)
-		assert.Equal(t, "https://oauth.example.com/authorize", server.OAuth.AuthURL)
-		assert.Equal(t, "https://oauth.example.com/token", server.OAuth.TokenURL)
+		require.NotNil(t, server.OAuth.Discovery)
+		assert.Equal(t, "https://oauth.example.com/authorize", server.OAuth.Discovery.AuthorizationEndpoint)
+		assert.Equal(t, "https://oauth.example.com/token", server.OAuth.Discovery.TokenEndpoint)
 	})
 
 	// ListServers must populate SecurityScan via the wired enricher so that

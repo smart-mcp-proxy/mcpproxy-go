@@ -590,12 +590,19 @@ func displayAuthStatusPretty(servers []map[string]interface{}) error {
 				}
 			}
 
-			if authURL, ok := oauth["auth_url"].(string); ok && authURL != "" {
-				fmt.Printf("  Auth URL: %s\n", authURL)
+			if id, _ := oauth["registered_client_id"].(string); id != "" {
+				fmt.Printf("  Registered Client ID: %s\n", id)
 			}
-
-			if tokenURL, ok := oauth["token_url"].(string); ok && tokenURL != "" {
-				fmt.Printf("  Token URL: %s\n", tokenURL)
+			if d, ok := oauth["discovery"].(map[string]interface{}); ok {
+				if v, _ := d["issuer"].(string); v != "" {
+					fmt.Printf("  Issuer: %s\n", v)
+				}
+				if v, _ := d["authorization_endpoint"].(string); v != "" {
+					fmt.Printf("  Authorization Endpoint: %s\n", v)
+				}
+				if v, _ := d["token_endpoint"].(string); v != "" {
+					fmt.Printf("  Token Endpoint: %s\n", v)
+				}
 			}
 		}
 

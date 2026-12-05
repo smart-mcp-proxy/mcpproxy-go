@@ -270,14 +270,24 @@ export interface ServerOAuthConfig {
   token_endpoint?: string
   registration_endpoint?: string
   auth_server_metadata_url?: string
-  // Discovered endpoints; currently always empty.
-  auth_url?: string
-  token_url?: string
   token_expires_at?: string
   token_valid?: boolean
   // True when the server has no oauth block and this object only reports
   // OAuth detected at runtime. A configured block, even an empty one, is not.
   autodiscovery?: boolean
+  // Read-only runtime state; a write ignores it. Discovery is what the last
+  // connection or sign-in found in this process.
+  discovery?: {
+    metadata_url?: string
+    issuer?: string
+    authorization_endpoint?: string
+    token_endpoint?: string
+    registration_endpoint?: string
+  }
+  // The client a dynamic registration stored (never its secret).
+  registered_client_id?: string
+  registered_redirect_uri?: string
+  has_refresh_token?: boolean
 }
 
 export interface Server {

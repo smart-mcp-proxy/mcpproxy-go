@@ -1383,6 +1383,11 @@ actor APIClient {
         // requests to the macOS tray for the surface_requests counter.
         let trayVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         request.setValue("tray/\(trayVersion)", forHTTPHeaderField: "X-MCPProxy-Client")
+        // Issue #2140: mark requests made while a window is open, so window
+        // use can be told apart from menu-only use.
+        if WindowPresence.isOpen {
+            request.setValue("1", forHTTPHeaderField: WindowPresence.headerName)
+        }
 
         if let body {
             request.httpBody = body
