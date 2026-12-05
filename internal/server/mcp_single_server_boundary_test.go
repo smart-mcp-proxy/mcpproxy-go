@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -171,6 +173,30 @@ func TestSingleServerBoundary_InstructionsOnlyForAdmittedCallers(t *testing.T) {
 		proxy.instructionsForCaller(scopedCtx("notion"), srv, ""))
 	assert.Empty(t, proxy.instructionsForCaller(pinnedCtx("legacy"), srv, ""), "pin outside reach")
 	assert.Empty(t, proxy.instructionsForCaller(scopedCtx("github"), srv, ""), "token not allowed the server")
+}
+
+// /mcp/s/<server> sends its server's instructions at initialize, so its
+// describe_tool leaves them out; the combined surface's describe_tool carries them.
+func TestSingleServerBoundary_DescribeToolOmitsServerInstructions(t *testing.T) {
+	proxy, _, _ := newProfilesV3FixtureUpstreams(t, nil)
+	proxy.RefreshDirectModeTools()
+	describe := func(h mcpserver.ToolHandlerFunc, id string) map[string]any {
+		t.Helper()
+		req := mcp.CallToolRequest{}
+		req.Params.Arguments = map[string]any{"tool_ids": []any{id}}
+		res, err := h(scopedCtx("notion"), req)
+		require.NoError(t, err)
+		text := res.Content[0].(mcp.TextContent).Text
+		require.False(t, res.IsError, text)
+		var out map[string]any
+		require.NoError(t, json.Unmarshal([]byte(text), &out), text)
+		require.Len(t, out["definitions"], 1, text)
+		return out
+	}
+
+	assert.NotContains(t, describe(proxy.singleServerDescribeHandler("notion"), "update_page"), "server_instructions")
+	assert.Equal(t, map[string]any{"notion": "upstream instructions of notion"},
+		describe(proxy.describeToolHandler(describeSurfaceDirect), "notion:update_page")["server_instructions"])
 }
 
 func TestSingleServerBoundary_QuarantinedAndDisabledServers(t *testing.T) {

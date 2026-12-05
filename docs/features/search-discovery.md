@@ -67,6 +67,10 @@ Response:
 }
 ```
 
+When a server in the results sent instructions in its `initialize` response,
+the response also carries them in `server_instructions`, keyed by server name.
+See [Agent Instructions](./agent-instructions.md#upstream-servers-instructions).
+
 ### Via REST API
 
 ```bash
