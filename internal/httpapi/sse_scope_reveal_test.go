@@ -605,6 +605,8 @@ func TestSSE_EveryRuntimeEventTypeIsClassified(t *testing.T) {
 		"activity.tool_title_change":        "administrator-only tool title decision (Spec 137 FR-010a): carries title text that may be unreviewed; dropped for scoped callers",
 		"activity.skill_quarantine_change":  "administrator-only skill approval row (Spec 125 FR-019a): names skills that may be unapproved, even on a visible server; dropped for scoped callers",
 		"activity.skill_access":             "administrator-only skill access row (Spec 125 FR-019a): names the id its caller asked for, which may be a held skill on a visible server; dropped for scoped callers",
+		"instructions.changed":              "administrator-only instructions review invalidation (Spec 146): names a server whose text may be unreviewed; dropped for scoped callers",
+		"activity.instructions_change":      "administrator-only instructions decision row (Spec 146): hashes of text that may be unreviewed; dropped for scoped callers",
 		"activity.client_request.completed": "administrator-only client request row (#1964): an exchange between a server and another caller's client; dropped for scoped callers",
 		"config.reloaded":                   "admin config document — dropped for a scoped caller",
 		"config.saved":                      "admin config document — dropped for a scoped caller",

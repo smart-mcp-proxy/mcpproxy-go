@@ -46,7 +46,7 @@ func (r *Runtime) ApproveInstructionsReviewedAt(ctx context.Context, serverName,
 		if off || rec == nil || rec.Status == storage.InstructionsStatusUnusable || rec.Status == storage.InstructionsStatusAbsent || rec.Current == "" {
 			return nil, fmt.Errorf("%w: upstream instructions of server %s cannot be approved", ErrInstructionsUnusable, serverName)
 		}
-		if rec.CurrentHash != expectedHash {
+		if rec.CurrentHash != expectedHash || r.instructionsCaptureQueued(serverName, rec) {
 			return nil, &StaleInstructionsReviewError{Server: serverName, Expected: expectedHash, CurrentHash: rec.CurrentHash}
 		}
 		if rec.Status == storage.InstructionsStatusApproved && rec.ApprovedHash == rec.CurrentHash && !rec.OperatorReviewRequired &&
@@ -155,7 +155,7 @@ func (r *Runtime) mutateInstructionsAt(ctx context.Context, serverName string, e
 // when expectedHash is not the current hash of serverName's instructions
 // record, nil when it is or when upstream_instructions is "off" (the binding
 // is ignored then). Caller may or may not hold L1: it only reads.
-func (r *Runtime) checkServerApprovalInstructions(serverName, expectedHash string) error {
+func (r *Runtime) checkServerApprovalInstructions(serverName, expectedHash string, checkQueued bool) error {
 	if r.storageManager == nil {
 		return nil
 	}
@@ -171,8 +171,13 @@ func (r *Runtime) checkServerApprovalInstructions(serverName, expectedHash strin
 	if rec != nil {
 		current = rec.CurrentHash
 	}
-	if current != expectedHash || current == "" {
+	if current != expectedHash || current == "" || (checkQueued && r.instructionsCaptureQueued(serverName, rec)) {
 		return &StaleInstructionsReviewError{Server: serverName, Expected: expectedHash, CurrentHash: current}
+	}
+	// A hash of instructions that cannot be approved refuses the whole
+	// server approval before anything is written.
+	if rec.Status == storage.InstructionsStatusUnusable || rec.Status == storage.InstructionsStatusAbsent || rec.Current == "" {
+		return fmt.Errorf("%w: upstream instructions of server %s cannot be approved", ErrInstructionsUnusable, serverName)
 	}
 	return nil
 }
@@ -181,7 +186,7 @@ func (r *Runtime) checkServerApprovalInstructions(serverName, expectedHash strin
 // approval that carries expected_instructions_hash runs before its commit,
 // so an ordinary mismatch writes nothing at all.
 func (r *Runtime) CheckServerApprovalInstructions(serverName, expectedHash string) error {
-	return r.checkServerApprovalInstructions(serverName, expectedHash)
+	return r.checkServerApprovalInstructions(serverName, expectedHash, true)
 }
 
 // ApproveServerApprovalInstructionsHeld runs inside the server approval's
@@ -190,8 +195,13 @@ func (r *Runtime) CheckServerApprovalInstructions(serverName, expectedHash strin
 // approval's approver, clearing operator_review_required. While
 // upstream_instructions is "off" it does nothing. Activity rows are
 // published after the caller's lock is released.
+//
+// The queued-capture test is not repeated here: the record cannot change
+// while the caller holds L1, the pre-check before the tool writes already
+// refused a queued handshake, and refusing now would leave those writes
+// committed. A handshake stamped in between is decided after this approval.
 func (r *Runtime) ApproveServerApprovalInstructionsHeld(serverName, expectedHash, by string) error {
-	if err := r.checkServerApprovalInstructions(serverName, expectedHash); err != nil {
+	if err := r.checkServerApprovalInstructions(serverName, expectedHash, false); err != nil {
 		return err
 	}
 	_, entry := r.instructionsPolicyHeld(serverName)
@@ -226,12 +236,51 @@ func (r *Runtime) ApproveServerApprovalInstructionsHeld(serverName, expectedHash
 	}
 	emit := instructionsEmit{server: serverName, action: InstructionsActionApproved, previousHash: previous, currentHash: rec.CurrentHash,
 		approvedBy: by, reason: "server_approval", changed: true, status: rec.Status}
-	r.instructions.wg.Add(1)
-	go func() {
-		defer r.instructions.wg.Done()
+	if r.instructions.begin() {
+		go func() {
+			defer r.instructions.wg.Done()
+			r.flushInstructionsEmits(context.Background(), []instructionsEmit{emit})
+		}()
+	} else {
 		r.flushInstructionsEmits(context.Background(), []instructionsEmit{emit})
-	}()
+	}
 	return nil
+}
+
+// KeepInstructionsReviewHeld runs inside a server approval that carries no
+// expected_instructions_hash (the caller holds serverName's approval lock):
+// unless the current text is already the approved copy, the record is marked
+// operator_review_required, so the text that was never shown to the
+// approver (recorded, or from a handshake still queued) stays pending
+// instead of being baselined once the server is trusted. A server with no
+// record gets one holding only the mark. Nothing happens while
+// upstream_instructions is "off".
+func (r *Runtime) KeepInstructionsReviewHeld(serverName string) error {
+	if r.storageManager == nil {
+		return nil
+	}
+	_, entry := r.instructionsPolicyHeld(serverName)
+	// Only the release of a quarantined server: re-approving a trusted
+	// server's integrity scan leaves its instructions to its trust mode.
+	if entry == nil || entry.UpstreamInstructionsOff() || !entry.Quarantined {
+		return nil
+	}
+	rec, err := r.getInstructionsRecord(serverName)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	queued := r.instructionsCaptureQueued(serverName, rec)
+	if rec == nil {
+		rec = &storage.InstructionsRecord{ServerName: serverName, FirstSeen: now, Status: storage.InstructionsStatusAbsent,
+			HashSchemaVersion: storage.InstructionsHashSchemaVersion}
+	} else if rec.OperatorReviewRequired ||
+		(!queued && rec.HasApproved() && rec.ApprovedHash == rec.CurrentHash && rec.Status == storage.InstructionsStatusApproved) {
+		return nil
+	}
+	rec.OperatorReviewRequired = true
+	rec.UpdatedAt = now
+	return r.storageManager.SaveInstructionsRecord(rec)
 }
 
 // InstructionsView is what the administrator REST door shows (FR-013).

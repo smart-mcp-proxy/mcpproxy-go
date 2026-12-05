@@ -73,8 +73,33 @@ func ScanToolMetadataVerdict(serverName string, tools []*config.ToolMetadata, pe
 }
 
 // InstructionsScanToolName is the synthetic tool name the upstream
-// instructions text is scanned as (Spec 146 D6).
-const InstructionsScanToolName = "initialize_instructions"
+// instructions text is scanned as (Spec 146 D6). It holds characters an MCP
+// tool name should not ("<", ">", " "); raw upstream names are kept as sent,
+// so a scan that meets a real tool of that name uses a variant no own or
+// peer tool has (instructionsScanName).
+const InstructionsScanToolName = "<initialize instructions>"
+
+// instructionsScanName returns a synthetic name no tool in own or peers has.
+func instructionsScanName(own []*config.ToolMetadata, peers map[string][]*config.ToolMetadata) string {
+	taken := map[string]bool{}
+	for _, t := range own {
+		if t != nil {
+			taken[t.Name] = true
+		}
+	}
+	for _, ts := range peers {
+		for _, t := range ts {
+			if t != nil {
+				taken[t.Name] = true
+			}
+		}
+	}
+	name := InstructionsScanToolName
+	for i := 1; taken[name]; i++ {
+		name = fmt.Sprintf("<initialize instructions %d>", i)
+	}
+	return name
+}
 
 // ScanInstructionsVerdict scans an upstream server's initialize instructions
 // (Spec 146 FR-011). The scanned set is the server's own current tools plus a
@@ -83,14 +108,15 @@ const InstructionsScanToolName = "initialize_instructions"
 // steering is detected. Only findings on the synthetic entry count. It also
 // returns the digest of the bundle snapshot the scan used.
 func ScanInstructionsVerdict(serverName, text string, ownTools []*config.ToolMetadata, peerTools map[string][]*config.ToolMetadata) (verdict string, findings []ScanFinding, coverageOK bool, bundleDigest string) {
+	name := instructionsScanName(ownTools, peerTools)
 	scanned := make([]*config.ToolMetadata, 0, len(ownTools)+1)
 	for _, t := range ownTools {
-		if t != nil && t.Name != InstructionsScanToolName {
+		if t != nil {
 			scanned = append(scanned, t)
 		}
 	}
-	scanned = append(scanned, &config.ToolMetadata{ServerName: serverName, Name: InstructionsScanToolName, Description: text})
-	loc := serverName + ":" + InstructionsScanToolName
+	scanned = append(scanned, &config.ToolMetadata{ServerName: serverName, Name: name, Description: text})
+	loc := serverName + ":" + name
 	return scanToolMetadata(serverName, scanned, peerTools, func(f ScanFinding) bool { return f.Location == loc })
 }
 

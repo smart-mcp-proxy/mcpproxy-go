@@ -367,8 +367,9 @@ type securityApproveRequest struct {
 	// instructions (Spec 146 FR-009): the current text is approved with the
 	// server, and a text that changed since the review refuses the whole
 	// approval with 409 review_out_of_date (stale.instructions "changed").
-	// Ignored while the server's upstream_instructions is "off".
-	ExpectedInstructionsHash string `json:"expected_instructions_hash,omitempty"`
+	// Ignored while the server's upstream_instructions is "off". Present but
+	// empty is a mismatch, never "no binding".
+	ExpectedInstructionsHash *string `json:"expected_instructions_hash,omitempty" extensions:"x-nullable"`
 }
 
 // reviewedSecurityApprover is the review-bound server approval of the
@@ -412,8 +413,8 @@ func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if req.ExpectedInstructionsHash != "" {
-		r = r.WithContext(scanner.WithExpectedInstructionsHash(r.Context(), req.ExpectedInstructionsHash))
+	if req.ExpectedInstructionsHash != nil {
+		r = r.WithContext(scanner.WithExpectedInstructionsHash(r.Context(), *req.ExpectedInstructionsHash))
 	}
 
 	// Use "api" as the approver since we don't have user context in personal edition
@@ -490,7 +491,7 @@ func (s *Server) addInstructionsOutcome(response map[string]interface{}, name st
 		return
 	}
 	pending := false
-	if !v.Off && v.Record != nil && !v.Record.Blocked {
+	if !v.Off && v.Record != nil {
 		switch v.Record.Status {
 		case storage.InstructionsStatusPending, storage.InstructionsStatusChanged, storage.InstructionsStatusChecking:
 			pending = true

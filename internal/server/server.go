@@ -5667,6 +5667,17 @@ func (a *serverUnquarantinerAdapter) ApproveServerApprovalInstructionsHeld(serve
 	return a.server.runtime.ApproveServerApprovalInstructionsHeld(serverName, expectedHash, by)
 }
 
+// KeepInstructionsReviewHeld keeps unreviewed instructions held when a
+// server is approved without expected_instructions_hash (Spec 146 FR-009).
+func (a *serverUnquarantinerAdapter) KeepInstructionsReviewHeld(serverName string) error {
+	if a.server == nil || a.server.runtime == nil {
+		return nil
+	}
+	return a.server.runtime.KeepInstructionsReviewHeld(serverName)
+}
+
+var _ scanner.InstructionsReviewKeeper = (*serverUnquarantinerAdapter)(nil)
+
 // scanSummaryEnricherAdapter bridges scanner.Service.GetScanSummary (which
 // returns the scanner-internal *scanner.ScanSummary type) to
 // management.SecurityScanEnricher (which returns the wire-shape

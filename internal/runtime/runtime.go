@@ -1314,6 +1314,11 @@ func (r *Runtime) lifetimeContext() context.Context {
 
 // Close releases runtime resources.
 func (r *Runtime) Close() error {
+	// Spec 146: instructions workers (captures, served-copy checks) are
+	// stopped and joined first, while the activity consumer still runs, so a
+	// decision they commit keeps its activity row.
+	r.instructions.shutdown()
+
 	r.mu.Lock()
 	if r.appCancel != nil {
 		r.appCancel()

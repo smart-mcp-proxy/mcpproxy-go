@@ -109,12 +109,30 @@ func (r *Runtime) ApprovedInstructions(serverName string) (text, hash string, ok
 	return *rec.Approved, rec.ApprovedHash, true
 }
 
+// instructionsDormant reports that serverName's instructions are not
+// reviewed at all (upstream_instructions "off" or not configured): the
+// served-copy watchers leave its record as it is.
+func (r *Runtime) instructionsDormant(serverName string) bool {
+	sc, err := r.storageManager.GetUpstreamServer(serverName)
+	return err != nil || sc == nil || sc.UpstreamInstructionsOff()
+}
+
 // servedCheckFor returns the served-copy check of rec's approved copy for
 // the current bundle and inventories: the stored one when its key still
 // matches, otherwise a fresh scan, which is stored (asynchronously when
 // async is set, so a serve never waits for the approval lock).
 func (r *Runtime) servedCheckFor(serverName string, rec *storage.InstructionsRecord, async bool) *storage.InstructionsScan {
+	// Readiness is read before and after the inventory: a discovery
+	// published in between makes the inventory not the certified one.
+	epochBefore, readyBefore := r.ownDiscoveryEpoch(serverName)
 	in := r.currentInstructionsScanInputs(serverName)
+	epochAfter, readyAfter := r.ownDiscoveryEpoch(serverName)
+	if !readyBefore || !readyAfter || epochBefore != epochAfter || !r.liveConnectionAt(serverName, epochAfter) {
+		// Until the live connection's tools are discovered no check is
+		// complete, cached or not (a reconnect keeps the old inventory and
+		// its digest). Not stored.
+		return &storage.InstructionsScan{Hash: rec.ApprovedHash, HoldReason: "own_tools_pending", ScannedAt: time.Now().UTC()}
+	}
 	if c := rec.ServedCheck; c != nil && c.Hash == rec.ApprovedHash && c.BundleDigest == in.bundleDigest &&
 		c.OwnToolsDigest == in.ownDigest && c.PeersDigest == in.peersDigest && c.HoldReason == "" {
 		return c
@@ -122,9 +140,7 @@ func (r *Runtime) servedCheckFor(serverName string, rec *storage.InstructionsRec
 	check := r.runInstructionsScan(serverName, *rec.Approved, rec.ApprovedHash, in, rec.CaptureSeq)
 	store := func() { r.storeServedCheck(serverName, rec.ApprovedHash, check) }
 	if async {
-		ctx := r.lifetimeContext()
-		if ctx.Err() == nil {
-			r.instructions.wg.Add(1)
+		if r.instructions.begin() {
 			go func() { defer r.instructions.wg.Done(); store() }()
 		}
 	} else {
@@ -145,7 +161,7 @@ func (r *Runtime) storeServedCheck(serverName, approvedHash string, check *stora
 	var emits []instructionsEmit
 	err = r.WithServerApprovalLockAt(serverName, inc, func() error {
 		rec, err := r.getInstructionsRecord(serverName)
-		if err != nil || rec == nil || rec.ApprovedHash != approvedHash || !rec.AutomaticallyApproved() {
+		if err != nil || rec == nil || rec.ApprovedHash != approvedHash || !rec.AutomaticallyApproved() || r.instructionsDormant(serverName) {
 			return err
 		}
 		wasWithheld := instructionsWithheld(rec)
@@ -183,14 +199,13 @@ func (r *Runtime) recheckServedInstructions() {
 	}
 	st.recheckRunning = true
 	st.recheckMu.Unlock()
-	ctx := r.lifetimeContext()
-	if ctx.Err() != nil {
+	ctx := st.workerContext()
+	if !st.begin() {
 		st.recheckMu.Lock()
 		st.recheckRunning = false
 		st.recheckMu.Unlock()
 		return
 	}
-	st.wg.Add(1)
 	go func() {
 		defer st.wg.Done()
 		for {
@@ -219,7 +234,7 @@ func (r *Runtime) recheckServedInstructionsOnce(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !instructionsServable(rec) || !rec.AutomaticallyApproved() {
+		if !instructionsServable(rec) || !rec.AutomaticallyApproved() || r.instructionsDormant(rec.ServerName) {
 			continue
 		}
 		r.servedCheckFor(rec.ServerName, rec, false)

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sync"
@@ -249,4 +250,23 @@ func TestInstructions_TerminologyMirrorsStorage(t *testing.T) {
 	require.Equal(t, internalRuntime.InstructionsDisplayNone, contracts.InstructionsStatusNone)
 	require.Equal(t, internalRuntime.InstructionsDisplayBlocked, contracts.InstructionsStatusBlocked)
 	require.Equal(t, internalRuntime.InstructionsDisplayOff, contracts.InstructionsStatusOff)
+}
+
+// An explicitly empty expected_instructions_hash is a binding (a mismatch),
+// never "no binding".
+func TestInstructions_SecurityApproveEmptyHashIsABinding(t *testing.T) {
+	var req securityApproveRequest
+	require.NoError(t, json.Unmarshal([]byte(`{"expected_instructions_hash":""}`), &req))
+	require.NotNil(t, req.ExpectedInstructionsHash)
+	require.NoError(t, json.Unmarshal([]byte(`{}`), &req))
+}
+
+// A blocked record still waiting for review reports instructions_pending.
+func TestInstructions_ApproveOutcomePendingWhenBlocked(t *testing.T) {
+	_, srv, _ := instrServer(t, func(c *instrTestController) {
+		c.view = internalRuntime.InstructionsView{Record: &storage.InstructionsRecord{Status: storage.InstructionsStatusPending, Blocked: true}}
+	})
+	resp := map[string]interface{}{}
+	srv.addInstructionsOutcome(resp, "alpha")
+	require.Equal(t, true, resp["instructions_pending"])
 }

@@ -43,7 +43,7 @@ New optional field `expected_instructions_hash`. Semantics: spec FR-009. Respons
 
 ## Server payloads
 
-`GET /api/v1/servers` and `/servers/{id}` gain `instructions_status` (`none|checking|pending|approved|changed|unusable|absent|blocked|off`) for administrators only.
+`GET /api/v1/servers` (the server list; there is no single-server GET) gains `instructions_status` (`none|checking|pending|approved|changed|unusable|absent|blocked|off`) for administrators only.
 
 ## SSE
 

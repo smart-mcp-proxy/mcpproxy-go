@@ -314,6 +314,7 @@ func TestReviewApproveBinding_ApproveInstructions(t *testing.T) {
 	last := posts[len(posts)-1]
 	assert.Equal(t, "/api/v1/servers/t/instructions/approve", last.path)
 	assert.Contains(t, last.body, `"expected_hash":"in1-abc"`)
+	assert.Contains(t, last.body, `"expected_incarnation":7`, "the reviewed incarnation binds the instructions write too")
 	assert.True(t, strings.HasSuffix(posts[len(posts)-2].path, "/tools/approve"))
 
 	// Without the flag nothing about instructions is sent.

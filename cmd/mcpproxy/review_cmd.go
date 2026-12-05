@@ -130,13 +130,19 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 			// Spec 146: instructions are approved after the tools, bound to
 			// the hash printed here.
 			var instrHash string
+			instrInc := state.incarnation
 			if approveInstructions {
-				h, ok, err := reviewInstructionsBinding(server)
+				h, inc, ok, err := reviewInstructionsBinding(server)
 				if err != nil {
 					return err
 				}
 				if ok {
 					instrHash = h
+					// A saved review may carry no incarnation: bind to the
+					// one the instructions were read at.
+					if instrInc <= 0 {
+						instrInc = inc
+					}
 				}
 			}
 			if !yes {
@@ -150,7 +156,7 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 				return err
 			}
 			if instrHash != "" {
-				return approveReviewedInstructions(server, instrHash)
+				return approveReviewedInstructions(server, instrHash, instrInc)
 			}
 			return nil
 		}
@@ -169,12 +175,15 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 		// Spec 146 FR-009: the instructions printed here are approved in the
 		// same commit as the server, or the whole approval is refused.
 		if approveInstructions {
-			h, ok, err := reviewInstructionsBinding(server)
+			h, inc, ok, err := reviewInstructionsBinding(server)
 			if err != nil {
 				return err
 			}
 			if ok {
 				body["expected_instructions_hash"] = h
+				if _, has := body["expected_incarnation"]; !has && inc > 0 {
+					body["expected_incarnation"] = inc
+				}
 			}
 		}
 		// Spec 117 FR-026: the approval records the server's tool baseline,
