@@ -49,7 +49,7 @@ type Result struct {
 // remote. The rules are checked in a fixed order and the first that matches
 // is reported.
 func Classify(r *http.Request, ipc bool, extraHeaders []string) Result {
-	if !authorityIsLocal(r, ipc) {
+	if !authorityIsLocal(r) {
 		return Result{Remote: true, Signal: SignalAuthority}
 	}
 	if !targetIsOriginForm(r) {
@@ -70,17 +70,15 @@ func Classify(r *http.Request, ipc bool, extraHeaders []string) Result {
 // header map (HTTP/2 keeps it there; HTTP/1 removes it after parsing). All
 // must be strict loopback authorities and equal (case-insensitive, no port
 // defaulting).
-func authorityIsLocal(r *http.Request, ipc bool) bool {
+func authorityIsLocal(r *http.Request) bool {
 	hostFields, hasHostField := r.Header["Host"]
 	if r.Host == "" {
-		// Only a truly absent authority on IPC is local: an HTTP/1.0 request
-		// without Host. HTTP/1.1 requires the field, so an empty r.Host there
-		// means an explicitly empty Host field (Go drops it from the map),
-		// which is not a strict loopback authority.
-		if !ipc || hasHostField || r.ProtoAtLeast(1, 1) {
-			return false
-		}
-		return true
+		// A missing or empty authority is remote everywhere, the socket and
+		// named pipe included (safer than spec FR-005, which lets a missing
+		// Host be local on IPC): Go drops an explicitly empty Host field from
+		// the header map, so "absent" and "empty" cannot be told apart, and
+		// every first-party IPC client sends Host: localhost.
+		return false
 	}
 	if !StrictLoopbackAuthority(r.Host) {
 		return false

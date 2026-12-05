@@ -64,7 +64,7 @@ func TestClassify(t *testing.T) {
 			r.Host = ""
 			r.RemoteAddr = ""
 			r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/1.0", 1, 0
-		}},
+		}, remote: true, signal: SignalAuthority},
 		{name: "empty host field on ipc http/1.1", ipc: true, mod: func(r *http.Request) { r.Host = ""; r.RemoteAddr = "" }, remote: true, signal: SignalAuthority},
 		{name: "long-s localhost", mod: func(r *http.Request) { r.Host = "localho\u017ft:8080" }, remote: true, signal: SignalAuthority},
 		{name: "public host on ipc", ipc: true, mod: func(r *http.Request) { r.Host = "mcp.example.com"; r.RemoteAddr = "@" }, remote: true, signal: SignalAuthority},

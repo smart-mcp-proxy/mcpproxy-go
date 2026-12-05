@@ -658,3 +658,48 @@ func TestRemoteChoke_StickyHeaderSurvivesReadFailure(t *testing.T) {
 	r.Header.Set("X-Visitor-IP", "1.2.3.4")
 	assert.Equal(t, http.StatusNotFound, rig.serve(r).Code)
 }
+
+// --- review round 2 ---------------------------------------------------------------
+
+// A header whose marker write failed reaches the marker on the next
+// successful write, even after the remote_oauth block is gone.
+func TestRemoteChoke_StickyHeaderIsWrittenAfterRecovery(t *testing.T) {
+	rig := newRemoteTestRig(t, remoteOnConfig())
+	rig.s.remote.observe(remoteOnConfig()) // marker without a header
+	require.True(t, rig.store.present())
+
+	withHdr := remoteOnConfig()
+	withHdr.RemoteOAuth.ClientIPHeader = "X-Visitor-IP"
+	rig.store.mu.Lock()
+	rig.store.writeErr = errors.New("disk full")
+	rig.store.mu.Unlock()
+	rig.s.remote.observe(withHdr) // write fails
+
+	rig.store.mu.Lock()
+	rig.store.writeErr = nil
+	rig.store.mu.Unlock()
+	rig.cfg.Store(config.DefaultConfig()) // block removed
+	rig.s.remote.observe(config.DefaultConfig())
+	r := localReq(http.MethodGet, "/mcp")
+	r.Header.Set("CF-Ray", "1")
+	assert.Equal(t, http.StatusNotFound, rig.serve(r).Code)
+
+	rig.store.mu.Lock()
+	hs := append([]string(nil), rig.store.marker.ClientIPHeaders...)
+	rig.store.mu.Unlock()
+	assert.Contains(t, hs, "x-visitor-ip", "the sticky header is persisted once storage recovers")
+}
+
+// A request that read the marker view before a reset must not recreate the
+// marker after the reset has deleted it.
+func TestRemoteChoke_OffRequestDoesNotUndoReset(t *testing.T) {
+	rig := newRemoteTestRig(t, remoteOnConfig())
+	rig.s.remote.observe(remoteOnConfig())
+	rig.cfg.Store(config.DefaultConfig())
+	rig.s.remote.observe(config.DefaultConfig())
+	require.NoError(t, rig.s.remote.reset(rig.cfg.Load))
+	// the racing request reaches ensureOffAfterUse after the reset
+	v := rig.s.remote.ensureOffAfterUse("")
+	assert.False(t, v.present)
+	assert.False(t, rig.store.present(), "reset stays effective")
+}

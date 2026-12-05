@@ -183,13 +183,36 @@ func (m *remoteMode) decide(cfg *config.Config) remoteDecision {
 	if !v.present && !m.used.Load() {
 		return remoteDecision{}
 	}
-	if !v.present || (hdr != "" && !v.readErr && !slices.Contains(v.headers, hdr)) {
+	if !v.present || (!v.readErr && !coversAll(v.headers, m.withSticky(withHeader(nil, hdr)))) {
 		// Off after use: keep the marker written and recording every
-		// client-IP header the configuration names, so removing the
-		// remote_oauth block later never forgets a tunnel signal.
-		v, _ = m.ensure(hdr)
+		// client-IP header the configuration names or this process saw,
+		// so removing the remote_oauth block later never forgets a
+		// tunnel signal.
+		v = m.ensureOffAfterUse(hdr)
 	}
 	return remoteDecision{classify: true, headers: m.withSticky(withHeader(v.headers, hdr))}
+}
+
+// ensureOffAfterUse is ensure for remote mode off: it writes only while the
+// install is still "used" when the lock is taken, so a request that raced a
+// successful reset does not recreate the marker.
+func (m *remoteMode) ensureOffAfterUse(hdr string) *remoteMarkerView {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v := m.loadLocked(); !v.present && !m.used.Load() {
+		return v
+	}
+	v, _ := m.ensureLocked(hdr)
+	return v
+}
+
+func coversAll(have, want []string) bool {
+	for _, h := range want {
+		if !slices.Contains(have, h) {
+			return false
+		}
+	}
+	return true
 }
 
 // withSticky adds the header names remembered by this process.
@@ -300,16 +323,16 @@ func (m *remoteMode) ensureLocked(hdr string) (*remoteMarkerView, bool) {
 	m.used.Store(true)
 	m.remember(hdr)
 	v := m.loadLocked()
-	if v.present && !v.readErr && (hdr == "" || slices.Contains(v.headers, hdr)) {
+	// Every header this process was asked to record (the sticky set holds
+	// hdr too), so a header whose earlier write failed reaches the marker on
+	// the next successful write.
+	hs := m.withSticky(nil)
+	if v.present && !v.readErr && coversAll(v.headers, hs) {
 		return v, true
 	}
 	st := m.storeOrNil()
 	if st == nil {
 		return v, false
-	}
-	var hs []string
-	if hdr != "" {
-		hs = []string{hdr}
 	}
 	mk, err := st.EnsureRemoteOAuthMarker(hs, m.now())
 	if err != nil {

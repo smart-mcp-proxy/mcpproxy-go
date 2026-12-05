@@ -164,6 +164,9 @@ func normalizePublicOrigin(raw string) (string, error) {
 	if strings.Contains(lh, "%") {
 		return "", originError("must not contain percent-encoding or a zone")
 	}
+	if strings.ContainsAny(u.Host, "[]") || !isDNSHostChars(lh) {
+		return "", originError("must be a DNS name (letters, digits, '-' and '.')")
+	}
 	// A public DNS name: at least two labels and a top-level label that
 	// starts with a letter. This refuses every numeric spelling a browser or
 	// resolver may read as an address (0x7f000001, 2130706433, 127.1,
@@ -231,4 +234,21 @@ func clientIPHeaderProblem(name string) string {
 		return "cannot be used as the client address header"
 	}
 	return ""
+}
+
+// isDNSHostChars reports whether host holds only LDH characters and dots,
+// with no empty, leading-hyphen or trailing-hyphen label.
+func isDNSHostChars(host string) bool {
+	for _, label := range strings.Split(strings.TrimSuffix(host, "."), ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
