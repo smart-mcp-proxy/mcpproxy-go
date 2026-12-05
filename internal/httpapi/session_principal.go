@@ -174,6 +174,11 @@ func tenantSessionAllowlist(method, path string) bool {
 		if sub == "skills" || strings.HasPrefix(sub, "skills/") {
 			return false
 		}
+		// Named must-refuse: upstream instructions (Spec 146) are reviewed
+		// text, administrator-only on every door, like the skills catalog.
+		if sub == "instructions" || strings.HasPrefix(sub, "instructions/") {
+			return false
+		}
 		return true // every other GET under /servers/{id}/**
 	}
 
