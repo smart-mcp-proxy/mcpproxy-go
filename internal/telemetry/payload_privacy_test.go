@@ -66,7 +66,7 @@ func TestPayloadHasNoForbiddenSubstrings(t *testing.T) {
 	})
 
 	// Exercise every counter so the payload is fully populated.
-	for _, s := range []Surface{SurfaceMCP, SurfaceCLI, SurfaceWebUI, SurfaceTray, SurfaceUnknown} {
+	for _, s := range []Surface{SurfaceMCP, SurfaceCLI, SurfaceWebUI, SurfaceTray, SurfaceTrayWindow, SurfaceUnknown} {
 		svc.Registry().RecordSurface(s)
 	}
 	for _, name := range []string{

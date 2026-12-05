@@ -118,6 +118,22 @@ the change comes from this button or from editing the file by hand. A reference
 that resolves to a different value, or that cannot be resolved, still signs the
 server out.
 
+### What discovery found and the stored sign-in
+
+Most servers configure no OAuth settings: mcpproxy discovers the authorization
+server and registers a client on its own. The **Sign-in** section of the OAuth
+card shows what it found, read only: whether the server is signed in, when the
+token expires and whether it can be refreshed, the client ID and redirect URI
+of a dynamic registration, and the issuer, endpoints and metadata URL of the
+authorization server. Discovery is kept in memory, so after a restart the
+endpoints appear once the server connects or you sign in. No token or client
+secret is ever shown.
+
+**Forget registration** (with a confirmation) deletes the stored registration
+and sign-in through `POST /api/v1/servers/{name}/logout`, so the next sign-in
+registers a new client. Use it when the provider rejects the registered client,
+or a sign-in was abandoned after the client was registered.
+
 ## Authentication Flow
 
 ### Initial Authentication

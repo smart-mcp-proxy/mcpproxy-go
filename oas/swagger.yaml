@@ -2771,8 +2771,6 @@ components:
       properties:
         auth_server_metadata_url:
           type: string
-        auth_url:
-          type: string
         authorization_endpoint:
           description: |-
             Spec 113-b operator overrides of OAuth discovery (https-or-loopback URLs,
@@ -2794,10 +2792,15 @@ components:
             masked (or a ${keyring:…} reference) unless the caller may reveal
             secrets. Echoing the masked value back on PATCH keeps the stored one.
           type: string
+        discovery:
+          $ref: '#/components/schemas/contracts.OAuthDiscovery'
         extra_params:
           additionalProperties:
             type: string
           type: object
+        has_refresh_token:
+          description: HasRefreshToken reports whether the stored sign-in can be refreshed.
+          type: boolean
         pkce_enabled:
           type: boolean
         redirect_port:
@@ -2806,6 +2809,13 @@ components:
           type: string
         refresh_replay_enabled:
           type: boolean
+        registered_client_id:
+          description: |-
+            RegisteredClientID and RegisteredRedirectURI are the client a dynamic
+            client registration stored; the registration's secret is never shown.
+          type: string
+        registered_redirect_uri:
+          type: string
         registration_endpoint:
           type: string
         scopes:
@@ -2820,11 +2830,25 @@ components:
         token_expires_at:
           description: When the OAuth token expires
           type: string
-        token_url:
-          type: string
         token_valid:
           description: Whether token is currently valid
           type: boolean
+      type: object
+    contracts.OAuthDiscovery:
+      description: |-
+        Discovery is the authorization server the last connection or sign-in
+        of this process found; absent until one ran.
+      properties:
+        authorization_endpoint:
+          type: string
+        issuer:
+          type: string
+        metadata_url:
+          type: string
+        registration_endpoint:
+          type: string
+        token_endpoint:
+          type: string
       type: object
     contracts.OAuthErrorDetails:
       description: Structured discovery/failure details
@@ -11539,7 +11563,9 @@ paths:
     post:
       description: Clear OAuth authentication token and disconnect a specific upstream
         MCP server. The server will need to re-authenticate before tools can be used
-        again.
+        again. The whole stored OAuth record goes, including a dynamically registered
+        client, so the next sign-in registers a new one; this also works when no sign-in
+        was completed.
       parameters:
       - description: Server ID or name
         in: path

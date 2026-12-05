@@ -138,10 +138,24 @@ func TestHandlePatchServer_OAuth(t *testing.T) {
 		assert.Contains(t, w.Body.String(), "oauth.client_secert")
 		assert.Nil(t, mockCtrl.capturedUpdates)
 
-		mockCtrl, w = patch(t, map[string]any{"client_id": "old-client", "auth_url": "", "token_url": "",
-			"token_expires_at": "2026-12-01T00:00:00Z", "token_valid": true, "redirect_port": 8765, "autodiscovery": false})
+		// Every read-only field GET returns is accepted and ignored, so a
+		// block read and sent back as it is still saves.
+		mockCtrl, w = patch(t, map[string]any{"client_id": "old-client",
+			"token_expires_at": "2026-12-01T00:00:00Z", "token_valid": true, "redirect_port": 8765, "autodiscovery": false,
+			"discovery": map[string]any{"metadata_url": "https://auth.example/.well-known/oauth-authorization-server",
+				"issuer": "https://auth.example", "authorization_endpoint": "https://auth.example/authorize",
+				"token_endpoint": "https://auth.example/token", "registration_endpoint": "https://auth.example/register"},
+			"registered_client_id": "dcr-client", "registered_redirect_uri": "http://127.0.0.1:8765/oauth/callback",
+			"has_refresh_token": true})
 		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
-		assert.Equal(t, "old-client", mockCtrl.capturedUpdates.OAuth.ClientID)
+		assert.Equal(t, &config.OAuthConfig{ClientID: "old-client"}, mockCtrl.capturedUpdates.OAuth,
+			"read-only fields must not reach the stored block")
+
+		// auth_url and token_url are no longer returned, so they are unknown.
+		mockCtrl, w = patch(t, map[string]any{"client_id": "old-client", "auth_url": "", "token_url": ""})
+		require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
+		assert.Contains(t, w.Body.String(), "oauth.auth_url, oauth.token_url")
+		assert.Nil(t, mockCtrl.capturedUpdates)
 
 		mockCtrl, w = patch(t, map[string]any{"autodiscovery": true})
 		require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())

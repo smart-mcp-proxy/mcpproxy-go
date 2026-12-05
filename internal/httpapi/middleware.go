@@ -48,21 +48,34 @@ func TagRequestMeta(mount reqcontext.Mount, trusted config.TrustedProxiesProvide
 // Spec 042 User Story 1.
 const XMCPProxyClientHeader = "X-MCPProxy-Client"
 
+// XMCPProxyTrayWindowHeader is set to "1" by the macOS app on requests it
+// makes while one of its windows (main window, Settings) is open. It carries
+// no other value and is only read next to a tray/ client header. Telemetry
+// only, never authorization: it feeds surface_requests.tray_window so window
+// use can be told apart from menu-only use (issue #2140).
+const XMCPProxyTrayWindowHeader = "X-MCPProxy-Tray-Window"
+
 // RegistryGetter returns the current Tier 2 telemetry registry. Middlewares
 // take a getter rather than the registry directly so the server can install
 // the registry after route setup without re-mounting middlewares.
 type RegistryGetter func() *telemetry.CounterRegistry
 
 // SurfaceClassifierMiddleware reads the X-MCPProxy-Client header and
-// increments the Tier 2 surface counter for the originating client. If the
-// registry getter returns nil, the middleware is a no-op.
+// increments the Tier 2 surface counter for the originating client. A tray
+// request that also carries X-MCPProxy-Tray-Window: 1 is counted a second
+// time under tray_window (a subset of tray). If the registry getter returns
+// nil, the middleware is a no-op.
 // Spec 042 User Story 1.
 func SurfaceClassifierMiddleware(getReg RegistryGetter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			surface := telemetry.ParseClientSurface(r.Header.Get(XMCPProxyClientHeader))
 			if getReg != nil {
-				telemetry.RecordSurfaceOn(getReg(), surface)
+				reg := getReg()
+				telemetry.RecordSurfaceOn(reg, surface)
+				if surface == telemetry.SurfaceTray && r.Header.Get(XMCPProxyTrayWindowHeader) == "1" {
+					telemetry.RecordSurfaceOn(reg, telemetry.SurfaceTrayWindow)
+				}
 			}
 			next.ServeHTTP(w, r)
 		})

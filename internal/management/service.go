@@ -539,12 +539,7 @@ func (s *service) ListServers(ctx context.Context) ([]*contracts.Server, *contra
 					}
 				}
 			}
-			if authURL, ok := oauthRaw["auth_url"].(string); ok {
-				oauthCfg.AuthURL = authURL
-			}
-			if tokenURL, ok := oauthRaw["token_url"].(string); ok {
-				oauthCfg.TokenURL = tokenURL
-			}
+			contracts.ApplyOAuthRuntimeState(oauthCfg, oauthRaw)
 			// Try both map[string]string (from runtime) and map[string]interface{} (from generic conversion)
 			if extraParams, ok := oauthRaw["extra_params"].(map[string]string); ok {
 				oauthCfg.ExtraParams = extraParams

@@ -66,8 +66,6 @@ func ConvertServerConfig(cfg *config.ServerConfig, globalIsolation *config.Docke
 	// Convert OAuth config if present
 	if cfg.OAuth != nil {
 		server.OAuth = &OAuthConfig{
-			AuthURL:     "", // TODO: Add to config.OAuthConfig
-			TokenURL:    "", // TODO: Add to config.OAuthConfig
 			ClientID:    cfg.OAuth.ClientID,
 			Scopes:      cfg.OAuth.Scopes,
 			ExtraParams: nil, // TODO: Add to config.OAuthConfig
@@ -440,12 +438,7 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 		// Extract OAuth config
 		if oauth, ok := generic["oauth"].(map[string]interface{}); ok {
 			server.OAuth = &OAuthConfig{}
-			if authURL, ok := oauth["auth_url"].(string); ok {
-				server.OAuth.AuthURL = authURL
-			}
-			if tokenURL, ok := oauth["token_url"].(string); ok {
-				server.OAuth.TokenURL = tokenURL
-			}
+			ApplyOAuthRuntimeState(server.OAuth, oauth)
 			if clientID, ok := oauth["client_id"].(string); ok {
 				server.OAuth.ClientID = clientID
 			}
@@ -949,4 +942,23 @@ func healthFromGeneric(raw interface{}) *HealthStatus {
 	}
 	h.Actions = append([]string{}, h.Actions...)
 	return &h
+}
+
+// ApplyOAuthRuntimeState copies the read-only OAuth state the runtime reports
+// in its server map ("discovery", "registered_client_id",
+// "registered_redirect_uri", "has_refresh_token") onto o.
+func ApplyOAuthRuntimeState(o *OAuthConfig, raw map[string]interface{}) {
+	if d, ok := raw["discovery"].(map[string]interface{}); ok {
+		str := func(k string) string { v, _ := d[k].(string); return v }
+		o.Discovery = &OAuthDiscovery{
+			MetadataURL:           str("metadata_url"),
+			Issuer:                str("issuer"),
+			AuthorizationEndpoint: str("authorization_endpoint"),
+			TokenEndpoint:         str("token_endpoint"),
+			RegistrationEndpoint:  str("registration_endpoint"),
+		}
+	}
+	o.RegisteredClientID, _ = raw["registered_client_id"].(string)
+	o.RegisteredRedirectURI, _ = raw["registered_redirect_uri"].(string)
+	o.HasRefreshToken, _ = raw["has_refresh_token"].(bool)
 }
