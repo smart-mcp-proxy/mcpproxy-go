@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -275,7 +276,10 @@ func TestInstructions_ScanInputsMovingHolds(t *testing.T) {
 		v, f, ok, _ := orig(server, text, own, peers)
 		return v, f, ok, ""
 	}
-	movingBundle = func() string { return time.Now().String() }
+	// A counter, not the clock: Windows timer resolution can return the same
+	// time twice, which would make the inputs look unchanged.
+	var moves atomic.Int64
+	movingBundle = func() string { return fmt.Sprint(moves.Add(1)) }
 	t.Cleanup(func() { movingBundle = nil })
 	g.capture("B")
 	assert.Equal(t, instructionsScanRetries, calls)
