@@ -110,22 +110,51 @@ func TestInstructions_RecheckSkipsOffRecords(t *testing.T) {
 // An unbound release keeps unreviewed instructions held: a text recorded
 // (or queued) after it is pending, not baselined as a trusted first text.
 func TestInstructions_UnboundReleaseKeepsReviewHeld(t *testing.T) {
-	g := newInstrRig(t, trust(config.TrustModeScan), nil)
+	quarantinedScan := func(sc *config.ServerConfig) { sc.TrustMode = string(config.TrustModeScan); sc.Quarantined = true }
+	g := newInstrRig(t, quarantinedScan, nil)
 	require.NoError(t, g.rt.KeepInstructionsReviewHeld(instrSrv))
 	r := g.rec(t)
 	require.NotNil(t, r)
 	assert.True(t, r.OperatorReviewRequired)
 	assert.Equal(t, storage.InstructionsStatusAbsent, r.Status)
-	g.capture("A")
-	assert.Equal(t, storage.InstructionsStatusPending, g.rec(t).Status)
 
-	// An already approved current text is left alone.
-	g2 := newInstrRig(t, trust(config.TrustModeScan), nil)
+	// An approved current text with nothing queued is left alone; with a
+	// newer handshake queued it is held.
+	g2 := newInstrRig(t, quarantinedScan, nil)
 	g2.capture("A")
+	require.NoError(t, g2.rt.ApproveServerApprovalInstructionsHeld(instrSrv, storage.InstructionsHash("A"), "op"))
+	g2.rt.waitInstructionsCaptures()
 	before := g2.rec(t)
 	require.NoError(t, g2.rt.KeepInstructionsReviewHeld(instrSrv))
-	assert.False(t, g2.rec(t).OperatorReviewRequired)
 	assert.Equal(t, before.UpdatedAt, g2.rec(t).UpdatedAt)
+	g2.rt.instructions.stamp(instrSrv, g2.rt.instructions.seq.Add(1), true)
+	require.NoError(t, g2.rt.KeepInstructionsReviewHeld(instrSrv))
+	assert.True(t, g2.rec(t).OperatorReviewRequired)
+}
+
+// Re-approving a trusted server's integrity scan leaves its instructions to
+// its trust mode.
+func TestInstructions_KeepReviewIgnoresTrustedServer(t *testing.T) {
+	g := newInstrRig(t, trust(config.TrustModeScan), nil)
+	require.NoError(t, g.rt.KeepInstructionsReviewHeld(instrSrv))
+	assert.Nil(t, g.rec(t))
+	g.capture("A")
+	assert.Equal(t, storage.InstructionsStatusApproved, g.rec(t).Status)
+}
+
+// An automatic approval is not served until the live connection's own
+// tools are discovered, even with a cached clean check.
+func TestInstructions_AutoCopyWithheldUntilDiscovery(t *testing.T) {
+	g := newInstrRig(t, trust(config.TrustModeScan), nil)
+	g.capture("A")
+	_, ok := g.served()
+	require.True(t, ok)
+	g.rt.instructions.ownToolsReady = func(string) bool { return false }
+	_, ok = g.served()
+	assert.False(t, ok)
+	g.rt.instructions.ownToolsReady = func(string) bool { return true }
+	_, ok = g.served()
+	assert.True(t, ok)
 }
 
 // Every quarantined handshake keeps its own marker, released when its

@@ -582,7 +582,15 @@ func (r *Runtime) ownToolsDiscovered(serverName string, source *managed.Client) 
 			source = cur
 		}
 	}
-	return source == nil || status.DiscoveryEpoch == source.ConnectionEpoch()
+	if source == nil {
+		return true
+	}
+	// A Connect whose handshake was reported has not opened its epoch yet:
+	// the published discovery belongs to the previous connection.
+	if source.ConnectInProgress() {
+		return false
+	}
+	return status.DiscoveryEpoch == source.ConnectionEpoch()
 }
 
 // waitOwnToolsDiscovered waits up to instructionsOwnToolsWait for
@@ -620,9 +628,11 @@ func (r *Runtime) runInstructionsScan(serverName, text, hash string, in instruct
 	} else {
 		sc.BundleDigest = withBundleCoverage(sc.BundleDigest, in.coverageDegraded)
 	}
-	// Coverage that moved during the scan: the result describes neither
-	// state, so it is incomplete and never reused (HoldReason set).
-	if after, _ := scanner.BundleCoverageDegraded(); after != in.coverageDegraded {
+	// Coverage that moved around the scan: a complete result is only
+	// trusted when coverage was complete before, inside (the scanner's own
+	// snapshot, part of coverageOK) and after the scan; otherwise it is
+	// incomplete and never reused (HoldReason set).
+	if after, _ := scanner.BundleCoverageDegraded(); after != in.coverageDegraded || (coverageOK && in.coverageDegraded) {
 		sc.Complete = false
 		sc.HoldReason = "scan_inputs_moving"
 	}
@@ -644,8 +654,11 @@ func (r *Runtime) runInstructionsScan(serverName, text, hash string, in instruct
 func (r *Runtime) scanCapturedInstructions(ctx context.Context, serverName, text, hash, boot string, seq uint64, inc int64, source *managed.Client) {
 	// A quarantined server's text is pending whatever the scan says, and its
 	// tools are captured for review outside the live inventory: no wait.
+	quarantined := r.instructions.wasQuarantinedAt(serverName, seq)
 	ownReady := true
-	if !r.instructions.wasQuarantinedAt(serverName, seq) {
+	if quarantined {
+		ownReady = r.ownToolsDiscovered(serverName, source)
+	} else {
 		ownReady = r.waitOwnToolsDiscovered(ctx, serverName, source)
 	}
 	for attempt := 1; attempt <= instructionsScanRetries; attempt++ {

@@ -260,7 +260,9 @@ func (r *Runtime) KeepInstructionsReviewHeld(serverName string) error {
 		return nil
 	}
 	_, entry := r.instructionsPolicyHeld(serverName)
-	if entry == nil || entry.UpstreamInstructionsOff() {
+	// Only the release of a quarantined server: re-approving a trusted
+	// server's integrity scan leaves its instructions to its trust mode.
+	if entry == nil || entry.UpstreamInstructionsOff() || !entry.Quarantined {
 		return nil
 	}
 	rec, err := r.getInstructionsRecord(serverName)
@@ -268,11 +270,12 @@ func (r *Runtime) KeepInstructionsReviewHeld(serverName string) error {
 		return err
 	}
 	now := time.Now().UTC()
+	queued := r.instructionsCaptureQueued(serverName, rec)
 	if rec == nil {
 		rec = &storage.InstructionsRecord{ServerName: serverName, FirstSeen: now, Status: storage.InstructionsStatusAbsent,
 			HashSchemaVersion: storage.InstructionsHashSchemaVersion}
 	} else if rec.OperatorReviewRequired ||
-		(rec.HasApproved() && rec.ApprovedHash == rec.CurrentHash && rec.Status == storage.InstructionsStatusApproved) {
+		(!queued && rec.HasApproved() && rec.ApprovedHash == rec.CurrentHash && rec.Status == storage.InstructionsStatusApproved) {
 		return nil
 	}
 	rec.OperatorReviewRequired = true

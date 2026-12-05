@@ -355,6 +355,9 @@ func (s *ActivityService) Start(ctx context.Context, rt *Runtime) {
 		select {
 		case <-ctx.Done():
 			s.logger.Info("Activity service shutting down")
+			// Events already queued before the shutdown (an approval's
+			// activity row, Spec 146) are still recorded.
+			s.drainQueued(eventCh)
 			// Flush-on-shutdown: persist the final usage snapshot (Spec 069 A2).
 			s.persistUsage()
 			close(s.done)
@@ -367,6 +370,22 @@ func (s *ActivityService) Start(ctx context.Context, rt *Runtime) {
 				return
 			}
 			s.handleEvent(evt)
+		}
+	}
+}
+
+// drainQueued handles the events already buffered in eventCh, without
+// waiting for more.
+func (s *ActivityService) drainQueued(eventCh <-chan Event) {
+	for {
+		select {
+		case evt, ok := <-eventCh:
+			if !ok {
+				return
+			}
+			s.handleEvent(evt)
+		default:
+			return
 		}
 	}
 }

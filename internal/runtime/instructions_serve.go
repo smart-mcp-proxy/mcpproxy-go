@@ -123,17 +123,17 @@ func (r *Runtime) instructionsDormant(serverName string) bool {
 // async is set, so a serve never waits for the approval lock).
 func (r *Runtime) servedCheckFor(serverName string, rec *storage.InstructionsRecord, async bool) *storage.InstructionsScan {
 	in := r.currentInstructionsScanInputs(serverName)
+	if !r.ownToolsDiscovered(serverName, nil) {
+		// Until the live connection's tools are discovered no check is
+		// complete, cached or not (a reconnect keeps the old inventory and
+		// its digest). Not stored.
+		return &storage.InstructionsScan{Hash: rec.ApprovedHash, HoldReason: "own_tools_pending", ScannedAt: time.Now().UTC()}
+	}
 	if c := rec.ServedCheck; c != nil && c.Hash == rec.ApprovedHash && c.BundleDigest == in.bundleDigest &&
 		c.OwnToolsDigest == in.ownDigest && c.PeersDigest == in.peersDigest && c.HoldReason == "" {
 		return c
 	}
 	check := r.runInstructionsScan(serverName, *rec.Approved, rec.ApprovedHash, in, rec.CaptureSeq)
-	if !r.ownToolsDiscovered(serverName, nil) {
-		// Without the server's own inventory the check is not complete,
-		// and it is not stored as a reusable result (HoldReason set).
-		check.Complete = false
-		check.HoldReason = "own_tools_pending"
-	}
 	store := func() { r.storeServedCheck(serverName, rec.ApprovedHash, check) }
 	if async {
 		if r.instructions.begin() {
