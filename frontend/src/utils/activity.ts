@@ -108,7 +108,7 @@ const typeIcons: Record<string, UiIconName> = {
   'profile_change': 'idCard',
   'upstream_event': 'plug',
   'skill_quarantine_change': 'book',
-  'instructions_change': 'book',
+  'instructions_change': 'clipboard',
   'skill_access': 'bookOpen',
   'client_request': 'hand',
   'tool_title_approved': 'eye',
