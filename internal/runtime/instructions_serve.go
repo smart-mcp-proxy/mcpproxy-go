@@ -127,7 +127,7 @@ func (r *Runtime) servedCheckFor(serverName string, rec *storage.InstructionsRec
 	epochBefore, readyBefore := r.ownDiscoveryEpoch(serverName)
 	in := r.currentInstructionsScanInputs(serverName)
 	epochAfter, readyAfter := r.ownDiscoveryEpoch(serverName)
-	if !readyBefore || !readyAfter || epochBefore != epochAfter || !r.ownToolsDiscovered(serverName, nil) {
+	if !readyBefore || !readyAfter || epochBefore != epochAfter || !r.liveConnectionAt(serverName, epochAfter) {
 		// Until the live connection's tools are discovered no check is
 		// complete, cached or not (a reconnect keeps the old inventory and
 		// its digest). Not stored.
