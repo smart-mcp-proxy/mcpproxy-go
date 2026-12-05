@@ -186,7 +186,10 @@ func runInstructionsApprove(server, expectHash string, yes bool) error {
 		fmt.Fprintln(review, "Nothing was approved.")
 		return nil
 	}
-	resp, err := client.ApproveServerInstructions(ctx, server, contracts.InstructionsApproveRequest{ExpectedHash: v.Current.Hash, ExpectedIncarnation: v.Incarnation})
+	// A fresh deadline: the operator's reading time is not the request's.
+	postCtx, postCancel := context.WithTimeout(context.Background(), skillsCallTimeout)
+	defer postCancel()
+	resp, err := client.ApproveServerInstructions(postCtx, server, contracts.InstructionsApproveRequest{ExpectedHash: v.Current.Hash, ExpectedIncarnation: v.Incarnation})
 	if err != nil {
 		var stale *cliclient.SkillsStaleReviewError
 		if errors.As(err, &stale) {
@@ -274,15 +277,16 @@ func reviewInstructionsBinding(server string) (hash string, ok bool, err error) 
 }
 
 // approveReviewedInstructions approves hash on a trusted server after its
-// tool review (`review approve --approve-instructions`).
-func approveReviewedInstructions(server, hash string) error {
+// tool review (`review approve --approve-instructions`), bound to the
+// incarnation the review read (0 = the current one).
+func approveReviewedInstructions(server, hash string, incarnation int64) error {
 	s, err := newRESTSession("upstream")
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), skillsCallTimeout)
 	defer cancel()
-	if _, err := s.client.ApproveServerInstructions(ctx, server, contracts.InstructionsApproveRequest{ExpectedHash: hash}); err != nil {
+	if _, err := s.client.ApproveServerInstructions(ctx, server, contracts.InstructionsApproveRequest{ExpectedHash: hash, ExpectedIncarnation: incarnation}); err != nil {
 		var stale *cliclient.SkillsStaleReviewError
 		if errors.As(err, &stale) {
 			return cliRefusalError{fmt.Errorf("the instructions of %s changed after they were shown; they were not approved", termSafe(server))}

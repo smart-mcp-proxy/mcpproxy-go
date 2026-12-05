@@ -1383,6 +1383,11 @@ func (r *Runtime) Close() error {
 	// race pre-dates Spec 080 (Stop existed but was never called); the marker
 	// invariant makes it observable, so it is closed here. Stop returns
 	// immediately when Start never ran and is itself idempotent.
+	// Spec 146: a queued instructions capture or served-copy check may
+	// still commit a decision and publish its activity row; join them while
+	// the activity consumer still runs (the cancelled lifetime context makes
+	// them return promptly).
+	r.waitInstructionsCaptures()
 	if r.activityService != nil {
 		r.activityService.Stop()
 	}

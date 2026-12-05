@@ -73,8 +73,10 @@ func ScanToolMetadataVerdict(serverName string, tools []*config.ToolMetadata, pe
 }
 
 // InstructionsScanToolName is the synthetic tool name the upstream
-// instructions text is scanned as (Spec 146 D6).
-const InstructionsScanToolName = "initialize_instructions"
+// instructions text is scanned as (Spec 146 D6). It holds characters an MCP
+// tool name may not ("<", ">", " "), so no real own or peer tool can share
+// it and be mistaken for the synthetic entry.
+const InstructionsScanToolName = "<initialize instructions>"
 
 // ScanInstructionsVerdict scans an upstream server's initialize instructions
 // (Spec 146 FR-011). The scanned set is the server's own current tools plus a

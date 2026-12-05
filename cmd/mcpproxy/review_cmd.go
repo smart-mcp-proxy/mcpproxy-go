@@ -150,7 +150,7 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 				return err
 			}
 			if instrHash != "" {
-				return approveReviewedInstructions(server, instrHash)
+				return approveReviewedInstructions(server, instrHash, state.incarnation)
 			}
 			return nil
 		}

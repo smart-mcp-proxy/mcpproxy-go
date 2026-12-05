@@ -46,7 +46,7 @@ func (r *Runtime) ApproveInstructionsReviewedAt(ctx context.Context, serverName,
 		if off || rec == nil || rec.Status == storage.InstructionsStatusUnusable || rec.Status == storage.InstructionsStatusAbsent || rec.Current == "" {
 			return nil, fmt.Errorf("%w: upstream instructions of server %s cannot be approved", ErrInstructionsUnusable, serverName)
 		}
-		if rec.CurrentHash != expectedHash {
+		if rec.CurrentHash != expectedHash || r.instructionsCaptureQueued(serverName, rec) {
 			return nil, &StaleInstructionsReviewError{Server: serverName, Expected: expectedHash, CurrentHash: rec.CurrentHash}
 		}
 		if rec.Status == storage.InstructionsStatusApproved && rec.ApprovedHash == rec.CurrentHash && !rec.OperatorReviewRequired &&
@@ -171,8 +171,13 @@ func (r *Runtime) checkServerApprovalInstructions(serverName, expectedHash strin
 	if rec != nil {
 		current = rec.CurrentHash
 	}
-	if current != expectedHash || current == "" {
+	if current != expectedHash || current == "" || r.instructionsCaptureQueued(serverName, rec) {
 		return &StaleInstructionsReviewError{Server: serverName, Expected: expectedHash, CurrentHash: current}
+	}
+	// A hash of instructions that cannot be approved refuses the whole
+	// server approval before anything is written.
+	if rec.Status == storage.InstructionsStatusUnusable || rec.Status == storage.InstructionsStatusAbsent || rec.Current == "" {
+		return fmt.Errorf("%w: upstream instructions of server %s cannot be approved", ErrInstructionsUnusable, serverName)
 	}
 	return nil
 }

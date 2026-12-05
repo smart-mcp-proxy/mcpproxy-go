@@ -6207,8 +6207,11 @@ components:
             instructions (Spec 146 FR-009): the current text is approved with the
             server, and a text that changed since the review refuses the whole
             approval with 409 review_out_of_date (stale.instructions "changed").
-            Ignored while the server's upstream_instructions is "off".
-          type: string
+            Ignored while the server's upstream_instructions is "off". Present but
+            empty is a mismatch, never "no binding".
+          type:
+          - string
+          - "null"
         force:
           type: boolean
       type: object

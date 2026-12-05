@@ -109,6 +109,14 @@ func (r *Runtime) ApprovedInstructions(serverName string) (text, hash string, ok
 	return *rec.Approved, rec.ApprovedHash, true
 }
 
+// instructionsDormant reports that serverName's instructions are not
+// reviewed at all (upstream_instructions "off" or not configured): the
+// served-copy watchers leave its record as it is.
+func (r *Runtime) instructionsDormant(serverName string) bool {
+	sc, err := r.storageManager.GetUpstreamServer(serverName)
+	return err != nil || sc == nil || sc.UpstreamInstructionsOff()
+}
+
 // servedCheckFor returns the served-copy check of rec's approved copy for
 // the current bundle and inventories: the stored one when its key still
 // matches, otherwise a fresh scan, which is stored (asynchronously when
@@ -145,7 +153,7 @@ func (r *Runtime) storeServedCheck(serverName, approvedHash string, check *stora
 	var emits []instructionsEmit
 	err = r.WithServerApprovalLockAt(serverName, inc, func() error {
 		rec, err := r.getInstructionsRecord(serverName)
-		if err != nil || rec == nil || rec.ApprovedHash != approvedHash || !rec.AutomaticallyApproved() {
+		if err != nil || rec == nil || rec.ApprovedHash != approvedHash || !rec.AutomaticallyApproved() || r.instructionsDormant(serverName) {
 			return err
 		}
 		wasWithheld := instructionsWithheld(rec)
@@ -219,7 +227,7 @@ func (r *Runtime) recheckServedInstructionsOnce(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !instructionsServable(rec) || !rec.AutomaticallyApproved() {
+		if !instructionsServable(rec) || !rec.AutomaticallyApproved() || r.instructionsDormant(rec.ServerName) {
 			continue
 		}
 		r.servedCheckFor(rec.ServerName, rec, false)

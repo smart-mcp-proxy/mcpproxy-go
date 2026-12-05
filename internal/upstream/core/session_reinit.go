@@ -203,6 +203,13 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 		if err == nil && !mcp.IsModernProtocol(res.ProtocolVersion) {
 			c.serverInfo = res
 			c.capsUnknown.Store(false)
+			// Spec 146 FR-001: the instructions are stamped under c.mu, like
+			// connect, so a capture's sequence follows handshake order (a
+			// reconnect cannot publish newer text in between). The hook only
+			// queues the capture.
+			if onInit != nil {
+				onInit(c.config.Name, res.Instructions)
+			}
 		} else {
 			c.capsUnknown.Store(true)
 		}
@@ -227,9 +234,6 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 	// once a concurrent Disconnect has released the connection.
 	c.restartListChangedStream(cl, res)
 	c.logger.Debug("MCP session re-initialized", zap.String("server", c.config.Name))
-	if current && onInit != nil {
-		onInit(c.config.Name, res.Instructions)
-	}
 	if current && onReinit != nil {
 		onReinit(c.config.Name)
 	}

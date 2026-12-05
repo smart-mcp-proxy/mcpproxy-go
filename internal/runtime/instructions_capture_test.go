@@ -38,6 +38,7 @@ func newInstrRig(t *testing.T, mutate func(*config.ServerConfig), cfgMutate func
 	}
 	rt, _ := newSpec116Runtime(t, cfgMutate, sc)
 	g := &instrRig{rt: rt, dirty: map[string]bool{}, partial: map[string]bool{}}
+	rt.instructions.ownToolsReady = func(string) bool { return true }
 	rt.instructions.scanHook = func(server, text string, _ []*config.ToolMetadata, _ map[string][]*config.ToolMetadata) (string, []scanner.ScanFinding, bool, string) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
