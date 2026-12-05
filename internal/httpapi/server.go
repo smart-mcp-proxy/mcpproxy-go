@@ -1213,6 +1213,11 @@ func (s *Server) setupRoutes() {
 			r.Post("/skills/approve", s.handleApproveServerSkills)
 			r.Post("/skills/block", s.handleBlockServerSkills)
 			r.Post("/skills/unblock", s.handleUnblockServerSkills)
+			// Spec 146: reviewed upstream instructions, administrator-only.
+			r.Get("/instructions", s.handleGetServerInstructions)
+			r.Post("/instructions/approve", s.handleApproveServerInstructions)
+			r.Post("/instructions/block", s.handleBlockServerInstructions)
+			r.Post("/instructions/unblock", s.handleUnblockServerInstructions)
 			r.Get("/review", s.handleGetServerReview)
 			r.Get("/logs", s.handleGetServerLogs)
 			// Spec 044: per-server diagnostics with stable error_code.
@@ -2076,6 +2081,7 @@ func (s *Server) handleGetServers(w http.ResponseWriter, r *http.Request) {
 
 		// Enrich with quarantine stats
 		s.enrichServersWithQuarantineStats(serverValues)
+		s.enrichServersWithInstructionsStatus(r.Context(), serverValues)
 
 		// SecurityScan is now populated by management.ListServers via the
 		// SecurityScanEnricher wired in internal/server.NewServerWithConfigPath.
@@ -2132,6 +2138,7 @@ func (s *Server) handleGetServers(w http.ResponseWriter, r *http.Request) {
 
 	// Enrich with quarantine stats
 	s.enrichServersWithQuarantineStats(servers)
+	s.enrichServersWithInstructionsStatus(r.Context(), servers)
 
 	// See note above the management-service path for redaction rationale.
 	s.redactServerSecrets(r.Context(), servers)

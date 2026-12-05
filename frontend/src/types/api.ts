@@ -1184,6 +1184,7 @@ export type ActivityType =
   | 'upstream_event'
   /** Spec 125: a skill's approval state change (administrator-only). */
   | 'skill_quarantine_change'
+  | 'instructions_change'
   /** Spec 125: an agent searched, loaded or read a skill (never carries the skill text). */
   | 'skill_access'
   /** #1964: an upstream server asked the calling client for elicitation, sampling or roots. */

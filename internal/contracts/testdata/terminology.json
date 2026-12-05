@@ -37,6 +37,7 @@
    "server_review",
    "tool_review",
    "skill_review",
+   "instructions_review",
    "client_never_seen"
   ],
   "rank": {
@@ -47,6 +48,7 @@
    "client_rotation_pending": 8,
    "client_token_name_conflict": 6,
    "config_error": 30,
+   "instructions_review": 64,
    "missing_secret": 20,
    "profile_missing": 7,
    "server_error": 40,
@@ -125,10 +127,34 @@
    "GATE-OUTPUT-SCHEMA"
   ],
   "labels": {
-   "GATE-HINT-SAFER-FLIP": "Re-labelled as safer",
    "GATE-HINT-CHANGE": "Safety hint changed",
-   "GATE-SCHEMA-SHAPE": "Input schema widened",
-   "GATE-OUTPUT-SCHEMA": "Output schema changed"
+   "GATE-HINT-SAFER-FLIP": "Re-labelled as safer",
+   "GATE-OUTPUT-SCHEMA": "Output schema changed",
+   "GATE-SCHEMA-SHAPE": "Input schema widened"
+  }
+ },
+ "instructions_status": {
+  "values": [
+   "none",
+   "checking",
+   "pending",
+   "approved",
+   "changed",
+   "unusable",
+   "absent",
+   "blocked",
+   "off"
+  ],
+  "labels": {
+   "absent": "None sent",
+   "approved": "Approved",
+   "blocked": "Blocked",
+   "changed": "Changed",
+   "checking": "Checking",
+   "none": "No instructions yet",
+   "off": "Review off",
+   "pending": "Pending review",
+   "unusable": "Unusable"
   }
  }
 }
