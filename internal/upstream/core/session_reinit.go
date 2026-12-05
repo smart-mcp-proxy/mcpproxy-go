@@ -198,6 +198,7 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 	c.mu.Lock()
 	current := c.client == cl
 	onReinit := c.onSessionReinitialized
+	onInit := c.onInitialized
 	if current {
 		if err == nil && !mcp.IsModernProtocol(res.ProtocolVersion) {
 			c.serverInfo = res
@@ -226,6 +227,9 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 	// once a concurrent Disconnect has released the connection.
 	c.restartListChangedStream(cl, res)
 	c.logger.Debug("MCP session re-initialized", zap.String("server", c.config.Name))
+	if current && onInit != nil {
+		onInit(c.config.Name, res.Instructions)
+	}
 	if current && onReinit != nil {
 		onReinit(c.config.Name)
 	}

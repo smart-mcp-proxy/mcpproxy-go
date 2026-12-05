@@ -214,6 +214,7 @@ func (am *AsyncManager) saveServerSync(serverConfig *config.ServerConfig) error 
 		QueueTimeout:             serverConfig.QueueTimeout,
 		ExposePrompts:            serverConfig.ExposePrompts,
 		ExposeSkills:             serverConfig.ExposeSkills,
+		UpstreamInstructions:     serverConfig.UpstreamInstructions,
 		ExposeResources:          serverConfig.ExposeResources,
 		ClientFeatures:           serverConfig.ClientFeatures,
 	}

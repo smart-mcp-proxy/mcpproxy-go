@@ -159,6 +159,9 @@ type Client struct {
 	// inside Connect with its own mutex held, and Disconnect takes mc.mu
 	// before the core mutex, so taking mc.mu there would invert the order.
 	skillsAnnouncedHook atomic.Pointer[func(serverName string) error]
+	// instructionsHook receives every handshake's instructions with this
+	// client as their source (Spec 146 FR-001). Read without mc.mu.
+	instructionsHook atomic.Pointer[func(serverName, instructions string, source *Client)]
 
 	// consecutiveHealthFailures counts back-to-back transient health-check
 	// failures. The state-machine only flips to Error once it reaches
@@ -523,6 +526,7 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 	})
 
 	coreClient.SetOnSkillsAnnouncedHook(mc.runSkillsAnnouncedHook)
+	coreClient.SetOnInitializedHook(mc.runInstructionsHook)
 
 	coreClient.SetOnSessionReinitializedCallback(func(serverName string) {
 		mc.mu.RLock()
@@ -1283,6 +1287,22 @@ func (mc *Client) runSkillsAnnouncedHook(serverName string) error {
 		return nil
 	}
 	return (*hook)(serverName)
+}
+
+// runInstructionsHook forwards a handshake's instructions with this client as
+// the source. It must never take mc.mu (the core client may hold its own).
+func (mc *Client) runInstructionsHook(serverName, instructions string) {
+	hook := mc.instructionsHook.Load()
+	if hook == nil || *hook == nil {
+		return
+	}
+	(*hook)(serverName, instructions, mc)
+}
+
+// SetInstructionsHook sets the hook that receives every successful
+// handshake's instructions (Spec 146). It must not block.
+func (mc *Client) SetInstructionsHook(hook func(serverName, instructions string, source *Client)) {
+	mc.instructionsHook.Store(&hook)
 }
 
 // SetSkillsAnnouncedHook sets the hook run synchronously on every handshake

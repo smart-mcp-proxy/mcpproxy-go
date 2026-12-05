@@ -118,6 +118,7 @@ export const AttentionKindServerError = 'server_error' as const;
 export const AttentionKindServerReview = 'server_review' as const;
 export const AttentionKindToolReview = 'tool_review' as const;
 export const AttentionKindSkillReview = 'skill_review' as const;
+export const AttentionKindInstructionsReview = 'instructions_review' as const;
 export const AttentionKindClientNeverSeen = 'client_never_seen' as const;
 
 export type AttentionKind =
@@ -134,6 +135,7 @@ export type AttentionKind =
   | typeof AttentionKindServerReview
   | typeof AttentionKindToolReview
   | typeof AttentionKindSkillReview
+  | typeof AttentionKindInstructionsReview
   | typeof AttentionKindClientNeverSeen;
 
 export interface AttentionSubject {
