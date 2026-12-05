@@ -408,6 +408,7 @@ func (p *MCPProxyServer) handleDescribeToolOnSurface(ctx context.Context, reques
 
 	definitions := make([]map[string]interface{}, 0, len(ids))
 	idErrors := make([]map[string]interface{}, 0)
+	var defServers []string
 	for _, id := range ids {
 		meta, opts, directDisplayName, idErr := p.resolveDescribeDefinition(ctx, surface, id)
 		if idErr != nil {
@@ -434,11 +435,18 @@ func (p *MCPProxyServer) handleDescribeToolOnSurface(ctx context.Context, reques
 		applyDirectSurfaceIdentity(entry, directDisplayName)
 
 		definitions = append(definitions, entry)
+		defServers = append(defServers, meta.ServerName)
 	}
 
 	response := map[string]interface{}{
 		"definitions": definitions,
 		"errors":      idErrors,
+	}
+	// /mcp/s/<server> already sent its server's instructions at initialize.
+	if _, single := describeConfinedServer(ctx); !single {
+		if si := p.upstreamInstructionsFor(defServers); si != nil {
+			response["server_instructions"] = si
+		}
 	}
 
 	jsonResult, err := json.Marshal(response)

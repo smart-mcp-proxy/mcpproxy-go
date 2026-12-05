@@ -36,6 +36,39 @@ Each connection gets guidance built for **that caller**:
 - **`retrieve_tools` description.** It ends with
   `CONNECTED SERVERS searchable here: github, jira, …`, so a client-side tool
   search for "github" lands on `retrieve_tools`.
+- **Upstream servers' own instructions.** See below.
+
+## Upstream servers' instructions
+
+Many MCP servers send `instructions` in their `initialize` response: which tool
+to use for what, how slow they are, how to read their errors. Every endpoint
+except [`/mcp/s/<server>`](./single-server-endpoints.md) gives the client
+mcpproxy's instructions instead, so mcpproxy passes the upstreams' text along
+next to their tools. A `retrieve_tools` or `describe_tool` result that includes
+tools from a server that sent instructions carries them in
+`server_instructions`, keyed by server name:
+
+```json
+{
+  "tools": [{ "name": "ssoxy:search_products", "...": "..." }],
+  "server_instructions": {
+    "ssoxy": "Web tools that load pages in a real browser... compare products across stores with `search_products`..."
+  }
+}
+```
+
+The same checks as on [single-server endpoints](./single-server-endpoints.md#security)
+apply: only enabled, non-quarantined servers, a tool-poisoning scan of the text,
+and an 8 KiB limit. Withheld text is logged and left out.
+
+The text is sent with every result that includes the server's tools, not once
+per connection. Clients clear old tool results to save context, and the
+guidance would be lost with them. A server that sends no instructions adds
+nothing.
+
+They are not added to the `initialize` instructions: clients cap that text
+(Claude Code cuts each server's instructions at 4,096 characters), and the
+YOUR ACCESS block at its end would be cut first.
 
 Example for an agent token limited to `github` with `read` + `write` permissions:
 

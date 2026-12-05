@@ -141,6 +141,11 @@ type MCPProxyServer struct {
 	reachable   []string
 	reachableAt time.Time
 
+	// instrScreenMu guards the last screening of each upstream's
+	// instructions (screenUpstreamInstructions).
+	instrScreenMu sync.Mutex
+	instrScreen   map[string]screenedInstructions
+
 	server          *mcpserver.MCPServer
 	storage         *storage.Manager
 	index           *index.Manager
@@ -2911,6 +2916,15 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 		"query":              query,
 		"total":              len(results),
 		"usage_instructions": usageInstructions,
+	}
+
+	resultServers := make([]string, 0, len(results))
+	for _, result := range results {
+		resultServers = append(resultServers, result.Tool.ServerName)
+	}
+	if si := p.upstreamInstructionsFor(resultServers); si != nil {
+		response["server_instructions"] = si
+		response["usage_instructions"] = usageInstructions + serverInstructionsNote
 	}
 
 	// Spec 108 FR-011: hidden_by_profile is present — possibly 0 — whenever
