@@ -3,7 +3,7 @@
 **Feature Branch**: `145-remote-oauth-tunnel`
 **Created**: 2026-12-05
 **Revised**: 2026-12-05 — maintainer decisions applied: one listener, header-based fail-closed classification, remote allow-list at one choke point, per-profile `allow_remote` switch (see "Decisions"); security review round 1 fixes.
-**Status**: Draft — OQ-1..OQ-14 decided by the maintainer; per-profile `allow_remote` switch added; OQ-15, OQ-16 and OQ-17 are open
+**Status**: Draft — OQ-1..OQ-17 decided by the maintainer; per-profile `allow_remote` switch added; no open questions
 **Input**: Issue [#2139](https://github.com/smart-mcp-proxy/mcpproxy-go/issues/2139): run the personal edition in Kubernetes behind an existing Cloudflare Tunnel and add it as a custom MCP connector in ChatGPT, without a separate OAuth gateway. Keep loopback mode and the defaults unchanged; explicit approval and a scoped profile for remote clients; never expose the admin UI.
 
 **Related**: [Spec 132](../132-client-oauth-login/spec.md) and its [design](../132-client-oauth-login/design.md) (browser login for MCP clients, loopback only — everything here builds on it), [Spec 089](../089-remote-access-tunnel/spec.md) (remote access tunnel; this spec is its first slice: bring your own tunnel, no tunnel management), [Spec 108](../108-profiles-v3/) (profiles and client bindings), [Spec 118](../118-pin-visibility-boundary/) (pin is a visibility boundary), [Spec 133](../133-admin-action-audit/) (audit lines). ChatGPT and Cloudflare facts and their sources: [research.md](./research.md).
@@ -346,14 +346,9 @@ This slice implements 089's FR-005, FR-007 (binding to the public resource), FR-
 - **Per-profile remote switch — decided (maintainer, 2026-12-05):** a profile checkbox "Allow remote connection through the tunnel", off by default, enabled manually by the administrator; both it and global remote mode must be on (FR-020a). The field name `allow_remote` is proposed.
 - **OQ-14 `require_mcp_auth` — decided as recommended:** not a precondition; recommended in the docs and warned in the doctor (FR-035 (3), FR-036).
 
-## Open design questions for the maintainer
-
-These follow from the decisions above. Each has a recommendation; the spec is written to it until the maintainer says otherwise.
-
-- **OQ-15 LAN and local reverse-proxy access while remote mode is on.** Under the fail-closed rule, a request with a LAN `Host`, a non-loopback peer or a forwarding header is remote, so a user who reaches the Web UI or `/mcp` over the LAN or through a local nginx loses that access while remote mode is on. (a) Accept it and warn in the doctor (FR-035 (1)) — *recommended*: keeps the boundary a single rule with no exception a tunnel could match. (b) Treat requests whose `Host` is in `trusted_hosts` and whose peer is in `trusted_proxies` as local — restores those setups, but reopens exactly the case where a tunnel's rewritten `Host` or a misconfigured proxy is believed. (c) Refuse to enable remote mode while `listen` is not loopback or `trusted_hosts`/`trusted_proxies` are set — explicit, but blocks mixed setups entirely.
-- **OQ-16 Switching off after use.** (a) Once remote mode has been used, keep classifying while it is off and answer 404 to every remote request until `mcpproxy oauth remote reset` (FR-025a) — *recommended*: a tunnel left running after "off" reaches nothing, matching Spec 132's "off, used → 404" pattern. (b) Off means today's behaviour at once — simpler, but a forgotten tunnel then exposes the admin listener as it does today, including unauthenticated `/mcp` when `require_mcp_auth` is off.
-
-- **OQ-17 Switching `allow_remote` off: refuse or revoke.** (a) Refuse every remote request, refresh and code exchange of clients on that profile while it is off and keep their grants, so switching it back on restores them — *recommended*: it mirrors the global switch (FR-025), cuts access at the next request just as fast, and lets the admin pause a profile without making every client sign in again; permanent removal stays one command (`client revoke`). (b) Revoke every remote grant on the profile when it is switched off — stricter (a later switch-on cannot silently restore a forgotten client), at the cost of a fresh approval for every client after any pause.
+- **OQ-15 LAN and local reverse-proxy access — decided as recommended:** while remote mode is on, a request with a LAN `Host`, a non-loopback peer or a forwarding header is remote, so LAN users and a local reverse proxy lose Web UI and REST access; the doctor warns (FR-035 (1)). Not taken: treating `trusted_hosts` + `trusted_proxies` as local, or refusing remote mode in such setups.
+- **OQ-16 Switching off after use — decided as recommended:** once remote mode has been used, tunnel traffic stays refused (404 on every path) after it is switched off, until `mcpproxy oauth remote reset` (FR-025a).
+- **OQ-17 Switching `allow_remote` off — decided as recommended:** that profile's remote clients are refused at the next request, refresh or code exchange, and their logins are kept, so switching it back on restores them; permanent removal is `client revoke` (FR-020a).
 
 ## Commit Message Conventions *(mandatory)*
 

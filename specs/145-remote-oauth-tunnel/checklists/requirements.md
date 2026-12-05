@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [x] No [NEEDS CLARIFICATION] markers remain (OQ-1..OQ-14 decided by the maintainer 2026-12-05; OQ-15, OQ-16, OQ-17 open with recommendations)
+- [x] No [NEEDS CLARIFICATION] markers remain (OQ-1..OQ-17 decided by the maintainer 2026-12-05)
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic where possible
@@ -32,4 +32,4 @@
 ## Notes
 
 - Revised 2026-12-05 for the maintainer's decisions (one listener, fail-closed header classification, remote allow-list at one choke point).
-- `/speckit.plan` can start; OQ-15..OQ-17 are written to their recommendations until the maintainer says otherwise.
+- `/speckit.plan` can start; every open question is decided.
