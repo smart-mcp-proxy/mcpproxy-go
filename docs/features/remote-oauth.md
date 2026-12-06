@@ -261,7 +261,7 @@ mcpproxy oauth remote clients remove chatgpt   # logins end, client removed
 mcpproxy profile update chatgpt-ro --allow-remote off   # client stops at once, tokens kept
 ```
 
-The Web UI **Clients → Remote** list has the same Revoke and Remove actions and shows why a
+The Web UI **Clients → Remote** list has the same actions (Revoke, and Forget = remove) and shows why a
 client is blocked (profile not open for remote, remote mode off, …).
 
 **Switching off**: set `remote_oauth.enabled` to `false`. Pending requests and codes are
