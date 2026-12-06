@@ -2028,6 +2028,46 @@ Errors (nothing is written for any of them):
 
 Administrator only. Set or clear the blocked mark. A blocked skill is never offered to an agent, and no refresh, content change or automatic approval clears the mark. Unblocking does not approve: a skill that is not approved stays unavailable. Body: `{"skills": ["hf-cli"], "expected_incarnation": 3}`; `expected_incarnation` is optional. Answer: `{"success": true, "data": {"changed": 1}}` with the number of skills whose mark changed. The same `400`, `403`, `404`, `409 skills_disabled` and `409 server_replaced` answers as approve apply.
 
+### Upstream instructions
+
+Spec 146. Administrator only: a scoped agent token gets `403` on every route and nothing is read. See [Server instructions are reviewed](../features/security-quarantine.md#server-instructions).
+
+#### GET /api/v1/servers/{id}/instructions
+
+```json
+{
+  "success": true,
+  "data": {
+    "server": "weather",
+    "incarnation": 7,
+    "status": "changed",
+    "record_status": "changed",
+    "blocked": false,
+    "approved": { "text": "…", "hash": "in1-…", "approved_at": "…", "approved_by": "baseline" },
+    "previous_approved": null,
+    "approved_history": [ { "text": "…", "hash": "in1-…", "approved_at": "…", "approved_by": "baseline" } ],
+    "current": { "text": "…", "hash": "in1-…", "bytes": 412 },
+    "unusable_reason": null,
+    "operator_review_required": false,
+    "scan": { "hash": "in1-…", "bundle_digest": "…", "verdict": "clean", "complete": true, "signals": [], "findings": [] },
+    "served_check": null,
+    "served": true
+  }
+}
+```
+
+`status` is `none|checking|pending|approved|changed|unusable|absent|blocked|off`; `served` says whether agents receive the approved copy now. `404` for an unknown server.
+
+#### POST /api/v1/servers/{id}/instructions/approve
+
+Body `{"expected_hash": "in1-…", "expected_incarnation": 7}` (`expected_hash` required). Checked in order: `409 server_replaced`; `422 instructions_unusable` (unusable, absent, none or off); `409 review_out_of_date` with `"stale": {"instructions": "changed"}` and `current_hash`. `200 {"status": "approved", "changed": true}`.
+
+#### POST /api/v1/servers/{id}/instructions/block · /unblock
+
+Optional body `{"expected_incarnation": 7}`. `200 {"status": "blocked"|"unblocked", "changed": bool}`, `409 server_replaced`.
+
+`POST /api/v1/servers/{id}/security/approve` accepts `expected_instructions_hash` (approved in the same commit, or the approval is refused whole with `409 review_out_of_date`, `stale.instructions: "changed"`; ignored while `upstream_instructions` is `off`) and answers `instructions_pending` and `instructions_off`. `GET /api/v1/servers` adds `instructions_status` for administrators. SSE `instructions.changed` (`{"server", "status"}`) and the `instructions_review` attention kind are administrator-only.
+
 ### Real-time Updates
 
 #### GET /events

@@ -44,6 +44,7 @@ export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   'profile_change': 'Profile Change', // Spec 108: client binding / credential change
   'upstream_event': 'Upstream Event', // Spec 124: connection lost/restored, process exited, OAuth refresh failed, login required
   'skill_quarantine_change': 'Skill Approval Change', // Spec 125: a skill's approval state (administrator-only)
+  'instructions_change': 'Instructions Review Change', // Spec 146: upstream instructions review decision (administrator-only)
   'skill_access': 'Skill Access', // Spec 125: an agent searched, loaded or read a skill
   'client_request': 'Client Request', // #1964: an upstream asked the client for elicitation, sampling or roots
   'tool_title_approved': 'Tool Title Approved', // Spec 137: a tool title was approved (administrator-only)
@@ -107,6 +108,7 @@ const typeIcons: Record<string, UiIconName> = {
   'profile_change': 'idCard',
   'upstream_event': 'plug',
   'skill_quarantine_change': 'book',
+  'instructions_change': 'lightbulb',
   'skill_access': 'bookOpen',
   'client_request': 'hand',
   'tool_title_approved': 'eye',

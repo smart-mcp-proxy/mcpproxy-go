@@ -396,6 +396,7 @@ func init() {
 	upstreamCmd.AddCommand(upstreamApproveCmd)
 	upstreamCmd.AddCommand(upstreamImportCmd)
 	upstreamCmd.AddCommand(upstreamToolsCmd)
+	upstreamCmd.AddCommand(newUpstreamInstructionsCmd())
 	upstreamToolsCmd.AddCommand(upstreamToolsEnableCmd)
 	upstreamToolsCmd.AddCommand(upstreamToolsDisableCmd)
 	upstreamToolsCmd.AddCommand(upstreamToolsEnableAllCmd)

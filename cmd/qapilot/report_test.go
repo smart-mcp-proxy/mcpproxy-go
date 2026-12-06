@@ -14,6 +14,9 @@ func fullLedger(status string) []qapilot.Check {
 	for _, sc := range qapilot.Scenarios {
 		checks = append(checks, qapilot.Check{ID: sc.ID, Requirements: sc.Requirements, Test: "TestQAPilot_Scenarios/" + sc.ID, Package: "runtime", Status: status, FinishedAt: now})
 	}
+	for _, sc := range qapilot.InstructionsScenarios {
+		checks = append(checks, qapilot.Check{ID: sc.ID, Requirements: sc.Requirements, Test: "TestQAPilot_InstructionsScenarios/" + sc.ID, Package: "runtime", Status: status, FinishedAt: now})
+	}
 	reqFor := map[string]string{
 		"fixture/verdicts": "QP-19", "admission/table": "QP-01", "authz/table": "QP-05", "invariant/table": "QP-13",
 		"mcp/no-unquarantine-op": "QP-06", "mcp/patch-ignores-unquarantine": "QP-06", "dispatch/counting-upstream": "QP-16",

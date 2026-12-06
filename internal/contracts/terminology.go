@@ -81,3 +81,27 @@ const (
 func AllHoldSignals() []string {
 	return []string{HoldSignalHintSaferFlip, HoldSignalHintChange, HoldSignalSchemaShape, HoldSignalOutputSchema}
 }
+
+// Upstream instructions review states (spec 146 `instructions_status`). The
+// record statuses equal storage.InstructionsStatus*; none, blocked and off
+// are display-only (runtime.InstructionsDisplay*). A test asserts both.
+const (
+	InstructionsStatusNone     = "none"
+	InstructionsStatusChecking = "checking"
+	InstructionsStatusPending  = "pending"
+	InstructionsStatusApproved = "approved"
+	InstructionsStatusChanged  = "changed"
+	InstructionsStatusUnusable = "unusable"
+	InstructionsStatusAbsent   = "absent"
+	InstructionsStatusBlocked  = "blocked"
+	InstructionsStatusOff      = "off"
+)
+
+// AllInstructionsStatuses lists the instructions review states in display order.
+func AllInstructionsStatuses() []string {
+	return []string{
+		InstructionsStatusNone, InstructionsStatusChecking, InstructionsStatusPending,
+		InstructionsStatusApproved, InstructionsStatusChanged, InstructionsStatusUnusable,
+		InstructionsStatusAbsent, InstructionsStatusBlocked, InstructionsStatusOff,
+	}
+}

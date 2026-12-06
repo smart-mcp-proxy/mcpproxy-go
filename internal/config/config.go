@@ -833,6 +833,12 @@ type ServerConfig struct {
 	// inherits (included if the server supports skills); false excludes it.
 	ExposeSkills *bool `json:"expose_skills,omitempty" mapstructure:"expose-skills"`
 
+	// UpstreamInstructions controls this server's initialize instructions
+	// (Spec 146 FR-016): "review" (default, also "") captures them for review
+	// and serves the approved copy; "off" stops capture and forwarding and
+	// leaves any record dormant.
+	UpstreamInstructions string `json:"upstream_instructions,omitempty" mapstructure:"upstream-instructions"`
+
 	// ClientFeatures lists what this server may use of the calling MCP client:
 	// "elicitation", "sampling", "roots" (ClientFeatureNames). Unset or empty
 	// (default) is none of them. A change reconnects the server
@@ -2354,6 +2360,18 @@ func (sc *ServerConfig) AdmitsOnCleanScan() bool {
 	return sc != nil && TrustMode(sc.TrustMode) == TrustModeScan
 }
 
+// UpstreamInstructionsOff reports whether upstream_instructions is "off".
+func (sc *ServerConfig) UpstreamInstructionsOff() bool {
+	return sc != nil && strings.EqualFold(strings.TrimSpace(sc.UpstreamInstructions), UpstreamInstructionsOff)
+}
+
+// Values of ServerConfig.UpstreamInstructions (Spec 146 FR-016).
+const (
+	UpstreamInstructionsReview = "review"
+	UpstreamInstructionsOff    = "off"
+)
+
+// EffectiveTrustMode resolves the server's trust tier (see TrustMode).
 func (sc *ServerConfig) EffectiveTrustMode() TrustMode {
 	switch TrustMode(sc.TrustMode) {
 	case TrustModeAuto, TrustModeScan, TrustModeManual:
