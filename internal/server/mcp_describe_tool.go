@@ -444,7 +444,9 @@ func (p *MCPProxyServer) handleDescribeToolOnSurface(ctx context.Context, reques
 	}
 	// /mcp/s/<server> already sent its server's instructions at initialize.
 	if _, single := describeConfinedServer(ctx); !single {
-		if si := p.upstreamInstructionsFor(defServers); si != nil {
+		// Spec 146 FR-020: an explicit describe_tool always carries the
+		// approved copy.
+		if si, _ := p.upstreamInstructionsFor(defServers); si != nil {
 			response["server_instructions"] = si
 		}
 	}

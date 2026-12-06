@@ -141,10 +141,9 @@ type MCPProxyServer struct {
 	reachable   []string
 	reachableAt time.Time
 
-	// instrScreenMu guards the last screening of each upstream's
-	// instructions (screenUpstreamInstructions).
-	instrScreenMu sync.Mutex
-	instrScreen   map[string]screenedInstructions
+	// instrDelivery remembers which approved instructions each MCP session
+	// has received on the default endpoints (Spec 146 FR-020).
+	instrDelivery instructionsDelivery
 
 	server          *mcpserver.MCPServer
 	storage         *storage.Manager
@@ -161,6 +160,9 @@ type MCPProxyServer struct {
 	sanitisationDetector *security.Detector          // Spec 054 Track B: secret detector for redact/block (nil when neither used)
 	logger               *zap.Logger
 	mainServer           *Server // Reference to main server for config persistence
+	// instructionsSource replaces Runtime.ApprovedInstructions (Spec 146);
+	// tests only.
+	instructionsSource func(server string) (text, hash string, ok bool)
 	// titleSource replaces the runtime's title projection (Spec 137 FR-008);
 	// tests only. nil means mainServer.runtime.EmittedToolTitles.
 	titleSource func(serverName, rawName string) (top, ann string)
@@ -1029,6 +1031,7 @@ func NewMCPProxyServer(
 	// Spec 139: per-caller filters on the aggregated resource lists (shared
 	// hooks, so every routing-mode server gets them).
 	proxy.registerResourceHooks()
+	proxy.registerInstructionsDeliveryHooks()
 
 	// Initialize routing mode server instances (Spec 031)
 	proxy.initRoutingModeServers()
@@ -2922,7 +2925,10 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	for _, result := range results {
 		resultServers = append(resultServers, result.Tool.ServerName)
 	}
-	if si := p.upstreamInstructionsFor(resultServers); si != nil {
+	// Spec 146 FR-007/FR-020: the approved copy only, at most once per MCP
+	// session per (server, approved hash).
+	instrTexts, instrHashes := p.upstreamInstructionsFor(resultServers)
+	if si := p.instrDelivery.unsent(sessionID, instrTexts, instrHashes); si != nil {
 		response["server_instructions"] = si
 		response["usage_instructions"] = usageInstructions + serverInstructionsNote
 	}
@@ -3143,6 +3149,14 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 			p.cacheStoreAs(producer),
 			p.logger,
 		)
+	}
+	// Recorded only once the instructions are certain to go out whole.
+	if si, ok := response["server_instructions"].(map[string]string); ok && !wasTruncated {
+		sent := make(map[string]string, len(si))
+		for server := range si {
+			sent[server] = instrHashes[server]
+		}
+		p.instrDelivery.markSent(sessionID, sent)
 	}
 	if wasTruncated {
 		p.logger.Info("retrieve_tools output exceeded the response limit and was truncated",

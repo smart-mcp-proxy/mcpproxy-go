@@ -67,8 +67,10 @@ Response:
 }
 ```
 
-When a server in the results sent instructions in its `initialize` response,
-the response also carries them in `server_instructions`, keyed by server name.
+When a server in the results has approved instructions (the text it sent in its
+`initialize` response, reviewed like its tools), the first response in an MCP
+session that includes its tools also carries them in `server_instructions`,
+keyed by server name.
 See [Agent Instructions](./agent-instructions.md#upstream-servers-instructions).
 
 ### Via REST API

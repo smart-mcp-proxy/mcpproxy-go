@@ -393,6 +393,14 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 		merged.ExposeSkills = &v
 	}
 
+	// UpstreamInstructions (Spec 146): a non-empty patch value replaces.
+	if patch.UpstreamInstructions != "" && patch.UpstreamInstructions != base.UpstreamInstructions {
+		if diff != nil {
+			diff.Modified["upstream_instructions"] = FieldChange{Path: "upstream_instructions", From: base.UpstreamInstructions, To: patch.UpstreamInstructions}
+		}
+		merged.UpstreamInstructions = patch.UpstreamInstructions
+	}
+
 	// ClientFeatures: same patch semantics as ForwardHeaders.
 	if patch.ClientFeatures != nil {
 		if diff != nil && !slices.Equal(base.ClientFeatures, patch.ClientFeatures) {
@@ -603,6 +611,7 @@ func CopyServerConfig(src *ServerConfig) *ServerConfig {
 		SkipQuarantine:           src.SkipQuarantine,
 		TrustMode:                src.TrustMode,
 		ToolArgumentErrorMode:    src.ToolArgumentErrorMode,
+		UpstreamInstructions:     src.UpstreamInstructions,
 		Shared:                   src.Shared,
 		Created:                  src.Created,
 		Updated:                  src.Updated,

@@ -69,10 +69,11 @@ enum HomeAttentionAction {
 
     /// Spec 125: held skills are reviewed on the Web UI's Skills tab (the app
     /// has none), so a skill_review item opens its fix.target there instead of
-    /// the tool review sheet. Returns whether it handled the item.
+    /// the tool review sheet. Spec 146: so does an instructions_review item
+    /// (the Web UI's Instructions tab). Returns whether it handled the item.
     @MainActor
     private static func openSkillReviewInWebUI(_ item: AttentionItem) -> Bool {
-        guard item.kind == "skill_review" else { return false }
+        guard item.kind == "skill_review" || item.kind == "instructions_review" else { return false }
         NotificationCenter.default.post(name: .openWebUIPath, object: item.fix.target)
         return true
     }

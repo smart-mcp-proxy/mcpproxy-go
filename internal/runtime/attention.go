@@ -29,8 +29,11 @@ type AttentionServer struct {
 	// Runtime.heldSkills). They drive the administrator-only skill_review items.
 	SkillsPending int
 	SkillsChanged int
-	StateSince    time.Time
-	Detail        string // e.g. "OAuth · api.githubcopilot.com" — never a secret, path, query or header
+	// InstructionsReview is "pending", "changed" or "withheld" when the
+	// server's upstream instructions need an administrator (Spec 146), else "".
+	InstructionsReview string
+	StateSince         time.Time
+	Detail             string // e.g. "OAuth · api.githubcopilot.com" — never a secret, path, query or header
 }
 
 // AttentionClient is the only client data Compute needs. 109-d defines it so
@@ -273,6 +276,23 @@ func computeServerItems(s AttentionServer, now time.Time, serverErrorThreshold t
 			Subject: subject,
 			Summary: fmt.Sprintf("%s: %d new skill(s), needs review", s.Name, s.SkillsPending),
 			Fix:     contracts.AttentionFix{Verb: AttentionFixReview, Label: "Review", Target: skillsTarget},
+			Since:   s.StateSince,
+		})
+	}
+
+	// Spec 146: held or withheld upstream instructions. Administrator-only.
+	if s.InstructionsReview != "" {
+		summary := fmt.Sprintf("%s: instructions %s, needs review", s.Name, s.InstructionsReview)
+		if s.InstructionsReview == "withheld" {
+			summary = fmt.Sprintf("%s: approved instructions withheld by the scan, needs review", s.Name)
+		}
+		out = append(out, contracts.AttentionItem{
+			ID:      fmt.Sprintf("%s:server:%s", AttentionKindInstructionsReview, s.Name),
+			Kind:    AttentionKindInstructionsReview,
+			Rank:    AttentionRankInstructionsReview,
+			Subject: subject,
+			Summary: summary,
+			Fix:     contracts.AttentionFix{Verb: AttentionFixReview, Label: "Review", Target: fmt.Sprintf("/servers/%s?tab=instructions", encodedName)},
 			Since:   s.StateSince,
 		})
 	}

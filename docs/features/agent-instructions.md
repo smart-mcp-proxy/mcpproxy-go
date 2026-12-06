@@ -84,7 +84,7 @@ to use for what, how slow they are, how to read their errors. Every endpoint
 except [`/mcp/s/<server>`](./single-server-endpoints.md) gives the client
 mcpproxy's instructions instead, so mcpproxy passes the upstreams' text along
 next to their tools. A `retrieve_tools` or `describe_tool` result that includes
-tools from a server that sent instructions carries them in
+tools from a server with approved instructions carries them in
 `server_instructions`, keyed by server name:
 
 ```json
@@ -96,16 +96,19 @@ tools from a server that sent instructions carries them in
 }
 ```
 
-The same checks as on [single-server endpoints](./single-server-endpoints.md#security)
-apply: only enabled, non-quarantined servers, a tool-poisoning scan of the text,
-and an 8 KiB limit. Withheld text is logged and left out.
+Only the **approved copy** is passed on, the same one
+[`/mcp/s/<server>`](./single-server-endpoints.md#security) sends: instructions are
+reviewed like tools (see [Server instructions are reviewed](./security-quarantine.md#server-instructions)).
+A held, blocked or withheld text, a disabled or quarantined server, and a server
+with `upstream_instructions: "off"` add nothing. An agent token gets the text
+only for servers it may reach.
 
-The text is sent with every result that includes the server's tools, not once
-per connection. Clients clear old tool results to save context, and the
-guidance would be lost with them. A server that sends no instructions adds
-nothing. When a `retrieve_tools` response would go over
+To save tokens, `retrieve_tools` sends each server's approved copy once per MCP
+session; a newly approved copy is sent again. A client without a session
+(stateless HTTP, no `Mcp-Session-Id`) gets it in every result. `describe_tool`
+always includes it. When a `retrieve_tools` response would go over
 [`tool_response_limit`](/configuration/config-file), the instructions are left
-out so the tools fit.
+out so the tools fit, and the next result in the session offers them again.
 
 `/mcp/all` lists upstream tools directly, so there the text arrives only when
 the agent calls `describe_tool`.

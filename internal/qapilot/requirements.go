@@ -69,6 +69,12 @@ var Requirements = []Requirement{
 		Note:    "The intent is refused as a whole for a tool that has no pending title, is blocked, or was not observed by this process."},
 	{ID: "QP-23", Mandatory: true, Title: "A title is served only after the current process has captured the tool: a restart serves no title until the next capture",
 		Sources: []string{"specs/137-tool-listing-fields/spec.md FR-008"}},
+	{ID: "QP-24", Mandatory: true, Title: "Upstream instructions are decided per handshake by trust mode: manual holds a change, scan approves a clean change and holds a flagged one, auto approves, a first clean text is the baseline, a quarantined server's text is pending",
+		Sources: []string{"specs/146-instructions-approval/spec.md FR-005", "docs/features/security-quarantine.md 'Server instructions are reviewed'"}},
+	{ID: "QP-25", Mandatory: true, Title: "Agents receive only the approved instructions copy: never while blocked, pending, absent or quarantined, and an automatic approval only while its scan is clean",
+		Sources: []string{"specs/146-instructions-approval/spec.md FR-007, FR-011"}},
+	{ID: "QP-26", Mandatory: true, Title: "An operator approval of instructions is bound to the reviewed hash and releases exactly that text",
+		Sources: []string{"specs/146-instructions-approval/spec.md FR-010, FR-012"}},
 }
 
 // RequirementByID looks a requirement up.

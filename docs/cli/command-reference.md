@@ -579,6 +579,18 @@ After `encrypt` or a key rotation, finish with `mcpproxy db compact --keep-backu
 `MCPX_OAUTH_TOKEN_UNDECRYPTABLE` explanation with the reason, the key ids and the next commands,
 exits non-zero and opens no browser. `auth status` shows such a server as "cannot be decrypted".
 
+### oauth remote reset
+
+Experimental (Spec 145). Delete the remote-mode marker so remote requests are handled as if
+`remote_oauth` had never been on. Refused (exit 1) while remote mode is on. Needs a running
+core.
+
+```bash
+mcpproxy oauth remote reset [-o json]
+```
+
+See [Remote login through your own tunnel](/features/client-oauth-login#remote-login-through-your-own-tunnel-experimental).
+
 ## Secrets Management
 
 ### secrets set

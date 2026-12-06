@@ -143,12 +143,17 @@ func TestSingleServerSurface_DescribeToolTakesAndReturnsBareNames(t *testing.T) 
 
 func TestSingleServerSurface_InstructionsAreTheUpstreamsOwn(t *testing.T) {
 	p := newDirectDescribeProxy(t)
+	p.instructionsSource = func(string) (string, string, bool) { return "Use github search.", "in1-x", true }
 	s := newSingleServerSurfaceForTest(t, p, "github")
 
 	got := p.instructionsForCaller(singleServerAdminCtx(), s.server, "static mcpproxy text")
 	assert.NotContains(t, got, "mcpproxy", "nothing of mcpproxy's instructions")
 	assert.NotContains(t, got, "YOUR ACCESS", "no per-caller access block")
-	assert.Equal(t, p.upstreamInstructions("github"), got)
+	want := ""
+	if p.singleServerAdmits(singleServerAdminCtx(), "github") {
+		want = "Use github search."
+	}
+	assert.Equal(t, want, got, "the approved copy from the accessor, for an admitted caller only")
 
 	// The other surfaces are unaffected.
 	assert.Contains(t, p.instructionsForCaller(singleServerAdminCtx(), p.directServer, "static mcpproxy text"), "static mcpproxy text")

@@ -29,7 +29,7 @@ final class ReviewQueueMenuTests: XCTestCase {
         XCTAssertTrue(servers.contains("SidebarItem.review.rawValue"))
         XCTAssertTrue(servers.contains(".showReview"))
         XCTAssertTrue(tray.contains("#selector(showReviewFromMenu(_:))"))
-        let skillRoute = try XCTUnwrap(tray.range(of: "else if attentionItem.kind == "))
+        let skillRoute = try XCTUnwrap(tray.range(of: "else if ReviewQueuePresentation.opensInWebUI(attentionItem.kind)"))
         let serverRoute = try XCTUnwrap(tray.range(of: "else if attentionItem.subject.type == \"server\"", range: skillRoute.upperBound..<tray.endIndex))
         let skillBranch = tray[skillRoute.lowerBound..<serverRoute.lowerBound]
         XCTAssertTrue(skillBranch.contains("#selector(showSkillReviewFromMenu(_:))"))
