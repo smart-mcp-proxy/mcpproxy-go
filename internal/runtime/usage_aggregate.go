@@ -211,6 +211,13 @@ type UsageAggregate struct {
 // bucketed — under the old rule.
 const usageAdmissionVersion = 6
 
+// Deliberately NOT bumped: a companion policy_decision (recorded next to the
+// tool_call row of the same attempt, Spec 124 D2) stopped counting as a call
+// of its own. A rebuild would replace lifetime totals with a scan of the rows
+// retention left, losing history for every install to correct a rare double
+// count (a call refused after dispatch); hours already counted keep it, new
+// records are counted once.
+
 func newUsageAggregate() *UsageAggregate {
 	return &UsageAggregate{
 		Tools:            make(map[string]*ToolUsage),
@@ -401,6 +408,10 @@ func (a *UsageAggregate) applyToolRollup(rec *storage.ActivityRecord) {
 		return
 	case rec.Type == storage.ActivityTypeToolCall:
 		// folded below
+	case rec.Type == storage.ActivityTypePolicyDecision && rec.Companion:
+		// Recorded next to the tool_call row of the same attempt, which is
+		// counted on its own (Spec 124 D2): not a second, blocked call.
+		return
 	case rec.Type == storage.ActivityTypePolicyDecision &&
 		(rec.Status == storage.ActivityStatusBlocked || rec.Status == storage.ActivityStatusRejected):
 		a.applyBlocked(rec)

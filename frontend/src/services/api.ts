@@ -1244,6 +1244,8 @@ class APIService {
     parent_id?: string
     /** Exact correlation id — used to jump from a sub-call back to its parent. */
     request_id?: string
+    /** One row per call attempt, refused attempts included (the Tool calls view). */
+    attempts?: boolean
     start_time?: string
     end_time?: string
     limit?: number
@@ -1330,6 +1332,8 @@ class APIService {
     work_session_id?: string
     /** Export only the sub-calls of one code_execution run. */
     parent_id?: string
+    /** One row per call attempt (the Tool calls view), as the list. */
+    attempts?: boolean
     start_time?: string
     end_time?: string
     include_bodies?: boolean

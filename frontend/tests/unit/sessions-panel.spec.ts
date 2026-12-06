@@ -624,11 +624,10 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     // The calls count is the link, so it is there at every width.
     expect(link.text()).toBe('120')
     expect(link.attributes('aria-label')).toContain('120 calls')
-    // The count is of attempts, and an attempt MCPProxy refused is stored as a
-    // decision: the link names the three row types, so a session of refusals
-    // only does not open an empty table.
+    // The count is of attempts, and the Tool calls view lists one row per
+    // attempt, refused ones included, when no Type filter overrides it.
     expect(link.attributes('href')).toBe(
-      router.resolve({ name: 'activity', query: { view: 'calls', session: WS_FAILED.id, type: 'tool_call,internal_tool_call,policy_decision' } }).fullPath,
+      router.resolve({ name: 'activity', query: { view: 'calls', session: WS_FAILED.id } }).fullPath,
     )
   })
 
@@ -637,7 +636,7 @@ describe('Work-session list (Spec 124 FR-060)', () => {
     const href = wrapper.get(`[data-test="ws-calls-link-${WS_FAILED.id}"]`).attributes('href')!
     // The client filter narrowed the list, so it is kept; the time range is not.
     expect(Object.fromEntries(new URL(href, 'http://x').searchParams)).toEqual({
-      view: 'calls', session: WS_FAILED.id, client: 'cursor', type: 'tool_call,internal_tool_call,policy_decision',
+      view: 'calls', session: WS_FAILED.id, client: 'cursor',
     })
   })
 

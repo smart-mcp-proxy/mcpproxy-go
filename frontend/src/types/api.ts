@@ -1261,6 +1261,8 @@ export interface ActivityRecord {
   token_name?: string
   /** Why a profile refused the call (activity of status "blocked"). */
   block_reason?: ProfileBlockReason
+  /** A blocking policy_decision recorded next to the tool_call row of the same attempt (Spec 124 D2): not an attempt of its own. */
+  companion?: boolean
   /** Spec 113-c: what failed on an errored tool call. Absent on success and on pre-113 records. */
   error_class?:
     | 'network'

@@ -1847,6 +1847,12 @@ components:
         client_name:
           description: Self-reported clientInfo.name (advisory)
           type: string
+        companion:
+          description: |-
+            Companion marks a blocking policy_decision that is not an attempt of its
+            own: a tool_call row records the same attempt (Spec 124 D2). The Tool
+            calls view (attempts=true) lists one row per attempt and leaves it out.
+          type: boolean
         detection_types:
           description: List of detection types found
           items:
@@ -7593,6 +7599,13 @@ paths:
           - proxy
           - client
           type: string
+      - description: 'One row per call attempt: tool calls plus attempts a profile,
+          token or policy refused (blocking policy_decision rows that are the only
+          row of their attempt). ANDed with type.'
+        in: query
+        name: attempts
+        schema:
+          type: boolean
       - description: 'Include successful call_tool_* internal tool calls (default:
           false, excluded to avoid duplicates)'
         in: query
@@ -7801,6 +7814,13 @@ paths:
         name: type
         schema:
           type: string
+      - description: 'One row per call attempt: tool calls plus attempts a profile,
+          token or policy refused (blocking policy_decision rows that are the only
+          row of their attempt). ANDed with type.'
+        in: query
+        name: attempts
+        schema:
+          type: boolean
       - description: Filter by server name
         in: query
         name: server
