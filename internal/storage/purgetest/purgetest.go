@@ -40,6 +40,8 @@ const (
 	ScanJobIndex    = "security_scan_job_index"
 	ToolHash        = "toolhash"
 	ToolBaseline    = "tool_baseline_decisions"
+	// Instructions is the Spec 146 upstream_instructions bucket.
+	Instructions = "upstream_instructions"
 )
 
 // OAuthKey returns a token key in the oauth.GenerateServerKey format
@@ -79,6 +81,10 @@ func Seed(t *testing.T, mgr *storage.Manager, name string) {
 	}), "skill approval")
 	must(mgr.PutSkillFile(name, strings.Repeat("a", 64), []byte("seed")), "skill file")
 	must(mgr.MarkSkillsAnnounced(name), "skills announced")
+	must(mgr.SaveInstructionsRecord(&storage.InstructionsRecord{
+		ServerName: name, Status: storage.InstructionsStatusApproved, Current: "seed", CurrentHash: storage.InstructionsHash("seed"),
+		HashSchemaVersion: 1, FirstSeen: now, UpdatedAt: now,
+	}), "upstream instructions")
 	db := mgr.GetBoltDB()
 	must(db.SaveOAuthToken(&storage.OAuthTokenRecord{
 		ServerName: OAuthKey(name), DisplayName: name, AccessToken: "at-" + name,
@@ -185,6 +191,11 @@ func Counts(t *testing.T, mgr *storage.Manager, name string) map[string]int {
 				out[SkillsAnnounced]++
 			}
 		})
+		each(storage.InstructionsBucket, func(k, _ []byte) {
+			if string(k) == name {
+				out[Instructions]++
+			}
+		})
 		each(storage.SkillFileBucket, func(k, _ []byte) {
 			rest, ok := bytes.CutPrefix(k, prefix)
 			if ok && len(rest) == 64 && !bytes.Contains(rest, []byte(":")) {
@@ -260,7 +271,7 @@ func AssertSeeded(t *testing.T, mgr *storage.Manager, name string) {
 	t.Helper()
 	c := Counts(t, mgr, name)
 	for _, bucket := range []string{Identities, ToolCalls, ToolApprovals, PromptApprovals, SkillApprovals, SkillFiles, OAuthTokens,
-		OAuthCompletion, Baselines, ScanReports, ScanJobs, ScanJobIndex, ToolHash, ToolBaseline} {
+		OAuthCompletion, Baselines, ScanReports, ScanJobs, ScanJobIndex, ToolHash, ToolBaseline, Instructions} {
 		if c[bucket] == 0 {
 			t.Fatalf("fixture: %s has no key of %q", bucket, name)
 		}

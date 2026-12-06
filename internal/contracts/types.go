@@ -83,6 +83,10 @@ type Server struct {
 	// an explicit false. Read-only on the GET path; PATCH/POST accept it via
 	// AddServerRequest.
 	AutoApproveToolChanges *bool `json:"auto_approve_tool_changes,omitempty"`
+	// InstructionsStatus is the review state of the server's upstream
+	// instructions (Spec 146 FR-013): none|checking|pending|approved|changed|
+	// unusable|absent|blocked|off. Administrators only; omitted otherwise.
+	InstructionsStatus string `json:"instructions_status,omitempty"`
 	// Generation is the server's committed config generation (Spec 116
 	// FR-017): it changes whenever the server's configuration changes.
 	Generation int64 `json:"generation,omitempty"`

@@ -116,6 +116,16 @@ const (
 	// Administrator-only on SSE.
 	EventTypeSkillsChanged EventType = "skills.changed"
 
+	// EventTypeInstructionsChanged is emitted when a server's upstream
+	// instructions record changes status, current hash, blocked, served state
+	// or evidence (Spec 146 FR-015). Payload {server, status}.
+	// Administrator-only on SSE.
+	EventTypeInstructionsChanged EventType = "instructions.changed"
+
+	// EventTypeActivityInstructionsChange is emitted for one
+	// instructions_change activity row (Spec 146 FR-014). Administrator-only.
+	EventTypeActivityInstructionsChange EventType = "activity.instructions_change"
+
 	// Spec 026: Sensitive data detection event
 	// EventTypeSensitiveDataDetected is emitted when sensitive data is detected in a tool call.
 	EventTypeSensitiveDataDetected EventType = "sensitive_data.detected"

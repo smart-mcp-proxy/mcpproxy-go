@@ -1500,6 +1500,13 @@ components:
           type: string
         updated:
           type: string
+        upstream_instructions:
+          description: |-
+            UpstreamInstructions controls this server's initialize instructions
+            (Spec 146 FR-016): "review" (default, also "") captures them for review
+            and serves the approved copy; "off" stops capture and forwarding and
+            leaves any record dormant.
+          type: string
         url:
           type: string
         working_dir:
@@ -2599,6 +2606,144 @@ components:
           description: URL to access the web control panel
           type: string
       type: object
+    contracts.InstructionsApproveRequest:
+      properties:
+        expected_hash:
+          description: ExpectedHash is the hash of the reviewed text (required).
+          type: string
+        expected_incarnation:
+          description: |-
+            ExpectedIncarnation binds the approval to the reviewed server; 0 binds
+            to the incarnation current when the request starts.
+          type: integer
+      type: object
+    contracts.InstructionsBlockRequest:
+      properties:
+        expected_incarnation:
+          type: integer
+      type: object
+    contracts.InstructionsCopy:
+      properties:
+        approved_at:
+          type: string
+        approved_by:
+          type: string
+        hash:
+          type: string
+        text:
+          type: string
+      type: object
+    contracts.InstructionsCurrent:
+      properties:
+        bytes:
+          type: integer
+        hash:
+          type: string
+        text:
+          type: string
+      type: object
+    contracts.InstructionsDecisionResponse:
+      properties:
+        changed:
+          type: boolean
+        status:
+          type: string
+      type: object
+    contracts.InstructionsFinding:
+      properties:
+        evidence:
+          type: string
+        rule:
+          type: string
+        severity:
+          type: string
+        signals:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+      type: object
+    contracts.InstructionsResponse:
+      properties:
+        approved:
+          $ref: '#/components/schemas/contracts.InstructionsCopy'
+        approved_history:
+          items:
+            $ref: '#/components/schemas/contracts.InstructionsCopy'
+          type: array
+          uniqueItems: false
+        blocked:
+          type: boolean
+        current:
+          $ref: '#/components/schemas/contracts.InstructionsCurrent'
+        incarnation:
+          type: integer
+        operator_review_required:
+          type: boolean
+        previous_approved:
+          $ref: '#/components/schemas/contracts.InstructionsCopy'
+        record_status:
+          type: string
+        scan:
+          $ref: '#/components/schemas/contracts.InstructionsScanView'
+        served:
+          description: Served says whether agents receive the approved copy now.
+          type: boolean
+        served_check:
+          $ref: '#/components/schemas/contracts.InstructionsScanView'
+        server:
+          type: string
+        status:
+          description: Status is none|checking|pending|approved|changed|unusable|absent|blocked|off.
+          type: string
+        unusable_reason:
+          type: string
+      type: object
+    contracts.InstructionsScanView:
+      properties:
+        bundle_digest:
+          type: string
+        complete:
+          type: boolean
+        findings:
+          items:
+            $ref: '#/components/schemas/contracts.InstructionsFinding'
+          type: array
+          uniqueItems: false
+        hash:
+          type: string
+        hold_reason:
+          type: string
+        scanned_at:
+          type: string
+        signals:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        verdict:
+          type: string
+      type: object
+    contracts.InstructionsStaleDetail:
+      properties:
+        instructions:
+          type: string
+      type: object
+    contracts.InstructionsStaleReviewResponse:
+      properties:
+        current_hash:
+          type: string
+        error:
+          type: string
+        error_code:
+          type: string
+        request_id:
+          type: string
+        stale:
+          $ref: '#/components/schemas/contracts.InstructionsStaleDetail'
+        success:
+          type: boolean
+      type: object
     contracts.IsolationConfig:
       properties:
         cpu_limit:
@@ -3483,6 +3628,12 @@ components:
             a duration string (e.g. "120s"); nil/omitted means "inherit the global
             default". Surfaced on the GET path so clients can read back a configured
             override; PATCH/POST accept it via AddServerRequest.
+          type: string
+        instructions_status:
+          description: |-
+            InstructionsStatus is the review state of the server's upstream
+            instructions (Spec 146 FR-013): none|checking|pending|approved|changed|
+            unusable|absent|blocked|off. Administrators only; omitted otherwise.
           type: string
         isolation:
           $ref: '#/components/schemas/contracts.IsolationConfig'
@@ -6090,6 +6241,17 @@ components:
             reviewed (Spec 116 FR-017): a remove and re-add since then is refused
             with 409 server_replaced and the replacement stays quarantined.
           type: integer
+        expected_instructions_hash:
+          description: |-
+            ExpectedInstructionsHash binds the approval to the reviewed upstream
+            instructions (Spec 146 FR-009): the current text is approved with the
+            server, and a text that changed since the review refuses the whole
+            approval with 409 review_out_of_date (stale.instructions "changed").
+            Ignored while the server's upstream_instructions is "off". Present but
+            empty is a mismatch, never "no binding".
+          type:
+          - string
+          - "null"
         force:
           type: boolean
       type: object
@@ -7805,7 +7967,8 @@ paths:
         caller (agent token, or a non-admin server-edition OAuth user session) sees
         only server items whose server it may enumerate (for a profile-pinned token:
         servers within its pin); every other subject type (client, setting) and the
-        skill_review kind (Spec 125 held skills) are administrator-only.'
+        skill_review (Spec 125 held skills) and instructions_review (Spec 146 held
+        upstream instructions) kinds are administrator-only.'
       responses:
         "200":
           content:
@@ -11567,6 +11730,249 @@ paths:
       summary: Enable an upstream server
       tags:
       - servers
+  /api/v1/servers/{id}/instructions:
+    get:
+      description: 'Administrator only (Spec 146). The review data of the instructions
+        the server sent in its initialize handshake: status (none|checking|pending|approved|changed|unusable|absent|blocked|off),
+        the approved copy agents receive, the previous approved copy, up to 11 recent
+        approved copies, the current text, the scan evidence and the served-copy check.
+        served says whether agents receive the approved copy now. A scoped agent token
+        is refused with 403.'
+      parameters:
+      - description: Server name
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.InstructionsResponse'
+          description: Instructions review data (inside the data envelope)
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Server not found
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Instructions review unavailable
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Upstream instructions of a server
+      tags:
+      - servers
+  /api/v1/servers/{id}/instructions/approve:
+    post:
+      description: 'Administrator only (Spec 146). Approves the server''s current
+        instructions text for exactly the text the reviewer saw: expected_hash (required)
+        is the current hash from GET …/instructions, expected_incarnation binds the
+        approval to the reviewed server. Checked in order: 409 server_replaced; 422
+        instructions_unusable (unusable, absent, none or off); 409 review_out_of_date
+        with stale.instructions "changed" when the text changed since the review.
+        A text in checking is approvable. The blocked mark is not touched. A scoped
+        agent token is refused with 403.'
+      parameters:
+      - description: Server name
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/contracts.InstructionsApproveRequest'
+        description: The review binding
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.InstructionsDecisionResponse'
+          description: Approved (inside the data envelope)
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Invalid request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Server not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.InstructionsStaleReviewResponse'
+          description: review_out_of_date or server_replaced
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.SkillsErrorResponse'
+          description: instructions_unusable
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Internal server error
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Approve the upstream instructions of a server
+      tags:
+      - servers
+  /api/v1/servers/{id}/instructions/block:
+    post:
+      description: Administrator only (Spec 146). While blocked no instructions of
+        the server reach agents, whatever it sends and whatever the trust mode. expected_incarnation
+        is optional. 409 server_replaced when the server was removed or replaced since
+        it was reviewed. A scoped agent token is refused with 403.
+      parameters:
+      - description: Server name
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/contracts.InstructionsBlockRequest'
+        description: The review binding
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.InstructionsDecisionResponse'
+          description: Blocked (inside the data envelope)
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Invalid request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Server not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: server_replaced
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Internal server error
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Block the upstream instructions of a server
+      tags:
+      - servers
+  /api/v1/servers/{id}/instructions/unblock:
+    post:
+      description: Administrator only (Spec 146). Clears the blocked mark; the approval
+        state is not changed. expected_incarnation is optional. 409 server_replaced
+        when the server was removed or replaced since it was reviewed. A scoped agent
+        token is refused with 403.
+      parameters:
+      - description: Server name
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/contracts.InstructionsBlockRequest'
+        description: The review binding
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.InstructionsDecisionResponse'
+          description: Unblocked (inside the data envelope)
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Invalid request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Server not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: server_replaced
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Internal server error
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Unblock the upstream instructions of a server
+      tags:
+      - servers
   /api/v1/servers/{id}/login:
     post:
       description: Initiate OAuth authentication flow for a specific upstream MCP
@@ -11985,7 +12391,11 @@ paths:
         (pending, or approved and enabled, minus block) changed or appeared since
         the review, or a block target no longer exists, the response is 409 review_out_of_date,
         nothing is written and the server stays quarantined. Tools listed after the
-        approval wait for review.'
+        approval wait for review. With expected_instructions_hash (Spec 146) the current
+        upstream instructions text is approved together with the server; when it changed
+        since the review the response is 409 review_out_of_date with stale.instructions
+        "changed" and nothing is written. The response adds instructions_pending and
+        instructions_off.'
       parameters:
       - description: Server name
         in: path
@@ -12026,6 +12436,13 @@ paths:
           description: Dangerous scan verdict requires force, approval failed, the
             review is out of date (error_code review_out_of_date), or server_replaced
             (the server was removed or re-added since expected_incarnation)
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.SkillsErrorResponse'
+          description: 'instructions_unusable: expected_instructions_hash names a
+            text that cannot be approved'
       security:
       - ApiKeyAuth: []
       - ApiKeyQuery: []

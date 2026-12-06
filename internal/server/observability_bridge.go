@@ -102,6 +102,13 @@ func applyMetricEvent(mm *observability.MetricsManager, evt runtime.Event) {
 		}
 		mm.RecordQuarantineEvent("skill", action)
 
+	case runtime.EventTypeActivityInstructionsChange:
+		action, _ := evt.Payload["action"].(string)
+		if action == "" {
+			action = "unknown"
+		}
+		mm.RecordQuarantineEvent("instructions", action)
+
 	}
 }
 

@@ -109,6 +109,13 @@ func renameServerTx(tx *bbolt.Tx, k *tokenseal.Key, oldName, newName string, sc 
 		}
 		note(bucket, n)
 	}
+	// Spec 146 FR-002: the instructions record moves and takes the
+	// destination's incarnation.
+	n, err = moveKeysTx(tx, InstructionsBucket, exact, map[string]any{"server_name": newName, "incarnation": stamp.Incarnation})
+	if err != nil {
+		return PurgeReport{}, fmt.Errorf("%s: %w", InstructionsBucket, err)
+	}
+	note(InstructionsBucket, n)
 	n, err = moveKeysTx(tx, IntegrityBaselinesBucket, exact, setName)
 	if err != nil {
 		return PurgeReport{}, fmt.Errorf("%s: %w", IntegrityBaselinesBucket, err)
