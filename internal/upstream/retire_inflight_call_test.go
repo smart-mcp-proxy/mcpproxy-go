@@ -59,14 +59,11 @@ func TestRetire_InFlightToolCall_UnavailableAndReplacementUnaffected(t *testing.
 	assert.True(t, errors.Is(err, managed.ErrInstanceRetired), "unavailable, got %v", err)
 	assert.Contains(t, err.Error(), "unavailable")
 
-	// Disconnect the retired instance so that background health monitoring
-	// stops and any in-progress pings drain before we read the baseline count.
-	// In production the runtime disconnects retired instances asynchronously;
-	// the test must do the same to avoid a race where a ping fired just before
-	// retirement completes its write to the kernel after before is captured.
-	_ = res.Unregistered[0].Disconnect()
-
-	// Nothing more leaves the retired instance.
+	// Nothing more leaves the retired instance. The baseline is read once the
+	// fixture has finished with every connection the instance had: a request
+	// written before the retirement (the list_changed GET stream) may still
+	// be counted until then (#2168).
+	up.awaitQuiet(t)
 	before, _ := up.counts()
 	_, err = inst.CallTool(context.Background(), "echo", nil)
 	assert.ErrorIs(t, err, managed.ErrInstanceRetired)
@@ -156,6 +153,7 @@ func TestRetire_ListToolsInFlight_UnavailableNoTraffic(t *testing.T) {
 		}
 	}
 
+	up.awaitQuiet(t)
 	before, _ := up.counts()
 	_, _, err = inst.ListToolsCaptured(ctx)
 	assert.ErrorIs(t, err, managed.ErrInstanceRetired)
