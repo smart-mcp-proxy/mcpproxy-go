@@ -1774,7 +1774,56 @@ export interface ProfileConfig {
   switchable_to?: string[]
   /** Response limit in characters for calls under the profile; absent = inherit the global limit, 0 = no limit. */
   tool_response_limit?: number
+  /** Spec 145 FR-020a: send ONLY when the user changed the checkbox (an omitted value leaves the stored switch alone). */
+  allow_remote?: boolean
+  /** The value the editor loaded (false for a new profile); required next to allow_remote, a stale base is refused with 409 allow_remote_conflict. */
+  allow_remote_base?: boolean
 }
+
+// ---- Spec 145: remote browser sign-in through the user's own tunnel ----
+export interface RemoteOAuthWarning { code: string; message: string; informational?: boolean }
+export interface RemoteOAuthStatus {
+  enabled: boolean
+  public_origin?: string
+  marker_present: boolean
+  classified_last_24h: Record<string, number>
+  refused_last_24h: Record<string, number>
+  pending_requests: number
+  remote_clients: number
+  active_logins: number
+  allow_remote_profiles: string[]
+  warnings: RemoteOAuthWarning[]
+}
+export interface RemoteClient {
+  client_id: string
+  display_name?: string
+  profile: string
+  created_at: string
+  updated_at?: string
+  usable: boolean
+  /** no_binding | profile_missing | allow_remote_off | not_remote_client | remote_disabled */
+  blocked_by?: string
+  logins: number
+  last_used_at?: string
+  resource_path: string
+}
+export interface RemoteSignInRequest {
+  request_id: string
+  client_id: string
+  display_name?: string
+  profile?: string
+  profile_max_tier?: string
+  eligible: boolean
+  blocked_by?: string
+  redirect_host: string
+  reported_name?: string
+  requester_address: string
+  created_at: string
+  expires_at: string
+  existing_logins: number
+  status: string
+}
+export interface RemoteClientCreate { client_id: string; display_name?: string; profile: string }
 
 export type ProfileMoved = { clients: string[]; tokens: string[] }
 export interface ProfileRenameResult { profile: ProfileView; moved: ProfileMoved }

@@ -129,6 +129,16 @@
               <span v-if="fieldErrors.tool_response_limit" id="profile-response-limit-error" role="alert" class="text-error text-xs mt-1">{{ fieldErrors.tool_response_limit }}</span>
             </fieldset>
 
+            <fieldset class="form-control" data-test="profile-allow-remote">
+              <legend class="label-text font-medium mb-1">Remote access</legend>
+              <label class="label cursor-pointer justify-start gap-2 py-0">
+                <input v-model="draft.allow_remote" type="checkbox" class="checkbox checkbox-sm" data-test="profile-allow-remote-input" />
+                <span class="label-text">Allow remote connection through the tunnel</span>
+              </label>
+              <span class="text-xs opacity-70 mt-1">Off by default. Remote clients can sign in to this profile only when this is on and remote mode is on.</span>
+              <span v-if="fieldErrors.allow_remote" role="alert" class="text-error text-xs mt-1" data-test="profile-allow-remote-error">{{ fieldErrors.allow_remote }}</span>
+            </fieldset>
+
             <fieldset class="form-control" data-test="profile-switchable">
               <legend class="label-text font-medium mb-1">Agent may switch to</legend>
               <div class="flex flex-wrap gap-3 mb-1">
@@ -236,6 +246,7 @@ import { useClientBindingsStore } from '@/stores/clientBindings'
 import { useProfilesStore, PROFILES_CHANGED_EVENT } from '@/stores/profiles'
 import { useServersStore } from '@/stores/servers'
 import { MAX_TIER_OPTIONS, UNANNOTATED_OPTIONS, describeError, isGuardRefusal, modeLabel, tierPhrase, unannotatedLabel } from '@/utils/profiles'
+import { allowRemoteFields } from '@/utils/remoteOAuth'
 import type { EffectiveToolsResult, ProfileConfig, ProfileToolRules, ProfileView } from '@/types/api'
 import type { ApiError } from '@/services/api'
 
@@ -269,6 +280,7 @@ interface Draft {
   switchable_to: string[]
   response_limit_mode: 'inherit' | 'none' | 'custom'
   response_limit: number
+  allow_remote: boolean
 }
 
 // Shown when the user first picks "Custom": the built-in global default.
@@ -276,6 +288,11 @@ const DEFAULT_RESPONSE_LIMIT = 20000
 
 function triFrom(value: boolean | undefined): Tri { return value === undefined ? 'inherit' : value ? 'on' : 'off' }
 function triTo(value: Tri): boolean | undefined { return value === 'inherit' ? undefined : value === 'on' }
+
+// Spec 145 FR-020a: the stored switch as the server reports it (true or absent).
+function viewAllowRemote(view: ProfileView | null | undefined): boolean {
+  return (view as (ProfileView & { allow_remote?: boolean }) | null | undefined)?.allow_remote === true
+}
 
 function draftFrom(view: ProfileView): Draft {
   return {
@@ -295,6 +312,7 @@ function draftFrom(view: ProfileView): Draft {
     // `tool_response_limit` absent = inherit the global limit; 0 = no limit.
     response_limit_mode: view.tool_response_limit === undefined ? 'inherit' : view.tool_response_limit === 0 ? 'none' : 'custom',
     response_limit: view.tool_response_limit || DEFAULT_RESPONSE_LIMIT,
+    allow_remote: viewAllowRemote(view),
   }
 }
 
@@ -329,6 +347,8 @@ function toConfig(d: Draft): ProfileConfig {
   else if (d.switch_mode === 'list') cfg.switchable_to = [...d.switchable_to]
   if (d.response_limit_mode === 'none') cfg.tool_response_limit = 0
   else if (d.response_limit_mode === 'custom') cfg.tool_response_limit = validResponseLimit(d.response_limit) ? Number(d.response_limit) : -1
+  // allow_remote goes out only when the checkbox changed, with the loaded value as its base.
+  Object.assign(cfg, allowRemoteFields(viewAllowRemote(saved.value), d.allow_remote))
   return cfg
 }
 

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, onScopeDispose, toRaw } from 'vue'
 import type { StatusUpdate, Theme, Toast, InfoResponse, RoutingInfo } from '@/types'
 import api from '@/services/api'
+import { routeOAuthEvent } from '@/utils/remoteOAuth'
 import { isScopeParamAvailable, setAvailableFeatures } from '@/composables/useScopeQuery'
 
 /** Pseudo-theme: follow the operating system's light/dark preference. */
@@ -303,6 +304,31 @@ export const useSystemStore = defineStore('system', () => {
         console.error('Failed to parse SSE instructions.changed event:', error)
       }
     })
+
+    // Spec 145 FR-019: a remote sign-in request is NOT in
+    // /api/v1/oauth/authorizations/{id}, so it never reaches the loopback
+    // consent flow (that flow is opened from its own link and listens to
+    // nothing here). A remote frame refreshes the Clients -> Remote view and,
+    // for a new request, says where to approve it. The client label is
+    // client-supplied text: it is shown as text only, and the code never
+    // travels in this event.
+    for (const name of ['oauth.authorization_pending', 'oauth.authorization_decided']) {
+      es.addEventListener(name, (event) => {
+        let detail: unknown = null
+        try { detail = JSON.parse((event as MessageEvent).data) } catch { return }
+        if (routeOAuthEvent(name, detail) !== 'remote') return
+        window.dispatchEvent(new CustomEvent('mcpproxy:remote-oauth-changed', { detail }))
+        if (name === 'oauth.authorization_pending') {
+          const label = String((detail as { client_label?: unknown })?.client_label ?? 'a remote client')
+          addToast({
+            type: 'info',
+            title: 'Remote sign-in request',
+            message: `${label} wants to sign in. Open Clients, Remote and type the code shown in the requesting browser.`,
+            duration: 15000,
+          })
+        }
+      })
+    }
 
     es.addEventListener('skills.changed', (event) => {
       try {

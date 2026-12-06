@@ -14,7 +14,7 @@
     </div>
     <!-- Spec 134 FR-016: View as and its chips in the filter row of the Clients
          and Tokens tabs (the Endpoint tab applies no scope). -->
-    <div v-if="tab !== 'endpoint'" class="flex flex-wrap items-center gap-2 empty:hidden" data-test="clients-view-as">
+    <div v-if="tab !== 'endpoint' && tab !== 'remote'" class="flex flex-wrap items-center gap-2 empty:hidden" data-test="clients-view-as">
       <ViewAs />
       <ScopeChips v-if="tab === 'clients'" page="clients" :scope-query="scopeQuery" :disabled="scopeNotApplied" :unavailable="scopeUnavailable" />
     </div>
@@ -39,6 +39,7 @@
       </div>
     </section>
     <section v-else-if="tab === 'endpoint'" class="card bg-base-100 border border-base-300"><div class="card-body"><h2 class="card-title">Endpoint &amp; mode</h2><p class="text-sm text-base-content/70">Choose the MCP surface this instance serves. Changes are saved immediately and apply after restart.</p><ModeSwitcher /><dl v-if="store.routing" class="grid gap-1 text-sm" data-test="endpoint-list"><div v-for="(endpoint, name) in store.routing.endpoints" :key="name" class="flex items-start justify-between gap-3 rounded-lg px-2 py-1.5 hover:bg-base-200" :data-test="`endpoint-${name}`"><div class="min-w-0"><dt class="font-medium">{{ name }} <span v-if="name === 'default'" class="badge badge-xs badge-primary">default</span></dt><dd><code>{{ endpoint }}</code></dd><dd class="text-xs text-base-content/60" :data-test="`endpoint-description-${name}`">{{ endpointDescription(name) }}</dd></div><button v-if="systemStore.listenAddr" type="button" class="btn btn-ghost btn-xs shrink-0" :data-test="`copy-endpoint-${name}`" :aria-label="`Copy ${name} endpoint URL`" @click="copyEndpoint(name, endpoint)">{{ copiedEndpoint === name ? 'Copied' : 'Copy URL' }}</button></div></dl><p v-if="store.routing?.restart_required" class="alert alert-warning text-sm">Restart MCPProxy to apply {{ store.routing.pending_routing_mode }} mode.</p></div></section>
+    <RemoteSignIn v-else-if="tab === 'remote'" />
     <AgentTokens v-else />
     <ClientManagePanel
       :key="panelClient?.id ?? 'none'"
@@ -85,15 +86,18 @@ import { isUndetectedSupported } from '@/utils/clientReach'
 import type { ClientPresence, CustomClientResponse } from '@/types/api'
 import ModeSwitcher from '@/components/ModeSwitcher.vue'
 import AgentTokens from '@/views/AgentTokens.vue'
+import RemoteSignIn from '@/components/clients/RemoteSignIn.vue'
+import { isRemoteView } from '@/utils/remoteOAuth'
 import { useSystemStore } from '@/stores/system'
 import { isScopeParamAvailable, useScopeQuery } from '@/composables/useScopeQuery'
 import { browserMcpEndpoint } from '@/utils/mcpEndpoint'
 
 const route = useRoute(); const router = useRouter(); const store = useClientsStore(); const profilesStore = useProfilesStore(); const bindings = useClientBindingsStore(); const rowErrors = bindings.rowErrors; const authStore = useAuthStore(); const systemStore = useSystemStore()
-const tabs = [{ id: 'clients', label: 'Clients' }, { id: 'endpoint', label: 'Endpoint & mode' }, { id: 'tokens', label: 'Agent tokens' }]
+const tabs = [{ id: 'clients', label: 'Clients' }, { id: 'endpoint', label: 'Endpoint & mode' }, { id: 'tokens', label: 'Agent tokens' }, { id: 'remote', label: 'Remote' }]
 const defaultTab = 'clients'
 function validTab(value: unknown): value is string { return typeof value === 'string' && tabs.some(item => item.id === value) }
-const tab = ref(validTab(route.query.tab) ? route.query.tab : defaultTab)
+// Spec 145: the Remote view is addressed as /clients?view=remote.
+const tab = ref(isRemoteView(route.query) ? 'remote' : validTab(route.query.tab) ? route.query.tab : defaultTab)
 // Spec 134 FR-060: the Manage side panel replaces the inline expansion.
 const panelId = ref('')
 const focusedClient = ref('')
@@ -176,14 +180,21 @@ watch(tab, (value) => { if (value !== 'clients') { handledFocus = ''; if (panelI
 watch(tab, value => {
   if (route.path !== '/clients') return
   const query = { ...route.query }
+  delete query.view
   if (value === defaultTab) delete query.tab
+  else if (value === 'remote') { delete query.tab; query.view = 'remote' }
   else query.tab = value
-  if (route.query.tab !== query.tab) void router.replace({ query })
+  if (route.query.tab !== query.tab || route.query.view !== query.view) void router.replace({ query })
+})
+watch(() => route.query.view, value => {
+  if (route.path !== '/clients') return
+  if (value === 'remote' && tab.value !== 'remote') tab.value = 'remote'
 })
 watch(() => route.query.tab, value => {
   // A navigation away (e.g. a guard fix to /settings?tab=security) changes
   // route.query before this page unmounts; its tab is not ours to rewrite.
   if (route.path !== '/clients') return
+  if (isRemoteView(route.query)) return
   const next = validTab(value) ? value : defaultTab
   if (tab.value !== next) tab.value = next
   if (value !== undefined && !validTab(value)) {
