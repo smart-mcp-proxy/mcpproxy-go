@@ -4,7 +4,6 @@ package config
 
 import (
 	"fmt"
-	"net"
 	"strconv"
 	"strings"
 )
@@ -45,23 +44,4 @@ func AccessUnknownServerNamesFinding(unknown []string) string {
 		quoted = append(quoted, strconv.Quote(n))
 	}
 	return fmt.Sprintf("server_edition.access names %d server(s) that match no configured server (%s): those entries grant nothing until a server with that exact name exists", len(unknown), strings.Join(quoted, ", "))
-}
-
-// ListenIsLoopback reports whether a listen address binds a loopback
-// interface only. An empty or port-only address (":8080") and the unspecified
-// addresses (0.0.0.0, [::]) are non-loopback; an unparsable host is treated
-// as non-loopback so the warning errs on the side of being shown.
-func ListenIsLoopback(listen string) bool {
-	host, _, err := net.SplitHostPort(listen)
-	if err != nil {
-		host = listen
-	}
-	if host == "" {
-		return false
-	}
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }

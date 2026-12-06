@@ -65,6 +65,8 @@ A running MCPProxy core watches `mcp_config.json` and hot-reloads external edits
 - `":8080"` - All network interfaces (use with caution)
 - `"0.0.0.0:9000"` - All interfaces on port 9000
 
+**Listening beyond localhost.** The standard MCP endpoints (not the `/mcp/oauth` browser-login routes) need no credential while `require_mcp_auth` is off (the default). The DNS-rebinding guard checks the `Host` and `Origin` headers only on requests that arrive on a loopback address, so with a listen address that is not loopback, any host that can reach the port is served as an anonymous caller. Unless `anonymous_profile`, a [profile binding guard](features/profiles.md#the-binding-guard), `disable_management` or `read_only_mode` restrict it, an anonymous caller can use every connected, non-quarantined server and approve quarantined tools (and add servers when `allow_server_add` is on). MCPProxy logs a warning at startup and `mcpproxy doctor` reports this combination; both stay silent when `tls.enabled` and `tls.require_client_cert` are on. A listen host name other than `localhost` is not resolved and counts as non-loopback. Set `"require_mcp_auth": true` and give each client an API key or [agent token](features/agent-tokens.md), or keep the listener on `127.0.0.1` with no reverse proxy forwarding remote requests to it (a proxied deployment needs `require_mcp_auth` on; see `trusted_hosts` below).
+
 ### Data Directory
 
 ```json

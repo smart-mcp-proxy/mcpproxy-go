@@ -60,6 +60,8 @@ func TestDoctor_ServerEditionFindingsThroughRuntimeWarningSource(t *testing.T) {
 
 func TestDoctorFindings_PersonalShapeAndDisabledBlock(t *testing.T) {
 	assert.Empty(t, config.DoctorFindings(nil))
-	assert.Empty(t, config.DoctorFindings(&config.Config{Listen: "0.0.0.0:8080"}), "no block, no finding")
-	assert.Empty(t, config.DoctorFindings(&config.Config{Listen: "0.0.0.0:8080", ServerEdition: &config.ServerEditionConfig{Enabled: false, SessionCookieSecure: "false"}}), "disabled block, no finding")
+	// require_mcp_auth is on so the edition-neutral unauthenticated-listener
+	// finding stays out: this test is about the server-edition findings only.
+	assert.Empty(t, config.DoctorFindings(&config.Config{Listen: "0.0.0.0:8080", RequireMCPAuth: true}), "no block, no finding")
+	assert.Empty(t, config.DoctorFindings(&config.Config{Listen: "0.0.0.0:8080", RequireMCPAuth: true, ServerEdition: &config.ServerEditionConfig{Enabled: false, SessionCookieSecure: "false"}}), "disabled block, no finding")
 }

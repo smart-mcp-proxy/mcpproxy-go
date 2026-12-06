@@ -413,6 +413,11 @@ func NewServerWithConfigPath(cfg *config.Config, configPath string, logger *zap.
 	if config.RequireMCPAuthOverridden(cfg) {
 		logger.Warn(config.MsgRequireMCPAuthOverridden)
 	}
+	// A listener other hosts can reach with no credential required on /mcp:
+	// one boot notice (doctor repeats it off the live config).
+	if msg := config.UnauthenticatedNetworkListenFinding(cfg); msg != "" {
+		logger.Warn(msg)
+	}
 
 	server := &Server{
 		logger:              logger,
