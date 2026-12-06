@@ -5987,6 +5987,8 @@ components:
           description: 'Native is required: an empty body must not switch the flag
             off.'
           type: boolean
+      required:
+      - native
       type: object
     httpapi.RemoteOAuthResetResponse:
       properties:

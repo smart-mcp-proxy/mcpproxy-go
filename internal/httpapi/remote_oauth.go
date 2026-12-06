@@ -40,7 +40,7 @@ type RemoteClientRequest struct {
 // RemoteNativeRequest is the body of PUT /api/v1/oauth/remote/clients/{client}/native.
 type RemoteNativeRequest struct {
 	// Native is required: an empty body must not switch the flag off.
-	Native *bool `json:"native"`
+	Native *bool `json:"native" validate:"required"`
 }
 
 // RemoteBindingRequest is the body of PUT /api/v1/oauth/remote/clients/{client}/binding.

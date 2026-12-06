@@ -87,7 +87,7 @@
                   </td>
                   <td>
                     <label class="label cursor-pointer justify-start gap-2 p-0">
-                      <input type="checkbox" class="checkbox checkbox-xs" :checked="c.native" :disabled="nativeBusy === c.client_id" :aria-label="`${c.client_id} is a desktop app`" :data-test="`remote-native-${c.client_id}`" @change="setNative(c, $event.target as HTMLInputElement)" />
+                      <input type="checkbox" class="checkbox checkbox-xs" :checked="c.native" :disabled="!!nativeBusy" :aria-label="`${c.client_id} is a desktop app`" :data-test="`remote-native-${c.client_id}`" @change="setNative(c, $event.target as HTMLInputElement)" />
                       <span class="text-xs" :data-test="`remote-kind-${c.client_id}`">{{ c.native ? 'desktop app' : 'web connector' }}</span>
                     </label>
                   </td>
@@ -282,7 +282,7 @@ async function rebind(c: RemoteClient, profile: string) {
   }
 }
 
-// One change at a time per client: the box is disabled while the PUT runs,
+// One change at a time: every box is disabled while a PUT runs,
 // and on failure it is put back to the server's value (Vue would not repaint
 // a box whose bound value did not change).
 const nativeBusy = ref('')
