@@ -534,11 +534,14 @@ async function save() {
     // Edits typed while the PUT was in flight stay in the draft (and keep it
     // dirty against the new baseline); only an untouched draft is refreshed.
     if (draftSnapshot() === sent) { Object.assign(draft, draftFrom(result.profile)); remoteBase.value = null }
-    else if (remoteBase.value === null || draft.allow_remote === viewAllowRemote(result.profile)) { draft.allow_remote = viewAllowRemote(result.profile); remoteBase.value = null }
-    // The box was toggled back while the PUT was in flight: the stored value is now
-    // the one just saved, so the pending toggle is measured against it (dirty, and
-    // sent with that value as its base).
-    else remoteBase.value = viewAllowRemote(result.profile)
+    // This save carried the switch and the box was toggled back while it was in
+    // flight: the stored value is the one just saved, so the pending toggle is
+    // measured against it (dirty, and sent with that value as its base).
+    else if ('allow_remote' in body && remoteBase.value !== null && draft.allow_remote !== viewAllowRemote(result.profile)) remoteBase.value = viewAllowRemote(result.profile)
+    // Untouched, or toggled during the flight back to where it started (a net no-op):
+    // follow the stored value. A real toggle made only during the flight keeps its own
+    // base, so a stale one is refused with 409.
+    else if (remoteBase.value === null || draft.allow_remote === remoteBase.value || draft.allow_remote === viewAllowRemote(result.profile)) { draft.allow_remote = viewAllowRemote(result.profile); remoteBase.value = null }
     warnings.value = result.warnings ?? []
     savedNote.value = 'Saved'
     void profiles.fetchProfiles()
