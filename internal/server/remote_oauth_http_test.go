@@ -110,6 +110,7 @@ func TestRemoteMCPBodyAllowed(t *testing.T) {
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"retrieve_tools"}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{}}`,
 		`{"jsonrpc":"2.0","id":5,"result":{}}`,
 		`{"jsonrpc":"2.0","id":5,"error":{"code":1,"message":"x"}}`,
 		`[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/cancelled"}]`,
@@ -125,6 +126,9 @@ func TestRemoteMCPBodyAllowed(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"skills/list"}`,
 		`{"jsonrpc":"2.0","id":1,"method":"tasks/get"}`,
 		`{"jsonrpc":"2.0","id":1,"method":"Tools/List"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"ping","Method":"prompts/list"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"ping","method":"prompts/list"}`,
 		`{"jsonrpc":"2.0","id":1,"method":1}`,
 		`[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"prompts/list"}]`,
 		`[{"jsonrpc":"2.0","id":1,"method":"ping"},1]`,
@@ -309,4 +313,66 @@ func TestEndRemoteSessionEndsTransportState(t *testing.T) {
 	require.Equal(t, http.StatusOK, post(sid, `{"jsonrpc":"2.0","id":2,"method":"ping"}`).Code)
 	s.endRemoteSession(sid)
 	require.Equal(t, []string{sid}, ended, "the transport's DELETE path ran")
+}
+
+// ChatGPT (2026-12-06 tunnel log) opens a new session and a long-lived GET
+// stream per conversation and never closes the old ones. Listening streams
+// have their own slots, apart from requests, and a sign-in's new stream ends
+// its own oldest one, so idle streams can never starve tools/call.
+func TestRemoteListenSlots(t *testing.T) {
+	st := &remoteState{streams: map[string]int{}}
+	var ended []int
+	var held []*remoteListen
+	for i := 0; i < remoteListensPerGrant+3; i++ {
+		i := i
+		l, ok, evicted := st.takeListen("g", func() { ended = append(ended, i) })
+		require.True(t, ok, "a sign-in can always open a new stream")
+		for _, c := range evicted {
+			c()
+		}
+		held = append(held, l)
+	}
+	assert.Equal(t, []int{0, 1, 2}, ended, "the sign-in's oldest streams end, in order")
+	assert.Equal(t, remoteListensPerGrant+3, st.listensTotal, "an evicted stream holds its slot until its handler returns")
+	for i := 0; i < remoteStreamsPerGrant; i++ {
+		require.True(t, st.takeStream("g"), "requests are not crowded out by streams")
+	}
+	assert.False(t, st.takeStream("g"), "a flood of concurrent requests is still refused")
+	for _, l := range held[:3] {
+		st.releaseListen("g", l)
+	}
+	assert.Equal(t, remoteListensPerGrant, st.listensTotal)
+	for _, l := range held[3:] {
+		st.releaseListen("g", l)
+	}
+	assert.Zero(t, st.listensTotal)
+	assert.Empty(t, st.listens)
+	assert.Empty(t, st.listensClosing)
+
+	// Review round 2: evicted handlers that never return (a client that
+	// stopped reading) bound the sign-in at twice the per-grant cap.
+	st3 := &remoteState{streams: map[string]int{}}
+	opened := 0
+	for i := 0; i < 4*remoteListensPerGrant; i++ {
+		_, ok, _ := st3.takeListen("g", func() {})
+		if !ok {
+			break
+		}
+		opened++
+	}
+	assert.Equal(t, 2*remoteListensPerGrant, opened, "live + closing never exceed twice the cap")
+
+	// Another sign-in's streams are never ended to make room; past the total
+	// a new stream is refused.
+	st2 := &remoteState{streams: map[string]int{}}
+	n := 0
+	for i := 0; ; i++ {
+		_, ok, evicted := st2.takeListen(fmt.Sprintf("grant-%d", i), func() {})
+		require.Empty(t, evicted)
+		if !ok {
+			break
+		}
+		n++
+	}
+	assert.Equal(t, remoteListensTotal, n, "total cap")
 }
