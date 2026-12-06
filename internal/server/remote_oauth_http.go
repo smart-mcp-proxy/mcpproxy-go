@@ -904,9 +904,23 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 		r = r.WithContext(ctx)
 		rc := http.NewResponseController(w)
 		// Cancelling alone cannot interrupt a write blocked on a client that
-		// stopped reading; the deadlines do (as for a revoke).
+		// stopped reading; the deadlines do (as for a revoke). They are set
+		// only while this handler still runs: once it has returned, the
+		// connection may already carry another request.
+		var endMu sync.Mutex
+		finished := false
+		defer func() {
+			endMu.Lock()
+			finished = true
+			endMu.Unlock()
+		}()
 		end := func() {
 			cancel()
+			endMu.Lock()
+			defer endMu.Unlock()
+			if finished {
+				return
+			}
 			now := time.Now()
 			_ = rc.SetReadDeadline(now)
 			_ = rc.SetWriteDeadline(now)
