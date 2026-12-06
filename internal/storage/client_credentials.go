@@ -183,6 +183,12 @@ func (m *Manager) MintClientCredentialWith(clientID, rawToken string, hmacKey []
 			return fmt.Errorf("failed to create agent_tokens bucket: %w", err)
 		}
 
+		// Spec 145 FR-020: a remote client never holds an API key.
+		if remote, err := remoteClientExistsTx(tx, clientID); err != nil {
+			return err
+		} else if remote {
+			return ErrRemoteClientIDTaken
+		}
 		existingHash, existing, err := findClientTokenRecordLocked(tx, clientID)
 		if err != nil {
 			return err
