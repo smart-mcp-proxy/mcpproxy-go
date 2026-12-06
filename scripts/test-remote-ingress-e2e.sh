@@ -303,15 +303,24 @@ case "$RT" in mcp_rrt_*) ok "and a remote refresh token" ;; *) bad "refresh toke
 t2=$(tok "grant_type=authorization_code&code=$ACODE&redirect_uri=$(enc "$REDIRECT")&client_id=$(enc "$REG")&code_verifier=$VERIFIER&resource=$(enc "$RESOURCE")")
 eq "a code is single-use" "invalid_grant" "$(echo "$t2" | jq -r '.error')"
 
-# mcp VIA PATH BEARER BODY [SESSION] -> status; body in $WORK/mcp.out, session id in $WORK/mcp.sid
+# mcp VIA PATH BEARER BODY [SESSION] [PROTOCOL-VERSION] -> status; body in $WORK/mcp.out, session id in $WORK/mcp.sid
 mcp() {
 	local args=(-s -D "$WORK/mcp.hdr" -o "$WORK/mcp.out" -w '%{http_code}' --max-time 5 -X POST
 		-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data-binary "$4")
 	[ -n "$3" ] && args+=(-H "Authorization: Bearer $3")
 	[ -n "${5:-}" ] && args+=(-H "Mcp-Session-Id: $5")
+	[ -n "${6:-}" ] && args+=(-H "Mcp-Protocol-Version: $6" -H "Mcp-Method: $(jq -r '.method' <<<"$4")" -A 'openai-mcp/1.0.0')
 	curl "${args[@]}" "$1$2" 2>/dev/null
 	tr -d '\r' <"$WORK/mcp.hdr" | awk -F': ' 'tolower($1)=="mcp-session-id" {print $2}' >"$WORK/mcp.sid"
 }
+# mcpbody: the JSON-RPC message of the last answer (plain JSON or one SSE event)
+mcpbody() { { sed -n 's/^data: //p' "$WORK/mcp.out"; grep -v '^\(data\|event\|id\):' "$WORK/mcp.out"; } | jq -c 'select(type=="object")' 2>/dev/null | head -1; }
+# The first request of a signed-in ChatGPT connector (2026-07-28 protocol): it
+# must get "method not found" for its id, not an HTTP refusal, so it falls back
+# to initialize.
+eq "remote MCP: 2026-07-28 server/discover is answered" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{}}' "" 2026-07-28)"
+eq "server/discover: method not found for its id" "0 -32601 null" "$(mcpbody | jq -r '"\(.id) \(.error.code) \(.result)"')"
+eq "remote MCP: 2026-07-28 tools/list without initialize is not served" "" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "" 2026-07-28 >/dev/null; mcpbody | jq -r '.result // empty')"
 eq "remote MCP: initialize with the remote token" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" "$INIT")"
 SID=$(cat "$WORK/mcp.sid")
 mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$SID" >/dev/null
@@ -322,7 +331,15 @@ leaked=$(grep -x -E 'upstream_servers|quarantine_security|code_execution|profile
 [ -z "$leaked" ] && ok "remote tool surface hides admin and code tools" || bad "remote surface lists: $(echo "$leaked" | tr '\n' ' ')"
 mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"upstream_servers","arguments":{"operation":"list"}}}' "$SID" >/dev/null
 grep -q '"error"\|"isError":true' "$WORK/mcp.out" && ! grep -q '"servers"' "$WORK/mcp.out" && ok "calling a hidden tool fails" || bad "hidden tool call: $(head -c 300 "$WORK/mcp.out")"
-eq "remote MCP: prompts/list is refused" "403" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":4,"method":"prompts/list"}' "$SID")"
+eq "remote MCP: tools/call retrieve_tools" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"retrieve_tools","arguments":{"query":"echo"}}}' "$SID")"
+eq "retrieve_tools answers with a result" "true" "$(mcpbody | jq -r '.result != null')"
+for m in prompts/list logging/setLevel resources/list subscriptions/listen; do
+	body=$(printf '{"jsonrpc":"2.0","id":4,"method":"%s","params":{}}' "$m")
+	eq "remote MCP: $m is not served" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" "$body" "$SID")"
+	eq "$m: method not found for its id" "4 -32601 null" "$(mcpbody | jq -r '"\(.id) \(.error.code) \(.result)"')"
+done
+eq "remote MCP: a notification outside the list is refused" "403" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}' "$SID")"
+eq "remote MCP: a smuggled case-variant method is refused" "403" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":6,"method":"ping","Method":"prompts/list"}' "$SID")"
 eq "remote MCP: another client's address" "401" "$(mcp "$A" /mcp/oauth/claude-code "$AT" "$INIT")"
 eq "remote MCP: the API key as bearer" "401" "$(mcp "$A" /mcp/oauth/chatgpt "$API_KEY" "$INIT")"
 eq "remote MCP: no bearer" "401" "$(mcp "$A" /mcp/oauth/chatgpt "" "$INIT")"
