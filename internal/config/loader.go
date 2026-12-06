@@ -971,6 +971,21 @@ func applyTLSEnvOverrides(cfg *Config) {
 	}
 	envOverride(b, cfg, FieldMCPOAuthEnabled, mcpOAuth != nil, derefBool(mcpOAuth))
 
+	// Spec 145: MCPPROXY_REMOTE_OAUTH_ENABLED (true|1 / false|0) and
+	// MCPPROXY_REMOTE_OAUTH_PUBLIC_ORIGIN, process-only like every override.
+	var remoteOn *bool
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(EnvRemoteOAuthEnabled))) {
+	case trueValue, "1":
+		on := true
+		remoteOn = &on
+	case falseValue, "0":
+		off := false
+		remoteOn = &off
+	}
+	envOverride(b, cfg, FieldRemoteOAuthEnabled, remoteOn != nil, derefBool(remoteOn))
+	value = os.Getenv(EnvRemoteOAuthPublicOrigin)
+	envOverride(b, cfg, FieldRemoteOAuthPublicOrigin, value != "", value)
+
 	// Override trusted hosts for reverse-proxy deployments (GH #898).
 	// Comma-separated list of Host header values accepted on loopback listeners.
 	var hosts []string

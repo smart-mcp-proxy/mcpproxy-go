@@ -1,5 +1,5 @@
 import type { APIResponse, Server, Tool, ToolApproval, SearchResult, StatusUpdate, StatusResponse, SecretRef, MigrationAnalysis, ConfigSecretsResponse, GetToolCallsResponse, GetToolCallDetailResponse, GetServerToolCallsResponse, GetConfigResponse, ValidateConfigResponse, ConfigApplyResult, ServerTokenMetrics, GetRegistriesResponse, SearchRegistryServersResponse, RegistrySummary, CatalogSearchResponse, GetSessionsResponse, GetSessionDetailResponse, InfoResponse, ActivityListResponse, ActivityDetailResponse, ActivityRecord, ActivitySummaryResponse, ImportResponse, AgentTokenInfo, CreateAgentTokenRequest, CreateAgentTokenResponse, RoutingInfo, ConnectStatusResponse, ClientStatus, ConnectResult, ConnectPreview, OnboardingStateResponse, OnboardingMarkRequest, DiagnosticFixResponse, GlobalToolsResponse, UsageAggregateResponse, UsageWindow, UsageSort, UsageStatus, AttentionResponse, ReviewQueueResponse, ServerReviewResponse } from '@/types'
-import type { ProfileConfig, ProfileList, ProfileView, ProfileWriteResult, ProfileRenameResult, ProfileDeleteResult, EffectiveToolsResult, TryProfileResponse, AccessExplanation, ExplainSubjectQuery, ClientView, ClientsResponse, BulkAssignResponse, CustomClientResponse, RotateResponse, UpgradePreview, UpgradeApplyResult, ForgetClientResponse, RevokeCredentialResponse, ConnectOptions, OAuthAuthorization, OAuthApprovalBody, OAuthPreview, OAuthDecision, SkillsListResponse, SkillContentResponse, SkillCopy, SkillsResponse, WorkSession, WorkSessionListParams, WorkSessionListResponse, WorkSessionTimelineParams, WorkSessionTimelineResponse } from '@/types/api'
+import type { ProfileConfig, ProfileList, ProfileView, ProfileWriteResult, ProfileRenameResult, ProfileDeleteResult, EffectiveToolsResult, TryProfileResponse, AccessExplanation, ExplainSubjectQuery, ClientView, ClientsResponse, BulkAssignResponse, CustomClientResponse, RotateResponse, UpgradePreview, UpgradeApplyResult, ForgetClientResponse, RevokeCredentialResponse, ConnectOptions, OAuthAuthorization, OAuthApprovalBody, OAuthPreview, OAuthDecision, SkillsListResponse, SkillContentResponse, SkillCopy, SkillsResponse, InstructionsResponse, InstructionsDecisionResponse, WorkSession, WorkSessionListParams, WorkSessionListResponse, WorkSessionTimelineParams, WorkSessionTimelineResponse } from '@/types/api'
 import type { ServerRenameResult } from '@/types/api'
 
 import { joinHoldEvidence, type HoldEvidenceSource } from '@/utils/holdEvidence'
@@ -668,6 +668,28 @@ class APIService {
     return this.request<{ changed: number }>(`/api/v1/servers/${encodeURIComponent(serverName)}/skills/unblock`, {
       method: 'POST',
       body: JSON.stringify(withExpectedIncarnation({ skills }, expectedIncarnation)),
+    })
+  }
+
+  // Spec 146: administrator-only upstream instructions review. Failures carry `errorCode`
+  // (review_out_of_date, server_replaced, instructions_unusable). approve is bound to the hash of
+  // the text the reviewer saw and to the server incarnation; the core answers 409 and writes nothing
+  // when either moved.
+  async getServerInstructions(serverName: string): Promise<SkillsResponse<InstructionsResponse>> {
+    return this.request<InstructionsResponse>(`/api/v1/servers/${encodeURIComponent(serverName)}/instructions`)
+  }
+
+  async approveServerInstructions(serverName: string, expectedHash: string, expectedIncarnation?: number): Promise<SkillsResponse<InstructionsDecisionResponse>> {
+    return this.request<InstructionsDecisionResponse>(`/api/v1/servers/${encodeURIComponent(serverName)}/instructions/approve`, {
+      method: 'POST',
+      body: JSON.stringify(withExpectedIncarnation({ expected_hash: expectedHash }, expectedIncarnation)),
+    })
+  }
+
+  async setServerInstructionsBlocked(serverName: string, blocked: boolean, expectedIncarnation?: number): Promise<SkillsResponse<InstructionsDecisionResponse>> {
+    return this.request<InstructionsDecisionResponse>(`/api/v1/servers/${encodeURIComponent(serverName)}/instructions/${blocked ? 'block' : 'unblock'}`, {
+      method: 'POST',
+      body: JSON.stringify(withExpectedIncarnation({}, expectedIncarnation)),
     })
   }
 
@@ -1746,9 +1768,13 @@ class APIService {
   // Spec 117 PR-2 (#1566): expectedHashes binds the approval to the reviewed definitions ({} for
   // an empty review); undefined sends an unbound request (a review without fingerprints). It is
   // independent of expectedIncarnation (Spec 116 FR-017) and the two travel together.
-  async securityApprove(serverName: string, force = false, block: string[] = [], expectedIncarnation?: number, expectedHashes?: Record<string, string>): Promise<APIResponse<void>> {
+  // Spec 146 FR-009: expectedInstructionsHash binds the server approval to the upstream instructions
+  // text the reviewer saw; it is approved with the server, and a text that changed since answers 409
+  // review_out_of_date. Undefined leaves the instructions as they are (pending).
+  async securityApprove(serverName: string, force = false, block: string[] = [], expectedIncarnation?: number, expectedHashes?: Record<string, string>, expectedInstructionsHash?: string): Promise<APIResponse<void>> {
     const body: Record<string, unknown> = { force, block }
     if (expectedHashes) body.expected_hashes = expectedHashes
+    if (expectedInstructionsHash) body.expected_instructions_hash = expectedInstructionsHash
     return this.request<void>(`/api/v1/servers/${encodeURIComponent(serverName)}/security/approve`, {
       method: 'POST',
       body: JSON.stringify(withExpectedIncarnation(body, expectedIncarnation)),

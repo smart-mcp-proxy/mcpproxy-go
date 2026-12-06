@@ -120,6 +120,11 @@ page disagree):
 - `connect-browser-login.spec.ts` (Spec 132, run by `scripts/run-connect-sweep.sh` against
   scratch-HOME cores with browser login on and off): the Connect dialog's
   browser-login choice, diff preview, connect and Undo.
+- `instructions-review.spec.ts` (Spec 146, run by `scripts/run-instructions-sweep.sh`
+  against a scratch core with two stdio fixtures whose instructions it rewrites):
+  the server review binding the instructions hash, a held change in the
+  Instructions tab, Review queue and Home, live SSE refresh, scan-mode
+  auto-approval with its before-state, block/unblock, and Activity rows.
 - `visual-a11y-sweep.spec.ts`: WCAG contrast, layouts, accessible names, themes.
 - `navigation-consistency.spec.ts`: Spec 109 sidebar, header, command palette,
   `+ Add` menu, redirects and filtered deep links.

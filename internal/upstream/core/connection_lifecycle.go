@@ -138,6 +138,11 @@ func (c *Client) initialize(ctx context.Context) error {
 	}
 	c.serverInfo = serverInfo
 	c.capsUnknown.Store(false)
+	// Spec 146 FR-001: connect holds c.mu, so the hook field is read directly;
+	// the hook only queues the capture.
+	if c.onInitialized != nil {
+		c.onInitialized(c.config.Name, serverInfo.Instructions)
+	}
 	c.logger.Info("MCP initialization successful",
 		zap.String("server_name", serverInfo.ServerInfo.Name),
 		zap.String("server_version", serverInfo.ServerInfo.Version))

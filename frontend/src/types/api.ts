@@ -325,6 +325,10 @@ export interface Server {
   // Optional because the REST status payload only includes it once the
   // backend exposes the flag; absent/undefined is treated as OFF (protected).
   auto_approve_tool_changes?: boolean
+  // Spec 146 FR-013: review state of the server's upstream instructions
+  // (none|checking|pending|approved|changed|unusable|absent|blocked|off).
+  // Administrators only; absent for a scoped caller and on an older core.
+  instructions_status?: string
   // Per-server approval trust mode (spec 086: 'auto' | 'scan' | 'manual').
   // Raw configured value exactly as delivered — absent when unset, possibly a
   // value migrated from the legacy flags above, possibly an unrecognized
@@ -1184,6 +1188,7 @@ export type ActivityType =
   | 'upstream_event'
   /** Spec 125: a skill's approval state change (administrator-only). */
   | 'skill_quarantine_change'
+  | 'instructions_change'
   /** Spec 125: an agent searched, loaded or read a skill (never carries the skill text). */
   | 'skill_access'
   /** #1964: an upstream server asked the calling client for elicitation, sampling or roots. */
@@ -1684,8 +1689,8 @@ export interface ReviewScan {
 
 export interface ReviewQueueRow {
   server: string
-  /** skill_review (Spec 125): the server's only owed review is held skills. */
-  kind: 'server_review' | 'tool_review' | 'skill_review' | string
+  /** skill_review (Spec 125): the server's only owed review is held skills. instructions_review (Spec 146): a row the Web UI adds for held instructions alone. */
+  kind: 'server_review' | 'tool_review' | 'skill_review' | 'instructions_review' | string
   quarantined: boolean
   /** Configured enabled state; absent on an older core (treat as enabled). */
   enabled?: boolean
@@ -1696,6 +1701,8 @@ export interface ReviewQueueRow {
   /** Held skills (Spec 125). Administrator-only: absent for a scoped caller. */
   skills_pending?: number
   skills_changed?: number
+  /** Spec 146: set by the Web UI (never sent by the core) when the server has an instructions_review attention item. */
+  instructions_review?: boolean
   scan?: ReviewScan
   since?: string
 }
@@ -1979,3 +1986,59 @@ export type SkillCopy = 'current' | 'approved'
 
 /** A response of the skills routes: a failure also carries the body's stable error_code. */
 export type SkillsResponse<T> = APIResponse<T> & { errorCode?: string }
+
+// Spec 146: reviewed upstream server instructions (administrator-only REST,
+// GET /api/v1/servers/{id}/instructions). Every text here was written by an
+// upstream server: render it as plain text only.
+export interface InstructionsCopy {
+  text: string
+  hash: string
+  approved_at?: string
+  approved_by?: string
+}
+
+export interface InstructionsCurrent {
+  /** Empty for an unusable (oversize) text; hash and bytes are always kept. */
+  text: string
+  hash: string
+  bytes: number
+}
+
+export interface InstructionsFinding {
+  rule: string
+  severity: string
+  evidence?: string
+  signals?: string[]
+}
+
+export interface InstructionsScanView {
+  hash: string
+  bundle_digest?: string
+  verdict?: string
+  complete: boolean
+  hold_reason?: string
+  signals: string[] | null
+  findings: InstructionsFinding[] | null
+  scanned_at?: string
+}
+
+export interface InstructionsResponse {
+  server: string
+  incarnation: number
+  /** none|checking|pending|approved|changed|unusable|absent|blocked|off */
+  status: string
+  record_status?: string
+  blocked: boolean
+  approved: InstructionsCopy | null
+  previous_approved: InstructionsCopy | null
+  approved_history: InstructionsCopy[] | null
+  current: InstructionsCurrent | null
+  unusable_reason: string | null
+  operator_review_required: boolean
+  scan: InstructionsScanView | null
+  served_check: InstructionsScanView | null
+  /** Whether agents receive the approved copy now. */
+  served: boolean
+}
+
+export interface InstructionsDecisionResponse { status: string; changed: boolean }

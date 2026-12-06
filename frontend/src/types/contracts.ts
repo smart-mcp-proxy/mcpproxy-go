@@ -120,6 +120,7 @@ export const AttentionKindServerError = 'server_error' as const;
 export const AttentionKindServerReview = 'server_review' as const;
 export const AttentionKindToolReview = 'tool_review' as const;
 export const AttentionKindSkillReview = 'skill_review' as const;
+export const AttentionKindInstructionsReview = 'instructions_review' as const;
 export const AttentionKindClientNeverSeen = 'client_never_seen' as const;
 
 export type AttentionKind =
@@ -136,6 +137,7 @@ export type AttentionKind =
   | typeof AttentionKindServerReview
   | typeof AttentionKindToolReview
   | typeof AttentionKindSkillReview
+  | typeof AttentionKindInstructionsReview
   | typeof AttentionKindClientNeverSeen;
 
 export interface AttentionSubject {
@@ -471,6 +473,27 @@ export type HoldSignal =
   | typeof HoldSignalGateHintChange
   | typeof HoldSignalGateSchemaShape
   | typeof HoldSignalGateOutputSchema;
+
+// Upstream instructions review states (instructions_status, spec 146) - generated from internal/contracts/terminology.go
+export const InstructionsStatusNone = 'none' as const;
+export const InstructionsStatusChecking = 'checking' as const;
+export const InstructionsStatusPending = 'pending' as const;
+export const InstructionsStatusApproved = 'approved' as const;
+export const InstructionsStatusChanged = 'changed' as const;
+export const InstructionsStatusUnusable = 'unusable' as const;
+export const InstructionsStatusAbsent = 'absent' as const;
+export const InstructionsStatusBlocked = 'blocked' as const;
+export const InstructionsStatusOff = 'off' as const;
+export type InstructionsStatus =
+  | typeof InstructionsStatusNone
+  | typeof InstructionsStatusChecking
+  | typeof InstructionsStatusPending
+  | typeof InstructionsStatusApproved
+  | typeof InstructionsStatusChanged
+  | typeof InstructionsStatusUnusable
+  | typeof InstructionsStatusAbsent
+  | typeof InstructionsStatusBlocked
+  | typeof InstructionsStatusOff;
 
 export interface Tool {
   name: string;
