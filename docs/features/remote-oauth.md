@@ -72,7 +72,8 @@ What a remote login gets:
   requests) and runs up to 10 calls at once; these numbers carry that with room for its
   retries. A login's new stream ends its own oldest one instead of being refused (an ended
   stream that has not closed yet still counts; a login has at most 32 streams open or
-  closing). Past a limit the answer is `429` with `Retry-After` and a JSON-RPC error.
+  closing). Past the request, stream or rate limits the answer is `429` with `Retry-After`
+  and a JSON-RPC error; past the session limit the oldest session ends.
 - **Never administrator rights.** Approval happens only on a local surface, by code.
 
 The threat to keep in mind: if your tunnel removed every header **and** rewrote `Host` to

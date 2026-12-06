@@ -87,11 +87,13 @@ type remoteState struct {
 	streams       map[string]int
 	streamsTotal  int
 	// listens holds each grant's open listening streams, oldest first;
-	// listensClosing counts its evicted ones still running; listensTotal
-	// counts both.
-	listens        map[string][]*remoteListen
-	listensClosing map[string]int
-	listensTotal   int
+	// listensClosing counts its evicted ones still running. listensTotal
+	// counts the live streams of all grants, listensClosingTotal the
+	// evicted ones still running.
+	listens             map[string][]*remoteListen
+	listensClosing      map[string]int
+	listensTotal        int
+	listensClosingTotal int
 	// sessions binds every MCP session id a remote login created to its
 	// grant: the MCP server's session table is shared with the local
 	// transports, so a remote request may only name a session its own grant
@@ -797,14 +799,17 @@ type remoteListen struct {
 }
 
 // takeListen takes a listening-stream slot for grantID; end ends the stream
-// (it must also unblock a write in progress). Past remoteListensPerGrant the
-// grant's oldest stream is evicted and its end function returned for the
-// caller to run outside the lock. An evicted stream keeps its slot in the
-// total, and counts as closing for its grant, until its handler returns:
-// with remoteListensPerGrant closing a new stream is refused, so a client
-// whose connection stops draining holds at most twice the per-grant cap.
-// Only the grant's own streams are evicted; past remoteListensTotal a new
-// stream is refused.
+// (it must also unblock a write in progress). A grant at its own cap
+// (remoteListensPerGrant), or with a stream while all remoteListensTotal are
+// taken, evicts its own oldest stream; its end function is returned for the
+// caller to run outside the lock. Another grant's stream is never evicted:
+// a grant with no stream gets no slot while all are taken.
+//
+// An evicted stream moves from the live count to the closing count until its
+// handler returns. A grant with remoteListensPerGrant streams closing, or all
+// grants with remoteListensTotal closing, cannot evict more, so a client
+// whose connection stops draining holds at most twice the per-grant cap and
+// all remote streams at most twice the total.
 func (st *remoteState) takeListen(grantID string, end func()) (l *remoteListen, ok bool, evicted []func()) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -812,19 +817,22 @@ func (st *remoteState) takeListen(grantID string, end func()) (l *remoteListen, 
 		st.listens = map[string][]*remoteListen{}
 		st.listensClosing = map[string]int{}
 	}
-	if st.listensTotal >= remoteListensTotal {
-		return nil, false, nil
-	}
 	list := st.listens[grantID]
-	if len(list) >= remoteListensPerGrant {
-		if st.listensClosing[grantID] >= remoteListensPerGrant {
+	if len(list) >= remoteListensPerGrant || (st.listensTotal >= remoteListensTotal && len(list) > 0) {
+		if st.listensClosing[grantID] >= remoteListensPerGrant || st.listensClosingTotal >= remoteListensTotal {
 			return nil, false, nil
 		}
 		oldest := list[0]
 		oldest.closing = true
 		st.listensClosing[grantID]++
+		st.listensClosingTotal++
+		st.listensTotal--
 		evicted = append(evicted, oldest.end)
 		list = list[1:]
+		st.listens[grantID] = list
+	}
+	if st.listensTotal >= remoteListensTotal {
+		return nil, false, evicted
 	}
 	l = &remoteListen{end: end}
 	st.listens[grantID] = append(list, l)
@@ -836,13 +844,14 @@ func (st *remoteState) takeListen(grantID string, end func()) (l *remoteListen, 
 func (st *remoteState) releaseListen(grantID string, l *remoteListen) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.listensTotal--
 	if l.closing {
+		st.listensClosingTotal--
 		if st.listensClosing[grantID]--; st.listensClosing[grantID] <= 0 {
 			delete(st.listensClosing, grantID)
 		}
 		return
 	}
+	st.listensTotal--
 	list := st.listens[grantID]
 	for i, x := range list {
 		if x == l {

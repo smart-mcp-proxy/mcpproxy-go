@@ -335,7 +335,8 @@ func TestRemoteListenSlots(t *testing.T) {
 		held = append(held, l)
 	}
 	assert.Equal(t, []int{0, 1, 2}, ended, "the sign-in's oldest streams end, in order")
-	assert.Equal(t, remoteListensPerGrant+3, st.listensTotal, "an evicted stream holds its slot until its handler returns")
+	assert.Equal(t, remoteListensPerGrant, st.listensTotal)
+	assert.Equal(t, 3, st.listensClosingTotal, "an evicted stream counts as closing until its handler returns")
 	for i := 0; i < remoteStreamsPerGrant; i++ {
 		require.True(t, st.takeStream("g"), "requests are not crowded out by streams")
 	}
@@ -377,6 +378,33 @@ func TestRemoteListenSlots(t *testing.T) {
 		n++
 	}
 	assert.Equal(t, remoteListensTotal, n, "total cap")
+
+	// Review (limits PR) round 1: with every slot taken, a sign-in that holds
+	// streams replaces its own oldest one; a sign-in with none is refused.
+	st4 := &remoteState{streams: map[string]int{}}
+	full := remoteListensTotal / remoteListensPerGrant
+	for g := 0; g < full; g++ {
+		for i := 0; i < remoteListensPerGrant; i++ {
+			_, ok, _ := st4.takeListen(fmt.Sprintf("g%d", g), func() {})
+			require.True(t, ok)
+		}
+	}
+	require.Equal(t, remoteListensTotal, st4.listensTotal)
+	_, ok, evicted := st4.takeListen("g0", func() {})
+	assert.True(t, ok, "a sign-in at the full pool replaces its own oldest stream")
+	assert.Len(t, evicted, 1)
+	assert.Equal(t, remoteListensTotal, st4.listensTotal)
+	_, ok, evicted = st4.takeListen("newcomer", func() {})
+	assert.False(t, ok, "a sign-in with no stream gets no slot from another")
+	assert.Empty(t, evicted)
+	// Closing streams are bounded in total as well.
+	for i := 0; i < 4*remoteListensTotal; i++ {
+		if _, ok, _ := st4.takeListen(fmt.Sprintf("g%d", i%full), func() {}); !ok {
+			break
+		}
+	}
+	assert.LessOrEqual(t, st4.listensClosingTotal, remoteListensTotal)
+	assert.LessOrEqual(t, st4.listensTotal, remoteListensTotal)
 }
 
 // ChatGPT (2026-12-06 tunnel log) runs 10 tool calls at once, each in a full
