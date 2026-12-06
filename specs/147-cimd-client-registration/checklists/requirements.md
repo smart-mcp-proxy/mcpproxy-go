@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [x] No [NEEDS CLARIFICATION] markers remain (open questions OQ-1..OQ-9 each carry a recommendation and wait for the maintainer)
+- [x] No [NEEDS CLARIFICATION] markers remain (open questions OQ-1..OQ-10 each carry a recommendation and wait for the maintainer)
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [ ] Success criteria are technology-agnostic — they name the metadata documents and the allow-list
@@ -31,5 +31,5 @@
 
 ## Notes
 
-- No plan or tasks until the maintainer decides OQ-1..OQ-9.
+- No plan or tasks until the maintainer decides OQ-1..OQ-10.
 - Not verified items are listed in research.md R6.
