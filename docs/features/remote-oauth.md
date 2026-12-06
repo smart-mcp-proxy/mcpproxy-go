@@ -59,6 +59,18 @@ What a remote login gets:
   `read_cache`, the read-only skills tools (when `enable_skills` is on) and the profile's
   direct tools (in the routing modes that list them). Never
   `upstream_servers`, `quarantine_security`, `code_execution` or profile tools.
+- **A short list of MCP methods**: `initialize`, `ping`, `tools/list`, `tools/call`, the
+  `initialized`, `cancelled` and `progress` notifications, and `server/discover`. The remote
+  address speaks the same protocol versions as the local ones (up to 2025-11-25), so a
+  2026-07-28 client such as ChatGPT gets "method not found" for its `server/discover` probe
+  and falls back to `initialize`. Any other request (prompts, resources, logging, completion,
+  tasks, subscriptions) is answered "method not found" without reaching MCPProxy's MCP
+  server; a notification, batch or malformed message outside the list gets `403`.
+- **Bounded connections**: per login at most 4 requests in progress and 4 open listening
+  streams (`GET`), 8 sessions. Clients such as ChatGPT open a new session and stream per
+  conversation without closing the old ones, so a login's new stream ends its own oldest
+  one instead of being refused (an ended stream that has not closed yet still counts; a
+  login has at most 8 streams open or closing).
 - **Never administrator rights.** Approval happens only on a local surface, by code.
 
 The threat to keep in mind: if your tunnel removed every header **and** rewrote `Host` to
