@@ -35,7 +35,9 @@ Nothing else of MCPProxy answers through the tunnel. Each sign-in waits until
 you type the code its browser shows: mcpproxy oauth requests approve --code.
 
 After the tunnel is up, check from outside it that
-https://<public_origin>/api/v1/status and https://<public_origin>/mcp answer 404.
+<public_origin>/api/v1/status and <public_origin>/mcp answer 404 (for example
+https://mcp.example.com/api/v1/status). Turn remote mode on before starting the
+tunnel: until then requests are not classified.
 
 Guide: https://docs.mcpproxy.app/features/remote-oauth
 

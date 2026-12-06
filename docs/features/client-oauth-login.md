@@ -263,7 +263,7 @@ is off after use. API-key access is never affected. A login can still be revoked
 ## Remote login through your own tunnel (experimental)
 
 > Spec 145. The full guide — security model, Cloudflare Tunnel and Kubernetes setup, the
-> setup check, approving in the Web UI, CLI or tray — is
+> setup check, approving in the Web UI or CLI (the macOS tray notifies) — is
 > [Remote sign-in through your own tunnel](remote-oauth.md). This section is the short
 > reference.
 
@@ -306,7 +306,7 @@ mcpproxy oauth requests deny <request-id>
 ```
 
 The code is shown only in the browser that started the sign-in, never by the CLI or REST:
-typing it proves you approve the request you are looking at. Five wrong codes within ten
+typing it proves you approve the request you are looking at. Five different wrong codes within ten
 minutes cancel every pending remote request. A request expires after ten minutes; at most
 five are pending (two per client).
 
@@ -325,7 +325,7 @@ five are pending (two per client).
   `read_cache`, the read-only skills built-ins and the profile's direct tools. No
   `upstream_servers`, `quarantine_security`, `code_execution` or profile tools; no prompts,
   resources or other MCP methods.
-- **Limits.** Logins expire 90 days after approval whatever the refreshes. At most 4 open
+- **Limits.** Logins expire 90 days after their first token exchange whatever the refreshes. At most 4 open
   requests per login and 32 in all; per-address limits on registration, authorization and
   token requests; a shared budget for failed token requests.
 - **Activity.** Remote calls are recorded with `origin: remote` and the caller

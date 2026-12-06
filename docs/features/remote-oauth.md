@@ -56,7 +56,8 @@ What a remote login gets:
   through the tunnel** (`allow_remote`) on. Checked on every request; switching it off stops
   the client at once.
 - **A small tool surface**: `retrieve_tools`, `describe_tool`, `call_tool_read|write|destructive`,
-  `read_cache`, the read-only skills tools and the profile's direct tools. Never
+  `read_cache`, the read-only skills tools (when `enable_skills` is on) and the profile's
+  direct tools (in the routing modes that list them). Never
   `upstream_servers`, `quarantine_security`, `code_execution` or profile tools.
 - **Never administrator rights.** Approval happens only on a local surface, by code.
 
@@ -80,10 +81,12 @@ on `require_mcp_auth` so plain `/mcp` would still need a key.
 }
 ```
 
-- `public_origin` — the public HTTPS address of the tunnel; no path. Changing it later revokes
-  every remote login.
+- `public_origin` — the public HTTPS address of the tunnel; no path. Every remote login is
+  bound to it: changing it while MCPProxy runs revokes every remote login for good, and a login
+  issued for another origin is never accepted.
 - `client_ip_header` — optional; the header that carries the visitor address, used for
-  per-address limits and display only.
+  per-address limits and display only. Its presence also marks a request remote, and every
+  name it ever held keeps doing so until `mcpproxy oauth remote reset`.
 - `redirect_uris` — optional; replaces the default allow-list of client return addresses
   (`https://chatgpt.com/connector_platform_oauth_redirect`,
   `https://claude.ai/api/mcp/auth_callback`). Matching is exact.
@@ -133,8 +136,12 @@ The client's connector URL is `<public_origin>/mcp/oauth/<client-id>`, for examp
      always adds `CF-Ray`, so the traffic is remote either way, but do not rely on less).
    - No header needs to be added. `CF-Connecting-IP` is passed by Cloudflare and used only if
      you set `client_ip_header`.
-3. Run `cloudflared tunnel run <tunnel-name>` on the MCPProxy computer (or as a sidecar, below).
-4. Set `remote_oauth` as above and restart MCPProxy, or let the config watcher reload it.
+3. **First** set `remote_oauth` as above and restart MCPProxy (or let the config watcher reload
+   it), and confirm `mcpproxy doctor` shows **Remote mode: on**. Until remote mode is on — or
+   was used and not reset — MCPProxy does not classify requests, so a running tunnel would reach
+   the Web UI and health routes like a local client.
+4. Then run `cloudflared tunnel run <tunnel-name>` on the MCPProxy computer (or as a sidecar,
+   below).
 5. Run the [setup check](#setup-check) **before** adding the connector anywhere.
 
 ### Kubernetes with a `cloudflared` sidecar
@@ -159,7 +166,10 @@ spec:
       containers:
         - name: mcpproxy
           image: registry.example.com/mcpproxy-personal:latest   # your image with the personal binary
-          args: ["serve", "--config", "/data/mcp_config.json"]  # config sets listen 127.0.0.1:8080
+          # Config and data (logins, the remote-mode marker) both on the volume, so a
+          # replaced pod keeps refusing tunnel traffic. The config sets listen 127.0.0.1:8080
+          # and remote_oauth.enabled true before the pod is first started.
+          args: ["serve", "--config", "/data/mcp_config.json", "--data-dir", "/data"]
           env:
             - { name: HEADLESS, value: "true" }
           volumeMounts:
@@ -191,7 +201,7 @@ Administer it from inside the pod or over a port-forward — both are local requ
 ```bash
 kubectl exec deploy/mcpproxy -c mcpproxy -- mcpproxy oauth requests list
 kubectl exec deploy/mcpproxy -c mcpproxy -- mcpproxy oauth requests approve --code K7QM-2XFD
-kubectl port-forward deploy/mcpproxy 8080:8080   # then open http://localhost:8080/ui/
+kubectl port-forward deploy/mcpproxy 8080:8080   # then open http://localhost:8080/ui/?apikey=<api_key from the config>
 ```
 
 Do not create a Kubernetes `Service` or `Ingress` for port 8080: the tunnel is the only way in.
@@ -203,10 +213,12 @@ Run this every time you set up or change the tunnel, from a machine **outside** 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' https://mcp.example.com/api/v1/status   # must print 404
 curl -s -o /dev/null -w '%{http_code}\n' https://mcp.example.com/mcp             # must print 404
-curl -s https://mcp.example.com/.well-known/oauth-authorization-server | head -c 200   # issuer = public_origin
+curl -s https://mcp.example.com/.well-known/oauth-authorization-server | grep -o '"issuer":"[^"]*"'   # must print your public_origin
 ```
 
-Any answer other than `404` on the first two means the tunnel's traffic is classified
+The third command must print `"issuer":"https://mcp.example.com"`; if it prints nothing, the
+request did not reach MCPProxy (check the tunnel's hostname). Any answer other than `404` on the
+first two means the tunnel's traffic is classified
 **local**. Stop the tunnel and fix it (check the service is `http://localhost:8080`, no
 `httpHostHeader`, no header-removing rules) before going further.
 
@@ -216,11 +228,11 @@ at all, the tunnel may be making its traffic look local: run the setup check.
 
 ## Add the connector
 
-**ChatGPT** (custom MCP connectors need a plan with developer mode / full connectors — at the
-time of writing Business, Enterprise and Edu; Pro gets read/fetch only; web only):
+**ChatGPT** (custom MCP connectors depend on the plan — at the time of writing Business,
+Enterprise and Edu; web only):
 
-1. Turn on developer mode for connectors (OpenAI's guide: "developer mode"; the menu names
-   change, so follow their current page).
+1. Follow OpenAI's current help page for adding a custom MCP connector (the menus and whether
+   developer mode is needed change over time).
 2. Create a connector with the URL `https://mcp.example.com/mcp/oauth/chatgpt` and OAuth
    authentication.
 3. ChatGPT opens a sign-in window on your public origin, which shows **Waiting for approval**
@@ -248,9 +260,10 @@ REST — so typing it proves you approve the request you are looking at.
 - **macOS tray**: a notification "Remote sign-in request for ChatGPT — code shown in the
   requesting browser". Open the Web UI to type the code.
 
-Five wrong codes within ten minutes cancel every pending remote request. A request expires
-after ten minutes; at most five are pending (two per client). Logins expire 90 days after
-approval whatever the refreshes.
+Five different wrong codes within ten minutes cancel every pending remote request (the same
+wrong code typed again is counted once). A request expires after ten minutes; at most five are
+pending (two per client). A login expires 90 days after its first token exchange, whatever the
+refreshes.
 
 ## Revoke, switch off, reset
 
