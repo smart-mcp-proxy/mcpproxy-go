@@ -64,3 +64,15 @@ func TestOAuthRemoteClients_AddAndReset(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "2 remote login(s) revoked")
 }
+
+// Spec 145 PR-3: status prints the doctor's remote sign-in section.
+func TestOAuthRemote_Status(t *testing.T) {
+	newRESTRecorder(t, map[string]cannedResponse{
+		"GET /api/v1/oauth/remote/status": okResp(`{"enabled":false,"marker_present":true,"remote_clients":1,"warnings":[{"code":"remote_off_marker_present","message":"remote mode is off but tunnel traffic is still refused"}]}`),
+	})
+	out, _, err := runCLI(t, GetOAuthCommand, "table", "remote", "status")
+	require.NoError(t, err)
+	assert.Contains(t, out, "mcpproxy oauth remote reset")
+	assert.Contains(t, out, "Remote clients: 1")
+	assert.Contains(t, out, "tunnel traffic is still refused")
+}

@@ -262,8 +262,10 @@ is off after use. API-key access is never affected. A login can still be revoked
 
 ## Remote login through your own tunnel (experimental)
 
-> Spec 145, PR-1 and PR-2. Remote sign-in works from the CLI and REST; the Web UI, tray
-> and doctor surfaces follow in a later release.
+> Spec 145. The full guide — security model, Cloudflare Tunnel and Kubernetes setup, the
+> setup check, approving in the Web UI, CLI or tray — is
+> [Remote sign-in through your own tunnel](remote-oauth.md). This section is the short
+> reference.
 
 `remote_oauth` lets ChatGPT and claude.ai sign in through a tunnel you run (for example
 `cloudflared`) and call tools of **one profile that you allow remote connections for**.
