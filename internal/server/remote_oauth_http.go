@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	mcpserver "github.com/mark3labs/mcp-go/server"
 	"html"
 	"io"
 	"net"
@@ -51,7 +52,17 @@ const (
 	remoteWaitRefresh = 3
 	// remoteCookiePrefix starts the name of a waiting page's binding cookie.
 	remoteCookiePrefix = "__Host-mcpproxy-wait-"
+	// remoteSessionsPerGrant and remoteSessionsTotal bound the MCP sessions
+	// remote logins keep; past them the oldest is ended.
+	remoteSessionsPerGrant = 8
+	remoteSessionsTotal    = 256
 )
+
+// remoteSession records which grant created a remote MCP session.
+type remoteSession struct {
+	grant string
+	at    time.Time
+}
 
 // remoteState is the server's per-process remote sign-in state: rate
 // buckets, the token endpoint's admission counters and the stream slots.
@@ -64,7 +75,104 @@ type remoteState struct {
 	failUpdated   time.Time
 	streams       map[string]int
 	streamsTotal  int
+	// sessions binds every MCP session id a remote login created to its
+	// grant: the MCP server's session table is shared with the local
+	// transports, so a remote request may only name a session its own grant
+	// created (FR-021).
+	sessions map[string]remoteSession
+	// grantLimiter holds the authenticated budgets (per grant), apart from
+	// the unauthenticated endpoints' buckets so those cannot crowd it out.
+	grantLimiter *mcplogin.Limiter
 }
+
+// sessionOwnedBy reports whether sid was created by grantID.
+func (st *remoteState) sessionOwnedBy(sid, grantID string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	rs, ok := st.sessions[sid]
+	return ok && rs.grant == grantID
+}
+
+// bindSession records sid for grantID and returns the session ids to end:
+// the grant's oldest past remoteSessionsPerGrant, the oldest overall past
+// remoteSessionsTotal.
+func (st *remoteState) bindSession(sid, grantID string, now time.Time) []string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.sessions == nil {
+		st.sessions = map[string]remoteSession{}
+	}
+	st.sessions[sid] = remoteSession{grant: grantID, at: now}
+	var evict []string
+	oldest := func(match func(remoteSession) bool) (string, int) {
+		id, n := "", 0
+		var at time.Time
+		for k, v := range st.sessions {
+			if !match(v) {
+				continue
+			}
+			n++
+			if id == "" || v.at.Before(at) {
+				id, at = k, v.at
+			}
+		}
+		return id, n
+	}
+	for {
+		id, n := oldest(func(v remoteSession) bool { return v.grant == grantID })
+		if n <= remoteSessionsPerGrant {
+			break
+		}
+		delete(st.sessions, id)
+		evict = append(evict, id)
+	}
+	for len(st.sessions) > remoteSessionsTotal {
+		id, _ := oldest(func(remoteSession) bool { return true })
+		delete(st.sessions, id)
+		evict = append(evict, id)
+	}
+	return evict
+}
+
+func (st *remoteState) unbindSession(sid string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	delete(st.sessions, sid)
+}
+
+// remoteSIDWriter sees the response status and headers once, before they
+// are sent (to learn the session id an initialize created).
+type remoteSIDWriter struct {
+	http.ResponseWriter
+	onHeader func(h http.Header, status int)
+	done     bool
+}
+
+func (w *remoteSIDWriter) WriteHeader(status int) {
+	if !w.done {
+		w.done = true
+		w.onHeader(w.Header(), status)
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *remoteSIDWriter) Write(b []byte) (int, error) {
+	if !w.done {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *remoteSIDWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		if !w.done {
+			w.WriteHeader(http.StatusOK)
+		}
+		f.Flush()
+	}
+}
+
+func (w *remoteSIDWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (s *Server) remoteSvc() *runtime.RemoteOAuthService {
 	if s == nil || s.runtime == nil {
@@ -75,8 +183,9 @@ func (s *Server) remoteSvc() *runtime.RemoteOAuthService {
 
 func (s *Server) remoteRuntimeState() *remoteState {
 	s.remoteStateOnce.Do(func() {
-		s.remoteStateV = &remoteState{limiter: mcplogin.NewLimiter(nil), failTokens: remoteFailureBudget,
-			failUpdated: time.Now(), streams: map[string]int{}}
+		s.remoteStateV = &remoteState{limiter: mcplogin.NewLimiter(nil), grantLimiter: mcplogin.NewLimiter(nil),
+			failTokens: remoteFailureBudget, failUpdated: time.Now(), streams: map[string]int{},
+			sessions: map[string]remoteSession{}}
 	})
 	return s.remoteStateV
 }
@@ -109,7 +218,12 @@ func remoteClientAddr(r *http.Request, cfg *config.Config) string {
 // remoteAllow charges one call of endpoint against key and answers 429 when
 // the budget is spent.
 func (s *Server) remoteAllow(w http.ResponseWriter, r *http.Request, endpoint, key string, asHTML bool) bool {
-	ok, retry := s.remoteRuntimeState().limiter.Allow(endpoint, key)
+	st := s.remoteRuntimeState()
+	lim := st.limiter
+	if endpoint == mcplogin.EndpointRemoteGrant {
+		lim = st.grantLimiter
+	}
+	ok, retry := lim.Allow(endpoint, key)
 	if ok {
 		return true
 	}
@@ -131,7 +245,8 @@ func (s *Server) remoteRegister(w http.ResponseWriter, r *http.Request, _ remote
 		refuseRequest(w, r, http.StatusNotFound)
 		return
 	}
-	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteRegister, remoteClientAddr(r, s.remoteConfig()), false) {
+	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteRegister, remoteClientAddr(r, s.remoteConfig()), false) ||
+		!s.remoteAllow(w, r, mcplogin.EndpointRemoteRegisterAll, "all", false) {
 		return
 	}
 	if !oauthMediaType(r, "application/json") {
@@ -190,7 +305,8 @@ func (s *Server) remoteAuthorize(w http.ResponseWriter, r *http.Request, d remot
 	}
 	cfg := s.remoteConfig()
 	addr := remoteClientAddr(r, cfg)
-	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteAuthorize, addr, true) {
+	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteAuthorize, addr, true) ||
+		!s.remoteAllow(w, r, mcplogin.EndpointRemoteAuthorizeAll, "all", true) {
 		return
 	}
 	q := r.URL.Query()
@@ -272,6 +388,12 @@ func (s *Server) remoteWait(w http.ResponseWriter, r *http.Request, _ remoteDeci
 	}
 	switch v.Status {
 	case mcplogin.StatusPending:
+		if !v.Bound {
+			// FR-015: without the binding cookie, status only.
+			remotePage(w, http.StatusOK, "Waiting for approval",
+				"<p>This sign-in request is waiting for approval. This browser did not start it, so it cannot see its details or finish it.</p>", remoteWaitRefresh)
+			return
+		}
 		left := int(time.Until(v.ExpiresAt).Round(time.Minute) / time.Minute)
 		if left < 1 {
 			left = 1
@@ -291,19 +413,10 @@ func (s *Server) remoteWait(w http.ResponseWriter, r *http.Request, _ remoteDeci
 		}
 		b.WriteString(", returning to <strong>")
 		b.WriteString(html.EscapeString(v.RedirectHost))
-		b.WriteString("</strong>.</p>")
-		if v.Bound {
-			b.WriteString("<p>Ask the administrator to approve this code on the MCPProxy computer:</p>")
-			b.WriteString(`<p style="font:700 2.2rem ui-monospace,monospace;letter-spacing:.15em">`)
-			b.WriteString(html.EscapeString(v.UserCode))
-			b.WriteString("</p><p>This page continues on its own once the request is approved. ")
-		} else {
-			// The code is shown only to the browser that started the
-			// request: a waiting link sent to someone else (an
-			// administrator, say) must not hand them a code to approve a
-			// sign-in that finishes in another browser.
-			b.WriteString("<p>This browser did not start the request, so it cannot see its code or finish it. ")
-		}
+		b.WriteString("</strong>.</p><p>Ask the administrator to approve this code on the MCPProxy computer:</p>")
+		b.WriteString(`<p style="font:700 2.2rem ui-monospace,monospace;letter-spacing:.15em">`)
+		b.WriteString(html.EscapeString(v.UserCode))
+		b.WriteString("</p><p>This page continues on its own once the request is approved. ")
 		b.WriteString("The code expires in about " + strconv.Itoa(left) + " minute(s).</p>")
 		remotePage(w, http.StatusOK, "Waiting for approval", b.String(), remoteWaitRefresh)
 	case mcplogin.StatusApproved, mcplogin.StatusConsumed:
@@ -570,13 +683,22 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteGrant, "grant:"+grant.GrantID, false) {
 		return
 	}
+	gid, exp, accessHash, pin := grant.GrantID, grant.AccessExpiresAt, grant.AccessHash, ac.ProfilePin
+	live := func() bool { return svc.Epoch() == epoch && svc.RemoteGrantLive(gid, accessHash, pin) }
 	st := s.remoteRuntimeState()
-	if !st.takeStream(grant.GrantID) {
+	sid := r.Header.Get(mcpserver.HeaderKeySessionID)
+	if sid != "" && !st.sessionOwnedBy(sid, gid) {
+		// Not a session this login created (a local session, another
+		// login's, an ended one): the same answer as an unknown session.
+		remoteJSONRPCError(w, http.StatusNotFound, -32001, "session not found")
+		return
+	}
+	if !st.takeStream(gid) {
 		w.Header().Set("Retry-After", "1")
 		remoteJSONRPCError(w, http.StatusTooManyRequests, -32002, "too many open requests for this sign-in")
 		return
 	}
-	defer st.releaseStream(grant.GrantID)
+	defer st.releaseStream(gid)
 	if r.Method == http.MethodPost {
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, remoteMCPMaxBody))
 		if err != nil {
@@ -589,11 +711,29 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
+		// The upload may have outlasted a revoke, a pause or a rebind:
+		// authorize again before anything is dispatched (FR-025).
+		if !live() {
+			remoteJSONRPCError(w, http.StatusForbidden, -32001, "remote access refused: the sign-in changed while the request was sent")
+			return
+		}
 	}
-	svc.Touch(grant.GrantID)
-	gid, exp := grant.GrantID, grant.AccessExpiresAt
-	live := func() bool { return svc.Epoch() == epoch && svc.RemoteGrantLive(gid, exp) }
-	s.serveTrackedFunc(w, r.WithContext(auth.WithAuthContext(r.Context(), ac)), handler, gid, exp, run, live)
+	svc.Touch(gid)
+	sw := &remoteSIDWriter{ResponseWriter: w, onHeader: func(h http.Header, status int) {
+		switch {
+		case sid == "" && status < 300:
+			if created := h.Get(mcpserver.HeaderKeySessionID); created != "" {
+				for _, old := range st.bindSession(created, gid, time.Now()) {
+					if s.remoteMCPServer != nil {
+						s.remoteMCPServer.UnregisterSession(context.Background(), old)
+					}
+				}
+			}
+		case sid != "" && r.Method == http.MethodDelete && status < 300:
+			st.unbindSession(sid)
+		}
+	}}
+	s.serveTrackedFunc(sw, r.WithContext(auth.WithAuthContext(r.Context(), ac)), handler, gid, exp, run, live)
 }
 
 // serveTrackedFunc is serveTracked with its own liveness check: the request

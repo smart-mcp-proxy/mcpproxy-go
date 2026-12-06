@@ -142,6 +142,9 @@ type Server struct {
 	remoteStateOnce  sync.Once
 	remoteStateV     *remoteState
 	remoteMCPHandler http.Handler
+	// remoteMCPServer is the MCP server behind remoteMCPHandler (its session
+	// table is shared with the local transports of the same surface).
+	remoteMCPServer *server.MCPServer
 	// remoteConfigOverride replaces the live config for the choke point in
 	// unit tests that run without a runtime. Nil in production.
 	remoteConfigOverride func() *config.Config
@@ -4074,7 +4077,8 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	if cfg.RoutingMode == config.RoutingModeDirect {
 		remoteMode = config.RoutingModeDirect
 	}
-	remoteStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(remoteMode),
+	s.remoteMCPServer = s.mcpProxy.GetMCPServerForMode(remoteMode)
+	remoteStreamable := server.NewStreamableHTTPServer(s.remoteMCPServer,
 		clientFacingStreamableOptions(s.liveConfig)...)
 	s.remoteMCPHandler = s.streamingNoDeadline(tagMCP(loggingHandler(clientFacingEraGuard(remoteStreamable))))
 	s.registerOAuthLoginRoutes(routes, mcpHandler, rootHandler, oauthMCPHandler)

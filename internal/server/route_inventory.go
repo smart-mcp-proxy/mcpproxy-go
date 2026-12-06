@@ -91,11 +91,13 @@ func (s *Server) ResetRemoteOAuth() (int, error) {
 	if s.remote == nil {
 		return 0, nil
 	}
-	var purge func() (int, error)
-	if svc := s.remoteSvc(); svc != nil {
-		purge = svc.Reset
+	svc := s.remoteSvc()
+	if svc == nil {
+		return s.remote.resetWith(s.remoteConfig, nil)
 	}
-	return s.remote.resetWith(s.remoteConfig, purge)
+	return svc.ResetGuarded(func(purge func() (int, error)) (int, error) {
+		return s.remote.resetWith(s.remoteConfig, purge)
+	})
 }
 
 // RemoteOAuthMarkerPresent reports whether the remote-mode marker exists

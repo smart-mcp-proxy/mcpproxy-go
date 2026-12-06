@@ -38,6 +38,11 @@ const (
 	// EndpointRemoteGrant is the per-grant budget of authenticated remote
 	// traffic: MCP requests and authentic refreshes (FR-027, FR-029).
 	EndpointRemoteGrant = "remote_grant"
+	// EndpointRemoteRegisterAll and EndpointRemoteAuthorizeAll are the
+	// endpoint-wide budgets of remote registration and authorization, charged
+	// with one key whatever the reported address (FR-027).
+	EndpointRemoteRegisterAll  = "remote_register_all"
+	EndpointRemoteAuthorizeAll = "remote_authorize_all"
 )
 
 // rateFor returns the default budget of an endpoint.
@@ -61,6 +66,10 @@ func rateFor(endpoint string) (limiter.RateSpec, bool) {
 		return limiter.RateSpec{PerMinute: 10, Burst: 10}, true
 	case EndpointRemoteGrant:
 		return limiter.RateSpec{PerMinute: 120, Burst: 40}, true
+	case EndpointRemoteRegisterAll:
+		return limiter.RateSpec{PerMinute: 20, Burst: 10}, true
+	case EndpointRemoteAuthorizeAll:
+		return limiter.RateSpec{PerMinute: 40, Burst: 20}, true
 	}
 	return limiter.RateSpec{}, false
 }

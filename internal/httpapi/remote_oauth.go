@@ -4,6 +4,8 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -101,7 +103,16 @@ func (s *Server) writeRemoteOAuthFailure(w http.ResponseWriter, r *http.Request,
 func (s *Server) decodeRemoteBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxOAuthApprovalBody))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil && err.Error() != "EOF" {
+	err := dec.Decode(v)
+	if err == nil {
+		// Exactly one JSON value: trailing data is refused.
+		if _, extra := dec.Token(); extra != io.EOF {
+			err = errors.New("trailing data")
+		}
+	} else if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	if err != nil {
 		s.writeClientBindingError(w, r, http.StatusBadRequest, "invalid_body", "", "the request body is not valid JSON for this route")
 		return false
 	}

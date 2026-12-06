@@ -754,7 +754,12 @@ func TestRemoteChoke_ResetPurgesBeforeMarker(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, rig.store.present(), "a failed purge keeps the marker")
 
-	n, err := rig.s.remote.resetWith(rig.cfg.Load, purge)
+	// purge runs outside the remote-mode lock: a config commit holds the
+	// runtime locks purge needs while its pre-publish observer takes it.
+	n, err := rig.s.remote.resetWith(rig.cfg.Load, func() (int, error) {
+		rig.s.remote.observe(rig.cfg.Load())
+		return purge()
+	})
 	require.NoError(t, err)
 	assert.Equal(t, 2, n)
 	assert.Equal(t, 1, calls)

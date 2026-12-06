@@ -180,7 +180,7 @@ func TestRemoteOAuth_FullFlowAndTokenUse(t *testing.T) {
 	// a loopback client of the same id.
 	require.Equal(t, auth.RemoteClientTokenName("chatgpt"), ac.AgentName)
 	require.NotEqual(t, auth.ClientTokenName("chatgpt"), ac.AgentName)
-	require.True(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessExpiresAt))
+	require.True(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessHash, "dot-readonly"))
 
 	// Only on its own address.
 	_, _, err = h.svc.AuthenticateRemote(tok.AccessToken, "other", h.now())
@@ -208,7 +208,7 @@ func TestRemoteOAuth_AllowRemoteOffRefusesWithoutRotating(t *testing.T) {
 	_, _, err = h.svc.AuthenticateRemote(tok.AccessToken, "chatgpt", h.now())
 	var fb *ErrRemoteForbidden
 	require.True(t, errors.As(err, &fb), "got %v", err)
-	require.False(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessExpiresAt), "open streams close")
+	require.False(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessHash, "dot-readonly"), "open streams close")
 	_, terr := h.svc.Refresh(RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
 	require.NotNil(t, terr)
 	require.Equal(t, TokenErrInvalidGrant, terr.Code)
@@ -344,4 +344,102 @@ func TestRemoteOAuth_AbsoluteLifetime(t *testing.T) {
 		tok = next
 	}
 	t.Fatal("a remote grant outlived its absolute lifetime")
+}
+
+// approvedCode runs the flow up to the delivered authorization code.
+func (h *remoteHarness) approvedCode(client string) (code, reg string) {
+	h.t.Helper()
+	reg = h.register()
+	res, aerr := h.authorize(reg, client)
+	require.Nil(h.t, aerr)
+	_, err := h.svc.ApproveByCode(context.Background(), h.admin(), "", mcplogin.FormatUserCode(h.userCode(res.Handle)))
+	require.NoError(h.t, err)
+	w, err := h.svc.Wait(res.Handle, res.CookieSecret)
+	require.NoError(h.t, err)
+	u, err := url.Parse(w.Redirect)
+	require.NoError(h.t, err)
+	return u.Query().Get("code"), reg
+}
+
+// Review round 1: an exchange refused because the profile is paused leaves
+// the code usable (FR-020a: no state change).
+func TestRemoteOAuth_PausedExchangeKeepsTheCode(t *testing.T) {
+	h := newRemoteHarness(t)
+	_, err := h.svc.CreateClient(context.Background(), h.admin(), "chatgpt", "", "dot-readonly")
+	require.NoError(t, err)
+	code, reg := h.approvedCode("chatgpt")
+	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = nil })
+	in := RemoteTokenInput{Code: code, RedirectURI: remoteRedirectT, ClientID: reg, CodeVerifier: remoteVerifier}
+	_, terr := h.svc.Exchange(in)
+	require.NotNil(t, terr)
+	on := true
+	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = &on })
+	_, terr = h.svc.Exchange(in)
+	require.Nil(t, terr, "the code survives the refused attempt")
+}
+
+// Review round 1: an origin changed while remote mode was off is still a
+// permanent change once remote mode comes back with it.
+func TestRemoteOAuth_OriginChangedWhileOffRevokes(t *testing.T) {
+	h := newRemoteHarness(t)
+	_, err := h.svc.CreateClient(context.Background(), h.admin(), "chatgpt", "", "dot-readonly")
+	require.NoError(t, err)
+	tok, _ := h.signIn("chatgpt")
+	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = false })
+	h.setConfig(func(c *config.Config) { c.RemoteOAuth.PublicOrigin = "https://other.example.com" })
+	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = true })
+	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = false })
+	h.setConfig(func(c *config.Config) { c.RemoteOAuth.PublicOrigin = remoteOriginT })
+	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = true })
+	_, _, err = h.svc.AuthenticateRemote(tok.AccessToken, "chatgpt", h.now())
+	require.Error(t, err, "the old-origin login stays revoked")
+
+	// Off and on again with the same origin keeps the logins (FR-025).
+	tok2, _ := h.signIn("chatgpt")
+	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = false })
+	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = true })
+	_, _, err = h.svc.AuthenticateRemote(tok2.AccessToken, "chatgpt", h.now())
+	require.NoError(t, err)
+}
+
+// Review round 1: open requests end on a pause even if it is undone before
+// their next check, on a rebind, and when the access token is replaced.
+func TestRemoteOAuth_OpenRequestsEnd(t *testing.T) {
+	h := newRemoteHarness(t)
+	on := true
+	h.setConfig(func(c *config.Config) {
+		c.Profiles = append(c.Profiles, config.ProfileConfig{Name: "dot-two", AllowRemote: &on})
+	})
+	_, err := h.svc.CreateClient(context.Background(), h.admin(), "chatgpt", "", "dot-readonly")
+	require.NoError(t, err)
+	tok, reg := h.signIn("chatgpt")
+	_, g, err := h.svc.AuthenticateRemote(tok.AccessToken, "chatgpt", h.now())
+	require.NoError(t, err)
+
+	e := h.svc.Epoch()
+	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = nil })
+	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = &on })
+	require.NotEqual(t, e, h.svc.Epoch(), "a pause ends open requests")
+	require.True(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessHash, "dot-readonly"))
+
+	e = h.svc.Epoch()
+	_, err = h.svc.RebindClient(context.Background(), h.admin(), "chatgpt", "dot-two")
+	require.NoError(t, err)
+	require.NotEqual(t, e, h.svc.Epoch(), "a rebind ends open requests")
+	require.False(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessHash, "dot-readonly"), "pinned to the old profile")
+
+	_, terr := h.svc.Refresh(RemoteTokenInput{RefreshToken: tok.RefreshToken, ClientID: reg})
+	require.Nil(t, terr)
+	require.False(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessHash, "dot-two"), "the replaced access token")
+}
+
+func TestRemoteOAuth_ClientViewWhileRemoteModeOff(t *testing.T) {
+	h := newRemoteHarness(t)
+	_, err := h.svc.CreateClient(context.Background(), h.admin(), "chatgpt", "", "dot-readonly")
+	require.NoError(t, err)
+	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = false })
+	v, err := h.svc.GetClient("chatgpt")
+	require.NoError(t, err)
+	require.False(t, v.Usable)
+	require.Equal(t, "remote_disabled", v.BlockedBy)
 }

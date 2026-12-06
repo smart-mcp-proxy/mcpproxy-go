@@ -359,19 +359,20 @@ func (m *remoteMode) reset(cfg func() *config.Config) error {
 	return err
 }
 
-// resetWith is reset that first runs purge (the remote clients, registrations
-// and logins, FR-025a) under the same lock and off-check. The marker is
-// deleted only after a successful purge, so a failed purge leaves remote mode
-// "used" and tunnel traffic refused.
+// resetWith is reset that first runs purge (the remote clients,
+// registrations and logins, FR-025a). purge runs outside the remote-mode lock
+// (it takes runtime locks that a config commit holds while its pre-publish
+// observer takes this one); the off-check is repeated before the marker is
+// deleted, which happens only after a successful purge, so a failed purge
+// leaves remote mode "used" and tunnel traffic refused. The production caller
+// holds the config-commit lock throughout (RemoteOAuthService.ResetGuarded),
+// so remote mode cannot be switched on in between.
 func (m *remoteMode) resetWith(cfg func() *config.Config, purge func() (int, error)) (int, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.observedOn || cfg().RemoteOAuthEnabled() {
+	on := m.observedOn || cfg().RemoteOAuthEnabled()
+	m.mu.Unlock()
+	if on {
 		return 0, errRemoteModeOn
-	}
-	st := m.storeOrNil()
-	if st == nil {
-		return 0, errors.New("storage is not available")
 	}
 	n := 0
 	if purge != nil {
@@ -379,6 +380,15 @@ func (m *remoteMode) resetWith(cfg func() *config.Config, purge func() (int, err
 		if n, err = purge(); err != nil {
 			return 0, fmt.Errorf("remove remote sign-in state: %w", err)
 		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.observedOn || cfg().RemoteOAuthEnabled() {
+		return n, errRemoteModeOn
+	}
+	st := m.storeOrNil()
+	if st == nil {
+		return n, errors.New("storage is not available")
 	}
 	if err := st.DeleteRemoteOAuthMarker(); err != nil {
 		return n, fmt.Errorf("delete the remote-mode marker: %w", err)
@@ -492,12 +502,12 @@ func remoteRoute(r *http.Request) (remoteRouteKind, string) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		switch {
-		case p == remoteASMetadataPath:
+		switch p {
+		case remoteASMetadataPath:
 			return remoteRouteASMetadata, ""
-		case p == remoteAuthorizePath:
+		case remoteAuthorizePath:
 			return remoteRouteAuthorize, ""
-		case p == remoteWaitPath:
+		case remoteWaitPath:
 			return remoteRouteWait, ""
 		}
 		if id, found := strings.CutPrefix(p, remoteResourceMetadataPath); found && auth.ValidClientID(id) {

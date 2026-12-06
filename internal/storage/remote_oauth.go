@@ -323,6 +323,33 @@ func (m *Manager) DeleteRemoteOAuthClient(id string, now time.Time) ([]RemoteOAu
 				}
 			}
 		}
+		// The registrations of the deleted grants go back to the ungranted
+		// pool (capped, least recently used dropped first) unless another
+		// grant still uses them, so forgotten clients leave no rows that
+		// never age out.
+		regs := map[string]bool{}
+		for _, g := range gone {
+			regs[g.RegistrationID] = true
+		}
+		if err := oauthForEach(tx, RemoteOAuthGrantsBucket, func(_ string, g RemoteOAuthGrant) error {
+			delete(regs, g.RegistrationID)
+			return nil
+		}); err != nil {
+			return err
+		}
+		for rid := range regs {
+			var reg RemoteOAuthRegistration
+			ok, err := oauthGetJSON(tx, RemoteOAuthRegistrationsBucket, rid, &reg)
+			if err != nil {
+				return err
+			}
+			if ok && reg.Granted {
+				reg.Granted = false
+				if err := oauthPutJSON(tx, RemoteOAuthRegistrationsBucket, rid, &reg); err != nil {
+					return err
+				}
+			}
+		}
 		return tx.Bucket([]byte(RemoteOAuthClientsBucket)).Delete([]byte(id))
 	})
 	return revoked, err

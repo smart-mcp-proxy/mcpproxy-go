@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
@@ -195,4 +197,40 @@ func TestRemoteStreamSlots(t *testing.T) {
 		n++
 	}
 	assert.Equal(t, remoteStreamsTotal, n, "total cap")
+}
+
+// Review round 1: a remote request may name only a session its own grant
+// created; sessions are bounded per grant and in total.
+func TestRemoteSessionBinding(t *testing.T) {
+	st := &remoteState{streams: map[string]int{}}
+	t0 := time.Unix(1000, 0)
+	assert.Empty(t, st.bindSession("s1", "g1", t0))
+	assert.True(t, st.sessionOwnedBy("s1", "g1"))
+	assert.False(t, st.sessionOwnedBy("s1", "g2"), "another login's session")
+	assert.False(t, st.sessionOwnedBy("local-session", "g1"), "a session no remote login created")
+	var evicted []string
+	for i := 0; i < remoteSessionsPerGrant; i++ {
+		evicted = append(evicted, st.bindSession(fmt.Sprintf("s%d", i+2), "g1", t0.Add(time.Duration(i+1)*time.Second))...)
+	}
+	assert.Equal(t, []string{"s1"}, evicted, "the grant's oldest session ends")
+	assert.False(t, st.sessionOwnedBy("s1", "g1"))
+	st.unbindSession("s2")
+	assert.False(t, st.sessionOwnedBy("s2", "g1"))
+	for i := 0; i < remoteSessionsTotal+5; i++ {
+		st.bindSession(fmt.Sprintf("x%d", i), fmt.Sprintf("grant-%d", i), t0.Add(time.Hour+time.Duration(i)*time.Second))
+	}
+	assert.LessOrEqual(t, len(st.sessions), remoteSessionsTotal)
+}
+
+// Review round 1: two logins of one remote client do not share cache reads.
+func TestRemoteCachePrincipalIsPerGrant(t *testing.T) {
+	p := &MCPProxyServer{}
+	ctxFor := func(grant string) context.Context {
+		return auth.WithAuthContext(context.Background(), &auth.AuthContext{Type: auth.AuthTypeAgent,
+			AgentName: auth.RemoteClientTokenName("chatgpt"), GrantID: grant, Remote: true})
+	}
+	a := p.cacheAuthorizationWith(ctxFor("g1"), "", nil, nil)
+	b := p.cacheAuthorizationWith(ctxFor("g2"), "", nil, nil)
+	assert.NotEqual(t, a.Principal, b.Principal)
+	assert.Contains(t, a.Principal, "remote:chatgpt")
 }

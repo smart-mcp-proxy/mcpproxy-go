@@ -318,6 +318,8 @@ func (s *RemoteOAuthService) view(cfg *config.Config, c storage.RemoteOAuthClien
 		if errors.As(err, &ie) {
 			v.BlockedBy = ie.Reason
 		}
+	} else if remoteOrigin(cfg) == "" {
+		v.BlockedBy = "remote_disabled"
 	} else {
 		v.Usable = true
 	}
@@ -416,6 +418,8 @@ func (s *RemoteOAuthService) RebindClient(ctx context.Context, a Actor, clientID
 		return nil, err
 	}
 	s.cancelForClient(clientID)
+	// Open requests were authorized under the old profile: end them.
+	s.epoch.Add(1)
 	s.writeRow(ctx, a, profile.ChangeAssign, profileName, c.Profile, clientID, map[string]interface{}{"remote_client": "rebound"})
 	c.Profile = profileName
 	v := s.view(cfg, *c)
@@ -800,6 +804,11 @@ func (s *RemoteOAuthService) ApproveByCode(ctx context.Context, a Actor, request
 			return nil, err
 		}
 	} else {
+		// Nothing can be approved while no profile allows remote
+		// connections: refuse before the code is checked (no strike).
+		if !anyRemoteProfile(cfg) {
+			return nil, ErrNoRemoteProfile
+		}
 		if handle, err = reqs.FindByCode(typed); err != nil {
 			return nil, s.mapCodeErr(err)
 		}
@@ -963,10 +972,6 @@ func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenE
 			target = true
 			return errExchangeRefused
 		}
-		c, err := s.eligible(cfg, r.ClientID)
-		if err != nil || c.Profile != r.Decision.Profile {
-			return errExchangeRefused
-		}
 		if h := s.testHookBeforeCommit; h != nil {
 			h()
 		}
@@ -989,7 +994,16 @@ func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenE
 		grant = g
 		return nil
 	}
-	_, err = reqs.Consume(in.Code, gen, commit)
+	// FR-020a: a client that may not sign in right now (allow_remote off, a
+	// changed binding) is refused before the code is burned.
+	precheck := func(r mcplogin.RemoteRequest) error {
+		c, err := s.eligible(cfg, r.ClientID)
+		if err != nil || c.Profile != r.Decision.Profile {
+			return errExchangeRefused
+		}
+		return nil
+	}
+	_, err = reqs.ConsumeChecked(in.Code, gen, precheck, commit)
 	switch {
 	case err == nil:
 	case target:
@@ -1009,6 +1023,14 @@ func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenE
 // rotates: an ineligible client gets invalid_grant with no state change, so
 // its refresh token works again once the switch is back on (OQ-17).
 func (s *RemoteOAuthService) Refresh(in RemoteTokenInput) (TokenResult, *TokenError) {
+	// The eligibility check and the rotation are one step against a config
+	// change (allow_remote off, a rebind): same locks as Exchange.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.commitLock != nil {
+		s.commitLock.Lock()
+		defer s.commitLock.Unlock()
+	}
 	cfg := s.cfg()
 	origin := remoteOrigin(cfg)
 	if origin == "" {
@@ -1108,10 +1130,12 @@ func (s *RemoteOAuthService) AuthenticateRemote(token, clientID string, now time
 }
 
 // RemoteGrantLive reports whether an open remote request authenticated with
-// grantID (whose access token expires at accessExpiresAt) may continue:
-// remote mode on with the same origin, the grant live with the same access
-// token, the client still eligible. A plain read; errors answer false.
-func (s *RemoteOAuthService) RemoteGrantLive(grantID string, accessExpiresAt time.Time) bool {
+// grantID may continue: remote mode on with the same origin, the grant live
+// with the same access token (accessHash: a refresh replaces it even when the
+// expiry is capped to the same absolute instant), the client still eligible
+// and still bound to profile, the profile the request was pinned to. A plain
+// read; errors answer false.
+func (s *RemoteOAuthService) RemoteGrantLive(grantID, accessHash, profile string) bool {
 	cfg := s.cfg()
 	origin := remoteOrigin(cfg)
 	if origin == "" {
@@ -1122,12 +1146,12 @@ func (s *RemoteOAuthService) RemoteGrantLive(grantID string, accessExpiresAt tim
 		return false
 	}
 	now := s.now()
-	if !g.Live(now) || !g.AccessExpiresAt.Equal(accessExpiresAt) || !g.AccessExpiresAt.After(now) ||
+	if !g.Live(now) || g.AccessHash != accessHash || !g.AccessExpiresAt.After(now) ||
 		g.Issuer != origin || g.Resource != origin+mcplogin.ResourcePath(g.Client) {
 		return false
 	}
-	_, err = s.eligible(cfg, g.Client)
-	return err == nil
+	c, err := s.eligible(cfg, g.Client)
+	return err == nil && c.Profile == profile
 }
 
 // Touch records a use of the grant, at most once a minute per grant.
@@ -1165,8 +1189,24 @@ func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (relea
 	oldOrigin, newOrigin := remoteOrigin(prev), remoteOrigin(next)
 	oldOn := prev.RemoteOAuthEnabled()
 	newOn := next.RemoteOAuthEnabled()
-	originChanged := oldOrigin != "" && newOrigin != "" && oldOrigin != newOrigin
+	// Any transition to a usable origin that differs from the previous one
+	// (off → on included) revokes the grants of every other origin, so an
+	// origin changed while remote mode was off cannot be restored later
+	// (FR-025: restoring the old origin revives nothing).
+	originChanged := newOrigin != "" && oldOrigin != newOrigin
 	turnedOff := (oldOn && !newOn) || (oldOrigin != "" && newOrigin == "")
+	// A profile that stopped allowing remote connections (switched off,
+	// renamed, deleted) ends every open remote request, even if it is
+	// switched back on before a stream's next liveness check.
+	paused := false
+	for _, p := range prev.Profiles {
+		if p.RemoteAllowed() {
+			if q, ok := profileByName(next, p.Name); !ok || !q.RemoteAllowed() {
+				paused = true
+				break
+			}
+		}
+	}
 	var removed []string
 	if oldOn && newOn && !originChanged && next.RemoteOAuth != nil && prev.RemoteOAuth != nil {
 		keep := next.RemoteOAuth.EffectiveRedirectURIs()
@@ -1177,6 +1217,9 @@ func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (relea
 		}
 	}
 	if !turnedOff && !originChanged && len(removed) == 0 {
+		if paused {
+			return func() {}, func() { s.epoch.Add(1) }
+		}
 		return func() {}, func() {}
 	}
 	s.lifecycleMu.Lock()
@@ -1192,6 +1235,9 @@ func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (relea
 		}
 	}
 	published = func() {}
+	if paused {
+		published = func() { s.epoch.Add(1) }
+	}
 	if turnedOff || originChanged {
 		published = func() {
 			s.epoch.Add(1)
@@ -1212,11 +1258,30 @@ func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (relea
 // request (FR-025a `mcpproxy oauth remote reset`). The caller has already
 // checked that remote mode is off.
 func (s *RemoteOAuthService) Reset() (int, error) {
+	return s.ResetGuarded(func(purge func() (int, error)) (int, error) { return purge() })
+}
+
+// ResetGuarded runs gate with the binding-write and config-commit locks held,
+// so no configuration (remote mode on, a profile save) is published while it
+// runs; gate checks that remote mode is off and calls purge, which removes
+// every remote client, registration and grant and cancels every request.
+// Lock order: bindingWriteMu → configCommitMu → (gate's own locks) →
+// lifecycleMu, the order of a config commit, whose pre-publish observers
+// take the remote-mode lock.
+func (s *RemoteOAuthService) ResetGuarded(gate func(purge func() (int, error)) (int, error)) (int, error) {
 	if s == nil || s.store == nil {
-		return 0, nil
+		return gate(func() (int, error) { return 0, nil })
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.commitLock != nil {
+		s.commitLock.Lock()
+		defer s.commitLock.Unlock()
+	}
+	return gate(s.purgeLocked)
+}
+
+func (s *RemoteOAuthService) purgeLocked() (int, error) {
 	s.lifecycleMu.Lock()
 	if reqs := s.existingRequests(); reqs != nil {
 		reqs.CancelAll()

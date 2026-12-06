@@ -176,6 +176,11 @@ func TestRemoteOAuth_RenameDeleteReset(t *testing.T) {
 	assert.True(t, errors.Is(err, ErrOAuthGrantNotFound))
 	_, err = m.AuthenticateRemoteOAuthAccess("ah-g1", remoteT0)
 	assert.ErrorIs(t, err, ErrOAuthGrantNotFound)
+	// Its registration went back to the capped, ungranted pool.
+	reg, err := m.GetRemoteOAuthRegistration("reg-1")
+	require.NoError(t, err)
+	require.NotNil(t, reg)
+	assert.False(t, reg.Granted)
 
 	before := dumpDB(t, m)
 	_, err = m.ResetRemoteOAuthState()

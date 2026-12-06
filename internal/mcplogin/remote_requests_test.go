@@ -94,6 +94,14 @@ func TestRemoteStoreApproveDeliverConsume(t *testing.T) {
 	}
 	clk.add(10 * time.Second)
 	gen := s.Generation()
+	// A refused precheck (the client paused) leaves the code usable.
+	paused := errors.New("paused")
+	if _, err := s.ConsumeChecked(code, gen, func(RemoteRequest) error { return paused }, func(RemoteRequest) error {
+		t.Fatal("commit after a refused precheck")
+		return nil
+	}); !errors.Is(err, paused) {
+		t.Fatalf("precheck: %v", err)
+	}
 	got, err := s.Consume(code, gen, func(r RemoteRequest) error {
 		if r.Decision.Profile != "p" {
 			t.Fatalf("decision lost: %+v", r.Decision)

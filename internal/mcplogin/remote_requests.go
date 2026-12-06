@@ -429,6 +429,14 @@ func (s *RemoteStore) Deliver(handle, cookieSecret string) (RemoteDelivery, erro
 // success the request is consumed and a tombstone is kept. A code presented
 // again inside the tombstone window is ErrCodeReused.
 func (s *RemoteStore) Consume(code string, gen uint64, commit func(RemoteRequest) error) (RemoteRequest, error) {
+	return s.ConsumeChecked(code, gen, nil, commit)
+}
+
+// ConsumeChecked is Consume with a precheck that runs under the store lock
+// before the code is burned: a precheck refusal (the client may not sign in
+// right now, FR-020a) changes nothing, so the same code works once the
+// refusal is lifted within its lifetime.
+func (s *RemoteStore) ConsumeChecked(code string, gen uint64, precheck, commit func(RemoteRequest) error) (RemoteRequest, error) {
 	h := HashSecret(s.key, KindRemoteCode, code)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -453,9 +461,14 @@ func (s *RemoteStore) Consume(code string, gen uint64, commit func(RemoteRequest
 		delete(s.codes, h)
 		return RemoteRequest{}, ErrCodeUnknown
 	}
+	cp := r.public()
+	if precheck != nil {
+		if err := precheck(cp); err != nil {
+			return RemoteRequest{}, err
+		}
+	}
 	// Single use: burned before the commit, whatever its outcome.
 	e.consumed, e.consumedAt = true, now
-	cp := r.public()
 	if err := commit(cp); err != nil {
 		s.finishLocked(r, StatusCancelled)
 		return RemoteRequest{}, err
