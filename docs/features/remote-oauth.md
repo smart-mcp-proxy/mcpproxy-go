@@ -217,9 +217,10 @@ curl -s -o /dev/null -w '%{http_code}\n' https://mcp.example.com/mcp            
 curl -s https://mcp.example.com/.well-known/oauth-authorization-server | grep -o '"issuer":"[^"]*"'   # must print your public_origin
 ```
 
-The third command must print `"issuer":"https://mcp.example.com"`. If it prints nothing, either
-remote mode is not on (`mcpproxy doctor` says which) or the request did not reach MCPProxy
-(check the tunnel's hostname; `curl -i` shows whether Cloudflare or MCPProxy answered). Any answer other than `404` on the
+The third command must print `"issuer":"https://mcp.example.com"`. If it prints nothing, remote mode
+is not on (`mcpproxy doctor` says so), MCPProxy refused the request (see its log), or the
+request did not reach MCPProxy (check the tunnel's hostname). Do not add the connector until
+it prints the issuer. Any answer other than `404` on the
 first two means the tunnel's traffic is classified
 **local**. Stop the tunnel and fix it (check the service is `http://localhost:8080`, no
 `httpHostHeader`, no header-removing rules) before going further.

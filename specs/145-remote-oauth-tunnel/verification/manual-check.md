@@ -148,10 +148,12 @@ mcpx profile update remote-ro --allow-remote off  # Claude's next call fails
 ```
 
 Set `remote_oauth.enabled` to `false` (edit the scratch config). Every path, including the
-metadata, must now answer 404 from MCPProxy (not a Cloudflare 502):
+metadata, must now answer 404. The tunnel is unchanged since step 3, where the same hostname
+returned the issuer, so these answers come from MCPProxy; a 502 means the tunnel lost the core:
 
 ```bash
-for p in api/v1/status mcp ui/ .well-known/oauth-authorization-server mcp/oauth/chatgpt; do
+for p in api/v1/status mcp ui/ .well-known/oauth-authorization-server \
+         .well-known/oauth-protected-resource/mcp/oauth/chatgpt mcp/oauth/chatgpt; do
   curl -s -o /dev/null -w "$p %{http_code}\n" https://<your-hostname>/$p; done   # every line 404
 ```
 
