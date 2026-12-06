@@ -381,7 +381,11 @@ wait "${WAVE_PIDS[@]}"
 [ "${E2E_DEBUG:-}" ] && for i in 1 2; do echo "--- wave.$i"; cat "$WORK/wave.$i" "$WORK/wave.$i.out"; done
 eq "10 parallel ChatGPT sessions: every tools/call 200" "10" "$(cat "$WORK"/wave.[0-9] "$WORK"/wave.10 | grep -c '^call 200$')"
 eq "10 parallel ChatGPT sessions: no 429 anywhere" "0" "$(cat "$WORK"/wave.[0-9] "$WORK"/wave.10 | grep -c '429')"
-eq "10 parallel ChatGPT sessions: no tool error" "0" "$(cat "$WORK"/wave.*.out | grep -c '"isError":true')"
+good=0
+for o in "$WORK"/wave.*.out; do
+	{ sed -n 's/^data: //p' "$o"; grep -v '^\(data\|event\|id\):' "$o"; } | jq -e 'select(type=="object") | select(.error == null and .result != null and (.result.isError // false) == false)' >/dev/null 2>&1 && good=$((good + 1))
+done
+eq "10 parallel ChatGPT sessions: every call has a result, no error" "10" "$good"
 stop_waves; rm -f "$WORK"/wave.*
 sleep 6 # the wave spent 60 of the sign-in's burst of 150; let it refill
 
@@ -407,7 +411,8 @@ f=$(grep -l '^HTTP/1.1 429' "$WORK"/flood/*.hdr | head -1)
 grep -qi '^retry-after: [0-9]' "$f" && ok "the 429 carries Retry-After" || bad "429 without Retry-After: $(tr -d '\r' <"$f" | tr '\n' ' ')"
 f=$(grep -l 'too many requests for this sign-in' "$WORK"/flood/*.out | head -1)
 [ -n "$f" ] && ok "the flood hits the sign-in's rate budget" || bad "no rate-budget refusal in the flood"
-eq "the rate refusal is a JSON-RPC error" "2.0 -32002 null" "$(jq -r '"\(.jsonrpc) \(.error.code) \(.id)"' "$f")"
+eq "the rate refusal is a JSON-RPC error" "2.0 -32002 true" "$(jq -r '"\(.jsonrpc) \(.error.code) \(has("id") and .id == null)"' "$f")"
+eq "the rate refusal is HTTP 429" "429" "$(head -1 "${f%.out}.hdr" | awk '{print $2}')"
 grep -qi '^retry-after: [0-9]' "${f%.out}.hdr" && ok "the rate refusal carries Retry-After" || bad "rate 429 without Retry-After"
 sleep 16 # let the sign-in's budget refill for the steps below
 eq "remote MCP: a notification outside the list is refused" "403" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}' "$FS")"
