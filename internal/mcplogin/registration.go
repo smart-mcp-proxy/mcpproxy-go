@@ -95,6 +95,38 @@ func ValidateRegistration(req RegistrationRequest) (Registration, *RegError) {
 	if err := ValidateRegisteredRedirects(req.RedirectURIs); err != nil {
 		return Registration{}, &RegError{Code: ErrCodeInvalidRedirectURI, Description: err.Error()}
 	}
+	return validateRegistrationMetadata(req)
+}
+
+// MaxRemoteRedirectURIs caps the redirect URIs of one remote registration.
+const MaxRemoteRedirectURIs = 4
+
+// ValidateRemoteRegistration is ValidateRegistration for a remote client
+// (Spec 145 FR-026): every redirect URI must equal, byte for byte, an entry of
+// the configured allow-list (https only; no loopback, no prefix or pattern
+// match), and at least one must be given.
+func ValidateRemoteRegistration(req RegistrationRequest, allowed []string) (Registration, *RegError) {
+	if len(req.RedirectURIs) == 0 || len(req.RedirectURIs) > MaxRemoteRedirectURIs {
+		return Registration{}, &RegError{Code: ErrCodeInvalidRedirectURI,
+			Description: "between 1 and 4 redirect_uris are required"}
+	}
+	for _, u := range req.RedirectURIs {
+		ok := false
+		for _, a := range allowed {
+			if u == a && strings.HasPrefix(a, "https://") {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return Registration{}, &RegError{Code: ErrCodeInvalidRedirectURI,
+				Description: "redirect_uri is not on this server's allow-list for remote clients"}
+		}
+	}
+	return validateRegistrationMetadata(req)
+}
+
+func validateRegistrationMetadata(req RegistrationRequest) (Registration, *RegError) {
 	if m := req.TokenEndpointAuthMethod; m != "" && m != "none" {
 		return Registration{}, &RegError{Code: ErrCodeInvalidClientMetadata,
 			Description: "only token_endpoint_auth_method \"none\" is supported"}

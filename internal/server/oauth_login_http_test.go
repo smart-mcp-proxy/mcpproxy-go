@@ -60,7 +60,7 @@ func TestOAuthLoginHTTP_MetadataAndChallenge(t *testing.T) {
 }
 
 // T053: the consent page is never framed. The headers are set before the SPA
-// handler runs, on the page and anything under it, and on no other UI path.
+// handler runs, on the page and anything under it, and (Spec 145) on every UI path.
 func TestOAuthLoginHTTP_AuthorizePageIsNeverFramed(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("spa")) })
 	h := (&Server{}).createSelectiveWebUIProtectedHandler(inner)
@@ -73,10 +73,12 @@ func TestOAuthLoginHTTP_AuthorizePageIsNeverFramed(t *testing.T) {
 		assert.Equal(t, "DENY", rec.Header().Get("X-Frame-Options"), path)
 		assert.Equal(t, "spa", rec.Body.String(), path)
 	}
-	for _, path := range []string{"/ui/", "/ui/clients", "/ui/authorized"} {
+	// Spec 145: no Web UI page is framed (client-side redirects reach the
+	// remote sign-in controls from any page).
+	for _, path := range []string{"/ui/", "/ui/clients?view=remote", "/ui/tokens", "/ui/profiles/dot", "/ui/login?redirect=/clients", "/ui/authorized"} {
 		rec := httptestGet(h, path)
-		assert.Empty(t, rec.Header().Get("Content-Security-Policy"), path)
-		assert.Empty(t, rec.Header().Get("X-Frame-Options"), path)
+		assert.Equal(t, "frame-ancestors 'none'", rec.Header().Get("Content-Security-Policy"), path)
+		assert.Equal(t, "DENY", rec.Header().Get("X-Frame-Options"), path)
 	}
 }
 

@@ -370,6 +370,10 @@ func TestFieldSet_ProfileConfig(t *testing.T) {
 		"switchable_to":    true,
 		// Issue #2027: a delivery setting, edition-neutral like the rest.
 		"tool_response_limit": true,
+		// Spec 145 FR-020a: the remote switch and the base an update that
+		// changes it must carry; edition-neutral (no owner or tenant).
+		"allow_remote":      true,
+		"allow_remote_base": true,
 	}
 
 	typ := reflect.TypeOf(ProfileConfig{})

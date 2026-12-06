@@ -325,6 +325,10 @@ export interface Server {
   // Optional because the REST status payload only includes it once the
   // backend exposes the flag; absent/undefined is treated as OFF (protected).
   auto_approve_tool_changes?: boolean
+  // Spec 146 FR-013: review state of the server's upstream instructions
+  // (none|checking|pending|approved|changed|unusable|absent|blocked|off).
+  // Administrators only; absent for a scoped caller and on an older core.
+  instructions_status?: string
   // Per-server approval trust mode (spec 086: 'auto' | 'scan' | 'manual').
   // Raw configured value exactly as delivered — absent when unset, possibly a
   // value migrated from the legacy flags above, possibly an unrecognized
@@ -1685,8 +1689,8 @@ export interface ReviewScan {
 
 export interface ReviewQueueRow {
   server: string
-  /** skill_review (Spec 125): the server's only owed review is held skills. */
-  kind: 'server_review' | 'tool_review' | 'skill_review' | string
+  /** skill_review (Spec 125): the server's only owed review is held skills. instructions_review (Spec 146): a row the Web UI adds for held instructions alone. */
+  kind: 'server_review' | 'tool_review' | 'skill_review' | 'instructions_review' | string
   quarantined: boolean
   /** Configured enabled state; absent on an older core (treat as enabled). */
   enabled?: boolean
@@ -1697,6 +1701,8 @@ export interface ReviewQueueRow {
   /** Held skills (Spec 125). Administrator-only: absent for a scoped caller. */
   skills_pending?: number
   skills_changed?: number
+  /** Spec 146: set by the Web UI (never sent by the core) when the server has an instructions_review attention item. */
+  instructions_review?: boolean
   scan?: ReviewScan
   since?: string
 }
@@ -1768,7 +1774,56 @@ export interface ProfileConfig {
   switchable_to?: string[]
   /** Response limit in characters for calls under the profile; absent = inherit the global limit, 0 = no limit. */
   tool_response_limit?: number
+  /** Spec 145 FR-020a: send ONLY when the user changed the checkbox (an omitted value leaves the stored switch alone). */
+  allow_remote?: boolean
+  /** The value the editor loaded (false for a new profile); required next to allow_remote, a stale base is refused with 409 allow_remote_conflict. */
+  allow_remote_base?: boolean
 }
+
+// ---- Spec 145: remote browser sign-in through the user's own tunnel ----
+export interface RemoteOAuthWarning { code: string; message: string; informational?: boolean }
+export interface RemoteOAuthStatus {
+  enabled: boolean
+  public_origin?: string
+  marker_present: boolean
+  classified_last_24h: Record<string, number>
+  refused_last_24h: Record<string, number>
+  pending_requests: number
+  remote_clients: number
+  active_logins: number
+  allow_remote_profiles: string[]
+  warnings: RemoteOAuthWarning[]
+}
+export interface RemoteClient {
+  client_id: string
+  display_name?: string
+  profile: string
+  created_at: string
+  updated_at?: string
+  usable: boolean
+  /** no_binding | profile_missing | allow_remote_off | not_remote_client | remote_disabled */
+  blocked_by?: string
+  logins: number
+  last_used_at?: string
+  resource_path: string
+}
+export interface RemoteSignInRequest {
+  request_id: string
+  client_id: string
+  display_name?: string
+  profile?: string
+  profile_max_tier?: string
+  eligible: boolean
+  blocked_by?: string
+  redirect_host: string
+  reported_name?: string
+  requester_address: string
+  created_at: string
+  expires_at: string
+  existing_logins: number
+  status: string
+}
+export interface RemoteClientCreate { client_id: string; display_name?: string; profile: string }
 
 export type ProfileMoved = { clients: string[]; tokens: string[] }
 export interface ProfileRenameResult { profile: ProfileView; moved: ProfileMoved }
@@ -1980,3 +2035,59 @@ export type SkillCopy = 'current' | 'approved'
 
 /** A response of the skills routes: a failure also carries the body's stable error_code. */
 export type SkillsResponse<T> = APIResponse<T> & { errorCode?: string }
+
+// Spec 146: reviewed upstream server instructions (administrator-only REST,
+// GET /api/v1/servers/{id}/instructions). Every text here was written by an
+// upstream server: render it as plain text only.
+export interface InstructionsCopy {
+  text: string
+  hash: string
+  approved_at?: string
+  approved_by?: string
+}
+
+export interface InstructionsCurrent {
+  /** Empty for an unusable (oversize) text; hash and bytes are always kept. */
+  text: string
+  hash: string
+  bytes: number
+}
+
+export interface InstructionsFinding {
+  rule: string
+  severity: string
+  evidence?: string
+  signals?: string[]
+}
+
+export interface InstructionsScanView {
+  hash: string
+  bundle_digest?: string
+  verdict?: string
+  complete: boolean
+  hold_reason?: string
+  signals: string[] | null
+  findings: InstructionsFinding[] | null
+  scanned_at?: string
+}
+
+export interface InstructionsResponse {
+  server: string
+  incarnation: number
+  /** none|checking|pending|approved|changed|unusable|absent|blocked|off */
+  status: string
+  record_status?: string
+  blocked: boolean
+  approved: InstructionsCopy | null
+  previous_approved: InstructionsCopy | null
+  approved_history: InstructionsCopy[] | null
+  current: InstructionsCurrent | null
+  unusable_reason: string | null
+  operator_review_required: boolean
+  scan: InstructionsScanView | null
+  served_check: InstructionsScanView | null
+  /** Whether agents receive the approved copy now. */
+  served: boolean
+}
+
+export interface InstructionsDecisionResponse { status: string; changed: boolean }

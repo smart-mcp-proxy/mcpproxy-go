@@ -103,6 +103,10 @@ var rawServerLeafDoors = map[string]string{
 		"by attention_subscriber.go's attentionServerDetail from transport + URL HOST ONLY (e.g. " +
 		"\"OAuth · api.githubcopilot.com\", data-model.md §4) — never a path, query, header or credential. " +
 		"It is prose derived from an already-public field, not the operator's raw config.",
+	"internal/runtime/remote_oauth_report.go:(m).Report": "the Spec 145 doctor section (administrator-only: " +
+		"GET /api/v1/oauth/remote/status, doctor, `mcpproxy oauth remote status`) shows the configured public " +
+		"origin through config.RemoteOAuthConfig.NormalizedPublicOrigin, which returns \"\" unless the value is " +
+		"exactly https://host[:port] — userinfo, path, query and fragment are refused — so no credential can ride in it.",
 	"internal/httpapi/server.go:(m).handleGetStatus": "the telemetry field is telemetry.EffectiveState: a bool, " +
 		"a fixed source enum (env|config|default) and an env-var-name reason enum. It reads one boolean from the " +
 		"running config and the process environment's presence flags; no operator-supplied string, URL, header or " +

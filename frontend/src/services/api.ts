@@ -1,6 +1,6 @@
 import type { APIResponse, Server, Tool, ToolApproval, SearchResult, StatusUpdate, StatusResponse, SecretRef, MigrationAnalysis, ConfigSecretsResponse, GetToolCallsResponse, GetToolCallDetailResponse, GetServerToolCallsResponse, GetConfigResponse, ValidateConfigResponse, ConfigApplyResult, ServerTokenMetrics, GetRegistriesResponse, SearchRegistryServersResponse, RegistrySummary, CatalogSearchResponse, GetSessionsResponse, GetSessionDetailResponse, InfoResponse, ActivityListResponse, ActivityDetailResponse, ActivityRecord, ActivitySummaryResponse, ImportResponse, AgentTokenInfo, CreateAgentTokenRequest, CreateAgentTokenResponse, RoutingInfo, ConnectStatusResponse, ClientStatus, ConnectResult, ConnectPreview, OnboardingStateResponse, OnboardingMarkRequest, DiagnosticFixResponse, GlobalToolsResponse, UsageAggregateResponse, UsageWindow, UsageSort, UsageStatus, AttentionResponse, ReviewQueueResponse, ServerReviewResponse } from '@/types'
-import type { ProfileConfig, ProfileList, ProfileView, ProfileWriteResult, ProfileRenameResult, ProfileDeleteResult, EffectiveToolsResult, TryProfileResponse, AccessExplanation, ExplainSubjectQuery, ClientView, ClientsResponse, BulkAssignResponse, CustomClientResponse, RotateResponse, UpgradePreview, UpgradeApplyResult, ForgetClientResponse, RevokeCredentialResponse, ConnectOptions, OAuthAuthorization, OAuthApprovalBody, OAuthPreview, OAuthDecision, SkillsListResponse, SkillContentResponse, SkillCopy, SkillsResponse, WorkSession, WorkSessionListParams, WorkSessionListResponse, WorkSessionTimelineParams, WorkSessionTimelineResponse } from '@/types/api'
-import type { ServerRenameResult } from '@/types/api'
+import type { ProfileConfig, ProfileList, ProfileView, ProfileWriteResult, ProfileRenameResult, ProfileDeleteResult, EffectiveToolsResult, TryProfileResponse, AccessExplanation, ExplainSubjectQuery, ClientView, ClientsResponse, BulkAssignResponse, CustomClientResponse, RotateResponse, UpgradePreview, UpgradeApplyResult, ForgetClientResponse, RevokeCredentialResponse, ConnectOptions, OAuthAuthorization, OAuthApprovalBody, OAuthPreview, OAuthDecision, SkillsListResponse, SkillContentResponse, SkillCopy, SkillsResponse, InstructionsResponse, InstructionsDecisionResponse, WorkSession, WorkSessionListParams, WorkSessionListResponse, WorkSessionTimelineParams, WorkSessionTimelineResponse } from '@/types/api'
+import type { ServerRenameResult, RemoteOAuthStatus, RemoteClient, RemoteSignInRequest, RemoteClientCreate } from '@/types/api'
 
 import { joinHoldEvidence, type HoldEvidenceSource } from '@/utils/holdEvidence'
 
@@ -665,6 +665,28 @@ class APIService {
     return this.request<{ changed: number }>(`/api/v1/servers/${encodeURIComponent(serverName)}/skills/unblock`, {
       method: 'POST',
       body: JSON.stringify(withExpectedIncarnation({ skills }, expectedIncarnation)),
+    })
+  }
+
+  // Spec 146: administrator-only upstream instructions review. Failures carry `errorCode`
+  // (review_out_of_date, server_replaced, instructions_unusable). approve is bound to the hash of
+  // the text the reviewer saw and to the server incarnation; the core answers 409 and writes nothing
+  // when either moved.
+  async getServerInstructions(serverName: string): Promise<SkillsResponse<InstructionsResponse>> {
+    return this.request<InstructionsResponse>(`/api/v1/servers/${encodeURIComponent(serverName)}/instructions`)
+  }
+
+  async approveServerInstructions(serverName: string, expectedHash: string, expectedIncarnation?: number): Promise<SkillsResponse<InstructionsDecisionResponse>> {
+    return this.request<InstructionsDecisionResponse>(`/api/v1/servers/${encodeURIComponent(serverName)}/instructions/approve`, {
+      method: 'POST',
+      body: JSON.stringify(withExpectedIncarnation({ expected_hash: expectedHash }, expectedIncarnation)),
+    })
+  }
+
+  async setServerInstructionsBlocked(serverName: string, blocked: boolean, expectedIncarnation?: number): Promise<SkillsResponse<InstructionsDecisionResponse>> {
+    return this.request<InstructionsDecisionResponse>(`/api/v1/servers/${encodeURIComponent(serverName)}/instructions/${blocked ? 'block' : 'unblock'}`, {
+      method: 'POST',
+      body: JSON.stringify(withExpectedIncarnation({}, expectedIncarnation)),
     })
   }
 
@@ -1583,6 +1605,46 @@ class APIService {
     return this.data<OAuthDecision>(`/api/v1/oauth/authorizations/${encodeURIComponent(id)}/deny`, { method: 'POST', body: '{}' })
   }
 
+  // Spec 145: remote browser sign-in through the user's own tunnel (administrator only).
+  // The approval code is typed from the requesting browser; it is sent once and never read back.
+  getRemoteOAuthStatus(): Promise<RemoteOAuthStatus> {
+    return this.data<RemoteOAuthStatus>('/api/v1/oauth/remote/status')
+  }
+
+  async listRemoteClients(): Promise<RemoteClient[]> {
+    const r = await this.data<{ clients: RemoteClient[] }>('/api/v1/oauth/remote/clients')
+    return r.clients ?? []
+  }
+
+  createRemoteClient(body: RemoteClientCreate): Promise<RemoteClient> {
+    return this.data<RemoteClient>('/api/v1/oauth/remote/clients', { method: 'POST', body: JSON.stringify(body) })
+  }
+
+  rebindRemoteClient(id: string, profile: string): Promise<RemoteClient> {
+    return this.data<RemoteClient>(`/api/v1/oauth/remote/clients/${encodeURIComponent(id)}/binding`, { method: 'PUT', body: JSON.stringify({ profile }) })
+  }
+
+  revokeRemoteClient(id: string): Promise<{ logins_revoked: number }> {
+    return this.data<{ logins_revoked: number }>(`/api/v1/oauth/remote/clients/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: '{}' })
+  }
+
+  forgetRemoteClient(id: string): Promise<{ logins_revoked: number }> {
+    return this.data<{ logins_revoked: number }>(`/api/v1/oauth/remote/clients/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  }
+
+  async listRemoteSignInRequests(): Promise<RemoteSignInRequest[]> {
+    const r = await this.data<{ requests: RemoteSignInRequest[] }>('/api/v1/oauth/remote/requests')
+    return r.requests ?? []
+  }
+
+  approveRemoteSignIn(requestId: string, code: string): Promise<RemoteSignInRequest> {
+    return this.data<RemoteSignInRequest>('/api/v1/oauth/remote/requests/approve', { method: 'POST', body: JSON.stringify({ request_id: requestId, code }) })
+  }
+
+  denyRemoteSignIn(requestId: string): Promise<{ denied: boolean }> {
+    return this.data<{ denied: boolean }>(`/api/v1/oauth/remote/requests/${encodeURIComponent(requestId)}/deny`, { method: 'POST', body: '{}' })
+  }
+
   upgradeAdminKeyHolders(body: { profile?: string; mode?: 'locked' | 'switchable'; apply?: boolean; precondition_token?: string } = {}): Promise<UpgradePreview & UpgradeApplyResult> {
     return this.data('/api/v1/clients/upgrade-admin-key-holders', { method: 'POST', body: JSON.stringify(body) })
   }
@@ -1743,9 +1805,13 @@ class APIService {
   // Spec 117 PR-2 (#1566): expectedHashes binds the approval to the reviewed definitions ({} for
   // an empty review); undefined sends an unbound request (a review without fingerprints). It is
   // independent of expectedIncarnation (Spec 116 FR-017) and the two travel together.
-  async securityApprove(serverName: string, force = false, block: string[] = [], expectedIncarnation?: number, expectedHashes?: Record<string, string>): Promise<APIResponse<void>> {
+  // Spec 146 FR-009: expectedInstructionsHash binds the server approval to the upstream instructions
+  // text the reviewer saw; it is approved with the server, and a text that changed since answers 409
+  // review_out_of_date. Undefined leaves the instructions as they are (pending).
+  async securityApprove(serverName: string, force = false, block: string[] = [], expectedIncarnation?: number, expectedHashes?: Record<string, string>, expectedInstructionsHash?: string): Promise<APIResponse<void>> {
     const body: Record<string, unknown> = { force, block }
     if (expectedHashes) body.expected_hashes = expectedHashes
+    if (expectedInstructionsHash) body.expected_instructions_hash = expectedInstructionsHash
     return this.request<void>(`/api/v1/servers/${encodeURIComponent(serverName)}/security/approve`, {
       method: 'POST',
       body: JSON.stringify(withExpectedIncarnation(body, expectedIncarnation)),
