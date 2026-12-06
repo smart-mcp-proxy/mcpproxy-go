@@ -192,6 +192,7 @@ func ProfileViewFromConfig(cfg *config.Config, p *config.ProfileConfig) ProfileV
 		Name: p.Name, Title: p.Title, Description: p.Description,
 		Servers: append([]string{}, p.Servers...), MaxTier: p.MaxTier, Unannotated: p.Unannotated,
 		CodeExecution: p.CodeExecution, ManagementTools: p.ManagementTools,
+		AllowRemote:            normalizedAllowRemote(p.AllowRemote),
 		EffectiveServers:       p.EffectiveServers(cfg),
 		EffectiveUnannotated:   p.EffectiveUnannotated(),
 		EffectiveCodeExecution: p.EffectiveCodeExecution(),
@@ -484,6 +485,7 @@ func (s *ProfilesService) Create(ctx context.Context, a Actor, p config.ProfileC
 		if indexOfProfile(d, p.Name) >= 0 {
 			return ChangeHint{}, &ProfileExistsError{Name: p.Name}
 		}
+		p.AllowRemote, p.AllowRemoteBase = normalizedAllowRemote(p.AllowRemote), nil
 		d.Profiles = append(d.Profiles, p)
 		var err error
 		warnings, err = validateProfilesFor(d, p.Name)
@@ -547,8 +549,12 @@ func (s *ProfilesService) Update(ctx context.Context, a Actor, name string, p co
 			return ChangeHint{}, &ProfileNotFoundError{Name: name}
 		}
 		old := d.Profiles[i]
+		merged, err := mergeAllowRemote(old, p)
+		if err != nil {
+			return ChangeHint{}, err
+		}
+		p = merged
 		d.Profiles[i] = p
-		var err error
 		if warnings, err = validateProfilesFor(d, name); err != nil {
 			return ChangeHint{}, err
 		}
@@ -563,6 +569,36 @@ func (s *ProfilesService) Update(ctx context.Context, a Actor, name string, p co
 		return nil, err
 	}
 	return s.written(ctx, name, warnings)
+}
+
+// normalizedAllowRemote stores the switch as true or absent, never false, so
+// configs stay free of a field nobody turned on.
+func normalizedAllowRemote(v *bool) *bool {
+	if v == nil || !*v {
+		return nil
+	}
+	t := true
+	return &t
+}
+
+// mergeAllowRemote applies Spec 145 FR-020a to an update: an omitted
+// allow_remote keeps the stored value; a sent one must come with the stored
+// value as its base (or, with no base, equal the stored value), else the whole
+// update is refused. allow_remote_base is never stored.
+func mergeAllowRemote(old, p config.ProfileConfig) (config.ProfileConfig, error) {
+	stored := old.RemoteAllowed()
+	switch {
+	case p.AllowRemote == nil:
+		p.AllowRemote = old.AllowRemote
+	case p.AllowRemoteBase != nil:
+		if *p.AllowRemoteBase != stored {
+			return p, &AllowRemoteConflictError{Stored: stored}
+		}
+	case *p.AllowRemote != stored:
+		return p, &AllowRemoteConflictError{Stored: stored}
+	}
+	p.AllowRemote, p.AllowRemoteBase = normalizedAllowRemote(p.AllowRemote), nil
+	return p, nil
 }
 
 // Rename renames a profile and moves every reference to it - token pins,
