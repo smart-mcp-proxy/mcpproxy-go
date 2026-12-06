@@ -18,6 +18,10 @@ const (
 	// administrator-only: the REST layer drops it for every scoped caller,
 	// from GET /attention and from the attention.changed frame.
 	AttentionKindSkillReview = "skill_review"
+	// AttentionKindInstructionsReview (Spec 146) is a server whose upstream
+	// instructions are pending, changed, or withheld by the served-copy
+	// check. Administrator-only, like skill_review.
+	AttentionKindInstructionsReview = "instructions_review"
 )
 
 // Spec 108 warning kinds surfaced as attention items (Spec 109-l FR-093). The
@@ -49,6 +53,7 @@ func AttentionKinds() []string {
 		AttentionKindServerReview,
 		AttentionKindToolReview,
 		AttentionKindSkillReview,
+		AttentionKindInstructionsReview,
 		AttentionKindClientNeverSeen,
 	}
 }
@@ -74,6 +79,7 @@ const (
 	AttentionRankToolReviewPending        = 61
 	AttentionRankSkillReviewChanged       = 62
 	AttentionRankSkillReviewPending       = 63
+	AttentionRankInstructionsReview       = 64
 	AttentionRankClientNeverSeen          = 70
 )
 

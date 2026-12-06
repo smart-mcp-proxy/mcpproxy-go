@@ -36,6 +36,10 @@ func (s *Server) registerOAuthLoginAdminRoutes(r chi.Router) {
 	r.Post("/oauth/authorizations/{id}/preview", admin(s.handlePreviewOAuthAuthorization))
 	r.Post("/oauth/authorizations/{id}/approve", admin(s.handleApproveOAuthAuthorization)) // guarded: OAuthLoginService.Approve
 	r.Post("/oauth/authorizations/{id}/deny", admin(s.handleDenyOAuthAuthorization))
+	// exempt: resets remote-mode state only (Spec 145 FR-025a); refused while
+	// remote mode is on, and never reachable remotely (REST is not routed for
+	// a remote request).
+	r.Post("/oauth/remote/reset", admin(s.handleRemoteOAuthReset))
 }
 
 // writeOAuthLoginError answers 404 feature_disabled (and ok=false) while

@@ -273,6 +273,7 @@ var ServerFieldMaskDecisions = map[string]MaskDecision{
 	"expose_prompts":             MaskDecisionNotSecret,
 	"expose_resources":           MaskDecisionNotSecret,
 	"expose_skills":              MaskDecisionNotSecret,
+	"upstream_instructions":      MaskDecisionNotSecret, // Spec 146: enum review|off
 	"client_features":            MaskDecisionNotSecret,
 	"forward_headers":            MaskDecisionNotSecret, // Spec 112: header NAMES only, never values
 	"launcher_wait_timeout":      MaskDecisionNotSecret,
@@ -365,6 +366,7 @@ var ServerFieldMaskDecisions = map[string]MaskDecision{
 	"retry_stopped_code":   MaskDecisionNotSecret,
 	"retry_stopped_reason": MaskDecisionNotSecret, // scrubbed free-form text
 	"tool_count":           MaskDecisionNotSecret,
+	"instructions_status":  MaskDecisionNotSecret, // Spec 146: closed terminology enum
 	// isolation_defaults is READ-ONLY output, but round 7 finding 4 re-judged
 	// it: it is resolved from the operator-supplied GLOBAL docker_isolation
 	// block, so a credential in the global `extra_args` lands in it verbatim.

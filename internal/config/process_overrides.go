@@ -117,6 +117,17 @@ var (
 		Get:  func(c *Config) string { return loggingOf(c).LogDir },
 		Set:  func(c *Config, v string) { l := cowLogging(c); l.LogDir = v },
 	}
+	// Spec 145: remote mode switch and public origin (process-only env).
+	FieldRemoteOAuthEnabled = Field[bool]{
+		Name: "remote_oauth.enabled",
+		Get:  func(c *Config) bool { return remoteOAuthOf(c).Enabled },
+		Set:  func(c *Config, v bool) { r := cowRemoteOAuth(c); r.Enabled = v; dropEmptyRemoteOAuth(c) },
+	}
+	FieldRemoteOAuthPublicOrigin = Field[string]{
+		Name: "remote_oauth.public_origin",
+		Get:  func(c *Config) string { return remoteOAuthOf(c).PublicOrigin },
+		Set:  func(c *Config, v string) { r := cowRemoteOAuth(c); r.PublicOrigin = v; dropEmptyRemoteOAuth(c) },
+	}
 	FieldTLSEnabled = Field[bool]{
 		Name: "tls.enabled",
 		Get:  func(c *Config) bool { return tlsOf(c).Enabled },
@@ -199,6 +210,32 @@ func cowLogging(c *Config) *LogConfig {
 	l := loggingOf(c)
 	c.Logging = &l
 	return c.Logging
+}
+
+func remoteOAuthOf(c *Config) RemoteOAuthConfig {
+	if c.RemoteOAuth == nil {
+		return RemoteOAuthConfig{}
+	}
+	return *c.RemoteOAuth
+}
+
+func cowRemoteOAuth(c *Config) *RemoteOAuthConfig {
+	r := remoteOAuthOf(c)
+	if r.RedirectURIs != nil {
+		r.RedirectURIs = r.RedirectURIs[:len(r.RedirectURIs):len(r.RedirectURIs)]
+		r.RedirectURIs = append(r.RedirectURIs[:0:0], r.RedirectURIs...)
+	}
+	c.RemoteOAuth = &r
+	return c.RemoteOAuth
+}
+
+// dropEmptyRemoteOAuth removes a remote_oauth block left empty by restoring
+// an env override, so a file without the block is saved without it.
+func dropEmptyRemoteOAuth(c *Config) {
+	r := c.RemoteOAuth
+	if r != nil && !r.Enabled && r.PublicOrigin == "" && r.RedirectURIs == nil && r.ClientIPHeader == "" {
+		c.RemoteOAuth = nil
+	}
 }
 
 func tlsOf(c *Config) TLSConfig {
