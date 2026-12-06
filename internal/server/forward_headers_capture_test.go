@@ -160,7 +160,7 @@ func TestAllStreamableMountsUseSharedCaptureOptions(t *testing.T) {
 
 	src, err := os.ReadFile("server.go")
 	require.NoError(t, err)
-	for _, alias := range []string{`mux.Handle("/v1/tool_code", mcpHandler)`, `mux.Handle("/v1/tool-code", mcpHandler)`} {
+	for _, alias := range []string{`routes.Handle("/v1/tool_code", mcpHandler)`, `routes.Handle("/v1/tool-code", mcpHandler)`} {
 		assert.Contains(t, string(src), alias)
 	}
 }

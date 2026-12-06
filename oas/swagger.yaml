@@ -396,6 +396,8 @@ components:
             sources. Built-in defaults are unaffected. Documented but otherwise inert
             beyond the add-source rejection.
           type: boolean
+        remote_oauth:
+          $ref: '#/components/schemas/config.RemoteOAuthConfig'
         require_mcp_auth:
           description: 'Require authentication on /mcp endpoint (default: false)'
           type: boolean
@@ -1046,6 +1048,39 @@ components:
           uniqueItems: false
         url:
           type: string
+      type: object
+    config.RemoteOAuthConfig:
+      description: |-
+        RemoteOAuth is Spec 145 remote mode: browser login through a tunnel the
+        user runs, on the existing listener. Off by default; requires
+        MCPOAuthEnabled; personal edition only. Live, no restart needed.
+      properties:
+        client_ip_header:
+          description: |-
+            ClientIPHeader optionally names the header that carries the visitor
+            address (e.g. CF-Connecting-IP), used for per-address budgets and
+            display only (FR-031). Its presence also marks a request remote, and
+            every name it ever held keeps doing so (FR-025a).
+          type: string
+        enabled:
+          description: Enabled switches remote mode on. Default false.
+          type: boolean
+        public_origin:
+          description: |-
+            PublicOrigin is the public HTTPS origin of the tunnel
+            (https://host[:port], no path, query, fragment or userinfo; the host is
+            not a loopback name or address). It is the issuer and the prefix of
+            every remote resource; request headers are never used for them (FR-010).
+          type: string
+        redirect_uris:
+          description: |-
+            RedirectURIs is the exact allow-list for remote client registrations
+            (FR-026). Nil means the default list; an explicit empty list is an
+            error while remote mode is on.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
       type: object
     config.SecurityConfig:
       description: Security scanner settings (Spec 039)
@@ -5833,6 +5868,11 @@ components:
         profile:
           type: string
       type: object
+    httpapi.RemoteOAuthResetResponse:
+      properties:
+        reset:
+          type: boolean
+      type: object
     httpapi.RenameProfileRequest:
       properties:
         new_name:
@@ -9791,6 +9831,49 @@ paths:
       - ApiKeyAuth: []
       - ApiKeyQuery: []
       summary: Preview a sign-in decision
+      tags:
+      - clients
+  /api/v1/oauth/remote/reset:
+    post:
+      description: 'Forgets that remote mode was ever used: deletes the remote-mode
+        marker, so requests are no longer classified while remote mode is off and
+        tunnel traffic is served as before remote mode was first switched on. Refused
+        with 409 while remote_oauth.enabled is on. Administrator only; never served
+        to a remote request.'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Reset done
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Remote mode is on
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Reset remote mode (Spec 145)
       tags:
       - clients
   /api/v1/onboarding/mark:
