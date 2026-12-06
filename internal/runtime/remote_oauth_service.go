@@ -72,6 +72,15 @@ type RemoteOAuthService struct {
 	touchMu   sync.Mutex
 	lastTouch map[string]time.Time
 
+	// capHits records when a remote request was refused at the pending cap,
+	// for the doctor (FR-035 (6)); at most the last remoteCapHitsKept.
+	capMu   sync.Mutex
+	capHits []time.Time
+
+	// probe reads the ingress state the server keeps (marker, counters);
+	// set by the server at start (SetIngressProbe).
+	probe atomic.Pointer[func() RemoteIngressProbe]
+
 	// testHookBeforeCommit runs inside the exchange's commit callback.
 	testHookBeforeCommit func()
 }
@@ -677,6 +686,7 @@ func (s *RemoteOAuthService) BeginAuthorization(in RemoteAuthorizeInput) (*Remot
 	s.lifecycleMu.Unlock()
 	if err != nil {
 		if errors.Is(err, mcplogin.ErrTooManyPending) || errors.Is(err, mcplogin.ErrTooManyPendingForClient) {
+			s.noteCapHit()
 			return nil, fail("temporarily_unavailable", "too many sign-in requests are waiting")
 		}
 		s.logger.Error("remote login: cannot store the request", zap.Error(err))

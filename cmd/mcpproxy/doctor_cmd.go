@@ -474,6 +474,9 @@ func outputDiagnosticsWithProfileChecks(diag map[string]interface{}, info map[st
 			// work-session retention window.
 			displayActivityRetention(diag)
 
+			// Spec 145 FR-035: silent while remote sign-in was never used.
+			displayRemoteOAuth(diag)
+
 			// Host-environment hint (snap-docker, issue #457). Surfaced even
 			// when no per-server diagnostics fired because the upstreams may
 			// still be in retry — the hint preempts the next failure.
@@ -647,6 +650,7 @@ func outputDiagnosticsWithProfileChecks(diag map[string]interface{}, info map[st
 		// Spec 123 FR-030: stored OAuth token protection.
 		displayOAuthTokenStorage(diag)
 		displayActivityRetention(diag)
+		displayRemoteOAuth(diag)
 
 		// 5. Tools Pending Quarantine Approval
 		displayQuarantineStats(quarantineStats)
@@ -922,6 +926,76 @@ func activityRetentionLines(rep contracts.ActivityRetentionReport) []string {
 	}
 	if len(rep.Raise) > 0 {
 		lines = append(lines, "     To keep the whole window, raise: "+strings.Join(rep.Raise, ", ")+".")
+	}
+	return lines
+}
+
+// displayRemoteOAuth prints the remote sign-in section of doctor (Spec 145
+// FR-035). The daemon leaves the section out while remote mode is off and was
+// never used, and for scoped callers; then nothing is printed. Warnings that
+// need action are also in runtime_warnings, so this section repeats only the
+// informational ones beside the status.
+func displayRemoteOAuth(diag map[string]interface{}) {
+	rep, ok := remoteOAuthReport(diag)
+	if !ok {
+		return
+	}
+	for _, line := range remoteOAuthLines(rep) {
+		fmt.Println(line)
+	}
+	fmt.Println()
+}
+
+func remoteOAuthReport(diag map[string]interface{}) (contracts.RemoteOAuthReport, bool) {
+	var rep contracts.RemoteOAuthReport
+	raw, ok := diag["remote_oauth"]
+	if !ok || raw == nil {
+		return rep, false
+	}
+	b, err := json.Marshal(raw)
+	if err != nil || json.Unmarshal(b, &rep) != nil {
+		return rep, false
+	}
+	return rep, true
+}
+
+// remoteOAuthLines renders the remote sign-in section for a terminal.
+func remoteOAuthLines(rep contracts.RemoteOAuthReport) []string {
+	lines := []string{
+		"🌐 Remote Sign-in (tunnel)",
+		"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+	}
+	switch {
+	case rep.Enabled:
+		lines = append(lines, "  Remote mode: on, public address "+rep.PublicOrigin)
+	case rep.MarkerPresent:
+		lines = append(lines,
+			"  Remote mode: off. Tunnel requests get 404 until you run:",
+			"     mcpproxy oauth remote reset")
+	default:
+		lines = append(lines, "  Remote mode: off")
+	}
+	lines = append(lines, fmt.Sprintf("  Remote clients: %d · active sign-ins: %d · pending requests: %d",
+		rep.RemoteClients, rep.ActiveLogins, rep.PendingRequests))
+	if len(rep.AllowRemoteProfiles) > 0 {
+		lines = append(lines, "  Profiles open to remote clients: "+strings.Join(rep.AllowRemoteProfiles, ", "))
+	}
+	classified, refused := 0, 0
+	for _, n := range rep.ClassifiedLast24h {
+		classified += n
+	}
+	for _, n := range rep.RefusedLast24h {
+		refused += n
+	}
+	if classified > 0 || refused > 0 {
+		lines = append(lines, fmt.Sprintf("  Last 24 hours: %d remote requests, %d refused", classified, refused))
+	}
+	for _, w := range rep.Warnings {
+		if w.Informational {
+			lines = append(lines, "  ℹ️  "+w.Message)
+		} else {
+			lines = append(lines, "  ⚠️  "+w.Message)
+		}
 	}
 	return lines
 }

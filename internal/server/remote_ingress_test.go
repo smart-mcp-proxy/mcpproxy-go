@@ -765,3 +765,36 @@ func TestRemoteChoke_ResetPurgesBeforeMarker(t *testing.T) {
 	assert.Equal(t, 1, calls)
 	assert.False(t, rig.store.present())
 }
+
+// Spec 145 FR-035: the doctor's view of the ingress state.
+func TestRemoteIngressProbe(t *testing.T) {
+	rig := newRemoteTestRig(t, remoteOnConfig())
+	p := rig.s.remote.ingressProbe()
+	assert.True(t, p.OnSince.IsZero(), "not observed on yet")
+	assert.False(t, p.MarkerPresent)
+
+	rig.s.remote.observe(remoteOnConfig())
+	p = rig.s.remote.ingressProbe()
+	assert.False(t, p.OnSince.IsZero())
+	assert.True(t, p.MarkerPresent, "the enable wrote the marker")
+	assert.False(t, p.EverClassified)
+
+	r := localReq(http.MethodGet, "/api/v1/status")
+	r.Host = "mcp.example.com"
+	rig.serve(r)
+	p = rig.s.remote.ingressProbe()
+	assert.True(t, p.EverClassified)
+	total := 0
+	for _, n := range p.Classified {
+		total += n
+	}
+	assert.Equal(t, 1, total)
+	assert.NotEmpty(t, p.Refused, "the refused /api request is counted")
+
+	off := remoteOnConfig()
+	off.RemoteOAuth.Enabled = false
+	rig.s.remote.observe(off)
+	p = rig.s.remote.ingressProbe()
+	assert.True(t, p.OnSince.IsZero())
+	assert.True(t, p.MarkerPresent, "off after use keeps the marker")
+}

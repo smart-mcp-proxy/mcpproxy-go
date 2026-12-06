@@ -519,6 +519,7 @@ var AdminDoors = []AdminDoor{
 	{Door: "REST GET /api/v1/oauth/remote/clients", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "REST GET /api/v1/oauth/remote/clients/{client}", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "REST GET /api/v1/oauth/remote/requests", Status: DoorExempt, Reason: "read-only: no committed effect"},
+	{Door: "REST GET /api/v1/oauth/remote/status", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "REST GET /api/v1/oauth/remote/requests/{id}", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "CLI mcpproxy oauth requests", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "CLI mcpproxy oauth requests list", Status: DoorExempt, Reason: "read-only: no committed effect"},

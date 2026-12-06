@@ -372,6 +372,7 @@ cannot be dropped under load.
 | `stdio` | Native `stdio` transport (administrator context, no listener) | — | same as `api_key` |
 | `anonymous` | `require_mcp_auth: false`, no credential presented | — (except `email_hash` on the three `auth_event` reasons above) | `user_id`, `user_email`, `role`, `provider`, `token_name`, `token_prefix` |
 | `agent_token` | `mcp_agt_…` | `token_name`, `token_prefix`; when owned, all of `user_id`/`user_email`/`role`/`provider` together | `email_hash`; an ownerless token also carries none of `user_id`/`user_email`/`role`/`provider` |
+| `oauth` | A remote browser-login token (`mcp_rat_…`) used through your own tunnel ([remote sign-in](remote-oauth.md)) | `grant_id`, `token_prefix`, `token_name`; `profile_pin` when bound | `user_id`, `user_email`, `email_hash`, `role`, `provider`. `grant_id` appears on no other kind |
 | `session_user` | Tenant browser/API session | `user_id`, `role: user` — **`auth_event` only**, unreachable for dispatch (FR-002/FR-003) | `email_hash`, `token_name`, `token_prefix` |
 | `session_admin` | Administrator browser/API session | `user_id`, `role: admin` | `email_hash`, `token_name`, `token_prefix` |
 | `internal` | Proxy-originated (on `admin_action`: the proxy decided, with a `trigger`) | — | same as `api_key` |
@@ -458,6 +459,7 @@ the line stays valid JSON.
 |---|---|
 | 1 | Initial schema (Spec 107 PR-D) |
 | 1 (additive, Spec 133) | New event kind `admin_action` with its own block (`action`, `target`, `changes`, `changes_truncated`, `changes_count`, `request_id_masked`, `trigger`, `policy`, `client.surface`, `caller.token_name_withheld`, `caller.ref`); `event` gains `admin_action`, `caller.kind` gains `none` and `cli_offline`; the agent-token `token_name` and owned-token all-or-none rules are scoped to `authz`/`tool_call`/`auth_event`; credential mask gains `mcp_agt_`/`mcp_cli_`/`mcp_oat_`/`mcp_ort_` and `github_pat_` |
+| 1 (additive, Spec 145) | `caller.kind` gains `oauth` (a remote browser-login token) with `caller.grant_id`; credential mask gains `mcp_rac_`/`mcp_rat_`/`mcp_rrt_` |
 
 ## Log-shipper example
 

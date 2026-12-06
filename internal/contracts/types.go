@@ -942,7 +942,56 @@ type Diagnostics struct {
 	// ActivityRetention (Spec 124 FR-035) reports whether the activity caps
 	// hold the whole work-session retention window. Administrators only.
 	ActivityRetention *ActivityRetentionReport `json:"activity_retention,omitempty"`
-	Timestamp         time.Time                `json:"timestamp"`
+	// RemoteOAuth (Spec 145 FR-035) is the remote sign-in section: present
+	// only while remote mode is on or its marker exists. Administrators only.
+	RemoteOAuth *RemoteOAuthReport `json:"remote_oauth,omitempty"`
+	Timestamp   time.Time          `json:"timestamp"`
+}
+
+// Remote sign-in warning codes (Spec 145 FR-035).
+const (
+	RemoteOAuthWarnListenNotLoopback = "listen_not_loopback"       // (1) LAN clients are now remote
+	RemoteOAuthWarnTrustedHosts      = "trusted_hosts_set"         // (1) local reverse proxies are now remote
+	RemoteOAuthWarnTrustedProxies    = "trusted_proxies_set"       // (1)
+	RemoteOAuthWarnNoRemoteTraffic   = "no_remote_traffic"         // (2) tunnel may strip every header
+	RemoteOAuthWarnMCPAuthOff        = "require_mcp_auth_off"      // (3)
+	RemoteOAuthWarnProfileWrites     = "profile_allows_writes"     // (4)
+	RemoteOAuthWarnProfileModeOff    = "profile_remote_mode_off"   // (4a) informational
+	RemoteOAuthWarnStaleGrants       = "grants_origin_mismatch"    // (5)
+	RemoteOAuthWarnPendingCap        = "pending_cap_hit"           // (6)
+	RemoteOAuthWarnMarkerModeOff     = "remote_off_marker_present" // (7)
+)
+
+// RemoteOAuthReport is the remote sign-in section of doctor and the data of
+// GET /api/v1/oauth/remote/status. It never carries tokens, codes or
+// requester addresses.
+type RemoteOAuthReport struct {
+	// Enabled: remote mode is on and usable (mcp_oauth_enabled on, a valid
+	// public origin).
+	Enabled      bool   `json:"enabled"`
+	PublicOrigin string `json:"public_origin,omitempty"`
+	// MarkerPresent: remote mode was used and not reset (FR-025a). While it
+	// is present and Enabled is false, every tunnel request gets 404.
+	MarkerPresent bool `json:"marker_present"`
+	// ClassifiedLast24h counts requests classified remote in the last 24
+	// hours by the signal that classified them; RefusedLast24h counts
+	// refused remote requests by "<reason>/<signal>".
+	ClassifiedLast24h map[string]int `json:"classified_last_24h"`
+	RefusedLast24h    map[string]int `json:"refused_last_24h"`
+	PendingRequests   int            `json:"pending_requests"`
+	RemoteClients     int            `json:"remote_clients"`
+	ActiveLogins      int            `json:"active_logins"`
+	// AllowRemoteProfiles names the profiles with allow_remote on.
+	AllowRemoteProfiles []string             `json:"allow_remote_profiles"`
+	Warnings            []RemoteOAuthWarning `json:"warnings"`
+}
+
+// RemoteOAuthWarning is one doctor warning of the remote sign-in section.
+type RemoteOAuthWarning struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	// Informational warnings need no action.
+	Informational bool `json:"informational,omitempty"`
 }
 
 // ActivityRetentionReport is the activity retention section of doctor and of

@@ -64,6 +64,7 @@ func TestRemoteOAuthREST_AdministratorOnly(t *testing.T) {
 	h := newRemoteAdminHarness(t)
 	secret := h.mint("cursor", "ro")
 	for _, rt := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/v1/oauth/remote/status", ""},
 		{http.MethodGet, "/api/v1/oauth/remote/clients", ""},
 		{http.MethodPost, "/api/v1/oauth/remote/clients", `{"client_id":"chatgpt","profile":"remote-ro"}`},
 		{http.MethodGet, "/api/v1/oauth/remote/clients/chatgpt", ""},
@@ -151,4 +152,15 @@ func TestRemoteOAuthREST_ResetPurgesRemoteState(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, 1, purged)
 	assert.EqualValues(t, 3, dataOf(t, w)["logins_revoked"])
+}
+
+func TestRemoteOAuthREST_Status(t *testing.T) {
+	h := newRemoteAdminHarness(t)
+	w := h.call(http.MethodGet, "/api/v1/oauth/remote/status", "", bindingAdminKey)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	d := dataOf(t, w)
+	assert.Equal(t, true, d["enabled"])
+	assert.Contains(t, d, "warnings")
+	assert.Contains(t, d, "classified_last_24h")
+	assert.Equal(t, []interface{}{"remote-ro"}, d["allow_remote_profiles"])
 }

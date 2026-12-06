@@ -1805,14 +1805,23 @@ actor CoreProcessManager {
             // Spec 132: an MCP client asked to sign in. The tray lists it and
             // notifies once; approval happens on the Web UI page.
             guard let pending = SignInWire.decodePending(event.data) else { break }
-            let label = SignInPresentation.sanitizedLabel(pending.clientLabel)
-            let isNew = await MainActor.run {
-                // An event of an earlier stream belongs to a core we left.
-                appState.isCurrentConnection(generation)
-                    && appState.addSignInRequest(id: pending.requestID, rawLabel: pending.clientLabel)
-            }
-            if isNew {
-                await notificationService.sendSignInRequest(requestId: pending.requestID, clientLabel: label)
+            switch SignInPresentation.action(for: pending) {
+            case .notifyRemote(let text):
+                // Spec 145: a remote request is not in /oauth/authorizations and
+                // is approved by typing the code shown in the requesting browser.
+                let current = await MainActor.run { appState.isCurrentConnection(generation) }
+                if current {
+                    await notificationService.sendRemoteSignInRequest(requestId: pending.requestID, text: text)
+                }
+            case .listAndNotify(let label):
+                let isNew = await MainActor.run {
+                    // An event of an earlier stream belongs to a core we left.
+                    appState.isCurrentConnection(generation)
+                        && appState.addSignInRequest(id: pending.requestID, rawLabel: pending.clientLabel)
+                }
+                if isNew {
+                    await notificationService.sendSignInRequest(requestId: pending.requestID, clientLabel: label)
+                }
             }
 
         case "oauth.authorization_decided":
