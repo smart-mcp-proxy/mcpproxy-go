@@ -106,7 +106,8 @@ func TestUsageAggregate_Apply_CountsBlockedPolicyDecisions(t *testing.T) {
 
 // A companion decision stands next to the tool_call row of the same attempt
 // (Spec 124 D2): the attempt is that failed call, counted once, not also a
-// blocked call (usageAdmissionVersion 7).
+// blocked call. Counted from new records on; persisted hours are kept
+// (usageAdmissionVersion is deliberately not bumped for this).
 func TestUsageAggregate_Apply_CompanionDecisionIsNotASecondCall(t *testing.T) {
 	agg := newUsageAggregate()
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
