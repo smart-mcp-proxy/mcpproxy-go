@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Spec 145 PR-1: end-to-end check of the remote choke point against a real
+# Spec 145 PR-1/PR-2: end-to-end check of the remote choke point and remote
+# browser sign-in against a real
 # ./mcpproxy binary behind a local reverse proxy that behaves like a tunnel.
 # A scratch data dir, a scratch HOME and high ports are used; nothing under
 # ~/.mcpproxy is touched and nothing leaves the machine (no real tunnel).
@@ -14,9 +15,14 @@
 #                             answer 200, with the configured origin as issuer; every other
 #                             door (/mcp, /mcp/all, /mcp/s/x, REST, Web UI, /events, OAuth
 #                             login doors) is 404 even with a valid API key; direct unchanged
+#   2b. remote sign-in     -> register, authorize, waiting page (code only with the cookie),
+#                             CLI approval by code, token exchange, MCP through the tunnel
+#                             with the FR-022 tool surface; token class separation both
+#                             ways; allow_remote off -> 403, on again -> 200; refresh
+#                             rotation, and a replayed refresh token revokes the login
 #   3. remote mode off     -> still 404 through A and B (the marker stays), direct unchanged
 #   4. restart             -> the marker survives a restart
-#   5. reset while on      -> refused; reset while off -> accepted
+#   5. reset while on      -> refused; reset while off -> accepted, removes remote clients
 #   6. after reset         -> every status equals the baseline again
 #
 # Usage: ./scripts/test-remote-ingress-e2e.sh   (needs go, curl, jq)
@@ -54,7 +60,7 @@ ok()   { echo "  PASS: $*"; PASS=$((PASS + 1)); }
 bad()  { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
 step() { echo; echo "== $*"; }
 eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$2', got '$3')"; fi; }
-for t in curl jq go; do command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 2; }; done
+for t in curl jq go openssl; do command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 2; }; done
 
 mkdir -p "$DATA" "$HOME_DIR" "$WORK/proxy"
 DATA_REAL="$(cd "$DATA" && pwd -P)"
@@ -120,6 +126,7 @@ write_config() {
   "enable_web_ui": true,
   "mcp_oauth_enabled": true,
   "remote_oauth": { "enabled": $1, "public_origin": "$ORIGIN" },
+  "profiles": [ { "name": "remote-ro", "max_tier": "read", "allow_remote": true } ],
   "mcpServers": [
     { "name": "dummy", "command": "true", "protocol": "stdio", "enabled": false }
   ]
@@ -201,9 +208,14 @@ snapshot() {
 }
 
 # remote_locked LABEL: through A and B every probe is 404
+# While remote mode is on, /mcp/oauth/<id> is the remote MCP address: it
+# answers 401 (sign in) instead of 404. Every other probe stays 404.
+REMOTE_MCP_PROBES='^(mcp-oauth|oauth-register|oauth-authorize) '
 remote_locked() {
-	local leak
-	leak=$(awk '$2!="direct" && $3!="404"' <(grep -v -E '^(as-meta|pr-meta) ' "$WORK/$1"))
+	local leak want=404
+	[ "$1" = "on" ] && want=401
+	leak=$(awk '$2!="direct" && $3!="404"' <(grep -v -E '^(as-meta|pr-meta) ' "$WORK/$1" | grep -v -E "$REMOTE_MCP_PROBES"))
+	leak+=$(awk -v w="$want" '$2!="direct" && $3!=w' <(grep -E "$REMOTE_MCP_PROBES" "$WORK/$1"))
 	if [ -z "$leak" ]; then ok "$1: every non-metadata door is 404 through both proxies"; else bad "$1: remote reached a door: $(echo "$leak" | tr '\n' ';')"; fi
 }
 direct_same() {
@@ -242,6 +254,99 @@ done
 eq "on: a remote credential on a local request is refused" "401" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H 'Authorization: Bearer mcp_rat_x' "http://127.0.0.1:$PORT/api/v1/status")"
 eq "on: a forged Host on a direct request is remote" "404" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H "X-API-Key: $API_KEY" -H 'Host: mcp.example.com' "http://127.0.0.1:$PORT/api/v1/status")"
 
+step "2b. remote sign-in through the tunnel"
+A="http://127.0.0.1:$PA"
+cli() { env HOME="$HOME_DIR" "$BIN" "$@" --config "$WORK/config.json" 2>&1; }
+REDIRECT="https://chatgpt.com/connector_platform_oauth_redirect"
+RESOURCE="$ORIGIN/mcp/oauth/chatgpt"
+out=$(cli oauth remote clients add chatgpt --profile remote-ro --name ChatGPT -o json)
+eq "client add binds the allow_remote profile" "remote-ro" "$(echo "$out" | jq -r '.profile' 2>/dev/null)"
+reg=$(curl -s --max-time 3 -X POST -H 'Content-Type: application/json' \
+	--data "{\"redirect_uris\":[\"$REDIRECT\"],\"client_name\":\"ChatGPT\",\"token_endpoint_auth_method\":\"none\"}" "$A/oauth/register")
+REG=$(echo "$reg" | jq -r '.client_id // empty')
+[ -n "$REG" ] && ok "registration through the tunnel" || bad "registration: $reg"
+eq "a registration naming an unlisted redirect is refused" "400" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -X POST -H 'Content-Type: application/json' \
+	--data '{"redirect_uris":["https://evil.example/cb"],"token_endpoint_auth_method":"none"}' "$A/oauth/register")"
+VERIFIER="e2e-verifier-0123456789-0123456789-0123456789-abcdef"
+CHALLENGE=$(printf %s "$VERIFIER" | openssl dgst -binary -sha256 | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+enc() { jq -rn --arg v "$1" '$v|@uri'; }
+AUTHZ="/oauth/authorize?response_type=code&client_id=$(enc "$REG")&redirect_uri=$(enc "$REDIRECT")&state=st-e2e&code_challenge=$CHALLENGE&code_challenge_method=S256&resource=$(enc "$RESOURCE")"
+hdr=$(curl -s -D - -o /dev/null --max-time 3 "$A$AUTHZ")
+loc=$(echo "$hdr" | tr -d '\r' | awk -F': ' 'tolower($1)=="location" {print $2}')
+COOKIE=$(echo "$hdr" | tr -d '\r' | awk -F': ' 'tolower($1)=="set-cookie" {print $2}' | cut -d';' -f1)
+case "$loc" in "$ORIGIN/oauth/wait?request="*) ok "authorize redirects to the waiting page on the public origin" ;; *) bad "authorize location: '$loc'" ;; esac
+case "$COOKIE" in __Host-mcpproxy-wait-*) ok "authorize sets the __Host- waiting cookie" ;; *) bad "cookie: '$COOKIE'" ;; esac
+echo "$hdr" | tr -d '\r' | grep -i '^set-cookie:' | grep -qi 'secure' && grep -qi httponly <<<"$hdr" && ok "waiting cookie is Secure and HttpOnly" || bad "waiting cookie flags"
+WAIT="${loc#"$ORIGIN"}"
+page=$(curl -s --max-time 3 -H "Cookie: $COOKIE" "$A$WAIT")
+UCODE=$(echo "$page" | sed -n 's/.*letter-spacing:.15em">\([^<]*\)<.*/\1/p' | head -1)
+[ -n "$UCODE" ] && ok "waiting page shows the code to the browser that started it" || bad "no code on the waiting page"
+nocookie=$(curl -s --max-time 3 "$A$WAIT")
+if [ -n "$UCODE" ] && ! grep -qF "$UCODE" <<<"$nocookie"; then ok "another browser does not see the code"; else bad "code visible without the cookie"; fi
+list=$(cli oauth requests list -o json)
+eq "the request is listed locally" "chatgpt" "$(echo "$list" | jq -r '.requests[0].client_id' 2>/dev/null)"
+if [ -n "$UCODE" ] && ! grep -qF "$UCODE" <<<"$list"; then ok "the local list never shows the code"; else bad "code in the local list"; fi
+eq "requests are not reachable through the tunnel" "404" "$(code "$A" GET /api/v1/oauth/remote/requests "")"
+cli oauth requests approve --code WRNG-CODE >/dev/null; eq "a wrong code is refused" "1" "$?"
+out=$(cli oauth requests approve --code "$UCODE")
+case "$out" in *"Approved: chatgpt"*) ok "approve by code" ;; *) bad "approve: $out" ;; esac
+hdr=$(curl -s -D - -o /dev/null --max-time 3 -H "Cookie: $COOKIE" "$A$WAIT")
+back=$(echo "$hdr" | tr -d '\r' | awk -F': ' 'tolower($1)=="location" {print $2}')
+case "$back" in "$REDIRECT?"*) ok "waiting page returns the browser to the client" ;; *) bad "return location: '$back'" ;; esac
+ACODE=$(jq -rn --arg u "$back" '$u|capture("[?&]code=(?<c>[^&]+)").c' 2>/dev/null)
+case "$back" in *"state=st-e2e"*"iss="*|*"iss="*"state=st-e2e"*) ok "redirect carries state and iss" ;; *) bad "redirect params: $back" ;; esac
+tok() { curl -s --max-time 3 -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data "$1" "$A/oauth/token"; }
+t=$(tok "grant_type=authorization_code&code=$ACODE&redirect_uri=$(enc "$REDIRECT")&client_id=$(enc "$REG")&code_verifier=$VERIFIER&resource=$(enc "$RESOURCE")")
+AT=$(echo "$t" | jq -r '.access_token // empty'); RT=$(echo "$t" | jq -r '.refresh_token // empty')
+case "$AT" in mcp_rat_*) ok "code exchange issues a remote access token" ;; *) bad "token: $t" ;; esac
+case "$RT" in mcp_rrt_*) ok "and a remote refresh token" ;; *) bad "refresh token: '$RT'" ;; esac
+t2=$(tok "grant_type=authorization_code&code=$ACODE&redirect_uri=$(enc "$REDIRECT")&client_id=$(enc "$REG")&code_verifier=$VERIFIER&resource=$(enc "$RESOURCE")")
+eq "a code is single-use" "invalid_grant" "$(echo "$t2" | jq -r '.error')"
+
+# mcp VIA PATH BEARER BODY [SESSION] -> status; body in $WORK/mcp.out, session id in $WORK/mcp.sid
+mcp() {
+	local args=(-s -D "$WORK/mcp.hdr" -o "$WORK/mcp.out" -w '%{http_code}' --max-time 5 -X POST
+		-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data-binary "$4")
+	[ -n "$3" ] && args+=(-H "Authorization: Bearer $3")
+	[ -n "${5:-}" ] && args+=(-H "Mcp-Session-Id: $5")
+	curl "${args[@]}" "$1$2" 2>/dev/null
+	tr -d '\r' <"$WORK/mcp.hdr" | awk -F': ' 'tolower($1)=="mcp-session-id" {print $2}' >"$WORK/mcp.sid"
+}
+eq "remote MCP: initialize with the remote token" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" "$INIT")"
+SID=$(cat "$WORK/mcp.sid")
+mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$SID" >/dev/null
+eq "remote MCP: tools/list" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' "$SID")"
+tools=$(sed -n 's/^data: //p' "$WORK/mcp.out" | jq -r '.result.tools[].name' 2>/dev/null; jq -r '.result.tools[].name' "$WORK/mcp.out" 2>/dev/null)
+grep -qx retrieve_tools <<<"$tools" && ok "remote tool surface lists retrieve_tools" || bad "remote tools: $(echo "$tools" | tr '\n' ' ')"
+leaked=$(grep -x -E 'upstream_servers|quarantine_security|code_execution|profiles|set_profile|search_servers' <<<"$tools")
+[ -z "$leaked" ] && ok "remote tool surface hides admin and code tools" || bad "remote surface lists: $(echo "$leaked" | tr '\n' ' ')"
+mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"upstream_servers","arguments":{"operation":"list"}}}' "$SID" >/dev/null
+grep -q '"error"\|"isError":true' "$WORK/mcp.out" && ! grep -q '"servers"' "$WORK/mcp.out" && ok "calling a hidden tool fails" || bad "hidden tool call: $(head -c 300 "$WORK/mcp.out")"
+eq "remote MCP: prompts/list is refused" "403" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":4,"method":"prompts/list"}' "$SID")"
+eq "remote MCP: another client's address" "401" "$(mcp "$A" /mcp/oauth/claude-code "$AT" "$INIT")"
+eq "remote MCP: the API key as bearer" "401" "$(mcp "$A" /mcp/oauth/chatgpt "$API_KEY" "$INIT")"
+eq "remote MCP: no bearer" "401" "$(mcp "$A" /mcp/oauth/chatgpt "" "$INIT")"
+eq "remote token on the local /mcp" "401" "$(mcp "http://127.0.0.1:$PORT" /mcp "$AT" "$INIT")"
+eq "remote token on the local /mcp/oauth/chatgpt" "401" "$(mcp "http://127.0.0.1:$PORT" /mcp/oauth/chatgpt "$AT" "$INIT")"
+eq "remote token on /mcp through the tunnel" "404" "$(mcp "$A" /mcp "$AT" "$INIT")"
+
+cli profile update remote-ro --allow-remote off >/dev/null; eq "allow_remote switched off" "0" "$?"
+st=""
+for _ in $(seq 1 25); do st=$(mcp "$A" /mcp/oauth/chatgpt "$AT" "$INIT"); [ "$st" = "403" ] && break; sleep 0.2; done
+eq "allow_remote off: the remote login is refused" "403" "$st"
+eq "allow_remote off: refresh is refused" "invalid_grant" "$(tok "grant_type=refresh_token&refresh_token=$RT&client_id=$(enc "$REG")&resource=$(enc "$RESOURCE")" | jq -r '.error')"
+cli profile update remote-ro --allow-remote on >/dev/null; eq "allow_remote switched on" "0" "$?"
+for _ in $(seq 1 25); do st=$(mcp "$A" /mcp/oauth/chatgpt "$AT" "$INIT"); [ "$st" = "200" ] && break; sleep 0.2; done
+eq "allow_remote on again: the same token works" "200" "$st"
+t=$(tok "grant_type=refresh_token&refresh_token=$RT&client_id=$(enc "$REG")&resource=$(enc "$RESOURCE")")
+case "$(echo "$t" | jq -r '.access_token // empty')" in mcp_rat_*) ok "refresh rotates the remote tokens" ;; *) bad "refresh: $t" ;; esac
+AT2=$(echo "$t" | jq -r '.access_token // empty')
+eq "the new access token works" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT2" "$INIT")"
+eq "a rotated refresh token is not reusable" "invalid_grant" "$(tok "grant_type=refresh_token&refresh_token=$RT&client_id=$(enc "$REG")&resource=$(enc "$RESOURCE")" | jq -r '.error')"
+eq "replaying it revoked the login" "401" "$(mcp "$A" /mcp/oauth/chatgpt "$AT2" "$INIT")"
+write_config true   # restore the file the CLI rewrote
+sleep 0.5
+
 step "3. remote mode off after use"
 write_config false
 off=0
@@ -275,6 +380,10 @@ for _ in $(seq 1 50); do [ "$(code "http://127.0.0.1:$PA" GET "$META_AS" "")" = 
 eq "remote reset is not reachable through the tunnel" "404" "$(code "http://127.0.0.1:$PA" POST /api/v1/oauth/remote/reset "")"
 out=$(env HOME="$HOME_DIR" "$BIN" oauth remote reset --config "$WORK/config.json" -o json 2>&1)
 eq "reset while off is accepted" "true" "$(echo "$out" | jq -r '.reset' 2>/dev/null)"
+n=$(echo "$out" | jq -r '.logins_revoked' 2>/dev/null)
+# The only login was already revoked by the refresh replay above.
+eq "reset reports the logins it revoked" "0" "$n"
+eq "reset removed the remote clients" "0" "$(cli oauth remote clients list -o json | jq -r '.clients | length' 2>/dev/null)"
 
 step "6. after reset: back to the baseline"
 snapshot after
