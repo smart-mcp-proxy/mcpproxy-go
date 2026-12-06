@@ -355,6 +355,9 @@ func (s *ActivityService) Start(ctx context.Context, rt *Runtime) {
 		select {
 		case <-ctx.Done():
 			s.logger.Info("Activity service shutting down")
+			// Events already queued before the shutdown (an approval's
+			// activity row, Spec 146) are still recorded.
+			s.drainQueued(eventCh)
 			// Flush-on-shutdown: persist the final usage snapshot (Spec 069 A2).
 			s.persistUsage()
 			close(s.done)
@@ -367,6 +370,22 @@ func (s *ActivityService) Start(ctx context.Context, rt *Runtime) {
 				return
 			}
 			s.handleEvent(evt)
+		}
+	}
+}
+
+// drainQueued handles the events already buffered in eventCh, without
+// waiting for more.
+func (s *ActivityService) drainQueued(eventCh <-chan Event) {
+	for {
+		select {
+		case evt, ok := <-eventCh:
+			if !ok {
+				return
+			}
+			s.handleEvent(evt)
+		default:
+			return
 		}
 	}
 }
@@ -603,6 +622,8 @@ func (s *ActivityService) handleEvent(evt Event) {
 		s.handleToolQuarantineChange(evt)
 	case EventTypeActivitySkillQuarantineChange:
 		s.handleSkillQuarantineChange(evt)
+	case EventTypeActivityInstructionsChange:
+		s.handleInstructionsChange(evt)
 	case EventTypeActivityToolTitleChange:
 		s.handleToolTitleChange(evt)
 	case EventTypeActivitySkillAccess:
@@ -1648,6 +1669,32 @@ func (s *ActivityService) handleSkillQuarantineChange(evt Event) {
 			zap.String("server_name", serverName),
 			zap.String("skill", getStringPayload(evt.Payload, "skill")),
 			zap.String("action", action))
+	}
+}
+
+// handleInstructionsChange persists an upstream instructions change (Spec 146).
+func (s *ActivityService) handleInstructionsChange(evt Event) {
+	serverName := getStringPayload(evt.Payload, "server_name")
+	action := getStringPayload(evt.Payload, "action")
+	metadata := map[string]interface{}{
+		"action":        action,
+		"previous_hash": getStringPayload(evt.Payload, "previous_hash"),
+		"current_hash":  getStringPayload(evt.Payload, "current_hash"),
+		"reason":        getStringPayload(evt.Payload, "reason"),
+		"approved_by":   getStringPayload(evt.Payload, "approved_by"),
+	}
+	copyActorMetadata(evt.Payload, metadata)
+	record := &storage.ActivityRecord{
+		Type:       storage.ActivityTypeInstructionsChange,
+		ServerName: serverName,
+		Status:     action,
+		Metadata:   metadata,
+		Timestamp:  evt.Timestamp,
+		RequestID:  getStringPayload(evt.Payload, "request_id"),
+	}
+	if err := s.storage.SaveActivity(record); err != nil {
+		s.logger.Error("Failed to save instructions activity", zap.Error(err),
+			zap.String("server_name", serverName), zap.String("action", action))
 	}
 }
 

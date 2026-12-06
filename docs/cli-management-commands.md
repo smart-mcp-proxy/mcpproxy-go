@@ -604,6 +604,21 @@ mcpproxy connect cursor --profile work --switchable
 mcpproxy connect --all --profile all           # Every supported client, all servers
 ```
 
+### `mcpproxy upstream instructions <server>`
+
+Review the instructions an upstream server sends in its `initialize` handshake (Spec 146). Daemon-only and administrator-only. Agents on `/mcp/s/<server>` receive only the approved copy. See [Server instructions are reviewed](features/security-quarantine.md#server-instructions).
+
+```bash
+mcpproxy upstream instructions <server>                  # status, approved copy, current text, scan
+mcpproxy upstream instructions <server> --diff           # approved copy vs current text
+mcpproxy upstream instructions approve <server> [--expect-hash in1-...] [--yes]
+mcpproxy upstream instructions block <server>
+mcpproxy upstream instructions unblock <server>
+mcpproxy review approve <server> --approve-instructions  # with the server (quarantined) or after its tools (trusted)
+```
+
+Statuses: `none`, `checking`, `pending`, `approved`, `changed`, `unusable`, `absent`, `blocked`, `off`. `approve` prints the current text and its hash and sends the approval bound to that hash and the server incarnation; a text that changed in between is refused, nothing is approved and the command exits with status 1. Without `--yes` it asks on a terminal and refuses without one. On a quarantined server `review approve --approve-instructions` sends `expected_instructions_hash` with the server approval, so both are approved together or neither is. All subcommands accept `-o json|yaml`.
+
 ### `mcpproxy skills`
 
 Inspect and approve the agent skills that upstream servers serve through the MCP skills extension (Spec 125). Daemon-only and administrator-only. On unless `enable_skills: false` is set; only approved skills are offered to agents. See [Skills over MCP](features/skills.md).

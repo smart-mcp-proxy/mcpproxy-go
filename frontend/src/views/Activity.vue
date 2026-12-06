@@ -702,6 +702,7 @@
                       :title="credentialLifecycleSummary(row.activity.metadata)"
                       data-test="activity-credential-lifecycle"
                     >{{ credentialLifecycleSummary(row.activity.metadata) }}</span>
+                    <span v-else-if="row.activity.type === 'instructions_change' && instructionsActivitySummary(row.activity.metadata)" class="text-sm truncate" :title="instructionsActivitySummary(row.activity.metadata)" data-test="activity-instructions-summary">{{ instructionsActivitySummary(row.activity.metadata) }}</span>
                     <span v-else-if="row.activity.metadata?.action" class="text-sm truncate">{{ row.activity.metadata.action }}</span>
                     <span v-else-if="!isCallType(row.activity)" class="text-sm truncate" data-test="activity-tool-type">{{ formatType(row.activity.type) }}</span>
                     <code v-else-if="isCodeExecutionActivity(row.activity)" class="text-sm bg-base-200 px-2 py-1 rounded truncate">code_execution</code>
@@ -836,6 +837,9 @@
                       data-test="activity-credential-lifecycle"
                     >
                       {{ credentialLifecycleSummary(row.activity.metadata) }}
+                    </span>
+                    <span v-else-if="row.activity.type === 'instructions_change' && instructionsActivitySummary(row.activity.metadata)" class="text-sm" data-test="activity-instructions-summary">
+                      {{ instructionsActivitySummary(row.activity.metadata) }}
                     </span>
                     <span v-else-if="row.activity.metadata?.action" class="text-sm">
                       {{ row.activity.metadata.action }}
@@ -1147,6 +1151,12 @@
                 <router-link :to="serverDetailPath(selectedActivity.server_name)" class="link link-primary text-sm">
                   {{ selectedActivity.server_name }}
                 </router-link>
+                <router-link
+                  v-if="selectedActivity.type === 'instructions_change'"
+                  :to="serverDetailPath(selectedActivity.server_name, 'instructions')"
+                  class="link text-sm"
+                  data-test="activity-open-instructions"
+                >Open instructions</router-link>
               </div>
               <div v-if="selectedActivity.tool_name" class="flex gap-2">
                 <span class="text-sm text-base-content/60 w-24 shrink-0">Tool:</span>
@@ -1608,6 +1618,7 @@ import UiIcon from '@/components/UiIcon.vue'
 import type { UiIconName } from '@/utils/uiIcons'
 import { activityColumnClasses } from '@/utils/activityColumns'
 import { serverDetailPath } from '@/utils/serverRoute'
+import { instructionsActivitySummary } from '@/utils/instructions'
 import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useSystemStore } from '@/stores/system'
@@ -1732,6 +1743,11 @@ function detailsSummary(a: ActivityRecord): string {
   if (a.type === 'profile_change') {
     const life = credentialLifecycleSummary(a.metadata)
     if (life) return life
+  }
+  // Spec 146: an instructions review decision (the row never carries the text).
+  if (a.type === 'instructions_change') {
+    const summary = instructionsActivitySummary(a.metadata)
+    if (summary) return summary
   }
   return a.metadata?.action ? String(a.metadata.action) : ''
 }

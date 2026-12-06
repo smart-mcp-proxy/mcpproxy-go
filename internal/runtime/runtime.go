@@ -287,6 +287,9 @@ type Runtime struct {
 	// skills is the Spec 125 skills catalog state (skills_catalog.go).
 	skills skillsCatalogState
 
+	// instructions is the Spec 146 capture state (upstream instructions).
+	instructions instructionsState
+
 	// Tool discovery deduplication: tracks servers with in-progress reactive discovery
 	// Key: serverName, Value: struct{} (presence indicates discovery in progress)
 	discoveryInProgress sync.Map
@@ -801,6 +804,8 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	// handshake that announces skills is recorded before it is published,
 	// whatever the skills switch.
 	upstreamManager.SetSkillsAnnouncedHook(rt.markSkillsAnnounced)
+	// Spec 146 FR-001: every successful handshake's instructions are captured.
+	upstreamManager.SetInstructionsHook(rt.onUpstreamInstructions)
 
 	// Spec 115: one issuance and revocation path for client credentials and
 	// agent tokens (MCP, REST, CLI). Same mutex as the clients service.
@@ -863,6 +868,9 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	// coalescer's own 50ms window so a burst settles into one recompute.
 	rt.attention = newAttentionSubscriber(rt, 200*time.Millisecond)
 	rt.attention.start(appCtx)
+
+	// Spec 146 D5: served-copy re-checks on bundle and inventory changes.
+	rt.startInstructionsWatchers(appCtx)
 
 	// Spec 093 FR-012/FR-013: origin-independent shed seam. Installed here (not
 	// in the MCP dispatch layer) so code_execution and activity replay are
@@ -1309,6 +1317,11 @@ func (r *Runtime) lifetimeContext() context.Context {
 
 // Close releases runtime resources.
 func (r *Runtime) Close() error {
+	// Spec 146: instructions workers (captures, served-copy checks) are
+	// stopped and joined first, while the activity consumer still runs, so a
+	// decision they commit keeps its activity row.
+	r.instructions.shutdown()
+
 	r.mu.Lock()
 	if r.appCancel != nil {
 		r.appCancel()

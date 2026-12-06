@@ -1,0 +1,290 @@
+#!/usr/bin/env bash
+# Spec 145 PR-1: end-to-end check of the remote choke point against a real
+# ./mcpproxy binary behind a local reverse proxy that behaves like a tunnel.
+# A scratch data dir, a scratch HOME and high ports are used; nothing under
+# ~/.mcpproxy is touched and nothing leaves the machine (no real tunnel).
+#
+# Two proxies sit in front of the scratch core:
+#   A  "tunnel"    Host mcp.example.com + X-Forwarded-For/-Proto, CF-Connecting-IP, CF-Ray
+#   B  "rewriting" Host rewritten to localhost:<port>, only CF-Ray added
+# and the core is also called directly on 127.0.0.1 (local).
+#
+#   1. off and never used -> statuses through A, B and direct are recorded (baseline)
+#   2. remote mode on      -> (hot reload) through A and B only the two metadata documents
+#                             answer 200, with the configured origin as issuer; every other
+#                             door (/mcp, /mcp/all, /mcp/s/x, REST, Web UI, /events, OAuth
+#                             login doors) is 404 even with a valid API key; direct unchanged
+#   3. remote mode off     -> still 404 through A and B (the marker stays), direct unchanged
+#   4. restart             -> the marker survives a restart
+#   5. reset while on      -> refused; reset while off -> accepted
+#   6. after reset         -> every status equals the baseline again
+#
+# Usage: ./scripts/test-remote-ingress-e2e.sh   (needs go, curl, jq)
+#   PORT=19571      listen port of the scratch core (proxies use PORT+1, PORT+2)
+#   MCPPROXY_BIN    use this binary instead of building one
+
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN_OVERRIDE="${MCPPROXY_BIN:-}"
+while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^(MCPPROXY_|MCPP_)')
+WORK="$(mktemp -d)"
+PORT="${PORT:-19571}"
+PA=$((PORT + 1))
+PB=$((PORT + 2))
+API_KEY="e2e-remote-ingress-key"
+ORIGIN="https://mcp.example.com"
+DATA="$WORK/data"
+HOME_DIR="$WORK/home"
+BIN="${BIN_OVERRIDE:-$WORK/mcpproxy}"
+CORE_PID=""
+PROXY_PIDS=()
+PASS=0
+FAIL=0
+
+cleanup() {
+	[ -n "$CORE_PID" ] && kill "$CORE_PID" 2>/dev/null
+	for p in "${PROXY_PIDS[@]+"${PROXY_PIDS[@]}"}"; do kill "$p" 2>/dev/null; done
+	wait 2>/dev/null
+	rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+ok()   { echo "  PASS: $*"; PASS=$((PASS + 1)); }
+bad()  { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
+step() { echo; echo "== $*"; }
+eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$2', got '$3')"; fi; }
+for t in curl jq go; do command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 2; }; done
+
+mkdir -p "$DATA" "$HOME_DIR" "$WORK/proxy"
+DATA_REAL="$(cd "$DATA" && pwd -P)"
+if [ -z "$BIN_OVERRIDE" ]; then
+	echo "building mcpproxy"
+	(cd "$ROOT" && go build -o "$BIN" ./cmd/mcpproxy) || { echo "build failed"; exit 2; }
+fi
+for p in "$PORT" "$PA" "$PB"; do
+	if curl -s --connect-timeout 2 --max-time 3 -o /dev/null "http://127.0.0.1:$p/"; then echo "port $p is in use"; exit 2; fi
+done
+
+# --- the tunnel-like reverse proxy (stdlib only, built outside the module) ---
+cat >"$WORK/proxy/main.go" <<'EOF'
+package main
+
+import (
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+)
+
+func main() {
+	mode, listen, target := os.Args[1], os.Args[2], os.Args[3]
+	u, _ := url.Parse("http://" + target)
+	rp := &httputil.ReverseProxy{
+		FlushInterval: -1,
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(u)
+			switch mode {
+			case "A":
+				r.Out.Host = "mcp.example.com"
+				r.Out.Header.Set("X-Forwarded-For", "203.0.113.7")
+				r.Out.Header.Set("X-Forwarded-Proto", "https")
+				r.Out.Header.Set("CF-Connecting-IP", "203.0.113.7")
+				r.Out.Header.Set("CF-Ray", "8f00000000000000-AMS")
+			case "B":
+				r.Out.Host = "localhost:" + u.Port()
+				r.Out.Header.Set("CF-Ray", "8f00000000000000-AMS")
+			}
+		},
+	}
+	if err := http.ListenAndServe(listen, rp); err != nil {
+		panic(err)
+	}
+}
+EOF
+(cd "$WORK/proxy" && GOFLAGS= GO111MODULE=off go build -o "$WORK/tunnelproxy" main.go) || { echo "proxy build failed"; exit 2; }
+"$WORK/tunnelproxy" A "127.0.0.1:$PA" "127.0.0.1:$PORT" >>"$WORK/proxyA.log" 2>&1 &
+PROXY_PIDS+=($!)
+"$WORK/tunnelproxy" B "127.0.0.1:$PB" "127.0.0.1:$PORT" >>"$WORK/proxyB.log" 2>&1 &
+PROXY_PIDS+=($!)
+
+# write_config REMOTE(true|false)
+write_config() {
+	cat >"$WORK/config.json.tmp" <<EOF
+{
+  "listen": "127.0.0.1:$PORT",
+  "data_dir": "$DATA",
+  "api_key": "$API_KEY",
+  "require_mcp_auth": false,
+  "enable_socket": false,
+  "enable_web_ui": true,
+  "mcp_oauth_enabled": true,
+  "remote_oauth": { "enabled": $1, "public_origin": "$ORIGIN" },
+  "mcpServers": [
+    { "name": "dummy", "command": "true", "protocol": "stdio", "enabled": false }
+  ]
+}
+EOF
+	mv "$WORK/config.json.tmp" "$WORK/config.json"
+}
+
+start_core() {
+	env HOME="$HOME_DIR" MCPPROXY_TELEMETRY=false \
+		"$BIN" serve --config "$WORK/config.json" --data-dir "$DATA" --listen "127.0.0.1:$PORT" >>"$WORK/core.log" 2>&1 &
+	CORE_PID=$!
+	for _ in $(seq 1 100); do
+		if curl -sf --connect-timeout 2 --max-time 5 -H "X-API-Key: $API_KEY" "http://127.0.0.1:$PORT/api/v1/status" >/dev/null; then
+			[ -s "$DATA/config.db" ] || { echo "core is up but not on the scratch data dir"; return 1; }
+			if command -v lsof >/dev/null; then
+				local held
+				held=$(lsof -nP -p "$CORE_PID" 2>/dev/null | awk '/config\.db$/ {print $NF}' | head -1)
+				[ "$held" = "$DATA_REAL/config.db" ] || { echo "core opened '$held', not $DATA_REAL/config.db"; return 1; }
+			fi
+			return 0
+		fi
+		kill -0 "$CORE_PID" 2>/dev/null || return 1
+		sleep 0.2
+	done
+	return 1
+}
+
+stop_core() {
+	[ -n "$CORE_PID" ] && kill "$CORE_PID" 2>/dev/null
+	wait "$CORE_PID" 2>/dev/null
+	CORE_PID=""
+}
+
+INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"1"}}}'
+# probe list: NAME|METHOD|PATH|EXTRA (body for POST)
+PROBES=(
+	"mcp|POST|/mcp|$INIT"
+	"mcp-all|POST|/mcp/all|$INIT"
+	"mcp-single|POST|/mcp/s/dummy|$INIT"
+	"mcp-get|GET|/mcp|"
+	"rest-status|GET|/api/v1/status|"
+	"rest-servers|GET|/api/v1/servers|"
+	"events|GET|/events|"
+	"webui|GET|/ui/|"
+	"root|GET|/|"
+	"healthz|GET|/healthz|"
+	"oauth-authorize|GET|/mcp/oauth/authorize|"
+	"oauth-register|POST|/mcp/oauth/register|{}"
+	"mcp-oauth|POST|/mcp/oauth/claude-code|$INIT"
+	"as-meta-head|HEAD|/.well-known/oauth-authorization-server|"
+	"as-meta-query|GET|/.well-known/oauth-authorization-server?x=1|"
+	"pr-meta-root|GET|/.well-known/oauth-protected-resource|"
+	"pr-meta-mcp|GET|/.well-known/oauth-protected-resource/mcp|"
+)
+META_AS="/.well-known/oauth-authorization-server"
+META_PR="/.well-known/oauth-protected-resource/mcp/oauth/claude-code"
+
+# code BASEURL METHOD PATH BODY -> status (000 on no answer); SSE is cut after 2 s
+code() {
+	local args=(-s -o /dev/null -w '%{http_code}' --max-time 2 -H "X-API-Key: $API_KEY" -H "Accept: application/json, text/event-stream")
+	case "$2" in
+	HEAD) args+=(-I) ;;
+	POST) args+=(-X POST -H "Content-Type: application/json" --data-binary "$4") ;;
+	*) args+=(-X "$2") ;;
+	esac
+	curl "${args[@]}" "$1$3" 2>/dev/null
+}
+
+# snapshot LABEL -> one "name via status" line per probe and door into $WORK/LABEL
+snapshot() {
+	: >"$WORK/$1"
+	for p in "${PROBES[@]}" "as-meta|GET|$META_AS|" "pr-meta|GET|$META_PR|"; do
+		IFS='|' read -r n m pa body <<<"$p"
+		for via in direct:$PORT A:$PA B:$PB; do
+			echo "$n ${via%%:*} $(code "http://127.0.0.1:${via#*:}" "$m" "$pa" "$body")" >>"$WORK/$1"
+		done
+	done
+}
+
+# remote_locked LABEL: through A and B every probe is 404
+remote_locked() {
+	local leak
+	leak=$(awk '$2!="direct" && $3!="404"' <(grep -v -E '^(as-meta|pr-meta) ' "$WORK/$1"))
+	if [ -z "$leak" ]; then ok "$1: every non-metadata door is 404 through both proxies"; else bad "$1: remote reached a door: $(echo "$leak" | tr '\n' ';')"; fi
+}
+direct_same() {
+	local d
+	d=$(diff <(awk '$2=="direct"' "$WORK/baseline") <(awk '$2=="direct"' "$WORK/$1"))
+	if [ -z "$d" ]; then ok "$1: direct (local) statuses equal the baseline"; else bad "$1: direct statuses changed: $(echo "$d" | tr '\n' ';')"; fi
+}
+
+step "1. off and never used (baseline)"
+write_config false
+start_core || { echo "core did not start"; tail -20 "$WORK/core.log"; exit 1; }
+snapshot baseline
+eq "baseline: /mcp through B is served locally (remote mode never used)" "200" "$(awk '$1=="mcp" && $2=="B" {print $3}' "$WORK/baseline")"
+eq "baseline: REST through B is served locally" "200" "$(awk '$1=="rest-status" && $2=="B" {print $3}' "$WORK/baseline")"
+
+step "2. remote mode on (hot reload)"
+write_config true
+on=0
+for _ in $(seq 1 50); do
+	[ "$(code "http://127.0.0.1:$PA" GET "$META_AS" "")" = "200" ] && { on=1; break; }
+	sleep 0.2
+done
+eq "remote mode switched on by hot reload" "1" "$on"
+snapshot on
+remote_locked on
+direct_same on
+for via in A:$PA B:$PB; do
+	for m in "$META_AS" "$META_PR"; do
+		eq "on: $m through ${via%%:*}" "200" "$(code "http://127.0.0.1:${via#*:}" GET "$m" "")"
+	done
+	iss=$(curl -s --max-time 3 "http://127.0.0.1:${via#*:}$META_AS" | jq -r '.issuer, .authorization_response_iss_parameter_supported' | tr '\n' ' ')
+	eq "on: issuer is the configured origin, iss supported (${via%%:*})" "$ORIGIN true " "$iss"
+	res=$(curl -s --max-time 3 "http://127.0.0.1:${via#*:}$META_PR" | jq -r '.resource')
+	eq "on: resource is under the configured origin (${via%%:*})" "$ORIGIN/mcp/oauth/claude-code" "$res"
+done
+eq "on: a remote credential on a local request is refused" "401" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H 'Authorization: Bearer mcp_rat_x' "http://127.0.0.1:$PORT/api/v1/status")"
+eq "on: a forged Host on a direct request is remote" "404" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -H "X-API-Key: $API_KEY" -H 'Host: mcp.example.com' "http://127.0.0.1:$PORT/api/v1/status")"
+
+step "3. remote mode off after use"
+write_config false
+off=0
+for _ in $(seq 1 50); do
+	[ "$(code "http://127.0.0.1:$PA" GET "$META_AS" "")" = "404" ] && { off=1; break; }
+	sleep 0.2
+done
+eq "remote mode switched off by hot reload" "1" "$off"
+snapshot off
+remote_locked off
+eq "off: AS metadata through A" "404" "$(awk '$1=="as-meta" && $2=="A" {print $3}' "$WORK/off")"
+direct_same off
+
+step "4. restart keeps the marker"
+stop_core
+start_core || { echo "core did not restart"; tail -20 "$WORK/core.log"; exit 1; }
+snapshot restart
+remote_locked restart
+eq "restart: AS metadata through B" "404" "$(awk '$1=="as-meta" && $2=="B" {print $3}' "$WORK/restart")"
+direct_same restart
+
+step "5. reset"
+write_config true
+for _ in $(seq 1 50); do [ "$(code "http://127.0.0.1:$PA" GET "$META_AS" "")" = "200" ] && break; sleep 0.2; done
+out=$(env HOME="$HOME_DIR" "$BIN" oauth remote reset --config "$WORK/config.json" 2>&1)
+rc=$?
+eq "reset while on exits 1" "1" "$rc"
+case "$out" in *"remote mode is on"*) ok "reset while on names the reason" ;; *) bad "reset while on: '$out'" ;; esac
+write_config false
+for _ in $(seq 1 50); do [ "$(code "http://127.0.0.1:$PA" GET "$META_AS" "")" = "404" ] && break; sleep 0.2; done
+eq "remote reset is not reachable through the tunnel" "404" "$(code "http://127.0.0.1:$PA" POST /api/v1/oauth/remote/reset "")"
+out=$(env HOME="$HOME_DIR" "$BIN" oauth remote reset --config "$WORK/config.json" -o json 2>&1)
+eq "reset while off is accepted" "true" "$(echo "$out" | jq -r '.reset' 2>/dev/null)"
+
+step "6. after reset: back to the baseline"
+snapshot after
+d=$(diff "$WORK/baseline" "$WORK/after")
+if [ -z "$d" ]; then ok "every status through A, B and direct equals the baseline"; else bad "statuses differ from baseline: $(echo "$d" | tr '\n' ';')"; fi
+
+stop_core
+echo
+echo "statuses (probe via baseline on off restart after):"
+paste -d' ' "$WORK/baseline" <(awk '{print $3}' "$WORK/on") <(awk '{print $3}' "$WORK/off") <(awk '{print $3}' "$WORK/restart") <(awk '{print $3}' "$WORK/after") | column -t
+echo
+echo "passed: $PASS  failed: $FAIL"
+[ "$FAIL" -eq 0 ]

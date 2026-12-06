@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 )
@@ -25,6 +26,9 @@ func DoctorFindings(cfg *Config) []string {
 		out = append(out, f)
 	}
 	if f := ScanDefaultTrustFinding(cfg); f != "" {
+		out = append(out, f)
+	}
+	if f := UnauthenticatedNetworkListenFinding(cfg); f != "" {
 		out = append(out, f)
 	}
 	return append(out, serverEditionDoctorFindings(cfg)...)
@@ -108,4 +112,53 @@ func StdioSocketExposureFinding(cfg *Config) string {
 		"Set enable_socket: false on headless installs and use docker isolation (docker_isolation.mode: \"docker\", or per-server isolation.mode) for servers you do not trust. "+
 		"See https://docs.mcpproxy.app/features/sandbox-isolation/",
 		len(exposed), strings.Join(exposed, ", "))
+}
+
+// UnauthenticatedNetworkListenFinding is the doctor finding and boot notice for
+// a core whose HTTP listener is not bound to a loopback address while /mcp
+// accepts requests without a credential (effective require_mcp_auth false).
+// The DNS-rebinding guard only checks requests that arrive on a loopback
+// address, so a caller who can reach the port is served as anonymous. Silent
+// without an HTTP listener ("" or the ":0" stdio sentinel), on the server
+// edition (which forces require_mcp_auth on) and under mutual TLS (a client
+// certificate is required before any request reaches /mcp). A listen host name
+// other than localhost is not resolved and counts as non-loopback.
+func UnauthenticatedNetworkListenFinding(cfg *Config) string {
+	if cfg == nil || cfg.Listen == "" || cfg.Listen == ":0" {
+		return ""
+	}
+	if EffectiveRequireMCPAuth(cfg) || ListenIsLoopback(cfg.Listen) {
+		return ""
+	}
+	if cfg.TLS != nil && cfg.TLS.Enabled && cfg.TLS.RequireClientCert {
+		return ""
+	}
+	// The text names the default reach and what narrows it instead of
+	// computing the caller's exact rights: the binding guard, the profile and
+	// the routing mode decide those per request.
+	return fmt.Sprintf("listen is %s, which is not a loopback address, and require_mcp_auth is false: "+
+		"any host that can reach this port can use the standard MCP endpoints without a credential, as an anonymous caller. "+
+		"Unless anonymous_profile, a profile binding guard, disable_management or read_only_mode restrict it, "+
+		"an anonymous caller can use every connected, non-quarantined server and approve quarantined tools (and add servers when allow_server_add is on). "+
+		"Set require_mcp_auth: true and connect clients with an API key or agent token, or listen on 127.0.0.1 with no reverse proxy forwarding remote requests to it",
+		cfg.Listen)
+}
+
+// ListenIsLoopback reports whether a listen address binds a loopback
+// interface only. An empty or port-only address (":8080") and the unspecified
+// addresses (0.0.0.0, [::]) are non-loopback; an unparsable host is treated
+// as non-loopback so the warning errs on the side of being shown.
+func ListenIsLoopback(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		host = listen
+	}
+	if host == "" {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

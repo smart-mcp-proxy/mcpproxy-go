@@ -258,6 +258,7 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(GetVersionCommand())
 	rootCmd.AddCommand(GetUpdateCommand())
 	rootCmd.AddCommand(GetStdioCommand()) // Spec 141: stdio bridge to the running core
+	rootCmd.AddCommand(GetOAuthCommand()) // Spec 145: remote-mode reset
 
 	// Server-edition-only commands (e.g. `credential`). No-op in personal edition.
 	registerServerEditionCommands(rootCmd)

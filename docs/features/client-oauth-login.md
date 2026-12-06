@@ -260,6 +260,56 @@ logins stop working; they are kept, so turning it on again restores them while t
 tokens are still valid. `browser_login_disabled` on the client payload is `true` while it
 is off after use. API-key access is never affected. A login can still be revoked while off.
 
+## Remote login through your own tunnel (experimental)
+
+> Spec 145, PR-1 only. This slice ships the boundary, not the login: no remote client can
+> register, sign in or call a tool yet. Do not point a tunnel at a real instance for use.
+
+`remote_oauth` lets a later release accept browser logins from ChatGPT and claude.ai
+through a tunnel you run (for example `cloudflared`). PR-1 adds the part that must be in
+place first: one check in front of every route that decides whether a request is
+**remote**.
+
+```json
+{
+  "mcp_oauth_enabled": true,
+  "remote_oauth": {
+    "enabled": true,
+    "public_origin": "https://mcp.example.com",
+    "client_ip_header": "CF-Connecting-IP"
+  }
+}
+```
+
+A request is remote when any of these hold (on TCP, the Unix socket and the named pipe):
+
+- its authority (Host, an absolute-form target, the HTTP/2 `:authority`) is not exactly
+  `localhost`, a `127.x.x.x` address or `[::1]` with an optional port, or the forms disagree;
+- its target is unusual (`CONNECT`, absolute-form, `OPTIONS *`);
+- the TCP peer is not a loopback address;
+- it carries any forwarding or tunnel header (`Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`,
+  `CF-*`, `True-Client-IP`, `CDN-Loop` and similar, any casing, `_` for `-`), or the
+  configured `client_ip_header`.
+
+A remote request is answered only on `GET /.well-known/oauth-authorization-server` and
+`GET /.well-known/oauth-protected-resource/mcp/oauth/<client-id>`, built from
+`public_origin` (never from request headers). Everything else, including `/mcp`, `/mcp/all`,
+`/mcp/s/<server>`, the REST API, the Web UI and `/events`, answers `404`, whatever
+`require_mcp_auth` says and whatever key is sent. A body on a refused request is not read;
+the connection is closed. Remote requests have a 30 s read deadline, a 5 s write deadline
+and at most 16 in flight.
+
+**Off after use.** The first time remote mode is on, MCPProxy stores a marker. While the
+marker exists every remote request is refused even with `remote_oauth` off, so a tunnel left
+running after you switch it off still reaches nothing. To go back to the never-used
+behaviour, turn remote mode off and run:
+
+```bash
+mcpproxy oauth remote reset
+```
+
+It is refused while remote mode is on. Local requests are never affected.
+
 ## Downgrade
 
 Browser-login records live in their own storage buckets, created lazily on the first write
