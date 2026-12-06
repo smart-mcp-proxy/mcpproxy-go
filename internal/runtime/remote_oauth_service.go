@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -92,6 +93,7 @@ type RemoteOAuthStore interface {
 	GetRemoteOAuthClient(id string) (*storage.RemoteOAuthClient, error)
 	ListRemoteOAuthClients() ([]storage.RemoteOAuthClient, error)
 	SetRemoteOAuthClientProfile(id, profile string, now time.Time) error
+	SetRemoteOAuthClientNative(id string, native bool, now time.Time) error
 	RenameRemoteOAuthClientsProfile(from, to string, now time.Time) (int, error)
 	DeleteRemoteOAuthClient(id string, now time.Time) ([]storage.RemoteOAuthGrant, error)
 	CreateRemoteOAuthRegistration(reg storage.RemoteOAuthRegistration) error
@@ -242,6 +244,9 @@ const (
 	RemoteIneligibleNoBinding   = "no_binding"
 	RemoteIneligibleProfileGone = "profile_missing"
 	RemoteIneligibleRemoteOff   = "allow_remote_off"
+	// RemoteIneligibleNotDesktop: a sign-in that returns to a loopback
+	// address, for a client not marked as a desktop client.
+	RemoteIneligibleNotDesktop = "not_desktop_client"
 )
 
 // RemoteIneligibleError says why a client cannot sign in or act remotely.
@@ -259,6 +264,8 @@ func (e *RemoteIneligibleError) Error() string {
 		return fmt.Sprintf("remote client %q is not bound to a profile", e.ClientID)
 	case RemoteIneligibleProfileGone:
 		return fmt.Sprintf("remote client %q is bound to profile %q, which does not exist", e.ClientID, e.Profile)
+	case RemoteIneligibleNotDesktop:
+		return fmt.Sprintf("remote client %q is not marked as a desktop client, so its sign-in cannot return to a loopback address", e.ClientID)
 	default:
 		return fmt.Sprintf("profile %q does not allow remote connections: switch on \"Allow remote connection through the tunnel\" (allow_remote) on it", e.Profile)
 	}
@@ -352,6 +359,13 @@ type RemoteClientView struct {
 	Logins       int       `json:"logins"`
 	LastUsedAt   time.Time `json:"last_used_at,omitempty"`
 	ResourcePath string    `json:"resource_path"`
+	// MCPURL is the address to paste into the client: the public origin +
+	// ResourcePath. Empty while remote mode is off or has no usable public
+	// origin, so no surface shows a half-built address.
+	MCPURL string `json:"mcp_url,omitempty"`
+	// Native: a desktop client whose sign-in may return to a loopback
+	// address on its own machine (Spec 145 "Desktop clients").
+	Native bool `json:"native"`
 }
 
 // RemoteClientExistsError: the id is taken by a remote or local client.
@@ -373,7 +387,10 @@ func (e *RemoteClientNotFoundError) Error() string {
 
 func (s *RemoteOAuthService) view(cfg *config.Config, c storage.RemoteOAuthClient) RemoteClientView {
 	v := RemoteClientView{ClientID: c.ClientID, DisplayName: c.DisplayName, Profile: c.Profile,
-		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, ResourcePath: mcplogin.ResourcePath(c.ClientID)}
+		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, ResourcePath: mcplogin.ResourcePath(c.ClientID), Native: c.Native}
+	if origin := remoteOrigin(cfg); origin != "" {
+		v.MCPURL = origin + v.ResourcePath
+	}
 	if err := checkRemoteProfile(cfg, c.ClientID, c.Profile); err != nil {
 		var ie *RemoteIneligibleError
 		if errors.As(err, &ie) {
@@ -398,9 +415,20 @@ func (s *RemoteOAuthService) view(cfg *config.Config, c storage.RemoteOAuthClien
 	return v
 }
 
+// RemoteClientOptions are the optional settings of a new remote client.
+type RemoteClientOptions struct {
+	// Native marks a desktop client (loopback return address allowed).
+	Native bool
+}
+
 // CreateClient creates a remote client bound to profileName, which must
 // allow remote connections (FR-020, FR-020a).
 func (s *RemoteOAuthService) CreateClient(ctx context.Context, a Actor, clientID, displayName, profileName string) (*RemoteClientView, error) {
+	return s.CreateClientWith(ctx, a, clientID, displayName, profileName, RemoteClientOptions{})
+}
+
+// CreateClientWith is CreateClient with options.
+func (s *RemoteOAuthService) CreateClientWith(ctx context.Context, a Actor, clientID, displayName, profileName string, opts RemoteClientOptions) (*RemoteClientView, error) {
 	if !auth.ValidClientID(clientID) {
 		return nil, &ValidationError{Field: "client_id", Message: "client id must be 1-56 lower-case letters, digits, '-' or '_', starting with a letter or digit"}
 	}
@@ -419,14 +447,18 @@ func (s *RemoteOAuthService) CreateClient(ctx context.Context, a Actor, clientID
 	}
 	now := s.now().UTC()
 	c := storage.RemoteOAuthClient{ClientID: clientID, DisplayName: displayName, Profile: profileName,
-		CreatedAt: now, UpdatedAt: now, CreatedBy: storage.OAuthActor{Kind: a.Kind, Name: a.Name}}
+		CreatedAt: now, UpdatedAt: now, CreatedBy: storage.OAuthActor{Kind: a.Kind, Name: a.Name}, Native: opts.Native}
 	if err := s.store.CreateRemoteOAuthClient(c); err != nil {
 		if errors.Is(err, storage.ErrRemoteClientIDTaken) {
 			return nil, &RemoteClientExistsError{ClientID: clientID}
 		}
 		return nil, err
 	}
-	s.writeRow(ctx, a, profile.ChangeAssign, profileName, "", clientID, map[string]interface{}{"remote_client": "created"})
+	meta := map[string]interface{}{"remote_client": "created"}
+	if opts.Native {
+		meta["native"] = true
+	}
+	s.writeRow(ctx, a, profile.ChangeAssign, profileName, "", clientID, meta)
 	v := s.view(cfg, c)
 	return &v, nil
 }
@@ -485,6 +517,56 @@ func (s *RemoteOAuthService) RebindClient(ctx context.Context, a Actor, clientID
 	c.Profile = profileName
 	v := s.view(cfg, *c)
 	return &v, nil
+}
+
+// SetClientNative marks or unmarks the client as a desktop client. Turning
+// it off ends the client's open sign-in requests; a code already delivered to
+// a loopback callback is refused at the token endpoint (Exchange re-checks
+// the flag). Existing logins are kept, as when an https callback leaves the
+// allow-list; `revoke` ends them.
+func (s *RemoteOAuthService) SetClientNative(ctx context.Context, a Actor, clientID string, native bool) (*RemoteClientView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.getClient(clientID)
+	if err != nil {
+		if errors.Is(err, storage.ErrRemoteClientNotFound) {
+			return nil, &RemoteClientNotFoundError{ClientID: clientID}
+		}
+		return nil, err
+	}
+	if c.Native != native {
+		// Under lifecycleMu, so a request BeginAuthorization is creating
+		// either sees the new flag or is cancelled here.
+		s.lifecycleMu.Lock()
+		err := s.store.SetRemoteOAuthClientNative(clientID, native, s.now().UTC())
+		if err == nil && !native {
+			s.cancelForClient(clientID)
+		}
+		s.lifecycleMu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		s.writeRow(ctx, a, profile.ChangeAssign, c.Profile, c.Profile, clientID, map[string]interface{}{"remote_client": "native_changed", "native": native})
+		c.Native = native
+	}
+	v := s.view(s.cfg(), *c)
+	return &v, nil
+}
+
+// anyNativeClient reports whether some remote client is a desktop client
+// (loopback registrations are refused otherwise). A storage error counts as
+// none.
+func (s *RemoteOAuthService) anyNativeClient() bool {
+	list, err := s.store.ListRemoteOAuthClients()
+	if err != nil {
+		return false
+	}
+	for _, c := range list {
+		if c.Native {
+			return true
+		}
+	}
+	return false
 }
 
 // ForgetClient deletes a remote client and revokes its logins.
@@ -557,7 +639,7 @@ func (s *RemoteOAuthService) Register(req mcplogin.RegistrationRequest) (map[str
 	if remoteOrigin(cfg) == "" {
 		return nil, nil, ErrRemoteDisabled
 	}
-	reg, regErr := mcplogin.ValidateRemoteRegistration(req, cfg.RemoteOAuth.EffectiveRedirectURIs())
+	reg, regErr := mcplogin.ValidateRemoteRegistrationWith(req, cfg.RemoteOAuth.EffectiveRedirectURIs(), s.anyNativeClient())
 	if regErr != nil {
 		return nil, regErr, nil
 	}
@@ -601,12 +683,67 @@ func redirectAllowed(cfg *config.Config, uri string) bool {
 	return slices.Contains(cfg.RemoteOAuth.EffectiveRedirectURIs(), uri)
 }
 
-// RemoteCallback re-checks a client callback at the moment of the redirect:
-// it returns the URI registered for the registration that exactly equals uri
-// (RFC 6749 §3.1.2), if it is also in the current redirect_uris allow-list
-// and remote mode is on (FR-025). The caller redirects to the returned
-// stored value only.
-func (s *RemoteOAuthService) RemoteCallback(registrationID, uri string) (string, bool) {
+// callbackFor resolves the presented redirect URI of a registration. An
+// https URI must equal, byte for byte, a registered entry that is still in
+// the redirect_uris allow-list (RFC 6749 §3.1.2, FR-026). A loopback URI must
+// match a registered loopback entry with only the port free (RFC 8252 §7.3),
+// and clientID (from the resource) must be an eligible remote client marked
+// as a desktop client. The result is built from the stored registration (and,
+// for loopback, the validated port), never copied from the request.
+func (s *RemoteOAuthService) callbackFor(cfg *config.Config, reg *storage.RemoteOAuthRegistration, clientID, presented string) (string, bool) {
+	if mcplogin.IsNativeRedirectForm(presented) {
+		target, ok := mcplogin.MatchNativeRedirect(reg.RedirectURIs, presented)
+		if !ok || !s.nativeClientOK(cfg, clientID) {
+			return "", false
+		}
+		return target, true
+	}
+	i := slices.Index(reg.RedirectURIs, presented)
+	if i < 0 || !redirectAllowed(cfg, reg.RedirectURIs[i]) {
+		return "", false
+	}
+	return reg.RedirectURIs[i], true
+}
+
+// nativeClientOK: clientID is an eligible remote client marked as a desktop
+// client.
+func (s *RemoteOAuthService) nativeClientOK(cfg *config.Config, clientID string) bool {
+	if clientID == "" {
+		return false
+	}
+	c, err := s.eligible(cfg, clientID)
+	return err == nil && c.Native
+}
+
+// redirectStillAllowed re-checks the callback stored in a request or grant
+// for clientID: an https one must still be in the allow-list, a loopback one
+// needs the client to still be a desktop client.
+func (s *RemoteOAuthService) redirectStillAllowed(cfg *config.Config, clientID, uri string) bool {
+	if mcplogin.IsNativeRedirectForm(uri) {
+		if _, ok := mcplogin.ParseNativeRedirect(uri); !ok {
+			return false
+		}
+		c, err := s.getClient(clientID)
+		return err == nil && c.Native
+	}
+	return redirectAllowed(cfg, uri)
+}
+
+// resourceClient returns the remote client a resource names ("" for the
+// generic address or anything else).
+func resourceClient(origin, resource string) string {
+	clientID, generic, ok := mcplogin.ParseResource(origin, resource)
+	if !ok || generic {
+		return ""
+	}
+	return clientID
+}
+
+// RemoteCallback re-checks a client callback at the moment of the redirect
+// (FR-025): see callbackFor. resource is the request's resource parameter,
+// which names the client a loopback callback must belong to. The caller
+// redirects to the returned value only.
+func (s *RemoteOAuthService) RemoteCallback(registrationID, resource, uri string) (string, bool) {
 	if s == nil || s.store == nil {
 		return "", false
 	}
@@ -617,14 +754,11 @@ func (s *RemoteOAuthService) RemoteCallback(registrationID, uri string) (string,
 	// The configuration is read after the registration, so a callback
 	// removed while the read was pending is already gone from it.
 	cfg := s.cfg()
-	if remoteOrigin(cfg) == "" {
+	origin := remoteOrigin(cfg)
+	if origin == "" {
 		return "", false
 	}
-	i := slices.Index(reg.RedirectURIs, uri)
-	if i < 0 || !redirectAllowed(cfg, reg.RedirectURIs[i]) {
-		return "", false
-	}
-	return reg.RedirectURIs[i], true
+	return s.callbackFor(cfg, reg, resourceClient(origin, resource), uri)
 }
 
 // BeginAuthorization validates a remote authorization request and creates a
@@ -643,14 +777,20 @@ func (s *RemoteOAuthService) BeginAuthorization(in RemoteAuthorizeInput) (*Remot
 	if err != nil || reg == nil {
 		return nil, authzNoRedirect("unknown client_id")
 	}
-	// The callback is the registered value itself (RFC 6749 §3.1.2: exact
-	// string match), never the presented one.
-	i := slices.Index(reg.RedirectURIs, in.RedirectURI)
-	if i < 0 || !redirectAllowed(cfg, reg.RedirectURIs[i]) {
+	// The callback is built from the registration (RFC 6749 §3.1.2 exact
+	// match for https; RFC 8252 §7.3 any port for a desktop client's
+	// loopback), never copied from the request.
+	redirect, rok := s.callbackFor(cfg, reg, resourceClient(origin, in.Resource), in.RedirectURI)
+	if !rok {
 		return nil, authzNoRedirect("redirect_uri is not registered")
 	}
-	redirect := reg.RedirectURIs[i]
 	fail := func(code, desc string) *AuthorizeError {
+		// A loopback callback is never reached before the operator
+		// approves: an error there would let anyone who can register send
+		// a browser to a path of a local service (FR-026d).
+		if mcplogin.IsNativeRedirectForm(redirect) {
+			return authzNoRedirect(desc)
+		}
 		return &AuthorizeError{Kind: AuthorizeRedirect, Code: code, Description: desc, RedirectURI: redirect, State: in.State}
 	}
 	clientID, generic, ok := mcplogin.ParseResource(origin, in.Resource)
@@ -674,7 +814,7 @@ func (s *RemoteOAuthService) BeginAuthorization(in RemoteAuthorizeInput) (*Remot
 		return nil, fail("temporarily_unavailable", "try again")
 	}
 	s.lifecycleMu.Lock()
-	if remoteOrigin(s.cfg()) != origin {
+	if remoteOrigin(s.cfg()) != origin || !s.redirectStillAllowed(s.cfg(), clientID, redirect) {
 		s.lifecycleMu.Unlock()
 		return nil, notFound
 	}
@@ -716,6 +856,9 @@ type RemoteWaitView struct {
 	ExpiresAt    time.Time
 	// Redirect is set when the bound browser must go back to the client.
 	Redirect string
+	// Native: this sign-in returns to a loopback address, i.e. to a
+	// program on the computer the browser runs on.
+	Native bool
 }
 
 // Wait is the waiting page's view (FR-015). It redirects only a bound browser
@@ -740,10 +883,12 @@ func (s *RemoteOAuthService) Wait(handle, cookieSecret string) (*RemoteWaitView,
 	if c, err := s.getClient(r.ClientID); err == nil {
 		v.DisplayName = c.DisplayName
 	}
+	loopback := mcplogin.IsNativeRedirectForm(r.RedirectURI)
+	v.Native = loopback
 	if !d.Bound {
 		return v, nil
 	}
-	if !redirectAllowed(cfg, r.RedirectURI) || r.Issuer != origin {
+	if !s.redirectStillAllowed(cfg, r.ClientID, r.RedirectURI) || r.Issuer != origin {
 		v.Status = mcplogin.StatusCancelled
 		return v, nil
 	}
@@ -754,6 +899,10 @@ func (s *RemoteOAuthService) Wait(handle, cookieSecret string) (*RemoteWaitView,
 	switch {
 	case d.Code != "":
 		params["code"] = d.Code
+	case loopback:
+		// Only an approved code goes back to a loopback callback; a
+		// refusal stays on this page (FR-026d).
+		return v, nil
 	case d.Status == mcplogin.StatusDenied || d.Status == mcplogin.StatusCancelled || d.Status == mcplogin.StatusExpired:
 		params["error"] = "access_denied"
 	default:
@@ -768,6 +917,15 @@ func (s *RemoteOAuthService) Wait(handle, cookieSecret string) (*RemoteWaitView,
 }
 
 func hostOf(uri string) string {
+	if n, ok := mcplogin.ParseNativeRedirect(uri); ok {
+		// For a loopback callback the path is shown too: it names the
+		// program the browser will be sent to.
+		h := n.Host
+		if n.Port != 0 {
+			h += ":" + strconv.Itoa(n.Port)
+		}
+		return h + n.PathQuery
+	}
 	rest, ok := strings.CutPrefix(uri, "https://")
 	if !ok {
 		return ""
@@ -796,10 +954,13 @@ type RemoteRequestView struct {
 	ExpiresAt      time.Time `json:"expires_at"`
 	ExistingLogins int       `json:"existing_logins"`
 	Status         string    `json:"status"`
+	// Native: this sign-in returns to a loopback address on the requesting
+	// computer (a desktop client).
+	Native bool `json:"native"`
 }
 
 func (s *RemoteOAuthService) requestView(cfg *config.Config, r mcplogin.RemoteRequest) RemoteRequestView {
-	v := RemoteRequestView{RequestID: r.Handle, ClientID: r.ClientID, RedirectHost: hostOf(r.RedirectURI),
+	v := RemoteRequestView{RequestID: r.Handle, ClientID: r.ClientID, RedirectHost: hostOf(r.RedirectURI), Native: mcplogin.IsNativeRedirectForm(r.RedirectURI),
 		ReportedName: r.ReportedName, RequesterAddr: r.RequesterAddr, CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt,
 		Status: string(r.Status)}
 	if v.RequesterAddr == "" {
@@ -914,6 +1075,9 @@ func (s *RemoteOAuthService) ApproveByCode(ctx context.Context, a Actor, request
 	c, err := s.eligible(cfg, r.ClientID)
 	if err != nil {
 		return nil, err
+	}
+	if mcplogin.IsNativeRedirectForm(r.RedirectURI) && !c.Native {
+		return nil, &RemoteIneligibleError{ClientID: r.ClientID, Profile: c.Profile, Reason: RemoteIneligibleNotDesktop}
 	}
 	if err := reqs.Approve(handle, typed, mcplogin.RemoteDecision{Profile: c.Profile, ActorKind: a.Kind, ActorName: a.Name}); err != nil {
 		return nil, s.mapCodeErr(err)
@@ -1056,7 +1220,7 @@ func (s *RemoteOAuthService) Exchange(in RemoteTokenInput) (TokenResult, *TokenE
 			return errExchangeRefused
 		}
 		current := origin + mcplogin.ResourcePath(r.ClientID)
-		if r.Issuer != origin || r.Resource != current || !redirectAllowed(cfg, r.RedirectURI) {
+		if r.Issuer != origin || r.Resource != current || !s.redirectStillAllowed(cfg, r.ClientID, r.RedirectURI) {
 			return errExchangeRefused
 		}
 		if in.Resource != "" && canonicalResource(origin, in.Resource) != current {

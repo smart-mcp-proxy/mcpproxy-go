@@ -58,6 +58,7 @@ const BLOCKED_LABELS: Record<string, string> = {
   profile_missing: 'The bound profile no longer exists.',
   allow_remote_off: 'The bound profile has "Allow remote connection through the tunnel" switched off.',
   remote_disabled: 'Remote mode is off.',
+  not_desktop_client: 'This sign-in returns to a loopback address, but the client is not marked as a desktop app.',
 }
 
 /** Plain-words reason a remote client or request cannot sign in now. */

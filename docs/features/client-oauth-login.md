@@ -310,6 +310,70 @@ typing it proves you approve the request you are looking at. Five different wron
 minutes cancel every pending remote request. A request expires after ten minutes; at most
 five are pending (two per client).
 
+### Desktop clients (Codex)
+
+A desktop app such as Codex connects to the **public** address through your tunnel like any
+remote client; only its browser sign-in ends on the computer it runs on, at a loopback
+address such as `http://127.0.0.1:<port>/callback` (RFC 8252 §7.3). Mark such a client as a
+desktop app, or its registration is refused:
+
+```bash
+# a read-only profile for Codex (or reuse one that allows remote connections)
+mcpproxy profile create codex-ro --servers <server>,<server> --max-tier read
+mcpproxy profile update codex-ro --allow-remote on
+mcpproxy oauth remote clients add codex --profile codex-ro --name Codex --native
+# later: mcpproxy oauth remote clients set-native codex on|off
+```
+
+(Web UI: **Clients → Remote → Add remote client → Desktop app**, or the checkbox in the
+clients table.)
+
+In the **Codex app**, add an MCP server with:
+
+- **Name**: any, for example `mcpproxy`
+- **Type**: Streamable HTTP
+- **URL**: `https://mcp.example.com/mcp/oauth/codex` (`<public_origin>/mcp/oauth/<client-id>`)
+
+and nothing else (no bearer token, no headers). Save it; if the browser does not open on its
+own, start the sign-in from the server's entry (Codex offers to authenticate a server that
+needs OAuth; restarting Codex after adding the server also brings it up). With the **Codex
+CLI** the same is `codex mcp add mcpproxy --url https://mcp.example.com/mcp/oauth/codex`,
+then `codex mcp login mcpproxy`.
+
+Codex registers, opens your browser on the public origin, and the waiting page shows a code
+and says the client is a desktop app returning to `127.0.0.1:<port>/callback`. Approve the code on the
+MCPProxy computer (`mcpproxy oauth requests approve --code …` or **Clients → Remote**); the
+browser then returns to Codex, which exchanges the code and lists the profile's tools.
+
+What a desktop client may use as its return address: exactly `http://127.0.0.1`,
+`http://[::1]` or `http://localhost` (Claude Code and Cursor use `localhost`), any port, the
+path exactly as registered, no query. No other host spelling, no custom scheme (`codex://`),
+no wildcard. A web connector (ChatGPT, claude.ai) never gets a loopback return, and a loopback
+registration is refused while no client is marked as a desktop app. The browser is sent to the
+loopback address only with an approved code; errors, denials and expiry stay on the MCPProxy
+page.
+
+**Cursor** registers a second, https return address,
+`https://www.cursor.com/agents/mcp/oauth/callback`, in the same registration. Add it to
+`remote_oauth.redirect_uris` (keeping the defaults you use), or Cursor's registration is
+refused as a whole:
+
+```json
+"redirect_uris": [
+  "https://chatgpt.com/connector_platform_oauth_redirect",
+  "https://claude.ai/api/mcp/auth_callback",
+  "https://www.cursor.com/agents/mcp/oauth/callback"
+]
+```
+
+The trade-off: a web connector's code goes to the vendor's https address; a desktop client's
+code goes to whatever program listens on that loopback port of the computer the browser runs
+on. PKCE (mandatory) makes an intercepted code useless without the client's secret verifier,
+and nothing signs in until you type the code on the MCPProxy computer — so approve only a
+code you see in a browser where you started the sign-in yourself. Turn the flag on only
+for desktop apps you run yourself. Switching it off ends open sign-ins of that client and
+refuses a code not yet exchanged; existing logins stay until you `revoke` them.
+
 ### What a remote login can do
 
 - **Its own tokens.** Remote logins use `mcp_rac_` (code), `mcp_rat_` (access) and
@@ -344,6 +408,7 @@ mcpproxy oauth remote clients remove chatgpt   # logins end, client removed
 
 REST (administrator, local only): `GET|POST /api/v1/oauth/remote/clients`,
 `GET|DELETE /api/v1/oauth/remote/clients/{client}`, `PUT …/{client}/binding`,
+`PUT …/{client}/native` (`{"native": true|false}`; also `"native"` on create),
 `POST …/{client}/revoke`, `GET /api/v1/oauth/remote/requests{,/{id}}`,
 `POST /api/v1/oauth/remote/requests/approve` (`{"code", "request_id"?}`),
 `POST /api/v1/oauth/remote/requests/{id}/deny`.

@@ -1808,6 +1808,10 @@ export interface RemoteClient {
   logins: number
   last_used_at?: string
   resource_path: string
+  /** The address to paste into the client (public origin + resource_path); absent while remote mode is off or has no public origin. */
+  mcp_url?: string
+  /** A desktop app: its sign-in returns to a loopback address on its own computer. */
+  native: boolean
 }
 export interface RemoteSignInRequest {
   request_id: string
@@ -1824,8 +1828,10 @@ export interface RemoteSignInRequest {
   expires_at: string
   existing_logins: number
   status: string
+  /** The client is a desktop app; redirect_host is a loopback address on its computer. */
+  native?: boolean
 }
-export interface RemoteClientCreate { client_id: string; display_name?: string; profile: string }
+export interface RemoteClientCreate { client_id: string; display_name?: string; profile: string; native?: boolean }
 
 export type ProfileMoved = { clients: string[]; tokens: string[] }
 export interface ProfileRenameResult { profile: ProfileView; moved: ProfileMoved }

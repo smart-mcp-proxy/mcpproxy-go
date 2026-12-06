@@ -474,7 +474,7 @@ func TestRemoteOAuth_ClientViewWhileRemoteModeOff(t *testing.T) {
 func TestRemoteOAuth_RemoteCallbackExactAndCurrent(t *testing.T) {
 	h := newRemoteHarness(t)
 	reg := h.register()
-	got, ok := h.svc.RemoteCallback(reg, remoteRedirectT)
+	got, ok := h.svc.RemoteCallback(reg, remoteOriginT+"/mcp/oauth/chatgpt", remoteRedirectT)
 	require.True(t, ok)
 	require.Equal(t, remoteRedirectT, got)
 	for _, near := range []string{
@@ -482,7 +482,7 @@ func TestRemoteOAuth_RemoteCallbackExactAndCurrent(t *testing.T) {
 		strings.ToUpper(remoteRedirectT), "https://evil.example.com/connector_platform_oauth_redirect",
 		"https://chatgpt.com.evil.example.com/connector_platform_oauth_redirect", "",
 	} {
-		_, ok := h.svc.RemoteCallback(reg, near)
+		_, ok := h.svc.RemoteCallback(reg, remoteOriginT+"/mcp/oauth/chatgpt", near)
 		assert.False(t, ok, "%q is not the registered callback", near)
 		_, aerr := h.svc.BeginAuthorization(RemoteAuthorizeInput{
 			RegistrationID: reg, RedirectURI: near, State: "s", CodeChallenge: remoteChallenge(),
@@ -491,12 +491,12 @@ func TestRemoteOAuth_RemoteCallbackExactAndCurrent(t *testing.T) {
 		require.NotNil(t, aerr)
 		assert.NotEqual(t, AuthorizeRedirect, aerr.Kind, "%q: no redirect to an unregistered callback", near)
 	}
-	_, ok = h.svc.RemoteCallback("unknown-registration", remoteRedirectT)
+	_, ok = h.svc.RemoteCallback("unknown-registration", "", remoteRedirectT)
 	assert.False(t, ok)
 	// Removed from the allow-list: no longer a callback.
 	h.setConfig(func(c *config.Config) {
 		c.RemoteOAuth.RedirectURIs = []string{"https://claude.ai/api/mcp/auth_callback"}
 	})
-	_, ok = h.svc.RemoteCallback(reg, remoteRedirectT)
+	_, ok = h.svc.RemoteCallback(reg, remoteOriginT+"/mcp/oauth/chatgpt", remoteRedirectT)
 	assert.False(t, ok)
 }

@@ -141,7 +141,7 @@ here, so approving proves you are looking at the same request.`,
 				{"Request", r.RequestID}, {"Client", r.ClientID}, {"Name", r.DisplayName},
 				{"Reports itself as", r.ReportedName}, {"Profile", r.Profile}, {"Profile max tier", r.ProfileMaxTier},
 				{"Can sign in", strconv.FormatBool(r.Eligible)}, {"Blocked by", r.BlockedBy},
-				{"Returns to", r.RedirectHost}, {"From", r.RequesterAddr}, {"Existing logins", strconv.Itoa(r.ExistingLogins)},
+				{"Kind", remoteClientKind(r.Native)}, {"Returns to", r.RedirectHost}, {"From", r.RequesterAddr}, {"Existing logins", strconv.Itoa(r.ExistingLogins)},
 				{"Created", shortTime(r.CreatedAt)}, {"Expires", shortTime(r.ExpiresAt)}, {"Status", r.Status},
 			}
 			return printTable([]string{"FIELD", "VALUE"}, rows)
@@ -285,9 +285,27 @@ func printRemoteClient(data json.RawMessage) error {
 		state = "blocked: " + c.BlockedBy
 	}
 	return printTable([]string{"FIELD", "VALUE"}, [][]string{
-		{"Client", c.ClientID}, {"Name", c.DisplayName}, {"Profile", c.Profile}, {"State", state},
-		{"Logins", strconv.Itoa(c.Logins)}, {"Last used", shortTime(c.LastUsedAt)}, {"Address", c.ResourcePath},
+		{"Client", c.ClientID}, {"Name", c.DisplayName}, {"Kind", remoteClientKind(c.Native)}, {"Profile", c.Profile}, {"State", state},
+		{"Logins", strconv.Itoa(c.Logins)}, {"Last used", shortTime(c.LastUsedAt)}, {"URL", remoteClientURL(c)},
 	})
+}
+
+// remoteClientURL is the address to paste into the client, from the one place
+// the core builds it (mcp_url). Without one (remote mode off or no public
+// origin) it says so next to the path instead of printing a half-built URL.
+func remoteClientURL(c runtime.RemoteClientView) string {
+	if c.MCPURL != "" {
+		return c.MCPURL
+	}
+	return "- (remote mode off or no public origin; path " + c.ResourcePath + ")"
+}
+
+// remoteClientKind names a remote client's kind for people.
+func remoteClientKind(native bool) string {
+	if native {
+		return "desktop app (loopback return)"
+	}
+	return "web connector (https allow-list)"
 }
 
 func printRevoked(data json.RawMessage, what string) error {
@@ -306,7 +324,8 @@ func oauthRemoteClientsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "clients",
 		Short: "Clients that may sign in through the tunnel",
-		Long: `A remote client signs in at <public origin>/mcp/oauth/<client-id> and is bound
+		Long: `A remote client signs in at <public origin>/mcp/oauth/<client-id> (the URL
+column of list, the URL row of show and add) and is bound
 to one profile, which must allow remote connections:
   mcpproxy profile update <profile> --allow-remote on`,
 	}
@@ -338,9 +357,9 @@ to one profile, which must allow remote connections:
 				if !c.Usable {
 					state = "blocked: " + c.BlockedBy
 				}
-				rows = append(rows, []string{c.ClientID, c.Profile, state, strconv.Itoa(c.Logins), shortTime(c.LastUsedAt)})
+				rows = append(rows, []string{c.ClientID, remoteClientKind(c.Native), c.Profile, state, strconv.Itoa(c.Logins), shortTime(c.LastUsedAt), remoteClientURL(c)})
 			}
-			return printTable([]string{"CLIENT", "PROFILE", "STATE", "LOGINS", "LAST USED"}, rows)
+			return printTable([]string{"CLIENT", "KIND", "PROFILE", "STATE", "LOGINS", "LAST USED", "URL"}, rows)
 		},
 	})
 	cmd.AddCommand(&cobra.Command{
@@ -356,19 +375,32 @@ to one profile, which must allow remote connections:
 		},
 	})
 	var addProfile, addName string
+	var addNative bool
 	add := &cobra.Command{
-		Use:   "add <client-id> --profile <profile>",
+		Use:   "add <client-id> --profile <profile> [--native]",
 		Short: "Add a remote client bound to a profile that allows remote connections",
-		Long: `Examples:
+		Long: `--native marks a desktop app (Codex, Claude Code, Cursor): its sign-in returns
+to a loopback address (http://127.0.0.1:<port>/..., http://[::1]:<port>/... or
+http://localhost:<port>/...) on the computer the app runs on, any port. Leave
+it off for web connectors (ChatGPT, claude.ai), which return to an https
+address on the redirect_uris allow-list.
+
+Examples:
   mcpproxy profile update chatgpt-ro --allow-remote on
-  mcpproxy oauth remote clients add chatgpt --profile chatgpt-ro --name ChatGPT`,
+  mcpproxy oauth remote clients add chatgpt --profile chatgpt-ro --name ChatGPT
+  mcpproxy oauth remote clients add codex --profile chatgpt-ro --name Codex --native`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			if addProfile == "" {
 				return flagValidationError{fmt.Errorf("--profile is required")}
 			}
-			data, err := oauthCall("oauth remote clients add", http.MethodPost, "/api/v1/oauth/remote/clients",
-				map[string]string{"client_id": args[0], "display_name": addName, "profile": addProfile})
+			body := map[string]any{"client_id": args[0], "display_name": addName, "profile": addProfile}
+			if addNative {
+				// Sent only when set, so a plain add still works against an
+				// older core that does not know the field.
+				body["native"] = true
+			}
+			data, err := oauthCall("oauth remote clients add", http.MethodPost, "/api/v1/oauth/remote/clients", body)
 			if err != nil {
 				return err
 			}
@@ -377,7 +409,33 @@ to one profile, which must allow remote connections:
 	}
 	add.Flags().StringVar(&addProfile, "profile", "", "profile the client is bound to (must allow remote connections)")
 	add.Flags().StringVar(&addName, "name", "", "display name")
+	add.Flags().BoolVar(&addNative, "native", false, "a desktop app whose sign-in returns to a loopback address on its own computer")
 	cmd.AddCommand(add)
+	cmd.AddCommand(&cobra.Command{
+		Use:   "set-native <client-id> on|off",
+		Short: "Mark a remote client as a desktop app (on) or a web connector (off)",
+		Long: `on: the client's sign-in may return to a loopback address on the computer the
+app runs on (any port). off: only the https redirect_uris allow-list; open
+sign-in requests of the client end and a code not yet exchanged is refused.
+Existing logins stay; end them with: mcpproxy oauth remote clients revoke <client-id>`,
+		Args: cobra.ExactArgs(2),
+		RunE: func(_ *cobra.Command, args []string) error {
+			var native bool
+			switch args[1] {
+			case "on":
+				native = true
+			case "off":
+			default:
+				return flagValidationError{fmt.Errorf("the second argument must be on or off")}
+			}
+			data, err := oauthCall("oauth remote clients set-native", http.MethodPut, "/api/v1/oauth/remote/clients/"+url.PathEscape(args[0])+"/native",
+				map[string]bool{"native": native})
+			if err != nil {
+				return err
+			}
+			return printRemoteClient(data)
+		},
+	})
 	var bindProfile string
 	bind := &cobra.Command{
 		Use:   "bind <client-id> --profile <profile>",

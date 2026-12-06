@@ -140,6 +140,28 @@ plain 400 and logs no address): add `"redirect_uris": ["https://claude.ai/api/mc
 to `remote_oauth`, retry, then remove the entries one at a time to find which one claude.ai
 uses, and record it.
 
+## 5a. Codex (desktop client)
+
+```bash
+mcpx oauth remote clients add codex --profile remote-ro --name Codex --native
+mcpx oauth remote clients list          # codex: KIND "desktop app (loopback return)"
+```
+
+1. In the Codex app add an MCP server: **Name** `mcpproxy`, **Type** Streamable HTTP, **URL**
+   `https://<your-hostname>/mcp/oauth/codex`, nothing else. (CLI: `codex mcp add mcpproxy
+   --url https://<your-hostname>/mcp/oauth/codex`, then `codex mcp login mcpproxy`.)
+2. The browser opens **Waiting for approval** on your hostname; the page says "a desktop app"
+   and names `127.0.0.1:<port>`. Record the port and the Codex version.
+3. `mcpx oauth requests show <request-id>` (or `-o json`) shows Kind "desktop app"; approve with
+   `mcpx oauth requests approve --code <code>`.
+4. The browser returns to Codex ("authentication complete" or similar); Codex lists the tools
+   of `remote-ro`. Call `everything` `echo`.
+5. `mcpx oauth remote clients set-native codex off`, then start a new sign-in from Codex. With
+   Codex as the only desktop client, Codex's fresh registration is refused
+   (`invalid_redirect_uri` in Codex's error); no browser page opens. Switch it back on.
+6. If registration fails while the flag is on, record the error Codex shows and the Codex
+   version in the Record (the redirect it registers is `http://127.0.0.1:<port>/callback`).
+
 ## 6. Revoke, off, reset
 
 ```bash
@@ -183,5 +205,6 @@ rm -rf /tmp/mcpproxy-remote-data /tmp/mcpproxy-remote /tmp/cloudflared-check.yml
 | ChatGPT mobile | |
 | Dots | |
 | claude.ai: redirect URI used, sign-in, tool call | |
+| Codex (version): redirect URI and port, sign-in, tool call, set-native off refusal | |
 | Revoke / allow_remote off / off-after-use 404 / reset | |
 | macOS tray notification | |

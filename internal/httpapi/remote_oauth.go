@@ -32,6 +32,15 @@ type RemoteClientRequest struct {
 	ClientID    string `json:"client_id"`
 	DisplayName string `json:"display_name,omitempty"`
 	Profile     string `json:"profile"`
+	// Native marks a desktop client whose sign-in returns to a loopback
+	// address on its own computer (default false).
+	Native bool `json:"native,omitempty"`
+}
+
+// RemoteNativeRequest is the body of PUT /api/v1/oauth/remote/clients/{client}/native.
+type RemoteNativeRequest struct {
+	// Native is required: an empty body must not switch the flag off.
+	Native *bool `json:"native" validate:"required"`
 }
 
 // RemoteBindingRequest is the body of PUT /api/v1/oauth/remote/clients/{client}/binding.
@@ -73,6 +82,10 @@ func (s *Server) registerRemoteOAuthAdminRoutes(r chi.Router) {
 	// connections before a client is created or rebound (FR-020a).
 	r.Post("/oauth/remote/clients", admin(s.handleCreateRemoteClient))
 	r.Put("/oauth/remote/clients/{client}/binding", admin(s.handlePutRemoteClientBinding))
+	// guarded: RemoteOAuthService.SetClientNative; turning it off ends the
+	// client's open requests, turning it on widens only that client's
+	// return addresses to loopback.
+	r.Put("/oauth/remote/clients/{client}/native", admin(s.handlePutRemoteClientNative))
 	// exempt: a revoke and a forget only remove access.
 	r.Post("/oauth/remote/clients/{client}/revoke", admin(s.handleRevokeRemoteClient))
 	r.Delete("/oauth/remote/clients/{client}", admin(s.handleForgetRemoteClient))
@@ -195,7 +208,8 @@ func (s *Server) handleCreateRemoteClient(w http.ResponseWriter, r *http.Request
 	if !s.decodeRemoteBody(w, r, &req) {
 		return
 	}
-	v, err := svc.CreateClient(r.Context(), actorFromRequest(r), strings.TrimSpace(req.ClientID), req.DisplayName, strings.TrimSpace(req.Profile))
+	v, err := svc.CreateClientWith(r.Context(), actorFromRequest(r), strings.TrimSpace(req.ClientID), req.DisplayName, strings.TrimSpace(req.Profile),
+		runtime.RemoteClientOptions{Native: req.Native})
 	if err != nil {
 		s.writeRemoteOAuthFailure(w, r, err)
 		return
@@ -228,6 +242,41 @@ func (s *Server) handlePutRemoteClientBinding(w http.ResponseWriter, r *http.Req
 		return
 	}
 	v, err := svc.RebindClient(r.Context(), actorFromRequest(r), chi.URLParam(r, "client"), strings.TrimSpace(req.Profile))
+	if err != nil {
+		s.writeRemoteOAuthFailure(w, r, err)
+		return
+	}
+	s.writeSuccess(w, v)
+}
+
+// handlePutRemoteClientNative godoc
+// @Summary     Mark a remote sign-in client as a desktop app (Spec 145)
+// @Description native=true lets the client's sign-in return to a loopback address on its own computer (http://127.0.0.1, http://[::1] or http://localhost, any port, path and query exact, RFC 8252 §7.3). native=false restores the https allow-list only, ends the client's open requests and refuses a code not yet exchanged; existing logins stay. Administrator only.
+// @Tags        clients
+// @Accept      json
+// @Produce     json
+// @Security    ApiKeyAuth
+// @Security    ApiKeyQuery
+// @Param       client path string true "Client id"
+// @Param       body body RemoteNativeRequest true "Desktop app flag (required)"
+// @Success     200 {object} contracts.APIResponse{data=runtime.RemoteClientView}
+// @Failure     403 {object} contracts.ErrorResponse "Administrator credentials required"
+// @Failure     404 {object} ClientBindingErrorResponse "Unknown client"
+// @Router      /api/v1/oauth/remote/clients/{client}/native [put]
+func (s *Server) handlePutRemoteClientNative(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.remoteOAuthOrWrite(w, r)
+	if !ok {
+		return
+	}
+	var req RemoteNativeRequest
+	if !s.decodeRemoteBody(w, r, &req) {
+		return
+	}
+	if req.Native == nil {
+		s.writeClientBindingError(w, r, http.StatusBadRequest, "invalid_body", "", "native (true or false) is required")
+		return
+	}
+	v, err := svc.SetClientNative(r.Context(), actorFromRequest(r), chi.URLParam(r, "client"), *req.Native)
 	if err != nil {
 		s.writeRemoteOAuthFailure(w, r, err)
 		return
