@@ -2331,6 +2331,8 @@ components:
           uniqueItems: false
         oauth_token_storage:
           $ref: '#/components/schemas/contracts.OAuthTokenStorageReport'
+        remote_oauth:
+          $ref: '#/components/schemas/contracts.RemoteOAuthReport'
         runtime_warnings:
           items:
             type: string
@@ -3409,6 +3411,63 @@ components:
     contracts.RegistryUnavailable:
       properties:
         reason:
+          type: string
+      type: object
+    contracts.RemoteOAuthReport:
+      description: |-
+        RemoteOAuth (Spec 145 FR-035) is the remote sign-in section: present
+        only while remote mode is on or its marker exists. Administrators only.
+      properties:
+        active_logins:
+          type: integer
+        allow_remote_profiles:
+          description: AllowRemoteProfiles names the profiles with allow_remote on.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        classified_last_24h:
+          additionalProperties:
+            type: integer
+          description: |-
+            ClassifiedLast24h counts requests classified remote in the last 24
+            hours by the signal that classified them; RefusedLast24h counts
+            refused remote requests by "<reason>/<signal>".
+          type: object
+        enabled:
+          description: |-
+            Enabled: remote mode is on and usable (mcp_oauth_enabled on, a valid
+            public origin).
+          type: boolean
+        marker_present:
+          description: |-
+            MarkerPresent: remote mode was used and not reset (FR-025a). While it
+            is present and Enabled is false, every tunnel request gets 404.
+          type: boolean
+        pending_requests:
+          type: integer
+        public_origin:
+          type: string
+        refused_last_24h:
+          additionalProperties:
+            type: integer
+          type: object
+        remote_clients:
+          type: integer
+        warnings:
+          items:
+            $ref: '#/components/schemas/contracts.RemoteOAuthWarning'
+          type: array
+          uniqueItems: false
+      type: object
+    contracts.RemoteOAuthWarning:
+      properties:
+        code:
+          type: string
+        informational:
+          description: Informational warnings need no action.
+          type: boolean
+        message:
           type: string
       type: object
     contracts.ReplayToolCallRequest:
@@ -10490,6 +10549,44 @@ paths:
       - ApiKeyAuth: []
       - ApiKeyQuery: []
       summary: Reset remote mode (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/status:
+    get:
+      description: Remote mode, the public origin, whether the remote-mode marker
+        exists, counts of remote requests in the last 24 hours by classifying signal
+        and refusal reason, pending requests, remote clients and active logins, the
+        profiles that allow remote connections, and the doctor warnings (FR-035).
+        While remote mode is off and was never used, everything is empty. Administrator
+        only.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Remote sign-in status (Spec 145)
       tags:
       - clients
   /api/v1/onboarding/mark:
