@@ -355,22 +355,38 @@ var errRemoteModeOn = errors.New("remote mode is on: switch remote_oauth.enabled
 // guards marker writes, so an enable is either seen here or writes the
 // marker after the reset).
 func (m *remoteMode) reset(cfg func() *config.Config) error {
+	_, err := m.resetWith(cfg, nil)
+	return err
+}
+
+// resetWith is reset that first runs purge (the remote clients, registrations
+// and logins, FR-025a) under the same lock and off-check. The marker is
+// deleted only after a successful purge, so a failed purge leaves remote mode
+// "used" and tunnel traffic refused.
+func (m *remoteMode) resetWith(cfg func() *config.Config, purge func() (int, error)) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.observedOn || cfg().RemoteOAuthEnabled() {
-		return errRemoteModeOn
+		return 0, errRemoteModeOn
 	}
 	st := m.storeOrNil()
 	if st == nil {
-		return errors.New("storage is not available")
+		return 0, errors.New("storage is not available")
+	}
+	n := 0
+	if purge != nil {
+		var err error
+		if n, err = purge(); err != nil {
+			return 0, fmt.Errorf("remove remote sign-in state: %w", err)
+		}
 	}
 	if err := st.DeleteRemoteOAuthMarker(); err != nil {
-		return fmt.Errorf("delete the remote-mode marker: %w", err)
+		return n, fmt.Errorf("delete the remote-mode marker: %w", err)
 	}
 	m.view.Store(&remoteMarkerView{})
 	m.used.Store(false)
 	m.sticky.Store(nil)
-	return nil
+	return n, nil
 }
 
 // --- the choke point ------------------------------------------------------------

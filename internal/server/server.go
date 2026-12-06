@@ -3784,6 +3784,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	httpAPIServer.SetProfilesService(s.runtime.ProfilesService())
 	// Spec 145 FR-025a: `mcpproxy oauth remote reset`.
 	httpAPIServer.SetRemoteOAuthReset(s.ResetRemoteOAuth)
+	httpAPIServer.SetRemoteOAuthService(s.runtime.RemoteOAuthService())
 	// Spec 108-h: the `profiles` admin MCP tool reads the same admin views the
 	// REST routes do (one implementation, FR-037).
 	s.mcpProxy.SetAdminViews(httpAPIServer)

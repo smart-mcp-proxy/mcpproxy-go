@@ -353,9 +353,11 @@ func TestRemoteWalk_NeverUsedOffAfterUseAndReset(t *testing.T) {
 
 	// Reset is refused while on, allowed while off.
 	d.env.proxyServer.runtime.UpdateConfig(&on, "")
-	require.ErrorIs(t, d.env.proxyServer.ResetRemoteOAuth(), errRemoteModeOn)
+	_, err = d.env.proxyServer.ResetRemoteOAuth()
+	require.ErrorIs(t, err, errRemoteModeOn)
 	d.env.proxyServer.runtime.UpdateConfig(&off, "")
-	require.NoError(t, d.env.proxyServer.ResetRemoteOAuth())
+	_, err = d.env.proxyServer.ResetRemoteOAuth()
+	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, rawStatus(t, "tcp", addr, http.MethodGet, statusReq), "after reset: previous answers")
 	mk, err = sm.RemoteOAuthMarker()
 	require.NoError(t, err)

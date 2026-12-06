@@ -935,6 +935,20 @@ components:
       type: object
     config.ProfileConfig:
       properties:
+        allow_remote:
+          description: |-
+            AllowRemote (Spec 145 FR-020a) lets remote clients - signed in through
+            the operator's tunnel - be bound to this profile. nil or false = off,
+            the default on every profile; only an administrator switches it on. It
+            is a delivery gate, not tool policy: it does not make a profile
+            non-legacy and changes no local access decision.
+          type: boolean
+        allow_remote_base:
+          description: |-
+            AllowRemoteBase is write-only: an update that sets AllowRemote carries
+            the value it expects to replace, so a stale editor cannot flip the
+            switch (409). It is never stored.
+          type: boolean
         code_execution:
           description: |-
             CodeExecution: nil = inherit the global enable_code_execution gate;
@@ -5795,6 +5809,9 @@ components:
       type: object
     httpapi.ProfileViewData:
       properties:
+        allow_remote:
+          description: AllowRemote is the Spec 145 remote switch; absent = off.
+          type: boolean
         blocked_24h:
           type: integer
         calls_24h:
@@ -5868,10 +5885,58 @@ components:
         profile:
           type: string
       type: object
+    httpapi.RemoteApproveRequest:
+      properties:
+        code:
+          description: Code is the code the remote browser shows, typed by the administrator.
+          type: string
+        request_id:
+          description: RequestID, when given, must be the request the code belongs
+            to.
+          type: string
+      type: object
+    httpapi.RemoteBindingRequest:
+      properties:
+        profile:
+          type: string
+      type: object
+    httpapi.RemoteClientRequest:
+      properties:
+        client_id:
+          type: string
+        display_name:
+          type: string
+        profile:
+          type: string
+      type: object
+    httpapi.RemoteClientsResponse:
+      properties:
+        clients:
+          items:
+            $ref: '#/components/schemas/runtime.RemoteClientView'
+          type: array
+          uniqueItems: false
+      type: object
     httpapi.RemoteOAuthResetResponse:
       properties:
+        logins_revoked:
+          description: LoginsRevoked counts the remote logins the reset revoked.
+          type: integer
         reset:
           type: boolean
+      type: object
+    httpapi.RemoteRequestsResponse:
+      properties:
+        requests:
+          items:
+            $ref: '#/components/schemas/runtime.RemoteRequestView'
+          type: array
+          uniqueItems: false
+      type: object
+    httpapi.RemoteRevokeResponse:
+      properties:
+        logins_revoked:
+          type: integer
       type: object
     httpapi.RenameProfileRequest:
       properties:
@@ -6569,6 +6634,9 @@ components:
       type: object
     runtime.ProfileView:
       properties:
+        allow_remote:
+          description: AllowRemote is the Spec 145 remote switch; absent = off.
+          type: boolean
         blocked_24h:
           type: integer
         calls_24h:
@@ -6624,6 +6692,60 @@ components:
           type: string
         used_by:
           $ref: '#/components/schemas/runtime.UsedBy'
+      type: object
+    runtime.RemoteClientView:
+      properties:
+        blocked_by:
+          type: string
+        client_id:
+          type: string
+        created_at:
+          type: string
+        display_name:
+          type: string
+        last_used_at:
+          type: string
+        logins:
+          type: integer
+        profile:
+          type: string
+        resource_path:
+          type: string
+        updated_at:
+          type: string
+        usable:
+          type: boolean
+      type: object
+    runtime.RemoteRequestView:
+      properties:
+        blocked_by:
+          type: string
+        client_id:
+          type: string
+        created_at:
+          type: string
+        display_name:
+          type: string
+        eligible:
+          type: boolean
+        existing_logins:
+          type: integer
+        expires_at:
+          type: string
+        profile:
+          type: string
+        profile_max_tier:
+          type: string
+        redirect_host:
+          type: string
+        reported_name:
+          type: string
+        request_id:
+          type: string
+        requester_address:
+          type: string
+        status:
+          type: string
       type: object
     runtime.SuggestionKind:
       type: string
@@ -9833,13 +9955,507 @@ paths:
       summary: Preview a sign-in decision
       tags:
       - clients
+  /api/v1/oauth/remote/clients:
+    get:
+      description: Remote clients with their profile, whether they can sign in now
+        (usable, blocked_by), their live login count and last use. Administrator only.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: List remote sign-in clients (Spec 145)
+      tags:
+      - clients
+    post:
+      description: Creates a client that may sign in through the tunnel at /mcp/oauth/{client_id},
+        bound to a profile that allows remote connections (allow_remote). 409 remote_allow_remote_off
+        / no_remote_profile when the profile does not allow them, 409 client_exists
+        when the id is taken. Administrator only.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.RemoteClientRequest'
+        description: Client
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Profile does not allow remote connections, or the id is taken
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Invalid client id or display name
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Create a remote sign-in client (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/clients/{client}:
+    delete:
+      description: Revokes every login of the client and removes it. Administrator
+        only.
+      parameters:
+      - description: Client id
+        in: path
+        name: client
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown client
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Remove a remote sign-in client (Spec 145)
+      tags:
+      - clients
+    get:
+      description: Administrator only. 404 client_not_found for an unknown client.
+      parameters:
+      - description: Client id
+        in: path
+        name: client
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown client
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Get one remote sign-in client (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/clients/{client}/binding:
+    put:
+      description: The new profile must allow remote connections. Existing logins
+        of the client follow the new profile on their next request. Administrator
+        only.
+      parameters:
+      - description: Client id
+        in: path
+        name: client
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.RemoteBindingRequest'
+        description: Profile
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown client
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Profile does not allow remote connections
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Bind a remote sign-in client to another profile (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/clients/{client}/revoke:
+    post:
+      description: The client stays; its logins stop working on their next request
+        and open requests end. Administrator only.
+      parameters:
+      - description: Client id
+        in: path
+        name: client
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown client
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Revoke every login of a remote client (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/requests:
+    get:
+      description: 'Pending requests with the client, its profile and whether it may
+        sign in now, the redirect host, the address the tunnel reported and the expiry.
+        The approval code is never shown here: it is read from the remote browser
+        and typed. Administrator only.'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: List pending remote sign-in requests (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/requests/{id}:
+    get:
+      description: Administrator only. 404 request_not_found for an unknown or ended
+        request.
+      parameters:
+      - description: Request id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown request
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Get one remote sign-in request (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/requests/{id}/deny:
+    post:
+      description: The waiting browser is sent back to the client with access_denied.
+        Administrator only.
+      parameters:
+      - description: Request id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Already decided
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Deny a remote sign-in request (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/requests/approve:
+    post:
+      description: Approves the pending request whose code the remote browser shows.
+        With request_id the code must be that request's. The client must still be
+        allowed to sign in (checked before the code). 422 wrong_code for a code that
+        matches nothing; the fifth wrong code cancels every pending remote request
+        (429 too_many_wrong_codes). The answer never carries the redirect or the authorization
+        code. Administrator only.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.RemoteApproveRequest'
+        description: Code
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown request, or remote mode is off
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: The client may not sign in remotely, or the request was decided
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Wrong or missing code
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Too many wrong codes
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Approve a remote sign-in request by its code (Spec 145)
+      tags:
+      - clients
   /api/v1/oauth/remote/reset:
     post:
       description: 'Forgets that remote mode was ever used: deletes the remote-mode
         marker, so requests are no longer classified while remote mode is off and
-        tunnel traffic is served as before remote mode was first switched on. Refused
-        with 409 while remote_oauth.enabled is on. Administrator only; never served
-        to a remote request.'
+        tunnel traffic is served as before remote mode was first switched on, and
+        removes every remote client, registration and login (FR-025a). Refused with
+        409 while remote_oauth.enabled is on. Administrator only; never served to
+        a remote request.'
       responses:
         "200":
           content:

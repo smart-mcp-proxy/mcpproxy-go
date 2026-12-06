@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -338,7 +339,7 @@ func (s *RemoteOAuthService) view(cfg *config.Config, c storage.RemoteOAuthClien
 // allow remote connections (FR-020, FR-020a).
 func (s *RemoteOAuthService) CreateClient(ctx context.Context, a Actor, clientID, displayName, profileName string) (*RemoteClientView, error) {
 	if !auth.ValidClientID(clientID) {
-		return nil, &ValidationError{Field: "client_id", Message: "client id must be 1-64 characters of letters, digits, '-', '_' or '.'"}
+		return nil, &ValidationError{Field: "client_id", Message: "client id must be 1-56 lower-case letters, digits, '-' or '_', starting with a letter or digit"}
 	}
 	displayName = mcplogin.StripFormat(strings.TrimSpace(displayName))
 	if len(displayName) > 80 {
@@ -1263,4 +1264,37 @@ func (s *RemoteOAuthService) writeGrantRow(change profile.ChangeKind, a Actor, g
 		a.Surface = profile.SurfaceAPI
 	}
 	s.writeRow(context.Background(), a, change, prof, prof, g.Client, meta)
+}
+
+// RemoteOAuthErrorStatus maps a remote sign-in refusal to its wire code and
+// HTTP status for the administrator surfaces (REST, CLI). ok is false for an
+// error that is not a typed refusal (an internal failure).
+func RemoteOAuthErrorStatus(err error) (code string, status int, ok bool) {
+	var ine *RemoteIneligibleError
+	var exists *RemoteClientExistsError
+	var missing *RemoteClientNotFoundError
+	var ve *ValidationError
+	switch {
+	case errors.Is(err, ErrRemoteDisabled):
+		return "remote_disabled", http.StatusNotFound, true
+	case errors.Is(err, ErrNoRemoteProfile):
+		return "no_remote_profile", http.StatusConflict, true
+	case errors.As(err, &ine):
+		return ine.Code(), http.StatusConflict, true
+	case errors.As(err, &exists):
+		return exists.Code(), http.StatusConflict, true
+	case errors.As(err, &missing):
+		return "client_not_found", http.StatusNotFound, true
+	case errors.Is(err, mcplogin.ErrRequestNotFound):
+		return "request_not_found", http.StatusNotFound, true
+	case errors.Is(err, mcplogin.ErrAlreadyDecided):
+		return "already_decided", http.StatusConflict, true
+	case errors.Is(err, ErrRemoteWrongCode):
+		return "wrong_code", http.StatusUnprocessableEntity, true
+	case errors.Is(err, ErrRemoteTooManyWrongCodes):
+		return "too_many_wrong_codes", http.StatusTooManyRequests, true
+	case errors.As(err, &ve):
+		return "invalid_" + ve.Field, http.StatusUnprocessableEntity, true
+	}
+	return "", 0, false
 }
