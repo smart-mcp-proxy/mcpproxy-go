@@ -66,6 +66,10 @@ What a remote login gets:
   and falls back to `initialize`. Any other request (prompts, resources, logging, completion,
   tasks, subscriptions) is answered "method not found" without reaching MCPProxy's MCP
   server; a notification, batch or malformed message outside the list gets `403`.
+- **Bounded connections**: per login at most 4 requests in progress and 4 open listening
+  streams (`GET`), 8 sessions. Clients such as ChatGPT open a new session and stream per
+  conversation without closing the old ones, so a login's new stream ends its own oldest
+  one instead of being refused.
 - **Never administrator rights.** Approval happens only on a local surface, by code.
 
 The threat to keep in mind: if your tunnel removed every header **and** rewrote `Host` to

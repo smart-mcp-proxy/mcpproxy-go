@@ -43,6 +43,12 @@ const (
 	// responses (FR-029).
 	remoteStreamsPerGrant = 4
 	remoteStreamsTotal    = 32
+	// remoteListensPerGrant and remoteListensTotal cap open listening
+	// streams (GET) apart from requests: clients such as ChatGPT open a new
+	// session and stream per conversation and never close the old ones, so
+	// past the per-grant cap a sign-in's new stream ends its own oldest one.
+	remoteListensPerGrant = 4
+	remoteListensTotal    = 32
 	// remoteTokenUnauthInflight caps token requests without an authentic
 	// refresh token in flight at once (FR-027).
 	remoteTokenUnauthInflight = 4
@@ -76,6 +82,8 @@ type remoteState struct {
 	failUpdated   time.Time
 	streams       map[string]int
 	streamsTotal  int
+	listens       map[string][]*remoteListen
+	listensTotal  int
 	// sessions binds every MCP session id a remote login created to its
 	// grant: the MCP server's session table is shared with the local
 	// transports, so a remote request may only name a session its own grant
@@ -760,6 +768,58 @@ func (st *remoteState) takeStream(grantID string) bool {
 	return true
 }
 
+// remoteListen is one open listening stream (GET) of a remote sign-in.
+type remoteListen struct{ cancel func() }
+
+// takeListen takes a listening-stream slot for grantID; end ends the
+// stream. Past remoteListensPerGrant the grant's oldest streams are evicted
+// and their end functions returned for the caller to run (outside the lock).
+// Only the grant's own streams are evicted: past remoteListensTotal a new
+// stream is refused.
+func (st *remoteState) takeListen(grantID string, end func()) (l *remoteListen, ok bool, evicted []func()) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.listens == nil {
+		st.listens = map[string][]*remoteListen{}
+	}
+	list := st.listens[grantID]
+	for len(list) >= remoteListensPerGrant {
+		evicted = append(evicted, list[0].cancel)
+		list = list[1:]
+		st.listensTotal--
+	}
+	st.listens[grantID] = list
+	if st.listensTotal >= remoteListensTotal {
+		if len(list) == 0 {
+			delete(st.listens, grantID)
+		}
+		return nil, false, evicted
+	}
+	l = &remoteListen{cancel: end}
+	st.listens[grantID] = append(list, l)
+	st.listensTotal++
+	return l, true, evicted
+}
+
+// releaseListen frees l's slot, unless it was already evicted.
+func (st *remoteState) releaseListen(grantID string, l *remoteListen) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	list := st.listens[grantID]
+	for i, x := range list {
+		if x == l {
+			list = append(list[:i:i], list[i+1:]...)
+			st.listensTotal--
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(st.listens, grantID)
+	} else {
+		st.listens[grantID] = list
+	}
+}
+
 func (st *remoteState) releaseStream(grantID string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -816,12 +876,31 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 		remoteJSONRPCError(w, http.StatusNotFound, -32001, "session not found")
 		return
 	}
-	if !st.takeStream(gid) {
-		w.Header().Set("Retry-After", "1")
-		remoteJSONRPCError(w, http.StatusTooManyRequests, -32002, "too many open requests for this sign-in")
-		return
+	if r.Method == http.MethodGet {
+		// A listening stream: its own slots, and a sign-in's new stream ends
+		// its oldest past the cap, so abandoned sessions' idle streams never
+		// block it or its requests.
+		ctx, end := context.WithCancel(r.Context())
+		defer end()
+		r = r.WithContext(ctx)
+		l, ok, evicted := st.takeListen(gid, end)
+		for _, e := range evicted {
+			e()
+		}
+		if !ok {
+			w.Header().Set("Retry-After", "1")
+			remoteJSONRPCError(w, http.StatusTooManyRequests, -32002, "too many open streams")
+			return
+		}
+		defer st.releaseListen(gid, l)
+	} else {
+		if !st.takeStream(gid) {
+			w.Header().Set("Retry-After", "1")
+			remoteJSONRPCError(w, http.StatusTooManyRequests, -32002, "too many open requests for this sign-in")
+			return
+		}
+		defer st.releaseStream(gid)
 	}
-	defer st.releaseStream(gid)
 	if r.Method == http.MethodPost && !remoteMethodGate(w, r) {
 		return
 	}

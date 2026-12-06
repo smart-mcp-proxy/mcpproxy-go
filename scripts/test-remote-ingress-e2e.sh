@@ -339,6 +339,25 @@ for m in prompts/list logging/setLevel resources/list subscriptions/listen; do
 	eq "remote MCP: $m is not served" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" "$body" "$SID")"
 	eq "$m: method not found for its id" "4 -32601 null" "$(mcpbody | jq -r '"\(.id) \(.error.code) \(.result)"')"
 done
+# ChatGPT opens a new session and a long-lived GET stream per conversation and
+# never closes the old ones (2026-12-06 tunnel log). Idle streams must not use
+# up the sign-in's request slots: replay 6 such sessions, then call a tool.
+LISTEN_PIDS=()
+for i in 1 2 3 4 5 6; do
+	mcp "$A" /mcp/oauth/chatgpt "$AT" "$INIT" >/dev/null
+	s=$(cat "$WORK/mcp.sid")
+	mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$s" >/dev/null
+	curl -s -o /dev/null --max-time 60 -H "Authorization: Bearer $AT" -H "Mcp-Session-Id: $s" \
+		-H 'Accept: text/event-stream' "$A/mcp/oauth/chatgpt" &
+	LISTEN_PIDS+=($!)
+	sleep 0.3
+done
+eq "after 6 open streams: tools/call" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"retrieve_tools","arguments":{"query":"echo"}}}' "$s")"
+eq "after 6 open streams: the call has a result" "true" "$(mcpbody | jq -r '.result != null and (.result.isError // false) == false')"
+sleep 0.5
+open=0; for p in "${LISTEN_PIDS[@]}"; do kill -0 "$p" 2>/dev/null && open=$((open + 1)); done
+eq "the sign-in's oldest streams were ended (4 stay open)" "4" "$open"
+for p in "${LISTEN_PIDS[@]}"; do kill "$p" 2>/dev/null; done; wait "${LISTEN_PIDS[@]}" 2>/dev/null
 eq "remote MCP: a notification outside the list is refused" "403" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}' "$SID")"
 eq "remote MCP: a smuggled case-variant method is refused" "403" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":6,"method":"ping","Method":"prompts/list"}' "$SID")"
 eq "remote MCP: another client's address" "401" "$(mcp "$A" /mcp/oauth/claude-code "$AT" "$INIT")"

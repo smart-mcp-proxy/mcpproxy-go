@@ -314,3 +314,46 @@ func TestEndRemoteSessionEndsTransportState(t *testing.T) {
 	s.endRemoteSession(sid)
 	require.Equal(t, []string{sid}, ended, "the transport's DELETE path ran")
 }
+
+// ChatGPT (2026-12-06 tunnel log) opens a new session and a long-lived GET
+// stream per conversation and never closes the old ones. Listening streams
+// have their own slots, apart from requests, and a sign-in's new stream ends
+// its own oldest one, so idle streams can never starve tools/call.
+func TestRemoteListenSlots(t *testing.T) {
+	st := &remoteState{streams: map[string]int{}}
+	var ended []int
+	var held []*remoteListen
+	for i := 0; i < remoteListensPerGrant+3; i++ {
+		i := i
+		l, ok, evicted := st.takeListen("g", func() { ended = append(ended, i) })
+		require.True(t, ok, "a sign-in can always open a new stream")
+		for _, c := range evicted {
+			c()
+		}
+		held = append(held, l)
+	}
+	assert.Equal(t, []int{0, 1, 2}, ended, "the sign-in's oldest streams end, in order")
+	assert.Equal(t, remoteListensPerGrant, st.listensTotal)
+	for i := 0; i < remoteStreamsPerGrant; i++ {
+		require.True(t, st.takeStream("g"), "requests are not crowded out by streams")
+	}
+	for _, l := range held {
+		st.releaseListen("g", l) // evicted ones are released once their handler returns
+	}
+	assert.Zero(t, st.listensTotal)
+	assert.Empty(t, st.listens)
+
+	// Another sign-in's streams are never ended to make room; past the total
+	// a new stream is refused.
+	st2 := &remoteState{streams: map[string]int{}}
+	n := 0
+	for i := 0; ; i++ {
+		_, ok, evicted := st2.takeListen(fmt.Sprintf("grant-%d", i), func() {})
+		require.Empty(t, evicted)
+		if !ok {
+			break
+		}
+		n++
+	}
+	assert.Equal(t, remoteListensTotal, n, "total cap")
+}
