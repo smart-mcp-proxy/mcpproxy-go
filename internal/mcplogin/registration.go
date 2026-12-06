@@ -106,11 +106,27 @@ const MaxRemoteRedirectURIs = 4
 // the configured allow-list (https only; no loopback, no prefix or pattern
 // match), and at least one must be given.
 func ValidateRemoteRegistration(req RegistrationRequest, allowed []string) (Registration, *RegError) {
+	return ValidateRemoteRegistrationWith(req, allowed, false)
+}
+
+// ValidateRemoteRegistrationWith is ValidateRemoteRegistration that also
+// accepts native loopback redirect URIs (ParseNativeRedirect) when
+// nativeAllowed is true, i.e. when the operator has marked at least one
+// remote client as a desktop client. Which client may use such a
+// registration is decided at authorization, against the resource it names.
+func ValidateRemoteRegistrationWith(req RegistrationRequest, allowed []string, nativeAllowed bool) (Registration, *RegError) {
 	if len(req.RedirectURIs) == 0 || len(req.RedirectURIs) > MaxRemoteRedirectURIs {
 		return Registration{}, &RegError{Code: ErrCodeInvalidRedirectURI,
 			Description: "between 1 and 4 redirect_uris are required"}
 	}
 	for _, u := range req.RedirectURIs {
+		if IsNativeRedirectForm(u) {
+			if _, ok := ParseNativeRedirect(u); !ok || !nativeAllowed {
+				return Registration{}, &RegError{Code: ErrCodeInvalidRedirectURI,
+					Description: "redirect_uri is not on this server's allow-list for remote clients"}
+			}
+			continue
+		}
 		ok := false
 		for _, a := range allowed {
 			if u == a && strings.HasPrefix(a, "https://") {

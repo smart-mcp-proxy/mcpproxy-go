@@ -317,6 +317,23 @@ func TestEndRemoteSessionEndsTransportState(t *testing.T) {
 	require.Equal(t, []string{sid}, ended, "the transport's DELETE path ran")
 }
 
+// A desktop client's waiting page says so and names the loopback address the
+// browser returns to; other clients' pages do not carry that note.
+func TestRemoteWaitPageNamesDesktopClients(t *testing.T) {
+	render := func(native bool) string {
+		rec := httptest.NewRecorder()
+		remotePage(rec, http.StatusOK, remotePageData{Title: "Waiting for approval", Wait: &remoteWaitDetails{
+			Name: "Codex", RedirectHost: "127.0.0.1:61234", Code: "ABCD-EFGH", Minutes: 5, Native: native,
+		}}, 0)
+		return rec.Body.String()
+	}
+	page := render(true)
+	assert.Contains(t, page, "a desktop app")
+	assert.Contains(t, page, "127.0.0.1:61234")
+	assert.Contains(t, page, "loopback address")
+	assert.NotContains(t, render(false), "desktop app")
+}
+
 // ChatGPT (2026-12-06 tunnel log) opens a new session and a long-lived GET
 // stream per conversation and never closes the old ones. Listening streams
 // have their own slots, apart from requests, and a sign-in's new stream ends

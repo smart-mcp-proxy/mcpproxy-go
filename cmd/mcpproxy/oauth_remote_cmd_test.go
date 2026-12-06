@@ -76,3 +76,40 @@ func TestOAuthRemote_Status(t *testing.T) {
 	assert.Contains(t, out, "Remote clients: 1")
 	assert.Contains(t, out, "tunnel traffic is still refused")
 }
+
+// Desktop clients: --native on add, set-native on|off later; the flag shows
+// in the client view and in the request view.
+func TestOAuthRemoteClients_Native(t *testing.T) {
+	rec := newRESTRecorder(t, map[string]cannedResponse{
+		"POST /api/v1/oauth/remote/clients":             okResp(`{"client_id":"codex","profile":"remote-ro","usable":true,"native":true,"resource_path":"/mcp/oauth/codex"}`),
+		"PUT /api/v1/oauth/remote/clients/codex/native": okResp(`{"client_id":"codex","profile":"remote-ro","usable":true,"native":false,"resource_path":"/mcp/oauth/codex"}`),
+		"GET /api/v1/oauth/remote/clients":              okResp(`{"clients":[{"client_id":"codex","profile":"remote-ro","usable":true,"native":true}]}`),
+	})
+	out, _, err := runCLI(t, GetOAuthCommand, "table", "remote", "clients", "add", "codex", "--profile", "remote-ro", "--native")
+	require.NoError(t, err)
+	assert.Contains(t, out, "desktop app")
+	body := rec.all()[0].jsonBody(t)
+	assert.Equal(t, true, body["native"])
+
+	out, _, err = runCLI(t, GetOAuthCommand, "table", "remote", "clients", "set-native", "codex", "off")
+	require.NoError(t, err)
+	assert.Contains(t, out, "web connector")
+	body = rec.all()[1].jsonBody(t)
+	assert.Equal(t, false, body["native"])
+
+	out, _, err = runCLI(t, GetOAuthCommand, "table", "remote", "clients", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "desktop")
+
+	// Anything but on/off is refused before a request.
+	n := len(rec.all())
+	_, _, err = runCLI(t, GetOAuthCommand, "table", "remote", "clients", "set-native", "codex", "yes")
+	require.Error(t, err)
+	assert.Len(t, rec.all(), n)
+
+	// Without --native the field is not sent at all.
+	_, _, err = runCLI(t, GetOAuthCommand, "table", "remote", "clients", "add", "codex", "--profile", "remote-ro")
+	require.NoError(t, err)
+	_, sent := rec.all()[n].jsonBody(t)["native"]
+	assert.False(t, sent)
+}

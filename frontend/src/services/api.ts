@@ -1624,6 +1624,10 @@ class APIService {
     return this.data<RemoteClient>(`/api/v1/oauth/remote/clients/${encodeURIComponent(id)}/binding`, { method: 'PUT', body: JSON.stringify({ profile }) })
   }
 
+  setRemoteClientNative(id: string, native: boolean): Promise<RemoteClient> {
+    return this.data<RemoteClient>(`/api/v1/oauth/remote/clients/${encodeURIComponent(id)}/native`, { method: 'PUT', body: JSON.stringify({ native }) })
+  }
+
   revokeRemoteClient(id: string): Promise<{ logins_revoked: number }> {
     return this.data<{ logins_revoked: number }>(`/api/v1/oauth/remote/clients/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: '{}' })
   }
