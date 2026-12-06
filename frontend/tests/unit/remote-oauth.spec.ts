@@ -56,6 +56,23 @@ describe('approveRemoteSignIn', () => {
   })
 })
 
+describe('setRemoteClientNative (desktop clients)', () => {
+  afterEach(() => vi.restoreAllMocks())
+  it('puts the flag on the client native route', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url: String(url), init })
+      return new Response(JSON.stringify({ success: true, data: { client_id: 'codex', native: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const v = await api.setRemoteClientNative('codex', true)
+    expect(v.native).toBe(true)
+    expect(calls[0].url).toContain('/api/v1/oauth/remote/clients/codex/native')
+    expect(calls[0].init.method).toBe('PUT')
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ native: true })
+    vi.unstubAllGlobals()
+  })
+})
+
 import { oauthEventPayload, remoteSwitchPayload, realTimestamp } from '../../src/utils/remoteOAuth'
 
 describe('core-shaped SSE frames', () => {

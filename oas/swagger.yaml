@@ -5965,6 +5965,11 @@ components:
           type: string
         display_name:
           type: string
+        native:
+          description: |-
+            Native marks a desktop client whose sign-in returns to a loopback
+            address on its own computer (default false).
+          type: boolean
         profile:
           type: string
       type: object
@@ -5975,6 +5980,11 @@ components:
             $ref: '#/components/schemas/runtime.RemoteClientView'
           type: array
           uniqueItems: false
+      type: object
+    httpapi.RemoteNativeRequest:
+      properties:
+        native:
+          type: boolean
       type: object
     httpapi.RemoteOAuthResetResponse:
       properties:
@@ -6766,6 +6776,11 @@ components:
           type: string
         logins:
           type: integer
+        native:
+          description: |-
+            Native: a desktop client whose sign-in may return to a loopback
+            address on its own machine (Spec 145 "Desktop clients").
+          type: boolean
         profile:
           type: string
         resource_path:
@@ -6791,6 +6806,11 @@ components:
           type: integer
         expires_at:
           type: string
+        native:
+          description: |-
+            Native: the client is a desktop client and this sign-in returns to a
+            loopback address on the client's machine.
+          type: boolean
         profile:
           type: string
         profile_max_tier:
@@ -10253,6 +10273,63 @@ paths:
       - ApiKeyAuth: []
       - ApiKeyQuery: []
       summary: Bind a remote sign-in client to another profile (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/clients/{client}/native:
+    put:
+      description: native=true lets the client's sign-in return to a loopback address
+        on its own computer (http://127.0.0.1, http://[::1] or http://localhost, any
+        port, path and query exact, RFC 8252 §7.3). native=false restores the https
+        allow-list only, ends the client's open requests and refuses a code not yet
+        exchanged; existing logins stay. Administrator only.
+      parameters:
+      - description: Client id
+        in: path
+        name: client
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.RemoteNativeRequest'
+        description: Desktop app flag
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown client
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Mark a remote sign-in client as a desktop app (Spec 145)
       tags:
       - clients
   /api/v1/oauth/remote/clients/{client}/revoke:

@@ -20,6 +20,9 @@
 #                             with the FR-022 tool surface; token class separation both
 #                             ways; allow_remote off -> 403, on again -> 200; refresh
 #                             rotation, and a replayed refresh token revokes the login
+#   2c. desktop client     -> loopback registration refused until a client is marked
+#                             --native; a web connector cannot use it; random-port return,
+#                             exact path, code exchange, MCP, set-native off, revoke
 #   3. remote mode off     -> still 404 through A and B (the marker stays), direct unchanged
 #   4. restart             -> the marker survives a restart
 #   5. reset while on      -> refused; reset while off -> accepted, removes remote clients
@@ -344,6 +347,63 @@ AT2=$(echo "$t" | jq -r '.access_token // empty')
 eq "the new access token works" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT2" "$INIT")"
 eq "a rotated refresh token is not reusable" "invalid_grant" "$(tok "grant_type=refresh_token&refresh_token=$RT&client_id=$(enc "$REG")&resource=$(enc "$RESOURCE")" | jq -r '.error')"
 eq "replaying it revoked the login" "401" "$(mcp "$A" /mcp/oauth/chatgpt "$AT2" "$INIT")"
+
+step "2c. desktop client (Codex-shaped loopback return, random port)"
+# Codex registers http://127.0.0.1:<port>/callback (its listener is bound
+# first; the path is /callback because the metadata advertises
+# authorization_response_iss_parameter_supported) with application_type native.
+CBPORT=$((20000 + RANDOM % 20000)); CBPORT2=$((CBPORT + 1 + RANDOM % 1000))
+LREDIRECT="http://127.0.0.1:$CBPORT/callback"
+LREDIRECT2="http://127.0.0.1:$CBPORT2/callback"
+LREG_BODY="{\"redirect_uris\":[\"$LREDIRECT\"],\"client_name\":\"Codex\",\"token_endpoint_auth_method\":\"none\",\"application_type\":\"native\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"]}"
+eq "loopback registration refused while no desktop client exists" "400" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 -X POST -H 'Content-Type: application/json' --data "$LREG_BODY" "$A/oauth/register")"
+out=$(cli oauth remote clients add codex --profile remote-ro --name Codex --native -o json)
+eq "client add --native marks a desktop client" "true" "$(echo "$out" | jq -r '.native' 2>/dev/null)"
+# Registration is budgeted per address (burst 3, 5/min): wait for a token.
+# The refused spellings (127.1, 127.0.0.1.evil, userinfo, custom schemes)
+# are covered by the unit tests.
+sleep 13
+lreg=$(curl -s --max-time 3 -X POST -H 'Content-Type: application/json' --data "$LREG_BODY" "$A/oauth/register")
+LREG=$(echo "$lreg" | jq -r '.client_id // empty')
+[ -n "$LREG" ] && ok "loopback registration accepted once a desktop client exists" || bad "loopback registration: $lreg"
+LRES="$ORIGIN/mcp/oauth/codex"
+lauthz() { echo "/oauth/authorize?response_type=code&client_id=$(enc "$LREG")&redirect_uri=$(enc "$1")&state=st-codex&code_challenge=$CHALLENGE&code_challenge_method=S256&resource=$(enc "$2")"; }
+hdr=$(curl -s -D - -o /dev/null --max-time 3 "$A$(lauthz "$LREDIRECT" "$RESOURCE")")
+eq "a web connector (chatgpt) cannot use the loopback return" "400" "$(echo "$hdr" | head -1 | awk '{print $2}')"
+echo "$hdr" | tr -d '\r' | grep -qi '^location:' && bad "loopback refusal redirected" || ok "loopback refusal does not redirect"
+hdr=$(curl -s -D - -o /dev/null --max-time 3 "$A$(lauthz "http://127.0.0.1:$CBPORT/callback/x" "$LRES")")
+eq "a different loopback path is refused" "400" "$(echo "$hdr" | head -1 | awk '{print $2}')"
+hdr=$(curl -s -D - -o /dev/null --max-time 3 "$A$(lauthz "$LREDIRECT2" "$LRES")")
+loc=$(echo "$hdr" | tr -d '\r' | awk -F': ' 'tolower($1)=="location" {print $2}')
+LCOOKIE=$(echo "$hdr" | tr -d '\r' | awk -F': ' 'tolower($1)=="set-cookie" {print $2}' | cut -d';' -f1)
+case "$loc" in "$ORIGIN/oauth/wait?request="*) ok "desktop client authorize on another port goes to the waiting page" ;; *) bad "desktop authorize location: '$loc'" ;; esac
+LWAIT="${loc#"$ORIGIN"}"
+page=$(curl -s --max-time 3 -H "Cookie: $LCOOKIE" "$A$LWAIT")
+LCODE=$(echo "$page" | sed -n 's/.*letter-spacing:.15em">\([^<]*\)<.*/\1/p' | head -1)
+grep -q "a desktop app" <<<"$page" && grep -qF "127.0.0.1:$CBPORT2" <<<"$page" && ok "waiting page names a desktop app and its loopback address" || bad "desktop waiting page: $(head -c 400 <<<"$page")"
+list=$(cli oauth requests list -o json)
+eq "the local request view marks the desktop client" "true" "$(echo "$list" | jq -r '.requests[] | select(.client_id=="codex") | .native' 2>/dev/null)"
+out=$(cli oauth requests approve --code "$LCODE")
+case "$out" in *"Approved: codex"*) ok "desktop sign-in approved by code" ;; *) bad "desktop approve: $out" ;; esac
+hdr=$(curl -s -D - -o /dev/null --max-time 3 -H "Cookie: $LCOOKIE" "$A$LWAIT")
+back=$(echo "$hdr" | tr -d '\r' | awk -F': ' 'tolower($1)=="location" {print $2}')
+case "$back" in "$LREDIRECT2?code="*) ok "the browser returns to the loopback port the client asked for" ;; *) bad "desktop return location: '$back'" ;; esac
+LACODE=$(jq -rn --arg u "$back" '$u|capture("[?&]code=(?<c>[^&]+)").c' 2>/dev/null)
+t=$(tok "grant_type=authorization_code&code=$LACODE&redirect_uri=$(enc "$LREDIRECT2")&client_id=$(enc "$LREG")&code_verifier=$VERIFIER&resource=$(enc "$LRES")")
+LAT=$(echo "$t" | jq -r '.access_token // empty')
+case "$LAT" in mcp_rat_*) ok "desktop code exchange issues a remote access token" ;; *) bad "desktop token: $t" ;; esac
+eq "desktop client: MCP initialize through the tunnel" "200" "$(mcp "$A" /mcp/oauth/codex "$LAT" "$INIT")"
+eq "desktop token on another client's address" "401" "$(mcp "$A" /mcp/oauth/chatgpt "$LAT" "$INIT")"
+eq "desktop token on the local /mcp" "401" "$(mcp "http://127.0.0.1:$PORT" /mcp "$LAT" "$INIT")"
+# Authorization is budgeted per address too (burst 5, 10/min).
+sleep 7
+out=$(cli oauth remote clients set-native codex off -o json)
+eq "set-native off" "false" "$(echo "$out" | jq -r '.native' 2>/dev/null)"
+hdr=$(curl -s -D - -o /dev/null --max-time 3 "$A$(lauthz "$LREDIRECT2" "$LRES")")
+eq "after set-native off the loopback return is refused" "400" "$(echo "$hdr" | head -1 | awk '{print $2}')"
+out=$(cli oauth remote clients revoke codex)
+case "$out" in *"1 login(s) revoked"*) ok "revoke ends the desktop login" ;; *) bad "desktop revoke: $out" ;; esac
+eq "revoked desktop token" "401" "$(mcp "$A" /mcp/oauth/codex "$LAT" "$INIT")"
 write_config true   # restore the file the CLI rewrote
 sleep 0.5
 

@@ -346,7 +346,7 @@ func (s *Server) remoteAuthorize(w http.ResponseWriter, r *http.Request, d remot
 			}
 			// Re-checked here, at the redirect: only a callback registered
 			// for this client and still allowed, taken from storage.
-			callback, ok := svc.RemoteCallback(q.Get("client_id"), aerr.RedirectURI)
+			callback, ok := svc.RemoteCallback(q.Get("client_id"), q.Get("resource"), aerr.RedirectURI)
 			if !ok {
 				remotePage(w, http.StatusBadRequest, remotePageData{Title: "Sign-in request refused", Paras: []string{"The request could not be completed."}}, 0)
 				return
@@ -430,6 +430,7 @@ func (s *Server) remoteWait(w http.ResponseWriter, r *http.Request, _ remoteDeci
 		}
 		remotePage(w, http.StatusOK, remotePageData{Title: "Waiting for approval", Wait: &remoteWaitDetails{
 			Name: name, ReportedName: v.ReportedName, RedirectHost: v.RedirectHost, Code: v.UserCode, Minutes: left,
+			Native: v.Native,
 		}}, remoteWaitRefresh)
 	case mcplogin.StatusApproved, mcplogin.StatusConsumed:
 		remotePage(w, http.StatusOK, remotePageData{Title: "Approved", Paras: []string{"The sign-in request was approved. You can close this page."}}, 0)
@@ -455,12 +456,16 @@ type remotePageData struct {
 type remoteWaitDetails struct {
 	Name, ReportedName, RedirectHost, Code string
 	Minutes                                int
+	// Native: a desktop client; the browser returns to a program on the
+	// computer the client runs on.
+	Native bool
 }
 
 var remotePageTemplate = template.Must(template.New("remote").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{{.Title}}</title></head>` +
 	`<body style="font-family:system-ui,sans-serif;max-width:34rem;margin:4rem auto;padding:0 1rem"><h1>{{.Title}}</h1>` +
 	`{{range .Paras}}<p>{{.}}</p>{{end}}` +
-	`{{with .Wait}}<p>Waiting for approval of <strong>{{.Name}}</strong>{{if .ReportedName}} (reports itself as &ldquo;{{.ReportedName}}&rdquo;, unverified){{end}}, returning to <strong>{{.RedirectHost}}</strong>.</p>` +
+	`{{with .Wait}}<p>Waiting for approval of <strong>{{.Name}}</strong>{{if .Native}}, a desktop app{{end}}{{if .ReportedName}} (reports itself as &ldquo;{{.ReportedName}}&rdquo;, unverified){{end}}, returning to <strong>{{.RedirectHost}}</strong>.</p>` +
+	`{{if .Native}}<p>After approval this browser returns to a program on the computer it runs on (a loopback address), not to a website. Only continue if you started this sign-in from that desktop app.</p>{{end}}` +
 	`<p>Ask the administrator to approve this code on the MCPProxy computer:</p>` +
 	`<p style="font:700 2.2rem ui-monospace,monospace;letter-spacing:.15em">{{.Code}}</p>` +
 	`<p>This page continues on its own once the request is approved. The code expires in about {{.Minutes}} minute(s).</p>{{end}}` +

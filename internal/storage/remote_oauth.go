@@ -65,6 +65,9 @@ type RemoteOAuthClient struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	CreatedBy   OAuthActor `json:"created_by"`
 	UpdatedAt   time.Time  `json:"updated_at"`
+	// Native marks a desktop client: its sign-in may return to a loopback
+	// address on the client's own machine (Spec 145 "Desktop clients").
+	Native bool `json:"native,omitempty"`
 }
 
 // RemoteOAuthRegistration is a dynamic registration made by a remote request.
@@ -250,6 +253,23 @@ func (m *Manager) SetRemoteOAuthClientProfile(id, profile string, now time.Time)
 			return ErrRemoteClientNotFound
 		}
 		c.Profile, c.UpdatedAt = profile, now.UTC()
+		return oauthPutJSON(tx, RemoteOAuthClientsBucket, id, c)
+	})
+}
+
+// SetRemoteOAuthClientNative sets or clears the desktop-client flag.
+func (m *Manager) SetRemoteOAuthClientNative(id string, native bool, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.db.db.Update(func(tx *bbolt.Tx) error {
+		c, err := remoteClientTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if c == nil {
+			return ErrRemoteClientNotFound
+		}
+		c.Native, c.UpdatedAt = native, now.UTC()
 		return oauthPutJSON(tx, RemoteOAuthClientsBucket, id, c)
 	})
 }

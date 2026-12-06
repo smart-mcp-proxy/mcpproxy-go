@@ -69,6 +69,8 @@ func TestRemoteOAuthREST_AdministratorOnly(t *testing.T) {
 		{http.MethodPost, "/api/v1/oauth/remote/clients", `{"client_id":"chatgpt","profile":"remote-ro"}`},
 		{http.MethodGet, "/api/v1/oauth/remote/clients/chatgpt", ""},
 		{http.MethodPut, "/api/v1/oauth/remote/clients/chatgpt/binding", `{"profile":"remote-ro"}`},
+		{http.MethodPut, "/api/v1/oauth/remote/clients/chatgpt/native", `{"native":true}`},
+		{http.MethodPost, "/api/v1/oauth/remote/clients", `{"client_id":"codex","profile":"remote-ro","native":true}`},
 		{http.MethodPost, "/api/v1/oauth/remote/clients/chatgpt/revoke", ""},
 		{http.MethodDelete, "/api/v1/oauth/remote/clients/chatgpt", ""},
 		{http.MethodGet, "/api/v1/oauth/remote/requests", ""},
@@ -163,4 +165,37 @@ func TestRemoteOAuthREST_Status(t *testing.T) {
 	assert.Contains(t, d, "warnings")
 	assert.Contains(t, d, "classified_last_24h")
 	assert.Equal(t, []interface{}{"remote-ro"}, d["allow_remote_profiles"])
+}
+
+// Desktop clients over REST: created with native, changed with PUT .../native,
+// shown in the views; a loopback registration is refused until one exists.
+func TestRemoteOAuthREST_NativeClients(t *testing.T) {
+	h := newRemoteAdminHarness(t)
+	loopback := mcplogin.RegistrationRequest{RedirectURIs: []string{"http://127.0.0.1:1455/callback"}, ClientName: "Codex"}
+	_, rerr, err := h.remote.Register(loopback)
+	require.NoError(t, err)
+	require.NotNil(t, rerr)
+
+	w := h.call(http.MethodPost, "/api/v1/oauth/remote/clients", `{"client_id":"codex","display_name":"Codex","profile":"remote-ro","native":true}`, bindingAdminKey)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"native":true`)
+	_, rerr, err = h.remote.Register(loopback)
+	require.NoError(t, err)
+	require.Nil(t, rerr)
+
+	w = h.call(http.MethodGet, "/api/v1/oauth/remote/clients/codex", "", bindingAdminKey)
+	assert.Contains(t, w.Body.String(), `"native":true`)
+	w = h.call(http.MethodPut, "/api/v1/oauth/remote/clients/codex/native", `{"native":false}`, bindingAdminKey)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"native":false`)
+	w = h.call(http.MethodPut, "/api/v1/oauth/remote/clients/ghost/native", `{"native":true}`, bindingAdminKey)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+	w = h.call(http.MethodPut, "/api/v1/oauth/remote/clients/codex/native", `{"native":"yes"}`, bindingAdminKey)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	w = h.call(http.MethodPut, "/api/v1/oauth/remote/clients/codex/native", `{"native":true,"extra":1}`, bindingAdminKey)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	// The web connector default stays: no native field means false.
+	w = h.call(http.MethodPost, "/api/v1/oauth/remote/clients", `{"client_id":"chatgpt","profile":"remote-ro"}`, bindingAdminKey)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"native":false`)
 }

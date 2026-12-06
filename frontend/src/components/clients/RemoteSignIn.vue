@@ -41,17 +41,19 @@
               <div>
                 <strong data-test="remote-request-name">{{ req.display_name || req.client_id }}</strong>
                 <span class="badge badge-outline badge-sm ml-2">remote</span>
+                <span v-if="req.native" class="badge badge-info badge-sm ml-1" data-test="remote-request-native">desktop app</span>
               </div>
               <span class="text-xs opacity-70" data-test="remote-request-times">requested {{ formatTime(req.created_at) || 'unknown' }} &middot; expires {{ formatTime(req.expires_at) || 'unknown' }}</span>
             </div>
             <dl class="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
               <div><dt class="inline opacity-70">Client id: </dt><dd class="inline"><code>{{ req.client_id }}</code></dd></div>
               <div><dt class="inline opacity-70">Profile: </dt><dd class="inline">{{ req.profile || 'none' }}<span v-if="req.profile_max_tier"> (up to {{ req.profile_max_tier }})</span></dd></div>
-              <div><dt class="inline opacity-70">Redirects to: </dt><dd class="inline">{{ req.redirect_host }}</dd></div>
+              <div><dt class="inline opacity-70">Redirects to: </dt><dd class="inline">{{ req.redirect_host }}<span v-if="req.native"> (a program on the requesting computer)</span></dd></div>
               <div><dt class="inline opacity-70">Reported name (unverified): </dt><dd class="inline">{{ req.reported_name || 'none' }}</dd></div>
               <div><dt class="inline opacity-70">Address (reported by the tunnel, unverified): </dt><dd class="inline">{{ req.requester_address }}</dd></div>
               <div><dt class="inline opacity-70">Earlier logins: </dt><dd class="inline">{{ req.existing_logins }}</dd></div>
             </dl>
+            <p v-if="req.native" class="text-sm opacity-80" data-test="remote-request-native-note">This is a desktop app: after approval the requesting browser hands the sign-in to a program listening on that computer's loopback address. Approve only if you started this sign-in from that app.</p>
             <p v-if="!req.eligible" role="alert" class="text-sm text-warning" data-test="remote-request-blocked">{{ blockedReasonLabel(req.blocked_by) }} It cannot be approved until this is fixed.</p>
             <form class="flex flex-wrap items-end gap-2" @submit.prevent="approve(req)">
               <label class="form-control">
@@ -76,12 +78,18 @@
           <p v-if="!clients.length" class="text-sm opacity-70" data-test="remote-clients-empty">No remote client yet.</p>
           <div v-else class="overflow-x-auto">
             <table class="table table-sm" data-test="remote-clients-table">
-              <thead><tr><th>Client</th><th>Profile</th><th>State</th><th>Logins</th><th>Last used</th><th /></tr></thead>
+              <thead><tr><th>Client</th><th>Kind</th><th>Profile</th><th>State</th><th>Logins</th><th>Last used</th><th /></tr></thead>
               <tbody>
                 <tr v-for="c in clients" :key="c.client_id" :data-test="`remote-client-${c.client_id}`">
                   <td>
                     <div class="font-medium">{{ c.display_name || c.client_id }} <span class="badge badge-outline badge-xs" data-test="remote-marker-badge">remote</span></div>
                     <code class="text-xs opacity-70">{{ c.client_id }}</code>
+                  </td>
+                  <td>
+                    <label class="label cursor-pointer justify-start gap-2 p-0">
+                      <input type="checkbox" class="checkbox checkbox-xs" :checked="c.native" :aria-label="`${c.client_id} is a desktop app`" :data-test="`remote-native-${c.client_id}`" @change="setNative(c, ($event.target as HTMLInputElement).checked)" />
+                      <span class="text-xs" :data-test="`remote-kind-${c.client_id}`">{{ c.native ? 'desktop app' : 'web connector' }}</span>
+                    </label>
                   </td>
                   <td>
                     <select class="select select-bordered select-xs" :value="c.profile" :aria-label="`Profile of ${c.client_id}`" :data-test="`remote-bind-${c.client_id}`" @change="rebind(c, ($event.target as HTMLSelectElement).value)">
@@ -121,6 +129,11 @@
             <option value="" disabled>Choose a profile</option>
             <option v-for="p in allowProfiles" :key="p" :value="p">{{ p }}</option>
           </select></label>
+        <label class="label cursor-pointer justify-start gap-2">
+          <input v-model="form.native" type="checkbox" class="checkbox checkbox-sm" data-test="remote-add-native" />
+          <span class="label-text">Desktop app (Codex, Claude Code, Cursor)</span>
+        </label>
+        <p class="text-xs opacity-70" data-test="remote-add-native-help">A desktop app's sign-in returns to a loopback address (127.0.0.1, [::1] or localhost, any port) on the computer it runs on. Leave this off for web connectors such as ChatGPT or claude.ai.</p>
         <p v-if="!allowProfiles.length" class="text-sm text-warning" data-test="remote-add-noprofile">No profile allows remote connections yet. Open a profile and switch on "Allow remote connection through the tunnel".</p>
         <div v-if="addError" role="alert" class="alert alert-error text-sm" data-test="remote-add-error">{{ addError }}</div>
         <div class="modal-action">
@@ -150,7 +163,7 @@ import api from '@/services/api'
 import { describeError } from '@/utils/profiles'
 import { useProfilesStore } from '@/stores/profiles'
 import { blockedReasonLabel, realTimestamp } from '@/utils/remoteOAuth'
-import type { RemoteClient, RemoteOAuthStatus, RemoteSignInRequest } from '@/types/api'
+import type { RemoteClient, RemoteClientCreate, RemoteOAuthStatus, RemoteSignInRequest } from '@/types/api'
 
 // Spec 145 FR-016..FR-020a. Every client-supplied string (names, labels,
 // redirect hosts, addresses) is rendered by text interpolation only. The
@@ -176,7 +189,7 @@ const allowProfiles = computed(() => profilesStore.profiles
 const addOpen = ref(false)
 const addBusy = ref(false)
 const addError = ref('')
-const form = reactive({ client_id: '', display_name: '', profile: '' })
+const form = reactive({ client_id: '', display_name: '', profile: '', native: false })
 const confirm = ref<{ kind: 'revoke' | 'forget'; client: RemoteClient } | null>(null)
 
 function formatTime(iso: string | undefined): string {
@@ -269,6 +282,18 @@ async function rebind(c: RemoteClient, profile: string) {
   }
 }
 
+async function setNative(c: RemoteClient, native: boolean) {
+  clientError.value = ''
+  if (native === c.native) return
+  try {
+    await api.setRemoteClientNative(c.client_id, native)
+  } catch (err) {
+    clientError.value = describeError(err, 'Could not change the client kind')
+  } finally {
+    void load()
+  }
+}
+
 async function runConfirm() {
   const c = confirm.value
   if (!c) return
@@ -285,7 +310,7 @@ async function runConfirm() {
 }
 
 function openAdd() {
-  Object.assign(form, { client_id: '', display_name: '', profile: allowProfiles.value[0] ?? '' })
+  Object.assign(form, { client_id: '', display_name: '', profile: allowProfiles.value[0] ?? '', native: false })
   addError.value = ''
   addOpen.value = true
 }
@@ -294,8 +319,9 @@ async function submitAdd() {
   addBusy.value = true
   addError.value = ''
   try {
-    const body: { client_id: string; display_name?: string; profile: string } = { client_id: form.client_id, profile: form.profile }
+    const body: RemoteClientCreate = { client_id: form.client_id, profile: form.profile }
     if (form.display_name.trim()) body.display_name = form.display_name.trim()
+    if (form.native) body.native = true
     await api.createRemoteClient(body)
     addOpen.value = false
     await load()

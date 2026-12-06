@@ -114,6 +114,12 @@ Then add a remote client bound to it:
 The client's connector URL is `<public_origin>/mcp/oauth/<client-id>`, for example
 `https://mcp.example.com/mcp/oauth/chatgpt`.
 
+A desktop app (Codex, Claude Code, Cursor) returns from the browser to a loopback address on
+its own computer. Add it with `--native` (Web UI: **Desktop app**), for example
+`mcpproxy oauth remote clients add codex --profile chatgpt-ro --name Codex --native`. See
+[Desktop clients (Codex)](client-oauth-login.md#desktop-clients-codex) for the setup and the
+trade-off.
+
 ## Connect through your own Cloudflare tunnel
 
 1. In Cloudflare, create a tunnel and a public hostname, for example `mcp.example.com`.
