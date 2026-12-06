@@ -337,6 +337,7 @@ func TestRemoteListenSlots(t *testing.T) {
 	for i := 0; i < remoteStreamsPerGrant; i++ {
 		require.True(t, st.takeStream("g"), "requests are not crowded out by streams")
 	}
+	assert.False(t, st.takeStream("g"), "a flood of concurrent requests is still refused")
 	for _, l := range held {
 		st.releaseListen("g", l) // evicted ones are released once their handler returns
 	}
