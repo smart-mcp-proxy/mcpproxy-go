@@ -61,3 +61,20 @@ func TestDisplayActivityEvent_ViewCallsShowsRefusedAttempts(t *testing.T) {
 	assert.Empty(t, show(`{"server_name":"everything","tool_name":"echo","decision":"allow"}`))
 	assert.Empty(t, show(`{"server_name":"everything","tool_name":"echo","decision":"blocked","companion":true}`))
 }
+
+// The call_tool_* event mirrors the tool_call event of the same dispatch: the
+// calls view prints the attempt once, as the list does.
+func TestDisplayActivityEvent_ViewCallsSkipsCallToolMirror(t *testing.T) {
+	prevView, prevType := activityView, activityType
+	t.Cleanup(func() { activityView, activityType = prevView, prevType })
+	activityView, activityType = "calls", ""
+
+	show := func(eventType, payload string) string {
+		return captureStdoutOf(t, func() {
+			displayActivityEvent(eventType, `{"payload":`+payload+`,"timestamp":1234567890}`, "json")
+		})
+	}
+	assert.NotEmpty(t, show("activity.tool_call.completed", `{"server_name":"everything","tool_name":"echo","status":"success"}`))
+	assert.Empty(t, show("activity.internal_tool_call.completed", `{"internal_tool_name":"call_tool_read","target_server":"everything","target_tool":"echo","status":"success"}`))
+	assert.NotEmpty(t, show("activity.internal_tool_call.completed", `{"internal_tool_name":"retrieve_tools","status":"success"}`))
+}

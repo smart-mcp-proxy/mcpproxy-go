@@ -2366,14 +2366,16 @@ const summaryParts = computed(() => compactSummaryParts(summary.value))
 const BLOCKED_CALLS_TITLE =
   'Blocked call attempts in the last 24 h, including calls a profile or token refused. Click to show only them.'
 const blockedAttemptCount = computed(() => summary.value?.blocked_count ?? 0)
-// An explicit `type` filter overrides the view's types, so a filter that excludes
-// `policy_decision` would leave the blocked status filter matching nothing.
+// An explicit `type` filter overrides the view's attempts selection, so one that
+// excludes `policy_decision` hides refused attempts. The offer drops the type
+// override: the view's own rule then lists exactly the blocked attempts the
+// header counts (one row per attempt, no companion decision).
 function showBlockedAttempts() {
   if (selectedTypes.value.length > 0 && !selectedTypes.value.includes('policy_decision')) {
     // One URL write for both params: two back-to-back router.replace calls each
     // start from the stale route.query and the second would drop the first.
     // The route watcher hydrates both refs from the URL.
-    scopeQuery.set({ type: [...selectedTypes.value, 'policy_decision'].join(','), status: 'blocked' })
+    scopeQuery.set({ type: '', status: 'blocked' })
     return
   }
   filterStatus.value = 'blocked'

@@ -1989,6 +1989,13 @@ func displayActivityEvent(eventType, eventData, outputFormat string) {
 			if activityView == activityViewCalls && eventCategory == "policy_decision" && !watchEventIsRefusedAttempt(event) {
 				return
 			}
+			// A call_tool_* event mirrors the tool_call event of the same
+			// dispatch, which is the attempt (the list hides it too unless
+			// include_call_tool=true).
+			if activityView == activityViewCalls && eventCategory == "internal_tool_call" &&
+				strings.HasPrefix(getStringField(event, "internal_tool_name"), "call_tool_") {
+				return
+			}
 		}
 	}
 
