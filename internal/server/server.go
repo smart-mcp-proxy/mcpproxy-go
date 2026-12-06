@@ -145,6 +145,9 @@ type Server struct {
 	// remoteMCPServer is the MCP server behind remoteMCPHandler (its session
 	// table is shared with the local transports of the same surface).
 	remoteMCPServer *server.MCPServer
+	// remoteStreamable is the remote transport itself: an evicted remote
+	// session is ended through it (a DELETE), so its transport state goes too.
+	remoteStreamable *server.StreamableHTTPServer
 	// remoteConfigOverride replaces the live config for the choke point in
 	// unit tests that run without a runtime. Nil in production.
 	remoteConfigOverride func() *config.Config
@@ -4080,6 +4083,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	s.remoteMCPServer = s.mcpProxy.GetMCPServerForMode(remoteMode)
 	remoteStreamable := server.NewStreamableHTTPServer(s.remoteMCPServer,
 		clientFacingStreamableOptions(s.liveConfig)...)
+	s.remoteStreamable = remoteStreamable
 	s.remoteMCPHandler = s.streamingNoDeadline(tagMCP(loggingHandler(clientFacingEraGuard(remoteStreamable))))
 	s.registerOAuthLoginRoutes(routes, mcpHandler, rootHandler, oauthMCPHandler)
 	s.logger.Info("Registered Web UI endpoints", zap.Strings("ui_endpoints", []string{"/ui/", "/"}))

@@ -60,6 +60,12 @@ type RemoteOAuthService struct {
 	// before end even if the change is reverted within one check interval.
 	epoch atomic.Uint64
 
+	// scopeGen advances per profile (switched off, renamed, deleted) and per
+	// client (rebound): open requests of that profile or client end, and
+	// nobody else's (keys "p:<profile>", "c:<client>").
+	scopeMu  sync.Mutex
+	scopeGen map[string]uint64
+
 	touchMu   sync.Mutex
 	lastTouch map[string]time.Time
 
@@ -141,11 +147,42 @@ func remoteOrigin(cfg *config.Config) string {
 	return cfg.RemoteOAuth.NormalizedPublicOrigin()
 }
 
+// configuredRemoteOrigin is the configured public origin, on or off.
+func configuredRemoteOrigin(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return cfg.RemoteOAuth.NormalizedPublicOrigin()
+}
+
 // Origin is the configured public origin while remote mode is on, else "".
 func (s *RemoteOAuthService) Origin() string { return remoteOrigin(s.cfg()) }
 
 // Epoch is the remote cut-off counter (see the field).
 func (s *RemoteOAuthService) Epoch() uint64 { return s.epoch.Load() }
+
+// ScopeGen is the cut-off counter of one client and its profile: it changes
+// whenever the profile stops allowing remote connections or the client is
+// rebound, even if that is reverted before an open request's next check.
+func (s *RemoteOAuthService) ScopeGen(clientID, profile string) uint64 {
+	if s == nil {
+		return 0
+	}
+	s.scopeMu.Lock()
+	defer s.scopeMu.Unlock()
+	return s.scopeGen["p:"+profile] + s.scopeGen["c:"+clientID]
+}
+
+func (s *RemoteOAuthService) bumpScope(keys ...string) {
+	s.scopeMu.Lock()
+	defer s.scopeMu.Unlock()
+	if s.scopeGen == nil {
+		s.scopeGen = map[string]uint64{}
+	}
+	for _, k := range keys {
+		s.scopeGen[k]++
+	}
+}
 
 func (s *RemoteOAuthService) requests() (*mcplogin.RemoteStore, error) {
 	if st := s.existingRequests(); st != nil {
@@ -419,7 +456,7 @@ func (s *RemoteOAuthService) RebindClient(ctx context.Context, a Actor, clientID
 	}
 	s.cancelForClient(clientID)
 	// Open requests were authorized under the old profile: end them.
-	s.epoch.Add(1)
+	s.bumpScope("c:" + clientID)
 	s.writeRow(ctx, a, profile.ChangeAssign, profileName, c.Profile, clientID, map[string]interface{}{"remote_client": "rebound"})
 	c.Profile = profileName
 	v := s.view(cfg, *c)
@@ -1194,19 +1231,24 @@ func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (relea
 	// origin changed while remote mode was off cannot be restored later
 	// (FR-025: restoring the old origin revives nothing).
 	originChanged := newOrigin != "" && oldOrigin != newOrigin
+	// The configured origin is compared too, whatever the mode: changing it
+	// while remote mode is off revokes the old origin's grants at once, so
+	// changing it back later revives nothing.
+	rawOld, rawNew := configuredRemoteOrigin(prev), configuredRemoteOrigin(next)
+	revokeOthers := originChanged || (rawOld != "" && rawOld != rawNew)
 	turnedOff := (oldOn && !newOn) || (oldOrigin != "" && newOrigin == "")
 	// A profile that stopped allowing remote connections (switched off,
 	// renamed, deleted) ends every open remote request, even if it is
 	// switched back on before a stream's next liveness check.
-	paused := false
+	var pausedKeys []string
 	for _, p := range prev.Profiles {
 		if p.RemoteAllowed() {
 			if q, ok := profileByName(next, p.Name); !ok || !q.RemoteAllowed() {
-				paused = true
-				break
+				pausedKeys = append(pausedKeys, "p:"+p.Name)
 			}
 		}
 	}
+	paused := len(pausedKeys) > 0
 	var removed []string
 	if oldOn && newOn && !originChanged && next.RemoteOAuth != nil && prev.RemoteOAuth != nil {
 		keep := next.RemoteOAuth.EffectiveRedirectURIs()
@@ -1216,16 +1258,16 @@ func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (relea
 			}
 		}
 	}
-	if !turnedOff && !originChanged && len(removed) == 0 {
+	if !turnedOff && !revokeOthers && len(removed) == 0 {
 		if paused {
-			return func() {}, func() { s.epoch.Add(1) }
+			return func() {}, func() { s.bumpScope(pausedKeys...) }
 		}
 		return func() {}, func() {}
 	}
 	s.lifecycleMu.Lock()
 	reqs := s.existingRequests()
 	switch {
-	case turnedOff || originChanged:
+	case turnedOff || revokeOthers:
 		if reqs != nil {
 			reqs.CancelAll()
 		}
@@ -1236,13 +1278,15 @@ func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (relea
 	}
 	published = func() {}
 	if paused {
-		published = func() { s.epoch.Add(1) }
+		published = func() { s.bumpScope(pausedKeys...) }
 	}
-	if turnedOff || originChanged {
+	if turnedOff || revokeOthers {
+		pausedPublish := published
 		published = func() {
+			pausedPublish()
 			s.epoch.Add(1)
-			if originChanged && s.store != nil {
-				if gs, err := s.store.RevokeRemoteOAuthGrantsWhere(func(g storage.RemoteOAuthGrant) bool { return g.Issuer != newOrigin },
+			if revokeOthers && s.store != nil {
+				if gs, err := s.store.RevokeRemoteOAuthGrantsWhere(func(g storage.RemoteOAuthGrant) bool { return g.Issuer != rawNew },
 					storage.RemoteRevokeOriginChanged, s.now().UTC()); err != nil {
 					s.logger.Error("remote login: cannot revoke grants of the previous public origin", zap.Error(err))
 				} else if len(gs) > 0 {

@@ -212,3 +212,29 @@ func TestRemoteOAuth_RevokeWhere(t *testing.T) {
 	assert.True(t, got.Revoked)
 	assert.Equal(t, RemoteRevokeOriginChanged, got.RevokeReason)
 }
+
+// Review round 2: a forgotten client's registration rejoins the pool within
+// its cap.
+func TestRemoteOAuth_ForgetKeepsPoolCap(t *testing.T) {
+	m, cleanup := setupTestStorageForAgentTokens(t)
+	defer cleanup()
+	require.NoError(t, m.CreateRemoteOAuthClient(RemoteOAuthClient{ClientID: "c", Profile: "dot"}))
+	require.NoError(t, m.CreateRemoteOAuthRegistration(RemoteOAuthRegistration{ClientID: "reg-1", CreatedAt: remoteT0}))
+	require.NoError(t, m.CommitRemoteOAuthGrant(remoteGrantFor("g", "c"), "dot"))
+	for i := range MaxUngrantedRemoteRegistrations {
+		require.NoError(t, m.CreateRemoteOAuthRegistration(RemoteOAuthRegistration{
+			ClientID: "pool-" + strconv.Itoa(i), CreatedAt: remoteT0.Add(time.Duration(i+1) * time.Second)}))
+	}
+	_, err := m.DeleteRemoteOAuthClient("c", remoteT0)
+	require.NoError(t, err)
+	n := 0
+	for i := range MaxUngrantedRemoteRegistrations {
+		if r, _ := m.GetRemoteOAuthRegistration("pool-" + strconv.Itoa(i)); r != nil {
+			n++
+		}
+	}
+	if r, _ := m.GetRemoteOAuthRegistration("reg-1"); r != nil {
+		n++
+	}
+	assert.Equal(t, MaxUngrantedRemoteRegistrations, n)
+}

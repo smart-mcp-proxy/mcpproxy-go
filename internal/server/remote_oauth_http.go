@@ -684,7 +684,16 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 		return
 	}
 	gid, exp, accessHash, pin := grant.GrantID, grant.AccessExpiresAt, grant.AccessHash, ac.ProfilePin
-	live := func() bool { return svc.Epoch() == epoch && svc.RemoteGrantLive(gid, accessHash, pin) }
+	scope := svc.ScopeGen(clientID, pin)
+	live := func() bool {
+		return svc.Epoch() == epoch && svc.ScopeGen(clientID, pin) == scope && svc.RemoteGrantLive(gid, accessHash, pin)
+	}
+	// A pause or rebind between authentication and the scope read above
+	// would otherwise go unnoticed.
+	if !live() {
+		remoteJSONRPCError(w, http.StatusForbidden, -32001, "remote access refused: the sign-in changed while the request was sent")
+		return
+	}
 	st := s.remoteRuntimeState()
 	sid := r.Header.Get(mcpserver.HeaderKeySessionID)
 	if sid != "" && !st.sessionOwnedBy(sid, gid) {
@@ -720,21 +729,47 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 	}
 	svc.Touch(gid)
 	sw := &remoteSIDWriter{ResponseWriter: w, onHeader: func(h http.Header, status int) {
-		switch {
-		case sid == "" && status < 300:
-			if created := h.Get(mcpserver.HeaderKeySessionID); created != "" {
-				for _, old := range st.bindSession(created, gid, time.Now()) {
-					if s.remoteMCPServer != nil {
-						s.remoteMCPServer.UnregisterSession(context.Background(), old)
-					}
-				}
+		if status >= 300 {
+			return
+		}
+		// Any session the transport minted (an initialize, with or without
+		// a session header) belongs to this login and counts against its cap.
+		if created := h.Get(mcpserver.HeaderKeySessionID); created != "" && created != sid {
+			for _, old := range st.bindSession(created, gid, time.Now()) {
+				s.endRemoteSession(old)
 			}
-		case sid != "" && r.Method == http.MethodDelete && status < 300:
+		}
+		if sid != "" && r.Method == http.MethodDelete {
 			st.unbindSession(sid)
 		}
 	}}
 	s.serveTrackedFunc(sw, r.WithContext(auth.WithAuthContext(r.Context(), ac)), handler, gid, exp, run, live)
 }
+
+// endRemoteSession ends an evicted remote session the way a client DELETE
+// would, so the transport drops its state as well as the MCP server's.
+func (s *Server) endRemoteSession(sessionID string) {
+	if s.remoteStreamable == nil {
+		if s.remoteMCPServer != nil {
+			s.remoteMCPServer.UnregisterSession(context.Background(), sessionID)
+		}
+		return
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodDelete, "/", http.NoBody)
+	if err != nil {
+		return
+	}
+	req.Header.Set(mcpserver.HeaderKeySessionID, sessionID)
+	s.remoteStreamable.ServeHTTP(discardResponseWriter{h: http.Header{}}, req)
+}
+
+// discardResponseWriter is the response writer of an internal request whose
+// answer nobody reads.
+type discardResponseWriter struct{ h http.Header }
+
+func (d discardResponseWriter) Header() http.Header         { return d.h }
+func (d discardResponseWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (d discardResponseWriter) WriteHeader(int)             {}
 
 // serveTrackedFunc is serveTracked with its own liveness check: the request
 // ends as soon as live reports false (re-checked every

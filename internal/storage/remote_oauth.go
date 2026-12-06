@@ -350,9 +350,44 @@ func (m *Manager) DeleteRemoteOAuthClient(id string, now time.Time) ([]RemoteOAu
 				}
 			}
 		}
+		if len(regs) > 0 {
+			if err := trimUngrantedRemoteRegistrationsTx(tx, MaxUngrantedRemoteRegistrations); err != nil {
+				return err
+			}
+		}
 		return tx.Bucket([]byte(RemoteOAuthClientsBucket)).Delete([]byte(id))
 	})
 	return revoked, err
+}
+
+// trimUngrantedRemoteRegistrationsTx drops the least recently used ungranted
+// registrations until at most keep remain.
+func trimUngrantedRemoteRegistrationsTx(tx *bbolt.Tx, keep int) error {
+	var ungranted []RemoteOAuthRegistration
+	if err := oauthForEach(tx, RemoteOAuthRegistrationsBucket, func(_ string, r RemoteOAuthRegistration) error {
+		if !r.Granted {
+			ungranted = append(ungranted, r)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if len(ungranted) <= keep {
+		return nil
+	}
+	sort.Slice(ungranted, func(i, j int) bool {
+		if ungranted[i].LastUsedAt.Equal(ungranted[j].LastUsedAt) {
+			return ungranted[i].ClientID < ungranted[j].ClientID
+		}
+		return ungranted[i].LastUsedAt.Before(ungranted[j].LastUsedAt)
+	})
+	rb := tx.Bucket([]byte(RemoteOAuthRegistrationsBucket))
+	for _, r := range ungranted[:len(ungranted)-keep] {
+		if err := rb.Delete([]byte(r.ClientID)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // --- registrations ----------------------------------------------------------------------
@@ -370,28 +405,8 @@ func (m *Manager) CreateRemoteOAuthRegistration(reg RemoteOAuthRegistration) err
 		} else if ok {
 			return ErrOAuthRegistrationExists
 		}
-		var ungranted []RemoteOAuthRegistration
-		if err := oauthForEach(tx, RemoteOAuthRegistrationsBucket, func(_ string, r RemoteOAuthRegistration) error {
-			if !r.Granted {
-				ungranted = append(ungranted, r)
-			}
-			return nil
-		}); err != nil {
+		if err := trimUngrantedRemoteRegistrationsTx(tx, MaxUngrantedRemoteRegistrations-1); err != nil {
 			return err
-		}
-		if len(ungranted) >= MaxUngrantedRemoteRegistrations {
-			sort.Slice(ungranted, func(i, j int) bool {
-				if ungranted[i].LastUsedAt.Equal(ungranted[j].LastUsedAt) {
-					return ungranted[i].ClientID < ungranted[j].ClientID
-				}
-				return ungranted[i].LastUsedAt.Before(ungranted[j].LastUsedAt)
-			})
-			rb := tx.Bucket([]byte(RemoteOAuthRegistrationsBucket))
-			for _, r := range ungranted[:len(ungranted)-MaxUngrantedRemoteRegistrations+1] {
-				if err := rb.Delete([]byte(r.ClientID)); err != nil {
-					return err
-				}
-			}
 		}
 		reg.CreatedAt = reg.CreatedAt.UTC()
 		if reg.LastUsedAt.IsZero() {

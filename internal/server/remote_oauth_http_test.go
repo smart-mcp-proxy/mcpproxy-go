@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -233,4 +234,33 @@ func TestRemoteCachePrincipalIsPerGrant(t *testing.T) {
 	b := p.cacheAuthorizationWith(ctxFor("g2"), "", nil, nil)
 	assert.NotEqual(t, a.Principal, b.Principal)
 	assert.Contains(t, a.Principal, "remote:chatgpt")
+}
+
+// Review round 2: an evicted remote session is ended in the transport too,
+// not only in the MCP server's table.
+func TestEndRemoteSessionEndsTransportState(t *testing.T) {
+	hooks := &mcpserver.Hooks{}
+	var ended []string
+	hooks.AddOnUnregisterSession(func(_ context.Context, cs mcpserver.ClientSession) { ended = append(ended, cs.SessionID()) })
+	ms := mcpserver.NewMCPServer("t", "1", mcpserver.WithHooks(hooks))
+	st := mcpserver.NewStreamableHTTPServer(ms)
+	s := &Server{remoteMCPServer: ms, remoteStreamable: st}
+	post := func(sid, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if sid != "" {
+			req.Header.Set(mcpserver.HeaderKeySessionID, sid)
+			req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+		}
+		rec := httptest.NewRecorder()
+		st.ServeHTTP(rec, req)
+		return rec
+	}
+	initRec := post("", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"c","version":"1"}}}`)
+	sid := initRec.Header().Get(mcpserver.HeaderKeySessionID)
+	require.NotEmpty(t, sid)
+	require.Equal(t, http.StatusOK, post(sid, `{"jsonrpc":"2.0","id":2,"method":"ping"}`).Code)
+	s.endRemoteSession(sid)
+	require.Equal(t, []string{sid}, ended, "the transport's DELETE path ran")
 }
