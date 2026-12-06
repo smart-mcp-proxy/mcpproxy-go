@@ -91,7 +91,11 @@ var (
 
 // ActivityFilter contains options for filtering activity records
 type ActivityFilter struct {
-	Type          string
+	Type string
+	// Attempts asks for one row per call attempt (REST attempts=true): set by
+	// --view calls without --type, so refused attempts (blocking
+	// policy_decision rows) are listed beside the calls that ran.
+	Attempts      bool
 	Server        string
 	Tool          string
 	Status        string
@@ -328,6 +332,9 @@ func (f *ActivityFilter) ToQueryParams() url.Values {
 	if f.ClientName != "" {
 		q.Set("client_name", f.ClientName)
 	}
+	if f.Attempts {
+		q.Set("attempts", "true")
+	}
 	return q
 }
 
@@ -388,8 +395,22 @@ const (
 	activityViewAll    = "all"
 )
 
-// activityCallTypes are the activity types the "calls" view selects.
+// activityCallTypes are the call activity types; every other known type is
+// the "system" view.
 var activityCallTypes = []string{"tool_call", "internal_tool_call"}
+
+// activityAttemptTypes are the types the "calls" view requests: the call types
+// plus policy_decision, narrowed by the server's attempts selection
+// (attempts=true) to the blocking decisions that are the only row of their
+// attempt — a call a profile, token or policy refused. Allow verdicts and
+// companion decisions stay out, so each attempt is one row.
+var activityAttemptTypes = append(append([]string{}, activityCallTypes...), "policy_decision")
+
+// activityViewAttempts reports whether a list/export request asks the server
+// for one row per call attempt: --view calls, not overridden by --type.
+func activityViewAttempts(typeFlag, view string) bool {
+	return typeFlag == "" && view == activityViewCalls
+}
 
 // activitySystemTypes are every other known activity type — the "system"
 // view. Derived from storage.ValidActivityTypes (minus activityCallTypes) at
@@ -420,7 +441,7 @@ func activityViewTypeFilter(view string) (string, error) {
 	case "", activityViewAll:
 		return "", nil
 	case activityViewCalls:
-		return strings.Join(activityCallTypes, ","), nil
+		return strings.Join(activityAttemptTypes, ","), nil
 	case activityViewSystem:
 		return strings.Join(activitySystemTypes, ","), nil
 	default:
@@ -1450,6 +1471,7 @@ func runActivityList(cmd *cobra.Command, _ []string) error {
 	// Build filter
 	filter := &ActivityFilter{
 		Type:          typeFilter,
+		Attempts:      activityViewAttempts(activityType, activityView),
 		Server:        server,
 		Tool:          tool,
 		Status:        activityStatus,
@@ -1884,6 +1906,18 @@ func watchActivityStream(ctx context.Context, sseURL, apiKey string, outputForma
 	return scanner.Err()
 }
 
+// watchEventIsRefusedAttempt reports whether a policy_decision stream event is
+// an attempt of its own: a blocking decision that is not the companion of a
+// tool_call event (storage.AttemptRoleOf).
+func watchEventIsRefusedAttempt(event map[string]interface{}) bool {
+	decision := getStringField(event, "decision")
+	if decision != "blocked" && decision != "block" {
+		return false
+	}
+	companion, _ := event["companion"].(bool)
+	return !companion
+}
+
 // errWatchToPastCutoff signals that 'activity watch' stopped because --to has
 // passed (Spec 109-k FR-075) — a clean exit, not a connection failure, so
 // watchWithReconnect must not retry it.
@@ -1947,6 +1981,12 @@ func displayActivityEvent(eventType, eventData, outputFormat string) {
 				}
 			}
 			if !matched {
+				return
+			}
+			// The calls view lists one row per attempt: a policy decision
+			// is shown only when it refused an attempt that has no
+			// tool_call event of its own (the server's attempts=true rule).
+			if activityView == activityViewCalls && eventCategory == "policy_decision" && !watchEventIsRefusedAttempt(event) {
 				return
 			}
 		}
@@ -2559,6 +2599,9 @@ func activityExportQueryParams() (url.Values, error) {
 	}
 	if typeFilter != "" {
 		q.Set("type", typeFilter)
+	}
+	if activityViewAttempts(activityType, activityView) {
+		q.Set("attempts", "true")
 	}
 
 	server, tool, err := splitActivityTool(activityServer, activityTool)
