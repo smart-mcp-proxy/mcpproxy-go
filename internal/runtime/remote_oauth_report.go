@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -96,7 +97,7 @@ func (s *RemoteOAuthService) Report() *contracts.RemoteOAuthReport {
 	}
 	rep := &contracts.RemoteOAuthReport{
 		Enabled:             enabled,
-		PublicOrigin:        origin,
+		PublicOrigin:        configuredRemoteOrigin(cfg),
 		MarkerPresent:       probe.MarkerPresent,
 		ClassifiedLast24h:   nonNilCounts(probe.Classified),
 		RefusedLast24h:      nonNilCounts(probe.Refused),
@@ -106,8 +107,28 @@ func (s *RemoteOAuthService) Report() *contracts.RemoteOAuthReport {
 	}
 	now := s.now()
 	if s.store != nil {
+		// usable: clients whose binding resolves to a profile with
+		// allow_remote on; only their logins count as active.
+		usable := map[string]bool{}
 		if cs, err := s.store.ListRemoteOAuthClients(); err == nil {
 			rep.RemoteClients = len(cs)
+			var dangling []string
+			for i := range cs {
+				err := checkRemoteProfile(cfg, cs[i].ClientID, cs[i].Profile)
+				if err == nil {
+					usable[cs[i].ClientID] = true
+					continue
+				}
+				var ie *RemoteIneligibleError
+				if errors.As(err, &ie) && (ie.Reason == RemoteIneligibleProfileGone || ie.Reason == RemoteIneligibleNoBinding) {
+					dangling = append(dangling, cs[i].ClientID)
+				}
+			}
+			if len(dangling) > 0 {
+				sort.Strings(dangling)
+				rep.Warnings = append(rep.Warnings, contracts.RemoteOAuthWarning{Code: contracts.RemoteOAuthWarnClientProfileMissing,
+					Message: fmt.Sprintf("Remote client(s) %s are bound to no profile or to a profile that no longer exists, so they are refused; bind them with `mcpproxy oauth remote clients bind` or remove them.", strings.Join(dangling, ", "))})
+			}
 		}
 		if gs, err := s.store.ListRemoteOAuthGrants(""); err == nil {
 			stale := 0
@@ -118,6 +139,9 @@ func (s *RemoteOAuthService) Report() *contracts.RemoteOAuthReport {
 				}
 				if configured := configuredRemoteOrigin(cfg); configured != "" && g.Issuer != configured {
 					stale++
+					continue
+				}
+				if !usable[g.Client] {
 					continue
 				}
 				rep.ActiveLogins++
@@ -178,8 +202,8 @@ func remoteReportWarnings(cfg *config.Config, probe RemoteIngressProbe, enabled 
 			add(contracts.RemoteOAuthWarnProfileModeOff, fmt.Sprintf("Profile %q allows remote connections, but remote mode is off.", p.Name), true)
 		}
 	}
-	// (6)
-	if enabled && capHits > 0 {
+	// (6) also after remote mode was switched off within the hour.
+	if capHits > 0 {
 		add(contracts.RemoteOAuthWarnPendingCap, fmt.Sprintf("%d remote sign-in request(s) were refused in the last hour because too many were waiting for approval.", capHits), false)
 	}
 	// (7)

@@ -989,6 +989,13 @@ func remoteOAuthLines(rep contracts.RemoteOAuthReport) []string {
 	}
 	if classified > 0 || refused > 0 {
 		lines = append(lines, fmt.Sprintf("  Last 24 hours: %d remote requests, %d refused", classified, refused))
+		// FR-035: the counts by the signal that classified them.
+		if by := countsLine(rep.ClassifiedLast24h); by != "" {
+			lines = append(lines, "     classified by: "+by)
+		}
+		if by := countsLine(rep.RefusedLast24h); by != "" {
+			lines = append(lines, "     refused (reason/signal): "+by)
+		}
 	}
 	for _, w := range rep.Warnings {
 		if w.Informational {
@@ -998,4 +1005,20 @@ func remoteOAuthLines(rep contracts.RemoteOAuthReport) []string {
 		}
 	}
 	return lines
+}
+
+// countsLine renders a count map as "key n, key n" in key order, skipping zeros.
+func countsLine(m map[string]int) string {
+	keys := make([]string, 0, len(m))
+	for k, n := range m {
+		if n > 0 {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s %d", k, m[k]))
+	}
+	return strings.Join(parts, ", ")
 }

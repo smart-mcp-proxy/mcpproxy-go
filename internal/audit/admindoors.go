@@ -526,6 +526,7 @@ var AdminDoors = []AdminDoor{
 	{Door: "CLI mcpproxy oauth requests show", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "CLI mcpproxy oauth remote clients", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "CLI mcpproxy oauth remote clients list", Status: DoorExempt, Reason: "read-only: no committed effect"},
+	{Door: "CLI mcpproxy oauth remote status", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "CLI mcpproxy oauth remote clients show", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "REST POST /api/v1/oauth/authorizations/{id}/approve", Status: DoorPending, Slice: "PR-1b", Actions: []string{"login.approve"}, Reason: "browser-login decisions; a switch-off that cancels the approval writes login.cancel at the switch-off door, with its request id"},
 	{Door: "REST POST /api/v1/oauth/authorizations/{id}/deny", Status: DoorPending, Slice: "PR-1b", Actions: []string{"login.deny"}, Reason: "browser-login decisions"},

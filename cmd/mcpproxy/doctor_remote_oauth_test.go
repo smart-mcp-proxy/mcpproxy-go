@@ -32,6 +32,8 @@ func TestRemoteOAuthLines(t *testing.T) {
 	assert.Contains(t, out, "Remote clients: 2 · active sign-ins: 1")
 	assert.Contains(t, out, "Profiles open to remote clients: phone")
 	assert.Contains(t, out, "5 remote requests, 2 refused")
+	assert.Contains(t, out, "classified by: host 5")
+	assert.Contains(t, out, "refused (reason/signal): no_token/host 2")
 	assert.Contains(t, out, "⚠️  mcpproxy listens beyond loopback")
 	assert.Contains(t, out, "ℹ️  profile phone allows writes")
 

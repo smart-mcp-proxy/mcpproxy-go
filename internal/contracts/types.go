@@ -960,6 +960,9 @@ const (
 	RemoteOAuthWarnStaleGrants       = "grants_origin_mismatch"    // (5)
 	RemoteOAuthWarnPendingCap        = "pending_cap_hit"           // (6)
 	RemoteOAuthWarnMarkerModeOff     = "remote_off_marker_present" // (7)
+	// RemoteOAuthWarnClientProfileMissing: a remote client bound to no
+	// profile or to a deleted one (spec edge case "Profile deleted").
+	RemoteOAuthWarnClientProfileMissing = "remote_client_profile_missing"
 )
 
 // RemoteOAuthReport is the remote sign-in section of doctor and the data of

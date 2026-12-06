@@ -537,7 +537,10 @@ func buildAdminCaller(c Caller) (map[string]interface{}, error) {
 			return nil, fmt.Errorf("audit.NewAdminAction: %s caller requires token_prefix", c.Kind)
 		}
 		if c.Kind == "oauth" {
-			// Spec 145 FR-033: keyed by grant id.
+			// Spec 145 FR-033: keyed by grant id, no owner identity.
+			if c.UserID != "" || c.UserEmail != "" || c.Role != "" || c.Provider != "" {
+				return nil, fmt.Errorf("audit.NewAdminAction: oauth caller carries no owner identity")
+			}
 			if !validGrantID(c.GrantID) {
 				return nil, fmt.Errorf("audit.NewAdminAction: oauth caller requires grant_id")
 			}

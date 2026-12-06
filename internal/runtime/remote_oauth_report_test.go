@@ -83,7 +83,12 @@ func TestRemoteOAuthReport_OffAfterUse(t *testing.T) {
 	r := h.svc.Report()
 	require.NotNil(t, r)
 	assert.False(t, r.Enabled)
+	assert.Equal(t, remoteOriginT, r.PublicOrigin, "the configured origin is shown while off (FR-035)")
 	assert.Equal(t, []string{contracts.RemoteOAuthWarnProfileModeOff, contracts.RemoteOAuthWarnMarkerModeOff}, warningCodes(r))
+
+	// A cap hit inside the hour is still reported after switching off.
+	h.svc.noteCapHit()
+	assert.Contains(t, warningCodes(h.svc.Report()), contracts.RemoteOAuthWarnPendingCap)
 
 	// Another public origin: the old logins are reported as unusable.
 	h.setConfig(func(c *config.Config) {
@@ -94,4 +99,29 @@ func TestRemoteOAuthReport_OffAfterUse(t *testing.T) {
 	r = h.svc.Report()
 	require.NotNil(t, r)
 	assert.Equal(t, 0, r.ActiveLogins, "revoked by the origin change (FR-025)")
+}
+
+// Spec 145 edge case: a profile deleted while a remote client is bound makes
+// the client deny-all; the doctor warns and no longer counts its login.
+func TestRemoteOAuthReport_DanglingBinding(t *testing.T) {
+	h := newRemoteHarness(t)
+	h.setConfig(func(c *config.Config) { c.Listen = "127.0.0.1:8080"; c.RequireMCPAuth = true })
+	_, err := h.svc.CreateClient(context.Background(), h.admin(), "chatgpt", "", "dot-readonly")
+	require.NoError(t, err)
+	h.signIn("chatgpt")
+	require.Equal(t, 1, h.svc.Report().ActiveLogins)
+
+	h.setConfig(func(c *config.Config) {
+		var kept []config.ProfileConfig
+		for _, p := range c.Profiles {
+			if p.Name != "dot-readonly" {
+				kept = append(kept, p)
+			}
+		}
+		c.Profiles = kept
+	})
+	r := h.svc.Report()
+	require.NotNil(t, r)
+	assert.Equal(t, 0, r.ActiveLogins)
+	assert.Contains(t, warningCodes(r), contracts.RemoteOAuthWarnClientProfileMissing)
 }
