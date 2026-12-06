@@ -535,6 +535,10 @@ async function save() {
     // dirty against the new baseline); only an untouched draft is refreshed.
     if (draftSnapshot() === sent) { Object.assign(draft, draftFrom(result.profile)); remoteBase.value = null }
     else if (remoteBase.value === null || draft.allow_remote === viewAllowRemote(result.profile)) { draft.allow_remote = viewAllowRemote(result.profile); remoteBase.value = null }
+    // The box was toggled back while the PUT was in flight: the stored value is now
+    // the one just saved, so the pending toggle is measured against it (dirty, and
+    // sent with that value as its base).
+    else remoteBase.value = viewAllowRemote(result.profile)
     warnings.value = result.warnings ?? []
     savedNote.value = 'Saved'
     void profiles.fetchProfiles()
@@ -646,7 +650,10 @@ function onChangedElsewhere() {
     if (remoteBase.value === null) {
       const name = props.name
       void api.getProfile(name).then(view => {
-        if (props.name === name && remoteBase.value === null) draft.allow_remote = viewAllowRemote(view)
+        if (props.name !== name || remoteBase.value !== null) return
+        draft.allow_remote = viewAllowRemote(view)
+        // Discard must restore the stored switch, not the stale baseline.
+        if (saved.value) saved.value = { ...saved.value, allow_remote: viewAllowRemote(view) } as ProfileView
       }).catch(() => { /* the banner already says the profile changed */ })
     }
   } else void load()

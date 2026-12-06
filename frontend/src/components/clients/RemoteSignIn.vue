@@ -188,6 +188,8 @@ function formatTime(iso: string | undefined): string {
 let loadSeq = 0
 let expiryTimer: ReturnType<typeof setTimeout> | undefined
 let pollTimer: ReturnType<typeof setInterval> | undefined
+// After unmount nothing may arm a timer or start a request.
+let unmounted = false
 
 // A row disappears when it expires: refresh when the earliest expiry passes.
 function armExpiry() {
@@ -199,11 +201,12 @@ function armExpiry() {
   expiryTimer = setTimeout(() => { void load() }, wait)
 }
 
-async function load(initial = false) {
+async function load() {
+  if (unmounted) return
   const seq = ++loadSeq
   try {
     const [s, r, c] = await Promise.all([api.getRemoteOAuthStatus(), api.listRemoteSignInRequests(), api.listRemoteClients()])
-    if (seq !== loadSeq) return
+    if (unmounted || seq !== loadSeq) return
     status.value = s
     requests.value = r
     clients.value = c
@@ -212,9 +215,11 @@ async function load(initial = false) {
     // Forget codes typed for requests that ended.
     for (const id of Object.keys(codes)) if (!r.some(x => x.request_id === id)) { delete codes[id]; delete rowErrors[id] }
   } catch (err) {
-    if (initial) loadError.value = describeError(err, 'Could not load remote sign-in')
+    if (loading.value && seq === loadSeq) loadError.value = describeError(err, 'Could not load remote sign-in')
   } finally {
-    if (initial && seq === loadSeq) loading.value = false
+    // Whichever load finishes last clears the first-load spinner, so a refresh
+    // started by an SSE frame during the first load cannot leave it stuck.
+    if (seq === loadSeq) loading.value = false
   }
 }
 
@@ -305,12 +310,13 @@ async function submitAdd() {
 const refresh = () => { void load() }
 const EVENTS = ['mcpproxy:remote-oauth-changed', 'mcpproxy:profiles.changed', 'mcpproxy:credentials.changed']
 onMounted(() => {
-  void load(true)
+  void load()
   void profilesStore.fetchProfiles()
   pollTimer = setInterval(() => { if (!document.hidden) void load() }, 30_000)
   for (const name of EVENTS) window.addEventListener(name, refresh)
 })
 onBeforeUnmount(() => {
+  unmounted = true
   if (expiryTimer) clearTimeout(expiryTimer)
   if (pollTimer) clearInterval(pollTimer)
   for (const name of EVENTS) window.removeEventListener(name, refresh)
