@@ -179,6 +179,7 @@ func TestRemoteOAuthREST_NativeClients(t *testing.T) {
 	w := h.call(http.MethodPost, "/api/v1/oauth/remote/clients", `{"client_id":"codex","display_name":"Codex","profile":"remote-ro","native":true}`, bindingAdminKey)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), `"native":true`)
+	assert.Contains(t, w.Body.String(), `"mcp_url":"`+remoteAdminOrigin+`/mcp/oauth/codex"`)
 	_, rerr, err = h.remote.Register(loopback)
 	require.NoError(t, err)
 	require.Nil(t, rerr)

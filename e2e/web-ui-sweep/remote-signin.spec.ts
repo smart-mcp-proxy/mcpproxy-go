@@ -162,7 +162,28 @@ test('Clients -> Remote: status, add, blocked state, revoke and forget', async (
   await expect(row).toBeVisible()
   await expect(row.locator('[data-test="remote-marker-badge"]')).toHaveText('remote')
   await expect(row.locator('[data-test="remote-state"]')).toHaveText('can sign in')
+  // The address to paste into the client: in the success note and in the row.
+  const url = 'https://tunnel.example.org/mcp/oauth/chatgpt'
+  await expect(page.locator('[data-test="remote-added"]')).toContainText('Paste this URL into the client')
+  await expect(page.locator('[data-test="remote-url-added"]')).toHaveText(url)
+  await expect(row.locator('[data-test="remote-url-chatgpt"]')).toHaveText(url)
+  expect((await api('GET', '/oauth/remote/clients/chatgpt')).data.mcp_url).toBe(url)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin })
+  const copy = row.locator('[data-test="remote-url-copy-chatgpt"]')
+  await expect(copy).toHaveAttribute('aria-label', 'Copy MCP address of chatgpt')
+  await copy.click()
+  await expect(copy).toHaveText('Copied')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url)
   await shot(page, '05-remote-client-added')
+  // A config reload (new public origin, remote mode off) refetches the list,
+  // so Copy never hands out a stale address.
+  for (const name of ['mcpproxy:config-reloaded', 'mcpproxy:config-saved']) {
+    const refetch = page.waitForRequest(r => r.url().endsWith('/api/v1/oauth/remote/clients') && r.method() === 'GET')
+    await page.evaluate(n => window.dispatchEvent(new CustomEvent(n, { detail: {} })), name)
+    await refetch
+  }
+  await page.locator('[data-test="remote-added-dismiss"]').click()
+  await expect(page.locator('[data-test="remote-added"]')).toHaveCount(0)
 
   // Switching the profile's remote switch off blocks the client, with the reason.
   const off = await api('PUT', `/profiles/${ON}`, { name: ON, servers: [], title: 'Shared', allow_remote: false, allow_remote_base: true })

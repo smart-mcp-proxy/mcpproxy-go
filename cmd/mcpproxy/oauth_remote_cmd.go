@@ -286,8 +286,18 @@ func printRemoteClient(data json.RawMessage) error {
 	}
 	return printTable([]string{"FIELD", "VALUE"}, [][]string{
 		{"Client", c.ClientID}, {"Name", c.DisplayName}, {"Kind", remoteClientKind(c.Native)}, {"Profile", c.Profile}, {"State", state},
-		{"Logins", strconv.Itoa(c.Logins)}, {"Last used", shortTime(c.LastUsedAt)}, {"Address", c.ResourcePath},
+		{"Logins", strconv.Itoa(c.Logins)}, {"Last used", shortTime(c.LastUsedAt)}, {"URL", remoteClientURL(c)},
 	})
+}
+
+// remoteClientURL is the address to paste into the client, from the one place
+// the core builds it (mcp_url). Without one (remote mode off or no public
+// origin) it says so next to the path instead of printing a half-built URL.
+func remoteClientURL(c runtime.RemoteClientView) string {
+	if c.MCPURL != "" {
+		return c.MCPURL
+	}
+	return "- (remote mode off or no public origin; path " + c.ResourcePath + ")"
 }
 
 // remoteClientKind names a remote client's kind for people.
@@ -314,7 +324,8 @@ func oauthRemoteClientsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "clients",
 		Short: "Clients that may sign in through the tunnel",
-		Long: `A remote client signs in at <public origin>/mcp/oauth/<client-id> and is bound
+		Long: `A remote client signs in at <public origin>/mcp/oauth/<client-id> (the URL
+column of list, the URL row of show and add) and is bound
 to one profile, which must allow remote connections:
   mcpproxy profile update <profile> --allow-remote on`,
 	}
@@ -346,9 +357,9 @@ to one profile, which must allow remote connections:
 				if !c.Usable {
 					state = "blocked: " + c.BlockedBy
 				}
-				rows = append(rows, []string{c.ClientID, remoteClientKind(c.Native), c.Profile, state, strconv.Itoa(c.Logins), shortTime(c.LastUsedAt)})
+				rows = append(rows, []string{c.ClientID, remoteClientKind(c.Native), c.Profile, state, strconv.Itoa(c.Logins), shortTime(c.LastUsedAt), remoteClientURL(c)})
 			}
-			return printTable([]string{"CLIENT", "KIND", "PROFILE", "STATE", "LOGINS", "LAST USED"}, rows)
+			return printTable([]string{"CLIENT", "KIND", "PROFILE", "STATE", "LOGINS", "LAST USED", "URL"}, rows)
 		},
 	})
 	cmd.AddCommand(&cobra.Command{
