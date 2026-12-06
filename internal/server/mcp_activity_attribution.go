@@ -73,6 +73,9 @@ func (p *MCPProxyServer) activityAttribution(ctx context.Context, sessionID stri
 		if attr.GrantID == "" {
 			attr.GrantID = ac.GrantID
 		}
+		if ac.IsRemote() {
+			attr.Origin = "remote"
+		}
 	}
 
 	if sessionID == "" {

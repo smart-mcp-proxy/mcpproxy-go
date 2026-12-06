@@ -355,22 +355,48 @@ var errRemoteModeOn = errors.New("remote mode is on: switch remote_oauth.enabled
 // guards marker writes, so an enable is either seen here or writes the
 // marker after the reset).
 func (m *remoteMode) reset(cfg func() *config.Config) error {
+	_, err := m.resetWith(cfg, nil)
+	return err
+}
+
+// resetWith is reset that first runs purge (the remote clients,
+// registrations and logins, FR-025a). purge runs outside the remote-mode lock
+// (it takes runtime locks that a config commit holds while its pre-publish
+// observer takes this one); the off-check is repeated before the marker is
+// deleted, which happens only after a successful purge, so a failed purge
+// leaves remote mode "used" and tunnel traffic refused. The production caller
+// holds the config-commit lock throughout (RemoteOAuthService.ResetGuarded),
+// so remote mode cannot be switched on in between.
+func (m *remoteMode) resetWith(cfg func() *config.Config, purge func() (int, error)) (int, error) {
+	m.mu.Lock()
+	on := m.observedOn || cfg().RemoteOAuthEnabled()
+	m.mu.Unlock()
+	if on {
+		return 0, errRemoteModeOn
+	}
+	n := 0
+	if purge != nil {
+		var err error
+		if n, err = purge(); err != nil {
+			return 0, fmt.Errorf("remove remote sign-in state: %w", err)
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.observedOn || cfg().RemoteOAuthEnabled() {
-		return errRemoteModeOn
+		return n, errRemoteModeOn
 	}
 	st := m.storeOrNil()
 	if st == nil {
-		return errors.New("storage is not available")
+		return n, errors.New("storage is not available")
 	}
 	if err := st.DeleteRemoteOAuthMarker(); err != nil {
-		return fmt.Errorf("delete the remote-mode marker: %w", err)
+		return n, fmt.Errorf("delete the remote-mode marker: %w", err)
 	}
 	m.view.Store(&remoteMarkerView{})
 	m.used.Store(false)
 	m.sticky.Store(nil)
-	return nil
+	return n, nil
 }
 
 // --- the choke point ------------------------------------------------------------
@@ -436,43 +462,110 @@ func serveGeneralOptions(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// remoteRoute is the remote router (FR-006, FR-007). In PR-1 it serves only
-// the two metadata documents. It matches the method and the raw request
-// target exactly: no query, no percent-encoding, no trailing slash, no dot
-// segments, so no normalisation can make another route answer.
-func remoteRoute(r *http.Request) (clientID string, asMetadata, ok bool) {
-	if r.Method != http.MethodGet {
-		return "", false, false
-	}
-	if r.URL == nil || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.RawPath != "" || r.URL.Fragment != "" {
-		return "", false, false
-	}
-	if r.RequestURI != r.URL.Path {
-		return "", false, false
+// remoteRouteKind names one entry of the remote allow-list (FR-007).
+type remoteRouteKind int
+
+const (
+	remoteRouteNone remoteRouteKind = iota
+	remoteRouteASMetadata
+	remoteRouteResourceMetadata
+	remoteRouteRegister
+	remoteRouteAuthorize
+	remoteRouteToken
+	remoteRouteWait
+	remoteRouteMCP
+)
+
+const (
+	remoteRegisterPath  = "/oauth/register"
+	remoteAuthorizePath = "/oauth/authorize"
+	remoteTokenPath     = "/oauth/token"
+	remoteWaitPath      = "/oauth/wait"
+	remoteMCPPrefix     = "/mcp/oauth/"
+)
+
+// remoteRoute is the remote router (FR-006, FR-007). It matches the method
+// and the raw request target exactly: no percent-encoding, no trailing
+// slash, no dot segments, and a query only on the two browser routes
+// (authorize, wait), so no normalisation can make another route answer.
+func remoteRoute(r *http.Request) (remoteRouteKind, string) {
+	if r.URL == nil || r.URL.RawPath != "" || r.URL.Fragment != "" {
+		return remoteRouteNone, ""
 	}
 	p := r.URL.Path
-	if p == remoteASMetadataPath {
-		return "", true, true
+	withQuery := r.URL.RawQuery != "" || r.URL.ForceQuery
+	switch {
+	case r.RequestURI == p && !withQuery:
+	case withQuery && r.RequestURI == p+"?"+r.URL.RawQuery && (p == remoteAuthorizePath || p == remoteWaitPath):
+	default:
+		return remoteRouteNone, ""
 	}
-	if id, found := strings.CutPrefix(p, remoteResourceMetadataPath); found && auth.ValidClientID(id) {
-		return id, false, true
+	switch r.Method {
+	case http.MethodGet:
+		switch p {
+		case remoteASMetadataPath:
+			return remoteRouteASMetadata, ""
+		case remoteAuthorizePath:
+			return remoteRouteAuthorize, ""
+		case remoteWaitPath:
+			return remoteRouteWait, ""
+		}
+		if id, found := strings.CutPrefix(p, remoteResourceMetadataPath); found && auth.ValidClientID(id) {
+			return remoteRouteResourceMetadata, id
+		}
+	case http.MethodPost:
+		switch p {
+		case remoteRegisterPath:
+			return remoteRouteRegister, ""
+		case remoteTokenPath:
+			return remoteRouteToken, ""
+		}
 	}
-	return "", false, false
+	if r.Method == http.MethodGet || r.Method == http.MethodPost || r.Method == http.MethodDelete {
+		if id, found := strings.CutPrefix(p, remoteMCPPrefix); found && auth.ValidClientID(id) && !withQuery {
+			return remoteRouteMCP, id
+		}
+	}
+	return remoteRouteNone, ""
 }
 
 // serveRemote serves one remote request on the allow-list, or refuses it.
 func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, d remoteDecision, res remoteingress.Result) {
 	m := s.remote
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(remoteReadDeadline))
-	clientID, asMetadata, ok := remoteRoute(r)
-	if !ok {
+	kind, clientID := remoteRoute(r)
+	if kind == remoteRouteNone {
 		m.counters.refuse(remoteRefuseNotAllowed, res.Signal)
 		refuseRequest(w, r, http.StatusNotFound)
 		return
 	}
-	if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-		m.counters.refuse(remoteRefuseBody, res.Signal)
-		refuseRequest(w, r, http.StatusRequestEntityTooLarge)
+	hasBody := r.ContentLength != 0 || len(r.TransferEncoding) > 0
+	switch kind {
+	case remoteRouteRegister, remoteRouteToken:
+		if r.ContentLength > mcplogin.MaxBodyBytes {
+			m.counters.refuse(remoteRefuseBody, res.Signal)
+			refuseRequest(w, r, http.StatusRequestEntityTooLarge)
+			return
+		}
+	case remoteRouteMCP:
+		if (r.Method != http.MethodPost && hasBody) || r.ContentLength > remoteMCPMaxBody {
+			m.counters.refuse(remoteRefuseBody, res.Signal)
+			refuseRequest(w, r, http.StatusRequestEntityTooLarge)
+			return
+		}
+	default:
+		if hasBody {
+			m.counters.refuse(remoteRefuseBody, res.Signal)
+			refuseRequest(w, r, http.StatusRequestEntityTooLarge)
+			return
+		}
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if kind == remoteRouteMCP {
+		// Streaming responses have their own caps (FR-029), not the
+		// in-flight cap or the processing deadline.
+		s.remoteMCP(w, r, d, res, clientID)
 		return
 	}
 	if m.inflight.Add(1) > remoteMaxInFlight {
@@ -483,17 +576,24 @@ func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, d remoteDec
 	}
 	defer m.inflight.Add(-1)
 	// Processing deadline (FR-009): the response must be written within
-	// remoteProcessingDeadline. The metadata documents do no blocking work.
+	// remoteProcessingDeadline.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(remoteProcessingDeadline))
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	if asMetadata {
+	switch kind {
+	case remoteRouteASMetadata:
 		md := mcplogin.AuthorizationServerMetadata(d.origin)
 		md["authorization_response_iss_parameter_supported"] = true
 		oauthWriteJSON(w, http.StatusOK, md)
-		return
+	case remoteRouteResourceMetadata:
+		oauthWriteJSON(w, http.StatusOK, mcplogin.ProtectedResourceMetadata(d.origin, clientID))
+	case remoteRouteRegister:
+		s.remoteRegister(w, r, res)
+	case remoteRouteAuthorize:
+		s.remoteAuthorize(w, r, d, res)
+	case remoteRouteToken:
+		s.remoteToken(w, r, res)
+	case remoteRouteWait:
+		s.remoteWait(w, r, d, res)
 	}
-	oauthWriteJSON(w, http.StatusOK, mcplogin.ProtectedResourceMetadata(d.origin, clientID))
 }
 
 // --- refusal --------------------------------------------------------------------

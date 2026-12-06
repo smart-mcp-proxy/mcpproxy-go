@@ -580,6 +580,13 @@ func (m *Manager) CommitOAuthLogin(in CommitLoginInput) (OAuthGrant, error) {
 			return ErrOAuthRegistrationGone
 		}
 
+		// Spec 145 FR-020: a remote client can hold only remote grants.
+		if remote, err := remoteClientExistsTx(tx, in.Client); err != nil {
+			return err
+		} else if remote {
+			return ErrOAuthClientExists
+		}
+
 		// (2) a decision that creates a client needs the id absent everywhere.
 		_, anyRecord, err := findClientTokenRecordLocked(tx, in.Client)
 		if err != nil {
