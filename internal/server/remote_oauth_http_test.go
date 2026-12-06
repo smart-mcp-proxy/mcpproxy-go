@@ -333,16 +333,34 @@ func TestRemoteListenSlots(t *testing.T) {
 		held = append(held, l)
 	}
 	assert.Equal(t, []int{0, 1, 2}, ended, "the sign-in's oldest streams end, in order")
-	assert.Equal(t, remoteListensPerGrant, st.listensTotal)
+	assert.Equal(t, remoteListensPerGrant+3, st.listensTotal, "an evicted stream holds its slot until its handler returns")
 	for i := 0; i < remoteStreamsPerGrant; i++ {
 		require.True(t, st.takeStream("g"), "requests are not crowded out by streams")
 	}
 	assert.False(t, st.takeStream("g"), "a flood of concurrent requests is still refused")
-	for _, l := range held {
-		st.releaseListen("g", l) // evicted ones are released once their handler returns
+	for _, l := range held[:3] {
+		st.releaseListen("g", l)
+	}
+	assert.Equal(t, remoteListensPerGrant, st.listensTotal)
+	for _, l := range held[3:] {
+		st.releaseListen("g", l)
 	}
 	assert.Zero(t, st.listensTotal)
 	assert.Empty(t, st.listens)
+	assert.Empty(t, st.listensClosing)
+
+	// Review round 2: evicted handlers that never return (a client that
+	// stopped reading) bound the sign-in at twice the per-grant cap.
+	st3 := &remoteState{streams: map[string]int{}}
+	opened := 0
+	for i := 0; i < 4*remoteListensPerGrant; i++ {
+		_, ok, _ := st3.takeListen("g", func() {})
+		if !ok {
+			break
+		}
+		opened++
+	}
+	assert.Equal(t, 2*remoteListensPerGrant, opened, "live + closing never exceed twice the cap")
 
 	// Another sign-in's streams are never ended to make room; past the total
 	// a new stream is refused.

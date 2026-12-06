@@ -82,8 +82,12 @@ type remoteState struct {
 	failUpdated   time.Time
 	streams       map[string]int
 	streamsTotal  int
-	listens       map[string][]*remoteListen
-	listensTotal  int
+	// listens holds each grant's open listening streams, oldest first;
+	// listensClosing counts its evicted ones still running; listensTotal
+	// counts both.
+	listens        map[string][]*remoteListen
+	listensClosing map[string]int
+	listensTotal   int
 	// sessions binds every MCP session id a remote login created to its
 	// grant: the MCP server's session table is shared with the local
 	// transports, so a remote request may only name a session its own grant
@@ -769,47 +773,62 @@ func (st *remoteState) takeStream(grantID string) bool {
 }
 
 // remoteListen is one open listening stream (GET) of a remote sign-in.
-type remoteListen struct{ cancel func() }
+type remoteListen struct {
+	end     func()
+	closing bool // evicted; its handler has not returned yet
+}
 
-// takeListen takes a listening-stream slot for grantID; end ends the
-// stream. Past remoteListensPerGrant the grant's oldest streams are evicted
-// and their end functions returned for the caller to run (outside the lock).
-// Only the grant's own streams are evicted: past remoteListensTotal a new
+// takeListen takes a listening-stream slot for grantID; end ends the stream
+// (it must also unblock a write in progress). Past remoteListensPerGrant the
+// grant's oldest stream is evicted and its end function returned for the
+// caller to run outside the lock. An evicted stream keeps its slot in the
+// total, and counts as closing for its grant, until its handler returns:
+// with remoteListensPerGrant closing a new stream is refused, so a client
+// whose connection stops draining holds at most twice the per-grant cap.
+// Only the grant's own streams are evicted; past remoteListensTotal a new
 // stream is refused.
 func (st *remoteState) takeListen(grantID string, end func()) (l *remoteListen, ok bool, evicted []func()) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.listens == nil {
 		st.listens = map[string][]*remoteListen{}
+		st.listensClosing = map[string]int{}
+	}
+	if st.listensTotal >= remoteListensTotal {
+		return nil, false, nil
 	}
 	list := st.listens[grantID]
-	for len(list) >= remoteListensPerGrant {
-		evicted = append(evicted, list[0].cancel)
-		list = list[1:]
-		st.listensTotal--
-	}
-	st.listens[grantID] = list
-	if st.listensTotal >= remoteListensTotal {
-		if len(list) == 0 {
-			delete(st.listens, grantID)
+	if len(list) >= remoteListensPerGrant {
+		if st.listensClosing[grantID] >= remoteListensPerGrant {
+			return nil, false, nil
 		}
-		return nil, false, evicted
+		oldest := list[0]
+		oldest.closing = true
+		st.listensClosing[grantID]++
+		evicted = append(evicted, oldest.end)
+		list = list[1:]
 	}
-	l = &remoteListen{cancel: end}
+	l = &remoteListen{end: end}
 	st.listens[grantID] = append(list, l)
 	st.listensTotal++
 	return l, true, evicted
 }
 
-// releaseListen frees l's slot, unless it was already evicted.
+// releaseListen frees l's slot when its handler returns.
 func (st *remoteState) releaseListen(grantID string, l *remoteListen) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.listensTotal--
+	if l.closing {
+		if st.listensClosing[grantID]--; st.listensClosing[grantID] <= 0 {
+			delete(st.listensClosing, grantID)
+		}
+		return
+	}
 	list := st.listens[grantID]
 	for i, x := range list {
 		if x == l {
 			list = append(list[:i:i], list[i+1:]...)
-			st.listensTotal--
 			break
 		}
 	}
@@ -880,9 +899,18 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 		// A listening stream: its own slots, and a sign-in's new stream ends
 		// its oldest past the cap, so abandoned sessions' idle streams never
 		// block it or its requests.
-		ctx, end := context.WithCancel(r.Context())
-		defer end()
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
 		r = r.WithContext(ctx)
+		rc := http.NewResponseController(w)
+		// Cancelling alone cannot interrupt a write blocked on a client that
+		// stopped reading; the deadlines do (as for a revoke).
+		end := func() {
+			cancel()
+			now := time.Now()
+			_ = rc.SetReadDeadline(now)
+			_ = rc.SetWriteDeadline(now)
+		}
 		l, ok, evicted := st.takeListen(gid, end)
 		for _, e := range evicted {
 			e()
