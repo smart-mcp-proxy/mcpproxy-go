@@ -2928,7 +2928,7 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	// Spec 146 FR-007/FR-020: the approved copy only, at most once per MCP
 	// session per (server, approved hash).
 	instrTexts, instrHashes := p.upstreamInstructionsFor(resultServers)
-	if si := p.instrDelivery.unsent(sessionID, instrTexts, instrHashes); si != nil {
+	if si := p.unsentInstructions(ctx, sessionID, instrTexts, instrHashes); si != nil {
 		response["server_instructions"] = si
 		response["usage_instructions"] = usageInstructions + serverInstructionsNote
 	}
@@ -3156,7 +3156,7 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 		for server := range si {
 			sent[server] = instrHashes[server]
 		}
-		p.instrDelivery.markSent(sessionID, sent)
+		p.recordInstructionsDelivered(ctx, sessionID, sent)
 	}
 	if wasTruncated {
 		p.logger.Info("retrieve_tools output exceeded the response limit and was truncated",

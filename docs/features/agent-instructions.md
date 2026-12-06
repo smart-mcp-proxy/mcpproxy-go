@@ -109,6 +109,8 @@ session; a newly approved copy is sent again. A client without a session
 always includes it. When a `retrieve_tools` response would go over
 [`tool_response_limit`](/configuration/config-file), the instructions are left
 out so the tools fit, and the next result in the session offers them again.
+`/mcp/code` applies no response limit to `retrieve_tools`, so there they are
+always included.
 
 `/mcp/all` lists upstream tools directly, so there the text arrives only when
 the agent calls `describe_tool`.

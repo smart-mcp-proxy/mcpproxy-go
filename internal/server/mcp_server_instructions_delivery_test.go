@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -15,22 +16,22 @@ func TestInstructionsDelivery_OncePerSessionPerHash(t *testing.T) {
 	texts := map[string]string{"a": "use a", "b": "use b"}
 	hashes := map[string]string{"a": "h1", "b": "h2"}
 
-	assert.Equal(t, texts, d.unsent("s1", texts, hashes), "first time in the session")
-	d.markSent("s1", hashes)
-	assert.Nil(t, d.unsent("s1", texts, hashes), "already sent in this session")
-	assert.Equal(t, texts, d.unsent("s2", texts, hashes), "another session gets it")
+	assert.Equal(t, texts, d.unsent("s1", "p", texts, hashes), "first time in the session")
+	d.markSent("s1", "p", hashes)
+	assert.Nil(t, d.unsent("s1", "p", texts, hashes), "already sent in this session")
+	assert.Equal(t, texts, d.unsent("s2", "p", texts, hashes), "another session gets it")
 
 	changed := map[string]string{"a": "h1-new", "b": "h2"}
-	assert.Equal(t, map[string]string{"a": "use a"}, d.unsent("s1", texts, changed),
+	assert.Equal(t, map[string]string{"a": "use a"}, d.unsent("s1", "p", texts, changed),
 		"a newly approved copy is sent again")
 
-	assert.Equal(t, texts, d.unsent("", texts, hashes), "session-less caller")
-	d.markSent("", hashes)
-	assert.Equal(t, texts, d.unsent("", texts, hashes), "session-less caller, every time")
+	assert.Equal(t, texts, d.unsent("", "p", texts, hashes), "session-less caller")
+	d.markSent("", "p", hashes)
+	assert.Equal(t, texts, d.unsent("", "p", texts, hashes), "session-less caller, every time")
 
 	d.forget("s1")
-	assert.Equal(t, texts, d.unsent("s1", texts, hashes), "a forgotten session is sent it again")
-	assert.Nil(t, d.unsent("s1", nil, nil))
+	assert.Equal(t, texts, d.unsent("s1", "p", texts, hashes), "a forgotten session is sent it again")
+	assert.Nil(t, d.unsent("s1", "p", nil, nil))
 }
 
 // The tracker is bounded: forgetting a session only costs a resend.
@@ -38,12 +39,43 @@ func TestInstructionsDelivery_Bounded(t *testing.T) {
 	var d instructionsDelivery
 	hashes := map[string]string{"a": "h1"}
 	for i := range maxInstructionsDeliverySessions + 50 {
-		d.markSent(fmt.Sprintf("s%d", i), hashes)
+		d.markSent(fmt.Sprintf("s%d", i), "p", hashes)
 	}
 	d.mu.Lock()
 	n := len(d.sessions)
 	d.mu.Unlock()
 	assert.LessOrEqual(t, n, maxInstructionsDeliverySessions)
 	last := fmt.Sprintf("s%d", maxInstructionsDeliverySessions+49)
-	assert.Nil(t, d.unsent(last, map[string]string{"a": "x"}, hashes), "the newest session is kept")
+	assert.Nil(t, d.unsent(last, "p", map[string]string{"a": "x"}, hashes), "the newest session is kept")
+}
+
+// A session id is not bound to a credential on the default endpoints, so
+// delivery is per (session, principal): another caller presenting the same
+// session id is not denied text it never received. Unregistering the session
+// forgets every principal's deliveries on it.
+func TestInstructionsDelivery_PerPrincipal(t *testing.T) {
+	var d instructionsDelivery
+	texts := map[string]string{"a": "use a"}
+	hashes := map[string]string{"a": "h1"}
+	d.markSent("s1", "token-1", hashes)
+	assert.Nil(t, d.unsent("s1", "token-1", texts, hashes))
+	assert.Equal(t, texts, d.unsent("s1", "token-2", texts, hashes), "another principal on the same session id")
+	d.markSent("s1", "token-2", hashes)
+	d.forget("s1")
+	assert.Equal(t, texts, d.unsent("s1", "token-1", texts, hashes))
+	assert.Equal(t, texts, d.unsent("s1", "token-2", texts, hashes))
+}
+
+// A request whose context is already canceled (the client gave up) records
+// nothing, so a retry in the same session gets the text.
+func TestInstructionsDelivery_CanceledRequestNotRecorded(t *testing.T) {
+	p := &MCPProxyServer{}
+	texts := map[string]string{"a": "use a"}
+	hashes := map[string]string{"a": "h1"}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p.recordInstructionsDelivered(ctx, "s1", hashes)
+	assert.Equal(t, texts, p.instrDelivery.unsent("s1", resourcePrincipalKeyFor(ctx), texts, hashes))
+	p.recordInstructionsDelivered(context.Background(), "s1", hashes)
+	assert.Nil(t, p.instrDelivery.unsent("s1", resourcePrincipalKeyFor(context.Background()), texts, hashes))
 }
