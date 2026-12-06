@@ -410,6 +410,9 @@ struct ProfileView: Codable, Identifiable, Equatable {
     /// The profile's own response limit in characters: nil = inherits the
     /// global `tool_response_limit`, 0 = no limit.
     var toolResponseLimit: Int?
+    /// Spec 145: the profile may be used through the user's tunnel. Omitted
+    /// by the core when false.
+    var allowRemote: Bool?
     var effectiveServers: [String]?
     var effectiveUnannotated: String?
     var effectiveCodeExecution: Bool?
@@ -427,7 +430,7 @@ struct ProfileView: Codable, Identifiable, Equatable {
         servers: [String] = [], maxTier: String? = nil, unannotated: String? = nil,
         tools: ProfileToolRules? = nil, codeExecution: Bool? = nil,
         managementTools: Bool? = nil, switchableTo: [String]? = nil,
-        toolResponseLimit: Int? = nil,
+        toolResponseLimit: Int? = nil, allowRemote: Bool? = nil,
         effectiveServers: [String]? = nil, effectiveUnannotated: String? = nil,
         effectiveCodeExecution: Bool? = nil, isLegacy: Bool? = nil,
         toolCounts: ToolCounts? = nil, toolCount: Int = 0,
@@ -444,6 +447,7 @@ struct ProfileView: Codable, Identifiable, Equatable {
         self.managementTools = managementTools
         self.switchableTo = switchableTo
         self.toolResponseLimit = toolResponseLimit
+        self.allowRemote = allowRemote
         self.effectiveServers = effectiveServers
         self.effectiveUnannotated = effectiveUnannotated
         self.effectiveCodeExecution = effectiveCodeExecution
@@ -462,6 +466,7 @@ struct ProfileView: Codable, Identifiable, Equatable {
         case managementTools = "management_tools"
         case switchableTo = "switchable_to"
         case toolResponseLimit = "tool_response_limit"
+        case allowRemote = "allow_remote"
         case effectiveServers = "effective_servers"
         case effectiveUnannotated = "effective_unannotated"
         case effectiveCodeExecution = "effective_code_execution"
@@ -592,6 +597,11 @@ struct ProfileConfigPayload: Encodable, Equatable {
     var switchableTo: SwitchableTo = .unset
     /// nil = inherit the global limit; 0 = no limit; else characters.
     var toolResponseLimit: Int?
+    /// Spec 145 FR-020a: nil = not touched. The editor loads the stored value
+    /// into both fields; a change sends `allow_remote` with `allow_remote_base`.
+    var allowRemote: Bool?
+    /// The stored value the editor loaded (what the write expects to replace).
+    var allowRemoteBase: Bool?
 
     init(name: String) { self.name = name }
 
@@ -608,6 +618,14 @@ struct ProfileConfigPayload: Encodable, Equatable {
         managementTools = view.managementTools
         switchableTo = SwitchableTo(stored: view.switchableTo)
         toolResponseLimit = view.toolResponseLimit
+        allowRemote = view.allowRemote
+        allowRemoteBase = view.allowRemote
+    }
+
+    /// The toggle's state; an unset value reads as off.
+    var allowRemoteEnabled: Bool {
+        get { allowRemote ?? false }
+        set { allowRemote = newValue }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -617,6 +635,8 @@ struct ProfileConfigPayload: Encodable, Equatable {
         case managementTools = "management_tools"
         case switchableTo = "switchable_to"
         case toolResponseLimit = "tool_response_limit"
+        case allowRemote = "allow_remote"
+        case allowRemoteBase = "allow_remote_base"
     }
 
     func encode(to encoder: Encoder) throws {
@@ -637,6 +657,12 @@ struct ProfileConfigPayload: Encodable, Equatable {
         if let managementTools { try c.encode(managementTools, forKey: .managementTools) }
         if let stored = switchableTo.stored { try c.encode(stored, forKey: .switchableTo) }
         if let toolResponseLimit { try c.encode(toolResponseLimit, forKey: .toolResponseLimit) }
+        // Only a changed value is sent, with the value it replaces (an editor
+        // that did not touch it leaves the stored one alone).
+        if let allowRemote, allowRemote != (allowRemoteBase ?? false) {
+            try c.encode(allowRemote, forKey: .allowRemote)
+            try c.encode(allowRemoteBase ?? false, forKey: .allowRemoteBase)
+        }
     }
 
     /// The encoded JSON object, for tests and for `tryProfile`'s nested body.

@@ -217,8 +217,17 @@ struct ProfileEditorView: View {
                         effective: nil, identifier: "profile-editor-management-tools")
             responseLimitField
             switchableField
+            allowRemoteField
 
             if !model.isNew { assignedTo }
+        }
+    }
+
+    /// Spec 145 FR-020a: a plain on/off, off for a new profile.
+    private var allowRemoteField: some View {
+        field("Remote", errorFields: ["allow_remote"]) {
+            Toggle("Allow remote connection through the tunnel", isOn: $model.draft.allowRemoteEnabled)
+                .accessibilityIdentifier("profile-editor-allow-remote")
         }
     }
 

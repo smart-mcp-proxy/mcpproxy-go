@@ -21,6 +21,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/remoteingress"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -116,6 +117,12 @@ type remoteMode struct {
 
 	inflight atomic.Int64
 	counters *remoteCounters
+
+	// onSince is when this process last saw remote mode switched on (unix
+	// milliseconds, 0 while off); everClassified is set by the first request
+	// classified remote after that (doctor, FR-035 (2)).
+	onSince        atomic.Int64
+	everClassified atomic.Bool
 
 	lastWriteErrLog atomic.Int64
 }
@@ -248,6 +255,13 @@ func (m *remoteMode) observe(cfg *config.Config) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	on := cfg.RemoteOAuthEnabled()
+	switch {
+	case on && !m.observedOn:
+		m.onSince.Store(m.now().UnixMilli())
+		m.everClassified.Store(false)
+	case !on:
+		m.onSince.Store(0)
+	}
 	m.observedOn = on
 	hdr := configuredClientIPHeader(cfg)
 	switch {
@@ -430,6 +444,7 @@ func (s *Server) remoteChokePoint(local http.Handler) http.Handler {
 			return
 		}
 		m.counters.classified(res.Signal)
+		m.everClassified.Store(true)
 		if !d.serve {
 			reason := remoteRefuseModeOff
 			if d.markerFailed {
@@ -747,6 +762,21 @@ func (c *remoteCounters) refuse(reason string, sig remoteingress.Signal) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.bucketLocked().refused[key]++
+}
+
+// ingressProbe is what the doctor reads of the ingress state (FR-035).
+func (m *remoteMode) ingressProbe() runtime.RemoteIngressProbe {
+	p := runtime.RemoteIngressProbe{MarkerPresent: m.current().present || m.used.Load(), EverClassified: m.everClassified.Load()}
+	if ms := m.onSince.Load(); ms != 0 {
+		p.OnSince = time.UnixMilli(ms)
+	}
+	snap := m.counters.snapshot(24 * time.Hour)
+	p.Classified = make(map[string]int, len(snap.Classified))
+	for sig, n := range snap.Classified {
+		p.Classified[string(sig)] = n
+	}
+	p.Refused = snap.Refused
+	return p
 }
 
 // remoteCountersSnapshot sums the counters of the last window.

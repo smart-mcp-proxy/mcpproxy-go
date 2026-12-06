@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
@@ -65,6 +66,7 @@ type RemoteRequestsResponse struct {
 func (s *Server) registerRemoteOAuthAdminRoutes(r chi.Router) {
 	adminRead := s.requireAdminReadMiddleware("Admin credentials required to read remote sign-in state")
 	admin := func(h http.HandlerFunc) http.HandlerFunc { return s.requireServerOp(auth.ServerOpConfigWrite, h) }
+	r.With(adminRead).Get("/oauth/remote/status", s.handleRemoteOAuthStatus)
 	r.With(adminRead).Get("/oauth/remote/clients", s.handleListRemoteClients)
 	r.With(adminRead).Get("/oauth/remote/clients/{client}", s.handleGetRemoteClient)
 	// guarded: RemoteOAuthService checks the profile allows remote
@@ -281,6 +283,29 @@ func (s *Server) handleForgetRemoteClient(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.writeSuccess(w, RemoteRevokeResponse{LoginsRevoked: n})
+}
+
+// handleRemoteOAuthStatus godoc
+// @Summary     Remote sign-in status (Spec 145)
+// @Description Remote mode, the public origin, whether the remote-mode marker exists, counts of remote requests in the last 24 hours by classifying signal and refusal reason, pending requests, remote clients and active logins, the profiles that allow remote connections, and the doctor warnings (FR-035). While remote mode is off and was never used, everything is empty. Administrator only.
+// @Tags        clients
+// @Produce     json
+// @Security    ApiKeyAuth
+// @Security    ApiKeyQuery
+// @Success     200 {object} contracts.APIResponse{data=contracts.RemoteOAuthReport}
+// @Failure     403 {object} contracts.ErrorResponse "Administrator credentials required"
+// @Router      /api/v1/oauth/remote/status [get]
+func (s *Server) handleRemoteOAuthStatus(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.remoteOAuthOrWrite(w, r)
+	if !ok {
+		return
+	}
+	rep := svc.Report()
+	if rep == nil {
+		rep = &contracts.RemoteOAuthReport{ClassifiedLast24h: map[string]int{}, RefusedLast24h: map[string]int{},
+			AllowRemoteProfiles: []string{}, Warnings: []contracts.RemoteOAuthWarning{}}
+	}
+	s.writeSuccess(w, rep)
 }
 
 // handleListRemoteRequests godoc

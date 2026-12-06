@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
@@ -26,8 +27,27 @@ func GetOAuthCommand() *cobra.Command {
 	remote := &cobra.Command{
 		Use:   "remote",
 		Short: "Remote mode: browser login through your own tunnel",
+		Long: `Remote mode (remote_oauth in the config, off by default, personal edition)
+lets ChatGPT and claude.ai sign in through a tunnel you run (for example
+cloudflared pointed at http://localhost:8080) and call the tools of one profile
+that has "Allow remote connection through the tunnel" (allow_remote) on.
+Nothing else of MCPProxy answers through the tunnel. Each sign-in waits until
+you type the code its browser shows: mcpproxy oauth requests approve --code.
+
+After the tunnel is up, check from outside it that
+<public_origin>/api/v1/status and <public_origin>/mcp answer 404 (for example
+https://mcp.example.com/api/v1/status). Turn remote mode on before starting the
+tunnel: until then requests are not classified.
+
+Guide: https://docs.mcpproxy.app/features/remote-oauth
+
+Examples:
+  mcpproxy oauth remote status
+  mcpproxy profile update chatgpt-ro --allow-remote on
+  mcpproxy oauth remote clients add chatgpt --profile chatgpt-ro --name ChatGPT
+  mcpproxy oauth requests approve --code K7QM-2XFD`,
 	}
-	remote.AddCommand(oauthRemoteResetCommand(), oauthRemoteClientsCommand())
+	remote.AddCommand(oauthRemoteStatusCommand(), oauthRemoteResetCommand(), oauthRemoteClientsCommand())
 	cmd.AddCommand(remote)
 	silenceUsageOnRun(cmd)
 	return cmd
@@ -178,6 +198,41 @@ Examples:
 		},
 	})
 	return cmd
+}
+
+// --- oauth remote status -------------------------------------------------------
+
+func oauthRemoteStatusCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "status",
+		Short: "Show remote mode, its traffic and its warnings",
+		Long: `Shows whether remote mode is on, its public address, the remote requests of
+the last 24 hours, remote clients, sign-ins and pending requests, the profiles
+open to remote clients, and the doctor warnings of remote mode (the same
+section as mcpproxy doctor). Needs the running core.
+
+Examples:
+  mcpproxy oauth remote status
+  mcpproxy oauth remote status -o json`,
+		Args: cobra.NoArgs,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			data, err := oauthCall("oauth remote status", http.MethodGet, "/api/v1/oauth/remote/status", nil)
+			if err != nil {
+				return err
+			}
+			if structuredOutput() {
+				return printData(data)
+			}
+			var rep contracts.RemoteOAuthReport
+			if err := json.Unmarshal(data, &rep); err != nil {
+				return err
+			}
+			for _, line := range remoteOAuthLines(rep) {
+				fmt.Println(line)
+			}
+			return nil
+		},
+	}
 }
 
 // --- oauth remote reset --------------------------------------------------------
