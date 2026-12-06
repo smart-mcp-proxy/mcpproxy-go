@@ -10,7 +10,6 @@ import (
 	"net/http"
 	httppprof "net/http/pprof"
 	"os"
-	"path"
 	"path/filepath"
 	gruntime "runtime"
 	"strings"
@@ -877,15 +876,18 @@ func credentialKindContext(ac *auth.AuthContext, kind auth.CredentialKind) *auth
 // API endpoints are protected separately by the httpAPIServer middleware.
 func (s *Server) createSelectiveWebUIProtectedHandler(handler http.Handler) http.Handler {
 	// No authentication here; the handler is only mounted on /ui/* so it won't
-	// receive API requests. The one addition: the sign-in consent page (Spec 132)
-	// is never framed, so a hostile page cannot overlay its Approve button.
+	// receive API requests. The one addition: no page is ever framed (Spec 132
+	// consent page, Spec 145 remote sign-in controls), so a hostile page cannot
+	// overlay an Approve, Deny or Revoke button.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Vue Router matches case-insensitively and the SPA answers unknown
 		// paths, so compare the cleaned path without regard to case.
-		if p := strings.ToLower(path.Clean("/" + r.URL.Path)); p == "/ui/authorize" || strings.HasPrefix(p, "/ui/authorize/") {
-			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
-			w.Header().Set("X-Frame-Options", "DENY")
-		}
+		// Spec 145: no Web UI page is framed. The remote sign-in controls
+		// (Clients -> Remote, the profile allow_remote switch) are reachable
+		// from any page through client-side redirects, so protecting only
+		// their paths would not hold.
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
 		handler.ServeHTTP(w, r)
 	})
 }
