@@ -164,7 +164,7 @@ func TestActivityService_ClientNameFallsBackToSessionResolver(t *testing.T) {
 // persisted aggregate shape, its admission version and its numbers are the
 // same with and without it.
 func TestActivityService_AttributionDoesNotChangeUsageAdmission(t *testing.T) {
-	assert.Equal(t, 6, usageAdmissionVersion, "usageAdmissionVersion is not bumped by Spec 108-e")
+	assert.Equal(t, 7, usageAdmissionVersion, "usageAdmissionVersion is not bumped by Spec 108-e (7: companion decisions are not calls)")
 
 	mk := func(withAttr bool) *UsageAggregate {
 		store, cleanup := setupTestStorage(t)

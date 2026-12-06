@@ -206,10 +206,12 @@ type UsageAggregate struct {
 // again per GlanceSelection rule 1; 4: successful code_execution wrappers
 // excluded — their sub-calls are tool_call records that count on their own; 5:
 // latencyBucketBoundsMs gained sub-10ms resolution, so every persisted
-// LatencyBuckets index now means a different span), so pre-change snapshots are
+// LatencyBuckets index now means a different span; 7: a companion
+// policy_decision — recorded next to the tool_call row of the same attempt —
+// is no longer a call of its own), so pre-change snapshots are
 // rebuilt instead of carried forward with hours counted — or milliseconds
 // bucketed — under the old rule.
-const usageAdmissionVersion = 6
+const usageAdmissionVersion = 7
 
 func newUsageAggregate() *UsageAggregate {
 	return &UsageAggregate{
@@ -401,6 +403,10 @@ func (a *UsageAggregate) applyToolRollup(rec *storage.ActivityRecord) {
 		return
 	case rec.Type == storage.ActivityTypeToolCall:
 		// folded below
+	case rec.Type == storage.ActivityTypePolicyDecision && rec.Companion:
+		// Recorded next to the tool_call row of the same attempt, which is
+		// counted on its own (Spec 124 D2): not a second, blocked call.
+		return
 	case rec.Type == storage.ActivityTypePolicyDecision &&
 		(rec.Status == storage.ActivityStatusBlocked || rec.Status == storage.ActivityStatusRejected):
 		a.applyBlocked(rec)

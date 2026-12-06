@@ -678,6 +678,7 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 		ClientName:         a.EffectiveClientName(),
 		TokenName:          a.EffectiveTokenName(),
 		BlockReason:        a.EffectiveBlockReason(),
+		Companion:          a.Companion,
 		// Call-error taxonomy (Spec 113-c FR-045)
 		ErrorClass:         a.ErrorClass,
 		FaultDomain:        a.FaultDomain,

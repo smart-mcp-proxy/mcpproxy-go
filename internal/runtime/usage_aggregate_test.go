@@ -104,6 +104,28 @@ func TestUsageAggregate_Apply_CountsBlockedPolicyDecisions(t *testing.T) {
 	assert.Equal(t, int64(2), timeline[0].Errors, "and it is a FAILED row")
 }
 
+// A companion decision stands next to the tool_call row of the same attempt
+// (Spec 124 D2): the attempt is that failed call, counted once, not also a
+// blocked call (usageAdmissionVersion 7).
+func TestUsageAggregate_Apply_CompanionDecisionIsNotASecondCall(t *testing.T) {
+	agg := newUsageAggregate()
+	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+
+	agg.Apply(&storage.ActivityRecord{Type: storage.ActivityTypeToolCall, ServerName: "github", ToolName: "search", Status: "error", RequestID: "r1", Timestamp: ts})
+	agg.Apply(&storage.ActivityRecord{Type: storage.ActivityTypePolicyDecision, ServerName: "github", ToolName: "search", Status: "blocked", RequestID: "r1", Companion: true, Timestamp: ts})
+
+	tu := agg.Tools[toolKey("github", "search")]
+	require.NotNil(t, tu)
+	assert.Equal(t, int64(1), tu.Calls)
+	assert.Equal(t, int64(1), tu.Errors)
+	assert.Equal(t, int64(0), tu.Blocked, "the companion is not a blocked call")
+
+	timeline := agg.Timeline()
+	require.Len(t, timeline, 1)
+	assert.Equal(t, int64(1), timeline[0].Calls, "one attempt, one call")
+	assert.Equal(t, int64(1), timeline[0].Errors)
+}
+
 func TestToolUsage_Averages_ExcludeZeroByteCalls(t *testing.T) {
 	agg := newUsageAggregate()
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)

@@ -67,6 +67,7 @@ func TestActivitySummary_CompanionDecisionIsNotABlockedAttempt(t *testing.T) {
 func TestStorageToContractActivity_Companion(t *testing.T) {
 	rec := &storage.ActivityRecord{Type: storage.ActivityTypePolicyDecision, Status: storage.ActivityStatusBlocked, Companion: true}
 	assert.True(t, storageToContractActivity(rec).Companion)
+	assert.True(t, storageToContractActivityForExport(rec, false).Companion, "the JSON export carries it too")
 	rec.Companion = false
 	assert.False(t, storageToContractActivity(rec).Companion)
 }
