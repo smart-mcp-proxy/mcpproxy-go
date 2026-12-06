@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -168,7 +169,7 @@ func TestRemoteToolSurface(t *testing.T) {
 
 func TestRemotePageHeaders(t *testing.T) {
 	rec := httptest.NewRecorder()
-	remotePage(rec, http.StatusOK, `<script>alert(1)</script>`, "<p>x</p>", 3)
+	remotePage(rec, http.StatusOK, remotePageData{Title: `<script>alert(1)</script>`, Paras: []string{"x"}}, 3)
 	h := rec.Header()
 	assert.Contains(t, h.Get("Content-Security-Policy"), "default-src 'none'")
 	assert.Contains(t, h.Get("Content-Security-Policy"), "frame-ancestors 'none'")
@@ -178,6 +179,51 @@ func TestRemotePageHeaders(t *testing.T) {
 	assert.Contains(t, h.Get("Cache-Control"), "no-store")
 	assert.Equal(t, "3", h.Get("Refresh"))
 	assert.NotContains(t, rec.Body.String(), "<script>")
+	assert.Equal(t, "text/html; charset=utf-8", h.Get("Content-Type"))
+}
+
+// CodeQL follow-up: every value a remote page reflects (title, error text,
+// client name, reported name, callback host, code) comes back escaped, in
+// element and attribute-adjacent contexts alike.
+func TestRemotePageEscapesEveryReflectedValue(t *testing.T) {
+	payloads := []string{
+		`<script>alert(1)</script>`,
+		`"><img src=x onerror=alert(1)>`,
+		`' onmouseover='alert(1)`,
+		`</p><a href="javascript:alert(1)">x</a>`,
+		`&lt;script&gt;`,
+	}
+	for _, p := range payloads {
+		rec := httptest.NewRecorder()
+		remotePage(rec, http.StatusOK, remotePageData{Title: p, Paras: []string{p}, Wait: &remoteWaitDetails{
+			Name: p, ReportedName: p, RedirectHost: p, Code: p, Minutes: 5,
+		}}, 0)
+		body := rec.Body.String()
+		assert.NotContains(t, body, p, "payload %q reflected unescaped", p)
+		// Title, heading, paragraph, name, reported name, callback host and
+		// code: seven places, each escaped.
+		assert.Equal(t, 7, strings.Count(body, template.HTMLEscapeString(p)), "payload %q", p)
+	}
+}
+
+// CodeQL follow-up: a remote MCP response is never served as a page.
+func TestRemoteSIDWriterForcesNonHTMLContentType(t *testing.T) {
+	for ct, want := range map[string]string{
+		"":                          "text/plain; charset=utf-8",
+		"text/html; charset=utf-8":  "text/plain; charset=utf-8",
+		"application/json":          "application/json",
+		"text/event-stream":         "text/event-stream",
+		"text/plain; charset=utf-8": "text/plain; charset=utf-8",
+	} {
+		rec := httptest.NewRecorder()
+		w := &remoteSIDWriter{ResponseWriter: rec, onHeader: func(http.Header, int) {}}
+		if ct != "" {
+			w.Header().Set("Content-Type", ct)
+		}
+		w.WriteHeader(http.StatusOK)
+		assert.Equal(t, want, rec.Header().Get("Content-Type"), "from %q", ct)
+		assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+	}
 }
 
 func TestRemoteStreamSlots(t *testing.T) {

@@ -5,16 +5,17 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
@@ -465,4 +466,37 @@ func TestRemoteOAuth_ClientViewWhileRemoteModeOff(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, v.Usable)
 	require.Equal(t, "remote_disabled", v.BlockedBy)
+}
+
+// CodeQL follow-up: the error redirect goes only to a callback registered for
+// the registration that exactly equals the presented one (RFC 6749 §3.1.2),
+// re-checked against the current allow-list at the moment of the redirect.
+func TestRemoteOAuth_RemoteCallbackExactAndCurrent(t *testing.T) {
+	h := newRemoteHarness(t)
+	reg := h.register()
+	got, ok := h.svc.RemoteCallback(reg, remoteRedirectT)
+	require.True(t, ok)
+	require.Equal(t, remoteRedirectT, got)
+	for _, near := range []string{
+		remoteRedirectT + "/", remoteRedirectT + "?x=1", remoteRedirectT + "#f",
+		strings.ToUpper(remoteRedirectT), "https://evil.example.com/connector_platform_oauth_redirect",
+		"https://chatgpt.com.evil.example.com/connector_platform_oauth_redirect", "",
+	} {
+		_, ok := h.svc.RemoteCallback(reg, near)
+		assert.False(t, ok, "%q is not the registered callback", near)
+		_, aerr := h.svc.BeginAuthorization(RemoteAuthorizeInput{
+			RegistrationID: reg, RedirectURI: near, State: "s", CodeChallenge: remoteChallenge(),
+			Method: "S256", Resource: remoteOriginT + "/mcp/oauth/chatgpt", ResponseType: "code",
+		})
+		require.NotNil(t, aerr)
+		assert.NotEqual(t, AuthorizeRedirect, aerr.Kind, "%q: no redirect to an unregistered callback", near)
+	}
+	_, ok = h.svc.RemoteCallback("unknown-registration", remoteRedirectT)
+	assert.False(t, ok)
+	// Removed from the allow-list: no longer a callback.
+	h.setConfig(func(c *config.Config) {
+		c.RemoteOAuth.RedirectURIs = []string{"https://claude.ai/api/mcp/auth_callback"}
+	})
+	_, ok = h.svc.RemoteCallback(reg, remoteRedirectT)
+	assert.False(t, ok)
 }

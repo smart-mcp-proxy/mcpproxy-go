@@ -592,6 +592,30 @@ func redirectAllowed(cfg *config.Config, uri string) bool {
 	return slices.Contains(cfg.RemoteOAuth.EffectiveRedirectURIs(), uri)
 }
 
+// RemoteCallback re-checks a client callback at the moment of the redirect:
+// it returns the URI registered for the registration that exactly equals uri
+// (RFC 6749 §3.1.2), if it is also in the current redirect_uris allow-list
+// and remote mode is on (FR-025). The caller redirects to the returned
+// stored value only.
+func (s *RemoteOAuthService) RemoteCallback(registrationID, uri string) (string, bool) {
+	if s == nil || s.store == nil {
+		return "", false
+	}
+	cfg := s.cfg()
+	if remoteOrigin(cfg) == "" {
+		return "", false
+	}
+	reg, err := s.store.GetRemoteOAuthRegistration(registrationID)
+	if err != nil || reg == nil {
+		return "", false
+	}
+	i := slices.Index(reg.RedirectURIs, uri)
+	if i < 0 || !redirectAllowed(cfg, reg.RedirectURIs[i]) {
+		return "", false
+	}
+	return reg.RedirectURIs[i], true
+}
+
 // BeginAuthorization validates a remote authorization request and creates a
 // pending remote request with a user code. Unknown, local-only, unbound and
 // ineligible client addresses all get the same not-found answer (FR-012).
@@ -608,10 +632,13 @@ func (s *RemoteOAuthService) BeginAuthorization(in RemoteAuthorizeInput) (*Remot
 	if err != nil || reg == nil {
 		return nil, authzNoRedirect("unknown client_id")
 	}
-	if !slices.Contains(reg.RedirectURIs, in.RedirectURI) || !redirectAllowed(cfg, in.RedirectURI) {
+	// The callback is the registered value itself (RFC 6749 §3.1.2: exact
+	// string match), never the presented one.
+	i := slices.Index(reg.RedirectURIs, in.RedirectURI)
+	if i < 0 || !redirectAllowed(cfg, reg.RedirectURIs[i]) {
 		return nil, authzNoRedirect("redirect_uri is not registered")
 	}
-	redirect := in.RedirectURI
+	redirect := reg.RedirectURIs[i]
 	fail := func(code, desc string) *AuthorizeError {
 		return &AuthorizeError{Kind: AuthorizeRedirect, Code: code, Description: desc, RedirectURI: redirect, State: in.State}
 	}

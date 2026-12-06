@@ -7,9 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	mcpserver "github.com/mark3labs/mcp-go/server"
-	"html"
+	"html/template"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -21,6 +21,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
@@ -141,7 +142,11 @@ func (st *remoteState) unbindSession(sid string) {
 }
 
 // remoteSIDWriter sees the response status and headers once, before they
-// are sent (to learn the session id an initialize created).
+// are sent (to learn the session id an initialize created). It has no Write
+// of its own: the body goes straight to the underlying writer. The MCP
+// transport always calls WriteHeader before a body that carries a new
+// session; a body written without it is simply not bound, so the next
+// request naming that session gets 404 (fail closed).
 type remoteSIDWriter struct {
 	http.ResponseWriter
 	onHeader func(h http.Header, status int)
@@ -151,16 +156,31 @@ type remoteSIDWriter struct {
 func (w *remoteSIDWriter) WriteHeader(status int) {
 	if !w.done {
 		w.done = true
-		w.onHeader(w.Header(), status)
+		h := w.Header()
+		// The remote MCP surface answers JSON or an event stream, never a
+		// page a browser would render.
+		h.Set("X-Content-Type-Options", "nosniff")
+		if !remoteMCPContentTypeOK(h.Get("Content-Type")) {
+			h.Set("Content-Type", "text/plain; charset=utf-8")
+		}
+		w.onHeader(h, status)
 	}
 	w.ResponseWriter.WriteHeader(status)
 }
 
-func (w *remoteSIDWriter) Write(b []byte) (int, error) {
-	if !w.done {
-		w.WriteHeader(http.StatusOK)
+// remoteMCPContentTypeOK reports whether a remote MCP response's content
+// type is one the transport legitimately sends: JSON, an event stream or a
+// plain-text error. Anything else (none, HTML) is answered as plain text.
+func remoteMCPContentTypeOK(ct string) bool {
+	mt, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
 	}
-	return w.ResponseWriter.Write(b)
+	switch mt {
+	case "application/json", "text/event-stream", "text/plain":
+		return true
+	}
+	return false
 }
 
 func (w *remoteSIDWriter) Flush() {
@@ -229,7 +249,7 @@ func (s *Server) remoteAllow(w http.ResponseWriter, r *http.Request, endpoint, k
 	}
 	w.Header().Set("Retry-After", strconv.Itoa(retry))
 	if asHTML {
-		remotePage(w, http.StatusTooManyRequests, "Too many requests", "<p>Try again in a little while.</p>", 0)
+		remotePage(w, http.StatusTooManyRequests, remotePageData{Title: "Too many requests", Paras: []string{"Try again in a little while."}}, 0)
 	} else {
 		oauthJSONError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many requests")
 	}
@@ -318,21 +338,28 @@ func (s *Server) remoteAuthorize(w http.ResponseWriter, r *http.Request, d remot
 	if aerr != nil {
 		switch aerr.Kind {
 		case runtime.AuthorizeNotFound:
-			remotePage(w, http.StatusNotFound, "Not found", "<p>This sign-in address is not known.</p>", 0)
+			remotePage(w, http.StatusNotFound, remotePageData{Title: "Not found", Paras: []string{"This sign-in address is not known."}}, 0)
 		case runtime.AuthorizeRedirect:
 			params := map[string]string{"error": aerr.Code, "error_description": aerr.Description, "iss": d.origin}
 			if aerr.State != "" {
 				params["state"] = aerr.State
 			}
-			target, err := mcplogin.BuildRedirect(aerr.RedirectURI, params)
+			// Re-checked here, at the redirect: only a callback registered
+			// for this client and still allowed, taken from storage.
+			callback, ok := svc.RemoteCallback(q.Get("client_id"), aerr.RedirectURI)
+			if !ok {
+				remotePage(w, http.StatusBadRequest, remotePageData{Title: "Sign-in request refused", Paras: []string{"The request could not be completed."}}, 0)
+				return
+			}
+			target, err := mcplogin.BuildRedirect(callback, params)
 			if err != nil {
-				remotePage(w, http.StatusBadRequest, "Sign-in request refused", "<p>The request could not be completed.</p>", 0)
+				remotePage(w, http.StatusBadRequest, remotePageData{Title: "Sign-in request refused", Paras: []string{"The request could not be completed."}}, 0)
 				return
 			}
 			oauthNoStore(w)
 			http.Redirect(w, r, target, http.StatusFound)
 		default:
-			remotePage(w, http.StatusBadRequest, "Sign-in request refused", "<p>"+html.EscapeString(aerr.Description)+"</p>", 0)
+			remotePage(w, http.StatusBadRequest, remotePageData{Title: "Sign-in request refused", Paras: []string{aerr.Description}}, 0)
 		}
 		return
 	}
@@ -359,7 +386,7 @@ func (s *Server) remoteWait(w http.ResponseWriter, r *http.Request, _ remoteDeci
 		handle = q.Get("request")
 	}
 	if handle == "" || len(handle) > 128 {
-		remotePage(w, http.StatusNotFound, "Unknown sign-in request", "<p>This sign-in request is unknown or has ended. Start again from the application.</p>", 0)
+		remotePage(w, http.StatusNotFound, remotePageData{Title: "Unknown sign-in request", Paras: []string{"This sign-in request is unknown or has ended. Start again from the application."}}, 0)
 		return
 	}
 	// The page's periodic refresh is budgeted per request handle.
@@ -376,7 +403,7 @@ func (s *Server) remoteWait(w http.ResponseWriter, r *http.Request, _ remoteDeci
 			refuseRequest(w, r, http.StatusNotFound)
 			return
 		}
-		remotePage(w, http.StatusNotFound, "Unknown sign-in request", "<p>This sign-in request is unknown or has ended. Start again from the application.</p>", 0)
+		remotePage(w, http.StatusNotFound, remotePageData{Title: "Unknown sign-in request", Paras: []string{"This sign-in request is unknown or has ended. Start again from the application."}}, 0)
 		return
 	}
 	if v.Redirect != "" {
@@ -390,8 +417,7 @@ func (s *Server) remoteWait(w http.ResponseWriter, r *http.Request, _ remoteDeci
 	case mcplogin.StatusPending:
 		if !v.Bound {
 			// FR-015: without the binding cookie, status only.
-			remotePage(w, http.StatusOK, "Waiting for approval",
-				"<p>This sign-in request is waiting for approval. This browser did not start it, so it cannot see its details or finish it.</p>", remoteWaitRefresh)
+			remotePage(w, http.StatusOK, remotePageData{Title: "Waiting for approval", Paras: []string{"This sign-in request is waiting for approval. This browser did not start it, so it cannot see its details or finish it."}}, remoteWaitRefresh)
 			return
 		}
 		left := int(time.Until(v.ExpiresAt).Round(time.Minute) / time.Minute)
@@ -402,38 +428,53 @@ func (s *Server) remoteWait(w http.ResponseWriter, r *http.Request, _ remoteDeci
 		if name == "" {
 			name = v.ClientID
 		}
-		var b strings.Builder
-		b.WriteString("<p>Waiting for approval of <strong>")
-		b.WriteString(html.EscapeString(name))
-		b.WriteString("</strong>")
-		if v.ReportedName != "" {
-			b.WriteString(" (reports itself as &ldquo;")
-			b.WriteString(html.EscapeString(v.ReportedName))
-			b.WriteString("&rdquo;, unverified)")
-		}
-		b.WriteString(", returning to <strong>")
-		b.WriteString(html.EscapeString(v.RedirectHost))
-		b.WriteString("</strong>.</p><p>Ask the administrator to approve this code on the MCPProxy computer:</p>")
-		b.WriteString(`<p style="font:700 2.2rem ui-monospace,monospace;letter-spacing:.15em">`)
-		b.WriteString(html.EscapeString(v.UserCode))
-		b.WriteString("</p><p>This page continues on its own once the request is approved. ")
-		b.WriteString("The code expires in about " + strconv.Itoa(left) + " minute(s).</p>")
-		remotePage(w, http.StatusOK, "Waiting for approval", b.String(), remoteWaitRefresh)
+		remotePage(w, http.StatusOK, remotePageData{Title: "Waiting for approval", Wait: &remoteWaitDetails{
+			Name: name, ReportedName: v.ReportedName, RedirectHost: v.RedirectHost, Code: v.UserCode, Minutes: left,
+		}}, remoteWaitRefresh)
 	case mcplogin.StatusApproved, mcplogin.StatusConsumed:
-		remotePage(w, http.StatusOK, "Approved", "<p>The sign-in request was approved. You can close this page.</p>", 0)
+		remotePage(w, http.StatusOK, remotePageData{Title: "Approved", Paras: []string{"The sign-in request was approved. You can close this page."}}, 0)
 	case mcplogin.StatusDenied:
-		remotePage(w, http.StatusOK, "Denied", "<p>The sign-in request was denied.</p>", 0)
+		remotePage(w, http.StatusOK, remotePageData{Title: "Denied", Paras: []string{"The sign-in request was denied."}}, 0)
 	case mcplogin.StatusExpired:
-		remotePage(w, http.StatusOK, "Expired", "<p>The sign-in request expired. Start again from the application.</p>", 0)
+		remotePage(w, http.StatusOK, remotePageData{Title: "Expired", Paras: []string{"The sign-in request expired. Start again from the application."}}, 0)
 	default:
-		remotePage(w, http.StatusOK, "Cancelled", "<p>The sign-in request was cancelled.</p>", 0)
+		remotePage(w, http.StatusOK, remotePageData{Title: "Cancelled", Paras: []string{"The sign-in request was cancelled."}}, 0)
 	}
 }
 
-// remotePage writes a static page: no script, no external assets, a strict
-// CSP that also forbids framing, no-store and no referrer (FR-015). body is
-// trusted HTML built by the caller with every variable escaped.
-func remotePage(w http.ResponseWriter, status int, title, body string, refresh int) {
+// remotePageData is what a remote page shows. Every value is text: the
+// template escapes it for its context, so nothing a client registered or
+// sent can become markup.
+type remotePageData struct {
+	Title string
+	Paras []string
+	Wait  *remoteWaitDetails
+}
+
+// remoteWaitDetails is the bound browser's view of a pending request.
+type remoteWaitDetails struct {
+	Name, ReportedName, RedirectHost, Code string
+	Minutes                                int
+}
+
+var remotePageTemplate = template.Must(template.New("remote").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{{.Title}}</title></head>` +
+	`<body style="font-family:system-ui,sans-serif;max-width:34rem;margin:4rem auto;padding:0 1rem"><h1>{{.Title}}</h1>` +
+	`{{range .Paras}}<p>{{.}}</p>{{end}}` +
+	`{{with .Wait}}<p>Waiting for approval of <strong>{{.Name}}</strong>{{if .ReportedName}} (reports itself as &ldquo;{{.ReportedName}}&rdquo;, unverified){{end}}, returning to <strong>{{.RedirectHost}}</strong>.</p>` +
+	`<p>Ask the administrator to approve this code on the MCPProxy computer:</p>` +
+	`<p style="font:700 2.2rem ui-monospace,monospace;letter-spacing:.15em">{{.Code}}</p>` +
+	`<p>This page continues on its own once the request is approved. The code expires in about {{.Minutes}} minute(s).</p>{{end}}` +
+	`<p style="color:#666;font-size:.85rem">MCPProxy remote sign-in</p></body></html>`))
+
+// remotePage writes a static page through html/template: no script, no
+// external assets, a strict CSP that also forbids framing, no-store and no
+// referrer (FR-015).
+func remotePage(w http.ResponseWriter, status int, data remotePageData, refresh int) {
+	var buf bytes.Buffer
+	if err := remotePageTemplate.Execute(&buf, data); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	oauthNoStore(w)
 	h := w.Header()
 	h.Set("Referrer-Policy", "no-referrer")
@@ -445,9 +486,7 @@ func remotePage(w http.ResponseWriter, status int, title, body string, refresh i
 		h.Set("Refresh", strconv.Itoa(refresh))
 	}
 	w.WriteHeader(status)
-	_, _ = io.WriteString(w, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>"+
-		html.EscapeString(title)+"</title></head><body style=\"font-family:system-ui,sans-serif;max-width:34rem;margin:4rem auto;padding:0 1rem\"><h1>"+
-		html.EscapeString(title)+"</h1>"+body+"<p style=\"color:#666;font-size:.85rem\">MCPProxy remote sign-in</p></body></html>")
+	_, _ = buf.WriteTo(w)
 }
 
 // --- token (FR-024, FR-027) ----------------------------------------------------------------
