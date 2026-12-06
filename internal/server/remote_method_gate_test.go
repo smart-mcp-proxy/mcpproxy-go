@@ -174,11 +174,13 @@ func TestRemoteMethodGate_RefusedMethodsNeverDispatched(t *testing.T) {
 	for _, body := range []string{
 		`{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`,                               // notification: no id to answer
 		`[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"prompts/list"}]`, // batch
-		`{"jsonrpc":"2.0","id":null,"method":"prompts/list"}`,                                         // null id
-		`{"jsonrpc":"2.0","id":{"x":1},"method":"prompts/list"}`,                                      // object id
-		`{"jsonrpc":"2.0","id":1,"method":"ping","Method":"prompts/list"}`,                            // case-variant member
-		`{"jsonrpc":"2.0","id":1,"method":"ping","method":"prompts/list"}`,                            // duplicate member
-		`{"jsonrpc":"2.0","id":1,"method":"server/discover","METHOD":"prompts/get"}`,                  // smuggled behind discover
+		`{"jsonrpc":"2.0","id":null,"method":"prompts/list"}`,
+		`{"id":7,"method":"prompts/list"}`,                                           // no jsonrpc member
+		`{"jsonrpc":"1.0","id":7,"method":"prompts/list"}`,                           // wrong version                                         // null id
+		`{"jsonrpc":"2.0","id":{"x":1},"method":"prompts/list"}`,                     // object id
+		`{"jsonrpc":"2.0","id":1,"method":"ping","Method":"prompts/list"}`,           // case-variant member
+		`{"jsonrpc":"2.0","id":1,"method":"ping","method":"prompts/list"}`,           // duplicate member
+		`{"jsonrpc":"2.0","id":1,"method":"server/discover","METHOD":"prompts/get"}`, // smuggled behind discover
 		`not json`,
 	} {
 		status, out := f.post(t, body, modern)

@@ -320,7 +320,8 @@ mcpbody() { { sed -n 's/^data: //p' "$WORK/mcp.out"; grep -v '^\(data\|event\|id
 # to initialize.
 eq "remote MCP: 2026-07-28 server/discover is answered" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{}}' "" 2026-07-28)"
 eq "server/discover: method not found for its id" "0 -32601 null" "$(mcpbody | jq -r '"\(.id) \(.error.code) \(.result)"')"
-eq "remote MCP: 2026-07-28 tools/list without initialize is not served" "" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "" 2026-07-28 >/dev/null; mcpbody | jq -r '.result // empty')"
+st=$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "" 2026-07-28)
+eq "remote MCP: 2026-07-28 tools/list without initialize is not served" "400 true" "$st $(mcpbody | jq -r '.error != null and .result == null')"
 eq "remote MCP: initialize with the remote token" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" "$INIT")"
 SID=$(cat "$WORK/mcp.sid")
 mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$SID" >/dev/null
@@ -332,7 +333,7 @@ leaked=$(grep -x -E 'upstream_servers|quarantine_security|code_execution|profile
 mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"upstream_servers","arguments":{"operation":"list"}}}' "$SID" >/dev/null
 grep -q '"error"\|"isError":true' "$WORK/mcp.out" && ! grep -q '"servers"' "$WORK/mcp.out" && ok "calling a hidden tool fails" || bad "hidden tool call: $(head -c 300 "$WORK/mcp.out")"
 eq "remote MCP: tools/call retrieve_tools" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"retrieve_tools","arguments":{"query":"echo"}}}' "$SID")"
-eq "retrieve_tools answers with a result" "true" "$(mcpbody | jq -r '.result != null')"
+eq "retrieve_tools answers with a result" "true" "$(mcpbody | jq -r '.result != null and (.result.isError // false) == false')"
 for m in prompts/list logging/setLevel resources/list subscriptions/listen; do
 	body=$(printf '{"jsonrpc":"2.0","id":4,"method":"%s","params":{}}' "$m")
 	eq "remote MCP: $m is not served" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" "$body" "$SID")"

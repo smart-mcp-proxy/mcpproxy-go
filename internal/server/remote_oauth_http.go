@@ -640,7 +640,7 @@ var remoteMCPMethods = map[string]bool{
 // reads it.
 type remoteMCPMessage struct {
 	allowed bool            // a response, or a request/notification with an allowed method
-	id      json.RawMessage // the id of a request (a string or a number), else nil
+	id      json.RawMessage // the id of a well-formed JSON-RPC 2.0 request (a string or a number), else nil
 }
 
 // remoteMCPParse reads every JSON-RPC message of body. ok is false for a body
@@ -678,7 +678,7 @@ func remoteMCPParse(body []byte) (msgs []remoteMCPMessage, ok bool) {
 			return nil, false
 		}
 		msg := remoteMCPMessage{allowed: remoteMCPMethods[method]}
-		if id, hasID := members["id"]; hasID && validRequestID(id) {
+		if id, hasID := members["id"]; hasID && validRequestID(id) && jsonString(members["jsonrpc"]) == mcp.JSONRPC_VERSION {
 			msg.id = id
 		}
 		msgs = append(msgs, msg)
