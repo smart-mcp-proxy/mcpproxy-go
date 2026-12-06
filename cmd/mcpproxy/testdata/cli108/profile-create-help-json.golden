@@ -10,6 +10,11 @@
       "default": "[]"
     },
     {
+      "name": "allow-remote",
+      "description": "Allow remote connection through the tunnel (Spec 145): on or off; off by default",
+      "type": "string"
+    },
+    {
       "name": "code-execution",
       "description": "Code execution: on, off or inherit (inherit clears the field)",
       "type": "string"

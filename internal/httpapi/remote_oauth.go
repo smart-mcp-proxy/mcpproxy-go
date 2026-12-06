@@ -162,7 +162,7 @@ func (s *Server) handleGetRemoteClient(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v, err := svc.GetClient(chi.URLParam(r, "client"))
+	v, err := svc.ClientView(chi.URLParam(r, "client"))
 	if err != nil {
 		s.writeRemoteOAuthFailure(w, r, err)
 		return

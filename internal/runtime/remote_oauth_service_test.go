@@ -461,7 +461,7 @@ func TestRemoteOAuth_ClientViewWhileRemoteModeOff(t *testing.T) {
 	_, err := h.svc.CreateClient(context.Background(), h.admin(), "chatgpt", "", "dot-readonly")
 	require.NoError(t, err)
 	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = false })
-	v, err := h.svc.GetClient("chatgpt")
+	v, err := h.svc.ClientView("chatgpt")
 	require.NoError(t, err)
 	require.False(t, v.Usable)
 	require.Equal(t, "remote_disabled", v.BlockedBy)

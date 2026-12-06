@@ -436,8 +436,8 @@ func (s *RemoteOAuthService) ListClients() ([]RemoteClientView, error) {
 	return out, nil
 }
 
-// GetClient returns one remote client.
-func (s *RemoteOAuthService) GetClient(clientID string) (*RemoteClientView, error) {
+// ClientView returns one remote client.
+func (s *RemoteOAuthService) ClientView(clientID string) (*RemoteClientView, error) {
 	c, err := s.getClient(clientID)
 	if err != nil {
 		if errors.Is(err, storage.ErrRemoteClientNotFound) {
