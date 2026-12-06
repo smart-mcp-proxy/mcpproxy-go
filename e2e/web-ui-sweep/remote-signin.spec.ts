@@ -120,6 +120,25 @@ test('a stale editor is refused with the server message (409) and nothing is sav
   expect(off.status).toBeLessThan(300)
 })
 
+test('an unrelated save after another admin changed the switch never sends allow_remote', async ({ page }) => {
+  await goto(page, `/profiles/${OFF}`)
+  await expect(page.locator('[data-test="profile-allow-remote-input"]')).not.toBeChecked()
+  await page.locator('[data-test="profile-title"]').fill('Private (unrelated)')
+  const flip = await api('PUT', `/profiles/${OFF}`, { name: OFF, servers: [], title: 'Private (edited)', allow_remote: true, allow_remote_base: false })
+  expect(flip.status).toBeLessThan(300)
+  // The untouched checkbox follows the newly loaded value.
+  await expect(page.locator('[data-test="profile-allow-remote-input"]')).toBeChecked()
+  const put = page.waitForRequest(r => r.url().includes(`/api/v1/profiles/${OFF}`) && r.method() === 'PUT')
+  await page.locator('[data-test="profile-editor-save"]').click()
+  const body = JSON.parse((await put).postData() || '{}')
+  expect(body.title).toBe('Private (unrelated)')
+  expect('allow_remote' in body).toBe(false)
+  await expect(page.locator('[data-test="profile-save-status"]')).toContainText('Saved')
+  expect((await api('GET', `/profiles/${OFF}`)).data.allow_remote).toBe(true)
+  const off = await api('PUT', `/profiles/${OFF}`, { name: OFF, servers: [], title: 'Private (edited)', allow_remote: false, allow_remote_base: true })
+  expect(off.status).toBeLessThan(300)
+})
+
 test('Clients -> Remote: status, add, blocked state, revoke and forget', async ({ page }) => {
   await goto(page, '/clients?view=remote')
   await expect(page.locator('[data-test="remote-signin"]')).toBeVisible()

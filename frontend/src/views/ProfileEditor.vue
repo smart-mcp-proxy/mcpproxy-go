@@ -132,7 +132,7 @@
             <fieldset class="form-control" data-test="profile-allow-remote">
               <legend class="label-text font-medium mb-1">Remote access</legend>
               <label class="label cursor-pointer justify-start gap-2 py-0">
-                <input v-model="draft.allow_remote" type="checkbox" class="checkbox checkbox-sm" data-test="profile-allow-remote-input" />
+                <input v-model="draft.allow_remote" type="checkbox" class="checkbox checkbox-sm" data-test="profile-allow-remote-input" @change="onRemoteToggle" />
                 <span class="label-text">Allow remote connection through the tunnel</span>
               </label>
               <span class="text-xs opacity-70 mt-1">Off by default. Remote clients can sign in to this profile only when this is on and remote mode is on.</span>
@@ -246,7 +246,7 @@ import { useClientBindingsStore } from '@/stores/clientBindings'
 import { useProfilesStore, PROFILES_CHANGED_EVENT } from '@/stores/profiles'
 import { useServersStore } from '@/stores/servers'
 import { MAX_TIER_OPTIONS, UNANNOTATED_OPTIONS, describeError, isGuardRefusal, modeLabel, tierPhrase, unannotatedLabel } from '@/utils/profiles'
-import { allowRemoteFields } from '@/utils/remoteOAuth'
+import { remoteSwitchPayload } from '@/utils/remoteOAuth'
 import type { EffectiveToolsResult, ProfileConfig, ProfileToolRules, ProfileView } from '@/types/api'
 import type { ApiError } from '@/services/api'
 
@@ -294,6 +294,13 @@ function viewAllowRemote(view: ProfileView | null | undefined): boolean {
   return (view as (ProfileView & { allow_remote?: boolean }) | null | undefined)?.allow_remote === true
 }
 
+// The remote switch value the operator saw when they first toggled the checkbox;
+// null = untouched. A reload that replaces the draft resets it.
+const remoteBase = ref<boolean | null>(null)
+function onRemoteToggle() {
+  if (remoteBase.value === null) remoteBase.value = !draft.allow_remote // the value before this toggle
+}
+
 function draftFrom(view: ProfileView): Draft {
   return {
     title: view.title ?? '',
@@ -328,7 +335,7 @@ function validResponseLimit(value: unknown): boolean {
 // management_tools "Inherit" leave the key out; switchable_to "Not set" leaves
 // it out and "None" sends []; tool_response_limit "Inherit" leaves the key out
 // and "No limit" sends 0; empty strings and empty rule sets are left out.
-function toConfig(d: Draft): ProfileConfig {
+function toConfig(d: Draft, remoteSeen: boolean | null = remoteBase.value): ProfileConfig {
   const cfg: ProfileConfig = { name: props.name, servers: [...d.servers] }
   if (d.title.trim()) cfg.title = d.title.trim()
   if (d.description.trim()) cfg.description = d.description.trim()
@@ -347,8 +354,9 @@ function toConfig(d: Draft): ProfileConfig {
   else if (d.switch_mode === 'list') cfg.switchable_to = [...d.switchable_to]
   if (d.response_limit_mode === 'none') cfg.tool_response_limit = 0
   else if (d.response_limit_mode === 'custom') cfg.tool_response_limit = validResponseLimit(d.response_limit) ? Number(d.response_limit) : -1
-  // allow_remote goes out only when the checkbox changed, with the loaded value as its base.
-  Object.assign(cfg, allowRemoteFields(viewAllowRemote(saved.value), d.allow_remote))
+  // allow_remote goes out only when the user toggled it, with the value they saw when
+  // they toggled it as its base (a stale toggle is refused with 409, never a silent restore).
+  Object.assign(cfg, remoteSwitchPayload(remoteSeen, d.allow_remote))
   return cfg
 }
 
@@ -383,7 +391,7 @@ let unmounted = false
 const renaming = ref(false)
 
 const draftTools = computed<ProfileToolRules>(() => ({ allow: draft.allow, deny: draft.deny, classify: draft.classify }))
-const dirty = computed(() => Boolean(saved.value) && JSON.stringify(toConfig(draft)) !== JSON.stringify(toConfig(draftFrom(saved.value as ProfileView))))
+const dirty = computed(() => Boolean(saved.value) && JSON.stringify(toConfig(draft)) !== JSON.stringify(toConfig(draftFrom(saved.value as ProfileView), null)))
 const usedByAny = computed(() => {
   const used = saved.value?.used_by
   return Boolean(used && (used.clients.length || used.tokens.length || used.anonymous_profile))
@@ -486,8 +494,12 @@ async function load(force = false) {
   if (saved.value) {
     if (force || draftSnapshot() === before) {
       Object.assign(draft, draftFrom(saved.value))
+      remoteBase.value = null
       changedElsewhere.value = false
     } else {
+      // An untouched checkbox follows the newly loaded value; a touched one keeps the
+      // value it was toggled from, so saving it is refused if the stored value moved.
+      if (remoteBase.value === null) draft.allow_remote = viewAllowRemote(saved.value)
       changedElsewhere.value = true
     }
     await loadTools(ticket)
@@ -521,7 +533,8 @@ async function save() {
     saved.value = result.profile
     // Edits typed while the PUT was in flight stay in the draft (and keep it
     // dirty against the new baseline); only an untouched draft is refreshed.
-    if (draftSnapshot() === sent) Object.assign(draft, draftFrom(result.profile))
+    if (draftSnapshot() === sent) { Object.assign(draft, draftFrom(result.profile)); remoteBase.value = null }
+    else if (remoteBase.value === null || draft.allow_remote === viewAllowRemote(result.profile)) { draft.allow_remote = viewAllowRemote(result.profile); remoteBase.value = null }
     warnings.value = result.warnings ?? []
     savedNote.value = 'Saved'
     void profiles.fetchProfiles()
@@ -582,6 +595,7 @@ async function revealRefusal(mayMoveFocusToField = true) {
 function discard() {
   if (!saved.value) return
   Object.assign(draft, draftFrom(saved.value))
+  remoteBase.value = null
   clearErrors()
   savedNote.value = ''
 }
@@ -625,8 +639,17 @@ function onDeleted() {
 // A change made elsewhere never overwrites an unsaved draft.
 function onChangedElsewhere() {
   if (!saved.value || saving.value || renaming.value) return
-  if (dirty.value) changedElsewhere.value = true
-  else void load()
+  if (dirty.value) {
+    changedElsewhere.value = true
+    // An untouched remote checkbox follows the stored value even while other edits
+    // are pending; it is never sent unless the operator toggles it.
+    if (remoteBase.value === null) {
+      const name = props.name
+      void api.getProfile(name).then(view => {
+        if (props.name === name && remoteBase.value === null) draft.allow_remote = viewAllowRemote(view)
+      }).catch(() => { /* the banner already says the profile changed */ })
+    }
+  } else void load()
 }
 
 onMounted(() => {

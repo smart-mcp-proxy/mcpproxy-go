@@ -93,11 +93,12 @@ import { isScopeParamAvailable, useScopeQuery } from '@/composables/useScopeQuer
 import { browserMcpEndpoint } from '@/utils/mcpEndpoint'
 
 const route = useRoute(); const router = useRouter(); const store = useClientsStore(); const profilesStore = useProfilesStore(); const bindings = useClientBindingsStore(); const rowErrors = bindings.rowErrors; const authStore = useAuthStore(); const systemStore = useSystemStore()
-const tabs = [{ id: 'clients', label: 'Clients' }, { id: 'endpoint', label: 'Endpoint & mode' }, { id: 'tokens', label: 'Agent tokens' }, { id: 'remote', label: 'Remote' }]
+// The Remote view's routes exist in the personal edition only (Spec 145).
+const tabs = computed(() => [{ id: 'clients', label: 'Clients' }, { id: 'endpoint', label: 'Endpoint & mode' }, { id: 'tokens', label: 'Agent tokens' }, ...(authStore.isTeamsEdition ? [] : [{ id: 'remote', label: 'Remote' }])])
 const defaultTab = 'clients'
-function validTab(value: unknown): value is string { return typeof value === 'string' && tabs.some(item => item.id === value) }
+function validTab(value: unknown): value is string { return typeof value === 'string' && tabs.value.some(item => item.id === value) }
 // Spec 145: the Remote view is addressed as /clients?view=remote.
-const tab = ref(isRemoteView(route.query) ? 'remote' : validTab(route.query.tab) ? route.query.tab : defaultTab)
+const tab = ref(isRemoteView(route.query) && validTab('remote') ? 'remote' : validTab(route.query.tab) ? route.query.tab : defaultTab)
 // Spec 134 FR-060: the Manage side panel replaces the inline expansion.
 const panelId = ref('')
 const focusedClient = ref('')
@@ -188,13 +189,14 @@ watch(tab, value => {
 })
 watch(() => route.query.view, value => {
   if (route.path !== '/clients') return
-  if (value === 'remote' && tab.value !== 'remote') tab.value = 'remote'
+  if (value === 'remote' && validTab('remote')) { if (tab.value !== 'remote') tab.value = 'remote' }
+  else if (value === undefined && tab.value === 'remote' && route.query.tab === undefined) tab.value = defaultTab
 })
 watch(() => route.query.tab, value => {
   // A navigation away (e.g. a guard fix to /settings?tab=security) changes
   // route.query before this page unmounts; its tab is not ours to rewrite.
   if (route.path !== '/clients') return
-  if (isRemoteView(route.query)) return
+  if (isRemoteView(route.query) && validTab('remote')) return
   const next = validTab(value) ? value : defaultTab
   if (tab.value !== next) tab.value = next
   if (value !== undefined && !validTab(value)) {

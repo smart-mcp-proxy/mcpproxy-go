@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, onScopeDispose, toRaw } from 'vue'
 import type { StatusUpdate, Theme, Toast, InfoResponse, RoutingInfo } from '@/types'
 import api from '@/services/api'
-import { routeOAuthEvent } from '@/utils/remoteOAuth'
+import { oauthEventPayload, routeOAuthEvent } from '@/utils/remoteOAuth'
 import { isScopeParamAvailable, setAvailableFeatures } from '@/composables/useScopeQuery'
 
 /** Pseudo-theme: follow the operating system's light/dark preference. */
@@ -317,9 +317,10 @@ export const useSystemStore = defineStore('system', () => {
         let detail: unknown = null
         try { detail = JSON.parse((event as MessageEvent).data) } catch { return }
         if (routeOAuthEvent(name, detail) !== 'remote') return
-        window.dispatchEvent(new CustomEvent('mcpproxy:remote-oauth-changed', { detail }))
+        const payload = oauthEventPayload(detail)
+        window.dispatchEvent(new CustomEvent('mcpproxy:remote-oauth-changed', { detail: payload }))
         if (name === 'oauth.authorization_pending') {
-          const label = String((detail as { client_label?: unknown })?.client_label ?? 'a remote client')
+          const label = String(payload.client_label ?? 'a remote client')
           addToast({
             type: 'info',
             title: 'Remote sign-in request',

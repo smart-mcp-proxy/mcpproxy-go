@@ -37,9 +37,10 @@ func TestRemoteOAuthLines(t *testing.T) {
 	assert.Contains(t, out, "⚠️  mcpproxy listens beyond loopback")
 	assert.Contains(t, out, "ℹ️  profile phone allows writes")
 
-	off, ok := remoteOAuthReport(map[string]interface{}{"remote_oauth": map[string]interface{}{"enabled": false, "marker_present": true}})
+	off, ok := remoteOAuthReport(map[string]interface{}{"remote_oauth": map[string]interface{}{"enabled": false, "marker_present": true, "public_origin": "https://mcp.example.com"}})
 	require.True(t, ok)
 	out = strings.Join(remoteOAuthLines(off), "\n")
 	assert.Contains(t, out, "Tunnel requests get 404")
+	assert.Contains(t, out, "Configured public address: https://mcp.example.com")
 	assert.Contains(t, out, "mcpproxy oauth remote reset")
 }

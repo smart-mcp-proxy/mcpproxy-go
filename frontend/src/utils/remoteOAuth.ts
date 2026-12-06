@@ -25,8 +25,31 @@ export type OAuthEventRoute = 'remote' | 'loopback' | 'ignore'
  */
 export function routeOAuthEvent(type: string, detail: unknown): OAuthEventRoute {
   if (type !== 'oauth.authorization_pending' && type !== 'oauth.authorization_decided') return 'ignore'
-  if (detail && typeof detail === 'object' && (detail as { remote?: unknown }).remote === true) return 'remote'
-  return 'loopback'
+  return oauthEventPayload(detail).remote === true ? 'remote' : 'loopback'
+}
+
+/**
+ * The runtime payload of an SSE frame. The core sends
+ * {"payload": {...}, "timestamp": n}; a bare top-level object is accepted too.
+ */
+export function oauthEventPayload(detail: unknown): Record<string, unknown> {
+  if (!detail || typeof detail !== 'object') return {}
+  const inner = (detail as { payload?: unknown }).payload
+  if (inner && typeof inner === 'object') return inner as Record<string, unknown>
+  return detail as Record<string, unknown>
+}
+
+/** The switch a profile save carries: nothing unless the user toggled it (seen = the value before the toggle). */
+export function remoteSwitchPayload(seen: boolean | null, current: boolean): AllowRemoteFields {
+  return seen === null ? {} : allowRemoteFields(seen, current)
+}
+
+/** A timestamp for display: empty or the zero time (year 1) reads as null. */
+export function realTimestamp(iso: string | undefined | null): Date | null {
+  if (!iso) return null
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime()) || d.getUTCFullYear() <= 1) return null
+  return d
 }
 
 const BLOCKED_LABELS: Record<string, string> = {

@@ -975,6 +975,9 @@ func remoteOAuthLines(rep contracts.RemoteOAuthReport) []string {
 	default:
 		lines = append(lines, "  Remote mode: off")
 	}
+	if !rep.Enabled && rep.PublicOrigin != "" {
+		lines = append(lines, "  Configured public address: "+rep.PublicOrigin)
+	}
 	lines = append(lines, fmt.Sprintf("  Remote clients: %d · active sign-ins: %d · pending requests: %d",
 		rep.RemoteClients, rep.ActiveLogins, rep.PendingRequests))
 	if len(rep.AllowRemoteProfiles) > 0 {

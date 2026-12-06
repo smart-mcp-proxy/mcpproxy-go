@@ -13,7 +13,7 @@
             <span v-if="status?.public_origin"> &middot; public origin <code data-test="remote-origin">{{ status.public_origin }}</code></span>
           </p>
           <p v-if="!status?.enabled && !status?.marker_present" class="text-sm opacity-70" data-test="remote-off-hint">
-            Remote mode lets a client you trust (for example ChatGPT) sign in through a tunnel you run yourself. It is off by default; turn it on with <code>remote_oauth</code> in the configuration. Nothing below is reachable from the internet while it is off.
+            Remote mode lets a client you trust (for example ChatGPT) sign in through a tunnel you run yourself. It is off by default; turn it on with <code>remote_oauth</code> in the configuration. You can prepare remote clients and profiles here before turning it on.
           </p>
           <div v-if="status?.marker_present && !status?.enabled" role="alert" class="alert alert-warning text-sm" data-test="remote-marker">
             Remote mode was used and is now off, so requests that arrive through the tunnel are refused. Run <code>mcpproxy oauth remote reset</code> to restore the previous behaviour.
@@ -30,6 +30,7 @@
         </div>
       </div>
 
+      <p v-if="cancelNote" role="alert" class="alert alert-error text-sm" data-test="remote-cancel-note">{{ cancelNote }}</p>
       <!-- Pending sign-in requests -->
       <div class="card bg-base-100 border border-base-300" data-test="remote-pending">
         <div class="card-body gap-3">
@@ -41,7 +42,7 @@
                 <strong data-test="remote-request-name">{{ req.display_name || req.client_id }}</strong>
                 <span class="badge badge-outline badge-sm ml-2">remote</span>
               </div>
-              <span class="text-xs opacity-70">expires {{ formatTime(req.expires_at) }}</span>
+              <span class="text-xs opacity-70" data-test="remote-request-times">requested {{ formatTime(req.created_at) || 'unknown' }} &middot; expires {{ formatTime(req.expires_at) || 'unknown' }}</span>
             </div>
             <dl class="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
               <div><dt class="inline opacity-70">Client id: </dt><dd class="inline"><code>{{ req.client_id }}</code></dd></div>
@@ -55,7 +56,7 @@
             <form class="flex flex-wrap items-end gap-2" @submit.prevent="approve(req)">
               <label class="form-control">
                 <span class="label-text text-xs">Code shown in the requesting browser</span>
-                <input v-model="codes[req.request_id]" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32" class="input input-bordered input-sm w-44 font-mono" placeholder="K7QM-4XTP" :data-test="`remote-code-${req.request_id}`" />
+                <input v-model="codes[req.request_id]" type="password" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32" :disabled="busyId === req.request_id" class="input input-bordered input-sm w-44 font-mono" placeholder="K7QM-4XTP" :data-test="`remote-code-${req.request_id}`" />
               </label>
               <button type="submit" class="btn btn-primary btn-sm" :disabled="!req.eligible || !(codes[req.request_id] ?? '').trim() || busyId === req.request_id" :data-test="`remote-approve-${req.request_id}`">Approve</button>
               <button type="button" class="btn btn-ghost btn-sm" :disabled="busyId === req.request_id" :data-test="`remote-deny-${req.request_id}`" @click="deny(req)">Deny</button>
@@ -94,7 +95,7 @@
                     <div v-if="!c.usable" class="text-xs mt-1" :data-test="`remote-blocked-${c.client_id}`">{{ blockedReasonLabel(c.blocked_by) }}</div>
                   </td>
                   <td>{{ c.logins }}</td>
-                  <td class="text-xs">{{ c.last_used_at ? formatTime(c.last_used_at) : 'never' }}</td>
+                  <td class="text-xs" data-test="remote-last-used">{{ formatTime(c.last_used_at) || 'never' }}</td>
                   <td class="whitespace-nowrap text-right">
                     <button type="button" class="btn btn-ghost btn-xs" :data-test="`remote-revoke-${c.client_id}`" @click="confirm = { kind: 'revoke', client: c }">Revoke</button>
                     <button type="button" class="btn btn-ghost btn-xs text-error" :data-test="`remote-forget-${c.client_id}`" @click="confirm = { kind: 'forget', client: c }">Forget</button>
@@ -143,11 +144,12 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import BaseDialog from '@/components/BaseDialog.vue'
 import api from '@/services/api'
 import { describeError } from '@/utils/profiles'
-import { blockedReasonLabel } from '@/utils/remoteOAuth'
+import { useProfilesStore } from '@/stores/profiles'
+import { blockedReasonLabel, realTimestamp } from '@/utils/remoteOAuth'
 import type { RemoteClient, RemoteOAuthStatus, RemoteSignInRequest } from '@/types/api'
 
 // Spec 145 FR-016..FR-020a. Every client-supplied string (names, labels,
@@ -163,7 +165,13 @@ const codes = reactive<Record<string, string>>({})
 const rowErrors = reactive<Record<string, string>>({})
 const busyId = ref('')
 const clientError = ref('')
-const allowProfiles = ref<string[]>([])
+const cancelNote = ref('')
+// Profiles that allow remote connections come from the profiles API, not from the
+// status report (which lists none while remote mode was never used), so a client
+// can be added before remote mode is turned on.
+const profilesStore = useProfilesStore()
+const allowProfiles = computed(() => profilesStore.profiles
+  .filter(p => (p as { allow_remote?: boolean }).allow_remote === true).map(p => p.name))
 
 const addOpen = ref(false)
 const addBusy = ref(false)
@@ -171,25 +179,42 @@ const addError = ref('')
 const form = reactive({ client_id: '', display_name: '', profile: '' })
 const confirm = ref<{ kind: 'revoke' | 'forget'; client: RemoteClient } | null>(null)
 
-function formatTime(iso: string): string {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString()
+function formatTime(iso: string | undefined): string {
+  const d = realTimestamp(iso)
+  return d ? d.toLocaleString() : ''
+}
+
+// Responses that arrive out of order are dropped.
+let loadSeq = 0
+let expiryTimer: ReturnType<typeof setTimeout> | undefined
+let pollTimer: ReturnType<typeof setInterval> | undefined
+
+// A row disappears when it expires: refresh when the earliest expiry passes.
+function armExpiry() {
+  if (expiryTimer) clearTimeout(expiryTimer)
+  expiryTimer = undefined
+  const times = requests.value.map(r => realTimestamp(r.expires_at)?.getTime() ?? 0).filter(t => t > 0)
+  if (!times.length) return
+  const wait = Math.min(Math.max(Math.min(...times) - Date.now() + 500, 500), 2_147_000_000)
+  expiryTimer = setTimeout(() => { void load() }, wait)
 }
 
 async function load(initial = false) {
+  const seq = ++loadSeq
   try {
     const [s, r, c] = await Promise.all([api.getRemoteOAuthStatus(), api.listRemoteSignInRequests(), api.listRemoteClients()])
+    if (seq !== loadSeq) return
     status.value = s
     requests.value = r
     clients.value = c
-    allowProfiles.value = s.allow_remote_profiles ?? []
+    armExpiry()
     loadError.value = ''
     // Forget codes typed for requests that ended.
     for (const id of Object.keys(codes)) if (!r.some(x => x.request_id === id)) { delete codes[id]; delete rowErrors[id] }
   } catch (err) {
     if (initial) loadError.value = describeError(err, 'Could not load remote sign-in')
   } finally {
-    if (initial) loading.value = false
+    if (initial && seq === loadSeq) loading.value = false
   }
 }
 
@@ -199,13 +224,16 @@ async function approve(req: RemoteSignInRequest) {
   busyId.value = req.request_id
   delete rowErrors[req.request_id]
   try {
+    cancelNote.value = ''
     await api.approveRemoteSignIn(req.request_id, code)
-    delete codes[req.request_id]
   } catch (err) {
+    if ((err as { code?: string }).code === 'too_many_wrong_codes') cancelNote.value = 'Too many wrong codes: every pending remote sign-in was cancelled. Ask the client to start again.'
     // Wrong code, expired, already decided, too many wrong codes, client not allowed: the server's words.
     rowErrors[req.request_id] = describeError(err, 'The sign-in could not be approved')
-    codes[req.request_id] = ''
   } finally {
+    // The code is never kept: cleared after the call settles, whatever the answer.
+    codes[req.request_id] = ''
+    delete codes[req.request_id]
     busyId.value = ''
     void load()
   }
@@ -278,7 +306,13 @@ const refresh = () => { void load() }
 const EVENTS = ['mcpproxy:remote-oauth-changed', 'mcpproxy:profiles.changed', 'mcpproxy:credentials.changed']
 onMounted(() => {
   void load(true)
+  void profilesStore.fetchProfiles()
+  pollTimer = setInterval(() => { if (!document.hidden) void load() }, 30_000)
   for (const name of EVENTS) window.addEventListener(name, refresh)
 })
-onBeforeUnmount(() => { for (const name of EVENTS) window.removeEventListener(name, refresh) })
+onBeforeUnmount(() => {
+  if (expiryTimer) clearTimeout(expiryTimer)
+  if (pollTimer) clearInterval(pollTimer)
+  for (const name of EVENTS) window.removeEventListener(name, refresh)
+})
 </script>

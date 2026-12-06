@@ -55,3 +55,42 @@ describe('approveRemoteSignIn', () => {
     vi.unstubAllGlobals()
   })
 })
+
+import { oauthEventPayload, remoteSwitchPayload, realTimestamp } from '../../src/utils/remoteOAuth'
+
+describe('core-shaped SSE frames', () => {
+  const frame = { payload: { request_id: 'r1', client_id: 'chatgpt', client_label: 'ChatGPT', remote: true }, timestamp: 1 }
+  it('reads remote and client_label from the payload', () => {
+    expect(routeOAuthEvent('oauth.authorization_pending', frame)).toBe('remote')
+    expect(oauthEventPayload(frame).client_label).toBe('ChatGPT')
+  })
+  it('keeps a loopback frame on the loopback flow', () => {
+    expect(routeOAuthEvent('oauth.authorization_pending', { payload: { request_id: 'r' }, timestamp: 1 })).toBe('loopback')
+  })
+  it('still accepts a bare top-level object', () => {
+    expect(routeOAuthEvent('oauth.authorization_decided', { remote: true })).toBe('remote')
+  })
+})
+
+describe('remoteSwitchPayload (stale toggles are never silent)', () => {
+  it('sends nothing when the user never toggled it', () => {
+    expect(remoteSwitchPayload(null, true)).toEqual({})
+    expect(remoteSwitchPayload(null, false)).toEqual({})
+  })
+  it('sends the toggled value with the value seen at toggle time as base', () => {
+    expect(remoteSwitchPayload(false, true)).toEqual({ allow_remote: true, allow_remote_base: false })
+  })
+  it('sends nothing when toggled back to the seen value', () => {
+    expect(remoteSwitchPayload(true, true)).toEqual({})
+  })
+})
+
+describe('realTimestamp', () => {
+  it('treats empty and the zero time as no time', () => {
+    expect(realTimestamp('')).toBeNull()
+    expect(realTimestamp(undefined)).toBeNull()
+    expect(realTimestamp('0001-01-01T00:00:00Z')).toBeNull()
+    expect(realTimestamp('not a date')).toBeNull()
+    expect(realTimestamp('2026-12-06T10:00:00Z')).not.toBeNull()
+  })
+})
