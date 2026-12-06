@@ -39,16 +39,18 @@ import (
 const (
 	// remoteMCPMaxBody bounds one remote MCP request body.
 	remoteMCPMaxBody = 4 << 20
-	// remoteStreamsPerGrant and remoteStreamsTotal cap open remote MCP
-	// responses (FR-029).
-	remoteStreamsPerGrant = 4
-	remoteStreamsTotal    = 32
+	// remoteStreamsPerGrant and remoteStreamsTotal cap remote MCP requests
+	// in progress (FR-029). A client such as ChatGPT runs 10 tool calls at
+	// once, each with its own handshake: 16 carries such a wave; the total
+	// is four sign-ins at full width.
+	remoteStreamsPerGrant = 16
+	remoteStreamsTotal    = 64
 	// remoteListensPerGrant and remoteListensTotal cap open listening
 	// streams (GET) apart from requests: clients such as ChatGPT open a new
 	// session and stream per conversation and never close the old ones, so
 	// past the per-grant cap a sign-in's new stream ends its own oldest one.
-	remoteListensPerGrant = 4
-	remoteListensTotal    = 32
+	remoteListensPerGrant = 16
+	remoteListensTotal    = 64
 	// remoteTokenUnauthInflight caps token requests without an authentic
 	// refresh token in flight at once (FR-027).
 	remoteTokenUnauthInflight = 4
@@ -61,7 +63,9 @@ const (
 	remoteCookiePrefix = "__Host-mcpproxy-wait-"
 	// remoteSessionsPerGrant and remoteSessionsTotal bound the MCP sessions
 	// remote logins keep; past them the oldest is ended.
-	remoteSessionsPerGrant = 8
+	// A wave of parallel calls opens one session each: 32 keeps a wave's
+	// sessions (and the previous wave's) from ending each other mid-call.
+	remoteSessionsPerGrant = 32
 	remoteSessionsTotal    = 256
 )
 
@@ -252,7 +256,7 @@ func remoteClientAddr(r *http.Request, cfg *config.Config) string {
 func (s *Server) remoteAllow(w http.ResponseWriter, r *http.Request, endpoint, key string, asHTML bool) bool {
 	st := s.remoteRuntimeState()
 	lim := st.limiter
-	if endpoint == mcplogin.EndpointRemoteGrant {
+	if endpoint == mcplogin.EndpointRemoteGrant || endpoint == mcplogin.EndpointRemoteMCP {
 		lim = st.grantLimiter
 	}
 	ok, retry := lim.Allow(endpoint, key)
@@ -266,6 +270,20 @@ func (s *Server) remoteAllow(w http.ResponseWriter, r *http.Request, endpoint, k
 		oauthJSONError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many requests")
 	}
 	_ = r
+	return false
+}
+
+// remoteMCPAllow charges one remote MCP request to its grant's budget. A
+// refusal is answered the MCP way: a JSON-RPC error with Retry-After. It is
+// decided before the body is read, so the id is null (JSON-RPC 2.0 allows
+// that when the request id cannot be determined).
+func (s *Server) remoteMCPAllow(w http.ResponseWriter, grantID string) bool {
+	ok, retry := s.remoteRuntimeState().grantLimiter.Allow(mcplogin.EndpointRemoteMCP, "grant:"+grantID)
+	if ok {
+		return true
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	remoteJSONRPCError(w, http.StatusTooManyRequests, -32002, "too many requests for this sign-in")
 	return false
 }
 
@@ -880,7 +898,7 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 		unauthorized()
 		return
 	}
-	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteGrant, "grant:"+grant.GrantID, false) {
+	if !s.remoteMCPAllow(w, grant.GrantID) {
 		return
 	}
 	gid, exp, accessHash, pin := grant.GrantID, grant.AccessExpiresAt, grant.AccessHash, ac.ProfilePin

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
 )
 
 // TestRemoteRoute_SignInRoutes pins the Spec 145 PR-2 additions to the remote
@@ -375,4 +377,61 @@ func TestRemoteListenSlots(t *testing.T) {
 		n++
 	}
 	assert.Equal(t, remoteListensTotal, n, "total cap")
+}
+
+// ChatGPT (2026-12-06 tunnel log) runs 10 tool calls at once, each in a full
+// new session: server/discover, initialize (often twice), initialized, a GET
+// stream, tools/call. One sign-in must carry that wave with no 429, and a
+// flood beyond it must still be refused.
+func TestRemoteLimitsCarryParallelSessions(t *testing.T) {
+	const parallel, perCall = 10, 6
+	st := &remoteState{streams: map[string]int{}, grantLimiter: mcplogin.NewLimiter(nil)}
+	for i := 0; i < parallel*perCall; i++ {
+		ok, _ := st.grantLimiter.Allow(mcplogin.EndpointRemoteMCP, "grant:g")
+		require.True(t, ok, "request %d of the wave", i)
+	}
+	// Every call of the wave, plus its handshake requests, in flight at once.
+	for i := 0; i < parallel+parallel/2; i++ {
+		require.True(t, st.takeStream("g"), "concurrent request %d", i)
+	}
+	for i := 0; i < parallel; i++ {
+		_, ok, evicted := st.takeListen("g", func() {})
+		require.True(t, ok, "stream %d", i)
+		require.Empty(t, evicted, "no stream of the wave is ended")
+	}
+	for i := 0; i < parallel; i++ {
+		assert.Empty(t, st.bindSession(fmt.Sprintf("s%d", i), "g", time.Unix(int64(i), 0)), "no session of the wave is ended")
+	}
+	// A flood is still refused.
+	for st.takeStream("g") {
+	}
+	assert.Equal(t, remoteStreamsPerGrant, st.streams["g"])
+	refused := false
+	for i := 0; i < 1000 && !refused; i++ {
+		ok, _ := st.grantLimiter.Allow(mcplogin.EndpointRemoteMCP, "grant:g")
+		refused = !ok
+	}
+	assert.True(t, refused, "a request flood is refused")
+}
+
+// A rate-limited MCP request is refused the MCP way: JSON-RPC error with
+// Retry-After, not the OAuth error body.
+func TestRemoteMCPRateRefusalIsJSONRPC(t *testing.T) {
+	s := &Server{}
+	st := s.remoteRuntimeState()
+	for {
+		if ok, _ := st.grantLimiter.Allow(mcplogin.EndpointRemoteMCP, "grant:g"); !ok {
+			break
+		}
+	}
+	rec := httptest.NewRecorder()
+	assert.False(t, s.remoteMCPAllow(rec, "g"))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.NotEmpty(t, rec.Header().Get("Retry-After"))
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	assert.Equal(t, "2.0", out["jsonrpc"])
+	errObj, _ := out["error"].(map[string]any)
+	require.NotNil(t, errObj, "%v", out)
+	assert.EqualValues(t, -32002, errObj["code"])
 }
