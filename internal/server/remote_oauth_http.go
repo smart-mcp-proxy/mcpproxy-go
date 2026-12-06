@@ -1,0 +1,648 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"html"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/mark3labs/mcp-go/mcp"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/remoteingress"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
+)
+
+// Spec 145 PR-2: the remote sign-in endpoints and the remote MCP address.
+// Every handler here is reached only through serveRemote (the choke point's
+// remote router), so only for a request classified remote while remote mode
+// is on, usable and its marker stored. Issuer and resource always come from
+// the configured public origin (d.origin), never from request headers.
+
+const (
+	// remoteMCPMaxBody bounds one remote MCP request body.
+	remoteMCPMaxBody = 4 << 20
+	// remoteStreamsPerGrant and remoteStreamsTotal cap open remote MCP
+	// responses (FR-029).
+	remoteStreamsPerGrant = 4
+	remoteStreamsTotal    = 32
+	// remoteTokenUnauthInflight caps token requests without an authentic
+	// refresh token in flight at once (FR-027).
+	remoteTokenUnauthInflight = 4
+	// remoteFailureBudget is the shared token-endpoint failure budget
+	// (FR-027): this many failures, refilled over one minute.
+	remoteFailureBudget = 10
+	// remoteWaitRefresh is the waiting page's refresh period.
+	remoteWaitRefresh = 3
+	// remoteCookiePrefix starts the name of a waiting page's binding cookie.
+	remoteCookiePrefix = "__Host-mcpproxy-wait-"
+)
+
+// remoteState is the server's per-process remote sign-in state: rate
+// buckets, the token endpoint's admission counters and the stream slots.
+type remoteState struct {
+	limiter *mcplogin.Limiter
+
+	mu            sync.Mutex
+	tokenInflight int
+	failTokens    float64
+	failUpdated   time.Time
+	streams       map[string]int
+	streamsTotal  int
+}
+
+func (s *Server) remoteSvc() *runtime.RemoteOAuthService {
+	if s == nil || s.runtime == nil {
+		return nil
+	}
+	return s.runtime.RemoteOAuthService()
+}
+
+func (s *Server) remoteRuntimeState() *remoteState {
+	s.remoteStateOnce.Do(func() {
+		s.remoteStateV = &remoteState{limiter: mcplogin.NewLimiter(nil), failTokens: remoteFailureBudget,
+			failUpdated: time.Now(), streams: map[string]int{}}
+	})
+	return s.remoteStateV
+}
+
+// remoteClientAddr is the visitor address the tunnel reported in the
+// configured client_ip_header (FR-031): exactly one address (the rightmost
+// entry for X-Forwarded-For), else "unknown". It is used for rate-limit
+// buckets and display only.
+func remoteClientAddr(r *http.Request, cfg *config.Config) string {
+	name := configuredClientIPHeader(cfg)
+	if name == "" {
+		return "unknown"
+	}
+	vals := r.Header.Values(name)
+	if len(vals) != 1 {
+		return "unknown"
+	}
+	v := strings.TrimSpace(vals[0])
+	if strings.EqualFold(name, "x-forwarded-for") {
+		if i := strings.LastIndexByte(v, ','); i >= 0 {
+			v = strings.TrimSpace(v[i+1:])
+		}
+	}
+	if ip := net.ParseIP(v); ip != nil {
+		return ip.String()
+	}
+	return "unknown"
+}
+
+// remoteAllow charges one call of endpoint against key and answers 429 when
+// the budget is spent.
+func (s *Server) remoteAllow(w http.ResponseWriter, r *http.Request, endpoint, key string, asHTML bool) bool {
+	ok, retry := s.remoteRuntimeState().limiter.Allow(endpoint, key)
+	if ok {
+		return true
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	if asHTML {
+		remotePage(w, http.StatusTooManyRequests, "Too many requests", "<p>Try again in a little while.</p>", 0)
+	} else {
+		oauthJSONError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many requests")
+	}
+	_ = r
+	return false
+}
+
+// --- register ---------------------------------------------------------------------
+
+func (s *Server) remoteRegister(w http.ResponseWriter, r *http.Request, _ remoteingress.Result) {
+	svc := s.remoteSvc()
+	if svc == nil {
+		refuseRequest(w, r, http.StatusNotFound)
+		return
+	}
+	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteRegister, remoteClientAddr(r, s.remoteConfig()), false) {
+		return
+	}
+	if !oauthMediaType(r, "application/json") {
+		oauthJSONError(w, http.StatusUnsupportedMediaType, "invalid_request", "the body must be application/json")
+		return
+	}
+	var req mcplogin.RegistrationRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, mcplogin.MaxBodyBytes))
+	err := dec.Decode(&req)
+	if err == nil {
+		var extra json.RawMessage
+		if err = dec.Decode(&extra); errors.Is(err, io.EOF) {
+			err = nil
+		} else if err == nil {
+			oauthJSONError(w, http.StatusBadRequest, mcplogin.ErrCodeInvalidClientMetadata, "the body must be a single JSON object")
+			return
+		}
+	}
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			oauthJSONError(w, http.StatusRequestEntityTooLarge, mcplogin.ErrCodeInvalidClientMetadata, "the request is too large")
+			return
+		}
+		oauthJSONError(w, http.StatusBadRequest, mcplogin.ErrCodeInvalidClientMetadata, "the body must be a JSON object")
+		return
+	}
+	resp, regErr, err := svc.Register(req)
+	switch {
+	case errors.Is(err, runtime.ErrRemoteDisabled):
+		oauthJSONError(w, http.StatusNotFound, "not_found", "not found")
+	case err != nil:
+		s.logger.Error("remote login: registration failed", zap.Error(err))
+		oauthJSONError(w, http.StatusInternalServerError, "server_error", "the server could not complete the request")
+	case regErr != nil:
+		oauthJSONError(w, http.StatusBadRequest, regErr.Code, regErr.Description)
+	default:
+		oauthWriteJSON(w, http.StatusCreated, resp)
+	}
+}
+
+// --- authorize ----------------------------------------------------------------------
+
+// remoteCookieName derives the binding cookie's name from the request handle,
+// so two pending requests in one browser keep separate cookies (FR-014).
+func remoteCookieName(handle string) string {
+	sum := sha256.Sum256([]byte(handle))
+	return remoteCookiePrefix + hex.EncodeToString(sum[:8])
+}
+
+func (s *Server) remoteAuthorize(w http.ResponseWriter, r *http.Request, d remoteDecision, _ remoteingress.Result) {
+	svc := s.remoteSvc()
+	if svc == nil {
+		refuseRequest(w, r, http.StatusNotFound)
+		return
+	}
+	cfg := s.remoteConfig()
+	addr := remoteClientAddr(r, cfg)
+	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteAuthorize, addr, true) {
+		return
+	}
+	q := r.URL.Query()
+	res, aerr := svc.BeginAuthorization(runtime.RemoteAuthorizeInput{
+		RegistrationID: q.Get("client_id"), RedirectURI: q.Get("redirect_uri"), State: q.Get("state"),
+		CodeChallenge: q.Get("code_challenge"), Method: q.Get("code_challenge_method"),
+		Resource: q.Get("resource"), ResponseType: q.Get("response_type"), RequesterAddr: addr,
+	})
+	if aerr != nil {
+		switch aerr.Kind {
+		case runtime.AuthorizeNotFound:
+			remotePage(w, http.StatusNotFound, "Not found", "<p>This sign-in address is not known.</p>", 0)
+		case runtime.AuthorizeRedirect:
+			params := map[string]string{"error": aerr.Code, "error_description": aerr.Description, "iss": d.origin}
+			if aerr.State != "" {
+				params["state"] = aerr.State
+			}
+			target, err := mcplogin.BuildRedirect(aerr.RedirectURI, params)
+			if err != nil {
+				remotePage(w, http.StatusBadRequest, "Sign-in request refused", "<p>The request could not be completed.</p>", 0)
+				return
+			}
+			oauthNoStore(w)
+			http.Redirect(w, r, target, http.StatusFound)
+		default:
+			remotePage(w, http.StatusBadRequest, "Sign-in request refused", "<p>"+html.EscapeString(aerr.Description)+"</p>", 0)
+		}
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: remoteCookieName(res.Handle), Value: res.CookieSecret, Path: "/",
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		MaxAge: int(time.Until(res.ExpiresAt.Add(mcplogin.RemoteDecidedGrace)) / time.Second),
+	})
+	oauthNoStore(w)
+	http.Redirect(w, r, d.origin+remoteWaitPath+"?request="+url.QueryEscape(res.Handle), http.StatusFound)
+}
+
+// --- the waiting page (FR-015) ----------------------------------------------------------
+
+func (s *Server) remoteWait(w http.ResponseWriter, r *http.Request, _ remoteDecision, _ remoteingress.Result) {
+	svc := s.remoteSvc()
+	if svc == nil {
+		refuseRequest(w, r, http.StatusNotFound)
+		return
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	handle := ""
+	if err == nil && len(q) == 1 && len(q["request"]) == 1 {
+		handle = q.Get("request")
+	}
+	if handle == "" || len(handle) > 128 {
+		remotePage(w, http.StatusNotFound, "Unknown sign-in request", "<p>This sign-in request is unknown or has ended. Start again from the application.</p>", 0)
+		return
+	}
+	// The page's periodic refresh is budgeted per request handle.
+	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteWait, handle, true) {
+		return
+	}
+	cookie := ""
+	if c, err := r.Cookie(remoteCookieName(handle)); err == nil {
+		cookie = c.Value
+	}
+	v, err := svc.Wait(handle, cookie)
+	if err != nil {
+		if errors.Is(err, runtime.ErrRemoteDisabled) {
+			refuseRequest(w, r, http.StatusNotFound)
+			return
+		}
+		remotePage(w, http.StatusNotFound, "Unknown sign-in request", "<p>This sign-in request is unknown or has ended. Start again from the application.</p>", 0)
+		return
+	}
+	if v.Redirect != "" {
+		http.SetCookie(w, &http.Cookie{Name: remoteCookieName(handle), Value: "", Path: "/", Secure: true, HttpOnly: true,
+			SameSite: http.SameSiteLaxMode, MaxAge: -1})
+		oauthNoStore(w)
+		http.Redirect(w, r, v.Redirect, http.StatusFound)
+		return
+	}
+	switch v.Status {
+	case mcplogin.StatusPending:
+		left := int(time.Until(v.ExpiresAt).Round(time.Minute) / time.Minute)
+		if left < 1 {
+			left = 1
+		}
+		name := v.DisplayName
+		if name == "" {
+			name = v.ClientID
+		}
+		var b strings.Builder
+		b.WriteString("<p>Waiting for approval of <strong>")
+		b.WriteString(html.EscapeString(name))
+		b.WriteString("</strong>")
+		if v.ReportedName != "" {
+			b.WriteString(" (reports itself as &ldquo;")
+			b.WriteString(html.EscapeString(v.ReportedName))
+			b.WriteString("&rdquo;, unverified)")
+		}
+		b.WriteString(", returning to <strong>")
+		b.WriteString(html.EscapeString(v.RedirectHost))
+		b.WriteString("</strong>.</p>")
+		if v.Bound {
+			b.WriteString("<p>Ask the administrator to approve this code on the MCPProxy computer:</p>")
+			b.WriteString(`<p style="font:700 2.2rem ui-monospace,monospace;letter-spacing:.15em">`)
+			b.WriteString(html.EscapeString(v.UserCode))
+			b.WriteString("</p><p>This page continues on its own once the request is approved. ")
+		} else {
+			// The code is shown only to the browser that started the
+			// request: a waiting link sent to someone else (an
+			// administrator, say) must not hand them a code to approve a
+			// sign-in that finishes in another browser.
+			b.WriteString("<p>This browser did not start the request, so it cannot see its code or finish it. ")
+		}
+		b.WriteString("The code expires in about " + strconv.Itoa(left) + " minute(s).</p>")
+		remotePage(w, http.StatusOK, "Waiting for approval", b.String(), remoteWaitRefresh)
+	case mcplogin.StatusApproved, mcplogin.StatusConsumed:
+		remotePage(w, http.StatusOK, "Approved", "<p>The sign-in request was approved. You can close this page.</p>", 0)
+	case mcplogin.StatusDenied:
+		remotePage(w, http.StatusOK, "Denied", "<p>The sign-in request was denied.</p>", 0)
+	case mcplogin.StatusExpired:
+		remotePage(w, http.StatusOK, "Expired", "<p>The sign-in request expired. Start again from the application.</p>", 0)
+	default:
+		remotePage(w, http.StatusOK, "Cancelled", "<p>The sign-in request was cancelled.</p>", 0)
+	}
+}
+
+// remotePage writes a static page: no script, no external assets, a strict
+// CSP that also forbids framing, no-store and no referrer (FR-015). body is
+// trusted HTML built by the caller with every variable escaped.
+func remotePage(w http.ResponseWriter, status int, title, body string, refresh int) {
+	oauthNoStore(w)
+	h := w.Header()
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	if refresh > 0 {
+		h.Set("Refresh", strconv.Itoa(refresh))
+	}
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>"+
+		html.EscapeString(title)+"</title></head><body style=\"font-family:system-ui,sans-serif;max-width:34rem;margin:4rem auto;padding:0 1rem\"><h1>"+
+		html.EscapeString(title)+"</h1>"+body+"<p style=\"color:#666;font-size:.85rem\">MCPProxy remote sign-in</p></body></html>")
+}
+
+// --- token (FR-024, FR-027) ----------------------------------------------------------------
+
+// reserveFailure takes one slot of the shared failure budget; refund gives it
+// back when the request succeeds.
+func (st *remoteState) reserveFailure() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	now := time.Now()
+	st.failTokens += now.Sub(st.failUpdated).Minutes() * remoteFailureBudget
+	if st.failTokens > remoteFailureBudget {
+		st.failTokens = remoteFailureBudget
+	}
+	st.failUpdated = now
+	if st.failTokens < 1 {
+		return false
+	}
+	st.failTokens--
+	return true
+}
+
+func (st *remoteState) refundFailure() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.failTokens++
+	if st.failTokens > remoteFailureBudget {
+		st.failTokens = remoteFailureBudget
+	}
+}
+
+func (st *remoteState) enterUnauthToken() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.tokenInflight >= remoteTokenUnauthInflight {
+		return false
+	}
+	st.tokenInflight++
+	return true
+}
+
+func (st *remoteState) leaveUnauthToken() {
+	st.mu.Lock()
+	st.tokenInflight--
+	st.mu.Unlock()
+}
+
+func (s *Server) remoteToken(w http.ResponseWriter, r *http.Request, _ remoteingress.Result) {
+	svc := s.remoteSvc()
+	if svc == nil {
+		refuseRequest(w, r, http.StatusNotFound)
+		return
+	}
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(ct), "application/x-www-form-urlencoded") {
+		oauthJSONError(w, http.StatusBadRequest, "invalid_request", "the body must be application/x-www-form-urlencoded")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, mcplogin.MaxBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			oauthJSONError(w, http.StatusRequestEntityTooLarge, "invalid_request", "the request is too large")
+			return
+		}
+		oauthJSONError(w, http.StatusBadRequest, "invalid_request", "the body could not be read")
+		return
+	}
+	f := r.PostForm
+	in := runtime.RemoteTokenInput{Code: f.Get("code"), RedirectURI: f.Get("redirect_uri"), ClientID: f.Get("client_id"),
+		CodeVerifier: f.Get("code_verifier"), RefreshToken: f.Get("refresh_token"), Resource: f.Get("resource")}
+	grantType := f.Get("grant_type")
+	st := s.remoteRuntimeState()
+
+	// Admission before any storage access (FR-027): an authentic refresh
+	// token is limited only by its grant's budget; everything else reserves a
+	// slot of the shared failure budget (refunded on success) and counts
+	// against a small in-flight cap.
+	authentic := false
+	if grantType == "refresh_token" {
+		if gid, ok := svc.AuthenticRefresh(in.RefreshToken); ok {
+			authentic = true
+			if !s.remoteAllow(w, r, mcplogin.EndpointRemoteGrant, "grant:"+gid, false) {
+				return
+			}
+		}
+	}
+	if !authentic {
+		if !s.remoteAllow(w, r, mcplogin.EndpointRemoteToken, remoteClientAddr(r, s.remoteConfig()), false) {
+			return
+		}
+		if !st.enterUnauthToken() {
+			w.Header().Set("Retry-After", "1")
+			oauthJSONError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many requests")
+			return
+		}
+		defer st.leaveUnauthToken()
+		if !st.reserveFailure() {
+			w.Header().Set("Retry-After", "10")
+			oauthJSONError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many failed requests")
+			return
+		}
+	}
+	var (
+		res  runtime.TokenResult
+		terr *runtime.TokenError
+	)
+	switch grantType {
+	case "authorization_code":
+		res, terr = svc.Exchange(in)
+	case "refresh_token":
+		res, terr = svc.Refresh(in)
+	default:
+		oauthJSONError(w, http.StatusBadRequest, "unsupported_grant_type", "only authorization_code and refresh_token are supported")
+		return
+	}
+	if terr != nil {
+		status := http.StatusBadRequest
+		if terr.Code == runtime.TokenErrServer {
+			status = http.StatusInternalServerError
+		}
+		oauthJSONError(w, status, terr.Code, terr.Description)
+		return
+	}
+	if !authentic {
+		st.refundFailure()
+	}
+	oauthWriteJSON(w, http.StatusOK, res)
+}
+
+// --- the remote MCP address (FR-021, FR-022, FR-028, FR-029) -------------------------------
+
+// remoteMCPMethods is the JSON-RPC allow-list of the remote MCP surface: the
+// handshake, ping and tools. Prompts, resources, completion, logging and
+// anything added later are refused before the transport sees the message.
+var remoteMCPMethods = map[string]bool{
+	"initialize": true, "ping": true, "tools/list": true, "tools/call": true,
+	"notifications/initialized": true, "notifications/cancelled": true, "notifications/progress": true,
+}
+
+// remoteMCPBodyAllowed reports whether every JSON-RPC message of body uses an
+// allowed method (responses to server requests carry no method).
+func remoteMCPBodyAllowed(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	var msgs []json.RawMessage
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &msgs); err != nil || len(msgs) == 0 {
+			return false
+		}
+	} else {
+		msgs = []json.RawMessage{trimmed}
+	}
+	for _, m := range msgs {
+		var probe map[string]json.RawMessage
+		if err := json.Unmarshal(m, &probe); err != nil {
+			return false
+		}
+		raw, has := probe["method"]
+		if !has {
+			_, hasResult := probe["result"]
+			_, hasErr := probe["error"]
+			if !hasResult && !hasErr {
+				return false
+			}
+			continue
+		}
+		var method string
+		if err := json.Unmarshal(raw, &method); err != nil || !remoteMCPMethods[method] {
+			return false
+		}
+	}
+	return true
+}
+
+func remoteJSONRPCError(w http.ResponseWriter, status, code int, msg string) {
+	oauthNoStore(w)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": nil,
+		"error": map[string]any{"code": code, "message": msg}})
+}
+
+func (st *remoteState) takeStream(grantID string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.streamsTotal >= remoteStreamsTotal || st.streams[grantID] >= remoteStreamsPerGrant {
+		return false
+	}
+	st.streams[grantID]++
+	st.streamsTotal++
+	return true
+}
+
+func (st *remoteState) releaseStream(grantID string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.streamsTotal--
+	if st.streams[grantID]--; st.streams[grantID] <= 0 {
+		delete(st.streams, grantID)
+	}
+}
+
+func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecision, _ remoteingress.Result, clientID string) {
+	svc := s.remoteSvc()
+	handler := s.remoteMCPHandler
+	if svc == nil || handler == nil {
+		refuseRequest(w, r, http.StatusNotFound)
+		return
+	}
+	unauthorized := func() {
+		w.Header().Set("WWW-Authenticate", mcplogin.Challenge(d.origin, clientID))
+		oauthNoStore(w)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":"Sign in required. Authenticate with an OAuth access token for this address."}`)
+	}
+	token := oauthBearer(r.Header.Get("Authorization"))
+	if !mcplogin.IsRemoteAccessToken(token) {
+		unauthorized()
+		return
+	}
+	run := s.oauthRunGen()
+	epoch := svc.Epoch()
+	ac, grant, err := svc.AuthenticateRemote(token, clientID, time.Now())
+	if err != nil {
+		var fb *runtime.ErrRemoteForbidden
+		if errors.As(err, &fb) {
+			remoteJSONRPCError(w, http.StatusForbidden, -32001, "remote access refused: "+fb.Error())
+			return
+		}
+		unauthorized()
+		return
+	}
+	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteGrant, "grant:"+grant.GrantID, false) {
+		return
+	}
+	st := s.remoteRuntimeState()
+	if !st.takeStream(grant.GrantID) {
+		w.Header().Set("Retry-After", "1")
+		remoteJSONRPCError(w, http.StatusTooManyRequests, -32002, "too many open requests for this sign-in")
+		return
+	}
+	defer st.releaseStream(grant.GrantID)
+	if r.Method == http.MethodPost {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, remoteMCPMaxBody))
+		if err != nil {
+			remoteJSONRPCError(w, http.StatusRequestEntityTooLarge, -32600, "the request body could not be read")
+			return
+		}
+		if !remoteMCPBodyAllowed(body) {
+			remoteJSONRPCError(w, http.StatusForbidden, -32601, "method not available on the remote address")
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
+	}
+	svc.Touch(grant.GrantID)
+	gid, exp := grant.GrantID, grant.AccessExpiresAt
+	live := func() bool { return svc.Epoch() == epoch && svc.RemoteGrantLive(gid, exp) }
+	s.serveTrackedFunc(w, r.WithContext(auth.WithAuthContext(r.Context(), ac)), handler, gid, exp, run, live)
+}
+
+// serveTrackedFunc is serveTracked with its own liveness check: the request
+// ends as soon as live reports false (re-checked every
+// oauthStreamCheckInterval and on wake-ups) or the access token expires.
+func (s *Server) serveTrackedFunc(w http.ResponseWriter, r *http.Request, next http.Handler, grantID string, expiresAt time.Time, run uint64, live func() bool) {
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	rc := http.NewResponseController(w)
+	release, ok := s.trackOAuthRequestWith(grantID, expiresAt, 0, run, live, func() {
+		cancel()
+		now := time.Now()
+		_ = rc.SetReadDeadline(now)
+		_ = rc.SetWriteDeadline(now)
+	})
+	if !ok {
+		oauthJSONError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "the server is shutting down")
+		return
+	}
+	defer release()
+	next.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// remoteToolAllowed is the FR-022 allow-list of the remote tool surface:
+// discovery and the three call variants, describe_tool, read_cache, the
+// read-only skills built-ins, and the profile's direct tools on the direct
+// surface. Every other built-in, including any added later, is neither
+// listed nor callable.
+func remoteToolAllowed(name string) bool {
+	switch name {
+	case "retrieve_tools", "describe_tool", "call_tool_read", "call_tool_write", "call_tool_destructive",
+		"read_cache", "retrieve_skills", "load_skill", "read_skill_file":
+		return true
+	}
+	_, _, direct := ParseDirectToolName(name)
+	return direct
+}
+
+// filterRemoteToolSurface applies remoteToolAllowed to a remote caller's
+// tools/list and, through mcp-go's per-call filter check, to tools/call.
+func (p *MCPProxyServer) filterRemoteToolSurface(ctx context.Context, tools []mcp.Tool) []mcp.Tool {
+	if !auth.AuthContextFromContext(ctx).IsRemote() {
+		return tools
+	}
+	out := make([]mcp.Tool, 0, len(tools))
+	for _, t := range tools {
+		if remoteToolAllowed(t.Name) {
+			out = append(out, t)
+		}
+	}
+	return out
+}

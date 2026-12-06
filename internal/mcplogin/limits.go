@@ -35,6 +35,9 @@ const (
 	// EndpointRemoteTokenFailure is charged per failed remote token request
 	// (wrong code, verifier or refresh token), on top of EndpointRemoteToken.
 	EndpointRemoteTokenFailure = "remote_token_failure"
+	// EndpointRemoteGrant is the per-grant budget of authenticated remote
+	// traffic: MCP requests and authentic refreshes (FR-027, FR-029).
+	EndpointRemoteGrant = "remote_grant"
 )
 
 // rateFor returns the default budget of an endpoint.
@@ -56,6 +59,8 @@ func rateFor(endpoint string) (limiter.RateSpec, bool) {
 		return limiter.RateSpec{PerMinute: 60, Burst: 20}, true
 	case EndpointRemoteTokenFailure:
 		return limiter.RateSpec{PerMinute: 10, Burst: 10}, true
+	case EndpointRemoteGrant:
+		return limiter.RateSpec{PerMinute: 120, Burst: 40}, true
 	}
 	return limiter.RateSpec{}, false
 }

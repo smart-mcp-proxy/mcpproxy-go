@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"net/url"
 	"strings"
 	"sync"
@@ -175,6 +176,10 @@ func TestRemoteOAuth_FullFlowAndTokenUse(t *testing.T) {
 	require.True(t, ac.IsRemote())
 	require.Equal(t, "dot-readonly", ac.ProfilePin)
 	require.False(t, ac.IsAdmin())
+	// A remote caller never shares a principal (cache stamps, activity) with
+	// a loopback client of the same id.
+	require.Equal(t, auth.RemoteClientTokenName("chatgpt"), ac.AgentName)
+	require.NotEqual(t, auth.ClientTokenName("chatgpt"), ac.AgentName)
 	require.True(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessExpiresAt))
 
 	// Only on its own address.

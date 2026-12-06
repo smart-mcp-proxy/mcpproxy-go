@@ -137,6 +137,11 @@ type Server struct {
 	// remote is the Spec 145 remote-mode state (marker cache, counters, cap)
 	// behind remoteChokePoint, the outermost handler of the main listener.
 	remote *remoteMode
+	// Spec 145 PR-2: remote sign-in rate and stream state (lazy) and the
+	// remote MCP handler (built with the listener, nil before).
+	remoteStateOnce  sync.Once
+	remoteStateV     *remoteState
+	remoteMCPHandler http.Handler
 	// remoteConfigOverride replaces the live config for the choke point in
 	// unit tests that run without a runtime. Nil in production.
 	remoteConfigOverride func() *config.Config
@@ -4058,6 +4063,19 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// Spec 132: opt-in browser login. Behaves exactly like the handlers above
 	// until mcp_oauth_enabled is switched on (or the feature has been used).
 	oauthMCPHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.oauthResourceAuth(loggingHandler(clientFacingEraGuard(streamableServer))))))
+	// Spec 145 PR-2: the remote MCP address has its own transport (its own
+	// session table: no local session id is valid remotely) on the
+	// retrieve_tools surface, or the direct surface when that is the routing
+	// mode (FR-022). Reached only through the choke point's remote router,
+	// which authenticated the remote token; Host is the public origin, so
+	// the loopback host validation does not apply.
+	remoteMode := config.RoutingModeRetrieveTools
+	if cfg.RoutingMode == config.RoutingModeDirect {
+		remoteMode = config.RoutingModeDirect
+	}
+	remoteStreamable := server.NewStreamableHTTPServer(s.mcpProxy.GetMCPServerForMode(remoteMode),
+		clientFacingStreamableOptions(s.liveConfig)...)
+	s.remoteMCPHandler = s.streamingNoDeadline(tagMCP(loggingHandler(clientFacingEraGuard(remoteStreamable))))
 	s.registerOAuthLoginRoutes(routes, mcpHandler, rootHandler, oauthMCPHandler)
 	s.logger.Info("Registered Web UI endpoints", zap.Strings("ui_endpoints", []string{"/ui/", "/"}))
 

@@ -1,0 +1,198 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+)
+
+// TestRemoteRoute_SignInRoutes pins the Spec 145 PR-2 additions to the remote
+// allow-list: each route answers only its own method, the query only where
+// the protocol needs one, and the exact request-target.
+func TestRemoteRoute_SignInRoutes(t *testing.T) {
+	cases := []struct {
+		method, target string
+		want           remoteRouteKind
+		id             string
+	}{
+		{http.MethodPost, "/oauth/register", remoteRouteRegister, ""},
+		{http.MethodPost, "/oauth/token", remoteRouteToken, ""},
+		{http.MethodGet, "/oauth/authorize?client_id=a&state=s", remoteRouteAuthorize, ""},
+		{http.MethodGet, "/oauth/wait?request=abc", remoteRouteWait, ""},
+		{http.MethodPost, "/mcp/oauth/chatgpt", remoteRouteMCP, "chatgpt"},
+		{http.MethodGet, "/mcp/oauth/chatgpt", remoteRouteMCP, "chatgpt"},
+		{http.MethodDelete, "/mcp/oauth/chatgpt", remoteRouteMCP, "chatgpt"},
+
+		{http.MethodGet, "/oauth/register", remoteRouteNone, ""},
+		{http.MethodPost, "/oauth/register?x=1", remoteRouteNone, ""},
+		{http.MethodGet, "/oauth/token", remoteRouteNone, ""},
+		{http.MethodPost, "/oauth/token?code=x", remoteRouteNone, ""},
+		{http.MethodPost, "/oauth/authorize", remoteRouteNone, ""},
+		{http.MethodPost, "/oauth/wait?request=abc", remoteRouteNone, ""},
+		{http.MethodGet, "/oauth/authorize/", remoteRouteNone, ""},
+		{http.MethodGet, "/oauth/approve", remoteRouteNone, ""},
+		{http.MethodGet, "/oauth/consent", remoteRouteNone, ""},
+		{http.MethodPut, "/mcp/oauth/chatgpt", remoteRouteNone, ""},
+		{http.MethodPatch, "/mcp/oauth/chatgpt", remoteRouteNone, ""},
+		{http.MethodPost, "/mcp/oauth/chatgpt?apikey=x", remoteRouteNone, ""},
+		{http.MethodPost, "/mcp/oauth/chatgpt/", remoteRouteNone, ""},
+		{http.MethodPost, "/mcp/oauth/chatgpt/x", remoteRouteNone, ""},
+		{http.MethodPost, "/mcp/oauth/", remoteRouteNone, ""},
+		{http.MethodPost, "/mcp/oauth", remoteRouteNone, ""},
+		{http.MethodPost, "/mcp/oauth/Chat", remoteRouteNone, ""},
+		{http.MethodPost, "/mcp/oauth/a%2Fb", remoteRouteNone, ""},
+		{http.MethodPost, "/mcp/oauth/../../mcp", remoteRouteNone, ""},
+		{http.MethodPost, "/mcp", remoteRouteNone, ""},
+		{http.MethodPost, "/mcp/s/github", remoteRouteNone, ""},
+		{http.MethodGet, "/api/v1/oauth/remote/requests", remoteRouteNone, ""},
+		{http.MethodPost, "/mcp/oauth/" + strings.Repeat("a", 57), remoteRouteNone, ""},
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest(c.method, "http://h"+c.target, nil)
+		r.RequestURI = c.target
+		kind, id := remoteRoute(r)
+		assert.Equal(t, c.want, kind, "%s %s", c.method, c.target)
+		assert.Equal(t, c.id, id, "%s %s", c.method, c.target)
+	}
+	// A request-target that differs from its parsed path (dot segments,
+	// double slashes, absolute form) never matches.
+	for _, target := range []string{"//oauth/token", "/oauth/./token", "/x/../oauth/token", "http://h/oauth/token"} {
+		r := httptest.NewRequest(http.MethodPost, "http://h/oauth/token", nil)
+		r.RequestURI = target
+		kind, _ := remoteRoute(r)
+		assert.Equal(t, remoteRouteNone, kind, target)
+	}
+}
+
+// TestRemoteChoke_SignInRoutesNeverReachLocal proves a remote request on a
+// sign-in route is answered by the remote router (here without a runtime:
+// 404) and never by the local chain, whatever its credential.
+func TestRemoteChoke_SignInRoutesNeverReachLocal(t *testing.T) {
+	skipUnlessRemoteServes(t)
+	rig := newRemoteTestRig(t, remoteOnConfig())
+	for _, c := range []struct{ method, target string }{
+		{http.MethodPost, "/oauth/register"},
+		{http.MethodPost, "/oauth/token"},
+		{http.MethodGet, "/oauth/authorize?client_id=a"},
+		{http.MethodGet, "/oauth/wait?request=a"},
+		{http.MethodPost, "/mcp/oauth/chatgpt"},
+	} {
+		for _, cred := range []string{"", "Bearer mcp_oat_x", "Bearer mcp_rat_x", "Bearer mcp_agt_x"} {
+			r := localReq(c.method, c.target)
+			r.Header.Set("CF-Ray", "1")
+			if cred != "" {
+				r.Header.Set("Authorization", cred)
+			}
+			rec := rig.serve(r)
+			assert.NotEqual(t, http.StatusOK, rec.Code, "%s %s %q", c.method, c.target, cred)
+			assert.Empty(t, rec.Header().Get("X-Local"))
+		}
+	}
+	assert.Zero(t, rig.local.Load())
+}
+
+func TestRemoteMCPBodyAllowed(t *testing.T) {
+	ok := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"retrieve_tools"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":5,"result":{}}`,
+		`{"jsonrpc":"2.0","id":5,"error":{"code":1,"message":"x"}}`,
+		`[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/cancelled"}]`,
+		"  \n" + `{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+	}
+	bad := []string{
+		``, `[]`, `null`, `"ping"`, `{`, `{"jsonrpc":"2.0","id":1}`,
+		`{"jsonrpc":"2.0","id":1,"method":"resources/list"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"x"}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"prompts/get"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"logging/setLevel"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"completion/complete"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"skills/list"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tasks/get"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"Tools/List"}`,
+		`{"jsonrpc":"2.0","id":1,"method":1}`,
+		`[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"prompts/list"}]`,
+		`[{"jsonrpc":"2.0","id":1,"method":"ping"},1]`,
+	}
+	for _, b := range ok {
+		assert.True(t, remoteMCPBodyAllowed([]byte(b)), b)
+	}
+	for _, b := range bad {
+		assert.False(t, remoteMCPBodyAllowed([]byte(b)), b)
+	}
+}
+
+func TestRemoteToolSurface(t *testing.T) {
+	allowed := []string{"retrieve_tools", "describe_tool", "call_tool_read", "call_tool_write",
+		"call_tool_destructive", "read_cache", "retrieve_skills", "load_skill", "read_skill_file", "github__get_issue"}
+	refused := []string{"upstream_servers", "quarantine_security", "code_execution", "profiles",
+		"set_profile", "search_servers", "list_registries", "call_tool", "", "__x", "x__"}
+	for _, n := range allowed {
+		assert.True(t, remoteToolAllowed(n), n)
+	}
+	for _, n := range refused {
+		assert.False(t, remoteToolAllowed(n), n)
+	}
+
+	var tools []mcp.Tool
+	for _, n := range append(append([]string{}, allowed...), refused...) {
+		tools = append(tools, mcp.Tool{Name: n})
+	}
+	p := &MCPProxyServer{}
+	local := auth.WithAuthContext(context.Background(), &auth.AuthContext{Type: auth.AuthTypeAgent})
+	assert.Len(t, p.filterRemoteToolSurface(local, tools), len(tools), "local callers are untouched")
+	assert.Len(t, p.filterRemoteToolSurface(context.Background(), tools), len(tools))
+
+	remote := auth.WithAuthContext(context.Background(), &auth.AuthContext{Type: auth.AuthTypeAgent, Remote: true})
+	got := p.filterRemoteToolSurface(remote, tools)
+	names := make([]string, 0, len(got))
+	for _, tl := range got {
+		names = append(names, tl.Name)
+	}
+	assert.ElementsMatch(t, allowed, names)
+}
+
+func TestRemotePageHeaders(t *testing.T) {
+	rec := httptest.NewRecorder()
+	remotePage(rec, http.StatusOK, `<script>alert(1)</script>`, "<p>x</p>", 3)
+	h := rec.Header()
+	assert.Contains(t, h.Get("Content-Security-Policy"), "default-src 'none'")
+	assert.Contains(t, h.Get("Content-Security-Policy"), "frame-ancestors 'none'")
+	assert.Equal(t, "DENY", h.Get("X-Frame-Options"))
+	assert.Equal(t, "no-referrer", h.Get("Referrer-Policy"))
+	assert.Equal(t, "nosniff", h.Get("X-Content-Type-Options"))
+	assert.Contains(t, h.Get("Cache-Control"), "no-store")
+	assert.Equal(t, "3", h.Get("Refresh"))
+	assert.NotContains(t, rec.Body.String(), "<script>")
+}
+
+func TestRemoteStreamSlots(t *testing.T) {
+	st := &remoteState{streams: map[string]int{}}
+	for i := 0; i < remoteStreamsPerGrant; i++ {
+		require.True(t, st.takeStream("g"))
+	}
+	assert.False(t, st.takeStream("g"), "per-grant cap")
+	st.releaseStream("g")
+	assert.True(t, st.takeStream("g"))
+	for i := 0; i < remoteStreamsPerGrant; i++ {
+		st.releaseStream("g")
+	}
+	assert.Zero(t, st.streamsTotal)
+	assert.Empty(t, st.streams)
+	n := 0
+	for i := 0; st.takeStream("g" + strings.Repeat("x", i/remoteStreamsPerGrant)); i++ {
+		n++
+	}
+	assert.Equal(t, remoteStreamsTotal, n, "total cap")
+}

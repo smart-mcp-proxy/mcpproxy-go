@@ -59,6 +59,9 @@ type RemoteOAuthService struct {
 	// before end even if the change is reverted within one check interval.
 	epoch atomic.Uint64
 
+	touchMu   sync.Mutex
+	lastTouch map[string]time.Time
+
 	// testHookBeforeCommit runs inside the exchange's commit callback.
 	testHookBeforeCommit func()
 }
@@ -891,18 +894,18 @@ func (t *remoteTokenSet) result(accessExpires time.Time, now time.Time) TokenRes
 		ExpiresIn: int(accessExpires.Sub(now) / time.Second), RefreshToken: t.refresh}
 }
 
-// AuthenticRefresh reports whether token is a remote refresh token whose MAC
+// AuthenticRefresh returns the grant id of a remote refresh token whose MAC
 // verifies (the stateless check the HTTP layer uses for admission, FR-027).
-func (s *RemoteOAuthService) AuthenticRefresh(token string) bool {
+func (s *RemoteOAuthService) AuthenticRefresh(token string) (string, bool) {
 	if !strings.HasPrefix(token, mcplogin.RemoteRefreshTokenPrefix) {
-		return false
+		return "", false
 	}
 	key, err := s.hmacKey()
 	if err != nil {
-		return false
+		return "", false
 	}
-	_, _, ok := mcplogin.ParseRemoteRefreshToken(key, token)
-	return ok
+	gid, _, ok := mcplogin.ParseRemoteRefreshToken(key, token)
+	return gid, ok
 }
 
 // Exchange is the remote authorization-code grant. Only a remote code is
@@ -1094,7 +1097,8 @@ func (s *RemoteOAuthService) AuthenticateRemote(token, clientID string, now time
 		return nil, nil, ErrOAuthUnauthorized
 	}
 	ac := auth.ClientAuthContext(auth.ClientIdentity{
-		ClientID: clientID, ProfilePin: c.Profile, ProfileMode: auth.ProfileModeLocked,
+		ClientID: clientID, AgentName: auth.RemoteClientTokenName(clientID),
+		ProfilePin: c.Profile, ProfileMode: auth.ProfileModeLocked,
 		CredentialKind: auth.CredentialKindOAuth, GrantID: g.GrantID,
 		TokenPrefix: g.DisplayPrefix, TokenGeneration: g.GrantID,
 	})
@@ -1125,8 +1129,22 @@ func (s *RemoteOAuthService) RemoteGrantLive(grantID string, accessExpiresAt tim
 	return err == nil
 }
 
-// Touch records a use of the grant, at most once a minute.
+// Touch records a use of the grant, at most once a minute per grant.
 func (s *RemoteOAuthService) Touch(grantID string) {
+	now := s.now()
+	s.touchMu.Lock()
+	if s.lastTouch == nil {
+		s.lastTouch = map[string]time.Time{}
+	}
+	if last, ok := s.lastTouch[grantID]; ok && now.Sub(last) < time.Minute {
+		s.touchMu.Unlock()
+		return
+	}
+	if len(s.lastTouch) > 4096 {
+		s.lastTouch = map[string]time.Time{}
+	}
+	s.lastTouch[grantID] = now
+	s.touchMu.Unlock()
 	if err := s.store.TouchRemoteOAuthGrant(grantID, s.now().UTC()); err != nil {
 		s.logger.Debug("remote login: cannot touch the grant", zap.Error(err))
 	}
@@ -1223,7 +1241,7 @@ func (s *RemoteOAuthService) writeRow(ctx context.Context, a Actor, change profi
 	meta["origin"] = "remote"
 	writeChangeRecord(ctx, s.activity, s.logger, s.now(), a, changeRecord{
 		change: change, profile: prof, previousProfile: prev,
-		clientID: clientID, tokenName: auth.ClientTokenName(clientID), meta: meta,
+		clientID: clientID, tokenName: auth.RemoteClientTokenName(clientID), meta: meta,
 	})
 }
 
