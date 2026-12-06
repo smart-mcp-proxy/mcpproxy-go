@@ -28,6 +28,16 @@ describe('RemoteClientAddress', () => {
     expect(btn.text()).toBe('Copy')
   })
 
+  it('a changed URL drops the Copied state', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true })
+    const w = mount(RemoteClientAddress, { props: { clientId: 'c', url: 'https://a.example/mcp/oauth/c', path: '/mcp/oauth/c' } })
+    await w.get('[data-test="remote-url-copy-c"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-test="remote-url-copy-c"]').text()).toBe('Copied')
+    await w.setProps({ url: 'https://b.example/mcp/oauth/c' })
+    expect(w.get('[data-test="remote-url-copy-c"]').text()).toBe('Copy')
+  })
+
   it('a missing clipboard is not an error and leaves the URL selectable', async () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) }, configurable: true })
     const w = mount(RemoteClientAddress, { props: { clientId: 'codex', url: 'https://mcp.example.com/mcp/oauth/codex', path: '/mcp/oauth/codex' } })

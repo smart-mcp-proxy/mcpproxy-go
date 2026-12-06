@@ -22,7 +22,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 // Spec 145: the address to paste into a remote client (ChatGPT, Codex,
 // claude.ai). `url` is the core's mcp_url (public origin + path), empty while
@@ -34,6 +34,8 @@ const key = computed(() => props.testKey || props.clientId)
 
 const copied = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
+// A new address was never copied.
+watch(() => props.url, () => { copied.value = false })
 
 async function copy() {
   if (!props.url) return

@@ -357,7 +357,10 @@ async function submitAdd() {
 
 // SSE: system.ts re-dispatches remote oauth.authorization_* frames.
 const refresh = () => { void load() }
-const EVENTS = ['mcpproxy:remote-oauth-changed', 'mcpproxy:profiles.changed', 'mcpproxy:credentials.changed']
+// A config reload or save can change the public origin or switch remote mode
+// off, which changes every client's MCP URL: reload so Copy never hands out a
+// stale address.
+const EVENTS = ['mcpproxy:remote-oauth-changed', 'mcpproxy:profiles.changed', 'mcpproxy:credentials.changed', 'mcpproxy:config-reloaded', 'mcpproxy:config-saved']
 onMounted(() => {
   void load()
   void profilesStore.fetchProfiles()

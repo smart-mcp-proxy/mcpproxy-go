@@ -175,6 +175,13 @@ test('Clients -> Remote: status, add, blocked state, revoke and forget', async (
   await expect(copy).toHaveText('Copied')
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url)
   await shot(page, '05-remote-client-added')
+  // A config reload (new public origin, remote mode off) refetches the list,
+  // so Copy never hands out a stale address.
+  for (const name of ['mcpproxy:config-reloaded', 'mcpproxy:config-saved']) {
+    const refetch = page.waitForRequest(r => r.url().endsWith('/api/v1/oauth/remote/clients') && r.method() === 'GET')
+    await page.evaluate(n => window.dispatchEvent(new CustomEvent(n, { detail: {} })), name)
+    await refetch
+  }
   await page.locator('[data-test="remote-added-dismiss"]').click()
   await expect(page.locator('[data-test="remote-added"]')).toHaveCount(0)
 
