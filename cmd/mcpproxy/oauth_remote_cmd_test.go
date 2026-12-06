@@ -113,3 +113,32 @@ func TestOAuthRemoteClients_Native(t *testing.T) {
 	_, sent := rec.all()[n].jsonBody(t)["native"]
 	assert.False(t, sent)
 }
+
+// The address to paste into the client shows on add, show and list; without
+// remote mode the CLI says why instead of printing a half-built address.
+func TestOAuthRemoteClients_MCPURL(t *testing.T) {
+	newRESTRecorder(t, map[string]cannedResponse{
+		"POST /api/v1/oauth/remote/clients":      okResp(`{"client_id":"chatgpt","profile":"remote-ro","usable":true,"resource_path":"/mcp/oauth/chatgpt","mcp_url":"https://mcp.example.com/mcp/oauth/chatgpt"}`),
+		"GET /api/v1/oauth/remote/clients":       okResp(`{"clients":[{"client_id":"chatgpt","profile":"remote-ro","usable":true,"resource_path":"/mcp/oauth/chatgpt","mcp_url":"https://mcp.example.com/mcp/oauth/chatgpt"},{"client_id":"codex","profile":"remote-ro","usable":false,"blocked_by":"remote_disabled","resource_path":"/mcp/oauth/codex"}]}`),
+		"GET /api/v1/oauth/remote/clients/codex": okResp(`{"client_id":"codex","profile":"remote-ro","usable":false,"blocked_by":"remote_disabled","resource_path":"/mcp/oauth/codex"}`),
+	})
+	out, _, err := runCLI(t, GetOAuthCommand, "table", "remote", "clients", "add", "chatgpt", "--profile", "remote-ro")
+	require.NoError(t, err)
+	assert.Contains(t, out, "https://mcp.example.com/mcp/oauth/chatgpt")
+
+	out, _, err = runCLI(t, GetOAuthCommand, "table", "remote", "clients", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "URL")
+	assert.Contains(t, out, "https://mcp.example.com/mcp/oauth/chatgpt")
+	assert.Contains(t, out, "remote mode off")
+
+	out, _, err = runCLI(t, GetOAuthCommand, "table", "remote", "clients", "show", "codex")
+	require.NoError(t, err)
+	assert.Contains(t, out, "/mcp/oauth/codex")
+	assert.Contains(t, out, "remote mode off")
+	assert.NotContains(t, out, "https://")
+
+	out, _, err = runCLI(t, GetOAuthCommand, "json", "remote", "clients", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"mcp_url"`)
+}

@@ -6780,6 +6780,12 @@ components:
           type: string
         logins:
           type: integer
+        mcp_url:
+          description: |-
+            MCPURL is the address to paste into the client: the public origin +
+            ResourcePath. Empty while remote mode is off or has no usable public
+            origin, so no surface shows a half-built address.
+          type: string
         native:
           description: |-
             Native: a desktop client whose sign-in may return to a loopback

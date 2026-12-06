@@ -359,6 +359,10 @@ type RemoteClientView struct {
 	Logins       int       `json:"logins"`
 	LastUsedAt   time.Time `json:"last_used_at,omitempty"`
 	ResourcePath string    `json:"resource_path"`
+	// MCPURL is the address to paste into the client: the public origin +
+	// ResourcePath. Empty while remote mode is off or has no usable public
+	// origin, so no surface shows a half-built address.
+	MCPURL string `json:"mcp_url,omitempty"`
 	// Native: a desktop client whose sign-in may return to a loopback
 	// address on its own machine (Spec 145 "Desktop clients").
 	Native bool `json:"native"`
@@ -384,6 +388,9 @@ func (e *RemoteClientNotFoundError) Error() string {
 func (s *RemoteOAuthService) view(cfg *config.Config, c storage.RemoteOAuthClient) RemoteClientView {
 	v := RemoteClientView{ClientID: c.ClientID, DisplayName: c.DisplayName, Profile: c.Profile,
 		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, ResourcePath: mcplogin.ResourcePath(c.ClientID), Native: c.Native}
+	if origin := remoteOrigin(cfg); origin != "" {
+		v.MCPURL = origin + v.ResourcePath
+	}
 	if err := checkRemoteProfile(cfg, c.ClientID, c.Profile); err != nil {
 		var ie *RemoteIneligibleError
 		if errors.As(err, &ie) {

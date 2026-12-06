@@ -112,7 +112,11 @@ Then add a remote client bound to it:
 - CLI: `mcpproxy oauth remote clients add chatgpt --profile chatgpt-ro --name ChatGPT`
 
 The client's connector URL is `<public_origin>/mcp/oauth/<client-id>`, for example
-`https://mcp.example.com/mcp/oauth/chatgpt`.
+`https://mcp.example.com/mcp/oauth/chatgpt`. You do not have to build it: the Web UI shows it
+with a **Copy** button in the **MCP URL** column and right after **Add remote client**, the CLI
+prints it in the `URL` row of `clients add` / `clients show` and the `URL` column of
+`clients list`, and the REST client payload carries it as `mcp_url`. While remote mode is off
+or has no public origin there is no URL yet; the surfaces say so and show only the path.
 
 A desktop app (Codex, Claude Code, Cursor) returns from the browser to a loopback address on
 its own computer. Add it with `--native` (Web UI: **Desktop app**), for example

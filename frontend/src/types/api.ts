@@ -1806,6 +1806,8 @@ export interface RemoteClient {
   logins: number
   last_used_at?: string
   resource_path: string
+  /** The address to paste into the client (public origin + resource_path); absent while remote mode is off or has no public origin. */
+  mcp_url?: string
   /** A desktop app: its sign-in returns to a loopback address on its own computer. */
   native: boolean
 }

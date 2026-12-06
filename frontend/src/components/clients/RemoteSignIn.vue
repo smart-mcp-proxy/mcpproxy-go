@@ -75,16 +75,24 @@
             <h3 class="card-title text-base">Remote clients</h3>
             <button type="button" class="btn btn-outline btn-sm" data-test="remote-add-client" @click="openAdd">Add remote client&hellip;</button>
           </div>
+          <div v-if="added" role="status" class="alert alert-success text-sm flex flex-col items-start gap-1" data-test="remote-added">
+            <div class="flex w-full items-center justify-between gap-2">
+              <span>Added <strong>{{ added.display_name || added.client_id }}</strong>. {{ added.mcp_url ? 'Paste this URL into the client:' : '' }}</span>
+              <button type="button" class="btn btn-ghost btn-xs" aria-label="Dismiss" data-test="remote-added-dismiss" @click="addedId = ''">&times;</button>
+            </div>
+            <RemoteClientAddress class="w-full" :client-id="added.client_id" test-key="added" :url="added.mcp_url" :path="added.resource_path" />
+          </div>
           <p v-if="!clients.length" class="text-sm opacity-70" data-test="remote-clients-empty">No remote client yet.</p>
           <div v-else class="overflow-x-auto">
             <table class="table table-sm" data-test="remote-clients-table">
-              <thead><tr><th>Client</th><th>Kind</th><th>Profile</th><th>State</th><th>Logins</th><th>Last used</th><th /></tr></thead>
+              <thead><tr><th>Client</th><th>MCP URL</th><th>Kind</th><th>Profile</th><th>State</th><th>Logins</th><th>Last used</th><th /></tr></thead>
               <tbody>
                 <tr v-for="c in clients" :key="c.client_id" :data-test="`remote-client-${c.client_id}`">
                   <td>
                     <div class="font-medium">{{ c.display_name || c.client_id }} <span class="badge badge-outline badge-xs" data-test="remote-marker-badge">remote</span></div>
                     <code class="text-xs opacity-70">{{ c.client_id }}</code>
                   </td>
+                  <td class="max-w-[26rem]"><RemoteClientAddress :client-id="c.client_id" :url="c.mcp_url" :path="c.resource_path" /></td>
                   <td>
                     <label class="label cursor-pointer justify-start gap-2 p-0">
                       <input type="checkbox" class="checkbox checkbox-xs" :checked="c.native" :disabled="!!nativeBusy" :aria-label="`${c.client_id} is a desktop app`" :data-test="`remote-native-${c.client_id}`" @change="setNative(c, $event.target as HTMLInputElement)" />
@@ -92,14 +100,14 @@
                     </label>
                   </td>
                   <td>
-                    <select class="select select-bordered select-xs" :value="c.profile" :aria-label="`Profile of ${c.client_id}`" :data-test="`remote-bind-${c.client_id}`" @change="rebind(c, ($event.target as HTMLSelectElement).value)">
+                    <select class="select select-bordered select-xs min-w-[7rem]" :value="c.profile" :aria-label="`Profile of ${c.client_id}`" :data-test="`remote-bind-${c.client_id}`" @change="rebind(c, ($event.target as HTMLSelectElement).value)">
                       <option v-if="!allowProfiles.includes(c.profile)" :value="c.profile">{{ c.profile || 'none' }} (not remote)</option>
                       <option v-for="p in allowProfiles" :key="p" :value="p">{{ p }}</option>
                     </select>
                   </td>
                   <td>
-                    <span v-if="c.usable" class="badge badge-success badge-sm" data-test="remote-state">can sign in</span>
-                    <span v-else class="badge badge-warning badge-sm" data-test="remote-state">blocked</span>
+                    <span v-if="c.usable" class="badge badge-success badge-sm whitespace-nowrap" data-test="remote-state">can sign in</span>
+                    <span v-else class="badge badge-warning badge-sm whitespace-nowrap" data-test="remote-state">blocked</span>
                     <div v-if="!c.usable" class="text-xs mt-1" :data-test="`remote-blocked-${c.client_id}`">{{ blockedReasonLabel(c.blocked_by) }}</div>
                   </td>
                   <td>{{ c.logins }}</td>
@@ -159,6 +167,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import BaseDialog from '@/components/BaseDialog.vue'
+import RemoteClientAddress from '@/components/clients/RemoteClientAddress.vue'
 import api from '@/services/api'
 import { describeError } from '@/utils/profiles'
 import { useProfilesStore } from '@/stores/profiles'
@@ -189,6 +198,10 @@ const allowProfiles = computed(() => profilesStore.profiles
 const addOpen = ref(false)
 const addBusy = ref(false)
 const addError = ref('')
+// The client just added, shown with its URL until dismissed. Read from the
+// loaded list, so a forgotten client or a changed remote mode updates it.
+const addedId = ref('')
+const added = computed(() => (addedId.value ? clients.value.find(c => c.client_id === addedId.value) ?? null : null))
 const form = reactive({ client_id: '', display_name: '', profile: '', native: false })
 const confirm = ref<{ kind: 'revoke' | 'forget'; client: RemoteClient } | null>(null)
 
@@ -332,7 +345,7 @@ async function submitAdd() {
     const body: RemoteClientCreate = { client_id: form.client_id, profile: form.profile }
     if (form.display_name.trim()) body.display_name = form.display_name.trim()
     if (form.native) body.native = true
-    await api.createRemoteClient(body)
+    addedId.value = (await api.createRemoteClient(body)).client_id
     addOpen.value = false
     await load()
   } catch (err) {
