@@ -152,14 +152,15 @@ mcpx oauth remote clients list          # codex: KIND "desktop app (loopback ret
    --url https://<your-hostname>/mcp/oauth/codex`, then `codex mcp login mcpproxy`.)
 2. The browser opens **Waiting for approval** on your hostname; the page says "a desktop app"
    and names `127.0.0.1:<port>`. Record the port and the Codex version.
-3. `mcpx oauth requests list` shows the request as a desktop app; approve with
+3. `mcpx oauth requests show <request-id>` (or `-o json`) shows Kind "desktop app"; approve with
    `mcpx oauth requests approve --code <code>`.
 4. The browser returns to Codex ("authentication complete" or similar); Codex lists the tools
    of `remote-ro`. Call `everything` `echo`.
-5. `mcpx oauth remote clients set-native codex off`, then start a new sign-in from Codex: it
-   must fail without a redirect ("Sign-in request refused"). Switch it back on.
-6. If registration fails, the core log shows `invalid_redirect_uri`: record the exact
-   `redirect_uri` Codex sent (browser address bar of the authorize request) in the Record.
+5. `mcpx oauth remote clients set-native codex off`, then start a new sign-in from Codex. With
+   Codex as the only desktop client, Codex's fresh registration is refused
+   (`invalid_redirect_uri` in Codex's error); no browser page opens. Switch it back on.
+6. If registration fails while the flag is on, record the error Codex shows and the Codex
+   version in the Record (the redirect it registers is `http://127.0.0.1:<port>/callback`).
 
 ## 6. Revoke, off, reset
 

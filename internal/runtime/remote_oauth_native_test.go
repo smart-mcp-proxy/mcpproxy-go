@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,7 +81,7 @@ func TestRemoteOAuthNative_FullFlowAnyPort(t *testing.T) {
 	view, err := h.svc.GetRequest(res.Handle)
 	require.NoError(t, err)
 	assert.True(t, view.Native)
-	assert.Equal(t, "127.0.0.1:61234", view.RedirectHost)
+	assert.Equal(t, "127.0.0.1:61234/callback", view.RedirectHost)
 
 	_, err = h.svc.ApproveByCode(context.Background(), h.admin(), "", mcplogin.FormatUserCode(h.userCode(res.Handle)))
 	require.NoError(t, err)
@@ -146,14 +147,15 @@ func TestRemoteOAuthNative_NonDesktopClientCannotUseLoopback(t *testing.T) {
 		assert.NotEqual(t, AuthorizeRedirect, aerr.Kind, resource)
 	}
 
-	// A desktop client's error goes back to its loopback callback, rebuilt
-	// from the registration with the presented port.
+	// A desktop client's errors never redirect before approval: no browser
+	// is sent to a loopback path on an unapproved request.
 	_, aerr = h.svc.BeginAuthorization(RemoteAuthorizeInput{RegistrationID: reg, RedirectURI: "http://127.0.0.1:5000/callback",
 		Resource: remoteOriginT + "/mcp/oauth/codex", ResponseType: "code"})
 	require.NotNil(t, aerr)
-	require.Equal(t, AuthorizeRedirect, aerr.Kind)
-	assert.Equal(t, "http://127.0.0.1:5000/callback", aerr.RedirectURI)
-	cb, ok := h.svc.RemoteCallback(reg, remoteOriginT+"/mcp/oauth/codex", aerr.RedirectURI)
+	require.Equal(t, AuthorizeNoRedirect, aerr.Kind)
+	// RemoteCallback (the redirect-site re-check) still rebuilds the target
+	// from the registration with the presented port, for a desktop client only.
+	cb, ok := h.svc.RemoteCallback(reg, remoteOriginT+"/mcp/oauth/codex", "http://127.0.0.1:5000/callback")
 	require.True(t, ok)
 	assert.Equal(t, "http://127.0.0.1:5000/callback", cb)
 
@@ -291,4 +293,54 @@ func TestRemoteOAuthNative_ApproveRefusesLoopbackForNonDesktop(t *testing.T) {
 	assert.Equal(t, "remote_not_desktop_client", code)
 	assert.Equal(t, 409, status)
 	assert.Equal(t, 0, h.svc.existingRequests().WrongCodeCount())
+}
+
+// Denied, cancelled or expired loopback requests never redirect: only an
+// approved code goes back to the local program.
+func TestRemoteOAuthNative_RefusalsDoNotRedirectToLoopback(t *testing.T) {
+	h := newRemoteHarness(t)
+	h.createNative("codex")
+	reg := h.registerNative(codexRegisteredT)
+	res, aerr := h.authorizeAt(reg, "codex", codexRegisteredT)
+	require.Nil(t, aerr)
+	require.NoError(t, h.svc.Deny(context.Background(), h.admin(), res.Handle))
+	w, err := h.svc.Wait(res.Handle, res.CookieSecret)
+	require.NoError(t, err)
+	assert.Equal(t, mcplogin.StatusDenied, w.Status)
+	assert.Empty(t, w.Redirect)
+
+	res, aerr = h.authorizeAt(reg, "codex", codexRegisteredT)
+	require.Nil(t, aerr)
+	h.advance(11 * time.Minute)
+	w, err = h.svc.Wait(res.Handle, res.CookieSecret)
+	require.NoError(t, err)
+	assert.Empty(t, w.Redirect, "expired: no redirect")
+
+	// A web connector's refusal still returns to its https callback.
+	_, err = h.svc.CreateClient(context.Background(), h.admin(), "chatgpt", "", "dot-readonly")
+	require.NoError(t, err)
+	hreg := h.register()
+	res, aerr = h.authorize(hreg, "chatgpt")
+	require.Nil(t, aerr)
+	require.NoError(t, h.svc.Deny(context.Background(), h.admin(), res.Handle))
+	w, err = h.svc.Wait(res.Handle, res.CookieSecret)
+	require.NoError(t, err)
+	assert.Contains(t, w.Redirect, "error=access_denied")
+	assert.False(t, w.Native)
+}
+
+// The "desktop app" note follows the request's callback, not the client
+// flag: a desktop-marked client using an https callback is not labelled.
+func TestRemoteOAuthNative_NoteFollowsTheCallback(t *testing.T) {
+	h := newRemoteHarness(t)
+	h.createNative("codex")
+	reg := h.register() // https callback
+	res, aerr := h.authorize(reg, "codex")
+	require.Nil(t, aerr)
+	v, err := h.svc.GetRequest(res.Handle)
+	require.NoError(t, err)
+	assert.False(t, v.Native)
+	w, err := h.svc.Wait(res.Handle, res.CookieSecret)
+	require.NoError(t, err)
+	assert.False(t, w.Native)
 }

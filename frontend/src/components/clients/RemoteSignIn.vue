@@ -53,7 +53,7 @@
               <div><dt class="inline opacity-70">Address (reported by the tunnel, unverified): </dt><dd class="inline">{{ req.requester_address }}</dd></div>
               <div><dt class="inline opacity-70">Earlier logins: </dt><dd class="inline">{{ req.existing_logins }}</dd></div>
             </dl>
-            <p v-if="req.native" class="text-sm opacity-80" data-test="remote-request-native-note">This is a desktop app: after approval the requesting browser hands the sign-in to a program listening on that computer's loopback address. Approve only if you started this sign-in from that app.</p>
+            <p v-if="req.native" class="text-sm opacity-80" data-test="remote-request-native-note">This sign-in returns to a loopback address: after approval the requesting browser hands it to a program listening on that computer. Approve only if you started this sign-in from that desktop app.</p>
             <p v-if="!req.eligible" role="alert" class="text-sm text-warning" data-test="remote-request-blocked">{{ blockedReasonLabel(req.blocked_by) }} It cannot be approved until this is fixed.</p>
             <form class="flex flex-wrap items-end gap-2" @submit.prevent="approve(req)">
               <label class="form-control">
@@ -87,7 +87,7 @@
                   </td>
                   <td>
                     <label class="label cursor-pointer justify-start gap-2 p-0">
-                      <input type="checkbox" class="checkbox checkbox-xs" :checked="c.native" :aria-label="`${c.client_id} is a desktop app`" :data-test="`remote-native-${c.client_id}`" @change="setNative(c, ($event.target as HTMLInputElement).checked)" />
+                      <input type="checkbox" class="checkbox checkbox-xs" :checked="c.native" :disabled="nativeBusy === c.client_id" :aria-label="`${c.client_id} is a desktop app`" :data-test="`remote-native-${c.client_id}`" @change="setNative(c, $event.target as HTMLInputElement)" />
                       <span class="text-xs" :data-test="`remote-kind-${c.client_id}`">{{ c.native ? 'desktop app' : 'web connector' }}</span>
                     </label>
                   </td>
@@ -282,14 +282,24 @@ async function rebind(c: RemoteClient, profile: string) {
   }
 }
 
-async function setNative(c: RemoteClient, native: boolean) {
+// One change at a time per client: the box is disabled while the PUT runs,
+// and on failure it is put back to the server's value (Vue would not repaint
+// a box whose bound value did not change).
+const nativeBusy = ref('')
+async function setNative(c: RemoteClient, box: HTMLInputElement) {
   clientError.value = ''
-  if (native === c.native) return
+  const native = box.checked
+  if (native === c.native || nativeBusy.value) { box.checked = c.native; return }
+  nativeBusy.value = c.client_id
   try {
-    await api.setRemoteClientNative(c.client_id, native)
+    const v = await api.setRemoteClientNative(c.client_id, native)
+    c.native = v.native
   } catch (err) {
+    box.checked = c.native
     clientError.value = describeError(err, 'Could not change the client kind')
   } finally {
+    box.checked = c.native
+    nativeBusy.value = ''
     void load()
   }
 }

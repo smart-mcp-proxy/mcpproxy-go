@@ -383,8 +383,13 @@ Examples:
 			if addProfile == "" {
 				return flagValidationError{fmt.Errorf("--profile is required")}
 			}
-			data, err := oauthCall("oauth remote clients add", http.MethodPost, "/api/v1/oauth/remote/clients",
-				map[string]any{"client_id": args[0], "display_name": addName, "profile": addProfile, "native": addNative})
+			body := map[string]any{"client_id": args[0], "display_name": addName, "profile": addProfile}
+			if addNative {
+				// Sent only when set, so a plain add still works against an
+				// older core that does not know the field.
+				body["native"] = true
+			}
+			data, err := oauthCall("oauth remote clients add", http.MethodPost, "/api/v1/oauth/remote/clients", body)
 			if err != nil {
 				return err
 			}

@@ -5984,6 +5984,8 @@ components:
     httpapi.RemoteNativeRequest:
       properties:
         native:
+          description: 'Native is required: an empty body must not switch the flag
+            off.'
           type: boolean
       type: object
     httpapi.RemoteOAuthResetResponse:
@@ -6808,8 +6810,8 @@ components:
           type: string
         native:
           description: |-
-            Native: the client is a desktop client and this sign-in returns to a
-            loopback address on the client's machine.
+            Native: this sign-in returns to a loopback address on the requesting
+            computer (a desktop client).
           type: boolean
         profile:
           type: string
@@ -10294,7 +10296,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/httpapi.RemoteNativeRequest'
-        description: Desktop app flag
+        description: Desktop app flag (required)
         required: true
       responses:
         "200":

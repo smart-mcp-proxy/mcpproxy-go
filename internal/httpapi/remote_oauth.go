@@ -39,7 +39,8 @@ type RemoteClientRequest struct {
 
 // RemoteNativeRequest is the body of PUT /api/v1/oauth/remote/clients/{client}/native.
 type RemoteNativeRequest struct {
-	Native bool `json:"native"`
+	// Native is required: an empty body must not switch the flag off.
+	Native *bool `json:"native"`
 }
 
 // RemoteBindingRequest is the body of PUT /api/v1/oauth/remote/clients/{client}/binding.
@@ -257,7 +258,7 @@ func (s *Server) handlePutRemoteClientBinding(w http.ResponseWriter, r *http.Req
 // @Security    ApiKeyAuth
 // @Security    ApiKeyQuery
 // @Param       client path string true "Client id"
-// @Param       body body RemoteNativeRequest true "Desktop app flag"
+// @Param       body body RemoteNativeRequest true "Desktop app flag (required)"
 // @Success     200 {object} contracts.APIResponse{data=runtime.RemoteClientView}
 // @Failure     403 {object} contracts.ErrorResponse "Administrator credentials required"
 // @Failure     404 {object} ClientBindingErrorResponse "Unknown client"
@@ -271,7 +272,11 @@ func (s *Server) handlePutRemoteClientNative(w http.ResponseWriter, r *http.Requ
 	if !s.decodeRemoteBody(w, r, &req) {
 		return
 	}
-	v, err := svc.SetClientNative(r.Context(), actorFromRequest(r), chi.URLParam(r, "client"), req.Native)
+	if req.Native == nil {
+		s.writeClientBindingError(w, r, http.StatusBadRequest, "invalid_body", "", "native (true or false) is required")
+		return
+	}
+	v, err := svc.SetClientNative(r.Context(), actorFromRequest(r), chi.URLParam(r, "client"), *req.Native)
 	if err != nil {
 		s.writeRemoteOAuthFailure(w, r, err)
 		return

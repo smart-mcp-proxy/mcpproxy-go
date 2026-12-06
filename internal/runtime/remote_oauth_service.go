@@ -778,6 +778,12 @@ func (s *RemoteOAuthService) BeginAuthorization(in RemoteAuthorizeInput) (*Remot
 		return nil, authzNoRedirect("redirect_uri is not registered")
 	}
 	fail := func(code, desc string) *AuthorizeError {
+		// A loopback callback is never reached before the operator
+		// approves: an error there would let anyone who can register send
+		// a browser to a path of a local service (FR-026d).
+		if mcplogin.IsNativeRedirectForm(redirect) {
+			return authzNoRedirect(desc)
+		}
 		return &AuthorizeError{Kind: AuthorizeRedirect, Code: code, Description: desc, RedirectURI: redirect, State: in.State}
 	}
 	clientID, generic, ok := mcplogin.ParseResource(origin, in.Resource)
@@ -843,8 +849,8 @@ type RemoteWaitView struct {
 	ExpiresAt    time.Time
 	// Redirect is set when the bound browser must go back to the client.
 	Redirect string
-	// Native: the client is a desktop client; the browser returns to a
-	// program on the client's own machine.
+	// Native: this sign-in returns to a loopback address, i.e. to a
+	// program on the computer the browser runs on.
 	Native bool
 }
 
@@ -869,8 +875,9 @@ func (s *RemoteOAuthService) Wait(handle, cookieSecret string) (*RemoteWaitView,
 		RedirectHost: hostOf(r.RedirectURI), UserCode: mcplogin.FormatUserCode(r.UserCode), ExpiresAt: r.ExpiresAt}
 	if c, err := s.getClient(r.ClientID); err == nil {
 		v.DisplayName = c.DisplayName
-		v.Native = c.Native
 	}
+	loopback := mcplogin.IsNativeRedirectForm(r.RedirectURI)
+	v.Native = loopback
 	if !d.Bound {
 		return v, nil
 	}
@@ -885,6 +892,10 @@ func (s *RemoteOAuthService) Wait(handle, cookieSecret string) (*RemoteWaitView,
 	switch {
 	case d.Code != "":
 		params["code"] = d.Code
+	case loopback:
+		// Only an approved code goes back to a loopback callback; a
+		// refusal stays on this page (FR-026d).
+		return v, nil
 	case d.Status == mcplogin.StatusDenied || d.Status == mcplogin.StatusCancelled || d.Status == mcplogin.StatusExpired:
 		params["error"] = "access_denied"
 	default:
@@ -900,11 +911,13 @@ func (s *RemoteOAuthService) Wait(handle, cookieSecret string) (*RemoteWaitView,
 
 func hostOf(uri string) string {
 	if n, ok := mcplogin.ParseNativeRedirect(uri); ok {
+		// For a loopback callback the path is shown too: it names the
+		// program the browser will be sent to.
 		h := n.Host
 		if n.Port != 0 {
 			h += ":" + strconv.Itoa(n.Port)
 		}
-		return h
+		return h + n.PathQuery
 	}
 	rest, ok := strings.CutPrefix(uri, "https://")
 	if !ok {
@@ -934,13 +947,13 @@ type RemoteRequestView struct {
 	ExpiresAt      time.Time `json:"expires_at"`
 	ExistingLogins int       `json:"existing_logins"`
 	Status         string    `json:"status"`
-	// Native: the client is a desktop client and this sign-in returns to a
-	// loopback address on the client's machine.
+	// Native: this sign-in returns to a loopback address on the requesting
+	// computer (a desktop client).
 	Native bool `json:"native"`
 }
 
 func (s *RemoteOAuthService) requestView(cfg *config.Config, r mcplogin.RemoteRequest) RemoteRequestView {
-	v := RemoteRequestView{RequestID: r.Handle, ClientID: r.ClientID, RedirectHost: hostOf(r.RedirectURI),
+	v := RemoteRequestView{RequestID: r.Handle, ClientID: r.ClientID, RedirectHost: hostOf(r.RedirectURI), Native: mcplogin.IsNativeRedirectForm(r.RedirectURI),
 		ReportedName: r.ReportedName, RequesterAddr: r.RequesterAddr, CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt,
 		Status: string(r.Status)}
 	if v.RequesterAddr == "" {
@@ -957,7 +970,6 @@ func (s *RemoteOAuthService) requestView(cfg *config.Config, r mcplogin.RemoteRe
 		v.Eligible = true
 		v.DisplayName = c.DisplayName
 		v.Profile = c.Profile
-		v.Native = c.Native
 		if p, ok := profileByName(cfg, c.Profile); ok {
 			v.ProfileMaxTier = p.MaxTier
 		}

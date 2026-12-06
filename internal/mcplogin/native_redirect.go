@@ -15,7 +15,9 @@ type NativeRedirect struct {
 	Host string
 	// Port is 1..65535, or 0 when the URI names none.
 	Port int
-	// PathQuery is the path and optional query, starting with "/".
+	// PathQuery is the path, starting with "/". A query is refused: the
+	// known desktop clients use none, and one would let a registration
+	// smuggle parameters next to code, state and iss.
 	PathQuery string
 }
 
@@ -129,11 +131,11 @@ func parsePort(s string) (int, bool) {
 	return n, true
 }
 
-// validPathQuery checks "/path[?query]": RFC 3986 pchar/query characters
-// only, well-formed percent-encoding, no fragment, no dot segment and no
+// validPathQuery checks "/path": RFC 3986 pchar characters only,
+// well-formed percent-encoding, no query, no fragment, no dot segment and no
 // empty first segment.
 func validPathQuery(pq string) bool {
-	if !strings.HasPrefix(pq, "/") || strings.HasPrefix(pq, "//") {
+	if !strings.HasPrefix(pq, "/") || strings.HasPrefix(pq, "//") || strings.ContainsAny(pq, "?#") {
 		return false
 	}
 	for i := 0; i < len(pq); i++ {
@@ -168,7 +170,7 @@ func isHex(c byte) bool {
 }
 
 // MatchNativeRedirect finds the registered native redirect that presented
-// stands for: same host spelling and the same path and query byte for byte,
+// stands for: same host spelling and the same path byte for byte,
 // any port (RFC 8252 §7.3). The returned target is rebuilt from the
 // registered entry with the presented port; no other byte of presented is
 // used. https entries are never matched here.

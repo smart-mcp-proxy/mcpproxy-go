@@ -107,8 +107,9 @@ func TestOAuthRemoteClients_Native(t *testing.T) {
 	require.Error(t, err)
 	assert.Len(t, rec.all(), n)
 
-	// Without --native the body says false.
+	// Without --native the field is not sent at all.
 	_, _, err = runCLI(t, GetOAuthCommand, "table", "remote", "clients", "add", "codex", "--profile", "remote-ro")
 	require.NoError(t, err)
-	assert.Equal(t, false, rec.all()[n].jsonBody(t)["native"])
+	_, sent := rec.all()[n].jsonBody(t)["native"]
+	assert.False(t, sent)
 }

@@ -194,6 +194,10 @@ func TestRemoteOAuthREST_NativeClients(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	w = h.call(http.MethodPut, "/api/v1/oauth/remote/clients/codex/native", `{"native":true,"extra":1}`, bindingAdminKey)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+	for _, body := range []string{"", "{}", `{"native":null}`} {
+		w = h.call(http.MethodPut, "/api/v1/oauth/remote/clients/codex/native", body, bindingAdminKey)
+		assert.Equal(t, http.StatusBadRequest, w.Code, "body %q must not switch the flag", body)
+	}
 	// The web connector default stays: no native field means false.
 	w = h.call(http.MethodPost, "/api/v1/oauth/remote/clients", `{"client_id":"chatgpt","profile":"remote-ro"}`, bindingAdminKey)
 	require.Equal(t, http.StatusOK, w.Code)

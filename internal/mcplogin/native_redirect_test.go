@@ -12,7 +12,7 @@ func TestParseNativeRedirect_Accepts(t *testing.T) {
 	for raw, want := range map[string]NativeRedirect{
 		"http://127.0.0.1:1455/callback":        {Host: "127.0.0.1", Port: 1455, PathQuery: "/callback"},
 		"http://127.0.0.1/callback":             {Host: "127.0.0.1", PathQuery: "/callback"},
-		"http://[::1]:65535/cb?x=1&y=a%20b":     {Host: "[::1]", Port: 65535, PathQuery: "/cb?x=1&y=a%20b"},
+		"http://[::1]:65535/cb/a%20b":           {Host: "[::1]", Port: 65535, PathQuery: "/cb/a%20b"},
 		"http://localhost:5555/oauth/callback":  {Host: "localhost", Port: 5555, PathQuery: "/oauth/callback"},
 		"http://127.0.0.1:1/":                   {Host: "127.0.0.1", Port: 1, PathQuery: "/"},
 		"http://127.0.0.1:8080/a-b_c.d~e/f:g@h": {Host: "127.0.0.1", Port: 8080, PathQuery: "/a-b_c.d~e/f:g@h"},
@@ -66,7 +66,9 @@ func TestParseNativeRedirect_Refuses(t *testing.T) {
 		"http://127.0.0.1/./callback",          // dot segment
 		"http://127.0.0.1//evil.com/callback",  // empty first segment
 		"http://127.0.0.1/%zz",                 // bad percent-encoding
-		"http://127.0.0.1/cb?%",                // bad percent-encoding
+		"http://127.0.0.1/cb?x=1",              // no query at all
+		"http://127.0.0.1/cb?code=x&state=y",   // no smuggled response parameters
+		"http://127.0.0.1/cb?",                 // empty query
 		"http://127.0.0.1/<script>",            // not a URI character
 		"http://127.0.0.1/" + strings.Repeat("a", 600),
 		"myapp://callback",                 // custom scheme
@@ -113,9 +115,9 @@ func TestNativeRedirect_MatchIgnoresOnlyThePort(t *testing.T) {
 func TestNativeRedirect_TargetComesFromTheRegistration(t *testing.T) {
 	// The returned target is rebuilt from the registered entry and the
 	// parsed port; nothing else of the presented string survives.
-	got, ok := MatchNativeRedirect([]string{"http://[::1]/cb?a=1"}, "http://[::1]:40000/cb?a=1")
+	got, ok := MatchNativeRedirect([]string{"http://[::1]/cb"}, "http://[::1]:40000/cb")
 	require.True(t, ok)
-	assert.Equal(t, "http://[::1]:40000/cb?a=1", got)
+	assert.Equal(t, "http://[::1]:40000/cb", got)
 }
 
 func TestValidateRemoteRegistration_Native(t *testing.T) {
