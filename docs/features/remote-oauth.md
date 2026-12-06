@@ -199,8 +199,9 @@ spec:
 Administer it from inside the pod or over a port-forward — both are local requests:
 
 ```bash
-kubectl exec deploy/mcpproxy -c mcpproxy -- mcpproxy oauth requests list
-kubectl exec deploy/mcpproxy -c mcpproxy -- mcpproxy oauth requests approve --code K7QM-2XFD
+# -c/-d point the CLI at the core's config and data directory (its socket lives there)
+kubectl exec deploy/mcpproxy -c mcpproxy -- mcpproxy -c /data/mcp_config.json -d /data oauth requests list
+kubectl exec deploy/mcpproxy -c mcpproxy -- mcpproxy -c /data/mcp_config.json -d /data oauth requests approve --code K7QM-2XFD
 kubectl port-forward deploy/mcpproxy 8080:8080   # then open http://localhost:8080/ui/?apikey=<api_key from the config>
 ```
 
@@ -216,8 +217,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://mcp.example.com/mcp            
 curl -s https://mcp.example.com/.well-known/oauth-authorization-server | grep -o '"issuer":"[^"]*"'   # must print your public_origin
 ```
 
-The third command must print `"issuer":"https://mcp.example.com"`; if it prints nothing, the
-request did not reach MCPProxy (check the tunnel's hostname). Any answer other than `404` on the
+The third command must print `"issuer":"https://mcp.example.com"`. If it prints nothing, either
+remote mode is not on (`mcpproxy doctor` says which) or the request did not reach MCPProxy
+(check the tunnel's hostname; `curl -i` shows whether Cloudflare or MCPProxy answered). Any answer other than `404` on the
 first two means the tunnel's traffic is classified
 **local**. Stop the tunnel and fix it (check the service is `http://localhost:8080`, no
 `httpHostHeader`, no header-removing rules) before going further.

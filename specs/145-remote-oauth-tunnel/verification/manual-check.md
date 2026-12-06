@@ -147,8 +147,15 @@ mcpx oauth remote clients revoke chatgpt        # ChatGPT's next call fails
 mcpx profile update remote-ro --allow-remote off  # Claude's next call fails
 ```
 
-Set `remote_oauth.enabled` to `false` (edit the scratch config). Repeat the setup check: every
-path, including `/.well-known/...`, must now be 404. `mcpx doctor` warns that tunnel traffic
+Set `remote_oauth.enabled` to `false` (edit the scratch config). Every path, including the
+metadata, must now answer 404 from MCPProxy (not a Cloudflare 502):
+
+```bash
+for p in api/v1/status mcp ui/ .well-known/oauth-authorization-server mcp/oauth/chatgpt; do
+  curl -s -o /dev/null -w "$p %{http_code}\n" https://<your-hostname>/$p; done   # every line 404
+```
+
+`mcpx doctor` warns that tunnel traffic
 is refused until reset. **Stop `cloudflared` first**, then run `mcpx oauth remote reset`
 (after a reset the core no longer refuses tunnel traffic, so no tunnel may be running).
 

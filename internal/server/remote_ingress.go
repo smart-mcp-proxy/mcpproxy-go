@@ -119,7 +119,7 @@ type remoteMode struct {
 	counters *remoteCounters
 
 	// onSince is when this process last saw remote mode switched on (unix
-	// nanoseconds, 0 while off); everClassified is set by the first request
+	// milliseconds, 0 while off); everClassified is set by the first request
 	// classified remote after that (doctor, FR-035 (2)).
 	onSince        atomic.Int64
 	everClassified atomic.Bool
@@ -257,7 +257,7 @@ func (m *remoteMode) observe(cfg *config.Config) {
 	on := cfg.RemoteOAuthEnabled()
 	switch {
 	case on && !m.observedOn:
-		m.onSince.Store(m.now().UnixNano())
+		m.onSince.Store(m.now().UnixMilli())
 		m.everClassified.Store(false)
 	case !on:
 		m.onSince.Store(0)
@@ -767,8 +767,8 @@ func (c *remoteCounters) refuse(reason string, sig remoteingress.Signal) {
 // ingressProbe is what the doctor reads of the ingress state (FR-035).
 func (m *remoteMode) ingressProbe() runtime.RemoteIngressProbe {
 	p := runtime.RemoteIngressProbe{MarkerPresent: m.current().present || m.used.Load(), EverClassified: m.everClassified.Load()}
-	if ns := m.onSince.Load(); ns != 0 {
-		p.OnSince = time.Unix(0, ns)
+	if ms := m.onSince.Load(); ms != 0 {
+		p.OnSince = time.UnixMilli(ms)
 	}
 	snap := m.counters.snapshot(24 * time.Hour)
 	p.Classified = make(map[string]int, len(snap.Classified))
