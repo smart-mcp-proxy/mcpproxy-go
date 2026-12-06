@@ -601,12 +601,14 @@ func (s *RemoteOAuthService) RemoteCallback(registrationID, uri string) (string,
 	if s == nil || s.store == nil {
 		return "", false
 	}
-	cfg := s.cfg()
-	if remoteOrigin(cfg) == "" {
-		return "", false
-	}
 	reg, err := s.store.GetRemoteOAuthRegistration(registrationID)
 	if err != nil || reg == nil {
+		return "", false
+	}
+	// The configuration is read after the registration, so a callback
+	// removed while the read was pending is already gone from it.
+	cfg := s.cfg()
+	if remoteOrigin(cfg) == "" {
 		return "", false
 	}
 	i := slices.Index(reg.RedirectURIs, uri)
