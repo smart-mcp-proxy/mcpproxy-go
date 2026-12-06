@@ -714,12 +714,13 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
-		// The upload may have outlasted a revoke, a pause or a rebind:
-		// authorize again before anything is dispatched (FR-025).
-		if !live() {
-			remoteJSONRPCError(w, http.StatusForbidden, -32001, "remote access refused: the sign-in changed while the request was sent")
-			return
-		}
+	}
+	// A revoke, pause or rebind since authentication (or during the upload)
+	// refuses the request before anything is dispatched, whatever the
+	// method (FR-025); the stream watcher covers what follows.
+	if !live() {
+		remoteJSONRPCError(w, http.StatusForbidden, -32001, "remote access refused: the sign-in changed while the request was sent")
+		return
 	}
 	svc.Touch(gid)
 	sw := &remoteSIDWriter{ResponseWriter: w, onHeader: func(h http.Header, status int) {
