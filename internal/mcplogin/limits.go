@@ -35,9 +35,12 @@ const (
 	// EndpointRemoteTokenFailure is charged per failed remote token request
 	// (wrong code, verifier or refresh token), on top of EndpointRemoteToken.
 	EndpointRemoteTokenFailure = "remote_token_failure"
-	// EndpointRemoteGrant is the per-grant budget of authenticated remote
-	// traffic: MCP requests and authentic refreshes (FR-027, FR-029).
+	// EndpointRemoteGrant is the per-grant budget of authentic remote
+	// refreshes (FR-027).
 	EndpointRemoteGrant = "remote_grant"
+	// EndpointRemoteMCP is the per-grant budget of remote MCP requests
+	// (FR-029).
+	EndpointRemoteMCP = "remote_mcp"
 	// EndpointRemoteRegisterAll and EndpointRemoteAuthorizeAll are the
 	// endpoint-wide budgets of remote registration and authorization, charged
 	// with one key whatever the reported address (FR-027).
@@ -66,6 +69,12 @@ func rateFor(endpoint string) (limiter.RateSpec, bool) {
 		return limiter.RateSpec{PerMinute: 10, Burst: 10}, true
 	case EndpointRemoteGrant:
 		return limiter.RateSpec{PerMinute: 120, Burst: 40}, true
+	case EndpointRemoteMCP:
+		// A client such as ChatGPT opens a full session per tool call (about
+		// 6 requests: discover, initialize twice, initialized, a stream, the
+		// call) and runs 10 calls at once: the burst takes two such waves
+		// (retries included), the rate about 100 tool calls a minute.
+		return limiter.RateSpec{PerMinute: 600, Burst: 150}, true
 	case EndpointRemoteRegisterAll:
 		return limiter.RateSpec{PerMinute: 20, Burst: 10}, true
 	case EndpointRemoteAuthorizeAll:

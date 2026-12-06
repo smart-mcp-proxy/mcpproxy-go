@@ -342,27 +342,84 @@ for m in prompts/list logging/setLevel resources/list subscriptions/listen; do
 	eq "remote MCP: $m is not served" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" "$body" "$SID")"
 	eq "$m: method not found for its id" "4 -32601 null" "$(mcpbody | jq -r '"\(.id) \(.error.code) \(.result)"')"
 done
-# ChatGPT opens a new session and a long-lived GET stream per conversation and
-# never closes the old ones (2026-12-06 tunnel log). Idle streams must not use
-# up the sign-in's request slots: replay 6 such sessions, then call a tool.
-LISTEN_PIDS=()
-for i in 1 2 3 4 5 6; do
-	mcp "$A" /mcp/oauth/chatgpt "$AT" "$INIT" >/dev/null
-	s=$(cat "$WORK/mcp.sid")
-	mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$s" >/dev/null
-	curl -s -o /dev/null --max-time 60 -H "Authorization: Bearer $AT" -H "Mcp-Session-Id: $s" \
+# wave_call N: one ChatGPT tool call as seen in the 2026-12-06 tunnel log: a full
+# new session (discover, initialize twice, initialized, a GET stream) then
+# tools/call. Every status goes to $WORK/wave.N; the stream is left open.
+wave_call() {
+	local n=$1 d sid st
+	d="$WORK/wave.$n"
+	local base=(-s --max-time 10 -X POST -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'
+		-H "Authorization: Bearer $AT" -A 'openai-mcp/1.0.0')
+	: >"$d"
+	curl "${base[@]}" -o /dev/null -w '%{http_code}\n' -H 'Mcp-Protocol-Version: 2026-07-28' -H 'Mcp-Method: server/discover' \
+		--data-binary '{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{}}' "$A/mcp/oauth/chatgpt" >>"$d"
+	curl "${base[@]}" -o /dev/null -w '%{http_code}\n' --data-binary "$INIT" "$A/mcp/oauth/chatgpt" >>"$d"
+	sid=$(curl "${base[@]}" -D - -o /dev/null --data-binary "$INIT" "$A/mcp/oauth/chatgpt" | tee "$d.hdr" |
+		tr -d '\r' | awk -F': ' 'tolower($1)=="mcp-session-id" {print $2}')
+	head -1 "$d.hdr" | awk '{print $2}' >>"$d"
+	curl "${base[@]}" -o /dev/null -w '%{http_code}\n' -H "Mcp-Session-Id: $sid" \
+		--data-binary '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$A/mcp/oauth/chatgpt" >>"$d"
+	curl -s -o /dev/null --max-time 60 -H "Authorization: Bearer $AT" -H "Mcp-Session-Id: $sid" \
 		-H 'Accept: text/event-stream' "$A/mcp/oauth/chatgpt" &
-	LISTEN_PIDS+=($!)
-	sleep 0.3
+	echo $! >"$d.pid"
+	st=$(curl "${base[@]}" -o "$d.out" -w '%{http_code}' -H "Mcp-Session-Id: $sid" \
+		--data-binary "{\"jsonrpc\":\"2.0\",\"id\":$n,\"method\":\"tools/call\",\"params\":{\"name\":\"retrieve_tools\",\"arguments\":{\"query\":\"echo\"}}}" \
+		"$A/mcp/oauth/chatgpt")
+	echo "call $st" >>"$d"
+}
+# stop_waves ends the streams wave_call left open (never a bare wait: the core
+# and the proxies are children of this shell too).
+stop_waves() {
+	local f p
+	for f in "$WORK"/wave.*.pid; do
+		[ -f "$f" ] || continue
+		p=$(cat "$f"); kill "$p" 2>/dev/null; rm -f "$f"
+	done
+}
+
+# 10 tool calls at once on one sign-in, each in its own full session: no 429.
+WAVE_PIDS=()
+for i in $(seq 1 10); do wave_call "$i" & WAVE_PIDS+=($!); done
+wait "${WAVE_PIDS[@]}"
+[ "${E2E_DEBUG:-}" ] && for i in 1 2; do echo "--- wave.$i"; cat "$WORK/wave.$i" "$WORK/wave.$i.out"; done
+eq "10 parallel ChatGPT sessions: every tools/call 200" "10" "$(cat "$WORK"/wave.[0-9] "$WORK"/wave.10 | grep -c '^call 200$')"
+eq "10 parallel ChatGPT sessions: no 429 anywhere" "0" "$(cat "$WORK"/wave.[0-9] "$WORK"/wave.10 | grep -c '429')"
+good=0
+for o in "$WORK"/wave.*.out; do
+	{ sed -n 's/^data: //p' "$o"; grep -v '^\(data\|event\|id\):' "$o"; } | jq -e 'select(type=="object") | select(.error == null and .result != null and (.result.isError // false) == false)' >/dev/null 2>&1 && good=$((good + 1))
 done
-eq "after 6 open streams: tools/call" "200" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"retrieve_tools","arguments":{"query":"echo"}}}' "$s")"
-eq "after 6 open streams: the call has a result" "true" "$(mcpbody | jq -r '.result != null and (.result.isError // false) == false')"
+eq "10 parallel ChatGPT sessions: every call has a result, no error" "10" "$good"
+stop_waves; rm -f "$WORK"/wave.*
+sleep 6 # the wave spent 60 of the sign-in's burst of 150; let it refill
+
+# ChatGPT never closes old sessions or streams: past 16 open streams a sign-in's
+# new stream ends its own oldest one, and tool calls keep working.
+for i in $(seq 1 18); do wave_call "$i"; done
 sleep 0.5
-open=0; for p in "${LISTEN_PIDS[@]}"; do kill -0 "$p" 2>/dev/null && open=$((open + 1)); done
-eq "the sign-in's oldest streams were ended (4 stay open)" "4" "$open"
-for p in "${LISTEN_PIDS[@]}"; do kill "$p" 2>/dev/null; done; wait "${LISTEN_PIDS[@]}" 2>/dev/null
-eq "remote MCP: a notification outside the list is refused" "403" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}' "$SID")"
-eq "remote MCP: a smuggled case-variant method is refused" "403" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":6,"method":"ping","Method":"prompts/list"}' "$SID")"
+open=0; for f in "$WORK"/wave.*.pid; do kill -0 "$(cat "$f")" 2>/dev/null && open=$((open + 1)); done
+eq "18 sessions with open streams: the oldest were ended (16 stay open)" "16" "$open"
+eq "18 sessions with open streams: every tools/call 200" "18" "$(cat "$WORK"/wave.[0-9] "$WORK"/wave.[0-9][0-9] | grep -c '^call 200$')"
+stop_waves; rm -f "$WORK"/wave.*
+
+# A flood is still refused, the MCP way: 429, Retry-After, JSON-RPC error.
+mcp "$A" /mcp/oauth/chatgpt "$AT" "$INIT" >/dev/null
+FS=$(cat "$WORK/mcp.sid")
+mkdir -p "$WORK/flood"
+seq 1 400 | xargs -P 32 -I{} curl -s -D "$WORK/flood/{}.hdr" -o "$WORK/flood/{}.out" --max-time 10 -X POST \
+	-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -H "Authorization: Bearer $AT" \
+	-H "Mcp-Session-Id: $FS" --data-binary '{"jsonrpc":"2.0","id":{},"method":"ping"}' "$A/mcp/oauth/chatgpt"
+n429=$(grep -l '^HTTP/1.1 429' "$WORK"/flood/*.hdr | wc -l | tr -d ' ')
+[ "$n429" -gt 0 ] && ok "a flood of 400 requests is refused ($n429 x 429)" || bad "a flood of 400 requests got no 429"
+f=$(grep -l '^HTTP/1.1 429' "$WORK"/flood/*.hdr | head -1)
+grep -qi '^retry-after: [0-9]' "$f" && ok "the 429 carries Retry-After" || bad "429 without Retry-After: $(tr -d '\r' <"$f" | tr '\n' ' ')"
+f=$(grep -l 'too many requests for this sign-in' "$WORK"/flood/*.out | head -1)
+[ -n "$f" ] && ok "the flood hits the sign-in's rate budget" || bad "no rate-budget refusal in the flood"
+eq "the rate refusal is a JSON-RPC error" "2.0 -32002 true" "$(jq -r '"\(.jsonrpc) \(.error.code) \(has("id") and .id == null)"' "$f")"
+eq "the rate refusal is HTTP 429" "429" "$(head -1 "${f%.out}.hdr" | awk '{print $2}')"
+grep -qi '^retry-after: [0-9]' "${f%.out}.hdr" && ok "the rate refusal carries Retry-After" || bad "rate 429 without Retry-After"
+sleep 16 # let the sign-in's budget refill for the steps below
+eq "remote MCP: a notification outside the list is refused" "403" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}' "$FS")"
+eq "remote MCP: a smuggled case-variant method is refused" "403" "$(mcp "$A" /mcp/oauth/chatgpt "$AT" '{"jsonrpc":"2.0","id":6,"method":"ping","Method":"prompts/list"}' "$FS")"
 eq "remote MCP: another client's address" "401" "$(mcp "$A" /mcp/oauth/claude-code "$AT" "$INIT")"
 eq "remote MCP: the API key as bearer" "401" "$(mcp "$A" /mcp/oauth/chatgpt "$API_KEY" "$INIT")"
 eq "remote MCP: no bearer" "401" "$(mcp "$A" /mcp/oauth/chatgpt "" "$INIT")"

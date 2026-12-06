@@ -389,8 +389,9 @@ refuses a code not yet exchanged; existing logins stay until you `revoke` them.
   `read_cache`, the read-only skills built-ins and the profile's direct tools. No
   `upstream_servers`, `quarantine_security`, `code_execution` or profile tools; no prompts,
   resources or other MCP methods.
-- **Limits.** Logins expire 90 days after their first token exchange whatever the refreshes. At most 4 open
-  requests per login and 32 in all; per-address limits on registration, authorization and
+- **Limits.** Logins expire 90 days after their first token exchange whatever the refreshes. At most 16
+  requests in progress per login and 64 in all, 600 MCP requests a minute per login (bursts
+  of 150); per-address limits on registration, authorization and
   token requests; a shared budget for failed token requests.
 - **Activity.** Remote calls are recorded with `origin: remote` and the caller
   `remote:<client-id>`.

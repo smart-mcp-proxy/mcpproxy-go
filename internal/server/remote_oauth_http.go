@@ -39,16 +39,18 @@ import (
 const (
 	// remoteMCPMaxBody bounds one remote MCP request body.
 	remoteMCPMaxBody = 4 << 20
-	// remoteStreamsPerGrant and remoteStreamsTotal cap open remote MCP
-	// responses (FR-029).
-	remoteStreamsPerGrant = 4
-	remoteStreamsTotal    = 32
+	// remoteStreamsPerGrant and remoteStreamsTotal cap remote MCP requests
+	// in progress (FR-029). A client such as ChatGPT runs 10 tool calls at
+	// once, each with its own handshake: 16 carries such a wave; the total
+	// is four sign-ins at full width.
+	remoteStreamsPerGrant = 16
+	remoteStreamsTotal    = 64
 	// remoteListensPerGrant and remoteListensTotal cap open listening
 	// streams (GET) apart from requests: clients such as ChatGPT open a new
 	// session and stream per conversation and never close the old ones, so
 	// past the per-grant cap a sign-in's new stream ends its own oldest one.
-	remoteListensPerGrant = 4
-	remoteListensTotal    = 32
+	remoteListensPerGrant = 16
+	remoteListensTotal    = 64
 	// remoteTokenUnauthInflight caps token requests without an authentic
 	// refresh token in flight at once (FR-027).
 	remoteTokenUnauthInflight = 4
@@ -61,7 +63,9 @@ const (
 	remoteCookiePrefix = "__Host-mcpproxy-wait-"
 	// remoteSessionsPerGrant and remoteSessionsTotal bound the MCP sessions
 	// remote logins keep; past them the oldest is ended.
-	remoteSessionsPerGrant = 8
+	// A wave of parallel calls opens one session each: 32 keeps a wave's
+	// sessions (and the previous wave's) from ending each other mid-call.
+	remoteSessionsPerGrant = 32
 	remoteSessionsTotal    = 256
 )
 
@@ -83,11 +87,13 @@ type remoteState struct {
 	streams       map[string]int
 	streamsTotal  int
 	// listens holds each grant's open listening streams, oldest first;
-	// listensClosing counts its evicted ones still running; listensTotal
-	// counts both.
-	listens        map[string][]*remoteListen
-	listensClosing map[string]int
-	listensTotal   int
+	// listensClosing counts its evicted ones still running. listensTotal
+	// counts the live streams of all grants, listensClosingTotal the
+	// evicted ones still running.
+	listens             map[string][]*remoteListen
+	listensClosing      map[string]int
+	listensTotal        int
+	listensClosingTotal int
 	// sessions binds every MCP session id a remote login created to its
 	// grant: the MCP server's session table is shared with the local
 	// transports, so a remote request may only name a session its own grant
@@ -252,7 +258,7 @@ func remoteClientAddr(r *http.Request, cfg *config.Config) string {
 func (s *Server) remoteAllow(w http.ResponseWriter, r *http.Request, endpoint, key string, asHTML bool) bool {
 	st := s.remoteRuntimeState()
 	lim := st.limiter
-	if endpoint == mcplogin.EndpointRemoteGrant {
+	if endpoint == mcplogin.EndpointRemoteGrant || endpoint == mcplogin.EndpointRemoteMCP {
 		lim = st.grantLimiter
 	}
 	ok, retry := lim.Allow(endpoint, key)
@@ -266,6 +272,20 @@ func (s *Server) remoteAllow(w http.ResponseWriter, r *http.Request, endpoint, k
 		oauthJSONError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many requests")
 	}
 	_ = r
+	return false
+}
+
+// remoteMCPAllow charges one remote MCP request to its grant's budget. A
+// refusal is answered the MCP way: a JSON-RPC error with Retry-After. It is
+// decided before the body is read, so the id is null (JSON-RPC 2.0 allows
+// that when the request id cannot be determined).
+func (s *Server) remoteMCPAllow(w http.ResponseWriter, grantID string) bool {
+	ok, retry := s.remoteRuntimeState().grantLimiter.Allow(mcplogin.EndpointRemoteMCP, "grant:"+grantID)
+	if ok {
+		return true
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	remoteJSONRPCError(w, http.StatusTooManyRequests, -32002, "too many requests for this sign-in")
 	return false
 }
 
@@ -784,14 +804,17 @@ type remoteListen struct {
 }
 
 // takeListen takes a listening-stream slot for grantID; end ends the stream
-// (it must also unblock a write in progress). Past remoteListensPerGrant the
-// grant's oldest stream is evicted and its end function returned for the
-// caller to run outside the lock. An evicted stream keeps its slot in the
-// total, and counts as closing for its grant, until its handler returns:
-// with remoteListensPerGrant closing a new stream is refused, so a client
-// whose connection stops draining holds at most twice the per-grant cap.
-// Only the grant's own streams are evicted; past remoteListensTotal a new
-// stream is refused.
+// (it must also unblock a write in progress). A grant at its own cap
+// (remoteListensPerGrant), or with a stream while all remoteListensTotal are
+// taken, evicts its own oldest stream; its end function is returned for the
+// caller to run outside the lock. Another grant's stream is never evicted:
+// a grant with no stream gets no slot while all are taken.
+//
+// An evicted stream moves from the live count to the closing count until its
+// handler returns. A grant with remoteListensPerGrant streams closing, or all
+// grants with remoteListensTotal closing, cannot evict more, so a client
+// whose connection stops draining holds at most twice the per-grant cap and
+// all remote streams at most twice the total.
 func (st *remoteState) takeListen(grantID string, end func()) (l *remoteListen, ok bool, evicted []func()) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -799,19 +822,22 @@ func (st *remoteState) takeListen(grantID string, end func()) (l *remoteListen, 
 		st.listens = map[string][]*remoteListen{}
 		st.listensClosing = map[string]int{}
 	}
-	if st.listensTotal >= remoteListensTotal {
-		return nil, false, nil
-	}
 	list := st.listens[grantID]
-	if len(list) >= remoteListensPerGrant {
-		if st.listensClosing[grantID] >= remoteListensPerGrant {
+	if len(list) >= remoteListensPerGrant || (st.listensTotal >= remoteListensTotal && len(list) > 0) {
+		if st.listensClosing[grantID] >= remoteListensPerGrant || st.listensClosingTotal >= remoteListensTotal {
 			return nil, false, nil
 		}
 		oldest := list[0]
 		oldest.closing = true
 		st.listensClosing[grantID]++
+		st.listensClosingTotal++
+		st.listensTotal--
 		evicted = append(evicted, oldest.end)
 		list = list[1:]
+		st.listens[grantID] = list
+	}
+	if st.listensTotal >= remoteListensTotal {
+		return nil, false, evicted
 	}
 	l = &remoteListen{end: end}
 	st.listens[grantID] = append(list, l)
@@ -823,13 +849,14 @@ func (st *remoteState) takeListen(grantID string, end func()) (l *remoteListen, 
 func (st *remoteState) releaseListen(grantID string, l *remoteListen) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.listensTotal--
 	if l.closing {
+		st.listensClosingTotal--
 		if st.listensClosing[grantID]--; st.listensClosing[grantID] <= 0 {
 			delete(st.listensClosing, grantID)
 		}
 		return
 	}
+	st.listensTotal--
 	list := st.listens[grantID]
 	for i, x := range list {
 		if x == l {
@@ -885,7 +912,7 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 		unauthorized()
 		return
 	}
-	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteGrant, "grant:"+grant.GrantID, false) {
+	if !s.remoteMCPAllow(w, grant.GrantID) {
 		return
 	}
 	gid, exp, accessHash, pin := grant.GrantID, grant.AccessExpiresAt, grant.AccessHash, ac.ProfilePin
