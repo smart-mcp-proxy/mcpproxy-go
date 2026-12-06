@@ -59,6 +59,21 @@ What a remote login gets:
   `read_cache`, the read-only skills tools (when `enable_skills` is on) and the profile's
   direct tools (in the routing modes that list them). Never
   `upstream_servers`, `quarantine_security`, `code_execution` or profile tools.
+- **A short list of MCP methods**: `initialize`, `ping`, `tools/list`, `tools/call`, the
+  `initialized`, `cancelled` and `progress` notifications, and `server/discover`. The remote
+  address speaks the same protocol versions as the local ones (up to 2025-11-25), so a
+  2026-07-28 client such as ChatGPT gets "method not found" for its `server/discover` probe
+  and falls back to `initialize`. Any other request (prompts, resources, logging, completion,
+  tasks, subscriptions) is answered "method not found" without reaching MCPProxy's MCP
+  server; a notification, batch or malformed message outside the list gets `403`.
+- **Bounded connections**: per login at most 16 requests in progress (64 across all
+  logins), 16 open listening streams (`GET`, 64 in all), 32 sessions, and 600 MCP requests a
+  minute with bursts of 150. ChatGPT opens a new session for every tool call (about 6
+  requests) and runs up to 10 calls at once; these numbers carry that with room for its
+  retries. A login's new stream ends its own oldest one instead of being refused (an ended
+  stream that has not closed yet still counts; a login has at most 32 streams open or
+  closing). Past the request, stream or rate limits the answer is `429` with `Retry-After`
+  and a JSON-RPC error; past the session limit the oldest session ends.
 - **Never administrator rights.** Approval happens only on a local surface, by code.
 
 The threat to keep in mind: if your tunnel removed every header **and** rewrote `Host` to

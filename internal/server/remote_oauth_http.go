@@ -39,10 +39,18 @@ import (
 const (
 	// remoteMCPMaxBody bounds one remote MCP request body.
 	remoteMCPMaxBody = 4 << 20
-	// remoteStreamsPerGrant and remoteStreamsTotal cap open remote MCP
-	// responses (FR-029).
-	remoteStreamsPerGrant = 4
-	remoteStreamsTotal    = 32
+	// remoteStreamsPerGrant and remoteStreamsTotal cap remote MCP requests
+	// in progress (FR-029). A client such as ChatGPT runs 10 tool calls at
+	// once, each with its own handshake: 16 carries such a wave; the total
+	// is four sign-ins at full width.
+	remoteStreamsPerGrant = 16
+	remoteStreamsTotal    = 64
+	// remoteListensPerGrant and remoteListensTotal cap open listening
+	// streams (GET) apart from requests: clients such as ChatGPT open a new
+	// session and stream per conversation and never close the old ones, so
+	// past the per-grant cap a sign-in's new stream ends its own oldest one.
+	remoteListensPerGrant = 16
+	remoteListensTotal    = 64
 	// remoteTokenUnauthInflight caps token requests without an authentic
 	// refresh token in flight at once (FR-027).
 	remoteTokenUnauthInflight = 4
@@ -55,7 +63,9 @@ const (
 	remoteCookiePrefix = "__Host-mcpproxy-wait-"
 	// remoteSessionsPerGrant and remoteSessionsTotal bound the MCP sessions
 	// remote logins keep; past them the oldest is ended.
-	remoteSessionsPerGrant = 8
+	// A wave of parallel calls opens one session each: 32 keeps a wave's
+	// sessions (and the previous wave's) from ending each other mid-call.
+	remoteSessionsPerGrant = 32
 	remoteSessionsTotal    = 256
 )
 
@@ -76,6 +86,14 @@ type remoteState struct {
 	failUpdated   time.Time
 	streams       map[string]int
 	streamsTotal  int
+	// listens holds each grant's open listening streams, oldest first;
+	// listensClosing counts its evicted ones still running. listensTotal
+	// counts the live streams of all grants, listensClosingTotal the
+	// evicted ones still running.
+	listens             map[string][]*remoteListen
+	listensClosing      map[string]int
+	listensTotal        int
+	listensClosingTotal int
 	// sessions binds every MCP session id a remote login created to its
 	// grant: the MCP server's session table is shared with the local
 	// transports, so a remote request may only name a session its own grant
@@ -240,7 +258,7 @@ func remoteClientAddr(r *http.Request, cfg *config.Config) string {
 func (s *Server) remoteAllow(w http.ResponseWriter, r *http.Request, endpoint, key string, asHTML bool) bool {
 	st := s.remoteRuntimeState()
 	lim := st.limiter
-	if endpoint == mcplogin.EndpointRemoteGrant {
+	if endpoint == mcplogin.EndpointRemoteGrant || endpoint == mcplogin.EndpointRemoteMCP {
 		lim = st.grantLimiter
 	}
 	ok, retry := lim.Allow(endpoint, key)
@@ -254,6 +272,20 @@ func (s *Server) remoteAllow(w http.ResponseWriter, r *http.Request, endpoint, k
 		oauthJSONError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many requests")
 	}
 	_ = r
+	return false
+}
+
+// remoteMCPAllow charges one remote MCP request to its grant's budget. A
+// refusal is answered the MCP way: a JSON-RPC error with Retry-After. It is
+// decided before the body is read, so the id is null (JSON-RPC 2.0 allows
+// that when the request id cannot be determined).
+func (s *Server) remoteMCPAllow(w http.ResponseWriter, grantID string) bool {
+	ok, retry := s.remoteRuntimeState().grantLimiter.Allow(mcplogin.EndpointRemoteMCP, "grant:"+grantID)
+	if ok {
+		return true
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	remoteJSONRPCError(w, http.StatusTooManyRequests, -32002, "too many requests for this sign-in")
 	return false
 }
 
@@ -626,43 +658,124 @@ func (s *Server) remoteToken(w http.ResponseWriter, r *http.Request, _ remoteing
 // remoteMCPMethods is the JSON-RPC allow-list of the remote MCP surface: the
 // handshake, ping and tools. Prompts, resources, completion, logging and
 // anything added later are refused before the transport sees the message.
+//
+// server/discover is the first request of a 2026-07-28 (modern) client, such
+// as ChatGPT's connector. The remote address, like every client-facing
+// surface, is pinned to the legacy protocol era (Spec 058 FR-028), so it is
+// never served: clientFacingEraGuard (modern version header) or mcp-go (any
+// other) answers it with JSON-RPC method-not-found, and the client falls back
+// to initialize. It is let through only so it gets that answer instead of an
+// HTTP refusal, which modern clients take as "cannot connect". It discloses
+// nothing initialize does not.
 var remoteMCPMethods = map[string]bool{
 	"initialize": true, "ping": true, "tools/list": true, "tools/call": true,
 	"notifications/initialized": true, "notifications/cancelled": true, "notifications/progress": true,
+	string(mcp.MethodServerDiscover): true,
+}
+
+// remoteMCPMessage is one JSON-RPC message of a remote MCP body, as the gate
+// reads it.
+type remoteMCPMessage struct {
+	allowed bool            // a response, or a request/notification with an allowed method
+	id      json.RawMessage // the id of a well-formed JSON-RPC 2.0 request (a string or a number), else nil
+}
+
+// remoteMCPParse reads every JSON-RPC message of body. ok is false for a body
+// that is not one message or a non-empty batch of them, and for a message
+// whose top-level members repeat or differ only in case (mcp-go refuses
+// those too; the gate refuses them itself so the method it checked is the
+// method that would be dispatched).
+func remoteMCPParse(body []byte) (msgs []remoteMCPMessage, ok bool) {
+	trimmed := bytes.TrimSpace(body)
+	var raws []json.RawMessage
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &raws); err != nil || len(raws) == 0 {
+			return nil, false
+		}
+	} else {
+		raws = []json.RawMessage{trimmed}
+	}
+	for _, m := range raws {
+		members, exact := exactTopLevelMembers(m)
+		if !exact {
+			return nil, false
+		}
+		raw, has := members["method"]
+		if !has {
+			_, hasResult := members["result"]
+			_, hasErr := members["error"]
+			if !hasResult && !hasErr {
+				return nil, false
+			}
+			msgs = append(msgs, remoteMCPMessage{allowed: true})
+			continue
+		}
+		var method string
+		if err := json.Unmarshal(raw, &method); err != nil {
+			return nil, false
+		}
+		msg := remoteMCPMessage{allowed: remoteMCPMethods[method]}
+		if id, hasID := members["id"]; hasID && validRequestID(id) && jsonString(members["jsonrpc"]) == mcp.JSONRPC_VERSION {
+			msg.id = id
+		}
+		msgs = append(msgs, msg)
+	}
+	return msgs, true
 }
 
 // remoteMCPBodyAllowed reports whether every JSON-RPC message of body uses an
 // allowed method (responses to server requests carry no method).
 func remoteMCPBodyAllowed(body []byte) bool {
-	trimmed := bytes.TrimSpace(body)
-	var msgs []json.RawMessage
-	if len(trimmed) > 0 && trimmed[0] == '[' {
-		if err := json.Unmarshal(trimmed, &msgs); err != nil || len(msgs) == 0 {
-			return false
-		}
-	} else {
-		msgs = []json.RawMessage{trimmed}
+	msgs, ok := remoteMCPParse(body)
+	if !ok {
+		return false
 	}
 	for _, m := range msgs {
-		var probe map[string]json.RawMessage
-		if err := json.Unmarshal(m, &probe); err != nil {
-			return false
-		}
-		raw, has := probe["method"]
-		if !has {
-			_, hasResult := probe["result"]
-			_, hasErr := probe["error"]
-			if !hasResult && !hasErr {
-				return false
-			}
-			continue
-		}
-		var method string
-		if err := json.Unmarshal(raw, &method); err != nil || !remoteMCPMethods[method] {
+		if !m.allowed {
 			return false
 		}
 	}
 	return true
+}
+
+// remoteMethodGate reads the body of a POST to the remote MCP address and
+// refuses it unless every message uses an allowed method. It reports whether
+// the request may go on; the body is restored for the transport.
+//
+// A refused single request with an id is answered the way a server without
+// the method answers it: JSON-RPC method-not-found carrying that id, HTTP
+// 200. The remote initialize advertises logging (and prompts, when enabled),
+// so a client may try logging/setLevel or prompts/list; a standard answer
+// lets it carry on with tools instead of failing the connection. Anything
+// else refused (a notification, a batch, an ambiguous or malformed message)
+// gets HTTP 403. Either way nothing is dispatched.
+func remoteMethodGate(w http.ResponseWriter, r *http.Request) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, remoteMCPMaxBody))
+	if err != nil {
+		remoteJSONRPCError(w, http.StatusRequestEntityTooLarge, -32600, "the request body could not be read")
+		return false
+	}
+	if !remoteMCPBodyAllowed(body) {
+		if msgs, ok := remoteMCPParse(body); ok && len(msgs) == 1 && bytes.TrimSpace(body)[0] == '{' && msgs[0].id != nil {
+			remoteMethodNotFound(w, msgs[0].id)
+			return false
+		}
+		remoteJSONRPCError(w, http.StatusForbidden, -32601, "method not available on the remote address")
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	return true
+}
+
+// remoteMethodNotFound answers a refused request with JSON-RPC
+// method-not-found for its id.
+func remoteMethodNotFound(w http.ResponseWriter, id json.RawMessage) {
+	oauthNoStore(w)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id,
+		"error": map[string]any{"code": mcp.METHOD_NOT_FOUND, "message": "method not available on the remote address"}})
 }
 
 func remoteJSONRPCError(w http.ResponseWriter, status, code int, msg string) {
@@ -682,6 +795,80 @@ func (st *remoteState) takeStream(grantID string) bool {
 	st.streams[grantID]++
 	st.streamsTotal++
 	return true
+}
+
+// remoteListen is one open listening stream (GET) of a remote sign-in.
+type remoteListen struct {
+	end     func()
+	closing bool // evicted; its handler has not returned yet
+}
+
+// takeListen takes a listening-stream slot for grantID; end ends the stream
+// (it must also unblock a write in progress). A grant at its own cap
+// (remoteListensPerGrant), or with a stream while all remoteListensTotal are
+// taken, evicts its own oldest stream; its end function is returned for the
+// caller to run outside the lock. Another grant's stream is never evicted:
+// a grant with no stream gets no slot while all are taken.
+//
+// An evicted stream moves from the live count to the closing count until its
+// handler returns. A grant with remoteListensPerGrant streams closing, or all
+// grants with remoteListensTotal closing, cannot evict more, so a client
+// whose connection stops draining holds at most twice the per-grant cap and
+// all remote streams at most twice the total.
+func (st *remoteState) takeListen(grantID string, end func()) (l *remoteListen, ok bool, evicted []func()) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.listens == nil {
+		st.listens = map[string][]*remoteListen{}
+		st.listensClosing = map[string]int{}
+	}
+	list := st.listens[grantID]
+	if len(list) >= remoteListensPerGrant || (st.listensTotal >= remoteListensTotal && len(list) > 0) {
+		if st.listensClosing[grantID] >= remoteListensPerGrant || st.listensClosingTotal >= remoteListensTotal {
+			return nil, false, nil
+		}
+		oldest := list[0]
+		oldest.closing = true
+		st.listensClosing[grantID]++
+		st.listensClosingTotal++
+		st.listensTotal--
+		evicted = append(evicted, oldest.end)
+		list = list[1:]
+		st.listens[grantID] = list
+	}
+	if st.listensTotal >= remoteListensTotal {
+		return nil, false, evicted
+	}
+	l = &remoteListen{end: end}
+	st.listens[grantID] = append(list, l)
+	st.listensTotal++
+	return l, true, evicted
+}
+
+// releaseListen frees l's slot when its handler returns.
+func (st *remoteState) releaseListen(grantID string, l *remoteListen) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if l.closing {
+		st.listensClosingTotal--
+		if st.listensClosing[grantID]--; st.listensClosing[grantID] <= 0 {
+			delete(st.listensClosing, grantID)
+		}
+		return
+	}
+	st.listensTotal--
+	list := st.listens[grantID]
+	for i, x := range list {
+		if x == l {
+			list = append(list[:i:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(st.listens, grantID)
+	} else {
+		st.listens[grantID] = list
+	}
 }
 
 func (st *remoteState) releaseStream(grantID string) {
@@ -725,7 +912,7 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 		unauthorized()
 		return
 	}
-	if !s.remoteAllow(w, r, mcplogin.EndpointRemoteGrant, "grant:"+grant.GrantID, false) {
+	if !s.remoteMCPAllow(w, grant.GrantID) {
 		return
 	}
 	gid, exp, accessHash, pin := grant.GrantID, grant.AccessExpiresAt, grant.AccessHash, ac.ProfilePin
@@ -740,24 +927,56 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 		remoteJSONRPCError(w, http.StatusNotFound, -32001, "session not found")
 		return
 	}
-	if !st.takeStream(gid) {
-		w.Header().Set("Retry-After", "1")
-		remoteJSONRPCError(w, http.StatusTooManyRequests, -32002, "too many open requests for this sign-in")
-		return
+	if r.Method == http.MethodGet {
+		// A listening stream: its own slots, and a sign-in's new stream ends
+		// its oldest past the cap, so abandoned sessions' idle streams never
+		// block it or its requests.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		r = r.WithContext(ctx)
+		rc := http.NewResponseController(w)
+		// Cancelling alone cannot interrupt a write blocked on a client that
+		// stopped reading; the deadlines do (as for a revoke). They are set
+		// only while this handler still runs: once it has returned, the
+		// connection may already carry another request.
+		var endMu sync.Mutex
+		finished := false
+		defer func() {
+			endMu.Lock()
+			finished = true
+			endMu.Unlock()
+		}()
+		end := func() {
+			cancel()
+			endMu.Lock()
+			defer endMu.Unlock()
+			if finished {
+				return
+			}
+			now := time.Now()
+			_ = rc.SetReadDeadline(now)
+			_ = rc.SetWriteDeadline(now)
+		}
+		l, ok, evicted := st.takeListen(gid, end)
+		for _, e := range evicted {
+			e()
+		}
+		if !ok {
+			w.Header().Set("Retry-After", "1")
+			remoteJSONRPCError(w, http.StatusTooManyRequests, -32002, "too many open streams")
+			return
+		}
+		defer st.releaseListen(gid, l)
+	} else {
+		if !st.takeStream(gid) {
+			w.Header().Set("Retry-After", "1")
+			remoteJSONRPCError(w, http.StatusTooManyRequests, -32002, "too many open requests for this sign-in")
+			return
+		}
+		defer st.releaseStream(gid)
 	}
-	defer st.releaseStream(gid)
-	if r.Method == http.MethodPost {
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, remoteMCPMaxBody))
-		if err != nil {
-			remoteJSONRPCError(w, http.StatusRequestEntityTooLarge, -32600, "the request body could not be read")
-			return
-		}
-		if !remoteMCPBodyAllowed(body) {
-			remoteJSONRPCError(w, http.StatusForbidden, -32601, "method not available on the remote address")
-			return
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		r.ContentLength = int64(len(body))
+	if r.Method == http.MethodPost && !remoteMethodGate(w, r) {
+		return
 	}
 	// A revoke, pause or rebind since authentication (or during the upload)
 	// refuses the request before anything is dispatched, whatever the

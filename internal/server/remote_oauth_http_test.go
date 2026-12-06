@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/mcplogin"
 )
 
 // TestRemoteRoute_SignInRoutes pins the Spec 145 PR-2 additions to the remote
@@ -110,6 +112,7 @@ func TestRemoteMCPBodyAllowed(t *testing.T) {
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"retrieve_tools"}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{}}`,
 		`{"jsonrpc":"2.0","id":5,"result":{}}`,
 		`{"jsonrpc":"2.0","id":5,"error":{"code":1,"message":"x"}}`,
 		`[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/cancelled"}]`,
@@ -125,6 +128,9 @@ func TestRemoteMCPBodyAllowed(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"skills/list"}`,
 		`{"jsonrpc":"2.0","id":1,"method":"tasks/get"}`,
 		`{"jsonrpc":"2.0","id":1,"method":"Tools/List"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"ping","Method":"prompts/list"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"ping","method":"prompts/list"}`,
 		`{"jsonrpc":"2.0","id":1,"method":1}`,
 		`[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"prompts/list"}]`,
 		`[{"jsonrpc":"2.0","id":1,"method":"ping"},1]`,
@@ -326,4 +332,151 @@ func TestRemoteWaitPageNamesDesktopClients(t *testing.T) {
 	assert.Contains(t, page, "127.0.0.1:61234")
 	assert.Contains(t, page, "loopback address")
 	assert.NotContains(t, render(false), "desktop app")
+}
+
+// ChatGPT (2026-12-06 tunnel log) opens a new session and a long-lived GET
+// stream per conversation and never closes the old ones. Listening streams
+// have their own slots, apart from requests, and a sign-in's new stream ends
+// its own oldest one, so idle streams can never starve tools/call.
+func TestRemoteListenSlots(t *testing.T) {
+	st := &remoteState{streams: map[string]int{}}
+	var ended []int
+	var held []*remoteListen
+	for i := 0; i < remoteListensPerGrant+3; i++ {
+		i := i
+		l, ok, evicted := st.takeListen("g", func() { ended = append(ended, i) })
+		require.True(t, ok, "a sign-in can always open a new stream")
+		for _, c := range evicted {
+			c()
+		}
+		held = append(held, l)
+	}
+	assert.Equal(t, []int{0, 1, 2}, ended, "the sign-in's oldest streams end, in order")
+	assert.Equal(t, remoteListensPerGrant, st.listensTotal)
+	assert.Equal(t, 3, st.listensClosingTotal, "an evicted stream counts as closing until its handler returns")
+	for i := 0; i < remoteStreamsPerGrant; i++ {
+		require.True(t, st.takeStream("g"), "requests are not crowded out by streams")
+	}
+	assert.False(t, st.takeStream("g"), "a flood of concurrent requests is still refused")
+	for _, l := range held[:3] {
+		st.releaseListen("g", l)
+	}
+	assert.Equal(t, remoteListensPerGrant, st.listensTotal)
+	for _, l := range held[3:] {
+		st.releaseListen("g", l)
+	}
+	assert.Zero(t, st.listensTotal)
+	assert.Empty(t, st.listens)
+	assert.Empty(t, st.listensClosing)
+
+	// Review round 2: evicted handlers that never return (a client that
+	// stopped reading) bound the sign-in at twice the per-grant cap.
+	st3 := &remoteState{streams: map[string]int{}}
+	opened := 0
+	for i := 0; i < 4*remoteListensPerGrant; i++ {
+		_, ok, _ := st3.takeListen("g", func() {})
+		if !ok {
+			break
+		}
+		opened++
+	}
+	assert.Equal(t, 2*remoteListensPerGrant, opened, "live + closing never exceed twice the cap")
+
+	// Another sign-in's streams are never ended to make room; past the total
+	// a new stream is refused.
+	st2 := &remoteState{streams: map[string]int{}}
+	n := 0
+	for i := 0; ; i++ {
+		_, ok, evicted := st2.takeListen(fmt.Sprintf("grant-%d", i), func() {})
+		require.Empty(t, evicted)
+		if !ok {
+			break
+		}
+		n++
+	}
+	assert.Equal(t, remoteListensTotal, n, "total cap")
+
+	// Review (limits PR) round 1: with every slot taken, a sign-in that holds
+	// streams replaces its own oldest one; a sign-in with none is refused.
+	st4 := &remoteState{streams: map[string]int{}}
+	full := remoteListensTotal / remoteListensPerGrant
+	for g := 0; g < full; g++ {
+		for i := 0; i < remoteListensPerGrant; i++ {
+			_, ok, _ := st4.takeListen(fmt.Sprintf("g%d", g), func() {})
+			require.True(t, ok)
+		}
+	}
+	require.Equal(t, remoteListensTotal, st4.listensTotal)
+	_, ok, evicted := st4.takeListen("g0", func() {})
+	assert.True(t, ok, "a sign-in at the full pool replaces its own oldest stream")
+	assert.Len(t, evicted, 1)
+	assert.Equal(t, remoteListensTotal, st4.listensTotal)
+	_, ok, evicted = st4.takeListen("newcomer", func() {})
+	assert.False(t, ok, "a sign-in with no stream gets no slot from another")
+	assert.Empty(t, evicted)
+	// Closing streams are bounded in total as well.
+	for i := 0; i < 4*remoteListensTotal; i++ {
+		if _, ok, _ := st4.takeListen(fmt.Sprintf("g%d", i%full), func() {}); !ok {
+			break
+		}
+	}
+	assert.LessOrEqual(t, st4.listensClosingTotal, remoteListensTotal)
+	assert.LessOrEqual(t, st4.listensTotal, remoteListensTotal)
+}
+
+// ChatGPT (2026-12-06 tunnel log) runs 10 tool calls at once, each in a full
+// new session: server/discover, initialize (often twice), initialized, a GET
+// stream, tools/call. One sign-in must carry that wave with no 429, and a
+// flood beyond it must still be refused.
+func TestRemoteLimitsCarryParallelSessions(t *testing.T) {
+	const parallel, perCall = 10, 6
+	st := &remoteState{streams: map[string]int{}, grantLimiter: mcplogin.NewLimiter(nil)}
+	for i := 0; i < parallel*perCall; i++ {
+		ok, _ := st.grantLimiter.Allow(mcplogin.EndpointRemoteMCP, "grant:g")
+		require.True(t, ok, "request %d of the wave", i)
+	}
+	// Every call of the wave, plus its handshake requests, in flight at once.
+	for i := 0; i < parallel+parallel/2; i++ {
+		require.True(t, st.takeStream("g"), "concurrent request %d", i)
+	}
+	for i := 0; i < parallel; i++ {
+		_, ok, evicted := st.takeListen("g", func() {})
+		require.True(t, ok, "stream %d", i)
+		require.Empty(t, evicted, "no stream of the wave is ended")
+	}
+	for i := 0; i < parallel; i++ {
+		assert.Empty(t, st.bindSession(fmt.Sprintf("s%d", i), "g", time.Unix(int64(i), 0)), "no session of the wave is ended")
+	}
+	// A flood is still refused.
+	for st.takeStream("g") {
+	}
+	assert.Equal(t, remoteStreamsPerGrant, st.streams["g"])
+	refused := false
+	for i := 0; i < 1000 && !refused; i++ {
+		ok, _ := st.grantLimiter.Allow(mcplogin.EndpointRemoteMCP, "grant:g")
+		refused = !ok
+	}
+	assert.True(t, refused, "a request flood is refused")
+}
+
+// A rate-limited MCP request is refused the MCP way: JSON-RPC error with
+// Retry-After, not the OAuth error body.
+func TestRemoteMCPRateRefusalIsJSONRPC(t *testing.T) {
+	s := &Server{}
+	st := s.remoteRuntimeState()
+	for {
+		if ok, _ := st.grantLimiter.Allow(mcplogin.EndpointRemoteMCP, "grant:g"); !ok {
+			break
+		}
+	}
+	rec := httptest.NewRecorder()
+	assert.False(t, s.remoteMCPAllow(rec, "g"))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.NotEmpty(t, rec.Header().Get("Retry-After"))
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	assert.Equal(t, "2.0", out["jsonrpc"])
+	errObj, _ := out["error"].(map[string]any)
+	require.NotNil(t, errObj, "%v", out)
+	assert.EqualValues(t, -32002, errObj["code"])
 }
