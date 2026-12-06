@@ -403,6 +403,15 @@ func TestRemoteOAuth_OriginChangedWhileOffRevokes(t *testing.T) {
 	_, _, err = h.svc.AuthenticateRemote(tok3.AccessToken, "chatgpt", h.now())
 	require.Error(t, err, "an origin change while off is permanent too")
 
+	// Removing the block (or clearing the origin) is only "off": the same
+	// origin restored keeps the logins.
+	tok4, _ := h.signIn("chatgpt")
+	saved := *h.config().RemoteOAuth
+	h.setConfig(func(c *config.Config) { c.RemoteOAuth = nil })
+	h.setConfig(func(c *config.Config) { r := saved; c.RemoteOAuth = &r })
+	_, _, err = h.svc.AuthenticateRemote(tok4.AccessToken, "chatgpt", h.now())
+	require.NoError(t, err, "same origin restored")
+
 	// Off and on again with the same origin keeps the logins (FR-025).
 	tok2, _ := h.signIn("chatgpt")
 	h.setConfig(func(c *config.Config) { c.RemoteOAuth.Enabled = false })
@@ -426,21 +435,19 @@ func TestRemoteOAuth_OpenRequestsEnd(t *testing.T) {
 	require.NoError(t, err)
 
 	e := h.svc.Epoch()
-	sc := h.svc.ScopeGen("chatgpt", "dot-readonly")
-	other := h.svc.ScopeGen("claude", "dot-two")
+	seq := h.svc.ScopeSeq()
 	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = nil })
 	h.setConfig(func(c *config.Config) { c.Profiles[0].AllowRemote = &on })
-	require.NotEqual(t, sc, h.svc.ScopeGen("chatgpt", "dot-readonly"), "a pause ends the profile's open requests")
-	require.Equal(t, other, h.svc.ScopeGen("claude", "dot-two"), "and nobody else's")
+	require.False(t, h.svc.ScopeUnchangedSince("chatgpt", "dot-readonly", seq), "a pause ends the profile's open requests")
+	require.True(t, h.svc.ScopeUnchangedSince("claude", "dot-two", seq), "and nobody else's")
 	require.Equal(t, e, h.svc.Epoch(), "a pause is not a global cut")
 	require.True(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessHash, "dot-readonly"))
 
-	sc = h.svc.ScopeGen("chatgpt", "dot-readonly")
-	other = h.svc.ScopeGen("claude", "dot-two")
+	seq = h.svc.ScopeSeq()
 	_, err = h.svc.RebindClient(context.Background(), h.admin(), "chatgpt", "dot-two")
 	require.NoError(t, err)
-	require.NotEqual(t, sc, h.svc.ScopeGen("chatgpt", "dot-readonly"), "a rebind ends the client's open requests")
-	require.Equal(t, other, h.svc.ScopeGen("claude", "dot-two"), "and not another client's")
+	require.False(t, h.svc.ScopeUnchangedSince("chatgpt", "dot-readonly", seq), "a rebind ends the client's open requests")
+	require.True(t, h.svc.ScopeUnchangedSince("claude", "dot-two", seq), "and not another client's")
 	require.Equal(t, e, h.svc.Epoch())
 	require.False(t, h.svc.RemoteGrantLive(g.GrantID, g.AccessHash, "dot-readonly"), "pinned to the old profile")
 

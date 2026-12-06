@@ -670,6 +670,7 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 	}
 	run := s.oauthRunGen()
 	epoch := svc.Epoch()
+	scope := svc.ScopeSeq()
 	ac, grant, err := svc.AuthenticateRemote(token, clientID, time.Now())
 	if err != nil {
 		var fb *runtime.ErrRemoteForbidden
@@ -684,15 +685,8 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 		return
 	}
 	gid, exp, accessHash, pin := grant.GrantID, grant.AccessExpiresAt, grant.AccessHash, ac.ProfilePin
-	scope := svc.ScopeGen(clientID, pin)
 	live := func() bool {
-		return svc.Epoch() == epoch && svc.ScopeGen(clientID, pin) == scope && svc.RemoteGrantLive(gid, accessHash, pin)
-	}
-	// A pause or rebind between authentication and the scope read above
-	// would otherwise go unnoticed.
-	if !live() {
-		remoteJSONRPCError(w, http.StatusForbidden, -32001, "remote access refused: the sign-in changed while the request was sent")
-		return
+		return svc.Epoch() == epoch && svc.ScopeUnchangedSince(clientID, pin, scope) && svc.RemoteGrantLive(gid, accessHash, pin)
 	}
 	st := s.remoteRuntimeState()
 	sid := r.Header.Get(mcpserver.HeaderKeySessionID)

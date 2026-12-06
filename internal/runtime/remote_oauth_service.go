@@ -60,11 +60,14 @@ type RemoteOAuthService struct {
 	// before end even if the change is reverted within one check interval.
 	epoch atomic.Uint64
 
-	// scopeGen advances per profile (switched off, renamed, deleted) and per
-	// client (rebound): open requests of that profile or client end, and
-	// nobody else's (keys "p:<profile>", "c:<client>").
+	// scopeSeq counts per-scope cut-offs; scopeCut records, per profile
+	// ("p:<name>": switched off, renamed, deleted) and per client
+	// ("c:<id>": rebound), the sequence number of its last cut-off. A request
+	// that read the sequence before it authenticated ends if its profile or
+	// client was cut since, and nobody else's does.
 	scopeMu  sync.Mutex
-	scopeGen map[string]uint64
+	scopeSeq uint64
+	scopeCut map[string]uint64
 
 	touchMu   sync.Mutex
 	lastTouch map[string]time.Time
@@ -161,26 +164,38 @@ func (s *RemoteOAuthService) Origin() string { return remoteOrigin(s.cfg()) }
 // Epoch is the remote cut-off counter (see the field).
 func (s *RemoteOAuthService) Epoch() uint64 { return s.epoch.Load() }
 
-// ScopeGen is the cut-off counter of one client and its profile: it changes
-// whenever the profile stops allowing remote connections or the client is
-// rebound, even if that is reverted before an open request's next check.
-func (s *RemoteOAuthService) ScopeGen(clientID, profile string) uint64 {
+// ScopeSeq is the current per-scope cut-off sequence; read it before
+// authenticating a request.
+func (s *RemoteOAuthService) ScopeSeq() uint64 {
 	if s == nil {
 		return 0
 	}
 	s.scopeMu.Lock()
 	defer s.scopeMu.Unlock()
-	return s.scopeGen["p:"+profile] + s.scopeGen["c:"+clientID]
+	return s.scopeSeq
+}
+
+// ScopeUnchangedSince reports whether neither the profile nor the client was
+// cut off (profile switched off, renamed or deleted; client rebound) after
+// seq was read, even if that was reverted since.
+func (s *RemoteOAuthService) ScopeUnchangedSince(clientID, profile string, seq uint64) bool {
+	if s == nil {
+		return true
+	}
+	s.scopeMu.Lock()
+	defer s.scopeMu.Unlock()
+	return s.scopeCut["p:"+profile] <= seq && s.scopeCut["c:"+clientID] <= seq
 }
 
 func (s *RemoteOAuthService) bumpScope(keys ...string) {
 	s.scopeMu.Lock()
 	defer s.scopeMu.Unlock()
-	if s.scopeGen == nil {
-		s.scopeGen = map[string]uint64{}
+	if s.scopeCut == nil {
+		s.scopeCut = map[string]uint64{}
 	}
+	s.scopeSeq++
 	for _, k := range keys {
-		s.scopeGen[k]++
+		s.scopeCut[k] = s.scopeSeq
 	}
 }
 
@@ -1231,11 +1246,12 @@ func (s *RemoteOAuthService) beginConfigChange(prev, next *config.Config) (relea
 	// origin changed while remote mode was off cannot be restored later
 	// (FR-025: restoring the old origin revives nothing).
 	originChanged := newOrigin != "" && oldOrigin != newOrigin
-	// The configured origin is compared too, whatever the mode: changing it
-	// while remote mode is off revokes the old origin's grants at once, so
-	// changing it back later revives nothing.
+	// The configured origin is compared too, whatever the mode: setting a
+	// different one while remote mode is off revokes the other origins'
+	// grants at once, so changing it back later revives nothing. Clearing it
+	// (or removing the block) is only "off" and keeps them (FR-025).
 	rawOld, rawNew := configuredRemoteOrigin(prev), configuredRemoteOrigin(next)
-	revokeOthers := originChanged || (rawOld != "" && rawOld != rawNew)
+	revokeOthers := originChanged || (rawNew != "" && rawNew != rawOld)
 	turnedOff := (oldOn && !newOn) || (oldOrigin != "" && newOrigin == "")
 	// A profile that stopped allowing remote connections (switched off,
 	// renamed, deleted) ends every open remote request, even if it is
