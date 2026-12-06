@@ -25,6 +25,16 @@ const (
 	EndpointAuthorize = "authorize"
 	// EndpointToken is POST /oauth/token.
 	EndpointToken = "token"
+
+	// The remote endpoints (Spec 145 FR-009) have their own, smaller budgets
+	// and never share a bucket with the loopback ones.
+	EndpointRemoteRegister  = "remote_register"
+	EndpointRemoteAuthorize = "remote_authorize"
+	EndpointRemoteToken     = "remote_token"
+	EndpointRemoteWait      = "remote_wait"
+	// EndpointRemoteTokenFailure is charged per failed remote token request
+	// (wrong code, verifier or refresh token), on top of EndpointRemoteToken.
+	EndpointRemoteTokenFailure = "remote_token_failure"
 )
 
 // rateFor returns the default budget of an endpoint.
@@ -36,6 +46,16 @@ func rateFor(endpoint string) (limiter.RateSpec, bool) {
 		return limiter.RateSpec{PerMinute: 30, Burst: 10}, true
 	case EndpointToken:
 		return limiter.RateSpec{PerMinute: 60, Burst: 20}, true
+	case EndpointRemoteRegister:
+		return limiter.RateSpec{PerMinute: 5, Burst: 3}, true
+	case EndpointRemoteAuthorize:
+		return limiter.RateSpec{PerMinute: 10, Burst: 5}, true
+	case EndpointRemoteToken:
+		return limiter.RateSpec{PerMinute: 30, Burst: 10}, true
+	case EndpointRemoteWait:
+		return limiter.RateSpec{PerMinute: 60, Burst: 20}, true
+	case EndpointRemoteTokenFailure:
+		return limiter.RateSpec{PerMinute: 10, Burst: 10}, true
 	}
 	return limiter.RateSpec{}, false
 }

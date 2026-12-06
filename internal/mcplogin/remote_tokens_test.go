@@ -122,3 +122,29 @@ func TestNormalizeUserCode(t *testing.T) {
 		t.Fatal("format")
 	}
 }
+
+func TestValidateRemoteRegistration(t *testing.T) {
+	allowed := []string{"https://chatgpt.com/connector_platform_oauth_redirect", "https://claude.ai/api/mcp/auth_callback"}
+	ok := RegistrationRequest{RedirectURIs: []string{allowed[0]}, ClientName: "ChatGPT"}
+	if _, err := ValidateRemoteRegistration(ok, allowed); err != nil {
+		t.Fatalf("allow-listed: %v", err)
+	}
+	for name, uris := range map[string][]string{
+		"none":       nil,
+		"loopback":   {"http://127.0.0.1:5000/cb"},
+		"prefix":     {allowed[0] + "/x"},
+		"case":       {"https://ChatGPT.com/connector_platform_oauth_redirect"},
+		"query":      {allowed[0] + "?a=b"},
+		"one bad":    {allowed[0], "https://evil.example/cb"},
+		"too many":   {allowed[0], allowed[0], allowed[0], allowed[0], allowed[0]},
+		"trailing /": {"https://claude.ai/api/mcp/auth_callback/"},
+	} {
+		if _, err := ValidateRemoteRegistration(RegistrationRequest{RedirectURIs: uris}, allowed); err == nil || err.Code != ErrCodeInvalidRedirectURI {
+			t.Errorf("%s: accepted %v", name, uris)
+		}
+	}
+	// A non-https allow-list entry (validation refuses one) never matches.
+	if _, err := ValidateRemoteRegistration(RegistrationRequest{RedirectURIs: []string{"http://x.example/cb"}}, []string{"http://x.example/cb"}); err == nil {
+		t.Fatal("http entry matched")
+	}
+}

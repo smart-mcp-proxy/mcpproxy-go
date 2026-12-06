@@ -659,6 +659,9 @@ func (s *ProfilesService) Rename(ctx context.Context, a Actor, name, newName str
 	if h := s.sessionHook(); h != nil {
 		h.ProfileRenamed(name, newName)
 	}
+	// Spec 145 FR-020a: remote client bindings follow the rename. Until this
+	// write lands they name a missing profile and are refused (fail closed).
+	s.rt.RemoteOAuthService().ProfileRenamed(name, newName)
 	v, err := s.Get(ctx, newName, ViewerScope{})
 	if err != nil {
 		return nil, err
