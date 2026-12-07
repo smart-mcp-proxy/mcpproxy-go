@@ -288,6 +288,9 @@ type Runtime struct {
 	// skills is the Spec 125 skills catalog state (skills_catalog.go).
 	skills skillsCatalogState
 
+	// instructions is the Spec 146 capture state (upstream instructions).
+	instructions instructionsState
+
 	// Tool discovery deduplication: tracks servers with in-progress reactive discovery
 	// Key: serverName, Value: struct{} (presence indicates discovery in progress)
 	discoveryInProgress sync.Map
@@ -467,6 +470,8 @@ type Runtime struct {
 	// oauthLoginService is Spec 132's browser-login service; it shares
 	// bindingWriteMu with the two services above.
 	oauthLoginService *OAuthLoginService
+	// remoteOAuthService is Spec 145's remote browser login (same locks).
+	remoteOAuthService *RemoteOAuthService
 	// profilesService is Spec 108-f's single profiles service; the evaluator
 	// and session hook are installed by the server.
 	profilesService *ProfilesService
@@ -801,6 +806,8 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	// handshake that announces skills is recorded before it is published,
 	// whatever the skills switch.
 	upstreamManager.SetSkillsAnnouncedHook(rt.markSkillsAnnounced)
+	// Spec 146 FR-001: every successful handshake's instructions are captured.
+	upstreamManager.SetInstructionsHook(rt.onUpstreamInstructions)
 
 	// Spec 115: one issuance and revocation path for client credentials and
 	// agent tokens (MCP, REST, CLI). Same mutex as the clients service.
@@ -842,6 +849,18 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Logger:           logger,
 		ConfigCommitLock: &rt.configCommitMu,
 	})
+	rt.remoteOAuthService = NewRemoteOAuthService(RemoteOAuthDeps{
+		Store: storageManager,
+		HMACKey: func() ([]byte, error) {
+			return auth.GetOrCreateHMACKey(rt.Config().DataDir)
+		},
+		Config:           rt.Config,
+		Activity:         storageManager.SaveActivity,
+		Publish:          rt.publishEvent,
+		Mu:               &rt.bindingWriteMu,
+		Logger:           logger,
+		ConfigCommitLock: &rt.configCommitMu,
+	})
 	rt.clientsService.SetLoginCanceler(func(clientID string) { rt.oauthLoginService.CancelForClient(clientID) })
 	rt.credentialsService.SetOAuthLogin(rt.oauthLoginService)
 	rt.repairOAuthBindings()
@@ -865,6 +884,9 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	rt.attention = newAttentionSubscriber(rt, 200*time.Millisecond)
 	rt.attention.start(appCtx)
 
+	// Spec 146 D5: served-copy re-checks on bundle and inventory changes.
+	rt.startInstructionsWatchers(appCtx)
+
 	// Spec 093 FR-012/FR-013: origin-independent shed seam. Installed here (not
 	// in the MCP dispatch layer) so code_execution and activity replay are
 	// covered by construction.
@@ -872,6 +894,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	rt.installUpstreamEventObserver()
 
 	// Last: a starting service reports through the coalescer and observers above.
+	supervisorInstance.SetInspectionExemptionObserver(func() { rt.services.Apply(rt.Config()) })
 	rt.services.Apply(cfg)
 
 	return rt, nil
@@ -1313,6 +1336,11 @@ func (r *Runtime) lifetimeContext() context.Context {
 
 // Close releases runtime resources.
 func (r *Runtime) Close() error {
+	// Spec 146: instructions workers (captures, served-copy checks) are
+	// stopped and joined first, while the activity consumer still runs, so a
+	// decision they commit keeps its activity row.
+	r.instructions.shutdown()
+
 	r.mu.Lock()
 	if r.appCancel != nil {
 		r.appCancel()
@@ -3032,6 +3060,10 @@ func (r *Runtime) EmitServersChanged(reason string, extra map[string]any) {
 	r.emitServersChanged(reason, extra)
 }
 
+// lastOAuthDiscovery is oauth.LastDiscovery; a test replaces it to check what
+// GetAllServers reports without running a sign-in.
+var lastOAuthDiscovery = oauth.LastDiscovery
+
 // GetAllServers implements RuntimeOperations interface for management service.
 // Returns all servers with their current status using the Supervisor's StateView.
 func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
@@ -3119,6 +3151,9 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		var oauthStatus string // OAuth status: "authenticated", "expired", "error", "none"
 		var tokenExpiresAt time.Time
 		var hasRefreshToken bool
+		// registration is the server's stored OAuth record (a sign-in, or a
+		// dynamic client registration without one), nil otherwise.
+		var registration *storage.OAuthTokenRecord
 		// oauthUndecryptable is the coded error for a stored OAuth row the
 		// configured key cannot decrypt (Spec 123 FR-031), nil otherwise.
 		var oauthUndecryptable error
@@ -3144,9 +3179,6 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					"token_endpoint":           serverStatus.Config.OAuth.TokenEndpoint,
 					"registration_endpoint":    serverStatus.Config.OAuth.RegistrationEndpoint,
 					"auth_server_metadata_url": serverStatus.Config.OAuth.AuthServerMetadataURL,
-					// auth_url, token_url will be populated from OAuth runtime state if available
-					"auth_url":  "",
-					"token_url": "",
 				}
 				if enabled := serverStatus.Config.OAuth.RefreshReplayEnabled; enabled != nil {
 					oauthConfig["refresh_replay_enabled"] = *enabled
@@ -3208,6 +3240,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					authenticated = true
 					tokenExpiresAt = token.ExpiresAt
 					hasRefreshToken = token.RefreshToken != ""
+					registration = token
 					r.logger.Info("OAuth token found for server",
 						zap.String("server", serverStatus.Name),
 						zap.String("server_key", serverKey),
@@ -3243,6 +3276,9 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					if err == nil && token != nil && oauthConfig == nil {
 						oauthConfig = map[string]interface{}{"autodiscovery": true}
 					}
+					if err == nil && token != nil {
+						registration = token
+					}
 					// No access token - check if OAuth config exists to determine status
 					if oauthConfig != nil {
 						oauthStatus = string(oauth.OAuthStatusNone)
@@ -3266,6 +3302,26 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 					// Has config but error - token might be invalid
 					oauthStatus = string(oauth.OAuthStatusError)
 				}
+			}
+		}
+
+		// Read-only OAuth state next to the configured block: the client a
+		// dynamic registration stored and what discovery last found. Never a
+		// token or a secret.
+		if oauthConfig != nil {
+			// A configured client_id (even a ${…} reference, stored resolved)
+			// means no dynamic registration happens, so only report one when
+			// none is configured.
+			staticClient := serverStatus.Config != nil && serverStatus.Config.OAuth != nil && serverStatus.Config.OAuth.ClientID != ""
+			if registration != nil && registration.ClientID != "" && !staticClient {
+				oauthConfig["registered_client_id"] = registration.ClientID
+				oauthConfig["registered_redirect_uri"] = registration.RedirectURI
+			}
+			if hasRefreshToken {
+				oauthConfig["has_refresh_token"] = true
+			}
+			if d := lastOAuthDiscovery(serverStatus.Config); d != nil {
+				oauthConfig["discovery"] = d
 			}
 		}
 

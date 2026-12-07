@@ -83,7 +83,7 @@ var curatedReferenceServers = []referenceServer{
 		description: "Private web search through a SearXNG instance that MCPProxy runs for it in Docker.",
 		installCmd:  "npx -y mcp-searxng",
 		sourceURL:   "https://github.com/ihor-sokoliuk/mcp-searxng",
-		env:         map[string]string{"SEARXNG_URL": "http://127.0.0.1:8888"},
+		env:         map[string]string{"SEARXNG_URL": "http://127.0.0.1:18888"},
 		services: []config.ServiceConfig{{
 			Name:    "searxng",
 			Command: "docker",
@@ -94,10 +94,10 @@ var curatedReferenceServers = []referenceServer{
 			// argument may start with "/" (Git Bash rewrites it into a Windows
 			// path) or hold a '"' (cmd.exe quoting would end there).
 			Args: []string{
-				"run", "--rm", "-p", "127.0.0.1:8888:8080", "--entrypoint", "sh",
+				"run", "--rm", "-p", "127.0.0.1:18888:8080", "--entrypoint", "sh",
 				"docker.io/searxng/searxng:latest", "-c", searxngStart,
 			},
-			ReadyURL: "http://127.0.0.1:8888/healthz",
+			ReadyURL: "http://127.0.0.1:18888/healthz",
 		}},
 	},
 	{

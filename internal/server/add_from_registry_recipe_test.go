@@ -9,24 +9,26 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/registries"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
 // A recipe's fixed env and services shape the derived server; the user's env
-// still wins.
+// can add keys but not override the recipe's own.
 func TestAddFromRegistry_BuildFromRecipe(t *testing.T) {
 	entry := &registries.ServerEntry{
 		ID: "r", Name: "r", InstallCmd: "npx r",
 		Env:      map[string]string{"URL": "http://127.0.0.1:1", "MODE": "a"},
 		Services: []config.ServiceConfig{{Name: "one", Command: "x"}, {Name: "two", Command: "y"}},
 	}
-	cfg, err := buildServerConfigFromEntry(entry, &AddFromRegistryRequest{Env: map[string]string{"MODE": "b"}}, true)
+	_, err := buildServerConfigFromEntry(entry, &AddFromRegistryRequest{Env: map[string]string{"MODE": "b"}}, true)
+	assert.Equal(t, "recipe_env_fixed", RegistryAddErrorCode(err))
+	cfg, err := buildServerConfigFromEntry(entry, &AddFromRegistryRequest{Env: map[string]string{"EXTRA": "b"}}, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"one", "two"}, cfg.DependsOn)
-	assert.Equal(t, map[string]string{"URL": "http://127.0.0.1:1", "MODE": "b"}, cfg.Env)
-	assert.Equal(t, "http://127.0.0.1:1", entry.Env["URL"], "the entry is not changed")
-	assert.Equal(t, "a", entry.Env["MODE"])
+	assert.Equal(t, map[string]string{"URL": "http://127.0.0.1:1", "MODE": "a", "EXTRA": "b"}, cfg.Env)
+	assert.Equal(t, "a", entry.Env["MODE"], "the entry is not changed")
 }
 
 // Adding the SearXNG recipe adds its service and a server that depends on it;
@@ -57,7 +59,7 @@ func TestAddServerFromRegistry_Recipe(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "searxng", sc.Name)
 	assert.Equal(t, []string{"searxng"}, sc.DependsOn)
-	assert.Equal(t, "http://127.0.0.1:8888", sc.Env["SEARXNG_URL"])
+	assert.Equal(t, "http://127.0.0.1:18888", sc.Env["SEARXNG_URL"])
 	svc, err := srv.runtime.ServicesService().Get("searxng")
 	require.NoError(t, err)
 	assert.Equal(t, "docker", svc.Command)
@@ -77,4 +79,16 @@ func TestAddServerFromRegistry_Recipe(t *testing.T) {
 	assert.False(t, slices.ContainsFunc(srv.runtime.Config().Servers, func(sc *config.ServerConfig) bool {
 		return sc.Name == "search-3"
 	}), "a refused add writes no server")
+}
+
+// An agent on the MCP door cannot add a recipe: that would start a service.
+func TestAddServerFromRegistry_RecipeRefusedOnMCP(t *testing.T) {
+	registries.SetRegistriesFromConfig(nil)
+	t.Cleanup(func() { registries.SetRegistriesFromConfig(nil) })
+	srv := newConsistencyServer(t)
+	ctx := runtime.ContextWithActor(context.Background(), runtime.Actor{Surface: profile.SurfaceMCP})
+	_, err := srv.AddServerFromRegistry(ctx, &AddFromRegistryRequest{RegistryID: "reference", ServerID: "reference/searxng"})
+	assert.Equal(t, "recipe_not_allowed", RegistryAddErrorCode(err))
+	assert.Empty(t, srv.runtime.Config().Services)
+	assert.Empty(t, srv.runtime.Config().Servers)
 }

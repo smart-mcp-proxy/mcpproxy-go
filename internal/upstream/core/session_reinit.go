@@ -198,10 +198,18 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 	c.mu.Lock()
 	current := c.client == cl
 	onReinit := c.onSessionReinitialized
+	onInit := c.onInitialized
 	if current {
 		if err == nil && !mcp.IsModernProtocol(res.ProtocolVersion) {
 			c.serverInfo = res
 			c.capsUnknown.Store(false)
+			// Spec 146 FR-001: the instructions are stamped under c.mu, like
+			// connect, so a capture's sequence follows handshake order (a
+			// reconnect cannot publish newer text in between). The hook only
+			// queues the capture.
+			if onInit != nil {
+				onInit(c.config.Name, res.Instructions)
+			}
 		} else {
 			c.capsUnknown.Store(true)
 		}

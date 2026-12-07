@@ -220,8 +220,15 @@ func stopContainer(ctx context.Context, p *process, log *zap.Logger) {
 func removeContainer(ctx context.Context, p *process, log *zap.Logger) {
 	cidFile := p.cidFile
 	if cid := readCID(cidFile); cid != "" {
-		if out, err := dockerCmd(ctx, p, "rm", "--force", cid).CombinedOutput(); err != nil {
-			log.Debug("Could not remove earlier service container", zap.String("container", cid), zap.Error(err), zap.ByteString("output", out))
+		// A hung daemon must not block the runner (or Restart) for good.
+		rmCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		out, err := dockerCmd(rmCtx, p, "rm", "--force", cid).CombinedOutput()
+		cancel()
+		// "No such container" means it is gone. Any other failure (daemon
+		// unreachable) keeps the file: it is the only record of the container.
+		if err != nil && !strings.Contains(strings.ToLower(string(out)), "no such container") {
+			log.Warn("Could not remove earlier service container; keeping its id file", zap.String("container", cid), zap.Error(err), zap.ByteString("output", out))
+			return
 		}
 	}
 	if err := os.Remove(cidFile); err != nil && !errors.Is(err, os.ErrNotExist) {

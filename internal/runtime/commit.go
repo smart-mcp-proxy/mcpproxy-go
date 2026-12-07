@@ -1007,6 +1007,16 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 		disablePublished = r.oauthLoginService.disablePublished
 	}
 
+	// Spec 145 FR-025: remote mode switched off, a changed public origin or a
+	// removed redirect URI cancels the affected remote sign-in requests before
+	// the new configuration is visible (same boundary as above).
+	remotePublished := func() {}
+	if r.remoteOAuthService != nil && base.Config != nil {
+		release, published := r.remoteOAuthService.beginConfigChange(base.Config, tx.next)
+		defer release()
+		remotePublished = published
+	}
+
 	// Step 8: publish.
 	snap, perr := r.configSvc.Publish(prepared)
 	if perr != nil {
@@ -1030,6 +1040,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	}
 	r.mu.Unlock()
 	disablePublished()
+	remotePublished()
 	if r.upstreamManager != nil {
 		r.upstreamManager.SetGlobalConfig(tx.next)
 	}

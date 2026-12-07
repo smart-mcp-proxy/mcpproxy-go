@@ -1,6 +1,10 @@
 package storage
 
-import "strings"
+import (
+	"strings"
+
+	"go.etcd.io/bbolt"
+)
 
 // ErrorClassProxyPolicy is the error class of a call MCPProxy itself refused.
 // It mirrors callerr.ClassProxyPolicy; storage cannot import callerr.
@@ -61,6 +65,47 @@ func AttemptRoleOf(r *ActivityRecord) AttemptRole {
 	default:
 		return AttemptRole{}
 	}
+}
+
+// IsAttemptRow reports whether a row is listed by the attempts selection
+// (ActivityFilter.Attempts): a tool_call or internal_tool_call row, or a
+// blocking policy_decision that is the counted row of its attempt. The
+// call_tool_* mirrors are left to ActivityFilter.ExcludeCallToolSuccess, as on
+// every other list.
+func IsAttemptRow(r *ActivityRecord) bool {
+	if r == nil {
+		return false
+	}
+	switch r.Type {
+	case ActivityTypeToolCall, ActivityTypeInternalToolCall:
+		return true
+	case ActivityTypePolicyDecision:
+		return AttemptRoleOf(r).Counted
+	default:
+		return false
+	}
+}
+
+// indexedAsUncountedDecisionTx reports whether a blocking policy_decision is
+// indexed in its work session as NOT the counted row of its attempt. A
+// decision written before Spec 124 carries no Companion mark; the work-session
+// backfill paired it with its tool_call row by shape and recorded the verdict
+// in the index, so the attempts selection reads it there. A row with no index
+// entry keeps the verdict of its own fields.
+func indexedAsUncountedDecisionTx(tx *bbolt.Tx, r *ActivityRecord, key []byte) bool {
+	if r.Type != ActivityTypePolicyDecision || r.WorkSessionID == "" {
+		return false
+	}
+	rows := tx.Bucket([]byte(WorkSessionRowsBucket))
+	if rows == nil {
+		return false
+	}
+	v := rows.Get(workSessionRowKey(r.WorkSessionID, key))
+	if v == nil {
+		return false
+	}
+	flags, _ := parseIndexValue(v)
+	return flags&rowFlagCounted == 0
 }
 
 // IsCallToolMirror reports whether a row is the call_tool_read / _write /

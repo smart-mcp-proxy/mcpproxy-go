@@ -81,6 +81,10 @@ Then add the service and the server that uses it to `mcp_config.json`:
 
 The container starts with MCPProxy, `searxng-search` connects once `/healthz` answers, and disabling `searxng-search` stops the container.
 
+This example needs Docker isolation off for `searxng-search`: with isolation on, `npx` runs in a container where `127.0.0.1:8888` is not the host.
+
+A `ready_url` with a query string is refused: the address shows in the services list and in server health. For a self-signed HTTPS service, use `tcp://host:port`, because an HTTPS probe that cannot verify the certificate counts as answered whatever the status.
+
 ## Example: a port-forward to a database
 
 ```json
@@ -144,7 +148,7 @@ On a server, `depends_on` lists service names. It is set like any other server f
 
 ## When a service runs
 
-- A service runs while it is enabled and at least one enabled server depends on it, or a service that runs depends on it. A quarantined server counts, so its tools can be inspected for review. When the last such server is disabled, deleted or stops depending on it, the service stops, and the Services page shows it as **Not needed**. Set `always_on` to keep it running anyway.
+- A service runs while it is enabled and at least one enabled server depends on it, or a service that runs depends on it. A quarantined server counts only while it is connected for inspection (the hour after it is added, or a scan), so an unapproved server cannot start a service by itself. When the last such server is disabled, deleted or stops depending on it, the service stops, and the Services page shows it as **Not needed**. Set `always_on` to keep it running anyway.
 - A server whose `depends_on` names no service (a typo, or a service you deleted) does not connect, and its status says so. Add the service or remove the name.
 - A service that exits is restarted after 1 second, then 2, 4 and so on up to a minute. The wait goes back to 1 second once it has stayed up for a minute.
 - A service that takes more than a minute to become ready is reported as a problem on the servers that wait for it, with how long it has been waiting. It keeps trying: a first image pull can take that long. A wrong `ready_url` is the usual cause.

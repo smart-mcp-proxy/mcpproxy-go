@@ -44,6 +44,7 @@ export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   'profile_change': 'Profile Change', // Spec 108: client binding / credential change
   'upstream_event': 'Upstream Event', // Spec 124: connection lost/restored, process exited, OAuth refresh failed, login required
   'skill_quarantine_change': 'Skill Approval Change', // Spec 125: a skill's approval state (administrator-only)
+  'instructions_change': 'Instructions Review Change', // Spec 146: upstream instructions review decision (administrator-only)
   'skill_access': 'Skill Access', // Spec 125: an agent searched, loaded or read a skill
   'client_request': 'Client Request', // #1964: an upstream asked the client for elicitation, sampling or roots
   'tool_title_approved': 'Tool Title Approved', // Spec 137: a tool title was approved (administrator-only)
@@ -69,9 +70,29 @@ export const ACTIVITY_VIEW_LABELS: Record<ActivityView, string> = {
 // drifting apart the way the CLI's `activitySystemTypes` once did.
 export const ACTIVITY_CALL_TYPES = ['tool_call', 'internal_tool_call']
 
+// The types the Tool calls view requests: the call types plus
+// `policy_decision`, which the server's attempts selection (REST
+// `attempts=true`) narrows to the refusals that are the only row of their
+// attempt — a call a profile, token or policy refused. So the view lists one
+// row per call attempt, refused ones included, in time order.
+export const ACTIVITY_ATTEMPT_TYPES = [...ACTIVITY_CALL_TYPES, 'policy_decision']
+
+/**
+ * True when a row belongs in the one-row-per-attempt Tool calls view: any
+ * call row, and a `policy_decision` only when it blocked an attempt that has
+ * no tool_call row of its own (not a companion, not an allow verdict). The
+ * server applies the same rule for `attempts=true`; this keeps the table right
+ * on doors that filter client-side (the tenant activity door).
+ */
+export function isCallAttemptRow(activity: { type: string; status?: string; companion?: boolean }): boolean {
+  if (activity.type !== 'policy_decision') return true
+  return (activity.status === 'blocked' || activity.status === 'block') && !activity.companion
+}
+
 /**
  * Resolves a Web `view` query value (url-filter-contract.md `view` row) to
- * the `type` filter it applies: `calls` is the two call types, `system` is
+ * the `type` filter it applies: `calls` is the attempt types (the call types
+ * plus `policy_decision`, sent with `attempts=true`), `system` is
  * every OTHER known type — derived from ACTIVITY_TYPE_LABELS so it can never
  * drift the way the CLI's hand-maintained `activitySystemTypes` list did
  * (missing `tool_quarantine_change`/`security_scan`/`credential_broker`).
@@ -80,7 +101,7 @@ export const ACTIVITY_CALL_TYPES = ['tool_call', 'internal_tool_call']
  * tell "no override" from "override to zero types".
  */
 export function activityViewTypes(view: string): string[] | undefined {
-  if (view === 'calls') return [...ACTIVITY_CALL_TYPES]
+  if (view === 'calls') return [...ACTIVITY_ATTEMPT_TYPES]
   if (view === 'system') {
     return Object.keys(ACTIVITY_TYPE_LABELS).filter(t => !ACTIVITY_CALL_TYPES.includes(t))
   }
@@ -107,6 +128,7 @@ const typeIcons: Record<string, UiIconName> = {
   'profile_change': 'idCard',
   'upstream_event': 'plug',
   'skill_quarantine_change': 'book',
+  'instructions_change': 'lightbulb',
   'skill_access': 'bookOpen',
   'client_request': 'hand',
   'tool_title_approved': 'eye',

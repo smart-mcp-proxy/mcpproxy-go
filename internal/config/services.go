@@ -185,6 +185,9 @@ func validateReadyURL(raw string) error {
 	if u.User != nil {
 		return fmt.Errorf("must not contain a user name or password")
 	}
+	if u.RawQuery != "" || u.ForceQuery {
+		return fmt.Errorf("must not contain a query string (it would show in server health and the services list)")
+	}
 	switch u.Scheme {
 	case "http", "https":
 		if u.Host == "" {

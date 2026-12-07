@@ -77,6 +77,7 @@ var getRouteScopes = map[string]routeScope{
 	"/api/v1/services/":                   {scopeRefused, "services run commands on this machine: administrator-only"},
 	"/api/v1/services/{name}":             {scopeRefused, "services run commands on this machine: administrator-only"},
 	"/api/v1/services/{name}/logs":        {scopeRefused, "service output is administrator-only"},
+	"/api/v1/servers/{id}/instructions":   {scopeRefused, "Spec 146: instructions review is admin-only; TestInstructions_AgentTokenRefusedOnEveryRoute"},
 	"/api/v1/servers/{id}/skills":         {scopeFiltered, "Spec 125 PR-3: available skills only, approved copy; TestSkillsList_ScopedCallerSeesOnlyAvailableApprovedCopies"},
 	"/api/v1/servers/{id}/skills/content": {scopeFiltered, "Spec 125 PR-3: approved text of available skills only; TestSkillContent_ScopedCallerGetsTheApprovedCopyOnly"},
 	"/api/v1/access/explain":              {scopeRefused, "access explainer names other credentials' bindings and every gate; requireServerOp(ConfigWrite); TestAccessExplainRoute_ScopedCallerIs403"},

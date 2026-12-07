@@ -18,11 +18,31 @@ enum SignInWire {
     struct Pending: Equatable, Sendable {
         let requestID: String
         let clientLabel: String
+        /// The registered client id, the fallback name when there is no label.
+        let clientID: String
+        /// Spec 145: the request came through the user's tunnel. It is not in
+        /// `/api/v1/oauth/authorizations`; it is approved by typing the code
+        /// shown in the requesting browser.
+        let remote: Bool
+
+        init(requestID: String, clientLabel: String, clientID: String = "", remote: Bool = false) {
+            self.requestID = requestID
+            self.clientLabel = clientLabel
+            self.clientID = clientID
+            self.remote = remote
+        }
     }
 
     struct Decided: Equatable, Sendable {
         let requestID: String
         let status: String
+        let remote: Bool
+
+        init(requestID: String, status: String, remote: Bool = false) {
+            self.requestID = requestID
+            self.status = status
+            self.remote = remote
+        }
     }
 
     struct Summary: Decodable, Equatable, Sendable {
@@ -47,13 +67,14 @@ enum SignInWire {
     static func decodePending(_ data: String) -> Pending? {
         guard let p = payload(data),
               let id = p["request_id"] as? String, !id.isEmpty else { return nil }
-        return Pending(requestID: id, clientLabel: p["client_label"] as? String ?? "")
+        return Pending(requestID: id, clientLabel: p["client_label"] as? String ?? "",
+                       clientID: p["client_id"] as? String ?? "", remote: p["remote"] as? Bool ?? false)
     }
 
     static func decodeDecided(_ data: String) -> Decided? {
         guard let p = payload(data),
               let id = p["request_id"] as? String, !id.isEmpty else { return nil }
-        return Decided(requestID: id, status: p["status"] as? String ?? "")
+        return Decided(requestID: id, status: p["status"] as? String ?? "", remote: p["remote"] as? Bool ?? false)
     }
 }
 
@@ -102,6 +123,28 @@ enum SignInPresentation {
         request.clientLabel.hasSuffix("\u{2026}")
             ? "Approve sign-in for \(request.clientLabel)"
             : "Approve sign-in for \(request.clientLabel)\u{2026}"
+    }
+
+    /// Spec 145 FR-019: the notification body of a remote sign-in request. The
+    /// client is the label, else the client id; never the user code (the tray
+    /// never reads it).
+    static func remoteNotificationText(clientLabel: String, clientID: String) -> String {
+        let name = clientLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? clientID : clientLabel
+        return "Remote sign-in request for \(sanitizedLabel(name)) \u{2014} code shown in the requesting browser"
+    }
+
+    /// What the tray does with a pending event. A remote request is never
+    /// listed from, or looked up through, the loopback `/oauth/authorizations`
+    /// endpoint (it is not there); it only notifies.
+    enum PendingAction: Equatable {
+        case listAndNotify(label: String)
+        case notifyRemote(text: String)
+    }
+
+    static func action(for pending: SignInWire.Pending) -> PendingAction {
+        pending.remote
+            ? .notifyRemote(text: remoteNotificationText(clientLabel: pending.clientLabel, clientID: pending.clientID))
+            : .listAndNotify(label: sanitizedLabel(pending.clientLabel))
     }
 
     /// The Web UI route the menu item opens; `WebUILink.url` adds `/ui` and the

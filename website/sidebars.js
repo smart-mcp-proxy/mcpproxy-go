@@ -157,6 +157,7 @@ const sidebars = {
             'features/oauth-authentication',
             'features/oauth-token-encryption',
             'features/client-oauth-login',
+            'features/remote-oauth',
             'features/auth-broker',
             'features/idp-token-storage',
           ],

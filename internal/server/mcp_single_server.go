@@ -17,7 +17,6 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
 )
 
 // Single-server surfaces: /mcp/s/<server>.
@@ -432,64 +431,21 @@ func (p *MCPProxyServer) upstreamConfigured(name string) bool {
 	return ok
 }
 
-// upstreamInstructions returns the instructions the upstream server sent in
-// its own initialize response, or "" when it sent none or is not connected.
-//
-// Upstream-authored text is untrusted, so it is forwarded only for a server
-// that is enabled and not quarantined, the same gate its tools pass.
-func (p *MCPProxyServer) upstreamInstructions(name string) string {
-	if p.upstreamManager == nil {
-		return ""
-	}
-	if p.storage != nil {
-		sc, err := p.storage.GetUpstreamServer(name)
-		if err != nil || sc == nil || !sc.Enabled || sc.Quarantined {
+// approvedUpstreamInstructions returns the instructions the single-server
+// surface answers initialize with: the server's APPROVED copy, read through
+// the runtime's one accessor (Spec 146 FR-007), never the live upstream
+// text. The accessor applies the gate (enabled, not quarantined, not "off",
+// not blocked, approved, served-copy check of an automatic approval).
+func (p *MCPProxyServer) approvedUpstreamInstructions(name string) string {
+	source := p.instructionsSource
+	if source == nil {
+		if p.mainServer == nil || p.mainServer.runtime == nil {
 			return ""
 		}
+		source = p.mainServer.runtime.ApprovedInstructions
 	}
-	client, ok := p.upstreamManager.GetClient(name)
-	if !ok || client == nil {
-		return ""
-	}
-	info := client.GetServerInfo()
-	if info == nil {
-		return ""
-	}
-	return p.screenUpstreamInstructions(name, info.Instructions)
-}
-
-// maxUpstreamInstructionsBytes caps forwarded upstream instructions. Real
-// server instructions are a few paragraphs; a larger blob is withheld.
-const maxUpstreamInstructionsBytes = 8 * 1024
-
-// screenUpstreamInstructions applies to upstream instructions the same
-// in-process detect scan a changed tool definition gets in scan mode: text that
-// is oversized, flagged, or that the scan cannot fully cover is withheld.
-// Instructions have no approval hash, so they are screened on every use rather
-// than approved once; a change that makes them hostile stops being forwarded
-// the next time a client initializes.
-func (p *MCPProxyServer) screenUpstreamInstructions(name, text string) string {
-	if text == "" {
-		return ""
-	}
-	if len(text) > maxUpstreamInstructionsBytes {
-		p.logger.Warn("withholding upstream instructions: too large",
-			zap.String("server", name), zap.Int("bytes", len(text)))
-		return ""
-	}
-	verdict, findings, coverageOK := scanner.ScanToolMetadataVerdict(name, []*config.ToolMetadata{{
-		ServerName:  name,
-		Name:        "initialize_instructions",
-		Description: text,
-	}}, nil)
-	if !coverageOK || verdict != "clean" {
-		var signals []string
-		for _, f := range findings {
-			signals = append(signals, f.Signals...)
-		}
-		p.logger.Warn("withholding upstream instructions: scan was not clean",
-			zap.String("server", name), zap.String("verdict", verdict),
-			zap.Bool("coverage_ok", coverageOK), zap.Strings("tpa_signals", signals))
+	text, _, ok := source(name)
+	if !ok {
 		return ""
 	}
 	return text

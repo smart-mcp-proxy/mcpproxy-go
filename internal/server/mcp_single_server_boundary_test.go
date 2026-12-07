@@ -164,6 +164,12 @@ func TestSingleServerBoundary_PinnedReadOnlyProfileHidesAndBlocksWriteTools(t *t
 func TestSingleServerBoundary_InstructionsOnlyForAdmittedCallers(t *testing.T) {
 	proxy, _, _ := newProfilesV3FixtureUpstreams(t, nil)
 	proxy.RefreshDirectModeTools()
+	// The fixture's upstreams connect through the proxy's own manager, which
+	// the runtime's capture never sees; this test is about admission, so the
+	// approved copy (Spec 146) is stubbed.
+	proxy.instructionsSource = func(name string) (string, string, bool) {
+		return "upstream instructions of " + name, "in1-test", true
+	}
 	srv := proxy.SingleServerMCP("notion")
 	require.NotNil(t, srv)
 

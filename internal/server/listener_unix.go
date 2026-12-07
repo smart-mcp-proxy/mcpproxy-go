@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -49,14 +50,17 @@ func createUnixListenerPlatform(socketPath string, logger *zap.Logger) (*Listene
 		return nil, fmt.Errorf("socket ownership verification failed: %w", err)
 	}
 
+	ul := &unixListener{
+		Listener:   ln,
+		socketPath: socketPath,
+		logger:     logger,
+	}
+	ul.expectedUID.Store(uint32(os.Getuid()))
+
 	listener := &Listener{
-		Listener: &unixListener{
-			Listener:   ln,
-			socketPath: socketPath,
-			logger:     logger,
-		},
-		Source:  ConnectionSourceTray,
-		Address: socketPath,
+		Listener: ul,
+		Source:   ConnectionSourceTray,
+		Address:  socketPath,
 	}
 
 	logger.Info("Unix domain socket listener created",
@@ -121,6 +125,9 @@ type unixListener struct {
 	net.Listener
 	socketPath string
 	logger     *zap.Logger
+	// expectedUID is the only peer UID allowed to connect: the process's own.
+	// Atomic so tests can change it while Accept is blocked.
+	expectedUID atomic.Uint32
 }
 
 // Close closes the listener and removes the socket file
@@ -140,50 +147,72 @@ func (ul *unixListener) Close() error {
 	return err
 }
 
-// Accept accepts a connection and verifies the connecting UID
+// Accept returns the next connection whose peer has the expected UID.
+//
+// A peer that fails verification (another UID, or credentials that cannot be
+// read) is closed, logged and skipped: it is a refusal of that one peer, not a
+// listener failure. Only errors from the underlying listener are returned, so
+// the multiplex listener, which treats any Accept error as fatal, keeps serving
+// (issue #2125: `sudo mcpproxy --system status` used to stop the service).
 func (ul *unixListener) Accept() (net.Conn, error) {
-	conn, err := ul.Listener.Accept()
-	if err != nil {
-		return nil, err
-	}
+	for {
+		conn, err := ul.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
 
-	// Verify connecting UID matches our UID
+		ucred, err := ul.verifyPeer(conn)
+		if err != nil {
+			_ = conn.Close()
+			ul.logger.Warn("Rejected Unix socket connection",
+				zap.Error(err),
+				zap.String("path", ul.socketPath))
+			continue
+		}
+
+		ul.logger.Debug("Accepted connection with verified UID",
+			zap.Uint32("uid", ucred.Uid),
+			zap.Uint32("gid", ucred.Gid),
+			zap.Int32("pid", ucred.Pid))
+
+		return conn, nil
+	}
+}
+
+// verifyPeer reads the peer's credentials and checks its UID against the
+// expected one. A non-nil error means the connection must be refused.
+func (ul *unixListener) verifyPeer(conn net.Conn) (*Ucred, error) {
 	unixConn, ok := conn.(*net.UnixConn)
 	if !ok {
-		conn.Close()
 		return nil, fmt.Errorf("not a Unix connection")
 	}
 
-	// Get peer credentials (UID/GID)
-	file, err := unixConn.File()
+	// Read the peer credentials on the connection's own descriptor through
+	// SyscallConn. UnixConn.File().Fd() would put the shared socket into
+	// blocking mode, so read deadlines (ReadHeaderTimeout, shutdown) stop
+	// working for that connection.
+	raw, err := unixConn.SyscallConn()
 	if err != nil {
-		conn.Close()
 		return nil, fmt.Errorf("cannot get connection file descriptor: %w", err)
 	}
-	defer file.Close()
-
-	// Get peer credentials using SO_PEERCRED (Linux) or LOCAL_PEERCRED (BSD/macOS)
-	ucred, err := getPeerCredentials(int(file.Fd()))
-	if err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("cannot get peer credentials: %w", err)
+	var ucred *Ucred
+	var credErr error
+	if err := raw.Control(func(fd uintptr) {
+		// SO_PEERCRED (Linux) or LOCAL_PEERCRED (BSD/macOS)
+		ucred, credErr = getPeerCredentials(int(fd))
+	}); err != nil {
+		return nil, fmt.Errorf("cannot get connection file descriptor: %w", err)
+	}
+	if credErr != nil {
+		return nil, fmt.Errorf("cannot get peer credentials: %w", credErr)
 	}
 
-	currentUID := uint32(os.Getuid())
-	if ucred.Uid != currentUID {
-		conn.Close()
-		ul.logger.Warn("Rejected connection from different user",
-			zap.Uint32("peer_uid", ucred.Uid),
-			zap.Uint32("expected_uid", currentUID))
-		return nil, fmt.Errorf("connection from different user (uid=%d, expected=%d)", ucred.Uid, currentUID)
+	expectedUID := ul.expectedUID.Load()
+	if ucred.Uid != expectedUID {
+		return nil, fmt.Errorf("connection from different user (uid=%d, expected=%d)", ucred.Uid, expectedUID)
 	}
 
-	ul.logger.Debug("Accepted connection with verified UID",
-		zap.Uint32("uid", ucred.Uid),
-		zap.Uint32("gid", ucred.Gid),
-		zap.Int32("pid", ucred.Pid))
-
-	return conn, nil
+	return ucred, nil
 }
 
 // Ucred holds Unix credentials

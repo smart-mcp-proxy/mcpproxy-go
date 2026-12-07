@@ -77,6 +77,11 @@ type ActivityRecord struct {
 	TokenName     string `json:"token_name,omitempty"`     // Agent/client token name
 	BlockReason   string `json:"block_reason,omitempty"`   // Typed cause of a profile policy refusal
 
+	// Companion marks a blocking policy_decision that is not an attempt of its
+	// own: a tool_call row records the same attempt (Spec 124 D2). The Tool
+	// calls view (attempts=true) lists one row per attempt and leaves it out.
+	Companion bool `json:"companion,omitempty"`
+
 	// Call-error taxonomy (Spec 113-c FR-045): what failed and whose fault it
 	// is. Absent on success and on records written before Spec 113.
 	ErrorClass         string `json:"error_class,omitempty"`          // network|timeout|http|jsonrpc|tool_error|session_terminated|auth|proxy_policy|proxy_internal|cancelled

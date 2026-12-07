@@ -331,7 +331,7 @@ func (p *MCPProxyServer) instructionsForCaller(ctx context.Context, srv *mcpserv
 		if !p.singleServerAdmits(ctx, name) {
 			return ""
 		}
-		return p.upstreamInstructions(name)
+		return p.approvedUpstreamInstructions(name)
 	}
 	access := p.callerAccessFor(ctx)
 	advertise := p.advertiseUpstreamServers()

@@ -26,7 +26,7 @@ func TestAttention108KindsEqualProfileWarningCodes(t *testing.T) {
 	for kind, code := range pairs {
 		assert.Equal(t, kind, string(code))
 	}
-	assert.Len(t, AttentionKinds(), 14) // + Spec 125 skill_review
+	assert.Len(t, AttentionKinds(), 15) // + Spec 125 skill_review, Spec 146 instructions_review
 }
 
 func TestAttention108FixVerbsEqualWarningActionKinds(t *testing.T) {

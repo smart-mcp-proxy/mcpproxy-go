@@ -1,12 +1,12 @@
 <template>
   <div class="space-y-6" data-test="review-queue">
-    <div class="flex flex-wrap items-end justify-between gap-3"><div><h1 class="text-3xl font-bold">Review queue</h1><p class="text-base-content/70">Review servers and tool changes before agents can use them.</p></div><div class="text-right max-w-full"><span class="badge badge-warning badge-lg" data-test="review-count-badge" :title="scopeText">{{ queue?.count ?? 0 }}</span><p v-if="queue?.servers.length" class="mt-1 text-xs text-base-content/70" data-test="review-scope-text">{{ scopeText }} <span class="text-base-content/50">Home's attention list covers enabled servers only.</span></p></div></div>
+    <div class="flex flex-wrap items-end justify-between gap-3"><div><h1 class="text-3xl font-bold">Review queue</h1><p class="text-base-content/70">Review servers and tool changes before agents can use them.</p></div><div class="text-right max-w-full"><span class="badge badge-warning badge-lg" data-test="review-count-badge" :title="scopeText">{{ reviewCount }}</span><p v-if="allRows.length" class="mt-1 text-xs text-base-content/70" data-test="review-scope-text">{{ scopeText }} <span class="text-base-content/50">Home's attention list covers enabled servers only.</span></p></div></div>
     <!-- Only the first load blanks the page: a background reload (review.changed) must not unmount ReviewScreen, or its per-instance selection is lost (D43.4). -->
     <div v-if="loading && !queue" class="text-center py-10"><span class="loading loading-spinner loading-lg"></span></div>
     <div v-else-if="error && !queue" class="alert alert-error">{{ error }}</div>
     <div v-else-if="selectedServer">
       <div v-if="error" class="alert alert-error mb-4" data-test="review-queue-error">{{ error }}</div><ReviewScreen :server-name="selectedServer" :change="change" @approved="load" /></div>
-    <div v-else-if="!(queue?.servers.length)" class="alert alert-success" data-test="review-queue-empty">Nothing is waiting for review.</div>
+    <div v-else-if="!allRows.length" class="alert alert-success" data-test="review-queue-empty">Nothing is waiting for review.</div>
     <template v-else>
       <div v-if="error" class="alert alert-error" data-test="review-queue-error">{{ error }}</div>
       <div class="flex flex-wrap items-center gap-2" data-test="review-triage">
@@ -42,6 +42,8 @@ import SignatureBundleStatus from '@/components/security/SignatureBundleStatus.v
 import { useSecurityScannerStatus } from '@/composables/useSecurityScannerStatus'
 import { useAuthStore } from '@/stores/auth'
 import { isActiveBlocker, reviewQueueScopeText, sortReviewRows, summarizeReviewQueue, type ReviewSort } from '@/utils/reviewQueue'
+import { useAttentionStore } from '@/stores/attention'
+import { mergeInstructionsReviews } from '@/utils/instructions'
 // Shared with Home/Security: one /security/overview fetch; renders nothing when unavailable (scoped session, older daemon).
 const { signatureBundle, refresh: refreshScannerStatus } = useSecurityScannerStatus()
 // The signature bundle status is shared, cached state: re-read it on entry and
@@ -61,7 +63,13 @@ const route = useRoute(); const scopeQuery = useScopeQuery('review'); const queu
 const selectedServer = computed(() => typeof route.params.server === 'string' ? route.params.server : '')
 const change = computed(() => scopeQuery.state.change ?? '')
 const serverFilter = computed(() => scopeQuery.state.server ?? '')
-const summary = computed(() => summarizeReviewQueue(queue.value?.servers))
+// Spec 146: held upstream instructions come from the attention list (the core's
+// queue has no instructions rows); they are merged in as rows of their own or
+// marked on the server's row. Administrator-only on the core side.
+const attentionStore = useAttentionStore()
+const allRows = computed(() => mergeInstructionsReviews(queue.value?.servers ?? [], attentionStore.items))
+const reviewCount = computed(() => (queue.value?.count ?? 0) + (allRows.value.length - (queue.value?.servers.length ?? 0)))
+const summary = computed(() => summarizeReviewQueue(allRows.value))
 const scopeText = computed(() => reviewQueueScopeText(summary.value))
 // Triage state is local to the page. A deep link (?server=, ?change=) names its
 // rows explicitly and a search is a deliberate lookup, so both bypass the
@@ -73,7 +81,7 @@ const effectiveView = computed<'active' | 'all'>(() => view.value ?? (summary.va
 const filteredRows = computed(() => {
   const q = search.value.trim().toLowerCase()
   const scoped = effectiveView.value === 'active' && !q && !serverFilter.value && !change.value
-  const rows = (queue.value?.servers ?? []).filter(r =>
+  const rows = allRows.value.filter(r =>
     (!serverFilter.value || r.server === serverFilter.value) &&
     (!change.value || (change.value === 'pending' ? (r.pending ?? 0) > 0 : (r.changed ?? 0) > 0)) &&
     (!q || r.server.toLowerCase().includes(q)) &&
@@ -82,5 +90,5 @@ const filteredRows = computed(() => {
 })
 async function load() { loading.value = true; const res = await api.getReviewQueue(); loading.value = false; if (!res.success || !res.data) error.value = res.error || 'Failed to load review queue'; else { queue.value = res.data; error.value = '' } }
 function onChanged() { void load() }
-onMounted(() => { void load(); window.addEventListener('mcpproxy:review-changed', onChanged) }); onUnmounted(() => window.removeEventListener('mcpproxy:review-changed', onChanged)); watch(() => route.fullPath, () => { if (!selectedServer.value) void load() })
+onMounted(() => { void load(); if (useAuthStore().principalKind !== 'tenant') void attentionStore.fetchAttention(true); window.addEventListener('mcpproxy:review-changed', onChanged) }); onUnmounted(() => window.removeEventListener('mcpproxy:review-changed', onChanged)); watch(() => route.fullPath, () => { if (!selectedServer.value) void load() })
 </script>

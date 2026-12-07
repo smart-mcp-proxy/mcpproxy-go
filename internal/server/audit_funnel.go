@@ -247,6 +247,17 @@ func auditCallerFromContext(ctx context.Context) audit.Caller {
 func auditCallerFromAuthContext(ctx context.Context, ac *auth.AuthContext) audit.Caller {
 	switch ac.Type {
 	case auth.AuthTypeAgent:
+		if ac.Remote {
+			// Spec 145 FR-033: a remote browser-login token is its own caller
+			// kind, keyed by grant id. It has no owner identity.
+			return audit.Caller{
+				Kind:        "oauth",
+				TokenName:   ac.AgentName,
+				TokenPrefix: ac.TokenPrefix,
+				ProfilePin:  ac.ProfilePin,
+				GrantID:     ac.GrantID,
+			}
+		}
 		c := audit.Caller{
 			Kind:        "agent_token",
 			TokenName:   ac.AgentName,
