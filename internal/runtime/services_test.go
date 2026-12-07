@@ -185,15 +185,16 @@ func TestServices_ServerFollowsItsService(t *testing.T) {
 	require.Eventually(t, connected, 20*time.Second, 50*time.Millisecond, "connects again when the service is back")
 }
 
-// A hand-added server is held for review: its service runs, it stays
-// unconnected, and approving it connects it at once.
+// A hand-added server is held for review: its service stays idle (nothing runs
+// for an unapproved server), it stays unconnected, and approving it starts the
+// service and connects it.
 func TestServices_QuarantinedServerConnectsWhenApproved(t *testing.T) {
 	rt, connected := serviceFixture(t, true)
-	require.Eventually(t, func() bool {
+	require.Never(t, func() bool {
 		st, _ := rt.services.Status("helper")
-		return st.State == services.StateRunning
-	}, 20*time.Second, 50*time.Millisecond)
-	require.Never(t, connected, 500*time.Millisecond, 50*time.Millisecond, "a server held for review connects")
+		return st.State != services.StateIdle
+	}, 1500*time.Millisecond, 50*time.Millisecond, "a server held for review starts its service")
+	require.False(t, connected(), "a server held for review connects")
 
 	require.NoError(t, rt.QuarantineServer("dep", false))
 	require.Eventually(t, connected, 20*time.Second, 50*time.Millisecond, "connects once approved")
