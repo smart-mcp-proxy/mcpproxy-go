@@ -805,6 +805,9 @@ onMounted(async () => {
   }
   loadStatusExtras()
   window.addEventListener('mcpproxy:config-saved', handleConfigSaved)
+  // A hand edit of the file (config.reloaded) changes which settings it sets;
+  // refresh the "Modified" markers only, so unsaved form edits stay.
+  window.addEventListener('mcpproxy:config-reloaded', refreshConfigFileKeys)
   await loadConfig()
   if (unmounted) return
   const focus = route.query.focus
@@ -817,5 +820,6 @@ onMounted(async () => {
 onUnmounted(() => {
   unmounted = true
   window.removeEventListener('mcpproxy:config-saved', handleConfigSaved)
+  window.removeEventListener('mcpproxy:config-reloaded', refreshConfigFileKeys)
 })
 </script>

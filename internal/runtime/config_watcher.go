@@ -348,9 +348,9 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 	trimmedDisk := bytes.TrimSpace(diskBytes)
 	snapCfg := r.ConfigSnapshot().Config
 	if current, merr := json.Marshal(config.PersistableConfig(snapCfg, absPath)); merr == nil {
-		// PersistableConfig takes secret_file_dirs from the file, so the
-		// comparison cannot see a hand edit of it: check it against memory.
-		if snapCfg != nil && config.FileHoldsConfig(trimmedDisk, current) && config.FileSecretFileDirsEqual(trimmedDisk, snapCfg.SecretFileDirs) {
+		// PersistableConfig takes secret_file_dirs and serve-default fields
+		// from the file, so the comparison cannot see a hand edit of them.
+		if snapCfg != nil && config.FileHoldsConfig(trimmedDisk, current) && !config.FileEditsRestoredFields(trimmedDisk, snapCfg) {
 			// The file now matches memory. If that content matches none of
 			// the recorded self-writes, the file has moved past our saves
 			// (e.g. an external revert cancelling a pending restart-required

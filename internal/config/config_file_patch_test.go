@@ -253,6 +253,14 @@ func TestFileHoldsConfig(t *testing.T) {
 	assert.False(t, FileHoldsConfig(disk, changed))
 }
 
+// A key spelled in another case, or the legacy teams alias, is reported under
+// the name the loader gives it, at any depth.
+func TestFileSettingPathsCanonicalizesSpellings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"TOOLS_LIMIT": 5, "Teams": {}, "Audit_Log": {"ENABLED": true}, "x_unknown": 1}`), 0o600))
+	assert.Equal(t, []string{"tools_limit", "server_edition", "audit_log", "audit_log.enabled", "x_unknown"}, FileSettingPaths(path))
+}
+
 func TestFileSettingPaths(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcp_config.json")
 	require.NoError(t, os.WriteFile(path, []byte("{\n  // c\n  \"listen\": \":1\",\n  \"audit_log\": {\"enabled\": true},\n  \"mcpServers\": [{\"name\": \"x\"}],\n}\n"), 0o600))

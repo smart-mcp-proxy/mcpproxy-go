@@ -650,3 +650,31 @@ func persistableConfigWithEdits(effective, mergeBase *Config, path string) (*Con
 	}
 	return &out, nil
 }
+
+// FileEditsRestoredFields reports whether the file bytes disk hold a setting
+// that PersistableConfig takes from the file instead of from snap, so a
+// comparison made through it cannot see the edit: secret_file_dirs, and a
+// field `serve` fills in by default (logging.log_dir) that the file now sets
+// to something other than snap carries. The config watcher uses it to avoid
+// skipping the reload of such a hand edit. Fields a flag or env var overrides
+// are not included: a reload would keep the process value anyway.
+func FileEditsRestoredFields(disk []byte, snap *Config) bool {
+	if snap == nil {
+		return false
+	}
+	cfg := DefaultConfig()
+	if err := loadConfigBytes(disk, cfg); err != nil {
+		return true // cannot compare: let the reload decide
+	}
+	if !SecretFileDirsEqual(cfg.SecretFileDirs, snap.SecretFileDirs) {
+		return true
+	}
+	processOverridesMu.RLock()
+	defer processOverridesMu.RUnlock()
+	for key, o := range processOverrides {
+		if key.source == OverrideSourceServeDefault && o.movedFrom(cfg) && o.movedBetween(cfg, snap) {
+			return true
+		}
+	}
+	return false
+}

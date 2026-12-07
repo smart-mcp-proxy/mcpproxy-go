@@ -485,16 +485,9 @@ func atomicWriteFileMode(path string, data []byte, perm os.FileMode, exactMode b
 	suffix := hex.EncodeToString(randBytes)
 
 	// A config file kept in a dotfiles repository is often a symlink into it:
-	// replace the file it points to, not the link, when the link is ours.
-	// Known limit: only the first link's owner is checked (EvalSymlinks follows
-	// later links whoever owns them), and on Windows ownedByProcessUser is
-	// always true. A planted second link needs a privileged process to matter;
-	// upgrade to a per-hop owner check if that threat model grows.
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 && ownedByProcessUser(info) {
-		if target, err := filepath.EvalSymlinks(path); err == nil {
-			path = target
-		}
-	}
+	// replace the file it points to, not the link, when every link on the way
+	// is ours (see followOwnedSymlinks).
+	path = followOwnedSymlinks(path)
 
 	// Create temp file in same directory (required for atomic rename)
 	dir := filepath.Dir(path)
@@ -1235,4 +1228,39 @@ func emitSecretFileDirsWarnings(cfg *Config) {
 	if cfg.SecretFileDirs != nil && SecretFileDirsWildcard([]string(*cfg.SecretFileDirs)) {
 		emitLoadWarning("secret_file_dirs is wildcard compatibility mode", "secret_file_dirs", "*")
 	}
+}
+
+// maxSymlinkHops bounds followOwnedSymlinks (the usual OS limit is 40).
+const maxSymlinkHops = 40
+
+// followOwnedSymlinks resolves path through a chain of symlinks, hop by hop,
+// and gives back the final target only when every link in the chain belongs to
+// the process user. A link someone else planted anywhere on the chain, a loop
+// or a dangling link returns path unchanged, so the write replaces the link
+// itself instead of landing somewhere the owner did not choose. On Windows
+// ownedByProcessUser is always true: creating a symlink there takes
+// administrator rights, so the owner is not a signal.
+func followOwnedSymlinks(path string) string {
+	cur := path
+	for range maxSymlinkHops {
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return path // dangling link
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return cur
+		}
+		if !ownedByProcessUser(info) {
+			return path
+		}
+		link, err := os.Readlink(cur)
+		if err != nil {
+			return path
+		}
+		if !filepath.IsAbs(link) {
+			link = filepath.Join(filepath.Dir(cur), link)
+		}
+		cur = link
+	}
+	return path
 }

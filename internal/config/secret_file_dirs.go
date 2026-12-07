@@ -325,15 +325,3 @@ func pathContainedInDir(dir, file string) (bool, error) {
 	}
 	return true, nil
 }
-
-// FileSecretFileDirsEqual reports whether the file bytes disk set
-// secret_file_dirs to want. PersistableConfig takes that setting from the file,
-// so a comparison made through it cannot see a hand edit of it; the config
-// watcher checks it separately.
-func FileSecretFileDirsEqual(disk []byte, want *SecretFileDirs) bool {
-	cfg := DefaultConfig()
-	if err := loadConfigBytes(disk, cfg); err != nil {
-		return false
-	}
-	return SecretFileDirsEqual(cfg.SecretFileDirs, want)
-}
