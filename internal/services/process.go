@@ -248,27 +248,22 @@ func removeContainer(ctx context.Context, p *process, log *zap.Logger) {
 // probeInterval is how often waitReady checks the ready URL.
 var probeInterval = 500 * time.Millisecond
 
-var probeClient = &http.Client{
-	Timeout: 2 * time.Second,
-	Transport: &http.Transport{
-		Proxy: nil, // a local service is never reached through a proxy
-	},
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
-// loopbackProbeClient is probeClient for a service on this machine, whose
-// certificate is usually self-signed. Verification is off so the status code
-// decides readiness (a self-signed service that answers 503 while it warms up
-// is not ready). It is used only for loopback hosts (isLoopbackHost), sends
-// nothing but a GET with no credentials, and reads nothing from the answer.
-var loopbackProbeClient = &http.Client{
-	Timeout: 2 * time.Second,
-	Transport: &http.Transport{
-		Proxy: nil,
-		// #nosec G402 -- readiness probe of a loopback address only; see above.
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // codeql[go/disabled-certificate-check]
-	},
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+// probeHTTPClient returns the client for one readiness probe of host. A local
+// service's certificate is usually self-signed, so for a loopback host (and only
+// then) verification is off and the status code decides readiness: a
+// self-signed service that answers 503 while it warms up is not ready. For any
+// other host the certificate must verify. The probe sends a GET with no
+// credentials and reads nothing from the answer.
+func probeHTTPClient(host string) *http.Client {
+	return &http.Client{
+		Timeout: 2 * time.Second,
+		Transport: &http.Transport{
+			Proxy:             nil, // a local service is never reached through a proxy
+			DisableKeepAlives: true,
+			TLSClientConfig:   &tls.Config{InsecureSkipVerify: isLoopbackHost(host)}, // #nosec G402 -- loopback hosts only
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // isLoopbackHost reports whether host (no port) is localhost or a loopback address.
@@ -369,11 +364,7 @@ func probe(ctx context.Context, u *url.URL) bool {
 	if err != nil {
 		return false
 	}
-	client := probeClient
-	if u.Scheme == "https" && isLoopbackHost(u.Hostname()) {
-		client = loopbackProbeClient
-	}
-	resp, err := client.Do(req)
+	resp, err := probeHTTPClient(u.Hostname()).Do(req)
 	if err != nil {
 		return false // an https service elsewhere must present a certificate that verifies, or use tcp://
 	}
