@@ -87,6 +87,8 @@ var curatedReferenceServers = []referenceServer{
 		services: []config.ServiceConfig{{
 			Name:    "searxng",
 			Command: "docker",
+			// Pinned (tag and digest) so what runs is reviewable and repeatable;
+			// bump both together after checking the entrypoint path below.
 			// SearXNG answers JSON only when search.formats lists it, and only
 			// settings.yml can say so. The image's entrypoint keeps an existing
 			// settings.yml, so this writes one first and sets a random secret.
@@ -95,7 +97,7 @@ var curatedReferenceServers = []referenceServer{
 			// path) or hold a '"' (cmd.exe quoting would end there).
 			Args: []string{
 				"run", "--rm", "-p", "127.0.0.1:18888:8080", "--entrypoint", "sh",
-				"docker.io/searxng/searxng:latest", "-c", searxngStart,
+				"docker.io/searxng/searxng:2026.12.6-410179429@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581", "-c", searxngStart,
 			},
 			ReadyURL: "http://127.0.0.1:18888/healthz",
 		}},
