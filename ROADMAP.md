@@ -1610,7 +1610,11 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [133-admin-action-audit](./specs/133-admin-action-audit/) | `in-flight` | 27/66 (41%) |
 | [134-webui-simplify](./specs/134-webui-simplify/) | — | — |
 | [135-oauth-client-hardening](./specs/135-oauth-client-hardening/) | `in-flight` | 18/39 (46%) |
+| [136-tool-labels](./specs/136-tool-labels/) | — | — |
 | [137-tool-listing-fields](./specs/137-tool-listing-fields/) | — | — |
 | [138-tasks-extension](./specs/138-tasks-extension/) | `in-flight` | 9/32 (28%) |
 | [139-upstream-resources](./specs/139-upstream-resources/) | `in-flight` | 21/31 (68%) |
-| [141-stdio-command](./specs/141-stdio-command/) | `drafted` | 0/56 (0%) |
+| [140-delegated-review](./specs/140-delegated-review/) | — | — |
+| [141-stdio-command](./specs/141-stdio-command/) | `in-flight` | 3/56 (5%) |
+| [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) | — | — |
+| [146-instructions-approval](./specs/146-instructions-approval/) | — | — |
