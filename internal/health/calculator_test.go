@@ -1086,6 +1086,11 @@ func TestCalculateHealth_RetryStoppedControl(t *testing.T) {
 	assert.NotContains(t, result.Summary, "Automatic reconnection stopped")
 }
 
+func TestFormatErrorSummary_ExitedCommandKeepsOutputOutOfTheSummary(t *testing.T) {
+	got := formatErrorSummary("the command exited (exit status 3); its last output:\n  | timeout: missing API key")
+	assert.Equal(t, "the command exited (exit status 3)", got)
+}
+
 func TestFormatErrorSummary_TruncationKeepsValidUTF8(t *testing.T) {
 	// 60 bytes of 3-byte runes: the 47-byte cut lands inside a rune.
 	got := formatErrorSummary(strings.Repeat("世", 20))

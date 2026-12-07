@@ -79,9 +79,9 @@ func WaitForURLWithDial(ctx context.Context, rawURL string, timeout time.Duratio
 		if err := dialCtx.Err(); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
 				if lastErr != nil {
-					return fmt.Errorf("url %s not reachable in %s (last dial error: %w)", rawURL, timeout, lastErr)
+					return fmt.Errorf("%s not reachable in %s (last dial error: %w)", addr, timeout, lastErr)
 				}
-				return fmt.Errorf("url %s not reachable in %s", rawURL, timeout)
+				return fmt.Errorf("%s not reachable in %s", addr, timeout)
 			}
 			return err
 		}

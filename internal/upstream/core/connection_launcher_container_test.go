@@ -74,13 +74,16 @@ func listenOnceRunsStart(fd *fakeDocker, addr string, n int) <-chan net.Listener
 	ch := make(chan net.Listener, 1)
 	go func() {
 		defer close(ch)
-		for i := 0; i < 1000; i++ {
+		// A loaded machine can be slow to start the fake docker, and the
+		// address can be briefly busy: wait and retry on a deadline, not a
+		// fixed number of polls.
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
 			raw, _ := os.ReadFile(fd.logPath)
 			if strings.Count("\n"+string(raw), "\nrun ") >= n {
 				if ln, err := net.Listen("tcp", addr); err == nil {
 					ch <- ln
+					return
 				}
-				return
 			}
 			time.Sleep(10 * time.Millisecond)
 		}

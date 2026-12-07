@@ -363,7 +363,9 @@ func (c *Client) Connect(ctx context.Context) error {
 		// the reconnect after the login uses it (DisconnectForReconnect). A
 		// `docker run` child keeps its container too. Disconnect (a disable,
 		// a removal, a shutdown) stops both.
-		keepForSignIn := c.launcherHandle != nil && IsOAuthPending(err)
+		// A quarantined server's child (its inspection connect) is never
+		// kept: nothing restarts it for a login that cannot happen.
+		keepForSignIn := c.launcherHandle != nil && !c.config.Quarantined && IsOAuthPending(err)
 
 		// CRITICAL FIX: Cleanup Docker containers when any connection type fails
 		// This prevents container accumulation when connections fail after Docker setup

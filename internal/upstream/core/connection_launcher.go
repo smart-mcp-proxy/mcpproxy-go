@@ -369,7 +369,7 @@ func removeLaunchedContainer(ctx context.Context, docker DockerCommand, cidFile 
 	out, err := docker(ctx, "inspect", "--format", "{{.HostConfig.ContainerIDFile}}", cid).Output()
 	if err != nil {
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && strings.Contains(strings.ToLower(string(exitErr.Stderr)), "no such") {
+		if errors.As(err, &exitErr) && isNoSuchContainer(string(exitErr.Stderr)) {
 			logger.Debug("the container of the server's command is gone", zap.String("server", server))
 			_ = os.Remove(cidFile)
 			return false
@@ -842,4 +842,12 @@ func reapLaunchedContainer(cidFile string, logger *zap.Logger, server string) (k
 		return d
 	}
 	return removeLaunchedContainer(ctx, hostDocker, cidFile, logger, server)
+}
+
+// isNoSuchContainer reports Docker's "the container is gone" answer. A bare
+// "no such" also matches a daemon that is down ("... connect: no such file or
+// directory"), which says nothing about the container.
+func isNoSuchContainer(stderr string) bool {
+	s := strings.ToLower(stderr)
+	return strings.Contains(s, "no such container") || strings.Contains(s, "no such object")
 }

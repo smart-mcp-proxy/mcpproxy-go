@@ -140,6 +140,39 @@ func TestConnect_KeepsLaunchedChildWhileWaitingForSignIn(t *testing.T) {
 	}
 }
 
+// The inspection connect of a quarantined server that answers 401 must not
+// leave its command running: nothing would stop it once the exemption ends.
+func TestConnect_QuarantinedInspectionDoesNotKeepChildForSignIn(t *testing.T) {
+	t.Setenv("HEADLESS", "1")
+	t.Setenv("MCPPROXY_DISABLE_OAUTH", "")
+	db, err := storage.NewBoltDB(t.TempDir(), zap.NewNop().Sugar())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	port := freeLoopbackPort(t)
+	const name = "quarantined-oauth"
+	stopCallbackServerAfterTest(t, name)
+	cfg := &config.ServerConfig{Name: name, Protocol: "http", Enabled: true, Quarantined: true,
+		URL:     "http://127.0.0.1:" + strconv.Itoa(port) + "/mcp",
+		Command: os.Args[0], Args: []string{"-test.run=^TestLauncherOAuthServerHelper$"},
+		Env: map[string]string{launcherOAuthHelperPort: strconv.Itoa(port)}}
+	c, err := NewClient(name, cfg, zap.NewNop(), nil, &config.Config{}, db, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Disconnect() })
+
+	ctx, cancel := context.WithTimeout(WithQuarantineInspection(context.Background()), 60*time.Second)
+	defer cancel()
+	require.Error(t, c.Connect(ctx))
+
+	c.mu.RLock()
+	h := c.launcherHandle
+	kept := c.launcherKeptForSignIn
+	c.mu.RUnlock()
+	assert.Nil(t, h, "the quarantined server's child must be stopped")
+	assert.False(t, kept)
+	assert.False(t, launcher.PortHeld(ctx, cfg.URL, nil, 0), "nothing may still serve on the port")
+}
+
 func spawnSleepHelper(t *testing.T) launcher.Handle {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestLauncherSleepHelper$")
