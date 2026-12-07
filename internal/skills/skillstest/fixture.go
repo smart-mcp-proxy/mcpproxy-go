@@ -86,6 +86,8 @@ type Fixture struct {
 	requests []Request
 	failList bool
 	delay    time.Duration
+	// hold, when not nil, keeps every answer back until it is closed.
+	hold chan struct{}
 	// instructions is sent in the initialize result when not empty.
 	instructions string
 }
@@ -122,6 +124,7 @@ func (f *Fixture) Handler() http.Handler { return http.HandlerFunc(f.handle) }
 // Close stops the server started by New or Start; it is a no-op for a fixture
 // built with NewDetached.
 func (f *Fixture) Close() {
+	f.releaseHold()
 	if f.srv != nil {
 		f.srv.Close()
 	}
@@ -211,6 +214,29 @@ func (f *Fixture) SetDelay(d time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.delay = d
+}
+
+// Hold keeps every answer back until release is called, while each message is
+// still recorded as it arrives. A test can then see a request counted and
+// change state before its answer goes out, with no timing window to miss on a
+// slow runner. A cancelled request stops waiting. release may be called more
+// than once, and Close releases what is still held.
+func (f *Fixture) Hold() (release func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hold == nil {
+		f.hold = make(chan struct{})
+	}
+	return f.releaseHold
+}
+
+func (f *Fixture) releaseHold() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hold != nil {
+		close(f.hold)
+		f.hold = nil
+	}
 }
 
 // Requests returns a copy of every JSON-RPC message received, in order.
@@ -332,8 +358,16 @@ func (f *Fixture) handle(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.requests = append(f.requests, Request{Method: req.Method, URI: req.Params.URI, Cursor: req.Params.Cursor})
 	delay := f.delay
+	hold := f.hold
 	f.mu.Unlock()
 
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			return
+		}
+	}
 	if delay > 0 {
 		select {
 		case <-time.After(delay):

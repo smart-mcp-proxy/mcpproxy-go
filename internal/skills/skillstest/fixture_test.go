@@ -312,6 +312,44 @@ func TestKnobs(t *testing.T) {
 	})
 }
 
+// Hold records a request as it arrives but answers it only once released, so
+// a test can act between the two without a timing window.
+func TestHoldKeepsAnswersUntilReleased(t *testing.T) {
+	fx := New(t)
+	fx.AddSkill(Skill{Path: "k"})
+	release := fx.Hold()
+
+	answered := make(chan int, 1)
+	go func() {
+		body := []byte(`{"jsonrpc":"2.0","id":"t-1","method":"skills/list","params":{}}`)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, fx.URL(), bytes.NewReader(body))
+		if err != nil {
+			answered <- 0
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			answered <- 0
+			return
+		}
+		_ = resp.Body.Close()
+		answered <- resp.StatusCode
+	}()
+
+	require.Eventually(t, func() bool { return fx.Count("skills/list") == 1 }, 10*time.Second, time.Millisecond)
+	select {
+	case <-answered:
+		t.Fatal("a held request was answered before release")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	release()
+	assert.Equal(t, http.StatusOK, <-answered)
+	release() // a second release is harmless
+	assert.Len(t, list(t, fx, "").Entries, 1, "answers after release are not held")
+}
+
 func TestMutateChangesListingAndContent(t *testing.T) {
 	fx := New(t)
 	fx.AddSkill(pdfSkill())
