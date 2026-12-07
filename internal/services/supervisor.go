@@ -63,6 +63,9 @@ type Options struct {
 	// ExpandEnv resolves ${env:...}/${keyring:...} references in env values.
 	// Nil: values are used as written.
 	ExpandEnv func(ctx context.Context, value string) (string, error)
+	// ServerExempted reports whether a quarantined server may connect now (an
+	// inspection exemption is in force). Nil: no quarantined server counts.
+	ServerExempted func(name string) bool
 	// OnChange is called, outside any lock, whenever a service changes state.
 	OnChange func(service config.ServiceConfig, from, to State)
 }
@@ -133,7 +136,7 @@ func (s *Supervisor) Apply(cfg *config.Config) {
 	}
 	s.cfg = cfg
 	s.broadcastLocked() // a depends_on may have changed
-	wanted := wantedServices(cfg)
+	wanted := wantedServices(cfg, s.opts.ServerExempted)
 	keep := map[string]bool{}
 	for _, svc := range cfg.Services {
 		if !wanted[svc.Name] {
@@ -184,9 +187,10 @@ func (s *Supervisor) notifyAfterStop(r *runner) {
 
 // wantedServices reports, by name, which services of cfg should run: those
 // enabled and always on, or that an enabled server depends on, or that a
-// service that should run depends on. A quarantined server counts: its tools
-// are inspected for review through a connection that needs the service too.
-func wantedServices(cfg *config.Config) map[string]bool {
+// service that should run depends on. A quarantined server counts only while
+// exempted(name) holds (it is connected for inspection): until someone approves
+// it, nothing runs on its behalf.
+func wantedServices(cfg *config.Config, exempted func(name string) bool) map[string]bool {
 	wanted := map[string]bool{}
 	var want func(name string)
 	want = func(name string) {
@@ -205,7 +209,7 @@ func wantedServices(cfg *config.Config) map[string]bool {
 		}
 	}
 	for _, sc := range cfg.Servers {
-		if sc != nil && sc.Enabled {
+		if sc != nil && sc.Enabled && (!sc.Quarantined || (exempted != nil && exempted(sc.Name))) {
 			for _, name := range sc.DependsOn {
 				want(name)
 			}

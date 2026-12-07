@@ -269,16 +269,21 @@ func TestWanted(t *testing.T) {
 			{Name: "off", Enabled: &off},
 			{Name: "used"},
 			{Name: "unused"},
-			{Name: "quarantined"}, // a quarantined server is inspected for review through it
+			{Name: "quarantined"}, // only a quarantined server that is exempted for inspection counts
 			{Name: "used-off", Enabled: &off},
 		},
 	}
-	want := map[string]bool{"always": true, "used": true, "quarantined": true}
-	got := wantedServices(cfg)
+	want := map[string]bool{"always": true, "used": true, "quarantined": false}
+	got := wantedServices(cfg, nil)
 	for _, svc := range cfg.Services {
 		if got[svc.Name] != want[svc.Name] {
 			t.Errorf("wanted %s = %v, want %v", svc.Name, got[svc.Name], want[svc.Name])
 		}
+	}
+	// Exempted for inspection: the server connects, so its service runs.
+	exempt := func(name string) bool { return name == "quarantined" }
+	if !wantedServices(cfg, exempt)["quarantined"] {
+		t.Error("a quarantined server that is exempted for inspection should want its service")
 	}
 }
 
@@ -537,7 +542,7 @@ func TestWantedFollowsServiceDependencies(t *testing.T) {
 		},
 	}
 	want := map[string]bool{"api": true, "cache": true, "db": false, "disk": false, "spare": false}
-	got := wantedServices(cfg)
+	got := wantedServices(cfg, nil)
 	for _, svc := range cfg.Services {
 		if got[svc.Name] != want[svc.Name] {
 			t.Errorf("wanted %s = %v, want %v", svc.Name, got[svc.Name], want[svc.Name])
@@ -608,4 +613,33 @@ func TestDependsOnEditReleasesAWaitingService(t *testing.T) {
 	api.DependsOn = nil
 	s.Apply(&config.Config{Servers: servers, Services: []config.ServiceConfig{db, api}})
 	waitState(t, s, "api", StateRunning)
+}
+
+// TestQuarantinedServerStartsItsServiceOnlyWhileExempted: an unapproved server
+// must not cause a command to run; its service starts while it is exempted for
+// inspection and stops when the exemption ends.
+func TestQuarantinedServerStartsItsServiceOnlyWhileExempted(t *testing.T) {
+	addr := freeAddr(t)
+	var mu sync.Mutex
+	exempt := false
+	s := New(Options{ServerExempted: func(string) bool { mu.Lock(); defer mu.Unlock(); return exempt }})
+	t.Cleanup(func() { s.Close(context.Background()) })
+	cfg := &config.Config{
+		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true, Quarantined: true, DependsOn: []string{"backend"}}},
+		Services: []config.ServiceConfig{helperService(t, "backend", "listen", addr)},
+	}
+	s.Apply(cfg)
+	if st, _ := s.Status("backend"); st.State != StateIdle {
+		t.Fatalf("service of a quarantined server is %s, want idle", st.State)
+	}
+	mu.Lock()
+	exempt = true
+	mu.Unlock()
+	s.Apply(cfg) // the runtime re-applies when the exemption starts
+	waitState(t, s, "backend", StateRunning)
+	mu.Lock()
+	exempt = false
+	mu.Unlock()
+	s.Apply(cfg)
+	waitState(t, s, "backend", StateIdle)
 }

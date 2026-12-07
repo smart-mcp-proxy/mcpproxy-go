@@ -66,6 +66,9 @@ func (r *Runtime) initServices(cfg *config.Config) {
 			}
 			return v, nil
 		},
+		ServerExempted: func(name string) bool {
+			return r.supervisor != nil && r.supervisor.IsInspectionExempted(name)
+		},
 		OnChange: r.onServiceStateChange,
 	})
 	if r.upstreamManager != nil {
@@ -90,7 +93,7 @@ func (r *Runtime) onServiceStateChange(svc config.ServiceConfig, from, to servic
 			}
 		}
 	}
-	r.emitServersChanged("service_state", map[string]any{"service": svc.Name})
+	r.emitServersChanged("service_state", nil) // no service name: service names are administrator-only
 }
 
 // connectReleasedServer connects a server that no longer waits for a service,
