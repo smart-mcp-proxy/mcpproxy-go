@@ -156,6 +156,9 @@ type MCPProxyServer struct {
 	sanitisationDetector *security.Detector          // Spec 054 Track B: secret detector for redact/block (nil when neither used)
 	logger               *zap.Logger
 	mainServer           *Server // Reference to main server for config persistence
+	// instructionsSource replaces Runtime.ApprovedInstructions (Spec 146);
+	// tests only.
+	instructionsSource func(server string) (text, hash string, ok bool)
 	// titleSource replaces the runtime's title projection (Spec 137 FR-008);
 	// tests only. nil means mainServer.runtime.EmittedToolTitles.
 	titleSource func(serverName, rawName string) (top, ann string)
@@ -1013,6 +1016,7 @@ func NewMCPProxyServer(
 	// FR-006, cross-review round 2). With no prompts registered the filter is
 	// never invoked, so binding it early changes nothing while prompts are off.
 	mcpserver.WithPromptFilter(proxy.filterAggregatedPromptsForAuth)(mcpServer)
+	mcpserver.WithToolFilter(proxy.filterRemoteToolSurface)(mcpServer)
 	mcpserver.WithToolFilter(proxy.filterProfileV3Tools)(mcpServer)
 	mcpserver.WithToolFilter(proxy.filterAdvertiseServersInRetrieveTools)(mcpServer)
 

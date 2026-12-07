@@ -25,6 +25,27 @@ const (
 	EndpointAuthorize = "authorize"
 	// EndpointToken is POST /oauth/token.
 	EndpointToken = "token"
+
+	// The remote endpoints (Spec 145 FR-009) have their own, smaller budgets
+	// and never share a bucket with the loopback ones.
+	EndpointRemoteRegister  = "remote_register"
+	EndpointRemoteAuthorize = "remote_authorize"
+	EndpointRemoteToken     = "remote_token"
+	EndpointRemoteWait      = "remote_wait"
+	// EndpointRemoteTokenFailure is charged per failed remote token request
+	// (wrong code, verifier or refresh token), on top of EndpointRemoteToken.
+	EndpointRemoteTokenFailure = "remote_token_failure"
+	// EndpointRemoteGrant is the per-grant budget of authentic remote
+	// refreshes (FR-027).
+	EndpointRemoteGrant = "remote_grant"
+	// EndpointRemoteMCP is the per-grant budget of remote MCP requests
+	// (FR-029).
+	EndpointRemoteMCP = "remote_mcp"
+	// EndpointRemoteRegisterAll and EndpointRemoteAuthorizeAll are the
+	// endpoint-wide budgets of remote registration and authorization, charged
+	// with one key whatever the reported address (FR-027).
+	EndpointRemoteRegisterAll  = "remote_register_all"
+	EndpointRemoteAuthorizeAll = "remote_authorize_all"
 )
 
 // rateFor returns the default budget of an endpoint.
@@ -36,6 +57,28 @@ func rateFor(endpoint string) (limiter.RateSpec, bool) {
 		return limiter.RateSpec{PerMinute: 30, Burst: 10}, true
 	case EndpointToken:
 		return limiter.RateSpec{PerMinute: 60, Burst: 20}, true
+	case EndpointRemoteRegister:
+		return limiter.RateSpec{PerMinute: 5, Burst: 3}, true
+	case EndpointRemoteAuthorize:
+		return limiter.RateSpec{PerMinute: 10, Burst: 5}, true
+	case EndpointRemoteToken:
+		return limiter.RateSpec{PerMinute: 30, Burst: 10}, true
+	case EndpointRemoteWait:
+		return limiter.RateSpec{PerMinute: 60, Burst: 20}, true
+	case EndpointRemoteTokenFailure:
+		return limiter.RateSpec{PerMinute: 10, Burst: 10}, true
+	case EndpointRemoteGrant:
+		return limiter.RateSpec{PerMinute: 120, Burst: 40}, true
+	case EndpointRemoteMCP:
+		// A client such as ChatGPT opens a full session per tool call (about
+		// 6 requests: discover, initialize twice, initialized, a stream, the
+		// call) and runs 10 calls at once: the burst takes two such waves
+		// (retries included), the rate about 100 tool calls a minute.
+		return limiter.RateSpec{PerMinute: 600, Burst: 150}, true
+	case EndpointRemoteRegisterAll:
+		return limiter.RateSpec{PerMinute: 20, Burst: 10}, true
+	case EndpointRemoteAuthorizeAll:
+		return limiter.RateSpec{PerMinute: 40, Burst: 20}, true
 	}
 	return limiter.RateSpec{}, false
 }

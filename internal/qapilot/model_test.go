@@ -227,3 +227,28 @@ func TestScenarios_WellFormed(t *testing.T) {
 		}
 	}
 }
+
+func TestInstructionsScenarios_WellFormed(t *testing.T) {
+	seen := map[string]bool{}
+	for _, sc := range InstructionsScenarios {
+		if seen[sc.ID] || len(sc.Steps) == 0 || len(sc.Requirements) == 0 {
+			t.Fatalf("%s: duplicate, or no steps/requirements", sc.ID)
+		}
+		seen[sc.ID] = true
+		for _, r := range sc.Requirements {
+			if _, ok := RequirementByID(r); !ok {
+				t.Fatalf("%s: unknown requirement %s", sc.ID, r)
+			}
+		}
+		m := NewInstrModel(sc.Trust, sc.Quarantined)
+		for _, a := range sc.Steps {
+			m.Apply(a)
+		}
+	}
+	m := NewInstrModel(TrustManual, false)
+	m.Capture(InstrA)
+	m.Capture(InstrHostile)
+	if m.Status != "changed" || m.Served() != InstrA.Text {
+		t.Fatalf("manual change must be held with the approved copy served: %+v", m)
+	}
+}

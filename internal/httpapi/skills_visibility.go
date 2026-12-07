@@ -37,14 +37,22 @@ func withoutHeldSkills(queue *internalRuntime.ReviewQueue) *internalRuntime.Revi
 // attentionKindVisibleTo reports whether an attention item of this kind may
 // reach the caller at all, before the per-subject rule.
 func attentionKindVisibleTo(ctx context.Context, kind string) bool {
-	return kind != internalRuntime.AttentionKindSkillReview || skillVisibleTo(ctx)
+	switch kind {
+	case internalRuntime.AttentionKindSkillReview, internalRuntime.AttentionKindInstructionsReview:
+		// Spec 146 FR-015: held instructions are administrator-only, like
+		// held skills.
+		return skillVisibleTo(ctx)
+	}
+	return true
 }
 
-// isSkillsReviewChange reports a review.changed frame caused by a skills change.
+// isSkillsReviewChange reports a review.changed frame caused by a skills or
+// an upstream instructions change (Spec 146 FR-015): administrator-only.
 func isSkillsReviewChange(evt internalRuntime.Event) bool {
 	if evt.Type != internalRuntime.EventTypeReviewChanged {
 		return false
 	}
 	marked, _ := evt.Payload[internalRuntime.ReviewChangedSkillsKey].(bool)
-	return marked
+	instructions, _ := evt.Payload[internalRuntime.ReviewChangedInstructionsKey].(bool)
+	return marked || instructions
 }

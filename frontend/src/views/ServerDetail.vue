@@ -290,6 +290,10 @@
         </button>
         <!-- Spec 125: shown when skills are on and the server supports them (or has records); never for a tenant. -->
         <button v-if="skillsTabVisible" role="tab" :aria-selected="activeTab === 'skills'" data-test="skills-tab" :class="['tab tab-lg min-h-11', activeTab === 'skills' ? 'tab-active' : '']" @click="activeTab = 'skills'">Skills</button>
+        <!-- Spec 146: upstream instructions review; administrators only (the core sends instructions_status to them alone). -->
+        <button v-if="instructionsTabShown" role="tab" :aria-selected="activeTab === 'instructions'" data-test="instructions-tab" :class="['tab tab-lg min-h-11', activeTab === 'instructions' ? 'tab-active' : '']" @click="activeTab = 'instructions'">
+          <span class="flex items-center gap-2">Instructions<span v-if="instructionsHeld" class="inline-block w-2.5 h-2.5 rounded-full bg-warning" data-test="instructions-tab-dot" aria-label="needs review"></span></span>
+        </button>
         <button
           role="tab" :aria-selected="activeTab === 'logs'"
           :class="['tab tab-lg min-h-11', activeTab === 'logs' ? 'tab-active' : '']"
@@ -708,6 +712,10 @@
         </div>
         <div v-else-if="activeTab === 'skills' && !skillsTabChecked" class="text-center py-8" data-test="skills-tab-checking">
           <span class="loading loading-spinner"></span>
+        </div>
+
+        <div v-if="activeTab === 'instructions' && !isTenant">
+          <InstructionsPanel :server-name="server.name" />
         </div>
 
         <!-- Logs Tab -->
@@ -1687,6 +1695,8 @@ import RenameServerDialog from '@/components/RenameServerDialog.vue'
 import ServerOAuthCard from '@/components/ServerOAuthCard.vue'
 import type { AttentionTarget } from '@/utils/serverDetailFacts'
 import SkillsPanel from '@/components/skills/SkillsPanel.vue'
+import InstructionsPanel from '@/components/server/InstructionsPanel.vue'
+import { instructionsChangeIncludesServer, instructionsTabVisible } from '@/utils/instructions'
 import { useAuthStore } from '@/stores/auth'
 import { skillsChangeIncludesServer, skillsTabVisible as listingOffersSkills } from '@/utils/skills'
 import type { Hint } from '@/components/CollapsibleHintsPanel.vue'
@@ -1783,7 +1793,16 @@ function mutateStoreServer(fn: (s: Server) => void) {
   const s = serversStore.servers.find(srv => srv.name === props.serverName)
   if (s) fn(s)
 }
-const activeTab = ref<'tools' | 'logs' | 'config' | 'security' | 'review' | 'skills'>('tools')
+const activeTab = ref<'tools' | 'logs' | 'config' | 'security' | 'review' | 'skills' | 'instructions'>('tools')
+// Spec 146: the Instructions tab. instructions_status reaches administrators
+// only; an open ?tab=instructions link (Home attention, Review queue) keeps the
+// tab shown while the status loads.
+const instructionsTabShown = computed(() => !isTenant.value && (instructionsTabVisible(server.value?.instructions_status) || activeTab.value === 'instructions'))
+const instructionsHeld = computed(() => ['pending', 'changed'].includes(server.value?.instructions_status ?? ''))
+// The tab dot reads instructions_status from the server list; refresh it when this server's instructions change.
+function handleInstructionsChangedEvent(event: Event) {
+  if (!isTenant.value && server.value && instructionsChangeIncludesServer(event, server.value.name)) void serversStore.fetchServers(true)
+}
 
 // Spec 125: the Skills tab. The skills routes are administrator-only, so a
 // tenant principal never sees the tab and never triggers the request (a 403
@@ -1875,6 +1894,12 @@ async function checkSkillsTab(reset = true) {
 watch(activeTab, (tab) => {
   if (route.query.tab !== tab) writeTabToQuery(tab)
 })
+// A link to another tab of the same server (the review's "Open the Instructions tab") changes only the query.
+// A move to another server is the serverName watcher's (it re-checks the Skills tab first).
+watch(() => [route.params.serverName, route.query.tab] as const, ([name, tab], [prevName]) => {
+  if (name !== prevName) return
+  if (typeof tab === 'string' && tab !== activeTab.value) readTabFromQuery()
+})
 // Sets activeTab from `?tab=` (or resets it to the default when absent),
 // shared by onMounted and the props.serverName watch below. App.vue's
 // <router-view> is keyed on the auth epoch, not the route, so navigating
@@ -1886,11 +1911,13 @@ watch(activeTab, (tab) => {
 function readTabFromQuery() {
   const tabParam = route.query.tab as string
   activeTab.value =
-    tabParam && ['tools', 'logs', 'config', 'security', 'review', 'skills'].includes(tabParam)
+    tabParam && ['tools', 'logs', 'config', 'security', 'review', 'skills', 'instructions'].includes(tabParam)
       ? (tabParam as typeof activeTab.value)
       : 'tools'
   // A tenant never has the Skills tab; for everyone else the check decides.
   if (activeTab.value === 'skills' && skillsTabRefused()) activeTab.value = 'tools'
+  // A tenant never has the Instructions tab (administrator-only doors).
+  if (activeTab.value === 'instructions' && isTenant.value) activeTab.value = 'tools'
   leaveSkillsTabIfNotOffered()
 }
 const actionLoading = ref(false)
@@ -4689,6 +4716,7 @@ onMounted(() => {
   window.addEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.addEventListener('mcpproxy:servers-changed', handleServersChangedEvent)
   window.addEventListener('mcpproxy:skills-changed', handleSkillsChangedEvent)
+  window.addEventListener('mcpproxy:instructions-changed', handleInstructionsChangedEvent)
 })
 
 // Cleanup polling on unmount
@@ -4699,5 +4727,6 @@ onUnmounted(() => {
   window.removeEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.removeEventListener('mcpproxy:servers-changed', handleServersChangedEvent)
   window.removeEventListener('mcpproxy:skills-changed', handleSkillsChangedEvent)
+  window.removeEventListener('mcpproxy:instructions-changed', handleInstructionsChangedEvent)
 })
 </script>

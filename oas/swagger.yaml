@@ -396,6 +396,8 @@ components:
             sources. Built-in defaults are unaffected. Documented but otherwise inert
             beyond the add-source rejection.
           type: boolean
+        remote_oauth:
+          $ref: '#/components/schemas/config.RemoteOAuthConfig'
         require_mcp_auth:
           description: 'Require authentication on /mcp endpoint (default: false)'
           type: boolean
@@ -941,6 +943,20 @@ components:
       type: object
     config.ProfileConfig:
       properties:
+        allow_remote:
+          description: |-
+            AllowRemote (Spec 145 FR-020a) lets remote clients - signed in through
+            the operator's tunnel - be bound to this profile. nil or false = off,
+            the default on every profile; only an administrator switches it on. It
+            is a delivery gate, not tool policy: it does not make a profile
+            non-legacy and changes no local access decision.
+          type: boolean
+        allow_remote_base:
+          description: |-
+            AllowRemoteBase is write-only: an update that sets AllowRemote carries
+            the value it expects to replace, so a stale editor cannot flip the
+            switch (409). It is never stored.
+          type: boolean
         code_execution:
           description: |-
             CodeExecution: nil = inherit the global enable_code_execution gate;
@@ -1054,6 +1070,39 @@ components:
           uniqueItems: false
         url:
           type: string
+      type: object
+    config.RemoteOAuthConfig:
+      description: |-
+        RemoteOAuth is Spec 145 remote mode: browser login through a tunnel the
+        user runs, on the existing listener. Off by default; requires
+        MCPOAuthEnabled; personal edition only. Live, no restart needed.
+      properties:
+        client_ip_header:
+          description: |-
+            ClientIPHeader optionally names the header that carries the visitor
+            address (e.g. CF-Connecting-IP), used for per-address budgets and
+            display only (FR-031). Its presence also marks a request remote, and
+            every name it ever held keeps doing so (FR-025a).
+          type: string
+        enabled:
+          description: Enabled switches remote mode on. Default false.
+          type: boolean
+        public_origin:
+          description: |-
+            PublicOrigin is the public HTTPS origin of the tunnel
+            (https://host[:port], no path, query, fragment or userinfo; the host is
+            not a loopback name or address). It is the issuer and the prefix of
+            every remote resource; request headers are never used for them (FR-010).
+          type: string
+        redirect_uris:
+          description: |-
+            RedirectURIs is the exact allow-list for remote client registrations
+            (FR-026). Nil means the default list; an explicit empty list is an
+            error while remote mode is on.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
       type: object
     config.SecurityConfig:
       description: Security scanner settings (Spec 039)
@@ -1483,6 +1532,13 @@ components:
           type: string
         updated:
           type: string
+        upstream_instructions:
+          description: |-
+            UpstreamInstructions controls this server's initialize instructions
+            (Spec 146 FR-016): "review" (default, also "") captures them for review
+            and serves the approved copy; "off" stops capture and forwarding and
+            leaves any record dormant.
+          type: string
         url:
           type: string
         working_dir:
@@ -1855,6 +1911,12 @@ components:
         client_name:
           description: Self-reported clientInfo.name (advisory)
           type: string
+        companion:
+          description: |-
+            Companion marks a blocking policy_decision that is not an attempt of its
+            own: a tool_call row records the same attempt (Spec 124 D2). The Tool
+            calls view (attempts=true) lists one row per attempt and leaves it out.
+          type: boolean
         detection_types:
           description: List of detection types found
           items:
@@ -2339,6 +2401,8 @@ components:
           uniqueItems: false
         oauth_token_storage:
           $ref: '#/components/schemas/contracts.OAuthTokenStorageReport'
+        remote_oauth:
+          $ref: '#/components/schemas/contracts.RemoteOAuthReport'
         runtime_warnings:
           items:
             type: string
@@ -2628,6 +2692,144 @@ components:
           description: URL to access the web control panel
           type: string
       type: object
+    contracts.InstructionsApproveRequest:
+      properties:
+        expected_hash:
+          description: ExpectedHash is the hash of the reviewed text (required).
+          type: string
+        expected_incarnation:
+          description: |-
+            ExpectedIncarnation binds the approval to the reviewed server; 0 binds
+            to the incarnation current when the request starts.
+          type: integer
+      type: object
+    contracts.InstructionsBlockRequest:
+      properties:
+        expected_incarnation:
+          type: integer
+      type: object
+    contracts.InstructionsCopy:
+      properties:
+        approved_at:
+          type: string
+        approved_by:
+          type: string
+        hash:
+          type: string
+        text:
+          type: string
+      type: object
+    contracts.InstructionsCurrent:
+      properties:
+        bytes:
+          type: integer
+        hash:
+          type: string
+        text:
+          type: string
+      type: object
+    contracts.InstructionsDecisionResponse:
+      properties:
+        changed:
+          type: boolean
+        status:
+          type: string
+      type: object
+    contracts.InstructionsFinding:
+      properties:
+        evidence:
+          type: string
+        rule:
+          type: string
+        severity:
+          type: string
+        signals:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+      type: object
+    contracts.InstructionsResponse:
+      properties:
+        approved:
+          $ref: '#/components/schemas/contracts.InstructionsCopy'
+        approved_history:
+          items:
+            $ref: '#/components/schemas/contracts.InstructionsCopy'
+          type: array
+          uniqueItems: false
+        blocked:
+          type: boolean
+        current:
+          $ref: '#/components/schemas/contracts.InstructionsCurrent'
+        incarnation:
+          type: integer
+        operator_review_required:
+          type: boolean
+        previous_approved:
+          $ref: '#/components/schemas/contracts.InstructionsCopy'
+        record_status:
+          type: string
+        scan:
+          $ref: '#/components/schemas/contracts.InstructionsScanView'
+        served:
+          description: Served says whether agents receive the approved copy now.
+          type: boolean
+        served_check:
+          $ref: '#/components/schemas/contracts.InstructionsScanView'
+        server:
+          type: string
+        status:
+          description: Status is none|checking|pending|approved|changed|unusable|absent|blocked|off.
+          type: string
+        unusable_reason:
+          type: string
+      type: object
+    contracts.InstructionsScanView:
+      properties:
+        bundle_digest:
+          type: string
+        complete:
+          type: boolean
+        findings:
+          items:
+            $ref: '#/components/schemas/contracts.InstructionsFinding'
+          type: array
+          uniqueItems: false
+        hash:
+          type: string
+        hold_reason:
+          type: string
+        scanned_at:
+          type: string
+        signals:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        verdict:
+          type: string
+      type: object
+    contracts.InstructionsStaleDetail:
+      properties:
+        instructions:
+          type: string
+      type: object
+    contracts.InstructionsStaleReviewResponse:
+      properties:
+        current_hash:
+          type: string
+        error:
+          type: string
+        error_code:
+          type: string
+        request_id:
+          type: string
+        stale:
+          $ref: '#/components/schemas/contracts.InstructionsStaleDetail'
+        success:
+          type: boolean
+      type: object
     contracts.IsolationConfig:
       properties:
         cpu_limit:
@@ -2829,8 +3031,6 @@ components:
       properties:
         auth_server_metadata_url:
           type: string
-        auth_url:
-          type: string
         authorization_endpoint:
           description: |-
             Spec 113-b operator overrides of OAuth discovery (https-or-loopback URLs,
@@ -2852,10 +3052,15 @@ components:
             masked (or a ${keyring:…} reference) unless the caller may reveal
             secrets. Echoing the masked value back on PATCH keeps the stored one.
           type: string
+        discovery:
+          $ref: '#/components/schemas/contracts.OAuthDiscovery'
         extra_params:
           additionalProperties:
             type: string
           type: object
+        has_refresh_token:
+          description: HasRefreshToken reports whether the stored sign-in can be refreshed.
+          type: boolean
         pkce_enabled:
           type: boolean
         redirect_port:
@@ -2864,6 +3069,13 @@ components:
           type: string
         refresh_replay_enabled:
           type: boolean
+        registered_client_id:
+          description: |-
+            RegisteredClientID and RegisteredRedirectURI are the client a dynamic
+            client registration stored; the registration's secret is never shown.
+          type: string
+        registered_redirect_uri:
+          type: string
         registration_endpoint:
           type: string
         scopes:
@@ -2878,11 +3090,25 @@ components:
         token_expires_at:
           description: When the OAuth token expires
           type: string
-        token_url:
-          type: string
         token_valid:
           description: Whether token is currently valid
           type: boolean
+      type: object
+    contracts.OAuthDiscovery:
+      description: |-
+        Discovery is the authorization server the last connection or sign-in
+        of this process found; absent until one ran.
+      properties:
+        authorization_endpoint:
+          type: string
+        issuer:
+          type: string
+        metadata_url:
+          type: string
+        registration_endpoint:
+          type: string
+        token_endpoint:
+          type: string
       type: object
     contracts.OAuthErrorDetails:
       description: Structured discovery/failure details
@@ -3257,6 +3483,63 @@ components:
         reason:
           type: string
       type: object
+    contracts.RemoteOAuthReport:
+      description: |-
+        RemoteOAuth (Spec 145 FR-035) is the remote sign-in section: present
+        only while remote mode is on or its marker exists. Administrators only.
+      properties:
+        active_logins:
+          type: integer
+        allow_remote_profiles:
+          description: AllowRemoteProfiles names the profiles with allow_remote on.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        classified_last_24h:
+          additionalProperties:
+            type: integer
+          description: |-
+            ClassifiedLast24h counts requests classified remote in the last 24
+            hours by the signal that classified them; RefusedLast24h counts
+            refused remote requests by "<reason>/<signal>".
+          type: object
+        enabled:
+          description: |-
+            Enabled: remote mode is on and usable (mcp_oauth_enabled on, a valid
+            public origin).
+          type: boolean
+        marker_present:
+          description: |-
+            MarkerPresent: remote mode was used and not reset (FR-025a). While it
+            is present and Enabled is false, every tunnel request gets 404.
+          type: boolean
+        pending_requests:
+          type: integer
+        public_origin:
+          type: string
+        refused_last_24h:
+          additionalProperties:
+            type: integer
+          type: object
+        remote_clients:
+          type: integer
+        warnings:
+          items:
+            $ref: '#/components/schemas/contracts.RemoteOAuthWarning'
+          type: array
+          uniqueItems: false
+      type: object
+    contracts.RemoteOAuthWarning:
+      properties:
+        code:
+          type: string
+        informational:
+          description: Informational warnings need no action.
+          type: boolean
+        message:
+          type: string
+      type: object
     contracts.ReplayToolCallRequest:
       properties:
         arguments:
@@ -3496,6 +3779,12 @@ components:
             a duration string (e.g. "120s"); nil/omitted means "inherit the global
             default". Surfaced on the GET path so clients can read back a configured
             override; PATCH/POST accept it via AddServerRequest.
+          type: string
+        instructions_status:
+          description: |-
+            InstructionsStatus is the review state of the server's upstream
+            instructions (Spec 146 FR-013): none|checking|pending|approved|changed|
+            unusable|absent|blocked|off. Administrators only; omitted otherwise.
           type: string
         isolation:
           $ref: '#/components/schemas/contracts.IsolationConfig'
@@ -5666,6 +5955,9 @@ components:
       type: object
     httpapi.ProfileViewData:
       properties:
+        allow_remote:
+          description: AllowRemote is the Spec 145 remote switch; absent = off.
+          type: boolean
         blocked_24h:
           type: integer
         calls_24h:
@@ -5738,6 +6030,73 @@ components:
           type: string
         profile:
           type: string
+      type: object
+    httpapi.RemoteApproveRequest:
+      properties:
+        code:
+          description: Code is the code the remote browser shows, typed by the administrator.
+          type: string
+        request_id:
+          description: RequestID, when given, must be the request the code belongs
+            to.
+          type: string
+      type: object
+    httpapi.RemoteBindingRequest:
+      properties:
+        profile:
+          type: string
+      type: object
+    httpapi.RemoteClientRequest:
+      properties:
+        client_id:
+          type: string
+        display_name:
+          type: string
+        native:
+          description: |-
+            Native marks a desktop client whose sign-in returns to a loopback
+            address on its own computer (default false).
+          type: boolean
+        profile:
+          type: string
+      type: object
+    httpapi.RemoteClientsResponse:
+      properties:
+        clients:
+          items:
+            $ref: '#/components/schemas/runtime.RemoteClientView'
+          type: array
+          uniqueItems: false
+      type: object
+    httpapi.RemoteNativeRequest:
+      properties:
+        native:
+          description: 'Native is required: an empty body must not switch the flag
+            off.'
+          type: boolean
+      required:
+      - native
+      type: object
+    httpapi.RemoteOAuthResetResponse:
+      properties:
+        logins_revoked:
+          description: LoginsRevoked counts the remote logins the reset revoked.
+          type: integer
+        reset:
+          type: boolean
+      type: object
+    httpapi.RemoteRequestsResponse:
+      properties:
+        requests:
+          items:
+            $ref: '#/components/schemas/runtime.RemoteRequestView'
+          type: array
+          uniqueItems: false
+      type: object
+    httpapi.RemoteRevokeResponse:
+      properties:
+        logins_revoked:
+          type: integer
       type: object
     httpapi.RenameProfileRequest:
       properties:
@@ -6123,6 +6482,17 @@ components:
             reviewed (Spec 116 FR-017): a remove and re-add since then is refused
             with 409 server_replaced and the replacement stays quarantined.
           type: integer
+        expected_instructions_hash:
+          description: |-
+            ExpectedInstructionsHash binds the approval to the reviewed upstream
+            instructions (Spec 146 FR-009): the current text is approved with the
+            server, and a text that changed since the review refuses the whole
+            approval with 409 review_out_of_date (stale.instructions "changed").
+            Ignored while the server's upstream_instructions is "off". Present but
+            empty is a mismatch, never "no binding".
+          type:
+          - string
+          - "null"
         force:
           type: boolean
       type: object
@@ -6440,6 +6810,9 @@ components:
       type: object
     runtime.ProfileView:
       properties:
+        allow_remote:
+          description: AllowRemote is the Spec 145 remote switch; absent = off.
+          type: boolean
         blocked_24h:
           type: integer
         calls_24h:
@@ -6495,6 +6868,76 @@ components:
           type: string
         used_by:
           $ref: '#/components/schemas/runtime.UsedBy'
+      type: object
+    runtime.RemoteClientView:
+      properties:
+        blocked_by:
+          type: string
+        client_id:
+          type: string
+        created_at:
+          type: string
+        display_name:
+          type: string
+        last_used_at:
+          type: string
+        logins:
+          type: integer
+        mcp_url:
+          description: |-
+            MCPURL is the address to paste into the client: the public origin +
+            ResourcePath. Empty while remote mode is off or has no usable public
+            origin, so no surface shows a half-built address.
+          type: string
+        native:
+          description: |-
+            Native: a desktop client whose sign-in may return to a loopback
+            address on its own machine (Spec 145 "Desktop clients").
+          type: boolean
+        profile:
+          type: string
+        resource_path:
+          type: string
+        updated_at:
+          type: string
+        usable:
+          type: boolean
+      type: object
+    runtime.RemoteRequestView:
+      properties:
+        blocked_by:
+          type: string
+        client_id:
+          type: string
+        created_at:
+          type: string
+        display_name:
+          type: string
+        eligible:
+          type: boolean
+        existing_logins:
+          type: integer
+        expires_at:
+          type: string
+        native:
+          description: |-
+            Native: this sign-in returns to a loopback address on the requesting
+            computer (a desktop client).
+          type: boolean
+        profile:
+          type: string
+        profile_max_tier:
+          type: string
+        redirect_host:
+          type: string
+        reported_name:
+          type: string
+        request_id:
+          type: string
+        requester_address:
+          type: string
+        status:
+          type: string
       type: object
     runtime.ServiceView:
       properties:
@@ -7352,6 +7795,13 @@ paths:
           - proxy
           - client
           type: string
+      - description: 'One row per call attempt: tool calls plus attempts a profile,
+          token or policy refused (blocking policy_decision rows that are the only
+          row of their attempt). ANDed with type.'
+        in: query
+        name: attempts
+        schema:
+          type: boolean
       - description: 'Include successful call_tool_* internal tool calls (default:
           false, excluded to avoid duplicates)'
         in: query
@@ -7560,6 +8010,13 @@ paths:
         name: type
         schema:
           type: string
+      - description: 'One row per call attempt: tool calls plus attempts a profile,
+          token or policy refused (blocking policy_decision rows that are the only
+          row of their attempt). ANDed with type.'
+        in: query
+        name: attempts
+        schema:
+          type: boolean
       - description: Filter by server name
         in: query
         name: server
@@ -7937,7 +8394,8 @@ paths:
         caller (agent token, or a non-admin server-edition OAuth user session) sees
         only server items whose server it may enumerate (for a profile-pinned token:
         servers within its pin); every other subject type (client, setting) and the
-        skill_review kind (Spec 125 held skills) are administrator-only.'
+        skill_review (Spec 125 held skills) and instructions_review (Spec 146 held
+        upstream instructions) kinds are administrator-only.'
       responses:
         "200":
           content:
@@ -9802,6 +10260,638 @@ paths:
       summary: Preview a sign-in decision
       tags:
       - clients
+  /api/v1/oauth/remote/clients:
+    get:
+      description: Remote clients with their profile, whether they can sign in now
+        (usable, blocked_by), their live login count and last use. Administrator only.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: List remote sign-in clients (Spec 145)
+      tags:
+      - clients
+    post:
+      description: Creates a client that may sign in through the tunnel at /mcp/oauth/{client_id},
+        bound to a profile that allows remote connections (allow_remote). 409 remote_allow_remote_off
+        / no_remote_profile when the profile does not allow them, 409 client_exists
+        when the id is taken. Administrator only.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.RemoteClientRequest'
+        description: Client
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Profile does not allow remote connections, or the id is taken
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Invalid client id or display name
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Create a remote sign-in client (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/clients/{client}:
+    delete:
+      description: Revokes every login of the client and removes it. Administrator
+        only.
+      parameters:
+      - description: Client id
+        in: path
+        name: client
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown client
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Remove a remote sign-in client (Spec 145)
+      tags:
+      - clients
+    get:
+      description: Administrator only. 404 client_not_found for an unknown client.
+      parameters:
+      - description: Client id
+        in: path
+        name: client
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown client
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Get one remote sign-in client (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/clients/{client}/binding:
+    put:
+      description: The new profile must allow remote connections. Existing logins
+        of the client follow the new profile on their next request. Administrator
+        only.
+      parameters:
+      - description: Client id
+        in: path
+        name: client
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.RemoteBindingRequest'
+        description: Profile
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown client
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Profile does not allow remote connections
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Bind a remote sign-in client to another profile (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/clients/{client}/native:
+    put:
+      description: native=true lets the client's sign-in return to a loopback address
+        on its own computer (http://127.0.0.1, http://[::1] or http://localhost, any
+        port, path and query exact, RFC 8252 §7.3). native=false restores the https
+        allow-list only, ends the client's open requests and refuses a code not yet
+        exchanged; existing logins stay. Administrator only.
+      parameters:
+      - description: Client id
+        in: path
+        name: client
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.RemoteNativeRequest'
+        description: Desktop app flag (required)
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown client
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Mark a remote sign-in client as a desktop app (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/clients/{client}/revoke:
+    post:
+      description: The client stays; its logins stop working on their next request
+        and open requests end. Administrator only.
+      parameters:
+      - description: Client id
+        in: path
+        name: client
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown client
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Revoke every login of a remote client (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/requests:
+    get:
+      description: 'Pending requests with the client, its profile and whether it may
+        sign in now, the redirect host, the address the tunnel reported and the expiry.
+        The approval code is never shown here: it is read from the remote browser
+        and typed. Administrator only.'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: List pending remote sign-in requests (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/requests/{id}:
+    get:
+      description: Administrator only. 404 request_not_found for an unknown or ended
+        request.
+      parameters:
+      - description: Request id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown request
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Get one remote sign-in request (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/requests/{id}/deny:
+    post:
+      description: The waiting browser is sent back to the client with access_denied.
+        Administrator only.
+      parameters:
+      - description: Request id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Already decided
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Deny a remote sign-in request (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/requests/approve:
+    post:
+      description: Approves the pending request whose code the remote browser shows.
+        With request_id the code must be that request's. The client must still be
+        allowed to sign in (checked before the code). 422 wrong_code for a code that
+        matches nothing; the fifth wrong code cancels every pending remote request
+        (429 too_many_wrong_codes). The answer never carries the redirect or the authorization
+        code. Administrator only.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.RemoteApproveRequest'
+        description: Code
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Unknown request, or remote mode is off
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: The client may not sign in remotely, or the request was decided
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Wrong or missing code
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/httpapi.ClientBindingErrorResponse'
+          description: Too many wrong codes
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Approve a remote sign-in request by its code (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/reset:
+    post:
+      description: 'Forgets that remote mode was ever used: deletes the remote-mode
+        marker, so requests are no longer classified while remote mode is off and
+        tunnel traffic is served as before remote mode was first switched on, and
+        removes every remote client, registration and login (FR-025a). Refused with
+        409 while remote_oauth.enabled is on. Administrator only; never served to
+        a remote request.'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Reset done
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Remote mode is on
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Reset remote mode (Spec 145)
+      tags:
+      - clients
+  /api/v1/oauth/remote/status:
+    get:
+      description: Remote mode, the public origin, whether the remote-mode marker
+        exists, counts of remote requests in the last 24 hours by classifying signal
+        and refusal reason, pending requests, remote clients and active logins, the
+        profiles that allow remote connections, and the doctor warnings (FR-035).
+        While remote mode is off and was never used, everything is empty. Administrator
+        only.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Remote sign-in status (Spec 145)
+      tags:
+      - clients
   /api/v1/onboarding/mark:
     post:
       description: |-
@@ -11656,6 +12746,249 @@ paths:
       summary: Enable an upstream server
       tags:
       - servers
+  /api/v1/servers/{id}/instructions:
+    get:
+      description: 'Administrator only (Spec 146). The review data of the instructions
+        the server sent in its initialize handshake: status (none|checking|pending|approved|changed|unusable|absent|blocked|off),
+        the approved copy agents receive, the previous approved copy, up to 11 recent
+        approved copies, the current text, the scan evidence and the served-copy check.
+        served says whether agents receive the approved copy now. A scoped agent token
+        is refused with 403.'
+      parameters:
+      - description: Server name
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.InstructionsResponse'
+          description: Instructions review data (inside the data envelope)
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Server not found
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Instructions review unavailable
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Upstream instructions of a server
+      tags:
+      - servers
+  /api/v1/servers/{id}/instructions/approve:
+    post:
+      description: 'Administrator only (Spec 146). Approves the server''s current
+        instructions text for exactly the text the reviewer saw: expected_hash (required)
+        is the current hash from GET …/instructions, expected_incarnation binds the
+        approval to the reviewed server. Checked in order: 409 server_replaced; 422
+        instructions_unusable (unusable, absent, none or off); 409 review_out_of_date
+        with stale.instructions "changed" when the text changed since the review.
+        A text in checking is approvable. The blocked mark is not touched. A scoped
+        agent token is refused with 403.'
+      parameters:
+      - description: Server name
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/contracts.InstructionsApproveRequest'
+        description: The review binding
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.InstructionsDecisionResponse'
+          description: Approved (inside the data envelope)
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Invalid request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Server not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.InstructionsStaleReviewResponse'
+          description: review_out_of_date or server_replaced
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.SkillsErrorResponse'
+          description: instructions_unusable
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Internal server error
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Approve the upstream instructions of a server
+      tags:
+      - servers
+  /api/v1/servers/{id}/instructions/block:
+    post:
+      description: Administrator only (Spec 146). While blocked no instructions of
+        the server reach agents, whatever it sends and whatever the trust mode. expected_incarnation
+        is optional. 409 server_replaced when the server was removed or replaced since
+        it was reviewed. A scoped agent token is refused with 403.
+      parameters:
+      - description: Server name
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/contracts.InstructionsBlockRequest'
+        description: The review binding
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.InstructionsDecisionResponse'
+          description: Blocked (inside the data envelope)
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Invalid request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Server not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: server_replaced
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Internal server error
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Block the upstream instructions of a server
+      tags:
+      - servers
+  /api/v1/servers/{id}/instructions/unblock:
+    post:
+      description: Administrator only (Spec 146). Clears the blocked mark; the approval
+        state is not changed. expected_incarnation is optional. 409 server_replaced
+        when the server was removed or replaced since it was reviewed. A scoped agent
+        token is refused with 403.
+      parameters:
+      - description: Server name
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/contracts.InstructionsBlockRequest'
+        description: The review binding
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.InstructionsDecisionResponse'
+          description: Unblocked (inside the data envelope)
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Invalid request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Server not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: server_replaced
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Internal server error
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Unblock the upstream instructions of a server
+      tags:
+      - servers
   /api/v1/servers/{id}/login:
     post:
       description: Initiate OAuth authentication flow for a specific upstream MCP
@@ -11708,7 +13041,9 @@ paths:
     post:
       description: Clear OAuth authentication token and disconnect a specific upstream
         MCP server. The server will need to re-authenticate before tools can be used
-        again.
+        again. The whole stored OAuth record goes, including a dynamically registered
+        client, so the next sign-in registers a new one; this also works when no sign-in
+        was completed.
       parameters:
       - description: Server ID or name
         in: path
@@ -12072,7 +13407,11 @@ paths:
         (pending, or approved and enabled, minus block) changed or appeared since
         the review, or a block target no longer exists, the response is 409 review_out_of_date,
         nothing is written and the server stays quarantined. Tools listed after the
-        approval wait for review.'
+        approval wait for review. With expected_instructions_hash (Spec 146) the current
+        upstream instructions text is approved together with the server; when it changed
+        since the review the response is 409 review_out_of_date with stale.instructions
+        "changed" and nothing is written. The response adds instructions_pending and
+        instructions_off.'
       parameters:
       - description: Server name
         in: path
@@ -12113,6 +13452,13 @@ paths:
           description: Dangerous scan verdict requires force, approval failed, the
             review is out of date (error_code review_out_of_date), or server_replaced
             (the server was removed or re-added since expected_incarnation)
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.SkillsErrorResponse'
+          description: 'instructions_unusable: expected_instructions_hash names a
+            text that cannot be approved'
       security:
       - ApiKeyAuth: []
       - ApiKeyQuery: []

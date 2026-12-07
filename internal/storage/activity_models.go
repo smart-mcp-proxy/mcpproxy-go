@@ -39,6 +39,11 @@ const (
 	// current_hash, reason, approved_by, actor_kind, actor_name, surface.
 	// Administrator-only: it names skills that may not be approved.
 	ActivityTypeSkillQuarantineChange ActivityType = "skill_quarantine_change"
+	// ActivityTypeInstructionsChange records a change of a server's reviewed
+	// upstream instructions (Spec 146 FR-014). Metadata: action,
+	// previous_hash, current_hash, reason, approved_by and the actor; never
+	// the text. Administrator-only.
+	ActivityTypeInstructionsChange ActivityType = "instructions_change"
 	// ActivityTypeToolTitleApproved / ActivityTypeToolTitleWithheld record a
 	// tool title decision (Spec 137 FR-010a). They carry the raw title
 	// text, which may be unreviewed, so both are administrator-only.
@@ -110,6 +115,7 @@ var ValidActivityTypes = []string{
 	string(ActivityTypeConfigChange),
 	string(ActivityTypeToolQuarantineChange),
 	string(ActivityTypeSkillQuarantineChange),
+	string(ActivityTypeInstructionsChange),
 	string(ActivityTypeSkillAccess),
 	string(ActivityTypeSecurityScan),
 	string(ActivityTypeCredentialBroker),
@@ -131,7 +137,7 @@ var ValidActivityTypes = []string{
 // (#1964). A tool title row carries title text that may be unreviewed (Spec
 // 137 FR-010a).
 func IsAdminOnlyActivityType(t ActivityType) bool {
-	return t == ActivityTypeSkillQuarantineChange || t == ActivityTypeSkillAccess || t == ActivityTypeClientRequest ||
+	return t == ActivityTypeSkillQuarantineChange || t == ActivityTypeInstructionsChange || t == ActivityTypeSkillAccess || t == ActivityTypeClientRequest ||
 		t == ActivityTypeToolTitleApproved || t == ActivityTypeToolTitleWithheld
 }
 
@@ -645,6 +651,16 @@ type ActivityFilter struct {
 	// call_tool_* row is ever the sole witness of a call.
 	// Default: true (to avoid duplicate entries in UI/CLI)
 	ExcludeCallToolSuccess bool
+
+	// Attempts selects one row per call attempt: tool_call and
+	// internal_tool_call rows, and a blocking policy_decision only when it is
+	// the counted row of its attempt (a call a profile, token or policy refused
+	// before any tool_call row was written). An allow verdict and a companion
+	// decision next to a tool_call row are not attempts of their own (Spec 124
+	// D2, AttemptRoleOf); nor is any other row type. It is the Web UI's Tool
+	// calls view and the CLI's --view calls. ANDed with Types when both are set.
+	// ExcludeCallToolSuccess still governs the call_tool_* mirrors.
+	Attempts bool
 }
 
 // DefaultActivityFilter returns an ActivityFilter with sensible defaults
@@ -716,6 +732,10 @@ func (f *ActivityFilter) Matches(record *ActivityRecord) bool {
 		if !typeMatches {
 			return false
 		}
+	}
+
+	if f.Attempts && !IsAttemptRow(record) {
+		return false
 	}
 
 	// Authorization filter first: a caller must never be able to widen its own

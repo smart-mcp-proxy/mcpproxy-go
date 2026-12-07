@@ -270,14 +270,24 @@ export interface ServerOAuthConfig {
   token_endpoint?: string
   registration_endpoint?: string
   auth_server_metadata_url?: string
-  // Discovered endpoints; currently always empty.
-  auth_url?: string
-  token_url?: string
   token_expires_at?: string
   token_valid?: boolean
   // True when the server has no oauth block and this object only reports
   // OAuth detected at runtime. A configured block, even an empty one, is not.
   autodiscovery?: boolean
+  // Read-only runtime state; a write ignores it. Discovery is what the last
+  // connection or sign-in found in this process.
+  discovery?: {
+    metadata_url?: string
+    issuer?: string
+    authorization_endpoint?: string
+    token_endpoint?: string
+    registration_endpoint?: string
+  }
+  // The client a dynamic registration stored (never its secret).
+  registered_client_id?: string
+  registered_redirect_uri?: string
+  has_refresh_token?: boolean
 }
 
 export interface Server {
@@ -317,6 +327,10 @@ export interface Server {
   // Optional because the REST status payload only includes it once the
   // backend exposes the flag; absent/undefined is treated as OFF (protected).
   auto_approve_tool_changes?: boolean
+  // Spec 146 FR-013: review state of the server's upstream instructions
+  // (none|checking|pending|approved|changed|unusable|absent|blocked|off).
+  // Administrators only; absent for a scoped caller and on an older core.
+  instructions_status?: string
   // Per-server approval trust mode (spec 086: 'auto' | 'scan' | 'manual').
   // Raw configured value exactly as delivered — absent when unset, possibly a
   // value migrated from the legacy flags above, possibly an unrecognized
@@ -1178,6 +1192,7 @@ export type ActivityType =
   | 'upstream_event'
   /** Spec 125: a skill's approval state change (administrator-only). */
   | 'skill_quarantine_change'
+  | 'instructions_change'
   /** Spec 125: an agent searched, loaded or read a skill (never carries the skill text). */
   | 'skill_access'
   /** #1964: an upstream server asked the calling client for elicitation, sampling or roots. */
@@ -1250,6 +1265,8 @@ export interface ActivityRecord {
   token_name?: string
   /** Why a profile refused the call (activity of status "blocked"). */
   block_reason?: ProfileBlockReason
+  /** A blocking policy_decision recorded next to the tool_call row of the same attempt (Spec 124 D2): not an attempt of its own. */
+  companion?: boolean
   /** Spec 113-c: what failed on an errored tool call. Absent on success and on pre-113 records. */
   error_class?:
     | 'network'
@@ -1678,8 +1695,8 @@ export interface ReviewScan {
 
 export interface ReviewQueueRow {
   server: string
-  /** skill_review (Spec 125): the server's only owed review is held skills. */
-  kind: 'server_review' | 'tool_review' | 'skill_review' | string
+  /** skill_review (Spec 125): the server's only owed review is held skills. instructions_review (Spec 146): a row the Web UI adds for held instructions alone. */
+  kind: 'server_review' | 'tool_review' | 'skill_review' | 'instructions_review' | string
   quarantined: boolean
   /** Configured enabled state; absent on an older core (treat as enabled). */
   enabled?: boolean
@@ -1690,6 +1707,8 @@ export interface ReviewQueueRow {
   /** Held skills (Spec 125). Administrator-only: absent for a scoped caller. */
   skills_pending?: number
   skills_changed?: number
+  /** Spec 146: set by the Web UI (never sent by the core) when the server has an instructions_review attention item. */
+  instructions_review?: boolean
   scan?: ReviewScan
   since?: string
 }
@@ -1761,7 +1780,62 @@ export interface ProfileConfig {
   switchable_to?: string[]
   /** Response limit in characters for calls under the profile; absent = inherit the global limit, 0 = no limit. */
   tool_response_limit?: number
+  /** Spec 145 FR-020a: send ONLY when the user changed the checkbox (an omitted value leaves the stored switch alone). */
+  allow_remote?: boolean
+  /** The value the editor loaded (false for a new profile); required next to allow_remote, a stale base is refused with 409 allow_remote_conflict. */
+  allow_remote_base?: boolean
 }
+
+// ---- Spec 145: remote browser sign-in through the user's own tunnel ----
+export interface RemoteOAuthWarning { code: string; message: string; informational?: boolean }
+export interface RemoteOAuthStatus {
+  enabled: boolean
+  public_origin?: string
+  marker_present: boolean
+  classified_last_24h: Record<string, number>
+  refused_last_24h: Record<string, number>
+  pending_requests: number
+  remote_clients: number
+  active_logins: number
+  allow_remote_profiles: string[]
+  warnings: RemoteOAuthWarning[]
+}
+export interface RemoteClient {
+  client_id: string
+  display_name?: string
+  profile: string
+  created_at: string
+  updated_at?: string
+  usable: boolean
+  /** no_binding | profile_missing | allow_remote_off | not_remote_client | remote_disabled */
+  blocked_by?: string
+  logins: number
+  last_used_at?: string
+  resource_path: string
+  /** The address to paste into the client (public origin + resource_path); absent while remote mode is off or has no public origin. */
+  mcp_url?: string
+  /** A desktop app: its sign-in returns to a loopback address on its own computer. */
+  native: boolean
+}
+export interface RemoteSignInRequest {
+  request_id: string
+  client_id: string
+  display_name?: string
+  profile?: string
+  profile_max_tier?: string
+  eligible: boolean
+  blocked_by?: string
+  redirect_host: string
+  reported_name?: string
+  requester_address: string
+  created_at: string
+  expires_at: string
+  existing_logins: number
+  status: string
+  /** The client is a desktop app; redirect_host is a loopback address on its computer. */
+  native?: boolean
+}
+export interface RemoteClientCreate { client_id: string; display_name?: string; profile: string; native?: boolean }
 
 export type ProfileMoved = { clients: string[]; tokens: string[] }
 export interface ProfileRenameResult { profile: ProfileView; moved: ProfileMoved }
@@ -2012,3 +2086,58 @@ export interface ServiceView extends ServiceConfig {
   /** The services whose depends_on names this service. */
   needed_by?: string[]
 }
+// Spec 146: reviewed upstream server instructions (administrator-only REST,
+// GET /api/v1/servers/{id}/instructions). Every text here was written by an
+// upstream server: render it as plain text only.
+export interface InstructionsCopy {
+  text: string
+  hash: string
+  approved_at?: string
+  approved_by?: string
+}
+
+export interface InstructionsCurrent {
+  /** Empty for an unusable (oversize) text; hash and bytes are always kept. */
+  text: string
+  hash: string
+  bytes: number
+}
+
+export interface InstructionsFinding {
+  rule: string
+  severity: string
+  evidence?: string
+  signals?: string[]
+}
+
+export interface InstructionsScanView {
+  hash: string
+  bundle_digest?: string
+  verdict?: string
+  complete: boolean
+  hold_reason?: string
+  signals: string[] | null
+  findings: InstructionsFinding[] | null
+  scanned_at?: string
+}
+
+export interface InstructionsResponse {
+  server: string
+  incarnation: number
+  /** none|checking|pending|approved|changed|unusable|absent|blocked|off */
+  status: string
+  record_status?: string
+  blocked: boolean
+  approved: InstructionsCopy | null
+  previous_approved: InstructionsCopy | null
+  approved_history: InstructionsCopy[] | null
+  current: InstructionsCurrent | null
+  unusable_reason: string | null
+  operator_review_required: boolean
+  scan: InstructionsScanView | null
+  served_check: InstructionsScanView | null
+  /** Whether agents receive the approved copy now. */
+  served: boolean
+}
+
+export interface InstructionsDecisionResponse { status: string; changed: boolean }

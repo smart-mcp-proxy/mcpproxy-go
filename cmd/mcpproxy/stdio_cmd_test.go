@@ -247,13 +247,25 @@ func TestStdioSinkBoundedAndRedacts(t *testing.T) {
 	stdioSinkOut = writerFunc(func(p []byte) (int, error) { <-block; return len(p), nil })
 	t.Cleanup(func() { stdioSinkOut = old; close(block) })
 	s := newStdioSink("mcp_agt_sinksecret012345")
-	start := time.Now()
-	for i := 0; i < 100000; i++ {
-		s.Line(strings.Repeat("x", 100))
+	// A caller that waited for the blocked stderr would never return, so
+	// the deadline only has to tell "returned" from "stuck": it is far
+	// above what the loop costs on a slow runner under -race, where a
+	// tight wall-clock bound on the whole loop failed for CPU time alone.
+	line := strings.Repeat("x", 100)
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		for i := 0; i < 4*stdioSinkLimit/len(line); i++ { // four times what the queue holds
+			s.Line(line)
+		}
+		s.Line("leak mcp_agt_sinksecret012345")
+		s.Close(100 * time.Millisecond)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(time.Minute):
+		t.Fatal("a blocked stderr blocked the caller")
 	}
-	s.Line("leak mcp_agt_sinksecret012345")
-	s.Close(100 * time.Millisecond)
-	assert.Less(t, time.Since(start), 2*time.Second, "a blocked stderr never blocks the caller")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	assert.LessOrEqual(t, s.size, stdioSinkLimit)

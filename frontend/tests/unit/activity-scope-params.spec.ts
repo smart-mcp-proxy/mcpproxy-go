@@ -210,12 +210,14 @@ describe('Activity scope params (Spec 108-j)', () => {
     expect(getActivitiesMock).toHaveBeenCalledTimes(1)
   })
 
-  it('a blocked filter on the Tool calls view also asks for policy decisions (a profile refusal is stored as one)', async () => {
-    await mountActivityAt('/activity?client=cursor&status=blocked')
-    const types = String(getActivitiesMock.mock.calls.at(-1)![0].type).split(',')
-    expect(types).toEqual(expect.arrayContaining(['tool_call', 'internal_tool_call', 'policy_decision']))
-    await mountActivityAt('/activity?client=cursor')
-    expect(String(getActivitiesMock.mock.calls.at(-1)![0].type)).not.toContain('policy_decision')
+  it('the Tool calls view asks for call attempts, refusals included, with or without a blocked filter (a profile refusal is a policy decision)', async () => {
+    for (const path of ['/activity?client=cursor&status=blocked', '/activity?client=cursor']) {
+      await mountActivityAt(path)
+      const params = getActivitiesMock.mock.calls.at(-1)![0]
+      expect(String(params.type).split(',')).toEqual(['tool_call', 'internal_tool_call', 'policy_decision'])
+      expect(params.attempts).toBe(true)
+      expect(params.client).toBe('cursor')
+    }
   })
 
   it('the Sessions view issues no /activity request but still narrows /sessions by the same scope', async () => {

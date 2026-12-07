@@ -366,9 +366,10 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   `token_endpoint`, `registration_endpoint`, `auth_server_metadata_url`) moves
   to another origin or is added or removed: the stored secret is never sent to
   a new host, so type it again. An unknown key in the block is refused with
-  `400` naming the key; the read-only fields `GET` adds (`auth_url`,
-  `token_url`, `token_expires_at`, `token_valid`, `redirect_port`) are
-  accepted and ignored, and a block with `"autodiscovery": true` is refused.
+  `400` naming the key; the read-only fields `GET` adds (`discovery`,
+  `registered_client_id`, `registered_redirect_uri`, `has_refresh_token`,
+  `token_expires_at`, `token_valid`, `redirect_port`) are accepted and
+  ignored, and a block with `"autodiscovery": true` is refused.
   The block is validated as on create. `"oauth": null` deletes the block; an
   empty object `{}` is kept, and any `oauth` block, even an empty one, makes
   the server use OAuth. Omitting `oauth` leaves the block unchanged. Changing a
@@ -381,7 +382,14 @@ curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
   an `oauth` object with `"autodiscovery": true` means the server has no block
   configured and OAuth was found at runtime. With `reveal_secret_headers: true`
   an authenticated admin gets `client_secret` from `GET` in clear, like
-  headers. The request body is limited to 1 MiB (`413` above it).
+  headers. `GET` also reports read-only runtime state, which a write ignores:
+  `discovery` (`metadata_url`, `issuer`, `authorization_endpoint`,
+  `token_endpoint`, `registration_endpoint`: what the last connection or
+  sign-in of this process discovered, absent until one ran),
+  `registered_client_id` and `registered_redirect_uri` (the client a dynamic
+  registration stored, never its secret), `has_refresh_token`,
+  `token_expires_at` and `token_valid`. No token is ever returned. The request
+  body is limited to 1 MiB (`413` above it).
 
   ```bash
   curl -X PATCH -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
@@ -541,7 +549,10 @@ OAuth errors return structured error responses for better debugging:
 
 #### POST /api/v1/servers/{name}/logout
 
-Clear OAuth tokens and disconnect a server.
+Clear OAuth tokens and disconnect a server. This deletes the server's whole
+stored OAuth record, including a dynamically registered client, so the next
+sign-in registers a new client. It works without a completed sign-in too, which
+clears a registration left over from a sign-in that never finished.
 
 #### POST /api/v1/servers/{name}/rename
 
@@ -2032,6 +2043,46 @@ Errors (nothing is written for any of them):
 #### POST /api/v1/servers/{id}/skills/block and /unblock
 
 Administrator only. Set or clear the blocked mark. A blocked skill is never offered to an agent, and no refresh, content change or automatic approval clears the mark. Unblocking does not approve: a skill that is not approved stays unavailable. Body: `{"skills": ["hf-cli"], "expected_incarnation": 3}`; `expected_incarnation` is optional. Answer: `{"success": true, "data": {"changed": 1}}` with the number of skills whose mark changed. The same `400`, `403`, `404`, `409 skills_disabled` and `409 server_replaced` answers as approve apply.
+
+### Upstream instructions
+
+Spec 146. Administrator only: a scoped agent token gets `403` on every route and nothing is read. See [Server instructions are reviewed](../features/security-quarantine.md#server-instructions).
+
+#### GET /api/v1/servers/{id}/instructions
+
+```json
+{
+  "success": true,
+  "data": {
+    "server": "weather",
+    "incarnation": 7,
+    "status": "changed",
+    "record_status": "changed",
+    "blocked": false,
+    "approved": { "text": "…", "hash": "in1-…", "approved_at": "…", "approved_by": "baseline" },
+    "previous_approved": null,
+    "approved_history": [ { "text": "…", "hash": "in1-…", "approved_at": "…", "approved_by": "baseline" } ],
+    "current": { "text": "…", "hash": "in1-…", "bytes": 412 },
+    "unusable_reason": null,
+    "operator_review_required": false,
+    "scan": { "hash": "in1-…", "bundle_digest": "…", "verdict": "clean", "complete": true, "signals": [], "findings": [] },
+    "served_check": null,
+    "served": true
+  }
+}
+```
+
+`status` is `none|checking|pending|approved|changed|unusable|absent|blocked|off`; `served` says whether agents receive the approved copy now. `404` for an unknown server.
+
+#### POST /api/v1/servers/{id}/instructions/approve
+
+Body `{"expected_hash": "in1-…", "expected_incarnation": 7}` (`expected_hash` required). Checked in order: `409 server_replaced`; `422 instructions_unusable` (unusable, absent, none or off); `409 review_out_of_date` with `"stale": {"instructions": "changed"}` and `current_hash`. `200 {"status": "approved", "changed": true}`.
+
+#### POST /api/v1/servers/{id}/instructions/block · /unblock
+
+Optional body `{"expected_incarnation": 7}`. `200 {"status": "blocked"|"unblocked", "changed": bool}`, `409 server_replaced`.
+
+`POST /api/v1/servers/{id}/security/approve` accepts `expected_instructions_hash` (approved in the same commit, or the approval is refused whole with `409 review_out_of_date`, `stale.instructions: "changed"`; ignored while `upstream_instructions` is `off`) and answers `instructions_pending` and `instructions_off`. `GET /api/v1/servers` adds `instructions_status` for administrators. SSE `instructions.changed` (`{"server", "status"}`) and the `instructions_review` attention kind are administrator-only.
 
 ### Real-time Updates
 

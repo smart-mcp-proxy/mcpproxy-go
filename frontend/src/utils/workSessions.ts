@@ -53,7 +53,7 @@ export function normalizeTimelineAt(raw: string | null | undefined): string {
  * (`IsAdminOnlyActivityType` in internal/storage/activity_models.go), so
  * `at=row:<id>` has no such row for them.
  */
-const NOT_IN_A_TIMELINE = new Set(['client_request', 'skill_access', 'skill_quarantine_change', 'tool_title_approved', 'tool_title_withheld'])
+const NOT_IN_A_TIMELINE = new Set(['client_request', 'skill_access', 'skill_quarantine_change', 'instructions_change', 'tool_title_approved', 'tool_title_withheld'])
 
 /**
  * Whether "open the session timeline at this row" can find the row. (A
@@ -157,13 +157,14 @@ export function timelineCliCommand(view: TimelineCliView): string {
 
 /**
  * The query of the Tool calls view for one session (FR-065), as a `linkTo`
- * patch. A session's count is of attempts, and an attempt MCPProxy refused is
- * stored as a decision, which the view leaves out by default: the three types
- * are named, so a session of refusals only does not open an empty table. The
- * page's time range is dropped: neither the list nor a timeline applied it.
+ * patch. A session's count is of attempts, and the Tool calls view lists one
+ * row per attempt (refused ones included) when no Type filter overrides it, so
+ * the patch clears `type`: the rows then match the count, with no companion
+ * decision listed twice. The page's time range is dropped: neither the list
+ * nor a timeline applied it.
  */
 export function sessionCallsPatch(id: string): Record<string, string> {
-  return { view: 'calls', session: id, type: 'tool_call,internal_tool_call,policy_decision', from: '', to: '' }
+  return { view: 'calls', session: id, type: '', from: '', to: '' }
 }
 
 const two = (n: number) => String(n).padStart(2, '0')

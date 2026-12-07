@@ -30,6 +30,7 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 	var all bool
 	var fromReview string
 	var approveTitles bool
+	var approveInstructions bool
 	cmd := &cobra.Command{Use: "review", Short: "Inspect and decide quarantined server reviews"}
 	cmd.AddCommand(&cobra.Command{Use: "list", Short: "List servers needing review", RunE: func(_ *cobra.Command, _ []string) error {
 		return runReviewRead("/api/v1/review")
@@ -126,6 +127,24 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 			if state.incarnation > 0 {
 				body["expected_incarnation"] = state.incarnation
 			}
+			// Spec 146: instructions are approved after the tools, bound to
+			// the hash printed here.
+			var instrHash string
+			instrInc := state.incarnation
+			if approveInstructions {
+				h, inc, ok, err := reviewInstructionsBinding(server)
+				if err != nil {
+					return err
+				}
+				if ok {
+					instrHash = h
+					// A saved review may carry no incarnation: bind to the
+					// one the instructions were read at.
+					if instrInc <= 0 {
+						instrInc = inc
+					}
+				}
+			}
 			if !yes {
 				printReviewReachable(server, reachable)
 				confirmed, err := confirm(fmt.Sprintf("Approve review for server '%s'?", server))
@@ -133,7 +152,13 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 					return reviewDeclined("Approval cancelled.", err)
 				}
 			}
-			return runReviewWrite(server, "tools/approve", body)
+			if err := runReviewWrite(server, "tools/approve", body); err != nil {
+				return err
+			}
+			if instrHash != "" {
+				return approveReviewedInstructions(server, instrHash, instrInc)
+			}
+			return nil
 		}
 		if approveTitles {
 			return fmt.Errorf("--approve-titles applies to a trusted server's review; approve the server first, then run 'mcpproxy review approve %s --approve-titles'", server)
@@ -146,6 +171,20 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 		}
 		if state.incarnation > 0 {
 			body["expected_incarnation"] = state.incarnation
+		}
+		// Spec 146 FR-009: the instructions printed here are approved in the
+		// same commit as the server, or the whole approval is refused.
+		if approveInstructions {
+			h, inc, ok, err := reviewInstructionsBinding(server)
+			if err != nil {
+				return err
+			}
+			if ok {
+				body["expected_instructions_hash"] = h
+				if _, has := body["expected_incarnation"]; !has && inc > 0 {
+					body["expected_incarnation"] = inc
+				}
+			}
 		}
 		// Spec 117 FR-026: the approval records the server's tool baseline,
 		// so nothing it lists later is auto-approved.
@@ -184,6 +223,7 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 	approve.Flags().BoolVar(&force, "force", false, "Force approval when the scan verdict is dangerous")
 	approve.Flags().BoolVar(&yes, "yes", false, "Confirm the approval (without --from-review: approve what the server serves now, still refused if it changes during the call)")
 	approve.Flags().BoolVar(&approveTitles, "approve-titles", false, "Also approve the pending tool titles printed before the confirmation (Spec 137); without it no title is approved, --yes included")
+	approve.Flags().BoolVar(&approveInstructions, "approve-instructions", false, "Also approve the server's current upstream instructions, printed before the confirmation (Spec 146); a quarantined server's approval is then refused whole if they changed")
 	approve.Flags().StringVar(&fromReview, "from-review", "", "Bind the approval to a review saved with 'mcpproxy review show <server> -o json'; it fails as out of date when a definition changed since")
 	cmd.AddCommand(approve)
 	reject := &cobra.Command{Use: "reject <server>", Short: "Keep a server quarantined", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {

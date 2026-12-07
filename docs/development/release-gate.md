@@ -120,6 +120,15 @@ page disagree):
 - `connect-browser-login.spec.ts` (Spec 132, run by `scripts/run-connect-sweep.sh` against
   scratch-HOME cores with browser login on and off): the Connect dialog's
   browser-login choice, diff preview, connect and Undo.
+- `instructions-review.spec.ts` (Spec 146, run by `scripts/run-instructions-sweep.sh`
+  against a scratch core with two stdio fixtures whose instructions it rewrites):
+  the server review binding the instructions hash, a held change in the
+  Instructions tab, Review queue and Home, live SSE refresh, scan-mode
+  auto-approval with its before-state, block/unblock, and Activity rows.
+- `remote-signin.spec.ts` (Spec 145, run by `scripts/run-remote-signin-sweep.sh` against a
+  scratch core with remote mode on): the profile editor's "Allow remote connection through
+  the tunnel" checkbox and its payload, Clients -> Remote (status, add, blocked state, revoke,
+  forget) and approval by typed code with client strings rendered as text.
 - `visual-a11y-sweep.spec.ts`: WCAG contrast, layouts, accessible names, themes.
 - `navigation-consistency.spec.ts`: Spec 109 sidebar, header, command palette,
   `+ Add` menu, redirects and filtered deep links.
@@ -175,6 +184,11 @@ page disagree):
   after its confirm dialog, and "Convert to secret" sends the literal client
   secret to `config-to-secret` (answered by the test: the sweep has no keyring).
   Needs no fixture upstream.
+- `server-oauth-state.spec.ts`: the Sign-in section of the same card: what
+  discovery found and the registered client are listed (the runtime state is
+  added to the GET responses in the browser, since the sweep has no upstream
+  that signs in), Forget registration asks first and then calls logout, and a
+  server without OAuth shows no section.
 - `client-oauth-consent.spec.ts` (spec 132): the browser-login consent page.
   The sweep core runs with `MCPPROXY_MCP_OAUTH_ENABLED=true`; a scripted public
   client registers and authorizes, then the page is approved on the per-client

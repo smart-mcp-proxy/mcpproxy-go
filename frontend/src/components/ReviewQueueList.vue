@@ -6,6 +6,8 @@
       <span v-if="row.quarantined" class="badge badge-warning badge-sm">Quarantined</span>
       <!-- Spec 125: a tool row that also has held skills offers the Skills tab too. -->
       <router-link v-if="row.kind !== REVIEW_KIND_SKILL_REVIEW && heldSkillCount(row) > 0" :to="serverSkillsReviewLink(row.server)" class="btn btn-ghost btn-xs shrink-0" :data-test="`servers-review-skills-link-${row.server}`">Skills</router-link>
+      <!-- Spec 146: a row that also has held upstream instructions offers the Instructions tab too. -->
+      <router-link v-if="row.kind !== REVIEW_KIND_INSTRUCTIONS_REVIEW && row.instructions_review" :to="instructionsReviewLink(row.server)" class="btn btn-ghost btn-xs shrink-0" :data-test="`servers-review-instructions-link-${row.server}`">Instructions</router-link>
       <router-link :to="reviewQueueRowLink(row, change)" class="btn btn-primary btn-xs shrink-0" :data-test="`servers-review-link-${row.server}`" @click="$emit('review', $event, row.server)">Review</router-link>
     </li>
   </ul>
@@ -13,6 +15,7 @@
 <script setup lang="ts">
 import type { ReviewQueueRow } from '@/types'
 import { REVIEW_KIND_SKILL_REVIEW, heldSkillCount, reviewQueueRowLink, reviewQueueRowSubtitle, serverSkillsReviewLink } from '@/utils/reviewQueue'
+import { REVIEW_KIND_INSTRUCTIONS_REVIEW, instructionsReviewLink } from '@/utils/instructions'
 defineProps<{ rows: ReviewQueueRow[]; change?: string }>()
 defineEmits<{ review: [event: MouseEvent, server: string] }>()
 </script>

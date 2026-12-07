@@ -231,6 +231,10 @@ type Client struct {
 	// skills (Spec 139 FR-017). It must not call back into this client: on
 	// connect it runs with c.mu held.
 	onSkillsAnnounced func(serverName string) error
+	// onInitialized receives the instructions of every successful initialize
+	// on the current connection (Spec 146 FR-001). It may run with c.mu
+	// held, so it must not block or call back into this client.
+	onInitialized func(serverName, instructions string)
 	// skillsSeen latches, for this client's lifetime, that some handshake
 	// announced the skills extension: the server's plain resources stay out
 	// even if a later session drops the extension, whatever the persisted
@@ -1315,6 +1319,14 @@ func (c *Client) SetOnSessionReinitializedCallback(callback func(serverName stri
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onSessionReinitialized = callback
+}
+
+// SetOnInitializedHook sets the hook that receives the instructions of every
+// successful initialize (Spec 146 FR-001). It must not block.
+func (c *Client) SetOnInitializedHook(hook func(serverName, instructions string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onInitialized = hook
 }
 
 // SetOnSkillsAnnouncedHook sets the hook run synchronously on every
