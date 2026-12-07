@@ -46,3 +46,15 @@ func TestRemoveContainerKeepsTheIDFileWhenTheRemoveFails(t *testing.T) {
 		}
 	}
 }
+
+func TestRefuseBatchShim(t *testing.T) {
+	if err := refuseBatchShim(`C:\bin\docker.cmd`, []string{"run", "-v", "a&b:/x"}); err == nil {
+		t.Error("a & argument through a .cmd shim should be refused")
+	}
+	if err := refuseBatchShim(`C:\bin\docker.cmd`, []string{"run", "--rm", "img"}); err != nil {
+		t.Errorf("plain arguments refused: %v", err)
+	}
+	if err := refuseBatchShim("/usr/bin/docker", []string{"run", "a&b"}); err != nil {
+		t.Errorf("a real binary takes any argument: %v", err)
+	}
+}

@@ -83,6 +83,9 @@ func (s *Supervisor) start(ctx context.Context, svc config.ServiceConfig, out *r
 	if svc.Image != "" {
 		// docker itself, not through the user's shell (a .cmd docker shim on
 		// Windows still goes through cmd.exe, as Go runs batch files).
+		if err := refuseBatchShim(p.docker, args); err != nil {
+			return nil, err
+		}
 		cmd = exec.Command(p.docker, args...)
 	} else {
 		shell, shellArgs := shellwrap.WrapWithUserShell(s.log, command, args)
@@ -201,6 +204,8 @@ func readCID(cidFile string) string {
 func dockerCmd(ctx context.Context, p *process, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, p.docker, args...)
 	cmd.Env = p.env
+	// A child (the buildx plugin) can keep stdout open after docker is killed.
+	cmd.WaitDelay = 5 * time.Second
 	return cmd
 }
 
@@ -409,4 +414,19 @@ func (r *ring) tail(n int) []string {
 		all = all[len(all)-n:]
 	}
 	return all
+}
+
+// refuseBatchShim refuses arguments cmd.exe would reinterpret: Go runs a
+// docker.cmd or docker.bat shim through cmd.exe.
+func refuseBatchShim(docker string, args []string) error {
+	ext := strings.ToLower(filepath.Ext(docker))
+	if ext != ".cmd" && ext != ".bat" {
+		return nil
+	}
+	for _, a := range args {
+		if strings.ContainsAny(a, "&|^%<>\"\r\n") {
+			return fmt.Errorf("docker is a %s shim, which runs through cmd.exe: an argument with & | ^ %% < > or a quote cannot be passed safely (%q)", ext, a)
+		}
+	}
+	return nil
 }

@@ -368,8 +368,11 @@ async function inspectImage(): Promise<void> {
   imageNote.value = ''
   imageNoteError.value = false
   try {
-    const info = await api.inspectServiceImage(form.image)
-    const ports = info.ports.map(p => p.replace(/\/tcp$/, ''))
+    const image = form.image
+    const info = await api.inspectServiceImage(image)
+    if (form.image !== image) return // edited meanwhile: the answer is for another image
+    // The backend refuses sctp ports.
+    const ports = info.ports.filter(p => !p.endsWith('/sctp')).map(p => p.replace(/\/tcp$/, ''))
     if (!lines(form.ports).length) form.ports = ports.join('\n')
     const exposes = ports.length ? `It exposes ${ports.join(', ')}.` : 'It exposes no ports.'
     const health = info.health_check

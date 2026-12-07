@@ -92,6 +92,12 @@ func (c *Config) ValidateServices() []ValidationError {
 		case s.Command != "" && s.Image != "":
 			add(field("image"), "set either command or image, not both")
 		case s.Image != "":
+			for k := range s.Env {
+				// `-e A=b` would put the value on docker's command line.
+				if k == "" || strings.ContainsAny(k, "=\x00") {
+					add(field("env"), "%q: a name must not be empty or contain '='", k)
+				}
+			}
 			if err := ValidateImageRef(s.Image); err != nil {
 				add(field("image"), "%v", err)
 			}

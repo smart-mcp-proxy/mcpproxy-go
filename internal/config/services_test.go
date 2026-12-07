@@ -23,6 +23,7 @@ func TestValidateServices(t *testing.T) {
 		{Config{Services: []ServiceConfig{ok, {Name: "SearXNG", Command: "x"}}}, "duplicate"},
 		{Config{Services: []ServiceConfig{{Name: "-bad", Command: "x"}}}, "name"},
 		{Config{Services: []ServiceConfig{{Name: "x"}}}, "command"},
+		{Config{Services: []ServiceConfig{{Name: "x", Image: "docker.io/a/b:1", Env: map[string]string{"A=b": "c"}}}}, "env"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "ftp://h"}}}, "ready_url"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "tcp://nohost"}}}, "ready_url"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "http://u:p@127.0.0.1/"}}}, "ready_url"},
