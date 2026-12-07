@@ -2269,6 +2269,13 @@ func (s *Server) GetAllServers() ([]map[string]interface{}, error) {
 			serverMap["retry_stopped_reason"] = serverStatus.RetryStoppedReason
 		}
 
+		// The tray/legacy-REST projection reads the same
+		// stateview marker as the runtime projection. Omitted when awake so
+		// existing payload shapes stay unchanged.
+		if serverStatus.Sleeping {
+			serverMap["sleeping"] = true
+		}
+
 		// Spec 039: Add security scan summary if available
 		if scanSvc := s.securityScannerSvc(); scanSvc != nil {
 			scanSummary := scanSvc.GetScanSummary(context.Background(), serverStatus.Name)

@@ -130,8 +130,12 @@ than stopping the daemon from booting.
 | `health_check_interval` | duration | No | Per-server override for the liveness `ping` cadence (`0s` disables; falls back to the global value, then the `30s` default). No-op for Docker-isolated servers. |
 | `tool_discovery_interval` | duration | No | Per-server override for the `tools/list` re-index sweep (`0s` disables; falls back to the global value, then the `5m` default). |
 | `forward_headers` | array | No | Names of inbound MCP client HTTP headers to forward to this server on `tools/call` (streamable HTTP only; ignored for `stdio` and `sse`). See [Client Header Forwarding](#client-header-forwarding). |
+| `reconnect_on_use` | boolean | No | Reconnect a disconnected server on the next tool call. Required for idle sleep. |
+| `idle_sleep_timeout` | duration | No | Per-server idle timer (`0s` disables, overriding the global value). Accepts `0s` or `1m`–`24h`. An explicit value pins this server to `fixed` mode. |
+| `max_lifetime` | duration | No | Per-server age-based recycle timer (`0s` disables). Independent of idleness. |
+| `idle_sleep_mode` | string | No | Per-server `fixed`/`adaptive` override; an explicit `idle_sleep_timeout` wins over adaptive mode. |
 
-See [Tool Discovery & Health Check Intervals](/configuration/config-file#tool-discovery--health-check-intervals) for the global defaults, accepted ranges, and trade-offs.
+See [Tool Discovery & Health Check Intervals](/configuration/config-file#tool-discovery--health-check-intervals) for the global defaults, accepted ranges, and trade-offs, and [Idle Sleep](/configuration/config-file#idle-sleep) for the full timer, guard and observability semantics.
 
 ## Headers, Environment Variables, and Secrets
 

@@ -76,6 +76,10 @@ type Server struct {
 	Health             *HealthStatus    `json:"health,omitempty"`           // Unified health status calculated by the backend
 	Quarantine         *QuarantineStats `json:"quarantine,omitempty"`       // Tool quarantine metrics for this server
 	ReconnectOnUse     bool             `json:"reconnect_on_use,omitempty"` // Attempt reconnection when a tool call targets this disconnected server
+	// Sleeping reports an enabled server stopped by the idle-sleep timer
+	// Omitted for awake servers, so existing payloads keep
+	// their shape; retained tools remain visible on REST/MCP surfaces.
+	Sleeping bool `json:"sleeping,omitempty"`
 	// AutoApproveToolChanges mirrors config.ServerConfig.AutoApproveToolChanges
 	// (MCP-2930): the per-server intent to auto-approve new/changed tools past
 	// the trust baseline. Tri-state *bool — nil means "never set" (omitted from

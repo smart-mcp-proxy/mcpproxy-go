@@ -337,6 +337,10 @@ export interface Server {
   trust_mode?: string
   connected: boolean
   connecting: boolean
+  // REST `sleeping` (contracts.Server, omitempty): true while an
+  // enabled server is intentionally stopped by the idle-sleep timer. Its tools
+  // stay listed and the first call wakes it. Absent means awake.
+  sleeping?: boolean
   authenticated?: boolean
   tool_count: number
   last_error?: string

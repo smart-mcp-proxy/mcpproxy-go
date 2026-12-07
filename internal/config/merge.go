@@ -364,6 +364,17 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 		merged.InitTimeout = &it
 	}
 
+	// WakeTimeout (sleep wake budget): same tri-state patch semantics as
+	// InitTimeout — a non-nil pointer sets/replaces the override, nil keeps the
+	// base value already carried by CopyServerConfig.
+	if patch.WakeTimeout != nil {
+		wt := *patch.WakeTimeout
+		if diff != nil && (base.WakeTimeout == nil || *base.WakeTimeout != wt) {
+			diff.Modified["wake_timeout"] = FieldChange{Path: "wake_timeout", From: base.WakeTimeout, To: patch.WakeTimeout}
+		}
+		merged.WakeTimeout = &wt
+	}
+
 	// ExposePrompts: same tri-state patch semantics as InitTimeout — a
 	// non-nil pointer sets/replaces the per-server override (including an
 	// explicit false = opt out), nil leaves the base value untouched.
@@ -617,6 +628,7 @@ func CopyServerConfig(src *ServerConfig) *ServerConfig {
 		Updated:                  src.Updated,
 		LauncherWaitTimeout:      src.LauncherWaitTimeout,
 		ReconnectOnUse:           src.ReconnectOnUse,
+		IdleSleepMode:            src.IdleSleepMode,
 		SourceRegistryID:         src.SourceRegistryID,
 		SourceRegistryProvenance: src.SourceRegistryProvenance,
 		ToonOutput:               src.ToonOutput,
@@ -672,6 +684,33 @@ func CopyServerConfig(src *ServerConfig) *ServerConfig {
 	if src.InitTimeout != nil {
 		it := *src.InitTimeout
 		dst.InitTimeout = &it
+	}
+	if src.WakeTimeout != nil {
+		wt := *src.WakeTimeout
+		dst.WakeTimeout = &wt
+	}
+
+	// Idle-sleep overrides: copy pointers by value so a snapshot
+	// never shares mutable state with the live config. Warm windows contain
+	// only strings, so a value copy of each element is a full deep copy.
+	if src.IdleSleepTimeout != nil {
+		v := *src.IdleSleepTimeout
+		dst.IdleSleepTimeout = &v
+	}
+	if src.MaxLifetime != nil {
+		v := *src.MaxLifetime
+		dst.MaxLifetime = &v
+	}
+	if src.IdleSleepMin != nil {
+		v := *src.IdleSleepMin
+		dst.IdleSleepMin = &v
+	}
+	if src.IdleSleepMax != nil {
+		v := *src.IdleSleepMax
+		dst.IdleSleepMax = &v
+	}
+	if src.IdleSleepWarmWindows != nil {
+		dst.IdleSleepWarmWindows = append([]IdleWarmWindow(nil), src.IdleSleepWarmWindows...)
 	}
 
 	// Per-server concurrency overrides (spec 093): tri-state pointers copied by

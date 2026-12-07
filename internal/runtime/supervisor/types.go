@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/idlesleep"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
@@ -65,6 +66,18 @@ type ServerState struct {
 	// review R5.2).
 	InstanceID managed.InstanceID
 
+	// Idle sleeping state (issue #2098). Sleeping marks an enabled
+	// server whose process was intentionally stopped after a sleep decision;
+	// its retained Tools stay readable. LastActivity and InFlight come from
+	// the managed client; ConnectedAt is the connection-age anchor used by
+	// max_lifetime. Idle holds the bounded adaptive-mode counters; nil when
+	// no sleep timer is armed.
+	Sleeping     bool
+	LastActivity time.Time
+	ConnectedAt  time.Time
+	InFlight     int
+	Idle         *idlesleep.Counters
+
 	// Reconciliation metadata
 	DesiredVersion int64 // Config version that defines this desired state
 	LastReconcile  time.Time
@@ -124,6 +137,13 @@ func (s *ServerStateSnapshot) Clone() *ServerStateSnapshot {
 				stateCopy.Tools = make([]*config.ToolMetadata, len(state.Tools))
 				copy(stateCopy.Tools, state.Tools)
 			}
+			// The adaptive counters are mutable history; never
+			// let a clone share the gap slice with its source.
+			if state.Idle != nil {
+				idleCopy := *state.Idle
+				idleCopy.Gaps = append([]time.Duration(nil), state.Idle.Gaps...)
+				stateCopy.Idle = &idleCopy
+			}
 			cloned.Servers[name] = &stateCopy
 		}
 	}
@@ -152,6 +172,13 @@ const (
 
 	// EventServerStateChanged is emitted when a server's connection state changes
 	EventServerStateChanged EventType = "server.state_changed"
+
+	// EventServerSleeping is emitted when an idle/aged server is intentionally
+	// disconnected while its tools remain visible.
+	EventServerSleeping EventType = "server.sleeping"
+
+	// EventServerWoken is emitted when a sleeping server is reconnected (D9).
+	EventServerWoken EventType = "server.woken"
 
 	// EventReconciliationComplete is emitted after a reconciliation cycle completes
 	EventReconciliationComplete EventType = "reconciliation.complete"
@@ -186,11 +213,16 @@ const (
 
 	// ActionRemove means the server should be removed
 	ActionRemove ReconcileAction = "remove"
+
+	// ActionSleep means an idle/aged server should be disconnected while
+	// its enabled record and retained tools stay visible.
+	ActionSleep ReconcileAction = "sleep"
 )
 
 // ReconcilePlan describes the actions to take during reconciliation.
 type ReconcilePlan struct {
-	Actions   map[string]ReconcileAction // server name -> action
-	Timestamp time.Time
-	Reason    string
+	Actions      map[string]ReconcileAction // server name -> action
+	SleepReasons map[string]string          // server name -> idle | max_lifetime | adaptive
+	Timestamp    time.Time
+	Reason       string
 }

@@ -192,6 +192,44 @@ Both cadences are configurable globally, and can be overridden per server (see [
 - **Hot reload**: interval changes take effect on the next cycle without a full restart.
 - These intervals are also editable in the Web UI and macOS app under **Settings → Advanced → Tool discovery & health checks**.
 
+### Idle Sleep
+
+An enabled server can be put to sleep when it is not being used. The server stays enabled and its last-good tool list stays visible; only the upstream process is disconnected. The next tool call (or prompt fetch) wakes it through the existing `reconnect_on_use` path. Idle sleep is **enabled by default in adaptive mode**: no keys need to be written to get the behaviour. `reconnect_on_use` also defaults to `true` for servers read from the config file, because the sleep guard requires a wake path.
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `idle_sleep_timeout` | duration | `15m` | Sleep after this much time without a tool call. Accepts `0s` or `1m`–`24h`. |
+| `max_lifetime` | duration | `0s` (off) | Independently recycle a server after this much connected time, provided no call is in flight — a busy server is never recycled mid-call. Accepts `0s` or `1m`–`24h`. |
+| `idle_sleep_mode` | string | `adaptive` | `adaptive` derives a bounded timeout from recent activity gaps; `fixed` uses `idle_sleep_timeout`. |
+| `idle_sleep_min`, `idle_sleep_max` | duration | `15m`, `2h` | Bounds for adaptive mode. |
+| `idle_sleep_warm_windows` | array | — | Up to 8 `{ "start": "HH:MM", "end": "HH:MM", "timezone": "IANA/Zone" }` windows; adaptive mode uses `idle_sleep_max` inside them. Overlaps are unioned. |
+| `wake_timeout` | duration | `60s` | How long the first tool/prompt call waits for a sleeping server to start. Accepts `0s` (also means default) or `1s`–`5m`; a failed wake returns an error naming the budget. |
+| `reconnect_on_use` | boolean | `true` | Per-server wake-on-use. `false` also vetoes sleep for that server. |
+
+Resolution order is per-server → global → default for every key. An explicit `"0s"` beats the default and means **never** for the sleep-timer keys, even when the other level is set. The exception is `wake_timeout`: `"0s"` means **use the 60s default**, so a typo cannot remove the wake budget; valid non-zero values are `1s`–`5m`. An explicit per-server `idle_sleep_timeout` also forces `fixed` semantics for that server, so a hand-set timer always wins over adaptive mode; a per-server `"idle_sleep_timeout": "0s"` is therefore a full opt-out for that server. A global `"idle_sleep_timeout": "0s"` turns off the fixed idle timer but leaves adaptive bounds (and so adaptive sleep) in effect — for a whole-fleet opt-out, set the per-server key to `"0s"` or `"reconnect_on_use": false` on each server, which removes the wake path the guard requires. Changing only sleep-policy keys never triggers a reconnect.
+
+```json
+{
+  "idle_sleep_timeout": "15m",
+  "wake_timeout": "90s",
+  "max_lifetime": "6h",
+  "idle_sleep_mode": "adaptive",
+  "idle_sleep_min": "2m",
+  "idle_sleep_max": "30m",
+  "idle_sleep_warm_windows": [
+    { "start": "09:00", "end": "18:00", "timezone": "Europe/Moscow" }
+  ],
+  "mcpServers": [
+    { "name": "default-policy" },
+    { "name": "fixed-timer", "idle_sleep_timeout": "5m" },
+    { "name": "always-on", "idle_sleep_timeout": "0s" },
+    { "name": "no-wake", "reconnect_on_use": false }
+  ]
+}
+```
+
+**Guards and observability:** a server is never slept unless `reconnect_on_use` is true, a tool list has been captured, and no call is in flight; quarantined, disabled, logged-out and tool-less servers are also exempt. Every sleep and wake writes a log entry and a lifecycle event with the reason (`idle`, `max_lifetime`, or `adaptive`); REST server status exposes `sleeping`. A wake refresh emits `notifications/tools/list_changed` only when the tool set actually changed. Adaptive mode keeps at most 8 recent activity gaps, uses a conservative rolling maximum with a 10% deadband, honours warm windows, and requires consecutive idle cycles before sleeping — it is counters and fixed rules, not a learned model.
+
 ### Code Execution Settings
 
 | Option | Type | Default | Description |

@@ -1553,6 +1553,39 @@ func connectionEvent(name string, connected bool) Event {
 	return Event{Type: typ, ServerName: name, Timestamp: time.Now(), Payload: map[string]interface{}{"connected": connected}}
 }
 
+// updateSnapshotFromEvent publishes copy-on-write snapshots. Readers
+// hold a snapshot lock-free, so an in-place mutation of a published
+// *ServerState is a data race; -race must stay silent under concurrent readers.
+func TestSupervisor_SnapshotPublishIsCopyOnWrite(t *testing.T) {
+	sup, _, _, _ := markerFixture(t)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				snapshot := sup.CurrentSnapshot()
+				if state := snapshot.Servers["s"]; state != nil {
+					_ = state.Sleeping
+					_ = state.Connected
+					_ = len(state.Tools)
+				}
+			}
+		}()
+	}
+	for i := 0; i < 200; i++ {
+		sup.updateSnapshotFromEvent(connectionEvent("s", i%2 == 0))
+	}
+	close(stop)
+	wg.Wait()
+}
+
 // settledReconcile runs one reconcile pass and waits for the actions it
 // dispatched (AddServer + ConnectServer on the mock, on a goroutine) to land
 // before returning, so a later step that disconnects the mock and reconciles

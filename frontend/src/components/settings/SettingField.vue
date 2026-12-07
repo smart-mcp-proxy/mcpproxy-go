@@ -1,4 +1,9 @@
 <template>
+  <h3
+    v-if="field.heading"
+    class="text-sm font-semibold text-base-content/80 pt-4 pb-1"
+    :data-test="headingTestId"
+  >{{ field.heading }}</h3>
   <div
     class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 py-3 px-2 -mx-2 border-b border-base-200 last:border-0 rounded transition-colors"
     :class="dirty ? 'bg-warning/5 border-l-2 border-l-warning' : 'border-l-2 border-l-transparent'"
@@ -235,6 +240,9 @@ const helpSummary = computed(() => {
 const copied = ref(false)
 const regenEl = ref<HTMLDialogElement | null>(null)
 const docsHref = computed(() => docsUrl(props.field.docs))
+const headingTestId = computed(() =>
+  'setting-heading-' + String(props.field.heading ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-')
+)
 
 async function copy() {
   const val = props.modelValue

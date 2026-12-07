@@ -49,7 +49,7 @@
           <h1 class="text-3xl font-bold break-words" :title="server.name">{{ displayName }}</h1>
           <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span data-test="server-status-badge">
-              <StatusPill v-if="server.health?.status" :status="server.health.status" />
+              <StatusPill v-if="server.health?.status || isSleeping" :status="server.health?.status" :sleeping="isSleeping" />
               <span v-else :class="['badge badge-lg', statusBadgeClass]">{{ statusBadgeText }}</span>
             </span>
             <span v-if="reasonLine" class="text-sm text-base-content/80 min-w-0 [overflow-wrap:anywhere]" data-test="server-detail-reason">{{ reasonLine }}</span>
@@ -866,6 +866,169 @@
               </div>
             </div>
 
+            <!-- Per-server idle-sleep policy. Sits with the other
+                 behavioural controls (right after Trust mode), not with the
+                 process/docker editors. Only an admin can read/write the
+                 configuration document that holds these keys. -->
+            <div v-if="!isTenant" class="card bg-base-100 shadow-sm" data-test="server-idle-sleep-card">
+              <div class="card-body py-4">
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="card-title text-base">Idle sleep</h3>
+                  <button
+                    v-if="!editingIdleSleep"
+                    type="button"
+                    class="btn btn-ghost btn-xs"
+                    data-test="server-idle-sleep-edit"
+                    :disabled="!idleConfigLoaded"
+                    @click="startEditIdleSleep"
+                  >Edit</button>
+                </div>
+                <p class="text-sm text-base-content/60 mt-1">
+                  A sleeping server stays enabled with its tools listed; the first tool or prompt call wakes it.
+                  Reconnect on use must be on for a server to be eligible for sleep.
+                </p>
+
+                <dl v-if="!editingIdleSleep" class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 mt-2 text-sm">
+                  <dt class="text-base-content/60">Reconnect on use</dt>
+                  <dd>{{ idleSleepSummary.reconnect }}</dd>
+                  <dt class="text-base-content/60">Idle timeout</dt>
+                  <dd>{{ idleSleepSummary.timeout }}</dd>
+                  <dt class="text-base-content/60">Wake timeout</dt>
+                  <dd>{{ idleSleepSummary.wakeTimeout }}</dd>
+                  <dt class="text-base-content/60">Maximum lifetime</dt>
+                  <dd>{{ idleSleepSummary.lifetime }}</dd>
+                  <dt class="text-base-content/60">Timing mode</dt>
+                  <dd>{{ idleSleepSummary.mode }}</dd>
+                  <dt class="text-base-content/60">Adaptive bounds</dt>
+                  <dd>{{ idleSleepSummary.bounds }}</dd>
+                </dl>
+
+                <form
+                  v-else
+                  class="mt-3 space-y-3 text-sm"
+                  data-test="server-idle-sleep-form"
+                  @submit.prevent="saveIdleSleep"
+                  @keyup.escape="cancelEditIdleSleep"
+                >
+                  <label class="form-control w-full max-w-xl">
+                    <span class="label-text font-semibold mb-1">Reconnect on use (required for sleep)</span>
+                    <select
+                      v-model="idleDraft.reconnectOnUse"
+                      class="select select-bordered select-sm w-full"
+                      data-test="server-idle-sleep-reconnect"
+                    >
+                      <option value="">Use current default</option>
+                      <option value="on">On — allow wake on first call</option>
+                      <option value="off">Off — this server will never sleep</option>
+                    </select>
+                    <span class="label-text-alt mt-1 text-base-content/60">
+                      A sleeping server can only wake when a call reconnects it. Keep this on to allow sleep.
+                    </span>
+                  </label>
+
+                  <div class="grid gap-3 sm:grid-cols-2 max-w-3xl">
+                    <label class="form-control">
+                      <span class="label-text text-base-content/60 mb-1">Timing mode</span>
+                      <select
+                        v-model="idleDraft.mode"
+                        class="select select-bordered select-sm w-full"
+                        data-test="server-idle-sleep-mode"
+                      >
+                        <option value="">Use current default</option>
+                        <option value="fixed">Fixed — configured timeout</option>
+                        <option value="adaptive">Adaptive — bounded counters (no ML)</option>
+                      </select>
+                    </label>
+                    <label class="form-control">
+                      <span class="label-text text-base-content/60 mb-1">Idle timeout</span>
+                      <input
+                        v-model="idleDraft.timeout"
+                        type="text"
+                        class="input input-bordered input-sm font-mono w-full"
+                        placeholder="15m"
+                        autocomplete="off"
+                        spellcheck="false"
+                        data-test="server-idle-sleep-timeout"
+                      />
+                    </label>
+                    <label class="form-control">
+                      <span class="label-text text-base-content/60 mb-1">Wake timeout</span>
+                      <input
+                        v-model="idleDraft.wakeTimeout"
+                        type="text"
+                        class="input input-bordered input-sm font-mono w-full"
+                        placeholder="60s"
+                        autocomplete="off"
+                        spellcheck="false"
+                        data-test="server-idle-sleep-wake-timeout"
+                      />
+                      <span class="label-text-alt mt-1 text-base-content/60">
+                        Default 60s; the first call waits while the sleeping server starts. Blank or 0 uses the default.
+                      </span>
+                    </label>
+                    <label class="form-control">
+                      <span class="label-text text-base-content/60 mb-1">Maximum lifetime</span>
+                      <input
+                        v-model="idleDraft.maxLifetime"
+                        type="text"
+                        class="input input-bordered input-sm font-mono w-full"
+                        placeholder="2h"
+                        autocomplete="off"
+                        spellcheck="false"
+                        data-test="server-idle-sleep-lifetime"
+                      />
+                    </label>
+                    <label class="form-control">
+                      <span class="label-text text-base-content/60 mb-1">Adaptive minimum</span>
+                      <input
+                        v-model="idleDraft.min"
+                        type="text"
+                        class="input input-bordered input-sm font-mono w-full"
+                        placeholder="1m"
+                        autocomplete="off"
+                        spellcheck="false"
+                        data-test="server-idle-sleep-min"
+                      />
+                    </label>
+                    <label class="form-control">
+                      <span class="label-text text-base-content/60 mb-1">Adaptive maximum</span>
+                      <input
+                        v-model="idleDraft.max"
+                        type="text"
+                        class="input input-bordered input-sm font-mono w-full"
+                        placeholder="24h"
+                        autocomplete="off"
+                        spellcheck="false"
+                        data-test="server-idle-sleep-max"
+                      />
+                    </label>
+                  </div>
+
+                  <p v-if="idleDraftError" class="text-error text-xs" role="alert" data-test="server-idle-sleep-error">{{ idleDraftError }}</p>
+                  <p v-else class="text-base-content/60 text-xs" data-test="server-idle-sleep-hint">
+                    Blank = use the current default. 0 or 0s = never for a sleep timer, but wake timeout then uses its
+                    60s default. An explicit idle timeout forces fixed behaviour; adaptive mode uses deterministic
+                    counters with min/max bounds, never a learned model.
+                  </p>
+                  <div class="flex gap-2">
+                    <button
+                      type="submit"
+                      class="btn btn-primary btn-sm"
+                      :disabled="idleSleepSaving"
+                      data-test="server-idle-sleep-save"
+                    >Save</button>
+                    <button
+                      type="button"
+                      class="btn btn-ghost btn-sm"
+                      :disabled="idleSleepSaving"
+                      data-test="server-idle-sleep-cancel"
+                      @click="cancelEditIdleSleep"
+                    >Cancel</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
             <!-- Connection (HTTP/SSE). Audit F11: the endpoint is editable here
                  so the "Edit URL" remedy offered on an unresolvable host lands on
                  the control that fixes it, not on a read-only echo of it. -->
@@ -1653,7 +1816,7 @@
 
 <script setup lang="ts">
 import UiIcon from '@/components/UiIcon.vue'
-import { ref, computed, nextTick, onMounted, onUnmounted, watch, toRaw } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted, watch, toRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useServersStore } from '@/stores/servers'
 import { useSystemStore } from '@/stores/system'
@@ -1701,6 +1864,7 @@ import {
   deriveQuarantineBannerState,
   type QuarantineBannerAction,
 } from '@/utils/quarantineBanner'
+import { validateDurationInput } from '@/views/settings/fields'
 
 interface Props {
   // MCP-1112: vue-router decodes the percent-encoded ':serverName' param, so
@@ -1890,7 +2054,10 @@ watch(() => [route.params.serverName, route.query.tab] as const, ([name, tab], [
 // one even though its URL carries no `?tab=` at all (review round 8,
 // finding 3).
 function readTabFromQuery() {
-  const tabParam = route.query.tab as string
+  const rawTab = route.query.tab as string
+  // "Configuration" is the tab's label; accept it as an alias for `config`
+  // so a deep link written from the UI does not silently fall back to Tools.
+  const tabParam = rawTab === 'configuration' ? 'config' : rawTab
   activeTab.value =
     tabParam && ['tools', 'logs', 'config', 'security', 'review', 'skills', 'instructions'].includes(tabParam)
       ? (tabParam as typeof activeTab.value)
@@ -2290,11 +2457,16 @@ const statusBadgeText = computed(() => {
 
 // The two axes the status tiles render (audit F11). admin_state is what the
 // user set; level is what we observe. Neither borrows the other's words.
+// `sleeping` is an intentional third state from the REST server DTO.
+// It belongs with the admin state in Server facts: enabled, but its process is
+// resting. The state is read-only here — no new wake control is introduced.
+const isSleeping = computed(() => server.value?.sleeping === true)
+
 const adminStateLabel = computed(() => {
   const adminState = server.value?.health?.admin_state
   if (adminState === 'quarantined' || server.value?.quarantined) return 'Quarantined'
   if (adminState === 'disabled' || server.value?.enabled === false) return 'Disabled'
-  return 'Enabled'
+  return isSleeping.value ? 'Enabled · Sleeping' : 'Enabled'
 })
 
 const adminStateTone = computed(() => {
@@ -2303,6 +2475,8 @@ const adminStateTone = computed(() => {
       return 'text-warning'
     case 'Disabled':
       return 'text-base-content/60'
+    case 'Enabled · Sleeping':
+      return 'text-info'
     default:
       return ''
   }
@@ -2310,9 +2484,10 @@ const adminStateTone = computed(() => {
 
 // Audit F10: "set by you" is a hard-coded claim that is false for the default
 // quarantine-on-add path — nobody chose it, it is the admission policy.
-const adminStateDesc = computed(() =>
-  adminStateLabel.value === 'Quarantined' ? 'awaiting your review' : 'set by you'
-)
+const adminStateDesc = computed(() => {
+  if (isSleeping.value) return 'tools stay listed · first call wakes it'
+  return adminStateLabel.value === 'Quarantined' ? 'awaiting your review' : 'set by you'
+})
 
 const healthLevelLabel = computed(() => {
   // Audit F10: this tile has one word to answer "can my client use it?", and it
@@ -2697,6 +2872,11 @@ watch(
     scanFilesLoaded.value = false
     // Per-server UI state must not leak onto the next server's page.
     trustModeRestartRequired.value = false
+    Object.assign(idleDraft, emptyIdleSleepDraft())
+    Object.assign(idleSaved, emptyIdleSleepDraft())
+    editingIdleSleep.value = false
+    idleConfigLoaded.value = false
+    idleDraftError.value = ''
     // Re-read (or reset) the tab for the new server's URL — see
     // readTabFromQuery's own comment for why onMounted alone is not enough.
     // The skills check first: it resets the previous server's answer
@@ -2856,6 +3036,7 @@ let loadGeneration = 0
 
 async function loadServerDetails() {
   const myGen = ++loadGeneration
+  const loadName = props.serverName
   loading.value = true
   error.value = null
 
@@ -2868,6 +3049,11 @@ async function loadServerDetails() {
       error.value = `Server "${props.serverName}" not found`
       return
     }
+
+    // Per-server sleep keys live in the config document, not the status DTO.
+    // Gen/name guards in loadIdleSleepSettings drop a late answer from the
+    // previous server after a route-param change.
+    void loadIdleSleepSettings(loadName)
 
     // Load tools, approvals, and logs in parallel
     await Promise.all([
@@ -3891,6 +4077,186 @@ async function saveTrustMode(mode: TrustMode) {
     })
   } finally {
     trustModeSaving.value = false
+  }
+}
+
+// --- Per-server idle sleep ------------------------------------
+// These keys live on config.ServerConfig but are NOT part of the REST server
+// PATCH body (AddServerRequest), so the editor reads and writes them through
+// the config document. Arrays are replaced wholesale by PATCH /config, so a
+// save always edits a freshly read mcpServers array by NAME — never a stale
+// snapshot captured when the editor opened.
+type IdleModeChoice = '' | 'fixed' | 'adaptive'
+type ReconnectChoice = '' | 'on' | 'off'
+interface IdleSleepDraft {
+  timeout: string
+  wakeTimeout: string
+  maxLifetime: string
+  mode: IdleModeChoice
+  min: string
+  max: string
+  reconnectOnUse: ReconnectChoice
+}
+
+function emptyIdleSleepDraft(): IdleSleepDraft {
+  return { timeout: '', wakeTimeout: '', maxLifetime: '', mode: '', min: '', max: '', reconnectOnUse: '' }
+}
+
+const idleDraft = reactive<IdleSleepDraft>(emptyIdleSleepDraft())
+const idleSaved = reactive<IdleSleepDraft>(emptyIdleSleepDraft())
+const editingIdleSleep = ref(false)
+const idleConfigLoaded = ref(false)
+const idleSleepSaving = ref(false)
+const idleDraftError = ref('')
+
+function readIdleSleepDraft(entry: any): IdleSleepDraft {
+  if (!entry || typeof entry !== 'object') return emptyIdleSleepDraft()
+  const str = (v: unknown) => (v == null ? '' : String(v))
+  const mode = str(entry.idle_sleep_mode)
+  return {
+    timeout: str(entry.idle_sleep_timeout),
+    wakeTimeout: str(entry.wake_timeout),
+    maxLifetime: str(entry.max_lifetime),
+    mode: mode === 'fixed' || mode === 'adaptive' ? mode : '',
+    min: str(entry.idle_sleep_min),
+    max: str(entry.idle_sleep_max),
+    reconnectOnUse: entry.reconnect_on_use === true ? 'on' : entry.reconnect_on_use === false ? 'off' : '',
+  }
+}
+
+// Blank means "no explicit override" — the current backend default applies.
+function idleLabel(value: string): string {
+  const s = value.trim()
+  if (!s) return 'Use current default'
+  if (s === '0' || s === '0s') return 'Never (0)'
+  return s
+}
+
+// wake_timeout is the one duration where 0 means "use default", not "never".
+function wakeLabel(value: string): string {
+  const s = value.trim()
+  if (!s || s === '0' || s === '0s') return 'Use current default (60s)'
+  return s
+}
+
+const idleSleepSummary = computed(() => ({
+  reconnect:
+    idleSaved.reconnectOnUse === 'on'
+      ? 'On — wake on first call'
+      : idleSaved.reconnectOnUse === 'off'
+        ? 'Off — not eligible for sleep'
+        : 'Use current default',
+  timeout: idleLabel(idleSaved.timeout),
+  wakeTimeout: wakeLabel(idleSaved.wakeTimeout),
+  lifetime: idleLabel(idleSaved.maxLifetime),
+  mode:
+    idleSaved.mode === 'fixed'
+      ? 'Fixed'
+      : idleSaved.mode === 'adaptive'
+        ? 'Adaptive (bounded counters, no ML)'
+        : 'Use current default',
+  bounds: idleSaved.min || idleSaved.max
+    ? `${idleLabel(idleSaved.min)} – ${idleLabel(idleSaved.max)}`
+    : 'Use current default',
+}))
+
+async function loadIdleSleepSettings(expectedName = props.serverName) {
+  try {
+    const resp = await api.getConfig()
+    if (props.serverName !== expectedName) return
+    const servers = resp.success && resp.data ? (resp.data as any).config?.mcpServers : undefined
+    const entry = Array.isArray(servers)
+      ? servers.find((s: any) => s && s.name === expectedName)
+      : undefined
+    const next = readIdleSleepDraft(entry)
+    Object.assign(idleSaved, next)
+    if (!editingIdleSleep.value) Object.assign(idleDraft, next)
+  } catch {
+    // The card stays usable with empty ("use default") values; a later reload
+    // or save will surface the real error rather than breaking the page.
+  } finally {
+    if (props.serverName === expectedName) idleConfigLoaded.value = true
+  }
+}
+
+function startEditIdleSleep() {
+  Object.assign(idleDraft, idleSaved)
+  idleDraftError.value = ''
+  editingIdleSleep.value = true
+}
+
+function cancelEditIdleSleep() {
+  Object.assign(idleDraft, idleSaved)
+  idleDraftError.value = ''
+  editingIdleSleep.value = false
+}
+
+function applyIdleSleepDraft(entry: Record<string, any>, d: IdleSleepDraft) {
+  const setDuration = (key: string, value: string) => {
+    const s = value.trim()
+    if (!s) delete entry[key]
+    else entry[key] = s === '0' ? '0s' : s
+  }
+  setDuration('idle_sleep_timeout', d.timeout)
+  setDuration('wake_timeout', d.wakeTimeout)
+  setDuration('max_lifetime', d.maxLifetime)
+  setDuration('idle_sleep_min', d.min)
+  setDuration('idle_sleep_max', d.max)
+  if (d.mode) entry.idle_sleep_mode = d.mode
+  else delete entry.idle_sleep_mode
+  if (d.reconnectOnUse === 'on') entry.reconnect_on_use = true
+  else if (d.reconnectOnUse === 'off') entry.reconnect_on_use = false
+  else delete entry.reconnect_on_use
+}
+
+async function saveIdleSleep() {
+  if (!server.value || idleSleepSaving.value) return
+  for (const [label, value] of [
+    ['Idle timeout', idleDraft.timeout],
+    ['Wake timeout', idleDraft.wakeTimeout],
+    ['Maximum lifetime', idleDraft.maxLifetime],
+    ['Adaptive minimum', idleDraft.min],
+    ['Adaptive maximum', idleDraft.max],
+  ] as const) {
+    const problem = validateDurationInput(value, true)
+    if (problem) {
+      idleDraftError.value = `${label}: ${problem}`
+      return
+    }
+  }
+  idleSleepSaving.value = true
+  idleDraftError.value = ''
+  try {
+    const current = await api.getConfig()
+    if (!current.success || !current.data) throw new Error(current.error || 'Failed to read configuration')
+    const servers: any[] = (current.data as any).config?.mcpServers
+    if (!Array.isArray(servers)) throw new Error('Configuration has no server list')
+    const index = servers.findIndex((s: any) => s && s.name === props.serverName)
+    if (index < 0) throw new Error(`Server "${props.serverName}" is not in the configuration`)
+    const updated = servers.slice()
+    updated[index] = { ...servers[index] }
+    applyIdleSleepDraft(updated[index], idleDraft)
+    const result = await api.patchConfig({ mcpServers: updated })
+    if (!result.success) {
+      const validation = (result.data as any)?.validation_errors
+      const detail = Array.isArray(validation) && validation.length
+        ? validation.map((e: any) => `${e.field}: ${e.message}`).join('; ')
+        : result.error || 'Failed to save idle sleep settings'
+      throw new Error(detail)
+    }
+    Object.assign(idleSaved, { ...idleDraft })
+    editingIdleSleep.value = false
+    systemStore.addToast({
+      type: result.data?.requires_restart ? 'warning' : 'success',
+      title: 'Idle sleep settings saved',
+      message: result.data?.requires_restart ? 'Restart required for the new settings to take effect.' : '',
+    })
+    await loadIdleSleepSettings()
+    await serversStore.fetchServers(true)
+  } catch (e: any) {
+    idleDraftError.value = e?.message || String(e)
+  } finally {
+    idleSleepSaving.value = false
   }
 }
 

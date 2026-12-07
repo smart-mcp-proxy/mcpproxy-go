@@ -260,21 +260,21 @@ func (r *Runtime) connectAllWithRetry(ctx context.Context) {
 	}
 
 	stats := r.upstreamManager.GetStats()
-	connectedCount := 0
-	totalCount := 0
+	serverStats, _ := stats["servers"].(map[string]interface{})
 
-	if serverStats, ok := stats["servers"].(map[string]interface{}); ok {
-		totalCount = len(serverStats)
-		for _, serverStat := range serverStats {
-			if stat, ok := serverStat.(map[string]interface{}); ok {
-				if connected, ok := stat["connected"].(bool); ok && connected {
-					connectedCount++
-				}
-			}
+	// Sleeping is read from the supervisor's authoritative retained snapshot.
+	var sleeping func(name string) bool
+	if r.supervisor != nil {
+		snapshot := r.supervisor.CurrentSnapshot()
+		sleeping = func(name string) bool {
+			status, ok := snapshot.Servers[name]
+			return ok && status.Sleeping && !status.Connected
 		}
 	}
+	connectedCount, sleepingCount, totalCount := connectionProgress(serverStats, sleeping)
+	settledCount := connectedCount + sleepingCount
 
-	if connectedCount < totalCount {
+	if settledCount < totalCount {
 		r.UpdatePhaseMessage(fmt.Sprintf("Connected to %d/%d servers, retrying...", connectedCount, totalCount))
 
 		connectCtx, cancel := context.WithTimeout(ctx, connectAttemptTimeout)
@@ -283,7 +283,30 @@ func (r *Runtime) connectAllWithRetry(ctx context.Context) {
 		if err := r.upstreamManager.ConnectAll(connectCtx); err != nil {
 			r.logger.Warn("Some upstream servers failed to connect", zap.Error(err))
 		}
+	} else if sleepingCount > 0 && connectedCount < totalCount {
+		r.UpdatePhaseMessage(fmt.Sprintf("Connected to %d/%d servers (%d sleeping)", connectedCount, totalCount, sleepingCount))
 	}
+}
+
+// connectionProgress counts servers that are settled (connected or sleeping)
+// against the total the manager reports. A sleeping server is settled, not
+// pending: counting it as needing a connection made the 60 s retry loop call
+// ConnectAll forever, which used to reconnect it and shorten its sleep window.
+// sleeping may be nil (no supervisor yet); each entry is asked at most once.
+func connectionProgress(serverStats map[string]interface{}, sleeping func(name string) bool) (connected, sleepingCount, total int) {
+	total = len(serverStats)
+	for name, serverStat := range serverStats {
+		if stat, ok := serverStat.(map[string]interface{}); ok {
+			if isConnected, ok := stat["connected"].(bool); ok && isConnected {
+				connected++
+				continue
+			}
+		}
+		if sleeping != nil && sleeping(name) {
+			sleepingCount++
+		}
+	}
+	return connected, sleepingCount, total
 }
 
 // toolDiscoveryDisabledRecheckInterval is how long the indexing loop sleeps
@@ -3072,6 +3095,28 @@ func (r *Runtime) supervisorEventForwarder() {
 					zap.String("server", event.ServerName))
 				r.emitServersChanged("server_state_changed", map[string]any{
 					"server": event.ServerName,
+				})
+
+			// Sleep and wake are lifecycle-visible to the UI,
+			// with the same reason carried in the SSE payload.
+			case supervisor.EventServerSleeping:
+				reason, _ := event.Payload["reason"].(string)
+				r.logger.Info("Server sleeping - emitting servers.changed event",
+					zap.String("server", event.ServerName),
+					zap.String("reason", reason))
+				r.emitServersChanged("server_sleeping", map[string]any{
+					"server": event.ServerName,
+					"reason": reason,
+				})
+
+			case supervisor.EventServerWoken:
+				reason, _ := event.Payload["reason"].(string)
+				r.logger.Info("Server woken - emitting servers.changed event",
+					zap.String("server", event.ServerName),
+					zap.String("reason", reason))
+				r.emitServersChanged("server_woken", map[string]any{
+					"server": event.ServerName,
+					"reason": reason,
 				})
 			}
 

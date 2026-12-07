@@ -93,6 +93,12 @@ type ServerStatus struct {
 	// RetryStoppedReason is the human-readable cause, taken from the diagnostics
 	// catalog entry for RetryStoppedCode (falling back to the raw error).
 	RetryStoppedReason string
+
+	// Sleeping reports an intentionally stopped but still enabled server
+	// Its retained Tools/ToolCount stay readable so
+	// agents still see the server's capabilities; a real disconnect clears
+	// them. The supervisor mirrors ServerState.Sleeping here.
+	Sleeping bool
 }
 
 // ServerStatusSnapshot is an immutable snapshot of all server statuses.

@@ -1361,12 +1361,16 @@ func TestTelemetryConfig_OmittedWhenNil(t *testing.T) {
 }
 
 func TestServerConfig_ReconnectOnUse(t *testing.T) {
-	t.Run("defaults to false", func(t *testing.T) {
-		server := &ServerConfig{
-			Name:    "test-server",
-			Enabled: true,
-		}
-		assert.False(t, server.ReconnectOnUse)
+	t.Run("absent in decoded JSON defaults to true", func(t *testing.T) {
+		var server ServerConfig
+		require.NoError(t, json.Unmarshal([]byte(`{"name":"test-server","enabled":true}`), &server))
+		assert.True(t, server.ReconnectOnUse, "idle sleep needs wake-on-use by default")
+	})
+
+	t.Run("null in decoded JSON defaults to true", func(t *testing.T) {
+		var server ServerConfig
+		require.NoError(t, json.Unmarshal([]byte(`{"name":"test-server","enabled":true,"reconnect_on_use":null}`), &server))
+		assert.True(t, server.ReconnectOnUse)
 	})
 
 	t.Run("parses from JSON when true", func(t *testing.T) {
@@ -1385,15 +1389,15 @@ func TestServerConfig_ReconnectOnUse(t *testing.T) {
 		assert.False(t, server.ReconnectOnUse)
 	})
 
-	t.Run("omitted from JSON when false", func(t *testing.T) {
-		server := &ServerConfig{
-			Name:           "test",
-			Enabled:        true,
-			ReconnectOnUse: false,
-		}
-		data, err := json.Marshal(server)
+	t.Run("explicit false survives a save/reload round-trip", func(t *testing.T) {
+		var server ServerConfig
+		require.NoError(t, json.Unmarshal([]byte(`{"name":"test","enabled":true,"reconnect_on_use":false}`), &server))
+		data, err := json.Marshal(&server)
 		require.NoError(t, err)
-		assert.NotContains(t, string(data), "reconnect_on_use")
+		assert.Contains(t, string(data), `"reconnect_on_use":false`)
+		var restored ServerConfig
+		require.NoError(t, json.Unmarshal(data, &restored))
+		assert.False(t, restored.ReconnectOnUse, "reload must not turn an opt-out into the default true")
 	})
 
 	t.Run("present in JSON when true", func(t *testing.T) {
