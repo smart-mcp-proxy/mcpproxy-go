@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -91,4 +92,18 @@ func TestAddServerFromRegistry_RecipeRefusedOnMCP(t *testing.T) {
 	assert.Equal(t, "recipe_not_allowed", RegistryAddErrorCode(err))
 	assert.Empty(t, srv.runtime.Config().Services)
 	assert.Empty(t, srv.runtime.Config().Servers)
+}
+
+// A quarantined recipe add leaves its service idle until the server is approved.
+func TestAddServerFromRegistry_QuarantinedRecipeLeavesServiceIdle(t *testing.T) {
+	registries.SetRegistriesFromConfig(nil)
+	t.Cleanup(func() { registries.SetRegistriesFromConfig(nil) })
+	srv := newConsistencyServer(t)
+	sc, err := srv.AddServerFromRegistry(context.Background(), &AddFromRegistryRequest{RegistryID: "reference", ServerID: "reference/searxng"})
+	require.NoError(t, err)
+	require.True(t, sc.Quarantined && sc.Enabled)
+	assert.Never(t, func() bool {
+		svc, err := srv.runtime.ServicesService().Get("searxng")
+		return err != nil || svc.Status.State != "idle"
+	}, 1500*time.Millisecond, 50*time.Millisecond, "a quarantined server's service starts before approval")
 }

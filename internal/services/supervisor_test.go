@@ -384,21 +384,16 @@ func TestWanted(t *testing.T) {
 			{Name: "off", Enabled: &off},
 			{Name: "used"},
 			{Name: "unused"},
-			{Name: "quarantined"}, // only a quarantined server that is exempted for inspection counts
+			{Name: "quarantined"}, // a quarantined server never counts, whatever its inspection exemption
 			{Name: "used-off", Enabled: &off},
 		},
 	}
 	want := map[string]bool{"always": true, "used": true, "quarantined": false}
-	got := wantedServices(cfg, nil)
+	got := wantedServices(cfg)
 	for _, svc := range cfg.Services {
 		if got[svc.Name] != want[svc.Name] {
 			t.Errorf("wanted %s = %v, want %v", svc.Name, got[svc.Name], want[svc.Name])
 		}
-	}
-	// Exempted for inspection: the server connects, so its service runs.
-	exempt := func(name string) bool { return name == "quarantined" }
-	if !wantedServices(cfg, exempt)["quarantined"] {
-		t.Error("a quarantined server that is exempted for inspection should want its service")
 	}
 }
 
@@ -533,6 +528,9 @@ func TestRestartLeavesRunningBeforeTheStop(t *testing.T) {
 	s = New(Options{OnChange: func(svc config.ServiceConfig, from, to State) {
 		if from == StateRunning && to == StateStarting {
 			st, _ := s.Status(svc.Name) // OnChange runs before the stop
+			if s.WaitFor([]string{svc.Name}) == nil {
+				st.PID = -1 // the gate is still open while the old process drains
+			}
 			select {
 			case pidAtLeave <- st.PID:
 			default:
@@ -578,19 +576,42 @@ func TestQuickDisableAndEnableReportsTheServiceLeavingRunning(t *testing.T) {
 	}
 }
 
-func TestProbeCountsAnUnverifiedCertificateAsAnAnswer(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+// A self-signed service on this machine is judged by its status code, not by
+// its certificate.
+func TestProbeLoopbackSelfSignedDecidedByStatus(t *testing.T) {
+	status := http.StatusServiceUnavailable
+	var mu sync.Mutex
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.WriteHeader(status)
+	}))
 	t.Cleanup(srv.Close)
 	u, err := url.Parse(srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if probe(context.Background(), u) {
+		t.Fatal("a self-signed service answering 503 counted as ready")
+	}
+	mu.Lock()
+	status = http.StatusOK
+	mu.Unlock()
 	if !probe(context.Background(), u) {
-		t.Fatal("a self-signed https service did not count as ready")
+		t.Fatal("a self-signed service answering 200 did not count as ready")
 	}
 	srv.Close()
 	if probe(context.Background(), u) {
 		t.Fatal("a closed port counted as ready")
+	}
+}
+
+func TestIsLoopbackHost(t *testing.T) {
+	for host, want := range map[string]bool{"127.0.0.1": true, "::1": true, "localhost": true, "LOCALHOST": true,
+		"10.0.0.5": false, "example.com": false, "127.0.0.1.evil.com": false, "": false} {
+		if got := isLoopbackHost(host); got != want {
+			t.Errorf("isLoopbackHost(%q) = %v, want %v", host, got, want)
+		}
 	}
 }
 
@@ -657,7 +678,7 @@ func TestWantedFollowsServiceDependencies(t *testing.T) {
 		},
 	}
 	want := map[string]bool{"api": true, "cache": true, "db": false, "disk": false, "spare": false}
-	got := wantedServices(cfg, nil)
+	got := wantedServices(cfg)
 	for _, svc := range cfg.Services {
 		if got[svc.Name] != want[svc.Name] {
 			t.Errorf("wanted %s = %v, want %v", svc.Name, got[svc.Name], want[svc.Name])
@@ -730,31 +751,24 @@ func TestDependsOnEditReleasesAWaitingService(t *testing.T) {
 	waitState(t, s, "api", StateRunning)
 }
 
-// TestQuarantinedServerStartsItsServiceOnlyWhileExempted: an unapproved server
-// must not cause a command to run; its service starts while it is exempted for
-// inspection and stops when the exemption ends.
-func TestQuarantinedServerStartsItsServiceOnlyWhileExempted(t *testing.T) {
+// TestQuarantinedServerNeverStartsItsService: an unapproved server must not
+// cause a command to run; approving it starts the service.
+func TestQuarantinedServerNeverStartsItsService(t *testing.T) {
 	addr := freeAddr(t)
-	var mu sync.Mutex
-	exempt := false
-	s := New(Options{ServerExempted: func(string) bool { mu.Lock(); defer mu.Unlock(); return exempt }})
+	s := New(Options{})
 	t.Cleanup(func() { s.Close(context.Background()) })
-	cfg := &config.Config{
-		Servers:  []*config.ServerConfig{{Name: "search", Enabled: true, Quarantined: true, DependsOn: []string{"backend"}}},
-		Services: []config.ServiceConfig{helperService(t, "backend", "listen", addr)},
-	}
+	srv := &config.ServerConfig{Name: "search", Enabled: true, Quarantined: true, DependsOn: []string{"backend"}}
+	cfg := &config.Config{Servers: []*config.ServerConfig{srv}, Services: []config.ServiceConfig{helperService(t, "backend", "listen", addr)}}
 	s.Apply(cfg)
+	time.Sleep(300 * time.Millisecond)
 	if st, _ := s.Status("backend"); st.State != StateIdle {
 		t.Fatalf("service of a quarantined server is %s, want idle", st.State)
 	}
-	mu.Lock()
-	exempt = true
-	mu.Unlock()
-	s.Apply(cfg) // the runtime re-applies when the exemption starts
+	if s.WaitFor([]string{"backend"}) == nil {
+		t.Fatal("the quarantined server's gate is open")
+	}
+	approved := *srv
+	approved.Quarantined = false
+	s.Apply(&config.Config{Servers: []*config.ServerConfig{&approved}, Services: cfg.Services})
 	waitState(t, s, "backend", StateRunning)
-	mu.Lock()
-	exempt = false
-	mu.Unlock()
-	s.Apply(cfg)
-	waitState(t, s, "backend", StateIdle)
 }

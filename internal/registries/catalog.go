@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -975,6 +976,20 @@ func toCatalogInstall(entry ServerEntry) (CatalogInstall, string) {
 		return CatalogInstall{URL: url}, "http"
 	}
 	return CatalogInstall{}, "stdio"
+}
+
+// RecipeServicesMet reports whether a configured server's depends_on names every
+// service the catalog result's recipe adds. A recipe is "added" only by a server
+// that uses its services: someone's own `npx mcp-searxng` pointed at their own
+// instance has the same command but is not the recipe, so it must not block
+// adding the recipe. A result without services is always met.
+func RecipeServicesMet(result CatalogResult, dependsOn []string) bool {
+	for _, svc := range result.Services {
+		if !slices.Contains(dependsOn, svc.Name) {
+			return false
+		}
+	}
+	return true
 }
 
 // CatalogInstallTarget returns a stable string identifying an install's

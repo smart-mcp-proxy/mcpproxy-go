@@ -56,7 +56,7 @@ func (s *Supervisor) start(ctx context.Context, svc config.ServiceConfig, out *r
 		p.docker = command
 		if filepath.Base(command) == "docker" {
 			// mcpproxy's own PATH may lack docker (a GUI launch on macOS).
-			if path, err := shellwrap.ResolveDockerPath(s.log); err == nil {
+			if path, err := resolveDocker(s.log); err == nil {
 				p.docker = path
 			}
 		}
@@ -184,6 +184,10 @@ func apiAtLeast(v string, major, minor int) bool {
 	return a > major || a == major && b >= minor
 }
 
+// resolveDocker finds the docker binary; a variable so tests can stand in a
+// docker.cmd shim.
+var resolveDocker = shellwrap.ResolveDockerPath
+
 // isDockerRun reports whether command and args are `docker run ...` or
 // `podman run ...`.
 func isDockerRun(command string, args []string) bool {
@@ -250,6 +254,30 @@ var probeClient = &http.Client{
 		Proxy: nil, // a local service is never reached through a proxy
 	},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// loopbackProbeClient is probeClient for a service on this machine, whose
+// certificate is usually self-signed. Verification is off so the status code
+// decides readiness (a self-signed service that answers 503 while it warms up
+// is not ready). It is used only for loopback hosts (isLoopbackHost), sends
+// nothing but a GET with no credentials, and reads nothing from the answer.
+var loopbackProbeClient = &http.Client{
+	Timeout: 2 * time.Second,
+	Transport: &http.Transport{
+		Proxy: nil,
+		// #nosec G402 -- readiness probe of a loopback address only; see above.
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // codeql[go/disabled-certificate-check]
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// isLoopbackHost reports whether host (no port) is localhost or a loopback address.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // readyCheck tells when svc is ready: its ready_url answers; or, for an image,
@@ -341,12 +369,13 @@ func probe(ctx context.Context, u *url.URL) bool {
 	if err != nil {
 		return false
 	}
-	resp, err := probeClient.Do(req)
+	client := probeClient
+	if u.Scheme == "https" && isLoopbackHost(u.Hostname()) {
+		client = loopbackProbeClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
-		// A certificate we can't verify (a self-signed local service) still
-		// means the service answered, and nothing is read from it.
-		var certErr *tls.CertificateVerificationError
-		return errors.As(err, &certErr)
+		return false // an https service elsewhere must present a certificate that verifies, or use tcp://
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode < http.StatusInternalServerError

@@ -182,9 +182,6 @@ type Supervisor struct {
 	// inspectionExemptionsMu; it must be cheap and must not call back into the
 	// supervisor.
 	exemptionHold func(serverName string) bool
-	// exemptionChanged is told, in its own goroutine, when an exemption starts
-	// or ends, so what depends on it (services for a quarantined server) looks again.
-	exemptionChanged func()
 	// exemptionHoldGrace is how far a held exemption is extended each time its
 	// expiry is reached, and the most it outlives the login that held it.
 	exemptionHoldGrace time.Duration
@@ -1904,25 +1901,6 @@ func (s *Supervisor) SetInspectionExemptionHold(hold func(serverName string) boo
 	s.exemptionHold = hold
 }
 
-// SetInspectionExemptionObserver installs fn, called whenever an inspection
-// exemption starts or ends. Call it before Start.
-func (s *Supervisor) SetInspectionExemptionObserver(fn func()) {
-	s.inspectionExemptionsMu.Lock()
-	defer s.inspectionExemptionsMu.Unlock()
-	s.exemptionChanged = fn
-}
-
-// notifyExemptionChanged runs the observer in its own goroutine: callers hold
-// locks (the config commit among them) the observer may need.
-func (s *Supervisor) notifyExemptionChanged() {
-	s.inspectionExemptionsMu.RLock()
-	fn := s.exemptionChanged
-	s.inspectionExemptionsMu.RUnlock()
-	if fn != nil {
-		go fn()
-	}
-}
-
 // heldPastExpiryLocked is the one place an expired exemption is either
 // extended (the hold predicate says a login is in flight: the expiry moves out
 // by exemptionHoldGrace and the entry stays) or reported expired. Caller holds
@@ -1959,9 +1937,6 @@ func (s *Supervisor) collectExpiredExemptions(now time.Time) []string {
 		expiredServers = append(expiredServers, serverName)
 		delete(s.inspectionExemptions, serverName)
 	}
-	if len(expiredServers) > 0 && s.exemptionChanged != nil {
-		go s.exemptionChanged() // the mutex is held: the observer must not wait for it
-	}
 	return expiredServers
 }
 
@@ -1981,7 +1956,6 @@ func (s *Supervisor) RequestInspectionExemption(serverName string, duration time
 	}
 	s.inspectionExemptions[serverName] = expiryTime
 	s.inspectionExemptionsMu.Unlock()
-	s.notifyExemptionChanged()
 
 	s.logger.Warn("⚠️ Temporary connection exemption granted for quarantined server inspection",
 		zap.String("server", serverName),
@@ -2022,8 +1996,7 @@ func (s *Supervisor) DropInspectionExemption(serverName string) bool {
 	if exists {
 		s.logger.Warn("⚠️ Inspection exemption revoked for quarantined server",
 			zap.String("server", serverName))
-		s.notifyExemptionChanged()
-	}
+		}
 	return exists
 }
 
@@ -2055,9 +2028,6 @@ func (s *Supervisor) IsInspectionExempted(serverName string) bool {
 		delete(s.inspectionExemptions, serverName)
 		s.logger.Warn("⚠️ Inspection exemption expired, forcing disconnect",
 			zap.String("server", serverName))
-		if s.exemptionChanged != nil {
-			go s.exemptionChanged() // the mutex is held: the observer must not wait for it
-		}
 		return false
 	}
 

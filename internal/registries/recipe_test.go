@@ -2,6 +2,7 @@ package registries
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,6 +25,9 @@ func TestReferenceSearxngRecipe(t *testing.T) {
 		assert.NotContains(t, arg, `"`, "cmd.exe quoting would end at the double quote")
 	}
 	assert.Equal(t, "http://127.0.0.1:18888", entry.Env["SEARXNG_URL"])
+	assert.True(t, slices.ContainsFunc(svc.Args, func(a string) bool {
+		return strings.HasPrefix(a, "docker.io/searxng/searxng:") && !strings.HasSuffix(a, ":latest") && strings.Contains(a, "@sha256:")
+	}), "the image is pinned to a tag and a digest, not :latest")
 
 	// Each call hands out its own copy: a caller cannot change the shipped recipe.
 	entry.Services[0].Args[0] = "changed"

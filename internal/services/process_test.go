@@ -6,9 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
 // TestRemoveContainerKeepsTheIDFileWhenTheRemoveFails: the file is the only
@@ -56,5 +59,25 @@ func TestRefuseBatchShim(t *testing.T) {
 	}
 	if err := refuseBatchShim("/usr/bin/docker", []string{"run", "a&b"}); err != nil {
 		t.Errorf("a real binary takes any argument: %v", err)
+	}
+}
+
+// Starting an image service through a docker.cmd shim (resolved by a fake
+// resolver) is refused when an argument cmd.exe would reinterpret, and the
+// refusal comes before any process is spawned.
+func TestStartRefusesShellMetacharactersThroughABatchShim(t *testing.T) {
+	old := resolveDocker
+	resolveDocker = func(*zap.Logger) (string, error) { return filepath.Join(t.TempDir(), "docker.cmd"), nil }
+	t.Cleanup(func() { resolveDocker = old })
+
+	s := New(Options{DataDir: t.TempDir()})
+	t.Cleanup(func() { s.Close(context.Background()) })
+	svc := config.ServiceConfig{Name: "db", Image: "docker.io/library/postgres:16", Volumes: []string{"a&calc:/data"}}
+	if _, err := s.start(context.Background(), svc, newRing(10)); err == nil || !strings.Contains(err.Error(), "cmd.exe") {
+		t.Fatalf("start with a metacharacter volume through docker.cmd = %v, want a cmd.exe refusal", err)
+	}
+	svc.Volumes = []string{"data:/data"}
+	if _, err := s.start(context.Background(), svc, newRing(10)); err != nil && strings.Contains(err.Error(), "cmd.exe") {
+		t.Fatalf("plain arguments refused: %v", err)
 	}
 }

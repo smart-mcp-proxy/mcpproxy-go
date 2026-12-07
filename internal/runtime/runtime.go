@@ -894,7 +894,6 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	rt.installUpstreamEventObserver()
 
 	// Last: a starting service reports through the coalescer and observers above.
-	supervisorInstance.SetInspectionExemptionObserver(func() { rt.services.Apply(rt.Config()) })
 	rt.services.Apply(cfg)
 
 	return rt, nil

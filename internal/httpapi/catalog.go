@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
@@ -133,7 +134,9 @@ func (s *Server) catalogAddedResolver(ctx context.Context) (func(registries.Cata
 	// target (contracts/rest-api.md#catalog "added").
 	byRegistryAndTarget := make(map[string][]string, len(servers))
 	byTargetOnly := make(map[string][]string, len(servers))
+	dependsOn := make(map[string][]string, len(servers))
 	for _, srv := range servers {
+		dependsOn[srv.Name] = srv.DependsOn
 		target := catalogInstallTargetForServer(srv)
 		if srv.SourceRegistryID == "" {
 			byTargetOnly[target] = append(byTargetOnly[target], srv.Name)
@@ -147,9 +150,11 @@ func (s *Server) catalogAddedResolver(ctx context.Context) (func(registries.Cata
 		// added is never itself computed from the DTO's Added field (still
 		// false here) — only its Install target, which is pure derived data
 		// from the catalog entry.
-		target := registries.CatalogInstallTarget(registries.ToCatalogResult(h, false).Install)
+		res := registries.ToCatalogResult(h, false)
+		target := registries.CatalogInstallTarget(res.Install)
 		names := append([]string(nil), byRegistryAndTarget[h.Source+"\x00"+target]...)
 		names = append(names, byTargetOnly[target]...)
+		names = slices.DeleteFunc(names, func(n string) bool { return !registries.RecipeServicesMet(res, dependsOn[n]) })
 		if len(names) == 0 {
 			return false, ""
 		}

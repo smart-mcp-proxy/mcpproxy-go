@@ -72,7 +72,13 @@ you add.
   another port, change it in three places after adding: the service's `-p` argument and `ready_url`, and the
   server's `SEARXNG_URL`.
 - The server is quarantined as usual. Its services stay idle until the server
-  is approved, apart from the time it is connected for inspection right after the add.
+  is approved, and then start. Until then the server waits for them, so its
+  tools cannot be inspected before approval.
+- A recipe counts as added only for a server that depends on its services:
+  your own `npx -y mcp-searxng` server pointing at another instance does not
+  stop the card from offering the recipe.
+- `mcpproxy catalog search` says under its table when an entry also runs a
+  service.
 - Recipes cannot be added through the MCP `upstream_servers` tool
   (`recipe_not_allowed`): an agent must not start a service. Use the Web UI,
   `mcpproxy catalog add` or the REST API (HTTP 403 for that code).
