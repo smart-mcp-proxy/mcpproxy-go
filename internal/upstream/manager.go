@@ -223,8 +223,14 @@ type Manager struct {
 	// sessionReinitializedCallback runs after an in-place session
 	// re-initialize succeeded (Spec 139).
 	sessionReinitializedCallback func(serverName string)
+
+	// resourcesChangedCallback runs for an upstream
+	// notifications/resources/list_changed (Spec 139 FR-025).
+	resourcesChangedCallback func(serverName string)
 	// skillsAnnouncedHook persists that a server announced skills (Spec 139).
 	skillsAnnouncedHook func(serverName string) error
+	// instructionsHook receives every handshake's instructions (Spec 146).
+	instructionsHook func(serverName, instructions string, source *managed.Client)
 
 	// clientRequestObserver records every request an upstream sends to a
 	// client: elicitation, sampling, roots (#1964).

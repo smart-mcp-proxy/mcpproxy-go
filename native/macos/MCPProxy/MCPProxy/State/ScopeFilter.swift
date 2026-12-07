@@ -95,8 +95,12 @@ struct ScopeFilter: Equatable {
         "preflight", "prompt_get", "resource_read", "profile_change", "upstream_event",
         // Spec 125: administrator-only skill rows (the app is an administrator).
         "skill_quarantine_change", "skill_access",
+        // Spec 146: administrator-only instructions review decisions.
+        "instructions_change",
         // #1964: an upstream asked the client for elicitation, sampling or roots.
         "client_request",
+        // Spec 137: administrator-only tool title decisions.
+        "tool_title_approved", "tool_title_withheld",
     ]
 
     static let systemTypes = knownTypes.filter { !callTypes.contains($0) }

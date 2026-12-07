@@ -197,7 +197,7 @@ func (a *attentionSubscriber) loop(ctx context.Context) {
 			switch {
 			case debounceTimer == nil:
 				debounceTimer = time.NewTimer(a.debounce)
-			case evt.Type == EventTypeSkillsChanged:
+			case evt.Type == EventTypeSkillsChanged || evt.Type == EventTypeInstructionsChanged:
 				// Spec 125 review round 1: a skills change joins the
 				// recompute already pending instead of pushing it back, so
 				// skill refreshes never delay any caller's frames.
@@ -225,7 +225,9 @@ func attentionTriggers(t EventType) bool {
 		EventTypeClientBindingChanged, EventTypeProfilesChanged, EventTypeCredentialsChanged,
 		EventTypeConfigReloaded, EventTypeConfigSaved,
 		// Spec 125: a skills refresh or approval moves the held-skill counts.
-		EventTypeSkillsChanged:
+		EventTypeSkillsChanged,
+		// Spec 146: an instructions change moves the instructions item.
+		EventTypeInstructionsChanged:
 		return true
 	}
 	return false
@@ -292,6 +294,7 @@ func (a *attentionSubscriber) recompute() time.Duration {
 		if sc := skillsServerConfig(cfg, s.Name); sc != nil {
 			as.SkillsPending, as.SkillsChanged, _, _ = a.rt.heldSkills(cfg, sc)
 		}
+		as.InstructionsReview = a.rt.instructionsReviewState(s.Name)
 		input.Servers = append(input.Servers, as)
 	}
 	a.pruneState(serversCopy)

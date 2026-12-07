@@ -17,6 +17,13 @@ const (
 	SurfaceWebUI
 	SurfaceTray
 	SurfaceUnknown
+	// SurfaceTrayWindow is a SUBSET of SurfaceTray, not a sixth surface: a
+	// macOS app request made while one of the app's windows was open is
+	// counted under both. It separates window use from menu-only use
+	// (issue #2140). ParseClientSurface never returns it. A heartbeat from a
+	// build older than this key has no tray_window key at all, which is how
+	// "not measured" differs from zero.
+	SurfaceTrayWindow
 	surfaceCount
 )
 
@@ -31,6 +38,8 @@ func (s Surface) String() string {
 		return "webui"
 	case SurfaceTray:
 		return "tray"
+	case SurfaceTrayWindow:
+		return "tray_window"
 	case SurfaceUnknown:
 		return "unknown"
 	default:

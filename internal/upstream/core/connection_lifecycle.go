@@ -136,6 +136,11 @@ func (c *Client) initialize(ctx context.Context) error {
 	}
 	c.serverInfo = serverInfo
 	c.capsUnknown.Store(false)
+	// Spec 146 FR-001: connect holds c.mu, so the hook field is read directly;
+	// the hook only queues the capture.
+	if c.onInitialized != nil {
+		c.onInitialized(c.config.Name, serverInfo.Instructions)
+	}
 	c.logger.Info("MCP initialization successful",
 		zap.String("server_name", serverInfo.ServerInfo.Name),
 		zap.String("server_version", serverInfo.ServerInfo.Version))
@@ -243,8 +248,36 @@ func (c *Client) notificationHandler(cl *client.Client) func(mcp.JSONRPCNotifica
 			c.dispatchLog(cl, n)
 			return
 		}
-		c.dispatchNotification(n)
+		// A response-stream notification is stamped with the connection it
+		// arrived on and the session generation current when it was read.
+		c.dispatchStampedNotification(n, notificationStamp{cl: cl, gen: c.sessionGen.Load()})
 	}
+}
+
+// currentNotificationStamp is the connection and session generation that are
+// current now.
+func (c *Client) currentNotificationStamp() notificationStamp {
+	c.mu.RLock()
+	cl := c.client
+	c.mu.RUnlock()
+	return notificationStamp{cl: cl, gen: c.sessionGen.Load()}
+}
+
+// dispatchStampedNotification routes a notification that arrived at stamp.
+// A resources notification is admitted only while stamp is still current: one
+// from a replaced connection or a re-initialized (retired) session is dropped
+// (Spec 139 FR-025). Other notifications keep their routing unchanged.
+func (c *Client) dispatchStampedNotification(n mcp.JSONRPCNotification, stamp notificationStamp) {
+	if n.Method == string(mcp.MethodNotificationResourcesListChanged) {
+		// A retired instance (removed or replaced) asks for nothing, even with
+		// its connection still in place while it is torn down.
+		if cur := c.currentNotificationStamp(); stamp.cl == nil || cur != stamp || c.Gate().Retired() {
+			c.logger.Debug("dropping resources/list_changed from a retired upstream session",
+				zap.String("server", c.config.Name))
+			return
+		}
+	}
+	c.dispatchNotification(n)
 }
 
 // registerNotificationHandler registers a handler for MCP notifications.
@@ -278,12 +311,15 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 		c.handleToolsListChangedNotification()
 	case string(mcp.MethodNotificationPromptsListChanged):
 		c.handlePromptsListChangedNotification()
+	case string(mcp.MethodNotificationResourcesListChanged):
+		c.handleResourcesListChangedNotification()
 	case string(mcp.MethodNotificationElicitationComplete):
 		c.urlElicitations.Complete(notification)
 	case string(mcp.MethodNotificationProgress):
 		c.progress.Dispatch(notification) // GH #1967
 	default:
-		// Ignore all other notifications (resources, ...).
+		// Ignore all other notifications (resources/updated until Spec 139
+		// PR-3, ...).
 	}
 }
 
@@ -320,6 +356,20 @@ func (c *Client) handleToolsListChangedNotification() {
 	} else {
 		c.logger.Debug("No onToolsChanged callback set - notification ignored",
 			zap.String("server", c.config.Name))
+	}
+}
+
+// handleResourcesListChangedNotification forwards an upstream
+// notifications/resources/list_changed (Spec 139 FR-025) to the
+// onResourcesChanged callback; the runtime debounces and rebuilds.
+func (c *Client) handleResourcesListChangedNotification() {
+	c.mu.RLock()
+	callback := c.onResourcesChanged
+	c.mu.RUnlock()
+	c.logger.Debug("Received resources/list_changed notification from upstream server",
+		zap.String("server", c.config.Name))
+	if callback != nil {
+		callback(c.config.Name)
 	}
 }
 

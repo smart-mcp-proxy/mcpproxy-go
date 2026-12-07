@@ -120,6 +120,15 @@ page disagree):
 - `connect-browser-login.spec.ts` (Spec 132, run by `scripts/run-connect-sweep.sh` against
   scratch-HOME cores with browser login on and off): the Connect dialog's
   browser-login choice, diff preview, connect and Undo.
+- `instructions-review.spec.ts` (Spec 146, run by `scripts/run-instructions-sweep.sh`
+  against a scratch core with two stdio fixtures whose instructions it rewrites):
+  the server review binding the instructions hash, a held change in the
+  Instructions tab, Review queue and Home, live SSE refresh, scan-mode
+  auto-approval with its before-state, block/unblock, and Activity rows.
+- `remote-signin.spec.ts` (Spec 145, run by `scripts/run-remote-signin-sweep.sh` against a
+  scratch core with remote mode on): the profile editor's "Allow remote connection through
+  the tunnel" checkbox and its payload, Clients -> Remote (status, add, blocked state, revoke,
+  forget) and approval by typed code with client strings rendered as text.
 - `visual-a11y-sweep.spec.ts`: WCAG contrast, layouts, accessible names, themes.
 - `navigation-consistency.spec.ts`: Spec 109 sidebar, header, command palette,
   `+ Add` menu, redirects and filtered deep links.
@@ -167,6 +176,19 @@ page disagree):
   900 px: the header status pill names servers awaiting review, a secret-like
   Manual-add value is masked with a Show toggle, and profile Try it is readable
   and labels unsaved edits.
+- `server-oauth-card.spec.ts`: the OAuth card of Server Detail → Configuration:
+  a seeded HTTP server's `oauth` block is shown with the client secret masked,
+  an edit is saved through PATCH, the stored secret survives the round trip, the
+  secret field is a password input with a Show toggle, a foreign mask is
+  refused, an emptied form keeps an empty block, Remove deletes the block only
+  after its confirm dialog, and "Convert to secret" sends the literal client
+  secret to `config-to-secret` (answered by the test: the sweep has no keyring).
+  Needs no fixture upstream.
+- `server-oauth-state.spec.ts`: the Sign-in section of the same card: what
+  discovery found and the registered client are listed (the runtime state is
+  added to the GET responses in the browser, since the sweep has no upstream
+  that signs in), Forget registration asks first and then calls logout, and a
+  server without OAuth shows no section.
 - `client-oauth-consent.spec.ts` (spec 132): the browser-login consent page.
   The sweep core runs with `MCPPROXY_MCP_OAUTH_ENABLED=true`; a scripted public
   client registers and authorizes, then the page is approved on the per-client
@@ -334,13 +356,88 @@ heavy property/timing tests still run unguarded in `e2e-tests.yml`'s
 
 ## FR-011 correlation note
 
-The activity-log invariant (`invariant/activity-request-id`) empirically probes
-whether a caller-supplied `X-Request-Id` lands on the tool-call activity record.
-Today `internal/server/mcp.go` synthesizes its own per-call request ids for both
-MCP-native and REST tool calls, so header correlation does not round-trip; the
-check falls back to locating each call by a unique argument **nonce** and then
-proves the **core-recorded** request id resolves through
-`GET /api/v1/activity?request_id=`. The report records this as a `limitation`
-in the fragment `details` rather than hiding it. Persisting the caller's
-`X-Request-Id` end-to-end (so header correlation is exact) is a middleware change
-left out of this stage on purpose.
+The activity-log invariant (`invariant/activity-request-id`) checks that the
+`X-Request-Id` a REST tool call's response returned finds the tool-call activity
+record (the gate sends an id of its own but correlates by the returned one,
+which ingress may have replaced), and probes that the caller-supplied header it
+sends on MCP calls is never recorded.
+`internal/server/mcp.go` mints its own per-attempt request id for every tool
+call (Spec 124 D2), and a REST call's row also stores the `X-Request-Id` as
+`transport_request_id`, which `GET /api/v1/activity?request_id=` matches. So a
+REST call must be found by the `X-Request-Id` its response returned, every row
+that lookup returns must carry that id, and a call whose header lookup polling
+cannot verify by the deadline fails the invariant (a miss in the first probe,
+which may run before the row is stored, only names the correlation mode). The gate
+also sends a probe header on MCP calls, but the `/mcp` chain does not record it:
+the MCP call's own `tool_call` row (the one found by nonce) must have an empty
+`transport_request_id`, and a header probe (run once before the gate polls for
+the rows, and again once it has found both the call's `tool_call` row and its
+`call_tool_*` wrapper, which is written by its own event and must carry no
+`transport_request_id` either; both probes ask for the `call_tool_*` wrappers
+the default list hides) fails the invariant when it
+returns any row at all: the probe id is unique to the gate's MCP session,
+which also sends it on `retrieve_tools`, and `/mcp` records no
+`X-Request-Id`, so the echo call's rows, its wrapper, a discovery row or an
+argument-free copy of any of them all fail it. The wrapper must also have its own record id and the call's
+attempt id as its `request_id`, and the wrapper-inclusive answer must return
+the call's `tool_call` row as listed (its nonce, attempt id and no
+`transport_request_id`). Other companions, such as a
+`policy_decision`, are not read field by field, but one that recorded the probe
+id comes back from the probe and fails it.
+The check locates each call's `tool_call` row (never a wrapper or companion of
+another type) by a unique argument **nonce**, paging the `tool_call` rows
+(each polling pass reads up to 20 live pages of 100 rows, stopping early once
+every nonce is found; rows written during the scan shift the offsets, so a call
+near the 2,000th row can fall outside it and is reported missing; every request,
+the first header probe's included, shares the invariant's deadline, including
+the pause between passes; a pass that ends
+after the deadline is not accepted, even a passing one, and a deadline reached
+mid-pass reports the last full pass, or nothing resolved when none
+completed), and
+proves the **core-recorded** request id resolves through `?request_id=` (the
+lookup must return the same activity record that was found by nonce, not only a
+companion row sharing the id, and that record must read the same there: a
+`tool_call` with the nonce, its attempt id, and an empty `transport_request_id`
+for MCP). A REST call's
+`X-Request-Id` lookup must likewise return that same record. Each attempt id
+names one call: two calls whose rows share one, any listed `tool_call` row of
+an issued call (its retries included) that shares one with another listed
+`tool_call` row, a row of an issued call that shares one with another
+`tool_call` row seen in any answer of the same polling pass (the list or any
+lookup), or another `tool_call` row
+with the same `request_id` (in the listed rows or a lookup; a row that only
+matches through `transport_request_id`, such as a later REST call that reused
+the attempt id as its `X-Request-Id`, does not count), fail the check. A lookup
+is reported incomplete, not resolved, when it still had matches after 20 pages
+of 100 rows, when its answer is not an activity list with a total, when a page
+with rows adds no new distinct matching record, a page ends short of the
+reported total, the total shrinks or is below the distinct rows returned, or when it
+returns a matching row (one that carries the queried id) without a record id,
+or two matching copies of one record that differ in any field of the JSON the
+API sent, including fields the gate does not read and numbers compared exactly
+(both copies are kept for the checks); a `total` that is missing, `null`, not a
+number or negative also makes it incomplete. A row that carries neither
+queried id is not counted toward the answer and is not compared with other
+copies; the callers refuse it separately, since every row a lookup returns must
+carry the queried id. An MCP
+header probe passes only on a complete, empty answer. The first REST header
+probe also fails the check outright when it returns two distinct `tool_call`
+rows with one `request_id`, even if a later lookup no longer shows them, and a
+polling pass that sees a shared attempt id (in any lookup, an incomplete one
+included) fails the check at the end of that pass. A list element that is
+`null` makes a lookup incomplete. The rows of an incomplete answer (a bad
+element, or a missing or invalid total) are still checked for shared attempt
+ids; a row with one malformed field still contributes whichever of its record
+id, type, both ids and arguments decode. The call's own `tool_call` row (in the ordinary list, where a row that
+only mentions the nonce elsewhere neither selects the call nor ends the scan,
+and in every filtered lookup) and its retries counted by the shared-attempt
+checks must hold the nonce as the echo argument of the call's cell (`text`, or
+`message` on the `oauth` cell; at the top level or under `args`), not merely
+somewhere in its arguments. A probe failure returned after the deadline (a
+recorded header, an incomplete answer or an HTTP error) reports the counts of
+the last completed pass. Because MCP calls
+are never found by their header, a passing run with any MCP call reports
+correlation mode `recorded-id` and says so in `details.limitation` (how many
+header lookups matched) rather than hiding it. A failing run may leave both
+empty (for example when the first MCP header probe returns a row); its failure
+reason carries the diagnosis.

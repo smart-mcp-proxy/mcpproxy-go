@@ -113,6 +113,14 @@ func parseActivityFilters(r *http.Request) storage.ActivityFilter {
 		filter.ExcludeCallToolSuccess = false
 	}
 
+	// One row per call attempt (the Web UI's Tool calls view, the CLI's
+	// --view calls): tool calls plus the attempts a profile, token or policy
+	// refused before any tool_call row was written. See
+	// storage.ActivityFilter.Attempts.
+	if q.Get("attempts") == "true" {
+		filter.Attempts = true
+	}
+
 	// Sensitive data detection filters (Spec 026)
 	if sensitiveDataStr := q.Get("sensitive_data"); sensitiveDataStr != "" {
 		sensitiveData := sensitiveDataStr == "true"
@@ -200,10 +208,11 @@ func activityEventViewer(ctx context.Context) *storage.ActivityEventViewer {
 // @Param work_session_id query string false "Filter by work session (one client, one project, across reconnects)"
 // @Param status query string false "Filter by status" Enums(success, error, blocked, rejected)
 // @Param intent_type query string false "Filter by intent operation type (Spec 018)" Enums(read, write, destructive)
-// @Param request_id query string false "Filter by HTTP request ID for log correlation (Spec 021)"
+// @Param request_id query string false "Filter by request ID: matches a row's request_id (for a call_tool_* dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id; non-administrators match it only on their own rows)"
 // @Param parent_id query string false "Filter by parent call id — returns the sub-calls one code_execution issued"
 // @Param error_class query string false "Filter by call-error class (Spec 113-c)" Enums(network, timeout, http, jsonrpc, tool_error, session_terminated, auth, proxy_policy, proxy_internal, cancelled)
 // @Param fault_domain query string false "Filter by fault domain (Spec 113-c)" Enums(upstream, proxy, client)
+// @Param attempts query bool false "One row per call attempt: tool calls plus attempts a profile, token or policy refused (blocking policy_decision rows that are the only row of their attempt). ANDed with type."
 // @Param include_call_tool query bool false "Include successful call_tool_* internal tool calls (default: false, excluded to avoid duplicates)"
 // @Param sensitive_data query bool false "Filter by sensitive data detection (true=has detections, false=no detections)"
 // @Param detection_type query string false "Filter by specific detection type (e.g., 'aws_access_key', 'credit_card')"
@@ -393,13 +402,18 @@ func (s *Server) maskActivityPayloads(record *contracts.ActivityRecord) {
 // door for the same record.
 //
 // It does NOT apply redactForeignIdentity: the projector has no request
-// context, so auth_type/agent_name pass through. That is safe only because its
+// context, so auth_type/agent_name pass through (transport_request_id, a
+// per-credential label, is always omitted). That is safe only because its
 // one consumer pre-filters to the caller's own records (filter.UserID); a new
 // consumer that serves other callers' rows must redact them itself.
 func (s *Server) ActivityProjector() func(*storage.ActivityRecord) contracts.ActivityRecord {
 	return func(record *storage.ActivityRecord) contracts.ActivityRecord {
 		contract := storageToContractActivity(record)
 		s.maskActivityPayloads(&contract)
+		// With no request context the projector cannot tell which of the
+		// user's credentials sent the row's X-Request-Id, a label that
+		// belongs to that credential alone: never shown here.
+		contract.TransportRequestID = ""
 		return contract
 	}
 }
@@ -460,25 +474,27 @@ func storageToContractActivity(a *storage.ActivityRecord) contracts.ActivityReco
 	hasSensitiveData, detectionTypes, maxSeverity := extractSensitiveDataInfo(a)
 
 	return contracts.ActivityRecord{
-		ID:                a.ID,
-		Type:              contracts.ActivityType(a.Type),
-		Source:            contracts.ActivitySource(a.Source),
-		ServerName:        a.ServerName,
-		ToolName:          a.ToolName,
-		Arguments:         a.Arguments,
-		Response:          a.Response,
-		ResponseTruncated: a.ResponseTruncated,
-		Status:            a.Status,
-		ErrorMessage:      a.ErrorMessage,
-		DurationMs:        a.DurationMs,
-		Timestamp:         a.Timestamp,
-		SessionID:         a.SessionID,
-		WorkSessionID:     a.WorkSessionID,
-		RequestID:         a.RequestID,
-		ParentID:          a.ParentID,
-		Metadata:          a.Metadata,
-		AuthType:          authArgString(a.Arguments, "_auth_auth_type"),
-		AgentName:         authArgString(a.Arguments, "_auth_agent_name"),
+		ID:                 a.ID,
+		Type:               contracts.ActivityType(a.Type),
+		Source:             contracts.ActivitySource(a.Source),
+		ServerName:         a.ServerName,
+		ToolName:           a.ToolName,
+		Arguments:          a.Arguments,
+		Response:           a.Response,
+		ResponseTruncated:  a.ResponseTruncated,
+		Status:             a.Status,
+		ErrorMessage:       a.ErrorMessage,
+		DurationMs:         a.DurationMs,
+		DurationUs:         a.DurationUs,
+		Timestamp:          a.Timestamp,
+		SessionID:          a.SessionID,
+		WorkSessionID:      a.WorkSessionID,
+		RequestID:          a.RequestID,
+		TransportRequestID: a.TransportRequestID,
+		ParentID:           a.ParentID,
+		Metadata:           a.Metadata,
+		AuthType:           authArgString(a.Arguments, "_auth_auth_type"),
+		AgentName:          authArgString(a.Arguments, "_auth_agent_name"),
 		// Scope attribution (Spec 108 FR-029), with the same legacy fallbacks
 		// the filters use so a row displays what it would filter as.
 		Profile:       a.EffectiveProfile(),
@@ -487,6 +503,7 @@ func storageToContractActivity(a *storage.ActivityRecord) contracts.ActivityReco
 		ClientName:    a.EffectiveClientName(),
 		TokenName:     a.EffectiveTokenName(),
 		BlockReason:   a.EffectiveBlockReason(),
+		Companion:     a.Companion,
 		// Call-error taxonomy (Spec 113-c FR-045)
 		ErrorClass:         a.ErrorClass,
 		FaultDomain:        a.FaultDomain,
@@ -521,11 +538,17 @@ func redactForeignIdentity(ctx context.Context, stored *storage.ActivityRecord, 
 		return
 	}
 	record.Arguments = security.StripInternalArgs(record.Arguments)
+	if !callerSeesTransportRequestID(ctx, stored) {
+		record.TransportRequestID = ""
+	}
 	if callerOwnsActivity(ctx, stored) {
 		return
 	}
 	record.AuthType = ""
 	record.AgentName = ""
+	// Another caller's X-Request-Id is that caller's own label, which it
+	// may have chosen freely: not shown to a reader that did not send it.
+	record.TransportRequestID = ""
 	record.Profile = ""
 	record.ProfileSource = ""
 	record.ClientID = ""
@@ -630,29 +653,32 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 	hasSensitiveData, detectionTypes, maxSeverity := extractSensitiveDataInfo(a)
 
 	record := contracts.ActivityRecord{
-		ID:                a.ID,
-		Type:              contracts.ActivityType(a.Type),
-		Source:            contracts.ActivitySource(a.Source),
-		ServerName:        a.ServerName,
-		ToolName:          a.ToolName,
-		ResponseTruncated: a.ResponseTruncated,
-		Status:            a.Status,
-		ErrorMessage:      a.ErrorMessage,
-		DurationMs:        a.DurationMs,
-		Timestamp:         a.Timestamp,
-		SessionID:         a.SessionID,
-		WorkSessionID:     a.WorkSessionID,
-		RequestID:         a.RequestID,
-		ParentID:          a.ParentID,
-		Metadata:          a.Metadata,
-		AuthType:          authArgString(a.Arguments, "_auth_auth_type"),
-		AgentName:         authArgString(a.Arguments, "_auth_agent_name"),
-		Profile:           a.EffectiveProfile(),
-		ProfileSource:     a.ProfileSource,
-		ClientID:          a.ClientID,
-		ClientName:        a.EffectiveClientName(),
-		TokenName:         a.EffectiveTokenName(),
-		BlockReason:       a.EffectiveBlockReason(),
+		ID:                 a.ID,
+		Type:               contracts.ActivityType(a.Type),
+		Source:             contracts.ActivitySource(a.Source),
+		ServerName:         a.ServerName,
+		ToolName:           a.ToolName,
+		ResponseTruncated:  a.ResponseTruncated,
+		Status:             a.Status,
+		ErrorMessage:       a.ErrorMessage,
+		DurationMs:         a.DurationMs,
+		DurationUs:         a.DurationUs,
+		Timestamp:          a.Timestamp,
+		SessionID:          a.SessionID,
+		WorkSessionID:      a.WorkSessionID,
+		RequestID:          a.RequestID,
+		TransportRequestID: a.TransportRequestID,
+		ParentID:           a.ParentID,
+		Metadata:           a.Metadata,
+		AuthType:           authArgString(a.Arguments, "_auth_auth_type"),
+		AgentName:          authArgString(a.Arguments, "_auth_agent_name"),
+		Profile:            a.EffectiveProfile(),
+		ProfileSource:      a.ProfileSource,
+		ClientID:           a.ClientID,
+		ClientName:         a.EffectiveClientName(),
+		TokenName:          a.EffectiveTokenName(),
+		BlockReason:        a.EffectiveBlockReason(),
+		Companion:          a.Companion,
 		// Call-error taxonomy (Spec 113-c FR-045)
 		ErrorClass:         a.ErrorClass,
 		FaultDomain:        a.FaultDomain,
@@ -687,12 +713,13 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 // @Produce application/x-ndjson,text/csv
 // @Param format query string false "Export format: json (default) or csv"
 // @Param type query string false "Filter by activity type"
+// @Param attempts query bool false "One row per call attempt: tool calls plus attempts a profile, token or policy refused (blocking policy_decision rows that are the only row of their attempt). ANDed with type."
 // @Param server query string false "Filter by server name"
 // @Param tool query string false "Filter by tool name"
 // @Param session_id query string false "Filter by MCP transport session ID"
 // @Param work_session_id query string false "Filter by work session (one client, one project, across reconnects)"
 // @Param status query string false "Filter by status"
-// @Param request_id query string false "Filter by HTTP request ID for log correlation (Spec 021)"
+// @Param request_id query string false "Filter by request ID: matches a row's request_id (for a call_tool_* dispatch, the attempt id) or its transport_request_id (the REST X-Request-Id; non-administrators match it only on their own rows)"
 // @Param parent_id query string false "Filter by parent call id — exports the sub-calls one code_execution issued"
 // @Param error_class query string false "Filter by call-error class (Spec 113-c)" Enums(network, timeout, http, jsonrpc, tool_error, session_terminated, auth, proxy_policy, proxy_internal, cancelled)
 // @Param fault_domain query string false "Filter by fault domain (Spec 113-c)" Enums(upstream, proxy, client)
@@ -778,9 +805,10 @@ func (s *Server) handleExportActivity(w http.ResponseWriter, r *http.Request) {
 		// parent_id is APPENDED, never inserted: existing CSV consumers index by
 		// column position, so a new column has to land after the last one.
 		// Spec 108 appends profile, profile_source, client_id, client_name,
-		// token_name and block_reason for the same reason.
-		csvHeader := "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason\n"
-		if _, err := w.Write([]byte(csvHeader)); err != nil {
+		// token_name and block_reason for the same reason. duration_us (the
+		// measured run time in microseconds, empty when not measured) precedes transport_request_id (the REST
+		// X-Request-Id, blanked where the reader may not see it), which is last.
+		if _, err := w.Write([]byte(activityExportCSVHeader)); err != nil {
 			s.logger.Errorw("Failed to write CSV header", "error", err)
 			return
 		}
@@ -795,7 +823,13 @@ func (s *Server) handleExportActivity(w http.ResponseWriter, r *http.Request) {
 	for activity := range activityCh {
 		var line string
 		if format == "csv" {
-			line = activityToCSVRow(activity, auth.IsScopedCaller(r.Context()) && !callerOwnsActivity(r.Context(), activity))
+			row := activity
+			if row.TransportRequestID != "" && !callerSeesTransportRequestID(r.Context(), row) {
+				c := *row
+				c.TransportRequestID = ""
+				row = &c
+			}
+			line = activityToCSVRow(row, auth.IsScopedCaller(r.Context()) && !callerOwnsActivity(r.Context(), activity))
 		} else {
 			// JSON Lines format - one JSON object per line
 			contractActivity := storageToContractActivityForExport(activity, includeBodies)
@@ -844,8 +878,10 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 	}
 
 	profile, profileSource, clientID, tokenName := a.EffectiveProfile(), a.ProfileSource, a.ClientID, a.EffectiveTokenName()
+	transportRequestID := a.TransportRequestID
 	if redactForeign {
 		profile, profileSource, clientID, tokenName = "", "", "", ""
+		transportRequestID = ""
 	}
 
 	return strings.Join([]string{
@@ -868,8 +904,23 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 		escapeCSV(a.EffectiveClientName()),
 		escapeCSV(tokenName),
 		escapeCSV(a.EffectiveBlockReason()),
+		csvDurationUs(a.DurationUs),
+		escapeCSV(transportRequestID),
 	}, ",") + "\n"
 }
+
+// csvDurationUs is the duration_us CSV cell: empty when the row was not
+// measured, so a reader can tell it from a measured 0.
+func csvDurationUs(us *int64) string {
+	if us == nil {
+		return ""
+	}
+	return strconv.FormatInt(*us, 10)
+}
+
+// activityExportCSVHeader is the CSV export's header row. Columns are only
+// ever APPENDED (see handleExportActivity); duration_us is the last one.
+const activityExportCSVHeader = "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id\n"
 
 // parsePeriodDuration converts a period string to a time.Duration.
 func parsePeriodDuration(period string) (time.Duration, error) {
@@ -991,7 +1042,12 @@ func (s *Server) handleActivitySummary(w http.ResponseWriter, r *http.Request) {
 		// tool calls either: a skill access stores the outcome of a search,
 		// load or read, and a skill approval change stores its action
 		// ("blocked" when an administrator blocks a skill).
-		if a.Type == storage.ActivityTypeUpstreamEvent || storage.IsAdminOnlyActivityType(a.Type) {
+		// A companion policy_decision (Spec 124 D2) records the refusal of
+		// an attempt whose tool_call row is the attempt itself: counting it
+		// as "blocked" too would count that attempt twice, and the Tool
+		// calls view (one row per attempt) would never list it.
+		if a.Type == storage.ActivityTypeUpstreamEvent || storage.IsAdminOnlyActivityType(a.Type) ||
+			(a.Type == storage.ActivityTypePolicyDecision && a.Companion) {
 			otherCount++
 			continue
 		}

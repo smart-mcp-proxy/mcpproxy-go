@@ -17,6 +17,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toolreview"
 )
 
@@ -362,6 +363,13 @@ type securityApproveRequest struct {
 	// reviewed (Spec 116 FR-017): a remove and re-add since then is refused
 	// with 409 server_replaced and the replacement stays quarantined.
 	ExpectedIncarnation int64 `json:"expected_incarnation,omitempty"`
+	// ExpectedInstructionsHash binds the approval to the reviewed upstream
+	// instructions (Spec 146 FR-009): the current text is approved with the
+	// server, and a text that changed since the review refuses the whole
+	// approval with 409 review_out_of_date (stale.instructions "changed").
+	// Ignored while the server's upstream_instructions is "off". Present but
+	// empty is a mismatch, never "no binding".
+	ExpectedInstructionsHash *string `json:"expected_instructions_hash,omitempty" extensions:"x-nullable"`
 }
 
 // reviewedSecurityApprover is the review-bound server approval of the
@@ -373,7 +381,7 @@ type reviewedSecurityApprover interface {
 
 // handleSecurityApprove godoc
 // @Summary Approve a server after security review
-// @Description Saves the integrity baseline and optionally blocks selected tools atomically before unquarantining the server. With expected_hashes (tool name -> the review's current_hash; {} for an empty review) the approval is bound to the reviewed definitions: when a tool the approval would make reachable (pending, or approved and enabled, minus block) changed or appeared since the review, or a block target no longer exists, the response is 409 review_out_of_date, nothing is written and the server stays quarantined. Tools listed after the approval wait for review.
+// @Description Saves the integrity baseline and optionally blocks selected tools atomically before unquarantining the server. With expected_hashes (tool name -> the review's current_hash; {} for an empty review) the approval is bound to the reviewed definitions: when a tool the approval would make reachable (pending, or approved and enabled, minus block) changed or appeared since the review, or a block target no longer exists, the response is 409 review_out_of_date, nothing is written and the server stays quarantined. Tools listed after the approval wait for review. With expected_instructions_hash (Spec 146) the current upstream instructions text is approved together with the server; when it changed since the review the response is 409 review_out_of_date with stale.instructions "changed" and nothing is written. The response adds instructions_pending and instructions_off.
 // @Tags security
 // @Accept json
 // @Produce json
@@ -383,6 +391,7 @@ type reviewedSecurityApprover interface {
 // @Param body body securityApproveRequest false "Force approval and tool names to keep disabled"
 // @Success 200 {object} contracts.SuccessResponse "Server approved"
 // @Failure 400 {object} contracts.ErrorResponse "Invalid request or unknown tool block target"
+// @Failure 422 {object} contracts.SkillsErrorResponse "instructions_unusable: expected_instructions_hash names a text that cannot be approved"
 // @Failure 409 {object} StaleReviewErrorResponse "Dangerous scan verdict requires force, approval failed, the review is out of date (error_code review_out_of_date), or server_replaced (the server was removed or re-added since expected_incarnation)"
 // @Failure 404 {object} contracts.ErrorResponse "Server not configured"
 // @Router /api/v1/servers/{id}/security/approve [post]
@@ -402,6 +411,10 @@ func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, r, http.StatusBadRequest, "Invalid request body")
 			return
 		}
+	}
+
+	if req.ExpectedInstructionsHash != nil {
+		r = r.WithContext(scanner.WithExpectedInstructionsHash(r.Context(), *req.ExpectedInstructionsHash))
 	}
 
 	// Use "api" as the approver since we don't have user context in personal edition
@@ -430,7 +443,11 @@ func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
 		approveErr = s.securityController.ApproveServer(r.Context(), name, req.Force, "api")
 	}
 	if approveErr != nil {
-		if s.writeStaleReview(w, r, approveErr) {
+		if s.writeStaleReview(w, r, approveErr) || s.writeStaleInstructions(w, r, approveErr) {
+			return
+		}
+		if errors.Is(approveErr, internalRuntime.ErrInstructionsUnusable) {
+			s.writeSkillsError(w, r, http.StatusUnprocessableEntity, "instructions_unusable", approveErr.Error())
 			return
 		}
 		if errors.Is(approveErr, scanner.ErrToolApprovalBlockNotFound) {
@@ -457,7 +474,31 @@ func (s *Server) handleSecurityApprove(w http.ResponseWriter, r *http.Request) {
 	} else {
 		response["outcome_unavailable"] = true
 	}
+	s.addInstructionsOutcome(response, name)
 	s.writeSuccess(w, response)
+}
+
+// addInstructionsOutcome reports, after a server approval, whether the
+// server's upstream instructions still wait for review and whether the
+// review is switched off (Spec 146 contracts/rest-api.md).
+func (s *Server) addInstructionsOutcome(response map[string]interface{}, name string) {
+	ic, ok := s.controller.(InstructionsController)
+	if !ok {
+		return
+	}
+	v, err := ic.InstructionsView(name)
+	if err != nil {
+		return
+	}
+	pending := false
+	if !v.Off && v.Record != nil {
+		switch v.Record.Status {
+		case storage.InstructionsStatusPending, storage.InstructionsStatusChanged, storage.InstructionsStatusChecking:
+			pending = true
+		}
+	}
+	response["instructions_pending"] = pending
+	response["instructions_off"] = v.Off
 }
 
 func (s *Server) handleSecurityReject(w http.ResponseWriter, r *http.Request) {

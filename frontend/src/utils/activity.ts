@@ -44,8 +44,11 @@ export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   'profile_change': 'Profile Change', // Spec 108: client binding / credential change
   'upstream_event': 'Upstream Event', // Spec 124: connection lost/restored, process exited, OAuth refresh failed, login required
   'skill_quarantine_change': 'Skill Approval Change', // Spec 125: a skill's approval state (administrator-only)
+  'instructions_change': 'Instructions Review Change', // Spec 146: upstream instructions review decision (administrator-only)
   'skill_access': 'Skill Access', // Spec 125: an agent searched, loaded or read a skill
-  'client_request': 'Client Request' // #1964: an upstream asked the client for elicitation, sampling or roots
+  'client_request': 'Client Request', // #1964: an upstream asked the client for elicitation, sampling or roots
+  'tool_title_approved': 'Tool Title Approved', // Spec 137: a tool title was approved (administrator-only)
+  'tool_title_withheld': 'Tool Title Withheld' // Spec 137: a tool title is withheld until reviewed (administrator-only)
 }
 
 const typeLabels = ACTIVITY_TYPE_LABELS
@@ -67,9 +70,29 @@ export const ACTIVITY_VIEW_LABELS: Record<ActivityView, string> = {
 // drifting apart the way the CLI's `activitySystemTypes` once did.
 export const ACTIVITY_CALL_TYPES = ['tool_call', 'internal_tool_call']
 
+// The types the Tool calls view requests: the call types plus
+// `policy_decision`, which the server's attempts selection (REST
+// `attempts=true`) narrows to the refusals that are the only row of their
+// attempt — a call a profile, token or policy refused. So the view lists one
+// row per call attempt, refused ones included, in time order.
+export const ACTIVITY_ATTEMPT_TYPES = [...ACTIVITY_CALL_TYPES, 'policy_decision']
+
+/**
+ * True when a row belongs in the one-row-per-attempt Tool calls view: any
+ * call row, and a `policy_decision` only when it blocked an attempt that has
+ * no tool_call row of its own (not a companion, not an allow verdict). The
+ * server applies the same rule for `attempts=true`; this keeps the table right
+ * on doors that filter client-side (the tenant activity door).
+ */
+export function isCallAttemptRow(activity: { type: string; status?: string; companion?: boolean }): boolean {
+  if (activity.type !== 'policy_decision') return true
+  return (activity.status === 'blocked' || activity.status === 'block') && !activity.companion
+}
+
 /**
  * Resolves a Web `view` query value (url-filter-contract.md `view` row) to
- * the `type` filter it applies: `calls` is the two call types, `system` is
+ * the `type` filter it applies: `calls` is the attempt types (the call types
+ * plus `policy_decision`, sent with `attempts=true`), `system` is
  * every OTHER known type — derived from ACTIVITY_TYPE_LABELS so it can never
  * drift the way the CLI's hand-maintained `activitySystemTypes` list did
  * (missing `tool_quarantine_change`/`security_scan`/`credential_broker`).
@@ -78,7 +101,7 @@ export const ACTIVITY_CALL_TYPES = ['tool_call', 'internal_tool_call']
  * tell "no override" from "override to zero types".
  */
 export function activityViewTypes(view: string): string[] | undefined {
-  if (view === 'calls') return [...ACTIVITY_CALL_TYPES]
+  if (view === 'calls') return [...ACTIVITY_ATTEMPT_TYPES]
   if (view === 'system') {
     return Object.keys(ACTIVITY_TYPE_LABELS).filter(t => !ACTIVITY_CALL_TYPES.includes(t))
   }
@@ -105,8 +128,11 @@ const typeIcons: Record<string, UiIconName> = {
   'profile_change': 'idCard',
   'upstream_event': 'plug',
   'skill_quarantine_change': 'book',
+  'instructions_change': 'lightbulb',
   'skill_access': 'bookOpen',
-  'client_request': 'hand'
+  'client_request': 'hand',
+  'tool_title_approved': 'eye',
+  'tool_title_withheld': 'eyeOff'
 }
 
 // Status labels
@@ -735,6 +761,7 @@ export interface ActivityRunFields {
   status?: string
   timestamp?: string
   duration_ms?: number
+  duration_us?: number
   parent_id?: string
   has_sensitive_data?: boolean
   max_severity?: string
@@ -933,8 +960,8 @@ export const runDurationRange = (rows: ActivityRunFields[]): DurationRange | nul
   let min: number | null = null
   let max: number | null = null
   for (const row of rows) {
-    const ms = row.duration_ms
-    if (ms === undefined || ms === null || !Number.isFinite(ms)) continue
+    const ms = activityDurationMs(row)
+    if (ms === undefined) continue
     if (min === null || ms < min) min = ms
     if (max === null || ms > max) max = ms
   }
@@ -950,8 +977,10 @@ export const runDurationRange = (rows: ActivityRunFields[]): DurationRange | nul
 export const formatRunDuration = (rows: ActivityRunFields[]): string => {
   const range = runDurationRange(rows)
   if (!range) return ''
-  if (range.min === range.max) return formatDuration(range.min)
-  return `${formatDuration(range.min)}–${formatDuration(range.max)}`
+  const min = formatDuration(range.min)
+  const max = formatDuration(range.max)
+  // Compare what is printed: two fast calls of 0.2 and 0.4 ms both read "<1ms".
+  return min === max ? min : `${min}–${max}`
 }
 
 /**
@@ -1242,11 +1271,36 @@ export const formatRelativeTime = (timestamp: string): string => {
 }
 
 /**
- * Format duration in milliseconds for display
+ * Format duration in milliseconds for display. A measured call that took
+ * under a millisecond reads "<1ms" (it is not "0ms", and not "nothing").
+ * The one duration formatter of the Web UI: the Activity table, the row
+ * detail, runs and the session timeline all render through it.
  */
 export const formatDuration = (ms: number): string => {
+  if (ms < 1) return '<1ms'
   if (ms < 1000) return `${Math.round(ms)}ms`
   return `${(ms / 1000).toFixed(2)}s`
+}
+
+/** The duration fields of an activity row. */
+export interface ActivityDurationFields {
+  /** Whole milliseconds; absent when 0 or not measured. */
+  duration_ms?: number
+  /** Microseconds; present only when the call was measured (0 allowed). */
+  duration_us?: number
+}
+
+/**
+ * How long a row's call ran, in milliseconds, or undefined when it was never
+ * measured: a call refused before dispatch, a row that is not a call, or a
+ * sub-millisecond call stored before duration_us existed. duration_ms wins
+ * when present, so a 4 ms call reads "4ms" exactly as the CLI and REST say;
+ * duration_us fills in only the calls under a millisecond (fractional ms).
+ */
+export const activityDurationMs = (row: ActivityDurationFields): number | undefined => {
+  if (typeof row.duration_ms === 'number' && Number.isFinite(row.duration_ms)) return row.duration_ms
+  if (typeof row.duration_us === 'number' && Number.isFinite(row.duration_us)) return row.duration_us / 1000
+  return undefined
 }
 
 /**

@@ -35,6 +35,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/jsruntime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/limiter"
@@ -246,6 +247,17 @@ func auditCallerFromContext(ctx context.Context) audit.Caller {
 func auditCallerFromAuthContext(ctx context.Context, ac *auth.AuthContext) audit.Caller {
 	switch ac.Type {
 	case auth.AuthTypeAgent:
+		if ac.Remote {
+			// Spec 145 FR-033: a remote browser-login token is its own caller
+			// kind, keyed by grant id. It has no owner identity.
+			return audit.Caller{
+				Kind:        "oauth",
+				TokenName:   ac.AgentName,
+				TokenPrefix: ac.TokenPrefix,
+				ProfilePin:  ac.ProfilePin,
+				GrantID:     ac.GrantID,
+			}
+		}
 		c := audit.Caller{
 			Kind:        "agent_token",
 			TokenName:   ac.AgentName,
@@ -561,7 +573,7 @@ func (o *nestedAuthzObserver) ObserveAuthzGate(report jsruntime.AuthzGateReport)
 		}
 		o.toolCaller.storeToolCallInHistory(report.ServerName, report.ToolName, report.Arguments, nil, refusal, startedAt, 0, inc)
 		o.toolCaller.emitSubCallRefused(report.Ctx, report.ServerName, report.ToolName,
-			mintCorrelationID(report.ServerName, report.ToolName), report.Arguments, refusal, startedAt, 0, report.BlockReason)
+			mintCorrelationID(report.ServerName, report.ToolName), report.Arguments, refusal, startedAt, runtime.NotMeasured(), report.BlockReason)
 	}
 	if o.proxy == nil || o.proxy.auditSink == nil {
 		return

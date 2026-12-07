@@ -32,17 +32,8 @@ func TestOAuthEndpointOverrides_JSONRoundTripAndMerge(t *testing.T) {
 	assert.NotContains(t, string(empty), "endpoint")
 	assert.NotContains(t, string(empty), "auth_server_metadata_url")
 
-	// copy + merge keep every field.
+	// copy keeps every field.
 	assert.Equal(t, in, copyOAuthConfig(in))
-	merged := MergeOAuthConfig(&OAuthConfig{ClientID: "a"}, in, false)
-	assert.Equal(t, in.AuthorizationEndpoint, merged.AuthorizationEndpoint)
-	assert.Equal(t, in.TokenEndpoint, merged.TokenEndpoint)
-	assert.Equal(t, in.RegistrationEndpoint, merged.RegistrationEndpoint)
-	assert.Equal(t, in.AuthServerMetadataURL, merged.AuthServerMetadataURL)
-	assert.Equal(t, "a", merged.ClientID)
-	// patch with empty value keeps the base override
-	kept := MergeOAuthConfig(in, &OAuthConfig{ClientID: "b"}, false)
-	assert.Equal(t, in.TokenEndpoint, kept.TokenEndpoint)
 }
 
 func TestOAuthConfigChanged_EndpointOverrides(t *testing.T) {

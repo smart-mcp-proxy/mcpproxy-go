@@ -36,6 +36,7 @@ Each connection gets guidance built for **that caller**:
 - **`retrieve_tools` description.** It ends with
   `CONNECTED SERVERS searchable here: github, jira, …`, so a client-side tool
   search for "github" lands on `retrieve_tools`.
+- **Upstream servers' own instructions.** See below.
 
 Example for an agent token limited to `github` with `read` + `write` permissions:
 
@@ -75,6 +76,48 @@ guidance stay. See [Configuration](/configuration/config-file#tool-discovery-set
 Custom [`instructions`](/configuration/config-file#tool-discovery-settings) replace the built-in
 guidance and are sent verbatim to every caller. The per-caller **YOUR ACCESS**
 block is still appended.
+
+## Upstream servers' instructions
+
+Many MCP servers send `instructions` in their `initialize` response: which tool
+to use for what, how slow they are, how to read their errors. Every endpoint
+except [`/mcp/s/<server>`](./single-server-endpoints.md) gives the client
+mcpproxy's instructions instead, so mcpproxy passes the upstreams' text along
+next to their tools. A `retrieve_tools` or `describe_tool` result that includes
+tools from a server with approved instructions carries them in
+`server_instructions`, keyed by server name:
+
+```json
+{
+  "tools": [{ "name": "ssoxy:search_products", "...": "..." }],
+  "server_instructions": {
+    "ssoxy": "Web tools that load pages in a real browser... compare products across stores with `search_products`..."
+  }
+}
+```
+
+Only the **approved copy** is passed on, the same one
+[`/mcp/s/<server>`](./single-server-endpoints.md#security) sends: instructions are
+reviewed like tools (see [Server instructions are reviewed](./security-quarantine.md#server-instructions)).
+A held, blocked or withheld text, a disabled or quarantined server, and a server
+with `upstream_instructions: "off"` add nothing. An agent token gets the text
+only for servers it may reach.
+
+To save tokens, `retrieve_tools` sends each server's approved copy once per MCP
+session; a newly approved copy is sent again. A client without a session
+(stateless HTTP, no `Mcp-Session-Id`) gets it in every result. `describe_tool`
+always includes it. When a `retrieve_tools` response would go over
+[`tool_response_limit`](/configuration/config-file), the instructions are left
+out so the tools fit, and the next result in the session offers them again.
+`/mcp/code` applies no response limit to `retrieve_tools`, so there they are
+always included.
+
+`/mcp/all` lists upstream tools directly, so there the text arrives only when
+the agent calls `describe_tool`.
+
+They are not added to the `initialize` instructions: clients cap that text
+(Claude Code cuts each server's instructions at 4,096 characters), and the
+YOUR ACCESS block at its end would be cut first.
 
 ## Add a snippet to CLAUDE.md / AGENTS.md
 

@@ -167,8 +167,16 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 		return fmt.Errorf("session re-initialize: %w", err)
 	}
 	// Initialize mutates the client's session even when it fails, so the
-	// generation moves either way.
-	c.sessionGen.Add(1)
+	// generation moves either way. It moves only while cl is still the
+	// current connection, checked together with the advance: a reconnect
+	// that installed a replacement meanwhile has stamped its notification
+	// stream with the generation as it found it (Spec 139 FR-025), and a late
+	// advance from the retired connection would make every one of its
+	// notifications look stale.
+	if !c.advanceSessionGenIfCurrent(cl) {
+		release()
+		return fmt.Errorf("session re-initialize: %w", ErrSessionChanged)
+	}
 	res, err := cl.Initialize(ctx, req)
 	// The new session's capabilities are published before the gate is
 	// released, so a request queued behind the re-initialize (a resource read
@@ -190,10 +198,18 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 	c.mu.Lock()
 	current := c.client == cl
 	onReinit := c.onSessionReinitialized
+	onInit := c.onInitialized
 	if current {
 		if err == nil && !mcp.IsModernProtocol(res.ProtocolVersion) {
 			c.serverInfo = res
 			c.capsUnknown.Store(false)
+			// Spec 146 FR-001: the instructions are stamped under c.mu, like
+			// connect, so a capture's sequence follows handshake order (a
+			// reconnect cannot publish newer text in between). The hook only
+			// queues the capture.
+			if onInit != nil {
+				onInit(c.config.Name, res.Instructions)
+			}
 		} else {
 			c.capsUnknown.Store(true)
 		}
@@ -222,6 +238,19 @@ func (c *Client) ReinitializeSession(ctx context.Context) error {
 		onReinit(c.config.Name)
 	}
 	return nil
+}
+
+// advanceSessionGenIfCurrent advances the session generation when cl is the
+// current connection, under c.mu so a reconnect cannot install a replacement
+// between the check and the advance.
+func (c *Client) advanceSessionGenIfCurrent(cl *client.Client) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cl == nil || c.client != cl {
+		return false
+	}
+	c.sessionGen.Add(1)
+	return true
 }
 
 // isCurrentClient reports whether cl is still the connection's mcp-go client.

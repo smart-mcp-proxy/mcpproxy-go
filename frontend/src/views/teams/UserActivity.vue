@@ -100,7 +100,7 @@
               </td>
               <td class="text-right">
                 <span class="text-xs text-base-content/70">
-                  {{ activity.duration_ms ? `${activity.duration_ms}ms` : '-' }}
+                  {{ durationCell(activity) }}
                 </span>
               </td>
             </tr>
@@ -157,7 +157,7 @@
             </div>
             <div>
               <span class="text-base-content/50">Duration</span>
-              <p>{{ selectedActivity.duration_ms ? `${selectedActivity.duration_ms}ms` : '-' }}</p>
+              <p>{{ durationCell(selectedActivity) }}</p>
             </div>
           </div>
           <div v-if="selectedActivity.error" class="mt-4">
@@ -177,6 +177,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useDialogOpen } from '@/composables/useDialogOpen'
+import { activityDurationMs, formatDuration } from '@/utils/activity'
 
 interface Activity {
   id: string
@@ -186,7 +187,13 @@ interface Activity {
   status: string
   timestamp: string
   duration_ms?: number
+  duration_us?: number
   error?: string
+}
+
+const durationCell = (a: Activity): string => {
+  const ms = activityDurationMs(a)
+  return ms === undefined ? '-' : formatDuration(ms)
 }
 
 const loading = ref(false)

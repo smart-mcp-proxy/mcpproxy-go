@@ -203,7 +203,7 @@ func TestEmitActivityInternalToolCall(t *testing.T) {
 		"req-456",
 		"success",
 		"",
-		250,
+		MeasuredDuration(250*time.Millisecond),
 		testArgs,
 		testResponse,
 		intent,

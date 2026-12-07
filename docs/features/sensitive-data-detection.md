@@ -195,6 +195,12 @@ When sensitive data is detected, it is recorded in the activity log metadata:
 A detection record itself never carries the value that triggered it — only the type, category, severity and location are stored.
 :::
 
+### Identifiers that contain a key prefix
+
+Patterns that start with a fixed credential prefix (`sk-`, `sk_live_`, `hf_`, `fw_`, `AKIA`, `AIza`, `ghp_`, …) also match inside ordinary identifiers, which is common in `code_execution` source: `x.hf_downloadRepositoryFiles()`, `device.get_fw_versionInfo()`, `"check-disk-usage-…"`. When the character right before the prefix continues an identifier — a letter, digit, `_` or `$`, or the `.` of member access — the detection is still recorded but marked `is_likely_example: true`, shown as **example** in the Web UI and CLI. A JSON escape before the prefix counts as the character it stands for, so a key after `\n` is still reported as real. If the same payload also holds a delimited key of that type, the detection is reported as real.
+
+This only changes how a match is reported. Masking and redaction still replace a key glued to other text.
+
 ### Masked payloads
 
 A detection is stored alongside the call it came from, and that call's arguments and response are kept for debugging. Serving those verbatim would mean the screen that warns you about a credential also prints it, in cleartext, next to a Copy button — into every screenshot, screen-share and exported page.

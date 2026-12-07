@@ -344,8 +344,9 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 			merged.OAuth = nil
 		}
 	} else if patch.OAuth != nil {
-		// Deep merge OAuth configs
-		newOAuth := MergeOAuthConfig(base.OAuth, patch.OAuth, false)
+		// A present OAuth block REPLACES the stored one, as REST PATCH does,
+		// so a field the patch leaves out is cleared.
+		newOAuth := copyOAuthConfig(patch.OAuth)
 		if diff != nil && !reflect.DeepEqual(base.OAuth, newOAuth) {
 			diff.Modified["oauth"] = FieldChange{Path: "oauth", From: base.OAuth, To: newOAuth}
 		}
@@ -390,6 +391,14 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 			diff.Modified["expose_skills"] = FieldChange{Path: "expose_skills", From: base.ExposeSkills, To: patch.ExposeSkills}
 		}
 		merged.ExposeSkills = &v
+	}
+
+	// UpstreamInstructions (Spec 146): a non-empty patch value replaces.
+	if patch.UpstreamInstructions != "" && patch.UpstreamInstructions != base.UpstreamInstructions {
+		if diff != nil {
+			diff.Modified["upstream_instructions"] = FieldChange{Path: "upstream_instructions", From: base.UpstreamInstructions, To: patch.UpstreamInstructions}
+		}
+		merged.UpstreamInstructions = patch.UpstreamInstructions
 	}
 
 	// ClientFeatures: same patch semantics as ForwardHeaders.
@@ -584,82 +593,6 @@ func MergeIsolationConfig(base, patch *IsolationConfig, removeIfNil bool) *Isola
 	return result
 }
 
-// MergeOAuthConfig deep merges patch into base OAuth config.
-// Returns nil if both are nil, or if removeIfNil is true and patch is nil.
-func MergeOAuthConfig(base, patch *OAuthConfig, removeIfNil bool) *OAuthConfig {
-	if base == nil && patch == nil {
-		return nil
-	}
-
-	if patch == nil {
-		if removeIfNil {
-			return nil
-		}
-		// Return a copy of base
-		return copyOAuthConfig(base)
-	}
-
-	if base == nil {
-		// Return a copy of patch
-		return copyOAuthConfig(patch)
-	}
-
-	// Deep merge
-	result := copyOAuthConfig(base)
-
-	// Merge scalar fields - non-zero values override
-	if patch.ClientID != "" {
-		result.ClientID = patch.ClientID
-	}
-	if patch.ClientSecret != "" {
-		result.ClientSecret = patch.ClientSecret
-	}
-	if patch.RedirectURI != "" {
-		result.RedirectURI = patch.RedirectURI
-	}
-	if patch.CallbackBaseURL != "" {
-		result.CallbackBaseURL = patch.CallbackBaseURL
-	}
-
-	if patch.AuthorizationEndpoint != "" {
-		result.AuthorizationEndpoint = patch.AuthorizationEndpoint
-	}
-	if patch.TokenEndpoint != "" {
-		result.TokenEndpoint = patch.TokenEndpoint
-	}
-	if patch.RegistrationEndpoint != "" {
-		result.RegistrationEndpoint = patch.RegistrationEndpoint
-	}
-	if patch.AuthServerMetadataURL != "" {
-		result.AuthServerMetadataURL = patch.AuthServerMetadataURL
-	}
-
-	if patch.RefreshReplayEnabled != nil {
-		enabled := *patch.RefreshReplayEnabled
-		result.RefreshReplayEnabled = &enabled
-	}
-	if patch.SkipIssuerValidation != nil {
-		skip := *patch.SkipIssuerValidation
-		result.SkipIssuerValidation = &skip
-	}
-
-	// Boolean - always take patch value
-	result.PKCEEnabled = patch.PKCEEnabled
-
-	// Array fields - replace entirely if provided
-	if patch.Scopes != nil {
-		result.Scopes = make([]string, len(patch.Scopes))
-		copy(result.Scopes, patch.Scopes)
-	}
-
-	// Map fields - deep merge
-	if patch.ExtraParams != nil {
-		result.ExtraParams = MergeMap(base.ExtraParams, patch.ExtraParams)
-	}
-
-	return result
-}
-
 // Helper functions to copy configs (avoiding pointer aliasing)
 
 func CopyServerConfig(src *ServerConfig) *ServerConfig {
@@ -678,6 +611,7 @@ func CopyServerConfig(src *ServerConfig) *ServerConfig {
 		SkipQuarantine:           src.SkipQuarantine,
 		TrustMode:                src.TrustMode,
 		ToolArgumentErrorMode:    src.ToolArgumentErrorMode,
+		UpstreamInstructions:     src.UpstreamInstructions,
 		Shared:                   src.Shared,
 		Created:                  src.Created,
 		Updated:                  src.Updated,

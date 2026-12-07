@@ -591,7 +591,7 @@
                 <span class="font-medium truncate flex-1">
                   <span v-if="rec.server_name" class="opacity-70">{{ rec.server_name }}:</span>{{ rec.tool_name || rec.type }}
                 </span>
-                <span v-if="rec.duration_ms !== undefined" class="text-xs opacity-50 shrink-0">{{ rec.duration_ms }}ms</span>
+                <span v-if="activityDurationMs(rec) !== undefined" class="text-xs opacity-50 shrink-0" data-test="wizard-activity-duration">{{ formatDuration(activityDurationMs(rec)!) }}</span>
               </li>
             </ul>
           </div>
@@ -716,6 +716,7 @@ import ReviewQueueList from '@/components/ReviewQueueList.vue'
 import TelemetryBanner from '@/components/TelemetryBanner.vue'
 import { useDialogOpen } from '@/composables/useDialogOpen'
 import { skipReasonLabel } from '@/utils/importSkipReason'
+import { activityDurationMs, formatDuration } from '@/utils/activity'
 import { serversStepView, awaitingReviewSentence, countImportedStillQuarantined } from '@/utils/onboardingServersStep'
 import type { ClientStatus, ActivityRecord, ConnectPreview, ImportedServer } from '@/types'
 

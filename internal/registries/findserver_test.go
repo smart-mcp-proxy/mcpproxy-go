@@ -113,3 +113,53 @@ func TestFetchServers_NoKeyNoAuthHeader(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, gotAuth, "no Authorization header should be sent without a configured key")
 }
+
+// The built-in reference entries' ids already start with "reference/", so the
+// CLI ref "reference/filesystem" reaches FindServerByID as source "reference",
+// id "filesystem". Both that short form and the full id must resolve.
+func TestFindServerByID_ReferenceShortID(t *testing.T) {
+	saved := registryList
+	t.Cleanup(func() { registryList = saved })
+	registryList = []RegistryEntry{
+		{ID: "reference", Name: "Reference Servers", ServersURL: "builtin://reference", Protocol: protocolReference},
+	}
+
+	for _, id := range []string{"filesystem", "reference/filesystem"} {
+		got, err := FindServerByID(context.Background(), "reference", id, nil)
+		require.NoError(t, err, id)
+		assert.Equal(t, "reference/filesystem", got.ID, id)
+	}
+
+	_, err := FindServerByID(context.Background(), "reference", "reference/reference/filesystem", nil)
+	assert.ErrorIs(t, err, ErrServerNotFound)
+}
+
+// An entry whose id is exactly serverID wins over "<registry>/<serverID>", even
+// when the hinted search leaves it out and only the full listing has it.
+func TestFindServerByID_ExactIDBeatsPrefixed(t *testing.T) {
+	saved := registryList
+	t.Cleanup(func() { registryList = saved })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		names := []string{"official/foo", "foo"}
+		if r.URL.Query().Get("search") != "" {
+			names = names[:1]
+		}
+		items := make([]map[string]interface{}, 0, len(names))
+		for _, name := range names {
+			items = append(items, map[string]interface{}{"server": map[string]interface{}{
+				"name":    name,
+				"remotes": []interface{}{map[string]interface{}{"type": "streamable-http", "url": "https://example.com/" + name}},
+			}})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"servers": items, "metadata": map[string]interface{}{}})
+	}))
+	defer srv.Close()
+	registryList = []RegistryEntry{{ID: "official", Name: "Official", ServersURL: srv.URL, Protocol: protocolOfficial}}
+
+	for id, want := range map[string]string{"foo": "foo", "official/foo": "official/foo"} {
+		got, err := FindServerByID(context.Background(), "official", id, nil)
+		require.NoError(t, err, id)
+		assert.Equal(t, want, got.ID, id)
+	}
+}

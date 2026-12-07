@@ -14,9 +14,11 @@ that server exactly as if it had connected to it directly:
 
 - **Its own tool names.** `get_story`, not `shortcut__get_story`, and descriptions
   without the `[server]` prefix.
-- **Its own instructions.** The `initialize` response carries the instructions the
-  upstream server sent mcpproxy, and nothing of mcpproxy's, when they pass the
-  checks under [Security](#security); otherwise it carries none.
+- **Its own instructions.** The `initialize` response carries the approved copy of
+  the instructions the upstream server sent mcpproxy, and nothing of mcpproxy's
+  (see [Security](#security)); otherwise it carries none. On `/mcp` the same
+  approved copy comes in `retrieve_tools` and `describe_tool` results instead (see
+  [Agent Instructions](./agent-instructions.md#upstream-servers-instructions)).
 - **Only its tools**, plus `describe_tool`, which takes and returns the same bare
   names.
 
@@ -69,11 +71,12 @@ filters as `/mcp/all`:
 - A caller whose effective profile does not reach the server (a token pinned to
   another profile, a client binding, or the anonymous profile) gets the same 404,
   even when its server allow-list is `*`.
-- The upstream's instructions are forwarded only for a caller the endpoint admits
-  and only while the server is enabled and not quarantined; they are text the
-  upstream wrote, so they are held back from a server you have not approved.
-  They are also scanned for tool-poisoning patterns each time and withheld (with
-  a log line) when the scan flags them, cannot cover them, or they exceed 8 KiB.
+- The upstream's instructions are text the upstream wrote, so they are reviewed
+  like a tool description and only the **approved copy** is forwarded: to a caller
+  the endpoint admits, while the server is enabled and not quarantined, and never
+  while they are pending, blocked or switched off. A changed text is held by the
+  server's trust mode and agents keep the approved copy meanwhile. See
+  [Server instructions are reviewed](./security-quarantine.md#server-instructions).
 - Session ids are bound to the endpoint that issued them: a session started on
   `/mcp/s/a` is refused (`404`) on `/mcp/s/b`, for every method.
 - `describe_tool` resolves only this server's tools; its `did_you_mean`
@@ -94,4 +97,5 @@ filters as `/mcp/all`:
   `notifications/tools/list_changed`; changes to other servers do not notify them.
 - A server that is configured but not connected lists only `describe_tool` until it
   connects.
-- A server that sends no instructions gets an `initialize` response without any.
+- A server that sends no instructions, or whose instructions are not approved, gets
+  an `initialize` response without any.

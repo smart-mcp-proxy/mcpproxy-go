@@ -15,6 +15,11 @@ type ToolInfo struct {
 	Description string
 	InputSchema map[string]interface{}
 	Annotations *config.ToolAnnotations
+	// AnnotationsTitled reports that the tool's annotations carried a title
+	// (stripped from Annotations, Spec 137 FR-008). Presence only, never
+	// text: the REST controller fallback keeps an empty annotations object
+	// for such a tool instead of omitting it.
+	AnnotationsTitled bool
 	// OutputSchemaJSON is the tool's declared output schema (raw JSON), empty
 	// when the tool declares none. Used for output-schema validation (Spec 056).
 	OutputSchemaJSON string

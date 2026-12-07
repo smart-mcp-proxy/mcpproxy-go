@@ -126,7 +126,7 @@ The operation type is **inferred from the variant you call** (`read`, `write` or
 
 **Validation:** `call_tool_read` and `call_tool_write` are rejected if the server marks the tool as `destructiveHint: true`; `call_tool_destructive` is the most permissive and is allowed regardless of server annotations.
 
-**Policy blocks are errors:** a call to a tool on a quarantined server, or to a tool that is pending approval or changed since approval, returns a result with `isError: true`. The text body is still JSON (`status` is `QUARANTINED_SERVER_BLOCKED` or `TOOL_QUARANTINED`, with `reason`, `message` and `action`), and the upstream tool is never invoked. Over REST (`POST /api/v1/tools/call`) and `mcpproxy tools call` the same block is answered with HTTP `403`.
+**Policy blocks are errors:** when the quarantine gate refuses a call (a tool on a quarantined server, or a tool that is pending approval or changed since approval), the result has `isError: true` and its text body is JSON, in one of two shapes: a quarantined server gives `status: "QUARANTINED_SERVER_BLOCKED"` with `message` and `instructions`; a pending or changed tool gives `status: "TOOL_QUARANTINED"` with `reason`, `message` and `action`. In both cases the upstream tool is never invoked. A call refused earlier, for example an agent token calling a server outside its scope, is an `isError` result with a plain-text message instead. Over REST (`POST /api/v1/tools/call`) a quarantine-gate refusal is answered with HTTP `403`, which `mcpproxy call tool-read` / `tool-write` / `tool-destructive` report as an error.
 
 :::tip Choosing the Right Tool Variant
 Use `retrieve_tools` to discover tools - each result includes a `call_with` field recommending the appropriate variant based on server annotations.
@@ -155,8 +155,9 @@ Uses deep merge semantics - only specify fields you want to change:
 | Scalars | Replace | `enabled: true` |
 | Maps (env, headers) | Merge | New keys added, existing updated |
 | Arrays (args) | Replace entirely | All args replaced |
-| Objects (isolation, oauth) | Deep merge | Only specified fields change |
-| Explicit `null` | Remove field | `isolation_json: "null"` removes isolation |
+| Object (isolation) | Deep merge | Only specified fields change |
+| Object (oauth) | Replace entirely | A field left out of `oauth_json` is cleared; a masked value copied from `list` keeps the stored secret |
+| Explicit `null` | Remove field | `isolation_json: "null"` removes isolation, `oauth_json: "null"` removes OAuth |
 
 **Example (patch - toggle enabled):**
 ```json

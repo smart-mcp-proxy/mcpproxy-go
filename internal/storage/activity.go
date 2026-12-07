@@ -171,6 +171,9 @@ func (m *Manager) ListActivities(filter ActivityFilter) ([]*ActivityRecord, int,
 			if !filter.Matches(&record) {
 				continue
 			}
+			if filter.Attempts && indexedAsUncountedDecisionTx(tx, &record, k) {
+				continue
+			}
 
 			total++
 
@@ -380,6 +383,9 @@ func (m *Manager) StreamActivities(ctx context.Context, filter ActivityFilter) <
 					}
 
 					if !filter.Matches(&record) {
+						continue
+					}
+					if filter.Attempts && indexedAsUncountedDecisionTx(tx, &record, k) {
 						continue
 					}
 
@@ -624,6 +630,10 @@ func (m *Manager) GetActivityByIDScan(id string) (*ActivityRecord, error) {
 }
 
 // TruncateActivityResponse is a helper to truncate responses for storage.
+// ActivityResponseTruncationMarker ends a response TruncateActivityResponse
+// cut.
+const ActivityResponseTruncationMarker = truncationMarker
+
 func TruncateActivityResponse(response string, maxSize int) (string, bool) {
 	return truncateResponse(response, maxSize)
 }

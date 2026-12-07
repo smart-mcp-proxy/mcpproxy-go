@@ -61,6 +61,20 @@ var Requirements = []Requirement{
 	{ID: "QP-20", Mandatory: true, Title: "Under scan, a changed definition that widens the approved contract (new required parameter, type change, enum member added or enum dropped, loosened constraint, default/const added or changed, output schema change, any safety-hint change) is held whatever the scan verdict; a narrowing or neutral change with a clean verdict is approved",
 		Sources: []string{"specs/120-scan-structural-gate/spec.md FR-002..FR-005, FR-009", "docs/features/security-quarantine.md 'Structural changes are held'"},
 		Note:    "The model carries one widening shape (BenignWide: a new defaulted parameter); the per-keyword rules are pinned by TestContractDelta_SharedFixture in internal/runtime."},
+	{ID: "QP-21", Mandatory: true, Title: "A tool title is shown to agents only once approved, and never holds its tool: quarantine off adopts every title; otherwise a pending or changed record's title waits for its contract, auto adopts, scan adopts a title whose own scan is clean, manual withholds until reviewed",
+		Sources: []string{"specs/137-tool-listing-fields/spec.md D2, FR-008, FR-009, FR-010", "docs/features/security-quarantine.md 'Tool titles are reviewed'"},
+		Note:    "The model tracks annotations.title; the top-level title follows the same rule field by field (pinned by TestTitleReview_TrustModeMatrix)."},
+	{ID: "QP-22", Mandatory: true, Title: "Only a review-bound approval that names the tool in approve_titles approves its title; an approval without it approves the contract only, and the now-approved record's title then follows QP-21",
+		Sources: []string{"specs/137-tool-listing-fields/spec.md FR-012, FR-013"},
+		Note:    "The intent is refused as a whole for a tool that has no pending title, is blocked, or was not observed by this process."},
+	{ID: "QP-23", Mandatory: true, Title: "A title is served only after the current process has captured the tool: a restart serves no title until the next capture",
+		Sources: []string{"specs/137-tool-listing-fields/spec.md FR-008"}},
+	{ID: "QP-24", Mandatory: true, Title: "Upstream instructions are decided per handshake by trust mode: manual holds a change, scan approves a clean change and holds a flagged one, auto approves, a first clean text is the baseline, a quarantined server's text is pending",
+		Sources: []string{"specs/146-instructions-approval/spec.md FR-005", "docs/features/security-quarantine.md 'Server instructions are reviewed'"}},
+	{ID: "QP-25", Mandatory: true, Title: "Agents receive only the approved instructions copy: never while blocked, pending, absent or quarantined, and an automatic approval only while its scan is clean",
+		Sources: []string{"specs/146-instructions-approval/spec.md FR-007, FR-011"}},
+	{ID: "QP-26", Mandatory: true, Title: "An operator approval of instructions is bound to the reviewed hash and releases exactly that text",
+		Sources: []string{"specs/146-instructions-approval/spec.md FR-010, FR-012"}},
 }
 
 // RequirementByID looks a requirement up.

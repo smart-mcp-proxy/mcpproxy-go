@@ -61,7 +61,7 @@ mcpproxy activity list [flags]
 | `--tool` | | | Filter by tool name |
 | `--status` | | | Filter by status: `success`, `error`, `blocked`, `rejected` (shed by a concurrency limit, see [Concurrency Limits](../configuration/config-file.md#concurrency-limits--request-queueing)) |
 | `--intent-type` | | | Filter by intent operation type: `read`, `write`, `destructive` |
-| `--request-id` | | | Filter by HTTP request ID for log correlation |
+| `--request-id` | | | Filter by request ID: a row's `request_id` (for a tool call, the attempt id) or the `X-Request-Id` of the REST request that wrote it (`transport_request_id`) |
 | `--parent-id` | | | List child tool calls of a `code_execution` activity (value = the parent record `request_id`) |
 | `--error-class` | | | Filter failed tool calls by class: `network`, `timeout`, `http`, `jsonrpc`, `tool_error`, `session_terminated`, `auth`, `proxy_policy`, `proxy_internal`, `cancelled` |
 | `--fault-domain` | | | Filter failed tool calls by fault domain: `upstream`, `proxy`, `client` |
@@ -71,7 +71,7 @@ mcpproxy activity list [flags]
 | `--client` | | | Filter by client id; `-` selects records with none |
 | `--token` | | | Filter by the token name in effect; `-` selects records with none. `--agent` is a deprecated alias (prints a notice; conflicting values exit `1`) |
 | `--client-name` | | | Filter by the client's self-reported name (advisory, never authoritative) |
-| `--view` | | `all` | Filter by view: `calls` (tool_call, internal_tool_call), `system` (every other type), `all`; overridden by `--type` |
+| `--view` | | `all` | Filter by view: `calls` (one row per call attempt: tool_call and internal_tool_call rows plus the policy decisions that refused an attempt with no call row of its own, REST `attempts=true`), `system` (every other type), `all`; overridden by `--type` |
 | `--start-time` | | | Filter records after this time (RFC3339) |
 | `--end-time` | | | Filter records before this time (RFC3339) |
 | `--from` | | | Alias of `--start-time`; also accepts a relative shorthand: `-1h`, `-24h`, `-7d`, `-30d`, or any `-<N>m`/`-<N>h`/`-<N>d` |
@@ -139,12 +139,15 @@ mcpproxy activity list --limit 20 --offset 40
 ID               SRC  TYPE         SERVER      TOOL           CLIENT  PROFILE              INTENT  STATUS   DURATION   TIME
 01JFXYZ123ABC    MCP  tool_call    github      create_issue   cursor  work-full (binding)  write   success  245ms      2 min ago
 01JFXYZ123ABD    CLI  tool_call    filesystem  read_file      -       -                    read    error    125ms      5 min ago
-01JFXYZ123ABE    MCP  policy       private     get_secret     ~Zed    -                    -       blocked  0ms        10 min ago
+01JFXYZ123ABE    MCP  policy       private     get_secret     ~Zed    -                    -       blocked  -          10 min ago
+01JFXYZ123ABF    MCP  tool_call    github      get_me         cursor  work-full (binding)  read    success  <1ms       12 min ago
 
 Showing 3 of 150 records (page 1)
 ```
 
 **Client and Profile columns**: `CLIENT` is the client id the call was bound to; when a record carries only the client's self-reported name it is shown as `~<name>` (advisory: a client can claim any name); otherwise `-`. `PROFILE` is the profile in effect with its source in parentheses (`pin`, `binding`, `url`, `session`, `anonymous`, `none`), or `-`. Records written before Profiles v3 show `-`. `activity show` also prints the `Client`, `Profile`, `Token` and `Block reason` of a record.
+
+**Duration Column**: How long the call ran. `<1ms` is a measured call that took under a millisecond. `-` means the row has no run time: the call was refused before it was sent, the row is not a call, or it is a fast call stored before `duration_us` existed. The same rule holds for `activity show`, `activity watch` and `activity session`.
 
 **Intent Column**: Shows the declared operation type (`read`, `write`, `destructive`) or `-` if no intent was declared.
 
@@ -323,6 +326,14 @@ Response:
   URL: https://github.com/owner/repo/issues/123
 ```
 
+**HTTP request:** a row whose visible `transport_request_id` (the `X-Request-Id`
+of the REST request that wrote it) is non-empty and differs from `Request ID:`
+prints it as an `HTTP request:` line; `Request ID:` is the attempt id for a
+`call_tool_*` dispatch and the run id for a `code_execution` parent handed to the sandbox, even when its code never ran (for example a transpilation error); a `code_execution` the built-in refuses before that handoff (the feature disabled, no script source, no runtime available) has no sub-calls, and if its refusal row is stored (it travels the same best-effort event bus) its `Request ID:` is an attempt id of its own. A `POST /api/v1/code/exec` request the REST door rejects as invalid (neither `code` nor `script`) writes no activity row: it returns an HTTP request id (the response `X-Request-Id` and the error body's `request_id`) but no attempt or run id. Rows that store the
+`X-Request-Id` as their `Request ID:` print no second line, and a
+non-administrator does not see it on another token's rows. `--request-id` on
+`activity list` accepts either value.
+
 **Code execution links:** when the record is a `code_execution` parent, the
 detail view prints a hint (`Use 'mcpproxy activity list --parent-id <request_id>'
 to see sub-calls`). When the record is one of those sub-calls, it prints a
@@ -479,7 +490,7 @@ mcpproxy activity export [flags]
 | `--include-bodies` | | false | Include full request/response bodies |
 | `--parent-id` | | | Export only child tool calls of a `code_execution` activity (value = the parent record `request_id`) |
 | `--error-class`, `--fault-domain` | | | Export only failed tool calls of this class / fault domain (values as for `activity list`) |
-| *(filter flags)* | | | Same filters as `activity list`, including `--profile`, `--client`, `--token` and `--client-name`. CSV output appends `profile`, `profile_source`, `client_id`, `client_name`, `token_name` and `block_reason` after `parent_id` |
+| *(filter flags)* | | | `--type`, `--server`, `--tool`, `--status`, `--session`, `--start-time`, `--end-time` (or their aliases `--from`, `--to`), `--view`, `--profile`, `--client`, `--token` (deprecated alias `--agent`) and `--client-name`, as for `activity list`. `activity export` has no `--request-id`; use `activity list --request-id`, or `GET /api/v1/activity/export?request_id=<id>`, which accepts it. CSV columns: see [Output (CSV)](#output-csv) below |
 
 ### Examples
 
@@ -524,10 +535,12 @@ mcpproxy activity export --parent-id a1b2c3d4-e5f6-7890-abcd-ef1234567890 --outp
 
 ### Output (CSV)
 
+The server's CSV export has the full column list `id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id`; the sample below shows the first nine columns.
+
 ```csv
-id,type,source,server_name,tool_name,status,duration_ms,timestamp,error_message
-01JFXYZ123ABC,tool_call,mcp,github,create_issue,success,245,2025-01-15T10:30:00Z,
-01JFXYZ123ABD,tool_call,cli,filesystem,read_file,error,125,2025-01-15T10:30:01Z,permission denied
+id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp
+01JFXYZ123ABC,tool_call,mcp,github,create_issue,success,,245,2025-01-15T10:30:00Z
+01JFXYZ123ABD,tool_call,cli,filesystem,read_file,error,permission denied,125,2025-01-15T10:30:01Z
 ```
 
 ### Exit Codes
@@ -794,34 +807,55 @@ mcpproxy activity show <id-from-step-1> --include-response
 ### Drill into a `code_execution`
 
 A `code_execution` call runs a sandboxed script that may call several upstream
-tools. Each of those sub-calls is recorded as its own `tool_call` activity with
-its own `request_id`, plus a `parent_id` pointing at the `request_id` of the
+tools. Each of those sub-calls that reaches authorization or dispatch is recorded,
+best-effort, as its own `tool_call` activity (a `call_tool()` refused with
+`MAX_TOOL_CALLS_EXCEEDED` writes none, and a saturated event bus can drop one) with its own `request_id`, plus a `parent_id` pointing at the `request_id` of the
 `code_execution` record that spawned it. That link is what makes a sandboxed run
-auditable instead of a single opaque row.
+auditable instead of a single opaque row. A sub-call shed at admission (`queue_full` or
+`queue_timeout` on a queue, or `rate_limited` by a per-token limit) is written directly, not through the event
+bus, so saturation cannot drop it, but it has no `parent_id`, so `--parent-id`
+does not list it. The walkthrough below starts from the parent
+row, which has no server, so it needs an administrator: a scoped token never
+lists it, but can start from a linked sub-call it sees and list its visible
+siblings with `--parent-id <that sub-call's parent_id>`.
 
 ```bash
 # 1. Spot the code_execution in the list (type internal_tool_call, tool code_execution)
 mcpproxy activity list --type internal_tool_call --limit 20
 
 # 2. Open it — the detail view prints its Request ID and the drill-in hint
-mcpproxy activity show <id-from-step-1>
+run_id='paste the ID from step 1 here'
+mcpproxy activity show "$run_id"
 
-# 3. List the sub-calls it made, using the parent's request_id
-mcpproxy activity list --parent-id <request-id-from-step-2>
+# 3. List the linked sub-calls it made, using the parent's request_id
+run_request_id='paste the Request ID from step 2 here'
+mcpproxy activity list --parent-id "$run_request_id"
 
-# 4. From any sub-call, walk back up to the parent
-mcpproxy activity show <child-id>                       # prints "Parent ID: ..."
-mcpproxy activity list --request-id <parent-id-from-step-4>
+# 4. From a linked sub-call, walk back up to the parent (found if its row was
+#    stored; the parent_id still lists the stored siblings when it was not).
+#    --request-id also matches newer REST runs that sent this id as their
+#    X-Request-Id, so filter to code_execution runs and take the row whose own
+#    request_id is the parent id (add --offset 100, 200, ... if it is not on
+#    the first page)
+child_id='paste a sub-call ID from step 3 here'
+mcpproxy activity show "$child_id"                      # prints "Parent ID: ..."
+parent_id='paste the Parent ID here'
+mcpproxy activity list --request-id "$parent_id" \
+  --type internal_tool_call --tool code_execution --limit 100 -o json |
+  jq --arg parent_id "$parent_id" '.activities[] | select(.request_id == $parent_id)'
 ```
 
 In table output, sub-calls are indented with `└` in the TOOL column, and
 `activity watch` marks them inline with `[child of <parent_id>]`. In JSON output
-the `parent_id` field is present on every child record, so the whole run can be
-reassembled:
+the `parent_id` field is present on every linked child record (not on a sub-call
+shed at admission with `queue_full`, `queue_timeout` or `rate_limited`; one
+whose queue closed while it waited is a linked `error` row), so the linked part of the run can be reassembled:
 
 ```bash
-# All sub-calls of one run as JSON
-mcpproxy activity list --parent-id <parent-request-id> -o json | jq '.activities[] | {tool_name, status, duration_ms}'
+# Linked sub-calls of one run as JSON, first page (up to 100 per page;
+# add --offset 100, --offset 200, ... until fewer than 100 come back)
+parent_id='paste the parent request_id here'
+mcpproxy activity list --parent-id "$parent_id" --limit 100 -o json | jq '.activities[] | {tool_name, status, duration_ms}'
 ```
 
 ### Monitor Agent Behavior

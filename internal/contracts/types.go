@@ -83,6 +83,10 @@ type Server struct {
 	// an explicit false. Read-only on the GET path; PATCH/POST accept it via
 	// AddServerRequest.
 	AutoApproveToolChanges *bool `json:"auto_approve_tool_changes,omitempty"`
+	// InstructionsStatus is the review state of the server's upstream
+	// instructions (Spec 146 FR-013): none|checking|pending|approved|changed|
+	// unusable|absent|blocked|off. Administrators only; omitted otherwise.
+	InstructionsStatus string `json:"instructions_status,omitempty"`
 	// Generation is the server's committed config generation (Spec 116
 	// FR-017): it changes whenever the server's configuration changes.
 	Generation int64 `json:"generation,omitempty"`
@@ -234,9 +238,13 @@ type QuarantineStats struct {
 
 // OAuthConfig represents OAuth configuration for a server
 type OAuthConfig struct {
-	AuthURL              string            `json:"auth_url"`
-	TokenURL             string            `json:"token_url"`
-	ClientID             string            `json:"client_id"`
+	ClientID string `json:"client_id"`
+	// ClientSecret is the configured secret as the read door renders it:
+	// masked (or a ${keyring:…} reference) unless the caller may reveal
+	// secrets. Echoing the masked value back on PATCH keeps the stored one.
+	ClientSecret         string            `json:"client_secret,omitempty"`
+	RedirectURI          string            `json:"redirect_uri,omitempty"`
+	CallbackBaseURL      string            `json:"callback_base_url,omitempty"`
 	Scopes               []string          `json:"scopes,omitempty"`
 	ExtraParams          map[string]string `json:"extra_params,omitempty"`
 	RedirectPort         int               `json:"redirect_port,omitempty"`
@@ -251,6 +259,33 @@ type OAuthConfig struct {
 	AuthServerMetadataURL string     `json:"auth_server_metadata_url,omitempty"`
 	TokenExpiresAt        *time.Time `json:"token_expires_at,omitempty"` // When the OAuth token expires
 	TokenValid            bool       `json:"token_valid,omitempty"`      // Whether token is currently valid
+	// Autodiscovery is true when the server has no oauth block in its config
+	// and this object only reports OAuth detected at runtime; false means
+	// the block is configured (possibly empty, which still forces OAuth).
+	Autodiscovery bool `json:"autodiscovery,omitempty"`
+
+	// The fields below are read-only state the runtime reports next to the
+	// configured block. A write ignores them.
+
+	// Discovery is the authorization server the last connection or sign-in
+	// of this process found; absent until one ran.
+	Discovery *OAuthDiscovery `json:"discovery,omitempty"`
+	// RegisteredClientID and RegisteredRedirectURI are the client a dynamic
+	// client registration stored; the registration's secret is never shown.
+	RegisteredClientID    string `json:"registered_client_id,omitempty"`
+	RegisteredRedirectURI string `json:"registered_redirect_uri,omitempty"`
+	// HasRefreshToken reports whether the stored sign-in can be refreshed.
+	HasRefreshToken bool `json:"has_refresh_token,omitempty"`
+}
+
+// OAuthDiscovery is the authorization server metadata OAuth discovery found
+// for a server (RFC 8414), and the URL it was read from.
+type OAuthDiscovery struct {
+	MetadataURL           string `json:"metadata_url,omitempty"`
+	Issuer                string `json:"issuer,omitempty"`
+	AuthorizationEndpoint string `json:"authorization_endpoint,omitempty"`
+	TokenEndpoint         string `json:"token_endpoint,omitempty"`
+	RegistrationEndpoint  string `json:"registration_endpoint,omitempty"`
 }
 
 // IsolationConfig represents Docker isolation configuration as it is
@@ -432,9 +467,10 @@ type Tool struct {
 	// hashes existed).
 	Hash string `json:"hash,omitempty"`
 
-	// Listing fields (Spec 137 FR-020). In this release every one of them is
-	// filled for a positively authenticated ADMINISTRATOR only and omitted for
-	// agent tokens; the agent-facing projection arrives with the title review.
+	// Listing fields (Spec 137 FR-020). In this release every one of them
+	// except title_pending is filled for a positively authenticated
+	// ADMINISTRATOR only and omitted for agent tokens; the agent-facing
+	// re-emission arrives in a later release.
 	// All are omitted when the upstream does not set them, so a tool without
 	// extras is byte-identical to before.
 
@@ -452,9 +488,20 @@ type Tool struct {
 	// MetaDropped is too_large or server_budget when it was not stored.
 	Meta        json.RawMessage `json:"meta,omitempty" swaggertype:"object"`
 	MetaDropped string          `json:"meta_dropped,omitempty"`
-	// PendingTitle is the captured, valid top-level title that no review has
-	// approved yet. Upstream-controlled text: never shown to agents.
-	PendingTitle string `json:"pending_title,omitempty"`
+	// Title is the emitted top-level title (Spec 137): approved and servable.
+	// Administrator-only until the re-emission release.
+	Title string `json:"title,omitempty"`
+	// TitlePending is true when either title waits for review. Every caller
+	// gets it; the text itself is administrator-only (FR-013a).
+	TitlePending bool `json:"title_pending,omitempty"`
+	// ApprovedTitle / ApprovedAnnotationsTitle are the last approved values.
+	ApprovedTitle            string `json:"approved_title,omitempty"`
+	ApprovedAnnotationsTitle string `json:"approved_annotations_title,omitempty"`
+	// PendingTitle / PendingAnnotationsTitle are the captured, valid titles
+	// that no review has approved yet. Upstream-controlled text: never shown
+	// to agents.
+	PendingTitle            string `json:"pending_title,omitempty"`
+	PendingAnnotationsTitle string `json:"pending_annotations_title,omitempty"`
 	// TitleInvalid / AnnotationsTitleInvalid report a live title that failed
 	// validation (too long, control or bidi character): the reason and an
 	// escaped preview of at most 64 characters, never the raw value.
@@ -895,7 +942,59 @@ type Diagnostics struct {
 	// ActivityRetention (Spec 124 FR-035) reports whether the activity caps
 	// hold the whole work-session retention window. Administrators only.
 	ActivityRetention *ActivityRetentionReport `json:"activity_retention,omitempty"`
-	Timestamp         time.Time                `json:"timestamp"`
+	// RemoteOAuth (Spec 145 FR-035) is the remote sign-in section: present
+	// only while remote mode is on or its marker exists. Administrators only.
+	RemoteOAuth *RemoteOAuthReport `json:"remote_oauth,omitempty"`
+	Timestamp   time.Time          `json:"timestamp"`
+}
+
+// Remote sign-in warning codes (Spec 145 FR-035).
+const (
+	RemoteOAuthWarnListenNotLoopback = "listen_not_loopback"       // (1) LAN clients are now remote
+	RemoteOAuthWarnTrustedHosts      = "trusted_hosts_set"         // (1) local reverse proxies are now remote
+	RemoteOAuthWarnTrustedProxies    = "trusted_proxies_set"       // (1)
+	RemoteOAuthWarnNoRemoteTraffic   = "no_remote_traffic"         // (2) tunnel may strip every header
+	RemoteOAuthWarnMCPAuthOff        = "require_mcp_auth_off"      // (3)
+	RemoteOAuthWarnProfileWrites     = "profile_allows_writes"     // (4)
+	RemoteOAuthWarnProfileModeOff    = "profile_remote_mode_off"   // (4a) informational
+	RemoteOAuthWarnStaleGrants       = "grants_origin_mismatch"    // (5)
+	RemoteOAuthWarnPendingCap        = "pending_cap_hit"           // (6)
+	RemoteOAuthWarnMarkerModeOff     = "remote_off_marker_present" // (7)
+	// RemoteOAuthWarnClientProfileMissing: a remote client bound to no
+	// profile or to a deleted one (spec edge case "Profile deleted").
+	RemoteOAuthWarnClientProfileMissing = "remote_client_profile_missing"
+)
+
+// RemoteOAuthReport is the remote sign-in section of doctor and the data of
+// GET /api/v1/oauth/remote/status. It never carries tokens, codes or
+// requester addresses.
+type RemoteOAuthReport struct {
+	// Enabled: remote mode is on and usable (mcp_oauth_enabled on, a valid
+	// public origin).
+	Enabled      bool   `json:"enabled"`
+	PublicOrigin string `json:"public_origin,omitempty"`
+	// MarkerPresent: remote mode was used and not reset (FR-025a). While it
+	// is present and Enabled is false, every tunnel request gets 404.
+	MarkerPresent bool `json:"marker_present"`
+	// ClassifiedLast24h counts requests classified remote in the last 24
+	// hours by the signal that classified them; RefusedLast24h counts
+	// refused remote requests by "<reason>/<signal>".
+	ClassifiedLast24h map[string]int `json:"classified_last_24h"`
+	RefusedLast24h    map[string]int `json:"refused_last_24h"`
+	PendingRequests   int            `json:"pending_requests"`
+	RemoteClients     int            `json:"remote_clients"`
+	ActiveLogins      int            `json:"active_logins"`
+	// AllowRemoteProfiles names the profiles with allow_remote on.
+	AllowRemoteProfiles []string             `json:"allow_remote_profiles"`
+	Warnings            []RemoteOAuthWarning `json:"warnings"`
+}
+
+// RemoteOAuthWarning is one doctor warning of the remote sign-in section.
+type RemoteOAuthWarning struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	// Informational warnings need no action.
+	Informational bool `json:"informational,omitempty"`
 }
 
 // ActivityRetentionReport is the activity retention section of doctor and of

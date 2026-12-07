@@ -420,6 +420,10 @@ type Config struct {
 	// with it off nothing changes. Env override MCPPROXY_MCP_OAUTH_ENABLED is
 	// process-only and never persisted. Live, no restart needed.
 	MCPOAuthEnabled bool `json:"mcp_oauth_enabled,omitempty" mapstructure:"mcp-oauth-enabled"`
+	// RemoteOAuth is Spec 145 remote mode: browser login through a tunnel the
+	// user runs, on the existing listener. Off by default; requires
+	// MCPOAuthEnabled; personal edition only. Live, no restart needed.
+	RemoteOAuth *RemoteOAuthConfig `json:"remote_oauth,omitempty" mapstructure:"remote-oauth"`
 	// TrustedHosts lists non-loopback Host header values accepted on loopback
 	// listeners (GH #898). DNS-rebinding protection rejects requests whose Host
 	// header is not a loopback address when mcpproxy listens on loopback; a
@@ -778,6 +782,10 @@ type ServerConfig struct {
 	// gate that every add path applies. Set only by UnmarshalJSON; read via
 	// QuarantineExplicitlySet().
 	quarantineExplicitlySet bool
+	// oauthRemoved marks a partial update that deletes the oauth block (a
+	// PATCH with `"oauth": null`), which a nil OAuth ("leave unchanged")
+	// cannot say. Never decoded or persisted.
+	oauthRemoved bool
 	// SkipQuarantine is DEPRECATED (MCP-2930): use AutoApproveToolChanges instead.
 	// Kept for back-compat parsing; on config load a legacy skip_quarantine:true is
 	// migrated to auto_approve_tool_changes:true only when the new field is unset
@@ -828,6 +836,12 @@ type ServerConfig struct {
 	// extension) are read when Config.EnableSkills is on. nil (default)
 	// inherits (included if the server supports skills); false excludes it.
 	ExposeSkills *bool `json:"expose_skills,omitempty" mapstructure:"expose-skills"`
+
+	// UpstreamInstructions controls this server's initialize instructions
+	// (Spec 146 FR-016): "review" (default, also "") captures them for review
+	// and serves the approved copy; "off" stops capture and forwarding and
+	// leaves any record dormant.
+	UpstreamInstructions string `json:"upstream_instructions,omitempty" mapstructure:"upstream-instructions"`
 
 	// ClientFeatures lists what this server may use of the calling MCP client:
 	// "elicitation", "sampling", "roots" (ClientFeatureNames). Unset or empty
@@ -2185,6 +2199,18 @@ func (sc *ServerConfig) MarkQuarantineExplicitlySet(explicit bool) {
 	}
 }
 
+// MarkOAuthRemoved marks a partial update that deletes the oauth block.
+func (sc *ServerConfig) MarkOAuthRemoved() {
+	if sc != nil {
+		sc.oauthRemoved = true
+	}
+}
+
+// OAuthRemoved reports whether a partial update deletes the oauth block.
+func (sc *ServerConfig) OAuthRemoved() bool {
+	return sc != nil && sc.oauthRemoved
+}
+
 // QuarantineDefaultForServer resolves the add-time Quarantined default for a
 // specific new server from its trust_mode (spec 086 stage 3, FR-011). Secure by
 // default: a server is admitted UNQUARANTINED only under trust_mode auto; scan
@@ -2338,6 +2364,18 @@ func (sc *ServerConfig) AdmitsOnCleanScan() bool {
 	return sc != nil && TrustMode(sc.TrustMode) == TrustModeScan
 }
 
+// UpstreamInstructionsOff reports whether upstream_instructions is "off".
+func (sc *ServerConfig) UpstreamInstructionsOff() bool {
+	return sc != nil && strings.EqualFold(strings.TrimSpace(sc.UpstreamInstructions), UpstreamInstructionsOff)
+}
+
+// Values of ServerConfig.UpstreamInstructions (Spec 146 FR-016).
+const (
+	UpstreamInstructionsReview = "review"
+	UpstreamInstructionsOff    = "off"
+)
+
+// EffectiveTrustMode resolves the server's trust tier (see TrustMode).
 func (sc *ServerConfig) EffectiveTrustMode() TrustMode {
 	switch TrustMode(sc.TrustMode) {
 	case TrustModeAuto, TrustModeScan, TrustModeManual:
@@ -2860,6 +2898,10 @@ func (c *Config) IsClientHeaderForwardingEnabled() bool {
 
 func (c *Config) validateDetailedCore() []ValidationError {
 	var errors []ValidationError
+
+	// Spec 145 FR-002: remote mode refuses to start (or a reload is rejected)
+	// rather than serve a partial surface.
+	errors = append(errors, c.remoteOAuthErrors()...)
 
 	// Validate listen address format
 	if c.Listen != "" {

@@ -414,8 +414,14 @@ func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen 
 	if m.sessionReinitializedCallback != nil {
 		client.SetSessionReinitializedCallback(m.sessionReinitializedCallback)
 	}
+	if m.resourcesChangedCallback != nil {
+		client.SetResourcesChangedCallback(m.resourcesChangedCallback)
+	}
 	if m.skillsAnnouncedHook != nil {
 		client.SetSkillsAnnouncedHook(m.skillsAnnouncedHook)
+	}
+	if m.instructionsHook != nil {
+		client.SetInstructionsHook(m.instructionsHook)
 	}
 	if m.clientRequestObserver != nil {
 		client.SetClientRequestObserver(m.clientRequestObserver)

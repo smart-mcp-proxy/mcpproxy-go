@@ -35,6 +35,13 @@ const (
 	// UpstreamEventsByServerBucket indexes upstream event rows by server, for
 	// the timeline join.
 	UpstreamEventsByServerBucket = "upstream_events_by_server"
+	// WorkSessionMirrorLinksBucket links the two rows of a call made through
+	// call_tool_read / _write / _destructive, both ways, keyed by index key:
+	// <work-session id> 0x00 <mirror activity key> -> <tool_call activity
+	// key>, and <work-session id> 0x00 <tool_call activity key> -> <mirror
+	// activity key>. It is kept apart from the index so the index values keep
+	// the layout older versions read.
+	WorkSessionMirrorLinksBucket = "work_session_mirror_links"
 
 	// workSessionBackfillDoneKey marks the one-time backfill of rows written
 	// before this feature (stored in MetaBucket).
@@ -60,6 +67,18 @@ const (
 	rowFlagFailed
 	rowFlagBlock
 	rowFlagBodiesRemoved
+	// rowFlagCallToolMirror marks a call_tool_* row (IsCallToolMirror) whose
+	// tool_call row (same request id, same server) was found in the session
+	// when it was indexed; WorkSessionMirrorLinksBucket holds that row's
+	// activity key. The mirror is not a row of the timeline while that row's
+	// entry exists.
+	rowFlagCallToolMirror
+	// rowFlagPairingChecked: the entry needs no pairing (not a call_tool_*
+	// row, or one already paired) as decided by a version that pairs
+	// call_tool_* rows. An entry without it (written by an older version, or
+	// a mirror whose tool_call row was not indexed yet) is looked at on the
+	// next start.
+	rowFlagPairingChecked
 )
 
 // WorkSessionPartition is the part of a session that touched one server. The
@@ -306,6 +325,118 @@ func parseIndexValue(v []byte) (flags byte, server string) {
 		return 0, ""
 	}
 	return v[0], string(v[1:])
+}
+
+// pairedMirror reports whether the entry of activity key ak in a session is a
+// call_tool_* mirror whose tool_call row is still there: its index entry and
+// the row itself (an older version may have deleted the row and left the
+// entry).
+func pairedMirror(rows, links, acts *bbolt.Bucket, workSessionID string, ak []byte, flags byte) bool {
+	return mirrorPartner(rows, links, acts, workSessionID, ak, flags) != nil
+}
+
+// mirrorPartner is the activity key of the tool_call row a paired mirror is
+// folded into (see pairedMirror); nil when it is not one.
+func mirrorPartner(rows, links, acts *bbolt.Bucket, workSessionID string, ak []byte, flags byte) []byte {
+	if flags&rowFlagCallToolMirror == 0 || links == nil || acts == nil {
+		return nil
+	}
+	linked := links.Get(workSessionRowKey(workSessionID, ak))
+	if len(linked) == 0 || rows.Get(workSessionRowKey(workSessionID, linked)) == nil || acts.Get(linked) == nil {
+		return nil
+	}
+	return linked
+}
+
+// foldedMirror returns the activity key of the call_tool_* mirror folded
+// into the tool_call row at ak: the mirror links back to ak and is left out
+// of the timeline (pairedMirror). nil for every other entry.
+func foldedMirror(rows, links, acts *bbolt.Bucket, workSessionID string, ak []byte, flags byte) []byte {
+	if flags&rowFlagCallToolMirror != 0 || links == nil || acts == nil {
+		return nil
+	}
+	mk := links.Get(workSessionRowKey(workSessionID, ak))
+	if len(mk) == 0 || acts.Get(mk) == nil {
+		return nil
+	}
+	mv := rows.Get(workSessionRowKey(workSessionID, mk))
+	if len(mv) == 0 || mv[0]&rowFlagCallToolMirror == 0 {
+		return nil
+	}
+	if back := links.Get(workSessionRowKey(workSessionID, mk)); !bytes.Equal(back, ak) {
+		return nil
+	}
+	return mk
+}
+
+// maxMirrorPairLookback bounds the entries findMirrorPartnerTx looks at on
+// each side of a call_tool_* row: the variant handler writes the tool_call
+// row and the mirror one after the other, microseconds apart. (No wall-clock
+// limit: a clock that stepped between the two must not split them.)
+const maxMirrorPairLookback = 256
+
+// findMirrorPartnerTx returns the activity key of the tool_call row a
+// call_tool_* row mirrors: the entry of the same session, on the same server,
+// whose row is a tool_call with the same request id. The variant handler
+// writes the tool_call row just before the mirror, so the nearest entries
+// before the mirror are looked at first, then those after it (a clock that
+// stepped back between the two), at most maxMirrorPairLookback on each side.
+// nil when there is none: the tool_call event was dropped, or retention
+// removed the row.
+func findMirrorPartnerTx(rows, acts *bbolt.Bucket, r *ActivityRecord, key []byte) []byte {
+	if rows == nil || acts == nil || r.RequestID == "" || r.WorkSessionID == "" {
+		return nil
+	}
+	prefix := workSessionRowPrefix(r.WorkSessionID)
+	match := func(ak, v []byte) bool {
+		if bytes.Equal(ak, key) {
+			return false
+		}
+		flags, server := parseIndexValue(v)
+		if flags&rowFlagCounted == 0 || server != r.ServerName {
+			return false
+		}
+		data := acts.Get(ak)
+		if data == nil {
+			return false
+		}
+		var cand ActivityRecord
+		if err := cand.UnmarshalBinary(data); err != nil {
+			return false
+		}
+		return cand.Type == ActivityTypeToolCall && cand.RequestID == r.RequestID
+	}
+
+	c := rows.Cursor()
+	start := workSessionRowKey(r.WorkSessionID, key)
+	// Before the mirror, nearest first.
+	var k, v []byte
+	if sk, _ := c.Seek(start); sk == nil {
+		k, v = c.Last()
+	} else {
+		k, v = c.Prev()
+	}
+	for n := 0; k != nil && bytes.HasPrefix(k, prefix) && n < maxMirrorPairLookback; k, v = c.Prev() {
+		n++
+		ak := k[len(prefix):]
+		if match(ak, v) {
+			return append([]byte(nil), ak...)
+		}
+	}
+	// After it (the mirror's own entry, when it is indexed already, does not
+	// count).
+	k, v = c.Seek(start)
+	if k != nil && bytes.Equal(k, start) {
+		k, v = c.Next()
+	}
+	for n := 0; k != nil && bytes.HasPrefix(k, prefix) && n < maxMirrorPairLookback; k, v = c.Next() {
+		n++
+		ak := k[len(prefix):]
+		if match(ak, v) {
+			return append([]byte(nil), ak...)
+		}
+	}
+	return nil
 }
 
 // activityKeyTime reads the timestamp out of an activity key.
@@ -638,7 +769,28 @@ func indexActivityTx(tx *bbolt.Tx, r *ActivityRecord, key []byte, role AttemptRo
 	if rows.Get(ik) != nil {
 		return nil
 	}
-	if err := rows.Put(ik, indexValue(roleFlags(role, r.BodiesRemoved), r.ServerName)); err != nil {
+	// A call_tool_* row whose tool_call row is not indexed yet (the
+	// backfill indexes rows in key order, and a clock that stepped back can
+	// put the mirror first) stays unchecked, so the next start pairs it.
+	flags := roleFlags(role, r.BodiesRemoved)
+	if !IsCallToolMirror(r) {
+		flags |= rowFlagPairingChecked
+	} else {
+		if linked := findMirrorPartnerTx(rows, tx.Bucket([]byte(ActivityRecordsBucket)), r, key); linked != nil {
+			links, err := tx.CreateBucketIfNotExists([]byte(WorkSessionMirrorLinksBucket))
+			if err != nil {
+				return fmt.Errorf("failed to create work session mirror links bucket: %w", err)
+			}
+			if err := links.Put(ik, linked); err != nil {
+				return fmt.Errorf("failed to link call_tool_* row: %w", err)
+			}
+			if err := links.Put(workSessionRowKey(r.WorkSessionID, linked), key); err != nil {
+				return fmt.Errorf("failed to link call_tool_* row: %w", err)
+			}
+			flags |= rowFlagCallToolMirror | rowFlagPairingChecked
+		}
+	}
+	if err := rows.Put(ik, indexValue(flags, r.ServerName)); err != nil {
 		return fmt.Errorf("failed to index activity row: %w", err)
 	}
 	sums, err := tx.CreateBucketIfNotExists([]byte(WorkSessionsBucket))
@@ -755,6 +907,20 @@ type WorkSessionRowRef struct {
 	Counted     bool
 	Failed      bool
 	Block       bool
+	// CallToolMirror marks a call_tool_* row (IsCallToolMirror) whose own
+	// tool_call row is still indexed in the session: the call is that row,
+	// and the timeline leaves the mirror out. A mirror whose tool_call row
+	// was never stored, or was removed by retention, is not marked: it is
+	// the only record of its call.
+	CallToolMirror bool
+	// MirrorOf is, on a CallToolMirror ref, the activity key of the tool_call
+	// row it is folded into (set by WalkWorkSessionTimeline only; valid only
+	// during the callback).
+	MirrorOf []byte
+	// FoldedMirror is, on a tool_call row, the activity key of the call_tool_*
+	// mirror left out of the timeline for it (set by WalkWorkSessionTimeline
+	// only). Like ActivityKey it is valid only during the walk's callback.
+	FoldedMirror []byte
 	// Event is true for an upstream event row joined into the timeline.
 	Event bool
 	// Owner is the owning user of an upstream credential event ("" = shared).
@@ -770,6 +936,8 @@ func (m *Manager) WorkSessionRowRefs(workSessionID string) ([]WorkSessionRowRef,
 		if b == nil {
 			return nil
 		}
+		links := tx.Bucket([]byte(WorkSessionMirrorLinksBucket))
+		acts := tx.Bucket([]byte(ActivityRecordsBucket))
 		prefix := workSessionRowPrefix(workSessionID)
 		c := b.Cursor()
 		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
@@ -779,6 +947,7 @@ func (m *Manager) WorkSessionRowRefs(workSessionID string) ([]WorkSessionRowRef,
 			refs = append(refs, WorkSessionRowRef{
 				ActivityKey: ak, Timestamp: activityKeyTime(ak), Server: server,
 				Counted: role.Counted, Failed: role.Failed, Block: role.Block,
+				CallToolMirror: pairedMirror(b, links, acts, workSessionID, ak, flags),
 			})
 		}
 		return nil
@@ -795,6 +964,8 @@ func (m *Manager) WalkWorkSessionRefs(workSessionID string, fn func(WorkSessionR
 		if b == nil {
 			return nil
 		}
+		links := tx.Bucket([]byte(WorkSessionMirrorLinksBucket))
+		acts := tx.Bucket([]byte(ActivityRecordsBucket))
 		prefix := workSessionRowPrefix(workSessionID)
 		c := b.Cursor()
 		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
@@ -804,6 +975,7 @@ func (m *Manager) WalkWorkSessionRefs(workSessionID string, fn func(WorkSessionR
 			if !fn(WorkSessionRowRef{
 				ActivityKey: ak, Timestamp: activityKeyTime(ak), Server: server,
 				Counted: role.Counted, Failed: role.Failed, Block: role.Block,
+				CallToolMirror: pairedMirror(b, links, acts, workSessionID, ak, flags),
 			}) {
 				return nil
 			}
@@ -886,6 +1058,8 @@ func (m *Manager) WalkWorkSessionTimeline(workSessionID string, servers []string
 		}
 
 		if b := tx.Bucket([]byte(WorkSessionRowsBucket)); b != nil {
+			links := tx.Bucket([]byte(WorkSessionMirrorLinksBucket))
+			acts := tx.Bucket([]byte(ActivityRecordsBucket))
 			prefix := workSessionRowPrefix(workSessionID)
 			c := b.Cursor()
 			for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
@@ -896,9 +1070,13 @@ func (m *Manager) WalkWorkSessionTimeline(workSessionID string, servers []string
 				}
 				flags, server := parseIndexValue(v)
 				role := flagsRole(flags)
+				partner := mirrorPartner(b, links, acts, workSessionID, ak, flags)
 				if !fn(WorkSessionRowRef{
 					ActivityKey: ak, Timestamp: ts, Server: server,
 					Counted: role.Counted, Failed: role.Failed, Block: role.Block,
+					CallToolMirror: partner != nil,
+					MirrorOf:       partner,
+					FoldedMirror:   foldedMirror(b, links, acts, workSessionID, ak, flags),
 				}) {
 					return nil
 				}

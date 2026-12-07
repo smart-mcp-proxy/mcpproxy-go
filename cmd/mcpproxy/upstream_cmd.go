@@ -120,6 +120,25 @@ Examples:
 		RunE: runUpstreamRemove,
 	}
 
+	upstreamRenameCmd = &cobra.Command{
+		Use:   "rename <name> <new-name>",
+		Short: "Rename an upstream MCP server",
+		Long: `Rename an upstream MCP server, keeping its tool approvals, quarantine
+state and OAuth login. Every reference follows in the same write: profile
+server lists and tool rules, and the scope of agent tokens that name it.
+A running server reconnects under the new name; agents see its tools as
+<new-name>:<tool>. The activity log keeps past calls under the old name;
+the server's own tool-call history is cleared.
+
+The rename needs the running daemon: editing the name in mcp_config.json by
+hand is a removal plus an add, which drops the server's approvals and login.
+
+Examples:
+  mcpproxy upstream rename gh github`,
+		Args: cobra.ExactArgs(2),
+		RunE: runUpstreamRename,
+	}
+
 	upstreamAddJSONCmd = &cobra.Command{
 		Use:   "add-json <name> <json>",
 		Short: "Add an upstream server using JSON configuration",
@@ -180,6 +199,12 @@ Examples:
 
   # update env vars on a stdio server
   mcpproxy upstream patch obsidian-pilot --env "LOG_LEVEL=debug" --env-remove "OLD_VAR"
+
+  # replace the OAuth block (send all of it; changing credentials signs the server out)
+  mcpproxy upstream patch ha --oauth-json '{"client_id":"my-client","scopes":["read","write"]}'
+
+  # remove the OAuth block (the server signs in only if it asks for it)
+  mcpproxy upstream patch ha --oauth-json null
 
 Flags are repeatable. The corresponding null in the JSON Merge Patch body
 is constructed automatically — you never have to think about wire format.`,
@@ -339,6 +364,7 @@ Examples:
 	upstreamPatchCommand      string
 	upstreamPatchArgs         []string
 	upstreamPatchClearArgs    bool
+	upstreamPatchOAuthJSON    string
 
 	// Import command flags
 	upstreamImportServer       string
@@ -363,12 +389,14 @@ func init() {
 	upstreamCmd.AddCommand(upstreamRestartCmd)
 	upstreamCmd.AddCommand(upstreamAddCmd)
 	upstreamCmd.AddCommand(upstreamRemoveCmd)
+	upstreamCmd.AddCommand(upstreamRenameCmd)
 	upstreamCmd.AddCommand(upstreamAddJSONCmd)
 	upstreamCmd.AddCommand(upstreamPatchCmd)
 	upstreamCmd.AddCommand(upstreamInspectCmd)
 	upstreamCmd.AddCommand(upstreamApproveCmd)
 	upstreamCmd.AddCommand(upstreamImportCmd)
 	upstreamCmd.AddCommand(upstreamToolsCmd)
+	upstreamCmd.AddCommand(newUpstreamInstructionsCmd())
 	upstreamToolsCmd.AddCommand(upstreamToolsEnableCmd)
 	upstreamToolsCmd.AddCommand(upstreamToolsDisableCmd)
 	upstreamToolsCmd.AddCommand(upstreamToolsEnableAllCmd)
@@ -424,6 +452,7 @@ func init() {
 	upstreamPatchCmd.Flags().StringVar(&upstreamPatchCommand, "command", "", "New command for a stdio server (the program to start); arguments are kept unless --arg / --clear-args is given")
 	upstreamPatchCmd.Flags().StringArrayVar(&upstreamPatchArgs, "arg", nil, "Argument for a stdio server's command (repeatable, in order); REPLACES all stored arguments. Use --arg=--flag for values that start with a dash")
 	upstreamPatchCmd.Flags().BoolVar(&upstreamPatchClearArgs, "clear-args", false, "Remove all arguments from a stdio server's command")
+	upstreamPatchCmd.Flags().StringVar(&upstreamPatchOAuthJSON, "oauth-json", "", "OAuth block as a JSON object; REPLACES the stored block (fields it omits are cleared), or null to remove it. The masked client_secret shown by the API keeps the stored secret")
 	upstreamPatchCmd.Flags().StringVar(&upstreamPatchInitTimeout, "init-timeout", "", "MCP initialize handshake deadline as a duration (e.g. '120s', '3m'); raise for upstreams that warm up before responding to initialize")
 
 	// Inspect command flags
@@ -1889,6 +1918,43 @@ func runUpstreamRemove(cmd *cobra.Command, args []string) error {
 	return runUpstreamRemoveConfigMode(serverName, globalConfig)
 }
 
+func runUpstreamRename(_ *cobra.Command, args []string) error {
+	from, to := args[0], args[1]
+	ctx := reqcontext.WithMetadata(context.Background(), reqcontext.SourceCLI)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	globalConfig, err := loadUpstreamConfig()
+	if err != nil {
+		return outputError(output.NewStructuredError(output.ErrCodeConfigNotFound, err.Error()).
+			WithGuidance("Check that your config file exists and is valid").
+			WithRecoveryCommand("mcpproxy doctor"), output.ErrCodeConfigNotFound)
+	}
+	client, ok := newDaemonClient(globalConfig, nil)
+	if !ok {
+		return outputError(output.NewStructuredError(output.ErrCodeOperationFailed, "renaming a server requires the running daemon").
+			WithGuidance("The daemon moves the server's approvals and login to the new name; a hand edit of mcp_config.json drops them").
+			WithRecoveryCommand("mcpproxy serve"), output.ErrCodeOperationFailed)
+	}
+	res, err := client.RenameServer(ctx, from, to)
+	if err != nil {
+		return outputError(output.NewStructuredError(output.ErrCodeOperationFailed, err.Error()).
+			WithGuidance("Check the server name and that no profile, rule or token already names the new one"), output.ErrCodeOperationFailed)
+	}
+	outputFormat := ResolveOutputFormat()
+	if outputFormat == "json" || outputFormat == "yaml" {
+		formatter, _ := GetOutputFormatter()
+		out, _ := formatter.Format(res)
+		fmt.Println(out)
+		return nil
+	}
+	fmt.Printf("✅ Renamed server '%s' to '%s'\n", from, to)
+	if len(res.Profiles) > 0 {
+		fmt.Printf("   Profiles updated: %s\n", strings.Join(res.Profiles, ", "))
+	}
+	return nil
+}
+
 func runUpstreamRemoveDaemonMode(ctx context.Context, client *cliclient.Client, serverName string) error {
 	err := client.RemoveServer(ctx, serverName)
 	if err != nil {
@@ -2704,6 +2770,12 @@ type upstreamPatchInput struct {
 	ClearArgs bool
 	// CommandLine is everything after `--`: the new command and its arguments.
 	CommandLine []string
+	// OAuthJSON is --oauth-json: the whole oauth block, which replaces the
+	// stored one.
+	OAuthJSON string
+	// OAuthJSONSet is whether --oauth-json was given at all, so an empty
+	// value (an unset shell variable) is refused instead of ignored.
+	OAuthJSONSet bool
 }
 
 // splitUpstreamPatchArgs separates the server name from the optional command
@@ -2742,8 +2814,8 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 	initTimeout := strings.TrimSpace(in.InitTimeout)
 	if len(in.Headers) == 0 && len(in.HeaderRemove) == 0 &&
 		len(in.Envs) == 0 && len(in.EnvRemove) == 0 && initTimeout == "" &&
-		!in.CommandSet && len(in.Args) == 0 && !in.ClearArgs && len(in.CommandLine) == 0 {
-		return nil, nil, fmt.Errorf("at least one of --command / --arg / --clear-args / `-- command args...` / --header / --header-remove / --env / --env-remove / --init-timeout must be specified")
+		!in.CommandSet && len(in.Args) == 0 && !in.ClearArgs && len(in.CommandLine) == 0 && !in.OAuthJSONSet {
+		return nil, nil, fmt.Errorf("at least one of --command / --arg / --clear-args / `-- command args...` / --header / --header-remove / --env / --env-remove / --init-timeout / --oauth-json must be specified")
 	}
 
 	// Validate --init-timeout locally so we fail fast with a clear message
@@ -2856,6 +2928,24 @@ func buildUpstreamPatchBody(in upstreamPatchInput) (body map[string]interface{},
 	if initTimeout != "" {
 		body["init_timeout"] = initTimeout
 	}
+	switch {
+	case !in.OAuthJSONSet:
+	case strings.TrimSpace(in.OAuthJSON) == "":
+		return nil, nil, fmt.Errorf("--oauth-json is empty: give a JSON object, or null to remove the block")
+	case strings.TrimSpace(in.OAuthJSON) == "null":
+		body["oauth"] = nil // the backend deletes the block
+		summary = append(summary, "oauth removed")
+	default:
+		var oauthBlock map[string]interface{}
+		if err := json.Unmarshal([]byte(in.OAuthJSON), &oauthBlock); err != nil || oauthBlock == nil {
+			return nil, nil, fmt.Errorf("invalid --oauth-json: expected a JSON object, or null to remove the block")
+		}
+		if err := oauth.CheckOAuthWriteKeys(json.RawMessage(in.OAuthJSON)); err != nil {
+			return nil, nil, fmt.Errorf("invalid --oauth-json: %w", err)
+		}
+		body["oauth"] = oauthBlock
+		summary = append(summary, "oauth replaced")
+	}
 
 	if n := len(in.Headers); n > 0 {
 		summary = append(summary, fmt.Sprintf("%d header(s) set", n))
@@ -2892,6 +2982,8 @@ func runUpstreamPatch(cmd *cobra.Command, args []string) error {
 		Args:         upstreamPatchArgs,
 		ClearArgs:    upstreamPatchClearArgs,
 		CommandLine:  commandLine,
+		OAuthJSON:    upstreamPatchOAuthJSON,
+		OAuthJSONSet: cmd.Flags().Changed("oauth-json"),
 	})
 	if err != nil {
 		return err

@@ -376,22 +376,24 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(detail).toContain('Request id: req-a14')
   })
 
-  it('prints a duration of 0 ms, and nothing for a row whose duration the door left out', async () => {
-    // The door leaves `duration_ms` out of a call that took under a
-    // millisecond. The timeline prints what it is given and invents nothing.
+  it('prints <1ms for a measured call under a millisecond, and nothing for a row with no run time', async () => {
+    // The door leaves `duration_ms` (whole milliseconds) out of a call that
+    // took under a millisecond and sends its `duration_us`. A row with
+    // neither was never measured: the timeline invents nothing for it.
     const page = timelinePage()
-    ;(page.rows[1] as any).activity.duration_ms = 0
+    delete (page.rows[1] as any).activity.duration_ms
+    ;(page.rows[1] as any).activity.duration_us = 300
     delete (page.rows[2] as any).activity.duration_ms
     door.page = page
     door.bodies = { ...page, rows: [page.rows[1], page.rows[2]] }
     const { wrapper } = await mountTimeline()
-    expect(rowAt(wrapper, 11).get('[data-test="timeline-duration"]').text()).toBe('0ms')
+    expect(rowAt(wrapper, 11).get('[data-test="timeline-duration"]').text()).toBe('<1ms')
     expect(rowAt(wrapper, 12).get('[data-test="timeline-duration"]').text()).toBe('')
     expect(rowAt(wrapper, 14).get('[data-test="timeline-duration"]').text()).toBe('42ms')
     await wrapper.get('[data-test="timeline-expand-11"]').trigger('click')
     await wrapper.get('[data-test="timeline-expand-12"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-test="timeline-detail-11"]').text()).toContain('Duration: 0ms')
+    expect(wrapper.get('[data-test="timeline-detail-11"]').text()).toContain('Duration: <1ms')
     expect(wrapper.get('[data-test="timeline-detail-12"]').text()).not.toContain('Duration')
   })
 
@@ -425,8 +427,10 @@ describe('Session timeline (Spec 124 FR-062)', () => {
   })
 
   it('an error on a row that is not the counted failure takes one line; the details keep it whole', async () => {
-    // Every REST call is stored twice: the upstream call (the failure) and the
-    // built-in wrapper around it, which repeats the same error.
+    // A row that is not the counted failure but ended in the same error. (The
+    // door no longer serves the call_tool_* row next to its tool_call row; an
+    // uncounted row with an error is still possible, and this one names no
+    // tool, so it keeps its own name.)
     const text = 'The upstream server needs a login.\nSign in with: mcpproxy auth login --server=github'
     const page = timelinePage()
     const wrapperRow = {
@@ -824,7 +828,8 @@ describe('Session timeline (Spec 124 FR-062)', () => {
   })
 
   it('a details button names its row, so a call and the built-in call around it differ', async () => {
-    // The built-in call that carried the upstream call, recorded at the same millisecond.
+    // A row at the same millisecond that names no upstream tool (an old
+    // call_tool_* row with no target_tool) keeps its own name.
     const base = timelinePage()
     const failedCall = base.rows.find((r: any) => r.index === 14) as any
     const wrapperRow = {
@@ -1016,16 +1021,16 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(facts).toContain('120')
     expect(facts).toContain('3 connections')
     // The session's attempts: its calls and the calls MCPProxy refused, which
-    // are stored as decisions and are not in the Tool calls view by default.
+    // the Tool calls view lists by default (one row per attempt).
     expect(wrapper.get('[data-test="timeline-calls-link"]').attributes('href')).toBe(
-      router.resolve({ name: 'activity', query: { view: 'calls', session: WS_FAILED.id, type: 'tool_call,internal_tool_call,policy_decision' } }).fullPath,
+      router.resolve({ name: 'activity', query: { view: 'calls', session: WS_FAILED.id } }).fullPath,
     )
   })
 
   it('the link to the tool calls does not carry a time range the timeline did not apply', async () => {
     const { wrapper, router } = await mountTimeline(`/activity?view=sessions&ws=${WS_FAILED.id}&from=-1h&to=2026-11-27T00:00:00Z&client=cursor`)
     expect(wrapper.get('[data-test="timeline-calls-link"]').attributes('href')).toBe(
-      router.resolve({ name: 'activity', query: { view: 'calls', session: WS_FAILED.id, type: 'tool_call,internal_tool_call,policy_decision' } }).fullPath,
+      router.resolve({ name: 'activity', query: { view: 'calls', session: WS_FAILED.id } }).fullPath,
     )
   })
 

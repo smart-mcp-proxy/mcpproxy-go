@@ -201,13 +201,30 @@ func (h *UserActivityHandlers) getUserActivity(w http.ResponseWriter, r *http.Re
 	case h.activityProjector != nil:
 		projected := make([]contracts.ActivityRecord, 0, len(records))
 		for _, record := range records {
-			projected = append(projected, h.activityProjector(record))
+			// Blanked here as well, not only by the built-in projector: an
+			// embedder's projector may copy the field.
+			p := h.activityProjector(record)
+			p.TransportRequestID = ""
+			projected = append(projected, p)
 		}
 		items = projected
 	case records == nil:
 		items = []struct{}{}
 	default:
-		items = records
+		// transport_request_id is a label of the credential that sent the
+		// row's X-Request-Id, which this door cannot identify: served on
+		// copies with the field blanked, as the projector does.
+		raw := make([]*storage.ActivityRecord, 0, len(records))
+		for _, record := range records {
+			if record == nil {
+				raw = append(raw, nil)
+				continue
+			}
+			c := *record
+			c.TransportRequestID = ""
+			raw = append(raw, &c)
+		}
+		items = raw
 	}
 
 	writeJSON(w, http.StatusOK, ActivityListResponse{

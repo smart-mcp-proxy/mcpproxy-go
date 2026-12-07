@@ -140,6 +140,7 @@ Each tool call record includes:
   "response": "Issue #123 created",
   "status": "success",
   "duration_ms": 245,
+  "duration_us": 245310,
   "timestamp": "2025-01-15T10:30:00Z",
   "session_id": "mcp-session-abc123",
   "request_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
@@ -151,19 +152,73 @@ Each tool call record includes:
 }
 ```
 
+#### Duration: duration_ms and duration_us
+
+`duration_ms` is the run time in whole milliseconds; it is left out when it
+is 0. `duration_us` is the run time in microseconds, present only when the
+call was measured (it can be 0). A call that took under a millisecond has
+`duration_us` and no `duration_ms`; the Web UI and the CLI show it as `<1ms`.
+A row with neither field was not measured: the call was refused before it was
+sent (a blocking policy decision, an `invalid_params` refusal, a sandbox
+sub-call the policy gate blocked), it failed before any request reached the
+upstream (cancelled while queued, server disconnected), the row is not a
+call, or it is a fast call
+stored before `duration_us` existed (old rows are not rewritten). The Web UI
+shows nothing for such a row.
+
 #### Sub-calls made by code_execution
 
-Every upstream tool call a sandboxed `code_execution` script makes is recorded
-as a first-class `tool_call` record with its own `request_id` and a `parent_id`
-equal to the parent `code_execution` record's `request_id` (`source` is
-`internal`; a policy-refused sub-call is recorded with status `blocked`; when
+Every upstream tool call a sandboxed `code_execution` script makes that reaches
+authorization or dispatch is recorded (a `call_tool()` refused with
+`MAX_TOOL_CALLS_EXCEEDED` writes nothing; ordinary records travel through the
+event bus and can be lost when it is saturated, while admission sheds are written
+directly) as a first-class `tool_call` record with its own `request_id` and a `parent_id`
+equal to the parent `code_execution` record's `request_id` (a sub-call shed
+at admission, `queue_full` or `queue_timeout` on a queue or `rate_limited` by a
+per-token limit, is recorded without `parent_id`, while a queue that closed
+under a waiting sub-call gives a linked `error` row (`server_unavailable` is
+the limiter's internal reason there, not a stored `error_class`); `source` is
+`internal`; a sub-call the proxy refuses to send, or to retry after a first
+attempt reached the upstream, is recorded with status `blocked` when one of
+these checks refused it: an authorization, profile or policy denial before
+dispatch, a review that was not recorded (re-checked after the slot wait and
+again as the request goes out), a connection that changed under a call pinned
+to a connection generation (also while it waited for a slot), and a tool whose
+identity no longer matches the snapshot the call took after admission when the
+proxy verifies it just before the first send (pinned or not, whether a
+`tools/list` refresh or a restored upstream session changed it; a `tools/list` update on
+the same session published after that verification does not by itself trigger
+another identity comparison, though the review re-check as the request goes
+out still applies,
+while a session re-initialized in that gap makes the proxy verify again before
+anything is sent) or,
+after an expired session was restored, before a retry of a pinned call. Any refusal raised inside the send itself (the review-state re-check
+made as the request goes out, or the identity and pinned-generation checks) is
+an `error` row instead when the server's connection instance was retired (the
+server replaced, removed, quarantined or disabled) while that send was in flight; refusals from the
+checks made right after the slot wait stay `blocked`. A send given up
+because the upstream session was re-initialized repeatedly before it could go
+out, and a retry the proxy skips after restoring an expired upstream session
+because the tool is not read-only or because an unpinned call's tool identity
+changed, are `error` rows, and a call whose upstream response output
+sanitisation blocks is a linked `error` row next to a separate `blocked` policy
+decision; when
 the refusal comes from the caller's profile it also carries `block_reason`:
 `profile_tier`, `profile_rule` or `profile_unannotated`; a sub-call to a
 server outside the caller's profile carries `profile_server_scope`. The
 refusal text the script sees is unchanged, and a legacy token refused only by
 its own server list carries no `block_reason`).
 Filter with `parent_id=<parent request_id>` to list a script's sub-calls, or
-`request_id=<child's parent_id>` to find the parent — the Web UI drawer, the
+`request_id=<child's parent_id>` to find the parent if its row was stored
+(administrators only: the parent row has no server, so a scoped token's list
+never includes it; the parent row travels through the same event bus, so a
+child's `parent_id` still lists its stored siblings when the parent row was lost;
+`request_id=` also matches a REST row whose `X-Request-Id` reused that id, so
+the Web UI drawer and the macOS Activity window take only an `internal_tool_call`
+row with tool `code_execution` whose own `request_id` is that id, and page past
+other matches, up to 2,000 of them; past that, page through
+`mcpproxy activity list --request-id <id> --type internal_tool_call --tool code_execution --limit 100 --offset <n> -o json`
+and take the row whose own `request_id` is that id) — the Web UI drawer, the
 macOS Activity window, and `mcpproxy activity list --parent-id` all expose the
 same navigation (see the "Drill into a code_execution" workflow in the CLI
 activity commands reference).
@@ -208,6 +263,7 @@ Every tool call includes intent information for security auditing:
 | Field | Description |
 |-------|-------------|
 | `tool_variant` | Which tool was used: `call_tool_read`, `call_tool_write`, `call_tool_destructive` |
+| `variant_duration_ms`, `variant_duration_us` | On a `tool_call` row carried by a `call_tool_*` variant: how long that variant call took end to end (the time the agent waited), next to the row's own upstream `duration_ms`. The same duration the `call_tool_*` row records. Absent on rows written by v0.76.0 and earlier, and on calls no variant carried (REST, `code_execution` sub-calls). |
 | `intent.operation_type` | Agent's declared intent: `read`, `write`, `destructive` |
 | `intent.data_sensitivity` | Data classification: `public`, `internal`, `private`, `unknown` |
 | `intent.reason` | Agent's explanation for the operation |
@@ -283,7 +339,7 @@ See [Intent Declaration](/features/intent-declaration) for details on the intent
 
 ### Request ID Correlation
 
-Every activity record includes a `request_id` that links to the HTTP request that triggered it. This is useful for:
+Most activity records written for a request carry a `request_id`; system events such as `system_start` have none, and some request-caused rows store no id at all (a `tool_quarantine_change` written by a REST tool approval, for one), so no id lookup finds them. For a tool call dispatched through `call_tool_*` (MCP or REST) it is the id of that attempt, minted by MCPProxy: every row the attempt wrote (the `tool_call`, a blocking `policy_decision`, the `call_tool_*` row) carries it. Tool-call rows written for a REST request (from this release on; older rows are not backfilled) also carry that request's `X-Request-Id` as `transport_request_id`; a caller-sent `X-Request-Id` that contains a credential the same request presents (any non-empty `Authorization` token, `X-API-Key` or `?apikey=` value, whatever its length, or a cookie value of 16 bytes or more), contains the admin API key on a socket connection (TCP has no separate admin-key check: there the key counts only when the request presents it), or is credential-shaped (the shapes the audit log masks) is replaced by a fresh UUID when the request arrives, as is one sent with more than 32 such values or whose raw query string plus every `Authorization`, `X-API-Key` and `Cookie` header field (each field counted at its raw length plus 64 bytes, and every `;` in a `Cookie` field at another 62, so HTTP/2's `; `-joined `Cookie` field costs exactly what separate fields do) exceed 16 KiB (the [REST reference](/api/rest-api) has the full rule), so always look up the `X-Request-Id` the **response** returned; some other REST-written rows (a preflight, a configuration change) use the `X-Request-Id` as their `request_id` directly. The `request_id` filter matches either field, so the `X-Request-Id` of a REST response finds the rows that request wrote and the reader may see (a request refused before anything was recorded, such as a malformed body, wrote none; `call_tool_*` rows are listed only with `include_call_tool=true`). On `/mcp` an `X-Request-Id` the client sends is not recorded as `transport_request_id`, so it plays no part in activity lookups; use the row's `request_id` for MCP calls. A non-administrator caller sees and matches `transport_request_id` only on rows its own token wrote, and the filter never widens the rows it may see (a refused call on a server outside its reach can leave a row it cannot list). A caller that sends its own `X-Request-Id` and reuses a value can match rows from more than one request. This is useful for:
 
 - **Error debugging**: When an API error occurs, the error response includes the `request_id`. Use it to find related activity:
 
@@ -295,9 +351,9 @@ Every activity record includes a `request_id` that links to the HTTP request tha
 mcpproxy activity list --request-id abc123...
 ```
 
-- **Request tracing**: Track all tool calls made during a single API request.
+- **Request tracing**: Find the stored tool-call activity you may see for a request. The sub-calls of a `code_execution` run are found with `parent_id=<the run's request_id>`, which finds only the linked sub-calls: a sub-call shed at admission (`queue_full` or `queue_timeout` on a concurrency queue, per upstream or proxy-wide, or `rate_limited` by a per-token rate limit) is recorded without `parent_id`. For a run started over REST, `GET /api/v1/activity?request_id=<the X-Request-Id the response returned>` (or `activity list --request-id`) also finds the stored sub-calls it caused whose `transport_request_id` the reader may see (an administrator: all of them; a scoped token: only those its own token wrote, so it cannot find another token's run this way even where it lists that run's sub-calls): each stores that value as its `transport_request_id`, while its own `request_id` stays the sub-call's attempt id. A `call_tool()` the sandbox refuses before authorization or dispatch (`MAX_TOOL_CALLS_EXCEEDED`) writes no row at all, unlike an admission shed, which writes a `rejected` row. A run started over MCP, or written before this release, has no transport id: `parent_id` then finds its linked sub-calls, and a sub-call shed at admission carries neither link, so no activity-log id lookup ties it to the run (look for it by time and server instead, since the refusal row carries no MCP `session_id`; when the [audit log](/features/audit-log) is enabled, its `tool_call` line for that refusal keeps `parent_id`).
 
-- **Log correlation**: The same `request_id` appears in server logs, enabling end-to-end request tracing.
+- **Log correlation**: Server log lines written through a REST request's own logger carry its `X-Request-Id` as `request_id` (the `HTTP API Request` access line in `http.log` and some warnings, such as a rate-limit shed, do not), which is the row's `transport_request_id` when stored and visible to the reader (or its `request_id` for rows that use the `X-Request-Id` directly).
 
 Filter by request ID:
 
@@ -351,6 +407,10 @@ All commands support `--output json`, `--output yaml`, or `--json` for machine-r
 
 ## REST API
 
+### One row per call attempt
+
+A call MCPProxy refused before it ran (a profile, a token, a quarantined server) is stored as a `policy_decision` row with status `blocked`, not as a `tool_call` row. The `attempts=true` selection lists it beside the calls that ran, so a list of tool calls holds one row per attempt; the Web UI's Tool calls view and `mcpproxy activity list --view calls` use it. A call that was dispatched and then refused has its own `tool_call` row (status `error`) and a blocking decision next to it marked `companion: true`; that decision is not an attempt of its own, so `attempts=true` leaves it out, `GET /api/v1/activity/summary` counts it in `other_count` instead of `blocked_count`, and it is not counted in `call_count`. Decisions written before work sessions existed carry no `companion` mark; where the work-session index paired one with its call row, `attempts=true` follows that pairing.
+
 ### List Activity
 
 ```bash
@@ -365,12 +425,14 @@ GET /api/v1/activity
 | `server` | string | Filter by server name |
 | `tool` | string | Filter by tool name |
 | `session_id` | string | Filter by MCP session ID |
+| `request_id` | string | Filter by request ID: matches a row's `request_id` (for a `call_tool_*` dispatch, the attempt id) or its `transport_request_id` (the REST `X-Request-Id`). A non-administrator caller matches `transport_request_id` only on rows its own token wrote; the filter never widens the rows a caller may see |
 | `status` | string | Filter by status: `success`, `error`, `blocked` |
 | `start_time` | string | Filter after this time (RFC3339) |
 | `end_time` | string | Filter before this time (RFC3339) |
 | `limit` | integer | Max records (1-100, default: 50) |
 | `offset` | integer | Pagination offset (default: 0) |
 | `include_call_tool` | boolean | Include `call_tool_*` internal tool calls (default: false). Excluded by default because every dispatch has a paired `tool_call` (or rejection) record with the same `request_id`. |
+| `attempts` | boolean | One row per call attempt (default: false): `tool_call` and `internal_tool_call` rows, plus a blocking `policy_decision` only when it is the sole row of its attempt (a call a profile, token or policy refused before any `tool_call` row was written). Allow decisions and a blocking decision recorded next to the attempt's own `tool_call` row (`companion: true`) are left out, as is every other type. Combined with `type` by AND. The Web UI's Tool calls view and `mcpproxy activity list --view calls` send it; the export accepts it too. |
 | `parent_id` | string | Return only the sub-calls one `code_execution` issued (value = the parent record's `request_id`). Child→parent is the reverse lookup: `request_id=<child's parent_id>`. |
 | `error_class` | string | Return only failed calls of this class: `network`, `timeout`, `http`, `jsonrpc`, `tool_error`, `session_terminated`, `auth`, `proxy_policy`, `proxy_internal`, `cancelled`. See [Failure classification](#failure-classification-error_class-and-fault_domain). |
 | `fault_domain` | string | Return only failed calls with this fault domain: `upstream`, `proxy`, `client` |
@@ -512,7 +574,7 @@ curl -N "http://127.0.0.1:8080/events?apikey=$KEY"
 |-------|-------------|
 | `activity.tool_call.started` | Tool call initiated |
 | `activity.tool_call.completed` | Tool call finished (success or error) |
-| `activity.policy_decision` | Tool call blocked by policy |
+| `activity.policy_decision` | Tool call blocked by policy. A decision recorded next to the attempt's own `tool_call` row carries `"companion": true`; `mcpproxy activity watch --view calls` skips it, as the list skips it with `attempts=true` |
 
 **Example Event:**
 
@@ -579,7 +641,8 @@ A regenerated token, and a rotated client credential, start a new work session: 
 
 ```bash
 curl -X POST -H "X-API-Key: $TOKEN" -H "X-MCPProxy-Run: nightly-2026-11-15" \
-  http://127.0.0.1:8080/api/v1/tools/call -d '{"tool_name":"github:list_issues","arguments":{}}'
+  http://127.0.0.1:8080/api/v1/tools/call \
+  -d '{"tool_name":"call_tool_read","arguments":{"name":"github:list_issues","args_json":"{\"owner\":\"acme\",\"repo\":\"api\"}"}}'
 ```
 
 `X-MCPProxy-Run` is accepted on REST tool calls and on MCP over HTTP. It is a label of 1 to 128 printable characters, combined with the credential, so it can never join two tokens' work. An invalid value is ignored and never fails the call. It is not forwarded to upstream servers. One credential can open at most 1,000 named sessions a day; past that the name is ignored.
@@ -605,6 +668,8 @@ A row carries the server, the kind, the diagnostic code (`MCPX_*`) and its fixed
 **Why a call to a server that is not connected failed.** Such a call is never sent. When the server waits for a login (logged out, parked for sign-in, or its last connect failed on OAuth) the call is recorded with error class `auth` and the reason "The upstream server needs a login."; otherwise it is `network`, "The upstream server could not be reached." A network failure, and an HTTP answer that says nothing about credentials (5xx, 429, 404), is never read as a login requirement.
 
 **Reading a session.** `GET /api/v1/work-sessions` lists sessions (`?failed=true` for the ones that failed), and `GET /api/v1/work-sessions/{id}/timeline` returns one session's rows and upstream events in time order, positioned at its first failure with the 20 rows before it. See the [REST API reference](../api/rest-api.md#work-sessions).
+
+**One row per call.** A call made through `call_tool_read`, `call_tool_write` or `call_tool_destructive` is stored as two rows that share a `request_id`: the upstream `tool_call` row and an `internal_tool_call` row for the variant. The timeline shows the call once, as its `tool_call` row named `server:tool`; the `call_tool_*` row is not a row of the timeline (it is not shown or counted, and `at=row:<id>` of it opens at the call's row). The two rows are paired by `request_id` and server when the `call_tool_*` row is stored, so concurrent calls on one server are told apart. A `call_tool_*` row whose `tool_call` row was never stored, or was removed by retention (which removes a session's rows oldest first), is the only record of its call: it stays on the timeline, named by the tool it called (`server:tool`). Its facts are not lost: the door folds it into the call's row as `call_tool` (the variant, the time the whole call took, and with `include_bodies` its arguments and response, which can be the fuller upstream result; its arguments are masked like the call's; the `call_tool_*` row is not scanned for sensitive data itself, so its response is served only when the masker finds nothing in it, and is otherwise replaced by a `[withheld: …]` note while the call's own response is served masked), and new `tool_call` rows also carry `metadata.tool_variant` and `metadata.variant_duration_ms` / `_us`. The Web UI shows them as "Called through", "End to end" and "Response recorded by call_tool_…"; the CLI starts the row's detail with `via call_tool_write 385ms`. A call refused before dispatch (invalid arguments, a quarantined or disconnected server, a profile) never had a `call_tool_*` row: it is its own `tool_call` or `policy_decision` row, already named `server:tool`. Other built-ins (`retrieve_tools`, `describe_tool`, `code_execution`, `upstream_servers`, skills tools, `profiles`) stay rows of their own; a `code_execution` script's upstream calls are `tool_call` rows with `parent_id` and have no `call_tool_*` row. The counts never counted the `call_tool_*` row, so they do not change. Sessions recorded by v0.76.0 and earlier (also by an older version run again later) are paired the same way at the next start.
 
 **From the terminal.** `mcpproxy activity sessions --failed` lists the sessions that failed, and `mcpproxy activity session <id>` prints one session's timeline at its first failure that is still stored (at its first row when none is); `--failures` prints every stored failure with the rows before it. See [Activity commands](../cli/activity-commands.md#activity-sessions).
 

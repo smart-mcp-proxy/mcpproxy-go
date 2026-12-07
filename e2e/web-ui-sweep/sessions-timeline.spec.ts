@@ -74,13 +74,14 @@ async function restCall(tool: string, args: unknown, run = RUN) {
 
 const FIRST_FAILURE = 'no_such_tool_spec_124_first'
 const SECOND_FAILURE = 'no_such_tool_spec_124_second'
-const GOOD_BEFORE = 12
+const GOOD_BEFORE = 24
 const ATTEMPTS = GOOD_BEFORE + 4
 
 const getJSON = async (route: string): Promise<any> => (await fetch(`${BASE}/api/v1${route}`, { headers: headers() })).json()
 
 /**
- * Twelve good calls (two rows each: more than the 20 rows of context), a call
+ * Twenty-four good calls (one row each: a call_tool_read call is shown once,
+ * as its server:tool row; more than the 20 rows of context), a call
  * MCPProxy refuses (a tool the server does not have), a good call, a second
  * refused call and a last good one. Two failures tell "first" from "last".
  * Around it, the second run: one refused call before, one good call after.
@@ -334,11 +335,15 @@ test('two actions from the list to the first failure: "Failed only", then the ro
   expect(shownIndices).toEqual(door.rows.map((r: any) => r.index))
   expect(Number(await positioned.getAttribute('data-index'))).toBe(door.position)
   expect(shownIndices.filter((index) => index < door.position).length, 'rows before the first failure').toBe(20)
-  // And the rows after it: the page asked for 20 on each side, and the call
-  // made between the two failures is on it.
+  // One row per call: the call_tool_read row of each call is not a row of the timeline.
+  await expect(page.locator('[data-test="timeline-tool"]').filter({ hasText: /^call_tool_/ })).toHaveCount(0)
+  expect(door.rows.some((r: any) => r.activity?.type === 'internal_tool_call' && String(r.activity?.tool_name).startsWith('call_tool_'))).toBe(false)
+  // And the rows after it: the page asked for 20 on each side, and the three
+  // calls after it (the good call between the failures, the second failure
+  // and the last good call, one row each) are on it.
   const firstAsked = new URL(firstResponse.url()).searchParams
   expect([firstAsked.get('before'), firstAsked.get('after')]).toEqual(['20', '20'])
-  expect(shownIndices.filter((index) => index > door.position).length, 'rows after the first failure').toBeGreaterThanOrEqual(4)
+  expect(shownIndices.filter((index) => index > door.position).length, 'rows after the first failure').toBeGreaterThanOrEqual(3)
   await expect(page.locator('[data-test="timeline-row"]').filter({ hasText: `${SERVER}:${SECOND_FAILURE}` })).toHaveCount(1)
   expect(door.rows.find((r: any) => r.index === door.position).activity.tool_name).toBe(FIRST_FAILURE)
   // The calls before the failure are on the page, and the start of the session.

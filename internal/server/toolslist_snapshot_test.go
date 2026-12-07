@@ -190,7 +190,8 @@ func TestToolsListSnapshot_MatchesMergeBaseGoldens(t *testing.T) {
 //   - upstream_servers     — issue #1146: update/patch now mask secret-bearing
 //     values in the `changes` diff they return, which an agent reading the diff
 //     back can observe, so the description says so. Spec 112 additionally adds
-//     forward_headers_json; argument privacy adds tool_argument_error_mode.
+//     forward_headers_json; argument privacy adds tool_argument_error_mode;
+//     oauth_json's description says update/patch replace the OAuth block.
 //     assertUpstreamServersDelta in mcp_menu_surface_test.go pins these two
 //     optional inputs and every remaining schema field.
 //   - code_execution       — v0.66.0 ships enable_code_execution=true. The frozen
@@ -464,6 +465,20 @@ func TestCodeExecutionDescriptions_EnumerationIsAdminOnly(t *testing.T) {
 					var postM map[string]interface{}
 					require.NoError(t, json.Unmarshal(after[name], &postM))
 					props := schemaProps(postM)
+					// oauth_json's description and the appended OAUTH note
+					// moved when update/patch began replacing the OAuth block.
+					var preOAuth map[string]interface{}
+					require.NoError(t, json.Unmarshal(pre, &preOAuth))
+					if prop, ok := props["oauth_json"].(map[string]interface{}); ok {
+						preProp, _ := schemaProps(preOAuth)["oauth_json"].(map[string]interface{})
+						prop["description"] = preProp["description"]
+					}
+					preDesc, _ := preOAuth["description"].(string)
+					curDesc, _ := postM["description"].(string)
+					const oauthNote = "\n\nOAUTH (update/patch): "
+					require.True(t, strings.HasPrefix(curDesc, preDesc+oauthNote),
+						"surface %s: the OAUTH note is appended to the frozen description", surface)
+					postM["description"] = preDesc
 					assert.Contains(t, props, "forward_headers_json",
 						"surface %s: upstream_servers carries the Spec 112 parameter", surface)
 					assertArgumentErrorModeSchema(t, surface, postM)
@@ -475,6 +490,9 @@ func TestCodeExecutionDescriptions_EnumerationIsAdminOnly(t *testing.T) {
 					assert.Contains(t, props, "expose_resources",
 						"surface %s: upstream_servers carries the spec 139 parameter", surface)
 					delete(props, "expose_resources")
+					var preM map[string]interface{}
+					require.NoError(t, json.Unmarshal(pre, &preM))
+					stripServerRenameDelta(t, surface, preM, postM)
 					trimmed, err := json.Marshal(postM)
 					require.NoError(t, err)
 					assert.JSONEq(t, string(pre), string(trimmed),

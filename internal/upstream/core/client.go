@@ -219,6 +219,9 @@ type Client struct {
 
 	// Notification callback for prompts/list_changed (F13)
 	onPromptsChanged func(serverName string)
+	// onResourcesChanged runs for an admitted (current-session)
+	// notifications/resources/list_changed (Spec 139 FR-025).
+	onResourcesChanged func(serverName string)
 	// onSessionReinitialized runs after a session re-initialize succeeded on
 	// the current connection (Spec 139: the resource inventory is rebuilt for
 	// the new session).
@@ -228,6 +231,10 @@ type Client struct {
 	// skills (Spec 139 FR-017). It must not call back into this client: on
 	// connect it runs with c.mu held.
 	onSkillsAnnounced func(serverName string) error
+	// onInitialized receives the instructions of every successful initialize
+	// on the current connection (Spec 146 FR-001). It may run with c.mu
+	// held, so it must not block or call back into this client.
+	onInitialized func(serverName, instructions string)
 	// skillsSeen latches, for this client's lifetime, that some handshake
 	// announced the skills extension: the server's plain resources stay out
 	// even if a later session drops the extension, whatever the persisted
@@ -1298,12 +1305,28 @@ func (c *Client) SetOnPromptsChangedCallback(callback func(serverName string)) {
 	c.onPromptsChanged = callback
 }
 
+// SetOnResourcesChangedCallback sets the callback invoked when the upstream
+// sends notifications/resources/list_changed on its current session.
+func (c *Client) SetOnResourcesChangedCallback(callback func(serverName string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onResourcesChanged = callback
+}
+
 // SetOnSessionReinitializedCallback sets the callback invoked after a session
 // re-initialize succeeded on the current connection.
 func (c *Client) SetOnSessionReinitializedCallback(callback func(serverName string)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onSessionReinitialized = callback
+}
+
+// SetOnInitializedHook sets the hook that receives the instructions of every
+// successful initialize (Spec 146 FR-001). It must not block.
+func (c *Client) SetOnInitializedHook(hook func(serverName, instructions string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onInitialized = hook
 }
 
 // SetOnSkillsAnnouncedHook sets the hook run synchronously on every

@@ -91,7 +91,11 @@ var (
 
 // ActivityFilter contains options for filtering activity records
 type ActivityFilter struct {
-	Type          string
+	Type string
+	// Attempts asks for one row per call attempt (REST attempts=true): set by
+	// --view calls without --type, so refused attempts (blocking
+	// policy_decision rows) are listed beside the calls that ran.
+	Attempts      bool
 	Server        string
 	Tool          string
 	Status        string
@@ -328,6 +332,9 @@ func (f *ActivityFilter) ToQueryParams() url.Values {
 	if f.ClientName != "" {
 		q.Set("client_name", f.ClientName)
 	}
+	if f.Attempts {
+		q.Set("attempts", "true")
+	}
 	return q
 }
 
@@ -388,8 +395,22 @@ const (
 	activityViewAll    = "all"
 )
 
-// activityCallTypes are the activity types the "calls" view selects.
+// activityCallTypes are the call activity types; every other known type is
+// the "system" view.
 var activityCallTypes = []string{"tool_call", "internal_tool_call"}
+
+// activityAttemptTypes are the types the "calls" view requests: the call types
+// plus policy_decision, narrowed by the server's attempts selection
+// (attempts=true) to the blocking decisions that are the only row of their
+// attempt — a call a profile, token or policy refused. Allow verdicts and
+// companion decisions stay out, so each attempt is one row.
+var activityAttemptTypes = append(append([]string{}, activityCallTypes...), "policy_decision")
+
+// activityViewAttempts reports whether a list/export request asks the server
+// for one row per call attempt: --view calls, not overridden by --type.
+func activityViewAttempts(typeFlag, view string) bool {
+	return typeFlag == "" && view == activityViewCalls
+}
 
 // activitySystemTypes are every other known activity type — the "system"
 // view. Derived from storage.ValidActivityTypes (minus activityCallTypes) at
@@ -420,7 +441,7 @@ func activityViewTypeFilter(view string) (string, error) {
 	case "", activityViewAll:
 		return "", nil
 	case activityViewCalls:
-		return strings.Join(activityCallTypes, ","), nil
+		return strings.Join(activityAttemptTypes, ","), nil
 	case activityViewSystem:
 		return strings.Join(activitySystemTypes, ","), nil
 	default:
@@ -597,6 +618,34 @@ func formatActivityDuration(ms int64) string {
 		return fmt.Sprintf("%dms", ms)
 	}
 	return fmt.Sprintf("%.1fs", float64(ms)/1000)
+}
+
+// formatMeasuredDuration renders a row's run time. A measured call that took
+// under a millisecond (durationUs set, durationMs 0) is "<1ms"; everything
+// else is formatActivityDuration(durationMs) as before.
+func formatMeasuredDuration(durationMs int64, durationUs *int64) string {
+	if durationUs != nil && durationMs == 0 && *durationUs < 1000 {
+		return "<1ms"
+	}
+	return formatActivityDuration(durationMs)
+}
+
+// activityDurationCell is formatMeasuredDuration for an activity decoded as a
+// map (activity list/show, and activity watch events, which carry the same
+// duration_ms and duration_us keys). A row with no measurement (neither key,
+// or a 0 duration_ms without duration_us) is "-", as in `activity session`:
+// "0ms" would read as a measured call.
+func activityDurationCell(act map[string]interface{}) string {
+	ms := int64(getIntField(act, "duration_ms"))
+	var us *int64
+	if v, ok := act["duration_us"].(float64); ok {
+		n := int64(v)
+		us = &n
+	}
+	if us == nil && ms <= 0 {
+		return "-"
+	}
+	return formatMeasuredDuration(ms, us)
 }
 
 // formatSourceIndicator returns an icon/abbreviation for the activity source
@@ -1422,6 +1471,7 @@ func runActivityList(cmd *cobra.Command, _ []string) error {
 	// Build filter
 	filter := &ActivityFilter{
 		Type:          typeFilter,
+		Attempts:      activityViewAttempts(activityType, activityView),
 		Server:        server,
 		Tool:          tool,
 		Status:        activityStatus,
@@ -1552,7 +1602,6 @@ func activityListRows(activities []map[string]interface{}) (headers []string, ro
 		server := getStringField(act, "server_name")
 		tool := getStringField(act, "tool_name")
 		status := getStringField(act, "status")
-		durationMs := getIntField(act, "duration_ms")
 		timestamp := getStringField(act, "timestamp")
 
 		// Spec 098: a preflight is set-scoped — server_name/tool_name are empty
@@ -1597,7 +1646,7 @@ func activityListRows(activities []map[string]interface{}) (headers []string, ro
 			intentStr,
 			sensitiveStr, // Spec 026: Show sensitive data indicator
 			status,
-			formatActivityDuration(int64(durationMs)),
+			activityDurationCell(act),
 			timeStr,
 		})
 	}
@@ -1857,6 +1906,18 @@ func watchActivityStream(ctx context.Context, sseURL, apiKey string, outputForma
 	return scanner.Err()
 }
 
+// watchEventIsRefusedAttempt reports whether a policy_decision stream event is
+// an attempt of its own: a blocking decision that is not the companion of a
+// tool_call event (storage.AttemptRoleOf).
+func watchEventIsRefusedAttempt(event map[string]interface{}) bool {
+	decision := getStringField(event, "decision")
+	if decision != "blocked" && decision != "block" {
+		return false
+	}
+	companion, _ := event["companion"].(bool)
+	return !companion
+}
+
 // errWatchToPastCutoff signals that 'activity watch' stopped because --to has
 // passed (Spec 109-k FR-075) — a clean exit, not a connection failure, so
 // watchWithReconnect must not retry it.
@@ -1882,6 +1943,11 @@ func displayActivityEvent(eventType, eventData, outputFormat string) {
 	eventCategory := ""
 	if len(parts) >= 2 {
 		eventCategory = parts[1]
+	}
+	// Spec 137: title decisions share one stream event; the recorded type
+	// (tool_title_approved / tool_title_withheld) is in the payload.
+	if eventCategory == "tool_title_change" {
+		eventCategory = getStringField(event, "activity_type")
 	}
 
 	// Apply client-side filters
@@ -1915,6 +1981,19 @@ func displayActivityEvent(eventType, eventData, outputFormat string) {
 				}
 			}
 			if !matched {
+				return
+			}
+			// The calls view lists one row per attempt: a policy decision
+			// is shown only when it refused an attempt that has no
+			// tool_call event of its own (the server's attempts=true rule).
+			if activityView == activityViewCalls && eventCategory == "policy_decision" && !watchEventIsRefusedAttempt(event) {
+				return
+			}
+			// A call_tool_* event mirrors the tool_call event of the same
+			// dispatch, which is the attempt (the list hides it too unless
+			// include_call_tool=true).
+			if activityView == activityViewCalls && eventCategory == "internal_tool_call" &&
+				strings.HasPrefix(getStringField(event, "internal_tool_name"), "call_tool_") {
 				return
 			}
 		}
@@ -2017,13 +2096,12 @@ func formatToolCallEvent(event map[string]interface{}, timestamp string) string 
 	server := getStringField(event, "server_name")
 	tool := getStringField(event, "tool_name")
 	status := getStringField(event, "status")
-	durationMs := getIntField(event, "duration_ms")
 	errMsg := getStringField(event, "error_message")
 
 	sourceIcon := formatSourceIndicator(source)
 	statusIcon := formatStatusIcon(status)
 
-	line := fmt.Sprintf("[%s] [%s] %s:%s %s %s", timestamp, sourceIcon, server, tool, statusIcon, formatActivityDuration(int64(durationMs)))
+	line := fmt.Sprintf("[%s] [%s] %s:%s %s %s", timestamp, sourceIcon, server, tool, statusIcon, activityDurationCell(event))
 	// Activity transparency: mark sub-calls made from inside a code_execution.
 	line += formatParentMarker(event)
 	if errMsg != "" {
@@ -2044,7 +2122,6 @@ func formatInternalToolCallEvent(event map[string]interface{}, timestamp string)
 	targetServer := getStringField(event, "target_server")
 	targetTool := getStringField(event, "target_tool")
 	status := getStringField(event, "status")
-	durationMs := getIntField(event, "duration_ms")
 	errMsg := getStringField(event, "error_message")
 
 	statusIcon := formatStatusIcon(status)
@@ -2057,7 +2134,7 @@ func formatInternalToolCallEvent(event map[string]interface{}, timestamp string)
 		target = fmt.Sprintf(" -> %s", targetServer)
 	}
 
-	line := fmt.Sprintf("[%s] [INT] %s%s %s %s", timestamp, internalTool, target, statusIcon, formatActivityDuration(int64(durationMs)))
+	line := fmt.Sprintf("[%s] [INT] %s%s %s %s", timestamp, internalTool, target, statusIcon, activityDurationCell(event))
 	line += formatParentMarker(event)
 	if errMsg != "" {
 		line += " " + errMsg
@@ -2240,7 +2317,7 @@ func runActivityShow(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Server:       %s\n", getStringField(activity, "server_name"))
 	fmt.Printf("Tool:         %s\n", getStringField(activity, "tool_name"))
 	fmt.Printf("Status:       %s\n", getStringField(activity, "status"))
-	fmt.Printf("Duration:     %s\n", formatActivityDuration(int64(getIntField(activity, "duration_ms"))))
+	fmt.Printf("Duration:     %s\n", activityDurationCell(activity))
 	fmt.Printf("Timestamp:    %s\n", getStringField(activity, "timestamp"))
 
 	if sessionID := getStringField(activity, "session_id"); sessionID != "" {
@@ -2253,6 +2330,11 @@ func runActivityShow(cmd *cobra.Command, args []string) error {
 	requestID := getStringField(activity, "request_id")
 	if requestID != "" {
 		fmt.Printf("Request ID:   %s\n", requestID)
+	}
+	// The X-Request-Id of the REST call that wrote the row, when it differs
+	// from the attempt id above; `--request-id` accepts either.
+	if xrid := getStringField(activity, "transport_request_id"); xrid != "" && xrid != requestID {
+		fmt.Printf("HTTP request: %s\n", xrid)
 	}
 
 	// Activity transparency: both directions of the code_execution ↔ sub-call
@@ -2524,6 +2606,9 @@ func activityExportQueryParams() (url.Values, error) {
 	}
 	if typeFilter != "" {
 		q.Set("type", typeFilter)
+	}
+	if activityViewAttempts(activityType, activityView) {
+		q.Set("attempts", "true")
 	}
 
 	server, tool, err := splitActivityTool(activityServer, activityTool)
