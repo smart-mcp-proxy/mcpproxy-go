@@ -75,6 +75,8 @@ var profileConfigDescriptions = map[string]string{
 	"management_tools":    "create, update: true makes the management tools (upstream_servers, quarantine_security, profiles) visible under it; omitted inherits.",
 	"switchable_to":       "create, update: profile names a session may set_profile into; [] = none, omitted = unset.",
 	"tool_response_limit": "create, update: response limit in characters for calls under the profile, replacing the global tool_response_limit; 0 = no limit, omitted inherits.",
+	"allow_remote":        "create, update: true lets remote clients signed in through the tunnel be bound to the profile (off by default); omitted on update keeps the stored value.",
+	"allow_remote_base":   "update: the allow_remote value this update expects to replace; required when allow_remote changes, a mismatch refuses the update (409 allow_remote_conflict).",
 }
 
 // profileConfigSchemaOverrides pin the enumerations the Go types cannot carry.

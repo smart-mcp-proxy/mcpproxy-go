@@ -164,6 +164,9 @@ type Client struct {
 	// inside Connect with its own mutex held, and Disconnect takes mc.mu
 	// before the core mutex, so taking mc.mu there would invert the order.
 	skillsAnnouncedHook atomic.Pointer[func(serverName string) error]
+	// instructionsHook receives every handshake's instructions with this
+	// client as their source (Spec 146 FR-001). Read without mc.mu.
+	instructionsHook atomic.Pointer[func(serverName, instructions string, source *Client)]
 
 	// consecutiveHealthFailures counts back-to-back transient health-check
 	// failures. The state-machine only flips to Error once it reaches
@@ -226,6 +229,10 @@ type Client struct {
 	// match the new instance's first connection and send a stale name to it
 	// (Spec 105 FR-009, codex review round 8).
 	connectionEpoch atomic.Int64
+	// connectsInFlight counts core Connect calls that have not yet opened
+	// their connection epoch (Spec 146: a handshake reported during one
+	// belongs to the epoch about to be opened, not the current one).
+	connectsInFlight atomic.Int32
 
 	// connectSuccesses counts connects that reached Ready. The connectivity
 	// watcher compares it across ticks, so a reconnect that succeeded and
@@ -528,6 +535,7 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 	})
 
 	coreClient.SetOnSkillsAnnouncedHook(mc.runSkillsAnnouncedHook)
+	coreClient.SetOnInitializedHook(mc.runInstructionsHook)
 
 	coreClient.SetOnSessionReinitializedCallback(func(serverName string) {
 		mc.mu.RLock()
@@ -693,6 +701,13 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	// mc.mu is NOT held here, so Disconnect/SetConfig/GetConfig won't block
 	mc.logger.Debug("Invoking core client Connect for managed client",
 		zap.String("server", serverName))
+	mc.connectsInFlight.Add(1)
+	connectInFlight := true
+	defer func() {
+		if connectInFlight {
+			mc.connectsInFlight.Add(-1)
+		}
+	}()
 	connectErr := mc.coreClient.Connect(connectCtx)
 	if hook := mc.connectAfterDial.Load(); hook != nil {
 		(*hook)()
@@ -827,6 +842,8 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	mc.epochMu.Lock()
 	mc.connectionEpoch.Store(nextConnectionEpoch())
 	mc.resetHealthCheckFailures()
+	mc.connectsInFlight.Add(-1)
+	connectInFlight = false
 	mc.epochMu.Unlock()
 	mc.connectSuccesses.Add(1)
 
@@ -971,6 +988,12 @@ func (mc *Client) IsConnected() bool {
 // value, so a discovery result that belongs to a previous connection can
 // never certify a name on the current one when the connection events were
 // dropped or lag (Spec 105 FR-009 "stale generation"; astra r2 C3).
+// ConnectInProgress reports that a Connect has completed (or is completing)
+// its handshake but has not yet opened its connection epoch.
+func (mc *Client) ConnectInProgress() bool {
+	return mc.connectsInFlight.Load() > 0
+}
+
 func (mc *Client) ConnectionEpoch() int64 {
 	return mc.connectionEpoch.Load()
 }
@@ -1304,6 +1327,22 @@ func (mc *Client) runSkillsAnnouncedHook(serverName string) error {
 		return nil
 	}
 	return (*hook)(serverName)
+}
+
+// runInstructionsHook forwards a handshake's instructions with this client as
+// the source. It must never take mc.mu (the core client may hold its own).
+func (mc *Client) runInstructionsHook(serverName, instructions string) {
+	hook := mc.instructionsHook.Load()
+	if hook == nil || *hook == nil {
+		return
+	}
+	(*hook)(serverName, instructions, mc)
+}
+
+// SetInstructionsHook sets the hook that receives every successful
+// handshake's instructions (Spec 146). It must not block.
+func (mc *Client) SetInstructionsHook(hook func(serverName, instructions string, source *Client)) {
+	mc.instructionsHook.Store(&hook)
 }
 
 // SetSkillsAnnouncedHook sets the hook run synchronously on every handshake

@@ -346,6 +346,10 @@ type Server struct {
 	clientsService    *internalRuntime.ClientsService // Client credentials and bindings (Spec 108 FR-026)
 	// oauthLoginService is the Spec 132 browser-login service (admin REST).
 	oauthLoginService *internalRuntime.OAuthLoginService
+	// remoteOAuthReset is Spec 145 `mcpproxy oauth remote reset` (FR-025a).
+	remoteOAuthReset func() (int, error)
+	// remoteOAuthService is the Spec 145 remote browser-login service.
+	remoteOAuthService *internalRuntime.RemoteOAuthService
 	// credentialsService is the Spec 115 issue/revoke path shared with the
 	// MCP `credentials` tool (tokens and custom clients).
 	credentialsService *internalRuntime.CredentialsService
@@ -531,6 +535,17 @@ func (s *Server) SetCredentialsService(svc *internalRuntime.CredentialsService) 
 func (s *Server) SetClientsService(svc *internalRuntime.ClientsService) {
 	s.clientsService = svc
 	s.wireClientsService()
+}
+
+// SetRemoteOAuthReset configures the Spec 145 remote-mode reset (FR-025a).
+func (s *Server) SetRemoteOAuthReset(reset func() (int, error)) {
+	s.remoteOAuthReset = reset
+}
+
+// SetRemoteOAuthService configures the Spec 145 remote browser-login service
+// behind the /oauth/remote/clients and /oauth/remote/requests routes.
+func (s *Server) SetRemoteOAuthService(svc *internalRuntime.RemoteOAuthService) {
+	s.remoteOAuthService = svc
 }
 
 // SetOAuthLoginService configures the Spec 132 browser-login service behind the
@@ -1216,6 +1231,11 @@ func (s *Server) setupRoutes() {
 			r.Post("/skills/approve", s.handleApproveServerSkills)
 			r.Post("/skills/block", s.handleBlockServerSkills)
 			r.Post("/skills/unblock", s.handleUnblockServerSkills)
+			// Spec 146: reviewed upstream instructions, administrator-only.
+			r.Get("/instructions", s.handleGetServerInstructions)
+			r.Post("/instructions/approve", s.handleApproveServerInstructions)
+			r.Post("/instructions/block", s.handleBlockServerInstructions)
+			r.Post("/instructions/unblock", s.handleUnblockServerInstructions)
 			r.Get("/review", s.handleGetServerReview)
 			r.Get("/logs", s.handleGetServerLogs)
 			// Spec 044: per-server diagnostics with stable error_code.
@@ -2079,6 +2099,7 @@ func (s *Server) handleGetServers(w http.ResponseWriter, r *http.Request) {
 
 		// Enrich with quarantine stats
 		s.enrichServersWithQuarantineStats(serverValues)
+		s.enrichServersWithInstructionsStatus(r.Context(), serverValues)
 
 		// SecurityScan is now populated by management.ListServers via the
 		// SecurityScanEnricher wired in internal/server.NewServerWithConfigPath.
@@ -2135,6 +2156,7 @@ func (s *Server) handleGetServers(w http.ResponseWriter, r *http.Request) {
 
 	// Enrich with quarantine stats
 	s.enrichServersWithQuarantineStats(servers)
+	s.enrichServersWithInstructionsStatus(r.Context(), servers)
 
 	// See note above the management-service path for redaction rationale.
 	s.redactServerSecrets(r.Context(), servers)

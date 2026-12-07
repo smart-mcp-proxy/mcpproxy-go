@@ -186,7 +186,23 @@ func newNativeSkills(t *testing.T) *realSkills {
 		}})
 	}, nil)
 	g.approve(t, "pdf")
+	approveFixtureInstructions(t, g.rt, realSkillsSrv, nativeUpstreamInstructions)
 	return g
+}
+
+// approveFixtureInstructions approves an upstream's captured instructions
+// (Spec 146): a server added quarantined and released without
+// expected_instructions_hash keeps them pending, so a test that expects them
+// on /mcp/s/<server> approves the reviewed text as an operator would.
+func approveFixtureInstructions(t *testing.T, rt *runtime.Runtime, server, text string) {
+	t.Helper()
+	hash := storage.InstructionsHash(text)
+	require.Eventually(t, func() bool {
+		v, err := rt.InstructionsView(server)
+		return err == nil && v.Record != nil && v.Record.CurrentHash == hash
+	}, 10*time.Second, 20*time.Millisecond, "instructions of %s captured", server)
+	_, err := rt.ApproveInstructionsReviewedAt(context.Background(), server, hash, "test", 0)
+	require.NoError(t, err)
 }
 
 // T047: announced, exact listing with upstream addresses, byte-exact reads,

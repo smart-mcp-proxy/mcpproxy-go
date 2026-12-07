@@ -297,6 +297,22 @@ actor NotificationService {
         markDelivered(key: key)
     }
 
+    /// Spec 145 FR-019: a remote sign-in request. `text` is the finished body
+    /// (`SignInPresentation.remoteNotificationText`).
+    func sendRemoteSignInRequest(requestId: String, text: String) async {
+        let key = "signin:\(requestId)"
+        guard shouldDeliver(key: key) else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = "Sign-in request"
+        content.body = text
+        content.sound = .default
+        content.userInfo = ["requestId": requestId, "remote": true]
+
+        await deliver(content: content, identifier: "signin-\(requestId)")
+        markDelivered(key: key)
+    }
+
     // MARK: - Rate Limiting
 
     /// Check whether a notification with the given key should be delivered,

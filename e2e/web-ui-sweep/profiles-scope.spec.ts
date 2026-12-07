@@ -12,6 +12,8 @@
 //   4. The chip survives a link and Back; removing it refetches unscoped.
 //   5. /activity?client=&status=blocked -> exactly the refused call, attribution
 //      chips, "Allow in profile…" and "Why?".
+//   5b. /activity with no filter -> the refused call is a row of the default
+//      Tool calls view (attempts=true), next to the allowed one, with its Why?.
 //   6. Layout at 1440 / 1100 / 900 / 390.
 //   7. Keyboard.
 //   0. The seed closes its MCP session.
@@ -261,6 +263,32 @@ test('5. A blocked call: attribution chips, Allow in profile… and Why?', async
   await page.keyboard.press('Escape')
   await expect(dialog.locator('[data-test="explain-verdict"]')).toHaveCount(0)
   await expect(page.locator('[data-test^="activity-why-"]')).toBeFocused()
+})
+
+test('5b. With no filter the Tool calls view lists the refused attempt beside the allowed call', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const firstActivity = page.waitForRequest(request => /\/api\/v1\/activity\?/.test(request.url()))
+  await open(page, '/activity')
+  const listed = new URL((await firstActivity).url())
+  expect(listed.searchParams.get('attempts')).toBe('true')
+  expect(listed.searchParams.get('type')).toBe('tool_call,internal_tool_call,policy_decision')
+  expect(listed.searchParams.get('status')).toBeNull()
+  await expect(page.locator('[data-test="activity-active-filters-empty"]')).toHaveText('No filters applied')
+
+  // The seed's two calls are the newest of this client: ping ran, echo was refused.
+  const refused = page.locator('[data-test="activity-row"]', { hasText: 'echo' }).first()
+  await expect(refused).toBeVisible()
+  await expect(refused.locator('[data-test="attribution-client"]')).toContainText('E2E Scope')
+  await expect(page.locator('[data-test="activity-row"]', { hasText: 'ping' }).first()).toBeVisible()
+  // The header's blocked count is non-zero and the refused row is already on screen.
+  await expect(page.locator('[data-test="activity-compact-blocked"]')).toBeVisible()
+  await expect(page.locator('[data-test="activity-empty-show-blocked"]')).toHaveCount(0)
+  await shot(page, 'activity-calls-default-1440')
+
+  await refused.locator('[data-test^="activity-open-"]').click()
+  await expect(page.locator('[data-test^="activity-why-"]')).toBeVisible()
+  await expect(page.locator('[data-test^="activity-allow-in-profile-"]')).toContainText('Allow in profile…')
+  await shot(page, 'activity-calls-default-detail-1440')
 })
 
 // 1024 (lg) is the first width that shows the Scope column; the inline Why? needs 1280 (xl); 768-1100 is where it used to clip Status and Duration.

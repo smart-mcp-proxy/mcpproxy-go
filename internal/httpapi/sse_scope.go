@@ -188,11 +188,13 @@ var adminConfigEventTypes = map[internalRuntime.EventType]struct{}{
 	// A skills catalog change carries per-state counts of every skill of a
 	// server, available or not (Spec 125 FR-019a): until agents are offered
 	// skills it is an administrator-only invalidation.
-	internalRuntime.EventTypeSkillsChanged: {},
+	internalRuntime.EventTypeSkillsChanged:       {},
+	internalRuntime.EventTypeInstructionsChanged: {},
 	// A skill's approval change names a skill that may be unapproved (Spec 125
 	// FR-019a); it also carries a server name, but a scoped caller must not
 	// learn of an unapproved skill even on a server it can see.
 	internalRuntime.EventTypeActivitySkillQuarantineChange: {},
+	internalRuntime.EventTypeActivityInstructionsChange:    {},
 	// A skill access names the id its caller asked for, which may be a held
 	// skill: administrator-only for the same reason.
 	internalRuntime.EventTypeActivitySkillAccess: {},

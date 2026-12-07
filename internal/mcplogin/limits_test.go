@@ -63,6 +63,15 @@ func TestLimiterDefaults(t *testing.T) {
 	if got := count(EndpointToken); got != 20 {
 		t.Errorf("token burst %d", got)
 	}
+	// Spec 145: a remote MCP client such as ChatGPT opens a full session
+	// (about 6 requests) per tool call and runs 10 at once, so the MCP budget
+	// takes two such waves at once; refreshes keep their own, smaller budget.
+	if got := count(EndpointRemoteMCP); got != 150 {
+		t.Errorf("remote MCP burst %d", got)
+	}
+	if got := count(EndpointRemoteGrant); got != 40 {
+		t.Errorf("remote grant (refresh) burst %d", got)
+	}
 	if ok, _ := l.Allow("unknown", "1.1.1.1"); !ok {
 		t.Error("unknown endpoint must not be limited")
 	}

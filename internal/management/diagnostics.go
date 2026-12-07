@@ -349,6 +349,19 @@ func (s *service) Doctor(ctx context.Context) (*contracts.Diagnostics, error) {
 		}
 	}
 
+	// Spec 145 FR-035: the remote sign-in section, administrators only, and
+	// one runtime warning per actionable finding.
+	if src, ok := s.runtime.(RemoteOAuthReportOperations); ok && !auth.IsScopedCaller(ctx) {
+		if rep := src.RemoteOAuthReport(); rep != nil {
+			diag.RemoteOAuth = rep
+			for _, w := range rep.Warnings {
+				if !w.Informational {
+					diag.RuntimeWarnings = append(diag.RuntimeWarnings, remoteOAuthWarningLine(w))
+				}
+			}
+		}
+	}
+
 	// Registered runtime-warning sources (Spec 107 T052): configuration
 	// findings such as an overridden require_mcp_auth or an unset public_url
 	// on a non-loopback listener, read from the live config at call time.

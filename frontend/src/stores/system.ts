@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, onScopeDispose, toRaw } from 'vue'
 import type { StatusUpdate, Theme, Toast, InfoResponse, RoutingInfo } from '@/types'
 import api from '@/services/api'
+import { oauthEventPayload, routeOAuthEvent } from '@/utils/remoteOAuth'
 import { isScopeParamAvailable, setAvailableFeatures } from '@/composables/useScopeQuery'
 
 /** Pseudo-theme: follow the operating system's light/dark preference. */
@@ -211,6 +212,9 @@ export const useSystemStore = defineStore('system', () => {
       // the detail and just refetches (silent), so an extra one on first
       // connect is harmless.
       window.dispatchEvent(new CustomEvent('mcpproxy:attention-changed'))
+      // Spec 146: an instructions.changed frame missed while disconnected leaves an open Instructions
+      // panel or review stale; a resync frame makes every listener reload.
+      window.dispatchEvent(new CustomEvent('mcpproxy:instructions-changed', { detail: { payload: { resync: true } } }))
     }
 
     es.onmessage = (event) => {
@@ -290,6 +294,43 @@ export const useSystemStore = defineStore('system', () => {
 
     // Spec 125: an administrator-only invalidation of a server's skills
     // ({server, counts}); the Skills tab reloads when the server is its own.
+    // Spec 146: an administrator-only change of a server's upstream
+    // instructions record ({server, status}); the Instructions tab and an open
+    // review of that server reload.
+    es.addEventListener('instructions.changed', (event) => {
+      try {
+        window.dispatchEvent(new CustomEvent('mcpproxy:instructions-changed', { detail: JSON.parse(event.data) }))
+      } catch (error) {
+        console.error('Failed to parse SSE instructions.changed event:', error)
+      }
+    })
+
+    // Spec 145 FR-019: a remote sign-in request is NOT in
+    // /api/v1/oauth/authorizations/{id}, so it never reaches the loopback
+    // consent flow (that flow is opened from its own link and listens to
+    // nothing here). A remote frame refreshes the Clients -> Remote view and,
+    // for a new request, says where to approve it. The client label is
+    // client-supplied text: it is shown as text only, and the code never
+    // travels in this event.
+    for (const name of ['oauth.authorization_pending', 'oauth.authorization_decided']) {
+      es.addEventListener(name, (event) => {
+        let detail: unknown = null
+        try { detail = JSON.parse((event as MessageEvent).data) } catch { return }
+        if (routeOAuthEvent(name, detail) !== 'remote') return
+        const payload = oauthEventPayload(detail)
+        window.dispatchEvent(new CustomEvent('mcpproxy:remote-oauth-changed', { detail: payload }))
+        if (name === 'oauth.authorization_pending') {
+          const label = String(payload.client_label ?? 'a remote client')
+          addToast({
+            type: 'info',
+            title: 'Remote sign-in request',
+            message: `${label} wants to sign in. Open Clients, Remote and type the code shown in the requesting browser.`,
+            duration: 15000,
+          })
+        }
+      })
+    }
+
     es.addEventListener('skills.changed', (event) => {
       try {
         window.dispatchEvent(new CustomEvent('mcpproxy:skills-changed', { detail: JSON.parse(event.data) }))

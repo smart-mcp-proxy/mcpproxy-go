@@ -165,6 +165,7 @@ export const AttentionKindServerError = 'server_error' as const;
 export const AttentionKindServerReview = 'server_review' as const;
 export const AttentionKindToolReview = 'tool_review' as const;
 export const AttentionKindSkillReview = 'skill_review' as const;
+export const AttentionKindInstructionsReview = 'instructions_review' as const;
 export const AttentionKindClientNeverSeen = 'client_never_seen' as const;
 
 export type AttentionKind =
@@ -181,6 +182,7 @@ export type AttentionKind =
   | typeof AttentionKindServerReview
   | typeof AttentionKindToolReview
   | typeof AttentionKindSkillReview
+  | typeof AttentionKindInstructionsReview
   | typeof AttentionKindClientNeverSeen;
 
 export interface AttentionSubject {
@@ -503,6 +505,7 @@ export type Tier =
 	sb.WriteString(enumBlock("ActivityView", "ActivityView", "Activity views (the `view` URL parameter; the CLI has no `sessions`)", contracts.AllActivityViews()))
 	sb.WriteString(enumBlock("ClientPresence", "ClientPresenceState", "Client presence states (GET /clients row state)", contracts.AllClientPresenceStates()))
 	sb.WriteString(enumBlock("HoldSignal", "HoldSignal", "Structural-gate hold signal ids (held_signals prefixes, spec 120)", contracts.AllHoldSignals()))
+	sb.WriteString(enumBlock("InstructionsStatus", "InstructionsStatus", "Upstream instructions review states (instructions_status, spec 146)", contracts.AllInstructionsStatuses()))
 
 	// Tool types
 	sb.WriteString(`export interface Tool {

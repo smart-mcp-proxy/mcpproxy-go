@@ -288,6 +288,44 @@ final class ProfileEditorModelTests: XCTestCase {
         XCTAssertTrue(model.hasBeenCreated)
     }
 
+    // Spec 145 FR-020a
+
+    func testAllowRemoteIsOmittedWhenTheEditorDidNotChangeIt() throws {
+        let unchanged = ProfileConfigPayload(ProfileView(name: "p", allowRemote: true))
+        XCTAssertNil(try unchanged.jsonObject()["allow_remote"])
+        XCTAssertNil(try unchanged.jsonObject()["allow_remote_base"])
+        XCTAssertNil(try ProfileConfigPayload(ProfileView(name: "p")).jsonObject()["allow_remote"])
+        // A new profile left off sends nothing.
+        XCTAssertNil(try ProfileConfigPayload(name: "n").jsonObject()["allow_remote"])
+    }
+
+    func testAllowRemoteChangeSendsTheValueAndTheLoadedBase() throws {
+        var on = ProfileConfigPayload(ProfileView(name: "p"))
+        on.allowRemoteEnabled = true
+        XCTAssertEqual(try on.jsonObject()["allow_remote"] as? Bool, true)
+        XCTAssertEqual(try on.jsonObject()["allow_remote_base"] as? Bool, false)
+
+        var off = ProfileConfigPayload(ProfileView(name: "p", allowRemote: true))
+        off.allowRemoteEnabled = false
+        XCTAssertEqual(try off.jsonObject()["allow_remote"] as? Bool, false)
+        XCTAssertEqual(try off.jsonObject()["allow_remote_base"] as? Bool, true)
+
+        var created = ProfileConfigPayload(name: "n")
+        created.allowRemoteEnabled = true
+        XCTAssertEqual(try created.jsonObject()["allow_remote"] as? Bool, true)
+        XCTAssertEqual(try created.jsonObject()["allow_remote_base"] as? Bool, false)
+    }
+
+    func testAllowRemoteConflictShowsTheServerMessage() async {
+        let source = StubSource()
+        source.updateResult = .failure(service(409, #"{"success":false,"error":"allow_remote changed since you opened this profile","code":"allow_remote_conflict"}"#))
+        let (model, _) = editor(source: source)
+        model.draft.allowRemoteEnabled = true
+        await model.save()
+        XCTAssertEqual(model.errorMessage, "allow_remote changed since you opened this profile")
+        XCTAssertNil(model.guardRefusal)
+    }
+
     func testA400WithAFieldLandsOnThatField() async {
         let source = StubSource()
         source.updateResult = .failure(service(400, #"{"success":false,"error":"invalid max_tier \"huge\"","field":"max_tier"}"#))

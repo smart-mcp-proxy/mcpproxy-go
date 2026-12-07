@@ -1233,7 +1233,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     rowMenu.addItem(details)
 
                     item.submenu = rowMenu
-                } else if attentionItem.kind == ReviewQueuePresentation.skillReviewKind && attentionItem.fix.verb == "review" {
+                } else if ReviewQueuePresentation.opensInWebUI(attentionItem.kind) && attentionItem.fix.verb == "review" {
                     item.action = #selector(showSkillReviewFromMenu(_:))
                     item.target = self
                     item.representedObject = attentionItem.fix.target
