@@ -498,8 +498,9 @@ func ProcessOverrideFields() []string {
 // given effective config: a shallow copy in which every field that still
 // carries its process-only override is replaced by the value the file at path
 // holds now (or held when the override was applied, if the file cannot be read).
-// Fields that were edited since keep the edit. With no overrides recorded the
-// effective config is returned as is.
+// Fields that were edited since keep the edit. The deprecated features block
+// is never part of it (#2184). With nothing to change the effective config is
+// returned as is.
 //
 // The copy shares Servers, Registries and every nested block it does not touch
 // with effective; the ones it restores are copied first. Callers must not
