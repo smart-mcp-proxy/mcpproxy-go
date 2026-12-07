@@ -7283,8 +7283,10 @@ func registryAddErrorStatus(code string) int {
 	case "registry_not_found", "server_not_found":
 		return http.StatusNotFound
 	case "no_install_info", "missing_required_input", "duplicate_name", "invalid_registry_url",
-		"registry_source_unusable", "unsupported_registry_protocol":
+		"registry_source_unusable", "unsupported_registry_protocol", "recipe_env_fixed":
 		return http.StatusBadRequest
+	case "recipe_not_allowed":
+		return http.StatusForbidden
 	case "registries_locked":
 		return http.StatusForbidden
 	case "registry_shadows_builtin", "duplicate_registry", "service_conflict":

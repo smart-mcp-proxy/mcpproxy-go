@@ -17,13 +17,13 @@ func TestReferenceSearxngRecipe(t *testing.T) {
 	svc := entry.Services[0]
 	assert.Equal(t, "searxng", svc.Name)
 	assert.Equal(t, "docker", svc.Command)
-	assert.Contains(t, svc.Args, "127.0.0.1:8888:8080", "the port stays on loopback")
-	assert.Equal(t, "http://127.0.0.1:8888/healthz", svc.ReadyURL)
+	assert.Contains(t, svc.Args, "127.0.0.1:18888:8080", "the port stays on loopback")
+	assert.Equal(t, "http://127.0.0.1:18888/healthz", svc.ReadyURL)
 	for _, arg := range svc.Args {
 		assert.False(t, strings.HasPrefix(arg, "/"), "Git Bash would rewrite %q into a Windows path", arg)
 		assert.NotContains(t, arg, `"`, "cmd.exe quoting would end at the double quote")
 	}
-	assert.Equal(t, "http://127.0.0.1:8888", entry.Env["SEARXNG_URL"])
+	assert.Equal(t, "http://127.0.0.1:18888", entry.Env["SEARXNG_URL"])
 
 	// Each call hands out its own copy: a caller cannot change the shipped recipe.
 	entry.Services[0].Args[0] = "changed"
@@ -31,7 +31,7 @@ func TestReferenceSearxngRecipe(t *testing.T) {
 	again, err := findServerByIDIn(referenceServers(), "reference/searxng")
 	require.NoError(t, err)
 	assert.Equal(t, "run", again.Services[0].Args[0])
-	assert.Equal(t, "http://127.0.0.1:8888", again.Env["SEARXNG_URL"])
+	assert.Equal(t, "http://127.0.0.1:18888", again.Env["SEARXNG_URL"])
 
 	res := ToCatalogResult(BuildCatalogHit(&RegistryEntry{ID: "reference", Protocol: protocolReference}, *again), false)
 	assert.Equal(t, again.Services, res.Services, "the catalog shows what the add will run")

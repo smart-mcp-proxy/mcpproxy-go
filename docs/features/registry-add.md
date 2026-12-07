@@ -56,7 +56,7 @@ Some built-in entries are recipes: a server plus the [services](services.md)
 it needs. Adding `reference/searxng` adds a server named `searxng` that runs
 `npx -y mcp-searxng`, with `SEARXNG_URL` set and `depends_on: ["searxng"]`,
 and adds a `searxng` service that runs a private SearXNG instance in Docker on
-`127.0.0.1:8888`. The Web UI card, `catalog show`, and the `services` field
+`127.0.0.1:18888`. The Web UI card, `catalog show`, and the `services` field
 of a REST catalog result or a `search_servers` item name each service before
 you add.
 
@@ -66,11 +66,16 @@ you add.
 - A different service with the same name refuses the add with
   `service_conflict` (HTTP 409) and writes nothing. Rename or remove that
   service, then add again.
-- To use another port than 8888 (Jupyter's default too), change it in three
-  places after adding: the service's `-p` argument and `ready_url`, and the
+- A recipe's fixed env keys (`SEARXNG_URL`) cannot be overridden on the add
+  (`recipe_env_fixed`, HTTP 400), since the service is started to match them.
+  The recipe uses port 18888, which Jupyter (8888) does not share. To use
+  another port, change it in three places after adding: the service's `-p` argument and `ready_url`, and the
   server's `SEARXNG_URL`.
-- The server is quarantined as usual. Its services still start, because a
-  quarantined server counts as a dependent so its tools can be inspected.
+- The server is quarantined as usual. Its services stay idle until the server
+  is approved, apart from the time it is connected for inspection right after the add.
+- Recipes cannot be added through the MCP `upstream_servers` tool
+  (`recipe_not_allowed`): an agent must not start a service. Use the Web UI,
+  `mcpproxy catalog add` or the REST API (HTTP 403 for that code).
 - With [Docker isolation](docker-isolation.md) on, the server runs in a
   container where `127.0.0.1` is the container itself, so it can't reach the
   service. Turn isolation off for that server with

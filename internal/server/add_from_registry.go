@@ -10,6 +10,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/registries"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwords"
@@ -33,6 +34,12 @@ var (
 	ErrNoInstallInfo = errors.New("no_install_info")
 	// ErrDuplicateName means an upstream server with the target name already exists.
 	ErrDuplicateName = errors.New("duplicate_name")
+	// ErrRecipeEnvOverride means the request sets an env key a recipe fixes:
+	// the recipe's service is started to match it, so the two must stay in step.
+	ErrRecipeEnvOverride = errors.New("recipe_env_fixed")
+	// ErrRecipeNotOnMCP means a recipe (a server plus the service it runs) was
+	// asked for through the MCP door: an agent must not start a service.
+	ErrRecipeNotOnMCP = errors.New("recipe_not_allowed")
 )
 
 // MissingRequiredInputError is returned when the registry entry declares
@@ -78,6 +85,10 @@ func RegistryAddErrorCode(err error) string {
 		return "no_install_info"
 	case errors.Is(err, ErrDuplicateName):
 		return "duplicate_name"
+	case errors.Is(err, ErrRecipeEnvOverride):
+		return "recipe_env_fixed"
+	case errors.Is(err, ErrRecipeNotOnMCP):
+		return "recipe_not_allowed"
 	}
 	var conflict *runtime.ServiceConflictError
 	if errors.As(err, &conflict) {
@@ -119,6 +130,10 @@ func (s *Server) AddServerFromRegistry(ctx context.Context, req *AddFromRegistry
 	quarantineDefault := true
 	if cfg := s.runtime.Config(); cfg != nil {
 		quarantineDefault = cfg.DefaultQuarantineForNewServer()
+	}
+
+	if actor, ok := runtime.RequestActor(ctx); ok && actor.Surface == profile.SurfaceMCP && len(entry.Services) > 0 {
+		return nil, fmt.Errorf("%w: %s runs a service; add it from the Web UI, CLI or REST API", ErrRecipeNotOnMCP, entry.ID)
 	}
 
 	serverCfg, err := buildServerConfigFromEntry(entry, req, quarantineDefault)
@@ -235,6 +250,14 @@ func buildServerConfigFromEntry(entry *registries.ServerEntry, req *AddFromRegis
 	}
 	if req.Enabled != nil {
 		cfg.Enabled = *req.Enabled
+	}
+
+	if len(entry.Services) > 0 {
+		for k := range req.Env {
+			if _, fixed := entry.Env[k]; fixed {
+				return nil, fmt.Errorf("%w: %s", ErrRecipeEnvOverride, k)
+			}
+		}
 	}
 
 	// The entry's fixed env, then any supplied env (overrides + required-input values).
