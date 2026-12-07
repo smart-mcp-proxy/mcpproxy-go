@@ -170,6 +170,30 @@ var probeClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
+// loopbackProbeClient is probeClient for a service on this machine, whose
+// certificate is usually self-signed. Verification is off so the status code
+// decides readiness (a self-signed service that answers 503 while it warms up
+// is not ready). It is used only for loopback hosts (isLoopbackHost), sends
+// nothing but a GET with no credentials, and reads nothing from the answer.
+var loopbackProbeClient = &http.Client{
+	Timeout: 2 * time.Second,
+	Transport: &http.Transport{
+		Proxy: nil,
+		// #nosec G402 -- readiness probe of a loopback address only; see above.
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // codeql[go/disabled-certificate-check]
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// isLoopbackHost reports whether host (no port) is localhost or a loopback address.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // waitReady returns true once readyURL answers (immediately when it is
 // empty), false when ctx ends or the process exits first.
 func waitReady(ctx context.Context, readyURL string, exited <-chan struct{}) bool {
@@ -206,12 +230,13 @@ func probe(ctx context.Context, u *url.URL) bool {
 	if err != nil {
 		return false
 	}
-	resp, err := probeClient.Do(req)
+	client := probeClient
+	if u.Scheme == "https" && isLoopbackHost(u.Hostname()) {
+		client = loopbackProbeClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
-		// A certificate we can't verify (a self-signed local service) still
-		// means the service answered, and nothing is read from it.
-		var certErr *tls.CertificateVerificationError
-		return errors.As(err, &certErr)
+		return false // an https service elsewhere must present a certificate that verifies, or use tcp://
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode < http.StatusInternalServerError

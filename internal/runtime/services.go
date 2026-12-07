@@ -74,9 +74,6 @@ func (r *Runtime) initServices(cfg *config.Config) {
 			}
 			return v, nil
 		},
-		ServerExempted: func(name string) bool {
-			return r.supervisor != nil && r.supervisor.IsInspectionExempted(name)
-		},
 		OnChange: r.onServiceStateChange,
 	})
 	if r.upstreamManager != nil {
