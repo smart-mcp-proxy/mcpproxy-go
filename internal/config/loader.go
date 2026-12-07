@@ -486,6 +486,10 @@ func atomicWriteFileMode(path string, data []byte, perm os.FileMode, exactMode b
 
 	// A config file kept in a dotfiles repository is often a symlink into it:
 	// replace the file it points to, not the link, when the link is ours.
+	// Known limit: only the first link's owner is checked (EvalSymlinks follows
+	// later links whoever owns them), and on Windows ownedByProcessUser is
+	// always true. A planted second link needs a privileged process to matter;
+	// upgrade to a per-hop owner check if that threat model grows.
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 && ownedByProcessUser(info) {
 		if target, err := filepath.EvalSymlinks(path); err == nil {
 			path = target
@@ -658,7 +662,7 @@ func writeConfigFile(cfg *Config, path string) error {
 // now: the file with only the changed settings patched in (see
 // renderConfigFile). When the file cannot be patched, or the patched file
 // would not load back to cfg, the file is rewritten from scratch (still only
-// non-default settings) after a copy of it is kept in <path>.bak.
+// non-default settings) after a copy of it is kept in <path>.rewritten.bak.
 func configFileBytes(cfg *Config, path string) (data, current []byte, err error) {
 	full, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -672,8 +676,8 @@ func configFileBytes(cfg *Config, path string) (data, current []byte, err error)
 		return patched, current, nil
 	}
 	if len(bytes.TrimSpace(current)) > 0 {
-		backup := path + ".bak"
-		if err := os.WriteFile(backup, current, 0o600); err != nil {
+		backup := path + ".rewritten.bak" // not .bak: deprecated.go keeps its own backup there
+		if err := atomicWriteFileMode(backup, current, 0o600, true, nil); err != nil {
 			return nil, nil, fmt.Errorf("failed to back up config file before rewriting it: %w", err)
 		}
 		emitLoadWarningVisible("the config file could not be edited in place (for example, it repeats a key), so it was rewritten without its comments; the old file is kept", "backup", backup)

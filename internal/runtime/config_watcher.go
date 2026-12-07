@@ -346,8 +346,11 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 	// those fields (config.PersistableConfig), and reading that difference as
 	// an external edit would reload the file over the override on every save.
 	trimmedDisk := bytes.TrimSpace(diskBytes)
-	if current, merr := json.Marshal(config.PersistableConfig(r.ConfigSnapshot().Config, absPath)); merr == nil {
-		if config.FileHoldsConfig(trimmedDisk, current) {
+	snapCfg := r.ConfigSnapshot().Config
+	if current, merr := json.Marshal(config.PersistableConfig(snapCfg, absPath)); merr == nil {
+		// PersistableConfig takes secret_file_dirs from the file, so the
+		// comparison cannot see a hand edit of it: check it against memory.
+		if snapCfg != nil && config.FileHoldsConfig(trimmedDisk, current) && config.FileSecretFileDirsEqual(trimmedDisk, snapCfg.SecretFileDirs) {
 			// The file now matches memory. If that content matches none of
 			// the recorded self-writes, the file has moved past our saves
 			// (e.g. an external revert cancelling a pending restart-required

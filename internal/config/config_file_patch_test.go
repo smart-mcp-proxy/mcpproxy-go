@@ -161,20 +161,37 @@ func TestLoadAcceptsJSONC(t *testing.T) {
 }
 
 // A file that cannot be edited in place (a repeated key here) is rewritten
-// from scratch, still sparse, after a copy of it is kept in .bak.
+// from scratch, still sparse, after a copy of it is kept in .rewritten.bak.
 func TestSaveRewritesSparseWhenNotPatchable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mcp_config.json")
 	original := "{\n  // mine\n  \"tools_limit\": 5,\n  \"tools_limit\": 7\n}\n"
 	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	// A stale world-readable backup and a symlink planted at the old .bak name
+	// must neither keep their mode nor be written through.
+	require.NoError(t, os.WriteFile(path+".rewritten.bak", []byte("old"), 0o644))
+	victim := filepath.Join(filepath.Dir(path), "victim")
+	require.NoError(t, os.WriteFile(victim, []byte("keep"), 0o600))
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Symlink(victim, path+".bak"))
+	}
 	cfg := DefaultConfig()
 	cfg.ToolsLimit = 9
+	defer func() {
+		v, _ := os.ReadFile(victim)
+		assert.Equal(t, "keep", string(v))
+		if runtime.GOOS != "windows" {
+			info, err := os.Stat(path + ".rewritten.bak")
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		}
+	}()
 
 	got := saveAndRead(t, path, cfg)
 	assert.Contains(t, got, `"$schema"`)
 	assert.Contains(t, got, `"tools_limit": 9`)
 	assert.NotContains(t, got, `"listen"`, "the rewrite holds only non-default settings")
 	assert.NotContains(t, got, `"data_dir"`)
-	backup, err := os.ReadFile(path + ".bak")
+	backup, err := os.ReadFile(path + ".rewritten.bak")
 	require.NoError(t, err)
 	assert.Equal(t, original, string(backup))
 }
@@ -293,6 +310,33 @@ func TestSaveKeepsServerCommentsWithTheirServer(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, loaded.Servers, 3)
 	assert.Equal(t, []string{"c", "b", "d"}, []string{loaded.Servers[0].Name, loaded.Servers[1].Name, loaded.Servers[2].Name})
+}
+
+// A comment inside an empty array or object survives the first insertion.
+func TestSaveKeepsCommentInEmptyComposite(t *testing.T) {
+	for name, body := range map[string]string{
+		"line":  "{\n  \"mcpServers\": [ // add servers here\n  ]\n}\n",
+		"block": "{\n  \"mcpServers\": [ /* add servers here */ ]\n}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "mcp_config.json")
+			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+			cfg, err := LoadFromFile(path)
+			require.NoError(t, err)
+			cfg.Servers = []*ServerConfig{{Name: "d", URL: "https://d.example/mcp", Enabled: true}}
+			got := saveAndRead(t, path, cfg)
+			assert.Contains(t, got, "add servers here")
+			loaded, err := DecodeConfigFile(path)
+			require.NoError(t, err)
+			require.Len(t, loaded.Servers, 1)
+		})
+	}
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	require.NoError(t, os.WriteFile(path, []byte("{\n  \"logging\": { // tune later\n  }\n}\n"), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	cfg.Logging.Level = "debug"
+	assert.Contains(t, saveAndRead(t, path, cfg), "tune later")
 }
 
 // A file with CRLF line endings keeps them on the lines a save inserts.

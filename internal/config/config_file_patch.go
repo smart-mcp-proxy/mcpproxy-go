@@ -428,13 +428,13 @@ func (e *docEditor) insert(ptr string, depth int, v *hujson.Value) error {
 		i := len(c.Members) - 1 // a new member is always appended
 		c.Members[i].Name.BeforeExtra = layoutExtra(c.Members[i].Name.BeforeExtra, multiline, i == 0, lead)
 		c.Members[i].Value.BeforeExtra = hujson.Extra(" ")
-		if wasEmpty {
+		if wasEmpty && len(bytes.TrimSpace(c.AfterExtra)) == 0 { // else keep its comment
 			c.AfterExtra = hujson.Extra("\n" + strings.Repeat(e.unit, depth-1))
 		}
 	case *hujson.Array:
 		i, _ := strconv.Atoi(ptr[len(parentPtr)+1:])
 		c.Elements[i].BeforeExtra = layoutExtra(c.Elements[i].BeforeExtra, multiline, i == 0, lead)
-		if wasEmpty {
+		if wasEmpty && len(bytes.TrimSpace(c.AfterExtra)) == 0 { // else keep its comment
 			c.AfterExtra = hujson.Extra("\n" + strings.Repeat(e.unit, depth-1))
 		}
 	}
@@ -551,7 +551,10 @@ func escapePointer(name string) string { return pointerEscaper.Replace(name) }
 // FileSettingPaths returns the dotted path of every setting the config file
 // at path sets, at any object depth but not inside arrays ("listen",
 // "audit_log", "audit_log.enabled"), so a UI can tell a value the user chose
-// from a default, as VS Code's settings editor does. A missing or unreadable
+// from a default, as VS Code's settings editor does. Keys are reported as
+// written: a differently spelled key (TOOLS_LIMIT, the legacy teams alias)
+// gets no entry, and callers do not refresh after an external edit.
+// A missing or unreadable
 // file sets none.
 func FileSettingPaths(path string) []string {
 	data, err := os.ReadFile(path)

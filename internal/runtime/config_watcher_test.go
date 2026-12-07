@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -560,3 +561,21 @@ func TestConfigWatcher_SymlinkTargetEditReloads(t *testing.T) {
 		return rt.ConfigSnapshot().Config.ToolResponseLimit == 13579
 	}, 5*time.Second, 25*time.Millisecond, "an edit of the symlink target must reload")
 }
+
+// A hand edit that only adds secret_file_dirs must hot-reload: the watcher's
+// snapshot comparison goes through PersistableConfig, which takes that field
+// from the file.
+func TestConfigWatcher_SecretFileDirsOnlyEditReloads(t *testing.T) {
+	rt, _, cfgPath := newWatcherTestRuntime(t)
+	require.Nil(t, rt.ConfigSnapshot().Config.SecretFileDirs)
+
+	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"listen":"127.0.0.1:0","data_dir":`+
+		strconvQuote(rt.ConfigSnapshot().Config.DataDir)+`,"secret_file_dirs":[]}`), 0o600))
+
+	require.Eventually(t, func() bool {
+		d := rt.ConfigSnapshot().Config.SecretFileDirs
+		return d != nil && len(*d) == 0
+	}, 5*time.Second, 25*time.Millisecond, "secret_file_dirs-only edit must hot-reload")
+}
+
+func strconvQuote(s string) string { return strconv.Quote(s) }
