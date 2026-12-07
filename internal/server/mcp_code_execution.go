@@ -1017,6 +1017,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 	// hydrated from that same record (codex r7 H1); only the StateView and
 	// the live client are re-read here.
 	var certified toolIdentity
+	var pinnedEpoch int64
 	if u.proxy != nil {
 		deferred := gate.identity
 		if !gated {
@@ -1065,8 +1066,26 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 	if u.proxy != nil {
 		dispatchCtx = u.proxy.withReviewDirtyRecheck(dispatchCtx, serverName)
 	}
+	// This bridge holds the managed client directly, so it would
+	// bypass Manager.callTool's reconnect_on_use branch. Before an unpinned
+	// dispatch, wake a sleeping server (the same eligibility and pinning the
+	// front-door gates use). A pinned dispatch never reconnects: a new
+	// generation would invalidate the identity it certified.
+	wakeAdmitted := !certified.certified() && !client.IsConnected() && u.proxy != nil && u.proxy.canWakeOnUse(client, serverName)
+	if wakeAdmitted {
+		var wakeErr error
+		pinnedEpoch, wakeErr = u.proxy.wakeForDispatch(dispatchCtx, client, serverName, toolName, true, gate.identity)
+		if wakeErr != nil {
+			return nil, wakeErr
+		}
+		u.logger.Debug("woke sleeping server for JavaScript tool call",
+			zap.String("execution_id", u.executionID),
+			zap.String("server", serverName))
+	}
 	if certified.certified() {
 		result, err = client.CallToolOnEpoch(dispatchCtx, toolName, args, certified.DiscoveryEpoch)
+	} else if pinnedEpoch != 0 {
+		result, err = client.CallToolOnEpoch(dispatchCtx, toolName, args, pinnedEpoch)
 	} else {
 		result, err = client.CallTool(dispatchCtx, toolName, args)
 	}
