@@ -116,6 +116,16 @@ const (
 	// Administrator-only on SSE.
 	EventTypeSkillsChanged EventType = "skills.changed"
 
+	// EventTypeInstructionsChanged is emitted when a server's upstream
+	// instructions record changes status, current hash, blocked, served state
+	// or evidence (Spec 146 FR-015). Payload {server, status}.
+	// Administrator-only on SSE.
+	EventTypeInstructionsChanged EventType = "instructions.changed"
+
+	// EventTypeActivityInstructionsChange is emitted for one
+	// instructions_change activity row (Spec 146 FR-014). Administrator-only.
+	EventTypeActivityInstructionsChange EventType = "activity.instructions_change"
+
 	// Spec 026: Sensitive data detection event
 	// EventTypeSensitiveDataDetected is emitted when sensitive data is detected in a tool call.
 	EventTypeSensitiveDataDetected EventType = "sensitive_data.detected"
@@ -130,6 +140,11 @@ const (
 	// approve / block / unblock). It names a skill that may be unapproved, so it
 	// is administrator-only (FR-019a).
 	EventTypeActivitySkillQuarantineChange EventType = "activity.skill_quarantine_change"
+
+	// EventTypeActivityToolTitleChange is emitted when a tool title is
+	// approved or withheld (Spec 137 FR-010a). Administrator-only: it carries
+	// title text that may be unreviewed.
+	EventTypeActivityToolTitleChange EventType = "activity.tool_title_change"
 
 	// EventTypeActivitySkillAccess is emitted for every agent search, load or
 	// file read of a skill (Spec 125 FR-024). server_name is the skill's origin

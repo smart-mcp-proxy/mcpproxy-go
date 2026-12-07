@@ -25,7 +25,11 @@ var playwrightTestLine = regexp.MustCompile(`"\$PLAYWRIGHT_BIN"\s+test\s+(.+)`)
 // needs a skills-capable upstream and enable_skills.
 // run-connect-sweep.sh (spec 132) runs the Connect-screen spec against scratch-HOME
 // cores, because Connect writes client config files.
-var sweepLaunchers = []string{"run-web-smoke.sh", "run-skills-tab-sweep.sh", "run-connect-sweep.sh"}
+// run-instructions-sweep.sh (spec 146) runs the instructions-review spec against a
+// scratch core with fixture upstreams whose instructions it rewrites.
+// run-remote-signin-sweep.sh (spec 145) runs the remote sign-in spec against a scratch
+// core with remote mode on and two profiles (allow_remote on and off).
+var sweepLaunchers = []string{"run-web-smoke.sh", "run-skills-tab-sweep.sh", "run-connect-sweep.sh", "run-instructions-sweep.sh", "run-remote-signin-sweep.sh"}
 
 // sweepSpecsRun parses the spec names off every launcher's `playwright test` line.
 func sweepSpecsRun(t *testing.T) []string {
@@ -79,7 +83,7 @@ func specListProblems(run, onDisk []string, docs map[string]string) []string {
 	}
 	for _, name := range onDisk {
 		if !has(run, name) {
-			problems = append(problems, name+" exists in e2e/web-ui-sweep but no sweep launcher (scripts/run-web-smoke.sh, scripts/run-skills-tab-sweep.sh, scripts/run-connect-sweep.sh) runs it (an orphan spec never gates a release)")
+			problems = append(problems, name+" exists in e2e/web-ui-sweep but no sweep launcher (scripts/run-web-smoke.sh, scripts/run-skills-tab-sweep.sh, scripts/run-connect-sweep.sh, scripts/run-instructions-sweep.sh, scripts/run-remote-signin-sweep.sh) runs it (an orphan spec never gates a release)")
 		}
 	}
 	for _, name := range run {

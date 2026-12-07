@@ -69,6 +69,8 @@ type ProfileView struct {
 	// ToolResponseLimit is the profile's own response limit (issue #2027):
 	// absent = inherits the global tool_response_limit, 0 = no limit.
 	ToolResponseLimit *int `json:"tool_response_limit,omitempty"`
+	// AllowRemote is the Spec 145 remote switch; absent = off.
+	AllowRemote *bool `json:"allow_remote,omitempty"`
 
 	EffectiveServers       []string `json:"effective_servers"`
 	EffectiveUnannotated   string   `json:"effective_unannotated"`
@@ -295,6 +297,21 @@ func (e *NameMismatchError) Error() string {
 
 // Code is the wire `code`.
 func (e *NameMismatchError) Code() string { return profile.ErrorCodeNameMismatch }
+
+// AllowRemoteConflictCode is the wire `code` of AllowRemoteConflictError.
+const AllowRemoteConflictCode = "allow_remote_conflict"
+
+// AllowRemoteConflictError is `409 allow_remote_conflict` (Spec 145 FR-020a):
+// an update set allow_remote while the stored value differs from the base it
+// carried (or, with no base, from the value it sent). Nothing is saved.
+type AllowRemoteConflictError struct{ Stored bool }
+
+func (e *AllowRemoteConflictError) Error() string {
+	return fmt.Sprintf("allow_remote changed since this profile was loaded (it is now %t); reload the profile and try again", e.Stored)
+}
+
+// Code is the wire `code`.
+func (e *AllowRemoteConflictError) Code() string { return AllowRemoteConflictCode }
 
 // ProfileInUseError is `409 profile_in_use`: clients or tokens still point at
 // the profile and neither reassign_to nor force was given.

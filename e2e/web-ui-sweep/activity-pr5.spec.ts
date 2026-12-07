@@ -42,8 +42,8 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage: false })
 }
 
-/** Makes >= 50 calls over /mcp: one long repeated run, a second tool, a few more. */
-async function seedCalls() {
+/** An MCP session over /mcp and a `call` that makes one call_tool_read call. */
+async function callSession() {
   const rpc = async (body: unknown, sid?: string) => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }
     if (KEY) headers['X-API-Key'] = KEY
@@ -56,6 +56,12 @@ async function seedCalls() {
   await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, sid)
   let id = 2
   const call = (tool: string, args: unknown) => rpc({ jsonrpc: '2.0', id: id++, method: 'tools/call', params: { name: 'call_tool_read', arguments: { name: tool, args, intent: { operation_type: 'read', reason: `sweep ${id}` } } } }, sid)
+  return call
+}
+
+/** Makes >= 50 calls over /mcp: one long repeated run, a second tool, a few more. */
+async function seedCalls() {
+  const call = await callSession()
   for (let i = 0; i < 14; i++) await call(`${SERVER}:echo`, { msg: 'repeat' })
   for (let i = 0; i < 6; i++) await call(`${SERVER}:ping`, {})
   for (let i = 0; i < 30; i++) await call(`${SERVER}:echo`, { msg: `m${i}` })
@@ -86,6 +92,57 @@ test('1280 px: five data columns and one action column, no horizontal scroll, no
   expect(m.doc, 'page scrolls sideways').toBeLessThanOrEqual(0)
   expect(m.clipped, 'clipped cells').toBe(0)
   await shot(page, 'calls-1280-light')
+})
+
+// The check above measures whatever the clock happens to print: digits are not
+// all the same width, so the stamp fits at 13:19 and spills out of its cell at
+// 22:48. Measure the widest stamp instead, in a lead row (with its run span) and
+// in an expanded member row (indented, so it has the least room), at both widths
+// where the calls table is laid out (390 px keeps only the time of day).
+test('the Time cell holds the widest timestamp and the longest run span without clipping', async ({ page }) => {
+  // its own run with a span that is always shown (formatRunSpan hides spans under 1 s),
+  // whatever else the core already holds
+  const timed = await callSession()
+  await timed(`${SERVER}:ping`, {})
+  await new Promise((r) => setTimeout(r, 1200))
+  await timed(`${SERVER}:ping`, {})
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await open(page, '/activity')
+    // a folded run with a span ("· over 3s"): the seeded echo runs last seconds
+    const lead = page.locator('[data-test="activity-row"]').filter({ has: page.locator('[data-test="activity-run-count"]') }).filter({ hasText: /· over\s\d+[smh]/ }).first()
+    await expect(lead, 'needs a folded run that shows its span').toBeVisible()
+    await lead.locator('[data-test="activity-run-count"]').click()
+    const member = page.locator('[data-test="activity-run-member"]').first()
+    await expect(member).toBeVisible()
+    for (const [label, row] of [['lead row', lead], ['member row', member]] as const) {
+      const m = await row.evaluate((tr, isLead) => {
+        const wide = window.innerWidth >= 640
+        const td = tr.querySelector('td') as HTMLElement
+        // the full stamp (>= 640 px) or the time of day, and the age line under it
+        const stamp = td.querySelector(wide ? 'div.sm\\:block' : 'div.sm\\:hidden') as HTMLElement
+        const age = td.querySelector('div.text-base-content\\/60') as HTMLElement
+        if (!stamp || !age || stamp === age) throw new Error('Time cell markup changed: stamp and age lines not found')
+        stamp.textContent = wide ? '2000-00-00 00:00:00' : '00:00:00'
+        // keep the real run span element; only its text and the age text change
+        const span = age.querySelector('span')
+        if (isLead && !span) throw new Error('lead row has no run span')
+        // the real span keeps its number with "over" (no-break space); the test must not supply that
+        if (span && !span.textContent!.includes('\u00a0')) throw new Error('run span words can break apart (no no-break space)')
+        if (span) span.textContent = '· over\u00a0240000h'
+        const text = Array.from(age.childNodes).find((n) => n.nodeType === Node.TEXT_NODE)
+        if (text) text.textContent = ' 29d ago '
+        const box = td.getBoundingClientRect()
+        const cs = getComputedStyle(td)
+        const innerRight = box.right - parseFloat(cs.paddingRight)
+        // every line of text must sit inside the content box, not in the padding
+        const out = [stamp, age].flatMap((n) => { const r = document.createRange(); r.selectNodeContents(n); return Array.from(r.getClientRects()).map((q) => q.right - innerRight) })
+        return { sw: td.scrollWidth, cw: td.clientWidth, over: Math.max(...out) }
+      }, label === 'lead row')
+      expect(m.sw, `Time cell clips in a ${label} at ${width} px (scrollWidth ${m.sw}, clientWidth ${m.cw})`).toBeLessThanOrEqual(m.cw + 1)
+      expect(m.over, `Time cell text runs ${m.over} px past its content box in a ${label} at ${width} px`).toBeLessThanOrEqual(1)
+    }
+  }
 })
 
 test('row detail opens from the keyboard and holds type, details, server link and attribution; Escape closes', async ({ page }) => {

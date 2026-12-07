@@ -47,7 +47,7 @@ type Attempt struct {
 // left zero — the per-kind rules are enforced by the line builders, and the
 // schema's identity `allOf` blocks are the binding source of truth.
 type Caller struct {
-	Kind        string // api_key|socket|stdio|anonymous|agent_token|session_user|session_admin|internal; admin_action adds none|cli_offline
+	Kind        string // api_key|socket|stdio|anonymous|agent_token|oauth|session_user|session_admin|internal; admin_action adds none|cli_offline
 	UserID      string
 	UserEmail   string
 	EmailHash   string // auth_event only, verified email, no user record yet
@@ -56,6 +56,9 @@ type Caller struct {
 	TokenName   string
 	TokenPrefix string
 	ProfilePin  string
+	// GrantID keys an oauth caller (a remote browser-login token, Spec 145
+	// FR-033); empty for every other kind.
+	GrantID string
 
 	// TokenNameWithheld and Ref are admin_action only (Spec 133 §Target,
 	// derived labels): a caller whose token name is derived from text that

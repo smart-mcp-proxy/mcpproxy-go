@@ -28,8 +28,12 @@ enum ActivityTypePresentation {
         case "upstream_event": return "Upstream Event"
         // Spec 125: administrator-only skill rows.
         case "skill_quarantine_change": return "Skill Approval Change"
+        case "instructions_change": return "Instructions Review Change"
         case "skill_access": return "Skill Access"
         case "client_request": return "Client Request"
+        // Spec 137: administrator-only tool title decisions.
+        case "tool_title_approved": return "Tool Title Approved"
+        case "tool_title_withheld": return "Tool Title Withheld"
         default: return type
         }
     }
@@ -53,8 +57,11 @@ enum ActivityTypePresentation {
         case "profile_change": return "person.text.rectangle.fill"
         case "upstream_event": return "powerplug.fill"
         case "skill_quarantine_change": return "books.vertical.fill"
+        case "instructions_change": return "text.bubble.fill"
         case "skill_access": return "book.fill"
         case "client_request": return "person.fill.questionmark"
+        case "tool_title_approved": return "textformat"
+        case "tool_title_withheld": return "textformat"
         default: return "circle.fill"
         }
     }
@@ -78,8 +85,11 @@ enum ActivityTypePresentation {
         case "profile_change": return .purple
         case "upstream_event": return .teal
         case "skill_quarantine_change": return .orange
+        case "instructions_change": return .orange
         case "skill_access": return .brown
         case "client_request": return .indigo
+        case "tool_title_approved": return .green
+        case "tool_title_withheld": return .orange
         default: return .gray
         }
     }

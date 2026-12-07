@@ -727,6 +727,12 @@ func (r *Runtime) emitActivityPolicyDecision(serverName, toolName, sessionID, re
 	if blockReason != "" {
 		payload["block_reason"] = blockReason
 	}
+	// A companion decision stands next to the tool_call event of the same
+	// attempt (Spec 124 D2); stream consumers that list one row per attempt
+	// (activity watch --view calls) skip it.
+	if attr.Companion {
+		payload["companion"] = true
+	}
 	if a := attr.payload(); a != nil {
 		payload[attributionPayloadKey] = a
 	}
@@ -927,6 +933,14 @@ func (r *Runtime) EmitActivityServerRemoved(name, source string, purged map[stri
 // of ctx (issue #1698).
 func (r *Runtime) EmitActivityServerRemovedCtx(ctx context.Context, name string, purged map[string]int) {
 	r.emitConfigChange(ctx, "server_removed", name, "", nil, nil, nil, purged)
+}
+
+// EmitActivityServerRenamedCtx records a server rename as a config_change on
+// the new name, carrying the old one: activity rows written before the rename
+// keep the name they were recorded under, and this row links the two.
+func (r *Runtime) EmitActivityServerRenamedCtx(ctx context.Context, from, to string, purged map[string]int) {
+	r.emitConfigChange(ctx, "server_renamed", to, "", []string{"name"},
+		map[string]interface{}{"name": from}, map[string]interface{}{"name": to}, purged)
 }
 
 // emitConfigChange is the one builder behind the config_change emitters. An

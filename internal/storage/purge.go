@@ -41,6 +41,10 @@ const (
 type PurgeReport struct {
 	Server  string         `json:"server"`
 	Deleted map[string]int `json:"deleted"`
+	// RenamedTo and Moved are set when the server was renamed: the new name
+	// and, per bucket, how many records moved to it (server_rename.go).
+	RenamedTo string         `json:"renamed_to,omitempty"`
+	Moved     map[string]int `json:"moved,omitempty"`
 }
 
 // Total returns the number of keys the purge deleted.
@@ -117,6 +121,14 @@ func purgeServerTx(tx *bbolt.Tx, name string) (PurgeReport, error) {
 		return rep, fmt.Errorf("%s: %w", SkillFileBucket, err)
 	}
 	note(SkillFileBucket, n)
+
+	// Spec 146: the server's instructions record (exact name key).
+	if b := tx.Bucket([]byte(InstructionsBucket)); b != nil && b.Get([]byte(name)) != nil {
+		if err := b.Delete([]byte(name)); err != nil {
+			return rep, fmt.Errorf("%s: %w", InstructionsBucket, err)
+		}
+		note(InstructionsBucket, 1)
+	}
 
 	// Spec 117 PR-1: the durable tool baseline marker goes with the records
 	// it describes, so a re-added server starts as new.
@@ -289,6 +301,7 @@ func (m *Manager) PurgeSetCounts(name string) (map[string]int, error) {
 		count(ToolHashBucket, hasPrefix)
 		count(SkillApprovalBucket, func(k, v []byte) bool { return skillRecordBelongsTo(k, v, name) })
 		count(SkillsAnnouncedBucket, exact)
+		count(InstructionsBucket, exact)
 		count(SkillFileBucket, func(k, _ []byte) bool { _, ok := skillFileKeyDigest(k, name); return ok })
 		count(OAuthTokenBucket, func(k, _ []byte) bool { return oauthKeyBelongsTo(string(k), name) })
 		count(OAuthCompletionBucket, func(_, v []byte) bool {

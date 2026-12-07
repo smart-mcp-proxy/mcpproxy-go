@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -345,6 +346,10 @@ type Server struct {
 	clientsService    *internalRuntime.ClientsService // Client credentials and bindings (Spec 108 FR-026)
 	// oauthLoginService is the Spec 132 browser-login service (admin REST).
 	oauthLoginService *internalRuntime.OAuthLoginService
+	// remoteOAuthReset is Spec 145 `mcpproxy oauth remote reset` (FR-025a).
+	remoteOAuthReset func() (int, error)
+	// remoteOAuthService is the Spec 145 remote browser-login service.
+	remoteOAuthService *internalRuntime.RemoteOAuthService
 	// credentialsService is the Spec 115 issue/revoke path shared with the
 	// MCP `credentials` tool (tokens and custom clients).
 	credentialsService *internalRuntime.CredentialsService
@@ -529,6 +534,17 @@ func (s *Server) SetCredentialsService(svc *internalRuntime.CredentialsService) 
 func (s *Server) SetClientsService(svc *internalRuntime.ClientsService) {
 	s.clientsService = svc
 	s.wireClientsService()
+}
+
+// SetRemoteOAuthReset configures the Spec 145 remote-mode reset (FR-025a).
+func (s *Server) SetRemoteOAuthReset(reset func() (int, error)) {
+	s.remoteOAuthReset = reset
+}
+
+// SetRemoteOAuthService configures the Spec 145 remote browser-login service
+// behind the /oauth/remote/clients and /oauth/remote/requests routes.
+func (s *Server) SetRemoteOAuthService(svc *internalRuntime.RemoteOAuthService) {
+	s.remoteOAuthService = svc
 }
 
 // SetOAuthLoginService configures the Spec 132 browser-login service behind the
@@ -1026,7 +1042,7 @@ func (s *Server) setupRoutes() {
 
 	// Core middleware
 	// Request ID middleware MUST be first to ensure all responses have X-Request-Id header
-	s.router.Use(RequestIDMiddleware)
+	s.router.Use(requestIDMiddleware(s.currentAdminAPIKey))
 	s.router.Use(RequestIDLoggerMiddleware(s.logger)) // Add request_id to logger context
 	s.router.Use(s.httpLoggingMiddleware())           // Custom HTTP API logging
 	s.router.Use(middleware.Recoverer)
@@ -1191,6 +1207,7 @@ func (s *Server) setupRoutes() {
 			r.Patch("/", s.requireServerOp(auth.ServerOpPatch, s.handlePatchServer))                                   // Partial update server config
 			r.Delete("/", s.requireServerOp(auth.ServerOpRemove, s.handleRemoveServer))                                // T002: Remove server
 			r.Post("/config-to-secret", s.requireServerOp(auth.ServerOpConfigToSecret, s.handleConvertConfigToSecret)) // Move a header / env value into OS keyring
+			r.Post("/rename", s.requireServerOp(auth.ServerOpRename, s.handleRenameServer))
 			r.Post("/enable", s.requireServerOp(auth.ServerOpEnable, s.handleEnableServer))
 			r.Post("/disable", s.requireServerOp(auth.ServerOpDisable, s.handleDisableServer))
 			r.Post("/restart", s.requireServerOp(auth.ServerOpRestart, s.handleRestartServer))
@@ -1211,6 +1228,11 @@ func (s *Server) setupRoutes() {
 			r.Post("/skills/approve", s.handleApproveServerSkills)
 			r.Post("/skills/block", s.handleBlockServerSkills)
 			r.Post("/skills/unblock", s.handleUnblockServerSkills)
+			// Spec 146: reviewed upstream instructions, administrator-only.
+			r.Get("/instructions", s.handleGetServerInstructions)
+			r.Post("/instructions/approve", s.handleApproveServerInstructions)
+			r.Post("/instructions/block", s.handleBlockServerInstructions)
+			r.Post("/instructions/unblock", s.handleUnblockServerInstructions)
 			r.Get("/review", s.handleGetServerReview)
 			r.Get("/logs", s.handleGetServerLogs)
 			// Spec 044: per-server diagnostics with stable error_code.
@@ -2074,6 +2096,7 @@ func (s *Server) handleGetServers(w http.ResponseWriter, r *http.Request) {
 
 		// Enrich with quarantine stats
 		s.enrichServersWithQuarantineStats(serverValues)
+		s.enrichServersWithInstructionsStatus(r.Context(), serverValues)
 
 		// SecurityScan is now populated by management.ListServers via the
 		// SecurityScanEnricher wired in internal/server.NewServerWithConfigPath.
@@ -2130,6 +2153,7 @@ func (s *Server) handleGetServers(w http.ResponseWriter, r *http.Request) {
 
 	// Enrich with quarantine stats
 	s.enrichServersWithQuarantineStats(servers)
+	s.enrichServersWithInstructionsStatus(r.Context(), servers)
 
 	// See note above the management-service path for redaction rationale.
 	s.redactServerSecrets(r.Context(), servers)
@@ -3125,10 +3149,7 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 		if existingSrv != nil {
 			storedOAuth = existingSrv.OAuth
 		}
-		if err := oauth.UnmaskLiveOAuth(&o, storedOAuth); err != nil {
-			return nil, &patchError{status: http.StatusBadRequest, msg: err.Error()}
-		}
-		if err := validatePatchedOAuth(req.OAuth, &o); err != nil {
+		if err := oauth.ResolveOAuthWrite(&o, storedOAuth); err != nil {
 			return nil, &patchError{status: http.StatusBadRequest, msg: err.Error()}
 		}
 		updates.OAuth = &o
@@ -3155,37 +3176,6 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 	}
 
 	return updates, nil
-}
-
-// validatePatchedOAuth validates a PATCH oauth block after its masks were
-// restored. Validation errors quote field values, and a restored value is one
-// the read door withheld (a hand-edited redirect_uri with a token in its
-// query is tolerated on load but refused here), so a refusal is explained
-// from the block with the restored values cleared: its message can quote only
-// what the caller sent.
-func validatePatchedOAuth(sent, restored *config.OAuthConfig) error {
-	validate := func(o *config.OAuthConfig) error {
-		if err := o.Validate(); err != nil {
-			return err
-		}
-		return o.ValidateRefreshReplay()
-	}
-	err := validate(restored)
-	if err == nil {
-		return nil
-	}
-	cleared, names := oauth.ClearRestoredOAuthValues(sent, restored)
-	if len(names) == 0 {
-		return err
-	}
-	if cerr := validate(cleared); cerr != nil {
-		return cerr
-	}
-	if len(names) == 1 {
-		return fmt.Errorf("the stored value of %s is not valid; it is masked on read, so send a new value instead of the mask", names[0])
-	}
-	return fmt.Errorf("at least one stored value among %s is not valid; they are masked on read, so send a new value for the invalid one instead of its mask",
-		strings.Join(names, ", "))
 }
 
 // patchServerMaxBody caps a PATCH body: a server's config is a few KiB.
@@ -3343,19 +3333,27 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleConvertConfigToSecret moves a literal header / env value out of
-// `mcp_config.json` and into the OS keyring, atomically. The client never
-// needs to see the real value — useful when the API redacts sensitive
-// header values on the GET path. The body is:
+// errOAuthSecretChanged refuses a config-to-secret whose OAuth client secret
+// changed between the read and the commit.
+var errOAuthSecretChanged = errors.New("oauth client secret changed concurrently")
+
+// handleConvertConfigToSecret moves a literal header / env value, or the
+// OAuth client secret, out of `mcp_config.json` and into the OS keyring,
+// atomically. The client never needs to see the real value — useful when the
+// API redacts sensitive values on the GET path. The body is:
 //
 //	{"scope": "header" | "env", "key": "Authorization", "secret_name": "my-server-auth"}
+//	{"scope": "oauth", "key": "client_secret", "secret_name": "my-server-oauth-client-secret"}
+//
+// Moving the OAuth client secret keeps the server signed in: the reference
+// resolves to the same value, so the commit does not clear its tokens.
 //
 // On success the server config is updated with the reference string
 // `${keyring:<secret_name>}` and the response carries the same reference
 // so the UI can render the keyring chip immediately without a refetch.
 //
-// @Summary Convert a header / env value to a keyring secret
-// @Description Atomically reads the real value from the server config, stores it in the OS keyring, and rewrites the config field to `${keyring:<name>}`. Unblocks the UI's Convert-to-secret affordance for values the API redacts on the read path.
+// @Summary Convert a header / env value or the OAuth client secret to a keyring secret
+// @Description Atomically reads the real value from the server config, stores it in the OS keyring, and rewrites the config field to `${keyring:<name>}`. The body is `{"scope": "header"|"env"|"oauth", "key": "<header or env name, or client_secret>", "secret_name": "<keyring name>"}`. Moving `oauth.client_secret` keeps the server signed in, since the reference resolves to the same secret. Unblocks the UI's Convert-to-secret affordance for values the API redacts on the read path.
 // @Tags servers
 // @Accept json
 // @Produce json
@@ -3365,6 +3363,7 @@ func (s *Server) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} map[string]interface{} "Secret stored, config updated with reference"
 // @Failure 400 {object} contracts.ErrorResponse "Bad scope/key/secret_name, or value is already a reference / empty"
 // @Failure 404 {object} contracts.ErrorResponse "Server or key not found"
+// @Failure 409 {object} contracts.ErrorResponse "The OAuth client secret changed while it was being stored"
 // @Failure 500 {object} contracts.ErrorResponse "Secret resolver or config update failed"
 // @Failure 403 {object} contracts.ErrorResponse "Forbidden (agent tokens cannot mutate servers)"
 // @Router /api/v1/servers/{id}/config-to-secret [post]
@@ -3384,12 +3383,16 @@ func (s *Server) handleConvertConfigToSecret(w http.ResponseWriter, r *http.Requ
 		s.writeError(w, r, http.StatusBadRequest, "Invalid request body")
 		return
 	}
-	if req.Scope != "header" && req.Scope != "env" {
-		s.writeError(w, r, http.StatusBadRequest, `"scope" must be "header" or "env"`)
+	if req.Scope != "header" && req.Scope != "env" && req.Scope != "oauth" {
+		s.writeError(w, r, http.StatusBadRequest, `"scope" must be "header", "env" or "oauth"`)
 		return
 	}
 	if req.Key == "" {
 		s.writeError(w, r, http.StatusBadRequest, `"key" is required`)
+		return
+	}
+	if req.Scope == "oauth" && req.Key != "client_secret" {
+		s.writeError(w, r, http.StatusBadRequest, `"key" must be "client_secret" for scope "oauth"`)
 		return
 	}
 	if req.SecretName == "" {
@@ -3419,10 +3422,15 @@ func (s *Server) handleConvertConfigToSecret(w http.ResponseWriter, r *http.Requ
 
 	var value string
 	var present bool
-	if req.Scope == "header" {
+	switch req.Scope {
+	case "header":
 		value, present = sc.Headers[req.Key]
-	} else {
+	case "env":
 		value, present = sc.Env[req.Key]
+	case "oauth":
+		if sc.OAuth != nil {
+			value, present = sc.OAuth.ClientSecret, true
+		}
 	}
 	if !present {
 		s.writeError(w, r, http.StatusNotFound, fmt.Sprintf("%s %q not found on server %q", req.Scope, req.Key, serverName))
@@ -3465,14 +3473,23 @@ func (s *Server) handleConvertConfigToSecret(w http.ResponseWriter, r *http.Requ
 	// we care about, from the entry the update is applied to.
 	buildUpdates := func(cur *config.ServerConfig) *config.ServerConfig {
 		updates := &config.ServerConfig{Name: serverName}
-		if req.Scope == "header" {
+		switch req.Scope {
+		case "oauth":
+			// An oauth block in an update replaces the stored one, so send
+			// the live block with only the secret swapped.
+			if cur.OAuth != nil {
+				o := *cur.OAuth
+				o.ClientSecret = referenceStr
+				updates.OAuth = &o
+			}
+		case "header":
 			merged := map[string]string{}
 			for k, v := range cur.Headers {
 				merged[k] = v
 			}
 			merged[req.Key] = referenceStr
 			updates.Headers = merged
-		} else {
+		default:
 			merged := map[string]string{}
 			for k, v := range cur.Env {
 				merged[k] = v
@@ -3492,10 +3509,20 @@ func (s *Server) handleConvertConfigToSecret(w http.ResponseWriter, r *http.Requ
 		// Spec 116: merged inside the config commit, on the live entry, so a
 		// concurrent edit of another header or env key is not reverted.
 		updateErr = patcher.PatchServer(ctx, serverName, func(cur *config.ServerConfig) (*config.ServerConfig, error) {
+			// The keyring now holds the secret read before the commit; if the
+			// live block changed since, referencing it would replace a newer
+			// secret (or answer for a block that is gone).
+			if req.Scope == "oauth" && (cur.OAuth == nil || cur.OAuth.ClientSecret != value) {
+				return nil, errOAuthSecretChanged
+			}
 			return buildUpdates(cur), nil
 		})
 	} else {
 		updateErr = s.controller.UpdateServer(ctx, serverName, buildUpdates(sc))
+	}
+	if errors.Is(updateErr, errOAuthSecretChanged) {
+		s.writeError(w, r, http.StatusConflict, fmt.Sprintf("the OAuth client secret of %q changed while it was being stored; nothing was changed in the config, and keyring secret %q is not referenced", serverName, req.SecretName))
+		return
 	}
 	if err := updateErr; err != nil {
 		s.logger.Errorw("config-to-secret: keyring write succeeded but config update failed; secret is stored but not referenced",
@@ -4123,7 +4150,7 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 
 // handleServerLogout godoc
 // @Summary Clear OAuth token and disconnect server
-// @Description Clear OAuth authentication token and disconnect a specific upstream MCP server. The server will need to re-authenticate before tools can be used again.
+// @Description Clear OAuth authentication token and disconnect a specific upstream MCP server. The server will need to re-authenticate before tools can be used again. The whole stored OAuth record goes, including a dynamically registered client, so the next sign-in registers a new one; this also works when no sign-in was completed.
 // @Tags servers
 // @Produce json
 // @Security ApiKeyAuth
@@ -4324,7 +4351,7 @@ func (s *Server) handleGetServerTools(w http.ResponseWriter, r *http.Request) {
 	// Convert + enrich (shared with the global tools endpoint, spec 050).
 	// Hash pins are operator-tier only (Spec 098 T020).
 	tier, _ := disclosureTier(r)
-	typedTools := s.enrichServerTools(serverID, tools, tier == preflight.TierOperator)
+	typedTools := s.enrichServerTools(serverID, tools, tier == preflight.TierOperator, incarnation)
 
 	// Sort: pending/changed tools first, then approved
 	sort.SliceStable(typedTools, func(i, j int) bool {
@@ -4359,7 +4386,10 @@ func (s *Server) handleGetServerTools(w http.ResponseWriter, r *http.Request) {
 // disclosure tier — never pass true unconditionally: the agent-token tier must
 // not receive hashes (Spec 098 FR-013) or upstream text no review has
 // approved (Spec 137 FR-013a).
-func (s *Server) enrichServerTools(serverID string, tools []map[string]interface{}, admin bool) []contracts.Tool {
+//
+// incarnation is the server incarnation the rows were read at (0 when the
+// controller reports none); titles are read bound to it.
+func (s *Server) enrichServerTools(serverID string, tools []map[string]interface{}, admin bool, incarnation int64) []contracts.Tool {
 	discloseHash := admin
 	typedTools := contracts.ConvertGenericToolsToTyped(tools)
 	if admin {
@@ -4379,6 +4409,10 @@ func (s *Server) enrichServerTools(serverID string, tools []map[string]interface
 		IsToolConfigDenied(serverName, toolName string) bool
 	}
 	configChecker, hasConfigChecker := s.controller.(configDeniedChecker)
+	// Spec 137 FR-008: titles are taken from the approval record through the
+	// runtime's servable gate when the response is built. A controller
+	// without the projection serves no title (fail closed).
+	titles, hasTitles := s.controller.(toolTitleProjector)
 
 	enrichedCount := 0
 	var firstErr error
@@ -4400,6 +4434,14 @@ func (s *Server) enrichServerTools(serverID string, tools []map[string]interface
 			if discloseHash && record.CurrentHash != "" {
 				typedTools[i].Hash = preflight.FormatPin(record.HashSchemaVersion, record.CurrentHash)
 			}
+			var tf contracts.ToolTitleFields
+			// A row from the index fallback has no incarnation of its own;
+			// its titles cannot be bound to it, so it gets none (fail closed).
+			unverified, _ := tools[i]["titles_unverified"].(bool)
+			if hasTitles && !unverified {
+				tf = titleFieldsOf(titles.ToolTitlesAt(serverID, typedTools[i].Name, incarnation))
+			}
+			contracts.ApplyToolTitleFields(&typedTools[i], tf, admin)
 			enrichedCount++
 		} else if i == 0 {
 			firstErr = err
@@ -4412,6 +4454,31 @@ func (s *Server) enrichServerTools(serverID string, tools []map[string]interface
 		s.logger.Debugw("Tool approval enrichment partial", "server", serverID, "enriched", enrichedCount, "total", len(typedTools), "error", firstErr)
 	}
 	return typedTools
+}
+
+// toolTitleProjector is the runtime's title projection (Spec 137 FR-008,
+// FR-020): one tool's emitted and administrator title fields from ONE
+// approval-record read through the servable gate, bound to the incarnation
+// the rows were read at.
+type toolTitleProjector interface {
+	ToolTitlesAt(serverName, toolName string, incarnation int64) internalRuntime.ToolTitleReview
+}
+
+// titleFieldsOf converts the runtime projection (ApplyToolTitleFields decides
+// who sees which field).
+func titleFieldsOf(v internalRuntime.ToolTitleReview) contracts.ToolTitleFields {
+	tf := contracts.ToolTitleFields{
+		Title: v.Title, AnnotationsTitle: v.AnnotationsTitle,
+		ApprovedTitle: v.ApprovedTitle, ApprovedAnnotationsTitle: v.ApprovedAnnotationsTitle,
+		PendingTitle: v.PendingTitle, PendingAnnotationsTitle: v.PendingAnnotationsTitle,
+	}
+	if inv := v.TitleInvalid; inv != nil {
+		tf.TitleInvalid = &contracts.ToolTitleInvalid{Reason: inv.Reason, Preview: inv.Preview}
+	}
+	if inv := v.AnnotationsTitleInvalid; inv != nil {
+		tf.AnnotationsTitleInvalid = &contracts.ToolTitleInvalid{Reason: inv.Reason, Preview: inv.Preview}
+	}
+	return tf
 }
 
 // globalToolsUsageWindow is the fixed look-back window for the usage columns on
@@ -4562,7 +4629,7 @@ func (s *Server) handleGetGlobalTools(w http.ResponseWriter, r *http.Request) {
 		}
 		generic = filterProfileToolRows(s.controller, r.Context(), name, generic)
 
-		typed := s.enrichServerTools(name, generic, discloseHash)
+		typed := s.enrichServerTools(name, generic, discloseHash, serverInc)
 		for i := range typed {
 			typed[i].ServerIncarnation = serverInc
 			if st, ok := usage[name+"\x00"+typed[i].Name]; ok {
@@ -7457,18 +7524,183 @@ type approveToolsRequest struct {
 	// reviewed (Spec 116 FR-017); 409 server_replaced on a mismatch. It is
 	// independent of ExpectedHashes and the two may be sent together.
 	ExpectedIncarnation int64 `json:"expected_incarnation,omitempty"`
+	// ApproveTitles is the Spec 137 FR-012 title intent: the tools whose
+	// titles the client displayed in this confirmation. Only a bound request
+	// (expected_hashes) may carry it; each named tool must also be in tools
+	// (or, with approve_all, have a pending title). The valid pending titles
+	// of the named tools are approved together with their contracts; an
+	// approved tool named here gets its titles approved alone. Absent or
+	// empty approves contracts only.
+	ApproveTitles titleIntent `json:"approve_titles,omitempty"`
 }
+
+// jsonDuplicateKey reports the first object key repeated within one JSON
+// object at any depth. Top-level keys are request fields, which
+// encoding/json matches case-insensitively, so they compare case-folded;
+// nested keys (tool names in expected_hashes) compare exactly. Numbers are
+// read as json.Number so a value beyond float64 (which encoding/json skips in
+// an unknown field) cannot end the walk early; any walk error is returned so
+// the caller fails closed (Spec 137 review round 28).
+const jsonDuplicateKeyMaxDepth = 10000
+
+func jsonDuplicateKey(data []byte) (string, bool, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	depth := 0
+	var walk func() (string, bool, error)
+	walk = func() (string, bool, error) {
+		tok, err := dec.Token()
+		if err != nil {
+			return "", false, err
+		}
+		delim, ok := tok.(json.Delim)
+		if !ok {
+			return "", false, nil
+		}
+		// encoding/json refuses nesting deeper than 10,000; the walk stops
+		// there too instead of recursing through an 8 MiB body (round 29).
+		if depth >= jsonDuplicateKeyMaxDepth {
+			return "", false, errors.New("JSON nesting too deep")
+		}
+		switch delim {
+		case '{':
+			topLevel := depth == 0
+			depth++
+			defer func() { depth-- }()
+			seen := make(map[string]struct{})
+			for dec.More() {
+				kt, err := dec.Token()
+				if err != nil {
+					return "", false, err
+				}
+				key, _ := kt.(string)
+				// Top-level keys are struct fields, which encoding/json
+				// matches with Unicode simple folding; nested keys (tool
+				// names) are exact.
+				id := key
+				if topLevel {
+					id = simpleFoldKey(key)
+				}
+				if _, dup := seen[id]; dup {
+					return key, true, nil
+				}
+				seen[id] = struct{}{}
+				if k, dup, err := walk(); dup || err != nil {
+					return k, dup, err
+				}
+			}
+		case '[':
+			depth++
+			defer func() { depth-- }()
+			for dec.More() {
+				if k, dup, err := walk(); dup || err != nil {
+					return k, dup, err
+				}
+			}
+		}
+		_, err = dec.Token() // closing delimiter
+		return "", false, err
+	}
+	return walk()
+}
+
+// simpleFoldKey maps s to one representative of its Unicode simple-folding
+// class (the smallest rune of each rune's fold orbit), so two strings are
+// strings.EqualFold exactly when their keys are equal.
+func simpleFoldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		low := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < low {
+				low = f
+			}
+		}
+		b.WriteRune(low)
+	}
+	return b.String()
+}
+
+// approveToolsBodyMaxBytes bounds a tools/approve request body: about
+// 40,000 bound tool entries, far above any real review.
+const approveToolsBodyMaxBytes = 8 << 20
+
+// errTitleIntentEntry refuses a null or empty approve_titles entry.
+var errTitleIntentEntry = errors.New("approve_titles entries must be tool names: null or empty entries are not allowed")
+
+// titleIntent decodes approve_titles into a fresh slice each time, so a
+// repeated approve_titles field cannot keep an element of an earlier one
+// (encoding/json reuses a slice's backing array and leaves a string
+// untouched for null), and rejects null or empty entries as malformed.
+type titleIntent []string
+
+func (ti *titleIntent) UnmarshalJSON(data []byte) error {
+	var raw []*string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw == nil {
+		*ti = nil
+		return nil
+	}
+	out := make(titleIntent, 0, len(raw))
+	for _, name := range raw {
+		if name == nil || *name == "" {
+			return errTitleIntentEntry
+		}
+		out = append(out, *name)
+	}
+	*ti = out
+	return nil
+}
+
+// reviewedTitleController is the controller half of the Spec 137 title
+// intent.
+type reviewedTitleController interface {
+	ApproveToolsReviewedWithTitlesOutcomeAt(serverName string, toolNames []string, allTools bool, expected map[string]string, titles []string, approvedBy string, expectedIncarnation int64) (internalRuntime.TitleApprovalOutcome, error)
+}
+
+// errTitleIntentUnsupported refuses a title intent the controller cannot
+// honour: approving the contracts alone would silently drop what the client
+// asked for.
+var errTitleIntentUnsupported = fmt.Errorf("%w: not supported by this server", internalRuntime.ErrTitleIntentInvalid)
 
 // approveAllReviewed / approveToolsReviewed run the review-bound writers,
 // carrying the expected incarnation when the controller supports it.
-func (s *Server) approveAllReviewed(serverID string, expected map[string]string, inc int64) (int, error) {
-	if ic, ok := s.controller.(reviewedIncarnationController); ok {
-		return ic.ApproveAllToolsReviewedAt(serverID, expected, "api", inc)
+//
+// titlesApproved is the number of tools whose titles the locked operation
+// approved (Spec 137); -1 when the request carried no title intent.
+func (s *Server) approveAllReviewed(serverID string, expected map[string]string, titles []string, inc int64) (count, titlesApproved int, err error) {
+	if len(titles) > 0 {
+		tc, ok := s.controller.(reviewedTitleController)
+		if !ok {
+			return 0, -1, errTitleIntentUnsupported
+		}
+		out, err := tc.ApproveToolsReviewedWithTitlesOutcomeAt(serverID, nil, true, expected, titles, "api", inc)
+		return out.Approved, out.TitlesApproved, err
 	}
-	return s.controller.ApproveAllToolsReviewed(serverID, expected, "api")
+	if ic, ok := s.controller.(reviewedIncarnationController); ok {
+		count, err = ic.ApproveAllToolsReviewedAt(serverID, expected, "api", inc)
+		return count, -1, err
+	}
+	count, err = s.controller.ApproveAllToolsReviewed(serverID, expected, "api")
+	return count, -1, err
 }
 
-func (s *Server) approveToolsReviewed(serverID string, tools []string, expected map[string]string, inc int64) error {
+func (s *Server) approveToolsReviewed(serverID string, tools []string, expected map[string]string, titles []string, inc int64) (titlesApproved int, err error) {
+	if len(titles) > 0 {
+		tc, ok := s.controller.(reviewedTitleController)
+		if !ok {
+			return -1, errTitleIntentUnsupported
+		}
+		out, err := tc.ApproveToolsReviewedWithTitlesOutcomeAt(serverID, tools, false, expected, titles, "api", inc)
+		return out.TitlesApproved, err
+	}
+	return -1, s.approveToolsReviewedPlain(serverID, tools, expected, inc)
+}
+
+func (s *Server) approveToolsReviewedPlain(serverID string, tools []string, expected map[string]string, inc int64) error {
 	if ic, ok := s.controller.(reviewedIncarnationController); ok {
 		_, err := ic.ApproveToolsReviewedAt(serverID, tools, expected, "api", inc)
 		return err
@@ -7480,7 +7712,7 @@ func (s *Server) approveToolsReviewed(serverID string, tools []string, expected 
 // handleApproveTools handles POST /api/v1/servers/{id}/tools/approve
 //
 // @Summary Approve tools for a server
-// @Description Approves the given pending/changed tools (or all of them with approve_all). With expected_hashes (tool name -> the review's current_hash) the approval is bound to the reviewed definitions: when a requested tool (approve_all: any pending or changed tool) no longer matches, the response is 409 review_out_of_date and nothing is approved.
+// @Description Approves the given pending/changed tools (or all of them with approve_all). With expected_hashes (tool name -> the review's current_hash) the approval is bound to the reviewed definitions: when a requested tool (approve_all: any pending or changed tool) no longer matches, the response is 409 review_out_of_date and nothing is approved. approve_titles (bound requests only) names the tools whose pending titles the client showed; their titles are approved in the same write (Spec 137). Without it no title is approved.
 // @Tags servers
 // @Accept json
 // @Produce json
@@ -7499,30 +7731,69 @@ func (s *Server) handleApproveTools(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req approveToolsRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, approveToolsBodyMaxBytes))
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			s.writeError(w, r, http.StatusBadRequest, fmt.Sprintf("Request body is larger than %d bytes", approveToolsBodyMaxBytes))
+			return
+		}
 		s.writeError(w, r, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
+		return
+	}
+	// A repeated field is ambiguous: encoding/json merges maps and keeps
+	// earlier slice elements, so a binding sent once could survive a later
+	// empty one (Spec 137 review round 23).
+	if key, dup, err := jsonDuplicateKey(body); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
+		return
+	} else if dup {
+		s.writeError(w, r, http.StatusBadRequest, fmt.Sprintf("Invalid request body: duplicate field %q", key))
+		return
+	}
+	var req approveToolsRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
+		return
+	}
+	if req.ExpectedIncarnation < 0 {
+		// Zero means unbound; a negative value is malformed and must not
+		// fall back to the current server (as the skills endpoints refuse).
+		s.writeError(w, r, http.StatusBadRequest, "expected_incarnation must not be negative")
 		return
 	}
 	bound := req.ExpectedHashes != nil
 	ic := s.incarnationController()
+	if len(req.ApproveTitles) > 0 && !bound {
+		s.writeError(w, r, http.StatusBadRequest, "approve_titles requires expected_hashes: only a review-bound approval can approve titles")
+		return
+	}
+	// titleIntent refused null or empty entries while decoding (400): one
+	// dispatched would read as a missing tool and answer 409, which no
+	// refresh fixes.
+	req.ApproveTitles = uniqueStrings(req.ApproveTitles)
 
 	if req.ApproveAll {
 		var (
-			count int
-			err   error
+			count          int
+			titlesApproved = -1
+			err            error
 		)
 		switch {
 		case bound:
 			// Both bindings travel together: the incarnation (server
 			// identity) and the hashes (reviewed definitions).
-			count, err = s.approveAllReviewed(serverID, req.ExpectedHashes, req.ExpectedIncarnation)
+			count, titlesApproved, err = s.approveAllReviewed(serverID, req.ExpectedHashes, req.ApproveTitles, req.ExpectedIncarnation)
 		case ic != nil:
 			count, err = ic.ApproveAllToolsAt(serverID, "api", req.ExpectedIncarnation)
 		default:
 			count, err = s.controller.ApproveAllTools(serverID, "api")
 		}
 		if s.writeStaleReview(w, r, err) {
+			return
+		}
+		if errors.Is(err, internalRuntime.ErrTitleIntentInvalid) {
+			s.writeError(w, r, http.StatusBadRequest, err.Error())
 			return
 		}
 		if err != nil {
@@ -7542,6 +7813,11 @@ func (s *Server) handleApproveTools(w http.ResponseWriter, r *http.Request) {
 			response["outcome_unavailable"] = true
 			response["message"] = fmt.Sprintf("Approved %d tools for server %s, but the remaining tool state could not be read back; check it with GET /api/v1/servers/%s/review", count, serverID, serverID)
 		}
+		if titlesApproved >= 0 {
+			// Counted by the locked operation itself (Spec 137).
+			response["titles_approved"] = titlesApproved
+			response["message"] = fmt.Sprintf("%s; approved the titles of %d", response["message"], titlesApproved)
+		}
 		s.writeSuccess(w, response)
 		return
 	}
@@ -7552,17 +7828,22 @@ func (s *Server) handleApproveTools(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var approveErr error
+	titlesApproved := -1
 	if bound {
 		// A bound request validates, writes and reports each name once
 		// (Spec 117 edge case: duplicates).
 		req.Tools = uniqueStrings(req.Tools)
-		approveErr = s.approveToolsReviewed(serverID, req.Tools, req.ExpectedHashes, req.ExpectedIncarnation)
+		titlesApproved, approveErr = s.approveToolsReviewed(serverID, req.Tools, req.ExpectedHashes, req.ApproveTitles, req.ExpectedIncarnation)
 	} else if ic != nil {
 		approveErr = ic.ApproveToolsAt(serverID, req.Tools, "api", req.ExpectedIncarnation)
 	} else {
 		approveErr = s.controller.ApproveTools(serverID, req.Tools, "api")
 	}
 	if s.writeStaleReview(w, r, approveErr) {
+		return
+	}
+	if errors.Is(approveErr, internalRuntime.ErrTitleIntentInvalid) {
+		s.writeError(w, r, http.StatusBadRequest, approveErr.Error())
 		return
 	}
 	if approveErr != nil {
@@ -7577,6 +7858,11 @@ func (s *Server) handleApproveTools(w http.ResponseWriter, r *http.Request) {
 	// applied with outcome_unavailable rather than echoing the request.
 	approved := 0
 	response := map[string]interface{}{"tools": req.Tools}
+	if titlesApproved >= 0 {
+		// Counted by the locked operation: known even when the readback
+		// below fails (Spec 137).
+		response["titles_approved"] = titlesApproved
+	}
 	records, outcome, ok := s.toolApprovalOutcomeFor(serverID)
 	if !ok {
 		response["approved"] = 0
@@ -7605,6 +7891,9 @@ func (s *Server) handleApproveTools(w http.ResponseWriter, r *http.Request) {
 	outcome.addTo(response)
 	response["approved"] = approved
 	response["message"] = fmt.Sprintf("Approved %d of %d requested tools for server %s", approved, len(req.Tools), serverID)
+	if titlesApproved >= 0 {
+		response["message"] = fmt.Sprintf("Approved %d of %d requested tools and the titles of %d for server %s", approved, len(req.Tools), titlesApproved, serverID)
+	}
 	s.writeSuccess(w, response)
 }
 

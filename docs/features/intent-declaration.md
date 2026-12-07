@@ -224,16 +224,16 @@ Execute tools via CLI with explicit intent:
 
 ```bash
 # Read operation
-mcpproxy call tool-read github:list_repos --args '{"org": "myorg"}'
+mcpproxy call tool-read --tool-name=github:list_repos --json_args='{"org": "myorg"}'
 
 # Write operation
-mcpproxy call tool-write github:create_issue \
-  --args '{"title": "Bug", "body": "Details"}' \
+mcpproxy call tool-write --tool-name=github:create_issue \
+  --json_args='{"title": "Bug", "body": "Details"}' \
   --reason "Creating bug report"
 
 # Destructive operation
-mcpproxy call tool-destructive github:delete_repo \
-  --args '{"repo": "test"}' \
+mcpproxy call tool-destructive --tool-name=github:delete_repo \
+  --json_args='{"repo": "test"}' \
   --sensitivity private \
   --reason "User confirmed deletion"
 ```
@@ -242,7 +242,8 @@ mcpproxy call tool-destructive github:delete_repo \
 
 | Flag | Description |
 |------|-------------|
-| `--args` | Tool arguments as JSON |
+| `--tool-name` | Tool as `server:tool` |
+| `--json_args` | Tool arguments as JSON |
 | `--reason` | Optional reason for audit trail |
 | `--sensitivity` | Data sensitivity: `public`, `internal`, `private`, `unknown` |
 

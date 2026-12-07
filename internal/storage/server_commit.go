@@ -69,6 +69,11 @@ type ServerCommitBatch struct {
 	// boot-time orphan GC (a config that came up empty must not wipe every
 	// approval and credential). Replaces always purge.
 	RowOnlyRemoves bool
+	// Renames maps a removed name to the saved name it was renamed to: the
+	// old name's trust and credential state moves to the new name in this
+	// transaction instead of being purged (server_rename.go). The old name
+	// must be in Removes, the new one saved and neither replaced.
+	Renames map[string]string
 }
 
 // StoredServer is one upstreams row as a config entry plus its stamp.
@@ -137,6 +142,22 @@ func (m *Manager) ApplyServerCommitWithReport(b *ServerCommitBatch) (map[string]
 			return nil, fmt.Errorf("%w: OAuth clear for %q without a row save", ErrInvariant, n)
 		}
 	}
+	renameSaves := make(map[string]ServerSave, len(b.Renames))
+	renameTargets := make(map[string]bool, len(b.Renames))
+	for from, to := range b.Renames {
+		if !deleted[from] || replaced[from] || b.RowOnlyRemoves {
+			return nil, fmt.Errorf("%w: renamed %q is not a plain removal", ErrInvariant, from)
+		}
+		if !saved[to] || replaced[to] || deleted[to] || renameTargets[to] {
+			return nil, fmt.Errorf("%w: rename target %q is not a plain new row", ErrInvariant, to)
+		}
+		renameTargets[to] = true
+		for _, s := range b.Saves {
+			if s.Config.Name == to {
+				renameSaves[from] = s
+			}
+		}
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -159,6 +180,18 @@ func (m *Manager) ApplyServerCommitWithReport(b *ServerCommitBatch) (map[string]
 				if err := deleteToolCallHistoryForNameTx(tx, name); err != nil {
 					return fmt.Errorf("delete tool call history for %s: %w", name, err)
 				}
+				continue
+			}
+			if to, ok := b.Renames[name]; ok {
+				if bucket.Get([]byte(to)) != nil {
+					return fmt.Errorf("rename %s: a row is already stored under %q: %w", name, to, ErrRenameTargetReferenced)
+				}
+				s := renameSaves[name]
+				rep, err := renameServerTx(tx, m.db.oauthKey, name, to, s.Config, s.Stamp)
+				if err != nil {
+					return fmt.Errorf("rename %s to %s: %w", name, to, err)
+				}
+				reports[name] = rep
 				continue
 			}
 			rep, err := purgeServerTx(tx, name)

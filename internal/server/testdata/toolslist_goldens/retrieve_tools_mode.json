@@ -326,6 +326,14 @@
     "description": "Administrator tool to manage profiles and client bindings; every operation takes the REST argument names and returns the REST data (/api/v1/profiles, /clients, /access/explain, /access/suggest). Operations: list, get, create, update (full replace), delete, rename, classify, assign (one client to a profile, or bulk from_profile to to_profile), list_clients, effective_tools, explain, suggest (read-only: profile changes proposed from blocked calls). Writes are refused under read_only_mode or disable_management and by the binding guard (binding_bypassable_without_auth); errors carry the REST error body.",
     "inputSchema": {
       "properties": {
+        "allow_remote": {
+          "description": "create, update: true lets remote clients signed in through the tunnel be bound to the profile (off by default); omitted on update keeps the stored value.",
+          "type": "boolean"
+        },
+        "allow_remote_base": {
+          "description": "update: the allow_remote value this update expects to replace; required when allow_remote changes, a mismatch refuses the update (409 allow_remote_conflict).",
+          "type": "boolean"
+        },
         "anonymous": {
           "description": "explain: explain a caller with no credential.",
           "type": "boolean"
@@ -723,7 +731,7 @@
       "idempotentHint": false,
       "openWorldHint": false
     },
-    "description": "Manage upstream MCP servers - add, remove, update, and list servers. Includes Docker isolation configuration and connection status monitoring. SECURITY: Newly added servers are automatically quarantined to prevent Tool Poisoning Attacks (TPAs). Use 'quarantine_security' tool to review and manage quarantined servers. NOTE: Unquarantining servers is only available through manual config editing or system tray UI for security.\n\nDocker Isolation: Use 'isolation_json' parameter to configure per-server Docker images, CPU/memory limits, and network isolation. Example: {\"enabled\": true, \"image\": \"node:20\", \"network_mode\": \"bridge\"}.\n\nSMART PATCHING (update/patch): Uses deep merge - only specify fields you want to change. Omitted fields are PRESERVED, not removed. Examples:\n- Enable server: {\"operation\": \"patch\", \"name\": \"my-server\", \"enabled\": true} - only enabled changes\n- Enable isolation: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"enabled\\\": true}\"} - enables isolation with defaults\n- Update image: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"image\\\": \\\"python:3.12\\\"}\"} - other isolation fields preserved\n- Add env var: env_json merges with existing vars\n- Replace args: args_json replaces entirely (arrays not merged)\n- Remove field: use 'null' (e.g., isolation_json: \"null\" removes isolation)\n\nREDACTION (update/patch): the returned 'changes' diff keeps every field PATH exact, but MASKS values under secret-bearing keys (env vars, headers, oauth secrets, credential-shaped argv tokens) in both this response and the activity log. Non-secret values round-trip unchanged; do not read a masked value back as what was stored.",
+    "description": "Manage upstream MCP servers - add, remove, update, and list servers. Includes Docker isolation configuration and connection status monitoring. SECURITY: Newly added servers are automatically quarantined to prevent Tool Poisoning Attacks (TPAs). Use 'quarantine_security' tool to review and manage quarantined servers. NOTE: Unquarantining servers is only available through manual config editing or system tray UI for security.\n\nDocker Isolation: Use 'isolation_json' parameter to configure per-server Docker images, CPU/memory limits, and network isolation. Example: {\"enabled\": true, \"image\": \"node:20\", \"network_mode\": \"bridge\"}.\n\nSMART PATCHING (update/patch): Uses deep merge - only specify fields you want to change. Omitted fields are PRESERVED, not removed. Examples:\n- Enable server: {\"operation\": \"patch\", \"name\": \"my-server\", \"enabled\": true} - only enabled changes\n- Enable isolation: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"enabled\\\": true}\"} - enables isolation with defaults\n- Update image: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"image\\\": \\\"python:3.12\\\"}\"} - other isolation fields preserved\n- Add env var: env_json merges with existing vars\n- Replace args: args_json replaces entirely (arrays not merged)\n- Remove field: use 'null' (e.g., isolation_json: \"null\" removes isolation)\n\nREDACTION (update/patch): the returned 'changes' diff keeps every field PATH exact, but MASKS values under secret-bearing keys (env vars, headers, oauth secrets, credential-shaped argv tokens) in both this response and the activity log. Non-secret values round-trip unchanged; do not read a masked value back as what was stored.\n\nOAUTH (update/patch): oauth_json is the exception to deep merge. It REPLACES the whole OAuth block, so send it whole (read it from 'list'; a masked value copied from there keeps the stored secret).",
     "inputSchema": {
       "properties": {
         "args_json": {
@@ -779,19 +787,24 @@
           "type": "number"
         },
         "name": {
-          "description": "Server name (required for add/remove/update/patch/tail_log operations; optional name override for add_from_registry)",
+          "description": "Server name (required for add/remove/rename/update/patch/tail_log operations; optional name override for add_from_registry)",
+          "type": "string"
+        },
+        "new_name": {
+          "description": "New server name - required for rename",
           "type": "string"
         },
         "oauth_json": {
-          "description": "OAuth config as JSON object. MERGES with existing settings. Use 'null' to remove OAuth entirely. Fields: client_id, client_secret, scopes (array - replaces).",
+          "description": "OAuth config as JSON object. For update/patch it REPLACES the whole stored OAuth block, unlike the other *_json parameters: any field you leave out is cleared. To change one field, read the block from 'list' and send it back whole with that field changed. A masked value copied from 'list' (such as client_secret) keeps the stored value; any other mask is refused. Use 'null' to remove OAuth entirely. Changing client_id, client_secret, scopes, redirect_uri, callback_base_url, extra_params, pkce_enabled, an endpoint or auth_server_metadata_url signs the server out (its stored tokens and registered client are cleared), and so does adding or removing the block; refresh_replay_enabled and skip_issuer_validation do not. Fields: client_id, client_secret, scopes, redirect_uri, callback_base_url, extra_params, pkce_enabled, authorization_endpoint, token_endpoint, registration_endpoint, auth_server_metadata_url, refresh_replay_enabled, skip_issuer_validation.",
           "type": "string"
         },
         "operation": {
-          "description": "Operation: list, add, remove, update, patch, tail_log, add_from_registry, enable, disable, restart, refresh. 'update' and 'patch' use smart merge - only specified fields change, others preserved. 'add_from_registry' adds an upstream from a registry reference (registry+id) so you need not hand-construct command/args/url - the server re-derives the runnable config and quarantines it. 'refresh' re-discovers and re-indexes a server's tools without changing any security state - use it to make just-approved tools searchable immediately. For quarantine operations, use the 'quarantine_security' tool.",
+          "description": "Operation: list, add, remove, rename, update, patch, tail_log, add_from_registry, enable, disable, restart, refresh. 'rename' renames server 'name' to 'new_name', keeping its approvals, quarantine state and OAuth login and updating every profile, rule and agent-token reference to it. 'update' and 'patch' use smart merge - only specified fields change, others preserved. 'add_from_registry' adds an upstream from a registry reference (registry+id) so you need not hand-construct command/args/url - the server re-derives the runnable config and quarantines it. 'refresh' re-discovers and re-indexes a server's tools without changing any security state - use it to make just-approved tools searchable immediately. For quarantine operations, use the 'quarantine_security' tool.",
           "enum": [
             "list",
             "add",
             "remove",
+            "rename",
             "update",
             "patch",
             "tail_log",

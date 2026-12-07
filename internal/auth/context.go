@@ -96,7 +96,16 @@ type AuthContext struct {
 	// (Spec 107). Stamped by apiKeyAuthMiddleware, mcpAuthMiddleware and the
 	// server-edition middleware; empty for contexts built in-process.
 	CredentialKind CredentialKind
+
+	// Remote marks a request that arrived through the operator's tunnel and
+	// authenticated with a Spec 145 remote access token. Such a context is
+	// always a locked client credential; the MCP surface it sees is the
+	// FR-022 allow-list.
+	Remote bool
 }
+
+// IsRemote reports whether ac is a remote (tunnel) credential. Nil-safe.
+func (ac *AuthContext) IsRemote() bool { return ac != nil && ac.Remote }
 
 // IsSessionPrincipal reports whether this context was installed by a session
 // credential — the mcpproxy_session cookie or a user JWT (Spec 107 FR-002

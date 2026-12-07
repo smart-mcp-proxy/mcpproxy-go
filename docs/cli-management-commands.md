@@ -209,6 +209,22 @@ Remove server 'notion'? [y/N]: y
 
 ---
 
+### `mcpproxy upstream rename`
+
+Rename an upstream server, keeping its tool approvals, quarantine state and OAuth
+login. Profiles, tool rules and agent tokens that name it are updated in the same
+write. Needs the running daemon: editing the name in `mcp_config.json` by hand is a
+removal plus an add and drops that state.
+
+```bash
+mcpproxy upstream rename gh github
+mcpproxy upstream rename gh github -o json   # what moved, per store
+```
+
+See [Renaming a server](features/server-rename.md).
+
+---
+
 ### `mcpproxy upstream add-json`
 
 Add an upstream server using a JSON configuration object.
@@ -588,6 +604,21 @@ mcpproxy connect cursor --profile work --switchable
 mcpproxy connect --all --profile all           # Every supported client, all servers
 ```
 
+### `mcpproxy upstream instructions <server>`
+
+Review the instructions an upstream server sends in its `initialize` handshake (Spec 146). Daemon-only and administrator-only. Agents on `/mcp/s/<server>` receive only the approved copy. See [Server instructions are reviewed](features/security-quarantine.md#server-instructions).
+
+```bash
+mcpproxy upstream instructions <server>                  # status, approved copy, current text, scan
+mcpproxy upstream instructions <server> --diff           # approved copy vs current text
+mcpproxy upstream instructions approve <server> [--expect-hash in1-...] [--yes]
+mcpproxy upstream instructions block <server>
+mcpproxy upstream instructions unblock <server>
+mcpproxy review approve <server> --approve-instructions  # with the server (quarantined) or after its tools (trusted)
+```
+
+Statuses: `none`, `checking`, `pending`, `approved`, `changed`, `unusable`, `absent`, `blocked`, `off`. `approve` prints the current text and its hash and sends the approval bound to that hash and the server incarnation; a text that changed in between is refused, nothing is approved and the command exits with status 1. Without `--yes` it asks on a terminal and refuses without one. On a quarantined server `review approve --approve-instructions` sends `expected_instructions_hash` with the server approval, so both are approved together or neither is. All subcommands accept `-o json|yaml`.
+
 ### `mcpproxy skills`
 
 Inspect and approve the agent skills that upstream servers serve through the MCP skills extension (Spec 125). Daemon-only and administrator-only. On unless `enable_skills: false` is set; only approved skills are offered to agents. See [Skills over MCP](features/skills.md).
@@ -614,6 +645,10 @@ mcpproxy skills unblock <server>:<skill> [<server>:<skill>...]
 ### Profiles, clients, access explanations and token profiles (Spec 108)
 
 The `profile`, `client` (bindings), `access explain` and `token --profile` commands are documented on the published site: <https://docs.mcpproxy.app/cli/profile-commands> (source: `docs/cli/profile-commands.md`).
+
+### Stdio bridge for stdio-only clients (Spec 141)
+
+`mcpproxy stdio` connects an MCP client that only speaks stdio (e.g. Claude Desktop) to the running core over its socket, without Node.js or an API key in the client config. Flags, authentication, endpoints and exit codes: <https://docs.mcpproxy.app/cli/stdio-command> (source: `docs/cli/stdio-command.md`).
 
 ## Common Workflows
 
@@ -643,7 +678,7 @@ mcpproxy upstream list
 mcpproxy upstream logs github-server --follow
 
 # In terminal 2, trigger operations
-mcpproxy call tool --tool-name=github:get_user --json_args='{"username":"octocat"}'
+mcpproxy call tool-read --tool-name=github-server:get_user --json_args='{"username":"octocat"}'
 
 # Watch logs update in real-time
 ```
@@ -688,6 +723,7 @@ mcpproxy upstream list
 |---------|-------------|-----------------|-------|
 | `upstream add` | ✅ Via API | ✅ Config file | Both modes supported |
 | `upstream remove` | ✅ Via API | ✅ Config file | Both modes supported |
+| `upstream rename` | ✅ Via API | ❌ | Requires daemon (moves stored state) |
 | `upstream add-json` | ✅ Via API | ✅ Config file | Both modes supported |
 | `upstream list` | ✅ Full status | ✅ Config only | Standalone shows "unknown" |
 | `upstream logs` | ✅ Via API | ✅ File read | Follow requires daemon |

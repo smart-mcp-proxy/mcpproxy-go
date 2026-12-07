@@ -171,6 +171,9 @@ func (m *Manager) ListActivities(filter ActivityFilter) ([]*ActivityRecord, int,
 			if !filter.Matches(&record) {
 				continue
 			}
+			if filter.Attempts && indexedAsUncountedDecisionTx(tx, &record, k) {
+				continue
+			}
 
 			total++
 
@@ -380,6 +383,9 @@ func (m *Manager) StreamActivities(ctx context.Context, filter ActivityFilter) <
 					}
 
 					if !filter.Matches(&record) {
+						continue
+					}
+					if filter.Attempts && indexedAsUncountedDecisionTx(tx, &record, k) {
 						continue
 					}
 

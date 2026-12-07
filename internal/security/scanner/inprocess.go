@@ -68,6 +68,69 @@ func baselineEngineChecks() []detect.Check {
 //     caller MUST fail closed (hold for review) whenever coverageOK is false,
 //     regardless of the verdict string (FR-014).
 func ScanToolMetadataVerdict(serverName string, tools []*config.ToolMetadata, peerTools map[string][]*config.ToolMetadata) (verdict string, findings []ScanFinding, coverageOK bool) {
+	verdict, findings, coverageOK, _ = scanToolMetadata(serverName, tools, peerTools, nil)
+	return verdict, findings, coverageOK
+}
+
+// InstructionsScanToolName is the synthetic tool name the upstream
+// instructions text is scanned as (Spec 146 D6). It holds characters an MCP
+// tool name should not ("<", ">", " "); raw upstream names are kept as sent,
+// so a scan that meets a real tool of that name uses a variant no own or
+// peer tool has (instructionsScanName).
+const InstructionsScanToolName = "<initialize instructions>"
+
+// instructionsScanName returns a synthetic name no tool in own or peers has.
+func instructionsScanName(own []*config.ToolMetadata, peers map[string][]*config.ToolMetadata) string {
+	taken := map[string]bool{}
+	for _, t := range own {
+		if t != nil {
+			taken[t.Name] = true
+		}
+	}
+	for _, ts := range peers {
+		for _, t := range ts {
+			if t != nil {
+				taken[t.Name] = true
+			}
+		}
+	}
+	name := InstructionsScanToolName
+	for i := 1; taken[name]; i++ {
+		name = fmt.Sprintf("<initialize instructions %d>", i)
+	}
+	return name
+}
+
+// ScanInstructionsVerdict scans an upstream server's initialize instructions
+// (Spec 146 FR-011). The scanned set is the server's own current tools plus a
+// synthetic entry carrying the text, so a reference to an own tool is not read
+// as cross-server; peerTools are every other server's tools, so cross-server
+// steering is detected. Only findings on the synthetic entry count. It also
+// returns the digest of the bundle snapshot the scan used.
+func ScanInstructionsVerdict(serverName, text string, ownTools []*config.ToolMetadata, peerTools map[string][]*config.ToolMetadata) (verdict string, findings []ScanFinding, coverageOK bool, bundleDigest string) {
+	name := instructionsScanName(ownTools, peerTools)
+	scanned := make([]*config.ToolMetadata, 0, len(ownTools)+1)
+	for _, t := range ownTools {
+		if t != nil {
+			scanned = append(scanned, t)
+		}
+	}
+	scanned = append(scanned, &config.ToolMetadata{ServerName: serverName, Name: name, Description: text})
+	loc := serverName + ":" + name
+	return scanToolMetadata(serverName, scanned, peerTools, func(f ScanFinding) bool { return f.Location == loc })
+}
+
+// CurrentBundleDigest returns the digest of the active TPA bundle ("" when
+// none is active).
+func CurrentBundleDigest() string {
+	_, info := activeBundleSnapshot()
+	return info.FullDigest
+}
+
+// scanToolMetadata is ScanToolMetadataVerdict with an optional finding filter
+// (keep reports whether a finding of serverName counts) and the digest of the
+// bundle snapshot it used.
+func scanToolMetadata(serverName string, tools []*config.ToolMetadata, peerTools map[string][]*config.ToolMetadata, keep func(ScanFinding) bool) (verdict string, findings []ScanFinding, coverageOK bool, bundleDigest string) {
 	views := make([]detect.ToolView, 0, len(tools))
 	for _, t := range tools {
 		if t == nil {
@@ -82,7 +145,7 @@ func ScanToolMetadataVerdict(serverName string, tools []*config.ToolMetadata, pe
 	}
 	if len(views) == 0 {
 		// Nothing to scan — fail closed (absent verdict, FR-014).
-		return "clean", nil, false
+		return "clean", nil, false, ""
 	}
 
 	// Append every peer server's tools (tagged with their TRUE owning server) so
@@ -141,7 +204,11 @@ func ScanToolMetadataVerdict(serverName string, tools []*config.ToolMetadata, pe
 		if !strings.HasPrefix(f.Location, prefix) {
 			continue
 		}
-		out = append(out, detectFindingToScanFinding(f))
+		sf := detectFindingToScanFinding(f)
+		if keep != nil && !keep(sf) {
+			continue
+		}
+		out = append(out, sf)
 	}
 
 	verdict, _ = deriveBaselineVerdict(out)
@@ -152,7 +219,7 @@ func ScanToolMetadataVerdict(serverName string, tools []*config.ToolMetadata, pe
 	// authority: spec 101 FR-007/FR-009a/FR-009b) is NOT full coverage either --
 	// the verdict itself is unchanged, the caller just must not auto-approve it.
 	coverageOK = bundlePresent && !bundleInfo.CoverageDegraded && result.Coverage.ChecksFailed == 0
-	return verdict, out, coverageOK
+	return verdict, out, coverageOK, bundleInfo.FullDigest
 }
 
 // inProcessTPAScannerID is the bundled, Docker-less scanner that analyzes a

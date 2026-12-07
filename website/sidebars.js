@@ -69,6 +69,7 @@ const sidebars = {
         'cli/catalog-commands',
         'cli/credential-commands',
         'cli/status-command',
+        'cli/stdio-command',
         'cli/db-commands',
         'cli-client-mode',
         'cli-output-formatting',
@@ -101,6 +102,7 @@ const sidebars = {
       items: [
         'features/routing-modes',
         'features/single-server-endpoints',
+        'features/server-rename',
         'features/client-requests',
         'features/schema-deferred-direct-mode',
         'features/search-discovery',
@@ -154,6 +156,7 @@ const sidebars = {
             'features/oauth-authentication',
             'features/oauth-token-encryption',
             'features/client-oauth-login',
+            'features/remote-oauth',
             'features/auth-broker',
             'features/idp-token-storage',
           ],

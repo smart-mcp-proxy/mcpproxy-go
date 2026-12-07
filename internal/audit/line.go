@@ -89,6 +89,9 @@ func buildCaller(c Caller) map[string]interface{} {
 	if c.ProfilePin != "" {
 		m["profile_pin"] = maskCredential(c.ProfilePin)
 	}
+	if c.Kind == "oauth" && c.GrantID != "" {
+		m["grant_id"] = c.GrantID
+	}
 	return m
 }
 

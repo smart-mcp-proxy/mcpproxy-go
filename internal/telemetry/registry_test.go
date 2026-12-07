@@ -9,7 +9,10 @@ func TestNewCounterRegistry(t *testing.T) {
 	r := NewCounterRegistry()
 	snap := r.Snapshot()
 
-	for _, surface := range []string{"mcp", "cli", "webui", "tray", "unknown"} {
+	for _, surface := range []string{"mcp", "cli", "webui", "tray", "tray_window", "unknown"} {
+		if _, ok := snap.SurfaceCounts[surface]; !ok {
+			t.Errorf("surface key %s missing from the snapshot", surface)
+		}
 		if snap.SurfaceCounts[surface] != 0 {
 			t.Errorf("expected zero count for %s, got %d", surface, snap.SurfaceCounts[surface])
 		}

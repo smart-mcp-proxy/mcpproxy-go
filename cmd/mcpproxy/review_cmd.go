@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,8 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 	var yes bool
 	var all bool
 	var fromReview string
+	var approveTitles bool
+	var approveInstructions bool
 	cmd := &cobra.Command{Use: "review", Short: "Inspect and decide quarantined server reviews"}
 	cmd.AddCommand(&cobra.Command{Use: "list", Short: "List servers needing review", RunE: func(_ *cobra.Command, _ []string) error {
 		return runReviewRead("/api/v1/review")
@@ -62,6 +65,12 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 		if err != nil {
 			return err
 		}
+		// A saved review with tools but no fingerprints cannot bind an
+		// approval (a review saved by a scoped caller carries none, Spec 137
+		// FR-013c); approving from it would approve unseen definitions.
+		if fromReview != "" && len(state.tools) > 0 && reviewExpectedHashes(state.tools, state.tools) == nil {
+			return newFlagValidationError("--from-review %s carries no review fingerprints (current_hash); save the review as an administrator with 'mcpproxy review show %s -o json'", fromReview, server)
+		}
 		if !state.quarantined {
 			if len(except) > 0 {
 				return fmt.Errorf("--except applies only while approving a quarantined server")
@@ -72,11 +81,69 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 				body = map[string]interface{}{"tools": tools}
 				reachable = reviewNamedTools(state.tools, tools)
 			}
-			if expected := reviewExpectedHashes(state.tools, reachable); expected != nil {
+			// Spec 137 FR-012: titles are approved only with
+			// --approve-titles, and only those printed here, also under
+			// --yes.
+			var titled []reviewToolState
+			if approveTitles {
+				// From a saved file, targets are chosen by eligibility and
+				// fingerprint; their text always comes from the live review.
+				titled = reviewPendingTitles(state.tools, tools, fromReview == "")
+				if fromReview != "" {
+					// The saved file says the server was trusted; the core
+					// says whether it still is. A saved file may also have
+					// lost a pending field: the titles printed come from the
+					// core's current administrator review, bound to the
+					// saved fingerprints.
+					live, err := reviewServerState(server)
+					if err != nil {
+						return err
+					}
+					if live.quarantined {
+						return fmt.Errorf("--approve-titles applies to a trusted server's review; server '%s' is quarantined now", server)
+					}
+					if len(titled) > 0 {
+						if titled, err = reviewTitlesFromLive(titled, live.tools); err != nil {
+							return err
+						}
+					}
+				}
+				if err := printReviewTitles(server, titled); err != nil {
+					return err
+				}
+				if len(titled) > 0 {
+					names := make([]string, 0, len(titled))
+					for _, t := range titled {
+						names = append(names, t.Name)
+					}
+					body["approve_titles"] = names
+				}
+			}
+			if expected := reviewExpectedHashes(state.tools, append(append([]reviewToolState(nil), reachable...), titled...)); expected != nil {
 				body["expected_hashes"] = expected
+			} else if len(titled) > 0 {
+				return fmt.Errorf("this core does not support title approval (no review fingerprints)")
 			}
 			if state.incarnation > 0 {
 				body["expected_incarnation"] = state.incarnation
+			}
+			// Spec 146: instructions are approved after the tools, bound to
+			// the hash printed here.
+			var instrHash string
+			instrInc := state.incarnation
+			if approveInstructions {
+				h, inc, ok, err := reviewInstructionsBinding(server)
+				if err != nil {
+					return err
+				}
+				if ok {
+					instrHash = h
+					// A saved review may carry no incarnation: bind to the
+					// one the instructions were read at.
+					if instrInc <= 0 {
+						instrInc = inc
+					}
+				}
 			}
 			if !yes {
 				printReviewReachable(server, reachable)
@@ -85,7 +152,16 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 					return reviewDeclined("Approval cancelled.", err)
 				}
 			}
-			return runReviewWrite(server, "tools/approve", body)
+			if err := runReviewWrite(server, "tools/approve", body); err != nil {
+				return err
+			}
+			if instrHash != "" {
+				return approveReviewedInstructions(server, instrHash, instrInc)
+			}
+			return nil
+		}
+		if approveTitles {
+			return fmt.Errorf("--approve-titles applies to a trusted server's review; approve the server first, then run 'mcpproxy review approve %s --approve-titles'", server)
 		}
 		body := map[string]interface{}{"force": force}
 		// The binding covers every reviewed tool (blocked ones included;
@@ -95,6 +171,20 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 		}
 		if state.incarnation > 0 {
 			body["expected_incarnation"] = state.incarnation
+		}
+		// Spec 146 FR-009: the instructions printed here are approved in the
+		// same commit as the server, or the whole approval is refused.
+		if approveInstructions {
+			h, inc, ok, err := reviewInstructionsBinding(server)
+			if err != nil {
+				return err
+			}
+			if ok {
+				body["expected_instructions_hash"] = h
+				if _, has := body["expected_incarnation"]; !has && inc > 0 {
+					body["expected_incarnation"] = inc
+				}
+			}
 		}
 		// Spec 117 FR-026: the approval records the server's tool baseline,
 		// so nothing it lists later is auto-approved.
@@ -132,6 +222,8 @@ func newReviewCommand(confirm func(string) (bool, error)) *cobra.Command {
 	approve.Flags().StringSliceVar(&except, "except", nil, "Block these tools while approving the server")
 	approve.Flags().BoolVar(&force, "force", false, "Force approval when the scan verdict is dangerous")
 	approve.Flags().BoolVar(&yes, "yes", false, "Confirm the approval (without --from-review: approve what the server serves now, still refused if it changes during the call)")
+	approve.Flags().BoolVar(&approveTitles, "approve-titles", false, "Also approve the pending tool titles printed before the confirmation (Spec 137); without it no title is approved, --yes included")
+	approve.Flags().BoolVar(&approveInstructions, "approve-instructions", false, "Also approve the server's current upstream instructions, printed before the confirmation (Spec 146); a quarantined server's approval is then refused whole if they changed")
 	approve.Flags().StringVar(&fromReview, "from-review", "", "Bind the approval to a review saved with 'mcpproxy review show <server> -o json'; it fails as out of date when a definition changed since")
 	cmd.AddCommand(approve)
 	reject := &cobra.Command{Use: "reject <server>", Short: "Keep a server quarantined", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
@@ -297,6 +389,128 @@ type reviewToolState struct {
 	// CurrentHash is the review fingerprint (Spec 117 PR-2): the approval
 	// sends it back in expected_hashes. Empty on a core that predates it.
 	CurrentHash string `json:"current_hash"`
+	// Spec 137: the tool's titles (administrator view of the review).
+	TitlePending             bool                 `json:"title_pending"`
+	ConfigDenied             bool                 `json:"config_denied"`
+	TitleApprovable          bool                 `json:"title_approvable"`
+	ApprovedTitle            string               `json:"approved_title"`
+	PendingTitle             string               `json:"pending_title"`
+	TitleEvidence            *reviewTitleEvidence `json:"title_evidence"`
+	ApprovedAnnotationsTitle string               `json:"approved_annotations_title"`
+	PendingAnnotationsTitle  string               `json:"pending_annotations_title"`
+	AnnotationsTitleEvidence *reviewTitleEvidence `json:"annotations_title_evidence"`
+}
+
+// reviewTitleEvidence is why a title is withheld (Spec 137 FR-010).
+type reviewTitleEvidence struct {
+	Reason  string   `json:"reason"`
+	Verdict string   `json:"verdict"`
+	Signals []string `json:"signals"`
+}
+
+// reviewPendingTitles is what --approve-titles names: every enabled tool with
+// a pending title, limited to only when --tools is given (the core requires
+// each named title to be in tools).
+func reviewPendingTitles(tools []reviewToolState, only []string, requireText bool) []reviewToolState {
+	want := make(map[string]bool, len(only))
+	for _, n := range only {
+		want[n] = true
+	}
+	var out []reviewToolState
+	for _, t := range tools {
+		// A blocked or config-denied tool's title cannot be approved; naming
+		// it would refuse the whole request.
+		// The core says which titles can be named now (title_approvable);
+		// naming any other would refuse the whole request.
+		if !t.TitleApprovable || t.Disabled || t.ConfigDenied || (requireText && t.PendingTitle == "" && t.PendingAnnotationsTitle == "") {
+			continue
+		}
+		if len(only) > 0 && !want[t.Name] {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// reviewTitlesFromLive replaces each saved titled tool with the core's
+// current review row of the same name, refusing when its fingerprint moved
+// since the review was saved (the saved review is out of date).
+func reviewTitlesFromLive(saved, live []reviewToolState) ([]reviewToolState, error) {
+	byName := make(map[string]reviewToolState, len(live))
+	for _, t := range live {
+		byName[t.Name] = t
+	}
+	out := make([]reviewToolState, 0, len(saved))
+	for _, t := range saved {
+		cur, ok := byName[t.Name]
+		if !ok || cur.CurrentHash == "" || cur.CurrentHash != t.CurrentHash {
+			return nil, fmt.Errorf("the saved review is out of date for tool %q; save it again with 'mcpproxy review show <server> -o json'", cliSafeText(t.Name))
+		}
+		// Blocking or a tool filter leaves the fingerprint as it was but
+		// makes the title unapprovable; naming it would refuse the request.
+		if len(reviewPendingTitles([]reviewToolState{cur}, nil, true)) == 0 {
+			return nil, fmt.Errorf("the title of tool %q can no longer be approved (blocked, filtered out or no longer pending); save the review again with 'mcpproxy review show <server> -o json'", cliSafeText(t.Name))
+		}
+		out = append(out, cur)
+	}
+	return out, nil
+}
+
+// cliSafeText escapes control and bidirectional characters of
+// upstream-controlled text for a terminal (printable text is kept as is).
+func cliSafeText(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0),
+			r == 0x200e || r == 0x200f || r == 0x061c,
+			r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r == 0x2028 || r == 0x2029:
+			fmt.Fprintf(&b, "\\u{%04X}", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// printReviewTitles lists every title --approve-titles will approve (approved
+// -> pending, with any scan findings), before the confirmation and also under
+// --yes (Spec 137 FR-012). A write error is returned: titles nobody could see
+// are never sent for approval.
+func printReviewTitles(server string, tools []reviewToolState) error {
+	var w io.Writer = os.Stdout
+	if ResolveOutputFormat() != "table" {
+		w = os.Stderr
+	}
+	var b strings.Builder
+	if len(tools) == 0 {
+		fmt.Fprintf(&b, "No pending tool title of server '%s' to approve.\n", server)
+	} else {
+		fmt.Fprintf(&b, "This approval also approves %d tool title(s) of server '%s':\n", len(tools), server)
+	}
+	line := func(name, field, approved, pending string, ev *reviewTitleEvidence) {
+		if pending == "" {
+			return
+		}
+		from := approved
+		if from == "" {
+			from = "(none)"
+		}
+		fmt.Fprintf(&b, "  - %q %s: %q -> %q", name, field, from, pending)
+		if ev != nil && (ev.Verdict != "" || len(ev.Signals) > 0) {
+			fmt.Fprintf(&b, " [scan: %s %s]", ev.Verdict, strings.Join(ev.Signals, ","))
+		}
+		b.WriteString("\n")
+	}
+	for _, t := range tools {
+		line(t.Name, "title", t.ApprovedTitle, t.PendingTitle, t.TitleEvidence)
+		line(t.Name, "annotations.title", t.ApprovedAnnotationsTitle, t.PendingAnnotationsTitle, t.AnnotationsTitleEvidence)
+	}
+	if _, err := io.WriteString(w, b.String()); err != nil {
+		return fmt.Errorf("cannot show the titles to approve: %w", err)
+	}
+	return nil
 }
 
 type reviewServerStateResult struct {
@@ -405,7 +619,9 @@ func printReviewReachable(server string, tools []reviewToolState) {
 			marker = " [changed since approval]"
 		}
 		desc := strings.TrimSpace(strings.SplitN(t.Description, "\n", 2)[0])
-		fmt.Fprintf(w, "  - %s (%s, %s)%s: %s\n", t.Name, t.Tier, t.ApprovalStatus, marker, desc)
+		// Upstream-controlled text is escaped: a control character in a
+		// name or description must not hide or rewrite the listing.
+		fmt.Fprintf(w, "  - %s (%s, %s)%s: %s\n", cliSafeText(t.Name), t.Tier, t.ApprovalStatus, marker, cliSafeText(desc))
 	}
 }
 
@@ -435,7 +651,9 @@ func reviewOutOfDateError(server string, status int, body []byte) error {
 	if format := ResolveOutputFormat(); format != "table" {
 		_ = formatAndPrintRaw(format, body)
 	}
-	return cliRefusalError{fmt.Errorf("%s\n%s", envelope.Error, reviewOutOfDateHint(server))}
+	// The message names upstream tools: print it as one escaped line, so
+	// only the CLI's own newline separates it from the hint.
+	return cliRefusalError{fmt.Errorf("%s\n%s", cliSafeText(envelope.Error), reviewOutOfDateHint(server))}
 }
 
 // reviewStateFromFile loads a review saved with `mcpproxy review show
@@ -472,6 +690,11 @@ func reviewStateFromFile(path, server string) (reviewServerStateResult, error) {
 	}
 	if review.Server.Name != server {
 		return reviewServerStateResult{}, newFlagValidationError("--from-review %s is the review of server '%s', not '%s'", path, review.Server.Name, server)
+	}
+	if review.Server.Incarnation < 0 {
+		// Malformed: dropping it would unbind the approval from the
+		// reviewed server.
+		return reviewServerStateResult{}, newFlagValidationError("--from-review %s has a negative server incarnation; save the review again with 'mcpproxy review show %s -o json'", path, server)
 	}
 	return reviewServerStateResult{quarantined: review.Server.Quarantined, incarnation: review.Server.Incarnation, tools: *review.Tools}, nil
 }
@@ -584,6 +807,15 @@ func reviewApproveWording(server string, total, allowed int, block []string, all
 		fmt.Sprintf("Allowing %d of %d %s; blocking %d: %s", allowed, total, noun(total), len(block), list)
 }
 
+// reviewQueueTitlesCell is the number of tools with a title awaiting review
+// (Spec 137); a core that predates the field omits it.
+func reviewQueueTitlesCell(row map[string]interface{}) string {
+	if n, ok := row["titles_pending"].(float64); ok {
+		return strconv.FormatFloat(n, 'f', -1, 64)
+	}
+	return "0"
+}
+
 // formatReviewResponse drops the REST envelope so CLI JSON/YAML is exactly the
 // shared review data object, as required by the CLI contract.
 func formatReviewResponse(format string, raw []byte, full bool) error {
@@ -626,9 +858,9 @@ func formatReviewResponse(format string, raw []byte, full bool) error {
 			if v, ok := row["enabled"].(bool); ok {
 				enabled = fmt.Sprint(v)
 			}
-			rows = append(rows, []string{fmt.Sprint(row["server"]), fmt.Sprint(row["kind"]), fmt.Sprint(row["quarantined"]), enabled, fmt.Sprint(row["pending"]), fmt.Sprint(row["changed"]), reviewQueueSkillsCell(row), fmt.Sprint(row["tier_counts"]), fmt.Sprint(row["scan"])})
+			rows = append(rows, []string{fmt.Sprint(row["server"]), fmt.Sprint(row["kind"]), fmt.Sprint(row["quarantined"]), enabled, fmt.Sprint(row["pending"]), fmt.Sprint(row["changed"]), reviewQueueTitlesCell(row), reviewQueueSkillsCell(row), fmt.Sprint(row["tier_counts"]), fmt.Sprint(row["scan"])})
 		}
-		out, err := table.FormatTable([]string{"SERVER", "KIND", "QUARANTINED", "ENABLED", "PENDING", "CHANGED", "SKILLS", "TIERS", "SCAN"}, rows)
+		out, err := table.FormatTable([]string{"SERVER", "KIND", "QUARANTINED", "ENABLED", "PENDING", "CHANGED", "TITLES", "SKILLS", "TIERS", "SCAN"}, rows)
 		if err != nil {
 			return err
 		}

@@ -1,5 +1,5 @@
 {
- "version": 2,
+ "version": 3,
  "mutations": [
   {
    "id": "M01",
@@ -354,7 +354,7 @@
   },
   {
    "id": "M19",
-   "title": "Spec 120 FR-009 off: a hash-equal dispatch-tier change takes the hash-match shortcut (explicit default hints dropped \u2192 routed as read, still approved)",
+   "title": "Spec 120 FR-009 off: a hash-equal dispatch-tier change takes the hash-match shortcut (explicit default hints dropped → routed as read, still approved)",
    "requirement": "QP-20",
    "file": "internal/runtime/tool_quarantine.go",
    "find": "\t\thashMatches := existing.ApprovedHash == currentHash && !dispatchDrift &&",
@@ -403,6 +403,78 @@
      "run": "TestQAPilot_Scenarios",
      "detect": [
       "TestQAPilot_Scenarios/S31"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "M22",
+   "title": "Scan mode adopts every changed tool title without its title-only scan (an injection title reaches agents)",
+   "requirement": "QP-21",
+   "file": "internal/runtime/tool_title_review.go",
+   "find": "\t\t\tclean, ev := r.titleScan(rec.ServerName, *f.cur)\n\t\t\tif clean {\n",
+   "replace": "\t\t\tclean, ev := r.titleScan(rec.ServerName, *f.cur)\n\t\t\tif clean || ev != nil {\n",
+   "required": true,
+   "tests": [
+    {
+     "package": "./internal/runtime",
+     "run": "TestQAPilot_Scenarios",
+     "detect": [
+      "TestQAPilot_Scenarios"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "M23",
+   "title": "A contract approval without the title intent also approves the tool's titles",
+   "requirement": "QP-22",
+   "file": "internal/runtime/tool_quarantine.go",
+   "find": "\trecord.CurrentAnnotations = cloneToolAnnotations(titleFreeAnnotations(record.CurrentAnnotations))\n\tif mutate != nil {\n",
+   "replace": "\trecord.CurrentAnnotations = cloneToolAnnotations(titleFreeAnnotations(record.CurrentAnnotations))\n\tapproveRecordTitles(record)\n\tif mutate != nil {\n",
+   "required": true,
+   "tests": [
+    {
+     "package": "./internal/runtime",
+     "run": "TestQAPilot_Scenarios",
+     "detect": [
+      "TestQAPilot_Scenarios"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "M24",
+   "title": "Titles are served before this process has captured the tool (the observation gate is skipped)",
+   "requirement": "QP-23",
+   "file": "internal/runtime/tool_title_review.go",
+   "find": "\tif !r.titleGate.servableLocked(serverName, toolName, inc) {\n",
+   "replace": "\tif !r.titleGate.servableLocked(serverName, toolName, inc) && inc < 0 {\n",
+   "required": true,
+   "tests": [
+    {
+     "package": "./internal/runtime",
+     "run": "TestQAPilot_Scenarios",
+     "detect": [
+      "TestQAPilot_Scenarios"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "M25",
+   "title": "The direct surfaces drop the response-time title check (a withdrawn title is still served from the registered listing)",
+   "requirement": "QP-21",
+   "file": "internal/server/mcp_tool_titles.go",
+   "find": "func (p *MCPProxyServer) filterDirectToolTitles(_ context.Context, tools []mcp.Tool) []mcp.Tool {\n",
+   "replace": "func (p *MCPProxyServer) filterDirectToolTitles(_ context.Context, tools []mcp.Tool) []mcp.Tool {\n\tif len(tools) >= 0 {\n\t\treturn tools\n\t}\n",
+   "required": true,
+   "tests": [
+    {
+     "package": "./internal/server",
+     "run": "TestFilterDirectToolTitles",
+     "detect": [
+      "TestFilterDirectToolTitles_ResponseTimeCheck"
      ]
     }
    ]

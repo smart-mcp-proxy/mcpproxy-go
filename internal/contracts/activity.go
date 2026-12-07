@@ -47,13 +47,14 @@ type ActivityRecord struct {
 	// the call was measured: a call that took under a millisecond has no
 	// duration_ms but a duration_us (0 or more). Absent on rows with no run
 	// time (refused before dispatch, not a call) and on rows stored before it.
-	DurationUs    *int64                 `json:"duration_us,omitempty"`
-	Timestamp     time.Time              `json:"timestamp"`                               // When activity occurred
-	SessionID     string                 `json:"session_id,omitempty"`                    // MCP transport session ID (regenerated on every reconnect)
-	WorkSessionID string                 `json:"work_session_id,omitempty"`               // Spec 082: one client, one project, across reconnects
-	RequestID     string                 `json:"request_id,omitempty"`                    // HTTP request ID for correlation
-	ParentID      string                 `json:"parent_id,omitempty"`                     // Correlation id of the parent call (the code_execution whose sandbox issued this sub-call)
-	Metadata      map[string]interface{} `json:"metadata,omitempty" swaggertype:"object"` // Additional context-specific data
+	DurationUs         *int64                 `json:"duration_us,omitempty"`
+	Timestamp          time.Time              `json:"timestamp"`                               // When activity occurred
+	SessionID          string                 `json:"session_id,omitempty"`                    // MCP transport session ID (regenerated on every reconnect)
+	WorkSessionID      string                 `json:"work_session_id,omitempty"`               // Spec 082: one client, one project, across reconnects
+	RequestID          string                 `json:"request_id,omitempty"`                    // Correlation id: for a call_tool_* dispatch the attempt id MCPProxy mints; some REST-written rows (skill access, config change) use the X-Request-Id here
+	TransportRequestID string                 `json:"transport_request_id,omitempty"`          // X-Request-Id of the REST request that caused the row (empty for /mcp); differs from request_id on call_tool_* rows
+	ParentID           string                 `json:"parent_id,omitempty"`                     // Correlation id of the parent call (the code_execution whose sandbox issued this sub-call)
+	Metadata           map[string]interface{} `json:"metadata,omitempty" swaggertype:"object"` // Additional context-specific data
 
 	// Caller identity (Spec 028), lifted out of the internal `_auth_*` argument
 	// keys that the REST boundary strips. Only these two filterable fields are
@@ -75,6 +76,11 @@ type ActivityRecord struct {
 	ClientName    string `json:"client_name,omitempty"`    // Self-reported clientInfo.name (advisory)
 	TokenName     string `json:"token_name,omitempty"`     // Agent/client token name
 	BlockReason   string `json:"block_reason,omitempty"`   // Typed cause of a profile policy refusal
+
+	// Companion marks a blocking policy_decision that is not an attempt of its
+	// own: a tool_call row records the same attempt (Spec 124 D2). The Tool
+	// calls view (attempts=true) lists one row per attempt and leaves it out.
+	Companion bool `json:"companion,omitempty"`
 
 	// Call-error taxonomy (Spec 113-c FR-045): what failed and whose fault it
 	// is. Absent on success and on records written before Spec 113.

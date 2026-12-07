@@ -48,6 +48,11 @@ func (p *MCPProxyServer) cacheAuthorizationWith(ctx context.Context, profileName
 		case ac.Type == auth.AuthTypeAgent:
 			a.CallerKind = cache.CallerKindAgent
 			a.Principal = ac.AgentName
+			if ac.IsRemote() {
+				// Spec 145 FR-022: a remote login reads only the cache keys
+				// returned to the same grant, not another login of its client.
+				a.Principal = ac.AgentName + "#" + ac.GrantID
+			}
 			a.AllowedServers = append([]string(nil), ac.AllowedServers...)
 			a.Permissions = append([]string(nil), ac.Permissions...)
 			a.ProfilePin = ac.ProfilePin

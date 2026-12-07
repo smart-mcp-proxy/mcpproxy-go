@@ -238,12 +238,12 @@ func TestUnmaskLiveLeaves_ProtectAReadModifyWriteRoundTrip(t *testing.T) {
 		require.NotEqual(t, stored.OAuth.ClientSecret, masked, "precondition: the read path masks it")
 
 		echoed := &config.OAuthConfig{ClientID: "cid", ClientSecret: masked}
-		unmaskLiveOAuth(echoed, stored.OAuth)
+		oauth.UnmaskLiveOAuth(echoed, stored.OAuth)
 		assert.Equal(t, stored.OAuth.ClientSecret, echoed.ClientSecret,
 			"an unedited echo must not persist the mask over the real client secret")
 
 		edited := &config.OAuthConfig{ClientID: "cid", ClientSecret: "brand-new"}
-		unmaskLiveOAuth(edited, stored.OAuth)
+		oauth.UnmaskLiveOAuth(edited, stored.OAuth)
 		assert.Equal(t, "brand-new", edited.ClientSecret)
 	})
 

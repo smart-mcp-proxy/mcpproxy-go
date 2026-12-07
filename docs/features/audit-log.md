@@ -161,8 +161,8 @@ entry for this page — see `verification.md`.)
 | `schema_version` | ✔ | Always `1` |
 | `ts` | ✔ | RFC 3339, UTC (`Z`), fixed nine fractional digits: `2006-01-02T15:04:05.000000000Z` — not `RFC3339Nano`, which trims trailing zeros |
 | `event` | ✔ | `authz` \| `tool_call` \| `auth_event` \| `admin_action` |
-| `request_id` | ✔ (optional on `admin_action`) | Activity request id — the join key to `mcpproxy activity list --request-id <id>` (`activity show` takes the activity record's own id, not this one). On `admin_action` it is present iff a request caused the effect |
-| `transport_request_id` | optional | REST only; equals `request_id` on REST-originated direct dispatch |
+| `request_id` | ✔ (optional on `admin_action`) | Activity request id — the join key to `mcpproxy activity list --request-id <id>` when a matching activity row exists and the value was not masked (a completed REST replay writes this line but no activity row; a `code_execution` sub-call the sandbox refuses on authorization (for example an out-of-scope server, a profile tool-policy refusal, an unresolved tool or a missing token permission) before it reaches the tool bridge gets its own id on each record, so its `authz` line does not join; other refusals before the bridge, such as `MAX_TOOL_CALLS_EXCEEDED`, write no such records) (`activity show` takes the activity record's own id, not this one). On `admin_action` it is present iff a request caused the effect |
+| `transport_request_id` | optional | REST only: the request's `X-Request-Id`, subject to the same credential mask as `request_id` (a masked value is no longer a join key). A tool call's `request_id` is the attempt id MCPProxy mints, so the two differ. `mcpproxy activity list --request-id` takes either value as its filter, and finds a row only where that value was stored in a field the reader can see (a completed REST replay has no activity row) |
 | `parent_id` | optional | Nested `code_execution` children only — the wrapper's activity request id (a correlation key; the wrapper writes no line of its own) |
 | `session_id`, `work_session_id` | optional | Activity resolver values |
 | `origin` | ✔ | `local` (TCP) \| `socket` (tray) \| `remote` (reserved, not yet emitted) |
@@ -312,9 +312,25 @@ socket, `stdio` for native stdio administration, `agent_token`, `session_admin` 
 recorded as chosen, through the per-field credential mask. The mask matches fixed
 shapes only — the proxy's own `mcp_agt_` / `mcp_cli_` / `mcp_oat_` / `mcp_ort_`
 tokens, GitHub `ghp_…` and `github_pat_…`, `sk-…`, `AKIA…`, JWTs, `Bearer …` — so a
-secret with no recognisable shape (a 64-hex API key pasted into a token name or an
-`X-Request-Id`) reaches the audit file, as it already reaches the activity log and
-`authz` lines. Per-field mask hits are counted and surfaced by `mcpproxy doctor`.
+secret with no recognisable shape (a 64-hex API key pasted into a token name, or
+another service's key sent as an `X-Request-Id` label that passes the ingress
+checks below) can reach the audit file when the request writes a line, as it
+already reaches the activity log and `authz` lines. A REST `X-Request-Id` that
+contains a credential the same request presents (any non-empty `Authorization`
+token, `X-API-Key` or `?apikey=` value whatever its length, or a cookie value of 16
+bytes or more; more than 32 such
+values, or a raw query string plus every `Authorization`, `X-API-Key` and
+`Cookie` header field (each field counted at its raw length plus 64 bytes, and every `;` in a
+`Cookie` field at another 62, so HTTP/2's `; `-joined `Cookie` field costs
+exactly what separate fields do) over 16 KiB,
+always get a fresh id), contains the proxy's own admin API key on a socket connection
+(TCP has no separate admin-key check; see the [REST reference](/api/rest-api) for the full rule) or matches one of the masked shapes is
+replaced by a fresh UUID when the request arrives, so no id taken from the
+header carries it: the `X-Request-Id` response header, the `request_id` log field
+and the activity rows' `transport_request_id` hold the fresh UUID. Other request
+data that repeats the value is recorded as usual: a `User-Agent` in the HTTP log,
+and a tool or server name in a tool call's `request_id`, which is the attempt id
+the core builds from the time, the target names and a counter; records written before this release may still hold such a value. Per-field mask hits are counted and surfaced by `mcpproxy doctor`.
 A masked span keeps its first four and last two characters only when the whole
 matched span is at least 16 characters long and, for a bearer credential, the part
 after the scheme and its whitespace is too; anything shorter is written as `***`.
@@ -356,6 +372,7 @@ cannot be dropped under load.
 | `stdio` | Native `stdio` transport (administrator context, no listener) | — | same as `api_key` |
 | `anonymous` | `require_mcp_auth: false`, no credential presented | — (except `email_hash` on the three `auth_event` reasons above) | `user_id`, `user_email`, `role`, `provider`, `token_name`, `token_prefix` |
 | `agent_token` | `mcp_agt_…` | `token_name`, `token_prefix`; when owned, all of `user_id`/`user_email`/`role`/`provider` together | `email_hash`; an ownerless token also carries none of `user_id`/`user_email`/`role`/`provider` |
+| `oauth` | A remote browser-login token (`mcp_rat_…`) used through your own tunnel ([remote sign-in](remote-oauth.md)); audit lines caused by a remote token carry this kind | `grant_id`, `token_prefix`, `token_name`; `profile_pin` when bound | `user_id`, `user_email`, `email_hash`, `role`, `provider`. `grant_id` appears on no other kind |
 | `session_user` | Tenant browser/API session | `user_id`, `role: user` — **`auth_event` only**, unreachable for dispatch (FR-002/FR-003) | `email_hash`, `token_name`, `token_prefix` |
 | `session_admin` | Administrator browser/API session | `user_id`, `role: admin` | `email_hash`, `token_name`, `token_prefix` |
 | `internal` | Proxy-originated (on `admin_action`: the proxy decided, with a `trigger`) | — | same as `api_key` |
@@ -430,7 +447,10 @@ applies to `authz`, `tool_call` and `auth_event` lines. A line that matched none
 patterns is byte-identical; a legacy `request_id` or `transport_request_id` that
 does match is now masked on the audit line while its activity row keeps the
 original, so that one join is lost (legacy kinds get no `request_id_masked`
-marker). On such a line a mask never starts inside a JSON escape (`\u000e…`), so
+marker). From this release a REST `X-Request-Id` that contains a credential the same
+request presents, or the current admin API key on a socket
+connection, or matches a masked shape, is replaced at ingress (the [REST reference](/api/rest-api) has the full rule), so this concerns ids
+recorded earlier and ids from other sources. On such a line a mask never starts inside a JSON escape (`\u000e…`), so
 the line stays valid JSON.
 
 ### Change log
@@ -439,6 +459,7 @@ the line stays valid JSON.
 |---|---|
 | 1 | Initial schema (Spec 107 PR-D) |
 | 1 (additive, Spec 133) | New event kind `admin_action` with its own block (`action`, `target`, `changes`, `changes_truncated`, `changes_count`, `request_id_masked`, `trigger`, `policy`, `client.surface`, `caller.token_name_withheld`, `caller.ref`); `event` gains `admin_action`, `caller.kind` gains `none` and `cli_offline`; the agent-token `token_name` and owned-token all-or-none rules are scoped to `authz`/`tool_call`/`auth_event`; credential mask gains `mcp_agt_`/`mcp_cli_`/`mcp_oat_`/`mcp_ort_` and `github_pat_` |
+| 1 (additive, Spec 145) | `caller.kind` gains `oauth` (a remote browser-login token) with `caller.grant_id`; credential mask gains `mcp_rac_`/`mcp_rat_`/`mcp_rrt_` |
 
 ## Log-shipper example
 

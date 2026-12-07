@@ -555,11 +555,11 @@
           </svg>
           <p class="text-lg">{{ hasActiveFilters || scopeApplied ? 'No matching activities' : 'No activity records found' }}</p>
           <p class="text-sm mt-1">{{ hasActiveFilters || scopeApplied ? 'Try adjusting your filters, or remove a profile, client or token chip above' : 'Activity will appear here as tools are called and actions are taken' }}</p>
-          <!-- T168: a refused attempt is a `policy_decision` row, which the Tool
-               calls view lists only under status=blocked. When the window holds
-               some, say so instead of leaving a bare empty table. -->
+          <!-- T168: a refused attempt is a `policy_decision` row. The Tool calls
+               view lists it by default; a Type filter without "Policy decision"
+               hides it, so when the window holds some, say so. -->
           <div v-if="showBlockedOffer" class="mt-3" data-test="activity-empty-blocked-offer">
-            <p class="text-sm">Refused attempts are not tool calls that ran; they are listed under Blocked.</p>
+            <p class="text-sm">Refused attempts are policy decisions, which the Type filter leaves out.</p>
             <button
               type="button"
               class="btn btn-sm max-sm:min-h-11 btn-outline mt-2"
@@ -586,7 +586,7 @@
             </caption>
             <thead>
               <tr>
-                <th class="cursor-pointer hover:bg-base-200" :class="isCalls ? 'w-[4.75rem] sm:w-[9.5rem]' : ''" @click="sortBy('timestamp')">
+                <th class="cursor-pointer hover:bg-base-200" :class="isCalls ? 'w-[4.75rem] sm:w-[11rem]' : ''" @click="sortBy('timestamp')">
                   Time {{ getSortIndicator('timestamp') }}
                 </th>
                 <!-- Calls view (Spec 134 FR-045): time, tool, result, client, duration
@@ -596,7 +596,7 @@
                   <th class="cursor-pointer hover:bg-base-200 w-[5rem] sm:w-24 xl:w-32" data-test="activity-col-result" @click="sortBy('status')">
                     Result {{ getSortIndicator('status') }}
                   </th>
-                  <th class="hidden md:table-cell md:w-44 xl:w-56" data-test="activity-col-client">Client</th>
+                  <th class="hidden md:table-cell md:w-36 xl:w-48" data-test="activity-col-client">Client</th>
                   <th class="hidden sm:table-cell sm:w-28 cursor-pointer hover:bg-base-200 whitespace-nowrap" data-test="activity-col-duration" @click="sortBy('duration_ms')">
                     Duration {{ getSortIndicator('duration_ms') }}
                   </th>
@@ -654,16 +654,17 @@
                 }"
                 @click="selectActivity(row.activity)"
               >
-                <td class="whitespace-nowrap" :class="row.member ? 'pl-8' : ''">
+                <td class="whitespace-nowrap" :class="row.member ? 'pl-8 sm:pr-2' : ''">
                   <!-- The full stamp needs ~10rem; on a phone that wrapped onto
                        three lines and squeezed Status off the row (F14), so the
                        narrow layout keeps the wall-clock time and the relative
                        age, and the date stays one breakpoint up. -->
-                  <div class="text-sm hidden sm:block">{{ formatTimestamp(row.activity.timestamp) }}</div>
+                  <div class="hidden sm:block tabular-nums" :class="row.member ? 'text-xs' : 'text-sm'">{{ formatTimestamp(row.activity.timestamp) }}</div>
                   <div class="text-sm sm:hidden">{{ formatTimeOfDay(row.activity.timestamp) }}</div>
-                  <div class="text-xs text-base-content/60">
+                  <div class="text-xs text-base-content/60" :class="isCalls ? 'whitespace-normal' : ''">
                     {{ formatRelativeTime(row.activity.timestamp) }}
-                    <span v-if="row.runSpan">· {{ row.runSpan }}</span>
+                    <!-- "over 1440h" stays whole; the line may break before it -->
+                    <span v-if="row.runSpan" class="break-words">· {{ row.runSpan.replace(/ /g, '\u00a0') }}</span>
                   </div>
                 </td>
                 <!-- Calls view: the tool as `server:tool`, with the run marker, the
@@ -701,6 +702,7 @@
                       :title="credentialLifecycleSummary(row.activity.metadata)"
                       data-test="activity-credential-lifecycle"
                     >{{ credentialLifecycleSummary(row.activity.metadata) }}</span>
+                    <span v-else-if="row.activity.type === 'instructions_change' && instructionsActivitySummary(row.activity.metadata)" class="text-sm truncate" :title="instructionsActivitySummary(row.activity.metadata)" data-test="activity-instructions-summary">{{ instructionsActivitySummary(row.activity.metadata) }}</span>
                     <span v-else-if="row.activity.metadata?.action" class="text-sm truncate">{{ row.activity.metadata.action }}</span>
                     <span v-else-if="!isCallType(row.activity)" class="text-sm truncate" data-test="activity-tool-type">{{ formatType(row.activity.type) }}</span>
                     <code v-else-if="isCodeExecutionActivity(row.activity)" class="text-sm bg-base-200 px-2 py-1 rounded truncate">code_execution</code>
@@ -835,6 +837,9 @@
                       data-test="activity-credential-lifecycle"
                     >
                       {{ credentialLifecycleSummary(row.activity.metadata) }}
+                    </span>
+                    <span v-else-if="row.activity.type === 'instructions_change' && instructionsActivitySummary(row.activity.metadata)" class="text-sm" data-test="activity-instructions-summary">
+                      {{ instructionsActivitySummary(row.activity.metadata) }}
                     </span>
                     <span v-else-if="row.activity.metadata?.action" class="text-sm">
                       {{ row.activity.metadata.action }}
@@ -1146,6 +1151,12 @@
                 <router-link :to="serverDetailPath(selectedActivity.server_name)" class="link link-primary text-sm">
                   {{ selectedActivity.server_name }}
                 </router-link>
+                <router-link
+                  v-if="selectedActivity.type === 'instructions_change'"
+                  :to="serverDetailPath(selectedActivity.server_name, 'instructions')"
+                  class="link text-sm"
+                  data-test="activity-open-instructions"
+                >Open instructions</router-link>
               </div>
               <div v-if="selectedActivity.tool_name" class="flex gap-2">
                 <span class="text-sm text-base-content/60 w-24 shrink-0">Tool:</span>
@@ -1607,6 +1618,7 @@ import UiIcon from '@/components/UiIcon.vue'
 import type { UiIconName } from '@/utils/uiIcons'
 import { activityColumnClasses } from '@/utils/activityColumns'
 import { serverDetailPath } from '@/utils/serverRoute'
+import { instructionsActivitySummary } from '@/utils/instructions'
 import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useSystemStore } from '@/stores/system'
@@ -1646,6 +1658,7 @@ import {
   profileChangeLabel,
   activeFilterChips,
   activityViewTypes,
+  isCallAttemptRow,
   compactSummaryParts,
   formatPreflightSummary,
   formatRunDuration,
@@ -1731,6 +1744,11 @@ function detailsSummary(a: ActivityRecord): string {
   if (a.type === 'profile_change') {
     const life = credentialLifecycleSummary(a.metadata)
     if (life) return life
+  }
+  // Spec 146: an instructions review decision (the row never carries the text).
+  if (a.type === 'instructions_change') {
+    const summary = instructionsActivitySummary(a.metadata)
+    if (summary) return summary
   }
   return a.metadata?.action ? String(a.metadata.action) : ''
 }
@@ -1968,17 +1986,21 @@ const activityTypes = Object.keys(ACTIVITY_TYPE_LABELS).map(value => ({
  * silently kept showing (and re-fetching) the OLD tab's rows, because this
  * computed had nothing telling it to re-run. */
 const effectiveTypes = computed<string[]>(() => {
-  const viewTypes = [...(activityViewTypes(activeView.value) ?? [])]
   // Spec 108-j: a call a profile refuses is stored as a `policy_decision`
-  // (status `blocked`, with its `block_reason`), not as a `tool_call`, so the
-  // Tool calls view hid exactly the rows "status = blocked" asks for (and the
-  // Home "blocked" link, and the blocked-row actions below, led to an empty
-  // table). A blocked filter on that view therefore includes them. Read
-  // unconditionally, for the same dependency-tracking reason as above.
-  const blockedOnly = filterStatus.value === 'blocked'
-  if (activeView.value === 'calls' && blockedOnly && !viewTypes.includes('policy_decision')) viewTypes.push('policy_decision')
+  // (status `blocked`, with its `block_reason`), not as a `tool_call`. The
+  // Tool calls view's types include `policy_decision`, and the request asks
+  // for one row per attempt (`attemptsSelection`), so refused attempts are
+  // listed by default beside the calls that ran.
+  const viewTypes = [...(activityViewTypes(activeView.value) ?? [])]
   return selectedTypes.value.length > 0 ? selectedTypes.value : viewTypes
 })
+
+/** The Tool calls view with no explicit type override lists one row per call
+ * attempt: the REST `attempts=true` selection (storage.ActivityFilter.Attempts)
+ * keeps a refused attempt's `policy_decision` and drops allow verdicts and
+ * companion decisions, so paging, `total`, the export and "Group repeats" all
+ * see the same rows. An explicit `type=` is taken literally. */
+const attemptsSelection = computed(() => activeView.value === 'calls' && selectedTypes.value.length === 0)
 
 // Pagination
 const currentPage = ref(1)
@@ -2339,25 +2361,31 @@ function onDocumentClick(event: MouseEvent) {
 /** "54 calls · 6 errors · 1 blocked" — zeros omitted. */
 const summaryParts = computed(() => compactSummaryParts(summary.value))
 
-// T168: refused attempts (`policy_decision`, status `blocked`) are listed in the
-// Tool calls view only under status=blocked, so the blocked chip says so there.
+// T168: refused attempts (`policy_decision`, status `blocked`) are rows of the
+// Tool calls view, so the blocked chip narrows the table to them.
 const BLOCKED_CALLS_TITLE =
-  'Blocked call attempts in the last 24 h, including calls a profile or token refused. Click to list them.'
+  'Blocked call attempts in the last 24 h, including calls a profile or token refused. Click to show only them.'
 const blockedAttemptCount = computed(() => summary.value?.blocked_count ?? 0)
-// An explicit `type` filter overrides the view's types, so a filter that excludes
-// `policy_decision` would leave the blocked status filter matching nothing.
+// An explicit `type` filter overrides the view's attempts selection, so one that
+// excludes `policy_decision` hides refused attempts. The offer drops the type
+// override: the view's own rule then lists exactly the blocked attempts the
+// header counts (one row per attempt, no companion decision).
 function showBlockedAttempts() {
   if (selectedTypes.value.length > 0 && !selectedTypes.value.includes('policy_decision')) {
     // One URL write for both params: two back-to-back router.replace calls each
     // start from the stale route.query and the second would drop the first.
     // The route watcher hydrates both refs from the URL.
-    scopeQuery.set({ type: [...selectedTypes.value, 'policy_decision'].join(','), status: 'blocked' })
+    scopeQuery.set({ type: '', status: 'blocked' })
     return
   }
   filterStatus.value = 'blocked'
 }
+// The Tool calls view lists refused attempts by default; only an explicit type
+// filter that leaves out `policy_decision` can hide them, so only then does an
+// empty table offer them (#1466).
 const showBlockedOffer = computed(
-  () => activeView.value === 'calls' && !filterStatus.value && blockedAttemptCount.value > 0
+  () => activeView.value === 'calls' && !filterStatus.value && blockedAttemptCount.value > 0 &&
+    selectedTypes.value.length > 0 && !selectedTypes.value.includes('policy_decision')
 )
 
 /**
@@ -2506,6 +2534,9 @@ const filteredActivities = computed(() => {
   // 109-k) - OR logic: show activities matching ANY of them.
   if (effectiveTypes.value.length > 0) {
     result = result.filter(a => effectiveTypes.value.includes(a.type))
+  }
+  if (attemptsSelection.value) {
+    result = result.filter(isCallAttemptRow)
   }
   if (filterServer.value) {
     result = result.filter(a => a.server_name === filterServer.value)
@@ -2768,7 +2799,20 @@ async function firstLoad() {
 // The applied scope changed: a chip removed, a header chip or select set, or the
 // feature list arriving after the first fetch. Not armed before the first load,
 // so the wait above never double-fetches.
+// Bumped by every parent lookup, every filter or scope change and every
+// drawer close: a lookup still paging when the user opens another row, closes
+// the drawer or changes what the list shows must not take the selection back.
+let parentLookupSeq = 0
+watch(showDetailDrawer, open => {
+  if (!open) parentLookupSeq++
+})
+// Moving to another view (Sessions, …) can keep the type and scope.
+watch(activeView, () => {
+  parentLookupSeq++
+})
+
 watch(scopeKey, () => {
+  parentLookupSeq++
   if (!scopeWatchArmed) return
   currentPage.value = 1
   loadFromWatch()
@@ -2908,6 +2952,7 @@ const loadActivities = async () => {
         // just the local 200-row window. `effectiveTypes` includes the
         // active view's implied types, not just an explicit `type=` override.
         type: effectiveTypes.value.length > 0 ? effectiveTypes.value.join(',') : undefined,
+        attempts: attemptsSelection.value || undefined,
         server: filterServer.value || undefined,
         tool: filterTool.value || undefined,
         // Contract "session" row (url-filter-contract.md): a `ws-` prefix is a
@@ -3022,18 +3067,28 @@ const clearParentFilter = async () => {
  * correlation id — from the loaded rows, else straight from the API (the run may
  * be older than the 200 rows we hold).
  */
+
 const viewParentCall = async (child: ActivityRecord) => {
   const parentId = child.parent_id
   if (!parentId) return
+  const seq = ++parentLookupSeq
+  const stale = () => seq !== parentLookupSeq || !showDetailDrawer.value || selectedActivity.value?.id !== child.id
 
   const hadParentFilter = Boolean(filterParentId.value)
   filterParentId.value = ''
   currentPage.value = 1
 
-  let parent = activities.value.find(a => a.request_id === parentId)
+  // The parent is the code_execution row whose own request_id is the child's
+  // parent_id: other rows can carry the same id (a REST preflight stores its
+  // caller's X-Request-Id as its request_id), so it must also be a
+  // code_execution run (the same test as the row's parent badge).
+  const isParent = (a: ActivityRecord) => a.request_id === parentId && isCodeExecutionActivity(a)
+
+  let parent = activities.value.find(isParent)
   if (hadParentFilter || !parent) {
     await loadActivities()
-    parent = activities.value.find(a => a.request_id === parentId)
+    if (stale()) return
+    parent = activities.value.find(isParent)
   }
 
   // Spec 107 FR-041 / cross-review round 2, chunk 4 P2: GET /api/v1/activity
@@ -3044,8 +3099,27 @@ const viewParentCall = async (child: ActivityRecord) => {
   // has no request_id filter (T086), so there is nothing scoped to fall
   // back to for a tenant: skip straight to the "not found" toast below.
   if (!parent && authStore.principalKind !== 'tenant') {
-    const response = await api.getActivities({ request_id: parentId, limit: 1 })
-    const fetched = response.success ? response.data?.activities?.[0] : undefined
+    // request_id also matches a REST row's transport_request_id (the
+    // caller's X-Request-Id), so take the row that is the parent, not merely
+    // the first match, and page on while newer runs that sent this attempt id
+    // as their X-Request-Id fill a page (bounded).
+    const pageSize = 100
+    let fetched: ActivityRecord | undefined
+    for (let offset = 0, page = 0; !fetched && page < 20; offset += pageSize, page++) {
+      const response = await api.getActivities({
+        // No tool filter: the server matches tool_name, and a run known only
+        // by metadata.internal_tool_name would never come back.
+        request_id: parentId,
+        type: 'internal_tool_call',
+        limit: pageSize,
+        offset,
+      })
+      if (stale()) return
+      if (!response.success) break
+      const found = response.data?.activities ?? []
+      fetched = found.find(isParent)
+      if (found.length < pageSize || offset + pageSize >= (response.data?.total ?? 0)) break
+    }
     if (fetched) {
       parent = fetched
       // Splice it in so the row the drawer describes is also in the table.
@@ -3118,6 +3192,9 @@ const getSortIndicator = (column: SortColumn): string => {
 let detailOpener: HTMLElement | null = null
 const detailPanelEl = ref<HTMLElement | null>(null)
 const selectActivity = (activity: ActivityRecord) => {
+  // Any selection supersedes a parent lookup still paging (the lookup's own
+  // final selection comes after its last check).
+  parentLookupSeq++
   // Remember the control that opened the detail, so closing returns focus to it
   // and, opening, focus enters the panel (the server, session and profile links
   // now live there, so the keyboard path must reach them).
@@ -3181,6 +3258,7 @@ const exportActivities = (format: 'json' | 'csv') => {
     // Spec 024/109-k: pass comma-separated types for the multi-type filter
     // or the active view's implied types, whichever is in force.
     type: effectiveTypes.value.length > 0 ? effectiveTypes.value.join(',') : undefined,
+    attempts: attemptsSelection.value || undefined,
     server: filterServer.value || undefined,
     tool: filterTool.value || undefined,
     // Same session narrowing as loadActivities() (sessionRestParam), so a
@@ -3330,6 +3408,7 @@ const getAdditionalMetadata = (activity: ActivityRecord): Record<string, unknown
 // lead row's id, and after a refilter the row that led a run may not be in the
 // list at all — a stale key would silently expand the wrong run.
 watch([effectiveTypes, filterServer, filterTool, filterStatus, filterSensitiveData, filterSeverity, filterAuthType, filterAgentName, filterSession, filterStartDate, filterEndDate, sortColumn, sortDirection, groupRepeats], () => {
+  parentLookupSeq++
   currentPage.value = 1
   expandedRuns.value = new Set()
 }, { deep: true })
@@ -3450,6 +3529,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  // A parent lookup still paging must not toast or fetch on the next page.
+  parentLookupSeq++
   window.removeEventListener('mcpproxy:activity', handleActivityEvent as EventListener)
   window.removeEventListener('mcpproxy:activity-started', handleActivityEvent as EventListener)
   window.removeEventListener('mcpproxy:activity-completed', handleActivityCompleted as EventListener)

@@ -404,6 +404,21 @@ func (m *Manager) SetSkillsAnnouncedHook(hook func(serverName string) error) {
 	}
 }
 
+// SetInstructionsHook sets the hook every client runs on a successful
+// handshake with its instructions and itself as the source (Spec 146 FR-001).
+// It is applied to existing clients and to all clients created later; it
+// must not block or call back into the manager.
+func (m *Manager) SetInstructionsHook(hook func(serverName, instructions string, source *managed.Client)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.instructionsHook = hook
+	for _, client := range m.clients {
+		if client != nil {
+			client.SetInstructionsHook(hook)
+		}
+	}
+}
+
 type resourceAdmissionKey struct{}
 
 // WithResourceAdmission adds the caller's own per-server admission to the

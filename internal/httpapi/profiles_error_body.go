@@ -64,7 +64,10 @@ func profilesErrorBody(err error) (int, map[string]any, bool) {
 	var busy *internalRuntime.ConnectInProgressError
 	var superseded *internalRuntime.CredentialSupersededError
 	var screen *internalRuntime.SecretInputError
+	var remoteConflict *internalRuntime.AllowRemoteConflictError
 	switch {
+	case errors.As(err, &remoteConflict):
+		return http.StatusConflict, errorBody(remoteConflict.Error(), remoteConflict.Code(), "allow_remote"), true
 	case errors.As(err, &screen):
 		// Spec 115 FR-020b: names the field, never the value.
 		return http.StatusBadRequest, errorBody(screen.Error(), screen.Code(), screen.Field()), true

@@ -361,7 +361,7 @@ func TestRT03_NonSafetyAnnotationChanges_DoNotHold(t *testing.T) {
 	rec, err := rt.storageManager.GetToolApproval("notes", "notes_export")
 	require.NoError(t, err)
 	assert.Equal(t, storage.ToolApprovalStatusApproved, rec.Status)
-	assert.Equal(t, "Export all notes", rec.CurrentAnnotations.Title)
+	assert.Equal(t, "Export all notes", rec.CurrentAnnotationsTitle, "Spec 137: the live title is kept beside the contract snapshot")
 }
 
 // rt03SingleFlips are the four safety hints of the annotation contract, each
@@ -652,10 +652,10 @@ func TestRT03_LegacySiblingWithKnownHintDrift_DoesNotApprove(t *testing.T) {
 		HashSchemaVersion: storage.OutputSchemaHashSchemaVersion, Status: storage.ToolApprovalStatusApproved,
 		CurrentDescription: rt03Desc, CurrentSchema: schema, CurrentAnnotations: rt03Annotations(true, false),
 	}
-	assert.False(t, legacySiblingApprovesContract(sibling, rt03Tool(nil), schema, ""), "stored non-default hints vs live defaults")
-	assert.True(t, legacySiblingApprovesContract(sibling, rt03Tool(rt03Annotations(true, false)), schema, ""), "unchanged hints still adopt")
+	assert.False(t, legacySiblingApprovesContract(sibling, rt03Tool(nil), (rt03Tool(nil)).Annotations, schema, ""), "stored non-default hints vs live defaults")
+	assert.True(t, legacySiblingApprovesContract(sibling, rt03Tool(rt03Annotations(true, false)), (rt03Tool(rt03Annotations(true, false))).Annotations, schema, ""), "unchanged hints still adopt")
 	sibling.CurrentAnnotations = nil
-	assert.True(t, legacySiblingApprovesContract(sibling, rt03Tool(nil), schema, ""), "unknown hints with a matching hint-free hash still adopt")
+	assert.True(t, legacySiblingApprovesContract(sibling, rt03Tool(nil), (rt03Tool(nil)).Annotations, schema, ""), "unknown hints with a matching hint-free hash still adopt")
 }
 
 // RT-03 (Sol r1 P1): a changed record without a previous annotation snapshot

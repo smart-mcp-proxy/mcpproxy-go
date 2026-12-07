@@ -107,6 +107,11 @@
                 </button>
               </li>
               <li>
+                <button @click="openRename" :disabled="actionLoading" data-test="server-detail-menu-rename">
+                  Rename…
+                </button>
+              </li>
+              <li>
                 <button @click="refreshData" :disabled="actionLoading">
                   <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
                   Refresh
@@ -285,6 +290,10 @@
         </button>
         <!-- Spec 125: shown when skills are on and the server supports them (or has records); never for a tenant. -->
         <button v-if="skillsTabVisible" role="tab" :aria-selected="activeTab === 'skills'" data-test="skills-tab" :class="['tab tab-lg min-h-11', activeTab === 'skills' ? 'tab-active' : '']" @click="activeTab = 'skills'">Skills</button>
+        <!-- Spec 146: upstream instructions review; administrators only (the core sends instructions_status to them alone). -->
+        <button v-if="instructionsTabShown" role="tab" :aria-selected="activeTab === 'instructions'" data-test="instructions-tab" :class="['tab tab-lg min-h-11', activeTab === 'instructions' ? 'tab-active' : '']" @click="activeTab = 'instructions'">
+          <span class="flex items-center gap-2">Instructions<span v-if="instructionsHeld" class="inline-block w-2.5 h-2.5 rounded-full bg-warning" data-test="instructions-tab-dot" aria-label="needs review"></span></span>
+        </button>
         <button
           role="tab" :aria-selected="activeTab === 'logs'"
           :class="['tab tab-lg min-h-11', activeTab === 'logs' ? 'tab-active' : '']"
@@ -705,6 +714,10 @@
           <span class="loading loading-spinner"></span>
         </div>
 
+        <div v-if="activeTab === 'instructions' && !isTenant">
+          <InstructionsPanel :server-name="server.name" />
+        </div>
+
         <!-- Logs Tab -->
         <div v-if="activeTab === 'logs'">
           <div class="flex justify-between items-center mb-4">
@@ -920,6 +933,7 @@
               :key="server.name"
               :server="server"
               @saved="onOAuthSaved"
+              @convert-secret="openConvertModal('oauth', 'client_secret', '')"
             />
 
             <!-- Process (stdio). Issue #2008: the command and its arguments are
@@ -1622,6 +1636,16 @@
       </div>
     </div>
 
+    <!-- Kept mounted while open: the rename's servers.changed can drop the
+         old name from the list before the POST answers. -->
+    <RenameServerDialog
+      v-if="server || renameOpen"
+      :open="renameOpen"
+      :server-name="server?.name ?? props.serverName"
+      @close="renameOpen = false"
+      @renamed="onServerRenamed"
+    />
+
     <!-- Hints Panel (Bottom of Page) -->
     <CollapsibleHintsPanel :hints="serverDetailHints" />
   </div>
@@ -1648,9 +1672,12 @@ import ReviewScreen from '@/components/ReviewScreen.vue'
 import StatusPill from '@/components/StatusPill.vue'
 import { serverReason } from '@/utils/serverReason'
 import ServerFacts from '@/components/ServerFacts.vue'
+import RenameServerDialog from '@/components/RenameServerDialog.vue'
 import ServerOAuthCard from '@/components/ServerOAuthCard.vue'
 import type { AttentionTarget } from '@/utils/serverDetailFacts'
 import SkillsPanel from '@/components/skills/SkillsPanel.vue'
+import InstructionsPanel from '@/components/server/InstructionsPanel.vue'
+import { instructionsChangeIncludesServer, instructionsTabVisible } from '@/utils/instructions'
 import { useAuthStore } from '@/stores/auth'
 import { skillsChangeIncludesServer, skillsTabVisible as listingOffersSkills } from '@/utils/skills'
 import type { Hint } from '@/components/CollapsibleHintsPanel.vue'
@@ -1685,6 +1712,20 @@ interface Props {
 const props = defineProps<Props>()
 const route = useRoute()
 const router = useRouter()
+
+// Rename moves the server (and its approvals, sign-in and references) to a new
+// name; the page follows it to the new address.
+const renameOpen = ref(false)
+function openRename() {
+  // The Actions dropdown stays open while it holds focus; close it first.
+  ;(document.activeElement as HTMLElement | null)?.blur()
+  renameOpen.value = true
+}
+async function onServerRenamed(newName: string) {
+  renameOpen.value = false
+  await serversStore.fetchServers(true)
+  await router.replace(`/servers/${encodeURIComponent(newName)}`)
+}
 
 const serversStore = useServersStore()
 const systemStore = useSystemStore()
@@ -1733,7 +1774,16 @@ function mutateStoreServer(fn: (s: Server) => void) {
   const s = serversStore.servers.find(srv => srv.name === props.serverName)
   if (s) fn(s)
 }
-const activeTab = ref<'tools' | 'logs' | 'config' | 'security' | 'review' | 'skills'>('tools')
+const activeTab = ref<'tools' | 'logs' | 'config' | 'security' | 'review' | 'skills' | 'instructions'>('tools')
+// Spec 146: the Instructions tab. instructions_status reaches administrators
+// only; an open ?tab=instructions link (Home attention, Review queue) keeps the
+// tab shown while the status loads.
+const instructionsTabShown = computed(() => !isTenant.value && (instructionsTabVisible(server.value?.instructions_status) || activeTab.value === 'instructions'))
+const instructionsHeld = computed(() => ['pending', 'changed'].includes(server.value?.instructions_status ?? ''))
+// The tab dot reads instructions_status from the server list; refresh it when this server's instructions change.
+function handleInstructionsChangedEvent(event: Event) {
+  if (!isTenant.value && server.value && instructionsChangeIncludesServer(event, server.value.name)) void serversStore.fetchServers(true)
+}
 
 // Spec 125: the Skills tab. The skills routes are administrator-only, so a
 // tenant principal never sees the tab and never triggers the request (a 403
@@ -1825,6 +1875,12 @@ async function checkSkillsTab(reset = true) {
 watch(activeTab, (tab) => {
   if (route.query.tab !== tab) writeTabToQuery(tab)
 })
+// A link to another tab of the same server (the review's "Open the Instructions tab") changes only the query.
+// A move to another server is the serverName watcher's (it re-checks the Skills tab first).
+watch(() => [route.params.serverName, route.query.tab] as const, ([name, tab], [prevName]) => {
+  if (name !== prevName) return
+  if (typeof tab === 'string' && tab !== activeTab.value) readTabFromQuery()
+})
 // Sets activeTab from `?tab=` (or resets it to the default when absent),
 // shared by onMounted and the props.serverName watch below. App.vue's
 // <router-view> is keyed on the auth epoch, not the route, so navigating
@@ -1836,11 +1892,13 @@ watch(activeTab, (tab) => {
 function readTabFromQuery() {
   const tabParam = route.query.tab as string
   activeTab.value =
-    tabParam && ['tools', 'logs', 'config', 'security', 'review', 'skills'].includes(tabParam)
+    tabParam && ['tools', 'logs', 'config', 'security', 'review', 'skills', 'instructions'].includes(tabParam)
       ? (tabParam as typeof activeTab.value)
       : 'tools'
   // A tenant never has the Skills tab; for everyone else the check decides.
   if (activeTab.value === 'skills' && skillsTabRefused()) activeTab.value = 'tools'
+  // A tenant never has the Instructions tab (administrator-only doors).
+  if (activeTab.value === 'instructions' && isTenant.value) activeTab.value = 'tools'
   leaveSkillsTabIfNotOffered()
 }
 const actionLoading = ref(false)
@@ -3659,7 +3717,7 @@ const newEnvKey = ref('')
 const newEnvValue = ref('')
 const newEnvKeyInput = ref<HTMLInputElement | null>(null)
 
-const convertModal = ref<{ open: boolean; scope: 'header' | 'env'; key: string; rawValue: string; secretName: string; busy: boolean }>({
+const convertModal = ref<{ open: boolean; scope: 'header' | 'env' | 'oauth'; key: string; rawValue: string; secretName: string; busy: boolean }>({
   open: false,
   scope: 'header',
   key: '',
@@ -4057,11 +4115,11 @@ async function commitNewEnv() {
 // KIND (env vs header) in the name, so a header and an env var with the same
 // key never collide on one keyring entry — the bug this used to have before
 // it was switched to refName.
-function suggestSecretName(scope: 'header' | 'env', k: string): string {
+function suggestSecretName(scope: 'header' | 'env' | 'oauth', k: string): string {
   return refName(server.value?.name || 'server', scope, k)
 }
 
-function openConvertModal(scope: 'header' | 'env', k: string, rawValue: string) {
+function openConvertModal(scope: 'header' | 'env' | 'oauth', k: string, rawValue: string) {
   convertModal.value = {
     open: true,
     scope,
@@ -4092,7 +4150,8 @@ async function commitConvert() {
       systemStore.addToast({ type: 'error', title: 'Convert failed', message: resp.error || 'Unknown error' })
       return
     }
-    await serversStore.fetchServers(true)
+    if (m.scope === 'oauth') await onOAuthSaved()
+    else await serversStore.fetchServers(true)
     systemStore.addToast({ type: 'success', title: `Converted ${m.key} to secret`, message: '' })
     closeConvertModal()
   } catch (e: any) {
@@ -4624,6 +4683,7 @@ onMounted(() => {
   window.addEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.addEventListener('mcpproxy:servers-changed', handleServersChangedEvent)
   window.addEventListener('mcpproxy:skills-changed', handleSkillsChangedEvent)
+  window.addEventListener('mcpproxy:instructions-changed', handleInstructionsChangedEvent)
 })
 
 // Cleanup polling on unmount
@@ -4634,5 +4694,6 @@ onUnmounted(() => {
   window.removeEventListener('mcpproxy:scan-settled', handleScanSettledEvent)
   window.removeEventListener('mcpproxy:servers-changed', handleServersChangedEvent)
   window.removeEventListener('mcpproxy:skills-changed', handleSkillsChangedEvent)
+  window.removeEventListener('mcpproxy:instructions-changed', handleInstructionsChangedEvent)
 })
 </script>

@@ -66,8 +66,6 @@ func ConvertServerConfig(cfg *config.ServerConfig, globalIsolation *config.Docke
 	// Convert OAuth config if present
 	if cfg.OAuth != nil {
 		server.OAuth = &OAuthConfig{
-			AuthURL:     "", // TODO: Add to config.OAuthConfig
-			TokenURL:    "", // TODO: Add to config.OAuthConfig
 			ClientID:    cfg.OAuth.ClientID,
 			Scopes:      cfg.OAuth.Scopes,
 			ExtraParams: nil, // TODO: Add to config.OAuthConfig
@@ -440,12 +438,7 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 		// Extract OAuth config
 		if oauth, ok := generic["oauth"].(map[string]interface{}); ok {
 			server.OAuth = &OAuthConfig{}
-			if authURL, ok := oauth["auth_url"].(string); ok {
-				server.OAuth.AuthURL = authURL
-			}
-			if tokenURL, ok := oauth["token_url"].(string); ok {
-				server.OAuth.TokenURL = tokenURL
-			}
+			ApplyOAuthRuntimeState(server.OAuth, oauth)
 			if clientID, ok := oauth["client_id"].(string); ok {
 				server.OAuth.ClientID = clientID
 			}
@@ -600,11 +593,17 @@ func ConvertGenericToolsToTyped(genericTools []map[string]interface{}) []Tool {
 		}
 
 		// Extract annotations — may be a struct pointer or a map depending on source
+		// Spec 137 FR-020: the generic converter is title-blind. A title in a
+		// generic map comes from a cache (StateView, the index), which is
+		// never a title authority; the request-aware HTTP layer sets the
+		// emitted titles from the approval record.
 		if annotations, ok := generic["annotations"].(map[string]interface{}); ok {
 			tool.Annotations = convertMapToToolAnnotation(annotations)
+			if tool.Annotations != nil {
+				tool.Annotations.Title = ""
+			}
 		} else if annotationsPtr, ok := generic["annotations"].(*config.ToolAnnotations); ok && annotationsPtr != nil {
 			tool.Annotations = &ToolAnnotation{
-				Title:           annotationsPtr.Title,
 				ReadOnlyHint:    annotationsPtr.ReadOnlyHint,
 				DestructiveHint: annotationsPtr.DestructiveHint,
 				IdempotentHint:  annotationsPtr.IdempotentHint,
@@ -650,13 +649,43 @@ func ApplyToolListingAdminFields(tool *Tool, e *config.ToolListingExtras) {
 		tool.Meta = append([]byte(nil), e.Meta...)
 	}
 	tool.MetaDropped = e.MetaDropped
-	tool.PendingTitle = e.Title
-	if e.TitleInvalid != nil {
-		tool.TitleInvalid = &ToolTitleInvalid{Reason: e.TitleInvalid.Reason, Preview: e.TitleInvalid.Preview}
+	// Titles and their diagnostics come from the approval record
+	// (ApplyToolTitleFields), never from the cached extras (Spec 137 FR-008).
+}
+
+// ToolTitleFields are a tool's title fields as the approval record holds them
+// (Spec 137): the emitted values (already through the runtime's servable
+// gate) and, for administrators, the approved and pending values and the
+// invalid-title diagnostics.
+type ToolTitleFields struct {
+	Title, AnnotationsTitle                 string
+	ApprovedTitle, ApprovedAnnotationsTitle string
+	PendingTitle, PendingAnnotationsTitle   string
+	TitleInvalid, AnnotationsTitleInvalid   *ToolTitleInvalid
+}
+
+// ApplyToolTitleFields sets tool's titles. Every caller gets the emitted
+// annotations.title and the title_pending flag; admin (a positively
+// authenticated administrator, never defaulted to true) also gets the
+// emitted top-level title, the approved and pending values and the
+// diagnostics (FR-013a, FR-020).
+func ApplyToolTitleFields(tool *Tool, f ToolTitleFields, admin bool) {
+	if tool == nil {
+		return
 	}
-	if e.AnnotationsTitleInvalid != nil {
-		tool.AnnotationsTitleInvalid = &ToolTitleInvalid{Reason: e.AnnotationsTitleInvalid.Reason, Preview: e.AnnotationsTitleInvalid.Preview}
+	if tool.Annotations != nil {
+		tool.Annotations.Title = f.AnnotationsTitle
+	} else if f.AnnotationsTitle != "" {
+		tool.Annotations = &ToolAnnotation{Title: f.AnnotationsTitle}
 	}
+	tool.TitlePending = f.PendingTitle != "" || f.PendingAnnotationsTitle != ""
+	if !admin {
+		return
+	}
+	tool.Title = f.Title
+	tool.ApprovedTitle, tool.ApprovedAnnotationsTitle = f.ApprovedTitle, f.ApprovedAnnotationsTitle
+	tool.PendingTitle, tool.PendingAnnotationsTitle = f.PendingTitle, f.PendingAnnotationsTitle
+	tool.TitleInvalid, tool.AnnotationsTitleInvalid = f.TitleInvalid, f.AnnotationsTitleInvalid
 }
 
 // ConvertGenericSearchResultsToTyped converts []map[string]interface{} to []SearchResult
@@ -913,4 +942,23 @@ func healthFromGeneric(raw interface{}) *HealthStatus {
 	}
 	h.Actions = append([]string{}, h.Actions...)
 	return &h
+}
+
+// ApplyOAuthRuntimeState copies the read-only OAuth state the runtime reports
+// in its server map ("discovery", "registered_client_id",
+// "registered_redirect_uri", "has_refresh_token") onto o.
+func ApplyOAuthRuntimeState(o *OAuthConfig, raw map[string]interface{}) {
+	if d, ok := raw["discovery"].(map[string]interface{}); ok {
+		str := func(k string) string { v, _ := d[k].(string); return v }
+		o.Discovery = &OAuthDiscovery{
+			MetadataURL:           str("metadata_url"),
+			Issuer:                str("issuer"),
+			AuthorizationEndpoint: str("authorization_endpoint"),
+			TokenEndpoint:         str("token_endpoint"),
+			RegistrationEndpoint:  str("registration_endpoint"),
+		}
+	}
+	o.RegisteredClientID, _ = raw["registered_client_id"].(string)
+	o.RegisteredRedirectURI, _ = raw["registered_redirect_uri"].(string)
+	o.HasRefreshToken, _ = raw["has_refresh_token"].(bool)
 }

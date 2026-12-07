@@ -257,6 +257,8 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(disconnectCmd)
 	rootCmd.AddCommand(GetVersionCommand())
 	rootCmd.AddCommand(GetUpdateCommand())
+	rootCmd.AddCommand(GetStdioCommand()) // Spec 141: stdio bridge to the running core
+	rootCmd.AddCommand(GetOAuthCommand()) // Spec 145: remote-mode reset
 
 	// Server-edition-only commands (e.g. `credential`). No-op in personal edition.
 	registerServerEditionCommands(rootCmd)
@@ -265,6 +267,11 @@ func newRootCmd() *cobra.Command {
 	// --system (packaged Linux service) resolves to --config/--data-dir after
 	// flag parsing; SetupHelpJSON below wraps this hook.
 	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		// `stdio` resolves --system to paths itself, read-only, so --wait
+		// governs it and no message echoes the command line (Spec 141 FR-002).
+		if cmd.Name() == "stdio" && cmd.HasParent() && !cmd.Parent().HasParent() {
+			return nil
+		}
 		return applySystemFlag(cmd)
 	}
 
@@ -274,6 +281,8 @@ func newRootCmd() *cobra.Command {
 
 	// Default to server command for backward compatibility
 	rootCmd.RunE = runServer
+
+	watchStdioFlagValues(rootCmd)
 
 	return rootCmd
 }
@@ -285,11 +294,51 @@ func newRootCmd() *cobra.Command {
 // once; usage output on flag errors is unchanged (SilenceUsage is untouched).
 func executeRoot(root *cobra.Command, stderr io.Writer) int {
 	root.SilenceErrors = true
-	err := root.Execute()
+	// rootRan tells a failure of the root command itself (serve, where
+	// "stdio" was only a flag value) from one where Cobra selected nothing.
+	rootRan := false
+	if run := root.RunE; run != nil {
+		root.RunE = func(c *cobra.Command, args []string) error {
+			rootRan = true
+			return run(c, args)
+		}
+	}
+	// A stdio invocation never prints usage on an error (FR-019), even when
+	// Cobra fails at the root before it selected the command: Cobra writes
+	// a line (an empty one too) for any usage text, so it is silenced here.
+	// Help still prints its listing (no error).
+	usageSilenced := false
+	if stdioSelected(root, rootArgs(root)) && !root.SilenceUsage {
+		root.SilenceUsage, usageSilenced = true, true
+	}
+	cmd, err := root.ExecuteC()
 	if err == nil {
 		return ExitCodeSuccess
 	}
+	// Spec 141 FR-015/FR-019: `stdio` wrote its own line through its bounded
+	// sink; any other error of a stdio invocation (flag groups, root hooks)
+	// gets the fixed, value-free line, since the rejected text may hold the
+	// credential.
+	var silent *silentExitError
+	if errors.As(err, &silent) {
+		return silent.code
+	}
+	if cmd != nil && cmd.Name() == "stdio" && cmd.HasParent() && !cmd.Parent().HasParent() {
+		return stdioRootError()
+	}
+	// Cobra did not select stdio (e.g. an unknown root flag took "stdio" as
+	// its value, leaving the root or another command): a stdio invocation
+	// still gets only the fixed line, since the rejected text may hold the
+	// credential.
+	if (cmd != root || !rootRan) && stdioSelected(root, rootArgs(root)) {
+		return stdioRootError()
+	}
 	fmt.Fprintf(stderr, "Error: %v\n", err)
+	// A failure of the root command itself, where "stdio" was only a flag
+	// value, keeps the usage Cobra would have printed.
+	if usageSilenced && cmd == root && rootRan {
+		fmt.Fprintln(stderr, cmd.UsageString())
+	}
 	// Cobra appends this hint itself only when it prints the error.
 	if strings.HasPrefix(err.Error(), "unknown command") {
 		fmt.Fprintf(stderr, "Run '%s --help' for usage.\n", root.CommandPath())

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -68,11 +69,24 @@ type countingUpstream struct {
 	holdList atomic.Bool
 	inList   chan struct{}
 	listOnce sync.Once
+	// open is every connection the server has accepted and not yet closed,
+	// with whether each one has carried only stray requests so far (see
+	// awaitQuiet).
+	openMu sync.Mutex
+	open   map[net.Conn]*fixtureConn
 }
+
+// fixtureConn is what the fixture knows about one open connection.
+type fixtureConn struct {
+	served    bool // carried a request to this endpoint
+	strayOnly bool // carried requests, all of them strays
+}
+
+type fixtureConnKey struct{}
 
 func newCountingUpstream(t *testing.T, kind string) *countingUpstream {
 	t.Helper()
-	up := &countingUpstream{holdCall: make(chan struct{}), inCall: make(chan struct{}), inList: make(chan struct{})}
+	up := &countingUpstream{holdCall: make(chan struct{}), inCall: make(chan struct{}), inList: make(chan struct{}), open: make(map[net.Conn]*fixtureConn)}
 	mcpSrv := server.NewMCPServer("retire-fixture", "1.0.0", server.WithToolCapabilities(true))
 	mcpSrv.AddTool(mcp.NewTool("echo", mcp.WithDescription("echo")), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return mcp.NewToolResultText("ok"), nil
@@ -89,6 +103,19 @@ func newCountingUpstream(t *testing.T, kind string) *countingUpstream {
 	// Every field and the handler are in place before Start: a stray request
 	// may arrive the moment the port is listening.
 	up.srv = httptest.NewUnstartedServer(nil)
+	up.srv.Config.ConnState = func(c net.Conn, st http.ConnState) {
+		up.openMu.Lock()
+		defer up.openMu.Unlock()
+		switch st {
+		case http.StateNew:
+			up.open[c] = &fixtureConn{}
+		case http.StateClosed, http.StateHijacked:
+			delete(up.open, c)
+		}
+	}
+	up.srv.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+		return context.WithValue(ctx, fixtureConnKey{}, c)
+	}
 	base := "http://" + up.srv.Listener.Addr().String()
 	up.token = "fx-" + rand.Text()
 	var inner http.Handler
@@ -105,9 +132,11 @@ func newCountingUpstream(t *testing.T, kind string) *countingUpstream {
 			up.strayMu.Lock()
 			up.stray = append(up.stray, r.Method+" "+r.URL.RequestURI())
 			up.strayMu.Unlock()
+			up.markConn(r, false)
 			http.NotFound(w, r)
 			return
 		}
+		up.markConn(r, true)
 		up.requests.Add(1)
 		if r.Header.Get("Authorization") != "" {
 			up.auth.Add(1)
@@ -138,6 +167,47 @@ func (u *countingUpstream) release() {
 	default:
 		close(u.holdCall)
 	}
+}
+
+// markConn records that r's connection carried a request, to this endpoint
+// (served) or a stray.
+func (u *countingUpstream) markConn(r *http.Request, served bool) {
+	c, _ := r.Context().Value(fixtureConnKey{}).(net.Conn)
+	u.openMu.Lock()
+	defer u.openMu.Unlock()
+	fc := u.open[c]
+	if fc == nil {
+		return
+	}
+	if served {
+		fc.served, fc.strayOnly = true, false
+	} else if !fc.served {
+		fc.strayOnly = true
+	}
+}
+
+// awaitQuiet waits until no open connection can still deliver a request to
+// this endpoint: every connection that carried one, or that has carried
+// nothing yet, is closed (connections that carried only strays are left
+// alone). A request an instance wrote before it was retired can sit in the
+// server's socket buffer and be counted only when the server reads it (the
+// list_changed GET stream is opened asynchronously after connect, #2168).
+// The server reads such a request before it sees the close (or loses it to
+// a reset), so once the connection is closed here it was counted or never
+// will be. Call it after the instance's
+// connections are closed (Retire), before reading a baseline with counts.
+func (u *countingUpstream) awaitQuiet(t *testing.T) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		u.openMu.Lock()
+		defer u.openMu.Unlock()
+		for _, fc := range u.open {
+			if !fc.strayOnly {
+				return false
+			}
+		}
+		return true
+	}, 10*time.Second, 5*time.Millisecond, "the fixture still has a connection that may carry a request")
 }
 
 func (u *countingUpstream) counts() (requests, auth int64) {

@@ -155,8 +155,14 @@ type MCPProxyServer struct {
 	inputValidator       *inputValidator             // Spec 085 FR-013: pre-dispatch argument validation (never nil)
 	sanitisationDetector *security.Detector          // Spec 054 Track B: secret detector for redact/block (nil when neither used)
 	logger               *zap.Logger
-	mainServer           *Server        // Reference to main server for config persistence
-	config               *config.Config // Add config reference for security checks
+	mainServer           *Server // Reference to main server for config persistence
+	// instructionsSource replaces Runtime.ApprovedInstructions (Spec 146);
+	// tests only.
+	instructionsSource func(server string) (text, hash string, ok bool)
+	// titleSource replaces the runtime's title projection (Spec 137 FR-008);
+	// tests only. nil means mainServer.runtime.EmittedToolTitles.
+	titleSource func(serverName, rawName string) (top, ann string)
+	config      *config.Config // Add config reference for security checks
 
 	// sigCache memoizes compact tool signatures keyed by the Spec-032 tool
 	// hash (Spec 085 FR-008). It is the SAME instance the Runtime owns and
@@ -1010,6 +1016,7 @@ func NewMCPProxyServer(
 	// FR-006, cross-review round 2). With no prompts registered the filter is
 	// never invoked, so binding it early changes nothing while prompts are off.
 	mcpserver.WithPromptFilter(proxy.filterAggregatedPromptsForAuth)(mcpServer)
+	mcpserver.WithToolFilter(proxy.filterRemoteToolSurface)(mcpServer)
 	mcpserver.WithToolFilter(proxy.filterProfileV3Tools)(mcpServer)
 	mcpserver.WithToolFilter(proxy.filterAdvertiseServersInRetrieveTools)(mcpServer)
 
@@ -1803,18 +1810,21 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 	var tools []mcpserver.ServerTool
 	{
 		upstreamServersTool := mcp.NewTool("upstream_servers",
-			mcp.WithDescription("Manage upstream MCP servers - add, remove, update, and list servers. Includes Docker isolation configuration and connection status monitoring. SECURITY: Newly added servers are automatically quarantined to prevent Tool Poisoning Attacks (TPAs). Use 'quarantine_security' tool to review and manage quarantined servers. NOTE: Unquarantining servers is only available through manual config editing or system tray UI for security.\n\nDocker Isolation: Use 'isolation_json' parameter to configure per-server Docker images, CPU/memory limits, and network isolation. Example: {\"enabled\": true, \"image\": \"node:20\", \"network_mode\": \"bridge\"}.\n\nSMART PATCHING (update/patch): Uses deep merge - only specify fields you want to change. Omitted fields are PRESERVED, not removed. Examples:\n- Enable server: {\"operation\": \"patch\", \"name\": \"my-server\", \"enabled\": true} - only enabled changes\n- Enable isolation: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"enabled\\\": true}\"} - enables isolation with defaults\n- Update image: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"image\\\": \\\"python:3.12\\\"}\"} - other isolation fields preserved\n- Add env var: env_json merges with existing vars\n- Replace args: args_json replaces entirely (arrays not merged)\n- Remove field: use 'null' (e.g., isolation_json: \"null\" removes isolation)\n\nREDACTION (update/patch): the returned 'changes' diff keeps every field PATH exact, but MASKS values under secret-bearing keys (env vars, headers, oauth secrets, credential-shaped argv tokens) in both this response and the activity log. Non-secret values round-trip unchanged; do not read a masked value back as what was stored."),
+			mcp.WithDescription("Manage upstream MCP servers - add, remove, update, and list servers. Includes Docker isolation configuration and connection status monitoring. SECURITY: Newly added servers are automatically quarantined to prevent Tool Poisoning Attacks (TPAs). Use 'quarantine_security' tool to review and manage quarantined servers. NOTE: Unquarantining servers is only available through manual config editing or system tray UI for security.\n\nDocker Isolation: Use 'isolation_json' parameter to configure per-server Docker images, CPU/memory limits, and network isolation. Example: {\"enabled\": true, \"image\": \"node:20\", \"network_mode\": \"bridge\"}.\n\nSMART PATCHING (update/patch): Uses deep merge - only specify fields you want to change. Omitted fields are PRESERVED, not removed. Examples:\n- Enable server: {\"operation\": \"patch\", \"name\": \"my-server\", \"enabled\": true} - only enabled changes\n- Enable isolation: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"enabled\\\": true}\"} - enables isolation with defaults\n- Update image: {\"operation\": \"patch\", \"name\": \"my-server\", \"isolation_json\": \"{\\\"image\\\": \\\"python:3.12\\\"}\"} - other isolation fields preserved\n- Add env var: env_json merges with existing vars\n- Replace args: args_json replaces entirely (arrays not merged)\n- Remove field: use 'null' (e.g., isolation_json: \"null\" removes isolation)\n\nREDACTION (update/patch): the returned 'changes' diff keeps every field PATH exact, but MASKS values under secret-bearing keys (env vars, headers, oauth secrets, credential-shaped argv tokens) in both this response and the activity log. Non-secret values round-trip unchanged; do not read a masked value back as what was stored.\n\nOAUTH (update/patch): oauth_json is the exception to deep merge. It REPLACES the whole OAuth block, so send it whole (read it from 'list'; a masked value copied from there keeps the stored secret)."),
 			mcp.WithTitleAnnotation("Upstream Servers"),
 			mcp.WithDestructiveHintAnnotation(true),
 			mcp.WithReadOnlyHintAnnotation(false),
 			mcp.WithOpenWorldHintAnnotation(false),
 			mcp.WithString("operation",
 				mcp.Required(),
-				mcp.Description("Operation: list, add, remove, update, patch, tail_log, add_from_registry, enable, disable, restart, refresh. 'update' and 'patch' use smart merge - only specified fields change, others preserved. 'add_from_registry' adds an upstream from a registry reference (registry+id) so you need not hand-construct command/args/url - the server re-derives the runnable config and quarantines it. 'refresh' re-discovers and re-indexes a server's tools without changing any security state - use it to make just-approved tools searchable immediately. For quarantine operations, use the 'quarantine_security' tool."),
-				mcp.Enum("list", "add", "remove", "update", "patch", "tail_log", "add_from_registry", "enable", "disable", "restart", "refresh"),
+				mcp.Description("Operation: list, add, remove, rename, update, patch, tail_log, add_from_registry, enable, disable, restart, refresh. 'rename' renames server 'name' to 'new_name', keeping its approvals, quarantine state and OAuth login and updating every profile, rule and agent-token reference to it. 'update' and 'patch' use smart merge - only specified fields change, others preserved. 'add_from_registry' adds an upstream from a registry reference (registry+id) so you need not hand-construct command/args/url - the server re-derives the runnable config and quarantines it. 'refresh' re-discovers and re-indexes a server's tools without changing any security state - use it to make just-approved tools searchable immediately. For quarantine operations, use the 'quarantine_security' tool."),
+				mcp.Enum("list", "add", "remove", "rename", "update", "patch", "tail_log", "add_from_registry", "enable", "disable", "restart", "refresh"),
 			),
 			mcp.WithString("name",
-				mcp.Description("Server name (required for add/remove/update/patch/tail_log operations; optional name override for add_from_registry)"),
+				mcp.Description("Server name (required for add/remove/rename/update/patch/tail_log operations; optional name override for add_from_registry)"),
+			),
+			mcp.WithString("new_name",
+				mcp.Description("New server name - required for rename"),
 			),
 			mcp.WithString("registry",
 				mcp.Description("Registry id to add from (e.g. 'pulse') - required for add_from_registry. Use the 'list_registries'/'search_servers' tools to discover registries and server ids."),
@@ -1848,7 +1858,7 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 				mcp.Description("Docker isolation config as JSON object. MERGES with existing settings - only provided fields change. Use 'null' to remove isolation entirely. Example: '{\"image\": \"python:3.12\"}' updates only the image."),
 			),
 			mcp.WithString("oauth_json",
-				mcp.Description("OAuth config as JSON object. MERGES with existing settings. Use 'null' to remove OAuth entirely. Fields: client_id, client_secret, scopes (array - replaces)."),
+				mcp.Description("OAuth config as JSON object. For update/patch it REPLACES the whole stored OAuth block, unlike the other *_json parameters: any field you leave out is cleared. To change one field, read the block from 'list' and send it back whole with that field changed. A masked value copied from 'list' (such as client_secret) keeps the stored value; any other mask is refused. Use 'null' to remove OAuth entirely. Changing client_id, client_secret, scopes, redirect_uri, callback_base_url, extra_params, pkce_enabled, an endpoint or auth_server_metadata_url signs the server out (its stored tokens and registered client are cleared), and so does adding or removing the block; refresh_replay_enabled and skip_issuer_validation do not. Fields: client_id, client_secret, scopes, redirect_uri, callback_base_url, extra_params, pkce_enabled, authorization_endpoint, token_endpoint, registration_endpoint, auth_server_metadata_url, refresh_replay_enabled, skip_issuer_validation."),
 			),
 			mcp.WithBoolean("enabled",
 				mcp.Description("Whether server should be enabled (default: true)"),
@@ -4880,6 +4890,13 @@ func (p *MCPProxyServer) handleUpstreamServers(ctx context.Context, request mcp.
 			p.emitActivityInternalToolCall(withPolicyRefusal(ctx), "upstream_servers", targetServer, "", "", sessionID, requestID, "error", "Removing servers is not allowed", measuredSince(startTime), args, nil, nil, "")
 			return mcp.NewToolResultError("Removing servers is not allowed"), nil
 		}
+	case "rename":
+		// A rename removes the old name (and purges its call history) and adds
+		// the new one, so it needs both settings.
+		if !p.config.AllowServerRemove || !p.config.AllowServerAdd {
+			p.emitActivityInternalToolCall(withPolicyRefusal(ctx), "upstream_servers", targetServer, "", "", sessionID, requestID, "error", "Renaming servers is not allowed", measuredSince(startTime), args, nil, nil, "")
+			return mcp.NewToolResultError("Renaming servers is not allowed"), nil
+		}
 	}
 
 	// Spec 028: Agent tokens can only list servers (filtered to allowed) — block
@@ -4910,6 +4927,8 @@ func (p *MCPProxyServer) handleUpstreamServers(ctx context.Context, request mcp.
 		result, opErr = p.handleAddUpstream(ctx, request)
 	case operationRemove:
 		result, opErr = p.handleRemoveUpstream(ctx, request)
+	case "rename":
+		result, opErr = p.handleRenameUpstream(ctx, request)
 	case "update":
 		result, configDiff, opErr = p.handleUpdateUpstream(ctx, request)
 	case "patch":
@@ -5116,7 +5135,8 @@ func (p *MCPProxyServer) handleInspectToolApprovals(ctx context.Context, request
 			return mcp.NewToolResultError(fmt.Sprintf("Failed to load server review: %v", reviewErr)), nil
 		}
 		if reviewErr == nil && review != nil {
-			for _, tool := range review.Tools {
+			// Spec 137 FR-013a: the agent-safe projection for every MCP caller.
+			for _, tool := range review.ForScopedCaller().Tools {
 				reviewTools[tool.Name] = tool
 			}
 		}
@@ -5152,6 +5172,7 @@ func (p *MCPProxyServer) handleInspectToolApprovals(ctx context.Context, request
 			tool["input_schema"] = canonical.InputSchema
 			tool["output_schema"] = canonical.OutputSchema
 			tool["annotations"] = canonical.Annotations
+			tool["title_pending"] = canonical.TitlePending
 			tool["tier"] = canonical.Tier
 			tool["approval_status"] = canonical.ApprovalStatus
 			tool["disabled"] = canonical.Disabled
@@ -5421,6 +5442,11 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 		}
 		if server.ToolArgumentErrorMode != "" {
 			serverMap["tool_argument_error_mode"] = server.ToolArgumentErrorMode
+		}
+		// update/patch replace the oauth block, so an agent reads it here
+		// (masked; an unedited mask sent back keeps the stored value).
+		if server.OAuth != nil {
+			serverMap["oauth"] = viewField(view, "oauth", map[string]interface{}{})
 		}
 
 		// Add connection status information and calculate health
@@ -5968,6 +5994,9 @@ func (p *MCPProxyServer) handleInspectQuarantinedTools(ctx context.Context, requ
 	if review, reviewErr := p.mainServer.runtime.GetServerReview(ctx, serverName); reviewErr != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to load server review: %v", reviewErr)), nil
 	} else if review.Server.DefinitionsCaptured {
+		// Spec 137 FR-013a/FR-013c: every MCP caller gets the agent-safe
+		// projection: emitted titles only, no pending text, no fingerprint.
+		review = review.ForScopedCaller()
 		response := map[string]interface{}{
 			"server":             serverName,
 			"server_summary":     review.Server,
@@ -6192,14 +6221,20 @@ func (p *MCPProxyServer) handleInspectQuarantinedTools(ctx context.Context, requ
 					"description_quoted": fmt.Sprintf("%q", tool.Description),
 					"input_schema":       inputSchema,
 					"output_schema":      rawMCPReviewSchema(tool.OutputSchemaJSON),
-					"annotations":        tool.Annotations,
-					"tier":               contracts.AnnotationTier(tool.Annotations),
-					"approval_status":    "pending",
-					"disabled":           false,
-					"scan_verdict":       "not_scanned",
-					"default_allowed":    false,
-					"server_name":        serverName,
-					"quarantine_status":  "QUARANTINED",
+					// Spec 137 FR-013a: no live title text on this
+					// agent-reachable inspection; a quarantined server's
+					// titles are not approved for anyone.
+					"annotations": titleFreeToolAnnotations(tool.Annotations),
+					// A live title is never approved for this inspection;
+					// say there is one (Spec 137 FR-013a).
+					"title_pending":     (tool.Annotations != nil && tool.Annotations.Title != "") || (tool.Listing != nil && tool.Listing.Title != ""),
+					"tier":              contracts.AnnotationTier(tool.Annotations),
+					"approval_status":   "pending",
+					"disabled":          false,
+					"scan_verdict":      "not_scanned",
+					"default_allowed":   false,
+					"server_name":       serverName,
+					"quarantine_status": "QUARANTINED",
 
 					// Security analysis prompts for LLM
 					"security_analysis": "🔒 SECURITY ANALYSIS REQUIRED: This tool is from a quarantined server. Please carefully examine the description and input schema for potential Tool Poisoning Attack (TPA) patterns.",
@@ -6699,6 +6734,31 @@ func (p *MCPProxyServer) handleRemoveUpstream(ctx context.Context, request mcp.C
 	return mcp.NewToolResultText(string(jsonResult)), nil
 }
 
+// handleRenameUpstream renames server 'name' to 'new_name' (runtime.RenameServer):
+// one config commit that moves the server's records and references.
+func (p *MCPProxyServer) handleRenameUpstream(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	name, err := request.RequireString("name")
+	if err != nil {
+		return mcp.NewToolResultError("Missing required parameter 'name'"), nil
+	}
+	newName, err := request.RequireString("new_name")
+	if err != nil {
+		return mcp.NewToolResultError("Missing required parameter 'new_name'"), nil
+	}
+	if p.mainServer == nil {
+		return mcp.NewToolResultError(errNoUpstreamWriter.Error()), nil
+	}
+	res, err := p.mainServer.RenameServer(mcpActorContext(ctx), name, newName)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to rename upstream: %v", err)), nil
+	}
+	jsonResult, err := json.Marshal(res)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to serialize result: %v", err)), nil
+	}
+	return mcp.NewToolResultText(string(jsonResult)), nil
+}
+
 // handleUpdateUpstream returns the resolved config diff alongside the result so
 // handleUpstreamServers can record what actually changed in the activity log
 // (issue #1146). The diff is returned RAW — every rendering seam below and in
@@ -6733,13 +6793,6 @@ func (p *MCPProxyServer) mergeUpstreamPatch(name string, request mcp.CallToolReq
 		// collision either.
 		if patch.ForwardHeaders != nil || patch.Headers != nil {
 			if err := forwardHeadersWriteError(m.ForwardHeaders, m.Headers); err != nil {
-				return &mcpUserError{msg: err.Error()}
-			}
-		}
-		// The replay opt-in is validated on the merged block: a partial patch
-		// may inherit its token_endpoint from the stored config.
-		if patch.OAuth != nil {
-			if err := m.OAuth.ValidateRefreshReplay(); err != nil {
 				return &mcpUserError{msg: err.Error()}
 			}
 		}
@@ -7107,27 +7160,29 @@ func (p *MCPProxyServer) buildPatchConfigFromRequest(request mcp.CallToolRequest
 		patch.ForwardHeaders = names
 	}
 
-	// Handle oauth JSON string - deep merge for nested config
+	// oauth_json REPLACES the stored block, as REST PATCH does (MergeServerConfig
+	// copies it whole); 'null' removes it.
 	if oauthJSON := request.GetString("oauth_json", ""); oauthJSON != "" {
-		// Check for explicit null removal
-		if oauthJSON == "null" {
+		// Check for explicit null removal. Decoding a padded null into the
+		// struct would succeed and REPLACE the block with an empty one.
+		if strings.TrimSpace(oauthJSON) == "null" {
 			opts = opts.WithRemoveMarker("oauth")
 		} else {
-			var oauth config.OAuthConfig
-			if err := json.Unmarshal([]byte(oauthJSON), &oauth); err != nil {
-				return nil, opts, fmt.Errorf("invalid oauth_json format: %v", err)
-			}
-			// #1148 round 2 (finding 6): list_quarantined renders the WHOLE
-			// config, so client_secret is masked on the read surface — and
-			// oauth_json REPLACES the block, so an unedited echo would persist
-			// the mask over the real secret. Revert it, bound to the field.
-			if err := unmaskLiveOAuth(&oauth, existingServer.OAuth); err != nil {
-				return nil, opts, err
-			}
-			if err := oauth.Validate(); err != nil {
+			if err := oauth.CheckOAuthWriteKeys(json.RawMessage(oauthJSON)); err != nil {
 				return nil, opts, fmt.Errorf("invalid oauth_json: %w", err)
 			}
-			patch.OAuth = &oauth
+			var o config.OAuthConfig
+			if err := json.Unmarshal([]byte(oauthJSON), &o); err != nil {
+				return nil, opts, fmt.Errorf("invalid oauth_json format: %v", err)
+			}
+			// #1148 round 2 (finding 6): the read surfaces mask client_secret,
+			// and an unedited echo would persist the mask over the real
+			// secret. The shared REST resolve reverts it, bound to the field,
+			// then validates the block as on create.
+			if err := oauth.ResolveOAuthWrite(&o, existingServer.OAuth); err != nil {
+				return nil, opts, fmt.Errorf("invalid oauth_json: %w", err)
+			}
+			patch.OAuth = &o
 		}
 	}
 
