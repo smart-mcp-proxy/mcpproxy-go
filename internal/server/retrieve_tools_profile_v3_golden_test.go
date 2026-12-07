@@ -17,6 +17,12 @@ import (
 func TestRetrieveToolsProfileV3_GoldenByteIdentity(t *testing.T) {
 	proxy, _ := newProfilesV3Fixture(t)
 	indexEnforcementMatrixFixtureTools(t, proxy)
+	// The fixture's upstreams connect through the proxy's own manager, which
+	// the runtime's capture never sees, so the approved copy (Spec 146) is
+	// stubbed. The call carries no session, so it is included (FR-020).
+	proxy.instructionsSource = func(name string) (string, string, bool) {
+		return "upstream instructions of " + name, "in1-test", true
+	}
 
 	req := mcp.CallToolRequest{}
 	req.Params.Arguments = map[string]interface{}{"query": "list_issues", "limit": float64(10)}

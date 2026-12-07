@@ -16,7 +16,9 @@ that server exactly as if it had connected to it directly:
   without the `[server]` prefix.
 - **Its own instructions.** The `initialize` response carries the approved copy of
   the instructions the upstream server sent mcpproxy, and nothing of mcpproxy's
-  (see [Security](#security)); otherwise it carries none.
+  (see [Security](#security)); otherwise it carries none. On `/mcp` the same
+  approved copy comes in `retrieve_tools` and `describe_tool` results instead (see
+  [Agent Instructions](./agent-instructions.md#upstream-servers-instructions)).
 - **Only its tools**, plus `describe_tool`, which takes and returns the same bare
   names.
 
