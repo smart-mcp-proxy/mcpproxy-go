@@ -314,9 +314,16 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 	// override in force the file legitimately differs from memory in exactly
 	// those fields (config.PersistableConfig), and reading that difference as
 	// an external edit would reload the file over the override on every save.
+	// The persistable form takes secret_file_dirs from the file (management
+	// surfaces cannot change it), so it always agrees with the file on that
+	// field; an edit of only secret_file_dirs matches memory only if memory
+	// already holds the file's value (#2186).
 	trimmedDisk := bytes.TrimSpace(diskBytes)
-	if current, merr := json.MarshalIndent(config.PersistableConfig(r.ConfigSnapshot().Config, absPath), "", "  "); merr == nil {
-		if bytes.Equal(bytes.TrimSpace(current), trimmedDisk) {
+	mem := r.ConfigSnapshot().Config
+	persistable := config.PersistableConfig(mem, absPath)
+	if current, merr := json.MarshalIndent(persistable, "", "  "); merr == nil {
+		if bytes.Equal(bytes.TrimSpace(current), trimmedDisk) &&
+			(mem == nil || config.SecretFileDirsEqual(mem.SecretFileDirs, persistable.SecretFileDirs)) {
 			// The file now matches memory. If that content matches none of
 			// the recorded self-writes, the file has moved past our saves
 			// (e.g. an external revert cancelling a pending restart-required
