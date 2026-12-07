@@ -603,11 +603,15 @@ func persistableConfigWithEdits(effective, mergeBase *Config, path string) (*Con
 	}
 
 	out := *effective
+	// The deprecated `features` block is never written: DefaultConfig still
+	// fills it in memory, and doctor tells the user to remove it (#2184).
+	dropsFeatures := out.Features != nil //nolint:staticcheck // SA1019: dropping the deprecated block is the point.
+	out.Features = nil                   //nolint:staticcheck // SA1019: see above.
 	if base != nil {
 		RestoreSecretFileDirsFromFile(&out, base)
 	}
 	if len(overrides) == 0 {
-		if base != nil && !SecretFileDirsEqual(effective.SecretFileDirs, out.SecretFileDirs) {
+		if dropsFeatures || (base != nil && !SecretFileDirsEqual(effective.SecretFileDirs, out.SecretFileDirs)) {
 			return &out, nil
 		}
 		return effective, nil
