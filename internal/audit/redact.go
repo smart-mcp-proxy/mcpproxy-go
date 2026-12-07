@@ -57,11 +57,11 @@ var legacyPatterns = []*regexp.Regexp{
 
 // spec133Patterns are the shapes Spec 133 FR-016 added: the proxy's own
 // tokens (agent token, client credential, browser-login access and refresh
-// tokens; sixteen or more characters after the kind prefix, so a display
+// tokens, Spec 145 remote code/access/refresh tokens; sixteen or more characters after the kind prefix, so a display
 // token_prefix of 8–16 characters never matches) and GitHub fine-grained
 // PATs.
 var spec133Patterns = []*regexp.Regexp{
-	regexp.MustCompile(`mcp_(agt|cli|oat|ort)_[A-Za-z0-9_-]{16,}`),
+	regexp.MustCompile(`mcp_(agt|cli|oat|ort|rac|rat|rrt)_[A-Za-z0-9_-]{16,}`),
 	regexp.MustCompile(`github_pat_[A-Za-z0-9_]{22,}`),
 }
 

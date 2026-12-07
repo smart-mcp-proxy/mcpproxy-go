@@ -407,6 +407,10 @@ All commands support `--output json`, `--output yaml`, or `--json` for machine-r
 
 ## REST API
 
+### One row per call attempt
+
+A call MCPProxy refused before it ran (a profile, a token, a quarantined server) is stored as a `policy_decision` row with status `blocked`, not as a `tool_call` row. The `attempts=true` selection lists it beside the calls that ran, so a list of tool calls holds one row per attempt; the Web UI's Tool calls view and `mcpproxy activity list --view calls` use it. A call that was dispatched and then refused has its own `tool_call` row (status `error`) and a blocking decision next to it marked `companion: true`; that decision is not an attempt of its own, so `attempts=true` leaves it out, `GET /api/v1/activity/summary` counts it in `other_count` instead of `blocked_count`, and it is not counted in `call_count`. Decisions written before work sessions existed carry no `companion` mark; where the work-session index paired one with its call row, `attempts=true` follows that pairing.
+
 ### List Activity
 
 ```bash
@@ -428,6 +432,7 @@ GET /api/v1/activity
 | `limit` | integer | Max records (1-100, default: 50) |
 | `offset` | integer | Pagination offset (default: 0) |
 | `include_call_tool` | boolean | Include `call_tool_*` internal tool calls (default: false). Excluded by default because every dispatch has a paired `tool_call` (or rejection) record with the same `request_id`. |
+| `attempts` | boolean | One row per call attempt (default: false): `tool_call` and `internal_tool_call` rows, plus a blocking `policy_decision` only when it is the sole row of its attempt (a call a profile, token or policy refused before any `tool_call` row was written). Allow decisions and a blocking decision recorded next to the attempt's own `tool_call` row (`companion: true`) are left out, as is every other type. Combined with `type` by AND. The Web UI's Tool calls view and `mcpproxy activity list --view calls` send it; the export accepts it too. |
 | `parent_id` | string | Return only the sub-calls one `code_execution` issued (value = the parent record's `request_id`). Child→parent is the reverse lookup: `request_id=<child's parent_id>`. |
 | `error_class` | string | Return only failed calls of this class: `network`, `timeout`, `http`, `jsonrpc`, `tool_error`, `session_terminated`, `auth`, `proxy_policy`, `proxy_internal`, `cancelled`. See [Failure classification](#failure-classification-error_class-and-fault_domain). |
 | `fault_domain` | string | Return only failed calls with this fault domain: `upstream`, `proxy`, `client` |
@@ -569,7 +574,7 @@ curl -N "http://127.0.0.1:8080/events?apikey=$KEY"
 |-------|-------------|
 | `activity.tool_call.started` | Tool call initiated |
 | `activity.tool_call.completed` | Tool call finished (success or error) |
-| `activity.policy_decision` | Tool call blocked by policy |
+| `activity.policy_decision` | Tool call blocked by policy. A decision recorded next to the attempt's own `tool_call` row carries `"companion": true`; `mcpproxy activity watch --view calls` skips it, as the list skips it with `attempts=true` |
 
 **Example Event:**
 

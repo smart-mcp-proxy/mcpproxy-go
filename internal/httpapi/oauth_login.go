@@ -40,6 +40,7 @@ func (s *Server) registerOAuthLoginAdminRoutes(r chi.Router) {
 	// remote mode is on, and never reachable remotely (REST is not routed for
 	// a remote request).
 	r.Post("/oauth/remote/reset", admin(s.handleRemoteOAuthReset))
+	s.registerRemoteOAuthAdminRoutes(r)
 }
 
 // writeOAuthLoginError answers 404 feature_disabled (and ok=false) while

@@ -63,6 +63,14 @@ func ClientTokenName(clientID string) string {
 	return "client-" + clientID
 }
 
+// RemoteClientTokenName is the principal name of a remote sign-in client
+// (Spec 145). The ':' cannot occur in a token name, so a remote caller never
+// shares a principal (cache stamps, activity attribution) with a loopback
+// client or an agent token of the same id.
+func RemoteClientTokenName(clientID string) string {
+	return "remote:" + clientID
+}
+
 // Permission constants define the allowed permission tiers.
 const (
 	PermRead        = "read"

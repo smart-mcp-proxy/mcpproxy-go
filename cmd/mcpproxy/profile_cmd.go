@@ -430,6 +430,9 @@ Examples:
   mcpproxy profile create scripts --servers github --code-execution on --unannotated as_write`,
 		Args: argsOrHelpJSON(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := f.checkConflicts(cmd); err != nil {
+				return err
+			}
 			p := config.ProfileConfig{Name: args[0]}
 			if err := f.apply(cmd, &p, false); err != nil {
 				return err

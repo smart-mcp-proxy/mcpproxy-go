@@ -1,6 +1,6 @@
 import type { APIResponse, Server, Tool, ToolApproval, SearchResult, StatusUpdate, StatusResponse, SecretRef, MigrationAnalysis, ConfigSecretsResponse, GetToolCallsResponse, GetToolCallDetailResponse, GetServerToolCallsResponse, GetConfigResponse, ValidateConfigResponse, ConfigApplyResult, ServerTokenMetrics, GetRegistriesResponse, SearchRegistryServersResponse, RegistrySummary, CatalogSearchResponse, GetSessionsResponse, GetSessionDetailResponse, InfoResponse, ActivityListResponse, ActivityDetailResponse, ActivityRecord, ActivitySummaryResponse, ImportResponse, AgentTokenInfo, CreateAgentTokenRequest, CreateAgentTokenResponse, RoutingInfo, ConnectStatusResponse, ClientStatus, ConnectResult, ConnectPreview, OnboardingStateResponse, OnboardingMarkRequest, DiagnosticFixResponse, GlobalToolsResponse, UsageAggregateResponse, UsageWindow, UsageSort, UsageStatus, AttentionResponse, ReviewQueueResponse, ServerReviewResponse } from '@/types'
 import type { ProfileConfig, ProfileList, ProfileView, ProfileWriteResult, ProfileRenameResult, ProfileDeleteResult, EffectiveToolsResult, TryProfileResponse, AccessExplanation, ExplainSubjectQuery, ClientView, ClientsResponse, BulkAssignResponse, CustomClientResponse, RotateResponse, UpgradePreview, UpgradeApplyResult, ForgetClientResponse, RevokeCredentialResponse, ConnectOptions, OAuthAuthorization, OAuthApprovalBody, OAuthPreview, OAuthDecision, SkillsListResponse, SkillContentResponse, SkillCopy, SkillsResponse, InstructionsResponse, InstructionsDecisionResponse, WorkSession, WorkSessionListParams, WorkSessionListResponse, WorkSessionTimelineParams, WorkSessionTimelineResponse } from '@/types/api'
-import type { ServerRenameResult } from '@/types/api'
+import type { ServerRenameResult, RemoteOAuthStatus, RemoteClient, RemoteSignInRequest, RemoteClientCreate } from '@/types/api'
 
 import { joinHoldEvidence, type HoldEvidenceSource } from '@/utils/holdEvidence'
 
@@ -1247,6 +1247,8 @@ class APIService {
     parent_id?: string
     /** Exact correlation id — used to jump from a sub-call back to its parent. */
     request_id?: string
+    /** One row per call attempt, refused attempts included (the Tool calls view). */
+    attempts?: boolean
     start_time?: string
     end_time?: string
     limit?: number
@@ -1333,6 +1335,8 @@ class APIService {
     work_session_id?: string
     /** Export only the sub-calls of one code_execution run. */
     parent_id?: string
+    /** One row per call attempt (the Tool calls view), as the list. */
+    attempts?: boolean
     start_time?: string
     end_time?: string
     include_bodies?: boolean
@@ -1606,6 +1610,50 @@ class APIService {
 
   denyOAuthAuthorization(id: string): Promise<OAuthDecision> {
     return this.data<OAuthDecision>(`/api/v1/oauth/authorizations/${encodeURIComponent(id)}/deny`, { method: 'POST', body: '{}' })
+  }
+
+  // Spec 145: remote browser sign-in through the user's own tunnel (administrator only).
+  // The approval code is typed from the requesting browser; it is sent once and never read back.
+  getRemoteOAuthStatus(): Promise<RemoteOAuthStatus> {
+    return this.data<RemoteOAuthStatus>('/api/v1/oauth/remote/status')
+  }
+
+  async listRemoteClients(): Promise<RemoteClient[]> {
+    const r = await this.data<{ clients: RemoteClient[] }>('/api/v1/oauth/remote/clients')
+    return r.clients ?? []
+  }
+
+  createRemoteClient(body: RemoteClientCreate): Promise<RemoteClient> {
+    return this.data<RemoteClient>('/api/v1/oauth/remote/clients', { method: 'POST', body: JSON.stringify(body) })
+  }
+
+  rebindRemoteClient(id: string, profile: string): Promise<RemoteClient> {
+    return this.data<RemoteClient>(`/api/v1/oauth/remote/clients/${encodeURIComponent(id)}/binding`, { method: 'PUT', body: JSON.stringify({ profile }) })
+  }
+
+  setRemoteClientNative(id: string, native: boolean): Promise<RemoteClient> {
+    return this.data<RemoteClient>(`/api/v1/oauth/remote/clients/${encodeURIComponent(id)}/native`, { method: 'PUT', body: JSON.stringify({ native }) })
+  }
+
+  revokeRemoteClient(id: string): Promise<{ logins_revoked: number }> {
+    return this.data<{ logins_revoked: number }>(`/api/v1/oauth/remote/clients/${encodeURIComponent(id)}/revoke`, { method: 'POST', body: '{}' })
+  }
+
+  forgetRemoteClient(id: string): Promise<{ logins_revoked: number }> {
+    return this.data<{ logins_revoked: number }>(`/api/v1/oauth/remote/clients/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  }
+
+  async listRemoteSignInRequests(): Promise<RemoteSignInRequest[]> {
+    const r = await this.data<{ requests: RemoteSignInRequest[] }>('/api/v1/oauth/remote/requests')
+    return r.requests ?? []
+  }
+
+  approveRemoteSignIn(requestId: string, code: string): Promise<RemoteSignInRequest> {
+    return this.data<RemoteSignInRequest>('/api/v1/oauth/remote/requests/approve', { method: 'POST', body: JSON.stringify({ request_id: requestId, code }) })
+  }
+
+  denyRemoteSignIn(requestId: string): Promise<{ denied: boolean }> {
+    return this.data<{ denied: boolean }>(`/api/v1/oauth/remote/requests/${encodeURIComponent(requestId)}/deny`, { method: 'POST', body: '{}' })
   }
 
   upgradeAdminKeyHolders(body: { profile?: string; mode?: 'locked' | 'switchable'; apply?: boolean; precondition_token?: string } = {}): Promise<UpgradePreview & UpgradeApplyResult> {

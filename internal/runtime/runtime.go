@@ -469,6 +469,8 @@ type Runtime struct {
 	// oauthLoginService is Spec 132's browser-login service; it shares
 	// bindingWriteMu with the two services above.
 	oauthLoginService *OAuthLoginService
+	// remoteOAuthService is Spec 145's remote browser login (same locks).
+	remoteOAuthService *RemoteOAuthService
 	// profilesService is Spec 108-f's single profiles service; the evaluator
 	// and session hook are installed by the server.
 	profilesService    *ProfilesService
@@ -841,6 +843,18 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		},
 		Config:           rt.Config,
 		Guard:            rt.BindingGuard,
+		Activity:         storageManager.SaveActivity,
+		Publish:          rt.publishEvent,
+		Mu:               &rt.bindingWriteMu,
+		Logger:           logger,
+		ConfigCommitLock: &rt.configCommitMu,
+	})
+	rt.remoteOAuthService = NewRemoteOAuthService(RemoteOAuthDeps{
+		Store: storageManager,
+		HMACKey: func() ([]byte, error) {
+			return auth.GetOrCreateHMACKey(rt.Config().DataDir)
+		},
+		Config:           rt.Config,
 		Activity:         storageManager.SaveActivity,
 		Publish:          rt.publishEvent,
 		Mu:               &rt.bindingWriteMu,

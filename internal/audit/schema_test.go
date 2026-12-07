@@ -180,12 +180,12 @@ var (
 		"auth_event":   append([]string{"surface", "reason", "flags"}, commonKeys...),
 		"admin_action": append([]string{"action", "target", "outcome", "changes", "changes_truncated", "changes_count", "request_id_masked", "trigger", "policy"}, commonKeys...),
 	}
-	legacyCallerKeys   = []string{"kind", "user_id", "user_email", "email_hash", "role", "provider", "token_name", "token_prefix", "profile_pin"}
+	legacyCallerKeys   = []string{"kind", "user_id", "user_email", "email_hash", "role", "provider", "token_name", "token_prefix", "profile_pin", "grant_id"}
 	producerCallerKeys = map[string][]string{
 		"authz":        legacyCallerKeys,
 		"tool_call":    legacyCallerKeys,
 		"auth_event":   legacyCallerKeys,
-		"admin_action": {"kind", "user_id", "user_email", "role", "provider", "token_name", "token_prefix", "profile_pin", "token_name_withheld", "ref"},
+		"admin_action": {"kind", "user_id", "user_email", "role", "provider", "token_name", "token_prefix", "profile_pin", "token_name_withheld", "ref", "grant_id"},
 	}
 	producerClientKeys = map[string][]string{
 		"authz":        {"name", "version", "ip"},

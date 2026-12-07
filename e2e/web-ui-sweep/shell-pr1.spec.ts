@@ -214,6 +214,8 @@ test('no link in the shell or the sidebar leads to the not-found page', async ({
   for (const href of hrefs) {
     await page.goto(KEY ? `${BASE}${href}${href.includes('?') ? '&' : '?'}apikey=${encodeURIComponent(KEY)}` : `${BASE}${href}`)
     await page.locator('main').first().waitFor({ state: 'visible' })
-    await expect(page.locator('main'), href).not.toContainText(/not found|404/i)
+    // The not-found page is recognised by its headings: a page's own text (an
+    // Activity row stamped "20:26:40" next to "44s ago") can contain "404".
+    await expect(page.locator('main').getByRole('heading', { name: /^404$|page not found/i }), href).toHaveCount(0)
   }
 })

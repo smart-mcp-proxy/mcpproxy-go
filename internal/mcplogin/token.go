@@ -124,15 +124,21 @@ func validBase64URL(s string, n int) bool {
 	return true
 }
 
-func refreshMAC(key []byte, grantID, secret string) string {
+// refreshMACLabel is the refresh-token MAC under a class label, so a token
+// of one class (loopback "ort", remote "rrt") never verifies as another.
+func refreshMACLabel(key []byte, label, grantID, secret string) string {
 	m := hmac.New(sha256.New, key)
-	m.Write([]byte("mcplogin|ort|v1|" + grantID + "|" + secret))
+	m.Write([]byte("mcplogin|" + label + "|v1|" + grantID + "|" + secret))
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil)[:macBytes])
 }
 
 // NewRefreshToken issues "mcp_ort_<grantID>_<secret>_<mac>" for a grant. It
 // returns the whole token and the secret part, which the caller stores hashed.
 func NewRefreshToken(key []byte, grantID string) (token, secret string, err error) {
+	return newRefreshTokenClass(key, RefreshTokenPrefix, "ort", grantID)
+}
+
+func newRefreshTokenClass(key []byte, prefix, label, grantID string) (token, secret string, err error) {
 	if len(key) == 0 {
 		return "", "", ErrBadKey
 	}
@@ -143,7 +149,7 @@ func NewRefreshToken(key []byte, grantID string) (token, secret string, err erro
 	if err != nil {
 		return "", "", err
 	}
-	return RefreshTokenPrefix + grantID + "_" + secret + "_" + refreshMAC(key, grantID, secret), secret, nil
+	return prefix + grantID + "_" + secret + "_" + refreshMACLabel(key, label, grantID, secret), secret, nil
 }
 
 // ParseRefreshToken splits a refresh token by fixed field lengths (the secret
@@ -151,10 +157,14 @@ func NewRefreshToken(key []byte, grantID string) (token, secret string, err erro
 // time. ok is false for every malformed token and for a bad MAC, with nothing
 // to tell the two apart.
 func ParseRefreshToken(key []byte, token string) (grantID, secret string, ok bool) {
-	if len(key) == 0 || !strings.HasPrefix(token, RefreshTokenPrefix) {
+	return parseRefreshTokenClass(key, RefreshTokenPrefix, "ort", token)
+}
+
+func parseRefreshTokenClass(key []byte, prefix, label, token string) (grantID, secret string, ok bool) {
+	if len(key) == 0 || !strings.HasPrefix(token, prefix) {
 		return "", "", false
 	}
-	rest := token[len(RefreshTokenPrefix):]
+	rest := token[len(prefix):]
 	if len(rest) != GrantIDLen+1+secretLen+1+macLen {
 		return "", "", false
 	}
@@ -165,7 +175,7 @@ func ParseRefreshToken(key []byte, token string) (grantID, secret string, ok boo
 		!validBase62(grantID, GrantIDLen) || !validBase64URL(secret, secretLen) || !validBase64URL(mac, macLen) {
 		return "", "", false
 	}
-	if !hmac.Equal([]byte(mac), []byte(refreshMAC(key, grantID, secret))) {
+	if !hmac.Equal([]byte(mac), []byte(refreshMACLabel(key, label, grantID, secret))) {
 		return "", "", false
 	}
 	return grantID, secret, true

@@ -27,11 +27,38 @@ final class SignInRequestsTests: XCTestCase {
         super.tearDown()
     }
 
+    // MARK: Spec 145 remote requests
+
+    func testRemotePendingEventIsFlaggedAndLoopbackIsNot() {
+        let remote = SignInWire.decodePending(#"{"payload":{"request_id":"r1","client_id":"cid","client_label":"Cursor","remote":true}}"#)
+        XCTAssertEqual(remote?.remote, true)
+        XCTAssertEqual(remote?.clientID, "cid")
+        XCTAssertEqual(SignInWire.decodePending(#"{"payload":{"request_id":"r2","client_label":"x"}}"#)?.remote, false)
+        XCTAssertEqual(SignInWire.decodeDecided(#"{"payload":{"request_id":"r1","status":"approved","remote":true}}"#)?.remote, true)
+    }
+
+    func testRemoteNotificationTextIsTheSpecWording() {
+        XCTAssertEqual(
+            SignInPresentation.remoteNotificationText(clientLabel: "Cursor", clientID: "cid"),
+            "Remote sign-in request for Cursor \u{2014} code shown in the requesting browser")
+        XCTAssertEqual(
+            SignInPresentation.remoteNotificationText(clientLabel: "  ", clientID: "cid"),
+            "Remote sign-in request for cid \u{2014} code shown in the requesting browser")
+    }
+
+    func testRemotePendingIsNotListedForTheLoopbackLookup() {
+        let remote = SignInWire.Pending(requestID: "r1", clientLabel: "Cursor", clientID: "cid", remote: true)
+        XCTAssertEqual(SignInPresentation.action(for: remote),
+                       .notifyRemote(text: "Remote sign-in request for Cursor \u{2014} code shown in the requesting browser"))
+        let local = SignInWire.Pending(requestID: "r2", clientLabel: "Cursor")
+        XCTAssertEqual(SignInPresentation.action(for: local), .listAndNotify(label: "Cursor"))
+    }
+
     // MARK: Event decoding
 
     func testDecodesPendingEventFromEnvelope() {
         let e = SignInWire.decodePending(#"{"payload":{"request_id":"r1","client_id":"cursor","client_label":"Cursor IDE"},"timestamp":1}"#)
-        XCTAssertEqual(e, SignInWire.Pending(requestID: "r1", clientLabel: "Cursor IDE"))
+        XCTAssertEqual(e, SignInWire.Pending(requestID: "r1", clientLabel: "Cursor IDE", clientID: "cursor"))
     }
 
     func testDecodesPendingEventWithoutEnvelopeAndMissingLabel() {

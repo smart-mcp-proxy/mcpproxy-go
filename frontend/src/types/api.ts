@@ -1261,6 +1261,8 @@ export interface ActivityRecord {
   token_name?: string
   /** Why a profile refused the call (activity of status "blocked"). */
   block_reason?: ProfileBlockReason
+  /** A blocking policy_decision recorded next to the tool_call row of the same attempt (Spec 124 D2): not an attempt of its own. */
+  companion?: boolean
   /** Spec 113-c: what failed on an errored tool call. Absent on success and on pre-113 records. */
   error_class?:
     | 'network'
@@ -1774,7 +1776,62 @@ export interface ProfileConfig {
   switchable_to?: string[]
   /** Response limit in characters for calls under the profile; absent = inherit the global limit, 0 = no limit. */
   tool_response_limit?: number
+  /** Spec 145 FR-020a: send ONLY when the user changed the checkbox (an omitted value leaves the stored switch alone). */
+  allow_remote?: boolean
+  /** The value the editor loaded (false for a new profile); required next to allow_remote, a stale base is refused with 409 allow_remote_conflict. */
+  allow_remote_base?: boolean
 }
+
+// ---- Spec 145: remote browser sign-in through the user's own tunnel ----
+export interface RemoteOAuthWarning { code: string; message: string; informational?: boolean }
+export interface RemoteOAuthStatus {
+  enabled: boolean
+  public_origin?: string
+  marker_present: boolean
+  classified_last_24h: Record<string, number>
+  refused_last_24h: Record<string, number>
+  pending_requests: number
+  remote_clients: number
+  active_logins: number
+  allow_remote_profiles: string[]
+  warnings: RemoteOAuthWarning[]
+}
+export interface RemoteClient {
+  client_id: string
+  display_name?: string
+  profile: string
+  created_at: string
+  updated_at?: string
+  usable: boolean
+  /** no_binding | profile_missing | allow_remote_off | not_remote_client | remote_disabled */
+  blocked_by?: string
+  logins: number
+  last_used_at?: string
+  resource_path: string
+  /** The address to paste into the client (public origin + resource_path); absent while remote mode is off or has no public origin. */
+  mcp_url?: string
+  /** A desktop app: its sign-in returns to a loopback address on its own computer. */
+  native: boolean
+}
+export interface RemoteSignInRequest {
+  request_id: string
+  client_id: string
+  display_name?: string
+  profile?: string
+  profile_max_tier?: string
+  eligible: boolean
+  blocked_by?: string
+  redirect_host: string
+  reported_name?: string
+  requester_address: string
+  created_at: string
+  expires_at: string
+  existing_logins: number
+  status: string
+  /** The client is a desktop app; redirect_host is a loopback address on its computer. */
+  native?: boolean
+}
+export interface RemoteClientCreate { client_id: string; display_name?: string; profile: string; native?: boolean }
 
 export type ProfileMoved = { clients: string[]; tokens: string[] }
 export interface ProfileRenameResult { profile: ProfileView; moved: ProfileMoved }
