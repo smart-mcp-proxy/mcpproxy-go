@@ -27,6 +27,7 @@ type profileFlags struct {
 	managementTools string
 	switchableTo    []string
 	responseLimit   string
+	allowRemote     string
 
 	// update only
 	addServers    []string
@@ -56,6 +57,7 @@ func (f *profileFlags) register(cmd *cobra.Command, update bool) {
 	fl.StringVar(&f.codeExecution, "code-execution", "", "Code execution: on, off or inherit (inherit clears the field)")
 	fl.StringVar(&f.managementTools, "management-tools", "", "Management tools (upstream_servers, quarantine_security): on, off or inherit")
 	fl.StringSliceVar(&f.switchableTo, "switchable-to", nil, "Comma-separated profiles a session may switch into; an empty value means none")
+	fl.StringVar(&f.allowRemote, "allow-remote", "", "Allow remote connection through the tunnel (Spec 145): on or off; off by default")
 	fl.StringVar(&f.responseLimit, "tool-response-limit", "", "Response limit in characters for calls under the profile, replacing the global tool_response_limit: a number, 0 for no limit, or inherit")
 	if !update {
 		return
@@ -119,6 +121,11 @@ func canonicalUnannotated(v string) string {
 // checkConflicts rejects contradictory flag combinations before any request.
 func (f *profileFlags) checkConflicts(cmd *cobra.Command) error {
 	changed := cmd.Flags().Changed
+	if changed("allow-remote") {
+		if v, err := parseTriState("allow-remote", f.allowRemote); err != nil || v == nil {
+			return newFlagValidationError("--allow-remote must be on or off (got %q)", f.allowRemote)
+		}
+	}
 	type pair struct{ set, other string }
 	for _, p := range []pair{
 		{"servers", "add-server"}, {"servers", "remove-server"},
@@ -188,6 +195,16 @@ func (f *profileFlags) apply(cmd *cobra.Command, p *config.ProfileConfig, update
 			return err
 		}
 		p.ToolResponseLimit = v
+	}
+	if changed("allow-remote") {
+		v, _ := parseTriState("allow-remote", f.allowRemote) // checked in checkConflicts
+		// The base is the value this read-modify-write fetched, so a switch
+		// flipped elsewhere since is refused (409), never overwritten.
+		base := p.RemoteAllowed()
+		p.AllowRemote = v
+		if update {
+			p.AllowRemoteBase = &base
+		}
 	}
 	if !update {
 		normalizeTools(p)

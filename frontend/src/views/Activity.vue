@@ -555,11 +555,11 @@
           </svg>
           <p class="text-lg">{{ hasActiveFilters || scopeApplied ? 'No matching activities' : 'No activity records found' }}</p>
           <p class="text-sm mt-1">{{ hasActiveFilters || scopeApplied ? 'Try adjusting your filters, or remove a profile, client or token chip above' : 'Activity will appear here as tools are called and actions are taken' }}</p>
-          <!-- T168: a refused attempt is a `policy_decision` row, which the Tool
-               calls view lists only under status=blocked. When the window holds
-               some, say so instead of leaving a bare empty table. -->
+          <!-- T168: a refused attempt is a `policy_decision` row. The Tool calls
+               view lists it by default; a Type filter without "Policy decision"
+               hides it, so when the window holds some, say so. -->
           <div v-if="showBlockedOffer" class="mt-3" data-test="activity-empty-blocked-offer">
-            <p class="text-sm">Refused attempts are not tool calls that ran; they are listed under Blocked.</p>
+            <p class="text-sm">Refused attempts are policy decisions, which the Type filter leaves out.</p>
             <button
               type="button"
               class="btn btn-sm max-sm:min-h-11 btn-outline mt-2"
@@ -1658,6 +1658,7 @@ import {
   profileChangeLabel,
   activeFilterChips,
   activityViewTypes,
+  isCallAttemptRow,
   compactSummaryParts,
   formatPreflightSummary,
   formatRunDuration,
@@ -1985,17 +1986,21 @@ const activityTypes = Object.keys(ACTIVITY_TYPE_LABELS).map(value => ({
  * silently kept showing (and re-fetching) the OLD tab's rows, because this
  * computed had nothing telling it to re-run. */
 const effectiveTypes = computed<string[]>(() => {
-  const viewTypes = [...(activityViewTypes(activeView.value) ?? [])]
   // Spec 108-j: a call a profile refuses is stored as a `policy_decision`
-  // (status `blocked`, with its `block_reason`), not as a `tool_call`, so the
-  // Tool calls view hid exactly the rows "status = blocked" asks for (and the
-  // Home "blocked" link, and the blocked-row actions below, led to an empty
-  // table). A blocked filter on that view therefore includes them. Read
-  // unconditionally, for the same dependency-tracking reason as above.
-  const blockedOnly = filterStatus.value === 'blocked'
-  if (activeView.value === 'calls' && blockedOnly && !viewTypes.includes('policy_decision')) viewTypes.push('policy_decision')
+  // (status `blocked`, with its `block_reason`), not as a `tool_call`. The
+  // Tool calls view's types include `policy_decision`, and the request asks
+  // for one row per attempt (`attemptsSelection`), so refused attempts are
+  // listed by default beside the calls that ran.
+  const viewTypes = [...(activityViewTypes(activeView.value) ?? [])]
   return selectedTypes.value.length > 0 ? selectedTypes.value : viewTypes
 })
+
+/** The Tool calls view with no explicit type override lists one row per call
+ * attempt: the REST `attempts=true` selection (storage.ActivityFilter.Attempts)
+ * keeps a refused attempt's `policy_decision` and drops allow verdicts and
+ * companion decisions, so paging, `total`, the export and "Group repeats" all
+ * see the same rows. An explicit `type=` is taken literally. */
+const attemptsSelection = computed(() => activeView.value === 'calls' && selectedTypes.value.length === 0)
 
 // Pagination
 const currentPage = ref(1)
@@ -2356,25 +2361,31 @@ function onDocumentClick(event: MouseEvent) {
 /** "54 calls · 6 errors · 1 blocked" — zeros omitted. */
 const summaryParts = computed(() => compactSummaryParts(summary.value))
 
-// T168: refused attempts (`policy_decision`, status `blocked`) are listed in the
-// Tool calls view only under status=blocked, so the blocked chip says so there.
+// T168: refused attempts (`policy_decision`, status `blocked`) are rows of the
+// Tool calls view, so the blocked chip narrows the table to them.
 const BLOCKED_CALLS_TITLE =
-  'Blocked call attempts in the last 24 h, including calls a profile or token refused. Click to list them.'
+  'Blocked call attempts in the last 24 h, including calls a profile or token refused. Click to show only them.'
 const blockedAttemptCount = computed(() => summary.value?.blocked_count ?? 0)
-// An explicit `type` filter overrides the view's types, so a filter that excludes
-// `policy_decision` would leave the blocked status filter matching nothing.
+// An explicit `type` filter overrides the view's attempts selection, so one that
+// excludes `policy_decision` hides refused attempts. The offer drops the type
+// override: the view's own rule then lists exactly the blocked attempts the
+// header counts (one row per attempt, no companion decision).
 function showBlockedAttempts() {
   if (selectedTypes.value.length > 0 && !selectedTypes.value.includes('policy_decision')) {
     // One URL write for both params: two back-to-back router.replace calls each
     // start from the stale route.query and the second would drop the first.
     // The route watcher hydrates both refs from the URL.
-    scopeQuery.set({ type: [...selectedTypes.value, 'policy_decision'].join(','), status: 'blocked' })
+    scopeQuery.set({ type: '', status: 'blocked' })
     return
   }
   filterStatus.value = 'blocked'
 }
+// The Tool calls view lists refused attempts by default; only an explicit type
+// filter that leaves out `policy_decision` can hide them, so only then does an
+// empty table offer them (#1466).
 const showBlockedOffer = computed(
-  () => activeView.value === 'calls' && !filterStatus.value && blockedAttemptCount.value > 0
+  () => activeView.value === 'calls' && !filterStatus.value && blockedAttemptCount.value > 0 &&
+    selectedTypes.value.length > 0 && !selectedTypes.value.includes('policy_decision')
 )
 
 /**
@@ -2523,6 +2534,9 @@ const filteredActivities = computed(() => {
   // 109-k) - OR logic: show activities matching ANY of them.
   if (effectiveTypes.value.length > 0) {
     result = result.filter(a => effectiveTypes.value.includes(a.type))
+  }
+  if (attemptsSelection.value) {
+    result = result.filter(isCallAttemptRow)
   }
   if (filterServer.value) {
     result = result.filter(a => a.server_name === filterServer.value)
@@ -2938,6 +2952,7 @@ const loadActivities = async () => {
         // just the local 200-row window. `effectiveTypes` includes the
         // active view's implied types, not just an explicit `type=` override.
         type: effectiveTypes.value.length > 0 ? effectiveTypes.value.join(',') : undefined,
+        attempts: attemptsSelection.value || undefined,
         server: filterServer.value || undefined,
         tool: filterTool.value || undefined,
         // Contract "session" row (url-filter-contract.md): a `ws-` prefix is a
@@ -3243,6 +3258,7 @@ const exportActivities = (format: 'json' | 'csv') => {
     // Spec 024/109-k: pass comma-separated types for the multi-type filter
     // or the active view's implied types, whichever is in force.
     type: effectiveTypes.value.length > 0 ? effectiveTypes.value.join(',') : undefined,
+    attempts: attemptsSelection.value || undefined,
     server: filterServer.value || undefined,
     tool: filterTool.value || undefined,
     // Same session narrowing as loadActivities() (sessionRestParam), so a

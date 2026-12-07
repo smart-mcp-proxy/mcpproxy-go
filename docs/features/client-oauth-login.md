@@ -262,13 +262,14 @@ is off after use. API-key access is never affected. A login can still be revoked
 
 ## Remote login through your own tunnel (experimental)
 
-> Spec 145, PR-1 only. This slice ships the boundary, not the login: no remote client can
-> register, sign in or call a tool yet. Do not point a tunnel at a real instance for use.
+> Spec 145. The full guide — security model, Cloudflare Tunnel and Kubernetes setup, the
+> setup check, approving in the Web UI or CLI (the macOS tray notifies) — is
+> [Remote sign-in through your own tunnel](remote-oauth.md). This section is the short
+> reference.
 
-`remote_oauth` lets a later release accept browser logins from ChatGPT and claude.ai
-through a tunnel you run (for example `cloudflared`). PR-1 adds the part that must be in
-place first: one check in front of every route that decides whether a request is
-**remote**.
+`remote_oauth` lets ChatGPT and claude.ai sign in through a tunnel you run (for example
+`cloudflared`) and call tools of **one profile that you allow remote connections for**.
+Nothing else of MCPProxy is reachable through the tunnel.
 
 ```json
 {
@@ -281,6 +282,139 @@ place first: one check in front of every route that decides whether a request is
 }
 ```
 
+`redirect_uris` (optional) replaces the default allow-list of client return addresses
+(`https://chatgpt.com/connector_platform_oauth_redirect`,
+`https://claude.ai/api/mcp/auth_callback`); matching is exact.
+
+### Setting it up
+
+```bash
+# 1. let one profile be used remotely (off by default on every profile)
+mcpproxy profile update chatgpt-ro --allow-remote on
+# 2. create the remote client; it signs in at <public_origin>/mcp/oauth/chatgpt
+mcpproxy oauth remote clients add chatgpt --profile chatgpt-ro --name ChatGPT
+```
+
+In ChatGPT or claude.ai add the connector URL `https://mcp.example.com/mcp/oauth/chatgpt`.
+The client registers, opens the sign-in page, and the browser lands on a waiting page that
+shows a code such as `K7QM-2XFD`. On the MCPProxy computer:
+
+```bash
+mcpproxy oauth requests list                 # client, profile, return host, expiry
+mcpproxy oauth requests approve --code K7QM-2XFD
+mcpproxy oauth requests deny <request-id>
+```
+
+The code is shown only in the browser that started the sign-in, never by the CLI or REST:
+typing it proves you approve the request you are looking at. Five different wrong codes within ten
+minutes cancel every pending remote request. A request expires after ten minutes; at most
+five are pending (two per client).
+
+### Desktop clients (Codex)
+
+A desktop app such as Codex connects to the **public** address through your tunnel like any
+remote client; only its browser sign-in ends on the computer it runs on, at a loopback
+address such as `http://127.0.0.1:<port>/callback` (RFC 8252 §7.3). Mark such a client as a
+desktop app, or its registration is refused:
+
+```bash
+# a read-only profile for Codex (or reuse one that allows remote connections)
+mcpproxy profile create codex-ro --servers <server>,<server> --max-tier read
+mcpproxy profile update codex-ro --allow-remote on
+mcpproxy oauth remote clients add codex --profile codex-ro --name Codex --native
+# later: mcpproxy oauth remote clients set-native codex on|off
+```
+
+(Web UI: **Clients → Remote → Add remote client → Desktop app**, or the checkbox in the
+clients table.)
+
+In the **Codex app**, add an MCP server with:
+
+- **Name**: any, for example `mcpproxy`
+- **Type**: Streamable HTTP
+- **URL**: `https://mcp.example.com/mcp/oauth/codex` (`<public_origin>/mcp/oauth/<client-id>`)
+
+and nothing else (no bearer token, no headers). Save it; if the browser does not open on its
+own, start the sign-in from the server's entry (Codex offers to authenticate a server that
+needs OAuth; restarting Codex after adding the server also brings it up). With the **Codex
+CLI** the same is `codex mcp add mcpproxy --url https://mcp.example.com/mcp/oauth/codex`,
+then `codex mcp login mcpproxy`.
+
+Codex registers, opens your browser on the public origin, and the waiting page shows a code
+and says the client is a desktop app returning to `127.0.0.1:<port>/callback`. Approve the code on the
+MCPProxy computer (`mcpproxy oauth requests approve --code …` or **Clients → Remote**); the
+browser then returns to Codex, which exchanges the code and lists the profile's tools.
+
+What a desktop client may use as its return address: exactly `http://127.0.0.1`,
+`http://[::1]` or `http://localhost` (Claude Code and Cursor use `localhost`), any port, the
+path exactly as registered, no query. No other host spelling, no custom scheme (`codex://`),
+no wildcard. A web connector (ChatGPT, claude.ai) never gets a loopback return, and a loopback
+registration is refused while no client is marked as a desktop app. The browser is sent to the
+loopback address only with an approved code; errors, denials and expiry stay on the MCPProxy
+page.
+
+**Cursor** registers a second, https return address,
+`https://www.cursor.com/agents/mcp/oauth/callback`, in the same registration. Add it to
+`remote_oauth.redirect_uris` (keeping the defaults you use), or Cursor's registration is
+refused as a whole:
+
+```json
+"redirect_uris": [
+  "https://chatgpt.com/connector_platform_oauth_redirect",
+  "https://claude.ai/api/mcp/auth_callback",
+  "https://www.cursor.com/agents/mcp/oauth/callback"
+]
+```
+
+The trade-off: a web connector's code goes to the vendor's https address; a desktop client's
+code goes to whatever program listens on that loopback port of the computer the browser runs
+on. PKCE (mandatory) makes an intercepted code useless without the client's secret verifier,
+and nothing signs in until you type the code on the MCPProxy computer — so approve only a
+code you see in a browser where you started the sign-in yourself. Turn the flag on only
+for desktop apps you run yourself. Switching it off ends open sign-ins of that client and
+refuses a code not yet exchanged; existing logins stay until you `revoke` them.
+
+### What a remote login can do
+
+- **Its own tokens.** Remote logins use `mcp_rac_` (code), `mcp_rat_` (access) and
+  `mcp_rrt_` (refresh). A remote token is refused on every local address, and a local
+  token (`mcp_oat_`, `mcp_agt_`, the API key) is refused on the remote address.
+- **One profile.** The login is pinned to the client's profile, which must have
+  `allow_remote` on — checked on every request, refresh and code exchange. Switching it
+  off ends open requests and refuses the next one without rotating the tokens; switching
+  it back on restores access. `allow_remote` is never changed by a whole-profile save that
+  omits it, and a change must name the value it replaces (`allow_remote_base`, 409
+  `allow_remote_conflict` when stale).
+- **A small tool surface.** `retrieve_tools`, `describe_tool`, `call_tool_read|write|destructive`,
+  `read_cache`, the read-only skills built-ins and the profile's direct tools. No
+  `upstream_servers`, `quarantine_security`, `code_execution` or profile tools; no prompts,
+  resources or other MCP methods.
+- **Limits.** Logins expire 90 days after their first token exchange whatever the refreshes. At most 16
+  requests in progress per login and 64 in all, 600 MCP requests a minute per login (bursts
+  of 150); per-address limits on registration, authorization and
+  token requests; a shared budget for failed token requests.
+- **Activity.** Remote calls are recorded with `origin: remote` and the caller
+  `remote:<client-id>`.
+
+Changing `public_origin` revokes every remote login for good; turning remote mode off, or
+removing a return address from `redirect_uris`, cancels pending requests and codes.
+
+```bash
+mcpproxy oauth remote clients list
+mcpproxy oauth remote clients bind chatgpt --profile other-remote-profile
+mcpproxy oauth remote clients revoke chatgpt   # logins end, client stays
+mcpproxy oauth remote clients remove chatgpt   # logins end, client removed
+```
+
+REST (administrator, local only): `GET|POST /api/v1/oauth/remote/clients`,
+`GET|DELETE /api/v1/oauth/remote/clients/{client}`, `PUT …/{client}/binding`,
+`PUT …/{client}/native` (`{"native": true|false}`; also `"native"` on create),
+`POST …/{client}/revoke`, `GET /api/v1/oauth/remote/requests{,/{id}}`,
+`POST /api/v1/oauth/remote/requests/approve` (`{"code", "request_id"?}`),
+`POST /api/v1/oauth/remote/requests/{id}/deny`.
+
+### Which requests are remote
+
 A request is remote when any of these hold (on TCP, the Unix socket and the named pipe):
 
 - its authority (Host, an absolute-form target, the HTTP/2 `:authority`) is not exactly
@@ -291,18 +425,23 @@ A request is remote when any of these hold (on TCP, the Unix socket and the name
   `CF-*`, `True-Client-IP`, `CDN-Loop` and similar, any casing, `_` for `-`), or the
   configured `client_ip_header`.
 
-A remote request is answered only on `GET /.well-known/oauth-authorization-server` and
+A remote request is answered only on the metadata documents
+(`GET /.well-known/oauth-authorization-server`,
 `GET /.well-known/oauth-protected-resource/mcp/oauth/<client-id>`, built from
-`public_origin` (never from request headers). Everything else, including `/mcp`, `/mcp/all`,
+`public_origin`, never from request headers), `POST /oauth/register`,
+`GET /oauth/authorize`, `GET /oauth/wait`, `POST /oauth/token` and
+`/mcp/oauth/<client-id>` (GET, POST, DELETE) — each on its exact path. Everything else, including `/mcp`, `/mcp/all`,
 `/mcp/s/<server>`, the REST API, the Web UI and `/events`, answers `404`, whatever
 `require_mcp_auth` says and whatever key is sent. A body on a refused request is not read;
-the connection is closed. Remote requests have a 30 s read deadline, a 5 s write deadline
-and at most 16 in flight.
+the connection is closed. Remote requests have a 30 s read deadline; outside
+`/mcp/oauth/<client-id>` (limited per login, above) they also have a 5 s write deadline and
+at most 16 are in flight.
 
 **Off after use.** The first time remote mode is on, MCPProxy stores a marker. While the
 marker exists every remote request is refused even with `remote_oauth` off, so a tunnel left
 running after you switch it off still reaches nothing. To go back to the never-used
-behaviour, turn remote mode off and run:
+behaviour — and remove every remote client, registration and login — turn remote mode off
+and run:
 
 ```bash
 mcpproxy oauth remote reset

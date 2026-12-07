@@ -36,7 +36,10 @@ type oauthStream struct {
 	grantID   string
 	expiresAt time.Time // the access token's expiry when it was authenticated
 	epoch     uint64    // the switch-off epoch when it was authenticated
-	timer     *time.Timer
+	// check, when set, replaces the Spec 132 grant and epoch check (remote
+	// logins, Spec 145).
+	check func() bool
+	timer *time.Timer
 
 	mu        sync.Mutex
 	finished  bool
@@ -102,7 +105,13 @@ func (s *Server) oauthRunGen() uint64 {
 // false when the server is stopping or the request belongs to another run: nothing is tracked and no watcher starts,
 // and the caller must not serve the request.
 func (s *Server) trackOAuthRequest(grantID string, expiresAt time.Time, epoch, run uint64, interrupt func()) (release func(), ok bool) {
-	st := &oauthStream{grantID: grantID, expiresAt: expiresAt, epoch: epoch, interrupt: interrupt}
+	return s.trackOAuthRequestWith(grantID, expiresAt, epoch, run, nil, interrupt)
+}
+
+// trackOAuthRequestWith is trackOAuthRequest with an optional liveness check
+// that replaces the Spec 132 one.
+func (s *Server) trackOAuthRequestWith(grantID string, expiresAt time.Time, epoch, run uint64, check func() bool, interrupt func()) (release func(), ok bool) {
+	st := &oauthStream{grantID: grantID, expiresAt: expiresAt, epoch: epoch, check: check, interrupt: interrupt}
 	// The stopping flag, the registry's creation and the entry's insertion are
 	// one critical section: a track after stopOAuthStreamsOfRun has marked the run
 	// stopped is refused, whether or not a registry ever existed.
@@ -179,8 +188,18 @@ func (s *Server) watchOAuthStreams(reg *oauthStreamRegistry) {
 			epoch = svc.DisableEpoch()
 		}
 		for k, list := range groups {
-			live := svc != nil && svc.GrantLive(k.grant, k.exp)
+			var live bool
+			checked := false
 			for _, e := range list {
+				if e.check != nil {
+					if !e.check() {
+						e.end()
+					}
+					continue
+				}
+				if !checked {
+					live, checked = svc != nil && svc.GrantLive(k.grant, k.exp), true
+				}
 				// A request authenticated before the latest switch-off is dead
 				// even when the feature is on again.
 				if !live || e.epoch < epoch {

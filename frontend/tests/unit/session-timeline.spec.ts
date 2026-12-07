@@ -1021,16 +1021,16 @@ describe('Session timeline (Spec 124 FR-062)', () => {
     expect(facts).toContain('120')
     expect(facts).toContain('3 connections')
     // The session's attempts: its calls and the calls MCPProxy refused, which
-    // are stored as decisions and are not in the Tool calls view by default.
+    // the Tool calls view lists by default (one row per attempt).
     expect(wrapper.get('[data-test="timeline-calls-link"]').attributes('href')).toBe(
-      router.resolve({ name: 'activity', query: { view: 'calls', session: WS_FAILED.id, type: 'tool_call,internal_tool_call,policy_decision' } }).fullPath,
+      router.resolve({ name: 'activity', query: { view: 'calls', session: WS_FAILED.id } }).fullPath,
     )
   })
 
   it('the link to the tool calls does not carry a time range the timeline did not apply', async () => {
     const { wrapper, router } = await mountTimeline(`/activity?view=sessions&ws=${WS_FAILED.id}&from=-1h&to=2026-11-27T00:00:00Z&client=cursor`)
     expect(wrapper.get('[data-test="timeline-calls-link"]').attributes('href')).toBe(
-      router.resolve({ name: 'activity', query: { view: 'calls', session: WS_FAILED.id, type: 'tool_call,internal_tool_call,policy_decision' } }).fullPath,
+      router.resolve({ name: 'activity', query: { view: 'calls', session: WS_FAILED.id } }).fullPath,
     )
   })
 

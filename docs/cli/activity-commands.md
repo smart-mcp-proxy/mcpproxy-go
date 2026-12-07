@@ -71,7 +71,7 @@ mcpproxy activity list [flags]
 | `--client` | | | Filter by client id; `-` selects records with none |
 | `--token` | | | Filter by the token name in effect; `-` selects records with none. `--agent` is a deprecated alias (prints a notice; conflicting values exit `1`) |
 | `--client-name` | | | Filter by the client's self-reported name (advisory, never authoritative) |
-| `--view` | | `all` | Filter by view: `calls` (tool_call, internal_tool_call), `system` (every other type), `all`; overridden by `--type` |
+| `--view` | | `all` | Filter by view: `calls` (one row per call attempt: tool_call and internal_tool_call rows plus the policy decisions that refused an attempt with no call row of its own, REST `attempts=true`), `system` (every other type), `all`; overridden by `--type` |
 | `--start-time` | | | Filter records after this time (RFC3339) |
 | `--end-time` | | | Filter records before this time (RFC3339) |
 | `--from` | | | Alias of `--start-time`; also accepts a relative shorthand: `-1h`, `-24h`, `-7d`, `-30d`, or any `-<N>m`/`-<N>h`/`-<N>d` |

@@ -84,13 +84,20 @@ func (s *Server) installRemoteMode() {
 
 // ResetRemoteOAuth implements `mcpproxy oauth remote reset` (FR-025a): it is
 // refused while remote mode is on, and otherwise deletes the remote-mode
-// marker so the install behaves as if remote mode was never used. PR-1 has no
-// remote grants or remote clients yet; later slices revoke them here first.
-func (s *Server) ResetRemoteOAuth() error {
+// marker so the install behaves as if remote mode was never used. Every
+// remote client, registration and login is removed first; it returns the
+// number of logins revoked.
+func (s *Server) ResetRemoteOAuth() (int, error) {
 	if s.remote == nil {
-		return nil
+		return 0, nil
 	}
-	return s.remote.reset(s.remoteConfig)
+	svc := s.remoteSvc()
+	if svc == nil {
+		return s.remote.resetWith(s.remoteConfig, nil)
+	}
+	return svc.ResetGuarded(func(purge func() (int, error)) (int, error) {
+		return s.remote.resetWith(s.remoteConfig, purge)
+	})
 }
 
 // RemoteOAuthMarkerPresent reports whether the remote-mode marker exists

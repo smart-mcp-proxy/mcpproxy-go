@@ -135,7 +135,7 @@ func TestAllStreamableMountsUseSharedCaptureOptions(t *testing.T) {
 		assert.True(t, found, "NewStreamableHTTPServer at %s must use clientFacingStreamableOptions", fset.Position(call.Pos()))
 		return true
 	})
-	assert.Equal(t, 6, mounts, "/mcp, /mcp/all, /mcp/code, /mcp/call, /mcp/p/<slug> and /mcp/s/<server>")
+	assert.Equal(t, 7, mounts, "/mcp, /mcp/all, /mcp/code, /mcp/call, /mcp/p/<slug>, /mcp/s/<server> and the remote /mcp/oauth/<client-id> transport (Spec 145)")
 
 	// singleServerStreamableOptions (the /mcp/s/<server> mount) must itself be
 	// built on clientFacingStreamableOptions.

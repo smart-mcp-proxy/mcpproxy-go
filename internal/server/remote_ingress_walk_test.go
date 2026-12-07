@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 )
 
@@ -164,18 +166,41 @@ func pathVariants(p string) []string {
 	return out
 }
 
-func walkExpect(method, target string) int {
-	if method != http.MethodGet || !oauthLoginEditionSupported {
-		return http.StatusNotFound // the server edition serves nothing remote
+// walkExpect returns the answers a remote request may get. Everything outside
+// the FR-007 allow-list is 404. On the allow-list, the walk sends no valid
+// sign-in input (no registration, request or remote token), so each route
+// refuses with its own status; the budgeted ones may also answer 429.
+func walkExpect(method, target string) []int {
+	nf := []int{http.StatusNotFound}
+	if !oauthLoginEditionSupported {
+		return nf // the server edition serves nothing remote
 	}
-	if target == remoteASMetadataPath || target == remoteResourceMetadataPath+"sample" {
-		return http.StatusOK
+	path, query, _ := strings.Cut(target, "?")
+	limited := func(code int) []int { return []int{code, http.StatusTooManyRequests} }
+	switch {
+	case method == http.MethodGet && target == remoteASMetadataPath,
+		method == http.MethodGet && target == remoteResourceMetadataPath+"sample":
+		return []int{http.StatusOK}
+	case method == http.MethodGet && path == remoteAuthorizePath:
+		return limited(http.StatusBadRequest) // unknown client_id: error page, no redirect
+	case method == http.MethodGet && path == remoteWaitPath:
+		if query == "" {
+			return []int{http.StatusNotFound}
+		}
+		return limited(http.StatusNotFound)
+	case method == http.MethodPost && target == remoteRegisterPath:
+		return limited(http.StatusBadRequest) // no allow-listed redirect URI
+	case method == http.MethodPost && target == remoteTokenPath:
+		return limited(http.StatusBadRequest) // not a form body
+	case (method == http.MethodGet || method == http.MethodPost || method == http.MethodDelete) &&
+		strings.HasPrefix(target, remoteMCPPrefix) && auth.ValidClientID(strings.TrimPrefix(target, remoteMCPPrefix)):
+		return []int{http.StatusUnauthorized} // the API key is not a remote token
 	}
-	return http.StatusNotFound
+	return nf
 }
 
-var walkUnknown = []string{"/api", "/api/v2/x", "/oauth", "/oauth/", "/oauth/wait", "/oauth/x", "/.well-known/", "/.well-known/openid-configuration",
-	"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/mcp/oauth/chatgpt", "/mcp/s/github", "/mcp/p/default",
+var walkUnknown = []string{"/api", "/api/v2/x", "/oauth", "/oauth/", "/oauth/x", "/.well-known/", "/.well-known/openid-configuration",
+	"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/mcp/oauth/chatgpt/x", "/mcp/s/github", "/mcp/p/default",
 	"/debug/pprof/heap", "/swagger/index.html", "/readyz", "/livez", "/ready", "/health", "/v1/tool_code", "/events?apikey=" + walkAPIKey}
 
 const walkInitBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"walk","version":"1"}}}`
@@ -209,12 +234,12 @@ func (d *remoteDaemon) walk(t *testing.T, full bool) {
 		sent++
 		want := walkExpect(method, target)
 		if sig.absForm {
-			want = http.StatusNotFound
+			want = []int{http.StatusNotFound}
 		}
 		got := rawStatus(t, sig.network, sig.addr, method, buildRaw(sig, method, target, extra, body))
-		if got != want {
+		if !slices.Contains(want, got) {
 			fails++
-			t.Errorf("%s %s %s (%q): got %d want %d", sig.name, method, target, strings.TrimSpace(extra), got, want)
+			t.Errorf("%s %s %s (%q): got %d want %v", sig.name, method, target, strings.TrimSpace(extra), got, want)
 		}
 	}
 	for _, sig := range sigs {
@@ -328,9 +353,11 @@ func TestRemoteWalk_NeverUsedOffAfterUseAndReset(t *testing.T) {
 
 	// Reset is refused while on, allowed while off.
 	d.env.proxyServer.runtime.UpdateConfig(&on, "")
-	require.ErrorIs(t, d.env.proxyServer.ResetRemoteOAuth(), errRemoteModeOn)
+	_, err = d.env.proxyServer.ResetRemoteOAuth()
+	require.ErrorIs(t, err, errRemoteModeOn)
 	d.env.proxyServer.runtime.UpdateConfig(&off, "")
-	require.NoError(t, d.env.proxyServer.ResetRemoteOAuth())
+	_, err = d.env.proxyServer.ResetRemoteOAuth()
+	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, rawStatus(t, "tcp", addr, http.MethodGet, statusReq), "after reset: previous answers")
 	mk, err = sm.RemoteOAuthMarker()
 	require.NoError(t, err)

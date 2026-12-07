@@ -727,6 +727,12 @@ func (r *Runtime) emitActivityPolicyDecision(serverName, toolName, sessionID, re
 	if blockReason != "" {
 		payload["block_reason"] = blockReason
 	}
+	// A companion decision stands next to the tool_call event of the same
+	// attempt (Spec 124 D2); stream consumers that list one row per attempt
+	// (activity watch --view calls) skip it.
+	if attr.Companion {
+		payload["companion"] = true
+	}
 	if a := attr.payload(); a != nil {
 		payload[attributionPayloadKey] = a
 	}

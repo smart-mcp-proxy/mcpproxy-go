@@ -113,6 +113,14 @@ func parseActivityFilters(r *http.Request) storage.ActivityFilter {
 		filter.ExcludeCallToolSuccess = false
 	}
 
+	// One row per call attempt (the Web UI's Tool calls view, the CLI's
+	// --view calls): tool calls plus the attempts a profile, token or policy
+	// refused before any tool_call row was written. See
+	// storage.ActivityFilter.Attempts.
+	if q.Get("attempts") == "true" {
+		filter.Attempts = true
+	}
+
 	// Sensitive data detection filters (Spec 026)
 	if sensitiveDataStr := q.Get("sensitive_data"); sensitiveDataStr != "" {
 		sensitiveData := sensitiveDataStr == "true"
@@ -204,6 +212,7 @@ func activityEventViewer(ctx context.Context) *storage.ActivityEventViewer {
 // @Param parent_id query string false "Filter by parent call id — returns the sub-calls one code_execution issued"
 // @Param error_class query string false "Filter by call-error class (Spec 113-c)" Enums(network, timeout, http, jsonrpc, tool_error, session_terminated, auth, proxy_policy, proxy_internal, cancelled)
 // @Param fault_domain query string false "Filter by fault domain (Spec 113-c)" Enums(upstream, proxy, client)
+// @Param attempts query bool false "One row per call attempt: tool calls plus attempts a profile, token or policy refused (blocking policy_decision rows that are the only row of their attempt). ANDed with type."
 // @Param include_call_tool query bool false "Include successful call_tool_* internal tool calls (default: false, excluded to avoid duplicates)"
 // @Param sensitive_data query bool false "Filter by sensitive data detection (true=has detections, false=no detections)"
 // @Param detection_type query string false "Filter by specific detection type (e.g., 'aws_access_key', 'credit_card')"
@@ -494,6 +503,7 @@ func storageToContractActivity(a *storage.ActivityRecord) contracts.ActivityReco
 		ClientName:    a.EffectiveClientName(),
 		TokenName:     a.EffectiveTokenName(),
 		BlockReason:   a.EffectiveBlockReason(),
+		Companion:     a.Companion,
 		// Call-error taxonomy (Spec 113-c FR-045)
 		ErrorClass:         a.ErrorClass,
 		FaultDomain:        a.FaultDomain,
@@ -668,6 +678,7 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 		ClientName:         a.EffectiveClientName(),
 		TokenName:          a.EffectiveTokenName(),
 		BlockReason:        a.EffectiveBlockReason(),
+		Companion:          a.Companion,
 		// Call-error taxonomy (Spec 113-c FR-045)
 		ErrorClass:         a.ErrorClass,
 		FaultDomain:        a.FaultDomain,
@@ -702,6 +713,7 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 // @Produce application/x-ndjson,text/csv
 // @Param format query string false "Export format: json (default) or csv"
 // @Param type query string false "Filter by activity type"
+// @Param attempts query bool false "One row per call attempt: tool calls plus attempts a profile, token or policy refused (blocking policy_decision rows that are the only row of their attempt). ANDed with type."
 // @Param server query string false "Filter by server name"
 // @Param tool query string false "Filter by tool name"
 // @Param session_id query string false "Filter by MCP transport session ID"
@@ -1030,7 +1042,12 @@ func (s *Server) handleActivitySummary(w http.ResponseWriter, r *http.Request) {
 		// tool calls either: a skill access stores the outcome of a search,
 		// load or read, and a skill approval change stores its action
 		// ("blocked" when an administrator blocks a skill).
-		if a.Type == storage.ActivityTypeUpstreamEvent || storage.IsAdminOnlyActivityType(a.Type) {
+		// A companion policy_decision (Spec 124 D2) records the refusal of
+		// an attempt whose tool_call row is the attempt itself: counting it
+		// as "blocked" too would count that attempt twice, and the Tool
+		// calls view (one row per attempt) would never list it.
+		if a.Type == storage.ActivityTypeUpstreamEvent || storage.IsAdminOnlyActivityType(a.Type) ||
+			(a.Type == storage.ActivityTypePolicyDecision && a.Companion) {
 			otherCount++
 			continue
 		}
