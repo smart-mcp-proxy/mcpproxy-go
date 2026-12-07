@@ -155,6 +155,10 @@ func TestNewAdminAction_ProxyTokenShapesMasked(t *testing.T) {
 		"mcp_cli_0123456789abcdef0123",
 		"mcp_oat_0123456789abcdef0123",
 		"mcp_ort_0123456789abcdef0123",
+		// Spec 145: remote browser-login code, access and refresh tokens.
+		"mcp_rac_0123456789abcdef0123",
+		"mcp_rat_0123456789abcdef0123",
+		"mcp_rrt_0123456789abcdef0123",
 	} {
 		in := tokenRotateInput()
 		in.Target = audit.AgentTokenTarget("x-"+secret, "tok_7q2m9x4kab", "")
@@ -905,5 +909,21 @@ func TestNewAdminAction_PrivateKeyProfileLabelsRejected(t *testing.T) {
 	in.Caller.ProfilePin = "dev"
 	if _, err := audit.NewAdminAction(in); err != nil {
 		t.Fatalf("a plain pin is kept: %v", err)
+	}
+}
+
+// Spec 145 FR-033: an admin action by a remote browser-login token is caller
+// kind oauth and carries its grant id.
+func TestNewAdminAction_OAuthCaller(t *testing.T) {
+	in := tokenRotateInput()
+	in.Caller = audit.Caller{Kind: "oauth", TokenName: "remote", TokenPrefix: "mcp_rat_ab12", GrantID: "G1234567890abcdefghijk"}
+	_, obj := mustAdmin(t, in)
+	c := obj["caller"].(map[string]interface{})
+	if c["kind"] != "oauth" || c["grant_id"] != "G1234567890abcdefghijk" || c["token_prefix"] != "mcp_rat_ab12" {
+		t.Fatalf("caller = %v", c)
+	}
+	in.Caller.GrantID = ""
+	if _, err := audit.NewAdminAction(in); err == nil {
+		t.Fatal("an oauth caller without a grant id is rejected")
 	}
 }

@@ -70,7 +70,8 @@ func IsManagementBuiltin(rec *ActivityRecord) bool {
 //     count when they failed, and on success only for the discovery built-ins
 //     the user actually sees.
 //   - policy_decision — counts only when a policy blocked or shed the attempt,
-//     as a failed call. An allow decision is bookkeeping about a call that is
+//     as a failed call, and never when it is a companion of a tool_call row
+//     (that row is the call). An allow decision is bookkeeping about a call that is
 //     already counted through its own tool_call record.
 //
 // Every other type — system_start, security_scan, quarantine and config
@@ -107,6 +108,11 @@ func CountsAsCall(rec *ActivityRecord) (counted, isError bool) {
 		return true, rec.Status != ActivityStatusSuccess
 
 	case ActivityTypePolicyDecision:
+		// A companion decision stands next to the tool_call row of the same
+		// attempt, which is the counted one (Spec 124 D2).
+		if rec.Companion {
+			return false, false
+		}
 		if rec.Status == ActivityStatusBlocked || rec.Status == ActivityStatusRejected {
 			return true, true
 		}

@@ -655,3 +655,32 @@ func TestApplyDraftSet_ToolResponseLimit(t *testing.T) {
 	require.Nil(t, p.ToolResponseLimit)
 	require.Error(t, applyDraftSet(&p, "tool_response_limit=x"))
 }
+
+// Spec 145 FR-020a: --allow-remote sends the switch with the fetched value as
+// its base; an unrelated update re-sends the stored value with no base.
+func TestProfileUpdate_AllowRemote(t *testing.T) {
+	stored := readonlyView()
+	on := true
+	stored.AllowRemote = &on
+	update := func(args ...string) map[string]any {
+		rec := newRESTRecorder(t, map[string]cannedResponse{
+			"GET /api/v1/profiles/work-ro2": okResp(mustJSON(t, stored)),
+			"PUT /api/v1/profiles/work-ro2": okResp(`{"profile":` + mustJSON(t, stored) + `,"warnings":[]}`),
+		})
+		_, _, err := runCLI(t, GetProfileCommand, "table", append([]string{"update", "work-ro2"}, args...)...)
+		require.NoError(t, err)
+		return rec.all()[1].jsonBody(t)
+	}
+	body := update("--title", "x")
+	require.Equal(t, true, body["allow_remote"])
+	require.NotContains(t, body, "allow_remote_base")
+
+	body = update("--allow-remote", "off")
+	require.Equal(t, false, body["allow_remote"])
+	require.Equal(t, true, body["allow_remote_base"])
+
+	rec := newRESTRecorder(t, map[string]cannedResponse{})
+	_, _, err := runCLI(t, GetProfileCommand, "table", "update", "work-ro2", "--allow-remote", "inherit")
+	require.Error(t, err)
+	require.Empty(t, rec.all())
+}

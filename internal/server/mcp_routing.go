@@ -1455,6 +1455,10 @@ func (p *MCPProxyServer) initRoutingModeServers() {
 	// ("profiles", "credentials", "code_execution", "retrieve_tools", ...), and
 	// on /mcp/s/<server> every tool is an upstream tool carrying its bare name.
 	singleBase := append([]mcpserver.ServerOption{}, opts...)
+	// Spec 145 FR-022: a remote (tunnel) caller sees only the remote
+	// allow-list, on every routing-mode server. First, so no later filter can
+	// add anything back.
+	opts = append(opts, mcpserver.WithToolFilter(p.filterRemoteToolSurface))
 	opts = append(opts, mcpserver.WithToolFilter(p.filterProfileV3Tools))
 	// Name the caller's reachable servers in retrieve_tools' description
 	// (no-op on the direct surface, which has no retrieve_tools).

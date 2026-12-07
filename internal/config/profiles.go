@@ -54,7 +54,21 @@ type ProfileConfig struct {
 	// survives omitempty. It is a delivery setting, not policy: it does not
 	// make a profile non-legacy (IsLegacy) and it changes no access decision.
 	ToolResponseLimit *int `json:"tool_response_limit,omitempty"`
+
+	// AllowRemote (Spec 145 FR-020a) lets remote clients - signed in through
+	// the operator's tunnel - be bound to this profile. nil or false = off,
+	// the default on every profile; only an administrator switches it on. It
+	// is a delivery gate, not tool policy: it does not make a profile
+	// non-legacy and changes no local access decision.
+	AllowRemote *bool `json:"allow_remote,omitempty"`
+	// AllowRemoteBase is write-only: an update that sets AllowRemote carries
+	// the value it expects to replace, so a stale editor cannot flip the
+	// switch (409). It is never stored.
+	AllowRemoteBase *bool `json:"allow_remote_base,omitempty"`
 }
+
+// RemoteAllowed reports whether the profile's allow_remote switch is on.
+func (p ProfileConfig) RemoteAllowed() bool { return p.AllowRemote != nil && *p.AllowRemote }
 
 // ProfileToolRules is a profile's tool-level policy (FR-001, FR-004, FR-005):
 // Allow/Deny are "server:tool" globs ('*' only, anchored, case-sensitive,

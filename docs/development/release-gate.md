@@ -125,6 +125,10 @@ page disagree):
   the server review binding the instructions hash, a held change in the
   Instructions tab, Review queue and Home, live SSE refresh, scan-mode
   auto-approval with its before-state, block/unblock, and Activity rows.
+- `remote-signin.spec.ts` (Spec 145, run by `scripts/run-remote-signin-sweep.sh` against a
+  scratch core with remote mode on): the profile editor's "Allow remote connection through
+  the tunnel" checkbox and its payload, Clients -> Remote (status, add, blocked state, revoke,
+  forget) and approval by typed code with client strings rendered as text.
 - `visual-a11y-sweep.spec.ts`: WCAG contrast, layouts, accessible names, themes.
 - `navigation-consistency.spec.ts`: Spec 109 sidebar, header, command palette,
   `+ Add` menu, redirects and filtered deep links.

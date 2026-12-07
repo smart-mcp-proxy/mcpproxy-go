@@ -729,3 +729,72 @@ func TestRemoteChoke_StickyHeaderRetriedWhileOn(t *testing.T) {
 	rig.store.mu.Unlock()
 	assert.Contains(t, hs, "x-visitor-ip")
 }
+
+// TestRemoteChoke_ResetPurgesBeforeMarker: reset removes the remote sign-in
+// state first, only while remote mode is off, and keeps the marker (tunnel
+// traffic refused) when the purge fails.
+func TestRemoteChoke_ResetPurgesBeforeMarker(t *testing.T) {
+	rig := newRemoteTestRig(t, remoteOnConfig())
+	r := localReq(http.MethodGet, "/")
+	r.Header.Set("CF-Ray", "1")
+	rig.serve(r)
+	require.True(t, rig.store.present())
+
+	calls := 0
+	purge := func() (int, error) { calls++; return 2, nil }
+	_, err := rig.s.remote.resetWith(rig.cfg.Load, purge)
+	require.ErrorIs(t, err, errRemoteModeOn)
+	assert.Zero(t, calls, "never purged while on")
+
+	off := remoteOnConfig()
+	off.RemoteOAuth.Enabled = false
+	rig.cfg.Store(off)
+	rig.s.remote.observe(off)
+	_, err = rig.s.remote.resetWith(rig.cfg.Load, func() (int, error) { return 0, errors.New("disk") })
+	require.Error(t, err)
+	assert.True(t, rig.store.present(), "a failed purge keeps the marker")
+
+	// purge runs outside the remote-mode lock: a config commit holds the
+	// runtime locks purge needs while its pre-publish observer takes it.
+	n, err := rig.s.remote.resetWith(rig.cfg.Load, func() (int, error) {
+		rig.s.remote.observe(rig.cfg.Load())
+		return purge()
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	assert.Equal(t, 1, calls)
+	assert.False(t, rig.store.present())
+}
+
+// Spec 145 FR-035: the doctor's view of the ingress state.
+func TestRemoteIngressProbe(t *testing.T) {
+	rig := newRemoteTestRig(t, remoteOnConfig())
+	p := rig.s.remote.ingressProbe()
+	assert.True(t, p.OnSince.IsZero(), "not observed on yet")
+	assert.False(t, p.MarkerPresent)
+
+	rig.s.remote.observe(remoteOnConfig())
+	p = rig.s.remote.ingressProbe()
+	assert.False(t, p.OnSince.IsZero())
+	assert.True(t, p.MarkerPresent, "the enable wrote the marker")
+	assert.False(t, p.EverClassified)
+
+	r := localReq(http.MethodGet, "/api/v1/status")
+	r.Host = "mcp.example.com"
+	rig.serve(r)
+	p = rig.s.remote.ingressProbe()
+	assert.True(t, p.EverClassified)
+	total := 0
+	for _, n := range p.Classified {
+		total += n
+	}
+	assert.Equal(t, 1, total)
+	assert.NotEmpty(t, p.Refused, "the refused /api request is counted")
+
+	off := remoteOnConfig()
+	off.RemoteOAuth.Enabled = false
+	rig.s.remote.observe(off)
+	p = rig.s.remote.ingressProbe()
+	assert.True(t, p.OnSince.IsZero())
+	assert.True(t, p.MarkerPresent, "off after use keeps the marker")
+}

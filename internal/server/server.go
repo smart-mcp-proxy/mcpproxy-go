@@ -10,7 +10,6 @@ import (
 	"net/http"
 	httppprof "net/http/pprof"
 	"os"
-	"path"
 	"path/filepath"
 	gruntime "runtime"
 	"strings"
@@ -137,6 +136,17 @@ type Server struct {
 	// remote is the Spec 145 remote-mode state (marker cache, counters, cap)
 	// behind remoteChokePoint, the outermost handler of the main listener.
 	remote *remoteMode
+	// Spec 145 PR-2: remote sign-in rate and stream state (lazy) and the
+	// remote MCP handler (built with the listener, nil before).
+	remoteStateOnce  sync.Once
+	remoteStateV     *remoteState
+	remoteMCPHandler http.Handler
+	// remoteMCPServer is the MCP server behind remoteMCPHandler (its session
+	// table is shared with the local transports of the same surface).
+	remoteMCPServer *server.MCPServer
+	// remoteStreamable is the remote transport itself: an evicted remote
+	// session is ended through it (a DELETE), so its transport state goes too.
+	remoteStreamable *server.StreamableHTTPServer
 	// remoteConfigOverride replaces the live config for the choke point in
 	// unit tests that run without a runtime. Nil in production.
 	remoteConfigOverride func() *config.Config
@@ -866,15 +876,18 @@ func credentialKindContext(ac *auth.AuthContext, kind auth.CredentialKind) *auth
 // API endpoints are protected separately by the httpAPIServer middleware.
 func (s *Server) createSelectiveWebUIProtectedHandler(handler http.Handler) http.Handler {
 	// No authentication here; the handler is only mounted on /ui/* so it won't
-	// receive API requests. The one addition: the sign-in consent page (Spec 132)
-	// is never framed, so a hostile page cannot overlay its Approve button.
+	// receive API requests. The one addition: no page is ever framed (Spec 132
+	// consent page, Spec 145 remote sign-in controls), so a hostile page cannot
+	// overlay an Approve, Deny or Revoke button.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Vue Router matches case-insensitively and the SPA answers unknown
 		// paths, so compare the cleaned path without regard to case.
-		if p := strings.ToLower(path.Clean("/" + r.URL.Path)); p == "/ui/authorize" || strings.HasPrefix(p, "/ui/authorize/") {
-			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
-			w.Header().Set("X-Frame-Options", "DENY")
-		}
+		// Spec 145: no Web UI page is framed. The remote sign-in controls
+		// (Clients -> Remote, the profile allow_remote switch) are reachable
+		// from any page through client-side redirects, so protecting only
+		// their paths would not hold.
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
 		handler.ServeHTTP(w, r)
 	})
 }
@@ -3779,6 +3792,11 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	httpAPIServer.SetProfilesService(s.runtime.ProfilesService())
 	// Spec 145 FR-025a: `mcpproxy oauth remote reset`.
 	httpAPIServer.SetRemoteOAuthReset(s.ResetRemoteOAuth)
+	httpAPIServer.SetRemoteOAuthService(s.runtime.RemoteOAuthService())
+	// Spec 145 FR-035: doctor and the status door read the ingress state.
+	if s.remote != nil {
+		s.runtime.RemoteOAuthService().SetIngressProbe(s.remote.ingressProbe)
+	}
 	// Spec 108-h: the `profiles` admin MCP tool reads the same admin views the
 	// REST routes do (one implementation, FR-037).
 	s.mcpProxy.SetAdminViews(httpAPIServer)
@@ -4058,6 +4076,21 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// Spec 132: opt-in browser login. Behaves exactly like the handlers above
 	// until mcp_oauth_enabled is switched on (or the feature has been used).
 	oauthMCPHandler := s.streamingNoDeadline(s.hostValidationMiddleware(tagMCP(s.oauthResourceAuth(loggingHandler(clientFacingEraGuard(streamableServer))))))
+	// Spec 145 PR-2: the remote MCP address has its own transport (its own
+	// session table: no local session id is valid remotely) on the
+	// retrieve_tools surface, or the direct surface when that is the routing
+	// mode (FR-022). Reached only through the choke point's remote router,
+	// which authenticated the remote token; Host is the public origin, so
+	// the loopback host validation does not apply.
+	remoteMode := config.RoutingModeRetrieveTools
+	if cfg.RoutingMode == config.RoutingModeDirect {
+		remoteMode = config.RoutingModeDirect
+	}
+	s.remoteMCPServer = s.mcpProxy.GetMCPServerForMode(remoteMode)
+	remoteStreamable := server.NewStreamableHTTPServer(s.remoteMCPServer,
+		clientFacingStreamableOptions(s.liveConfig)...)
+	s.remoteStreamable = remoteStreamable
+	s.remoteMCPHandler = s.streamingNoDeadline(tagMCP(loggingHandler(clientFacingEraGuard(remoteStreamable))))
 	s.registerOAuthLoginRoutes(routes, mcpHandler, rootHandler, oauthMCPHandler)
 	s.logger.Info("Registered Web UI endpoints", zap.Strings("ui_endpoints", []string{"/ui/", "/"}))
 

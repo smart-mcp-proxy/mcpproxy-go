@@ -166,7 +166,7 @@ describe('Activity Log — URL query hydration (Spec 109-k live-QA regression)',
     expect(text).not.toContain('Quarantine Change')
     expect(text).not.toContain('Security Scan')
     expect(api.getActivities).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'tool_call,internal_tool_call', server: undefined, tool: undefined, status: undefined })
+      expect.objectContaining({ type: 'tool_call,internal_tool_call,policy_decision', attempts: true, server: undefined, tool: undefined, status: undefined })
     )
   })
 
@@ -178,7 +178,7 @@ describe('Activity Log — URL query hydration (Spec 109-k live-QA regression)',
     )
   })
 
-  it('?view=calls narrows to tool_call/internal_tool_call, both client-side and on the request', async () => {
+  it('?view=calls narrows to call attempts (tool_call/internal_tool_call + refusals), both client-side and on the request', async () => {
     const { wrapper, api } = await mountActivityAt('/activity?view=calls')
     // TOOL_CALL_GITHUB, INTERNAL_CALL, FS_READ, FS_WRITE are all tool_call/internal_tool_call;
     // QUARANTINE_CHANGE and SECURITY_SCAN are excluded.
@@ -188,7 +188,7 @@ describe('Activity Log — URL query hydration (Spec 109-k live-QA regression)',
     expect(text).not.toContain('Quarantine Change')
     expect(text).not.toContain('Security Scan')
     expect(api.getActivities).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'tool_call,internal_tool_call' })
+      expect.objectContaining({ type: 'tool_call,internal_tool_call,policy_decision', attempts: true })
     )
   })
 
@@ -216,7 +216,7 @@ describe('Activity Log — URL query hydration (Spec 109-k live-QA regression)',
     expect(text).not.toContain('Quarantine Change')
     expect(text).not.toContain('Security Scan')
     expect(api.getActivities).toHaveBeenCalledWith(
-      expect.objectContaining({ server: 'filesystem', type: 'tool_call,internal_tool_call' })
+      expect.objectContaining({ server: 'filesystem', type: 'tool_call,internal_tool_call,policy_decision', attempts: true })
     )
   })
 

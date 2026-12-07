@@ -651,6 +651,16 @@ type ActivityFilter struct {
 	// call_tool_* row is ever the sole witness of a call.
 	// Default: true (to avoid duplicate entries in UI/CLI)
 	ExcludeCallToolSuccess bool
+
+	// Attempts selects one row per call attempt: tool_call and
+	// internal_tool_call rows, and a blocking policy_decision only when it is
+	// the counted row of its attempt (a call a profile, token or policy refused
+	// before any tool_call row was written). An allow verdict and a companion
+	// decision next to a tool_call row are not attempts of their own (Spec 124
+	// D2, AttemptRoleOf); nor is any other row type. It is the Web UI's Tool
+	// calls view and the CLI's --view calls. ANDed with Types when both are set.
+	// ExcludeCallToolSuccess still governs the call_tool_* mirrors.
+	Attempts bool
 }
 
 // DefaultActivityFilter returns an ActivityFilter with sensible defaults
@@ -722,6 +732,10 @@ func (f *ActivityFilter) Matches(record *ActivityRecord) bool {
 		if !typeMatches {
 			return false
 		}
+	}
+
+	if f.Attempts && !IsAttemptRow(record) {
+		return false
 	}
 
 	// Authorization filter first: a caller must never be able to widen its own
