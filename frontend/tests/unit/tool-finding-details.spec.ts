@@ -114,4 +114,41 @@ describe('ToolFindingDetails', () => {
     expect(wrapper.find('img').exists()).toBe(false)
     expect(wrapper.get('[data-test="tool-description-text"]').text()).toContain('<img src=x onerror=alert(1)>')
   })
+
+  it('spells bidi and control runes in the message and the path tooltip (Sol c1 #3)', () => {
+    const path = 'input_schema:/properties/a\u202eb/description'
+    const finding: SecurityScanFinding = {
+      ...fileFinding,
+      description: `Field ${path} embeds a likely sensitive_file.`,
+      spans: [{ ...fileFinding.spans![0], path }],
+    }
+    const wrapper = mountDetails([finding])
+    const html = wrapper.html()
+    expect(html).not.toContain('\u202e')
+    expect(wrapper.get('[data-test="tool-finding-message"]').text()).toContain('a\\u202eb')
+    expect(wrapper.get('[data-test="tool-finding-field"] code').attributes('title')).toContain('a\\u202eb')
+  })
+
+  it('hides the field text when a masked span no longer verifies (Sol c1 #4)', () => {
+    const KEY = ['AKIA', '1234', '5678', '90AB', 'CDEF'].join('')
+    const value = `Edited first. Use key ${KEY} here.`
+    const staleStart = 4 // the span was cut before the edit moved the key
+    const finding: SecurityScanFinding = {
+      ...fileFinding,
+      evidence: 'AKIA************',
+      spans: [{
+        field: 'input_schema',
+        path: 'input_schema:/properties/statusId/description',
+        start: staleStart,
+        end: staleStart + 20,
+        check_id: 'secret.embedded',
+        tier: 'soft',
+        snippet: 'AKIA' + '*'.repeat(16),
+        masked: true,
+      }],
+    }
+    const wrapper = mountDetails([finding], { properties: { statusId: { description: value } } })
+    expect(wrapper.html()).not.toContain(KEY.slice(4))
+    expect(wrapper.find('[data-test="tool-finding-field-unavailable"]').exists()).toBe(true)
+  })
 })

@@ -228,6 +228,8 @@ describe('ScanReport — ?location= narrows the highlight to one tool (#2197)', 
     const highlighted = one.findAll('[data-test="finding-highlighted"]')
     expect(highlighted).toHaveLength(1)
     expect(highlighted[0].text()).toContain('cloud_credentials')
+    expect(one.text()).toContain('opened from the tool card')
+    expect(one.text()).not.toContain('from the held tool change')
   })
   it('ignores ?location= without a matching signal', async () => {
     const wrapper = await mountReport('?location=srv%3Aconnect_backend')

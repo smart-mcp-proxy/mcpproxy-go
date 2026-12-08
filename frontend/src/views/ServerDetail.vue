@@ -692,7 +692,7 @@
                       v-if="findingGroupForTool(tool.name) && isFindingDetailsOpen(tool.name)"
                       :id="findingDetailsId(tool.name)"
                       :findings="findingGroupForTool(tool.name)!.findings"
-                      :input-schema="tool.input_schema"
+                      :input-schema="tool.input_schema ?? tool.schema"
                       :job-id="scanReport?.job_id"
                     />
                     <AnnotationBadges
@@ -3587,6 +3587,7 @@ async function showToolInDescription(toolName: string) {
   }
   focusedToolName.value = toolName
   if (findingGroupForTool(toolName)) toggleFindingDetails(toolName, true)
+  else pendingFindingDetails.value = toolName
   await nextTick()
   const el = document.getElementById(toolCardId(toolName))
   if (!el) return
@@ -3597,6 +3598,16 @@ async function showToolInDescription(toolName: string) {
 // ?tool=<name> deep-links a scan finding to the card whose description carries
 // the flagged words. Runs after the tools payload has landed (loadServerDetails
 // awaits it), so the element the focus targets actually exists.
+// A ?tool= link can land before the scan report does: the tool's finding
+// details then open once, when the report arrives (Sol c1 #2).
+const pendingFindingDetails = ref<string | null>(null)
+watch(scanReport, () => {
+  const toolName = pendingFindingDetails.value
+  if (!toolName || !scanReport.value) return
+  pendingFindingDetails.value = null
+  if (findingGroupForTool(toolName)) toggleFindingDetails(toolName, true)
+})
+
 function applyToolFocus() {
   const toolParam = route.query.tool
   const toolName = Array.isArray(toolParam) ? toolParam[0] : toolParam

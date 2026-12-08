@@ -36,8 +36,16 @@ export function findingFields(finding: Pick<SecurityScanFinding, 'spans'> | null
  * text around it. The exact path is still what the code compares.
  */
 export function displayFieldPath(path: string): string {
+  return escapeControlRunes(path)
+}
+
+/**
+ * Any upstream-derived text (a finding message quoting a property name) with
+ * its control and format runes spelled as `\uXXXX`, like displayFieldPath.
+ */
+export function escapeControlRunes(text: string): string {
   let out = ''
-  for (const ch of path) {
+  for (const ch of text) {
     out += isEscapedRune(ch) ? '\\u' + (ch.codePointAt(0) ?? 0).toString(16).padStart(4, '0') : ch
   }
   return out

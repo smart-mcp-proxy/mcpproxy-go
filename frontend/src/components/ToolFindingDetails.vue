@@ -31,7 +31,7 @@
         >Open in scan report</router-link>
       </div>
       <p class="text-sm text-base-content/80 break-words" data-test="tool-finding-message">
-        {{ finding.description || finding.title }}
+        {{ escapeControlRunes(finding.description || finding.title || '') }}
       </p>
 
       <ul v-if="fieldsOf(finding).length" class="space-y-1.5">
@@ -42,14 +42,14 @@
           data-test="tool-finding-field"
         >
           <span class="text-base-content/60">Found in</span>
-          <code class="ml-1 bg-base-300 px-1 rounded break-all" :title="field.path">{{ readableFieldPath(field.path) }}</code>
+          <code class="ml-1 bg-base-300 px-1 rounded break-all" :title="displayFieldPath(field.path)">{{ readableFieldPath(field.path) }}</code>
           <span v-if="field.path === 'description'" class="ml-1 text-base-content/60">(marked above)</span>
           <!-- The schema field the match is in, with the match marked in place.
                ToolDescription verifies each span against this live value and
                draws credentials as their mask. -->
           <ToolDescription
-            v-else-if="fieldValue(field.path) !== null"
-            :description="fieldValue(field.path)"
+            v-else-if="shownFieldValue(finding, field.path) !== null"
+            :description="shownFieldValue(finding, field.path)!"
             :findings="[finding]"
             :path="field.path"
             class="ml-1"
@@ -71,7 +71,10 @@
 <script setup lang="ts">
 import ToolDescription from '@/components/ToolDescription.vue'
 import type { SecurityScanFinding } from '@/types/api'
+import { isSpanUsable, spanTargets } from '@/utils/highlightSpans'
 import {
+  displayFieldPath,
+  escapeControlRunes,
   findingFields,
   findingReportLink,
   readableFieldPath,
@@ -102,6 +105,19 @@ function fieldsOf(finding: SecurityScanFinding): FindingField[] {
 
 function fieldValue(path: string): string | null {
   return schemaFieldValue(props.inputSchema, path)
+}
+
+/**
+ * The field text to show, or null. A masked span (a credential) that no longer
+ * verifies against the live value means the field changed since the scan; the
+ * text is then not shown at all, so a credential the mark can no longer cover
+ * never appears unmasked inside a finding (Sol c1 #4).
+ */
+function shownFieldValue(finding: SecurityScanFinding, path: string): string | null {
+  const value = fieldValue(path)
+  if (value === null) return null
+  const masked = (finding.spans ?? []).filter((s) => s && s.masked && spanTargets(s, path))
+  return masked.every((s) => isSpanUsable(value, s, path)) ? value : null
 }
 
 function reportLink(finding: SecurityScanFinding) {
