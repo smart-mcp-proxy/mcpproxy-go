@@ -19,7 +19,7 @@ import { resolve } from 'node:path'
 // guarantee and enforces nothing, which is worse than no guard at all. Vitest
 // runs on every change, so the guard lives here until the flat-config migration
 // lands.
-const COMPONENTS = ['ToolDescription.vue', 'FlaggedToolsPanel.vue', 'FindingChip.vue']
+const COMPONENTS = ['ToolDescription.vue', 'FlaggedToolsPanel.vue', 'FindingChip.vue', 'ToolFindingDetails.vue']
 
 // Resolved from the vitest root (frontend/), which vitest.config.ts pins.
 function readComponent(name: string): string {

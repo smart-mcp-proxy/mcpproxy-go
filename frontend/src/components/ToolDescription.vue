@@ -70,9 +70,9 @@
       data-test="tool-description-stale-note"
     >
       <span aria-hidden="true">⟳</span>
-      <span v-if="allHighlightsStale">Description changed since the last scan — highlights hidden.</span>
+      <span v-if="allHighlightsStale">{{ changedLabel }} changed since the last scan — highlights hidden.</span>
       <span v-else>
-        Description changed since the last scan — {{ staleSpanCount }}
+        {{ changedLabel }} changed since the last scan — {{ staleSpanCount }}
         {{ staleSpanCount === 1 ? 'flagged passage' : 'flagged passages' }} could not be located.
       </span>
     </p>
@@ -100,6 +100,7 @@ import type { SecurityScanFinding } from '@/types/api'
 import {
   segmentByFindings,
   usableSources,
+  DESCRIPTION_PATH,
   excerptSegments,
   revealInvisibles,
   LONG_DESCRIPTION_CHARS,
@@ -124,15 +125,25 @@ const props = withDefaults(
     findings?: SecurityScanFinding[] | null
     /** Copy shown when the tool has no description at all. */
     emptyText?: string
+    /**
+     * Which string of the tool `description` is (#2197): the tool description
+     * (default), or a schema field such as
+     * `input_schema:/properties/x/description`. Only spans naming this path mark it.
+     */
+    path?: string
   }>(),
   {
     description: '',
     findings: () => [],
     emptyText: 'No description available',
+    path: DESCRIPTION_PATH,
   },
 )
 
 const expanded = ref(false)
+
+/** Subject of the stale note: the description, or the schema field shown. */
+const changedLabel = computed(() => (props.path === DESCRIPTION_PATH ? 'Description' : 'This field'))
 
 const text = computed(() => props.description ?? '')
 
@@ -147,7 +158,7 @@ const allSources = computed<SpanSource[]>(() =>
   ),
 )
 
-const verified = computed(() => usableSources(text.value, allSources.value))
+const verified = computed(() => usableSources(text.value, allSources.value, props.path))
 
 /**
  * How many description spans no longer point at the words they were recorded
@@ -168,7 +179,7 @@ const allHighlightsStale = computed(
 
 const hiddenMarkCount = computed(() => verified.value.hidden)
 
-const segments = computed<Segment[]>(() => segmentByFindings(text.value, verified.value.rendered))
+const segments = computed<Segment[]>(() => segmentByFindings(text.value, verified.value.rendered, props.path))
 
 /**
  * A very long description collapses to a window around each mark. Marked

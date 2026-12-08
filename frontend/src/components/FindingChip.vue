@@ -2,19 +2,27 @@
   <!-- An UNSCANNED tool renders nothing at all. It must never be styled as a
        safe tool, and a "not scanned" nag on every card is the fastest way to
        train an operator to ignore this chip. Absence is the honest state. -->
-  <span
+  <!-- #2197: with `expandable` the chip is a disclosure button that opens the
+       finding details (rule, severity, message, field) on the tool card. -->
+  <component
+    :is="expandable ? 'button' : 'span'"
     v-if="presentation"
+    :type="expandable ? 'button' : undefined"
+    :aria-expanded="expandable ? String(expanded) : undefined"
+    :aria-controls="expandable && controls ? controls : undefined"
     :data-test="`finding-chip-${state}`"
     class="badge badge-sm gap-1 shrink-0"
-    :class="presentation.badgeClass"
-    :title="presentation.title"
+    :class="[presentation.badgeClass, expandable ? 'cursor-pointer hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2' : '']"
+    :title="expandable ? `${presentation.title} Select to see what it found.` : presentation.title"
+    @click="expandable && emit('toggle')"
   >
     <span v-if="state === 'scanning'" class="loading loading-spinner loading-xs" aria-hidden="true"></span>
     <UiIcon v-else-if="presentation.iconName" :name="presentation.iconName" class="w-3 h-3" />
     <span v-else aria-hidden="true">{{ presentation.icon }}</span>
     <span>{{ presentation.label }}</span>
     <span v-if="stale && state !== 'stale'" aria-hidden="true" title="Findings may predate the current description">⟳</span>
-  </span>
+    <span v-if="expandable" aria-hidden="true" class="text-[0.6rem]">{{ expanded ? '▴' : '▾' }}</span>
+  </component>
 </template>
 
 <script lang="ts">
@@ -55,9 +63,17 @@ const props = withDefaults(
     count?: number
     /** Findings may predate the current tool description. */
     stale?: boolean
+    /** Render as a disclosure button that emits `toggle` (#2197). */
+    expandable?: boolean
+    /** Whether the disclosed details are open (with `expandable`). */
+    expanded?: boolean
+    /** id of the element the button discloses (with `expandable`). */
+    controls?: string
   }>(),
-  { state: 'absent', count: 0, stale: false },
+  { state: 'absent', count: 0, stale: false, expandable: false, expanded: false, controls: '' },
 )
+
+const emit = defineEmits<{ (e: 'toggle'): void }>()
 
 interface ChipPresentation {
   label: string

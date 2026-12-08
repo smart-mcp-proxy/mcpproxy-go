@@ -646,6 +646,10 @@
                         v-if="findingGroupForTool(tool.name)"
                         :state="findingGroupForTool(tool.name)!.level"
                         :count="findingGroupForTool(tool.name)!.findings.length"
+                        expandable
+                        :expanded="isFindingDetailsOpen(tool.name)"
+                        :controls="findingDetailsId(tool.name)"
+                        @toggle="toggleFindingDetails(tool.name)"
                       />
                     </div>
                     <label
@@ -680,6 +684,16 @@
                     <ToolDescription
                       :description="tool.description"
                       :findings="findingGroupForTool(tool.name)?.findings"
+                    />
+                    <!-- #2197: what the scan found on this tool — rule,
+                         severity, message, the field the match is in (with
+                         the match marked) and a link to the report. -->
+                    <ToolFindingDetails
+                      v-if="findingGroupForTool(tool.name) && isFindingDetailsOpen(tool.name)"
+                      :id="findingDetailsId(tool.name)"
+                      :findings="findingGroupForTool(tool.name)!.findings"
+                      :input-schema="tool.input_schema"
+                      :job-id="scanReport?.job_id"
                     />
                     <AnnotationBadges
                       v-if="tool.annotations"
@@ -3515,6 +3529,26 @@ function findingGroupForTool(toolName: string): FlaggedToolGroup | undefined {
   return flaggedToolIndex.value.get(toolName)
 }
 
+// #2197: which tool cards have their finding details open. The chip toggles
+// one; "Show in description" and the ?tool= deep link open it.
+const openFindingDetails = ref<Set<string>>(new Set())
+
+function isFindingDetailsOpen(toolName: string): boolean {
+  return openFindingDetails.value.has(toolName)
+}
+
+function toggleFindingDetails(toolName: string, open?: boolean) {
+  const next = new Set(openFindingDetails.value)
+  const shouldOpen = open ?? !next.has(toolName)
+  if (shouldOpen) next.add(toolName)
+  else next.delete(toolName)
+  openFindingDetails.value = next
+}
+
+function findingDetailsId(toolName: string): string {
+  return `tool-finding-details-${toolName}`
+}
+
 /**
  * The tools the server currently exposes, or null while we do not yet know.
  *
@@ -3551,6 +3585,7 @@ async function showToolInDescription(toolName: string) {
     toolSearch.value = ''
   }
   focusedToolName.value = toolName
+  if (findingGroupForTool(toolName)) toggleFindingDetails(toolName, true)
   await nextTick()
   const el = document.getElementById(toolCardId(toolName))
   if (!el) return
