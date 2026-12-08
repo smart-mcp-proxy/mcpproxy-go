@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -3213,6 +3214,124 @@ func (p *MCPProxyServer) handleCallToolDestructive(ctx context.Context, request 
 	return p.handleCallToolVariant(ctx, request, contracts.ToolVariantDestructive)
 }
 
+// canWakeOnUse reports whether a disconnected client is one this proxy may
+// wake on dispatch (Manager.callTool's reconnect_on_use branch). It is
+// sleep-scoped on purpose: only a server the supervisor actually marked
+// sleeping is woken here. An erroring, backing-off, OAuth-pending or disabled
+// server keeps its own retry policy and its established not-connected answer
+// instead of blocking the caller for the whole wake budget. The marker is the
+// supervisor's authoritative retained snapshot (never the lagging StateView).
+func (p *MCPProxyServer) canWakeOnUse(client *managed.Client, serverName string) bool {
+	if client == nil {
+		return false
+	}
+	cfg := client.GetConfig()
+	if cfg == nil {
+		return false
+	}
+	sleeping := false
+	if p != nil && p.mainServer != nil && p.mainServer.runtime != nil {
+		if supervisor := p.mainServer.runtime.Supervisor(); supervisor != nil {
+			if status, ok := supervisor.CurrentSnapshot().Servers[serverName]; ok && status != nil {
+				sleeping = status.Sleeping
+			}
+		}
+	}
+	return wakeOnUseEligible(cfg, sleeping, client.IsUserLoggedOut(), client.NeedsSignIn())
+}
+
+// wakeOnUseEligible is the pure decision behind canWakeOnUse: an enabled,
+// non-quarantined, reconnect_on_use server that is actually sleeping, is not
+// waiting for a sign-in and was not logged out by the user.
+func wakeOnUseEligible(cfg *config.ServerConfig, sleeping, userLoggedOut, needsSignIn bool) bool {
+	if cfg == nil || !cfg.Enabled || !cfg.ReconnectOnUse || cfg.Quarantined || userLoggedOut || needsSignIn {
+		return false
+	}
+	return sleeping
+}
+
+// wakeForDispatch wakes a sleeping client before an unpinned dispatch.
+// admitted is the gate's decision, captured before any state can flip; once
+// admitted the caller must dispatch pinned or refuse, never fall back to an
+// unpinned dispatch that could wake and run on an unobserved generation.
+// expected is the retained tool identity the gate approved: after the wake the
+// fresh listing on the new connection must still match it (description,
+// annotations, input and output schema), or the dispatch is refused.
+// It returns (0, nil) when not admitted, the epoch captured at connect
+// completion on success, and an error when admitted but no verified pin could
+// be obtained.
+func (p *MCPProxyServer) wakeForDispatch(ctx context.Context, client *managed.Client, serverName, toolName string, admitted bool, expected toolIdentity) (int64, error) {
+	if !admitted {
+		return 0, nil
+	}
+	if client == nil {
+		return 0, fmt.Errorf("server '%s' is asleep and has no client; refusing to dispatch under the retained approval", serverName)
+	}
+	epoch, ok := p.upstreamManager.WakeOnUse(ctx, serverName)
+	if !ok || epoch == 0 {
+		return 0, fmt.Errorf("server '%s' is asleep and could not be woken; refusing to dispatch under the retained approval", serverName)
+	}
+	if client.IsConnected() {
+		epoch = client.ObservedConnectionEpoch()
+	}
+	if err := p.recheckAfterWake(ctx, client, serverName, toolName, expected); err != nil {
+		return 0, err
+	}
+	return epoch, nil
+}
+
+// recheckAfterWake re-resolves the tool on the connection the wake opened: a
+// fresh listing from the live client must still contain the exact name with
+// the definition the retained approval was granted for. Anything else (name
+// gone, metadata changed, listing unreadable) refuses the dispatch, because
+// the approval certified the pre-sleep definition, not this one.
+func (p *MCPProxyServer) recheckAfterWake(ctx context.Context, client *managed.Client, serverName, toolName string, expected toolIdentity) error {
+	recheckCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	tools, err := client.ListToolsFresh(recheckCtx)
+	if err != nil {
+		return fmt.Errorf("server '%s' woke but its tool list could not be re-read; refusing to dispatch under the retained approval: %w", serverName, err)
+	}
+	for _, tool := range tools {
+		if tool == nil || config.RawToolName(tool) != toolName {
+			continue
+		}
+		if !sameRetainedDefinition(expected, tool) {
+			return fmt.Errorf("tool '%s:%s' changed while the server was sleeping; refusing to dispatch under the retained approval", serverName, toolName)
+		}
+		return nil
+	}
+	return fmt.Errorf("tool '%s:%s' is no longer listed after the wake; refusing to dispatch under the retained approval", serverName, toolName)
+}
+
+// sameRetainedDefinition reports whether the fresh listing still matches the
+// retained identity. A retained identity that never resolved a definition
+// cannot be matched and is refused by the caller's Found check.
+func sameRetainedDefinition(expected toolIdentity, fresh *config.ToolMetadata) bool {
+	if !expected.Found || fresh == nil {
+		return false
+	}
+	if expected.Description != fresh.Description {
+		return false
+	}
+	if expected.OutputSchemaJSON != fresh.OutputSchemaJSON {
+		return false
+	}
+	if !reflect.DeepEqual(expected.Annotations, fresh.Annotations) {
+		return false
+	}
+	if expected.InputSchema != nil {
+		var listed map[string]interface{}
+		if err := json.Unmarshal([]byte(fresh.ParamsJSON), &listed); err != nil {
+			return false
+		}
+		if !reflect.DeepEqual(expected.InputSchema, listed) {
+			return false
+		}
+	}
+	return true
+}
+
 // handleCallToolVariant is the common handler for all call_tool_* variants (Spec 018)
 func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.CallToolRequest, toolVariant string) (callResult *mcp.CallToolResult, callErr error) {
 	// Spec 042: every call_tool_* invocation is an MCP request, and the actual
@@ -3741,8 +3860,14 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 
 	// Check connection status before attempting tool call to prevent hanging
 	var certified toolIdentity
+	var pinnedEpoch int64
 	if client, exists := p.upstreamManager.GetClient(serverName); exists {
-		if !client.IsConnected() {
+		// A sleeping server is intentionally disconnected. When
+		// reconnect_on_use is enabled the manager wakes it on dispatch, so the
+		// not-connected verdict must not refuse the call before it gets there.
+		// A connecting client keeps the wait message (the wake is in flight).
+		wakeAdmitted := !client.IsConnected() && !client.IsConnecting() && p.canWakeOnUse(client, serverName)
+		if !client.IsConnected() && !wakeAdmitted {
 			state := client.GetState()
 			errMsg := ""
 			if client.IsConnecting() {
@@ -3793,6 +3918,22 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		// certified (codex r3 D2): the managed client re-checks it after
 		// the admission queue and immediately before the transport.
 		certified = live
+		// The retained listing admitted this call while the server
+		// slept. Wake it and pin the dispatch to the generation the wake
+		// opened; once admitted there is no unpinned fallback.
+		var wakeErr error
+		pinnedEpoch, wakeErr = p.wakeForDispatch(ctx, client, serverName, actualToolName, wakeAdmitted, identity)
+		if wakeErr != nil {
+			var intentMap map[string]interface{}
+			if intent != nil {
+				intentMap = intent.ToMap()
+			}
+			auditNoteErrorClass(ctx, audit.ErrorClassUpstreamUnavailable)
+			callerr.NoteOutcome(ctx, callerr.UnavailableOutcome())
+			p.emitActivityToolCallStarted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, activityArgs)
+			p.emitActivityToolCallCompleted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, "error", wakeErr.Error(), runtime.NotMeasured(), activityArgs, wakeErr.Error(), false, toolVariant, intentMap, contentTrust, profileSlug, 0, 0, "", nil, "")
+			return mcp.NewToolResultError(wakeErr.Error()), nil
+		}
 	} else {
 		// Get list of available servers for helpful error message. Spec 105
 		// FR-010 G1/T100: for a scoped agent caller this list is filtered
@@ -3857,7 +3998,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	dispatchCtx = p.withReviewDirtyRecheck(dispatchCtx, serverName)
 	dispatchCtx = p.withProgressRelay(dispatchCtx, request, serverName, actualToolName, contentTrust) // GH #1967
 	dispatchCtx = p.withLogRelay(dispatchCtx, serverName)                                             // GH #1968
-	result, err := p.dispatchOnEpoch(dispatchCtx, certified, toolName, args)
+	result, err := p.dispatchOnEpoch(dispatchCtx, certified, pinnedEpoch, toolName, args)
 	p.noteUpstreamDispatched(dispatchCtx) // one attempt per request that reached the transport
 	outcome := p.beginUpstreamOutcome(dispatchCtx, serverName, callInc)
 	defer outcome.record() // Spec 126 FR-035: one outcome on every exit below
@@ -4380,13 +4521,15 @@ func (p *MCPProxyServer) handleCallTool(ctx context.Context, request mcp.CallToo
 	producer := p.cacheAuthorization(ctx)
 
 	// Check connection status before attempting tool call to prevent hanging
+	var pinnedEpoch int64
 	if client, exists := p.upstreamManager.GetClient(serverName); exists {
 		p.logger.Debug("handleCallTool: client found",
 			zap.String("server_name", serverName),
 			zap.Bool("is_connected", client.IsConnected()),
 			zap.String("state", client.GetState().String()))
 
-		if !client.IsConnected() {
+		wakeAdmitted := !client.IsConnected() && !client.IsConnecting() && p.canWakeOnUse(client, serverName)
+		if !client.IsConnected() && !wakeAdmitted {
 			state := client.GetState()
 			errMsg := ""
 			if client.IsConnecting() {
@@ -4400,6 +4543,16 @@ func (p *MCPProxyServer) handleCallTool(ctx context.Context, request mcp.CallToo
 			p.emitActivityToolCallStarted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, activityArgs)
 			p.emitActivityToolCallCompleted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, "error", errMsg, runtime.NotMeasured(), activityArgs, errMsg, false, "", nil, "", "", 0, 0, "", nil, "")
 			return mcp.NewToolResultError(errMsg), nil
+		}
+		// Wake a sleeping server and pin the dispatch to the
+		// generation the wake opened; no unpinned fallback once admitted.
+		var wakeErr error
+		pinnedEpoch, wakeErr = p.wakeForDispatch(ctx, client, serverName, actualToolName, wakeAdmitted, gate.identity)
+		if wakeErr != nil {
+			callerr.NoteOutcome(ctx, callerr.UnavailableOutcome())
+			p.emitActivityToolCallStarted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, activityArgs)
+			p.emitActivityToolCallCompleted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, "error", wakeErr.Error(), runtime.NotMeasured(), activityArgs, wakeErr.Error(), false, "", nil, "", "", 0, 0, "", nil, "")
+			return mcp.NewToolResultError(wakeErr.Error()), nil
 		}
 	} else {
 		p.logger.Error("handleCallTool: no client found for server",
@@ -4426,7 +4579,12 @@ func (p *MCPProxyServer) handleCallTool(ctx context.Context, request mcp.CallToo
 	dispatchCtx, fwdSink := headerfwd.WithSink(ctx)
 	dispatchCtx = callerr.BeginDispatch(dispatchCtx) // Spec 113-c FR-042
 	dispatchCtx = p.withReviewDirtyRecheck(dispatchCtx, serverName)
-	result, err := p.upstreamManager.CallTool(dispatchCtx, toolName, args)
+	var result interface{}
+	if pinnedEpoch != 0 {
+		result, err = p.upstreamManager.CallToolOnEpoch(dispatchCtx, toolName, args, pinnedEpoch)
+	} else {
+		result, err = p.upstreamManager.CallTool(dispatchCtx, toolName, args)
+	}
 	callerr.Observe(ctx, result, err)
 	fwdOut := fwdSink.Outbound()
 	duration := time.Since(startTime)
@@ -5419,12 +5577,18 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 	// health from connection info alone loses stored OAuth token status, expiry,
 	// refresh state and call-time authentication failures.
 	runtimeHealth := make(map[string]*contracts.HealthStatus)
+	runtimeSleeping := make(map[string]bool)
 	if p.mainServer != nil && p.mainServer.runtime != nil {
 		if projected, err := p.mainServer.runtime.GetAllServers(); err == nil {
 			for _, entry := range projected {
 				name, _ := entry["name"].(string)
 				if hs, ok := entry["health"].(*contracts.HealthStatus); ok && hs != nil {
 					runtimeHealth[name] = hs
+				}
+				// Share the runtime's stateview projection
+				// instead of re-deriving sleep from the live client's state.
+				if sleeping, ok := entry["sleeping"].(bool); ok && sleeping {
+					runtimeSleeping[name] = true
 				}
 			}
 		}
@@ -5466,6 +5630,11 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 			"quarantined": server.Quarantined,
 			"created":     server.Created,
 			"updated":     server.Updated,
+		}
+		// Agents reading upstream_servers list must see a
+		// sleeping server (retained tools stay visible); omitted when awake.
+		if runtimeSleeping[server.Name] {
+			serverMap["sleeping"] = true
 		}
 
 		// Spec 086: surface the per-server trust tier so an agent can read back
@@ -8737,6 +8906,11 @@ type toolIdentity struct {
 	// zero when Found is false.
 	Description string
 	Annotations *config.ToolAnnotations
+	// InputSchema and OutputSchemaJSON are the remaining definition fields,
+	// carried so a post-wake recheck can prove the new connection still lists
+	// the same tool the retained approval was granted for.
+	InputSchema      map[string]interface{}
+	OutputSchemaJSON string
 }
 
 // Unresolved reports the D4 refusal condition: the server is known and
@@ -8924,6 +9098,8 @@ func (p *MCPProxyServer) resolveExactToolIdentityIn(servers map[string]*statevie
 			identity.Found = true
 			identity.Description = serverStatus.Tools[i].Description
 			identity.Annotations = serverStatus.Tools[i].Annotations
+			identity.InputSchema = serverStatus.Tools[i].InputSchema
+			identity.OutputSchemaJSON = serverStatus.Tools[i].OutputSchemaJSON
 			return identity
 		}
 	}
@@ -9073,9 +9249,15 @@ func (p *MCPProxyServer) liveIdentityRefusal(record *config.ServerConfig, server
 // dispatchOnEpoch routes one upstream dispatch through the manager, pinned
 // to the certified identity's generation when there is one and unpinned
 // otherwise (see toolIdentity.certified).
-func (p *MCPProxyServer) dispatchOnEpoch(ctx context.Context, certified toolIdentity, toolName string, args map[string]interface{}) (interface{}, error) {
+func (p *MCPProxyServer) dispatchOnEpoch(ctx context.Context, certified toolIdentity, pinnedEpoch int64, toolName string, args map[string]interface{}) (interface{}, error) {
 	if certified.certified() {
 		return p.upstreamManager.CallToolOnEpoch(ctx, toolName, args, certified.DiscoveryEpoch)
+	}
+	if pinnedEpoch != 0 {
+		// A wake opened a new generation after the retained listing admitted
+		// the call. Pin the dispatch so it cannot execute on a yet newer
+		// connection the caller never observed.
+		return p.upstreamManager.CallToolOnEpoch(ctx, toolName, args, pinnedEpoch)
 	}
 	return p.upstreamManager.CallTool(ctx, toolName, args)
 }

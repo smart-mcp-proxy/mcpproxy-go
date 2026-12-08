@@ -138,7 +138,11 @@ type Manager struct {
 	// hot-reload (SetGlobalConfig) can swap it lock-free while the construction
 	// paths and the Docker-recovery goroutine read it concurrently (spec 074:
 	// the new global health/discovery intervals must reach running clients).
-	globalConfig    atomic.Pointer[config.Config]
+	globalConfig atomic.Pointer[config.Config]
+	// sleepingChecker, when set, reports whether an enabled server is
+	// intentionally asleep so ConnectAll leaves it alone. Guarded
+	// by mu; see SetSleepingChecker.
+	sleepingChecker func(name string) bool
 	storage         *storage.BoltDB
 	notificationMgr *NotificationManager
 	secretResolver  *secret.Resolver
@@ -548,6 +552,25 @@ func (m *Manager) SetGlobalConfig(globalConfig *config.Config) {
 // May be nil before the first Store.
 func (m *Manager) GlobalConfig() *config.Config {
 	return m.globalConfig.Load()
+}
+
+// SetSleepingChecker installs a predicate reporting whether a server is
+// intentionally asleep. ConnectAll skips such servers: waking is
+// the job of a front-door call through reconnect_on_use, never of a background
+// retry or a config reload. nil clears the predicate. The predicate is called
+// without m.mu held, so it may read other subsystems' state.
+func (m *Manager) SetSleepingChecker(check func(name string) bool) {
+	m.mu.Lock()
+	m.sleepingChecker = check
+	m.mu.Unlock()
+}
+
+// sleepingCheckerSnapshot returns the installed predicate under the read lock
+// so ConnectAll can call it after releasing m.mu.
+func (m *Manager) sleepingCheckerSnapshot() func(name string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sleepingChecker
 }
 
 // AddNotificationHandler adds a notification handler to receive state change notifications
@@ -1616,34 +1639,70 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 // Extracted from CallTool's inline reconnect block so GetPrompt can recover a
 // reconnect_on_use server identically for prompts/get (Finding F15). CallTool
 // keeps its own inline copy for now; unifying that hot path is a follow-up.
-func (m *Manager) tryReconnectOnUse(ctx context.Context, client *managed.Client, serverName, target string) bool {
+func (m *Manager) tryReconnectOnUse(ctx context.Context, client *managed.Client, serverName, target string) (int64, bool) {
 	cfg := client.GetConfig()
 	if cfg == nil || !cfg.ReconnectOnUse || client.IsUserLoggedOut() || cfg.Quarantined {
-		return false
+		return 0, false
 	}
+
+	// Stamp before the reconnect so a sleeping server's idle window
+	// ends when the wake request arrives, not after the transport comes back.
+	client.NoteActivity()
+
+	gc := m.globalConfig.Load()
+	if gc == nil {
+		gc = &config.Config{}
+	}
+	wakeTimeout := gc.ResolveWakeTimeout(cfg)
 
 	m.logger.Info("reconnect_on_use: attempting reconnect",
 		zap.String("server", serverName),
 		zap.String("target", target),
-		zap.String("state", client.GetState().String()))
+		zap.String("state", client.GetState().String()),
+		zap.Duration("wake_timeout", wakeTimeout))
 
-	reconnectCtx, reconnectCancel := context.WithTimeout(ctx, 15*time.Second)
-	reconnectErr := client.TryReconnectSync(reconnectCtx)
+	reconnectCtx, reconnectCancel := context.WithTimeout(ctx, wakeTimeout)
+	epoch, reconnectErr := client.TryReconnectSyncEpoch(reconnectCtx)
 	reconnectCancel()
 
 	if reconnectErr != nil {
 		m.logger.Warn("reconnect_on_use: reconnect failed, falling through to error",
 			zap.String("server", serverName),
 			zap.Error(reconnectErr))
-		return false
+		return 0, false
 	}
 	if client.IsConnected() {
 		m.logger.Info("reconnect_on_use: reconnect succeeded",
 			zap.String("server", serverName),
 			zap.String("target", target))
-		return true
+		m.logger.Info("server woken on use",
+			zap.String("server", serverName),
+			zap.String("reason", "reconnect_on_use"))
+		return epoch, true
 	}
-	return false
+	return 0, false
+}
+
+// WakeOnUse attempts the synchronous reconnect_on_use wake for serverName and
+// returns the connection epoch captured at connect completion plus whether the
+// client is connected afterwards. It is the entry point for dispatch paths that
+// hold a managed client directly (the code-execution bridge) and would
+// otherwise bypass callTool's wake branch. Activity is stamped by
+// tryReconnectOnUse, even when the attempt fails, so the supervisor's idle
+// window ends at the request. A server that is not actually sleeping is left
+// alone: background/erroring disconnects have their own retry policy.
+func (m *Manager) WakeOnUse(ctx context.Context, serverName string) (int64, bool) {
+	client, ok := m.GetClient(serverName)
+	if !ok || client == nil {
+		return 0, false
+	}
+	if isSleeping := m.sleepingCheckerSnapshot(); isSleeping != nil && !isSleeping(serverName) {
+		return 0, false
+	}
+	if client.IsConnected() {
+		return client.ObservedConnectionEpoch(), true
+	}
+	return m.tryReconnectOnUse(ctx, client, serverName, "code_execution")
 }
 
 // CallTool calls a tool on the appropriate upstream server
@@ -1722,6 +1781,21 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 		return nil, fmt.Errorf("client for server %s is disabled", serverName)
 	}
 
+	// The in-flight guard must cover the WHOLE call, not
+	// just the final upstream exchange. A reconcile tick can dispatch a sleep
+	// in the window between this call's activity stamp and the reconnect /
+	// dispatch below; keeping the count non-zero across every return path
+	// makes that sleep a no-op. The pair is placed immediately after the
+	// client is resolved and the enabled guard passes.
+	targetClient.BeginCall()
+	defer targetClient.EndCall()
+
+	// Stamp before the disconnected-state branch. A sleeping server
+	// has been intentionally disconnected, so this stamp is the wake request's
+	// activity edge and must be visible to the supervisor's next tick. It also
+	// runs for pinned calls, whose refusal semantics below are untouched.
+	targetClient.NoteActivity()
+
 	// Check connection status and provide detailed error information
 	if !targetClient.IsConnected() {
 		state := targetClient.GetState()
@@ -1738,19 +1812,31 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 
 		// Attempt reconnect-on-use if enabled for this server
 		reconnected := false
+		wakeAttempted := false
+		var reconnectErr error
+		var wakeTimeout time.Duration
 		if targetClient.GetConfig().ReconnectOnUse &&
 			!targetClient.IsUserLoggedOut() &&
 			!targetClient.GetConfig().Quarantined {
+			wakeAttempted = true
+			gc := m.globalConfig.Load()
+			if gc == nil {
+				gc = &config.Config{}
+			}
+			wakeTimeout = gc.ResolveWakeTimeout(targetClient.GetConfig())
+
 			m.logger.Info("reconnect_on_use: attempting reconnect for tool call",
 				zap.String("server", serverName),
 				zap.String("tool", actualToolName),
-				zap.String("state", state.String()))
+				zap.String("state", state.String()),
+				zap.Duration("wake_timeout", wakeTimeout))
 
 			// No manager lock is held here (FR-008): the client was snapshotted
 			// above and released, so a slow reconnect cannot block server
-			// management.
-			reconnectCtx, reconnectCancel := context.WithTimeout(ctx, 15*time.Second)
-			reconnectErr := targetClient.TryReconnectSync(reconnectCtx)
+			// management. The first call blocks for the resolved wake budget;
+			// a successful wake stays silent to the client.
+			reconnectCtx, reconnectCancel := context.WithTimeout(ctx, wakeTimeout)
+			reconnectErr = targetClient.TryReconnectSync(reconnectCtx)
 			reconnectCancel()
 
 			if reconnectErr != nil {
@@ -1761,11 +1847,28 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 				m.logger.Info("reconnect_on_use: reconnect succeeded, proceeding with tool call",
 					zap.String("server", serverName),
 					zap.String("tool", actualToolName))
+				m.logger.Info("server woken on use",
+					zap.String("server", serverName),
+					zap.String("reason", "reconnect_on_use"))
 				reconnected = true
 			}
 		}
 
 		if !reconnected {
+			// A wake was attempted and failed: name the budget in the error so
+			// the client can tell a slow start from a broken configuration.
+			// OAuth-specific errors below keep their established wording.
+			wakeError := func(lastError error) error {
+				cause := lastError
+				if cause == nil {
+					cause = reconnectErr
+				}
+				if cause == nil {
+					return fmt.Errorf("server '%s' is not connected (asleep) and did not wake within %s - check server configuration or raise wake_timeout", serverName, wakeTimeout)
+				}
+				return fmt.Errorf("server '%s' is not connected (asleep) and did not wake within %s: %s", serverName, wakeTimeout, cause)
+			}
+
 			// Include last error if available with enhanced context
 			if lastError := targetClient.GetLastError(); lastError != nil {
 				// Enrich OAuth-related errors at source
@@ -1780,9 +1883,15 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 					return nil, fmt.Errorf("server '%s' does not provide valid OAuth configuration endpoints. This server may not support OAuth or requires manual authentication setup: %s", serverName, lastError.Error())
 				}
 
+				if wakeAttempted {
+					return nil, wakeError(lastError)
+				}
 				return nil, fmt.Errorf("server '%s' is not connected (state: %s) - connection failed with error: %s", serverName, state.String(), lastError.Error())
 			}
 
+			if wakeAttempted {
+				return nil, wakeError(nil)
+			}
 			return nil, fmt.Errorf("server '%s' is not connected (state: %s) - use 'upstream_servers' tool to check server configuration", serverName, state.String())
 		}
 	}
@@ -1957,6 +2066,11 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 	m.logger.Debug("ConnectAll starting",
 		zap.Int("total_clients", len(clients)))
 
+	// A sleeping server stays disconnected until a front-door call
+	// wakes it through reconnect_on_use. Background retries and config reloads
+	// must not shorten its sleep window.
+	isSleeping := m.sleepingCheckerSnapshot()
+
 	var wg sync.WaitGroup
 	for id, client := range clients {
 		m.logger.Debug("Evaluating client for connection",
@@ -1982,6 +2096,13 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 
 		if client.GetConfig().Quarantined {
 			m.logger.Info("Skipping quarantined client",
+				zap.String("id", id),
+				zap.String("name", client.GetConfig().Name))
+			continue
+		}
+
+		if isSleeping != nil && isSleeping(client.GetConfig().Name) {
+			m.logger.Debug("Skipping sleeping client",
 				zap.String("id", id),
 				zap.String("name", client.GetConfig().Name))
 			continue

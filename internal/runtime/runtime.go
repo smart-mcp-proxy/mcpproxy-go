@@ -806,6 +806,18 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	// Spec 146 FR-001: every successful handshake's instructions are captured.
 	upstreamManager.SetInstructionsHook(rt.onUpstreamInstructions)
 
+	// Background ConnectAll retries and config reloads must leave a
+	// sleeping server alone. The supervisor's retained snapshot is the owner of
+	// the sleeping marker (CurrentSnapshot, not the StateView, which is updated
+	// by asynchronous events and can lag it); the manager only asks.
+	upstreamManager.SetSleepingChecker(func(name string) bool {
+		if rt.supervisor == nil {
+			return false
+		}
+		status, ok := rt.supervisor.CurrentSnapshot().Servers[name]
+		return ok && status.Sleeping
+	})
+
 	// Spec 115: one issuance and revocation path for client credentials and
 	// agent tokens (MCP, REST, CLI). Same mutex as the clients service.
 	rt.credentialsService = NewCredentialsService(CredentialsServiceDeps{
@@ -3377,6 +3389,13 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		// Add reconnect_on_use from config
 		if serverStatus.Config != nil && serverStatus.Config.ReconnectOnUse {
 			serverMap["reconnect_on_use"] = true
+		}
+
+		// Surface the sleeping marker on the projection that
+		// backs REST/SSE/MCP list responses. Emit only when true, matching the
+		// omitempty contract DTO; retained tools stay in the same row.
+		if serverStatus.Sleeping {
+			serverMap["sleeping"] = true
 		}
 
 		// Spec 116 FR-017: the committed generation and incarnation, so a

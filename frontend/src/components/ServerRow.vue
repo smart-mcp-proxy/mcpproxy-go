@@ -13,8 +13,15 @@
       <span class="text-xs text-base-content/60 block truncate" data-test="server-card-protocol">{{ server.protocol }}</span>
     </div>
 
-    <div class="server-row__status" role="cell" :title="server.health?.status || undefined" data-test="server-card-status-line">
-      <StatusPill v-if="hasStatus" :status="server.health?.status" data-test="server-status-chip" />
+    <div class="server-row__status" role="cell" :title="statusTitle" data-test="server-card-status-line">
+      <!-- Sleep is an intentional third state, not an outage. It owns
+           the status chip so it reads neither Online nor Offline/error. -->
+      <span
+        v-if="server.sleeping === true"
+        class="badge badge-sm badge-info badge-soft whitespace-nowrap"
+        data-test="server-status-sleeping"
+      >Sleeping</span>
+      <StatusPill v-else-if="hasStatus" :status="server.health?.status" data-test="server-status-chip" />
       <span v-else :class="['badge badge-sm', legacyChipClass]" data-test="server-status-chip">{{ legacyChipText }}</span>
     </div>
 
@@ -257,6 +264,13 @@ const trustBadgeLabel = computed(() => trustBadge(props.server).label)
 // one StatusPill. Without it (old core, or a payload with only a summary) the
 // present legacy chip and words stay.
 const hasStatus = computed(() => !!props.server.health?.status)
+// A sleeping server's tools stay listed; the first call wakes it. Keep that
+// explanation on the chip itself instead of inventing another status word.
+const statusTitle = computed(() =>
+  props.server.sleeping === true
+    ? 'Sleeping: stopped by the idle timer; tools stay listed and the first call wakes it'
+    : props.server.health?.status || undefined
+)
 const legacyChipClass = computed(() => {
   const health = props.server.health
   if (health?.admin_state === 'disabled') return 'badge-neutral'

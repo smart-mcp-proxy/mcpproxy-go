@@ -97,6 +97,30 @@ const (
 	// `initialize` handshake when no per-server or global override is set
 	// (MCP-3322 / GH #760). It preserves the historical ~30s behaviour.
 	defaultInitTimeout = 30 * time.Second
+	// Wake budget for reconnect_on_use: the first call on a sleeping server is
+	// held until the upstream answers. Unset (or an explicit 0) resolves to
+	// 60s, so a typo cannot remove the wait entirely. The validation window is
+	// independent of the idle-sleep interval bounds.
+	defaultWakeTimeout = 60 * time.Second
+	minWakeTimeout     = time.Second
+	maxWakeTimeout     = 5 * time.Minute
+
+	// Idle-sleep defaults (issue #2098). They
+	// live in the resolvers, not in DefaultConfig, because REST write paths
+	// decode zero-valued Config documents that never see the constructor.
+	// An UNSET key resolves to idle sleep ON, adaptive, 15m and [15m, 2h];
+	// an explicit pointer to 0 still disables that scope.
+	idleSleepModeFixed      = "fixed"
+	idleSleepModeAdaptive   = "adaptive"
+	defaultIdleSleepTimeout = 15 * time.Minute
+	defaultIdleSleepMin     = 15 * time.Minute
+	defaultIdleSleepMax     = 2 * time.Hour
+	// Validation bounds are independent of the defaults: a user may still
+	// choose any interval in {0} ∪ [1m, 24h] even though unset resolves to
+	// 15m/2h.
+	minIdleSleepInterval = time.Minute
+	maxIdleSleepInterval = 24 * time.Hour
+	maxIdleWarmWindows   = 8
 
 	// Built-in defaults for the HTTP server's request deadlines (GH #965).
 	// Like the intervals above they live here (not in DefaultConfig) so an
@@ -217,6 +241,85 @@ func (c *Config) ResolveInitTimeout(sc *ServerConfig) time.Duration {
 	return resolved
 }
 
+// ResolveWakeTimeout resolves how long the first call waits for a sleeping
+// server to reconnect: per-server override → global → 60s default. Like
+// ResolveInitTimeout (and unlike the sleep timers), a resolved value <= 0 maps
+// back to the default: a wake budget must always have a real ceiling.
+func (c *Config) ResolveWakeTimeout(sc *ServerConfig) time.Duration {
+	var server *Duration
+	if sc != nil {
+		server = sc.WakeTimeout
+	}
+	resolved := resolveInterval(server, c.WakeTimeout, defaultWakeTimeout)
+	if resolved <= 0 {
+		return defaultWakeTimeout
+	}
+	return resolved
+}
+
+// ResolveIdleSleepTimeout resolves the idle-sleep timeout: a non-nil
+// per-server pointer wins (including a pointer to 0, which disables sleep for
+// that server), else the global pointer, else the built-in 15m default.
+func (c *Config) ResolveIdleSleepTimeout(sc *ServerConfig) time.Duration {
+	var server *Duration
+	if sc != nil {
+		server = sc.IdleSleepTimeout
+	}
+	return resolveInterval(server, c.IdleSleepTimeout, defaultIdleSleepTimeout)
+}
+
+// ResolveMaxLifetime resolves the independent age-based recycle timer with the
+// same tri-state precedence as ResolveIdleSleepTimeout: per-server → global →
+// 0 (off).
+func (c *Config) ResolveMaxLifetime(sc *ServerConfig) time.Duration {
+	var server *Duration
+	if sc != nil {
+		server = sc.MaxLifetime
+	}
+	return resolveInterval(server, c.MaxLifetime, 0)
+}
+
+// ResolveIdleSleepMode resolves fixed|adaptive. A non-empty per-server value
+// wins, else the global value, else "adaptive". An explicit per-server
+// IdleSleepTimeout forces fixed semantics even when adaptive mode is
+// configured: the user asked for that exact timeout, so adaptive bounds
+// and counters must not override it.
+func (c *Config) ResolveIdleSleepMode(sc *ServerConfig) string {
+	if sc != nil && sc.IdleSleepTimeout != nil {
+		return idleSleepModeFixed
+	}
+	if sc != nil && sc.IdleSleepMode != "" {
+		return sc.IdleSleepMode
+	}
+	if c.IdleSleepMode != "" {
+		return c.IdleSleepMode
+	}
+	return idleSleepModeAdaptive
+}
+
+// ResolveIdleSleepBounds resolves the adaptive-mode clamp [min, max]:
+// per-server non-nil pointers win, else global, else 15m/2h. These bounds are
+// advisory in fixed mode; an explicit per-server IdleSleepTimeout forces fixed
+// semantics (see ResolveIdleSleepMode).
+func (c *Config) ResolveIdleSleepBounds(sc *ServerConfig) (min, max time.Duration) {
+	min, max = defaultIdleSleepMin, defaultIdleSleepMax
+	if c.IdleSleepMin != nil {
+		min = c.IdleSleepMin.Duration()
+	}
+	if c.IdleSleepMax != nil {
+		max = c.IdleSleepMax.Duration()
+	}
+	if sc != nil {
+		if sc.IdleSleepMin != nil {
+			min = sc.IdleSleepMin.Duration()
+		}
+		if sc.IdleSleepMax != nil {
+			max = sc.IdleSleepMax.Duration()
+		}
+	}
+	return min, max
+}
+
 // isValidToonOutput reports whether s is an acceptable toon_output value
 // (spec 084, FR-001). Empty is valid: it means "off" at the top level and
 // "inherit global" per-server. The enum is duplicated from toonenc.Mode by
@@ -247,6 +350,15 @@ func (c *Config) ResolveToonOutput(sc *ServerConfig) string {
 }
 
 // Config represents the main configuration structure
+// IdleWarmWindow is one adaptive-mode warm window. Start and
+// End are 24-hour "HH:MM" wall-clock times in Timezone; End must be later than
+// Start (overnight windows are not supported).
+type IdleWarmWindow struct {
+	Start    string `json:"start" mapstructure:"start"`
+	End      string `json:"end" mapstructure:"end"`
+	Timezone string `json:"timezone" mapstructure:"timezone"`
+}
+
 type Config struct {
 	Listen       string `json:"listen" mapstructure:"listen"`
 	TrayEndpoint string `json:"tray_endpoint,omitempty" mapstructure:"tray-endpoint"` // Tray endpoint override (unix:// or npipe://)
@@ -341,6 +453,28 @@ type Config struct {
 	HealthCheckInterval   *Duration `json:"health_check_interval,omitempty" mapstructure:"health-check-interval" swaggertype:"string"`
 	ToolDiscoveryInterval *Duration `json:"tool_discovery_interval,omitempty" mapstructure:"tool-discovery-interval" swaggertype:"string"`
 
+	// Idle sleep (issue #2098). All *Duration
+	// keys are tri-state: nil = inherit, pointer to 0 = explicitly disabled,
+	// positive = that interval. Validated to {0} ∪ [1m, 24h]. Per-server
+	// overrides use the same JSON key names and resolve via the Resolve* helpers:
+	// unset idle_sleep_timeout = 15m, unset mode = adaptive, unset bounds =
+	// 15m/2h, unset max_lifetime = 0 (off). Explicit 0 always wins.
+	// IdleSleepTimeout stops an idle upstream after the resolved interval;
+	// MaxLifetime is an independent age-based recycle timer.
+	IdleSleepTimeout *Duration `json:"idle_sleep_timeout,omitempty" mapstructure:"idle-sleep-timeout" swaggertype:"string"`
+	MaxLifetime      *Duration `json:"max_lifetime,omitempty" mapstructure:"max-lifetime" swaggertype:"string"`
+	// IdleSleepMode is adaptive (default) or fixed. Adaptive mode uses bounded
+	// counters and the min/max/warm-window settings below; an explicit
+	// per-server IdleSleepTimeout always forces fixed semantics.
+	IdleSleepMode string `json:"idle_sleep_mode,omitempty" mapstructure:"idle-sleep-mode"`
+	// IdleSleepMin and IdleSleepMax bound the adaptive timeout; unset means
+	// 15m and 2h respectively.
+	IdleSleepMin *Duration `json:"idle_sleep_min,omitempty" mapstructure:"idle-sleep-min" swaggertype:"string"`
+	IdleSleepMax *Duration `json:"idle_sleep_max,omitempty" mapstructure:"idle-sleep-max" swaggertype:"string"`
+	// IdleSleepWarmWindows lists clock windows during which adaptive mode uses
+	// the maximum timeout. At most 8 entries.
+	IdleSleepWarmWindows []IdleWarmWindow `json:"idle_sleep_warm_windows,omitempty" mapstructure:"idle-sleep-warm-windows"`
+
 	// InitTimeout is the global default deadline for an upstream's MCP
 	// `initialize` handshake (MCP-3322 / GH #760). *Duration tri-state: nil =
 	// inherit the built-in 30s default; a positive value = that deadline. A
@@ -349,6 +483,13 @@ type Config struct {
 	// first-run warmup (cache/index build) before answering `initialize` can
 	// raise this so they are not killed mid-startup.
 	InitTimeout *Duration `json:"init_timeout,omitempty" mapstructure:"init-timeout" swaggertype:"string"`
+
+	// WakeTimeout bounds the synchronous reconnect-on-use that wakes a sleeping
+	// server on the first tool/prompt call. *Duration tri-state: nil = inherit
+	// the 60s default; 0s also resolves to that default (no way to disable the
+	// wait by typo); a positive value is that budget. Validated to [1s, 5m].
+	// Resolved by ResolveWakeTimeout; changing it never forces a reconnect.
+	WakeTimeout *Duration `json:"wake_timeout,omitempty" mapstructure:"wake-timeout" swaggertype:"string"`
 
 	// HTTP server request deadlines (GH #965). *Duration tri-state: nil =
 	// inherit the built-in default; a pointer to 0s = DISABLED (no deadline —
@@ -817,8 +958,12 @@ type ServerConfig struct {
 	Shared                bool             `json:"shared,omitempty" mapstructure:"shared"` // Server edition: shared with all users
 	Created               time.Time        `json:"created" mapstructure:"created"`
 	Updated               time.Time        `json:"updated,omitempty" mapstructure:"updated"`
-	Isolation             *IsolationConfig `json:"isolation,omitempty" mapstructure:"isolation"`               // Per-server isolation settings
-	ReconnectOnUse        bool             `json:"reconnect_on_use,omitempty" mapstructure:"reconnect-on-use"` // Attempt reconnection when a tool call targets a disconnected server
+	Isolation             *IsolationConfig `json:"isolation,omitempty" mapstructure:"isolation"` // Per-server isolation settings
+	// ReconnectOnUse is required for idle-sleep wake-on-call. A JSON document
+	// that OMITS the key gets true (default-on sleep); an explicit false is
+	// preserved and vetoes both the wake and the sleep decision. Structs built
+	// in Go keep their literal bool value — programmatic add paths stay opt-in.
+	ReconnectOnUse bool `json:"reconnect_on_use,omitempty" mapstructure:"reconnect-on-use"`
 
 	// ExposePrompts overrides whether this server's advertised MCP prompts are
 	// aggregated into mcpproxy's prompts/list. nil (default) inherits the
@@ -881,6 +1026,23 @@ type ServerConfig struct {
 	// this for upstreams that do legitimate first-run warmup (e.g. caching many
 	// channels/users) before responding to `initialize`.
 	InitTimeout *Duration `json:"init_timeout,omitempty" mapstructure:"init_timeout" swaggertype:"string"`
+
+	// WakeTimeout overrides the global wake budget for this server's first
+	// call after sleep. Same tri-state as InitTimeout: nil inherits, 0s uses the
+	// 60s default, positive sets the budget. Validated to [1s, 5m].
+	WakeTimeout *Duration `json:"wake_timeout,omitempty" mapstructure:"wake_timeout" swaggertype:"string"`
+
+	// Per-server idle-sleep overrides (issue #2098). Same JSON keys
+	// as the global settings, snake_case mapstructure names as for the other
+	// per-server fields. nil = inherit the global/resolved value; a pointer to
+	// 0 disables that timer for this server; an explicit IdleSleepTimeout also
+	// forces fixed mode regardless of the configured IdleSleepMode.
+	IdleSleepTimeout     *Duration        `json:"idle_sleep_timeout,omitempty" mapstructure:"idle_sleep_timeout" swaggertype:"string"`
+	MaxLifetime          *Duration        `json:"max_lifetime,omitempty" mapstructure:"max_lifetime" swaggertype:"string"`
+	IdleSleepMode        string           `json:"idle_sleep_mode,omitempty" mapstructure:"idle_sleep_mode"`
+	IdleSleepMin         *Duration        `json:"idle_sleep_min,omitempty" mapstructure:"idle_sleep_min" swaggertype:"string"`
+	IdleSleepMax         *Duration        `json:"idle_sleep_max,omitempty" mapstructure:"idle_sleep_max" swaggertype:"string"`
+	IdleSleepWarmWindows []IdleWarmWindow `json:"idle_sleep_warm_windows,omitempty" mapstructure:"idle_sleep_warm_windows"`
 
 	// Per-server concurrency overrides — scope (c) of FR-020 (spec 093, #955).
 	// Tri-state per setting, exactly like HealthCheckInterval: absent = inherit
@@ -2104,13 +2266,10 @@ func (c *Config) DefaultQuarantineForNewServer() bool {
 }
 
 // UnmarshalJSON decodes a ServerConfig and additionally records whether the
-// "quarantined" key was present at all (issue #937).
-//
-// The presence bit is what distinguishes "the operator opted out" from "the
-// operator never said anything", and it is the only thing the config-load
-// admission gate keys off. It is deliberately unexported: it describes the
-// DOCUMENT that was parsed, not the server. MarshalJSON below round-trips it by
-// OMITTING the key rather than by writing the bit out.
+// "quarantined" key was present at all (issue #937). For reconnect_on_use the
+// presence check is local: absent or null materializes true, an explicit false
+// stays false, and MarshalJSON always writes the key so the choice survives a
+// save/reload (default-on wake path).
 //
 // A JSON `null` does NOT count as a statement. Everywhere else in mcpproxy null
 // means "unset" (RFC 7396 merge-patch semantics — see the env_json handling in
@@ -2143,6 +2302,12 @@ func (sc *ServerConfig) UnmarshalJSON(data []byte) error {
 	}
 	raw, present := probe["quarantined"]
 	sc.quarantineExplicitlySet = present && !isJSONNull(raw)
+	raw, present = probe["reconnect_on_use"]
+	if !present || isJSONNull(raw) {
+		// Default-on: the user never opted out of wake-on-use, so idle
+		// sleep may fire. An explicit false above stays false.
+		sc.ReconnectOnUse = true
+	}
 	return nil
 }
 
@@ -2171,7 +2336,8 @@ func (sc *ServerConfig) MarshalJSON() ([]byte, error) {
 	// (encoding/json resolves name conflicts by depth), so a nil pointer here
 	// drops the key entirely instead of emitting it twice.
 	aux := struct {
-		Quarantined *bool `json:"quarantined,omitempty"`
+		Quarantined    *bool `json:"quarantined,omitempty"`
+		ReconnectOnUse *bool `json:"reconnect_on_use,omitempty"`
 		*Alias
 	}{Alias: (*Alias)(sc)}
 
@@ -2179,6 +2345,11 @@ func (sc *ServerConfig) MarshalJSON() ([]byte, error) {
 		v := sc.Quarantined
 		aux.Quarantined = &v
 	}
+	// Always write the key: an explicit false (including one set by a REST
+	// add path on a Go-built struct) must survive save/reload instead of
+	// silently flipping to the default true.
+	v := sc.ReconnectOnUse
+	aux.ReconnectOnUse = &v
 
 	return json.Marshal(aux)
 }
@@ -2942,12 +3113,21 @@ func (c *Config) validateDetailedCore() []ValidationError {
 	if e := validateIntervalBound("init_timeout", c.InitTimeout, time.Second, 30*time.Minute); e != nil {
 		errors = append(errors, *e)
 	}
+	if e := validateWakeTimeout("wake_timeout", c.WakeTimeout); e != nil {
+		errors = append(errors, *e)
+	}
 	if e := validateIntervalBound("health_check_interval", c.HealthCheckInterval, 5*time.Second, time.Hour); e != nil {
 		errors = append(errors, *e)
 	}
 	if e := validateIntervalBound("tool_discovery_interval", c.ToolDiscoveryInterval, 30*time.Second, 24*time.Hour); e != nil {
 		errors = append(errors, *e)
 	}
+
+	// Idle sleep: the same {0} ∪ [1m, 24h] contract applies
+	// to all four global duration keys, plus mode and warm-window syntax.
+	errors = append(errors, validateIdleSleepFields("",
+		c.IdleSleepTimeout, c.MaxLifetime, c.IdleSleepMode,
+		c.IdleSleepMin, c.IdleSleepMax, c.IdleSleepWarmWindows)...)
 
 	// HTTP server request deadlines (GH #965). {0} ∪ [1s, 24h]; 0 means
 	// "no deadline", which validateIntervalBound already accepts.
@@ -3206,6 +3386,14 @@ func (c *Config) validateDetailedCore() []ValidationError {
 		if e := validateIntervalBound(fieldPrefix+".init_timeout", server.InitTimeout, time.Second, 30*time.Minute); e != nil {
 			errors = append(errors, *e)
 		}
+		if e := validateWakeTimeout(fieldPrefix+".wake_timeout", server.WakeTimeout); e != nil {
+			errors = append(errors, *e)
+		}
+		// Idle sleep: every per-server override is validated with
+		// the same rules as its global counterpart.
+		errors = append(errors, validateIdleSleepFields(fieldPrefix+".",
+			server.IdleSleepTimeout, server.MaxLifetime, server.IdleSleepMode,
+			server.IdleSleepMin, server.IdleSleepMax, server.IdleSleepWarmWindows)...)
 	}
 
 	// Validate DataDir exists (if specified and not empty).
@@ -3285,6 +3473,110 @@ func validateIntervalBound(field string, d *Duration, minVal, maxVal time.Durati
 		}
 	}
 	return nil
+}
+
+// validateWakeTimeout enforces the wake-budget contract: nil inherits, 0s is
+// the default (not "disabled"), and any other value must fall in [1s, 5m].
+// The message says what 0 means so a typo reads as a fix, not a new feature.
+func validateWakeTimeout(field string, d *Duration) *ValidationError {
+	if d == nil {
+		return nil
+	}
+	v := d.Duration()
+	if v == 0 {
+		return nil // resolves to the 60s default
+	}
+	if v < minWakeTimeout || v > maxWakeTimeout {
+		return &ValidationError{
+			Field:   field,
+			Message: fmt.Sprintf("must be 0s (use default) or between %s and %s, got %s", minWakeTimeout, maxWakeTimeout, v),
+		}
+	}
+	return nil
+}
+
+// validateIdleSleepFields validates one config level's idle-sleep keys. prefix
+// is "" for global fields and "mcpServers[i]." for per-server fields, so every
+// reported Field names the JSON key the user must edit.
+func validateIdleSleepFields(prefix string, timeout, lifetime *Duration, mode string, minVal, maxVal *Duration, windows []IdleWarmWindow) []ValidationError {
+	var errs []ValidationError
+	for _, key := range []struct {
+		name  string
+		value *Duration
+	}{
+		{"idle_sleep_timeout", timeout},
+		{"max_lifetime", lifetime},
+		{"idle_sleep_min", minVal},
+		{"idle_sleep_max", maxVal},
+	} {
+		if e := validateIntervalBound(prefix+key.name, key.value, minIdleSleepInterval, maxIdleSleepInterval); e != nil {
+			errs = append(errs, *e)
+		}
+	}
+	if e := validateIdleSleepMode(prefix+"idle_sleep_mode", mode); e != nil {
+		errs = append(errs, *e)
+	}
+	return append(errs, validateIdleWarmWindows(prefix+"idle_sleep_warm_windows", windows)...)
+}
+
+func validateIdleSleepMode(field, mode string) *ValidationError {
+	switch mode {
+	case "", idleSleepModeFixed, idleSleepModeAdaptive:
+		return nil
+	}
+	return &ValidationError{
+		Field:   field,
+		Message: fmt.Sprintf("must be %q or %q (or empty to inherit)", idleSleepModeFixed, idleSleepModeAdaptive),
+	}
+}
+
+func validateIdleWarmWindows(field string, windows []IdleWarmWindow) []ValidationError {
+	var errs []ValidationError
+	if len(windows) > maxIdleWarmWindows {
+		errs = append(errs, ValidationError{
+			Field:   field,
+			Message: fmt.Sprintf("must contain at most %d windows, got %d", maxIdleWarmWindows, len(windows)),
+		})
+	}
+	for i, w := range windows {
+		entry := fmt.Sprintf("%s[%d]", field, i)
+		startOK := validIdleSleepClock(w.Start)
+		endOK := validIdleSleepClock(w.End)
+		if !startOK {
+			errs = append(errs, ValidationError{
+				Field: entry + ".start", Message: `must be "HH:MM" in 24-hour form`,
+			})
+		}
+		if !endOK {
+			errs = append(errs, ValidationError{
+				Field: entry + ".end", Message: `must be "HH:MM" in 24-hour form`,
+			})
+		}
+		if startOK && endOK && w.End <= w.Start {
+			errs = append(errs, ValidationError{
+				Field: entry + ".end", Message: "must be later than start (overnight windows are not supported)",
+			})
+		}
+		if _, err := time.LoadLocation(w.Timezone); err != nil {
+			errs = append(errs, ValidationError{
+				Field: entry + ".timezone", Message: "must be a valid IANA timezone",
+			})
+		}
+	}
+	return errs
+}
+
+// validIdleSleepClock accepts exactly "HH:MM" with hour 00-23 and minute 00-59.
+func validIdleSleepClock(s string) bool {
+	if len(s) != 5 || s[2] != ':' {
+		return false
+	}
+	for _, i := range []int{0, 1, 3, 4} {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return (int(s[0]-'0')*10+int(s[1]-'0')) < 24 && (int(s[3]-'0')*10+int(s[4]-'0')) < 60
 }
 
 // isValidListenAddr checks if the listen address format is valid

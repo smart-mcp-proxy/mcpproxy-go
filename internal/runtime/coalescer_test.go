@@ -88,6 +88,65 @@ func TestCoalescer_LastWriteWins(t *testing.T) {
 	assert.Equal(t, "last", events[0].Payload["reason"])
 }
 
+// Going to sleep emits server_sleeping and then the disconnect event
+// that completes it. The coalescer must keep the sleep reason: last-write-wins
+// alone reported an intentional sleep as an outage (reason=server_disconnected,
+// sleeping:true).
+func TestCoalescer_SleepReasonSurvivesDisconnect(t *testing.T) {
+	rt := newCoalescerTestRuntime(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rt.coalescer.start(ctx)
+
+	ch := rt.SubscribeEvents()
+	defer rt.UnsubscribeEvents(ch)
+
+	rt.emitServersChanged("server_sleeping", map[string]any{"server": "s1", "reason": "idle"})
+	rt.emitServersChanged("server_disconnected", map[string]any{"server": "s1"})
+
+	events := collectEvents(ch, 200*time.Millisecond)
+	require.Len(t, events, 1)
+	assert.Equal(t, "server_sleeping", events[0].Payload["reason"])
+}
+
+// A sleep marker resolves against the disconnect it swallowed: when the server
+// no longer reads sleeping at flush, the disconnect reason is published.
+func TestCoalescer_SleepReasonFallsBackWhenServerIsAwakeAtFlush(t *testing.T) {
+	rt := newCoalescerTestRuntime(t)
+	rt.coalescer.sleeping = func(name string) bool { return false }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rt.coalescer.start(ctx)
+
+	ch := rt.SubscribeEvents()
+	defer rt.UnsubscribeEvents(ch)
+
+	rt.emitServersChanged("server_sleeping", map[string]any{"server": "s1", "reason": "idle"})
+	rt.emitServersChanged("server_disconnected", map[string]any{"server": "s1"})
+
+	events := collectEvents(ch, 200*time.Millisecond)
+	require.Len(t, events, 1)
+	assert.Equal(t, "server_disconnected", events[0].Payload["reason"])
+}
+
+// A different server's disconnect must not be hidden by a pending sleep marker.
+func TestCoalescer_SleepReasonDoesNotHideAnotherServer(t *testing.T) {
+	rt := newCoalescerTestRuntime(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rt.coalescer.start(ctx)
+
+	ch := rt.SubscribeEvents()
+	defer rt.UnsubscribeEvents(ch)
+
+	rt.emitServersChanged("server_sleeping", map[string]any{"server": "s1", "reason": "idle"})
+	rt.emitServersChanged("server_disconnected", map[string]any{"server": "s2"})
+
+	events := collectEvents(ch, 200*time.Millisecond)
+	require.Len(t, events, 1)
+	assert.Equal(t, "server_disconnected", events[0].Payload["reason"])
+}
+
 func TestCoalescer_FlushesOnShutdown(t *testing.T) {
 	rt := newCoalescerTestRuntime(t)
 	ctx, cancel := context.WithCancel(context.Background())

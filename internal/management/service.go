@@ -608,6 +608,12 @@ func (s *service) ListServers(ctx context.Context) ([]*contracts.Server, *contra
 			srv.ReconnectOnUse = reconnectOnUse
 		}
 
+		// Project the runtime's sleeping marker onto the DTO
+		// so REST clients read the same value as the stateview.
+		if sleeping, ok := srvRaw["sleeping"].(bool); ok {
+			srv.Sleeping = sleeping
+		}
+
 		// MCP-2940: project the per-server auto-approve intent. Tri-state
 		// *bool — only set the pointer when the key is present so an unset
 		// flag stays nil and the Web UI toggle can tell unset from false.

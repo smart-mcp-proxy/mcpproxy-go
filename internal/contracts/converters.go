@@ -390,6 +390,12 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 		if retryStopped, ok := generic["retry_stopped"].(bool); ok {
 			server.RetryStopped = retryStopped
 		}
+		// The runtime status projection carries `sleeping`
+		// only for sleeping servers; carry that marker through the legacy
+		// map-to-DTO fallback so REST/SSE/MCP agree with the live state.
+		if sleeping, ok := generic["sleeping"].(bool); ok {
+			server.Sleeping = sleeping
+		}
 		if code, ok := generic["retry_stopped_code"].(string); ok {
 			server.RetryStoppedCode = code
 		}

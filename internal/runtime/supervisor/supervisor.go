@@ -18,6 +18,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics/hints"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qahooks"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/configsvc"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/idlesleep"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shutdown"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/stringutil"
@@ -30,6 +31,12 @@ import (
 // maxLastErrorLen bounds the LastError string shown in the UI; very long
 // errors used to hang it.
 const maxLastErrorLen = 500
+
+// wakeReasonOnUse is the canonical reason on server.woken when a tool/prompt
+// call wakes a sleeping server through the reconnect_on_use path.
+// Every emitter — the reconcile ActionConnect branch and the event fast
+// path — must use this same string.
+const wakeReasonOnUse = "reconnect_on_use"
 
 // truncateLastError caps an upstream error for status.LastError without
 // splitting a multi-byte rune.
@@ -257,6 +264,18 @@ type UpstreamInterface interface {
 	Subscribe() <-chan Event
 	Unsubscribe(ch <-chan Event)
 	Close()
+}
+
+// activityCheckedDisconnector is an OPTIONAL adapter capability. An adapter
+// that can observe the managed client's live activity edge uses it for
+// ActionSleep: a call that arrived after the reconcile snapshot must not be
+// slept merely because the pre-fetched snapshot looked idle. Returning
+// upstream.ErrStaleGeneration is a no-op (the supervisor treats it as a
+// superseded action); adapters without the method keep the plain generation-
+// checked disconnect. This deliberately does not widen UpstreamInterface, so
+// existing mocks stay valid.
+type activityCheckedDisconnector interface {
+	DisconnectServerAtIfIdle(name string, gen int64, inst managed.InstanceID, expectedActivity time.Time) error
 }
 
 // New creates a new supervisor.
@@ -495,6 +514,21 @@ func (s *Supervisor) reconcile(configSnapshot *configsvc.Snapshot) error {
 		}
 		if actual, ok := actualStates[serverName]; ok && actual != nil {
 			planned.Instance = actual.InstanceID
+			// The activity edge this sleep decision was
+			// based on. The adapter re-checks it immediately before the
+			// disconnect so a call arriving after the pre-fetch cannot be
+			// slept on a stale snapshot.
+			planned.Activity = actual.LastActivity
+		}
+		if action == ActionSleep {
+			planned.SleepReason = plan.SleepReasons[serverName]
+			var current *ServerState
+			if snap := s.CurrentSnapshot(); snap != nil {
+				current = snap.Servers[serverName]
+			}
+			planned.SleepTimeout, planned.IdleDuration = sleepTimings(
+				configSnapshot.Config, configSnapshot.GetServer(serverName),
+				actualStates[serverName], current, planned.SleepReason, plan.Timestamp)
 		}
 		go func(name string, act plannedAction, snapshot *configsvc.Snapshot) {
 			defer s.actionWg.Done()
@@ -526,9 +560,10 @@ func (s *Supervisor) reconcile(configSnapshot *configsvc.Snapshot) error {
 // actualStates and userLoggedOut are pre-fetched OUTSIDE stateMu.Lock() to prevent lock ordering issues.
 func (s *Supervisor) computeReconcilePlan(configSnapshot *configsvc.Snapshot, actualStates map[string]*ServerState, userLoggedOut map[string]bool) *ReconcilePlan {
 	plan := &ReconcilePlan{
-		Actions:   make(map[string]ReconcileAction),
-		Timestamp: time.Now(),
-		Reason:    "config_update",
+		Actions:      make(map[string]ReconcileAction),
+		SleepReasons: make(map[string]string),
+		Timestamp:    time.Now(),
+		Reason:       "config_update",
 	}
 
 	currentSnapshot := s.CurrentSnapshot()
@@ -549,6 +584,7 @@ func (s *Supervisor) computeReconcilePlan(configSnapshot *configsvc.Snapshot, ac
 			actuallyConnected = actual.Connected
 		}
 
+		sleeping := exists && currentState != nil && currentState.Sleeping
 		if !exists {
 			// New server needs to be added
 			if desiredServer.Enabled && (!desiredServer.Quarantined || s.IsInspectionExempted(name)) {
@@ -560,12 +596,27 @@ func (s *Supervisor) computeReconcilePlan(configSnapshot *configsvc.Snapshot, ac
 			// Existing server - check if config changed
 			if s.configChanged(currentState.Config, desiredServer) {
 				plan.Actions[name] = ActionReconnect
+			} else if desiredServer.Enabled && (!desiredServer.Quarantined || s.IsInspectionExempted(name)) && actuallyConnected {
+				// Connected servers are the only sleep candidates. The policy
+				// engine owns every guard; this call is a pure decision.
+				input := s.idleSleepInput(configSnapshot.Config, desiredServer, actualStates[name], currentState, userLoggedOut[name], plan.Timestamp)
+				decision := idlesleep.Evaluate(input)
+				if decision.Act == idlesleep.ActSleep {
+					plan.Actions[name] = ActionSleep
+					plan.SleepReasons[name] = decision.Reason
+					continue
+				}
+				plan.Actions[name] = ActionNone
 			} else if desiredServer.Enabled && (!desiredServer.Quarantined || s.IsInspectionExempted(name)) && !actuallyConnected {
-				// Should be connected but isn't (or has inspection exemption)
-				// BUT: Don't auto-reconnect if user explicitly logged out
-				if userLoggedOut[name] {
+				// Should be connected but isn't (or has inspection exemption).
+				// A sleeping marker suppresses the next tick's connect;
+				// without this the sleep would be undone immediately.
+				if sleeping {
 					plan.Actions[name] = ActionNone
-				} else if actual, ok := actualStates[name]; ok && !actual.ConnectionInfo.ShouldAutoReconnect(time.Now()) {
+				} else if userLoggedOut[name] {
+					// Don't auto-reconnect if user explicitly logged out
+					plan.Actions[name] = ActionNone
+				} else if actual, ok := actualStates[name]; ok && !actual.ConnectionInfo.ShouldAutoReconnect(plan.Timestamp) {
 					// Respect the client's retry policy: exponential backoff after
 					// consecutive failures, the coarse OAuth ladder, half-hourly
 					// probes once the client gave up, and PendingAuth servers
@@ -608,6 +659,159 @@ func (s *Supervisor) computeReconcilePlan(configSnapshot *configsvc.Snapshot, ac
 	return plan
 }
 
+// idleSleepInput builds the pure policy input from the desired config and the
+// actual/snapshot state. Unset keys resolve to adaptive/15m/[15m,2h], so the
+// default-on contract reaches Evaluate; an explicit 0 on every relevant key
+// is the only way to leave the input unarmed.
+func (s *Supervisor) idleSleepInput(global *config.Config, desired *config.ServerConfig, actual, current *ServerState, loggedOut bool, now time.Time) idlesleep.Input {
+	if global == nil {
+		global = &config.Config{}
+	}
+	if desired == nil {
+		desired = &config.ServerConfig{}
+	}
+
+	in := idlesleep.Input{
+		Now:            now,
+		Enabled:        desired.Enabled,
+		Quarantined:    desired.Quarantined && !s.IsInspectionExempted(desired.Name),
+		UserLoggedOut:  loggedOut,
+		ReconnectOnUse: desired.ReconnectOnUse,
+		IdleTimeout:    global.ResolveIdleSleepTimeout(desired),
+		MaxLifetime:    global.ResolveMaxLifetime(desired),
+		Mode:           global.ResolveIdleSleepMode(desired),
+	}
+	in.Min, in.Max = global.ResolveIdleSleepBounds(desired)
+	// Bounds-only adaptive mode is armed even with both timers zero (review
+	// follow-up): adaptive evaluation derives its timeout from the bounds
+	// and gap history. An explicit opt-out (all timers 0, fixed mode, no
+	// armed bounds) is the only path that skips state collection.
+	if in.IdleTimeout <= 0 && in.MaxLifetime <= 0 && !adaptiveBoundsArmed(global, desired) {
+		return in
+	}
+
+	lastActivity, connectedAt := time.Time{}, time.Time{}
+	if actual != nil {
+		in.Connected = actual.Connected
+		in.InFlight = actual.InFlight
+		lastActivity, connectedAt = actual.LastActivity, actual.ConnectedAt
+	}
+	if current != nil {
+		// Only a completed discovery pass for THIS connection certifies
+		// the retained tool set. The adapter does not populate actual.Tools,
+		// so deriving HasTools from it (or from tools alone) let a newly
+		// reconnected server be slept on the previous connection's list
+		// before its fresh discovery pass had published.
+		in.HasTools = len(current.Tools) > 0 && current.ToolsDiscovered &&
+			current.DiscoveryEpoch == current.ConnectionEpoch
+		if lastActivity.IsZero() {
+			lastActivity = current.LastActivity
+		}
+		if connectedAt.IsZero() {
+			connectedAt = current.ConnectedAt
+		}
+		if current.Idle != nil {
+			in.Counters = *current.Idle
+		}
+	}
+	in.LastActivity, in.ConnectedAt = lastActivity, connectedAt
+	in.Counters.AgeStart = connectedAt
+	in.LastWake = in.Counters.LastWake
+	if in.LastWake.IsZero() {
+		in.LastWake = lastActivity
+	}
+
+	in.WarmWindows = resolveWarmWindows(global, desired)
+	return in
+}
+
+// resolveWarmWindows returns the effective warm-window list for desired: a
+// per-server override wins over the global list. The conversion is shared by
+// the policy input and the sleep log so both evaluate the same windows.
+func resolveWarmWindows(global *config.Config, desired *config.ServerConfig) []idlesleep.WarmWindow {
+	if global == nil || desired == nil {
+		return nil
+	}
+	source := global.IdleSleepWarmWindows
+	if len(desired.IdleSleepWarmWindows) > 0 {
+		source = desired.IdleSleepWarmWindows
+	}
+	out := make([]idlesleep.WarmWindow, 0, len(source))
+	for _, w := range source {
+		out = append(out, idlesleep.WarmWindow{Start: w.Start, End: w.End, Timezone: w.Timezone})
+	}
+	return out
+}
+
+// adaptiveBoundsArmed reports whether srv is in adaptive mode with usable
+// bounds, which arms evaluation even when no explicit timer is configured.
+// ResolveIdleSleepMode deliberately forces fixed when the server carries an
+// explicit IdleSleepTimeout, so this never overrides that user choice.
+func adaptiveBoundsArmed(global *config.Config, srv *config.ServerConfig) bool {
+	if global == nil {
+		return false
+	}
+	if global.ResolveIdleSleepMode(srv) != idlesleep.ModeAdaptive {
+		return false
+	}
+	min, max := global.ResolveIdleSleepBounds(srv)
+	return min > 0 || max > 0
+}
+
+// idleSleepEnabled reports whether either sleep timer, or adaptive bounds,
+// are armed for srv.
+func idleSleepEnabled(global *config.Config, srv *config.ServerConfig) bool {
+	if global == nil {
+		return false
+	}
+	return global.ResolveIdleSleepTimeout(srv) > 0 ||
+		global.ResolveMaxLifetime(srv) > 0 ||
+		adaptiveBoundsArmed(global, srv)
+}
+
+// adaptiveIdleSleepEnabled gates adaptive counter allocation: fixed mode and
+// explicitly disabled configs keep no counters.
+func adaptiveIdleSleepEnabled(global *config.Config, srv *config.ServerConfig) bool {
+	return idleSleepEnabled(global, srv) && global.ResolveIdleSleepMode(srv) == idlesleep.ModeAdaptive
+}
+
+// sleepTimings fills the log/event detail fields for a planned sleep action.
+func sleepTimings(global *config.Config, desired *config.ServerConfig, actual, current *ServerState, reason string, now time.Time) (timeout, idleDuration time.Duration) {
+	if global == nil || desired == nil {
+		return 0, 0
+	}
+	timeout = global.ResolveIdleSleepTimeout(desired)
+	if reason == idlesleep.ReasonMaxLifetime {
+		timeout = global.ResolveMaxLifetime(desired)
+	}
+	if reason == idlesleep.ReasonAdaptive {
+		// Adaptive mode derives its threshold from the gap history and bounds;
+		// the resolved fixed timeout is 0 here. Report the exact value the
+		// policy applied, from the same retained counters the decision used.
+		min, max := global.ResolveIdleSleepBounds(desired)
+		var gaps []time.Duration
+		if current != nil && current.Idle != nil {
+			gaps = current.Idle.Gaps
+		}
+		timeout = idlesleep.EffectiveTimeout(gaps, min, max,
+			global.ResolveIdleSleepTimeout(desired), now, resolveWarmWindows(global, desired))
+	}
+	last := time.Time{}
+	if actual != nil {
+		last = actual.LastActivity
+	}
+	if last.IsZero() && current != nil {
+		last = current.LastActivity
+	}
+	if !last.IsZero() {
+		idleDuration = now.Sub(last)
+		if idleDuration < 0 {
+			idleDuration = 0
+		}
+	}
+	return timeout, idleDuration
+}
+
 // configChanged checks if a server's connection configuration has changed, which
 // makes the reconcile plan ActionReconnect.
 //
@@ -626,10 +830,19 @@ func (s *Supervisor) configChanged(old, new *config.ServerConfig) bool {
 // (Spec 116 PR3): Gen is the server's commit generation in the planning
 // snapshot (0 when the snapshot carries none, or the server is absent), and
 // Instance the live manager instance the plan observed (0 when none).
+// Activity is the observed LastActivity edge behind a sleep decision; an
+// adapter that implements activityCheckedDisconnector re-checks it at dispatch.
 type plannedAction struct {
-	Action   ReconcileAction
-	Gen      int64
-	Instance managed.InstanceID
+	Action      ReconcileAction
+	Gen         int64
+	Instance    managed.InstanceID
+	Activity    time.Time
+	SleepReason string
+	// SleepTimeout is the resolved idle timeout (or max_lifetime for an
+	// age-driven decision); IdleDuration is the observed idle time. Both
+	// are log/event detail only and never affect the decision.
+	SleepTimeout time.Duration
+	IdleDuration time.Duration
 }
 
 // executeAction performs the specified action on a server. Every manager
@@ -665,6 +878,7 @@ func (s *Supervisor) executeAction(serverName string, planned plannedAction, con
 		return nil
 
 	case ActionConnect, ActionReconnect:
+		wasSleeping := s.serverSleeping(serverName)
 		// ActionReconnect has deliberately no separate disconnect leg: the
 		// commit that changed the connection settings already unregistered
 		// the old instance (AdvanceGenerations, commit step 7), and
@@ -698,14 +912,73 @@ func (s *Supervisor) executeAction(serverName string, planned plannedAction, con
 			// (Manager.connectInstanceCtx), and a shorter parent deadline here
 			// would silently cap an init_timeout above it. The other actions
 			// take no context.
-			if err := s.upstream.ConnectServerAt(s.ctx, serverName, planned.Gen); err != nil && !stale(err) {
+			connectErr := s.upstream.ConnectServerAt(s.ctx, serverName, planned.Gen)
+			if connectErr != nil && !stale(connectErr) {
 				s.logger.Warn("Failed to connect server (will retry)",
 					zap.String("server", serverName),
-					zap.Error(err))
+					zap.Error(connectErr))
 				// Don't return error - managed client will retry
+			}
+			if wasSleeping && connectErr == nil {
+				s.setSleepingMarker(serverName, false)
+				s.emitEvent(Event{
+					Type:       EventServerWoken,
+					ServerName: serverName,
+					Timestamp:  time.Now(),
+					Payload: map[string]interface{}{
+						"reason": wakeReasonOnUse,
+					},
+				})
+				s.logger.Info("Server woken from idle sleep",
+					zap.String("server", serverName),
+					zap.String("reason", wakeReasonOnUse))
 			}
 		}
 
+		return nil
+
+	case ActionSleep:
+		reason := planned.SleepReason
+		if reason == "" {
+			reason = idlesleep.ReasonIdle
+		}
+		// Set the marker BEFORE the disconnect so a reconcile tick racing
+		// with this action cannot plan ActionConnect. Any failed action,
+		// stale generation included, restores the previous state.
+		previousSleeping := s.serverSleeping(serverName)
+		s.setSleepingMarker(serverName, true)
+		// The optional activity check closes the window between the
+		// pre-fetched reconcile snapshot and this dispatch: a tool/prompt
+		// call that stamped a newer activity edge (or is in flight now)
+		// makes the sleep action a no-op, exactly like a stale generation.
+		var disconnectErr error
+		if checked, ok := s.upstream.(activityCheckedDisconnector); ok {
+			disconnectErr = checked.DisconnectServerAtIfIdle(serverName, planned.Gen, planned.Instance, planned.Activity)
+		} else {
+			disconnectErr = s.upstream.DisconnectServerAt(serverName, planned.Gen, planned.Instance)
+		}
+		if disconnectErr != nil {
+			s.setSleepingMarker(serverName, previousSleeping)
+			if stale(disconnectErr) {
+				return nil
+			}
+			return disconnectErr
+		}
+		s.emitEvent(Event{
+			Type:       EventServerSleeping,
+			ServerName: serverName,
+			Timestamp:  time.Now(),
+			Payload: map[string]interface{}{
+				"reason":        reason,
+				"timeout":       planned.SleepTimeout.String(),
+				"idle_duration": planned.IdleDuration.String(),
+			},
+		})
+		s.logger.Info("Server put to sleep",
+			zap.String("server", serverName),
+			zap.String("reason", reason),
+			zap.Duration("timeout", planned.SleepTimeout),
+			zap.Duration("idle_duration", planned.IdleDuration))
 		return nil
 
 	case ActionDisconnect:
@@ -742,6 +1015,7 @@ func (s *Supervisor) executeAction(serverName string, planned plannedAction, con
 // and to ensure we always have the latest connection state (not dependent on event delivery).
 func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualStates map[string]*ServerState) {
 	s.version++
+	now := time.Now()
 
 	// Get existing snapshot for data that's only available from events (tools, last seen, etc.)
 	currentSnapshot := s.CurrentSnapshot()
@@ -755,7 +1029,7 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 	// Merge desired and actual state
 	newSnapshot := &ServerStateSnapshot{
 		Servers:   make(map[string]*ServerState),
-		Timestamp: time.Now(),
+		Timestamp: now,
 		Version:   s.version,
 	}
 	// Servers whose live connection token moved unobserved (astra r2 C3);
@@ -774,18 +1048,23 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 			Enabled:        srv.Enabled,
 			Quarantined:    srv.Quarantined,
 			DesiredVersion: configSnapshot.Version,
-			LastReconcile:  time.Now(),
+			LastReconcile:  now,
 		}
 		if g, ok := configSnapshot.ServerGeneration(srv.Name); ok {
 			state.Incarnation = g.Incarnation
 		}
 
 		// Use ACTUAL state from manager (authoritative, not dependent on events)
-		if actual, ok := actualStates[srv.Name]; ok {
+		if actual, ok := actualStates[srv.Name]; ok && actual != nil {
 			state.Connected = actual.Connected
 			state.ConnectionInfo = actual.ConnectionInfo
 			state.ToolCount = actual.ToolCount
 			state.ConnectionEpoch = actual.ConnectionEpoch
+			// Policy stamps: the managed client owns these values;
+			// fixed-up snapshots fall back to the retained ones below.
+			state.InFlight = actual.InFlight
+			state.LastActivity = actual.LastActivity
+			state.ConnectedAt = actual.ConnectedAt
 		}
 
 		// Merge with existing snapshot for data only available from events.
@@ -802,6 +1081,10 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 		// service was constructed with): that is the same server, not a
 		// replacement.
 		existing, ok := existingStates[srv.Name]
+		previousActivity := time.Time{}
+		if ok && existing != nil {
+			previousActivity = existing.LastActivity
+		}
 		if ok && existing.Incarnation != 0 && state.Incarnation != 0 && existing.Incarnation != state.Incarnation {
 			state.ConnectionGeneration = existing.ConnectionGeneration + 1
 			ok = false
@@ -819,6 +1102,86 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 				// from the index. Re-enabling restores them only through a
 				// fresh capture (the connect discovery).
 				state.Tools = nil
+			}
+			// Sleep metadata lives on the retained snapshot. Tools
+			// are NOT cleared for a sleep disconnect; only a real disconnect
+			// event clears the StateView copy (phase 5).
+			state.Sleeping = existing.Sleeping
+			if state.LastActivity.IsZero() {
+				state.LastActivity = previousActivity
+			}
+			if state.ConnectedAt.IsZero() {
+				state.ConnectedAt = existing.ConnectedAt
+			}
+			if state.InFlight == 0 {
+				state.InFlight = existing.InFlight
+			}
+			if existing.Idle != nil {
+				idleCopy := *existing.Idle
+				idleCopy.Gaps = append([]time.Duration(nil), existing.Idle.Gaps...)
+				state.Idle = &idleCopy
+			}
+			activityEdge := !previousActivity.IsZero() && !state.LastActivity.IsZero() && state.LastActivity.After(previousActivity)
+			if state.Sleeping && !idleSleepEnabled(configSnapshot.Config, srv) {
+				// Timer disabled while sleeping: drop the marker so the normal
+				// reconcile branch may reconnect (edge cases).
+				state.Sleeping = false
+			}
+			// A wake attempt can fail: the manager still reports disconnected,
+			// but the call that tried to wake has already advanced
+			// LastActivity. Leaving the marker in place would make every
+			// later reconcile plan ActionNone and suppress reconnect
+			// forever. The activity edge is therefore a wake
+			// even without an observed connect edge.
+			wakeEdge := (state.Connected && state.Sleeping) || (state.Sleeping && activityEdge)
+			if wakeEdge {
+				state.Sleeping = false
+				// A wake detected only here — a failed reconnect whose
+				// call advanced LastActivity, or a dropped connect event — must
+				// still be observable. The retained marker is cleared only by
+				// whichever path emits, under stateMu: the upstream connect
+				// handler and executeAction clear it before this branch can see
+				// it again, so wakeEdge is the precise, duplicate-free guard.
+				s.emitEvent(Event{
+					Type:       EventServerWoken,
+					ServerName: srv.Name,
+					Timestamp:  now,
+					Payload: map[string]interface{}{
+						"reason": wakeReasonOnUse,
+					},
+				})
+				s.logger.Info("Server woken from idle sleep",
+					zap.String("server", srv.Name),
+					zap.String("reason", wakeReasonOnUse))
+			}
+			if state.Idle == nil && adaptiveIdleSleepEnabled(configSnapshot.Config, srv) {
+				state.Idle = &idlesleep.Counters{}
+			}
+			if wakeEdge && state.Idle != nil {
+				// A wake is a new connection: restart the adaptive hysteresis
+				// and the cooldown without recording a gap. Copy the gap slice
+				// so no reader shares mutable history with the old snapshot.
+				counterCopy := *state.Idle
+				counterCopy.Gaps = append([]time.Duration(nil), state.Idle.Gaps...)
+				counterCopy.LastWake = now
+				counterCopy.ConsecutiveIdle = 0
+				state.Idle = &counterCopy
+			}
+			if state.Idle != nil && state.Connected && !wakeEdge {
+				if activityEdge {
+					// ObserveActivity may compact Gaps in place; never alias
+					// the previous snapshot's slice.
+					counterCopy := *state.Idle
+					counterCopy.Gaps = append([]time.Duration(nil), state.Idle.Gaps...)
+					// Use the real activity stamp, not the 30 s reconcile tick:
+					// the tick can bias adaptive gaps by up to one interval.
+					counterCopy.ObserveActivity(state.LastActivity)
+					state.Idle = &counterCopy
+				} else {
+					counterCopy := *state.Idle
+					counterCopy.ConsecutiveIdle++
+					state.Idle = &counterCopy
+				}
 			}
 			state.ConnectionGeneration = existing.ConnectionGeneration
 			// Reconcile is authoritative for Connected, so it is authoritative
@@ -910,6 +1273,7 @@ func (s *Supervisor) updateStateView(name string, state *ServerState) {
 		status.Enabled = state.Enabled
 		status.Quarantined = state.Quarantined
 		status.Connected = state.Connected
+		status.Sleeping = state.Sleeping
 		status.ToolCount = state.ToolCount
 		status.Incarnation = state.Incarnation
 
@@ -1591,7 +1955,34 @@ func (s *Supervisor) updateSnapshotFromEvent(event Event) {
 	defer s.stateMu.Unlock()
 
 	current := s.CurrentSnapshot()
-	if state, ok := current.Servers[event.ServerName]; ok {
+	if existing, ok := current.Servers[event.ServerName]; ok {
+		// Copy-on-write publish. Lock-free readers (computeReconcilePlan,
+		// serverSleeping, the API projections) hold the current snapshot
+		// without stateMu, so mutating a published *ServerState in place is a
+		// data race that can produce wrong sleep/wake decisions. Clone the map
+		// and this one state, mutate the clone, publish it when the lock is
+		// released (the deferred Store runs before the deferred Unlock).
+		stateCopy := *existing
+		state := &stateCopy
+		nextVersion := current.Version + 1
+		s.version = nextVersion
+		next := &ServerStateSnapshot{
+			Servers:   make(map[string]*ServerState, len(current.Servers)),
+			Timestamp: time.Now(),
+			Version:   nextVersion,
+		}
+		for name, other := range current.Servers {
+			if name == event.ServerName {
+				next.Servers[name] = state
+			} else {
+				next.Servers[name] = other
+			}
+		}
+		defer func() { s.snapshot.Store(next) }()
+
+		// Capture before mutation: a sleep disconnect still has its marker on
+		// the retained state, while a genuine disconnect does not.
+		sleeping := state.Sleeping
 		// Update connection status
 		if connected, ok := event.Payload["connected"].(bool); ok {
 			state.Connected = connected
@@ -1629,6 +2020,35 @@ func (s *Supervisor) updateSnapshotFromEvent(event Event) {
 				state.ConnectionInfo = connInfo
 			}
 
+			// A real tool/prompt wake calls TryReconnectSync directly on the
+			// manager: it never enters the supervisor's ActionConnect branch.
+			// This connect notification is the only place that can close that
+			// lifecycle gap. The retained marker still says Sleeping here,
+			// so emit the same canonical woken event the config-driven wake
+			// emits, and clear the marker so the next tick does not plan
+			// ActionNone for an already-connected server.
+			if connected && sleeping {
+				state.Sleeping = false
+				if state.Idle != nil {
+					counterCopy := *state.Idle
+					counterCopy.Gaps = append([]time.Duration(nil), state.Idle.Gaps...)
+					counterCopy.LastWake = event.Timestamp
+					counterCopy.ConsecutiveIdle = 0
+					state.Idle = &counterCopy
+				}
+				s.emitEvent(Event{
+					Type:       EventServerWoken,
+					ServerName: event.ServerName,
+					Timestamp:  event.Timestamp,
+					Payload: map[string]interface{}{
+						"reason": wakeReasonOnUse,
+					},
+				})
+				s.logger.Info("Server woken from idle sleep",
+					zap.String("server", event.ServerName),
+					zap.String("reason", wakeReasonOnUse))
+			}
+
 			// Update stateview
 			var classifiedCode string
 			s.stateView.UpdateServer(event.ServerName, func(status *stateview.ServerStatus) {
@@ -1638,6 +2058,7 @@ func (s *Supervisor) updateSnapshotFromEvent(event Event) {
 
 				oldState := status.State
 				status.Connected = connected
+				status.Sleeping = false // a connect edge is a wake
 
 				// Use detailed state from ConnectionInfo if available
 				// Normalize to lowercase to match health calculator expectations
@@ -1704,8 +2125,19 @@ func (s *Supervisor) updateSnapshotFromEvent(event Event) {
 				} else {
 					t := event.Timestamp
 					status.DisconnectedAt = &t
-					status.Tools = nil // Clear tools on disconnect
-					status.ToolCount = 0
+					status.Sleeping = sleeping
+					if sleeping {
+						// The process is stopped, but
+						// the last-good list stays visible. Restore it from
+						// the retained snapshot if the StateView has none.
+						if len(status.Tools) == 0 && len(state.Tools) > 0 && state.Enabled && !state.Quarantined {
+							status.Tools = toolInfosFromMetadata(state.Tools)
+							status.ToolCount = len(state.Tools)
+						}
+					} else {
+						status.Tools = nil // A genuine disconnect clears the view only
+						status.ToolCount = 0
+					}
 					status.ToolsDiscovered = false // the next connection needs its own discovery pass
 					status.DiscoveryEpoch = 0
 				}
@@ -1766,6 +2198,88 @@ func (s *Supervisor) updateSnapshotFromEvent(event Event) {
 // CurrentSnapshot returns the current state snapshot (lock-free read).
 func (s *Supervisor) CurrentSnapshot() *ServerStateSnapshot {
 	return s.snapshot.Load().(*ServerStateSnapshot)
+}
+
+// serverSleeping reads the sleep marker from the current snapshot.
+func (s *Supervisor) serverSleeping(name string) bool {
+	current := s.CurrentSnapshot()
+	if current == nil {
+		return false
+	}
+	state := current.Servers[name]
+	return state != nil && state.Sleeping
+}
+
+// SetSleepingMarkerForTest flips one server's sleep marker, creating the
+// snapshot entry when the fixture never reconciled it. It exists only so tests
+// outside this package can drive the authoritative retained snapshot;
+// production sleep/wake actions use setSleepingMarker directly.
+func (s *Supervisor) SetSleepingMarkerForTest(name string, sleeping bool) {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	current := s.CurrentSnapshot()
+	nextVersion := current.Version + 1
+	s.version = nextVersion
+	next := &ServerStateSnapshot{
+		Servers:   make(map[string]*ServerState, len(current.Servers)+1),
+		Timestamp: time.Now(),
+		Version:   nextVersion,
+	}
+	for serverName, existing := range current.Servers {
+		if existing == nil {
+			next.Servers[serverName] = existing
+			continue
+		}
+		copyState := *existing
+		if serverName == name {
+			copyState.Sleeping = sleeping
+			if sleeping {
+				copyState.Connected = false
+			}
+		}
+		next.Servers[serverName] = &copyState
+	}
+	if _, ok := next.Servers[name]; !ok {
+		next.Servers[name] = &ServerState{Name: name, Sleeping: sleeping}
+	}
+	s.snapshot.Store(next)
+}
+
+// setSleepingMarker flips one server's sleep marker by publishing a new
+// snapshot. States are shallow-copied so no reader observes an in-place
+// mutation of a state it already holds; retained tools are never touched.
+func (s *Supervisor) setSleepingMarker(name string, sleeping bool) {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+
+	current := s.CurrentSnapshot()
+	if current == nil {
+		return
+	}
+	state, ok := current.Servers[name]
+	if !ok || state == nil || state.Sleeping == sleeping {
+		return
+	}
+	next := &ServerStateSnapshot{
+		Servers:   make(map[string]*ServerState, len(current.Servers)),
+		Timestamp: time.Now(),
+		Version:   s.version,
+	}
+	for serverName, existing := range current.Servers {
+		if existing == nil {
+			next.Servers[serverName] = existing
+			continue
+		}
+		copyState := *existing
+		if serverName == name {
+			copyState.Sleeping = sleeping
+			if sleeping {
+				copyState.Connected = false
+			}
+		}
+		next.Servers[serverName] = &copyState
+	}
+	s.snapshot.Store(next)
 }
 
 // StateView returns the read-only state view (Phase 4).

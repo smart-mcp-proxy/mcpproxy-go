@@ -311,6 +311,20 @@ type UpstreamRecord struct {
 	// MCP-3322: per-server MCP `initialize` handshake deadline override,
 	// persisted so a REST/UI/CLI-set init_timeout survives a restart.
 	InitTimeout *config.Duration `json:"init_timeout,omitempty"`
+	// Idle-sleep overrides (issue #2098). SaveConfiguration rebuilds
+	// the JSON server list from these records, so a field absent here would be
+	// wiped on the next save. JSON tags match config.ServerConfig exactly.
+	IdleSleepTimeout     *config.Duration        `json:"idle_sleep_timeout,omitempty"`
+	MaxLifetime          *config.Duration        `json:"max_lifetime,omitempty"`
+	IdleSleepMode        string                  `json:"idle_sleep_mode,omitempty"`
+	IdleSleepMin         *config.Duration        `json:"idle_sleep_min,omitempty"`
+	IdleSleepMax         *config.Duration        `json:"idle_sleep_max,omitempty"`
+	IdleSleepWarmWindows []config.IdleWarmWindow `json:"idle_sleep_warm_windows,omitempty"`
+	// WakeTimeout is the per-server sleep-wake budget override. Persisted for
+	// the same reason as the idle-sleep overrides above: SaveConfiguration
+	// rebuilds the JSON server list from these records, so a REST/UI-set value
+	// would be wiped on the next save. JSON tag matches config.ServerConfig.
+	WakeTimeout *config.Duration `json:"wake_timeout,omitempty"`
 	// Spec 084: per-server toon_output override ("" = inherit global),
 	// persisted so the override survives a restart and a SaveConfiguration
 	// rebuild of the JSON server list.

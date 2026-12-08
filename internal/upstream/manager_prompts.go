@@ -215,6 +215,19 @@ func (m *Manager) GetPrompt(ctx context.Context, name string, args map[string]st
 		return nil, fmt.Errorf("server %s is quarantined", serverName)
 	}
 
+	// Cover the full call, including the
+	// reconnect-on-use window below, so a reconcile tick cannot sleep this
+	// server while a prompt wake is in progress. The deferred end runs on
+	// every refusal path too.
+	targetClient.BeginCall()
+	defer targetClient.EndCall()
+
+	// Stamp the activity edge for every prompt call, before the
+	// disconnected-state branch, exactly as callTool does. The shared
+	// tryReconnectOnUse helper stamps again on the wake path and emits the
+	// "server woken on use" log with reason=reconnect_on_use.
+	targetClient.NoteActivity()
+
 	// Finding F15: match CallTool's reconnect-on-use recovery. A disconnected
 	// server with reconnect_on_use:true is recovered before the call instead of
 	// failing prompts/get outright (the divergence this fixes). The
@@ -225,7 +238,7 @@ func (m *Manager) GetPrompt(ctx context.Context, name string, args map[string]st
 		if targetClient.IsConnecting() {
 			return nil, fmt.Errorf("server '%s' is currently connecting - please wait for connection to complete (state: %s)", serverName, state.String())
 		}
-		if !m.tryReconnectOnUse(ctx, targetClient, serverName, promptName) {
+		if _, ok := m.tryReconnectOnUse(ctx, targetClient, serverName, promptName); !ok {
 			if lastError := targetClient.GetLastError(); lastError != nil {
 				return nil, fmt.Errorf("server '%s' is not connected (state: %s) - connection failed with error: %s", serverName, state.String(), lastError.Error())
 			}

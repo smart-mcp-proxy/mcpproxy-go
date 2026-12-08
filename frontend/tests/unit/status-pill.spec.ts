@@ -85,3 +85,26 @@ describe('StateTag', () => {
     expect(tag.attributes('data-tone')).toBe('review')
   })
 })
+
+// A sleeping server is disconnected on purpose, so its backend
+// health still reads "error". The sleep marker must own the pill.
+describe('StatusPill sleeping', () => {
+  it('shows Sleeping instead of Error for a sleeping server', () => {
+    const wrapper = mount(StatusPill, { props: { status: 'error', sleeping: true } })
+    const pill = wrapper.get('[data-test="status-pill"]')
+    expect(pill.text()).toBe('Sleeping')
+    expect(pill.attributes('data-tone')).toBe('busy')
+  })
+
+  it('renders the sleep pill even when health status is absent', () => {
+    const wrapper = mount(StatusPill, { props: { sleeping: true } })
+    expect(wrapper.get('[data-test="status-pill"]').text()).toBe('Sleeping')
+  })
+
+  it('keeps the Error pill for a non-sleeping error', () => {
+    const wrapper = mount(StatusPill, { props: { status: 'error' } })
+    const pill = wrapper.get('[data-test="status-pill"]')
+    expect(pill.text()).toBe('Error')
+    expect(pill.attributes('data-tone')).toBe('error')
+  })
+})
