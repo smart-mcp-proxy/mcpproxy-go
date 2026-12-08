@@ -584,3 +584,55 @@ describe('a span is only usable when it can actually be verified', () => {
     expect(segments.every((s) => s.level === null)).toBe(true)
   })
 })
+
+// #2197 — a MASKED span locates a credential. Its snippet pins the visible
+// prefix and the length only, and the mark renders the mask, never the text.
+describe('masked spans (credentials)', () => {
+  const text = 'Connect with AKIA1234567890ABCDEF please.'
+  const start = text.indexOf('AKIA')
+  const masked: FindingSpan = {
+    field: 'description',
+    path: 'description',
+    start,
+    end: start + 20,
+    check_id: 'secret.embedded',
+    tier: 'soft',
+    snippet: 'AKIA' + '*'.repeat(16),
+    masked: true,
+  }
+
+  it('verifies against the mask of the live slice', () => {
+    expect(isSpanUsable(text, masked)).toBe(true)
+  })
+
+  it('rejects a span whose live slice no longer masks the same way', () => {
+    const changed = text.replace('AKIA', 'AKIB')
+    expect(isSpanUsable(changed, masked)).toBe(false)
+  })
+
+  it('rejects a masked span whose snippet is the cleartext', () => {
+    expect(isSpanUsable(text, { ...masked, snippet: 'AKIA1234567890ABCDEF' })).toBe(false)
+  })
+
+  it('keeps the text intact but displays the mask', () => {
+    const segments = segmentByFindings(text, [{ span: masked, index: 1 }])
+    expect(segments.map((s) => s.text).join('')).toBe(text)
+    const marked = segments.find((s) => s.level)!
+    expect(marked.display).toBe('AKIA' + '*'.repeat(16))
+    expect(segments.filter((s) => !s.level).every((s) => s.display === undefined)).toBe(true)
+  })
+
+  it('masks only the part of an overlapping segment past the visible prefix', () => {
+    const other: FindingSpan = { ...span({ start: start + 2, end: start + 8 }, text), check_id: 'x' }
+    const segments = segmentByFindings(text, [
+      { span: masked, index: 1 },
+      { span: other, index: 2 },
+    ])
+    const shown = segments.map((s) => s.display ?? s.text).join('')
+    expect(shown).toBe(text.replace('AKIA1234567890ABCDEF', 'AKIA' + '*'.repeat(16)))
+  })
+
+  it('ignores a schema span on the description surface', () => {
+    expect(isSpanUsable(text, { ...masked, field: 'input_schema', path: 'input_schema:/description' })).toBe(false)
+  })
+})

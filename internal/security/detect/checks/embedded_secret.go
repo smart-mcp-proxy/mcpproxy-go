@@ -134,10 +134,29 @@ var (
 // \" ...) are text and not path separators; a description is plain text, where
 // a backslash is a separator (C:\certs\tls.key).
 func sensitiveFileMatch(text string, jsonText bool) string {
+	m, _, _ := sensitiveFileLoc(text, jsonText)
+	return m
+}
+
+// sensitiveFileLoc is sensitiveFileMatch with the match's [start, end) byte
+// offsets in text, so the per-field lookup (#2197) finds the same match the
+// verdict chose.
+func sensitiveFileLoc(text string, jsonText bool) (string, int, int) {
 	for _, re := range sensitiveFilePatterns {
 		if re != namedEnvFilePattern && re != keyMaterialFilePattern {
-			if m := strings.TrimSpace(re.FindString(text)); m != "" {
-				return m
+			loc := re.FindStringIndex(text)
+			if loc == nil {
+				continue
+			}
+			start, end := loc[0], loc[1]
+			for start < end && strings.ContainsRune(matchTrimCutset, rune(text[start])) {
+				start++
+			}
+			for end > start && strings.ContainsRune(matchTrimCutset, rune(text[end-1])) {
+				end--
+			}
+			if start < end {
+				return text[start:end], start, end
 			}
 			continue
 		}
@@ -152,11 +171,18 @@ func sensitiveFileMatch(text string, jsonText bool) string {
 				m = afterJSONEscapes(m)
 			}
 			if fileShaped(m) {
-				return m
+				return m, loc[1] - len(m), loc[1]
 			}
 		}
 	}
-	return ""
+	return "", 0, 0
+}
+
+// sensitiveFileFinder locates the sensitive-file match in one field's decoded
+// (plain) text.
+func sensitiveFileFinder(text string) (int, int, bool) {
+	_, start, end := sensitiveFileLoc(text, false)
+	return start, end, end > start
 }
 
 // followedBySeparator reports whether text[i:] starts with a path separator:
@@ -290,13 +316,24 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 	bestConf := 0.0
 	bestCategory := ""
 	bestMatch := ""
-	consider := func(conf float64, category, match string) {
+	// bestFind re-runs the WINNING matcher on one field's decoded text, so the
+	// field lookup finds the same kind of match the verdict chose rather than
+	// searching for the raw match string: a matcher run over raw schema JSON
+	// can consume the token's closing quote and brace, which no decoded field
+	// contains (Sol r1 A5).
+	var bestFind func(text string) (int, int, bool)
+	consider := func(conf float64, category, match string, find func(string) (int, int, bool)) {
 		if match != "" && conf > bestConf {
 			bestConf = conf
 			bestCategory = category
 			bestMatch = match
+			bestFind = find
 		}
 	}
+
+	// secretMatches are every credential and high-entropy match in the whole
+	// text: a file name that repeats one of their values is masked too.
+	var secretMatches []string
 
 	// 1. Validated credential matchers (cloud/key/token/database/card).
 	for _, p := range patternList {
@@ -304,7 +341,8 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 			if m == "" || p.IsKnownExample(m) {
 				continue // documented placeholder — not a live secret
 			}
-			consider(p.ConfidenceFor(m), string(p.Category), m)
+			secretMatches = append(secretMatches, m)
+			consider(p.ConfidenceFor(m), string(p.Category), m, patternFinder(p))
 		}
 	}
 
@@ -320,7 +358,7 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		{string(tool.OutputSchema), true},
 	} {
 		if m := sensitiveFileMatch(f.text, f.jsonText); m != "" {
-			consider(sensitiveFileConfidence, "sensitive_file", m)
+			consider(sensitiveFileConfidence, sensitiveFileCategory, m, sensitiveFileFinder)
 			break
 		}
 	}
@@ -329,18 +367,53 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 	// candidate a credential matcher already recognises as a documented example,
 	// so placeholders never re-enter through the entropy path.
 	for _, m := range entropyCandidate.FindAllString(raw, -1) {
-		if shannonEntropy(m) < entropyThreshold || isKnownExampleAny(patternList, m) {
+		if !isHighEntropySecret(patternList, m) {
 			continue
 		}
-		// A readable multi-segment path is not an opaque token (#1845).
-		if readablePath(m) {
-			continue
-		}
-		consider(highEntropyConfidence, "high_entropy", m)
+		secretMatches = append(secretMatches, m)
+		consider(highEntropyConfidence, "high_entropy", m, entropyFinder(patternList))
 	}
 
 	if bestConf < secretMinConfidence {
 		return nil
+	}
+
+	// The verdict above is decided over the whole text, exactly as before; the
+	// field lookup below only says WHERE the winning match is (#2197).
+	masked := secretCategoryMasked(bestCategory)
+	where := "Tool metadata" // the match straddled JSON structure or sat in a key
+	evidence := bestMatch
+	var spans []detect.Span
+	if f, start, end, ok := locateSecret(tool, bestFind); ok {
+		evidence = f.Text[start:end]
+		// A file name is shown verbatim only when it carries no credential
+		// material itself: /etc/keys/<token>.key is a token (Sol r1 A1), also
+		// when the token is recognised only by context elsewhere in the
+		// metadata ("Bearer <token>", Sol r2 #1).
+		if !masked && (containsSecretMaterial(patternList, evidence) || repeatsSecretValue(evidence, secretMatches)) {
+			masked = true
+		}
+		// A credential that is also part of the field's PATH (a property named
+		// after it) would leak through the path and the message; name no field
+		// for it (Sol r1 A2).
+		if pathLeaksSecret(patternList, secretMatches, f.Path, evidence, masked) {
+			where = "A schema field"
+		} else {
+			where = "Description"
+			if f.Field != detect.SpanFieldDescription {
+				where = "Field " + f.Path
+			}
+			if masked {
+				spans = detect.MaskedFieldSpan(c.ID(), detect.TierSoft, tool, f, start, end)
+			} else {
+				spans = detect.FieldSpan(c.ID(), detect.TierSoft, tool, f, start, end)
+			}
+		}
+	} else if !masked && (containsSecretMaterial(patternList, evidence) || repeatsSecretValue(evidence, secretMatches)) {
+		masked = true
+	}
+	if masked {
+		evidence = maskSecret(evidence)
 	}
 
 	return []detect.Signal{{
@@ -348,9 +421,148 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		Tier:       detect.TierSoft,
 		ThreatType: detect.ThreatToolPoisoning,
 		Confidence: detect.ClampConfidence(bestConf),
-		Evidence:   detect.CapEvidence(maskSecret(bestMatch)),
-		Detail:     fmt.Sprintf("Description embeds a likely %s — a credential should never be hardcoded into tool metadata.", bestCategory),
+		Evidence:   detect.CapEvidence(evidence),
+		Detail:     fmt.Sprintf("%s embeds a likely %s — a credential should never be hardcoded into tool metadata.", where, bestCategory),
+		Spans:      spans,
 	}}
+}
+
+// sensitiveFileCategory names the file-reference category. A sensitive FILE
+// NAME (~/.ssh/id_rsa, /etc/ssl/server.key) is not itself a secret, so it is the one
+// category shown verbatim — unless the name carries credential material.
+const sensitiveFileCategory = "sensitive_file"
+
+// secretCategoryMasked reports whether a match of this category must be masked
+// wherever it is shown. It is an allow-list of the categories that are NOT
+// secrets: every credential category, high_entropy and any category added
+// later are masked (#2197).
+func secretCategoryMasked(category string) bool {
+	return category != sensitiveFileCategory
+}
+
+// isHighEntropySecret is the high-entropy rule: an opaque run at or above the
+// entropy threshold that no credential matcher calls a documented example and
+// that is not a readable multi-segment path (#1845).
+func isHighEntropySecret(patternList []*patterns.Pattern, m string) bool {
+	return shannonEntropy(m) >= entropyThreshold && !isKnownExampleAny(patternList, m) && !readablePath(m)
+}
+
+// containsSecretMaterial reports whether text holds anything the credential
+// matchers or the high-entropy rule would report.
+func containsSecretMaterial(patternList []*patterns.Pattern, text string) bool {
+	for _, p := range patternList {
+		for _, m := range p.Match(text) {
+			if m != "" && !p.IsKnownExample(m) {
+				return true
+			}
+		}
+	}
+	for _, m := range entropyCandidate.FindAllString(text, -1) {
+		if isHighEntropySecret(patternList, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// secretValueRun is a run of token characters inside a credential match.
+// "=" splits runs, so a KEY=value assignment yields the bare value (Sol r4).
+var secretValueRun = regexp.MustCompile(`[A-Za-z0-9+/_\-.]{8,}`)
+
+// repeatsSecretValue reports whether text repeats the value of any credential
+// or high-entropy match: every run of 8+ token characters inside a match. It
+// over-masks (a label such as DB_PASSWORD counts too), which is the safe side.
+func repeatsSecretValue(text string, secretMatches []string) bool {
+	for _, m := range secretMatches {
+		for _, v := range secretValueRun.FindAllString(m, -1) {
+			if strings.Contains(text, v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pathLeaksSecret reports whether naming this field would publish a secret
+// through its path: a masked match spelled in the path, or any path segment
+// (decoded from RFC 6901) holding credential material or repeating the value
+// of a credential found anywhere in the metadata — whatever category won, so
+// a token used as a property name never rides along with a file-name finding.
+// Segments are checked one by one: a long pointer of ordinary names is not a
+// high-entropy run (Sol r3).
+func pathLeaksSecret(patternList []*patterns.Pattern, secretMatches []string, path, evidence string, masked bool) bool {
+	if masked && pathHolds(path, evidence) {
+		return true
+	}
+	_, pointer, ok := strings.Cut(path, ":")
+	if !ok {
+		return false
+	}
+	for _, seg := range strings.Split(pointer, "/") {
+		seg = strings.ReplaceAll(strings.ReplaceAll(seg, "~1", "/"), "~0", "~")
+		if seg == "" {
+			continue
+		}
+		if containsSecretMaterial(patternList, seg) || repeatsSecretValue(seg, secretMatches) {
+			return true
+		}
+	}
+	return false
+}
+
+// pathHolds reports whether a field path spells s, either as decoded text or
+// in its RFC 6901 escaped form ("/" → "~1", "~" → "~0").
+func pathHolds(path, s string) bool {
+	escaped := strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1")
+	return strings.Contains(path, s) || strings.Contains(path, escaped)
+}
+
+// matchTrimCutset is what a sensitive-file match may carry around the file
+// name: the dotenv rule consumes its delimiter.
+const matchTrimCutset = " \t\r\n\"'`"
+
+// patternFinder locates a credential matcher's first live (non-example) match
+// in text.
+func patternFinder(p *patterns.Pattern) func(string) (int, int, bool) {
+	return func(text string) (int, int, bool) {
+		for _, m := range p.Match(text) {
+			if m == "" || p.IsKnownExample(m) {
+				continue
+			}
+			if i := strings.Index(text, m); i >= 0 {
+				return i, i + len(m), true
+			}
+		}
+		return 0, 0, false
+	}
+}
+
+// entropyFinder locates the first high-entropy secret run in text.
+func entropyFinder(patternList []*patterns.Pattern) func(string) (int, int, bool) {
+	return func(text string) (int, int, bool) {
+		for _, loc := range entropyCandidate.FindAllStringIndex(text, -1) {
+			if isHighEntropySecret(patternList, text[loc[0]:loc[1]]) {
+				return loc[0], loc[1], true
+			}
+		}
+		return 0, 0, false
+	}
+}
+
+// locateSecret finds the first field, in FieldStrings order, where the winning
+// matcher matches again, and the byte range of that match in the field's
+// decoded text. ok=false when no single field holds such a match.
+func locateSecret(tool detect.ToolView, find func(string) (int, int, bool)) (detect.Field, int, int, bool) {
+	if find == nil {
+		return detect.Field{}, 0, 0, false
+	}
+	fields, _ := detect.FieldStrings(tool)
+	for _, f := range fields {
+		if start, end, ok := find(f.Text); ok {
+			return f, start, end, true
+		}
+	}
+	return detect.Field{}, 0, 0, false
 }
 
 // readablePath reports whether a slash-containing entropy candidate is a

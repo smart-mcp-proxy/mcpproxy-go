@@ -45,7 +45,7 @@
             <span class="sr-only">{{ markLabel(part.segment) }}</span>
             <!-- Severity is never colour alone: glyph + decoration style + colour. -->
             <span aria-hidden="true" class="font-bold mr-0.5">{{ markGlyph(part.segment) }}</span>
-            <template v-for="(piece, j) in reveal(part.segment.text)" :key="j">
+            <template v-for="(piece, j) in reveal(part.segment.display ?? part.segment.text)" :key="j">
               <!-- A unicode.hidden mark has nothing to draw unless the smuggled
                    rune is given a visible body. The rune itself is NEVER removed. -->
               <code

@@ -19,7 +19,13 @@
 // holds for every input and is asserted by tests/unit/highlight-spans.spec.ts.
 
 import type { FindingSpan } from '@/types/api'
-import { capSpanSnippet, isEscapedRune, MAX_EVIDENCE_LEN } from '@/utils/spanSnippet'
+import {
+  capSpanSnippet,
+  isEscapedRune,
+  maskSpanSnippet,
+  MASK_VISIBLE_RUNES,
+  MAX_EVIDENCE_LEN,
+} from '@/utils/spanSnippet'
 
 /** One verified span, plus the presentation metadata a mark needs. */
 export interface SpanSource {
@@ -36,6 +42,13 @@ export interface Segment {
   sources: SpanSource[]
   /** 'dangerous' when any covering span is hard-tier, 'warning' when soft-only. */
   level: 'dangerous' | 'warning' | null
+  /**
+   * What to draw instead of `text`, set only when a MASKED span (a credential,
+   * #2197) covers part of this segment: the characters past the span's visible
+   * prefix become `*`. `text` itself is untouched, so the round-trip invariant
+   * still holds; the renderer draws `display ?? text`.
+   */
+  display?: string
 }
 
 /**
@@ -91,6 +104,12 @@ export function isSpanUsable(text: string, span: FindingSpan | null | undefined)
   // drops such spans too (engine.parseResults); this is the renderer's own
   // guarantee, held independently of it.
   if (!span.snippet) return false
+
+  // A masked span (#2197) pins the visible prefix and the length only; it is
+  // compared against the mask of the live slice, and the renderer draws that
+  // mask rather than the live text, so a stale one can hide characters but
+  // never mark words no rule matched.
+  if (span.masked) return maskSpanSnippet(text.slice(span.start, span.end)) === span.snippet
 
   const { snippet: actual } = capSpanSnippet(text.slice(span.start, span.end))
   if (!span.truncated) return actual === span.snippet
@@ -181,13 +200,42 @@ export function segmentByFindings(text: string, sources: SpanSource[]): Segment[
     // A span covers this interval iff it contains it wholly — which it always
     // either does or does not, because every span edge is itself a boundary.
     const covering = usable.filter((s) => s.span.start <= start && s.span.end >= end)
-    segments.push({
+    const segment: Segment = {
       text: text.slice(start, end),
       sources: covering,
       level: segmentLevel(covering),
-    })
+    }
+    const display = maskedDisplay(text, start, end, covering)
+    if (display !== undefined) segment.display = display
+    segments.push(segment)
   }
   return segments
+}
+
+/**
+ * The masked rendering of text[start, end) when a masked span covers it, else
+ * undefined. A code unit is hidden when it lies past the visible prefix of a
+ * covering masked span — the same prefix `maskSpanSnippet` keeps, and none at
+ * all for a match of MASK_VISIBLE_RUNES code points or fewer. A hidden
+ * surrogate pair becomes one `*`, as in the snippet.
+ */
+function maskedDisplay(text: string, start: number, end: number, covering: SpanSource[]): string | undefined {
+  const masks = covering.filter((s) => s.span.masked)
+  if (masks.length === 0) return undefined
+  const hiddenFrom = Math.min(
+    ...masks.map(({ span }) => {
+      const points = Array.from(text.slice(span.start, span.end))
+      if (points.length <= MASK_VISIBLE_RUNES) return span.start
+      return span.start + points.slice(0, MASK_VISIBLE_RUNES).join('').length
+    }),
+  )
+  let out = ''
+  let pos = start
+  for (const ch of text.slice(start, end)) {
+    out += pos >= hiddenFrom ? '*' : ch
+    pos += ch.length
+  }
+  return out
 }
 
 function segmentLevel(covering: SpanSource[]): 'dangerous' | 'warning' | null {
