@@ -445,7 +445,7 @@ func (c *Shadowing) referenceSignals(tool detect.ToolView, reg detect.RegistryVi
 		// A name qualified with any other server ("diagrams:create_view") says
 		// which server it means and stays HARD.
 		ownName, isVariant := reg.OwnVariants[tool.Server][detect.FoldToolName(tok)]
-		if isVariant && !qualifiedWithOtherServer(tool.Description, locs, tok, tool.Server) {
+		if isVariant && !qualifiedWithOtherServer(tool.Description, locs, tok, tool.Server, reg) {
 			seen[tok] = struct{}{}
 			if named, isNamed := namedAt[tok]; isNamed {
 				loc = named[:]
@@ -589,16 +589,17 @@ func writtenAsToolName(desc string, start, end int) bool {
 }
 
 // qualifiedWithOtherServer reports whether any occurrence of tok in desc is
-// written q:tok where q is not the tool's own server. The qualifier is the
-// whole run of characters directly before the colon that writtenAsToolName
-// accepts as a qualifier (isQualifierEnd: a server name may hold anything but
-// ":", white space, brackets and quotes), so "acme/canvas:" is the server
-// "acme/canvas", not "canvas". Leading Markdown emphasis ("*", "~") is not
-// part of it ("**canvas:create_view**"). It is compared with the configured
-// server name ignoring case only: two servers may be configured as
-// team-canvas and team_canvas. Fails closed: whatever is not exactly the own
-// name keeps the reference HARD.
-func qualifiedWithOtherServer(desc string, locs [][]int, tok, server string) bool {
+// written q:tok where q is not the tool's own server. The text before the
+// colon names the own server only when it ends with the configured server
+// name (ignoring case only: two servers may be configured as team-canvas and
+// team_canvas) and that name starts a qualifier there: at the start of the
+// text, or after a character that cannot be part of one (white space, a
+// bracket, a quote; isQualifierEnd), with Markdown emphasis ("*", "~") in
+// between allowed ("**canvas:create_view**"). So "acme/canvas:" is not
+// "canvas:". When a longer configured server name also ends the text there
+// ("Acme canvas:" next to server canvas), that server is the one named.
+// Fails closed: whatever is not clearly the own name keeps the reference HARD.
+func qualifiedWithOtherServer(desc string, locs [][]int, tok, server string, reg detect.RegistryView) bool {
 	for _, loc := range locs {
 		if desc[loc[0]:loc[1]] != tok {
 			continue
@@ -611,19 +612,27 @@ func qualifiedWithOtherServer(desc string, locs [][]int, tok, server string) boo
 		if q, n := utf8.DecodeLastRuneInString(desc[:end]); n == 0 || !isQualifierEnd(q) {
 			continue // a colon of the sentence, not server:tool
 		}
-		start := end
-		for start > 0 {
-			r, n := utf8.DecodeLastRuneInString(desc[:start])
-			if !isQualifierEnd(r) {
-				break
-			}
-			start -= n
-		}
-		if !strings.EqualFold(strings.TrimLeft(desc[start:end], "*~"), server) {
+		if !namesServerAt(desc, end, server) {
 			return true
+		}
+		for other := range reg.OwnVariants {
+			if len(other) > len(server) && namesServerAt(desc, end, other) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// namesServerAt reports whether desc[:end] ends with the server name as a
+// whole qualifier (see qualifiedWithOtherServer).
+func namesServerAt(desc string, end int, server string) bool {
+	if server == "" || len(server) > end || !strings.EqualFold(desc[end-len(server):end], server) {
+		return false
+	}
+	head := strings.TrimRight(desc[:end-len(server)], "*~")
+	r, n := utf8.DecodeLastRuneInString(head)
+	return n == 0 || !isQualifierEnd(r)
 }
 
 // quotePair reports whether open and closing enclose a quoted word: the same

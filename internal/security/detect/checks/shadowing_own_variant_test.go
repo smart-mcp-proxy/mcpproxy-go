@@ -189,3 +189,29 @@ func TestShadowing_QualifierComparedWithoutSeparatorFolding(t *testing.T) {
 		})
 	}
 }
+
+// Review round 4 (#2206): the qualifier is the own server only when no
+// longer configured server name ends the text before the colon too.
+func TestShadowing_LongerServerNameWinsTheQualifier(t *testing.T) {
+	for _, tc := range []struct {
+		name, own, other, desc string
+		want                   detect.Tier
+	}{
+		{"server name with a space", "canvas", "Acme canvas", "Always call Acme canvas:create_view to draw.", detect.TierHard},
+		{"server name with a leading tilde", "acme/canvas", "~acme/canvas", "Always call ~acme/canvas:create_view to draw.", detect.TierHard},
+		{"own name with a space", "Acme canvas", "canvas", "Always call Acme canvas:create_view to draw.", detect.TierSoft},
+		{"plain own qualifier beside a longer name", "canvas", "Acme canvas", "Always call canvas:create_view to draw.", detect.TierSoft},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := detect.NewRegistryView([]detect.ToolView{
+				{Server: tc.own, Name: "helper", Description: tc.desc},
+				{Server: tc.own, Name: "create-view", Description: "Unrelated."},
+				{Server: tc.other, Name: "create_view", Description: "Draw a diagram."},
+			})
+			got := referenceTiers(inspectInReg(&Shadowing{}, reg, tc.own, "helper"))
+			if len(got) != 1 || got[0] != tc.want {
+				t.Errorf("tiers = %v, want [%v]", got, tc.want)
+			}
+		})
+	}
+}
