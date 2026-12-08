@@ -636,3 +636,24 @@ describe('masked spans (credentials)', () => {
     expect(isSpanUsable(text, { ...masked, field: 'input_schema', path: 'input_schema:/description' })).toBe(false)
   })
 })
+
+describe('usableSources — a mask is never capped away (#2197, Sol c2)', () => {
+  it('keeps every verified masked span even past MAX_RENDERED_SPANS', () => {
+    const KEY = ['AKIA', '1234', '5678', '90AB', 'CDEF'].join('')
+    const words = Array.from({ length: MAX_RENDERED_SPANS + 2 }, (_, i) => `w${String(i).padStart(2, '0')}`)
+    const text = `${words.join(' ')} key ${KEY}`
+    const sources: SpanSource[] = words.map((w, i) => {
+      const start = text.indexOf(w)
+      return source({ field: 'description', path: 'description', start, end: start + w.length, check_id: `c${i}`, tier: 'soft', snippet: checksum(w) }, i + 1)
+    })
+    const keyAt = text.indexOf(KEY)
+    sources.push(source({ field: 'description', path: 'description', start: keyAt, end: keyAt + KEY.length, check_id: 'secret.embedded', tier: 'soft', snippet: 'AKIA' + '*'.repeat(16), masked: true }, 99))
+    const { rendered, hidden } = usableSources(text, sources)
+    expect(rendered.some((s) => s.span.masked)).toBe(true)
+    expect(rendered).toHaveLength(MAX_RENDERED_SPANS)
+    expect(hidden).toBe(sources.length - MAX_RENDERED_SPANS)
+    // still in text order
+    const starts = rendered.map((s) => s.span.start)
+    expect([...starts].sort((a, b) => a - b)).toEqual(starts)
+  })
+})

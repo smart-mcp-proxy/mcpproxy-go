@@ -182,9 +182,17 @@ export function usableSources(
     deduped.push(source)
   }
 
-  deduped.sort((a, b) => a.span.start - b.span.start || a.span.end - b.span.end)
+  const byPosition = (a: SpanSource, b: SpanSource) => a.span.start - b.span.start || a.span.end - b.span.end
+  deduped.sort(byPosition)
 
-  const rendered = deduped.slice(0, MAX_RENDERED_SPANS).map((source, i) => ({
+  // A masked span (a credential) is never capped away: dropping it would leave
+  // the credential drawn as plain text. Masks take their slots first, the
+  // other spans fill the rest in text order (#2197, Sol c2).
+  const masks = deduped.filter((source) => source.span.masked)
+  const others = deduped.filter((source) => !source.span.masked)
+  const kept = [...masks, ...others.slice(0, Math.max(0, MAX_RENDERED_SPANS - masks.length))].sort(byPosition)
+
+  const rendered = kept.map((source, i) => ({
     ...source,
     index: i + 1,
   }))
