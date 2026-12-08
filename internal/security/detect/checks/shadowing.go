@@ -615,8 +615,10 @@ func qualifiedWithOtherServer(desc string, locs [][]int, tok, server string, reg
 		if !namesServerAt(desc, end, server) {
 			return true
 		}
+		// No boundary is asked of the longer name: whatever comes before it,
+		// text that ends with another configured server's name keeps HARD.
 		for other := range reg.OwnVariants {
-			if len(other) > len(server) && namesServerAt(desc, end, other) {
+			if len(other) > len(server) && len(other) <= end && strings.EqualFold(desc[end-len(other):end], other) {
 				return true
 			}
 		}
