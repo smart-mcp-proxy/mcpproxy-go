@@ -118,9 +118,15 @@ for (const theme of ['light', 'dark'] as const) {
       const link = page.locator('[data-test="finding-location-link"]').first()
       await link.waitFor({ state: 'attached' })
       // Findings sit in collapsed sections; open them until the link shows.
-      for (let i = 0; i < 5 && !(await link.isVisible()); i++) {
-        await page.locator('.collapse > input[type=checkbox]:not(:checked)').first().check()
+      // The collapse animates open, so wait for the link after each check
+      // instead of checking again at once (at 390 px the next check found no
+      // closed section left and timed out).
+      const closed = page.locator('.collapse > input[type=checkbox]:not(:checked)')
+      for (let i = 0; i < 5 && !(await link.isVisible()) && (await closed.count()) > 0; i++) {
+        await closed.first().check()
+        await link.waitFor({ state: 'visible', timeout: 2_000 }).catch(() => {})
       }
+      await expect(link).toBeVisible()
       await link.click()
       await expect(page).toHaveURL(new RegExp(`tool=${TARGET}`))
       const m = await settledOffset(page)
