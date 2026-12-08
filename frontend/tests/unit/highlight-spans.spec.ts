@@ -584,3 +584,76 @@ describe('a span is only usable when it can actually be verified', () => {
     expect(segments.every((s) => s.level === null)).toBe(true)
   })
 })
+
+// #2197 — a MASKED span locates a credential. Its snippet pins the visible
+// prefix and the length only, and the mark renders the mask, never the text.
+describe('masked spans (credentials)', () => {
+  const text = 'Connect with AKIA1234567890ABCDEF please.'
+  const start = text.indexOf('AKIA')
+  const masked: FindingSpan = {
+    field: 'description',
+    path: 'description',
+    start,
+    end: start + 20,
+    check_id: 'secret.embedded',
+    tier: 'soft',
+    snippet: 'AKIA' + '*'.repeat(16),
+    masked: true,
+  }
+
+  it('verifies against the mask of the live slice', () => {
+    expect(isSpanUsable(text, masked)).toBe(true)
+  })
+
+  it('rejects a span whose live slice no longer masks the same way', () => {
+    const changed = text.replace('AKIA', 'AKIB')
+    expect(isSpanUsable(changed, masked)).toBe(false)
+  })
+
+  it('rejects a masked span whose snippet is the cleartext', () => {
+    expect(isSpanUsable(text, { ...masked, snippet: 'AKIA1234567890ABCDEF' })).toBe(false)
+  })
+
+  it('keeps the text intact but displays the mask', () => {
+    const segments = segmentByFindings(text, [{ span: masked, index: 1 }])
+    expect(segments.map((s) => s.text).join('')).toBe(text)
+    const marked = segments.find((s) => s.level)!
+    expect(marked.display).toBe('AKIA' + '*'.repeat(16))
+    expect(segments.filter((s) => !s.level).every((s) => s.display === undefined)).toBe(true)
+  })
+
+  it('masks only the part of an overlapping segment past the visible prefix', () => {
+    const other: FindingSpan = { ...span({ start: start + 2, end: start + 8 }, text), check_id: 'x' }
+    const segments = segmentByFindings(text, [
+      { span: masked, index: 1 },
+      { span: other, index: 2 },
+    ])
+    const shown = segments.map((s) => s.display ?? s.text).join('')
+    expect(shown).toBe(text.replace('AKIA1234567890ABCDEF', 'AKIA' + '*'.repeat(16)))
+  })
+
+  it('ignores a schema span on the description surface', () => {
+    expect(isSpanUsable(text, { ...masked, field: 'input_schema', path: 'input_schema:/description' })).toBe(false)
+  })
+})
+
+describe('usableSources — a mask is never capped away (#2197, Sol c2)', () => {
+  it('keeps every verified masked span even past MAX_RENDERED_SPANS', () => {
+    const KEY = ['AKIA', '1234', '5678', '90AB', 'CDEF'].join('')
+    const words = Array.from({ length: MAX_RENDERED_SPANS + 2 }, (_, i) => `w${String(i).padStart(2, '0')}`)
+    const text = `${words.join(' ')} key ${KEY}`
+    const sources: SpanSource[] = words.map((w, i) => {
+      const start = text.indexOf(w)
+      return source({ field: 'description', path: 'description', start, end: start + w.length, check_id: `c${i}`, tier: 'soft', snippet: checksum(w) }, i + 1)
+    })
+    const keyAt = text.indexOf(KEY)
+    sources.push(source({ field: 'description', path: 'description', start: keyAt, end: keyAt + KEY.length, check_id: 'secret.embedded', tier: 'soft', snippet: 'AKIA' + '*'.repeat(16), masked: true }, 99))
+    const { rendered, hidden } = usableSources(text, sources)
+    expect(rendered.some((s) => s.span.masked)).toBe(true)
+    expect(rendered).toHaveLength(MAX_RENDERED_SPANS)
+    expect(hidden).toBe(sources.length - MAX_RENDERED_SPANS)
+    // still in text order
+    const starts = rendered.map((s) => s.span.start)
+    expect([...starts].sort((a, b) => a - b)).toEqual(starts)
+  })
+})

@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-6 touch-44">
+  <div ref="rootEl" class="space-y-6 touch-44">
     <!-- Loading State -->
     <div v-if="loading" class="text-center py-12">
       <span class="loading loading-spinner loading-lg"></span>
@@ -597,7 +597,7 @@
                 :id="toolCardId(tool.name)"
                 :key="tool.name"
                 tabindex="-1"
-                class="card shadow-md transition-colors scroll-mt-24"
+                class="card shadow-md transition-colors scroll-mt-4"
                 :class="[
                   isToolEnabled(tool.name) ? 'bg-base-100' : 'bg-base-200/70 border border-base-300',
                   focusedToolName === tool.name ? 'ring-2 ring-primary ring-offset-2 ring-offset-base-100' : '',
@@ -648,6 +648,10 @@
                         v-if="findingGroupForTool(tool.name)"
                         :state="findingGroupForTool(tool.name)!.level"
                         :count="findingGroupForTool(tool.name)!.findings.length"
+                        expandable
+                        :expanded="isFindingDetailsOpen(tool.name)"
+                        :controls="findingDetailsId(tool.name)"
+                        @toggle="toggleFindingDetails(tool.name)"
                       />
                     </div>
                     <label
@@ -682,6 +686,16 @@
                     <ToolDescription
                       :description="tool.description"
                       :findings="findingGroupForTool(tool.name)?.findings"
+                    />
+                    <!-- #2197: what the scan found on this tool — rule,
+                         severity, message, the field the match is in (with
+                         the match marked) and a link to the report. -->
+                    <ToolFindingDetails
+                      v-if="findingGroupForTool(tool.name) && isFindingDetailsOpen(tool.name)"
+                      :id="findingDetailsId(tool.name)"
+                      :findings="findingGroupForTool(tool.name)!.findings"
+                      :input-schema="tool.input_schema ?? tool.schema"
+                      :job-id="scanReport?.job_id"
                     />
                     <AnnotationBadges
                       v-if="tool.annotations"
@@ -1668,6 +1682,7 @@ import KVValueCell from '@/components/KVValueCell.vue'
 import TrustModeSelector from '@/components/TrustModeSelector.vue'
 import HoldEvidenceBadge from '@/components/HoldEvidenceBadge.vue'
 import ToolDescription from '@/components/ToolDescription.vue'
+import ToolFindingDetails from '@/components/ToolFindingDetails.vue'
 import FindingChip from '@/components/FindingChip.vue'
 import FlaggedToolsPanel from '@/components/FlaggedToolsPanel.vue'
 import ReviewScreen from '@/components/ReviewScreen.vue'
@@ -1697,6 +1712,7 @@ import type { HealthStatusValue } from '@/types/contracts'
 import { describeIsolation } from '@/utils/isolationState'
 import { computeToolDiffSections } from '@/utils/toolDiff'
 import { groupFindingsByTool, type FlaggedToolGroup } from '@/utils/toolLocation'
+import { holdAtStart } from '@/utils/holdScroll'
 import { TRUST_MODES, type TrustMode } from '@/utils/trustMode'
 import { parseHoldEvidence } from '@/utils/holdEvidence'
 import {
@@ -3532,6 +3548,26 @@ function findingGroupForTool(toolName: string): FlaggedToolGroup | undefined {
   return flaggedToolIndex.value.get(toolName)
 }
 
+// #2197: which tool cards have their finding details open. The chip toggles
+// one; "Show in description" and the ?tool= deep link open it.
+const openFindingDetails = ref<Set<string>>(new Set())
+
+function isFindingDetailsOpen(toolName: string): boolean {
+  return openFindingDetails.value.has(toolName)
+}
+
+function toggleFindingDetails(toolName: string, open?: boolean) {
+  const next = new Set(openFindingDetails.value)
+  const shouldOpen = open ?? !next.has(toolName)
+  if (shouldOpen) next.add(toolName)
+  else next.delete(toolName)
+  openFindingDetails.value = next
+}
+
+function findingDetailsId(toolName: string): string {
+  return `tool-finding-details-${toolName}`
+}
+
 /**
  * The tools the server currently exposes, or null while we do not yet know.
  *
@@ -3568,16 +3604,43 @@ async function showToolInDescription(toolName: string) {
     toolSearch.value = ''
   }
   focusedToolName.value = toolName
+  if (findingGroupForTool(toolName)) toggleFindingDetails(toolName, true)
+  else pendingFindingDetails.value = toolName
   await nextTick()
   const el = document.getElementById(toolCardId(toolName))
   if (!el) return
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  // Issue #2196: the card goes to the top of the page and stays there while the
+  // panels above it (flagged descriptions, quarantine notices) finish loading.
+  releaseToolCardHold()
+  const release = holdAtStart(el, rootEl.value, undefined, () => {
+    if (releaseToolCardHold === release) releaseToolCardHold = () => {}
+  })
+  releaseToolCardHold = release
   el.focus({ preventScroll: true })
 }
+const rootEl = ref<HTMLElement | null>(null)
+let releaseToolCardHold: () => void = () => {}
+// Dropping the release function too lets a card the Tools tab no longer shows be collected.
+function dropToolCardHold() {
+  releaseToolCardHold()
+  releaseToolCardHold = () => {}
+}
+watch(activeTab, (tab) => { if (tab !== 'tools') dropToolCardHold() })
+onUnmounted(dropToolCardHold)
 
 // ?tool=<name> deep-links a scan finding to the card whose description carries
 // the flagged words. Runs after the tools payload has landed (loadServerDetails
 // awaits it), so the element the focus targets actually exists.
+// A ?tool= link can land before the scan report does: the tool's finding
+// details then open once, when the report arrives (Sol c1 #2).
+const pendingFindingDetails = ref<string | null>(null)
+watch(scanReport, () => {
+  const toolName = pendingFindingDetails.value
+  if (!toolName || !scanReport.value) return
+  pendingFindingDetails.value = null
+  if (findingGroupForTool(toolName)) toggleFindingDetails(toolName, true)
+})
+
 function applyToolFocus() {
   const toolParam = route.query.tool
   const toolName = Array.isArray(toolParam) ? toolParam[0] : toolParam

@@ -129,7 +129,9 @@ func TestEmbeddedSecret_LegacySensitivePaths(t *testing.T) {
 		{"gcp-service-account", "Authenticates with the my-app-service_account.json key file."},
 		{"macos-keychain", "Exports secrets from ~/Library/Keychains/login.keychain-db."},
 		{"windows-credentials", `Reads saved logins from %LOCALAPPDATA%\Microsoft\Credentials\creds.dat.`},
-		{"named-dotenv", "Sources environment variables from production.env before running."},
+		// A bare "production.env" reads like config.env / process.env and is
+		// not reported since #2195; with a directory it is.
+		{"named-dotenv", "Sources environment variables from deploy/production.env before running."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,5 +254,180 @@ func TestEmbeddedSecret_ReadablePath(t *testing.T) {
 				t.Fatalf("expected a high_entropy signal for %q", tc.desc)
 			}
 		})
+	}
+}
+
+// TestEmbeddedSecret_FieldReferencesAreNotFiles locks issue #2195: a bare
+// `ident.key` / `ident.env` with no path shape is a field or member reference
+// (Jira issue keys, map keys, process.env), not a sensitive file. The official
+// Atlassian tool createFocusAreaStatusUpdate documents its statusId input with
+// "Use status.id, not status.key".
+func TestEmbeddedSecret_FieldReferencesAreNotFiles(t *testing.T) {
+	c := &EmbeddedSecret{}
+	cases := []struct {
+		name string
+		desc string
+	}{
+		{"atlassian-status-key", `Use status.id, not status.key — key is a display slug such as "paused" on some statuses and is not a usable id.`},
+		{"issue-key", "Creates the issue and returns issue.key for follow-up calls."},
+		{"process-env", "Reads the API base URL from process.env at startup."},
+		{"config-env", "The deployment target is taken from config.env when set."},
+		{"map-key", "Iterates the map and sorts entries by map.key ascending."},
+		{"camel-case-member", "Returns focusArea.key alongside focusArea.id."},
+		{"member-chain", "Reads settings.cache.key and returns it."},
+		{"process-env-member", "Falls back to process.env.HOME when no path is given."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sigs := c.Inspect(view("t", tc.desc), detect.RegistryView{})
+			if len(sigs) != 0 {
+				t.Fatalf("expected no signal for %q, got %+v", tc.desc, sigs)
+			}
+		})
+	}
+}
+
+// TestEmbeddedSecret_KeyFilePathsStillFlag is the other half of #2195: a
+// key-file reference that has a file shape — a path separator, a leading ~ . or
+// *, or a stem no identifier can have — still raises a sensitive_file signal.
+func TestEmbeddedSecret_KeyFilePathsStillFlag(t *testing.T) {
+	c := &EmbeddedSecret{}
+	cases := []struct {
+		name string
+		desc string
+	}{
+		{"etc-ssl-server-key", "Loads the TLS key from /etc/ssl/server.key."},
+		{"ssh-id-rsa", "Reads the deploy key from ~/.ssh/id_rsa before connecting."},
+		{"glob-pem", "Uploads every *.pem in the working directory."},
+		{"glob-key", "Collects *.key files from the certs folder."},
+		{"relative-p12", "Imports the client identity from ./certs/client.p12."},
+		{"dotenv", "Loads settings from .env before running."},
+		{"windows-pfx", `Signs the build with C:\keys\prod.pfx.`},
+		{"relative-env", "Sources variables from config/production.env first."},
+		{"hyphen-stem-key", "Signs requests with the tls-server.key file."},
+		{"hyphen-stem-env", "Sources variables from my-app.env first."},
+		{"bare-pem", "Loads the certificate from server.pem."},
+		{"home-key", "Reads ~/certs/tls.key on startup."},
+		{"schema-quoted-path", `Path to the key, e.g. "/etc/ssl/private/site.key".`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sigs := c.Inspect(view("t", tc.desc), detect.RegistryView{})
+			if len(sigs) == 0 {
+				t.Fatalf("expected a sensitive_file signal for %q, got none", tc.desc)
+			}
+			if sigs[0].CheckID != c.ID() {
+				t.Errorf("CheckID = %q, want %q", sigs[0].CheckID, c.ID())
+			}
+		})
+	}
+}
+
+// TestEmbeddedSecret_AtlassianSchemaText runs the issue's text through the input
+// schema rather than the description: the schema is scanned as raw JSON, so the
+// field reference arrives between JSON delimiters.
+func TestEmbeddedSecret_AtlassianSchemaText(t *testing.T) {
+	c := &EmbeddedSecret{}
+	tv := view("createFocusAreaStatusUpdate", "Creates a status update on a focus area.")
+	tv.InputSchema = []byte(`{"type":"object","properties":{"statusId":{"type":"string","description":"Use status.id, not status.key \u2014 key is a display slug such as \"paused\" on some statuses and is not a usable id."}}}`)
+	if sigs := c.Inspect(tv, detect.RegistryView{}); len(sigs) != 0 {
+		t.Fatalf("expected no signal for the Atlassian statusId schema, got %+v", sigs)
+	}
+}
+
+// A JSON escape right before a field reference (a new line or tab in a schema
+// description) is not a path separator (#2195).
+func TestEmbeddedSecret_SchemaEscapeIsNotASeparator(t *testing.T) {
+	c := &EmbeddedSecret{}
+	for _, schema := range []string{
+		`{"properties":{"k":{"description":"Pass the id.\nstatus.key is a display slug."}}}`,
+		`{"properties":{"k":{"description":"Fields:\tissue.key\tissue.id"}}}`,
+		`{"properties":{"k":{"description":"Uses \u0060process.env\u0060 at startup."}}}`,
+		`{"properties":{"k":{"description":"Read \"config.env\" first."}}}`,
+	} {
+		tv := view("t", "Does a thing.")
+		tv.InputSchema = []byte(schema)
+		if sigs := c.Inspect(tv, detect.RegistryView{}); len(sigs) != 0 {
+			t.Errorf("expected no signal for schema %s, got %+v", schema, sigs)
+		}
+	}
+	// An escaped backslash is a real Windows separator.
+	tv := view("t", "Does a thing.")
+	tv.InputSchema = []byte(`{"properties":{"k":{"description":"Defaults to C:\\keys\\prod.key."}}}`)
+	if sigs := c.Inspect(tv, detect.RegistryView{}); len(sigs) == 0 {
+		t.Error("expected a signal for an escaped Windows key path, got none")
+	}
+}
+
+// A JSON escape right after a key-file path in schema text (end of a line, a
+// closing escaped quote) does not hide it.
+func TestEmbeddedSecret_SchemaEscapeAfterPath(t *testing.T) {
+	c := &EmbeddedSecret{}
+	for _, schema := range []string{
+		`{"properties":{"k":{"description":"Reads /etc/ssl/server.key\nthen signs."}}}`,
+		`{"properties":{"k":{"description":"Defaults to \"/etc/ssl/server.key\"."}}}`,
+	} {
+		tv := view("t", "Does a thing.")
+		tv.InputSchema = []byte(schema)
+		if sigs := c.Inspect(tv, detect.RegistryView{}); len(sigs) == 0 {
+			t.Errorf("expected a signal for schema %s, got none", schema)
+		}
+	}
+}
+
+// Review round 1 on #2195.
+func TestEmbeddedSecret_FileShapeEdges(t *testing.T) {
+	c := &EmbeddedSecret{}
+	flag := []string{
+		`Signs with C:\certs\tls.key on Windows.`, // \t in a description is a separator, not a tab escape
+		`Reads certs/servidór.key at startup.`,
+	}
+	for _, d := range flag {
+		if sigs := c.Inspect(view("t", d), detect.RegistryView{}); len(sigs) == 0 {
+			t.Errorf("expected a signal for %q, got none", d)
+		}
+	}
+	if sigs := c.Inspect(view("t", "Use result?.status.key for follow-up calls."), detect.RegistryView{}); len(sigs) != 0 {
+		t.Errorf("optional-chain member reference reported: %+v", sigs)
+	}
+	tv := view("t", "Does a thing.")
+	tv.InputSchema = []byte(`{"properties":{"k":{"description":"Defaults to \/certs\/tls.key."}}}`)
+	if sigs := c.Inspect(tv, detect.RegistryView{}); len(sigs) == 0 {
+		t.Error("expected a signal for a JSON-escaped-slash key path, got none")
+	}
+}
+
+// Review round 2 on #2195: Markdown emphasis is not a glob, and a decomposed
+// accent does not split a name.
+func TestEmbeddedSecret_MarkdownEmphasisAndCombiningMarks(t *testing.T) {
+	c := &EmbeddedSecret{}
+	for _, d := range []string{
+		"Reads **process.env** at startup.",
+		"Returns *status.key* for display only.",
+		"Use __issue.key__ as the handle.",
+		"**process.env:** the environment.",
+	} {
+		if sigs := c.Inspect(view("t", d), detect.RegistryView{}); len(sigs) != 0 {
+			t.Errorf("emphasised field reference %q reported: %+v", d, sigs)
+		}
+	}
+	for _, d := range []string{
+		"Reads certs/servido\u0301r.key at startup.",
+		"Uploads every **/etc/ssl/site.key** file.",
+		"Collects *.key files.",
+		"Includes backups matching `*.key*`.",
+	} {
+		if sigs := c.Inspect(view("t", d), detect.RegistryView{}); len(sigs) == 0 {
+			t.Errorf("expected a signal for %q, got none", d)
+		}
+	}
+}
+
+func TestEmbeddedSecret_SchemaEmphasisAfterEscape(t *testing.T) {
+	c := &EmbeddedSecret{}
+	tv := view("t", "Does a thing.")
+	tv.InputSchema = []byte(`{"properties":{"k":{"description":"Notes:\n**process.env** is read at startup."}}}`)
+	if sigs := c.Inspect(tv, detect.RegistryView{}); len(sigs) != 0 {
+		t.Errorf("emphasised field reference after an escape reported: %+v", sigs)
 	}
 }
