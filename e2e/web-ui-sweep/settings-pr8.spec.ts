@@ -101,3 +101,12 @@ test('the profile editor action row sits after the tool rules and covers nothing
     await noSidewaysScroll(page)
   }
 })
+
+test('a setting the config file sets is marked modified; one it leaves out is not', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  // The launcher's config file sets tools_limit and leaves routing_mode out.
+  await open(page, '/settings?focus=tools_limit')
+  await expect(page.locator('[data-test="setting-modified-tools_limit"]')).toBeVisible()
+  await open(page, '/settings?focus=routing_mode')
+  await expect(page.locator('[data-test="setting-modified-routing_mode"]')).toHaveCount(0)
+})
