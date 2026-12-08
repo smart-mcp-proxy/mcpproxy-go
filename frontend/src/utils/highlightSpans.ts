@@ -69,9 +69,9 @@ export const MAX_RENDERED_SPANS = 20
  * Whether a span can still be trusted to point at the words it was recorded
  * against.
  *
- * Phase 1 only marks the description: `input_schema` / `output_schema` spans are
- * real but have no render surface here yet, and marking them against the
- * description text would point at arbitrary prose.
+ * A span is checked against the string it names (`path`, #2197): the
+ * description by default, or one schema field's value. Marking a span against
+ * any other text would point at arbitrary prose.
  *
  * When `snippet` is present it is a checksum, not a locator: the backend shipped
  * `CapSpanSnippet(raw[byteStart:byteEnd])`, so the SAME escaping must be applied
@@ -87,9 +87,30 @@ export const MAX_RENDERED_SPANS = 20
  * covers (see detect.DescriptionSpan), so even the prefix branch is comparing
  * against the whole marked range and not a leading fragment of it.
  */
-export function isSpanUsable(text: string, span: FindingSpan | null | undefined): boolean {
+/** The path of the tool description, the default render surface. */
+export const DESCRIPTION_PATH = 'description'
+
+/**
+ * Whether a span indexes the string at `path` (#2197). A description span from
+ * before #2197 carries no `path` and still indexes the description; a schema
+ * span must name its path, because one without (recorded before #2197) carries
+ * raw-JSON offsets that index nothing the UI holds.
+ */
+export function spanTargets(span: FindingSpan | null | undefined, path: string = DESCRIPTION_PATH): boolean {
   if (!span) return false
-  if (span.field !== 'description') return false
+  if (path === DESCRIPTION_PATH) {
+    return span.field === 'description' && (span.path === undefined || span.path === DESCRIPTION_PATH)
+  }
+  return span.field !== 'description' && span.path === path
+}
+
+export function isSpanUsable(
+  text: string,
+  span: FindingSpan | null | undefined,
+  path: string = DESCRIPTION_PATH,
+): boolean {
+  if (!span) return false
+  if (!spanTargets(span, path)) return false
   if (!Number.isInteger(span.start) || !Number.isInteger(span.end)) return false
   if (span.start < 0 || span.end > text.length || span.start >= span.end) return false
 
@@ -143,12 +164,13 @@ export function isSpanUsable(text: string, span: FindingSpan | null | undefined)
 export function usableSources(
   text: string,
   sources: SpanSource[],
+  path: string = DESCRIPTION_PATH,
 ): { rendered: SpanSource[]; hidden: number; unverified: number } {
-  const usable = sources.filter((source) => isSpanUsable(text, source.span))
-  // Schema spans are not "unverified" — they have no render surface here at all,
-  // so they are not a staleness signal and must not raise the stale note.
+  const usable = sources.filter((source) => isSpanUsable(text, source.span, path))
+  // Spans for another field are not "unverified" — they belong to a different
+  // render surface, so they are not a staleness signal for this one.
   const unverified = sources.filter(
-    (source) => source.span?.field === 'description' && !isSpanUsable(text, source.span),
+    (source) => spanTargets(source.span, path) && !isSpanUsable(text, source.span, path),
   ).length
 
   const seen = new Set<string>()
@@ -160,9 +182,17 @@ export function usableSources(
     deduped.push(source)
   }
 
-  deduped.sort((a, b) => a.span.start - b.span.start || a.span.end - b.span.end)
+  const byPosition = (a: SpanSource, b: SpanSource) => a.span.start - b.span.start || a.span.end - b.span.end
+  deduped.sort(byPosition)
 
-  const rendered = deduped.slice(0, MAX_RENDERED_SPANS).map((source, i) => ({
+  // A masked span (a credential) is never capped away: dropping it would leave
+  // the credential drawn as plain text. Masks take their slots first, the
+  // other spans fill the rest in text order (#2197, Sol c2).
+  const masks = deduped.filter((source) => source.span.masked)
+  const others = deduped.filter((source) => !source.span.masked)
+  const kept = [...masks, ...others.slice(0, Math.max(0, MAX_RENDERED_SPANS - masks.length))].sort(byPosition)
+
+  const rendered = kept.map((source, i) => ({
     ...source,
     index: i + 1,
   }))
@@ -176,8 +206,12 @@ export function usableSources(
  * them. Unverifiable spans are dropped here too, so a caller that skips that
  * step still cannot produce a mark on unverified text.
  */
-export function segmentByFindings(text: string, sources: SpanSource[]): Segment[] {
-  const usable = sources.filter((source) => isSpanUsable(text, source.span))
+export function segmentByFindings(
+  text: string,
+  sources: SpanSource[],
+  path: string = DESCRIPTION_PATH,
+): Segment[] {
+  const usable = sources.filter((source) => isSpanUsable(text, source.span, path))
   if (usable.length === 0) {
     // An empty description has no segment at all; the round-trip invariant still
     // holds because ''.join of nothing is ''.

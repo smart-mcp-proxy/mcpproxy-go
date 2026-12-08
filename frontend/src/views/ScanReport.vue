@@ -193,8 +193,13 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
           <span class="text-xs">
-            {{ highlightedFindingCount }} finding(s) highlighted below match the signature(s)
-            from the held tool change.
+            <template v-if="highlightLocation">
+              The finding opened from the tool card is highlighted below.
+            </template>
+            <template v-else>
+              {{ highlightedFindingCount }} finding(s) highlighted below match the signature(s)
+              from the held tool change.
+            </template>
           </span>
         </div>
 
@@ -237,7 +242,7 @@
                   <span
                     v-if="isFindingHighlighted(finding)"
                     class="badge badge-xs badge-primary shrink-0"
-                    title="Matches a signature from the held tool change"
+                    :title="highlightLocation ? 'The finding opened from the tool card' : 'Matches a signature from the held tool change'"
                   >
                     matched
                   </span>
@@ -849,8 +854,18 @@ const highlightSignals = computed<Set<string>>(() => {
   return out
 })
 
+// `?location=` (#2197, set by a tool card's "Open in scan report") narrows the
+// signal highlight to one `server:tool`, so a rule that fired on several tools
+// highlights only the finding the card was showing. It never highlights alone.
+const highlightLocation = computed<string>(() => {
+  const raw = route.query.location
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value : ''
+})
+
 function isFindingHighlighted(finding: SecurityScanFinding): boolean {
   if (highlightSignals.value.size === 0) return false
+  if (highlightLocation.value && finding.location !== highlightLocation.value) return false
   const signals = finding.signals
   if (!signals || signals.length === 0) return false
   return signals.some((s) => typeof s === 'string' && highlightSignals.value.has(s.trim()))
