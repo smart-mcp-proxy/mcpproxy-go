@@ -1632,8 +1632,8 @@ Safety semantics:
 - Undo takes its **own safety backup** of the current file before restoring or
   deleting, returned as `backup_path` in the result
   (`action` = `restored` or `deleted`).
-- A macOS App-Data denial returns `403` + remediation, like the other
-  per-client routes.
+- A permission denial (on macOS, typically App Data) returns `403` +
+  remediation, like the other per-client routes.
 
 ##### macOS App Data privacy & Connect
 
@@ -1651,6 +1651,10 @@ tccutil reset SystemPolicyAppData com.smartmcpproxy.mcpproxy
 The overall `GET /api/v1/connect` listing never triggers this prompt (it is
 content-read-free); only the per-client routes above (status, preview,
 connect/disconnect, undo) can.
+
+On other platforms a permission denial is reported the same way (`denied`,
+`403`), with a generic remediation: make sure the account running mcpproxy can
+read and write the file and that no other program holds it open or locked.
 
 ### Clients (personal edition)
 
