@@ -88,6 +88,9 @@ type Fixture struct {
 	delay    time.Duration
 	// hold, when not nil, keeps every answer back until it is closed.
 	hold chan struct{}
+	// closed is set by Close; a Hold after it holds nothing, so a handler
+	// still running during shutdown cannot pick up a new gate.
+	closed bool
 	// instructions is sent in the initialize result when not empty.
 	instructions string
 }
@@ -121,9 +124,12 @@ func NewDetached(opts ...Option) *Fixture {
 // caller owns. It answers every path.
 func (f *Fixture) Handler() http.Handler { return http.HandlerFunc(f.handle) }
 
-// Close stops the server started by New or Start; it is a no-op for a fixture
-// built with NewDetached.
+// Close releases any held answers and stops the server started by New or
+// Start (a fixture built with NewDetached has no server to stop).
 func (f *Fixture) Close() {
+	f.mu.Lock()
+	f.closed = true
+	f.mu.Unlock()
 	f.releaseHold()
 	if f.srv != nil {
 		f.srv.Close()
@@ -224,17 +230,33 @@ func (f *Fixture) SetDelay(d time.Duration) {
 func (f *Fixture) Hold() (release func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.closed {
+		return func() {}
+	}
 	if f.hold == nil {
 		f.hold = make(chan struct{})
 	}
-	return f.releaseHold
+	gate := f.hold
+	// release ends only the hold it was issued for: a stale release called
+	// after a later Hold leaves the new gate alone.
+	return func() { f.releaseGate(gate) }
 }
 
+// releaseHold ends the current hold, if any.
 func (f *Fixture) releaseHold() {
 	f.mu.Lock()
+	gate := f.hold
+	f.mu.Unlock()
+	if gate != nil {
+		f.releaseGate(gate)
+	}
+}
+
+func (f *Fixture) releaseGate(gate chan struct{}) {
+	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.hold != nil {
-		close(f.hold)
+	if f.hold == gate {
+		close(gate)
 		f.hold = nil
 	}
 }

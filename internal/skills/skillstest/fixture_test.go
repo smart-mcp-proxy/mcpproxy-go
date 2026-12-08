@@ -350,6 +350,28 @@ func TestHoldKeepsAnswersUntilReleased(t *testing.T) {
 	assert.Len(t, list(t, fx, "").Entries, 1, "answers after release are not held")
 }
 
+// A release ends only its own hold, and a Hold after Close holds nothing, so
+// a stale release or a late Hold cannot strand a handler.
+func TestHoldReleaseIsBoundToItsGate(t *testing.T) {
+	fx := New(t)
+	releaseA := fx.Hold()
+	releaseA()
+	releaseB := fx.Hold()
+	releaseA() // stale: must not end hold B
+	fx.mu.Lock()
+	held := fx.hold != nil
+	fx.mu.Unlock()
+	assert.True(t, held, "a stale release ended a later hold")
+	releaseB()
+
+	fx.Close()
+	fx.Hold()
+	fx.mu.Lock()
+	held = fx.hold != nil
+	fx.mu.Unlock()
+	assert.False(t, held, "a Hold after Close must hold nothing")
+}
+
 func TestMutateChangesListingAndContent(t *testing.T) {
 	fx := New(t)
 	fx.AddSkill(pdfSkill())
