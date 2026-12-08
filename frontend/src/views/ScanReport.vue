@@ -298,6 +298,18 @@
                         >{{ finding.location }}</router-link>
                         <code v-else class="ml-1 bg-base-300 px-1 rounded">{{ finding.location }}</code>
                       </div>
+                      <!-- #2197: which string of the tool the match is in — the
+                           description or an input/output-schema field. -->
+                      <div
+                        v-for="field in findingFields(finding)"
+                        :key="field.path"
+                        class="col-span-2"
+                        data-test="finding-field"
+                      >
+                        <span class="text-base-content/50">Field:</span>
+                        <code class="ml-1 bg-base-300 px-1 rounded break-all">{{ field.path }}</code>
+                        <span v-if="field.checks.length" class="ml-1 text-base-content/50">({{ field.checks.join(', ') }})</span>
+                      </div>
                       <div v-if="findingSources(finding).length">
                         <span class="text-base-content/50">{{ findingSources(finding).length > 1 ? 'Sources:' : 'Source:' }}</span>
                         <span class="ml-1">{{ findingSourcesLabel(finding) }}</span>
@@ -415,6 +427,18 @@
                           title="Show these words in the tool description"
                         >{{ finding.location }}</router-link>
                         <code v-else class="ml-1 bg-base-300 px-1 rounded">{{ finding.location }}</code>
+                      </div>
+                      <!-- #2197: which string of the tool the match is in — the
+                           description or an input/output-schema field. -->
+                      <div
+                        v-for="field in findingFields(finding)"
+                        :key="field.path"
+                        class="col-span-2"
+                        data-test="finding-field"
+                      >
+                        <span class="text-base-content/50">Field:</span>
+                        <code class="ml-1 bg-base-300 px-1 rounded break-all">{{ field.path }}</code>
+                        <span v-if="field.checks.length" class="ml-1 text-base-content/50">({{ field.checks.join(', ') }})</span>
                       </div>
                       <div v-if="findingSources(finding).length">
                         <span class="text-base-content/50">{{ findingSources(finding).length > 1 ? 'Sources:' : 'Source:' }}</span>
@@ -682,6 +706,7 @@ import api from '@/services/api'
 import { formatDateTime } from '@/utils/datetime'
 import { useServersStore } from '@/stores/servers'
 import { useSystemStore } from '@/stores/system'
+import { findingFields } from '@/utils/findingFields'
 import { parseToolLocation, toolFocusPath } from '@/utils/toolLocation'
 import type { SecurityScanFinding, ThreatType } from '@/types/api'
 

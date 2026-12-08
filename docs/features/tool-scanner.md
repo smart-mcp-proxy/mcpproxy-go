@@ -287,6 +287,19 @@ an opaque run) is not reported. No host is trusted, so an opaque base64-style
 run is still reported wherever it appears, including in a URL on an example
 domain.
 
+**Where the match is, and what is masked.** The check decides its verdict over
+the whole tool text, then looks up which string the winning match is in: the
+description or one string value of the input or output schema. The finding
+names that field (`Field input_schema:/properties/statusId/description embeds a
+likely sensitive_file …`) and carries a span pointing at the match (see
+[Where a finding is](#where-a-finding-is)). Whether the match is shown depends
+on its category, decided on the backend:
+
+| Category | Evidence and span |
+|----------|-------------------|
+| `sensitive_file` (`~/.ssh/id_rsa`, `status.key`, `.env`) | Shown verbatim. A file name is not a secret, and you need to read it to judge the finding. |
+| Every credential category (cloud keys, private keys, tokens, database credentials, cards), `high_entropy`, and any category added later | Masked: the first four characters, then `*`. The span's `snippet` is masked the same way and the span is marked `masked: true`, so the credential is never part of a scan report, for an administrator or a scoped agent token. |
+
 ### At a glance
 
 | Check ID | Tier | Catches |
@@ -491,6 +504,33 @@ not scored by the gate) stays unenforced.
 
 A separate deterministic control signature keeps the bundle half of the gate
 from being vacuous; see [TPA Signature Database](/features/tpa-signatures#how-the-gate-blocks-a-bad-corpus).
+
+## Where a finding is {#where-a-finding-is}
+
+A finding's `spans` say which characters each contributing check matched
+(`internal/security/detect/span.go`). Every span carries:
+
+- `path` — the string the offsets index: `description`, or a schema field as
+  `<input_schema|output_schema>:<json-pointer>`, for example
+  `input_schema:/properties/statusId/description`.
+- `start` / `end` — half-open offsets in UTF-16 code units (JavaScript string
+  indices). For a schema span they index the decoded string value at `path`,
+  not the raw schema JSON.
+- `check_id`, `tier`, and `snippet` — a checksum of the matched text that the
+  Web UI recomputes from the live text before it marks anything. When
+  `masked` is true the snippet is the masked form, and the UI draws the mask in
+  place of the matched text.
+
+The scan report shows a **Field** row per finding, and the CLI prints the same
+line:
+
+```
+         Location: atlassian:createFocusAreaStatusUpdate
+         Field:    input_schema:/properties/statusId/description (secret.embedded)
+```
+
+Schema spans recorded before this change have no `path` and carry offsets into
+the raw schema JSON; they name no field and are not drawn.
 
 ## How it plugs in (unchanged entry points)
 
