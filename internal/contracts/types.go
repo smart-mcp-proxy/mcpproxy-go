@@ -1124,6 +1124,13 @@ type AuthStatus struct {
 	Message    string     `json:"message"`
 }
 
+// ServerLoginRequest is the optional body of POST /api/v1/servers/{id}/login.
+type ServerLoginRequest struct {
+	// SignInURL confirms the server's own sign-in page (health.sign_in_url),
+	// which the user was shown; without it that page is not opened.
+	SignInURL string `json:"sign_in_url,omitempty"`
+}
+
 // OAuthStartResponse is returned by POST /api/v1/servers/{id}/login when OAuth flow starts successfully.
 // Spec 020: OAuth Login Error Feedback
 type OAuthStartResponse struct {
@@ -1629,6 +1636,11 @@ type HealthStatus struct {
 	// login > set_secret > configure > edit_url > approve > restart >
 	// view_logs > enable. Always non-nil (empty slice, never null).
 	Actions []string `json:"actions"`
+
+	// SignInURL is the page the "login" action opens when the server asked
+	// for its own sign-in (an MCP URL elicitation). Show it in full before
+	// the user agrees, then send it back as ServerLoginRequest.SignInURL.
+	SignInURL string `json:"sign_in_url,omitempty"`
 }
 
 // UpdateInfo represents version update check information

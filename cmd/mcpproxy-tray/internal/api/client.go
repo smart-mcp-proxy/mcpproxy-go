@@ -46,6 +46,9 @@ type HealthStatus struct {
 	// Always non-nil (empty slice, never null) on a current core; may be
 	// absent from an older core's payload.
 	Actions []string `json:"actions"`
+	// SignInURL is the page the login opens when the server asked for its own
+	// sign-in (MCP URL elicitation): show it before opening, then send it back.
+	SignInURL string `json:"sign_in_url,omitempty"`
 }
 
 // Server represents a server from the API
@@ -527,6 +530,7 @@ func (c *Client) GetServers() ([]Server, error) {
 				Status:     getString(healthMap, "status"),
 				Usable:     getBool(healthMap, "usable"),
 				Actions:    getStringSlice(healthMap, "actions"),
+				SignInURL:  getString(healthMap, "sign_in_url"),
 			}
 			if c.logger != nil && server.Health.Level != "" {
 				c.logger.Debugw("Health extracted",
@@ -638,11 +642,17 @@ func (c *Client) ForceReconnectAllServers(reason string) error {
 	return nil
 }
 
-// TriggerOAuthLogin triggers OAuth login for a server
-func (c *Client) TriggerOAuthLogin(serverName string) error {
+// TriggerOAuthLogin triggers OAuth login for a server. signInURL confirms the
+// server's own sign-in page (health.sign_in_url) after the user saw it; leave
+// it empty for an OAuth sign-in.
+func (c *Client) TriggerOAuthLogin(serverName, signInURL string) error {
 	endpoint := fmt.Sprintf("/api/v1/servers/%s/login", url.PathEscape(serverName))
 
-	resp, err := c.makeRequest("POST", endpoint, nil)
+	var body interface{}
+	if signInURL != "" {
+		body = map[string]string{"sign_in_url": signInURL}
+	}
+	resp, err := c.makeRequest("POST", endpoint, body)
 	if err != nil {
 		return err
 	}

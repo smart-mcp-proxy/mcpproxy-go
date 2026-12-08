@@ -158,6 +158,9 @@ type Manager struct {
 	// the health calculator's failure-rate rule (Spec 113-d). In memory only.
 	callStats  *callstats.Registry
 	callHealth callHealthNotifier
+	// signInObserver is told when a server's own sign-in request (URL
+	// elicitation) appears, changes page or ends (SetSignInObserver).
+	signInObserver atomic.Pointer[func(server string)]
 
 	// tokenReconnect keeps last reconnect trigger time per server when detecting
 	// newly available OAuth tokens without explicit DB events (e.g., when CLI
@@ -3118,6 +3121,30 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 	return nil
 }
 
+// OpenURLSignIn opens the sign-in page a server asked for with a URL
+// elicitation. confirmedURL is the URL the user was shown; when it is not the
+// pending one, or no sign-in is pending, the error wraps
+// core.ErrSignInNotConfirmed.
+func (m *Manager) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error) {
+	m.mu.RLock()
+	client, exists := m.clients[serverName]
+	m.mu.RUnlock()
+	if !exists || client.Retired() {
+		return nil, fmt.Errorf("server not found: %s", serverName)
+	}
+	result, ok, err := client.StartURLSignIn(confirmedURL)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s no longer asks you to sign in", core.ErrSignInNotConfirmed, serverName)
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.logger.Info("Opened the sign-in the server asked for",
+		zap.String("server", serverName),
+		zap.Bool("browser_opened", result.BrowserOpened))
+	return result, nil
+}
+
 // StartManualOAuthQuick starts OAuth and returns browser status immediately.
 // Unlike StartManualOAuth (fully async, no result) or StartManualOAuthWithInfo (fully sync, blocks),
 // this returns browser status quickly but continues the OAuth callback handling in background.
@@ -3132,6 +3159,14 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	}
 
 	cfg := client.GetConfig()
+
+	// The server asked for a sign-in of its own with a URL elicitation
+	// (stdio servers included): that page opens only through OpenURLSignIn,
+	// with the URL the user was shown. Refused here with the URL to show.
+	if url, _ := client.PendingURLSignIn(); url != "" {
+		return nil, fmt.Errorf("%w: %s asks you to sign in at %s", core.ErrSignInNotConfirmed, cfg.Name, url)
+	}
+
 	m.logger.Info("Starting quick OAuth flow (returns browser status immediately)",
 		zap.String("server", cfg.Name))
 

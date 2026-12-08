@@ -100,6 +100,8 @@ export interface HealthStatus {
   usable: boolean;
   /** Every applicable next step, in priority order (FR-012). Action always equals actions[0] (or action is '' when empty). */
   actions: HealthAction[];
+  /** The page the login action opens when the server asked for its own sign-in; show it before opening and send it back to POST /login. */
+  sign_in_url?: string;
 }
 
 // Needs-attention list (Spec 109 FR-001-007) - generated from

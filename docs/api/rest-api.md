@@ -479,6 +479,22 @@ Restart a server.
 
 Initiate OAuth authentication flow for a server.
 
+A server can also ask for a sign-in of its own (an MCP URL elicitation, see
+[Servers that ask you to sign in themselves](../features/oauth-authentication.md#servers-that-ask-you-to-sign-in-themselves-stdio)).
+Its health then carries `sign_in_url`, the page the login opens. Show that URL
+to the user in full, then send it back:
+
+```json
+{"sign_in_url": "https://example.com/connect"}
+```
+
+A request without it, or with a URL that is no longer the pending one, opens
+nothing and answers `409 Conflict`; the error names the pending URL. With it,
+the response is the one below, with that page as `auth_url`. Agent tokens never
+see `sign_in_url` (on `GET /api/v1/servers`, `GET /api/v1/servers/{id}/diagnostics`
+or the SSE `servers.changed` payload), and for such a server they get the generic
+sign-in text as `health.detail` instead of the server's own message.
+
 **Response (200 OK):**
 ```json
 {
