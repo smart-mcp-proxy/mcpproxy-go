@@ -1,6 +1,5 @@
-import { schemaFieldValue, readableFieldPath, findingReportLink } from '@/utils/findingFields'
 import { describe, it, expect } from 'vitest'
-import { findingFields } from '@/utils/findingFields'
+import { findingFields, schemaFieldValue, readableFieldPath, findingReportLink } from '@/utils/findingFields'
 
 describe('findingFields (#2197)', () => {
   it('groups spans by path in first-seen order and skips spans without one', () => {

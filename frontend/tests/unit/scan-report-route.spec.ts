@@ -96,6 +96,24 @@ vi.mock('@/services/api', () => {
               title: 'Finding without signals',
               description: 'A finding that carries no deterministic check ids.',
             },
+            {
+              threat_type: 'tool_poisoning',
+              threat_level: 'warning',
+              rule_id: 'detect.secret.embedded',
+              title: 'Embedded secret',
+              description: 'Description embeds a likely sensitive_file.',
+              signals: ['secret.embedded'],
+              location: 'srv:read_status',
+            },
+            {
+              threat_type: 'tool_poisoning',
+              threat_level: 'warning',
+              rule_id: 'detect.secret.embedded',
+              title: 'Embedded secret',
+              description: 'Description embeds a likely cloud_credentials.',
+              signals: ['secret.embedded'],
+              location: 'srv:connect_backend',
+            },
           ],
         })
       ),
@@ -199,5 +217,20 @@ describe('ScanReport — ?signal= finding highlighting (spec 088 T018 / FR-011)'
   it('notes the highlight only when at least one finding matched', async () => {
     const wrapper = await mountReport(`?signal=${encodeURIComponent(TPA_SIGNAL)}`)
     expect(wrapper.find('[data-test="signal-highlight-note"]').exists()).toBe(true)
+  })
+})
+
+describe('ScanReport — ?location= narrows the highlight to one tool (#2197)', () => {
+  it('highlights only the finding at that location when the signal matches several', async () => {
+    const all = await mountReport('?signal=secret.embedded')
+    expect(all.findAll('[data-test="finding-highlighted"]')).toHaveLength(2)
+    const one = await mountReport('?signal=secret.embedded&location=srv%3Aconnect_backend')
+    const highlighted = one.findAll('[data-test="finding-highlighted"]')
+    expect(highlighted).toHaveLength(1)
+    expect(highlighted[0].text()).toContain('cloud_credentials')
+  })
+  it('ignores ?location= without a matching signal', async () => {
+    const wrapper = await mountReport('?location=srv%3Aconnect_backend')
+    expect(wrapper.find('[data-test="finding-highlighted"]').exists()).toBe(false)
   })
 })

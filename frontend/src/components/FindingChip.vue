@@ -21,7 +21,7 @@
     <span v-else aria-hidden="true">{{ presentation.icon }}</span>
     <span>{{ presentation.label }}</span>
     <span v-if="stale && state !== 'stale'" aria-hidden="true" title="Findings may predate the current description">⟳</span>
-    <span v-if="expandable" aria-hidden="true" class="text-[0.6rem]">{{ expanded ? '▴' : '▾' }}</span>
+    <span v-if="expandable" aria-hidden="true" class="text-xs leading-none">{{ expanded ? '▴' : '▾' }}</span>
   </component>
 </template>
 

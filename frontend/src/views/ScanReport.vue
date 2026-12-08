@@ -849,8 +849,18 @@ const highlightSignals = computed<Set<string>>(() => {
   return out
 })
 
+// `?location=` (#2197, set by a tool card's "Open in scan report") narrows the
+// signal highlight to one `server:tool`, so a rule that fired on several tools
+// highlights only the finding the card was showing. It never highlights alone.
+const highlightLocation = computed<string>(() => {
+  const raw = route.query.location
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value : ''
+})
+
 function isFindingHighlighted(finding: SecurityScanFinding): boolean {
   if (highlightSignals.value.size === 0) return false
+  if (highlightLocation.value && finding.location !== highlightLocation.value) return false
   const signals = finding.signals
   if (!signals || signals.length === 0) return false
   return signals.some((s) => typeof s === 'string' && highlightSignals.value.has(s.trim()))
