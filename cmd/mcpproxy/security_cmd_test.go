@@ -610,3 +610,24 @@ func TestPrintFindingsListFieldEscapesControlRunes(t *testing.T) {
 		t.Fatalf("escaped path missing: %q", out)
 	}
 }
+
+// A finding's message can quote tool text (padding, bidi); it is escaped like
+// the field path before it reaches the terminal (#2197, Sol r2 #4).
+func TestPrintFindingsListWhatEscapesControlRunes(t *testing.T) {
+	out := captureStdout(t, func() {
+		printFindingsList([]interface{}{
+			map[string]interface{}{
+				"severity":    "low",
+				"rule_id":     "detect.secret.embedded",
+				"title":       "T\x1b]0;x\x07itle",
+				"description": "Field a‮b\x1b[2J embeds a likely sensitive_file.",
+			},
+		})
+	})
+	if strings.ContainsAny(out, "\x1b‮\x07") {
+		t.Fatalf("control runes reached the terminal: %q", out)
+	}
+	if !strings.Contains(out, `a\u202eb\u001b[2J embeds`) || !strings.Contains(out, `T\u001b]0;x\u0007itle`) {
+		t.Fatalf("escaped message missing: %q", out)
+	}
+}

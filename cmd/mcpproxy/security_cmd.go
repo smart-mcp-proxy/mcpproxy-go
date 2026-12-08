@@ -2099,7 +2099,7 @@ func printFindingsList(findings []interface{}) {
 
 		// Title (when ruleID is the headline label)
 		if title != "" && label == ruleID {
-			fmt.Println("         Title:    " + title)
+			fmt.Println("         Title:    " + escapeControlRunes(title))
 		}
 
 		// Description: this is the long-form rule explanation. Previously the
@@ -2111,7 +2111,7 @@ func printFindingsList(findings []interface{}) {
 				desc = desc[:240] + "..."
 			}
 			desc = strings.ReplaceAll(desc, "\n", " ")
-			fmt.Println("         What:     " + desc)
+			fmt.Println("         What:     " + escapeControlRunes(desc))
 		}
 
 		// Threat classification context (already used in the Web UI but absent

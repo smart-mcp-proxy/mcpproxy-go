@@ -156,12 +156,17 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		}
 	}
 
+	// secretMatches are every credential and high-entropy match in the whole
+	// text: a file name that repeats one of their values is masked too.
+	var secretMatches []string
+
 	// 1. Validated credential matchers (cloud/key/token/database/card).
 	for _, p := range patternList {
 		for _, m := range p.Match(raw) { // Match already filters through the validator
 			if m == "" || p.IsKnownExample(m) {
 				continue // documented placeholder — not a live secret
 			}
+			secretMatches = append(secretMatches, m)
 			consider(p.ConfidenceFor(m), string(p.Category), m, patternFinder(p))
 		}
 	}
@@ -180,6 +185,7 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		if !isHighEntropySecret(patternList, m) {
 			continue
 		}
+		secretMatches = append(secretMatches, m)
 		consider(highEntropyConfidence, "high_entropy", m, entropyFinder(patternList))
 	}
 
@@ -196,14 +202,16 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 	if f, start, end, ok := locateSecret(tool, bestFind); ok {
 		evidence = f.Text[start:end]
 		// A file name is shown verbatim only when it carries no credential
-		// material itself: /etc/keys/<token>.key is a token (Sol r1 A1).
-		if !masked && containsSecretMaterial(patternList, evidence) {
+		// material itself: /etc/keys/<token>.key is a token (Sol r1 A1), also
+		// when the token is recognised only by context elsewhere in the
+		// metadata ("Bearer <token>", Sol r2 #1).
+		if !masked && (containsSecretMaterial(patternList, evidence) || repeatsSecretValue(evidence, secretMatches)) {
 			masked = true
 		}
 		// A credential that is also part of the field's PATH (a property named
 		// after it) would leak through the path and the message; name no field
 		// for it (Sol r1 A2).
-		if masked && pathHolds(f.Path, evidence) {
+		if masked && (pathHolds(f.Path, evidence) || containsSecretMaterial(patternList, f.Path) || repeatsSecretValue(f.Path, secretMatches)) {
 			where = "A schema field"
 		} else {
 			where = "Description"
@@ -216,7 +224,7 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 				spans = detect.FieldSpan(c.ID(), detect.TierSoft, tool, f, start, end)
 			}
 		}
-	} else if !masked && containsSecretMaterial(patternList, evidence) {
+	} else if !masked && (containsSecretMaterial(patternList, evidence) || repeatsSecretValue(evidence, secretMatches)) {
 		masked = true
 	}
 	if masked {
@@ -267,6 +275,23 @@ func containsSecretMaterial(patternList []*patterns.Pattern, text string) bool {
 	for _, m := range entropyCandidate.FindAllString(text, -1) {
 		if isHighEntropySecret(patternList, m) {
 			return true
+		}
+	}
+	return false
+}
+
+// secretValueRun is a run of token characters inside a credential match.
+var secretValueRun = regexp.MustCompile(`[A-Za-z0-9+/=_\-.]{8,}`)
+
+// repeatsSecretValue reports whether text repeats the value of any credential
+// or high-entropy match: every run of 8+ token characters inside a match. It
+// over-masks (a label such as DB_PASSWORD counts too), which is the safe side.
+func repeatsSecretValue(text string, secretMatches []string) bool {
+	for _, m := range secretMatches {
+		for _, v := range secretValueRun.FindAllString(m, -1) {
+			if strings.Contains(text, v) {
+				return true
+			}
 		}
 	}
 	return false

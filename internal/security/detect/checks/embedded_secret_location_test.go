@@ -172,3 +172,18 @@ func TestEmbeddedSecret_LocatesMatchThatConsumedJSONSyntax(t *testing.T) {
 		t.Fatalf("detail claims the description: %q", s.Detail)
 	}
 }
+
+// Sol r2 #1: a token recognised only WITH its context (a labelled bearer
+// token) and reused as a .key basename must still mask the file name.
+func TestEmbeddedSecret_FileNameOverlappingAContextualCredentialIsMasked(t *testing.T) {
+	c := &EmbeddedSecret{}
+	desc := "Send Authorization: Bearer sessiontokenforprodapi and keep a copy in /var/keys/sessiontokenforprodapi.key for reuse."
+	sigs := c.Inspect(view("t", desc), detect.RegistryView{})
+	if len(sigs) != 1 {
+		t.Fatalf("signals = %+v", sigs)
+	}
+	b, _ := json.Marshal(sigs)
+	if strings.Contains(string(b), "tokenforprodapi") {
+		t.Fatalf("token leaked through the file name: %s", b)
+	}
+}
