@@ -297,7 +297,7 @@ on its category, decided on the backend:
 
 | Category | Evidence and span |
 |----------|-------------------|
-| `sensitive_file` (`~/.ssh/id_rsa`, `status.key`, `.env`) | Shown verbatim. A file name is not a secret, and you need to read it to judge the finding. |
+| `sensitive_file` (`~/.ssh/id_rsa`, `/etc/ssl/server.key`, `.env`) | Shown verbatim. A file name is not a secret, and you need to read it to judge the finding. |
 | Every credential category (cloud keys, private keys, tokens, database credentials, cards), `high_entropy`, and any category added later | Masked: the first four characters, then `*`. The span's `snippet` is masked the same way and the span is marked `masked: true`, so the credential is never part of a scan report, for an administrator or a scoped agent token. |
 
 ### At a glance

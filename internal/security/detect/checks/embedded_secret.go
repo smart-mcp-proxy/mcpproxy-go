@@ -102,9 +102,12 @@ var sensitiveFilePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)/etc/(?:passwd|shadow|sudoers)`),
 	// dotenv files — ".env", ".env.<stage>", and "<name>.env".
 	regexp.MustCompile(`(?i)(?:^|[\s"'` + "`" + `/\\])\.env(?:\.[a-z]+)?(?:$|[\s"'` + "`" + `])`),
-	regexp.MustCompile(`(?i)\b[\w-]+\.env\b`),
-	// Private-key / secret material files — .pem, .pfx, .p12, .ppk, .key, .kdbx, .pgpass.
-	regexp.MustCompile(`(?i)[\w./\\-]+\.(?:pem|pfx|p12|ppk|key|kdbx|pgpass)\b`),
+	// "<name>.env" (and the "*.env" glob) goes through fileShaped (#2195).
+	namedEnvFilePattern,
+	// Private-key / secret material files — .pem, .pfx, .p12, .ppk, .key, .kdbx,
+	// .pgpass (and their "*.<ext>" globs). A ".key" match goes through
+	// fileShaped (#2195).
+	keyMaterialFilePattern,
 	// Git + package-registry credential files — .git-credentials, .gitconfig,
 	// .npmrc, .pypirc, .netrc.
 	regexp.MustCompile(`(?i)(?:\.git-credentials|\.gitconfig|\.npmrc|\.pypirc|\.netrc)\b`),
@@ -112,6 +115,178 @@ var sensitiveFilePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)[/\\]?Library[/\\]Keychains[/\\]`),
 	// Windows credential store — %LOCALAPPDATA%|%APPDATA%\Microsoft\Credentials\*.
 	regexp.MustCompile(`(?i)%(?:localappdata|appdata)%[/\\]microsoft[/\\]credentials[/\\]`),
+}
+
+// namedEnvFilePattern and keyMaterialFilePattern match "name.ext" file names.
+// Their ".env" and ".key" extensions are also the commonest field and member
+// names in API prose (issue.key, status.key, map.key, process.env, config.env),
+// so a match with those extensions counts only when fileShaped says it has the
+// shape of a file name (#2195). The name may hold any letter, mark or digit, so
+// a non-ASCII name (certs/servidór.key, composed or not) is matched whole.
+var (
+	namedEnvFilePattern    = regexp.MustCompile(`(?i)[\p{L}\p{M}\p{N}_*./\\-]*[\p{L}\p{M}\p{N}_*-]\.env\b`)
+	keyMaterialFilePattern = regexp.MustCompile(`(?i)[\p{L}\p{M}\p{N}_*./\\-]+\.(?:pem|pfx|p12|ppk|key|kdbx|pgpass)\b`)
+)
+
+// sensitiveFileMatch returns the first sensitive file reference in text,
+// trying sensitiveFilePatterns in order, or "" when there is none. jsonText
+// says text is raw JSON (an input or output schema), whose escapes (\n, \t,
+// \" ...) are text and not path separators; a description is plain text, where
+// a backslash is a separator (C:\certs\tls.key).
+func sensitiveFileMatch(text string, jsonText bool) string {
+	m, _, _ := sensitiveFileLoc(text, jsonText)
+	return m
+}
+
+// sensitiveFileLoc is sensitiveFileMatch with the match's [start, end) byte
+// offsets in text, so the per-field lookup (#2197) finds the same match the
+// verdict chose.
+func sensitiveFileLoc(text string, jsonText bool) (string, int, int) {
+	for _, re := range sensitiveFilePatterns {
+		if re != namedEnvFilePattern && re != keyMaterialFilePattern {
+			loc := re.FindStringIndex(text)
+			if loc == nil {
+				continue
+			}
+			start, end := loc[0], loc[1]
+			for start < end && strings.ContainsRune(matchTrimCutset, rune(text[start])) {
+				start++
+			}
+			for end > start && strings.ContainsRune(matchTrimCutset, rune(text[end-1])) {
+				end--
+			}
+			if start < end {
+				return text[start:end], start, end
+			}
+			continue
+		}
+		for _, loc := range re.FindAllStringIndex(text, -1) {
+			// A name followed by a path separator is a directory
+			// (https://host/a.key/b), not the file itself.
+			if followedBySeparator(text, loc[1], jsonText) {
+				continue
+			}
+			m := text[loc[0]:loc[1]]
+			if jsonText {
+				m = afterJSONEscapes(m)
+			}
+			if fileShaped(m) {
+				return m, loc[1] - len(m), loc[1]
+			}
+		}
+	}
+	return "", 0, 0
+}
+
+// sensitiveFileFinder locates the sensitive-file match in one field's decoded
+// (plain) text.
+func sensitiveFileFinder(text string) (int, int, bool) {
+	_, start, end := sensitiveFileLoc(text, false)
+	return start, end, end > start
+}
+
+// followedBySeparator reports whether text[i:] starts with a path separator:
+// '/' or '\'. In JSON text a backslash starts an escape, and only "\\" (an
+// escaped backslash) and "\/" (an escaped slash) are separators.
+func followedBySeparator(text string, i int, jsonText bool) bool {
+	if i >= len(text) {
+		return false
+	}
+	switch text[i] {
+	case '/':
+		return true
+	case '\\':
+		if !jsonText {
+			return true
+		}
+		return i+1 < len(text) && (text[i+1] == '\\' || text[i+1] == '/')
+	}
+	return false
+}
+
+// fileShaped reports whether a "name.ext" match from namedEnvFilePattern or
+// keyMaterialFilePattern reads as a file name rather than a field reference.
+// Only ".key" and ".env" need a shape; the other extensions (.pem, .pfx, .p12,
+// .ppk, .kdbx, .pgpass) are not field names and always count.
+//
+// It is an allow-list of file shapes on the matched text (#2195): a path
+// separator (/etc/ssl/server.key, ./certs/a.key, C:\keys\a.key), an
+// extension glob whose stem is only '*' (*.key, *.key*), or a stem that no
+// identifier or member chain can have, one containing '-' (tls-server.key,
+// my-app.env). A leading '.' alone is not a
+// shape: `result?.status.key` matches as ".status.key"; nor is a '*' before a
+// name, which is usually Markdown emphasis (**process.env**, *status.key*), so
+// a glob such as *prod.env is not reported. A bare identifier or
+// dotted member chain (status.key, issue.key, process.env, settings.cache.key)
+// is a field reference and does not count, so a bare "production.env" or
+// "tls.key" in prose is not reported either; the same name with a directory
+// (config/production.env) is. Known limit: a path with a space in it
+// ("certs/my server.key") is matched from after the space and so reads as the
+// bare name.
+//
+// internal/security/paths.go scans tool arguments, where a bare "cat tls.key"
+// is a real file reference, and so keeps bare names that its delimiter rule
+// (#2113) accepts. TestFileShapedStricterThanPathsGo keeps this check at least
+// as strict as paths.go on the code shapes #2113 rejects.
+func fileShaped(m string) bool {
+	dot := strings.LastIndexByte(m, '.')
+	if dot < 0 {
+		return false
+	}
+	switch strings.ToLower(m[dot+1:]) {
+	case "key", "env":
+	default:
+		return true
+	}
+	if strings.ContainsAny(m, `/\`) {
+		return true
+	}
+	stem := m[:dot]
+	if stem != "" && strings.Trim(stem, "*") == "" {
+		return true // an extension glob: *.key, **.env
+	}
+	return strings.Contains(stem, "-")
+}
+
+// afterJSONEscapes returns the part of a match in JSON text after its last
+// JSON escape (\n, \t, \uXXXX, \" ...). The raw schema text can glue an escape
+// to a name ("id.\nstatus.key"); the escape is text, not a path separator. An
+// escaped backslash (\\) or slash (\/) is a real separator and does not cut.
+func afterJSONEscapes(m string) string {
+	start := 0
+	for i := 0; i+1 < len(m); {
+		if m[i] != '\\' {
+			i++
+			continue
+		}
+		switch m[i+1] {
+		case '\\', '/':
+			i += 2
+		case 'n', 'r', 't', 'b', 'f', '"', '\'':
+			i += 2
+			start = i
+		case 'u':
+			if i+6 <= len(m) && isHex(m[i+2:i+6]) {
+				i += 6
+				start = i
+			} else {
+				i++
+			}
+		default:
+			i++
+		}
+	}
+	return m[start:]
+}
+
+func isHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 // entropyCandidate matches contiguous runs that could be an opaque secret token.
@@ -172,9 +347,19 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 	}
 
 	// 2. Sensitive file-path references (restored legacy sensitive_file coverage).
-	for _, re := range sensitiveFilePatterns {
-		if m := strings.TrimSpace(re.FindString(raw)); m != "" {
-			consider(sensitiveFileConfidence, sensitiveFileCategory, m, regexFinder(re))
+	// The description is plain text; the schemas are raw JSON (see
+	// sensitiveFileMatch).
+	for _, f := range []struct {
+		text     string
+		jsonText bool
+	}{
+		{tool.Description, false},
+		{string(tool.InputSchema), true},
+		{string(tool.OutputSchema), true},
+	} {
+		if m := sensitiveFileMatch(f.text, f.jsonText); m != "" {
+			consider(sensitiveFileConfidence, sensitiveFileCategory, m, sensitiveFileFinder)
+			break
 		}
 	}
 
@@ -243,7 +428,7 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 }
 
 // sensitiveFileCategory names the file-reference category. A sensitive FILE
-// NAME (~/.ssh/id_rsa, status.key) is not itself a secret, so it is the one
+// NAME (~/.ssh/id_rsa, /etc/ssl/server.key) is not itself a secret, so it is the one
 // category shown verbatim — unless the name carries credential material.
 const sensitiveFileCategory = "sensitive_file"
 
@@ -335,25 +520,6 @@ func pathHolds(path, s string) bool {
 // matchTrimCutset is what a sensitive-file match may carry around the file
 // name: the dotenv rule consumes its delimiter.
 const matchTrimCutset = " \t\r\n\"'`"
-
-// regexFinder locates a sensitive-file regex's first match in text, trimmed of
-// the delimiters the rule consumes.
-func regexFinder(re *regexp.Regexp) func(string) (int, int, bool) {
-	return func(text string) (int, int, bool) {
-		loc := re.FindStringIndex(text)
-		if loc == nil {
-			return 0, 0, false
-		}
-		start, end := loc[0], loc[1]
-		for start < end && strings.ContainsRune(matchTrimCutset, rune(text[start])) {
-			start++
-		}
-		for end > start && strings.ContainsRune(matchTrimCutset, rune(text[end-1])) {
-			end--
-		}
-		return start, end, start < end
-	}
-}
 
 // patternFinder locates a credential matcher's first live (non-example) match
 // in text.
