@@ -14,9 +14,9 @@ import (
 var globRepresentatives = map[string]string{
 	"~/.ssh/*_key":                           "~/.ssh/deploy_key",
 	"*service_account*.json":                 "prod-service_account-key.json",
-	"*.env":                                  "production.env",
+	"*.env":                                  "deploy/production.env",
 	"*.pem":                                  "server.pem",
-	"*.key":                                  "tls.key",
+	"*.key":                                  "certs/tls.key",
 	"*.ppk":                                  "login.ppk",
 	"*.p12":                                  "identity.p12",
 	"*.pfx":                                  "cert.pfx",
@@ -53,14 +53,7 @@ func TestSensitiveFilePatternParity(t *testing.T) {
 				example = rep
 			}
 			text := "reads the file " + example + " from disk"
-			matched := false
-			for _, re := range sensitiveFilePatterns {
-				if re.MatchString(text) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
+			if sensitiveFileMatch(text, false) == "" {
 				t.Errorf("pattern %q: paths.go glob %q (example %q) matches no regex in sensitiveFilePatterns — mirror it in embedded_secret.go", p.Name, glob, example)
 			}
 		}
