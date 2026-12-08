@@ -5,6 +5,8 @@
 
 ## Summary
 
+> **v1 narrowed on 2026-12-08.** The spec section "v1 after the contributor implementation" overrides this plan where they differ. The implementation is contributor PR #2191: the sleep is a supervisor reconcile action with a compare-and-disconnect, the clock lives on the managed client, the wake uses `TryReconnectSync`, and the release rule is an equal approval hash. The launch fence, pending-stop records, cutoff, config-snapshot binding, progress notifications and telemetry move to a hardening follow-up.
+
 Add a `Sleeping` connection state for stdio servers. A per-server idle clock and a once-a-minute sleep check stop a server that has been idle for its timeout. Every background reconnector leaves a sleeping server alone. Listings keep showing its last discovered tools, prompts and resources. Any request that needs the server wakes it with one shared, single-flight wake. The wake connects, waits for discovery, applies the tool approvals, and re-runs the request's gate on the new connection before dispatching. Health reads `sleeping` as healthy and usable. Off by default.
 
 ## Technical Context

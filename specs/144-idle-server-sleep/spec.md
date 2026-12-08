@@ -2,7 +2,7 @@
 
 **Feature Branch**: `144-idle-server-sleep`
 **Created**: 2026-12-01
-**Status**: Draft
+**Status**: Draft (v1 narrowed 2026-12-08, see "v1 after the contributor implementation")
 **Input**: GitHub issue [#2098](https://github.com/smart-mcp-proxy/mcpproxy-go/issues/2098) "Let enabled MCP servers sleep when idle (per-server timers, optional smart mode)". On the reporter's machine 19 of 21 servers are small Python/Node programs that together hold about 2.4 GB of memory while sitting unused for hours. The issue asks for a third state, *sleeping*: the server stays enabled and visible, its process is stopped, the first call wakes it, and it sleeps again after N idle minutes. N is global with a per-server override, `0` means never, default off.
 
 **Scope approved by the owner**: the basic idle timer only. The issue's optional "smart timers" step is out of scope (see [Out of scope](#out-of-scope)).
@@ -10,6 +10,41 @@
 **Related**: #354 / #363 (`reconnect_on_use`), #608 / #609 (ping liveness, discovery intervals, spec 074), #1013 (reconnect backoff, slow probes), #1910 / #1911 (fewer upstream requests; scale-to-zero remotes), Spec 032 / 117 / 120 (tool-level quarantine, capture-ordered inventories, structural change gate), Spec 105 (tool identity certified per connection generation), Spec 124 (activity attempts, `upstream_event` rows), Spec 125 (skills), Spec 139 (upstream resources), Spec 126 (telemetry schema 17).
 
 Code references are to `origin/main` at `47c747b28`.
+
+## v1 after the contributor implementation (2026-12-08)
+
+Contributor PR #2191 implements idle sleep independently. Reviewing it showed simpler answers than this spec for several mechanisms. The rest of this spec stays as the reference, except where this section overrides it. Where a functional requirement below conflicts with this section, this section wins for v1.
+
+**Adopted from #2191 (these replace the matching parts of FR-008, FR-011, FR-012 and FR-021):**
+
+- **A1 — Sleep is a supervisor reconcile action.** The supervisor plans `ActionSleep` on its normal reconcile tick (at most 30 s late), next to connect and disconnect. There is no separate sleep reservation or sleep flight.
+- **A2 — Compare-and-disconnect.** The action carries the activity stamp the plan saw. Immediately before the disconnect, the adapter re-reads the client's last-activity stamp and in-flight count. If a request arrived after the plan or is still running, the action is a no-op.
+- **A3 — The clock lives on the managed client.** The last-activity stamp and the in-flight count are lock-free atomics on the managed client. They are stamped inside the client's own dispatch (`CallTool`, `CallToolOnEpoch`, `GetPrompt`, `ReadResource`), so every route counts, including `code_execution`, REST replay and `resources/read`. This replaces FR-008's per-route admission reservation.
+- **A4 — The wake reuses the existing single-flight reconnect.** The wake uses the managed client's synchronous reconnect, `TryReconnectSync`. Concurrent callers already wait on that one attempt. The wake returns the connection epoch captured when the connect completed, and the dispatch is pinned to it.
+- **A5 — Release rule for the called tool.** After the wake, the fresh listing must contain the called tool with the same definition as its approval record. That means the same approval hash: titles are excluded on both sides, because the StateView strips them (Spec 137). If the definition is the same, the call is sent. Otherwise it is refused with "changed while the server was sleeping", and the new listing goes through normal tool review. The other tools on the server are reviewed by the normal discovery pass; the call does not wait for it. This replaces FR-019's "release only after the capture is applied and every catalog republished" for v1.
+
+**Kept for v1:**
+
+- Default off.
+- Global and per-server `idle_sleep_timeout`.
+- Stdio servers that MCPProxy starts itself, without Docker isolation (FR-005).
+- Waking is independent of `reconnect_on_use`. That flag, its default and its 15 s budget are unchanged.
+- A wake on every route.
+- Health `healthy` / `sleeping` with no action (FR-025).
+- Every config door (FR-004).
+- Background paths skip sleepers (FR-015), Docker recovery included.
+
+**Deferred to a hardening follow-up (not needed for v1):**
+
+- The persisted launch fence and pending-stop records (FR-013). v1 stops a sleeping server the way a restart does today.
+- The PID-namespace and `hidepid` rules (FR-005, FR-013).
+- The deadline cutoff for latched requests (FR-021a).
+- The config-snapshot binding and the no-secret-I/O commit rule (FR-021b). In v1 a config change to a sleeping server applies at its next start, and disable, removal and quarantine still win at once.
+- Progress notifications (FR-024).
+- The activity-row wake fields (FR-031).
+- Telemetry (FR-032).
+
+**Out of v1 and not planned in this spec:** adaptive timers, warm windows, adaptive bounds, `max_lifetime` recycling, and a separate `wake_timeout` knob. Each needs its own short design first.
 
 ---
 
