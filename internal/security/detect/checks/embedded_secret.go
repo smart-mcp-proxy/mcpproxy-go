@@ -281,7 +281,8 @@ func containsSecretMaterial(patternList []*patterns.Pattern, text string) bool {
 }
 
 // secretValueRun is a run of token characters inside a credential match.
-var secretValueRun = regexp.MustCompile(`[A-Za-z0-9+/=_\-.]{8,}`)
+// "=" splits runs, so a KEY=value assignment yields the bare value (Sol r4).
+var secretValueRun = regexp.MustCompile(`[A-Za-z0-9+/_\-.]{8,}`)
 
 // repeatsSecretValue reports whether text repeats the value of any credential
 // or high-entropy match: every run of 8+ token characters inside a match. It

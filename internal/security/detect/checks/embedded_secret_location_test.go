@@ -211,3 +211,18 @@ func TestEmbeddedSecret_PathGuardPerSegmentAnyCategory(t *testing.T) {
 		t.Fatalf("ordinary long pointer lost its location: %+v", sigs)
 	}
 }
+
+// Sol r4: a KEY=value credential's bare value used as a property name.
+func TestEmbeddedSecret_PathGuardSplitsAssignment(t *testing.T) {
+	c := &EmbeddedSecret{}
+	pw := "companypassword2026"
+	schema := `{"properties":{"` + pw + `":{"type":"string","default":"DB_PASSWORD=` + pw + `"}}}`
+	sigs := c.Inspect(detect.ToolView{Name: "t", Description: "A tool.", InputSchema: json.RawMessage(schema)}, detect.RegistryView{})
+	if len(sigs) != 1 {
+		t.Fatalf("signals = %+v", sigs)
+	}
+	b, _ := json.Marshal(sigs)
+	if strings.Contains(string(b), "password2026") {
+		t.Fatalf("password leaked via path/detail: %s", b)
+	}
+}
