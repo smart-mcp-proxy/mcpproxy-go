@@ -86,6 +86,11 @@ var rawServerLeafDoors = map[string]string{
 		"Server.maskActivityPayloads before this projection is served.",
 	"internal/httpapi/activity.go:storageToContractActivityForExport": "same rows, same two passes; the export route adds bodies, not new raw config leaves.",
 
+	// --- never leaves the process ---
+	"internal/runtime/config_watcher.go:(m).reloadFromDiskIfChanged": "the config watcher marshals memory's " +
+		"persistable form only to byte-compare it with the file it just read (self-write suppression, #2186); " +
+		"the bytes are never returned, logged or sent anywhere.",
+
 	// --- a write request, not a read door ---
 	"cmd/mcpproxy/upstream_cmd.go:buildUpstreamPatchBody": "`upstream patch` request body (#2008): the command " +
 		"and arguments are what the operator just typed on this command line, on their way INTO PATCH " +
