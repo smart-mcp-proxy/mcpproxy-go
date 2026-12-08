@@ -72,6 +72,17 @@ describe('holdAtStart', () => {
     expect(spy).toHaveBeenCalledTimes(2)
   })
 
+  it('calls onRelease once, whichever way the hold ends', () => {
+    const target = document.createElement('div')
+    target.scrollIntoView = vi.fn()
+    const onRelease = vi.fn()
+    const release = holdAtStart(target, document.createElement('div'), 1000, onRelease)
+    window.dispatchEvent(new Event('keydown'))
+    release()
+    vi.advanceTimersByTime(1001)
+    expect(onRelease).toHaveBeenCalledTimes(1)
+  })
+
   it('still scrolls once where ResizeObserver is missing', () => {
     vi.stubGlobal('ResizeObserver', undefined)
     const target = document.createElement('div')

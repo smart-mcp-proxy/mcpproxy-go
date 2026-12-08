@@ -3558,7 +3558,10 @@ async function showToolInDescription(toolName: string) {
   // Issue #2196: the card goes to the top of the page and stays there while the
   // panels above it (flagged descriptions, quarantine notices) finish loading.
   releaseToolCardHold()
-  releaseToolCardHold = holdAtStart(el, rootEl.value)
+  const release = holdAtStart(el, rootEl.value, undefined, () => {
+    if (releaseToolCardHold === release) releaseToolCardHold = () => {}
+  })
+  releaseToolCardHold = release
   el.focus({ preventScroll: true })
 }
 const rootEl = ref<HTMLElement | null>(null)
