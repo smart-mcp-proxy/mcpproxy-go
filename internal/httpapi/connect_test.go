@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 
@@ -22,6 +23,18 @@ import (
 // a macOS App-Data (TCC) block without a real OS denial (Spec 075).
 func denyingReader(path string) ([]byte, error) {
 	return nil, &fs.PathError{Op: "open", Path: path, Err: syscall.EPERM}
+}
+
+// assertDeniedRemediation checks that a denial carries the remediation for the
+// host platform: the macOS App Data fix on macOS, and no macOS text elsewhere.
+func assertDeniedRemediation(t *testing.T, text string) {
+	t.Helper()
+	assert.Contains(t, text, "Claude Code's configuration")
+	if runtime.GOOS == "darwin" {
+		assert.Contains(t, text, "tccutil reset SystemPolicyAppData")
+	} else {
+		assert.NotContains(t, text, "macOS")
+	}
 }
 
 func TestHandleConnectClient_OpenCodeAdoptedAlreadyExistsReturns200(t *testing.T) {
@@ -221,7 +234,7 @@ func TestHandleGetConnectClientStatus_DeniedSurfacesRemediation(t *testing.T) {
 	assert.True(t, resp.Success)
 	assert.False(t, resp.Data.Connected, "denied must not read as plain not-connected")
 	assert.Equal(t, "denied", resp.Data.AccessState)
-	assert.Contains(t, resp.Data.Remediation, "tccutil reset SystemPolicyAppData")
+	assertDeniedRemediation(t, resp.Data.Remediation)
 }
 
 // TestHandleConnectClient_DeniedReturnsRemediation asserts a permission-denied
@@ -249,7 +262,7 @@ func TestHandleConnectClient_DeniedReturnsRemediation(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.False(t, resp.Success)
-	assert.Contains(t, resp.Error, "tccutil reset SystemPolicyAppData")
+	assertDeniedRemediation(t, resp.Error)
 }
 
 func TestHandleConnectClient_TrueConflictStillReturns409(t *testing.T) {
@@ -346,7 +359,7 @@ func TestHandleConnectClientPreview_DeniedReturns403(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.False(t, resp.Success)
-	assert.Contains(t, resp.Error, "tccutil reset SystemPolicyAppData")
+	assertDeniedRemediation(t, resp.Error)
 }
 
 // ---- Spec 078 US3: POST /api/v1/connect/{client}/undo ----
@@ -627,7 +640,7 @@ func TestHandleUndoConnectClient_DeniedReturns403(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.False(t, resp.Success)
-	assert.Contains(t, resp.Error, "tccutil reset SystemPolicyAppData")
+	assertDeniedRemediation(t, resp.Error)
 }
 
 // TestHandleUndoConnectClient_UnknownClient yields 404, not a 200/empty body.
