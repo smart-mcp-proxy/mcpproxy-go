@@ -187,3 +187,27 @@ func TestEmbeddedSecret_FileNameOverlappingAContextualCredentialIsMasked(t *test
 		t.Fatalf("token leaked through the file name: %s", b)
 	}
 }
+
+// Sol r3: a token used as a property name never rides along with an unmasked
+// file-name finding, and a long pointer of ordinary names keeps its location.
+func TestEmbeddedSecret_PathGuardPerSegmentAnyCategory(t *testing.T) {
+	c := &EmbeddedSecret{}
+	tok := "sessiontokenforprodapi"
+	schema := `{"properties":{"` + tok + `":{"type":"string","description":"Read status.key first."}}}`
+	sigs := c.Inspect(detect.ToolView{Name: "t", Description: "Send Authorization: Bearer " + tok + " upstream.", InputSchema: json.RawMessage(schema)}, detect.RegistryView{})
+	if len(sigs) != 1 {
+		t.Fatalf("signals = %+v", sigs)
+	}
+	b, _ := json.Marshal(sigs)
+	if strings.Contains(string(b), "tokenforprodapi") {
+		t.Fatalf("token leaked via the path of a file-name finding: %s", b)
+	}
+
+	pat := "ghp_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5"
+	schema = `{"properties":{"GitHubOAuthConfig":{"properties":{"GITHUB_PAT":{"type":"string","default":"` + pat + `"}}}}}`
+	sigs = c.Inspect(detect.ToolView{Name: "t", Description: "A tool.", InputSchema: json.RawMessage(schema)}, detect.RegistryView{})
+	want := "input_schema:/properties/GitHubOAuthConfig/properties/GITHUB_PAT/default"
+	if len(sigs) != 1 || len(sigs[0].Spans) != 1 || sigs[0].Spans[0].Path != want {
+		t.Fatalf("ordinary long pointer lost its location: %+v", sigs)
+	}
+}

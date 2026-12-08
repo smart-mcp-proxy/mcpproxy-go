@@ -211,7 +211,7 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		// A credential that is also part of the field's PATH (a property named
 		// after it) would leak through the path and the message; name no field
 		// for it (Sol r1 A2).
-		if masked && (pathHolds(f.Path, evidence) || containsSecretMaterial(patternList, f.Path) || repeatsSecretValue(f.Path, secretMatches)) {
+		if pathLeaksSecret(patternList, secretMatches, f.Path, evidence, masked) {
 			where = "A schema field"
 		} else {
 			where = "Description"
@@ -292,6 +292,33 @@ func repeatsSecretValue(text string, secretMatches []string) bool {
 			if strings.Contains(text, v) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// pathLeaksSecret reports whether naming this field would publish a secret
+// through its path: a masked match spelled in the path, or any path segment
+// (decoded from RFC 6901) holding credential material or repeating the value
+// of a credential found anywhere in the metadata — whatever category won, so
+// a token used as a property name never rides along with a file-name finding.
+// Segments are checked one by one: a long pointer of ordinary names is not a
+// high-entropy run (Sol r3).
+func pathLeaksSecret(patternList []*patterns.Pattern, secretMatches []string, path, evidence string, masked bool) bool {
+	if masked && pathHolds(path, evidence) {
+		return true
+	}
+	_, pointer, ok := strings.Cut(path, ":")
+	if !ok {
+		return false
+	}
+	for _, seg := range strings.Split(pointer, "/") {
+		seg = strings.ReplaceAll(strings.ReplaceAll(seg, "~1", "/"), "~0", "~")
+		if seg == "" {
+			continue
+		}
+		if containsSecretMaterial(patternList, seg) || repeatsSecretValue(seg, secretMatches) {
+			return true
 		}
 	}
 	return false
