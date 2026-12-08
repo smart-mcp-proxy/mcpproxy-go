@@ -149,7 +149,7 @@ func aggregate(tool ToolView, signals []Signal, scannerID string) (Finding, bool
 // judge structure — the field name and the range's own shape — since the tool
 // text is not available here. See Span.valid.
 //
-// Duplicates are keyed on (Field, Start, End, CheckID) — deliberately NOT on
+// Duplicates are keyed on (Field, Path, Start, End, CheckID) — deliberately NOT on
 // Tier/Snippet — and the FIRST occurrence keeps its metadata, so which
 // duplicate survives does not depend on signal ordering. The result is then
 // sorted on that same key so output is byte-identical for any input ordering
@@ -159,6 +159,7 @@ func aggregate(tool ToolView, signals []Signal, scannerID string) (Finding, bool
 func unionSpans(signals []Signal) []Span {
 	type spanKey struct {
 		field   SpanField
+		path    string
 		start   int
 		end     int
 		checkID string
@@ -170,7 +171,7 @@ func unionSpans(signals []Signal) []Span {
 			if !sp.valid() {
 				continue
 			}
-			k := spanKey{field: sp.Field, start: sp.Start, end: sp.End, checkID: sp.CheckID}
+			k := spanKey{field: sp.Field, path: sp.Path, start: sp.Start, end: sp.End, checkID: sp.CheckID}
 			if _, dup := seen[k]; dup {
 				continue
 			}
@@ -185,6 +186,9 @@ func unionSpans(signals []Signal) []Span {
 		a, b := out[i], out[j]
 		if a.Field != b.Field {
 			return a.Field < b.Field
+		}
+		if a.Path != b.Path {
+			return a.Path < b.Path
 		}
 		if a.Start != b.Start {
 			return a.Start < b.Start

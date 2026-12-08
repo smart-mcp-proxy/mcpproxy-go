@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -2166,6 +2167,12 @@ func printFindingsList(findings []interface{}) {
 		if location != "" {
 			fmt.Println("         Location: " + location)
 		}
+		// Field (#2197): which string of the tool the match is in — the
+		// description or an input/output-schema field — named by the spans the
+		// in-process scanner recorded.
+		for _, line := range findingFieldLines(finding) {
+			fmt.Println("         Field:    " + line)
+		}
 
 		// Link to advisory
 		if helpURI != "" {
@@ -2181,6 +2188,41 @@ func printFindingsList(findings []interface{}) {
 			fmt.Println("         Evidence: " + evidence)
 		}
 	}
+}
+
+// findingFieldLines groups a finding's spans by field path, in first-seen
+// order, as "<path> (<check>, <check>)". Spans without a path (recorded before
+// #2197, raw-schema offsets) name no field and are skipped.
+func findingFieldLines(finding map[string]interface{}) []string {
+	rawSpans, _ := finding["spans"].([]interface{})
+	var order []string
+	checks := map[string][]string{}
+	for _, raw := range rawSpans {
+		sp, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		path := getMapString(sp, "path")
+		if path == "" {
+			continue
+		}
+		if _, seen := checks[path]; !seen {
+			order = append(order, path)
+			checks[path] = nil
+		}
+		if id := getMapString(sp, "check_id"); id != "" && !slices.Contains(checks[path], id) {
+			checks[path] = append(checks[path], id)
+		}
+	}
+	lines := make([]string, 0, len(order))
+	for _, path := range order {
+		line := path
+		if ids := checks[path]; len(ids) > 0 {
+			line += " (" + strings.Join(ids, ", ") + ")"
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
 // printSarifOutput extracts and prints raw SARIF data from individual scanner reports.

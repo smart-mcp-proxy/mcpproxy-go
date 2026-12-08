@@ -552,3 +552,39 @@ func TestScannerEnableHint(t *testing.T) {
 		t.Errorf("malformed body must yield no hint, got %q", got)
 	}
 }
+
+// TestPrintFindingsListRendersFieldPath (#2197): a finding whose match sits in
+// an input-schema field description names that field, so an operator can find
+// it without dumping the raw schema. One line per distinct field; a span from
+// before #2197 (no path) adds nothing.
+func TestPrintFindingsListRendersFieldPath(t *testing.T) {
+	out := captureStdout(t, func() {
+		printFindingsList([]interface{}{
+			map[string]interface{}{
+				"severity": "low",
+				"rule_id":  "detect.secret.embedded",
+				"title":    "Embedded secret",
+				"location": "atlassian:createFocusAreaStatusUpdate",
+				"evidence": "status.key",
+				"spans": []interface{}{
+					map[string]interface{}{"field": "input_schema", "path": "input_schema:/properties/statusId/description", "start": 9.0, "end": 19.0, "check_id": "secret.embedded"},
+					map[string]interface{}{"field": "input_schema", "path": "input_schema:/properties/statusId/description", "start": 30.0, "end": 34.0, "check_id": "padding.hidden"},
+					map[string]interface{}{"field": "description", "path": "description", "start": 0.0, "end": 4.0, "check_id": "tpa.x"},
+					map[string]interface{}{"field": "input_schema", "start": 80.0, "end": 90.0, "check_id": "old"},
+				},
+			},
+		})
+	})
+	want := []string{
+		"Field:    input_schema:/properties/statusId/description (secret.embedded, padding.hidden)",
+		"Field:    description (tpa.x)",
+	}
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q in:\n%s", w, out)
+		}
+	}
+	if strings.Count(out, "Field:") != 2 {
+		t.Errorf("want exactly 2 Field lines, got:\n%s", out)
+	}
+}

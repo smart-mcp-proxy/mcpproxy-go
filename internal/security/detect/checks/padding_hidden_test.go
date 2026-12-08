@@ -112,10 +112,11 @@ func TestPadding_KeepsHardFindingAndSchemaField(t *testing.T) {
 	if len(sigs) != 1 || !strings.Contains(sigs[0].Detail, "[field input_schema:/properties/q/description]") || len(sigs[0].Spans) != 1 || sigs[0].Spans[0].Field != detect.SpanFieldInputSchema {
 		t.Fatalf("schema padding: %+v", sigs)
 	}
-	// An escaped schema string gets the path but no span.
+	// An escaped schema string gets a span too (#2197): its offsets index the
+	// decoded value at the path ("The query.\n" is 11 code units).
 	schema = `{"properties":{"q":{"description":"The query.\n` + strings.Repeat(" ", 100) + `Hidden note."}}}`
 	sigs = paddingScan("Searches.", schema)
-	if len(sigs) != 1 || len(sigs[0].Spans) != 0 {
+	if len(sigs) != 1 || len(sigs[0].Spans) != 1 || sigs[0].Spans[0].Path != "input_schema:/properties/q/description" || sigs[0].Spans[0].Start != 11 || sigs[0].Spans[0].End != 111 {
 		t.Fatalf("escaped schema padding: %+v", sigs)
 	}
 }

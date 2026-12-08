@@ -141,11 +141,13 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 	bestConf := 0.0
 	bestCategory := ""
 	bestMatch := ""
-	consider := func(conf float64, category, match string) {
+	var bestRe *regexp.Regexp // the sensitive-file regex that won, if one did
+	consider := func(conf float64, category, match string, re *regexp.Regexp) {
 		if match != "" && conf > bestConf {
 			bestConf = conf
 			bestCategory = category
 			bestMatch = match
+			bestRe = re
 		}
 	}
 
@@ -155,14 +157,14 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 			if m == "" || p.IsKnownExample(m) {
 				continue // documented placeholder — not a live secret
 			}
-			consider(p.ConfidenceFor(m), string(p.Category), m)
+			consider(p.ConfidenceFor(m), string(p.Category), m, nil)
 		}
 	}
 
 	// 2. Sensitive file-path references (restored legacy sensitive_file coverage).
 	for _, re := range sensitiveFilePatterns {
 		if m := strings.TrimSpace(re.FindString(raw)); m != "" {
-			consider(sensitiveFileConfidence, "sensitive_file", m)
+			consider(sensitiveFileConfidence, sensitiveFileCategory, m, re)
 		}
 	}
 
@@ -177,11 +179,32 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		if readablePath(m) {
 			continue
 		}
-		consider(highEntropyConfidence, "high_entropy", m)
+		consider(highEntropyConfidence, "high_entropy", m, nil)
 	}
 
 	if bestConf < secretMinConfidence {
 		return nil
+	}
+
+	// The verdict above is decided over the whole text, exactly as before; the
+	// field lookup below only says WHERE the winning match is (#2197).
+	masked := secretCategoryMasked(bestCategory)
+	where := "Description"
+	evidence := bestMatch
+	var spans []detect.Span
+	if f, start, end, ok := locateSecret(tool, bestMatch, bestRe); ok {
+		if f.Field != detect.SpanFieldDescription {
+			where = "Field " + f.Path
+		}
+		evidence = f.Text[start:end]
+		if masked {
+			spans = detect.MaskedFieldSpan(c.ID(), detect.TierSoft, tool, f, start, end)
+		} else {
+			spans = detect.FieldSpan(c.ID(), detect.TierSoft, tool, f, start, end)
+		}
+	}
+	if masked {
+		evidence = maskSecret(evidence)
 	}
 
 	return []detect.Signal{{
@@ -189,9 +212,61 @@ func (c *EmbeddedSecret) Inspect(tool detect.ToolView, _ detect.RegistryView) []
 		Tier:       detect.TierSoft,
 		ThreatType: detect.ThreatToolPoisoning,
 		Confidence: detect.ClampConfidence(bestConf),
-		Evidence:   detect.CapEvidence(maskSecret(bestMatch)),
-		Detail:     fmt.Sprintf("Description embeds a likely %s — a credential should never be hardcoded into tool metadata.", bestCategory),
+		Evidence:   detect.CapEvidence(evidence),
+		Detail:     fmt.Sprintf("%s embeds a likely %s — a credential should never be hardcoded into tool metadata.", where, bestCategory),
+		Spans:      spans,
 	}}
+}
+
+// sensitiveFileCategory names the file-reference category. A sensitive FILE
+// NAME (~/.ssh/id_rsa, status.key) is not itself a secret, so it is the one
+// category shown verbatim.
+const sensitiveFileCategory = "sensitive_file"
+
+// secretCategoryMasked reports whether a match of this category must be masked
+// wherever it is shown. It is an allow-list of the categories that are NOT
+// secrets: every credential category, high_entropy and any category added
+// later are masked (#2197).
+func secretCategoryMasked(category string) bool {
+	return category != sensitiveFileCategory
+}
+
+// matchTrimCutset is what a sensitive-file match may carry around the file
+// name: the dotenv rule consumes its delimiter, and over raw schema JSON that
+// delimiter can be the token's own quote.
+const matchTrimCutset = " \t\r\n\"'`"
+
+// locateSecret finds the field holding the winning match and its byte range in
+// that field's text, in FieldStrings order. A sensitive-file match is found by
+// re-running its regex on each field, so the range is the match itself and not
+// another occurrence of the same characters; any other match is found by its
+// text. ok=false when no single field holds it (it straddled JSON structure or
+// sat in an object key): the finding then names no field.
+func locateSecret(tool detect.ToolView, match string, re *regexp.Regexp) (detect.Field, int, int, bool) {
+	fields, _ := detect.FieldStrings(tool)
+	for _, f := range fields {
+		if re != nil {
+			loc := re.FindStringIndex(f.Text)
+			if loc == nil {
+				continue
+			}
+			start, end := loc[0], loc[1]
+			for start < end && strings.ContainsRune(matchTrimCutset, rune(f.Text[start])) {
+				start++
+			}
+			for end > start && strings.ContainsRune(matchTrimCutset, rune(f.Text[end-1])) {
+				end--
+			}
+			if start < end {
+				return f, start, end, true
+			}
+			continue
+		}
+		if i := strings.Index(f.Text, match); i >= 0 {
+			return f, i, i + len(match), true
+		}
+	}
+	return detect.Field{}, 0, 0, false
 }
 
 // readablePath reports whether a slash-containing entropy candidate is a

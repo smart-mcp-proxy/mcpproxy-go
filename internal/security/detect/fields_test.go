@@ -69,8 +69,11 @@ func TestFieldStrings_EscapesAreDecodedButInexact(t *testing.T) {
 	if f.Text != "line one\nline \"two\" é" || f.Exact {
 		t.Fatalf("text=%q exact=%v", f.Text, f.Exact)
 	}
-	if sp := FieldSpan("x", TierSoft, ToolView{InputSchema: json.RawMessage(schema)}, f, 0, 4); sp != nil {
-		t.Fatalf("inexact field must yield no span, got %+v", sp)
+	// #2197: schema span offsets are relative to the DECODED string value at
+	// Path, so an escaped token still gets an honest span.
+	sp := FieldSpan("x", TierSoft, ToolView{InputSchema: json.RawMessage(schema)}, f, len("line one\n"), len("line one\nline"))
+	if len(sp) != 1 || sp[0].Path != "input_schema:/description" || sp[0].Start != 9 || sp[0].End != 13 || sp[0].Snippet != "line" {
+		t.Fatalf("escaped field span = %+v", sp)
 	}
 }
 
@@ -87,11 +90,70 @@ func TestFieldSpan_ExactSchemaString(t *testing.T) {
 	if len(sp) != 1 {
 		t.Fatalf("span = %+v", sp)
 	}
-	// UTF-16 offsets against the RAW schema: the raw prefix up to "world" is
-	// `{"a":"zz","description":"héllo ` = 25 code units (é is one unit).
-	wantStart := len([]rune(`{"a":"zz","description":"héllo `))
-	if sp[0].Field != SpanFieldInputSchema || sp[0].Start != wantStart || sp[0].End != wantStart+5 || sp[0].Snippet != "world" {
-		t.Fatalf("span = %+v (want start %d)", sp[0], wantStart)
+	// #2197: UTF-16 offsets into the decoded VALUE at Path ("héllo " is 6
+	// code units), so the Web UI can slice the string it reads from the parsed
+	// schema object instead of a raw JSON text it never sees.
+	if sp[0].Field != SpanFieldInputSchema || sp[0].Path != "input_schema:/description" || sp[0].Start != 6 || sp[0].End != 11 || sp[0].Snippet != "world" {
+		t.Fatalf("span = %+v", sp[0])
+	}
+}
+
+func TestFieldSpan_DescriptionCarriesPath(t *testing.T) {
+	tool := ToolView{Description: "Reads ~/.ssh/id_rsa."}
+	fs, _ := FieldStrings(tool)
+	sp := FieldSpan("chk", TierSoft, tool, fs[0], 6, 19)
+	if len(sp) != 1 || sp[0].Path != "description" || sp[0].Start != 6 || sp[0].End != 19 {
+		t.Fatalf("span = %+v", sp)
+	}
+}
+
+// Two schema fields can now carry spans with identical value offsets; the
+// union must keep both, ordered by path.
+func TestUnionSpans_DistinguishesSchemaPaths(t *testing.T) {
+	a := Span{Field: SpanFieldInputSchema, Path: "input_schema:/properties/b/description", Start: 0, End: 3, CheckID: "c", Tier: "soft", Snippet: "abc"}
+	b := Span{Field: SpanFieldInputSchema, Path: "input_schema:/properties/a/description", Start: 0, End: 3, CheckID: "c", Tier: "soft", Snippet: "abc"}
+	got := unionSpans([]Signal{{Spans: []Span{a}}, {Spans: []Span{b}}})
+	if len(got) != 2 || got[0].Path != b.Path || got[1].Path != a.Path {
+		t.Fatalf("union = %+v", got)
+	}
+}
+
+func TestMaskedFieldSpan(t *testing.T) {
+	tool := ToolView{InputSchema: json.RawMessage(`{"description":"use AKIA1234567890ABCDEF now"}`)}
+	fs, _ := FieldStrings(tool)
+	f := fs[1]
+	start := strings.Index(f.Text, "AKIA")
+	sp := MaskedFieldSpan("secret.embedded", TierSoft, tool, f, start, start+20)
+	if len(sp) != 1 {
+		t.Fatalf("span = %+v", sp)
+	}
+	if !sp[0].Masked || sp[0].Snippet != "AKIA"+strings.Repeat("*", 16) || sp[0].Start != 4 || sp[0].End != 24 {
+		t.Fatalf("span = %+v", sp[0])
+	}
+	b, _ := json.Marshal(sp)
+	if strings.Contains(string(b), "1234567890ABCDEF") {
+		t.Fatalf("masked span leaks the secret: %s", b)
+	}
+}
+
+func TestMaskSpanSnippet(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"abc", "***"},
+		{"abcd", "****"},
+		{"abcde", "abcd*"},
+		// The visible prefix is escaped exactly like CapSpanSnippet (a
+		// backslash doubles, a Cf rune becomes \uXXXX); the rest is one '*'
+		// per rune.
+		{"\\a\u200bbcd", `\\a\u200bb**`},
+	}
+	for _, c := range cases {
+		if got := MaskSpanSnippet(c.in); got != c.want {
+			t.Errorf("MaskSpanSnippet(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	// Capped like a snippet: at most MaxEvidenceLen runes.
+	if got := MaskSpanSnippet(strings.Repeat("x", 5000)); utf8.RuneCountInString(got) != MaxEvidenceLen {
+		t.Errorf("cap: got %d runes", utf8.RuneCountInString(got))
 	}
 }
 

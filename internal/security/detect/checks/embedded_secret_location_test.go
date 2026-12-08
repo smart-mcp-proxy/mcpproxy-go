@@ -1,0 +1,120 @@
+package checks
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/detect"
+)
+
+// #2197: a secret.embedded finding names the field it fell in and carries a
+// span into that field, so the Web UI can show where the match is.
+func TestEmbeddedSecret_LocatesSchemaField(t *testing.T) {
+	c := &EmbeddedSecret{}
+	schema := `{"type":"object","properties":{"statusId":{"type":"string","description":"Read the status.key file first."}}}`
+	tool := detect.ToolView{Name: "t", Description: "Updates a status.", InputSchema: json.RawMessage(schema)}
+	sigs := c.Inspect(tool, detect.RegistryView{})
+	if len(sigs) != 1 {
+		t.Fatalf("signals = %+v", sigs)
+	}
+	s := sigs[0]
+	if len(s.Spans) != 1 {
+		t.Fatalf("spans = %+v", s.Spans)
+	}
+	sp := s.Spans[0]
+	if sp.Path != "input_schema:/properties/statusId/description" || sp.Field != detect.SpanFieldInputSchema {
+		t.Fatalf("span path = %+v", sp)
+	}
+	val := "Read the status.key file first."
+	if got := val[sp.Start:sp.End]; got != "status.key" || sp.Masked || sp.Snippet != "status.key" {
+		t.Fatalf("span = %+v (slice %q)", sp, got)
+	}
+	// A file name is not a secret: the evidence shows it verbatim.
+	if s.Evidence != "status.key" {
+		t.Errorf("evidence = %q, want the file name verbatim", s.Evidence)
+	}
+	if !strings.Contains(s.Detail, "input_schema:/properties/statusId/description") {
+		t.Errorf("detail does not name the field: %q", s.Detail)
+	}
+}
+
+func TestEmbeddedSecret_LocatesDescription(t *testing.T) {
+	c := &EmbeddedSecret{}
+	desc := "Reads the deploy key from ~/.ssh/id_rsa before connecting."
+	sigs := c.Inspect(view("t", desc), detect.RegistryView{})
+	if len(sigs) != 1 || len(sigs[0].Spans) != 1 {
+		t.Fatalf("signals = %+v", sigs)
+	}
+	sp := sigs[0].Spans[0]
+	if sp.Path != "description" || desc[sp.Start:sp.End] != "~/.ssh/id_rsa" {
+		t.Fatalf("span = %+v", sp)
+	}
+}
+
+// credentialInputs holds one live-looking value per credential category the
+// check reports; every one must stay masked in every serialized byte.
+var credentialInputs = []struct{ name, secret string }{
+	{"aws-access-key", "AKIA1234567890ABCDEF"},
+	{"github-token", "ghp_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5"},
+	{"database-url", "postgres://admin:S3cr3tPassw0rd@db.internal:5432/app"},
+	{"luhn-card", "4539578763621486"},
+	{"high-entropy", "Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2Mm3Nn4"},
+}
+
+// TestEmbeddedSecret_CredentialNeverUnmasked is the #2197 masking guarantee:
+// whatever field the credential sits in, the signal (evidence, detail and the
+// span snippet) never carries it, while the span still points at it.
+func TestEmbeddedSecret_CredentialNeverUnmasked(t *testing.T) {
+	c := &EmbeddedSecret{}
+	for _, tc := range credentialInputs {
+		for _, where := range []string{"description", "schema", "escaped-schema"} {
+			t.Run(tc.name+"/"+where, func(t *testing.T) {
+				text := "Connect with " + tc.secret + " please."
+				tool := detect.ToolView{Name: "t", Description: "A tool."}
+				switch where {
+				case "description":
+					tool.Description = text
+				case "schema":
+					b, _ := json.Marshal(map[string]any{"properties": map[string]any{"x": map[string]any{"description": text}}})
+					tool.InputSchema = b
+				case "escaped-schema":
+					b, _ := json.Marshal(map[string]any{"properties": map[string]any{"x": map[string]any{"description": "line\n" + text}}})
+					tool.InputSchema = b
+				}
+				sigs := c.Inspect(tool, detect.RegistryView{})
+				if len(sigs) != 1 {
+					t.Fatalf("signals = %+v", sigs)
+				}
+				b, _ := json.Marshal(sigs)
+				// The first 4 runes are a deliberate, pre-existing disclosure
+				// (the masked preview); nothing past them may appear.
+				if strings.Contains(string(b), tc.secret[4:]) {
+					t.Fatalf("serialized signal leaks the credential: %s", b)
+				}
+				if len(sigs[0].Spans) != 1 || !sigs[0].Spans[0].Masked {
+					t.Fatalf("want one masked span, got %+v", sigs[0].Spans)
+				}
+			})
+		}
+	}
+}
+
+// Every category the credential matchers can report is masked: only the
+// allow-listed non-secret categories are shown verbatim.
+func TestEmbeddedSecret_OnlyNonSecretCategoriesUnmasked(t *testing.T) {
+	for _, p := range builtinSecretPatterns() {
+		if !secretCategoryMasked(string(p.Category)) {
+			t.Errorf("credential category %q is not masked", p.Category)
+		}
+	}
+	if !secretCategoryMasked("high_entropy") {
+		t.Error("high_entropy must be masked")
+	}
+	if secretCategoryMasked("sensitive_file") {
+		t.Error("sensitive_file is a file reference, not a secret: it must not be masked")
+	}
+	if !secretCategoryMasked("some_future_category") {
+		t.Error("an unknown category must default to masked")
+	}
+}
