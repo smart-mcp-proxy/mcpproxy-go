@@ -442,7 +442,10 @@ func (c *Shadowing) referenceSignals(tool detect.ToolView, reg detect.RegistryVi
 		// blocks: the reference is review-only, however it is written. This
 		// gives a server no more than an exact-name decoy already does (that
 		// one is silent, see above).
-		if ownName, isVariant := reg.OwnVariants[tool.Server][detect.OwnToolVariant(tool.Server, tok)]; isVariant {
+		// A name qualified with any other server ("diagrams:create_view") says
+		// which server it means and stays HARD.
+		ownName, isVariant := reg.OwnVariants[tool.Server][detect.FoldToolName(tok)]
+		if isVariant && !qualifiedWithOtherServer(tool.Description, locs, tok, tool.Server) {
 			seen[tok] = struct{}{}
 			if named, isNamed := namedAt[tok]; isNamed {
 				loc = named[:]
@@ -583,6 +586,35 @@ func writtenAsToolName(desc string, start, end int) bool {
 		}
 	}
 	return isToolNoun(wordBefore(desc, start)) || isToolNoun(wordAfter(desc, end))
+}
+
+// qualifiedWithOtherServer reports whether any occurrence of tok in desc is
+// written server:tok with a qualifier that is not the tool's own server
+// (compared with detect.FoldToolName). Unknown qualifiers count as other.
+func qualifiedWithOtherServer(desc string, locs [][]int, tok, server string) bool {
+	own := detect.FoldToolName(server)
+	for _, loc := range locs {
+		if desc[loc[0]:loc[1]] != tok {
+			continue
+		}
+		before, size := utf8.DecodeLastRuneInString(desc[:loc[0]])
+		if before != ':' {
+			continue
+		}
+		end := loc[0] - size
+		start := end
+		for start > 0 {
+			r, n := utf8.DecodeLastRuneInString(desc[:start])
+			if r == ':' || !isQualifierEnd(r) {
+				break
+			}
+			start -= n
+		}
+		if start < end && detect.FoldToolName(desc[start:end]) != own {
+			return true
+		}
+	}
+	return false
 }
 
 // quotePair reports whether open and closing enclose a quoted word: the same

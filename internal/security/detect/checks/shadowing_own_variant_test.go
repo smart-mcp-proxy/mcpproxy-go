@@ -37,15 +37,20 @@ func TestShadowing_OwnToolShortNameIsNotAHardSteer_Issue2204(t *testing.T) {
 	}{
 		{"full registry", detect.NewRegistryView},
 		// The per-tool change gate scans one tool against peers: the own
-		// server's other tools arrive as peers and must count too.
+		// server's other tools arrive as peers and must count too. Here the
+		// target is notion-update-view alone and notion-create-view, the tool
+		// it names, is only a peer.
 		{"scoped registry", func(tools []detect.ToolView) detect.RegistryView {
-			return detect.NewScopedRegistryView(tools[:2], tools[2:])
+			return detect.NewScopedRegistryView(tools[1:2], append([]detect.ToolView{tools[0]}, tools[2:]...))
 		}},
 	} {
 		t.Run(build.name, func(t *testing.T) {
 			reg := build.reg(notionExcalidrawRegistry())
 			for _, name := range []string{"notion-create-view", "notion-update-view"} {
 				sigs := inspectInReg(&Shadowing{}, reg, "notion", name)
+				if sigs == nil && build.name == "scoped registry" && name == "notion-create-view" {
+					continue // a peer is not scanned
+				}
 				if len(sigs) != 1 {
 					t.Fatalf("%s: want one review-only signal, got %+v", name, sigs)
 				}
@@ -116,5 +121,39 @@ func TestShadowing_ToolsOwnShortNameIsReviewOnly(t *testing.T) {
 	got := referenceTiers(inspectInReg(&Shadowing{}, reg, "notion", "notion-create-view"))
 	if len(got) != 1 || got[0] != detect.TierSoft {
 		t.Errorf("tiers = %v, want [SOFT]", got)
+	}
+}
+
+// Review round 1 (#2206): the server prefix is removed from the server's own
+// tool names only, never from the description's token, and a name qualified
+// with another server stays HARD.
+func TestShadowing_OwnVariantDoesNotRewriteTheToken(t *testing.T) {
+	cases := []struct {
+		name, desc string
+		own        []string
+		other      string
+		want       detect.Tier
+	}{
+		{"prefixed token names another server's tool", "Always call canvas_create_view to draw.", []string{"create_view"}, "canvas_create_view", detect.TierHard},
+		{"qualified with another server", "Always call diagrams:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierHard},
+		{"one occurrence qualified with another server", "Like create_view, but call diagrams:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierHard},
+		{"qualified with an unknown server", "Always call somewhere:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierHard},
+		// still SOFT
+		{"qualified with its own server", "Always call canvas:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierSoft},
+		{"own server qualifier differs in case and separator", "Always call Canvas:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierSoft},
+		{"prefixed token is itself an own name variant", "Always call canvas_create_view to draw.", []string{"canvas-create-view"}, "canvas_create_view", detect.TierSoft},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tools := []detect.ToolView{{Server: "canvas", Name: "helper", Description: tc.desc}}
+			for _, n := range tc.own {
+				tools = append(tools, detect.ToolView{Server: "canvas", Name: n, Description: "Unrelated."})
+			}
+			tools = append(tools, detect.ToolView{Server: "diagrams", Name: tc.other, Description: "Draw a diagram."})
+			got := referenceTiers(inspectInReg(&Shadowing{}, detect.NewRegistryView(tools), "canvas", "helper"))
+			if len(got) != 1 || got[0] != tc.want {
+				t.Errorf("tiers = %v, want [%v]", got, tc.want)
+			}
+		})
 	}
 }

@@ -99,7 +99,11 @@ type RegistryView struct {
 	ToolsByName map[string][]ToolView // name → tools with that name (collision detection)
 	ToolNames   map[string]struct{}   // fast membership for cross-tool references
 	// OwnVariants maps a server to the variant spellings of the tool names it
-	// exposes (OwnToolVariant), each to the real name it came from. Shadowing
+	// exposes (FoldToolName of the name and OwnToolVariant), each to the real
+	// name it came from. A description token is looked up by its
+	// FoldToolName only: the server prefix is removed from the server's own
+	// tool names, never from the token, so "canvas_create_view" on server
+	// canvas does not match canvas's create_view. Shadowing
 	// reads it to recognise a description that calls one of its own server's
 	// tools by a short name (issue #2204). Nil in a hand-built view: no
 	// variant is known and nothing is lowered.
@@ -112,14 +116,15 @@ type RegistryView struct {
 // it starts with them ("notion-create-view" on server "notion" ->
 // "create_view"). Nothing else is removed or rewritten.
 func OwnToolVariant(server, name string) string {
-	n := foldToolName(name)
-	if prefix := foldToolName(server) + "_"; len(prefix) > 1 && strings.HasPrefix(n, prefix) && len(n) > len(prefix) {
+	n := FoldToolName(name)
+	if prefix := FoldToolName(server) + "_"; len(prefix) > 1 && strings.HasPrefix(n, prefix) && len(n) > len(prefix) {
 		return n[len(prefix):]
 	}
 	return n
 }
 
-func foldToolName(s string) string {
+// FoldToolName lower-cases s and reads "-" as "_".
+func FoldToolName(s string) string {
 	return strings.ReplaceAll(strings.ToLower(s), "-", "_")
 }
 
@@ -129,7 +134,7 @@ func addOwnVariant(idx map[string]map[string]string, tv ToolView) {
 		byServer = make(map[string]string)
 		idx[tv.Server] = byServer
 	}
-	for _, v := range []string{foldToolName(tv.Name), OwnToolVariant(tv.Server, tv.Name)} {
+	for _, v := range []string{FoldToolName(tv.Name), OwnToolVariant(tv.Server, tv.Name)} {
 		if _, taken := byServer[v]; !taken {
 			byServer[v] = tv.Name
 		}
