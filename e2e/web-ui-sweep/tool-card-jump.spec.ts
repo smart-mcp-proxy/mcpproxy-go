@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
 
 // Issue #2196: a scan finding's Location link (`<server>:<tool>`) opens the
@@ -10,7 +12,8 @@ import { test, expect, type Page } from '@playwright/test'
 // The server, its 40 tools and the scan report are fulfilled here (the shell,
 // router and embedded bundle are real), and the server's scan report is held
 // back for 1.5 s so the panel above the list mounts after the jump, as it does
-// on a slow or large server. No fixture upstream is needed.
+// on a slow or large server. No fixture upstream is needed. SWEEP_SCREENSHOT_DIR
+// also keeps the screenshots as files.
 
 const BASE = process.env.MCPPROXY_BASE_URL || 'http://127.0.0.1:18080'
 const KEY = process.env.MCPPROXY_API_KEY || ''
@@ -117,7 +120,12 @@ for (const theme of ['light', 'dark'] as const) {
       const m = await settledOffset(page)
       expectAtTop(m)
       await expect(page.locator(`#tool-card-${TARGET}`)).toBeFocused()
-      await info.attach(`after-${theme}-${vp.width}`, { body: await page.screenshot(), contentType: 'image/png' })
+      const shot = await page.screenshot()
+      await info.attach(`after-${theme}-${vp.width}`, { body: shot, contentType: 'image/png' })
+      if (process.env.SWEEP_SCREENSHOT_DIR) {
+        fs.mkdirSync(process.env.SWEEP_SCREENSHOT_DIR, { recursive: true })
+        fs.writeFileSync(path.join(process.env.SWEEP_SCREENSHOT_DIR, `tool-card-jump-${theme}-${vp.width}.png`), shot)
+      }
     })
   }
 }
