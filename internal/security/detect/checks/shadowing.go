@@ -590,12 +590,14 @@ func writtenAsToolName(desc string, start, end int) bool {
 
 // qualifiedWithOtherServer reports whether any occurrence of tok in desc is
 // written q:tok where q is not the tool's own server. The qualifier is the
-// run of letters, digits, "_", "-" and "." directly before the colon, so
-// Markdown around it ("**canvas:create_view**") is not part of it, and it is
-// compared with the configured server name ignoring case only: two servers
-// may be configured as team-canvas and team_canvas. A colon that follows
-// other punctuation with no such run in front ("+:create_view") counts as
-// another server. Fails closed: whatever is not the own name keeps HARD.
+// whole run of characters directly before the colon that writtenAsToolName
+// accepts as a qualifier (isQualifierEnd: a server name may hold anything but
+// ":", white space, brackets and quotes), so "acme/canvas:" is the server
+// "acme/canvas", not "canvas". Leading Markdown emphasis ("*", "~") is not
+// part of it ("**canvas:create_view**"). It is compared with the configured
+// server name ignoring case only: two servers may be configured as
+// team-canvas and team_canvas. Fails closed: whatever is not exactly the own
+// name keeps the reference HARD.
 func qualifiedWithOtherServer(desc string, locs [][]int, tok, server string) bool {
 	for _, loc := range locs {
 		if desc[loc[0]:loc[1]] != tok {
@@ -612,12 +614,12 @@ func qualifiedWithOtherServer(desc string, locs [][]int, tok, server string) boo
 		start := end
 		for start > 0 {
 			r, n := utf8.DecodeLastRuneInString(desc[:start])
-			if !isIdentRune(r) && r != '-' && r != '.' {
+			if !isQualifierEnd(r) {
 				break
 			}
 			start -= n
 		}
-		if !strings.EqualFold(desc[start:end], server) {
+		if !strings.EqualFold(strings.TrimLeft(desc[start:end], "*~"), server) {
 			return true
 		}
 	}
