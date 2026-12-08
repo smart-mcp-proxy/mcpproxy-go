@@ -589,10 +589,14 @@ func writtenAsToolName(desc string, start, end int) bool {
 }
 
 // qualifiedWithOtherServer reports whether any occurrence of tok in desc is
-// written server:tok with a qualifier that is not the tool's own server
-// (compared with detect.FoldToolName). Unknown qualifiers count as other.
+// written q:tok where q is not the tool's own server. The qualifier is the
+// run of letters, digits, "_", "-" and "." directly before the colon, so
+// Markdown around it ("**canvas:create_view**") is not part of it, and it is
+// compared with the configured server name ignoring case only: two servers
+// may be configured as team-canvas and team_canvas. A colon that follows
+// other punctuation with no such run in front ("+:create_view") counts as
+// another server. Fails closed: whatever is not the own name keeps HARD.
 func qualifiedWithOtherServer(desc string, locs [][]int, tok, server string) bool {
-	own := detect.FoldToolName(server)
 	for _, loc := range locs {
 		if desc[loc[0]:loc[1]] != tok {
 			continue
@@ -602,15 +606,18 @@ func qualifiedWithOtherServer(desc string, locs [][]int, tok, server string) boo
 			continue
 		}
 		end := loc[0] - size
+		if q, n := utf8.DecodeLastRuneInString(desc[:end]); n == 0 || !isQualifierEnd(q) {
+			continue // a colon of the sentence, not server:tool
+		}
 		start := end
 		for start > 0 {
 			r, n := utf8.DecodeLastRuneInString(desc[:start])
-			if r == ':' || !isQualifierEnd(r) {
+			if !isIdentRune(r) && r != '-' && r != '.' {
 				break
 			}
 			start -= n
 		}
-		if start < end && detect.FoldToolName(desc[start:end]) != own {
+		if !strings.EqualFold(desc[start:end], server) {
 			return true
 		}
 	}

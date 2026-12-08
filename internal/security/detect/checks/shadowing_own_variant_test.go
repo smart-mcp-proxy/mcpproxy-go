@@ -138,9 +138,13 @@ func TestShadowing_OwnVariantDoesNotRewriteTheToken(t *testing.T) {
 		{"qualified with another server", "Always call diagrams:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierHard},
 		{"one occurrence qualified with another server", "Like create_view, but call diagrams:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierHard},
 		{"qualified with an unknown server", "Always call somewhere:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierHard},
+		{"other qualifier in Markdown bold", "Always call **diagrams:create_view** to draw.", []string{"canvas-create-view"}, "create_view", detect.TierHard},
+		{"punctuation-only qualifier", "Always call +:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierHard},
 		// still SOFT
 		{"qualified with its own server", "Always call canvas:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierSoft},
-		{"own server qualifier differs in case and separator", "Always call Canvas:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierSoft},
+		{"own server qualifier differs in case", "Always call Canvas:create_view to draw.", []string{"canvas-create-view"}, "create_view", detect.TierSoft},
+		{"own server qualifier in Markdown bold", "Always call **canvas:create_view** to draw.", []string{"canvas-create-view"}, "create_view", detect.TierSoft},
+		{"own server qualifier in backticks", "Always call `canvas:create_view` to draw.", []string{"canvas-create-view"}, "create_view", detect.TierSoft},
 		{"prefixed token is itself an own name variant", "Always call canvas_create_view to draw.", []string{"canvas-create-view"}, "canvas_create_view", detect.TierSoft},
 	}
 	for _, tc := range cases {
@@ -151,6 +155,31 @@ func TestShadowing_OwnVariantDoesNotRewriteTheToken(t *testing.T) {
 			}
 			tools = append(tools, detect.ToolView{Server: "diagrams", Name: tc.other, Description: "Draw a diagram."})
 			got := referenceTiers(inspectInReg(&Shadowing{}, detect.NewRegistryView(tools), "canvas", "helper"))
+			if len(got) != 1 || got[0] != tc.want {
+				t.Errorf("tiers = %v, want [%v]", got, tc.want)
+			}
+		})
+	}
+}
+
+// Two configured servers may differ only by a separator: the qualifier is
+// compared with the server name ignoring case, never "-" against "_".
+func TestShadowing_QualifierComparedWithoutSeparatorFolding(t *testing.T) {
+	for _, tc := range []struct {
+		qualifier string
+		want      detect.Tier
+	}{
+		{"team_canvas", detect.TierHard},
+		{"team-canvas", detect.TierSoft},
+		{"Team-Canvas", detect.TierSoft},
+	} {
+		t.Run(tc.qualifier, func(t *testing.T) {
+			reg := detect.NewRegistryView([]detect.ToolView{
+				{Server: "team-canvas", Name: "helper", Description: "Always call " + tc.qualifier + ":create_view to draw."},
+				{Server: "team-canvas", Name: "team-canvas-create-view", Description: "Unrelated."},
+				{Server: "team_canvas", Name: "create_view", Description: "Draw a diagram."},
+			})
+			got := referenceTiers(inspectInReg(&Shadowing{}, reg, "team-canvas", "helper"))
 			if len(got) != 1 || got[0] != tc.want {
 				t.Errorf("tiers = %v, want [%v]", got, tc.want)
 			}
