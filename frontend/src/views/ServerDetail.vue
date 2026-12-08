@@ -3563,8 +3563,13 @@ async function showToolInDescription(toolName: string) {
 }
 const rootEl = ref<HTMLElement | null>(null)
 let releaseToolCardHold: () => void = () => {}
-watch(activeTab, (tab) => { if (tab !== 'tools') releaseToolCardHold() })
-onUnmounted(() => releaseToolCardHold())
+// Dropping the release function too lets a card the Tools tab no longer shows be collected.
+function dropToolCardHold() {
+  releaseToolCardHold()
+  releaseToolCardHold = () => {}
+}
+watch(activeTab, (tab) => { if (tab !== 'tools') dropToolCardHold() })
+onUnmounted(dropToolCardHold)
 
 // ?tool=<name> deep-links a scan finding to the card whose description carries
 // the flagged words. Runs after the tools payload has landed (loadServerDetails

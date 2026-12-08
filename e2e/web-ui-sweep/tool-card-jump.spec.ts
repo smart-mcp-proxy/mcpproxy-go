@@ -83,12 +83,18 @@ async function fulfil(page: Page) {
 // layout shift is caught.
 async function settledOffset(page: Page): Promise<{ offset: number; mainHeight: number; cardBottom: number }> {
   const read = () => page.evaluate((id) => {
-    const card = document.getElementById(id)!.getBoundingClientRect()
+    const el = document.getElementById(id)
+    if (!el) return { offset: Number.POSITIVE_INFINITY, mainHeight: 0, cardBottom: 0 }
+    const card = el.getBoundingClientRect()
     const main = document.getElementById('main-content')!.getBoundingClientRect()
     return { offset: Math.round(card.top - main.top), mainHeight: Math.round(main.height), cardBottom: Math.round(card.bottom - main.top) }
   }, `tool-card-${TARGET}`)
-  // Past the held-back scan report, then stable.
-  await page.waitForTimeout(2500)
+  // The jump happens before the held-back scan report arrives; the panel it
+  // mounts above the list is the layout shift that used to push the card down.
+  await expect.poll(async () => (await read()).offset, { timeout: 1200 }).toBeLessThanOrEqual(48)
+  expect(await page.locator('[data-test="flagged-tools-panel"]').count()).toBe(0)
+  await page.locator('[data-test="flagged-tools-panel"]').waitFor()
+  await page.waitForTimeout(500)
   const first = await read()
   await page.waitForTimeout(500)
   const second = await read()
