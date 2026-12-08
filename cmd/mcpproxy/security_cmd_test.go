@@ -620,11 +620,11 @@ func TestPrintFindingsListWhatEscapesControlRunes(t *testing.T) {
 				"severity":    "low",
 				"rule_id":     "detect.secret.embedded",
 				"title":       "T\x1b]0;x\x07itle",
-				"description": "Field a‮b\x1b[2J embeds a likely sensitive_file.",
+				"description": "Field a\u202eb\x1b[2J embeds a likely sensitive_file.",
 			},
 		})
 	})
-	if strings.ContainsAny(out, "\x1b‮\x07") {
+	if strings.ContainsAny(out, "\x1b\u202e\x07") {
 		t.Fatalf("control runes reached the terminal: %q", out)
 	}
 	if !strings.Contains(out, `a\u202eb\u001b[2J embeds`) || !strings.Contains(out, `T\u001b]0;x\u0007itle`) {
