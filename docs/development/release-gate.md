@@ -189,6 +189,13 @@ page disagree):
   added to the GET responses in the browser, since the sweep has no upstream
   that signs in), Forget registration asks first and then calls logout, and a
   server without OAuth shows no section.
+- `tool-finding-details.spec.ts` (#2197): a tool card's finding chip opens
+  the finding on the card (rule, severity, message, the input-schema field
+  with the match marked, evidence), by mouse and keyboard, in light and dark
+  at 1440 and 390 px; a credential is drawn as its mask and never reaches the
+  DOM; Open in scan report highlights only that finding (`?location=`); and a
+  `?tool=` link opens the details when the scan report arrives late. The
+  server, tools and report are answered in the browser: no fixture upstream.
 - `client-oauth-consent.spec.ts` (spec 132): the browser-login consent page.
   The sweep core runs with `MCPPROXY_MCP_OAUTH_ENABLED=true`; a scripted public
   client registers and authorizes, then the page is approved on the per-client
