@@ -20,9 +20,8 @@ import (
 // included) in the raw schema text; for the description they are 0 and
 // len(description). Exact reports that Text[i] sits at raw byte RawStart+1+i:
 // true for the description and for a schema string with no escape sequence,
-// false when the token carried an escape or was truncated. A highlight span
-// inside a schema string is produced only for an exact field (FieldSpan): a
-// mark on the wrong characters is worse than no mark.
+// false when the token carried an escape or was truncated. Spans do not depend
+// on it: a schema span indexes the decoded Text at Path (FieldSpan, #2197).
 type Field struct {
 	Path     string
 	Field    SpanField

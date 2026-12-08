@@ -23,3 +23,14 @@ describe('findingFields (#2197)', () => {
     expect(findingFields(null)).toEqual([])
   })
 })
+
+import { displayFieldPath } from '@/utils/findingFields'
+
+describe('displayFieldPath (Sol r1 A4)', () => {
+  it('spells control and format runes from upstream property names', () => {
+    expect(displayFieldPath('input_schema:/properties/a\u001b[2Jb‮/description')).toBe(
+      'input_schema:/properties/a\\u001b[2Jb\\u202e/description',
+    )
+    expect(displayFieldPath('description')).toBe('description')
+  })
+})

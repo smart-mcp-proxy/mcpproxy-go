@@ -217,3 +217,22 @@ func TestFieldStrings_DescriptionIsBudgeted(t *testing.T) {
 		t.Fatalf("partial=%q exact=%v len=%d", partial, fs[0].Exact, len(fs[0].Text))
 	}
 }
+
+// Sol r1 A3: an unmasked span that overlaps a masked span on the same string
+// would ship the credential in its snippet; the mask wins.
+func TestUnionSpans_MaskSuppressesOverlappingSpans(t *testing.T) {
+	p := "input_schema:/properties/x/description"
+	masked := Span{Field: SpanFieldInputSchema, Path: p, Start: 10, End: 30, CheckID: "secret.embedded", Tier: "soft", Snippet: "AKIA****", Masked: true}
+	overlap := Span{Field: SpanFieldInputSchema, Path: p, Start: 0, End: 15, CheckID: "payload.reconstructed", Tier: "soft", Snippet: "leaks AKIA12345"}
+	elsewhere := Span{Field: SpanFieldInputSchema, Path: p, Start: 40, End: 45, CheckID: "padding.hidden", Tier: "soft", Snippet: "     "}
+	otherPath := Span{Field: SpanFieldInputSchema, Path: p + "x", Start: 0, End: 15, CheckID: "padding.hidden", Tier: "soft", Snippet: "abc"}
+	got := unionSpans([]Signal{{Spans: []Span{overlap, elsewhere, otherPath}}, {Spans: []Span{masked}}})
+	for _, sp := range got {
+		if sp.CheckID == "payload.reconstructed" {
+			t.Fatalf("overlapping unmasked span kept: %+v", got)
+		}
+	}
+	if len(got) != 3 {
+		t.Fatalf("want masked + elsewhere + otherPath, got %+v", got)
+	}
+}

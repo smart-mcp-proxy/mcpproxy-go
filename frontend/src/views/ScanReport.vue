@@ -307,8 +307,8 @@
                         data-test="finding-field"
                       >
                         <span class="text-base-content/50">Field:</span>
-                        <code class="ml-1 bg-base-300 px-1 rounded break-all">{{ field.path }}</code>
-                        <span v-if="field.checks.length" class="ml-1 text-base-content/50">({{ field.checks.join(', ') }})</span>
+                        <code class="ml-1 bg-base-300 px-1 rounded break-all">{{ displayFieldPath(field.path) }}</code>
+                        <span v-if="field.checks.length" class="ml-1 text-base-content/50">({{ displayFieldPath(field.checks.join(', ')) }})</span>
                       </div>
                       <div v-if="findingSources(finding).length">
                         <span class="text-base-content/50">{{ findingSources(finding).length > 1 ? 'Sources:' : 'Source:' }}</span>
@@ -437,8 +437,8 @@
                         data-test="finding-field"
                       >
                         <span class="text-base-content/50">Field:</span>
-                        <code class="ml-1 bg-base-300 px-1 rounded break-all">{{ field.path }}</code>
-                        <span v-if="field.checks.length" class="ml-1 text-base-content/50">({{ field.checks.join(', ') }})</span>
+                        <code class="ml-1 bg-base-300 px-1 rounded break-all">{{ displayFieldPath(field.path) }}</code>
+                        <span v-if="field.checks.length" class="ml-1 text-base-content/50">({{ displayFieldPath(field.checks.join(', ')) }})</span>
                       </div>
                       <div v-if="findingSources(finding).length">
                         <span class="text-base-content/50">{{ findingSources(finding).length > 1 ? 'Sources:' : 'Source:' }}</span>
@@ -706,7 +706,7 @@ import api from '@/services/api'
 import { formatDateTime } from '@/utils/datetime'
 import { useServersStore } from '@/stores/servers'
 import { useSystemStore } from '@/stores/system'
-import { findingFields } from '@/utils/findingFields'
+import { displayFieldPath, findingFields } from '@/utils/findingFields'
 import { parseToolLocation, toolFocusPath } from '@/utils/toolLocation'
 import type { SecurityScanFinding, ThreatType } from '@/types/api'
 

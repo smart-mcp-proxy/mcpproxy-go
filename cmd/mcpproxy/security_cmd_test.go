@@ -588,3 +588,25 @@ func TestPrintFindingsListRendersFieldPath(t *testing.T) {
 		t.Errorf("want exactly 2 Field lines, got:\n%s", out)
 	}
 }
+
+// Sol r1 A4: a schema property name is upstream text; control characters in
+// it must not reach the terminal raw.
+func TestPrintFindingsListFieldEscapesControlRunes(t *testing.T) {
+	out := captureStdout(t, func() {
+		printFindingsList([]interface{}{
+			map[string]interface{}{
+				"severity": "low",
+				"rule_id":  "detect.secret.embedded",
+				"spans": []interface{}{
+					map[string]interface{}{"field": "input_schema", "path": "input_schema:/properties/a\x1b[2Jb\u202e/description", "start": 0.0, "end": 1.0, "check_id": "secret.embedded"},
+				},
+			},
+		})
+	})
+	if strings.ContainsAny(out, "\x1b\u202e") {
+		t.Fatalf("control runes reached the terminal: %q", out)
+	}
+	if !strings.Contains(out, `a\u001b[2Jb\u202e/description`) {
+		t.Fatalf("escaped path missing: %q", out)
+	}
+}

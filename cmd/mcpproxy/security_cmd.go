@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
@@ -2216,13 +2217,28 @@ func findingFieldLines(finding map[string]interface{}) []string {
 	}
 	lines := make([]string, 0, len(order))
 	for _, path := range order {
-		line := path
+		line := escapeControlRunes(path)
 		if ids := checks[path]; len(ids) > 0 {
-			line += " (" + strings.Join(ids, ", ") + ")"
+			line += " (" + escapeControlRunes(strings.Join(ids, ", ")) + ")"
 		}
 		lines = append(lines, line)
 	}
 	return lines
+}
+
+// escapeControlRunes spells control and format runes (escape sequences, bidi
+// overrides, zero-width characters) as \uXXXX so upstream text — a schema
+// property name in a field path — cannot drive the terminal.
+func escapeControlRunes(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			fmt.Fprintf(&b, `\u%04x`, r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // printSarifOutput extracts and prints raw SARIF data from individual scanner reports.

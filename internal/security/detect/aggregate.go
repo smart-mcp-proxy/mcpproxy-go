@@ -134,6 +134,39 @@ func aggregate(tool ToolView, signals []Signal, scannerID string) (Finding, bool
 	return f, true
 }
 
+// dropSpansOverlappingMasks removes every unmasked span that overlaps a masked
+// one on the same string. A masked span locates a credential; an unmasked span
+// from another check over the same characters would carry the credential in
+// its snippet, the one thing a masked span exists to keep out of the payload.
+// The mask wins and still marks the place (#2197, Sol r1 A3).
+func dropSpansOverlappingMasks(spans []Span) []Span {
+	var masks []Span
+	for _, sp := range spans {
+		if sp.Masked {
+			masks = append(masks, sp)
+		}
+	}
+	if len(masks) == 0 {
+		return spans
+	}
+	out := spans[:0]
+	for _, sp := range spans {
+		keep := true
+		if !sp.Masked {
+			for _, m := range masks {
+				if m.Field == sp.Field && m.Path == sp.Path && sp.Start < m.End && m.Start < sp.End {
+					keep = false
+					break
+				}
+			}
+		}
+		if keep {
+			out = append(out, sp)
+		}
+	}
+	return out
+}
+
 // unionSpans collects the highlight spans from EVERY signal, not just the
 // primary one. aggregate emits exactly one Finding per tool and takes
 // Evidence/Description from the primary alone; primary-wins is tolerable for
@@ -179,6 +212,7 @@ func unionSpans(signals []Signal) []Span {
 			out = append(out, sp)
 		}
 	}
+	out = dropSpansOverlappingMasks(out)
 	if len(out) == 0 {
 		return nil // absent key in JSON, never an empty array
 	}

@@ -118,3 +118,57 @@ func TestEmbeddedSecret_OnlyNonSecretCategoriesUnmasked(t *testing.T) {
 		t.Error("an unknown category must default to masked")
 	}
 }
+
+// Sol r1 A1: a sensitive FILE NAME is shown verbatim only when the name itself
+// carries no credential material.
+func TestEmbeddedSecret_FileNameHoldingATokenIsMasked(t *testing.T) {
+	c := &EmbeddedSecret{}
+	token := "Aa1Bb2Cc3Dd4Ee5Ff6Gg7Hh8Ii9Jj0Kk1Ll2Mm3Nn4"
+	sigs := c.Inspect(view("t", "Loads /etc/keys/"+token+".key at start."), detect.RegistryView{})
+	if len(sigs) != 1 {
+		t.Fatalf("signals = %+v", sigs)
+	}
+	b, _ := json.Marshal(sigs)
+	if strings.Contains(string(b), token[4:]) {
+		t.Fatalf("file name holding a token leaked: %s", b)
+	}
+	if len(sigs[0].Spans) != 1 || !sigs[0].Spans[0].Masked {
+		t.Fatalf("want a masked span, got %+v", sigs[0].Spans)
+	}
+}
+
+// Sol r1 A2: a credential used as a schema property NAME must not leak
+// through the span path or the message.
+func TestEmbeddedSecret_CredentialInPropertyNameNotInPath(t *testing.T) {
+	c := &EmbeddedSecret{}
+	token := "ghp_aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5"
+	schema := `{"properties":{"` + token + `":{"type":"string","default":"` + token + `"}}}`
+	sigs := c.Inspect(detect.ToolView{Name: "t", Description: "A tool.", InputSchema: json.RawMessage(schema)}, detect.RegistryView{})
+	if len(sigs) != 1 {
+		t.Fatalf("signals = %+v", sigs)
+	}
+	b, _ := json.Marshal(sigs)
+	if strings.Contains(string(b), token[4:]) {
+		t.Fatalf("credential leaked via path/detail: %s", b)
+	}
+}
+
+// Sol r1 A5: a credential matcher that consumes JSON syntax over the raw
+// text is still located in its field, and an unlocatable match never claims
+// to be in the description.
+func TestEmbeddedSecret_LocatesMatchThatConsumedJSONSyntax(t *testing.T) {
+	c := &EmbeddedSecret{}
+	url := "postgres://admin:S3cr3tPassw0rd@db.internal:5432/app"
+	schema := `{"properties":{"dsn":{"type":"string","default":"` + url + `"}}}`
+	sigs := c.Inspect(detect.ToolView{Name: "t", Description: "A tool.", InputSchema: json.RawMessage(schema)}, detect.RegistryView{})
+	if len(sigs) != 1 {
+		t.Fatalf("signals = %+v", sigs)
+	}
+	s := sigs[0]
+	if len(s.Spans) != 1 || s.Spans[0].Path != "input_schema:/properties/dsn/default" {
+		t.Fatalf("spans = %+v", s.Spans)
+	}
+	if strings.HasPrefix(s.Detail, "Description") {
+		t.Fatalf("detail claims the description: %q", s.Detail)
+	}
+}
