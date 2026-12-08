@@ -1,0 +1,1841 @@
+{
+  "type": "object",
+  "properties": {
+    "listen": {
+      "type": "string",
+      "description": "Address the HTTP API, Web UI and /mcp listen on. \":8080\" listens on every interface; 127.0.0.1 keeps it local.",
+      "default": "127.0.0.1:8080"
+    },
+    "tray_endpoint": {
+      "type": "string",
+      "description": "Tray endpoint override (unix:// or npipe://)."
+    },
+    "enable_socket": {
+      "type": "boolean",
+      "description": "Enable Unix socket/named pipe for local IPC (default: true).",
+      "default": true
+    },
+    "data_dir": {
+      "type": "string",
+      "description": "Directory for the database, search index and certificates. Empty means ~/.mcpproxy.",
+      "default": ""
+    },
+    "secret_file_dirs": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "description": "SecretFileDirs lists absolute directories where ${file:} references may be resolved. Absent (nil) uses platform defaults; an explicit empty array disables file references; exactly [\"*\"] allows any path (compatibility mode)."
+    },
+    "enable_tray": {
+      "type": "boolean",
+      "description": "Deprecated: EnableTray is unused and has no runtime effect. Kept for backward compatibility."
+    },
+    "debug_search": {
+      "type": "boolean",
+      "description": "Debug logging for tool search.",
+      "default": false
+    },
+    "mcpServers": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": [
+          "null",
+          "object"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Unique server name; its tools are addressed as \u003cname\u003e:\u003ctool\u003e."
+          },
+          "url": {
+            "type": "string",
+            "description": "Endpoint of a remote (HTTP or SSE) server."
+          },
+          "protocol": {
+            "type": "string",
+            "description": "stdio, http, sse, streamable-http, auto."
+          },
+          "command": {
+            "type": "string",
+            "description": "Program that starts a stdio server."
+          },
+          "args": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Arguments for command."
+          },
+          "working_dir": {
+            "type": "string",
+            "description": "Working directory for stdio servers."
+          },
+          "env": {
+            "type": "object",
+            "description": "Environment for a stdio server; values may be ${env:NAME} or ${keyring:NAME} references.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "headers": {
+            "type": "object",
+            "description": "For HTTP servers.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "oauth": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "client_id": {
+                "type": "string"
+              },
+              "client_secret": {
+                "type": "string"
+              },
+              "redirect_uri": {
+                "type": "string"
+              },
+              "callback_base_url": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "pkce_enabled": {
+                "type": "boolean"
+              },
+              "refresh_replay_enabled": {
+                "type": [
+                  "null",
+                  "boolean"
+                ],
+                "description": "Opt in only when token_endpoint supports idempotent refresh replay for at least 30 seconds."
+              },
+              "skip_issuer_validation": {
+                "type": [
+                  "null",
+                  "boolean"
+                ],
+                "description": "SkipIssuerValidation (Spec 135 FR-014) accepts an authorization response whose RFC 9207 iss is wrong or missing, with a WARN, for a provider known to misreport it. Such a login is not mix-up protected. The strict callback parse is never skipped. Request policy, not credential identity: toggling it never clears a grant."
+              },
+              "extra_params": {
+                "type": "object",
+                "description": "Additional OAuth parameters (e.g., RFC 8707 resource).",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "authorization_endpoint": {
+                "type": "string",
+                "description": "Spec 113-b: optional per-server discovery overrides. Each is an absolute https URL (http only on a loopback host) with no query, fragment or userinfo; validated at write time only (ValidateOAuthEndpointOverrides). The endpoint overrides rewrite the matching fields of the authorization server metadata mcp-go reads; AuthServerMetadataURL replaces discovery."
+              },
+              "token_endpoint": {
+                "type": "string"
+              },
+              "registration_endpoint": {
+                "type": "string"
+              },
+              "auth_server_metadata_url": {
+                "type": "string"
+              }
+            },
+            "description": "OAuth configuration (an empty block is kept: it signals that OAuth is required)."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether mcpproxy connects to the server."
+          },
+          "quarantined": {
+            "type": "boolean",
+            "description": "Security quarantine status."
+          },
+          "skip_quarantine": {
+            "type": "boolean",
+            "description": "Deprecated: use auto_approve_tool_changes."
+          },
+          "auto_approve_tool_changes": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "Per-server intent to auto-approve tool changes/additions. Accepted/persisted by MCP-2930; runtime enforcement lands in MCP-2931 (until then SkipQuarantine governs behavior)."
+          },
+          "trust_mode": {
+            "type": "string",
+            "description": "Per-server trust tier: auto|scan|manual. Supersedes auto_approve_tool_changes (086)."
+          },
+          "tool_argument_error_mode": {
+            "type": "string",
+            "description": "ToolArgumentErrorMode stores the per-upstream argument-error policy. Empty and detailed retain detailed errors; redacted opts into redaction. Updates omit/keep an empty value; detailed explicitly resets the policy."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Server edition: shared with all users."
+          },
+          "created": {
+            "type": "string",
+            "description": "When the server was added (written by mcpproxy)."
+          },
+          "updated": {
+            "type": "string",
+            "description": "When the server was last changed (written by mcpproxy)."
+          },
+          "isolation": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "enabled": {
+                "type": [
+                  "null",
+                  "boolean"
+                ],
+                "description": "Enable Docker isolation for this server (nil = inherit global; legacy, superseded by Mode)."
+              },
+              "mode": {
+                "type": [
+                  "null",
+                  "string"
+                ],
+                "description": "Isolation mode: \"docker\" | \"sandbox\" | \"none\" (MCP-34.2). Unset per-server inherits the global mode; unset globally falls back to the legacy \"enabled\" flag (true ⇒ docker, false ⇒ none)."
+              },
+              "image": {
+                "type": "string",
+                "description": "Custom Docker image (overrides default)."
+              },
+              "network_mode": {
+                "type": "string",
+                "description": "Custom network mode for this server."
+              },
+              "extra_args": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Additional docker run arguments for this server."
+              },
+              "working_dir": {
+                "type": "string",
+                "description": "Custom working directory in container."
+              },
+              "log_driver": {
+                "type": "string",
+                "description": "Docker log driver override for this server."
+              },
+              "log_max_size": {
+                "type": "string",
+                "description": "Maximum size of log files override."
+              },
+              "log_max_files": {
+                "type": "string",
+                "description": "Maximum number of log files override."
+              }
+            },
+            "description": "Per-server isolation settings."
+          },
+          "reconnect_on_use": {
+            "type": "boolean",
+            "description": "Attempt reconnection when a tool call targets a disconnected server."
+          },
+          "expose_prompts": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "ExposePrompts overrides whether this server's advertised MCP prompts are aggregated into mcpproxy's prompts/list. nil (default) inherits the default-aggregate behavior (included if the server advertises Capabilities.Prompts); false excludes it regardless of capability."
+          },
+          "expose_resources": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "ExposeResources overrides whether this server's MCP resources and resource templates are aggregated when Config.AggregateUpstreamResources is on (Spec 139). nil (default) includes them when the server advertises Capabilities.Resources; false excludes the server."
+          },
+          "expose_skills": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "ExposeSkills overrides whether this server's skills (MCP skills extension) are read when Config.EnableSkills is on. nil (default) inherits (included if the server supports skills); false excludes it."
+          },
+          "upstream_instructions": {
+            "type": "string",
+            "description": "UpstreamInstructions controls this server's initialize instructions (Spec 146 FR-016): \"review\" (default, also \"\") captures them for review and serves the approved copy; \"off\" stops capture and forwarding and leaves any record dormant."
+          },
+          "client_features": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "ClientFeatures lists what this server may use of the calling MCP client: \"elicitation\", \"sampling\", \"roots\" (ClientFeatureNames). Unset or empty (default) is none of them. A change reconnects the server (ConnectionEquivalent)."
+          },
+          "forward_headers": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "ForwardHeaders lists inbound MCP-client header NAMES (never values) that are copied into this server's upstream tools/call requests (Spec 112). Exact names, case-insensitive, at most 32, no wildcards. Empty forwards nothing. Only HTTP-based transports (http, streamable-http) forward; the deny list (Authorization, Host, hop-by-hop, ...) is enforced at runtime regardless of what is configured here."
+          },
+          "launcher_wait_timeout": {
+            "type": "string",
+            "description": "LauncherWaitTimeout caps how long mcpproxy will wait for a locally-launched HTTP/SSE upstream's URL to become reachable after Spawn(). Only consulted when the server is configured with both Command and an HTTP/SSE URL — i.e., mcpproxy starts the process AND connects via network. Stdio servers ignore this field. Zero or unset → 30s default. A duration such as \"30s\", \"5m\" or \"1h30m\"."
+          },
+          "health_check_interval": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Per-server discovery \u0026 health-check overrides (spec 074). Same *Duration tri-state as the global keys: nil = inherit the global value (or default), pointer to 0s = disabled for this server, positive = that interval. HealthCheckInterval is fully wired into the per-server health loop; ToolDiscoveryInterval is accepted/validated and round-trips for forward-compat, but the periodic index sweep is governed by the global cadence in this iteration (see spec 074 plan §C). A duration such as \"30s\", \"5m\" or \"1h30m\"."
+          },
+          "tool_discovery_interval": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A duration such as \"30s\", \"5m\" or \"1h30m\"."
+          },
+          "init_timeout": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "InitTimeout overrides the global init_timeout for this server's MCP `initialize` handshake deadline (MCP-3322 / GH #760). *Duration tri-state: nil = inherit the global value (or 30s default), positive = that deadline. Resolved by Config.ResolveInitTimeout; validated to {0} ∪ [1s, 30m]. Raise this for upstreams that do legitimate first-run warmup (e.g. caching many channels/users) before responding to `initialize`. A duration such as \"30s\", \"5m\" or \"1h30m\"."
+          },
+          "max_concurrent_requests": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "description": "Per-server concurrency overrides — scope (c) of FR-020 (spec 093, #955). Tri-state per setting, exactly like HealthCheckInterval: absent = inherit the per-server default set (server_concurrency_defaults), explicit 0 = disable that setting for this server (0 max = no per-server limiter at all; 0 queue_size = no pending capacity, shed immediately at the cap), positive = override. The global aggregate limiter is never inherited from here — it applies on top, so effective concurrency is min(per-server, global). Resolved by Config.ResolveServerConcurrency."
+          },
+          "queue_size": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "description": "How many calls may wait for this server's slot; omit to inherit."
+          },
+          "queue_timeout": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "A duration such as \"30s\", \"5m\" or \"1h30m\"."
+          },
+          "toon_output": {
+            "type": "string",
+            "description": "ToonOutput overrides the global toon_output mode for this server's tools (spec 084, FR-001). Plain string, not a pointer: \"\"/absent = inherit the global value; \"off\"|\"adaptive\"|\"always\" = override (\"off\" is the explicit force-off). Resolved by Config.ResolveToonOutput."
+          },
+          "enabled_tools": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Allowlist: only these tools are exposed; mutually exclusive with disabled_tools."
+          },
+          "disabled_tools": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Denylist: these tools are hidden; mutually exclusive with enabled_tools."
+          },
+          "source_registry_id": {
+            "type": "string",
+            "description": "SourceRegistryID records which registry this server was added from (empty for manually-configured servers). MCP-866: surfaced in the approval / quarantine view so a reviewer can see a server's origin."
+          },
+          "source_registry_provenance": {
+            "type": "string",
+            "description": "SourceRegistryProvenance records the source registry's provenance at add time (RegistryProvenanceOfficial / RegistryProvenanceCustom). It is purely informational (MCP-1072) — surfaced so a reviewer can see a server's origin — and no longer gates quarantine or skip_quarantine."
+          },
+          "auth_broker": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "description": "AuthBroker holds the per-upstream `oauth_connect` credential-connect block (spec 074, server edition only). When set, a user can complete a per-user consent flow and have their credential STORED encrypted for this upstream — nothing injects it into the outbound request (Spec 107 FR-034); the call path keeps using the server's own headers/oauth settings. The concrete type is build-tagged: a validated struct in the server edition, an opaque json.RawMessage carrier in the personal edition (preserved verbatim through load → save → PATCH, FR-040), so personal-edition behavior is unaffected. swaggerignore mirrors ServerEdition."
+          }
+        }
+      },
+      "description": "The upstream MCP servers."
+    },
+    "profiles": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "slug (Spec 057 rules unchanged)."
+          },
+          "servers": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "references to mcpServers[].name."
+          },
+          "title": {
+            "type": "string",
+            "description": "display only, \u003c= 80 chars (FR-001)."
+          },
+          "description": {
+            "type": "string",
+            "description": "\u003c= 500 chars (FR-001)."
+          },
+          "max_tier": {
+            "type": "string",
+            "description": "MaxTier caps the tier a tool may run at under this profile: \"\" (no cap) | \"read\" | \"write\" | \"destructive\" (FR-001)."
+          },
+          "unannotated": {
+            "type": "string",
+            "description": "Unannotated is this profile's handling of a tool whose effective annotations carry no tier hint: \"\" (unset, see EffectiveUnannotated) | \"deny\" | \"as_write\" | \"as_read\" (FR-001, FR-003)."
+          },
+          "tools": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "allow": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "deny": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "classify": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Tools holds the allow/deny/classify rule set (FR-001, FR-004, FR-005)."
+          },
+          "code_execution": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "CodeExecution: nil = inherit the global enable_code_execution gate; non-nil narrows it (a profile can only narrow, never widen, FR-006)."
+          },
+          "management_tools": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "ManagementTools: nil = legacy/inherit (FR-016); non-nil sets the profile-level visibility of upstream_servers/quarantine_security."
+          },
+          "switchable_to": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "SwitchableTo is the list of profile names a session under this profile may `set_profile` into (FR-022). nil = legacy/none (research D6); a non-nil EMPTY list is an explicit \"none\" and must round-trip as `[]`, never be dropped by omitempty — hence the pointer (see the MarshalJSON note below, and profiles_v3_test.go's switchable_to round trip case)."
+          },
+          "tool_response_limit": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "description": "ToolResponseLimit overrides the global tool_response_limit for calls served under this profile (issue #2027): nil = inherit, 0 = no limit, a positive value = that many characters. A pointer so an explicit 0 survives omitempty. It is a delivery setting, not policy: it does not make a profile non-legacy (IsLegacy) and it changes no access decision."
+          },
+          "allow_remote": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "AllowRemote (Spec 145 FR-020a) lets remote clients - signed in through the operator's tunnel - be bound to this profile. nil or false = off, the default on every profile; only an administrator switches it on. It is a delivery gate, not tool policy: it does not make a profile non-legacy and changes no local access decision."
+          },
+          "allow_remote_base": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "AllowRemoteBase is write-only: an update that sets AllowRemote carries the value it expects to replace, so a stale editor cannot flip the switch (409). It is never stored."
+          }
+        }
+      },
+      "description": "Profiles are optional named, server-scoped views exposed at /mcp/p/\u003cname\u003e (Spec 057). Absent/empty is fully supported — /mcp is unchanged and configs without this key serialize byte-identically (SC-004)."
+    },
+    "anonymous_profile": {
+      "type": "string",
+      "description": "AnonymousProfile confines every caller whose request authenticates as credential kind \"anonymous\" (no credential, or an unrecognised non-agent token accepted by the require_mcp_auth:false back-compat branch) to the named profile (Spec 108 FR-008). Empty (default) means unconfined, legacy anonymous behaviour. A name that does not match any configured profile resolves anonymous callers to deny-all and is reported as a validation warning (data-model.md §1)."
+    },
+    "top_k": {
+      "type": "integer",
+      "description": "Deprecated: TopK is superseded by ToolsLimit and has no runtime effect. Kept for backward compatibility."
+    },
+    "tools_limit": {
+      "type": "integer",
+      "description": "Maximum number of tools retrieve_tools returns per request (1-1000).",
+      "default": 15
+    },
+    "tool_response_limit": {
+      "type": "integer",
+      "description": "Maximum characters of a tool response (0 = unlimited); a longer one is truncated with a read_cache handle.",
+      "default": 20000
+    },
+    "call_tool_timeout": {
+      "type": "string",
+      "description": "How long a tool call may run. A duration such as \"30s\", \"5m\" or \"1h30m\".",
+      "default": "2m0s"
+    },
+    "max_result_size_chars": {
+      "type": [
+        "null",
+        "integer"
+      ],
+      "description": "MaxResultSizeChars is advertised on every tool as `_meta.anthropic/maxResultSizeChars`; it raises Claude Code's inline-response ceiling from 50k to up to 500k chars. Omit the key for the 500000 default; set it to 0 to disable the annotation."
+    },
+    "max_concurrent_requests": {
+      "type": [
+        "null",
+        "integer"
+      ],
+      "description": "Concurrency limits (spec 093, GH #955). Scope (a) of FR-020: the GLOBAL AGGREGATE limiter — one proxy-wide cap on concurrently running upstream tool calls, with its own bounded wait queue. Tri-state pointers: absent = the limiter does not exist (default, zero behavior change); an explicit 0 max also disables it; positive = that cap. This scope is NEVER a per-server inheritance source — per-server values come from ServerConcurrencyDefaults / the per-server overrides — but a server's effective concurrency is bounded by BOTH its own limiter and this one. Resolved by ResolveGlobalConcurrency; hot-reloadable; overridable via MCPPROXY_MAX_CONCURRENT_REQUESTS / _QUEUE_SIZE / _QUEUE_TIMEOUT (FR-022)."
+    },
+    "queue_size": {
+      "type": [
+        "null",
+        "integer"
+      ],
+      "description": "How many calls may wait for a slot of max_concurrent_requests; 0 sheds a call that arrives at the cap."
+    },
+    "queue_timeout": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "description": "A duration such as \"30s\", \"5m\" or \"1h30m\"."
+    },
+    "agent_token_rate_limit": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "per_minute": {
+          "type": "integer",
+          "description": "PerMinute is the sustained rate. 0 = no limit."
+        },
+        "burst": {
+          "type": "integer",
+          "description": "Burst is how many calls a token may make at once after a quiet spell. 0 = the PerMinute value."
+        }
+      },
+      "description": "AgentTokenRateLimit caps how many upstream tool calls ONE agent token may make: PerMinute on average, Burst at once (issue #1699). Every token is counted separately, and a token's own rate_limit (set when it is created) replaces this default for that token. Only agent-token callers are limited; the admin API key, the unix socket and an unauthenticated /mcp caller are not. Absent or per_minute 0 = no limit (default, zero behavior change). The counters are in memory: a restart gives every token a full allowance again. Hot-reloadable. File/API-configured only, no env scheme."
+    },
+    "server_concurrency_defaults": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "max_concurrent_requests": {
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "queue_size": {
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "queue_timeout": {
+          "type": [
+            "null",
+            "string"
+          ],
+          "description": "A duration such as \"30s\", \"5m\" or \"1h30m\"."
+        }
+      },
+      "description": "ServerConcurrencyDefaults is scope (b) of FR-020: the blanket per-server default set inherited by every server that does not override a setting. Absent (the default) = no per-server limiting unless a server configures it explicitly. File/API-configured only — no env scheme (FR-022)."
+    },
+    "toon_output": {
+      "type": "string",
+      "description": "ToonOutput selects the TOON encoding mode for call_tool_* result text blocks (spec 084): \"off\" (default — responses byte-identical to pre-feature behavior), \"adaptive\" (encode only tabular-uniform payloads that beat compact JSON by ToonMinSavingsPct), or \"always\" (benchmark/debug only — encodes every JSON-parseable block and can INCREASE token cost). Per-server override: ServerConfig.ToonOutput. Resolved by ResolveToonOutput; hot-reloadable.",
+      "default": "off"
+    },
+    "toon_min_savings_pct": {
+      "type": "integer",
+      "description": "ToonMinSavingsPct is the minimum byte-savings percentage (validated 1-90; 0/unset → 15) the complete TOON emission (marker + hint + body) must achieve over the exact passthrough emission for adaptive mode to encode a block. Byte savings approximate token savings for the tabular payload class; the spec-083 profiler reports true token deltas. Global-only (no per-server override, FR-001).",
+      "default": 15
+    },
+    "health_check_interval": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "description": "Discovery \u0026 health-check cadence (spec 074, #608). Both are *Duration tri-state pointers: nil = inherit the built-in default; a pointer to 0s = the loop is disabled; a positive value = that interval. Defaults live only in the resolvers (ResolveHealthCheckInterval / ResolveToolDiscoveryInterval) so an unset key behaves exactly as before this feature (SC-005). Validated in Validate(): health-check ∈ {0} ∪ [5s,1h]; tool-discovery ∈ {0} ∪ [30s,24h]. A duration such as \"30s\", \"5m\" or \"1h30m\"."
+    },
+    "tool_discovery_interval": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "description": "A duration such as \"30s\", \"5m\" or \"1h30m\"."
+    },
+    "init_timeout": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "description": "InitTimeout is the global default deadline for an upstream's MCP `initialize` handshake (MCP-3322 / GH #760). *Duration tri-state: nil = inherit the built-in 30s default; a positive value = that deadline. A per-server InitTimeout overrides this. Resolved by ResolveInitTimeout; validated to {0} ∪ [1s, 30m] in Validate(). Servers doing legitimate first-run warmup (cache/index build) before answering `initialize` can raise this so they are not killed mid-startup. A duration such as \"30s\", \"5m\" or \"1h30m\"."
+    },
+    "http_read_timeout": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "description": "HTTPReadTimeout caps how long reading a whole request (headers + body) may take. Unset = 120s; \"0s\" disables it. Requires a restart. A duration such as \"30s\", \"5m\" or \"1h30m\"."
+    },
+    "http_write_timeout": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "description": "HTTPWriteTimeout caps how long producing a whole response may take on non-streaming endpoints (REST, Web UI, health). Unset = 120s; \"0s\" disables it globally. MCP and SSE /events routes are exempt by design. A duration such as \"30s\", \"5m\" or \"1h30m\"."
+    },
+    "http_idle_timeout": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "description": "HTTPIdleTimeout caps how long an idle keep-alive connection is kept open. Unset = 180s. \"0s\" removes the dedicated idle deadline, but net/http then falls back to ReadTimeout — idle is fully unbounded only when http_read_timeout is also \"0s\". Requires a restart. A duration such as \"30s\", \"5m\" or \"1h30m\"."
+    },
+    "environment": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "inherit_system_safe": {
+          "type": "boolean",
+          "default": true
+        },
+        "allowed_system_vars": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "custom_vars": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "enhance_path": {
+          "type": "boolean",
+          "description": "Enable PATH enhancement for Launchd scenarios.",
+          "default": false
+        },
+        "forward_proxy_env": {
+          "type": "boolean",
+          "description": "ForwardProxyEnv opts in to forwarding the ambient HTTP(S)/ALL/NO/FTP proxy environment variables to spawned upstream servers (MCP-2769). It is OFF by default and deliberately kept out of the AllowedSystemVars default list: proxy URLs frequently carry credentials (http://user:pass@proxy), so forwarding them to every stdio upstream is a credential-leak risk. When enabled, values are forwarded with their userinfo (credentials) redacted."
+        }
+      },
+      "description": "Environment configuration for secure variable filtering."
+    },
+    "forward_proxy_env": {
+      "type": "boolean",
+      "description": "ForwardProxyEnv opts in to forwarding the ambient HTTP(S)/ALL/NO/FTP proxy environment variables to spawned stdio upstream servers (MCP-2769). OFF by default: proxy URLs commonly embed credentials (http://user:pass@proxy), so forwarding them to every upstream is a credential-leak risk. When enabled, values are forwarded with their userinfo (credentials) redacted."
+    },
+    "logging": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "level": {
+          "type": "string",
+          "default": "info"
+        },
+        "enable_file": {
+          "type": "boolean",
+          "default": false
+        },
+        "enable_console": {
+          "type": "boolean",
+          "default": true
+        },
+        "filename": {
+          "type": "string",
+          "default": "main.log"
+        },
+        "log_dir": {
+          "type": "string",
+          "description": "Custom log directory."
+        },
+        "max_size": {
+          "type": "integer",
+          "description": "MB.",
+          "default": 10
+        },
+        "max_backups": {
+          "type": "integer",
+          "description": "number of backup files.",
+          "default": 5
+        },
+        "max_age": {
+          "type": "integer",
+          "description": "days.",
+          "default": 30
+        },
+        "compress": {
+          "type": "boolean",
+          "default": true
+        },
+        "json_format": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "description": "Logging configuration."
+    },
+    "api_key": {
+      "type": "string",
+      "description": "API key for REST API authentication."
+    },
+    "require_mcp_auth": {
+      "type": "boolean",
+      "description": "Require authentication on /mcp endpoint (default: false).",
+      "default": false
+    },
+    "oauth_token_encryption_key": {
+      "type": "string",
+      "description": "OAuthTokenEncryptionKey seals the upstream OAuth tokens stored in config.db (Spec 123). Empty (the default) leaves them as plain JSON. It takes a secret reference (${file:/abs/path}, ${env:NAME}, ${keyring:NAME}) or a literal standard-base64 32-byte key; the MCPPROXY_OAUTH_TOKEN_ENCRYPTION_KEY[_FILE] variables override it. The key is resolved only where config.db is opened (ResolveOAuthTokenKey), never stored on Config, and is restart-gated, so every save writes the field as configured."
+    },
+    "mcp_reject_query_apikey": {
+      "type": "boolean",
+      "description": "MCPRejectQueryAPIKey makes every MCP endpoint (/mcp*) refuse a request that carries a ?apikey= query parameter, with a 401, instead of honouring it. A credential in a URL ends up in access logs, proxy logs and browser history; MCP clients can send Authorization: Bearer or X-API-Key instead. Default false (the query form keeps working, for clients that can only configure a URL). It covers only the MCP endpoints: the Web UI and its SSE stream (/events) still use the query form. Live, no restart needed."
+    },
+    "mcp_oauth_enabled": {
+      "type": "boolean",
+      "description": "MCPOAuthEnabled turns on browser login (OAuth 2.1 + PKCE) for MCP clients on the loopback listener (Spec 132). Experimental, default false: with it off nothing changes. Env override MCPPROXY_MCP_OAUTH_ENABLED is process-only and never persisted. Live, no restart needed."
+    },
+    "remote_oauth": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enabled switches remote mode on. Default false."
+        },
+        "public_origin": {
+          "type": "string",
+          "description": "PublicOrigin is the public HTTPS origin of the tunnel (https://host[:port], no path, query, fragment or userinfo; the host is not a loopback name or address). It is the issuer and the prefix of every remote resource; request headers are never used for them (FR-010)."
+        },
+        "redirect_uris": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "RedirectURIs is the exact allow-list for remote client registrations (FR-026). Nil means the default list; an explicit empty list is an error while remote mode is on."
+        },
+        "client_ip_header": {
+          "type": "string",
+          "description": "ClientIPHeader optionally names the header that carries the visitor address (e.g. CF-Connecting-IP), used for per-address budgets and display only (FR-031). Its presence also marks a request remote, and every name it ever held keeps doing so (FR-025a)."
+        }
+      },
+      "description": "RemoteOAuth is Spec 145 remote mode: browser login through a tunnel the user runs, on the existing listener. Off by default; requires MCPOAuthEnabled; personal edition only. Live, no restart needed."
+    },
+    "trusted_hosts": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "description": "TrustedHosts lists non-loopback Host header values accepted on loopback listeners (GH #898). DNS-rebinding protection rejects requests whose Host header is not a loopback address when mcpproxy listens on loopback; a reverse proxy (nginx → 127.0.0.1) forwarding the public domain in Host trips it. Entries are hostnames, case-insensitive; an entry without a port matches any port, with a port it must match exactly; a leading dot (\".example.com\") is a subdomain wildcard. The single entry \"*\" disables Host and Origin validation entirely. The same list also validates the Origin header when present (MCP spec DNS-rebinding defense). Empty (default) keeps full protection. Env override: MCPPROXY_TRUSTED_HOSTS (comma-separated)."
+    },
+    "trusted_proxies": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "description": "TrustedProxies lists the CIDRs or IP addresses whose X-Forwarded-For / X-Real-IP / X-Forwarded-Proto / X-Forwarded-Host headers are believed (Spec 107 FR-027). Empty (default) trusts nobody. Edition-neutral, live (hot-reloadable). Env override: MCPPROXY_TRUSTED_PROXIES (comma-separated). The one reader is ForwardedHeaders; validation is validateTrustedProxies."
+    },
+    "forward_client_headers": {
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "description": "ForwardClientHeaders is the global switch for client header forwarding (Spec 112): copying allowlisted headers from the inbound /mcp request into the upstream tools/call request. nil (absent) means enabled; because every per-server forward_headers allowlist is empty by default, the default forwards nothing. false disables forwarding for every server. Read via IsClientHeaderForwardingEnabled(); MCPPROXY_FORWARD_CLIENT_HEADERS overrides it for the process. Distinct from ForwardedHeaders/trusted_proxies (Spec 107), which trusts inbound X-Forwarded-*."
+    },
+    "audit_log": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "enabled": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "stdout": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "max_size_mb": {
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "max_backups": {
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "max_age_days": {
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "compress": {
+          "type": [
+            "null",
+            "boolean"
+          ]
+        }
+      },
+      "description": "AuditLog configures the Spec 107 edition-neutral audit sink (internal/audit). nil means \"use the per-edition/per-transport default\" (EffectiveAuditLog); restart-pinned (bound at sink construction). See audit_log.go."
+    },
+    "read_only_mode": {
+      "type": "boolean",
+      "description": "Prevent all configuration changes.",
+      "default": false
+    },
+    "disable_management": {
+      "type": "boolean",
+      "description": "Disable server management operations (restart, enable, disable).",
+      "default": false
+    },
+    "allow_server_add": {
+      "type": "boolean",
+      "description": "Allow adding servers through the API and tools.",
+      "default": true
+    },
+    "allow_server_remove": {
+      "type": "boolean",
+      "description": "Allow removing servers through the API and tools.",
+      "default": true
+    },
+    "enable_prompts": {
+      "type": "boolean",
+      "description": "Enable the built-in prompts and advertise the MCP prompts capability.",
+      "default": true
+    },
+    "aggregate_upstream_prompts": {
+      "type": "boolean",
+      "description": "AggregateUpstreamPrompts, when true, aggregates every connected upstream server's advertised MCP prompts into mcpproxy's own prompts/list (exposed as \"\u003cserver\u003e__\u003cprompt\u003e\"). OFF by default: users are safe by default and opt in deliberately. EnablePrompts still governs the built-in prompts + the prompts capability; this flag gates ONLY the upstream aggregation performed by RefreshPrompts. Hot-reloadable.",
+      "default": false
+    },
+    "aggregate_upstream_resources": {
+      "type": "boolean",
+      "description": "AggregateUpstreamResources, when true, aggregates every eligible upstream server's MCP resources and resource templates into mcpproxy's own resources/list and resources/templates/list under \"mcpproxy://upstream/\u003cserver\u003e/\u003curi\u003e\" addresses, and proxies resources/read (Spec 139). OFF by default. Hot-reloadable.",
+      "default": false
+    },
+    "enable_skills": {
+      "type": "boolean",
+      "description": "EnableSkills, when true, makes mcpproxy read the skills that upstream servers expose through the MCP skills extension and offer the approved ones to agents. ON by default (a config that omits the key has it on); false turns it off. Unlike EnablePrompts this is hot-reloadable. No CLI flag, no environment variable.",
+      "default": true
+    },
+    "enable_client_features": {
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "description": "EnableClientFeatures is the kill switch for the per-server client_features (#1964-#1966). nil (default) leaves them in effect; false declares none of them to any upstream. Read when an upstream connects, so a change needs a restart. Resolved by ClientFeaturesFor."
+    },
+    "check_server_repo": {
+      "type": "boolean",
+      "description": "Detect each server's package repository to show install commands.",
+      "default": true
+    },
+    "docker_isolation": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Global enable/disable for Docker isolation (legacy; superseded by Mode).",
+          "default": false
+        },
+        "mode": {
+          "type": "string",
+          "description": "Isolation mode: \"docker\" | \"sandbox\" | \"none\". Empty falls back to Enabled (MCP-34.2)."
+        },
+        "enable_cache_volume": {
+          "type": "boolean",
+          "description": "Mount shared cache volumes for faster restarts (default: true).",
+          "default": true
+        },
+        "default_images": {
+          "type": "object",
+          "description": "Map of runtime type to Docker image.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "registry": {
+          "type": "string",
+          "description": "Custom registry (defaults to docker.io).",
+          "default": "docker.io"
+        },
+        "network_mode": {
+          "type": "string",
+          "description": "Docker network mode (default: bridge).",
+          "default": "bridge"
+        },
+        "memory_limit": {
+          "type": "string",
+          "description": "Memory limit for containers.",
+          "default": "512m"
+        },
+        "cpu_limit": {
+          "type": "string",
+          "description": "CPU limit for containers.",
+          "default": "1.0"
+        },
+        "timeout": {
+          "type": "string",
+          "description": "Container startup timeout. A duration such as \"30s\", \"5m\" or \"1h30m\".",
+          "default": "30s"
+        },
+        "extra_args": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Additional docker run arguments."
+        },
+        "log_driver": {
+          "type": "string",
+          "description": "Docker log driver (default: json-file)."
+        },
+        "log_max_size": {
+          "type": "string",
+          "description": "Maximum size of log files (default: 100m).",
+          "default": "100m"
+        },
+        "log_max_files": {
+          "type": "string",
+          "description": "Maximum number of log files (default: 3).",
+          "default": "3"
+        }
+      },
+      "description": "Docker isolation settings."
+    },
+    "docker_recovery": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable Docker recovery monitoring (default: true)."
+        },
+        "check_intervals": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string",
+            "description": "A duration such as \"30s\", \"5m\" or \"1h30m\"."
+          },
+          "description": "Custom health check intervals (exponential backoff)."
+        },
+        "max_retries": {
+          "type": "integer",
+          "description": "Maximum retry attempts (0 = unlimited)."
+        },
+        "notify_on_start": {
+          "type": "boolean",
+          "description": "Show notification when recovery starts (default: true)."
+        },
+        "notify_on_success": {
+          "type": "boolean",
+          "description": "Show notification on successful recovery (default: true)."
+        },
+        "notify_on_failure": {
+          "type": "boolean",
+          "description": "Show notification on recovery failure (default: true)."
+        },
+        "notify_on_retry": {
+          "type": "boolean",
+          "description": "Show notification on each retry (default: false)."
+        },
+        "persistent_state": {
+          "type": "boolean",
+          "description": "Save recovery state across restarts (default: true)."
+        }
+      },
+      "description": "Docker recovery settings."
+    },
+    "registries": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "servers_url": {
+            "type": "string"
+          },
+          "tags": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "count": {
+            "description": "number or string."
+          },
+          "requires_key": {
+            "type": "boolean",
+            "description": "RequiresKey marks a registry that needs an API key to be queried. When true and no key is configured, the registry is skipped/marked unavailable rather than failing the whole search (FR-008)."
+          },
+          "provenance": {
+            "type": "string",
+            "description": "Provenance is the trust tag for this registry (MCP-866): RegistryProvenanceOfficial for built-in defaults, RegistryProvenanceCustom for user-added registries. It is authoritatively (re)computed by the registries merge from whether the ID is a shipped default — a user cannot claim \"official\" by writing it into their config."
+          }
+        }
+      },
+      "description": "Registries configuration for MCP server discovery."
+    },
+    "registries_locked": {
+      "type": "boolean",
+      "description": "RegistriesLocked is an enterprise stub knob (MCP-866): when true, runtime additions of custom registries (e.g. `registry add-source`, the REST/MCP add-source surface) are rejected so an administrator can pin the discovery sources. Built-in defaults are unaffected. Documented but otherwise inert beyond the add-source rejection."
+    },
+    "allow_private_registry_fetch": {
+      "type": "boolean",
+      "description": "AllowPrivateRegistryFetch opts out of the registry SSRF guard (MCP-1076, CWE-918). By default (false) registry fetches refuse any host that is — or resolves to — a non-routable address (loopback, RFC1918/CGNAT private, link-local incl. the 169.254.169.254 cloud-metadata endpoint), so a malicious or typo'd registry source cannot turn the daemon into a request-forgery vector against internal services."
+    },
+    "features": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "enable_runtime": {
+          "type": "boolean",
+          "description": "Runtime features.",
+          "default": true
+        },
+        "enable_event_bus": {
+          "type": "boolean",
+          "default": true
+        },
+        "enable_sse": {
+          "type": "boolean",
+          "default": true
+        },
+        "enable_observability": {
+          "type": "boolean",
+          "description": "Observability features.",
+          "default": true
+        },
+        "enable_health_checks": {
+          "type": "boolean",
+          "default": true
+        },
+        "enable_metrics": {
+          "type": "boolean",
+          "default": true
+        },
+        "enable_tracing": {
+          "type": "boolean",
+          "default": false
+        },
+        "enable_oauth": {
+          "type": "boolean",
+          "description": "Security features.",
+          "default": true
+        },
+        "enable_quarantine": {
+          "type": "boolean",
+          "default": true
+        },
+        "enable_docker_isolation": {
+          "type": "boolean",
+          "default": false
+        },
+        "enable_search": {
+          "type": "boolean",
+          "description": "Storage features.",
+          "default": true
+        },
+        "enable_caching": {
+          "type": "boolean",
+          "default": true
+        },
+        "enable_async_storage": {
+          "type": "boolean",
+          "default": true
+        },
+        "enable_web_ui": {
+          "type": "boolean",
+          "description": "UI features.",
+          "default": true
+        },
+        "enable_tray": {
+          "type": "boolean",
+          "default": true
+        },
+        "enable_debug_logging": {
+          "type": "boolean",
+          "description": "Development features.",
+          "default": false
+        },
+        "enable_contract_tests": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "description": "Deprecated: Features flags are unused and have no runtime effect. Kept for backward compatibility."
+    },
+    "tls": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable HTTPS.",
+          "default": false
+        },
+        "require_client_cert": {
+          "type": "boolean",
+          "description": "Enable mTLS.",
+          "default": false
+        },
+        "certs_dir": {
+          "type": "string",
+          "description": "Directory for certificates."
+        },
+        "hsts": {
+          "type": "boolean",
+          "description": "Enable HTTP Strict Transport Security.",
+          "default": true
+        },
+        "extra_sans": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "ExtraSANs are DNS names and IP addresses added to the generated server certificate, which is signed by the same local CA. Not used with CertFile."
+        },
+        "cert_file": {
+          "type": "string",
+          "description": "CertFile is the absolute path of an operator-provided server certificate (PEM, leaf first), served instead of a generated one. Needs KeyFile."
+        },
+        "key_file": {
+          "type": "string",
+          "description": "KeyFile is the absolute path of the private key for CertFile (PEM)."
+        }
+      },
+      "description": "TLS configuration."
+    },
+    "tokenizer": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable token counting.",
+          "default": true
+        },
+        "default_model": {
+          "type": "string",
+          "description": "Default model for tokenization (e.g., \"gpt-4\").",
+          "default": "gpt-4"
+        },
+        "encoding": {
+          "type": "string",
+          "description": "Default encoding (e.g., \"cl100k_base\").",
+          "default": "cl100k_base"
+        }
+      },
+      "description": "Tokenizer configuration for token counting."
+    },
+    "enable_code_execution": {
+      "type": "boolean",
+      "description": "Enable JavaScript code execution tool (default: true since v0.66.0).",
+      "default": true
+    },
+    "code_execution_timeout_ms": {
+      "type": "integer",
+      "description": "Timeout in milliseconds (default: 120000, max: 600000).",
+      "default": 120000
+    },
+    "code_execution_max_tool_calls": {
+      "type": "integer",
+      "description": "Max tool calls per execution (0 = unlimited, default: 0)."
+    },
+    "code_execution_pool_size": {
+      "type": "integer",
+      "description": "JavaScript runtime pool size (default: 10).",
+      "default": 10
+    },
+    "code_execution_max_parallel": {
+      "type": "integer",
+      "description": "Default concurrency for call_tools() batches (1-32, default: 8).",
+      "default": 8
+    },
+    "tool_response_session_risk_warning": {
+      "type": "boolean",
+      "description": "ToolResponseSessionRiskWarning controls whether the prose `warning` field is included in the `session_risk` object returned by `retrieve_tools`. The structured fields (level, lethal_trifecta, has_open_world_tools, etc.) are always included. Default: false (quiet for LLM clients) — see issue #406. Most tools lack annotations, so the MCP-spec defaults treat them as fully permissive across all three risk axes, which makes the prose warning fire on almost every call and wastes tokens."
+    },
+    "oauth_expiry_warning_hours": {
+      "type": "number",
+      "description": "Hours before token expiry to show degraded status (default: 1.0)."
+    },
+    "activity_retention_days": {
+      "type": "integer",
+      "description": "Max age before pruning (default: 90).",
+      "default": 90
+    },
+    "activity_max_records": {
+      "type": "integer",
+      "description": "Max records before pruning (default: 400000).",
+      "default": 400000
+    },
+    "session_retention_days": {
+      "type": "integer",
+      "description": "SessionRetentionDays is how long a work session is listed and kept whole in the activity log (Spec 124, default 7). Read at start.",
+      "default": 7
+    },
+    "activity_max_size_mb": {
+      "type": [
+        "null",
+        "integer"
+      ],
+      "description": "ActivityMaxSizeMB caps the total activity-log size in MB before the oldest records are pruned. Omit the key for the 256MB default; set it to 0 to disable the size cap."
+    },
+    "activity_max_response_size": {
+      "type": "integer",
+      "description": "Response truncation limit in bytes (default: 65536).",
+      "default": 65536
+    },
+    "activity_cleanup_interval_min": {
+      "type": "integer",
+      "description": "Background cleanup interval in minutes (default: 60).",
+      "default": 60
+    },
+    "tool_call_max_response_size": {
+      "type": "integer",
+      "description": "Cap on a stored response, in bytes (default: 65536).",
+      "default": 65536
+    },
+    "tool_call_max_records_per_server": {
+      "type": "integer",
+      "description": "Calls retained per server (default: 1000).",
+      "default": 1000
+    },
+    "intent_declaration": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "strict_server_validation": {
+          "type": "boolean",
+          "description": "StrictServerValidation controls whether server annotation mismatches cause rejection (true) or just warnings (false). Default: true (reject mismatches).",
+          "default": true
+        }
+      },
+      "description": "Intent declaration settings (Spec 018)."
+    },
+    "sensitive_data_detection": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable sensitive data detection (default: true).",
+          "default": true
+        },
+        "scan_requests": {
+          "type": "boolean",
+          "description": "Scan tool call arguments (default: true).",
+          "default": true
+        },
+        "scan_responses": {
+          "type": "boolean",
+          "description": "Scan tool responses (default: true).",
+          "default": true
+        },
+        "max_payload_size_kb": {
+          "type": "integer",
+          "description": "Max size to scan before truncating (default: 1024).",
+          "default": 1024
+        },
+        "entropy_threshold": {
+          "type": "number",
+          "description": "Shannon entropy threshold for high-entropy detection (default: 4.5).",
+          "default": 4.5
+        },
+        "categories": {
+          "type": "object",
+          "description": "Enable/disable specific detection categories.",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "custom_patterns": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Unique identifier for this pattern."
+              },
+              "regex": {
+                "type": "string",
+                "description": "Regex pattern (mutually exclusive with Keywords)."
+              },
+              "keywords": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Keywords to match (mutually exclusive with Regex)."
+              },
+              "severity": {
+                "type": "string",
+                "description": "Risk level: critical, high, medium, low."
+              },
+              "category": {
+                "type": "string",
+                "description": "Category (defaults to \"custom\")."
+              }
+            }
+          },
+          "description": "User-defined detection patterns."
+        },
+        "sensitive_keywords": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Keywords to flag."
+        }
+      },
+      "description": "Sensitive data detection settings (Spec 026)."
+    },
+    "output_validation": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "description": "\"off\" | \"warn\" | \"strict\"; default \"warn\".",
+          "default": "warn"
+        },
+        "max_bytes": {
+          "type": "integer",
+          "description": "structured payload byte cap; default 5\u003c\u003c20.",
+          "default": 5242880
+        },
+        "max_depth": {
+          "type": "integer",
+          "description": "nesting depth cap; default 64.",
+          "default": 64
+        },
+        "missing_structured_content": {
+          "type": "string",
+          "description": "\"allow\" | \"block\"; default \"allow\".",
+          "default": "allow"
+        }
+      },
+      "description": "Output-schema validation settings (Spec 056)."
+    },
+    "output_sanitisation": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "spotlight_untrusted": {
+          "type": "boolean",
+          "description": "wrap untrusted output in spotlight markers; default true."
+        },
+        "response_action": {
+          "type": "string",
+          "description": "\"spotlight\" | \"redact\" | \"block\"; default \"spotlight\".",
+          "default": "spotlight"
+        },
+        "strip_control_chars": {
+          "type": "boolean",
+          "description": "strip control-character classes; default false."
+        },
+        "strip_classes": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "classes to strip: ansi/c0c1/bidi/zero_width."
+        },
+        "max_redactions": {
+          "type": "integer",
+          "description": "cap on redactions per response; default 100.",
+          "default": 100
+        }
+      },
+      "description": "Output sanitisation settings (Spec 054 Track B)."
+    },
+    "telemetry": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "enabled": {
+          "type": [
+            "null",
+            "boolean"
+          ],
+          "description": "Default: true (opt-out)."
+        },
+        "anonymous_id": {
+          "type": "string",
+          "description": "Auto-generated UUIDv4."
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "Override for testing."
+        },
+        "anonymous_id_created_at": {
+          "type": "string",
+          "description": "RFC3339; for annual rotation."
+        },
+        "last_reported_version": {
+          "type": "string",
+          "description": "Upgrade funnel."
+        },
+        "last_startup_outcome": {
+          "type": "string",
+          "description": "success|port_conflict|db_locked|..."
+        },
+        "notice_shown": {
+          "type": "boolean",
+          "description": "First-run notice flag."
+        }
+      },
+      "description": "Telemetry settings (Spec 036)."
+    },
+    "observability": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "usage_cache_ttl": {
+          "type": "string",
+          "description": "UsageCacheTTL bounds the freshness of the usage endpoint's read cache for wide windows (FR-005). Default 5s. A duration such as \"30s\", \"5m\" or \"1h30m\".",
+          "default": "5s"
+        },
+        "usage_persist_interval": {
+          "type": "string",
+          "description": "UsagePersistInterval is how often the actor-owned usage aggregate snapshot is flushed to storage. Default 30s. A duration such as \"30s\", \"5m\" or \"1h30m\".",
+          "default": "30s"
+        },
+        "metrics": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enabled exposes /metrics on the existing HTTP listener when true. The endpoint is admin-authenticated (SEC-07): scrapers must present the global API key, via X-API-Key or an Authorization: Bearer header.",
+              "default": false
+            }
+          },
+          "description": "Metrics gates the Prometheus /metrics scrape endpoint (MCP-32). Disabled by default — operators opt in for k8s/enterprise deployments."
+        },
+        "tracing": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enabled turns on OTLP trace export for tool calls and upstream hops.",
+              "default": false
+            },
+            "protocol": {
+              "type": "string",
+              "description": "Protocol selects the OTLP transport: \"http\" or \"grpc\".",
+              "default": "http"
+            },
+            "endpoint": {
+              "type": "string",
+              "description": "Endpoint is the collector address as host:port (no scheme), e.g. \"localhost:4318\" for http or \"localhost:4317\" for grpc.",
+              "default": "localhost:4318"
+            },
+            "sample_rate": {
+              "type": [
+                "null",
+                "number"
+              ],
+              "description": "SampleRate is the head-based trace sampling ratio in [0,1]. Default 0.1. Omit the key for the 0.1 default; set it to 0 to sample nothing."
+            }
+          },
+          "description": "Tracing gates the OpenTelemetry OTLP trace exporter (MCP-32). Disabled by default."
+        }
+      },
+      "description": "Observability settings (Spec 069): usage aggregate cache/persistence cadence."
+    },
+    "update_check": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "enabled": {
+          "type": [
+            "null",
+            "boolean"
+          ],
+          "description": "Enabled gates all update checking. Tri-state: nil/absent = enabled (default true, matching pre-079 behavior). When false, no network check is performed and no upgrade nudge appears on any surface (FR-015) — /api/v1/info omits the update object entirely."
+        },
+        "channel": {
+          "type": "string",
+          "description": "Channel selects which releases are offered as updates: \"stable\" (default; prereleases never offered) or \"rc\" (prereleases included). Empty resolves to stable. Validated in ValidateDetailed."
+        }
+      },
+      "description": "Update-check settings (Spec 079 FR-012): config-file control of the background upgrade-awareness checker (internal/updatecheck). nil = enabled on the stable channel (existing default behavior). The existing environment switches keep working and WIN over these keys (FR-014): MCPPROXY_DISABLE_AUTO_UPDATE=true force-disables even when enabled=true, and MCPPROXY_ALLOW_PRERELEASE_UPDATES=true force-selects the rc channel even when channel=stable."
+    },
+    "routing_mode": {
+      "type": "string",
+      "description": "Routing mode (Spec 031): how MCP tools are exposed to clients Valid values: \"retrieve_tools\" (default), \"direct\", \"code_execution\".",
+      "default": "retrieve_tools"
+    },
+    "tool_response_mode": {
+      "type": "string",
+      "description": "Tool response mode (Spec 085): how retrieve_tools serializes results. Valid values: \"\" (= full), \"full\" (default: today's schema-bearing entries), \"compact\" (signature + first-sentence entries). Orthogonal to routing_mode — routing_mode selects the tool SURFACE, this selects the SERIALIZATION within the retrieve_tools surface. Serialization-only: it never affects the query, ranking, or result set. Hot-reloadable."
+    },
+    "direct_tool_response_mode": {
+      "type": "string",
+      "description": "DirectToolResponseMode selects the serialization of the DIRECT enumeration surface (Spec 102). Valid values: \"\" (= full), \"full\" (default: today's schema-bearing entries), \"deferred\" (description + compact signature, with a minimal permissive input schema; upstream inputSchema and outputSchema are stripped and recovered on demand via describe_tool)."
+    },
+    "instructions": {
+      "type": "string",
+      "description": "Instructions text returned in the MCP initialize response to guide AI agents. When empty, a built-in default is used that explains retrieve_tools workflow."
+    },
+    "advertise_upstream_servers": {
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "description": "AdvertiseUpstreamServers controls whether MCP clients are told the names of the upstream servers they can reach — in the initialize instructions and the retrieve_tools description — so agents use the proxied tools instead of falling back to shell CLIs. Names are always filtered to the caller's profile and agent-token scope. Default true; set false to keep server names out of client context. Read live."
+    },
+    "quarantine_enabled": {
+      "type": [
+        "null",
+        "boolean"
+      ],
+      "description": "QuarantineEnabled controls whether quarantine is active. It gates two things together: 1. Server-level auto-quarantine for newly added servers (issue #370). When true, servers added via the upstream_servers MCP tool or the REST API default to quarantined=true; when false, they default to quarantined=false. Explicit per-request values always win. 2. Tool-level quarantine (Spec 032): per-tool SHA-256 approval of tool descriptions/schemas. When nil (default), quarantine is enabled (secure by default). Set to explicit false to opt out of both. Per-server SkipQuarantine still applies for the tool-level check on individual servers."
+    },
+    "security": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "scan_timeout_default": {
+          "type": "string",
+          "description": "A duration such as \"30s\", \"5m\" or \"1h30m\"."
+        },
+        "integrity_check_interval": {
+          "type": "string",
+          "description": "A duration such as \"30s\", \"5m\" or \"1h30m\"."
+        },
+        "integrity_check_on_restart": {
+          "type": "boolean"
+        },
+        "scanner_registry_url": {
+          "type": "string"
+        },
+        "runtime_read_only": {
+          "type": "boolean"
+        },
+        "runtime_tmpfs_size": {
+          "type": "string"
+        },
+        "scanner_disable_no_new_privileges": {
+          "type": "boolean",
+          "description": "Deprecated (Spec 077 US3): migrated on load into DeepScan.DisableNoNewPrivileges (see migrateDeepScanConfig). Retained only so existing configs that still carry the top-level key parse; consumers MUST read the effective value via SecurityConfig.IsDisableNoNewPrivileges. Cleared after migration."
+        },
+        "scanner_fetch_package_source": {
+          "type": [
+            "null",
+            "boolean"
+          ],
+          "description": "Deprecated (Spec 077 US3): migrated on load into DeepScan.FetchPackageSource (see migrateDeepScanConfig). Retained only so existing configs that still carry the top-level key parse; consumers MUST read the effective value via SecurityConfig.EffectiveFetchPackageSource. Cleared after migration."
+        },
+        "tpa_bundle_path": {
+          "type": "string",
+          "description": "TPABundlePath is the filesystem path to the tpa-db scanner-bundle.json the offline TPA scanner runs (spec 086 FR-019: the signature-DB location MUST be configuration-driven, not hardcoded). Empty (the default) runs the corpus embedded in this build."
+        },
+        "require_signed_bundle": {
+          "type": "boolean",
+          "description": "RequireSignedBundle makes the detached signature sidecar mandatory for file-dropped bundles (FR-007). Default false (maintainer decision D2): existing unsigned drops keep working, but an unsigned external bundle always runs with DEGRADED coverage (scan-mode auto-approval suspended)."
+        },
+        "tpa_active_root": {
+          "type": "string",
+          "description": "TPAActiveRoot declares which signing authority's bundles may activate (FR-004b): \"publisher\" (default, the keys embedded in this binary) or \"operator\" (TPAOperatorSigners). A bundle verified by the other root is refused as authority_not_active, so whoever can write the bundle path cannot choose the authority."
+        },
+        "tpa_operator_signers": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "TPAOperatorSigners lists operator Ed25519 public keys, each the standard base64 encoding of the 32 raw key bytes (FR-004). Their key ids are the lowercase-hex SHA-256 of those bytes. Malformed or duplicate entries are rejected on write and dropped (with a log) on load."
+        },
+        "tpa_operator_baseline": {
+          "type": [
+            "null",
+            "integer"
+          ],
+          "description": "TPAOperatorBaseline seeds the operator authority's anti-downgrade watermark (FR-009b): an operator-signed bundle must carry a sequence ABOVE it (a rollback target may sit at it). It survives a data-directory wipe because it lives here. Absent means the operator authority has no anti-downgrade floor and an active operator bundle runs DEGRADED.",
+          "minimum": 0
+        },
+        "tpa_operator_epoch": {
+          "type": [
+            "null",
+            "integer"
+          ],
+          "description": "TPAOperatorEpoch is the operator authority's trust epoch (FR-005a). Bumping it (after an operator key compromise) re-baselines the operator watermark and retires prior-epoch pins. Absent means 0.",
+          "minimum": 0
+        },
+        "tpa_refresh_interval": {
+          "type": "string",
+          "description": "TPARefreshInterval is the cadence of the refresh cycle (the network-free file leg, then the optional fetch leg). Absent or 0 means 24h; the runtime clamps to at least 1h. There is no refresh-enable key: the file leg is idempotent and always on. A duration such as \"30s\", \"5m\" or \"1h30m\"."
+        },
+        "tpa_fetch_enabled": {
+          "type": "boolean",
+          "description": "TPAFetchEnabled opts in to the network fetch leg. Default false; the environment override is MCPPROXY_TPA_FETCH_ENABLED (EnvTPAFetchEnabled)."
+        },
+        "tpa_fetch_url": {
+          "type": "string",
+          "description": "TPAFetchURL is the channel URL: a GitHub Releases \"latest\" API URL or a direct bundle URL. Empty (the default) means the fetch leg is off; no URL is compiled into the binary."
+        },
+        "tpa_stale_after_days": {
+          "type": [
+            "null",
+            "integer"
+          ],
+          "description": "TPAStaleAfterDays is the age in days after which the active bundle reads as stale. Absent means 30; an explicit 0 disables the stale flag and the doctor stale warning."
+        },
+        "deep_scan": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enabled is the master opt-in for the heavy layer (FR-006). Default false."
+            },
+            "fetch_package_source": {
+              "type": [
+                "null",
+                "boolean"
+              ],
+              "description": "FetchPackageSource controls whether the scanner fetches the PUBLISHED source of package-runner servers (npx/uvx) — without executing it — when no local source is available. Absorbs the deprecated top-level scanner_fetch_package_source. Default (nil) is ENABLED within deep scan."
+            },
+            "disable_no_new_privileges": {
+              "type": "boolean",
+              "description": "DisableNoNewPrivileges, when true, omits the `--security-opt no-new-privileges` flag from scanner container runs (snap-docker/AppArmor escape hatch). Absorbs the deprecated top-level scanner_disable_no_new_privileges. Default false."
+            },
+            "scanners": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "Scanners optionally restricts which deep scanners may run under the umbrella (by scanner id). Empty ⇒ all enabled deep scanners are eligible."
+            }
+          },
+          "description": "DeepScan is the opt-in \"deep scan\" layer (Spec 077 US3). It subsumes the deprecated top-level scanner_fetch_package_source / scanner_disable_no_new_privileges keys (migrated on load) and gates the heavy Docker-based scanners + source extraction. Disabled by default (FR-006): only the deterministic in-process baseline scanner runs. A deep-scan failure NEVER changes the baseline verdict (FR-007/FR-008)."
+        },
+        "auto_baseline_scan": {
+          "type": [
+            "null",
+            "boolean"
+          ],
+          "description": "AutoBaselineScan is the kill-switch for the AUTOMATIC, informational Pass-1 baseline scan: the free in-process TPA scan mcpproxy runs for every newly admitted server (any trust mode) and, once per installation, over pre-existing servers that have never been scanned."
+        },
+        "auto_rescan_on_change": {
+          "type": [
+            "null",
+            "boolean"
+          ],
+          "description": "AutoRescanOnChange is the finer switch for the automatic, informational rescan that follows a tool-definition hash change: the in-process TPA scan of the changed (or newly pending) tool, recorded as hold evidence, and a debounced informational server rescan that brings the review screen's scan coverage back to \"current\"."
+        }
+      },
+      "description": "Security scanner settings (Spec 039)."
+    },
+    "reveal_secret_headers": {
+      "type": "boolean",
+      "description": "RevealSecretHeaders, when true, disables the redaction of the secret-bearing server fields — sensitive header values (Authorization, X-API-Key, Cookie, …), env-var secrets, and URL query credentials — in responses from the `upstream_servers` MCP tool, the `/api/v1/servers` REST API, and the SSE event stream. It also lets URL secrets echoed into last_error / health.detail through unscrubbed."
+    },
+    "server_edition": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "description": "Server edition multi-user configuration (only meaningful with -tags server). Renamed from the legacy \"teams\" key (MCP-1086); an existing config that still uses \"teams\" is normalized onto this field on load (see loader.go)."
+    },
+    "$schema": {
+      "type": "string",
+      "description": "The JSON Schema this file follows, for editor completion and validation."
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/smart-mcp-proxy/mcpproxy-go/main/schema/mcp_config.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MCPProxy configuration",
+  "description": "mcp_config.json. Settings left out take their default value, so the file only needs the ones you change. Comments and trailing commas are allowed.",
+  "allowComments": true,
+  "allowTrailingCommas": true
+}
