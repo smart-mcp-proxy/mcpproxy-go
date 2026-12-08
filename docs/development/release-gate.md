@@ -201,6 +201,11 @@ page disagree):
   client registers and authorizes, then the page is approved on the per-client
   and generic addresses (name suggestion, new client), denied, opened without
   an API key, shown a markup-shaped client name, and checked for frame headers.
+- `tool-card-jump.spec.ts` (#2196): a scan finding's Location link lands its
+  tool card at the top of Server Detail → Tools, below the header, and keeps it
+  there while the delayed scan report mounts the flagged-tools panel above it;
+  at 1440 and 390 px in both themes, opened by URL, and a wheel scroll right
+  after the jump is not undone. Needs no fixture upstream (routes are fulfilled).
 - `skills-tab.spec.ts` (spec 125): the Skills tab of Server Detail, run by its
   own launcher [`scripts/run-skills-tab-sweep.sh`](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/main/scripts/run-skills-tab-sweep.sh)
   as a second step of the same job (it needs `enable_skills` and a
