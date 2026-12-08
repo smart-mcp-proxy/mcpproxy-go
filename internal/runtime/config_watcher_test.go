@@ -579,3 +579,45 @@ func TestConfigWatcher_SecretFileDirsOnlyEditReloads(t *testing.T) {
 }
 
 func strconvQuote(s string) string { return strconv.Quote(s) }
+
+// TestConfigWatcher_SecretFileDirsWildcardToEmptyReloads: an operator edit of the
+// file that changes nothing but secret_file_dirs must hot-reload (#2186). The
+// self-write comparison builds the persistable form of memory, which takes
+// secret_file_dirs from the file, so before the fix such an edit compared
+// equal to memory and was skipped: turning ${file:} off with [] did nothing
+// until a restart.
+func TestConfigWatcher_SecretFileDirsWildcardToEmptyReloads(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "mcp_config.json")
+
+	wildcard := config.SecretFileDirs{"*"}
+	initialCfg := config.DefaultConfig()
+	initialCfg.Listen = "127.0.0.1:0"
+	initialCfg.DataDir = tmpDir
+	initialCfg.SecretFileDirs = &wildcard
+	require.NoError(t, config.SaveConfig(initialCfg, cfgPath))
+	rt, err := New(initialCfg, cfgPath, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	// The same config with file references off, written to a fresh path so
+	// the save does not take secret_file_dirs back from the live file, then
+	// copied over it: only secret_file_dirs differs on disk.
+	off := *initialCfg
+	none := config.SecretFileDirs{}
+	off.SecretFileDirs = &none
+	staging := filepath.Join(tmpDir, "staging.json")
+	require.NoError(t, config.SaveConfig(&off, staging))
+	edited, err := os.ReadFile(staging)
+	require.NoError(t, err)
+	before, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	require.NotEqual(t, before, edited)
+	require.NoError(t, os.WriteFile(cfgPath, edited, 0o600))
+
+	rt.reloadFromDiskIfChanged(cfgPath)
+
+	got := rt.ConfigSnapshot().Config.SecretFileDirs
+	require.NotNil(t, got, "the edit must reach the running config")
+	assert.Empty(t, *got, "secret_file_dirs: [] from the file must be the running allow-list")
+}

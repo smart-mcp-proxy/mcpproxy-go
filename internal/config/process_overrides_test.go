@@ -127,6 +127,9 @@ func TestPersistableConfig_NoOverridesReturnsInput(t *testing.T) {
 	t.Cleanup(ResetProcessOverrides)
 	ResetProcessOverrides()
 	cfg := DefaultConfig()
+	// The deprecated features block is the one thing a save always drops
+	// (#2184); without it there is nothing to change and no copy is made.
+	cfg.Features = nil //nolint:staticcheck // SA1019: see above.
 	assert.Same(t, cfg, PersistableConfig(cfg, "/nonexistent"))
 }
 

@@ -261,3 +261,20 @@ func TestCleanDeprecatedFields_KeepsComments(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "{\n  // my port\n  \"listen\": \":8080\"\n}\n", string(got))
 }
+
+// Issue #2184: doctor reports `features` as deprecated, so a save must not
+// write the block back (DefaultConfig still fills it in memory).
+func TestSaveConfig_DoesNotWriteDeprecatedFeatures(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"listen":"127.0.0.1:0"}`), 0o600))
+
+	cfg := DefaultConfig()
+	require.NotNil(t, cfg.Features) //nolint:staticcheck // SA1019: the deprecated block is the subject.
+	require.NoError(t, SaveConfig(cfg, path))
+
+	assert.Empty(t, CheckDeprecatedFields(path))
+	assert.NotNil(t, cfg.Features, "the in-memory config is not changed by a save") //nolint:staticcheck // SA1019: see above.
+
+	persisted := PersistableConfig(cfg, path)
+	assert.Nil(t, persisted.Features) //nolint:staticcheck // SA1019: see above.
+}

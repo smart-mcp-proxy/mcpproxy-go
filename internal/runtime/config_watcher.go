@@ -345,6 +345,10 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 	// override in force the file legitimately differs from memory in exactly
 	// those fields (config.PersistableConfig), and reading that difference as
 	// an external edit would reload the file over the override on every save.
+	// The persistable form takes secret_file_dirs from the file (management
+	// surfaces cannot change it), so it always agrees with the file on that
+	// field; an edit of only secret_file_dirs matches memory only if memory
+	// already holds the file's value (#2186).
 	trimmedDisk := bytes.TrimSpace(diskBytes)
 	snapCfg := r.ConfigSnapshot().Config
 	if current, merr := json.Marshal(config.PersistableConfig(snapCfg, absPath)); merr == nil {
