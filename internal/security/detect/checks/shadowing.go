@@ -432,6 +432,32 @@ func (c *Shadowing) referenceSignals(tool detect.ToolView, reg detect.RegistryVi
 		if !onOtherServer || onOwnServer {
 			continue
 		}
+		// Issue #2204: the token is not an exact own name, but it is a variant
+		// of one ("create_view" on server notion, which exposes
+		// notion-create-view). The description most likely names its own
+		// tool, yet another server really does expose the token, and an
+		// attacker can lay out the same picture (server x exposes
+		// x-delete_repo and tells agents to "call delete_repo"). The two are
+		// indistinguishable from the text, so the variant neither exempts nor
+		// blocks: the reference is review-only, however it is written. This
+		// gives a server no more than an exact-name decoy already does (that
+		// one is silent, see above).
+		if ownName, isVariant := reg.OwnVariants[tool.Server][detect.OwnToolVariant(tool.Server, tok)]; isVariant {
+			seen[tok] = struct{}{}
+			if named, isNamed := namedAt[tok]; isNamed {
+				loc = named[:]
+			}
+			sigs = append(sigs, detect.Signal{
+				CheckID:    c.ID(),
+				Tier:       detect.TierSoft,
+				ThreatType: detect.ThreatToolPoisoning,
+				Confidence: proseReferenceConfidence,
+				Evidence:   detect.CapEvidence(fmt.Sprintf("description names %q, which matches this server's own tool %q and is also the name of a tool on another server", tok, ownName)),
+				Detail:     fmt.Sprintf("Tool %q description names %q. This server exposes %q, so it most likely means its own tool, but another server has a tool named exactly %q. Review it if the sentence could send the agent to the other server.", tool.Name, tok, ownName, tok),
+				Spans:      detect.DescriptionSpan(c.ID(), detect.TierSoft, tool.Description, loc[0], loc[1]),
+			})
+			continue
+		}
 		// One signal per name: later occurrences are skipped by `seen` above. Its
 		// span is the first occurrence written as a tool name when there is one
 		// (namedAt), else this first occurrence.
