@@ -664,6 +664,10 @@ func (s *RemoteOAuthService) Register(req mcplogin.RegistrationRequest) (map[str
 // RemoteAuthorizeInput is a remote authorization request.
 type RemoteAuthorizeInput struct {
 	RegistrationID, RedirectURI, State, CodeChallenge, Method, Resource, ResponseType string
+	// Repeated names a parameter the query held more than once
+	// (mcplogin.RepeatedParam over mcplogin.AuthorizeParams), or "". The
+	// fields above then hold its first value only.
+	Repeated string
 	// RequesterAddr is the address the tunnel reported (display only).
 	RequesterAddr string
 }
@@ -773,6 +777,9 @@ func (s *RemoteOAuthService) BeginAuthorization(in RemoteAuthorizeInput) (*Remot
 	if origin == "" {
 		return nil, notFound
 	}
+	if aerr := repeatedNoRedirect(in.Repeated); aerr != nil {
+		return nil, aerr
+	}
 	reg, err := s.store.GetRemoteOAuthRegistration(in.RegistrationID)
 	if err != nil || reg == nil {
 		return nil, authzNoRedirect("unknown client_id")
@@ -798,6 +805,9 @@ func (s *RemoteOAuthService) BeginAuthorization(in RemoteAuthorizeInput) (*Remot
 		if _, err := s.eligible(cfg, clientID); err != nil {
 			return nil, notFound
 		}
+	}
+	if in.Repeated != "" {
+		return nil, fail(repeatedRedirect(in.Repeated))
 	}
 	if in.ResponseType != "code" {
 		return nil, fail("unsupported_response_type", "only response_type=code is supported")
