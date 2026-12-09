@@ -124,6 +124,14 @@ type HealthCalculatorInput struct {
 	CallsInWindow           int
 	CallFailuresInWindow    int
 	DominantCallFailureKind string
+
+	// WaitingForService names the service (config mcpServers[].depends_on) this
+	// server waits for before it connects; empty when it waits for none.
+	// ServiceWaitDetail says what the service is doing, and
+	// ServiceWaitProblem is set when the wait will not end on its own.
+	WaitingForService  string
+	ServiceWaitDetail  string
+	ServiceWaitProblem bool
 }
 
 // Call failure rate thresholds (Spec 113 FR-065). Constants, not config.
@@ -419,6 +427,28 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 			Usable:     false,
 			Actions:    []string{ActionRestart, ActionViewLogs},
 		}
+	}
+
+	// 3c. Waiting for a service (config mcpServers[].depends_on): the server is
+	// held until the service is ready, so its own connection state says
+	// nothing. A starting service resolves on its own; a disabled or failing
+	// one is reported, and the fix is on the service, not on this server.
+	if input.WaitingForService != "" && !input.Connected {
+		status := &contracts.HealthStatus{
+			Level:      LevelHealthy,
+			AdminState: StateEnabled,
+			Summary:    fmt.Sprintf("Waiting for service %s", input.WaitingForService),
+			Detail:     input.ServiceWaitDetail,
+			Action:     ActionNone,
+			Status:     StatusConnecting,
+			Usable:     false,
+			Actions:    []string{},
+		}
+		if input.ServiceWaitProblem {
+			status.Level = LevelDegraded
+			status.Status = StatusError
+		}
+		return status
 	}
 
 	// 4. Connection state checks
@@ -837,6 +867,26 @@ func formatConnectedSummary(toolCount int) string {
 func formatErrorSummary(lastError string) string {
 	if lastError == "" {
 		return "Connection error"
+	}
+
+	// A launched command that exited (core.launcherExitError) is summarised by
+	// its exit line alone: any output it printed follows "; its last output:" and
+	// stays in detail, and its words must not pick a friendly message. The real
+	// error wraps that line ("failed to launch local upstream: launcher
+	// wait-for-url: the command exited (exit status 3) before http://... accepted
+	// connections"), so the summary starts at the exit and stops before the URL
+	// or the connect suffix. A command that printed nothing has no marker.
+	if i := strings.Index(lastError, "the command exited"); i >= 0 {
+		head := lastError[i:]
+		for _, sep := range []string{"; its last output:", " before ", " while mcpproxy was connecting"} {
+			if j := strings.Index(head, sep); j > 0 {
+				head = head[:j]
+			}
+		}
+		if len(head) > 50 {
+			head = stringutil.UTF8Prefix(head, 47) + "..."
+		}
+		return head
 	}
 
 	// Common error patterns to friendly messages.

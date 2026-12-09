@@ -210,9 +210,21 @@ type Client struct {
 	// these fields nil — they spawn through mcp-go's stdio transport.
 	launcherHandle  launcher.Handle
 	launcherCIDFile string
+	// launcherDocker runs the docker CLI of a `docker run` child the way it
+	// was launched, for stopping its container.
+	launcherDocker DockerCommand
 	// launcherProc is the launched child registered with the gate (Spec 116
 	// PR4). Guarded by mu like the two fields above.
 	launcherProc *dialgate.Process
+	// onLauncherExit is told when the launched child of a connected server
+	// exits on its own (see SetOnLauncherExit, watchLauncher). Guarded by mu.
+	onLauncherExit func() func(err error)
+	// launcherKeptForSignIn marks the launched child as kept running after
+	// a connect that ended waiting for sign-in. Guarded by mu.
+	launcherKeptForSignIn bool
+	// teardownGen counts disconnects, so a connect that released mu can tell
+	// it was disconnected meanwhile. Guarded by mu.
+	teardownGen uint64
 
 	// Notification callback for tools/list_changed
 	onToolsChanged func(serverName string)
@@ -1297,6 +1309,19 @@ func (c *Client) SetOnToolsChangedCallback(callback func(serverName string)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onToolsChanged = callback
+}
+
+// SetOnLauncherExit sets the callback invoked when the locally launched
+// child of a connected HTTP/SSE server exits on its own. Its HTTP transport
+// holds no connection that could report the loss, so without it the server
+// would stay Ready with nothing behind its URL. callback runs as soon as the
+// child exits, while the connection it served is still the current one, and
+// returns the function that gets the exit error once that connection is
+// closed; it is dropped when another connect had already replaced the child.
+func (c *Client) SetOnLauncherExit(callback func() func(err error)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onLauncherExit = callback
 }
 
 // SetOnElicitationCompleteCallback sets the callback invoked with the id of

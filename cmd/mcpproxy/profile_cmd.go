@@ -319,6 +319,7 @@ func renderProfileBlock(v runtime.ProfileView) string {
 	fmt.Fprintf(&b, "Code execution: %s\n", codeExecutionLabel(v))
 	fmt.Fprintf(&b, "Management tools: %s\n", managementToolsLabel(v))
 	fmt.Fprintf(&b, "Tool response limit: %s\n", responseLimitLabel(v))
+	fmt.Fprintf(&b, "Allow remote: %s\n", allowRemoteLabel(v))
 	switch {
 	case v.SwitchableTo == nil:
 		b.WriteString("Switchable to: unset (legacy)\n")
@@ -400,6 +401,15 @@ func managementToolsLabel(v runtime.ProfileView) string {
 		return onOff(*v.ManagementTools)
 	}
 	return "inherited"
+}
+
+// allowRemoteLabel is the Spec 145 switch ("Allow remote connection through
+// the tunnel"). The core stores it as on or absent, and absent is off.
+func allowRemoteLabel(v runtime.ProfileView) string {
+	if v.AllowRemote != nil && *v.AllowRemote {
+		return "on"
+	}
+	return "off (default)"
 }
 
 func responseLimitLabel(v runtime.ProfileView) string {

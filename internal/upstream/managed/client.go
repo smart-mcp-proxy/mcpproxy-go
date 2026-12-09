@@ -49,6 +49,11 @@ type Client struct {
 	cfg        atomic.Pointer[stampedConfig]
 	coreClient *core.Client
 
+	// connectGate, when set, can refuse a connect while a service the server
+	// needs is not ready (config.ServerConfig.DependsOn). Set once, before the
+	// client is reachable.
+	connectGate func(dependsOn []string) *types.ServiceWait
+
 	// instanceID identifies this instance (Spec 116 PR3, review R5.2): a
 	// process-wide counter assigned at construction and never reused. A
 	// commit generation identifies a config; a restart, ForceReconnectAll or
@@ -490,6 +495,16 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 	// Set up state change callback
 	mc.StateManager.SetStateChangeCallback(mc.onStateChange)
 
+	// A launched HTTP/SSE child that exits leaves nothing behind the URL; mark
+	// the connection failed now so the reconnect path relaunches it, instead
+	// of reporting Ready until a health check notices. The epoch is read
+	// when the child exits, before the core closes its connection, so a
+	// connect that follows is not the one marked failed.
+	coreClient.SetOnLauncherExit(func() func(error) {
+		epoch := mc.connectionEpoch.Load()
+		return func(err error) { mc.setErrorIfCurrentConnection(err, epoch) }
+	})
+
 	coreClient.SetOnElicitationCompleteCallback(mc.elicitationCompleted)
 
 	// Wire up core notification callback to forward to discovery callback
@@ -566,6 +581,12 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 	return mc, nil
 }
 
+// SetConnectGate installs the gate that holds a connect while a service the
+// server needs is not ready. Call it before the client is reachable.
+func (mc *Client) SetConnectGate(gate func(dependsOn []string) *types.ServiceWait) {
+	mc.connectGate = gate
+}
+
 // ErrConnectAlreadyActive is returned by Connect when another caller's connect
 // is in flight or the client is already Ready. It is a guard, not a failure.
 var ErrConnectAlreadyActive = errors.New("connection already in progress or established")
@@ -603,6 +624,16 @@ func (mc *Client) Connect(ctx context.Context) error {
 // superseded by it (see connectSeq) and one admitted after it sees the stop
 // and does nothing. A nil stop never fires.
 func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}) error {
+	// A server waits for the services it needs before anything is started.
+	// Checked before mc.mu: the gate reads the service supervisor's state.
+	if mc.connectGate != nil {
+		if cfg := mc.GetConfig(); cfg != nil {
+			if wait := mc.connectGate(cfg.DependsOn); wait != nil {
+				return wait
+			}
+		}
+	}
+
 	// Phase 1: Acquire lock, check state, prepare for connection
 	mc.mu.Lock()
 
@@ -660,7 +691,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		mc.logger.Debug("Disconnecting core client before reconnect to clear stale state",
 			zap.String("server", mc.GetConfig().Name),
 			zap.String("from_state", currentState.String()))
-		if err := mc.coreClient.Disconnect(); err != nil {
+		if err := mc.coreClient.DisconnectForReconnect(); err != nil {
 			mc.logger.Debug("Core client disconnect before reconnect returned",
 				zap.String("server", mc.GetConfig().Name),
 				zap.Error(err))
@@ -718,7 +749,8 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	// Disconnect landed: discard the result and close what this dial opened.
 	if mc.connectSeq == attempt && mc.unregistered.Load() {
 		mc.connectSeq++
-		if connectErr == nil && mc.coreClient != nil {
+		// A connect waiting for sign-in kept its launched child: stop it too.
+		if (connectErr == nil || core.IsOAuthPending(connectErr)) && mc.coreClient != nil {
 			_ = mc.coreClient.Disconnect()
 		}
 		mc.StateManager.Reset()
@@ -733,7 +765,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		// because a Disconnect that landed before connectCancel was
 		// registered could not abort it. A newer attempt shares the core
 		// client, so its transport is left alone.
-		if connectErr == nil && mc.coreClient != nil && mc.StateManager.GetState() == types.StateDisconnected {
+		if (connectErr == nil || core.IsOAuthPending(connectErr)) && mc.coreClient != nil && mc.StateManager.GetState() == types.StateDisconnected {
 			_ = mc.coreClient.Disconnect()
 		}
 		mc.logger.Info("Connect superseded by a concurrent disconnect or a newer attempt; discarding its result",
@@ -770,9 +802,14 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 		// classifiers below match a bare "401" and would misread an address or
 		// ephemeral port in the net error text as an auth failure, sending the
 		// server onto the 5m-24h OAuth backoff ladder (GH #1537).
-		isNetworkErr := core.IsNetworkError(connectErr)
+		// A local command that did not come up (or exited) is neither: no
+		// server answered, and the error quotes the child's own output, which
+		// may say "401" or "unauthorized" for reasons of its own.
+		isLaunchErr := core.IsLaunchError(connectErr)
+		isNetworkErr := core.IsNetworkError(connectErr) && !isLaunchErr
+		noAnswer := isNetworkErr || isLaunchErr
 		// Check if this is an OAuth authorization requirement (not an error)
-		if !isNetworkErr && mc.isOAuthAuthorizationRequired(connectErr) {
+		if !noAnswer && mc.isOAuthAuthorizationRequired(connectErr) {
 			// Check if this is a token refresh scenario vs full re-auth
 			isRefreshScenario := mc.isTokenRefreshScenario(connectErr)
 			mc.logger.Info("🎯 OAuth authorization required during MCP initialization",
@@ -781,7 +818,7 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 			// Don't apply backoff for OAuth authorization requirement
 			mc.StateManager.SetError(connectErr)
 			return fmt.Errorf("OAuth authorization during MCP init failed: %w", connectErr)
-		} else if !isNetworkErr && mc.isOAuthError(connectErr) {
+		} else if !noAnswer && mc.isOAuthError(connectErr) {
 			// Check if this is a token refresh scenario vs full re-auth
 			isRefreshScenario := mc.isTokenRefreshScenario(connectErr)
 			mc.logger.Warn("OAuth authentication failed, applying extended backoff",
@@ -892,6 +929,26 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 
 // Disconnect closes the connection and stops monitoring
 func (mc *Client) Disconnect() error {
+	return mc.disconnect(false)
+}
+
+// StartLauncherForSignIn starts the command of a launched server that is not
+// connected, for a login (see core.Client.StartLauncherForSignIn).
+func (mc *Client) StartLauncherForSignIn(ctx context.Context) error {
+	if mc.coreClient == nil || mc.IsConnected() || mc.IsConnecting() {
+		return nil
+	}
+	return mc.coreClient.StartLauncherForSignIn(ctx)
+}
+
+// DisconnectForReconnect is Disconnect for a caller that connects again right
+// after: a launched child kept running for sign-in stays up, so the new
+// connection reaches the process the login was made against.
+func (mc *Client) DisconnectForReconnect() error {
+	return mc.disconnect(true)
+}
+
+func (mc *Client) disconnect(forReconnect bool) error {
 	mc.cancelInFlightListTools()
 	mc.cancelInFlightConnect()
 
@@ -926,7 +983,11 @@ func (mc *Client) Disconnect() error {
 	// Disconnect core client. Nil only for hand-constructed test clients —
 	// the same fallback contract as toolInvoker/healthProbe.
 	if mc.coreClient != nil {
-		if err := mc.coreClient.Disconnect(); err != nil {
+		disconnectCore := mc.coreClient.Disconnect
+		if forReconnect {
+			disconnectCore = mc.coreClient.DisconnectForReconnect
+		}
+		if err := disconnectCore(); err != nil {
 			mc.logger.Error("Core client disconnect failed", zap.Error(err))
 		}
 	}
@@ -2130,7 +2191,7 @@ func (mc *Client) teardownForReconnect(reset func(), stop <-chan struct{}) error
 	mc.connectSeq++
 	var err error
 	if mc.coreClient != nil {
-		err = mc.coreClient.Disconnect()
+		err = mc.coreClient.DisconnectForReconnect()
 	}
 	if hook := mc.reconnectMidTeardown.Load(); hook != nil {
 		(*hook)()
@@ -2753,6 +2814,15 @@ func (mc *Client) tryReconnectWithin(parent context.Context, stop <-chan struct{
 		mc.logger.Info("Skipping reconnection attempt - user explicitly logged out",
 			zap.String("server", mc.GetConfig().Name))
 		return
+	}
+	// A server waiting for a service is reconnected by the service supervisor
+	// once the service is ready; tearing it down here on every tick is noise.
+	if mc.connectGate != nil {
+		if wait := mc.connectGate(mc.GetConfig().DependsOn); wait != nil {
+			mc.logger.Debug("Skipping reconnection attempt - waiting for a service",
+				zap.String("server", mc.GetConfig().Name), zap.Error(wait))
+			return
+		}
 	}
 
 	// CRITICAL FIX: Prevent concurrent reconnection attempts to avoid duplicate containers

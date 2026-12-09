@@ -306,9 +306,19 @@
             },
             "description": "ForwardHeaders lists inbound MCP-client header NAMES (never values) that are copied into this server's upstream tools/call requests (Spec 112). Exact names, case-insensitive, at most 32, no wildcards. Empty forwards nothing. Only HTTP-based transports (http, streamable-http) forward; the deny list (Authorization, Host, hop-by-hop, ...) is enforced at runtime regardless of what is configured here."
           },
+          "depends_on": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "DependsOn names the services (config \"services\") this server needs. It connects only once all of them are ready and disconnects when one stops. A name no service has keeps the server waiting. A change reconnects the server (ConnectionEquivalent), so the wait applies at once."
+          },
           "launcher_wait_timeout": {
             "type": "string",
-            "description": "LauncherWaitTimeout caps how long mcpproxy will wait for a locally-launched HTTP/SSE upstream's URL to become reachable after Spawn(). Only consulted when the server is configured with both Command and an HTTP/SSE URL — i.e., mcpproxy starts the process AND connects via network. Stdio servers ignore this field. Zero or unset → 30s default. A duration such as \"30s\", \"5m\" or \"1h30m\"."
+            "description": "LauncherWaitTimeout caps how long mcpproxy will wait for a locally-launched HTTP/SSE upstream's URL to become reachable after Spawn(). Only consulted when the server is configured with both Command and an HTTP/SSE URL — i.e., mcpproxy starts the process AND connects via network. Stdio servers ignore this field. Zero or unset → 30s (DefaultLauncherWaitTimeout). The connect deadline of such a server is init_timeout plus this wait. A duration such as \"30s\", \"5m\" or \"1h30m\"."
           },
           "health_check_interval": {
             "type": [
@@ -514,6 +524,72 @@
         }
       },
       "description": "Profiles are optional named, server-scoped views exposed at /mcp/p/\u003cname\u003e (Spec 057). Absent/empty is fully supported — /mcp is unchanged and configs without this key serialize byte-identically (SC-004)."
+    },
+    "services": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Unique service name."
+          },
+          "command": {
+            "type": "string",
+            "description": "Program to run; it must stay in the foreground."
+          },
+          "args": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Arguments for command."
+          },
+          "env": {
+            "type": "object",
+            "description": "Extra environment; values may be ${env:NAME} or ${keyring:NAME} references.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "working_dir": {
+            "type": "string",
+            "description": "Working directory for command."
+          },
+          "ready_url": {
+            "type": "string",
+            "description": "ReadyURL tells when the service is ready: an http(s):// URL is ready once it answers with a status below 500, a tcp://host:port once the port accepts a connection. Empty: ready as soon as the process started."
+          },
+          "enabled": {
+            "type": [
+              "null",
+              "boolean"
+            ],
+            "description": "Default true."
+          },
+          "always_on": {
+            "type": "boolean",
+            "description": "AlwaysOn keeps the service running while it is enabled, even when no enabled server depends on it."
+          },
+          "depends_on": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "DependsOn names the services that must be running (ready) before this one starts. A service a needed service depends on is needed too."
+          }
+        }
+      },
+      "description": "Services are long-running helper processes mcpproxy keeps running for the servers that need them (see ServiceConfig). Absent means none."
     },
     "anonymous_profile": {
       "type": "string",

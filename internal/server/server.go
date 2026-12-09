@@ -2197,6 +2197,11 @@ func (s *Server) GetAllServers() ([]map[string]interface{}, error) {
 		}
 
 		healthInput.NetworkFailure, healthInput.NetworkGaveUp, healthInput.NextRetryAt = s.runtime.NetworkRetryState(serverStatus.Name)
+		if um := s.runtime.UpstreamManager(); um != nil {
+			if w := um.ServiceWait(serverStatus.Name); w != nil {
+				healthInput.WaitingForService, healthInput.ServiceWaitDetail, healthInput.ServiceWaitProblem = w.Service, w.Detail, w.Problem
+			}
+		}
 		// T032: Wire refresh state into health calculation (Spec 023).
 		// Read through the runtime seam so a stale schedule for a server that
 		// no longer uses OAuth is not reported here either (GH #1172).
@@ -2581,6 +2586,10 @@ func applyServerUpdates(existing, updates *config.ServerConfig) {
 	// preserves the existing slice when the request omits the field.
 	if updates.ForwardHeaders != nil {
 		existing.ForwardHeaders = append([]string{}, updates.ForwardHeaders...)
+	}
+	// DependsOn: same nil-means-unchanged rule.
+	if updates.DependsOn != nil {
+		existing.DependsOn = append([]string{}, updates.DependsOn...)
 	}
 
 	// TrustMode (spec 086) is a plain string: empty means "leave unchanged"; a
@@ -3790,6 +3799,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// Spec 108-f: the profiles service behind /profiles and /access/explain
 	// (both editions: profiles are admin-owned config in either).
 	httpAPIServer.SetProfilesService(s.runtime.ProfilesService())
+	httpAPIServer.SetServicesService(s.runtime.ServicesService())
 	// Spec 145 FR-025a: `mcpproxy oauth remote reset`.
 	httpAPIServer.SetRemoteOAuthReset(s.ResetRemoteOAuth)
 	httpAPIServer.SetRemoteOAuthService(s.runtime.RemoteOAuthService())

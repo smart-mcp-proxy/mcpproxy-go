@@ -25,7 +25,7 @@ import (
 // credential mcpproxy itself handed it.
 func TestLoggerWriter_ScrubsChildOutput(t *testing.T) {
 	core, logs := observer.New(zap.DebugLevel)
-	w := newLoggerWriter(zap.New(core), nil)
+	w := &loggerWriter{primary: zap.New(core)}
 
 	const secret = "ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"
 	for _, line := range []string{
@@ -139,7 +139,7 @@ func TestRedactURLCredentialsInError_RunsTheValueShapedDetector(t *testing.T) {
 // shape, not attribution; a forged header inside the text is inert.
 func TestLoggerWriter_SplitsMultiLineChunks(t *testing.T) {
 	core, logs := observer.New(zap.DebugLevel)
-	w := newLoggerWriter(zap.New(core), nil)
+	w := &loggerWriter{primary: zap.New(core)}
 
 	const forged = `2026-01-01T00:00:00.000Z | INFO | x/y.go:1 | FORGED-for-a_b | {"server": "a_b"}`
 	chunk := "first line\r\n" + forged + "\n\nlast line\n"

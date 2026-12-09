@@ -12,6 +12,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
@@ -376,6 +377,7 @@ func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client for server %s: %w", cfg.Name, err)
 	}
+	client.SetConnectGate(m.waitForServices)
 	// Spec 116 PR2b: the instance's OAuth state is bound to the committed
 	// credential binding at gen, taken from the same desired view the
 	// generation check read (never from the stored row, review R6.1).
@@ -559,7 +561,9 @@ func (m *Manager) ConnectServerAt(ctx context.Context, name string, gen int64) e
 	if gen > 0 && client.Generation() != gen {
 		return ErrStaleGeneration
 	}
-	return m.connectInstanceCtx(ctx, name, client)
+	// Only the supervisor connects through here, and only a server that is
+	// not quarantined or that it exempted for inspection.
+	return m.connectInstanceCtx(core.WithQuarantineInspection(ctx), name, client)
 }
 
 // DisconnectServerAt disconnects the exact instance inst serving name at
@@ -714,6 +718,13 @@ func (m *Manager) connectInstanceCtx(parent context.Context, name string, inst *
 	if cfg != nil && cfg.Name != "" {
 		serverName = cfg.Name
 	}
+	if cfg != nil && cfg.Quarantined && launchesLocally(cfg) && !core.QuarantineInspection(parent) {
+		// Connecting would start the command of a server nobody approved.
+		m.logger.Debug("Skipping connection for quarantined launched server",
+			zap.String("id", name),
+			zap.String("name", serverName))
+		return nil
+	}
 	if inst.IsConnected() {
 		m.logger.Debug("Server is already connected, skipping connection attempt",
 			zap.String("id", name),
@@ -735,6 +746,11 @@ func (m *Manager) connectInstanceCtx(parent context.Context, name string, inst *
 			zap.String("name", serverName),
 			zap.String("state", inst.GetState().String()))
 		return nil
+	case errors.As(err, new(*types.ServiceWait)):
+		m.logger.Debug("Connect deferred until a service is ready",
+			zap.String("id", name),
+			zap.Error(err))
+		return nil
 	case errors.Is(err, managed.ErrConnectAborted):
 		m.logger.Debug("Connect superseded by a concurrent disconnect",
 			zap.String("id", name),
@@ -748,7 +764,8 @@ func (m *Manager) connectInstanceCtx(parent context.Context, name string, inst *
 		return nil
 	}
 	errStr := err.Error()
-	if strings.Contains(errStr, "OAuth") || strings.Contains(errStr, "oauth") || strings.Contains(errStr, "authorization required") {
+	// A launch error quotes the child's output, which can say "OAuth" too.
+	if !core.IsLaunchError(err) && (strings.Contains(errStr, "OAuth") || strings.Contains(errStr, "oauth") || strings.Contains(errStr, "authorization required")) {
 		m.logger.Info("Server requires OAuth authorization - connection will complete after OAuth login",
 			zap.String("id", name),
 			zap.String("name", serverName),
