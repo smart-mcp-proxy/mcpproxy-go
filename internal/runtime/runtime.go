@@ -4121,8 +4121,10 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) error {
 	client, hasClient := r.upstreamManager.GetClient(serverName)
 	var gen int64
 	var inst managed.InstanceID
+	var wasLoggedOut bool
 	if hasClient && client != nil {
 		gen, inst = client.Generation(), client.InstanceID()
+		wasLoggedOut = client.IsUserLoggedOut()
 		// IMPORTANT: Set user logged out flag FIRST before any other
 		// operations. This prevents race conditions where reconnection
 		// logic kicks in during ClearOAuthToken or the disconnect.
@@ -4136,6 +4138,12 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) error {
 
 	// Clear OAuth token from persistent storage
 	if err := r.upstreamManager.ClearOAuthToken(serverName); err != nil {
+		// The stored credentials are still there and the server stays
+		// connected: a failed logout leaves the instance as it found it, not
+		// marked logged out (which would stop it reconnecting).
+		if hasClient && client != nil && !wasLoggedOut {
+			client.SetUserLoggedOut(false)
+		}
 		return fmt.Errorf("failed to clear OAuth token: %w", err)
 	}
 
