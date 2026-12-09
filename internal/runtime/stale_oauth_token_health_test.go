@@ -270,3 +270,27 @@ func TestTriggerOAuthLogout_ClearsRefreshSchedule(t *testing.T) {
 	assert.Nil(t, rt.refreshManager.GetRefreshState(sc.Name),
 		"logout must also drop the refresh schedule that rode on the removed token")
 }
+
+// A logout whose storage delete fails reports the failure and leaves the
+// instance as it found it: the token is still on disk, so the server must not
+// stay marked logged out (which would stop it reconnecting).
+func TestTriggerOAuthLogout_StorageFailureKeepsTheServerSignedIn(t *testing.T) {
+	rt := newStaleTokenRuntime(t)
+	sc := &config.ServerConfig{
+		Name:     staleTokenServerName,
+		URL:      staleTokenServerURL,
+		Protocol: "http",
+		Enabled:  true,
+	}
+	require.NoError(t, rt.upstreamManager.AddServerConfig(sc.Name, sc))
+	client, ok := rt.upstreamManager.GetClient(sc.Name)
+	require.True(t, ok)
+	require.False(t, client.IsUserLoggedOut(), "precondition")
+
+	require.NoError(t, rt.storageManager.GetBoltDB().Close()) // every later transaction fails
+
+	err := rt.TriggerOAuthLogout(sc.Name)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to clear OAuth token")
+	assert.False(t, client.IsUserLoggedOut(), "a failed logout must not leave the server marked logged out")
+}
