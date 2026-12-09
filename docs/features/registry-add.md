@@ -65,12 +65,14 @@ you add.
   `enabled`) are left as you set them.
 - A different service with the same name refuses the add with
   `service_conflict` (HTTP 409) and writes nothing. Rename or remove that
-  service, then add again.
+  service, then add again. A release that pins a newer image counts as
+  different from the copy an older release added, so a second add after an
+  upgrade needs the old service renamed or removed first.
 - A recipe's fixed env keys (`SEARXNG_URL`) cannot be overridden on the add
   (`recipe_env_fixed`, HTTP 400), since the service is started to match them.
-  The recipe uses port 18888, which Jupyter (8888) does not share. To use
-  another port, change it in three places after adding: the service's `-p` argument and `ready_url`, and the
-  server's `SEARXNG_URL`.
+  The recipe uses port 18888. To use another port, change it in three places
+  after adding: the service's `-p` argument, its `ready_url` and the server's
+  `SEARXNG_URL`.
 - The server is quarantined as usual. Its services stay idle until the server
   is approved, and then start. Until then the server waits for them, so its
   tools cannot be inspected before approval. A service runs for any approved
@@ -84,7 +86,7 @@ you add.
   service.
 - Recipes cannot be added through the MCP `upstream_servers` tool
   (`recipe_not_allowed`): an agent must not start a service. Use the Web UI,
-  `mcpproxy catalog add` or the REST API (HTTP 403 for that code).
+  `mcpproxy catalog add` or the REST API.
 - With [Docker isolation](docker-isolation.md) on, the server runs in a
   container where `127.0.0.1` is the container itself, so it can't reach the
   service. Turn isolation off for that server with
