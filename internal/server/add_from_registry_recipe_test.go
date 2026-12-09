@@ -112,7 +112,7 @@ func TestAddServerFromRegistry_QuarantinedRecipeLeavesServiceIdle(t *testing.T) 
 }
 
 // A recipe add writes its services and its server in one commit: when the
-// server cannot be saved (another add took the name after the first check), no
+// server cannot be saved (another add took the name while this one was in flight), no
 // service is written either. A second add of the same recipe that lands in
 // between keeps its service, since the failed one never wrote or removed it.
 func TestAddServerFromRegistry_RecipeIsAtomic(t *testing.T) {
@@ -128,7 +128,7 @@ func TestAddServerFromRegistry_RecipeIsAtomic(t *testing.T) {
 
 	t.Run("a failed add writes no service", func(t *testing.T) {
 		srv := newConsistencyServer(t)
-		// The name is free at the first check and taken by the time the commit runs.
+		// The name is free when the add starts and taken by the time the commit runs.
 		srv.createAfterConfigRead = func(name string) {
 			srv.createAfterConfigRead = nil
 			require.NoError(t, srv.createServer(&config.ServerConfig{Name: name, Command: "true", Protocol: "stdio"}))
