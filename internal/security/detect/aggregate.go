@@ -134,6 +134,39 @@ func aggregate(tool ToolView, signals []Signal, scannerID string) (Finding, bool
 	return f, true
 }
 
+// dropSpansOverlappingMasks removes every unmasked span that overlaps a masked
+// one on the same string. A masked span locates a credential; an unmasked span
+// from another check over the same characters would carry the credential in
+// its snippet, the one thing a masked span exists to keep out of the payload.
+// The mask wins and still marks the place (#2197, Sol r1 A3).
+func dropSpansOverlappingMasks(spans []Span) []Span {
+	var masks []Span
+	for _, sp := range spans {
+		if sp.Masked {
+			masks = append(masks, sp)
+		}
+	}
+	if len(masks) == 0 {
+		return spans
+	}
+	out := spans[:0]
+	for _, sp := range spans {
+		keep := true
+		if !sp.Masked {
+			for _, m := range masks {
+				if m.Field == sp.Field && m.Path == sp.Path && sp.Start < m.End && m.Start < sp.End {
+					keep = false
+					break
+				}
+			}
+		}
+		if keep {
+			out = append(out, sp)
+		}
+	}
+	return out
+}
+
 // unionSpans collects the highlight spans from EVERY signal, not just the
 // primary one. aggregate emits exactly one Finding per tool and takes
 // Evidence/Description from the primary alone; primary-wins is tolerable for
@@ -149,7 +182,7 @@ func aggregate(tool ToolView, signals []Signal, scannerID string) (Finding, bool
 // judge structure — the field name and the range's own shape — since the tool
 // text is not available here. See Span.valid.
 //
-// Duplicates are keyed on (Field, Start, End, CheckID) — deliberately NOT on
+// Duplicates are keyed on (Field, Path, Start, End, CheckID) — deliberately NOT on
 // Tier/Snippet — and the FIRST occurrence keeps its metadata, so which
 // duplicate survives does not depend on signal ordering. The result is then
 // sorted on that same key so output is byte-identical for any input ordering
@@ -159,6 +192,7 @@ func aggregate(tool ToolView, signals []Signal, scannerID string) (Finding, bool
 func unionSpans(signals []Signal) []Span {
 	type spanKey struct {
 		field   SpanField
+		path    string
 		start   int
 		end     int
 		checkID string
@@ -170,7 +204,7 @@ func unionSpans(signals []Signal) []Span {
 			if !sp.valid() {
 				continue
 			}
-			k := spanKey{field: sp.Field, start: sp.Start, end: sp.End, checkID: sp.CheckID}
+			k := spanKey{field: sp.Field, path: sp.Path, start: sp.Start, end: sp.End, checkID: sp.CheckID}
 			if _, dup := seen[k]; dup {
 				continue
 			}
@@ -178,6 +212,7 @@ func unionSpans(signals []Signal) []Span {
 			out = append(out, sp)
 		}
 	}
+	out = dropSpansOverlappingMasks(out)
 	if len(out) == 0 {
 		return nil // absent key in JSON, never an empty array
 	}
@@ -185,6 +220,9 @@ func unionSpans(signals []Signal) []Span {
 		a, b := out[i], out[j]
 		if a.Field != b.Field {
 			return a.Field < b.Field
+		}
+		if a.Path != b.Path {
+			return a.Path < b.Path
 		}
 		if a.Start != b.Start {
 			return a.Start < b.Start

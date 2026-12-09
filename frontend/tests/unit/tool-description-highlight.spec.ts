@@ -384,3 +384,33 @@ describe('ToolDescription — long descriptions', () => {
     expect(wrapper.text()).toBe(description)
   })
 })
+
+// #2197 — a credential in the description is marked AND masked: the operator
+// sees where it is without the card re-displaying it.
+describe('ToolDescription — masked credential spans', () => {
+  it('draws the mask inside the mark, never the credential', () => {
+    const text = 'Connect with AKIA1234567890ABCDEF please.'
+    const start = text.indexOf('AKIA')
+    const wrapper = mountDescription(text, [
+      finding(
+        [
+          {
+            field: 'description',
+            path: 'description',
+            start,
+            end: start + 20,
+            check_id: 'secret.embedded',
+            tier: 'soft',
+            snippet: 'AKIA' + '*'.repeat(16),
+            masked: true,
+          },
+        ],
+        { rule_id: 'detect.secret.embedded', threat_level: 'warning' },
+      ),
+    ])
+    expect(wrapper.find('[data-test="tool-description-mark-warning"]').exists()).toBe(true)
+    expect(visibleText(wrapper)).toBe('Connect with AKIA' + '*'.repeat(16) + ' please.')
+    expect(wrapper.html()).not.toContain('1234567890ABCDEF')
+    expect(wrapper.find('[data-test="tool-description-stale-note"]').exists()).toBe(false)
+  })
+})

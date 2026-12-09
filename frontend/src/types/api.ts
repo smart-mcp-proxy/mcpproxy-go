@@ -97,14 +97,26 @@ export type ThreatLevel = 'dangerous' | 'warning' | 'info'
 // `check_id`/`tier` are per-span because `aggregate()` emits exactly one Finding
 // per tool with the PRIMARY signal's rule_id/threat_level — a mark must be
 // labelled from its own span, never from the finding-level fields.
+//
+// `path` (#2197) names the exact string the offsets index: `description`, or a
+// schema field as `input_schema:/properties/x/description` (a JSON pointer).
+// For a schema span `start`/`end` index the string VALUE at that pointer in the
+// parsed schema object. A schema span without `path` predates #2197, carries
+// raw-JSON offsets, and is never rendered.
+//
+// `masked` (#2197) says the match is a credential: `snippet` is
+// `maskSpanSnippet()` of it (visible prefix + one `*` per remaining code
+// point), and the UI renders that mask in place of the matched text.
 export interface FindingSpan {
   field: 'description' | 'input_schema' | 'output_schema'
+  path?: string
   start: number
   end: number
   check_id: string
   tier: 'hard' | 'soft'
   snippet?: string
   truncated?: boolean
+  masked?: boolean
 }
 
 export interface SecurityScanFinding {
@@ -988,6 +1000,9 @@ export interface ConfigApplyResult {
 export interface GetConfigResponse {
   config: any  // The full configuration object
   config_path: string
+  // Dotted paths of the settings the config file itself sets; every other
+  // setting is at its default.
+  file_keys?: string[]
 }
 
 export interface ValidateConfigRequest {

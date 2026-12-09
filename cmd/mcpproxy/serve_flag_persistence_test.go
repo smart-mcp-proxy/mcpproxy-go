@@ -181,7 +181,7 @@ func TestServeSaverPersistsTelemetryWithoutFlagOverrides(t *testing.T) {
 
 	file := readConfigFileJSON(t, path)
 	assert.Equal(t, "127.0.0.1:8080", file["listen"])
-	assert.Equal(t, false, file["read_only_mode"], "runServer flag override leaked")
+	assert.NotEqual(t, true, file["read_only_mode"], "runServer flag override leaked")
 	logging, _ := file["logging"].(map[string]any)
 	assert.Equal(t, "info", logging["level"], "log-level override leaked")
 	telemetry, _ := file["telemetry"].(map[string]any)
@@ -265,7 +265,9 @@ func TestServeSaverFallbackKeepsFileAPIKey(t *testing.T) {
 
 	file := readConfigFileJSON(t, path)
 	assert.Equal(t, "mcp_file_key", file["api_key"])
-	assert.Equal(t, "127.0.0.1:8080", file["listen"])
+	saved, err := config.DecodeConfigFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1:8080", saved.Listen, "the env override must not reach the file")
 }
 
 // A key serve generated at startup fills an EMPTY api_key only. If the key was
@@ -324,8 +326,10 @@ func TestServeSaverKeepsLegacyTeamsBlock(t *testing.T) {
 
 	recordStartupOutcome(cfg, path, "success", saver.save)
 
+	// The save edits the file in place, so the block stays under its legacy
+	// name, which the loader still reads.
 	file := readConfigFileJSON(t, path)
-	assert.NotNil(t, file["server_edition"], "legacy teams block was erased by the save")
+	assert.NotNil(t, file["teams"], "legacy teams block was erased by the save")
 }
 
 // Without --config, config.Load() discovers ./mcp_config.json (or the home
@@ -470,7 +474,7 @@ func TestServeFlagOverrideEditedViaAPIIsPersisted(t *testing.T) {
 
 	file := readConfigFileJSON(t, path)
 	assert.Equal(t, "127.0.0.1:9090", file["listen"])
-	assert.Equal(t, false, file["read_only_mode"])
+	assert.NotEqual(t, true, file["read_only_mode"], "false is the default, so the file may leave it out")
 }
 
 // Both loadConfig and runServer apply --tool-response-limit; the second

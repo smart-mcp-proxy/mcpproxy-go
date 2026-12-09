@@ -132,8 +132,10 @@ components:
             only on daemon (re)start or config reload.
           type: boolean
         allow_server_add:
+          description: Allow adding servers through the API and tools
           type: boolean
         allow_server_remove:
+          description: Allow removing servers through the API and tools
           type: boolean
         anonymous_profile:
           description: |-
@@ -151,6 +153,7 @@ components:
         audit_log:
           $ref: '#/components/schemas/config.AuditLogConfig'
         call_tool_timeout:
+          description: How long a tool call may run
           type: string
         check_server_repo:
           description: Repository detection settings
@@ -169,8 +172,11 @@ components:
           description: 'Timeout in milliseconds (default: 120000, max: 600000)'
           type: integer
         data_dir:
+          description: Directory for the database, search index and certificates.
+            Empty means ~/.mcpproxy
           type: string
         debug_search:
+          description: Debug logging for tool search
           type: boolean
         direct_tool_response_mode:
           description: |-
@@ -187,6 +193,7 @@ components:
             changes WHICH tools are listed, only how (FR-008). Hot-reloadable.
           type: string
         disable_management:
+          description: Disable server management operations (restart, enable, disable)
           type: boolean
         docker_isolation:
           $ref: '#/components/schemas/config.DockerIsolationConfig'
@@ -288,6 +295,8 @@ components:
         intent_declaration:
           $ref: '#/components/schemas/config.IntentDeclarationConfig'
         listen:
+          description: Address the HTTP API, Web UI and /mcp listen on. ":8080" listens
+            on every interface; 127.0.0.1 keeps it local
           type: string
         logging:
           $ref: '#/components/schemas/config.LogConfig'
@@ -329,6 +338,7 @@ components:
             query form. Live, no restart needed.
           type: boolean
         mcpServers:
+          description: The upstream MCP servers
           items:
             $ref: '#/components/schemas/config.ServerConfig'
           type: array
@@ -377,10 +387,13 @@ components:
             applies for the tool-level check on individual servers.
           type: boolean
         queue_size:
+          description: How many calls may wait for a slot of max_concurrent_requests;
+            0 sheds a call that arrives at the cap
           type: integer
         queue_timeout:
           type: string
         read_only_mode:
+          description: Prevent all configuration changes
           type: boolean
         registries:
           description: Registries configuration for MCP server discovery
@@ -470,6 +483,8 @@ components:
         tool_discovery_interval:
           type: string
         tool_response_limit:
+          description: Maximum characters of a tool response (0 = unlimited); a longer
+            one is truncated with a read_cache handle
           type: integer
         tool_response_mode:
           description: |-
@@ -491,6 +506,8 @@ components:
             on almost every call and wastes tokens.
           type: boolean
         tools_limit:
+          description: Maximum number of tools retrieve_tools returns per request
+            (1-1000)
           type: integer
         toon_min_savings_pct:
           description: |-
@@ -825,7 +842,8 @@ components:
           type: boolean
       type: object
     config.OAuthConfig:
-      description: OAuth configuration (keep even when empty to signal OAuth requirement)
+      description: 'OAuth configuration (an empty block is kept: it signals that OAuth
+        is required)'
       properties:
         auth_server_metadata_url:
           type: string
@@ -1318,6 +1336,7 @@ components:
     config.ServerConfig:
       properties:
         args:
+          description: Arguments for command
           items:
             type: string
           type: array
@@ -1346,8 +1365,10 @@ components:
           type: array
           uniqueItems: false
         command:
+          description: Program that starts a stdio server
           type: string
         created:
+          description: When the server was added (written by mcpproxy)
           type: string
         disabled_tools:
           description: 'Denylist: these tools are hidden; mutually exclusive with
@@ -1357,6 +1378,7 @@ components:
           type: array
           uniqueItems: false
         enabled:
+          description: Whether mcpproxy connects to the server
           type: boolean
         enabled_tools:
           description: 'Allowlist: only these tools are exposed; mutually exclusive
@@ -1368,6 +1390,8 @@ components:
         env:
           additionalProperties:
             type: string
+          description: Environment for a stdio server; values may be ${env:NAME} or
+            ${keyring:NAME} references
           type: object
         expose_prompts:
           description: |-
@@ -1448,6 +1472,7 @@ components:
             global). Resolved by Config.ResolveServerConcurrency.
           type: integer
         name:
+          description: Unique server name; its tools are addressed as <name>:<tool>
           type: string
         oauth:
           $ref: '#/components/schemas/config.OAuthConfig'
@@ -1458,6 +1483,7 @@ components:
           description: Security quarantine status
           type: boolean
         queue_size:
+          description: How many calls may wait for this server's slot; omit to inherit
           type: integer
         queue_timeout:
           type: string
@@ -1514,6 +1540,7 @@ components:
             EffectiveTrustMode(), never the raw string.
           type: string
         updated:
+          description: When the server was last changed (written by mcpproxy)
           type: string
         upstream_instructions:
           description: |-
@@ -1523,6 +1550,7 @@ components:
             leaves any record dormant.
           type: string
         url:
+          description: Endpoint of a remote (HTTP or SSE) server
           type: string
         working_dir:
           description: Working directory for stdio servers
@@ -2407,6 +2435,15 @@ components:
         config_path:
           description: Path to config file
           type: string
+        file_keys:
+          description: |-
+            FileKeys are the dotted paths of the settings the config file itself
+            sets ("listen", "audit_log.enabled"); every other setting is at its
+            default. Lets a UI mark the settings the user changed.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
       type: object
     contracts.GetRegistriesResponse:
       properties:
