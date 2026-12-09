@@ -122,7 +122,7 @@ func (t *Truncator) newCacheKey(toolName string, args map[string]interface{}) st
 func (t *Truncator) truncateWithRecords(content, cacheKey string, best ArrayInfo) *TruncationResult {
 	result := &TruncationResult{TotalSize: len(content)}
 
-	truncated := t.createTruncatedWithCache(content, cacheKey, best.Count, len(content))
+	truncated := t.createTruncatedWithCache(content, cacheKey, best, len(content))
 	if len(truncated) > t.limit {
 		result.TruncatedContent = t.simpleTruncate(content)
 		return result
@@ -204,7 +204,7 @@ const minTextChunkLimit = 6*cache.TextChunkSize + readCachePageOverhead
 // When a condition fails the response is paged as text chunks instead.
 func (t *Truncator) recordPagingCanRebuild(analysis *jsonAnalysis, cacheKey string) bool {
 	best := analysis.best
-	previewBudget := t.limit - len(t.recordBanner(cacheKey, best.Count, analysis.size))
+	previewBudget := t.limit - len(t.recordBanner(cacheKey, best, analysis.size))
 
 	if !strings.Contains(best.Path, "(parsed)") {
 		raw, err := cache.RawRecordsArray(analysis.raw, best.Path)
@@ -500,15 +500,43 @@ func (t *Truncator) simpleTruncate(content string) string {
 // createTruncatedWithCache appends it verbatim; the inference step measures it
 // first (recordPagingCanRebuild) so the bytes outside the chosen array are
 // known to fit in the preview.
-func (t *Truncator) recordBanner(cacheKey string, totalRecords, totalSize int) string {
+func (t *Truncator) recordBanner(cacheKey string, records ArrayInfo, totalSize int) string {
 	return fmt.Sprintf(`
 
 ... [truncated by mcpproxy]
 
 Response truncated (limit: %d chars, actual: %d chars, records: %d)
-Use read_cache tool: key="%s", offset=0, limit=50
+Use read_cache tool: key="%s", offset=0, limit=%d
 Returns: {"records": [...], "meta": {"total_records": %d, "total_size": %d}}`,
-		t.limit, totalSize, totalRecords, cacheKey, totalRecords, totalSize)
+		t.limit, totalSize, records.Count, cacheKey, t.suggestedRecordPageSize(records), records.Count, totalSize)
+}
+
+// defaultRecordPageSize is the page size the record banner suggests when the
+// records are small enough for that many to fit one read_cache page.
+const defaultRecordPageSize = 50
+
+// suggestedRecordPageSize is the records-per-page the record banner suggests:
+// defaultRecordPageSize, lowered to the number of average-sized records that
+// fit one page under the limit once the page wrapper is subtracted.
+//
+// A fixed suggestion loops when read_cache re-truncates its own page. The
+// oversize page is cached as a child entry holding exactly the page's records,
+// so a child banner that asks for the same page size again returns the same
+// oversize page under yet another key. Sizing the suggestion from the records
+// guarantees progress there: the child's records alone are larger than the page
+// budget, so fewer of them than the child holds are suggested.
+func (t *Truncator) suggestedRecordPageSize(records ArrayInfo) int {
+	page := defaultRecordPageSize
+	if records.Count > 0 && records.Size > 0 {
+		perRecord := (records.Size + records.Count - 1) / records.Count
+		if fit := (t.limit - readCachePageOverhead) / perRecord; fit < page {
+			page = fit
+		}
+	}
+	if page < 1 {
+		page = 1
+	}
+	return page
 }
 
 // textChunkBanner is the pagination notice appended to a text-chunk
@@ -549,8 +577,8 @@ func (t *Truncator) suggestedTextChunkPageSize() int {
 }
 
 // createTruncatedWithCache creates a truncated response with cache instructions
-func (t *Truncator) createTruncatedWithCache(content, cacheKey string, totalRecords, totalSize int) string {
-	return t.previewThenBanner(content, t.recordBanner(cacheKey, totalRecords, totalSize))
+func (t *Truncator) createTruncatedWithCache(content, cacheKey string, records ArrayInfo, totalSize int) string {
+	return t.previewThenBanner(content, t.recordBanner(cacheKey, records, totalSize))
 }
 
 // previewThenBanner returns banner preceded by as much of content as fits under

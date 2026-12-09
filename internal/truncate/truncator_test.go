@@ -326,7 +326,7 @@ func TestCreateTruncatedWithCache(t *testing.T) {
 	totalRecords := 10
 	totalSize := 1000
 
-	result := truncator.createTruncatedWithCache(content, cacheKey, totalRecords, totalSize)
+	result := truncator.createTruncatedWithCache(content, cacheKey, ArrayInfo{Count: totalRecords, Size: totalSize}, totalSize)
 
 	if len(result) > 500 {
 		t.Errorf("Result should be within limit, got length %d", len(result))
@@ -661,5 +661,30 @@ func TestTruncateWithRecordPath_UnresolvablePinDropsCacheHandle(t *testing.T) {
 	}
 	if !strings.Contains(result.TruncatedContent, "cache not available") {
 		t.Error("Expected the plain-truncation notice")
+	}
+}
+
+// TestSuggestedRecordPageSize pins the page size the record banner suggests:
+// 50 while that many records fit one read_cache page, fewer when they do not,
+// and never below one.
+func TestSuggestedRecordPageSize(t *testing.T) {
+	tests := []struct {
+		name    string
+		limit   int
+		records ArrayInfo
+		want    int
+	}{
+		{name: "small records keep the default", limit: 20000, records: ArrayInfo{Count: 500, Size: 500 * 40}, want: 50},
+		{name: "large records lower it to what fits", limit: 20000, records: ArrayInfo{Count: 50, Size: 50 * 600}, want: (20000 - readCachePageOverhead) / 600},
+		{name: "a record larger than a page still suggests one", limit: 20000, records: ArrayInfo{Count: 3, Size: 3 * 30000}, want: 1},
+		{name: "a limit below the page wrapper suggests one", limit: 500, records: ArrayInfo{Count: 10, Size: 1000}, want: 1},
+		{name: "no size information keeps the default", limit: 20000, records: ArrayInfo{Count: 10}, want: 50},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := NewTruncator(tt.limit).suggestedRecordPageSize(tt.records); got != tt.want {
+				t.Errorf("suggestedRecordPageSize() = %d, want %d", got, tt.want)
+			}
+		})
 	}
 }
