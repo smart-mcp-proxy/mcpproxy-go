@@ -402,7 +402,8 @@ only when its `com.mcpproxy.server` label **and** canonical name both match
 the server being cleaned up — and it re-inspects the container immediately
 before every `docker stop`, `kill` or `rm -f` (the kill after a failed stop
 included), never acting on an earlier listing, so a container renamed,
-relabelled or replaced in between is left alone. Containers you started yourself with
+relabelled or replaced in between is left alone. The one exception, a
+`docker run` launched for an HTTP `url`, is described below. Containers you started yourself with
 `docker run --name …`, or that pre-date the label, are never touched by any
 of these paths, and a container that merely shares an image with a server's
 is never stopped on that server's behalf. Housekeeping records in the
@@ -415,15 +416,34 @@ included) are written to the per-server log as the `message` field of a
 `stderr` or `launcher` record marked `child_output`, never as the record
 text.
 
-Two consequences of the ownership rule are worth knowing:
+Three things about the ownership rule are worth knowing:
 
-- **Servers you configure as `docker run …` yourself** (no isolation) get no
-  `com.mcpproxy.server` label — MCPProxy only labels the containers it
-  builds for isolation — so MCPProxy never stops or removes their
+- **Stdio servers you configure as `docker run …` yourself** (no isolation)
+  get no `com.mcpproxy.server` label — MCPProxy only labels the containers
+  it builds for isolation — so MCPProxy never stops or removes their
   container, not even through the `--cidfile` it injects into your command.
   Use `--rm` (and let the container exit when its stdin closes) or stop it
   by hand; earlier versions would stop it via the cidfile and, if that
   capture failed, every container on the same image, yours or not.
+- **The one exception: a `docker run …` that MCPProxy launches for an HTTP
+  `url`** ([locally launched servers](/configuration#locally-launched-http--sse-servers)).
+  Its container has no stdin to close, and stopping the docker client does
+  not stop it, so MCPProxy stops it (`docker stop`, 3 seconds) and removes
+  it whenever it stops the command: on disable, removal, restart, shutdown,
+  a failed start, and on the next start after a crash (Linux and macOS). It
+  goes by the `--cidfile` of that launch, a new file with a random name in
+  the private `<data_dir>/launcher/` directory (the system temp directory
+  when there is no data directory or it cannot be created). Before touching
+  the container it checks that Docker reports that file as the one the
+  container was created with (by name, since a docker wrapper such as WSL's
+  reports the path translated). A container whose code rewrote the file to
+  name another container is therefore never acted on: the id must belong to
+  the container this launch's own `docker run` created, whatever its name or
+  labels. If Docker cannot be asked (the daemon is down), the file stays and
+  the next start tries again. That sweep after a crash runs docker with
+  MCPProxy's own environment, not the server's: a `DOCKER_HOST` or
+  `DOCKER_CONTEXT` set only in the server's `env` is not honoured there, so
+  remove such a container yourself.
 - **Renaming a server** changes the label value a container must carry. A
   container created under the old name is no longer owned by the new one,
   so it is left alone by the pre-start sweep and must be removed manually
