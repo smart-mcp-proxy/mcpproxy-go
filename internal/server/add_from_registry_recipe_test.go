@@ -25,6 +25,8 @@ func TestAddFromRegistry_BuildFromRecipe(t *testing.T) {
 	}
 	_, err := buildServerConfigFromEntry(entry, &AddFromRegistryRequest{Env: map[string]string{"MODE": "b"}}, true)
 	assert.Equal(t, "recipe_env_fixed", RegistryAddErrorCode(err))
+	_, err = buildServerConfigFromEntry(entry, &AddFromRegistryRequest{Env: map[string]string{"mode": "b"}}, true)
+	assert.Equal(t, "recipe_env_fixed", RegistryAddErrorCode(err), "a different case names the same variable on Windows")
 	cfg, err := buildServerConfigFromEntry(entry, &AddFromRegistryRequest{Env: map[string]string{"EXTRA": "b"}}, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"one", "two"}, cfg.DependsOn)

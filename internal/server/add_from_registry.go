@@ -253,9 +253,13 @@ func buildServerConfigFromEntry(entry *registries.ServerEntry, req *AddFromRegis
 	}
 
 	if len(entry.Services) > 0 {
+		// Case-insensitive: on Windows "searxng_url" is the same variable as
+		// "SEARXNG_URL", so a different case must not slip past.
 		for k := range req.Env {
-			if _, fixed := entry.Env[k]; fixed {
-				return nil, fmt.Errorf("%w: %s", ErrRecipeEnvOverride, k)
+			for fixed := range entry.Env {
+				if strings.EqualFold(k, fixed) {
+					return nil, fmt.Errorf("%w: %s", ErrRecipeEnvOverride, k)
+				}
 			}
 		}
 	}
