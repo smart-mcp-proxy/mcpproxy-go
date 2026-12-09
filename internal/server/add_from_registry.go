@@ -155,8 +155,8 @@ func (s *Server) AddServerFromRegistry(ctx context.Context, req *AddFromRegistry
 	// A recipe's services go in the same config commit, so the server finds them
 	// when it connects and a failed add writes neither.
 	if err := s.addServer(ctx, serverCfg, entry.Services); err != nil {
-		var conflict *runtime.ServiceConflictError
-		if !errors.As(err, &conflict) && strings.Contains(err.Error(), "already exists") {
+		var exists *ServerExistsError
+		if errors.As(err, &exists) {
 			return nil, fmt.Errorf("%w: %s", ErrDuplicateName, serverCfg.Name)
 		}
 		return nil, err

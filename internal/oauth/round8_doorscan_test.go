@@ -64,6 +64,9 @@ var rawServerLeafDoors = map[string]string{
 		"httpapi.redactServerSecrets (personal edition) and by listAdminServers (server edition); both call " +
 		"oauth.RedactServerSecretFields.",
 
+	"internal/runtime/config_watcher.go:(m).reloadFromDiskIfChanged": "not a door: the pending-aware config is " +
+		"marshalled only to compare it byte-for-byte with the config file on disk (config.FileHoldsConfig); " +
+		"the bytes never leave the process (#2186).",
 	"internal/runtime/configsvc/service.go:(m).prepareLocked": "Spec 116 two-phase publish: builds the next " +
 		"configsvc.Snapshot (the live config itself, not a response). It reaches clients only through the same " +
 		"redacting doors as every published snapshot; this is the in-process store, like the updateLocked it replaced.",
