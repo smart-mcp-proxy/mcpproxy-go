@@ -42,6 +42,7 @@ func TestClassifyAccess(t *testing.T) {
 // is errors.As-discoverable, and unwraps to the OS permission cause so the REST
 // layer can map it (data-model.md AccessError).
 func TestAccessError_ErrorAndUnwrap(t *testing.T) {
+	setRemediationGOOS(t, "darwin")
 	cause := &fs.PathError{Op: "open", Path: "/cfg", Err: syscall.EPERM}
 	ae := &AccessError{
 		Client:      "Claude Code",
@@ -66,6 +67,7 @@ func TestAccessError_ErrorAndUnwrap(t *testing.T) {
 // TestRemediationText asserts the canonical message names the cause, the App
 // Data settings path, the tccutil reset command, and both bundle ids (FR-005).
 func TestRemediationText(t *testing.T) {
+	setRemediationGOOS(t, "darwin")
 	got := remediationText("Cursor")
 	for _, want := range []string{
 		"Cursor",
@@ -80,6 +82,53 @@ func TestRemediationText(t *testing.T) {
 	}
 }
 
+// TestRemediationText_NotMacOS asserts a denial on any other platform is not
+// reported as a macOS App Data block (issue #2164: a Windows access error read
+// "macOS blocked mcpproxy ... (Privacy & Security ▸ App Data)").
+func TestRemediationText_NotMacOS(t *testing.T) {
+	for _, goos := range []string{"windows", "linux"} {
+		t.Run(goos, func(t *testing.T) {
+			setRemediationGOOS(t, goos)
+			got := remediationText("Claude Code")
+			if !strings.Contains(got, "Claude Code's configuration") {
+				t.Errorf("remediation must name the client, got:\n%s", got)
+			}
+			for _, macOnly := range []string{"macOS", "Privacy & Security", "App Data", "tccutil", bundleIDProd} {
+				if strings.Contains(got, macOnly) {
+					t.Errorf("remediation on %s must not mention %q, got:\n%s", goos, macOnly, got)
+				}
+			}
+		})
+	}
+}
+
+// TestConnectDenied_NotMacOSHasNoTCCText follows a denied connect through to
+// the typed error on a non-macOS host: the error is still an *AccessError, but
+// its text carries no macOS remediation.
+func TestConnectDenied_NotMacOSHasNoTCCText(t *testing.T) {
+	setRemediationGOOS(t, "windows")
+	svc, homeDir := testService(t)
+	installClientConfig(t, homeDir, "claude-code", `{"mcpServers":{}}`)
+	svc.setReadFile(epermReader)
+
+	_, err := svc.Connect("claude-code", "", false)
+	var ae *AccessError
+	if !errors.As(err, &ae) {
+		t.Fatalf("expected *AccessError, got %T: %v", err, err)
+	}
+	if strings.Contains(ae.Error(), "macOS") || strings.Contains(ae.Error(), "tccutil") {
+		t.Errorf("a non-macOS denial must not carry the macOS remediation, got %q", ae.Error())
+	}
+}
+
+// setRemediationGOOS makes remediationText write for goos until the test ends.
+func setRemediationGOOS(t *testing.T, goos string) {
+	t.Helper()
+	prev := remediationGOOS
+	remediationGOOS = goos
+	t.Cleanup(func() { remediationGOOS = prev })
+}
+
 // epermReader returns a content reader that always fails with a TCC-style
 // permission denial, simulating a macOS App-Data block without a real OS denial.
 func epermReader(path string) ([]byte, error) {
@@ -90,6 +139,7 @@ func epermReader(path string) ([]byte, error) {
 // an installed client resolves to access_state=denied with actionable
 // remediation, and must NOT be reported as plain "not connected" (FR-004).
 func TestGetStatus_DeniedSurfacesRemediation(t *testing.T) {
+	setRemediationGOOS(t, "darwin")
 	svc, homeDir := testService(t)
 
 	// The config file must exist on disk so os.Stat (metadata) reports installed;
@@ -125,6 +175,7 @@ func TestGetStatus_DeniedSurfacesRemediation(t *testing.T) {
 // returns a typed *AccessError carrying remediation, distinct from the
 // unknown-client and not-supported errors (FR-004).
 func TestConnectDenied_ReturnsAccessError(t *testing.T) {
+	setRemediationGOOS(t, "darwin")
 	svc, homeDir := testService(t)
 
 	cfgPath := ConfigPath("claude-code", homeDir)
@@ -178,6 +229,7 @@ func installClientConfig(t *testing.T, homeDir, clientID, body string) {
 // remediation; a clean read does not; and no installed clients yields neither a
 // denial nor any content read (no false positive).
 func TestDetectAppDataDenial(t *testing.T) {
+	setRemediationGOOS(t, "darwin")
 	t.Run("denied when an installed client config read is EPERM", func(t *testing.T) {
 		svc, homeDir := testService(t)
 		installClientConfig(t, homeDir, "claude-code", `{"mcpServers":{}}`)

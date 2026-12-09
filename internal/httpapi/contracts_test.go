@@ -100,6 +100,10 @@ func (m *mockManagementService) TriggerOAuthLogin(ctx context.Context, name stri
 	return nil
 }
 
+func (m *mockManagementService) OpenURLSignIn(_ context.Context, _, signInURL string) (*core.OAuthStartResult, error) {
+	return &core.OAuthStartResult{AuthURL: signInURL}, nil
+}
+
 func (m *mockManagementService) TriggerOAuthLoginQuick(ctx context.Context, name string) (*core.OAuthStartResult, error) {
 	return &core.OAuthStartResult{
 		AuthURL:       "https://example.com/oauth/authorize?client_id=test",

@@ -109,6 +109,11 @@ type Service interface {
 	// Used by HTTP handler to return accurate OAuthStartResponse (Spec 020 fix).
 	TriggerOAuthLoginQuick(ctx context.Context, name string) (*core.OAuthStartResult, error)
 
+	// OpenURLSignIn opens the sign-in page a server asked for itself (a URL
+	// elicitation, health.sign_in_url). signInURL is the page the user was
+	// shown; a different or no longer pending one wraps core.ErrSignInNotConfirmed.
+	OpenURLSignIn(ctx context.Context, name, signInURL string) (*core.OAuthStartResult, error)
+
 	// TriggerOAuthLogout clears OAuth token and disconnects a specific server.
 	// This operation respects disable_management and read_only configuration gates.
 	// Emits "servers.changed" event on successful logout.
@@ -180,6 +185,9 @@ type RuntimeOperations interface {
 	TriggerOAuthLogin(serverName string) error
 	// TriggerOAuthLoginQuick returns browser status immediately (Spec 020 fix)
 	TriggerOAuthLoginQuick(serverName string) (*core.OAuthStartResult, error)
+	// OpenURLSignIn opens the sign-in page a server asked for itself (URL
+	// elicitation), only when confirmedURL is that page.
+	OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error)
 	TriggerOAuthLogout(serverName string) error
 	RefreshOAuthToken(serverName string) error
 }
@@ -1171,6 +1179,18 @@ func (s *service) TriggerOAuthLogin(ctx context.Context, name string) error {
 	// (existing behavior - no changes needed)
 
 	return nil
+}
+
+// OpenURLSignIn opens the sign-in page a server asked for itself, behind the
+// same write gates as a login.
+func (s *service) OpenURLSignIn(_ context.Context, name, signInURL string) (*core.OAuthStartResult, error) {
+	if name == "" {
+		return nil, fmt.Errorf("server name required")
+	}
+	if err := s.checkWriteGates(); err != nil {
+		return nil, err
+	}
+	return s.runtime.OpenURLSignIn(name, signInURL)
 }
 
 // TriggerOAuthLoginQuick initiates OAuth and returns browser status immediately (Spec 020 fix).

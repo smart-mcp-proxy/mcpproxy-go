@@ -248,10 +248,10 @@ func (c *Config) ResolveToonOutput(sc *ServerConfig) string {
 
 // Config represents the main configuration structure
 type Config struct {
-	Listen       string `json:"listen" mapstructure:"listen"`
+	Listen       string `json:"listen" mapstructure:"listen"`                         // Address the HTTP API, Web UI and /mcp listen on. ":8080" listens on every interface; 127.0.0.1 keeps it local
 	TrayEndpoint string `json:"tray_endpoint,omitempty" mapstructure:"tray-endpoint"` // Tray endpoint override (unix:// or npipe://)
 	EnableSocket bool   `json:"enable_socket" mapstructure:"enable-socket"`           // Enable Unix socket/named pipe for local IPC (default: true)
-	DataDir      string `json:"data_dir" mapstructure:"data-dir"`
+	DataDir      string `json:"data_dir" mapstructure:"data-dir"`                     // Directory for the database, search index and certificates. Empty means ~/.mcpproxy
 	// SecretFileDirs lists absolute directories where ${file:} references may
 	// be resolved. Absent (nil) uses platform defaults; an explicit empty array
 	// disables file references; exactly ["*"] allows any path (compatibility mode).
@@ -261,8 +261,8 @@ type Config struct {
 	loadConfigPath string `json:"-"`
 	// Deprecated: EnableTray is unused and has no runtime effect. Kept for backward compatibility.
 	EnableTray  bool            `json:"enable_tray,omitempty" mapstructure:"tray"`
-	DebugSearch bool            `json:"debug_search" mapstructure:"debug-search"`
-	Servers     []*ServerConfig `json:"mcpServers" mapstructure:"servers"`
+	DebugSearch bool            `json:"debug_search" mapstructure:"debug-search"` // Debug logging for tool search
+	Servers     []*ServerConfig `json:"mcpServers" mapstructure:"servers"`        // The upstream MCP servers
 	// Profiles are optional named, server-scoped views exposed at /mcp/p/<name>
 	// (Spec 057). Absent/empty is fully supported — /mcp is unchanged and configs
 	// without this key serialize byte-identically (SC-004).
@@ -280,9 +280,9 @@ type Config struct {
 	AnonymousProfile string `json:"anonymous_profile,omitempty" mapstructure:"anonymous-profile"`
 	// Deprecated: TopK is superseded by ToolsLimit and has no runtime effect. Kept for backward compatibility.
 	TopK              int      `json:"top_k,omitempty" mapstructure:"top-k"`
-	ToolsLimit        int      `json:"tools_limit" mapstructure:"tools-limit"`
-	ToolResponseLimit int      `json:"tool_response_limit" mapstructure:"tool-response-limit"`
-	CallToolTimeout   Duration `json:"call_tool_timeout" mapstructure:"call-tool-timeout" swaggertype:"string"`
+	ToolsLimit        int      `json:"tools_limit" mapstructure:"tools-limit"`                                  // Maximum number of tools retrieve_tools returns per request (1-1000)
+	ToolResponseLimit int      `json:"tool_response_limit" mapstructure:"tool-response-limit"`                  // Maximum characters of a tool response (0 = unlimited); a longer one is truncated with a read_cache handle
+	CallToolTimeout   Duration `json:"call_tool_timeout" mapstructure:"call-tool-timeout" swaggertype:"string"` // How long a tool call may run
 	// MaxResultSizeChars is advertised on every tool as
 	// `_meta.anthropic/maxResultSizeChars`; it raises Claude Code's
 	// inline-response ceiling from 50k to up to 500k chars. Omit the key for
@@ -300,7 +300,7 @@ type Config struct {
 	// Resolved by ResolveGlobalConcurrency; hot-reloadable; overridable via
 	// MCPPROXY_MAX_CONCURRENT_REQUESTS / _QUEUE_SIZE / _QUEUE_TIMEOUT (FR-022).
 	MaxConcurrentRequests *int      `json:"max_concurrent_requests,omitempty" mapstructure:"max-concurrent-requests"`
-	QueueSize             *int      `json:"queue_size,omitempty" mapstructure:"queue-size"`
+	QueueSize             *int      `json:"queue_size,omitempty" mapstructure:"queue-size"` // How many calls may wait for a slot of max_concurrent_requests; 0 sheds a call that arrives at the cap
 	QueueTimeout          *Duration `json:"queue_timeout,omitempty" mapstructure:"queue-timeout" swaggertype:"string"`
 
 	// AgentTokenRateLimit caps how many upstream tool calls ONE agent token may
@@ -460,10 +460,10 @@ type Config struct {
 	// default" (EffectiveAuditLog); restart-pinned (bound at sink
 	// construction). See audit_log.go.
 	AuditLog          *AuditLogConfig `json:"audit_log,omitempty" mapstructure:"audit-log"`
-	ReadOnlyMode      bool            `json:"read_only_mode" mapstructure:"read-only-mode"`
-	DisableManagement bool            `json:"disable_management" mapstructure:"disable-management"`
-	AllowServerAdd    bool            `json:"allow_server_add" mapstructure:"allow-server-add"`
-	AllowServerRemove bool            `json:"allow_server_remove" mapstructure:"allow-server-remove"`
+	ReadOnlyMode      bool            `json:"read_only_mode" mapstructure:"read-only-mode"`           // Prevent all configuration changes
+	DisableManagement bool            `json:"disable_management" mapstructure:"disable-management"`   // Disable server management operations (restart, enable, disable)
+	AllowServerAdd    bool            `json:"allow_server_add" mapstructure:"allow-server-add"`       // Allow adding servers through the API and tools
+	AllowServerRemove bool            `json:"allow_server_remove" mapstructure:"allow-server-remove"` // Allow removing servers through the API and tools
 
 	// Internal field to track if API key was explicitly set in config
 	apiKeyExplicitlySet bool `json:"-"`
@@ -479,7 +479,7 @@ type Config struct {
 	loadDiagnostics []LoadDiagnostic `json:"-"`
 
 	// Prompts settings
-	EnablePrompts bool `json:"enable_prompts" mapstructure:"enable-prompts"`
+	EnablePrompts bool `json:"enable_prompts" mapstructure:"enable-prompts"` // Enable the built-in prompts and advertise the MCP prompts capability
 
 	// AggregateUpstreamPrompts, when true, aggregates every connected upstream
 	// server's advertised MCP prompts into mcpproxy's own prompts/list
@@ -510,7 +510,7 @@ type Config struct {
 	EnableClientFeatures *bool `json:"enable_client_features,omitempty" mapstructure:"enable-client-features"`
 
 	// Repository detection settings
-	CheckServerRepo bool `json:"check_server_repo" mapstructure:"check-server-repo"`
+	CheckServerRepo bool `json:"check_server_repo" mapstructure:"check-server-repo"` // Detect each server's package repository to show install commands
 
 	// Docker isolation settings
 	DockerIsolation *DockerIsolationConfig `json:"docker_isolation,omitempty" mapstructure:"docker-isolation"`
@@ -767,17 +767,17 @@ const (
 
 // ServerConfig represents upstream MCP server configuration
 type ServerConfig struct {
-	Name        string            `json:"name,omitempty" mapstructure:"name"`
-	URL         string            `json:"url,omitempty" mapstructure:"url"`
-	Protocol    string            `json:"protocol,omitempty" mapstructure:"protocol"` // stdio, http, sse, streamable-http, auto
-	Command     string            `json:"command,omitempty" mapstructure:"command"`
-	Args        []string          `json:"args,omitempty" mapstructure:"args"`
+	Name        string            `json:"name,omitempty" mapstructure:"name"`               // Unique server name; its tools are addressed as <name>:<tool>
+	URL         string            `json:"url,omitempty" mapstructure:"url"`                 // Endpoint of a remote (HTTP or SSE) server
+	Protocol    string            `json:"protocol,omitempty" mapstructure:"protocol"`       // stdio, http, sse, streamable-http, auto
+	Command     string            `json:"command,omitempty" mapstructure:"command"`         // Program that starts a stdio server
+	Args        []string          `json:"args,omitempty" mapstructure:"args"`               // Arguments for command
 	WorkingDir  string            `json:"working_dir,omitempty" mapstructure:"working_dir"` // Working directory for stdio servers
-	Env         map[string]string `json:"env,omitempty" mapstructure:"env"`
-	Headers     map[string]string `json:"headers,omitempty" mapstructure:"headers"` // For HTTP servers
-	OAuth       *OAuthConfig      `json:"oauth" mapstructure:"oauth"`               // OAuth configuration (keep even when empty to signal OAuth requirement)
-	Enabled     bool              `json:"enabled" mapstructure:"enabled"`
-	Quarantined bool              `json:"quarantined" mapstructure:"quarantined"` // Security quarantine status
+	Env         map[string]string `json:"env,omitempty" mapstructure:"env"`                 // Environment for a stdio server; values may be ${env:NAME} or ${keyring:NAME} references
+	Headers     map[string]string `json:"headers,omitempty" mapstructure:"headers"`         // For HTTP servers
+	OAuth       *OAuthConfig      `json:"oauth,omitempty" mapstructure:"oauth"`             // OAuth configuration (an empty block is kept: it signals that OAuth is required)
+	Enabled     bool              `json:"enabled" mapstructure:"enabled"`                   // Whether mcpproxy connects to the server
+	Quarantined bool              `json:"quarantined" mapstructure:"quarantined"`           // Security quarantine status
 	// quarantineExplicitlySet records whether the decoded JSON actually carried a
 	// "quarantined" key (issue #937). Quarantined is a plain bool, so an ABSENT
 	// key and an explicit `false` are otherwise indistinguishable — which is what
@@ -817,9 +817,9 @@ type ServerConfig struct {
 	// Empty and detailed retain detailed errors; redacted opts into redaction.
 	// Updates omit/keep an empty value; detailed explicitly resets the policy.
 	ToolArgumentErrorMode string           `json:"tool_argument_error_mode,omitempty" mapstructure:"tool_argument_error_mode"`
-	Shared                bool             `json:"shared,omitempty" mapstructure:"shared"` // Server edition: shared with all users
-	Created               time.Time        `json:"created" mapstructure:"created"`
-	Updated               time.Time        `json:"updated,omitempty" mapstructure:"updated"`
+	Shared                bool             `json:"shared,omitempty" mapstructure:"shared"`                     // Server edition: shared with all users
+	Created               time.Time        `json:"created,omitzero" mapstructure:"created"`                    // When the server was added (written by mcpproxy)
+	Updated               time.Time        `json:"updated,omitzero" mapstructure:"updated"`                    // When the server was last changed (written by mcpproxy)
 	Isolation             *IsolationConfig `json:"isolation,omitempty" mapstructure:"isolation"`               // Per-server isolation settings
 	ReconnectOnUse        bool             `json:"reconnect_on_use,omitempty" mapstructure:"reconnect-on-use"` // Attempt reconnection when a tool call targets a disconnected server
 
@@ -900,7 +900,7 @@ type ServerConfig struct {
 	// here — it applies on top, so effective concurrency is min(per-server,
 	// global). Resolved by Config.ResolveServerConcurrency.
 	MaxConcurrentRequests *int      `json:"max_concurrent_requests,omitempty" mapstructure:"max_concurrent_requests"`
-	QueueSize             *int      `json:"queue_size,omitempty" mapstructure:"queue_size"`
+	QueueSize             *int      `json:"queue_size,omitempty" mapstructure:"queue_size"` // How many calls may wait for this server's slot; omit to inherit
 	QueueTimeout          *Duration `json:"queue_timeout,omitempty" mapstructure:"queue_timeout" swaggertype:"string"`
 
 	// ToonOutput overrides the global toon_output mode for this server's
@@ -1948,6 +1948,10 @@ func DefaultConfig() *Config {
 		// to pre-feature behavior (FR-002).
 		ToonOutput:        "off",
 		ToonMinSavingsPct: 15,
+
+		// The routing mode an unset routing_mode means (Validate fills the
+		// same), so a save does not write it into a file that leaves it out.
+		RoutingMode: RoutingModeRetrieveTools,
 
 		// Default secure environment configuration
 		Environment: secureenv.DefaultEnvConfig(),

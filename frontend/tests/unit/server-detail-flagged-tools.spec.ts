@@ -211,6 +211,19 @@ describe('ServerDetail — ?tool= deep link from a scan-report location', () => 
     expect(document.activeElement).toBe(wrapper.get('#tool-card-create_user').element)
   })
 
+  // Issue #2196: the card lands at the top of the viewport, not in the middle
+  // (where content loading above it then pushed it to the bottom edge).
+  it('scrolls the named card to the top, not the centre', async () => {
+    const wrapper = await mountDetail('?tab=tools&tool=create_user')
+    await flushPromises()
+    const card = wrapper.get('#tool-card-create_user').element
+    const calls = scrollSpy.mock.contexts
+      .map((ctx, i) => ({ ctx, arg: scrollSpy.mock.calls[i][0] }))
+      .filter(({ ctx }) => ctx === card)
+    expect(calls.length).toBeGreaterThan(0)
+    for (const { arg } of calls) expect(arg).toMatchObject({ block: 'start' })
+  })
+
   // ?tool= is a URL, so it can name anything at all; the only safe behaviour is
   // to leave the page as it was. The PANEL's button is a different matter — it
   // is an affordance the UI itself offered, and it is now withheld rather than

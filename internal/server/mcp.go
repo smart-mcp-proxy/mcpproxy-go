@@ -141,6 +141,10 @@ type MCPProxyServer struct {
 	reachable   []string
 	reachableAt time.Time
 
+	// instrDelivery remembers which approved instructions each MCP session
+	// has received on the default endpoints (Spec 146 FR-020).
+	instrDelivery instructionsDelivery
+
 	server          *mcpserver.MCPServer
 	storage         *storage.Manager
 	index           *index.Manager
@@ -1028,6 +1032,7 @@ func NewMCPProxyServer(
 	// Spec 139: per-caller filters on the aggregated resource lists (shared
 	// hooks, so every routing-mode server gets them).
 	proxy.registerResourceHooks()
+	proxy.registerInstructionsDeliveryHooks()
 
 	// Initialize routing mode server instances (Spec 031)
 	proxy.initRoutingModeServers()
@@ -2917,6 +2922,18 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 		"usage_instructions": usageInstructions,
 	}
 
+	resultServers := make([]string, 0, len(results))
+	for _, result := range results {
+		resultServers = append(resultServers, result.Tool.ServerName)
+	}
+	// Spec 146 FR-007/FR-020: the approved copy only, at most once per MCP
+	// session per (server, approved hash).
+	instrTexts, instrHashes := p.upstreamInstructionsFor(resultServers)
+	if si := p.unsentInstructions(ctx, sessionID, instrTexts, instrHashes); si != nil {
+		response["server_instructions"] = si
+		response["usage_instructions"] = usageInstructions + serverInstructionsNote
+	}
+
 	// Spec 108 FR-011: hidden_by_profile is present — possibly 0 — whenever
 	// the effective profile is non-legacy, and NEVER for no profile or a
 	// legacy one (SC-003 byte parity: a legacy profile, even one that sets
@@ -3092,6 +3109,15 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 	activityArgs := injectAuthMetadata(ctx, args)
 
 	jsonResult, err := json.Marshal(response)
+	// server_instructions sorts before "tools", and truncation keeps a prefix:
+	// over the response limit, the tools the agent searched for come first.
+	if _, ok := response["server_instructions"]; ok && err == nil && routingMode != config.RoutingModeCodeExecution {
+		if tr := p.truncatorForProfile(profileIdx, profileName); tr != nil && tr.ShouldTruncate(string(jsonResult)) {
+			delete(response, "server_instructions")
+			response["usage_instructions"] = usageInstructions
+			jsonResult, err = json.Marshal(response)
+		}
+	}
 	if err != nil {
 		p.emitActivityInternalToolCall(ctx, "retrieve_tools", "", "", "", sessionID, requestID, "error", err.Error(), measuredSince(startTime), activityArgs, nil, nil, "")
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to serialize results: %v", err)), nil
@@ -3124,6 +3150,14 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 			p.cacheStoreAs(producer),
 			p.logger,
 		)
+	}
+	// Recorded only once the instructions are certain to go out whole.
+	if si, ok := response["server_instructions"].(map[string]string); ok && !wasTruncated {
+		sent := make(map[string]string, len(si))
+		for server := range si {
+			sent[server] = instrHashes[server]
+		}
+		p.recordInstructionsDelivered(ctx, sessionID, sent)
 	}
 	if wasTruncated {
 		p.logger.Info("retrieve_tools output exceeded the response limit and was truncated",
@@ -5317,6 +5351,22 @@ func (p *MCPProxyServer) handleSetToolEnabledByName(request mcp.CallToolRequest,
 	return mcp.NewToolResultText(fmt.Sprintf("Tool '%s' on server '%s' has been %s.", toolName, serverName, action)), nil
 }
 
+// mcpListHealth copies a server's runtime health for upstream_servers list.
+// No MCP tool can open a sign-in page, and the page and its message come from
+// the upstream server, so both stay away from every agent, admin included.
+func mcpListHealth(canonical *contracts.HealthStatus, revealHeaders, scopedCaller bool) *contracts.HealthStatus {
+	hs := *canonical
+	if !revealHeaders {
+		hs.Summary = scrubUpstreamText(hs.Summary)
+		hs.Detail = scrubUpstreamText(hs.Detail)
+	}
+	if scopedCaller {
+		hs.Summary = logs.RedactContainerMentions(hs.Summary)
+		hs.Detail = logs.RedactContainerMentions(hs.Detail)
+	}
+	return health.ForScopedCaller(&hs)
+}
+
 func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallToolResult, error) {
 	servers, err := p.storage.ListUpstreamServers()
 	if err != nil {
@@ -5584,16 +5634,7 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 		if canonical := runtimeHealth[server.Name]; canonical != nil {
 			// Keep the MCP visibility/redaction boundary: copy only health, never
 			// the runtime's secret-bearing config fields or an out-of-scope server.
-			hs := *canonical
-			if !revealHeaders {
-				hs.Summary = scrubUpstreamText(hs.Summary)
-				hs.Detail = scrubUpstreamText(hs.Detail)
-			}
-			if scopedCaller {
-				hs.Summary = logs.RedactContainerMentions(hs.Summary)
-				hs.Detail = logs.RedactContainerMentions(hs.Detail)
-			}
-			serverMap["health"] = &hs
+			serverMap["health"] = mcpListHealth(canonical, revealHeaders, scopedCaller)
 		} else {
 			// During startup (or in a standalone proxy) no runtime snapshot may
 			// exist yet. Preserve the conservative connection-based fallback.

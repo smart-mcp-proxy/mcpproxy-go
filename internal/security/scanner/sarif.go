@@ -831,7 +831,7 @@ func isSupplyChainAudit(f *ScanFinding) bool {
 }
 
 // unionScanSpans merges two findings' highlight spans, de-duplicating on the
-// same key detect.aggregate uses — (Field, Start, End, CheckID) — keeping the
+// same key detect.aggregate uses — (Field, Path, Start, End, CheckID) — keeping the
 // first occurrence's metadata so the result does not depend on which duplicate
 // MergeFindings happened to keep, and capping at detect.MaxSpansPerFinding.
 func unionScanSpans(kept, absorbed []detect.Span) []detect.Span {
@@ -840,6 +840,7 @@ func unionScanSpans(kept, absorbed []detect.Span) []detect.Span {
 	}
 	type spanKey struct {
 		field   detect.SpanField
+		path    string
 		start   int
 		end     int
 		checkID string
@@ -847,7 +848,7 @@ func unionScanSpans(kept, absorbed []detect.Span) []detect.Span {
 	seen := make(map[spanKey]struct{}, len(kept)+len(absorbed))
 	out := make([]detect.Span, 0, len(kept)+len(absorbed))
 	for _, sp := range append(append([]detect.Span{}, kept...), absorbed...) {
-		k := spanKey{field: sp.Field, start: sp.Start, end: sp.End, checkID: sp.CheckID}
+		k := spanKey{field: sp.Field, path: sp.Path, start: sp.Start, end: sp.End, checkID: sp.CheckID}
 		if _, dup := seen[k]; dup {
 			continue
 		}

@@ -60,14 +60,29 @@ const MaxSpansPerFinding = 32
 // CheckID and Tier are carried PER SPAN because aggregate() emits exactly one
 // Finding per tool: the finding-level RuleID/ThreatLevel describe the primary
 // signal only, so per-mark labelling has to come from the span itself.
+//
+// Path names the exact string the offsets index (#2197): "description", or a
+// schema field as "<input_schema|output_schema>:<json-pointer>" (Field.Path).
+// For a schema span Start/End index the DECODED string value at that pointer —
+// what the Web UI reads from the parsed schema object — never the raw JSON
+// text, which no consumer has. A schema span with no Path predates #2197 and
+// carries raw-schema offsets; consumers ignore it.
+//
+// Masked says Snippet is MaskSpanSnippet of the matched text, not
+// CapSpanSnippet: the match is a credential, and the credential itself must not
+// reach any payload. A masked snippet pins the visible prefix and the length
+// only, so a consumer renders the mask in place of the matched text rather
+// than the text itself.
 type Span struct {
 	Field     SpanField `json:"field"`
+	Path      string    `json:"path,omitempty"`
 	Start     int       `json:"start"`
 	End       int       `json:"end"`
 	CheckID   string    `json:"check_id"`
 	Tier      string    `json:"tier"` // "hard" | "soft" — per-span severity
 	Snippet   string    `json:"snippet,omitempty"`
 	Truncated bool      `json:"truncated,omitempty"`
+	Masked    bool      `json:"masked,omitempty"`
 }
 
 // valid reports whether a span is structurally well-formed: a field the render
@@ -82,7 +97,15 @@ type Span struct {
 // struct that any future check in a sibling package can fill in by hand.
 func (s Span) valid() bool {
 	switch s.Field {
-	case SpanFieldDescription, SpanFieldInputSchema, SpanFieldOutputSchema:
+	case SpanFieldDescription:
+		if s.Path != "" && s.Path != string(SpanFieldDescription) {
+			return false
+		}
+	case SpanFieldInputSchema, SpanFieldOutputSchema:
+		// A schema span's offsets mean nothing without the string they index.
+		if !strings.HasPrefix(s.Path, string(s.Field)+":") {
+			return false
+		}
 	default:
 		return false
 	}
@@ -211,6 +234,37 @@ func spanEscapeRune(r rune) string {
 	}
 }
 
+// maskVisibleRunes is how many leading runes of a masked match stay visible —
+// the same preview the evidence line has always shown (maskSecret in
+// checks/embedded_secret.go).
+const maskVisibleRunes = 4
+
+// MaskSpanSnippet is the Span.Snippet of a MASKED span: the first four runes
+// escaped exactly as CapSpanSnippet escapes them, then one '*' per remaining
+// rune, the whole capped at MaxEvidenceLen runes. A match of four runes or
+// fewer shows no rune at all. It is mirrored by maskSpanSnippet() in
+// frontend/src/utils/spanSnippet.ts, which recomputes it from the live text
+// to check the span still points at the same match.
+func MaskSpanSnippet(s string) string {
+	var b strings.Builder
+	total := utf8.RuneCountInString(s)
+	emitted, i := 0, 0
+	for _, r := range s {
+		piece := "*"
+		if total > maskVisibleRunes && i < maskVisibleRunes {
+			piece = spanEscapeRune(r)
+		}
+		i++
+		n := utf8.RuneCountInString(piece)
+		if emitted+n > MaxEvidenceLen {
+			break
+		}
+		b.WriteString(piece)
+		emitted += n
+	}
+	return b.String()
+}
+
 // DescriptionSpan builds the highlight span for a check that matched
 // description[byteStart:byteEnd], or nil when no honest span can be produced.
 //
@@ -233,6 +287,7 @@ func DescriptionSpan(checkID string, tier Tier, description string, byteStart, b
 	}
 	return []Span{{
 		Field:     SpanFieldDescription,
+		Path:      string(SpanFieldDescription),
 		Start:     start,
 		End:       end,
 		CheckID:   checkID,

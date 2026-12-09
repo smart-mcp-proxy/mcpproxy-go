@@ -45,6 +45,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/updatecheck"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/limiter"
 )
 
@@ -4055,14 +4056,18 @@ func (s *Server) toggleServerAsync(ctx context.Context, serverID string, enabled
 // handleServerLogin godoc
 // @Summary Trigger OAuth login for server
 // @Description Initiate OAuth authentication flow for a specific upstream MCP server. Returns structured OAuth start response with correlation ID for tracking.
+// @Description A server that asked for its own sign-in (health.sign_in_url) is signed in only when the body echoes that URL as sign_in_url, after the user saw it; otherwise the answer is 409 with the URL in the error.
 // @Tags servers
+// @Accept json
 // @Produce json
 // @Security ApiKeyAuth
 // @Security ApiKeyQuery
 // @Param id path string true "Server ID or name"
+// @Param body body contracts.ServerLoginRequest false "Confirmed sign-in URL"
 // @Success 200 {object} contracts.OAuthStartResponse "OAuth login initiated successfully"
 // @Failure 400 {object} contracts.OAuthFlowError "OAuth error (client_id required, DCR failed, etc.)"
 // @Failure 404 {object} contracts.ErrorResponse "Server not found"
+// @Failure 409 {object} contracts.ErrorResponse "The server's own sign-in URL was not confirmed"
 // @Failure 500 {object} contracts.ErrorResponse "Internal server error"
 // @Failure 403 {object} contracts.ErrorResponse "Forbidden (agent tokens cannot mutate servers)"
 // @Router /api/v1/servers/{id}/login [post]
@@ -4081,8 +4086,29 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := mgmtSvc.TriggerOAuthLoginQuick(r.Context(), serverID)
+	var req contracts.ServerLoginRequest
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			s.writeError(w, r, http.StatusBadRequest, "Invalid request body")
+			return
+		}
+	}
+	var result *core.OAuthStartResult
+	var err error
+	if req.SignInURL != "" {
+		result, err = mgmtSvc.OpenURLSignIn(r.Context(), serverID, req.SignInURL)
+	} else {
+		result, err = mgmtSvc.TriggerOAuthLoginQuick(r.Context(), serverID)
+	}
 	if err != nil {
+		// The server's own sign-in page opens only once the caller confirms
+		// the URL it shows the user; the message carries that URL. It may hold
+		// one-time state, so it goes to the caller and not into the log.
+		if errors.Is(err, core.ErrSignInNotConfirmed) {
+			s.logger.Infow("Login refused: the caller did not confirm the server's sign-in page", "server", serverID)
+			s.writeError(w, r, http.StatusConflict, err.Error())
+			return
+		}
 		s.logger.Errorw("Failed to trigger OAuth login", "server", serverID, "error", err)
 
 		// Spec 020: Check for structured OAuth errors and return them directly
@@ -4145,6 +4171,9 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 
 	// Determine appropriate message based on browser status
 	message := fmt.Sprintf("OAuth authentication started for server '%s'. Please complete authentication in browser.", serverID)
+	if req.SignInURL != "" {
+		message = fmt.Sprintf("Opened the sign-in page server '%s' asked for. Finish signing in in your browser.", serverID)
+	}
 	if !browserOpened && authURL != "" {
 		message = fmt.Sprintf("Could not open browser automatically. Please open this URL manually: %s", authURL)
 	}
@@ -6286,6 +6315,7 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	response := contracts.GetConfigResponse{
 		Config:     contracts.ConvertConfigToContract(published),
 		ConfigPath: s.controller.GetConfigPath(),
+		FileKeys:   config.FileSettingPaths(s.controller.GetConfigPath()),
 	}
 
 	s.writeSuccess(w, response)
