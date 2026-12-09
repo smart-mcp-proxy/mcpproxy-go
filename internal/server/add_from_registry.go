@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"go.uber.org/zap"
+
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
@@ -153,23 +155,25 @@ func (s *Server) AddServerFromRegistry(ctx context.Context, req *AddFromRegistry
 	}
 
 	// A recipe's services go in first, so the server finds them when it
-	// connects. A taken name is refused before anything is written; a service
-	// left by a later failure stays idle unless an approved server already
-	// depends on its name.
+	// connects. A taken name is refused before anything is written, and a
+	// failed add takes back the services it wrote.
+	var addedServices []string
+	actor, _ := runtime.RequestActor(ctx)
 	if len(entry.Services) > 0 {
 		if cfg := s.runtime.Config(); cfg != nil && slices.ContainsFunc(cfg.Servers, func(sc *config.ServerConfig) bool {
 			return sc != nil && sc.Name == serverCfg.Name
 		}) {
 			return nil, fmt.Errorf("%w: %s", ErrDuplicateName, serverCfg.Name)
 		}
-		actor, _ := runtime.RequestActor(ctx)
-		if err := s.runtime.ServicesService().Ensure(ctx, actor, entry.Services); err != nil {
+		var err error
+		if addedServices, err = s.runtime.ServicesService().Ensure(ctx, actor, entry.Services); err != nil {
 			return nil, err
 		}
 	}
 
 	// Persist via the shared add path (duplicate check + storage + runtime sync).
 	if err := s.AddServer(ctx, serverCfg); err != nil {
+		s.dropServices(ctx, actor, addedServices)
 		if strings.Contains(err.Error(), "already exists") {
 			return nil, fmt.Errorf("%w: %s", ErrDuplicateName, serverCfg.Name)
 		}
@@ -177,6 +181,17 @@ func (s *Server) AddServerFromRegistry(ctx context.Context, req *AddFromRegistry
 	}
 
 	return serverCfg, nil
+}
+
+// dropServices takes back services a failed add wrote. One that a server now
+// depends on (another add reused it in the meantime) stays; see Retract.
+func (s *Server) dropServices(ctx context.Context, actor runtime.Actor, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	if err := s.runtime.ServicesService().Retract(ctx, actor, names); err != nil {
+		s.logger.Warn("Could not take back the services of a failed add", zap.Strings("services", names), zap.Error(err))
+	}
 }
 
 // AddServerFromRegistryRef is the surface-facing adapter over the keystone

@@ -109,3 +109,43 @@ func TestAddServerFromRegistry_QuarantinedRecipeLeavesServiceIdle(t *testing.T) 
 		return err != nil || svc.Status.State != "idle"
 	}, 1500*time.Millisecond, 50*time.Millisecond, "a quarantined server's service starts before approval")
 }
+
+// A recipe add whose server then fails to save (a concurrent add took the name
+// after the first check) takes back the service it wrote, unless a server now
+// depends on that service: the service is then still in use and stays.
+func TestAddServerFromRegistry_RecipeFailedAddTakesBackItsService(t *testing.T) {
+	registries.SetRegistriesFromConfig(nil)
+	t.Cleanup(func() { registries.SetRegistriesFromConfig(nil) })
+	off := false
+
+	for _, tc := range []struct {
+		name      string
+		dependsOn []string
+		wantKept  bool
+	}{
+		{"nothing depends on the service", nil, false},
+		{"a server depends on the service", []string{"searxng"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newConsistencyServer(t)
+			// The name is free at the first check and taken by the time the commit runs.
+			srv.createAfterConfigRead = func(name string) {
+				srv.createAfterConfigRead = nil
+				require.NoError(t, srv.createServer(&config.ServerConfig{
+					Name: name, Command: "true", Protocol: "stdio", DependsOn: tc.dependsOn,
+				}))
+			}
+			_, err := srv.AddServerFromRegistry(context.Background(), &AddFromRegistryRequest{
+				RegistryID: "reference", ServerID: "reference/searxng", Name: "racer", Enabled: &off,
+			})
+			assert.Equal(t, "duplicate_name", RegistryAddErrorCode(err))
+			_, getErr := srv.runtime.ServicesService().Get("searxng")
+			if tc.wantKept {
+				assert.NoError(t, getErr, "a service a server depends on is not taken back")
+			} else {
+				var missing *runtime.ServiceNotFoundError
+				assert.ErrorAs(t, getErr, &missing, "a failed add leaves its service behind")
+			}
+		})
+	}
+}
