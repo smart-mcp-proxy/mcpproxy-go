@@ -590,18 +590,21 @@ func displayAuthStatusPretty(servers []map[string]interface{}) error {
 				}
 			}
 
+			// The registered client ID and the discovery metadata come from the
+			// upstream authorization server, so their control characters are
+			// escaped: an escape sequence must not drive the terminal.
 			if id, _ := oauth["registered_client_id"].(string); id != "" {
-				fmt.Printf("  Registered Client ID: %s\n", id)
+				fmt.Printf("  Registered Client ID: %s\n", escapeControlRunes(id))
 			}
 			if d, ok := oauth["discovery"].(map[string]interface{}); ok {
 				if v, _ := d["issuer"].(string); v != "" {
-					fmt.Printf("  Issuer: %s\n", v)
+					fmt.Printf("  Issuer: %s\n", escapeControlRunes(v))
 				}
 				if v, _ := d["authorization_endpoint"].(string); v != "" {
-					fmt.Printf("  Authorization Endpoint: %s\n", v)
+					fmt.Printf("  Authorization Endpoint: %s\n", escapeControlRunes(v))
 				}
 				if v, _ := d["token_endpoint"].(string); v != "" {
-					fmt.Printf("  Token Endpoint: %s\n", v)
+					fmt.Printf("  Token Endpoint: %s\n", escapeControlRunes(v))
 				}
 			}
 		}

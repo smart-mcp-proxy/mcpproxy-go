@@ -302,3 +302,32 @@ func TestAuthLoginDaemon_UndecryptableRowOfAnEarlierURLDoesNotBlock(t *testing.T
 	})
 	assert.EqualValues(t, 1, atomic.LoadInt32(&d.loginHits))
 }
+
+// The discovery metadata and the registered client ID come from the upstream
+// authorization server: a control character in them is printed escaped, so an
+// escape sequence cannot drive the terminal.
+func TestAuthStatusPretty_EscapesUpstreamDiscoveryText(t *testing.T) {
+	servers := []map[string]interface{}{{
+		"name": "alpha", "enabled": true, "authenticated": true,
+		"health": map[string]interface{}{"level": "healthy", "admin_state": "enabled", "summary": "Connected"},
+		"oauth": map[string]interface{}{
+			"autodiscovery":        true,
+			"token_valid":          true,
+			"registered_client_id": "client\x1b[2J",
+			"discovery": map[string]interface{}{
+				"issuer":                 "https://as.example.invalid\x1b]0;pwned\x07",
+				"authorization_endpoint": "https://as.example.invalid/authorize\r\nAction: run this",
+				"token_endpoint":         "https://as.example.invalid/token\u202e",
+			},
+		},
+	}}
+	out := captureOutput(func() { _ = displayAuthStatusPretty(servers) })
+	assert.NotContains(t, out, "\x1b")
+	assert.NotContains(t, out, "\x07")
+	assert.NotContains(t, out, "\r")
+	assert.NotContains(t, out, "\u202e")
+	assert.Contains(t, out, `Registered Client ID: client\u001b[2J`)
+	assert.Contains(t, out, `Issuer: https://as.example.invalid\u001b]0;pwned\u0007`)
+	assert.Contains(t, out, `Authorization Endpoint: https://as.example.invalid/authorize\u000d\u000aAction: run this`)
+	assert.Contains(t, out, `Token Endpoint: https://as.example.invalid/token\u202e`)
+}
