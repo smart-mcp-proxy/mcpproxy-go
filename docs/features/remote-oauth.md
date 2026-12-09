@@ -119,7 +119,8 @@ Every profile starts with remote connections off. Open one, preferably read-only
 
 - Web UI: **Profiles → edit → Allow remote connection through the tunnel**.
 - macOS tray: the same switch in the profile editor.
-- CLI: `mcpproxy profile update chatgpt-ro --allow-remote on`
+- CLI: `mcpproxy profile update chatgpt-ro --allow-remote on` (`mcpproxy profile show chatgpt-ro`
+  then prints `Allow remote: on`)
 
 Then add a remote client bound to it:
 

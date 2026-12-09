@@ -327,6 +327,9 @@ func NewManager(logger *zap.Logger, globalConfig *config.Config, boltStorage *st
 	// point every entry point (serve, tray, CLI subcommands) has the loaded
 	// config available.
 	core.SetInstanceDataDir(globalConfig.DataDir)
+	// Children an earlier run left behind when it died would hold their ports;
+	// some belong to servers this run never launches again.
+	core.ReapOrphanedLaunchedChildren(logger)
 
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	manager := &Manager{
@@ -508,6 +511,17 @@ func (m *Manager) resolveConnectTimeout(serverConfig *config.ServerConfig, depen
 	}
 	if dependsOnDocker && timeout < 3*time.Minute {
 		timeout = 3 * time.Minute
+	}
+	// A server mcpproxy launches first waits for its URL to come up, then
+	// runs initialize: the launcher wait must not eat the initialize budget,
+	// nor be cut short by it (a launcher_wait_timeout above init_timeout
+	// otherwise never applied).
+	if launchesLocally(serverConfig) {
+		wait := serverConfig.LauncherWaitTimeout.Duration()
+		if wait <= 0 {
+			wait = config.DefaultLauncherWaitTimeout
+		}
+		timeout += wait
 	}
 	return timeout
 }
@@ -2498,6 +2512,15 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 		(*h)(serverName)
 	}
 
+	// A disabled server, or a quarantined one whose command mcpproxy
+	// launches, is never connected from here: that would start its command.
+	// The supervisor connects a quarantined server exempted for inspection.
+	if cfg := client.GetConfig(); cfg == nil || !cfg.Enabled || (cfg.Quarantined && launchesLocally(cfg)) {
+		m.logger.Info("Skipping retry: server is disabled or a quarantined launched server",
+			zap.String("server", serverName))
+		return nil
+	}
+
 	// If the client is already connected or connecting, do not force a
 	// reconnect. This prevents Ready→Disconnected flapping when duplicate
 	// OAuth completion events arrive.
@@ -2568,7 +2591,7 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 
 		// Important: Ensure a clean reconnect only if not already connected.
 		// Managed state guards above should make this idempotent.
-		if derr := client.Disconnect(); derr != nil {
+		if derr := client.DisconnectForReconnect(); derr != nil {
 			m.logger.Debug("Disconnect before retry returned",
 				zap.String("server", serverName),
 				zap.Error(derr))
@@ -3032,6 +3055,29 @@ func tokenFingerprint(tok *uptransport.Token, writtenAt time.Time) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// launchesLocally reports whether mcpproxy starts cfg's command itself and
+// talks to it over HTTP at cfg.URL.
+func launchesLocally(cfg *config.ServerConfig) bool {
+	return cfg != nil && cfg.Command != "" && cfg.URL != "" &&
+		transport.DetermineTransportType(cfg) != transport.TransportStdio
+}
+
+// startLaunchedForLogin starts the command of a launched server that is not
+// running before a login, so it serves the metadata the login reads (after a
+// logout, nothing else starts it again). A disabled or quarantined server's
+// command is never started (core.Client.StartLauncherForSignIn). A command
+// that fails to start is the login's error: the login could not reach the
+// server otherwise, and "connection refused" would hide why.
+func (m *Manager) startLaunchedForLogin(client *managed.Client) error {
+	cfg := client.GetConfig()
+	if !launchesLocally(cfg) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(m.shutdownCtx, m.resolveConnectTimeout(cfg, client.DependsOnDocker()))
+	defer cancel()
+	return client.StartLauncherForSignIn(ctx)
+}
+
 // StartManualOAuth performs an in-process OAuth flow for the given server.
 // This avoids cross-process DB locking by using the daemon's storage directly.
 func (m *Manager) StartManualOAuth(serverName string, force bool) error {
@@ -3074,6 +3120,10 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
 		return guardErr
 	}
+	// Only a login that may go ahead starts the server's command.
+	if err := m.startLaunchedForLogin(client); err != nil {
+		return err
+	}
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
@@ -3089,6 +3139,9 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 		if !force {
 			cpy := *cfg
 			cpy.Headers = cfg.Headers // preserve headers
+			// Probe the running server only: a launched one is already up
+			// (kept for sign-in), and a second copy could not bind its port.
+			cpy.Command = ""
 			// Try HTTP/SSE path with no OAuth
 			noAuthTransport := transport.DetermineTransportType(&cpy)
 			if noAuthTransport == "http" || noAuthTransport == "streamable-http" || noAuthTransport == "sse" {
@@ -3191,6 +3244,13 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	// Spec 116 PR4 (FR-024): behind the registered instance's gate.
 	coreClient.SetGate(client.Gate())
 	coreClient.SetCredentialBinding(client.CredentialBinding())
+	// Only a login that may go ahead starts the server's command.
+	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
+		return nil, guardErr
+	}
+	if err := m.startLaunchedForLogin(client); err != nil {
+		return nil, err
+	}
 	if qahooks.ParkLogin != nil {
 		qahooks.ParkLogin(cfg.Name)
 	}
@@ -3315,6 +3375,13 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 	if err != nil {
 		return nil, fmt.Errorf("failed to create core client for OAuth: %w", err)
 	}
+	// Only a login that may go ahead starts the server's command.
+	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
+		return nil, guardErr
+	}
+	if err := m.startLaunchedForLogin(client); err != nil {
+		return nil, err
+	}
 
 	if qahooks.ParkLogin != nil {
 		qahooks.ParkLogin(cfg.Name)
@@ -3329,6 +3396,7 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 	if !force {
 		cpy := *cfg
 		cpy.Headers = cfg.Headers
+		cpy.Command = "" // probe the running server; never launch a second copy
 		noAuthTransport := transport.DetermineTransportType(&cpy)
 		if noAuthTransport == "http" || noAuthTransport == "streamable-http" || noAuthTransport == "sse" {
 			m.logger.Info("Running preflight no-auth initialize to check OAuth requirement", zap.String("server", cfg.Name))

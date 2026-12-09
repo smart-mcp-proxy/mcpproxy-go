@@ -73,6 +73,7 @@ func DefaultEnvConfig() *EnvConfig {
 			"PROGRAMFILES", // Program files directory
 			"SYSTEMROOT",   // System root directory
 			"COMSPEC",      // Command interpreter
+			"PATHEXT",      // Extensions a bare command name resolves to (npx -> npx.cmd)
 		)
 	}
 
@@ -102,6 +103,10 @@ func DefaultEnvConfig() *EnvConfig {
 	allowedVars = append(allowedVars,
 		"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY",
 		"NVM_DIR", "ASDF_DIR", "PYENV_ROOT", "VOLTA_HOME", "HOMEBREW_PREFIX", "COLIMA_HOME",
+		// Where mise finds installs and config. Without them a mise shim uses
+		// the default directories: it installs a second copy of the tool, or
+		// fails when auto_install is off.
+		"MISE_DATA_DIR", "MISE_CONFIG_DIR", "MISE_CACHE_DIR", "MISE_STATE_DIR",
 	)
 
 	return &EnvConfig{
