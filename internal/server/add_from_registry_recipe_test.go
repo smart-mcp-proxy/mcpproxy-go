@@ -79,6 +79,7 @@ func TestAddServerFromRegistry_Recipe(t *testing.T) {
 	require.NoError(t, err)
 	_, err = add("search-3")
 	assert.Equal(t, "service_conflict", RegistryAddErrorCode(err))
+	assert.NotContains(t, err.Error(), "failed to save server", "the message names the service, not the server")
 	assert.False(t, slices.ContainsFunc(srv.runtime.Config().Servers, func(sc *config.ServerConfig) bool {
 		return sc.Name == "search-3"
 	}), "a refused add writes no server")
@@ -110,42 +111,42 @@ func TestAddServerFromRegistry_QuarantinedRecipeLeavesServiceIdle(t *testing.T) 
 	}, 1500*time.Millisecond, 50*time.Millisecond, "a quarantined server's service starts before approval")
 }
 
-// A recipe add whose server then fails to save (a concurrent add took the name
-// after the first check) takes back the service it wrote, unless a server now
-// depends on that service: the service is then still in use and stays.
-func TestAddServerFromRegistry_RecipeFailedAddTakesBackItsService(t *testing.T) {
+// A recipe add writes its services and its server in one commit: when the
+// server cannot be saved (another add took the name after the first check), no
+// service is written either. A second add of the same recipe that lands in
+// between keeps its service, since the failed one never wrote or removed it.
+func TestAddServerFromRegistry_RecipeIsAtomic(t *testing.T) {
 	registries.SetRegistriesFromConfig(nil)
 	t.Cleanup(func() { registries.SetRegistriesFromConfig(nil) })
 	off := false
-
-	for _, tc := range []struct {
-		name      string
-		dependsOn []string
-		wantKept  bool
-	}{
-		{"nothing depends on the service", nil, false},
-		{"a server depends on the service", []string{"searxng"}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := newConsistencyServer(t)
-			// The name is free at the first check and taken by the time the commit runs.
-			srv.createAfterConfigRead = func(name string) {
-				srv.createAfterConfigRead = nil
-				require.NoError(t, srv.createServer(&config.ServerConfig{
-					Name: name, Command: "true", Protocol: "stdio", DependsOn: tc.dependsOn,
-				}))
-			}
-			_, err := srv.AddServerFromRegistry(context.Background(), &AddFromRegistryRequest{
-				RegistryID: "reference", ServerID: "reference/searxng", Name: "racer", Enabled: &off,
-			})
-			assert.Equal(t, "duplicate_name", RegistryAddErrorCode(err))
-			_, getErr := srv.runtime.ServicesService().Get("searxng")
-			if tc.wantKept {
-				assert.NoError(t, getErr, "a service a server depends on is not taken back")
-			} else {
-				var missing *runtime.ServiceNotFoundError
-				assert.ErrorAs(t, getErr, &missing, "a failed add leaves its service behind")
-			}
+	add := func(srv *Server, name string) error {
+		_, err := srv.AddServerFromRegistry(context.Background(), &AddFromRegistryRequest{
+			RegistryID: "reference", ServerID: "reference/searxng", Name: name, Enabled: &off,
 		})
+		return err
 	}
+
+	t.Run("a failed add writes no service", func(t *testing.T) {
+		srv := newConsistencyServer(t)
+		// The name is free at the first check and taken by the time the commit runs.
+		srv.createAfterConfigRead = func(name string) {
+			srv.createAfterConfigRead = nil
+			require.NoError(t, srv.createServer(&config.ServerConfig{Name: name, Command: "true", Protocol: "stdio"}))
+		}
+		assert.Equal(t, "duplicate_name", RegistryAddErrorCode(add(srv, "racer")))
+		assert.Empty(t, srv.runtime.Config().Services, "a failed add left a service behind")
+	})
+
+	t.Run("a failed add leaves the service another add of the recipe uses", func(t *testing.T) {
+		srv := newConsistencyServer(t)
+		srv.createAfterConfigRead = func(name string) {
+			srv.createAfterConfigRead = nil
+			require.NoError(t, add(srv, "other")) // a second add of the recipe lands first
+			require.NoError(t, srv.createServer(&config.ServerConfig{Name: name, Command: "true", Protocol: "stdio"}))
+		}
+		assert.Equal(t, "duplicate_name", RegistryAddErrorCode(add(srv, "racer")))
+		svc, err := srv.runtime.ServicesService().Get("searxng")
+		require.NoError(t, err, "the other add's service was lost")
+		assert.Equal(t, []string{"other"}, svc.UsedBy)
+	})
 }

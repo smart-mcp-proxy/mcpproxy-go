@@ -31,7 +31,7 @@ type ServiceNotFoundError struct{ Name string }
 
 func (e *ServiceNotFoundError) Error() string { return fmt.Sprintf("service %q not found", e.Name) }
 
-// ServiceConflictError is returned by Ensure when a service of that name
+// ServiceConflictError is returned by EnsureServices when a service of that name
 // exists and starts a different process.
 type ServiceConflictError struct{ Name string }
 
@@ -219,58 +219,29 @@ func (s *ServicesService) Create(ctx context.Context, a Actor, svc config.Servic
 	return s.Get(svc.Name)
 }
 
-// Ensure adds each of svcs that is missing, in one config write. A service
-// that already exists is kept as it is when it starts the same process (its
-// enabled, always_on and depends_on stay the user's), and refused with
-// *ServiceConflictError when it does not, or when only its name's case
-// differs (names are unique ignoring case); then nothing is written. It returns
-// the names it added, so a caller whose next step fails can take them back.
-func (s *ServicesService) Ensure(ctx context.Context, a Actor, svcs []config.ServiceConfig) ([]string, error) {
-	missing := func(d *config.Config) ([]config.ServiceConfig, error) {
-		var out []config.ServiceConfig
-		for _, svc := range svcs {
-			i := slices.IndexFunc(d.Services, func(cur config.ServiceConfig) bool { return strings.EqualFold(cur.Name, svc.Name) })
-			switch {
-			case i < 0:
-				out = append(out, svc)
-			case d.Services[i].Name != svc.Name || !services.SameProcess(d.Services[i], svc):
-				return nil, &ServiceConflictError{Name: svc.Name}
-			}
-		}
-		return out, nil
-	}
-	if cfg := s.rt.Config(); cfg != nil {
-		if add, err := missing(cfg); err != nil || len(add) == 0 {
-			return nil, err // all present already: no config write
+// EnsureServices adds each of svcs that cfg lacks. A service that already
+// exists is kept as it is when it starts the same process (its enabled,
+// always_on and depends_on stay the user's), and refused with
+// *ServiceConflictError when it does not, or when only its name's case differs
+// (names are unique ignoring case); nothing is added then. It runs on the
+// working copy of a config commit, so the services and the server that needs
+// them are written together or not at all.
+func EnsureServices(cfg *config.Config, svcs []config.ServiceConfig) error {
+	var add []config.ServiceConfig
+	for _, svc := range svcs {
+		i := slices.IndexFunc(cfg.Services, func(cur config.ServiceConfig) bool { return strings.EqualFold(cur.Name, svc.Name) })
+		switch {
+		case i < 0:
+			add = append(add, svc)
+		case cfg.Services[i].Name != svc.Name || !services.SameProcess(cfg.Services[i], svc):
+			return &ServiceConflictError{Name: svc.Name}
 		}
 	}
-	var added []string
-	err := s.mutate(ctx, a, func(d *config.Config) error {
-		add, err := missing(d)
-		d.Services = append(d.Services, add...)
-		added = added[:0]
-		for _, svc := range add {
-			added = append(added, svc.Name)
-		}
-		return err
-	})
-	if err != nil {
-		return nil, err
+	cfg.Services = append(cfg.Services, add...)
+	if errs := cfg.ValidateServices(); len(errs) > 0 {
+		return &ValidationError{Field: errs[0].Field, Message: errs[0].Error()}
 	}
-	return added, nil
-}
-
-// Retract takes back services that Ensure added when the step after it failed.
-// A service that a server or another service depends on by now stays: it is
-// checked inside the same config write, so a concurrent add that reused the
-// service cannot lose it.
-func (s *ServicesService) Retract(ctx context.Context, a Actor, names []string) error {
-	return s.mutate(ctx, a, func(d *config.Config) error {
-		d.Services = slices.DeleteFunc(slices.Clone(d.Services), func(svc config.ServiceConfig) bool {
-			return slices.Contains(names, svc.Name) && len(dependents(d, svc.Name)) == 0 && len(neededBy(d, svc.Name)) == 0
-		})
-		return nil
-	})
+	return nil
 }
 
 // Update replaces the named service. svc.Name must be name: a service is

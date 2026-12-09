@@ -68,7 +68,7 @@ type ServerExistsError = runtime.ServerExistsError
 // before this returns. configCommitMu gives the exclusion the old createMu
 // gave. On any error nothing has been written.
 func (s *Server) createServer(sc *config.ServerConfig) error {
-	_, err := s.createServerCommitted(sc)
+	_, err := s.createServerCommitted(sc, nil)
 	return err
 }
 
@@ -76,13 +76,20 @@ func (s *Server) createServer(sc *config.ServerConfig) error {
 // read from the create commit's own snapshot (issue #1698, review round 2):
 // the admission gate may have quarantined it, and a later commit must not
 // leak into what this add is recorded as. It falls back to sc only when the
-// commit published no snapshot naming the server.
-func (s *Server) createServerCommitted(sc *config.ServerConfig) (*config.ServerConfig, error) {
+// commit published no snapshot naming the server. svcs are services the server
+// needs: they are added in the same commit, so a failed add writes none.
+func (s *Server) createServerCommitted(sc *config.ServerConfig, svcs []config.ServiceConfig) (*config.ServerConfig, error) {
 	if h := s.createAfterConfigRead; h != nil {
 		h(sc.Name)
 	}
 	res, err := s.runtime.Commit("create_server", func(tx *runtime.CommitTx) error {
-		return tx.CreateServer(sc)
+		if err := tx.CreateServer(sc); err != nil {
+			return err
+		}
+		if len(svcs) == 0 {
+			return nil
+		}
+		return tx.MutateGlobal(func(cfg *config.Config) error { return runtime.EnsureServices(cfg, svcs) })
 	})
 	if err == nil {
 		if res != nil && res.Snapshot != nil {
@@ -98,6 +105,10 @@ func (s *Server) createServerCommitted(sc *config.ServerConfig) (*config.ServerC
 	}
 	if errors.Is(err, storage.ErrUpstreamExists) {
 		return nil, &ServerExistsError{Name: sc.Name}
+	}
+	var conflict *runtime.ServiceConflictError
+	if errors.As(err, &conflict) {
+		return nil, conflict // about the recipe's service, not the server: say so as it is
 	}
 	return nil, fmt.Errorf("failed to save server: %w", err)
 }
