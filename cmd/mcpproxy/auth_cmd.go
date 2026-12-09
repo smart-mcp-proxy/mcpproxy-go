@@ -466,7 +466,7 @@ func displayAuthStatusPretty(servers []map[string]interface{}) error {
 		}
 
 		fmt.Printf("Server: %s\n", name)
-		fmt.Printf("  Health: %s %s\n", statusEmoji, healthSummary)
+		fmt.Printf("  Health: %s %s\n", statusEmoji, escapeControlRunes(healthSummary))
 		if adminState != "" && adminState != "enabled" {
 			fmt.Printf("  Admin State: %s\n", adminState)
 		}
@@ -610,7 +610,8 @@ func displayAuthStatusPretty(servers []map[string]interface{}) error {
 		}
 
 		if lastError != "" {
-			fmt.Printf("  Error: %s\n", lastError)
+			// last_error carries upstream text (error bodies, discovery failures).
+			fmt.Printf("  Error: %s\n", escapeControlRunes(lastError))
 		}
 
 		fmt.Println()

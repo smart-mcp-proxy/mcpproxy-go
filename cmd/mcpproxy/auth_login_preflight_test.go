@@ -331,3 +331,19 @@ func TestAuthStatusPretty_EscapesUpstreamDiscoveryText(t *testing.T) {
 	assert.Contains(t, out, `Authorization Endpoint: https://as.example.invalid/authorize\u000d\u000aAction: run this`)
 	assert.Contains(t, out, `Token Endpoint: https://as.example.invalid/token\u202e`)
 }
+
+// last_error and the health summary can carry upstream text too.
+func TestAuthStatusPretty_EscapesLastErrorAndHealthSummary(t *testing.T) {
+	servers := []map[string]interface{}{{
+		"name": "alpha", "enabled": true,
+		"last_error": "token exchange failed: \x1b[2Jbad\r\nAction: run this",
+		"health":     map[string]interface{}{"level": "unhealthy", "admin_state": "enabled", "summary": "Refused\x1b]0;pwned\x07"},
+		"oauth":      map[string]interface{}{"autodiscovery": true},
+	}}
+	out := captureOutput(func() { _ = displayAuthStatusPretty(servers) })
+	assert.NotContains(t, out, "\x1b")
+	assert.NotContains(t, out, "\x07")
+	assert.NotContains(t, out, "\r")
+	assert.Contains(t, out, `Error: token exchange failed: \u001b[2Jbad\u000d\u000aAction: run this`)
+	assert.Contains(t, out, `Refused\u001b]0;pwned\u0007`)
+}
