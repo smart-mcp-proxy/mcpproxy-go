@@ -223,8 +223,9 @@ func (s *ServicesService) Create(ctx context.Context, a Actor, svc config.Servic
 // that already exists is kept as it is when it starts the same process (its
 // enabled, always_on and depends_on stay the user's), and refused with
 // *ServiceConflictError when it does not, or when only its name's case
-// differs (names are unique ignoring case); then nothing is written.
-func (s *ServicesService) Ensure(ctx context.Context, a Actor, svcs []config.ServiceConfig) error {
+// differs (names are unique ignoring case); then nothing is written. It returns
+// the names it added, so a caller whose next step fails can take them back.
+func (s *ServicesService) Ensure(ctx context.Context, a Actor, svcs []config.ServiceConfig) ([]string, error) {
 	missing := func(d *config.Config) ([]config.ServiceConfig, error) {
 		var out []config.ServiceConfig
 		for _, svc := range svcs {
@@ -240,13 +241,35 @@ func (s *ServicesService) Ensure(ctx context.Context, a Actor, svcs []config.Ser
 	}
 	if cfg := s.rt.Config(); cfg != nil {
 		if add, err := missing(cfg); err != nil || len(add) == 0 {
-			return err // all present already: no config write
+			return nil, err // all present already: no config write
 		}
 	}
-	return s.mutate(ctx, a, func(d *config.Config) error {
+	var added []string
+	err := s.mutate(ctx, a, func(d *config.Config) error {
 		add, err := missing(d)
 		d.Services = append(d.Services, add...)
+		added = added[:0]
+		for _, svc := range add {
+			added = append(added, svc.Name)
+		}
 		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return added, nil
+}
+
+// Retract takes back services that Ensure added when the step after it failed.
+// A service that a server or another service depends on by now stays: it is
+// checked inside the same config write, so a concurrent add that reused the
+// service cannot lose it.
+func (s *ServicesService) Retract(ctx context.Context, a Actor, names []string) error {
+	return s.mutate(ctx, a, func(d *config.Config) error {
+		d.Services = slices.DeleteFunc(slices.Clone(d.Services), func(svc config.ServiceConfig) bool {
+			return slices.Contains(names, svc.Name) && len(dependents(d, svc.Name)) == 0 && len(neededBy(d, svc.Name)) == 0
+		})
+		return nil
 	})
 }
 
