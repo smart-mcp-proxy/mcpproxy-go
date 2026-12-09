@@ -65,11 +65,10 @@ you add.
   `enabled`) are left as you set them.
 - A different service with the same name refuses the add with
   `service_conflict` (HTTP 409) and writes nothing. Rename or remove that
-  service, then add again. If saving the server fails after its services were
-  written, they are taken back, unless a server now depends on them. A release
-  that pins a newer image counts as different from the copy an older release
-  added, so a second add after an upgrade needs the old service renamed or
-  removed first.
+  service, then add again. The services and the server are saved in one
+  commit, so an add that fails writes neither. A release that pins a newer
+  image counts as different from the copy an older release added, so a second
+  add after an upgrade needs the old service renamed or removed first.
 - A recipe's fixed env keys (`SEARXNG_URL`) cannot be overridden on the add
   (`recipe_env_fixed`, HTTP 400), since the service is started to match them.
   The recipe uses port 18888. To use another port, change it in three places

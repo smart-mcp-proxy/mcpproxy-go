@@ -2473,6 +2473,12 @@ func (s *Server) UnquarantineServer(serverName string) error {
 // Spec 116: the add is one config commit — the live config, storage and the
 // file all hold the server when this returns.
 func (s *Server) AddServer(ctx context.Context, serverConfig *config.ServerConfig) error {
+	return s.addServer(ctx, serverConfig, nil)
+}
+
+// addServer is AddServer that also adds the services the server needs, in the
+// same config commit (a recipe add).
+func (s *Server) addServer(ctx context.Context, serverConfig *config.ServerConfig, svcs []config.ServiceConfig) error {
 	s.logger.Info("Adding upstream server",
 		zap.String("name", serverConfig.Name),
 		zap.String("protocol", serverConfig.Protocol),
@@ -2484,7 +2490,7 @@ func (s *Server) AddServer(ctx context.Context, serverConfig *config.ServerConfi
 
 	// Create-only: refuses an existing name (runtime config or storage) and
 	// commits it atomically. A failed add touches nothing.
-	committed, err := s.createServerCommitted(serverConfig)
+	committed, err := s.createServerCommitted(serverConfig, svcs)
 	if err != nil {
 		return err
 	}
