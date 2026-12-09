@@ -124,6 +124,8 @@ func readCID(cidFile string) string {
 func dockerCmd(ctx context.Context, p *process, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, p.docker, args...)
 	cmd.Env = p.env
+	// A wrapper child that keeps the pipe open must not outlive the timeout.
+	cmd.WaitDelay = 2 * time.Second
 	return cmd
 }
 

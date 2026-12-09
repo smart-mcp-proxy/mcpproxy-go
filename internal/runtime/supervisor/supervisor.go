@@ -1996,7 +1996,7 @@ func (s *Supervisor) DropInspectionExemption(serverName string) bool {
 	if exists {
 		s.logger.Warn("⚠️ Inspection exemption revoked for quarantined server",
 			zap.String("server", serverName))
-		}
+	}
 	return exists
 }
 

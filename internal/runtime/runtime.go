@@ -896,9 +896,6 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	rt.installRejectionObserver()
 	rt.installUpstreamEventObserver()
 
-	// Last: a starting service reports through the coalescer and observers above.
-	rt.services.Apply(cfg)
-
 	return rt, nil
 }
 
