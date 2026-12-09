@@ -351,15 +351,24 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 	// already holds the file's value (#2186).
 	trimmedDisk := bytes.TrimSpace(diskBytes)
 	snapCfg := r.ConfigSnapshot().Config
+	cancelsPending := false
 	if current, merr := json.Marshal(config.PersistableConfig(snapCfg, absPath)); merr == nil {
 		// PersistableConfig takes secret_file_dirs and serve-default fields
 		// from the file, so the comparison cannot see a hand edit of them.
-		if snapCfg != nil && config.FileHoldsConfig(trimmedDisk, current) && !config.FileEditsRestoredFields(trimmedDisk, snapCfg) {
+		holdsMemory := snapCfg != nil && config.FileHoldsConfig(trimmedDisk, current) && !config.FileEditsRestoredFields(trimmedDisk, snapCfg)
+		// A file that holds the running config while a restart-gated change
+		// is still pending (e.g. a backup restored before the restart) has
+		// cancelled that change. mcpproxy's own saves write the pending value
+		// while one is pending, so this is an external edit: reload, which
+		// resets the desired config to the file. Skipping it left the pending
+		// value in the desired config, and the next save wrote the cancelled
+		// value back (#2186).
+		cancelsPending = holdsMemory && r.pendingAwareDiskConfig(snapCfg) != nil
+		if holdsMemory && !cancelsPending {
 			// The file now matches memory. If that content matches none of
-			// the recorded self-writes, the file has moved past our saves
-			// (e.g. an external revert cancelling a pending restart-required
-			// apply) — drop the stale markers so a later external re-write of
-			// those old self-saved bytes still reloads.
+			// the recorded self-writes, the file has moved past our saves —
+			// drop the stale markers so a later external re-write of those
+			// old self-saved bytes still reloads.
 			if !r.matchesRecentSelfWrite(trimmedDisk) {
 				r.clearSelfWrites()
 			}
@@ -372,7 +381,7 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 	// Restart-required applies save to disk without touching memory, so the
 	// snapshot comparison above can't recognize them as ours — check the
 	// recorded recent self-writes too.
-	if r.matchesRecentSelfWrite(trimmedDisk) {
+	if !cancelsPending && r.matchesRecentSelfWrite(trimmedDisk) {
 		r.logger.Debug("Config file event matches one of mcpproxy's own recent saves; skipping reload",
 			zap.String("path", absPath))
 		return diskBytes

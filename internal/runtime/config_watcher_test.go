@@ -621,3 +621,44 @@ func TestConfigWatcher_SecretFileDirsWildcardToEmptyReloads(t *testing.T) {
 	require.NotNil(t, got, "the edit must reach the running config")
 	assert.Empty(t, *got, "secret_file_dirs: [] from the file must be the running allow-list")
 }
+
+// TestConfigWatcher_BackupRestoreCancelsPendingRestart: restoring a backup
+// taken before a restart-required change cancels that change (#2186, finding
+// 2). The restored file matches the running config, so the watcher's snapshot
+// comparison skips the reload, but the desired config still held the pending
+// listen address: the restart-required report stayed up and the next save
+// wrote the cancelled address back to the file.
+func TestConfigWatcher_BackupRestoreCancelsPendingRestart(t *testing.T) {
+	rt, initialCfg, cfgPath := newWatcherTestRuntime(t)
+	listenBefore := rt.ConfigSnapshot().Config.Listen
+
+	backup, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+
+	// A restart-required change of listen only: written to disk, memory keeps
+	// the running address.
+	pending := editedConfig(initialCfg, initialCfg.ToolResponseLimit)
+	pending.Listen = "127.0.0.1:1"
+	result, err := rt.ApplyConfig(pending, cfgPath)
+	require.NoError(t, err)
+	require.True(t, result.RequiresRestart, "premise: a listen change requires a restart")
+	desired, err := rt.GetDesiredConfig()
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1:1", desired.Listen, "premise: the change is pending")
+
+	// The restore, evaluated directly so the test does not depend on the
+	// self-write markers having expired.
+	require.NoError(t, os.WriteFile(cfgPath, backup, 0o600))
+	rt.reloadFromDiskIfChanged(cfgPath)
+
+	desired, err = rt.GetDesiredConfig()
+	require.NoError(t, err)
+	assert.Equal(t, listenBefore, desired.Listen, "the restored file no longer holds the pending address")
+	assert.Equal(t, listenBefore, rt.ConfigSnapshot().Config.Listen)
+
+	// The next save must not write the cancelled address back.
+	require.NoError(t, rt.SaveConfiguration())
+	onDisk, err := config.LoadFromFile(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, listenBefore, onDisk.Listen, "a save after the restore must keep the restored listen address")
+}
