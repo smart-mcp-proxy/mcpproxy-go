@@ -73,3 +73,18 @@ func TestAddFromRegistry_NilConfigIsAnError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 	assert.Contains(t, w.Body.String(), "no server configuration")
 }
+
+// The status each add error code answers with is part of the contract the
+// description and docs promise, so a code moved to another status fails here.
+func TestRegistryAddErrorStatus(t *testing.T) {
+	for code, want := range map[string]int{
+		"server_not_found":   http.StatusNotFound,
+		"duplicate_name":     http.StatusBadRequest,
+		"recipe_env_fixed":   http.StatusBadRequest,
+		"recipe_not_allowed": http.StatusForbidden,
+		"service_conflict":   http.StatusConflict,
+		"something_unknown":  http.StatusInternalServerError,
+	} {
+		assert.Equal(t, want, registryAddErrorStatus(code), code)
+	}
+}

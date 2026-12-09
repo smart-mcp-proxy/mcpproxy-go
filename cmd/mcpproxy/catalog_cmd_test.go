@@ -409,3 +409,24 @@ func TestCatalogTableHintMentionsServices(t *testing.T) {
 		t.Errorf("a recipe's footer does not mention its service:\n%s", out)
 	}
 }
+
+// 'catalog show' says what a recipe will run before it is added, and escapes
+// what the service's command line carries.
+func TestCatalogShowListsRecipeServices(t *testing.T) {
+	result := registries.CatalogResult{
+		Source: "reference", ID: "reference/searxng",
+		Services: []config.ServiceConfig{{Name: "searxng", Command: "docker", Args: []string{"run", "--rm", "evil\x1b[2Jimage"}}},
+	}
+	formatter, err := GetOutputFormatter()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	out := captureOutput(func() {
+		if err := renderCatalogShow(formatter, result); err != nil {
+			t.Fatalf("render error: %v", err)
+		}
+	})
+	if !strings.Contains(out, "service:     searxng: docker run --rm evil\\u001b[2Jimage") {
+		t.Errorf("show output does not list the escaped service command:\n%s", out)
+	}
+}
