@@ -73,7 +73,10 @@ you add.
   server's `SEARXNG_URL`.
 - The server is quarantined as usual. Its services stay idle until the server
   is approved, and then start. Until then the server waits for them, so its
-  tools cannot be inspected before approval.
+  tools cannot be inspected before approval. A service runs for any approved
+  server that depends on its name, so a server you approved earlier with
+  `depends_on: ["searxng"]` and no such service starts it as soon as the
+  recipe adds it.
 - A recipe counts as added only for a server that depends on its services:
   your own `npx -y mcp-searxng` server pointing at another instance does not
   stop the card from offering the recipe.

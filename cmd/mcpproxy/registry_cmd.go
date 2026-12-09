@@ -516,6 +516,9 @@ func registryAddErrorOutput(err error) error {
 	case "service_conflict":
 		return outputError(clioutput.NewStructuredError(clioutput.ErrCodeOperationFailed, addErr.Message).
 			WithGuidance("A service of that name already runs something else: rename or remove it on the Services page, then add again"), clioutput.ErrCodeOperationFailed)
+	case "recipe_env_fixed":
+		return outputError(clioutput.NewStructuredError(clioutput.ErrCodeInvalidInput, addErr.Message).
+			WithGuidance("The recipe fixes that variable because its service is started to match it: leave it out of --env"), clioutput.ErrCodeInvalidInput)
 	case "registry_not_found", "server_not_found":
 		return outputError(clioutput.NewStructuredError(clioutput.ErrCodeServerNotFound, addErr.Message).
 			WithGuidance("Check the ids with 'mcpproxy registry list' and 'mcpproxy registry search'"), clioutput.ErrCodeServerNotFound)
