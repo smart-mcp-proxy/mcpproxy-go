@@ -169,7 +169,7 @@ const serviceHelperEnv = "RUNTIME_TEST_SERVICE"
 // disconnected when the service stops, and connects again when it is back.
 // serviceFixture starts a runtime with one server, dep, that depends on one
 // service, helper, which "runs" while the server's upstream answers.
-func serviceFixture(t *testing.T, quarantine bool) (*Runtime, func() bool) {
+func serviceFixture(t *testing.T, quarantine bool) (*Runtime, func() bool, <-chan Event) {
 	t.Helper()
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
 	mcpSrv := mcpserver.NewMCPServer("svc-dep", "0.0.1")
@@ -197,16 +197,17 @@ func serviceFixture(t *testing.T, quarantine bool) (*Runtime, func() bool) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = rt.Close() })
 	rt.SetBindingGuard(stubGuard{})
+	events := rt.SubscribeEvents() // before the first commit, which may start the service
 	rt.StartBackgroundInitialization()
 
 	return rt, func() bool {
 		c, ok := rt.UpstreamManager().GetClient("dep")
 		return ok && c.IsConnected()
-	}
+	}, events
 }
 
 func TestServices_ServerFollowsItsService(t *testing.T) {
-	rt, connected := serviceFixture(t, false) // quarantine has its own test below
+	rt, connected, _ := serviceFixture(t, false) // quarantine has its own test below
 	require.Eventually(t, connected, 20*time.Second, 50*time.Millisecond, "connects once the service runs")
 
 	setEnabled := func(on bool) {
@@ -226,11 +227,23 @@ func TestServices_ServerFollowsItsService(t *testing.T) {
 // for an unapproved server), it stays unconnected, and approving it starts the
 // service and connects it.
 func TestServices_QuarantinedServerConnectsWhenApproved(t *testing.T) {
-	rt, connected := serviceFixture(t, true)
-	require.Never(t, func() bool {
-		st, _ := rt.services.Status("helper")
-		return st.State != services.StateIdle
-	}, 1500*time.Millisecond, 50*time.Millisecond, "a server held for review starts its service")
+	rt, connected, events := serviceFixture(t, true)
+	// Polling the state would miss a service that starts and is stopped again
+	// within one poll, so look at every report the supervisor made instead.
+	deadline := time.After(1500 * time.Millisecond)
+settle:
+	for {
+		select {
+		case ev := <-events:
+			if ev.Type == EventTypeServicesChanged && ev.Payload["service"] == "helper" {
+				t.Fatalf("a server held for review touched its service: %v", ev.Payload)
+			}
+		case <-deadline:
+			break settle
+		}
+	}
+	st, _ := rt.services.Status("helper")
+	require.Equal(t, services.StateIdle, st.State, "a server held for review starts its service")
 	require.False(t, connected(), "a server held for review connects")
 
 	require.NoError(t, rt.QuarantineServer("dep", false))

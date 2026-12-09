@@ -672,8 +672,11 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	actorPool := supervisor.NewActorPoolSimple(upstreamManager, logger)
 	supervisorInstance := supervisor.New(configSvc, actorPool, logger)
 	// GH #1722: a quarantined server's inspection exemption must not expire
-	// underneath an OAuth login the operator is completing for it.
-	supervisorInstance.SetInspectionExemptionHold(oauth.IsManualFlowActive)
+	// underneath a login the operator is completing for it: OAuth, or a sign-in
+	// page the server asked for (expiry would disconnect it and drop the page).
+	supervisorInstance.SetInspectionExemptionHold(func(name string) bool {
+		return oauth.IsManualFlowActive(name) || managed.URLSignInInProgress(name)
+	})
 
 	// Initialize OAuth refresh manager for proactive token refresh
 	// Uses storageManager as the token store and global coordinator for flow coordination
@@ -892,9 +895,6 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	// covered by construction.
 	rt.installRejectionObserver()
 	rt.installUpstreamEventObserver()
-
-	// Last: a starting service reports through the coalescer and observers above.
-	rt.services.Apply(cfg)
 
 	return rt, nil
 }
@@ -3531,6 +3531,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		// Add user_logged_out flag from managed client
 		// This indicates if the user explicitly logged out, which prevents auto-reconnection
 		var userLoggedOut bool
+		var signInURL, signInMessage string
 		// MCP-2084: call-time OAuth requirement — set when an anonymously-connected
 		// server rejected a tools/call with "authorization required". Drives a
 		// proactive Sign-in CTA even though the server looks connected.
@@ -3538,6 +3539,7 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 		if r.upstreamManager != nil {
 			if client, exists := r.upstreamManager.GetClient(serverStatus.Name); exists && client != nil {
 				userLoggedOut = client.IsUserLoggedOut()
+				signInURL, signInMessage = client.PendingURLSignIn()
 			}
 		}
 		serverMap["user_logged_out"] = userLoggedOut
@@ -3563,6 +3565,8 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			HasRefreshToken:       hasRefreshToken,
 			UserLoggedOut:         userLoggedOut,
 			CallTimeOAuthRequired: callTimeOAuthRequired,
+			SignInURL:             signInURL,
+			SignInMessage:         signInMessage,
 			ToolCount:             availableToolCount,
 			MissingSecret:         health.ExtractMissingSecret(lastError),
 			OAuthConfigErr:        health.ExtractOAuthConfigError(lastError),
@@ -3984,6 +3988,15 @@ func (r *Runtime) ServerAwaitsOAuthLogin(serverName string) bool {
 	}
 	client, exists := r.upstreamManager.GetClient(serverName)
 	return exists && client != nil && !client.Retired() && client.GetState() == upstreamtypes.StatePendingAuth
+}
+
+// OpenURLSignIn opens the sign-in page an upstream asked for with a URL
+// elicitation; confirmedURL is the URL the user was shown.
+func (r *Runtime) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error) {
+	if r.upstreamManager == nil {
+		return nil, fmt.Errorf("upstream manager not available")
+	}
+	return r.upstreamManager.OpenURLSignIn(serverName, confirmedURL)
 }
 
 // TriggerOAuthLoginQuick implements RuntimeOperations interface for management service.

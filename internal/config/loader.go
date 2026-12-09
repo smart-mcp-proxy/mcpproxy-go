@@ -6,10 +6,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +20,7 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
+	"github.com/tailscale/hujson"
 )
 
 const (
@@ -322,6 +326,19 @@ func loadConfigFile(path string, cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("failed to read config file: %w", err)
 	}
+	return loadConfigBytes(data, cfg)
+}
+
+// loadConfigBytes decodes config file contents over cfg. The file may use
+// JSONC (comments, trailing commas), like VS Code's settings.json.
+func loadConfigBytes(data []byte, cfg *Config) error {
+	// Comments and trailing commas become spaces, so offsets in a JSON error
+	// still point at the right place. Text hujson cannot parse is left to
+	// encoding/json, whose error the user gets.
+	// Standardize rewrites its input in place, so it gets a copy.
+	if std, err := hujson.Standardize(bytes.Clone(data)); err == nil {
+		data = std
+	}
 
 	// Empty file (including /dev/null) is treated as no configuration
 	// This allows --config=/dev/null to work as "use defaults only"
@@ -467,6 +484,11 @@ func atomicWriteFileMode(path string, data []byte, perm os.FileMode, exactMode b
 	}
 	suffix := hex.EncodeToString(randBytes)
 
+	// A config file kept in a dotfiles repository is often a symlink into it:
+	// replace the file it points to, not the link, when every link on the way
+	// is ours (see followOwnedSymlinks).
+	path = followOwnedSymlinks(path)
+
 	// Create temp file in same directory (required for atomic rename)
 	dir := filepath.Dir(path)
 	tmpPath := filepath.Join(dir, filepath.Base(path)+".tmp."+suffix)
@@ -599,11 +621,11 @@ func RestoreConfigFileBytes(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// writeConfigFile marshals cfg exactly as given and writes it atomically.
+// writeConfigFile writes cfg exactly as given (see configFileBytes), atomically.
 func writeConfigFile(cfg *Config, path string) error {
-	data, err := json.MarshalIndent(cfg, "", "  ")
+	data, current, err := configFileBytes(cfg, path)
 	if err != nil {
-		return fmt.Errorf("failed to marshal config: %w", err)
+		return err
 	}
 
 	// Ensure directory exists
@@ -612,14 +634,51 @@ func writeConfigFile(cfg *Config, path string) error {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
+	perm, keepGroupOf := configFileSaveMode(path)
+	// A save that changes nothing leaves the file (and its mtime) alone,
+	// unless its mode still needs tightening.
+	// (Windows maps no mode beyond read-only, so there is none to tighten.)
+	if info, err := os.Stat(path); err == nil && (runtime.GOOS == "windows" || info.Mode().Perm() == perm) && bytes.Equal(data, current) {
+		return nil
+	}
+
 	// Atomic write with fsync to prevent race conditions
 	// This ensures core never reads partially written config files
-	perm, keepGroupOf := configFileSaveMode(path)
 	if err := atomicWriteFileMode(path, data, perm, keepGroupOf != nil, keepGroupOf); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
 
 	return nil
+}
+
+// configFileBytes is what a save of cfg writes to path, and what path holds
+// now: the file with only the changed settings patched in (see
+// renderConfigFile). When the file cannot be patched, or the patched file
+// would not load back to cfg, the file is rewritten from scratch (still only
+// non-default settings) after a copy of it is kept in <path>.rewritten.bak.
+func configFileBytes(cfg *Config, path string) (data, current []byte, err error) {
+	full, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to marshal config: %w", err)
+	}
+	current, err = os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return full, nil, nil
+	}
+	if patched, err := renderConfigFile(current, full); err == nil && FileHoldsConfig(patched, full) {
+		return patched, current, nil
+	}
+	if len(bytes.TrimSpace(current)) > 0 {
+		backup := path + ".rewritten.bak" // not .bak: deprecated.go keeps its own backup there
+		if err := atomicWriteFileMode(backup, current, 0o600, true, nil); err != nil {
+			return nil, nil, fmt.Errorf("failed to back up config file before rewriting it: %w", err)
+		}
+		emitLoadWarningVisible("the config file could not be edited in place (for example, it repeats a key), so it was rewritten without its comments; the old file is kept", "backup", backup)
+	}
+	if fresh, err := renderConfigFile(nil, full); err == nil && FileHoldsConfig(fresh, full) {
+		return fresh, current, nil
+	}
+	return full, current, nil
 }
 
 // configFileSaveMode is the mode a config save writes: 0600, except that a
@@ -865,7 +924,10 @@ func expandDataDir(cfg *Config, configPath string) {
 		fmt.Fprintf(os.Stderr, "WARN: Failed to resolve secret ref in data_dir, using original value: reference=%s err=%v\n", cfg.DataDir, err)
 		return
 	}
-	cfg.DataDir = resolved
+	if resolved != cfg.DataDir {
+		// The file keeps the reference; only this process runs with the path.
+		OverrideForProcess(cfg, FieldDataDir, OverrideSourceExpanded, resolved)
+	}
 }
 
 // ApplyEnvOverrides applies the MCPPROXY_* environment overlay (listen, TLS,
@@ -1166,4 +1228,39 @@ func emitSecretFileDirsWarnings(cfg *Config) {
 	if cfg.SecretFileDirs != nil && SecretFileDirsWildcard([]string(*cfg.SecretFileDirs)) {
 		emitLoadWarning("secret_file_dirs is wildcard compatibility mode", "secret_file_dirs", "*")
 	}
+}
+
+// maxSymlinkHops bounds followOwnedSymlinks (the usual OS limit is 40).
+const maxSymlinkHops = 40
+
+// followOwnedSymlinks resolves path through a chain of symlinks, hop by hop,
+// and gives back the final target only when every link in the chain belongs to
+// the process user. A link someone else planted anywhere on the chain, a loop
+// or a dangling link returns path unchanged, so the write replaces the link
+// itself instead of landing somewhere the owner did not choose. On Windows
+// ownedByProcessUser is always true: creating a symlink there takes
+// administrator rights, so the owner is not a signal.
+func followOwnedSymlinks(path string) string {
+	cur := path
+	for range maxSymlinkHops {
+		info, err := os.Lstat(cur)
+		if err != nil {
+			return path // dangling link
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return cur
+		}
+		if !ownedByProcessUser(info) {
+			return path
+		}
+		link, err := os.Readlink(cur)
+		if err != nil {
+			return path
+		}
+		if !filepath.IsAbs(link) {
+			link = filepath.Join(filepath.Dir(cur), link)
+		}
+		cur = link
+	}
+	return path
 }

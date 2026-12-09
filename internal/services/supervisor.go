@@ -401,7 +401,7 @@ func (s *Supervisor) supervise(ctx context.Context, r *runner, p *process, ready
 			return exitError(p.handle.Wait())
 		case <-r.restart:
 			// Starting before the stop, so its servers let go of the old process.
-			s.setState(r, func(st *Status) { st.State = StateStarting; st.ReadyAt = nil })
+			s.setState(r, func(st *Status) { st.State = StateStarting; st.StartedAt = nil; st.ReadyAt = nil })
 			s.stop(p)
 			return errRestartRequested
 		case <-ctx.Done():

@@ -62,8 +62,10 @@ type ServicesService struct{ rt *Runtime }
 func (r *Runtime) ServicesService() *ServicesService { return &ServicesService{rt: r} }
 
 // initServices builds the supervisor and holds servers that need a service
-// until it is ready. Called once from New, before any server connects; New
-// starts the services once the runtime is wired.
+// until it is ready. Called once from New, before any server connects. It
+// starts no service: the first config commit (the admission gate, run by
+// StartBackgroundInitialization) does, with the admitted config, so a server
+// the gate holds never starts one.
 func (r *Runtime) initServices(cfg *config.Config) {
 	r.services = services.New(services.Options{
 		Logger:  r.logger,

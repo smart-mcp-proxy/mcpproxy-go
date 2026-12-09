@@ -207,6 +207,15 @@ type Client struct {
 	// successful call or a fresh Connect clears it. MCP-2084.
 	oauthCallRequired atomic.Bool
 
+	// signIn is the sign-in a tools/list or tools/call asked for with a
+	// URLElicitationRequiredError (url_sign_in.go), guarded by signInMu; nil
+	// when none is pending. signInRecheck is set while recheckSignIn runs;
+	// onSignInChanged (also under signInMu) is told when the page shown changes.
+	signInMu        sync.Mutex
+	signIn          *urlSignIn
+	onSignInChanged func()
+	signInRecheck   atomic.Bool
+
 	// warnedForwardInert / warnedForwardPlain gate the one-time, name-only
 	// Spec 112 warnings (FR-014): an allowlist on a transport that cannot
 	// forward, and forwarding to a non-loopback plain-HTTP upstream.
@@ -485,6 +494,8 @@ func NewClientAt(id string, serverConfig *config.ServerConfig, gen int64, logger
 
 	// Set up state change callback
 	mc.StateManager.SetStateChangeCallback(mc.onStateChange)
+
+	coreClient.SetOnElicitationCompleteCallback(mc.elicitationCompleted)
 
 	// Wire up core notification callback to forward to discovery callback
 	coreClient.SetOnToolsChangedCallback(func(serverName string) {
@@ -851,15 +862,18 @@ func (mc *Client) connectUnlessStopped(ctx context.Context, stop <-chan struct{}
 	// transport that loses it before the first managed request can recover.
 	_, _, _ = mc.sessionState()
 
+	// A fresh connection (e.g. a post-sign-in reconnect that now carries a token)
+	// starts clean: clear any stale call-time OAuth-required flag so the Sign-in
+	// CTA doesn't linger after the user has authenticated. MCP-2084. Before
+	// Ready: its state callback may start a tools/list whose sign-in refusal
+	// must not be erased.
+	mc.oauthCallRequired.Store(false)
+	mc.resetURLSignIn()
+
 	// Transition to ready state only if not already ready
 	if mc.StateManager.GetState() != types.StateReady {
 		mc.StateManager.TransitionTo(types.StateReady)
 	}
-
-	// A fresh connection (e.g. a post-sign-in reconnect that now carries a token)
-	// starts clean: clear any stale call-time OAuth-required flag so the Sign-in
-	// CTA doesn't linger after the user has authenticated. MCP-2084.
-	mc.oauthCallRequired.Store(false)
 
 	// Update state manager with server info
 	if serverInfo := mc.coreClient.GetServerInfo(); serverInfo != nil {
@@ -921,6 +935,9 @@ func (mc *Client) Disconnect() error {
 
 	// Stop background monitoring
 	mc.stopBackgroundMonitoring()
+
+	// A sign-in the server asked for belongs to this connection.
+	mc.resetURLSignIn()
 
 	mc.epochMu.Lock()
 	mc.disconnecting.Store(true)
@@ -1600,6 +1617,9 @@ func (mc *Client) runListToolsAsLeader(listCtx context.Context, release func() b
 	mc.publishListToolsResult(tools, err)
 
 	if err != nil {
+		if mc.connectionEpoch.Load() == listEpoch { // not a refusal from a replaced connection
+			mc.recordURLSignIn(err, "")
+		}
 		// Debug for the same reason as the core layer: this is the middle of
 		// three logs of one failure. A ListTools miss that matters is either
 		// re-logged by the caller or promoted by the isConnectionError branch
@@ -1621,6 +1641,7 @@ func (mc *Client) runListToolsAsLeader(listCtx context.Context, release func() b
 		return nil, fmt.Errorf("ListTools failed: %w", err)
 	}
 
+	mc.listSucceeded(tools)
 	mc.setToolCountCache(len(tools))
 	return tools, nil
 }
@@ -1774,6 +1795,9 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 			return nil, err
 		}
 		mc.recordCallToolOAuthSignal(toolName, err)
+		if mc.connectionEpoch.Load() == callEpoch { // not a refusal from a replaced connection
+			mc.recordURLSignIn(err, toolName)
+		}
 		// A 429 answered to a tools/call is the same instruction as one answered
 		// to connect (#1040). Recording it here does NOT mark the server
 		// unhealthy — the classification below owns that — it only makes sure
@@ -1831,6 +1855,7 @@ func (mc *Client) callTool(ctx context.Context, toolName string, args map[string
 		return nil, err
 	}
 
+	mc.toolSucceeded(toolName)
 	// A successful call means OAuth (if it was ever required at call time) is now
 	// satisfied — clear the Sign-in CTA flag. MCP-2084.
 	if mc.oauthCallRequired.CompareAndSwap(true, false) {

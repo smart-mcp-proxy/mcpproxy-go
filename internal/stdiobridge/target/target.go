@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tailscale/hujson"
+
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/socket"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/stdiobridge"
 )
@@ -152,6 +154,11 @@ func Resolve(in Input) (*Target, error) {
 		case !found && explicitCfg:
 			return nil, errorf("the config %s does not exist", quotePath(cfgPath))
 		case found:
+			// The config may be JSONC (comments, trailing commas); text hujson
+			// cannot parse falls through to encoding/json for its error.
+			if std, serr := hujson.Standardize(raw); serr == nil {
+				raw = std
+			}
 			if err := json.Unmarshal(raw, &dc); err != nil {
 				return nil, errorf("the config %s is not valid JSON", quotePath(cfgPath))
 			}
