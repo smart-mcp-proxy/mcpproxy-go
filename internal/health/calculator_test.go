@@ -1089,6 +1089,10 @@ func TestCalculateHealth_RetryStoppedControl(t *testing.T) {
 func TestFormatErrorSummary_ExitedCommandKeepsOutputOutOfTheSummary(t *testing.T) {
 	got := formatErrorSummary("the command exited (exit status 3); its last output:\n  | timeout: missing API key")
 	assert.Equal(t, "the command exited (exit status 3)", got)
+
+	// The error as the launcher really reports it: wrapped, and naming the URL it waited for.
+	got = formatErrorSummary("failed to launch local upstream: launcher wait-for-url: the command exited (exit status 3) before http://127.0.0.1:18080/mcp accepted connections; its last output:\n  | timeout: missing API key")
+	assert.Equal(t, "the command exited (exit status 3)", got)
 }
 
 func TestFormatErrorSummary_TruncationKeepsValidUTF8(t *testing.T) {
