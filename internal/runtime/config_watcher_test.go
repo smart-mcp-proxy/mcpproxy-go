@@ -662,3 +662,43 @@ func TestConfigWatcher_BackupRestoreCancelsPendingRestart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, listenBefore, onDisk.Listen, "a save after the restore must keep the restored listen address")
 }
+
+// TestConfigWatcher_OwnRestartRequiredSaveUnderEnvOverrideNotReloaded: with
+// MCPPROXY_LISTEN in force, PersistableConfig takes listen from the file, so
+// mcpproxy's own restart-required listen save matches the running config too.
+// It must not be read as a restored backup: reloading it re-applies the env
+// override and drops the pending address from the desired config.
+func TestConfigWatcher_OwnRestartRequiredSaveUnderEnvOverrideNotReloaded(t *testing.T) {
+	t.Cleanup(config.ResetProcessOverrides)
+	config.ResetProcessOverrides()
+	t.Setenv("MCPPROXY_LISTEN", "127.0.0.1:0")
+
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "mcp_config.json")
+	fileCfg := config.DefaultConfig()
+	fileCfg.Listen = "127.0.0.1:2"
+	fileCfg.DataDir = tmpDir
+	require.NoError(t, config.SaveConfig(fileCfg, cfgPath))
+	cfg, err := config.LoadFromFile(cfgPath)
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1:0", cfg.Listen, "premise: the env override is in force")
+
+	rt, err := New(cfg, cfgPath, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	pending := editedConfig(cfg, cfg.ToolResponseLimit)
+	pending.Listen = "127.0.0.1:1"
+	result, err := rt.ApplyConfig(pending, cfgPath)
+	require.NoError(t, err)
+	require.True(t, result.RequiresRestart, "premise: a listen change requires a restart")
+	onDisk, err := config.DecodeConfigFile(cfgPath)
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1:1", onDisk.Listen, "premise: the save wrote the pending address")
+
+	rt.reloadFromDiskIfChanged(cfgPath)
+
+	desired, err := rt.GetDesiredConfig()
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1:1", desired.Listen, "mcpproxy's own save must stay pending, not be reloaded")
+}

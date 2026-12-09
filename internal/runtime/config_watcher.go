@@ -363,7 +363,15 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 		// resets the desired config to the file. Skipping it left the pending
 		// value in the desired config, and the next save wrote the cancelled
 		// value back (#2186).
-		cancelsPending = holdsMemory && r.pendingAwareDiskConfig(snapCfg) != nil
+		//
+		// The file must not also hold the pending-aware config, though: with a
+		// serve flag or MCPPROXY_* env override on the pending field,
+		// PersistableConfig takes that field from the file, so mcpproxy's own
+		// restart-required save matches memory too and must stay suppressed.
+		if pending := r.pendingAwareDiskConfig(snapCfg); holdsMemory && pending != nil {
+			withPending, perr := json.Marshal(config.PersistableConfig(pending, absPath))
+			cancelsPending = perr == nil && !config.FileHoldsConfig(trimmedDisk, withPending)
+		}
 		if holdsMemory && !cancelsPending {
 			// The file now matches memory. If that content matches none of
 			// the recorded self-writes, the file has moved past our saves —
