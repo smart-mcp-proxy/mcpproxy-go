@@ -288,6 +288,8 @@ Scanners produce results in SARIF 2.1.0 format. MCPProxy normalizes findings to 
 | `note`      | `low` |
 | `none`      | `info` |
 
+A result with no `level` takes the rule's `defaultConfiguration.level`, else `warning`. MCPProxy also reads the SARIF `kind`. A result the scanner says is not a problem — effective level `none`, or `kind` `pass`, `notApplicable` or `informational` — stays in the report at `info` with `informational: true` and its `sarif_kind`, but adds nothing to the risk score, the scan-completed counts or telemetry. `kind` `review` and `open` mean "a person should look": with no level (SARIF defaults them to `none`) they are informational too; with a stated `error` / `warning` / `note` they score like any other result at that level. A missing or unknown `kind` is treated as `fail`, so scanners that do not send it score as before.
+
 `critical` severity is reserved for findings explicitly marked critical in the scanner's SARIF `properties.severity` field or via a rule-level override. Critical findings block `security approve` unless `--force` is supplied.
 
 MCPProxy also augments each finding with a user-facing `threat_type` (`tool_poisoning` / `prompt_injection` / `rug_pull` / `supply_chain` / `malicious_code` / `uncategorized`) and `threat_level` (`dangerous` / `warning` / `info`) so the Web UI can group findings in a way that's meaningful to MCP server trust decisions.

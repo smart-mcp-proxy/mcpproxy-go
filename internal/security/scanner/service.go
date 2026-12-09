@@ -1414,6 +1414,11 @@ func (a *scanCallbackAdapter) OnScanCompleted(job *ScanJob, reports []*ScanRepor
 	summary := make(map[string]int)
 	for _, r := range reports {
 		for _, f := range r.Findings {
+			if f.Informational {
+				// A passing / not-applicable SARIF result is not a finding to
+				// announce or count in telemetry (#2217).
+				continue
+			}
 			summary[f.Severity]++
 		}
 	}

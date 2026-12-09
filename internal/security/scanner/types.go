@@ -429,6 +429,17 @@ type ScanFinding struct {
 	// no offsets at all; a missing key means "no highlight", never "clean".
 	// Additive, back-compat.
 	Spans []detect.Span `json:"spans,omitempty"`
+	// SARIFKind is the SARIF result.kind the external scanner reported (fail,
+	// pass, notApplicable, informational, review, open), exactly as sent.
+	// Empty when the result had none, and for every non-SARIF finding.
+	SARIFKind string `json:"sarif_kind,omitempty"`
+	// Informational marks a SARIF result the scanner itself says is not a
+	// problem to fix: effective level "none", or a kind other than "fail"
+	// (#2217). It stays in the report at info level but adds nothing to the
+	// risk score, the scan-completed counts or telemetry, and is never
+	// classified above info. Set only by NormalizeFindings; never accepted off
+	// the wire from a generic-JSON scanner report.
+	Informational bool `json:"informational,omitempty"`
 }
 
 // ScanReport represents aggregated scan results for a server

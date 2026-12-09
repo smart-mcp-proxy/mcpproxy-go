@@ -62,6 +62,7 @@ type SARIFConfiguration struct {
 type SARIFResult struct {
 	RuleID     string          `json:"ruleId,omitempty"`
 	Level      string          `json:"level,omitempty"` // "error", "warning", "note", "none"
+	Kind       string          `json:"kind,omitempty"`  // "fail", "pass", "notApplicable", "informational", "review", "open"
 	Message    SARIFMessage    `json:"message"`
 	Locations  []SARIFLocation `json:"locations,omitempty"`
 	Properties map[string]any  `json:"properties,omitempty"`
@@ -135,12 +136,15 @@ func NormalizeFindings(report *SARIFReport, scannerID string) []ScanFinding {
 		}
 
 		for _, result := range run.Results {
+			severity, informational := sarifResultSeverity(result, rules)
 			finding := ScanFinding{
-				RuleID:      result.RuleID,
-				Severity:    mapSARIFLevel(result.Level, result.RuleID, rules),
-				Title:       result.Message.Text,
-				Description: result.Message.Text,
-				Scanner:     scannerID,
+				RuleID:        result.RuleID,
+				Severity:      severity,
+				Title:         result.Message.Text,
+				Description:   result.Message.Text,
+				Scanner:       scannerID,
+				SARIFKind:     result.Kind,
+				Informational: informational,
 			}
 
 			// Extract category from rule properties or rule ID
@@ -192,36 +196,55 @@ func NormalizeFindings(report *SARIFReport, scannerID string) []ScanFinding {
 	return findings
 }
 
-// mapSARIFLevel maps SARIF level to our severity constants
-func mapSARIFLevel(level, ruleID string, rules map[string]SARIFRule) string {
-	// First check the result-level override
-	switch strings.ToLower(level) {
-	case "error":
-		return SeverityHigh
-	case "warning":
-		return SeverityMedium
-	case "note":
-		return SeverityLow
-	case "none":
-		return SeverityInfo
+// sarifResultSeverity maps a SARIF result to our severity and reports whether
+// the scanner itself says the result is not a problem to fix (#2217).
+//
+// SARIF 2.1.0 §3.27.9/§3.27.10: a result whose kind is absent or "fail" takes
+// its level from the result, else from rules[].defaultConfiguration.level,
+// else "warning"; a result with any other kind has level "none" unless one is
+// stated. A missing or unknown kind keeps today's meaning ("fail"), so existing
+// scanners score exactly as before.
+//
+//   - Effective level "none" → informational.
+//   - kind pass / notApplicable / informational → informational, whatever the
+//     level says: the scanner reports the check did not find a problem.
+//   - kind review / open ("a person should look", not "passed") → no level or
+//     "none" is informational (SARIF's own default); a stated error / warning /
+//     note keeps its usual weight, so such a result can never score lower than
+//     the same result without a kind.
+//
+// An informational result keeps severity "info" so it stays visible in the
+// report without counting as a risk.
+func sarifResultSeverity(result SARIFResult, rules map[string]SARIFRule) (string, bool) {
+	kind := strings.ToLower(result.Kind)
+	switch kind {
+	case "pass", "notapplicable", "informational":
+		return SeverityInfo, true
 	}
+	nonFail := kind == "review" || kind == "open"
 
-	// Fall back to rule default configuration
-	if rule, ok := rules[ruleID]; ok && rule.DefaultConfig != nil {
-		switch strings.ToLower(rule.DefaultConfig.Level) {
-		case "error":
-			return SeverityHigh
-		case "warning":
-			return SeverityMedium
-		case "note":
-			return SeverityLow
-		case "none":
-			return SeverityInfo
+	level := strings.ToLower(result.Level)
+	if level == "" && !nonFail {
+		if rule, ok := rules[result.RuleID]; ok && rule.DefaultConfig != nil {
+			level = strings.ToLower(rule.DefaultConfig.Level)
 		}
 	}
-
-	// Default to medium if no level specified
-	return SeverityMedium
+	switch level {
+	case "error":
+		return SeverityHigh, false
+	case "warning":
+		return SeverityMedium, false
+	case "note":
+		return SeverityLow, false
+	case "none":
+		return SeverityInfo, true
+	}
+	if nonFail {
+		// review / open with no level: SARIF defaults it to "none".
+		return SeverityInfo, true
+	}
+	// Default to medium ("warning") if no level is specified anywhere.
+	return SeverityMedium, false
 }
 
 // categorizeFromRule extracts a category from rule metadata
@@ -319,6 +342,10 @@ func CalculateRiskScore(findings []ScanFinding) int {
 
 	for i := range findings {
 		f := &findings[i]
+		if f.Informational {
+			// The scanner says this is not a problem (#2217): reported, not scored.
+			continue
+		}
 		cat := threatCategory(f)
 		// A finding's OWN detect signals add (Spec 076 FR-006); single-signal and
 		// legacy scanner findings weigh 1. Cross-scanner agreement adds nothing.
@@ -595,6 +622,14 @@ func MergeFindings(findings []ScanFinding) []ScanFinding {
 			if f.SupplyChainAudit {
 				kept.SupplyChainAudit = true
 			}
+			// A merged issue is informational only when every member is: a
+			// real finding absorbed into (or absorbing) a passing result for
+			// the same (rule_id, location) keeps it a real finding (#2217).
+			if kept.Informational && !f.Informational {
+				kept.Informational = false
+				kept.SARIFKind = f.SARIFKind
+				kept.ThreatType = f.ThreatType
+			}
 			continue
 		}
 		f.Sources = sortedUnion(f.Sources, srcs)
@@ -607,7 +642,8 @@ func MergeFindings(findings []ScanFinding) []ScanFinding {
 	group := make(map[ckey]map[string]struct{})
 	for i := range result {
 		f := &result[i]
-		if f.ThreatType == "" {
+		if f.ThreatType == "" || f.Informational {
+			// An informational result is not a source confirming a problem.
 			continue
 		}
 		ck := ckey{f.Location, f.ThreatType}
@@ -622,7 +658,7 @@ func MergeFindings(findings []ScanFinding) []ScanFinding {
 	}
 	for i := range result {
 		f := &result[i]
-		if f.ThreatType == "" {
+		if f.ThreatType == "" || f.Informational {
 			continue
 		}
 		n := len(group[ckey{f.Location, f.ThreatType}])
@@ -710,6 +746,15 @@ func ClassifyThreat(f *ScanFinding) {
 	// baseline finding is identified by its non-empty Tier; legacy / external
 	// scanner findings (empty Tier) still get classified as before.
 	if f.Tier != "" {
+		return
+	}
+
+	// A result the scanner says is not a problem (#2217) is never classified
+	// above info: the keyword branches below would read "no malicious code
+	// found" in a passing check as malicious code.
+	if f.Informational {
+		f.ThreatType = ThreatUncategorized
+		f.ThreatLevel = ThreatLevelInfo
 		return
 	}
 

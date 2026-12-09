@@ -146,6 +146,8 @@ export interface SecurityScanFinding {
   // finding, unioned across every contributing signal. Absent for checks that
   // match normalized text, and for external/Docker scanners.
   spans?: FindingSpan[]
+  sarif_kind?: string           // SARIF result.kind as the external scanner sent it
+  informational?: boolean       // Scanner says not a problem (level none / kind != fail); never scored
 }
 
 export interface SecurityScanReport {

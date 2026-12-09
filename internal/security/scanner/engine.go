@@ -1108,6 +1108,10 @@ func (e *Engine) parseResults(data []byte, scannerID string) (*ScanReport, error
 				// compute, against text it cannot check here, from reaching the
 				// renderer. detect.DescriptionSpan remains the only producer.
 				report.Findings[i].Spans = nil
+				// The informational mark (#2217) is derived from SARIF level and
+				// kind by NormalizeFindings only; a generic report cannot claim it.
+				report.Findings[i].Informational = false
+				report.Findings[i].SARIFKind = ""
 			}
 			report.RiskScore = CalculateRiskScore(report.Findings)
 			return report, nil
