@@ -16,3 +16,17 @@ func fileGIDForTest(t *testing.T, path string) int {
 	}
 	return int(info.Sys().(*syscall.Stat_t).Gid)
 }
+
+func TestOwnedByProcessUser(t *testing.T) {
+	link := t.TempDir() + "/link"
+	if err := os.Symlink("target", link); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ownedByProcessUser(info) {
+		t.Fatal("a link this user made must count as the user's")
+	}
+}

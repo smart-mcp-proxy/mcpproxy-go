@@ -404,6 +404,12 @@ func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen 
 		})
 	}
 	m.wireTransitionObserverLocked(client, cfg.Name, serverTransport(cfg))
+	// A server's own sign-in request changes its health with no state event.
+	client.SetSignInChangedCallback(func() {
+		if !client.Unregistered() {
+			m.noteSignIn(cfg.Name)
+		}
+	})
 	// Tool discovery callback for notifications/tools/list_changed.
 	if m.toolDiscoveryCallback != nil {
 		client.SetToolDiscoveryCallback(m.toolDiscoveryCallback)

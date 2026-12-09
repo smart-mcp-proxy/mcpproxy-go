@@ -127,6 +127,9 @@ func TestPersistableConfig_NoOverridesReturnsInput(t *testing.T) {
 	t.Cleanup(ResetProcessOverrides)
 	ResetProcessOverrides()
 	cfg := DefaultConfig()
+	// The deprecated features block is the one thing a save always drops
+	// (#2184); without it there is nothing to change and no copy is made.
+	cfg.Features = nil //nolint:staticcheck // SA1019: see above.
 	assert.Same(t, cfg, PersistableConfig(cfg, "/nonexistent"))
 }
 
@@ -300,6 +303,30 @@ func TestReapplyFlagOverrides(t *testing.T) {
 	persisted := PersistableConfig(reloaded, filepath.Join(t.TempDir(), "missing.json"))
 	assert.False(t, persisted.ReadOnlyMode)
 	assert.Equal(t, "warn", persisted.Logging.Level, "the fallback tracks the RELOADED file value")
+}
+
+// A serve default (file logging, the log directory) survives a hot reload
+// while the file still leaves the field out, and yields to a value the file
+// now sets.
+func TestReapplyFlagOverrides_ServeDefaults(t *testing.T) {
+	t.Cleanup(ResetProcessOverrides)
+	ResetProcessOverrides()
+	path := writeOverrideTestFile(t, `{"logging": {"level": "info"}, "mcpServers": []}`)
+
+	live, err := LoadFromFile(path)
+	require.NoError(t, err)
+	OverrideForProcess(live, FieldLogEnableFile, OverrideSourceServeDefault, true)
+	OverrideForProcess(live, FieldLogDir, OverrideSourceServeDefault, "/data/logs")
+
+	require.NoError(t, os.WriteFile(path, []byte(`{"logging": {"level": "warn", "log_dir": "/mine"}, "mcpServers": []}`), 0o600))
+	reloaded, err := LoadFromFile(path)
+	require.NoError(t, err)
+	ReapplyFlagOverrides(reloaded, live)
+	assert.True(t, reloaded.Logging.EnableFile, "the file still leaves enable_file out")
+	assert.Equal(t, "/mine", reloaded.Logging.LogDir, "the file's own log_dir wins")
+
+	persisted := PersistableConfig(reloaded, filepath.Join(t.TempDir(), "missing.json"))
+	assert.False(t, persisted.Logging.EnableFile, "the serve default is never saved")
 }
 
 // Rebuilding the env set on a reload must be atomic with respect to saves on

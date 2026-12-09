@@ -313,3 +313,32 @@ func TestPrintDaemonOAuthLoginResult_NoAuthURL(t *testing.T) {
 	assert.NotContains(t, got, "visit:")
 	assert.Contains(t, got, "mcpproxy upstream list")
 }
+
+// TestConfirmSignInURL: the page a server asks for is shown (host and full
+// URL) and opens only on a yes, or with --force.
+func TestConfirmSignInURL(t *testing.T) {
+	const u = "https://accounts.example.com/connect?state=abc"
+	for _, tc := range []struct {
+		in    string
+		force bool
+		ok    bool
+	}{
+		{"yes\n", false, true},
+		{"Y\n", false, true},
+		{"no\n", false, false},
+		{"\n", false, false},
+		{"", true, true},
+	} {
+		var out bytes.Buffer
+		ok, err := confirmSignInURL(strings.NewReader(tc.in), &out, "files", u, tc.force)
+		if tc.in == "\n" {
+			assert.Error(t, err, "an empty answer is a failed read, not a yes")
+		} else {
+			require.NoError(t, err)
+		}
+		assert.Equal(t, tc.ok, ok, "%q", tc.in)
+		assert.Contains(t, out.String(), "files asks you to sign in on accounts.example.com:")
+		assert.Contains(t, out.String(), u)
+		assert.Equal(t, !tc.force, strings.Contains(out.String(), "Open this page?"), "%q", tc.in)
+	}
+}

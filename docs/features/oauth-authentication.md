@@ -320,6 +320,26 @@ actionable **Sign-in** state:
   is quarantined, but its tools stay blocked until you **Approve** the server.
   The panel makes both gates explicit.
 
+### Servers that ask you to sign in themselves (stdio)
+
+MCP authorization covers HTTP servers only; a stdio server gets its credentials from its environment. A server that needs the user to sign in somewhere (its own OAuth with a third-party API, an account link) says so with the standard [URL elicitation required error](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation#url-elicitation-required-error) (JSON-RPC `-32042`): it keeps running and answers `tools/list` or `tools/call` with
+
+```json
+{"code": -32042, "message": "Sign-in required", "data": {"elicitations": [
+  {"mode": "url", "elicitationId": "e1", "url": "https://example.com/connect", "message": "Connect your Example account."}
+]}}
+```
+
+The MCP SDKs have this error built in (`URLElicitationRequiredError`). It works for stdio and HTTP servers alike. MCPProxy then:
+
+- Shows the server as **Sign-in required** with the server's message. The process is not restarted. The page to open is in `health.sign_in_url`, apart from the message, so the message cannot pose as the link. Agent tokens get neither that field nor the server's message (it may hold a link too): they see the generic sign-in text. Neither does any MCP client: `upstream_servers list` shows the generic text, since no MCP tool can open the page. If the error names several pages, they are shown one at a time; a page a later refusal no longer names counts as finished, since servers need not send a completion. A quarantined server can show **Sign-in required** with its URL too, the same way OAuth login is offered to quarantined servers; its tools stay blocked until you approve it.
+- Opens that page only after you have seen the full URL, as the MCP spec requires. In the Web UI, **Sign in** takes you to the server's detail page, which shows the host and the full URL above **Log in**; the page's other sign-in buttons scroll to that panel instead of opening anything. `mcpproxy auth login --server <name>` (and `--all`) prints them and asks before opening; `--force` skips the question. These need MCPProxy running: the sign-in request lives in the running server. The TUI shows the URL and where to open it, and doesn't open it itself. The tray and the macOS app show the same message, host and URL in a dialog and open the page only after you choose the dialog's confirm button (**OK** in the tray on Windows, **Log in** on macOS). Over REST, `POST /api/v1/servers/{id}/login` opens it only when the body echoes the URL as `{"sign_in_url": "…"}`, and answers `409` with the URL otherwise. The URL may carry one-time state, so it goes only to the caller: the log records the refusal without it.
+- Opens only `https` URLs, or `http` to a loopback host, in printable ASCII (an internationalized domain comes as Punycode; a percent-encoded host is refused), with no user info and a valid port. With `HEADLESS` set, the URL is returned for you to open.
+- Clears the state when the server sends `notifications/elicitation/complete` for every page it named (any `elicitationId` it used for a page counts), when every request it refused succeeds again (the refused tools, and `tools/list` if it was refused), on disconnect, or on reconnect. If `tools/list` was refused, MCPProxy lists the tools again every 5 seconds for 10 minutes after you open the page, until the list succeeds, so the server's tools appear once you finish. A tool call can't be retried for you, so a minute after you open the page, refused tools stop holding the state; if the next call is refused again, it comes back. A refused tool that the server no longer lists stops holding it too.
+- Lets OAuth go first: while the server is disconnected or its own MCP sign-in (OAuth) is failing, the login is the OAuth one.
+
+A server that exits when it isn't signed in can't be told apart from one that crashed, so it is retried like any other failure.
+
 ### Switching accounts and retrying sign-in
 
 To switch accounts or recover an OAuth error, use **Sign in again** in the

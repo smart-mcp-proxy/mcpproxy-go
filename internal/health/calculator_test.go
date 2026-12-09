@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 )
 
@@ -1098,4 +1099,63 @@ func TestFormatRefreshRetryDetail_TruncationKeepsValidUTF8(t *testing.T) {
 	got := formatRefreshRetryDetail(1, nil, strings.Repeat("世", 100))
 	assert.True(t, utf8.ValidString(got), "detail must be valid UTF-8: %q", got)
 	assert.Contains(t, got, "...")
+}
+
+// TestCalculateHealth_URLSignIn: a server (stdio included) that refused a
+// request with a URL elicitation reads "Sign-in required", offers login, and
+// shows the full URL the login opens, also while quarantined.
+func TestCalculateHealth_URLSignIn(t *testing.T) {
+	for _, quarantined := range []bool{false, true} {
+		result := CalculateHealth(HealthCalculatorInput{
+			Name: "files", Enabled: true, Quarantined: quarantined, State: "ready", Connected: true,
+			SignInURL: "https://example.com/connect", SignInMessage: "Connect your Example account.",
+		}, nil)
+		assert.Equal(t, LevelDegraded, result.Level)
+		assert.Equal(t, "Sign-in required", result.Summary)
+		assert.Equal(t, "Connect your Example account.", result.Detail, "the URL is not in free text")
+		assert.Equal(t, "https://example.com/connect", result.SignInURL)
+		if !quarantined {
+			assert.Equal(t, StatusSignInRequired, result.Status)
+			assert.Equal(t, []string{ActionLogin}, result.Actions)
+		}
+	}
+
+	result := CalculateHealth(HealthCalculatorInput{
+		Name: "files", Enabled: true, State: "ready", Connected: true, SignInURL: "https://example.com/connect",
+	}, nil)
+	assert.Equal(t, "This server requires sign-in before its tools can be called.", result.Detail)
+	assert.Equal(t, "https://example.com/connect", result.SignInURL)
+
+	// No login action, no URL to open: a disabled server stays disabled.
+	result = CalculateHealth(HealthCalculatorInput{
+		Name: "files", Enabled: false, State: "ready", SignInURL: "https://example.com/connect",
+	}, nil)
+	assert.Empty(t, result.SignInURL)
+
+	// The server's own OAuth login goes first: its Log in must not open the
+	// server's page instead.
+	for _, in := range []HealthCalculatorInput{
+		{Name: "files", Enabled: true, State: "pending_auth", OAuthRequired: true, SignInURL: "https://example.com/connect"},
+		{Name: "files", Enabled: true, State: "ready", Connected: true, OAuthRequired: true, CallTimeOAuthRequired: true, SignInURL: "https://example.com/connect"},
+		{Name: "files", Enabled: true, State: "ready", Connected: true, CallTimeOAuthRequired: true,
+			SignInURL: "https://example.com/connect", SignInMessage: "Continue at https://example.com/connect"},
+	} {
+		result = CalculateHealth(in, nil)
+		assert.Contains(t, result.Actions, ActionLogin, in.State)
+		assert.Empty(t, result.SignInURL, in.State)
+		assert.NotContains(t, result.Detail, "example.com", "no URL, so not the server's message either: agents would get it")
+	}
+}
+
+func TestForScopedCaller(t *testing.T) {
+	assert.Nil(t, ForScopedCaller(nil))
+	plain := &contracts.HealthStatus{Summary: "Connected", Detail: "fine"}
+	assert.Same(t, plain, ForScopedCaller(plain), "health without a URL sign-in passes as is")
+
+	shared := &contracts.HealthStatus{Summary: "Sign-in required", Detail: "Continue at https://example.com/x", SignInURL: "https://example.com/x"}
+	got := ForScopedCaller(shared)
+	assert.Equal(t, "Sign-in required", got.Summary)
+	assert.Empty(t, got.SignInURL)
+	assert.Equal(t, "This server requires sign-in before its tools can be called.", got.Detail)
+	assert.Equal(t, "https://example.com/x", shared.SignInURL, "the shared health is untouched")
 }

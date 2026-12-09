@@ -142,7 +142,7 @@ jobs:
 
           # Call Claude API using jq for proper JSON escaping
           PAYLOAD=$(jq -n \
-            --arg model "claude-sonnet-4-5-20250929" \
+            --arg model "claude-sonnet-5-5" \
             --argjson max_tokens 1024 \
             --arg prompt "$PROMPT" \
             '{

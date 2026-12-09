@@ -302,6 +302,19 @@ func (c *Client) registerNotificationHandler() {
 	}
 }
 
+// elicitationComplete handles notifications/elicitation/complete from either
+// stream: it releases a relayed URL elicitation waiting for it and tells the
+// managed client (a sign-in the server asked for). Neither blocks.
+func (c *Client) elicitationComplete(n mcp.JSONRPCNotification) {
+	c.urlElicitations.Complete(n)
+	c.mu.RLock()
+	callback := c.onElicitationComplete
+	c.mu.RUnlock()
+	if id, _ := n.Params.AdditionalFields["elicitationId"].(string); callback != nil && id != "" {
+		callback(id)
+	}
+}
+
 // dispatchNotification routes one upstream notification. mcp-go calls it for
 // notifications on a request's response stream; the standalone GET stream of a
 // streamable-HTTP upstream (GH #1910, list_changed_stream.go) calls it too.
@@ -314,7 +327,7 @@ func (c *Client) dispatchNotification(notification mcp.JSONRPCNotification) {
 	case string(mcp.MethodNotificationResourcesListChanged):
 		c.handleResourcesListChangedNotification()
 	case string(mcp.MethodNotificationElicitationComplete):
-		c.urlElicitations.Complete(notification)
+		c.elicitationComplete(notification)
 	case string(mcp.MethodNotificationProgress):
 		c.progress.Dispatch(notification) // GH #1967
 	default:

@@ -479,6 +479,22 @@ Restart a server.
 
 Initiate OAuth authentication flow for a server.
 
+A server can also ask for a sign-in of its own (an MCP URL elicitation, see
+[Servers that ask you to sign in themselves](../features/oauth-authentication.md#servers-that-ask-you-to-sign-in-themselves-stdio)).
+Its health then carries `sign_in_url`, the page the login opens. Show that URL
+to the user in full, then send it back:
+
+```json
+{"sign_in_url": "https://example.com/connect"}
+```
+
+A request without it, or with a URL that is no longer the pending one, opens
+nothing and answers `409 Conflict`; the error names the pending URL. With it,
+the response is the one below, with that page as `auth_url`. Agent tokens never
+see `sign_in_url` (on `GET /api/v1/servers`, `GET /api/v1/servers/{id}/diagnostics`
+or the SSE `servers.changed` payload), and for such a server they get the generic
+sign-in text as `health.detail` instead of the server's own message.
+
 **Response (200 OK):**
 ```json
 {
@@ -1426,7 +1442,7 @@ additive-compatible and gains two fields:
 | `exists` | bool | Config file present (metadata only). |
 | `connected` | bool | mcpproxy registered in the config. Authoritative **only** when `access_state == "accessible"`; `false`/unresolved in the overall listing. |
 | `access_state` | string | `"unknown"` in the overall listing (not content-checked); resolved to `"accessible"`, `"absent"`, `"malformed"`, or `"denied"` by an on-demand single-client read. |
-| `remediation` | string | Present only when `access_state == "denied"`; carries the actionable fix text (App Data toggle + `tccutil reset` command). |
+| `remediation` | string | Present only when `access_state == "denied"`; carries the actionable fix text: on macOS the App Data toggle + `tccutil reset` command; on other platforms a generic fix (file permissions for the account running mcpproxy, or another program holding the file). |
 | `proxy_url` | string | **This** instance's MCP endpoint. Config-derived (no file read), so it is present on the overall listing too. |
 | `registered_url` | string | The endpoint the client's existing entry actually points at, projected through the same sanitizer as a connect preview's `existing_entry_summary.endpoint`: **scheme, host and path only** — query (the `?apikey=` carrier), userinfo and fragment are dropped, and a value that is not an absolute URL is not echoed at all. Resolved only by an on-demand read. |
 | `endpoint_match` | string | How `registered_url` relates to `proxy_url`: `"this"` (the entry addresses this instance), `"other"` (it addresses a different one), `"unknown"` (the entry has no comparable endpoint, e.g. a stdio command). Empty when `connected` is false or nothing was read. |
@@ -1649,8 +1665,8 @@ Safety semantics:
 - Undo takes its **own safety backup** of the current file before restoring or
   deleting, returned as `backup_path` in the result
   (`action` = `restored` or `deleted`).
-- A macOS App-Data denial returns `403` + remediation, like the other
-  per-client routes.
+- A permission denial (on macOS, typically App Data) returns `403` +
+  remediation, like the other per-client routes.
 
 ##### macOS App Data privacy & Connect
 
@@ -1668,6 +1684,10 @@ tccutil reset SystemPolicyAppData com.smartmcpproxy.mcpproxy
 The overall `GET /api/v1/connect` listing never triggers this prompt (it is
 content-read-free); only the per-client routes above (status, preview,
 connect/disconnect, undo) can.
+
+On other platforms a permission denial is reported the same way (`denied`,
+`403`), with a generic remediation: make sure the account running mcpproxy can
+read and write the file and that no other program holds it open or locked.
 
 ### Clients (personal edition)
 

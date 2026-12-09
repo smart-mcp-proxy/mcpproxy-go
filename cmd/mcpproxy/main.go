@@ -983,8 +983,10 @@ func applyDirectToolResponseModeFlag(cfg *config.Config, changed bool, mode stri
 // applyServeLoggingFlags fills serve's logging defaults and layers the
 // --log-level / --log-to-file / --log-dir flags on top. The flags are
 // process-only overrides (config.OverrideForProcess) so no save path writes
-// them into the file; the serve defaults (INFO, file logging on, main.log)
-// are plain in-memory fills, as they always were.
+// them into the file. File logging and the log directory are serve defaults
+// recorded the same way (config.OverrideSourceServeDefault), so the first
+// start does not write them into a file that leaves them out; INFO and
+// main.log equal the config defaults and are plain fills.
 func applyServeLoggingFlags(cmd *cobra.Command, cfg *config.Config) {
 	cmdLogLevel, _ := cmd.Flags().GetString("log-level")
 	cmdLogToFile, _ := cmd.Flags().GetBool("log-to-file")
@@ -1011,8 +1013,9 @@ func applyServeLoggingFlags(cmd *cobra.Command, cfg *config.Config) {
 	// For serve mode: Enable file logging by default, only disable if explicitly set to false
 	if cmd.Flags().Changed("log-to-file") {
 		config.OverrideForProcess(cfg, config.FieldLogEnableFile, config.OverrideSourceFlag, cmdLogToFile)
-	} else {
-		cfg.Logging.EnableFile = true // Default to true for serve mode
+	} else if !cfg.Logging.EnableFile {
+		// Default to true for serve mode, without writing it into the file.
+		config.OverrideForProcess(cfg, config.FieldLogEnableFile, config.OverrideSourceServeDefault, true)
 	}
 
 	if cfg.Logging.Filename == "" || cfg.Logging.Filename == "mcpproxy.log" {
@@ -1027,8 +1030,8 @@ func applyServeLoggingFlags(cmd *cobra.Command, cfg *config.Config) {
 	logDir := resolveServeLogDir(cmdLogDir, cfg.Logging.LogDir, cfg.DataDir, defaultDataDirPath())
 	if cmdLogDir != "" {
 		config.OverrideForProcess(cfg, config.FieldLogDir, config.OverrideSourceFlag, logDir)
-	} else {
-		cfg.Logging.LogDir = logDir
+	} else if logDir != cfg.Logging.LogDir {
+		config.OverrideForProcess(cfg, config.FieldLogDir, config.OverrideSourceServeDefault, logDir)
 	}
 }
 

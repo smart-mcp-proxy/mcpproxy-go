@@ -84,8 +84,9 @@ type ServerInterface interface {
 	GetConfigPath() string
 	GetLogDir() string
 
-	// OAuth control
-	TriggerOAuthLogin(serverName string) error
+	// OAuth control. signInURL echoes health.sign_in_url once the user agreed
+	// to open it; empty for an OAuth sign-in.
+	TriggerOAuthLogin(serverName, signInURL string) error
 
 	// Profile switcher (Profiles v2 T5). The tray holds no state — it reads the
 	// configured profiles and the server-level default active profile from the
@@ -1932,13 +1933,24 @@ func (a *App) handleOAuthLogin(serverName string) error {
 		return err
 	}
 
-	a.logger.Info("Found server for OAuth",
-		zap.String("server", serverName),
-		zap.Any("server_data", targetServer))
+	// Name only: health can carry a sign-in URL with one-time state.
+	a.logger.Info("Found server for OAuth", zap.String("server", serverName))
+
+	// A server that asked for its own sign-in names the page in health: the
+	// user sees it and agrees before the core opens it.
+	health, _ := targetServer["health"].(map[string]interface{})
+	signInURL, _ := health["sign_in_url"].(string)
+	if signInURL != "" {
+		detail, _ := health["detail"].(string)
+		if !confirmSignIn(signInPrompt(serverName, detail, signInURL)) {
+			a.logger.Info("Sign-in cancelled from tray", zap.String("server", serverName))
+			return nil
+		}
+	}
 
 	// Trigger OAuth inside the running daemon to avoid DB lock conflicts
 	a.logger.Info("Triggering in-process OAuth from tray", zap.String("server", serverName))
-	if err := a.server.TriggerOAuthLogin(serverName); err != nil {
+	if err := a.server.TriggerOAuthLogin(serverName, signInURL); err != nil {
 		return fmt.Errorf("failed to trigger OAuth: %w", err)
 	}
 	return nil

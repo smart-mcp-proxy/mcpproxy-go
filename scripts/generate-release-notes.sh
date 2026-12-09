@@ -11,7 +11,7 @@
 set -euo pipefail
 
 # Configuration
-CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-4-5-20250929}"
+CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 MAX_TOKENS="${MAX_TOKENS:-1024}"
 MAX_COMMITS="${MAX_COMMITS:-200}"
 API_TIMEOUT="${API_TIMEOUT:-30}"

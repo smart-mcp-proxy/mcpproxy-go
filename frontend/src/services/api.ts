@@ -474,9 +474,12 @@ class APIService {
     })
   }
 
-  async triggerOAuthLogin(serverName: string): Promise<APIResponse> {
+  // signInUrl confirms the server's own sign-in page (health.sign_in_url),
+  // which the user was shown; without it that page is not opened (409).
+  async triggerOAuthLogin(serverName: string, signInUrl?: string): Promise<APIResponse> {
     return this.request(`/api/v1/servers/${encodeURIComponent(serverName)}/login`, {
       method: 'POST',
+      ...(signInUrl ? { body: JSON.stringify({ sign_in_url: signInUrl }) } : {}),
     })
   }
 

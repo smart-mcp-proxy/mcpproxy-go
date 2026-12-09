@@ -35,7 +35,7 @@ func TestClientServerActions_EscapeSlashServerName(t *testing.T) {
 		{"enable", func() error { return client.EnableServer(name, true) }, enc + "/enable"},
 		{"disable", func() error { return client.EnableServer(name, false) }, enc + "/disable"},
 		{"restart", func() error { return client.RestartServer(name) }, enc + "/restart"},
-		{"login", func() error { return client.TriggerOAuthLogin(name) }, enc + "/login"},
+		{"login", func() error { return client.TriggerOAuthLogin(name, "") }, enc + "/login"},
 		{"tools", func() error { _, err := client.GetServerTools(name); return err }, enc + "/tools"},
 		{"quarantine", func() error { return client.QuarantineServer(name) }, enc + "/quarantine"},
 	} {

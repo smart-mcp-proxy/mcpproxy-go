@@ -3,6 +3,7 @@ package health
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,6 +63,13 @@ type HealthCalculatorInput struct {
 	// this on a call-time auth failure so we can surface a proactive Sign-in CTA
 	// instead of reporting the server as fully healthy. MCP-2084.
 	CallTimeOAuthRequired bool
+
+	// SignInURL is set when the server (stdio included) refused a tools/list or
+	// tools/call with a URL elicitation (MCP URLElicitationRequiredError,
+	// -32042): the user must open this page to sign in. SignInMessage is the
+	// server's explanation. The login action opens the URL.
+	SignInURL     string
+	SignInMessage string
 
 	// Secret/config detection
 	MissingSecret  string // Secret name if unresolved (e.g., "GITHUB_TOKEN")
@@ -159,7 +167,20 @@ func DefaultHealthConfig() *HealthCalculatorConfig {
 // outcome (disabled, quarantined, connecting, unhealthy, OAuth, refresh) takes
 // precedence and is returned untouched.
 func CalculateHealth(input HealthCalculatorInput, cfg *HealthCalculatorConfig) *contracts.HealthStatus {
-	return applyCallFailureRate(applyConnectedUndecryptable(calculateHealthBase(input, cfg), input), input)
+	return withSignInURL(applyCallFailureRate(applyConnectedUndecryptable(calculateHealthBase(input, cfg), input), input), input)
+}
+
+// withSignInURL names the page the login action opens when the server asked
+// for its own sign-in: the login opens that page (and nothing else) while it
+// is pending, so every surface can show the full URL before the user agrees.
+// Only for a connected server whose own MCP sign-in is fine: otherwise the
+// login is OAuth's.
+func withSignInURL(h *contracts.HealthStatus, input HealthCalculatorInput) *contracts.HealthStatus {
+	if h != nil && input.SignInURL != "" && input.Connected && !input.CallTimeOAuthRequired &&
+		slices.Contains(h.Actions, ActionLogin) {
+		h.SignInURL = input.SignInURL
+	}
+	return h
 }
 
 // applyConnectedUndecryptable is Spec 123 FR-031 for a connected server: one
@@ -529,12 +550,12 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 	// branch below and look fully Ready. Surface a proactive amber Sign-in CTA
 	// instead. Placed after the connection-state switch so genuine error/
 	// disconnected/connecting states (which return above) always take priority.
-	if input.CallTimeOAuthRequired {
+	if input.CallTimeOAuthRequired || input.SignInURL != "" {
 		return &contracts.HealthStatus{
 			Level:      LevelDegraded,
 			AdminState: StateEnabled,
 			Summary:    "Sign-in required",
-			Detail:     "This server requires sign-in before its tools can be called.",
+			Detail:     signInDetail(input),
 			Action:     ActionLogin,
 			Status:     StatusSignInRequired,
 			Usable:     false,
@@ -802,8 +823,8 @@ func quarantinedOAuthLoginState(input HealthCalculatorInput, state string) (need
 		// the non-quarantined twin's refusal to consult OAuthStatus here.
 		return false, "", "", ""
 	}
-	if input.CallTimeOAuthRequired {
-		return true, LevelDegraded, "Sign-in required", "This server requires sign-in before its tools can be called."
+	if input.CallTimeOAuthRequired || input.SignInURL != "" {
+		return true, LevelDegraded, "Sign-in required", signInDetail(input)
 	}
 	// The signals above only fire while the connection state itself surfaces
 	// an OAuth problem (parked pending-auth, an OAuth-shaped error string, or
@@ -1296,4 +1317,33 @@ func pluralAttempts(n int) string {
 		return "1 attempt"
 	}
 	return fmt.Sprintf("%d attempts", n)
+}
+
+// signInDetail explains a call-time sign-in: the server's own message for a
+// URL sign-in (the URL itself is HealthStatus.SignInURL, kept out of this
+// free text so the message cannot pose as it).
+func signInDetail(input HealthCalculatorInput) string {
+	// The message goes with the URL: only where withSignInURL attaches it,
+	// so ForScopedCaller, which keys on the URL, also drops the message.
+	if msg := strings.TrimSpace(input.SignInMessage); msg != "" && input.SignInURL != "" && input.Connected && !input.CallTimeOAuthRequired {
+		return msg
+	}
+	return genericSignInDetail
+}
+
+const genericSignInDetail = "This server requires sign-in before its tools can be called."
+
+// ForScopedCaller is the health an agent token may see. A URL sign-in's page
+// and the server's own message about it (which may hold a link too) are for
+// the user's surfaces only, so the copy drops the URL and says the generic
+// sign-in text instead. Health without one is returned as is; h is never
+// changed in place (it is shared with other callers).
+func ForScopedCaller(h *contracts.HealthStatus) *contracts.HealthStatus {
+	if h == nil || h.SignInURL == "" {
+		return h
+	}
+	c := *h
+	c.SignInURL = ""
+	c.Detail = genericSignInDetail
+	return &c
 }

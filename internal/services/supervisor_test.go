@@ -524,7 +524,11 @@ func TestReEnabledServiceWaitsForTheStoppingOne(t *testing.T) {
 func TestRestartLeavesRunningBeforeTheStop(t *testing.T) {
 	addr := freeAddr(t)
 	var s *Supervisor
-	pidAtLeave := make(chan int, 1)
+	type atLeave struct {
+		pid     int
+		started bool
+	}
+	pidAtLeave := make(chan atLeave, 1)
 	s = New(Options{OnChange: func(svc config.ServiceConfig, from, to State) {
 		if from == StateRunning && to == StateStarting {
 			st, _ := s.Status(svc.Name) // OnChange runs before the stop
@@ -532,7 +536,7 @@ func TestRestartLeavesRunningBeforeTheStop(t *testing.T) {
 				st.PID = -1 // the gate is still open while the old process drains
 			}
 			select {
-			case pidAtLeave <- st.PID:
+			case pidAtLeave <- atLeave{st.PID, st.StartedAt != nil}:
 			default:
 			}
 		}
@@ -546,9 +550,12 @@ func TestRestartLeavesRunningBeforeTheStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case pid := <-pidAtLeave:
-		if pid != first.PID {
-			t.Fatalf("left running with pid %d, want the old process %d still up", pid, first.PID)
+	case got := <-pidAtLeave:
+		if got.pid != first.PID {
+			t.Fatalf("left running with pid %d, want the old process %d still up", got.pid, first.PID)
+		}
+		if got.started {
+			t.Fatal("the old process's start time is still shown while the new one is waited for")
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("Restart never left running")
