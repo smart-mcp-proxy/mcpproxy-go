@@ -198,6 +198,12 @@ func serviceFixture(t *testing.T, quarantine bool) (*Runtime, func() bool, <-cha
 	t.Cleanup(func() { _ = rt.Close() })
 	rt.SetBindingGuard(stubGuard{})
 	events := rt.SubscribeEvents() // before the first commit, which may start the service
+	// New starts no service: the first config commit does, with the admitted
+	// config, so a server the admission gate holds never starts one. (Status
+	// answers false until a config has been applied, so this does not depend on
+	// timing the way watching for a start would.)
+	_, applied := rt.services.Status("helper")
+	require.False(t, applied, "New applied the config to the service supervisor before the admission gate ran")
 	rt.StartBackgroundInitialization()
 
 	return rt, func() bool {

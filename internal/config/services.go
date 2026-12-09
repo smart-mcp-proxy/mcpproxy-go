@@ -15,9 +15,10 @@ import (
 // is not an MCP server itself.
 //
 // A server names the services it needs in its depends_on. A service runs while
-// it is enabled and at least one enabled server depends on it (a quarantined
-// one counts, so its tools can be inspected), or a service that runs depends
-// on it, or always while enabled when AlwaysOn is set.
+// it is enabled and at least one enabled, admitted server depends on it (a
+// quarantined server starts nothing: nothing runs for a server nobody has
+// approved), or a service that runs depends on it, or always while enabled when
+// AlwaysOn is set.
 type ServiceConfig struct {
 	Name       string            `json:"name" mapstructure:"name"`                         // Unique service name
 	Command    string            `json:"command" mapstructure:"command"`                   // Program to run; it must stay in the foreground
