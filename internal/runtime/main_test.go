@@ -22,6 +22,9 @@ import (
 // bbolt.DefaultOptions is what Bleve's scorch index copies for its root.bolt;
 // storage opens config.db with its own options, hence the separate switch.
 func TestMain(m *testing.M) {
+	if os.Getenv(serviceHelperEnv) != "" {
+		select {} // a service process that runs until it is stopped
+	}
 	config.DisableWriteSyncForTesting()
 	storage.DisableSyncForTesting()
 	bbolt.DefaultOptions.NoSync = true

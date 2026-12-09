@@ -1175,6 +1175,24 @@
               </div>
             </div>
 
+            <!-- Services (config "services") this server waits for: depends_on. -->
+            <div v-if="!isTenant && dependsOnChoices.length" class="card bg-base-100 shadow-sm" data-test="server-depends-on">
+              <div class="card-body py-4">
+                <h3 class="card-title text-base">Services</h3>
+                <p class="text-xs text-base-content/60">
+                  Helper processes this server needs. It connects only once they are ready and disconnects when one stops.
+                  Manage the services themselves on the <router-link to="/services" class="link">Services</router-link> page.
+                </p>
+                <div class="flex flex-wrap gap-x-4 gap-y-1 mt-1">
+                  <label v-for="dep in dependsOnChoices" :key="dep.name" class="label cursor-pointer gap-2 justify-start">
+                    <input type="checkbox" class="checkbox checkbox-sm" :checked="dep.checked" :disabled="kvPatchInFlight" :data-test="`server-depends-on-${dep.name}`" @change="toggleDependsOn(dep.name)" />
+                    <span class="font-mono text-sm">{{ dep.name }}</span>
+                    <span v-if="servicesStore.loaded && !dep.exists" class="text-xs text-error">no such service</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
             <!-- Docker Isolation Overrides: show the per-server override when
                  set, otherwise show the resolved default ('placeholder') so
                  the user can see what's actually in effect. Mirrors the
@@ -1672,6 +1690,7 @@ import UiIcon from '@/components/UiIcon.vue'
 import { ref, computed, nextTick, onMounted, onUnmounted, watch, toRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useServersStore } from '@/stores/servers'
+import { useServicesStore } from '@/stores/services'
 import { useSystemStore } from '@/stores/system'
 import CollapsibleHintsPanel from '@/components/CollapsibleHintsPanel.vue'
 import AnnotationBadges from '@/components/AnnotationBadges.vue'
@@ -3826,6 +3845,20 @@ async function startAddingEnv() {
   newEnvValue.value = ''
   await new Promise((r) => setTimeout(r, 0))
   newEnvKeyInput.value?.focus()
+}
+
+// depends_on: every configured service plus any name the server lists that no
+// service has. A change saves at once; [] clears the list.
+const servicesStore = useServicesStore()
+const dependsOnChoices = computed(() => {
+  const deps = server.value?.depends_on ?? []
+  const names = [...servicesStore.services.map(s => s.name), ...deps.filter(n => !servicesStore.services.some(s => s.name === n))]
+  return names.map(name => ({ name, checked: deps.includes(name), exists: servicesStore.services.some(s => s.name === name) }))
+})
+function toggleDependsOn(name: string): void {
+  const deps = server.value?.depends_on ?? []
+  const next = deps.includes(name) ? deps.filter(n => n !== name) : [...deps, name]
+  void patchServerDiff({ depends_on: next }, 'Updated services')
 }
 
 // patchServer with deep-merge semantics: the backend treats keys present

@@ -37,6 +37,8 @@ func ConnectionEquivalent(a, b *ServerConfig) bool {
 		equalDurationPtr(a.InitTimeout, b.InitTimeout) &&
 		// Declared to the upstream at initialize.
 		equalStringSlice(a.ClientFeatures, b.ClientFeatures) &&
+		// The service wait is checked when the server connects.
+		equalStringSlice(a.DependsOn, b.DependsOn) &&
 		reflect.DeepEqual(a.OAuth, b.OAuth) &&
 		reflect.DeepEqual(a.Isolation, b.Isolation)
 }
