@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -156,6 +157,35 @@ func TestCatalogSearch_AddedRequiresMatchingSourceForRegistryAdd(t *testing.T) {
 	assert.True(t, catalogAddedFor(results, "delta-tool"), "delta-tool (source=official) must match delta (source_registry_id=official)")
 	assert.False(t, catalogAddedFor(results, "lookalike-tool"),
 		"lookalike-tool (source=other) shares delta's install target but must NOT read added=true — delta was added from a different source")
+}
+
+// A recipe counts as added only for a server that depends on its services, so
+// the Web UI card keeps offering it next to a hand-made server that runs the
+// same command. The CLI twin is TestCatalogAddedRecipeNeedsItsServices.
+func TestCatalogSearch_AddedRecipeNeedsItsServices(t *testing.T) {
+	t.Cleanup(registries.SetRegistriesForTest([]registries.RegistryEntry{
+		{ID: "reference", Name: "Reference", Protocol: "builtin/reference", ServersURL: "builtin://reference"},
+	}))
+	own := contracts.Server{ID: "mine", Name: "mine", Command: "npx", Args: []string{"-y", "mcp-searxng"}, Enabled: true}
+	recipe := contracts.Server{ID: "searxng", Name: "searxng", Command: "npx", Args: []string{"-y", "mcp-searxng"},
+		SourceRegistryID: "reference", DependsOn: []string{"searxng"}, Enabled: true}
+
+	added := func(servers ...contracts.Server) (bool, string) {
+		ctrl := &scopeController{cfg: scopeFixtureConfig(false), servers: servers, withManagement: true}
+		srv, _ := scopedAgentServer(t, ctrl, []string{"mine", "searxng"})
+		rec := scopeGet(t, srv, "/api/v1/catalog/search?q=searxng", scopeAdminAPIKey)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		results := catalogDecodeResults(t, rec)
+		require.True(t, slices.ContainsFunc(results, func(r map[string]interface{}) bool { return r["id"] == "reference/searxng" }),
+			"the recipe is missing from the search results: %v", results)
+		return catalogAddedFor(results, "reference/searxng"), catalogAddedServerNameFor(results, "reference/searxng")
+	}
+
+	ok, _ := added(own)
+	assert.False(t, ok, "a server without the recipe's service marked the recipe added")
+	ok, name := added(own, recipe)
+	assert.True(t, ok, "a server that depends on the recipe's service did not mark it added")
+	assert.Equal(t, "searxng", name)
 }
 
 func TestCatalogInstallTargetForServer_PreservesArgumentBoundaries(t *testing.T) {

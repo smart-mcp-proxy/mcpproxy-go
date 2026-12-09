@@ -154,7 +154,8 @@ func (s *Server) AddServerFromRegistry(ctx context.Context, req *AddFromRegistry
 
 	// A recipe's services go in first, so the server finds them when it
 	// connects. A taken name is refused before anything is written; a service
-	// left by a later failure does not run, since no server depends on it.
+	// left by a later failure stays idle unless an approved server already
+	// depends on its name.
 	if len(entry.Services) > 0 {
 		if cfg := s.runtime.Config(); cfg != nil && slices.ContainsFunc(cfg.Servers, func(sc *config.ServerConfig) bool {
 			return sc != nil && sc.Name == serverCfg.Name

@@ -7050,8 +7050,9 @@ func (s *Server) handleSearchRegistryServers(w http.ResponseWriter, r *http.Requ
 // @Param        serverId  path      string                            true   "Server ID within the registry"
 // @Param        body      body      contracts.AddFromRegistryRequest  false  "Optional overrides (name, env, enabled)"
 // @Success      200       {object}  contracts.SuccessResponse         "Server added (quarantined)"
-// @Failure      400       {object}  contracts.ErrorResponse           "no_install_info | missing_required_input | duplicate_name"
+// @Failure      400       {object}  contracts.ErrorResponse           "no_install_info | missing_required_input | duplicate_name | recipe_env_fixed"
 // @Failure      404       {object}  contracts.ErrorResponse           "registry_not_found | server_not_found"
+// @Failure      409       {object}  contracts.ErrorResponse           "service_conflict (a service of that name already runs something else)"
 // @Failure      500       {object}  contracts.ErrorResponse           "Internal server error"
 // @Security     ApiKeyAuth
 // @Security     ApiKeyQuery
