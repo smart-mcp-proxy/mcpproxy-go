@@ -278,3 +278,17 @@ func TestSaveConfig_DoesNotWriteDeprecatedFeatures(t *testing.T) {
 	persisted := PersistableConfig(cfg, path)
 	assert.Nil(t, persisted.Features) //nolint:staticcheck // SA1019: see above.
 }
+
+// The decoder ignores case, so a save drops the deprecated block however the
+// file spells its key, as it does for "features".
+func TestSaveConfig_DropsDeprecatedFeaturesSpelledInAnotherCase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	require.NoError(t, os.WriteFile(path, []byte("{\n  // mine\n  \"listen\": \"127.0.0.1:0\",\n  \"FEATURES\": {\"enable_web_ui\": true}\n}\n"), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	require.NoError(t, SaveConfig(cfg, path))
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "{\n  // mine\n  \"listen\": \"127.0.0.1:0\"\n}\n", string(got))
+}

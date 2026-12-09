@@ -359,3 +359,39 @@ func TestSaveKeepsCRLF(t *testing.T) {
 	assert.Contains(t, got, "\"tools_limit\": 42")
 	assert.Equal(t, strings.Count(got, "\n"), strings.Count(got, "\r\n"), "every line ends in CRLF: %q", got)
 }
+
+// A key spelled in another case (the decoder ignores case) is edited where
+// the file has it: no second member is appended, and setting it back to its
+// default is written in place instead of rewriting the file.
+func TestSavePatchesKeySpelledInAnotherCase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	original := "{\n  // mine\n  \"TOOLS_LIMIT\": 7,\n  \"Logging\": {\"LEVEL\": \"debug\"}\n}\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	require.Equal(t, 7, cfg.ToolsLimit)
+
+	cfg.ToolsLimit = 9
+	got := saveAndRead(t, path, cfg)
+	assert.Contains(t, got, "// mine")
+	assert.Equal(t, 1, strings.Count(strings.ToLower(got), `"tools_limit"`), got)
+	assert.Contains(t, got, `"TOOLS_LIMIT": 9`, "the key keeps the file's spelling")
+	_, err = os.Stat(path + ".rewritten.bak")
+	assert.True(t, os.IsNotExist(err), "the file must be edited in place")
+
+	cfg, err = LoadFromFile(path)
+	require.NoError(t, err)
+	require.Equal(t, 9, cfg.ToolsLimit)
+	cfg.ToolsLimit = DefaultConfig().ToolsLimit
+	cfg.Logging.Level = "warn"
+	got = saveAndRead(t, path, cfg)
+	assert.Contains(t, got, "// mine")
+	_, err = os.Stat(path + ".rewritten.bak")
+	assert.True(t, os.IsNotExist(err), "the file must be edited in place")
+	loaded, err := LoadFromFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultConfig().ToolsLimit, loaded.ToolsLimit)
+	assert.Equal(t, "warn", loaded.Logging.Level)
+	assert.Contains(t, got, `"TOOLS_LIMIT": 15`, "a key the file holds stays, even at its default")
+	assert.Contains(t, got, `"Logging": {"LEVEL": "warn"}`, got)
+}
