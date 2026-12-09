@@ -206,3 +206,97 @@ func TestScanCompletedSummarySkipsInformational(t *testing.T) {
 	require.Len(t, samples, 1)
 	assert.Equal(t, map[string]int{"high": 1}, samples[0].data["findings"])
 }
+
+// TestSARIFUnknownLevelFallsBackToRuleDefault: an unrecognised stated level
+// reads as absent (as before #2217), so the rule default still applies; for
+// review/open it scores like a failing result instead of dropping to zero.
+func TestSARIFUnknownLevelFallsBackToRuleDefault(t *testing.T) {
+	for _, kind := range []string{"", "fail", "review", "open"} {
+		score, findings := scoreSARIF(t, sarifOneResult("critical", kind, "error", "H3.1 check result"))
+		require.Len(t, findings, 1)
+		assert.Equal(t, 6, score, "kind=%q", kind)
+		score, _ = scoreSARIF(t, sarifOneResult("critical", kind, "", "H3.1 check result"))
+		assert.Equal(t, 2, score, "kind=%q, no rule default", kind)
+	}
+}
+
+// TestSARIFNonStringKindIgnored: a kind of another JSON type reads as absent
+// instead of rejecting the whole report.
+func TestSARIFNonStringKindIgnored(t *testing.T) {
+	data := []byte(`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"ext"}},"results":[` +
+		`{"ruleId":"A","level":"error","kind":7,"message":{"text":"H3.1 check result"}}]}]}`)
+	score, findings := scoreSARIF(t, data)
+	require.Len(t, findings, 1)
+	assert.False(t, findings[0].Informational)
+	assert.Equal(t, 6, score)
+}
+
+// TestGenericJSONOddInformationalStillParses: a generic report with these
+// names in another JSON type still parses (the fields are swallowed).
+func TestGenericJSONOddInformationalStillParses(t *testing.T) {
+	data := []byte(`{"findings":[{"rule_id":"X","severity":"high","threat_level":"warning","title":"t","informational":"yes","sarif_kind":3}]}`)
+	score, findings := scoreSARIF(t, data)
+	require.Len(t, findings, 1)
+	assert.False(t, findings[0].Informational)
+	assert.Equal(t, 6, score)
+}
+
+// TestSARIFMergeKeepsFailingText: when a pass comes first, the merged entry
+// carries the failing finding's text and scanner, and the passing scanner is
+// not listed as a source agreeing the issue exists.
+func TestSARIFMergeKeepsFailingText(t *testing.T) {
+	pass := ScanFinding{RuleID: "R1", Location: "tool:x", Scanner: "a", Severity: SeverityInfo, Informational: true, SARIFKind: "pass", Title: "passed", Description: "check passed"}
+	fail := ScanFinding{RuleID: "R1", Location: "tool:x", Scanner: "b", Severity: SeverityHigh, Title: "bad", Description: "real problem"}
+	for name, order := range map[string][]ScanFinding{"pass-first": {pass, fail}, "fail-first": {fail, pass}} {
+		t.Run(name, func(t *testing.T) {
+			merged := MergeFindings(append([]ScanFinding(nil), order...))
+			require.Len(t, merged, 1)
+			got := merged[0]
+			assert.False(t, got.Informational)
+			assert.Equal(t, "bad", got.Title)
+			assert.Equal(t, "real problem", got.Description)
+			assert.Equal(t, "b", got.Scanner)
+			assert.Equal(t, []string{"b"}, got.Sources)
+			assert.Empty(t, got.SARIFKind)
+		})
+	}
+}
+
+// TestPass2DedupIgnoresInformationalPass1: a Pass-1 pass must not hide a
+// Pass-2 failure with the same scanner, rule and title.
+func TestPass2DedupIgnoresInformationalPass1(t *testing.T) {
+	reports := deduplicatePass2Findings([]*ScanReport{
+		{Findings: []ScanFinding{{Scanner: "s", RuleID: "R", Title: "T", ScanPass: ScanPassSecurityScan, Informational: true}}},
+		{Findings: []ScanFinding{{Scanner: "s", RuleID: "R", Title: "T", ScanPass: ScanPassSupplyChainAudit, Severity: SeverityHigh}}},
+	})
+	require.Len(t, reports[1].Findings, 1)
+}
+
+// TestSupplyChainAuditSkipsInformational: a passing CVE check does not land in
+// the CVE section.
+func TestSupplyChainAuditSkipsInformational(t *testing.T) {
+	agg := AggregateReports("j", "srv", []*ScanReport{{Findings: []ScanFinding{
+		{RuleID: "CVE-2025-1", PackageName: "p", Severity: SeverityInfo, Informational: true, SARIFKind: "pass"},
+	}}})
+	require.Len(t, agg.Findings, 1)
+	assert.False(t, agg.Findings[0].SupplyChainAudit)
+	assert.Equal(t, 0, agg.RiskScore)
+}
+
+// TestOverviewSkipsInformational: the security overview counts issues.
+func TestOverviewSkipsInformational(t *testing.T) {
+	svc, store, _ := newTestService(t)
+	require.NoError(t, store.SaveScanReport(&ScanReport{ID: "r1", ServerName: "srv", Findings: []ScanFinding{
+		{Severity: SeverityInfo, ThreatLevel: ThreatLevelInfo, Informational: true, SARIFKind: "pass"},
+		{Severity: SeverityHigh, ThreatLevel: ThreatLevelWarning},
+	}}))
+	ov, err := svc.GetOverview(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, ov.FindingsBySeverity.Total)
+	assert.Equal(t, 0, ov.FindingsBySeverity.Info)
+	assert.Equal(t, 0, ov.FindingsBySeverity.InfoLevel)
+}
+
+func TestCountRiskFindings(t *testing.T) {
+	assert.Equal(t, 1, countRiskFindings([]ScanFinding{{Informational: true}, {}}))
+}
