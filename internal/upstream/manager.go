@@ -3714,12 +3714,15 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 	// Clear token from persistent storage
 	// This works for both explicit OAuth config and discovered OAuth (server-announced)
 	if m.storageMgr != nil {
+		// ClearOAuthState succeeds when there is nothing to clear, so an error
+		// means the token and the registered client are still on disk: report
+		// it instead of telling the caller the server was signed out.
 		if err := m.storageMgr.ClearOAuthState(serverName); err != nil {
 			m.logger.Warn("Failed to clear OAuth state from storage",
 				zap.String("server", serverName),
 				zap.Bool("has_explicit_oauth", hasExplicitOAuth),
 				zap.Error(err))
-			// Continue - storage might not have the token
+			return fmt.Errorf("failed to clear stored OAuth state for %s: %w", serverName, err)
 		}
 	}
 	// A logout clears the credential whatever binding wrote it (an operator
