@@ -377,6 +377,7 @@ func (m *Manager) newWiredClientLocked(id string, cfg *config.ServerConfig, gen 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client for server %s: %w", cfg.Name, err)
 	}
+	client.SetConnectGate(m.waitForServices)
 	// Spec 116 PR2b: the instance's OAuth state is bound to the committed
 	// credential binding at gen, taken from the same desired view the
 	// generation check read (never from the stored row, review R6.1).
@@ -744,6 +745,11 @@ func (m *Manager) connectInstanceCtx(parent context.Context, name string, inst *
 			zap.String("id", name),
 			zap.String("name", serverName),
 			zap.String("state", inst.GetState().String()))
+		return nil
+	case errors.As(err, new(*types.ServiceWait)):
+		m.logger.Debug("Connect deferred until a service is ready",
+			zap.String("id", name),
+			zap.Error(err))
 		return nil
 	case errors.Is(err, managed.ErrConnectAborted):
 		m.logger.Debug("Connect superseded by a concurrent disconnect",

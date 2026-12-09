@@ -42,6 +42,7 @@ func TestConnectionEquivalent_DetectsEveryConnectionField(t *testing.T) {
 		{"env key added", func(c *ServerConfig) { c.Env = map[string]string{"A": "1", "B": "2"} }},
 		{"headers", func(c *ServerConfig) { c.Headers = map[string]string{"X": "z"} }},
 		{"enabled", func(c *ServerConfig) { c.Enabled = false }},
+		{"depends on", func(c *ServerConfig) { c.DependsOn = []string{"db"} }},
 		{"quarantined", func(c *ServerConfig) { c.Quarantined = true }},
 		{"isolation image", func(c *ServerConfig) { c.Isolation = &IsolationConfig{Image: "node:22"} }},
 		{"isolation removed", func(c *ServerConfig) { c.Isolation = nil }},

@@ -138,7 +138,10 @@ type Manager struct {
 	// hot-reload (SetGlobalConfig) can swap it lock-free while the construction
 	// paths and the Docker-recovery goroutine read it concurrently (spec 074:
 	// the new global health/discovery intervals must reach running clients).
-	globalConfig    atomic.Pointer[config.Config]
+	globalConfig atomic.Pointer[config.Config]
+	// serviceGate holds a connect while a needed service is not ready
+	// (SetServiceGate). Nil: no gate.
+	serviceGate     atomic.Pointer[func(dependsOn []string) *types.ServiceWait]
 	storage         *storage.BoltDB
 	notificationMgr *NotificationManager
 	secretResolver  *secret.Resolver
@@ -2070,8 +2073,12 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 			defer cancel()
 			m.observeConnectDeadline(c.GetConfig().Name, connectCtx)
 
+			var wait *types.ServiceWait
 			if err := c.Connect(connectCtx); errors.Is(err, managed.ErrInstanceUnregistered) || errors.Is(err, managed.ErrConnectAborted) {
 				m.logger.Debug("Connect skipped: the instance was superseded while ConnectAll ran",
+					zap.String("id", id), zap.Error(err))
+			} else if errors.As(err, &wait) {
+				m.logger.Debug("Connect deferred until a service is ready",
 					zap.String("id", id), zap.Error(err))
 			} else if err != nil {
 				m.logger.Error("Failed to connect to upstream server",
@@ -3775,12 +3782,15 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 	// Clear token from persistent storage
 	// This works for both explicit OAuth config and discovered OAuth (server-announced)
 	if m.storageMgr != nil {
+		// ClearOAuthState succeeds when there is nothing to clear, so an error
+		// means the token and the registered client are still on disk: report
+		// it instead of telling the caller the server was signed out.
 		if err := m.storageMgr.ClearOAuthState(serverName); err != nil {
 			m.logger.Warn("Failed to clear OAuth state from storage",
 				zap.String("server", serverName),
 				zap.Bool("has_explicit_oauth", hasExplicitOAuth),
 				zap.Error(err))
-			// Continue - storage might not have the token
+			return fmt.Errorf("failed to clear stored OAuth state for %s: %w", serverName, err)
 		}
 	}
 	// A logout clears the credential whatever binding wrote it (an operator
@@ -3799,6 +3809,41 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 		zap.String("server", serverName),
 		zap.Bool("has_explicit_oauth", hasExplicitOAuth))
 
+	return nil
+}
+
+// SetServiceGate installs the function that says whether a server must wait
+// for a service before it connects (nil: never). Every client, existing and
+// future, consults it on each connect.
+func (m *Manager) SetServiceGate(gate func(dependsOn []string) *types.ServiceWait) {
+	if gate == nil {
+		m.serviceGate.Store(nil)
+		return
+	}
+	m.serviceGate.Store(&gate)
+}
+
+// ServiceWait reports what the named server is waiting for, or nil.
+func (m *Manager) ServiceWait(serverName string) *types.ServiceWait {
+	if m == nil {
+		return nil
+	}
+	client, ok := m.GetClient(serverName)
+	if !ok || client == nil {
+		return nil
+	}
+	cfg := client.GetConfig()
+	if cfg == nil {
+		return nil
+	}
+	return m.waitForServices(cfg.DependsOn)
+}
+
+// waitForServices asks the service gate about a server's depends_on.
+func (m *Manager) waitForServices(dependsOn []string) *types.ServiceWait {
+	if g := m.serviceGate.Load(); g != nil && len(dependsOn) > 0 {
+		return (*g)(dependsOn)
+	}
 	return nil
 }
 

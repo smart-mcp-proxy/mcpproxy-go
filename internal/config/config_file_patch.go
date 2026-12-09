@@ -62,6 +62,7 @@ func renderConfigFile(current, next []byte) ([]byte, error) {
 			return nil, err
 		}
 	}
+	spellings := canonicalizeSpellings(&raw)
 
 	// The loader fills an unset (or empty) data_dir with ~/.mcpproxy; writing that back
 	// would pin a machine-specific path into a file that never named one.
@@ -85,7 +86,72 @@ func renderConfigFile(current, next []byte) ([]byte, error) {
 	if err := e.sync("", 0, &base, &nextDoc); err != nil {
 		return nil, err
 	}
+	restoreSpellings(&raw, spellings)
 	return matchLineEndings(current, raw.Pack()), nil
+}
+
+// canonicalizeSpellings renames every key of the file that the decoder
+// matches to a field under another spelling (it ignores case: "TOOLS_LIMIT"
+// fills tools_limit) to that field's JSON name, at any object depth but not
+// inside arrays, so the file's keys line up with the marshaled config's and a
+// save edits the member the file has instead of appending a second one. A key
+// is left alone when another key of its object maps to the same field. It
+// returns the original spelling of each renamed key by canonical path, for
+// restoreSpellings.
+func canonicalizeSpellings(doc *hujson.Value) map[string]string {
+	spellings := map[string]string{}
+	var walk func(obj *hujson.Object, prefix string, t reflect.Type)
+	walk = func(obj *hujson.Object, prefix string, t reflect.Type) {
+		count := map[string]int{}
+		for i := range obj.Members {
+			name, _ := canonicalMember(t, memberName(obj.Members[i]), prefix == "")
+			count[name]++
+		}
+		for i := range obj.Members {
+			m := &obj.Members[i]
+			written := memberName(*m)
+			name, ft := canonicalMember(t, written, prefix == "")
+			if count[name] > 1 {
+				continue // a repeated key: left for the rewrite fallback
+			}
+			p := prefix + name
+			if name != written {
+				spellings[p] = written
+				m.Name.Value = hujson.String(name)
+			}
+			if child := asObject(&m.Value); child != nil {
+				walk(child, p+"\x00", ft)
+			}
+		}
+	}
+	if obj := asObject(doc); obj != nil {
+		walk(obj, "", reflect.TypeOf(Config{}))
+	}
+	return spellings
+}
+
+// restoreSpellings gives the keys canonicalizeSpellings renamed their
+// original spelling back, so a save changes only values.
+func restoreSpellings(doc *hujson.Value, spellings map[string]string) {
+	if len(spellings) == 0 {
+		return
+	}
+	var walk func(obj *hujson.Object, prefix string)
+	walk = func(obj *hujson.Object, prefix string) {
+		for i := range obj.Members {
+			m := &obj.Members[i]
+			p := prefix + memberName(*m)
+			if written, ok := spellings[p]; ok {
+				m.Name.Value = hujson.String(written)
+			}
+			if child := asObject(&m.Value); child != nil {
+				walk(child, p+"\x00")
+			}
+		}
+	}
+	if obj := asObject(doc); obj != nil {
+		walk(obj, "")
+	}
 }
 
 // serversWithoutCreated names the servers the file lists without "created".
