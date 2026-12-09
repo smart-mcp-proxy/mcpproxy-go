@@ -189,6 +189,24 @@ describe('Services page', () => {
     w.unmount()
   })
 
+  it('drops a Read image answer that arrives after the editor was reopened for another service', async () => {
+    const a: ServiceView = { name: 'a', image: 'docker.io/x/same', ports: [], used_by: [], enabled: true, status: { name: 'a', state: 'running', restarts: 0 } }
+    const b: ServiceView = { name: 'b', image: 'docker.io/x/same', ports: [], used_by: [], enabled: true, status: { name: 'b', state: 'running', restarts: 0 } }
+    vi.mocked(api.getServices).mockResolvedValue([a, b])
+    let answer: (v: { ports: string[]; health_check_known: boolean }) => void = () => {}
+    vi.mocked(api.inspectServiceImage).mockReset().mockReturnValue(new Promise(resolve => { answer = resolve }))
+    const w = await mountPage()
+    await w.get('[data-test="service-a"]').get('[data-test="service-edit"]').trigger('click')
+    await w.get('[data-test="service-form-inspect"]').trigger('click')
+    // Cancel, open the other service (same image), then the first answer lands.
+    await w.get('[data-test="service-b"]').get('[data-test="service-edit"]').trigger('click')
+    answer({ ports: ['9999/tcp'], health_check_known: true })
+    await flushPromises()
+    expect((w.get('[data-test="service-form-ports"]').element as HTMLTextAreaElement).value).toBe('')
+    expect(w.find('[data-test="service-form-image-note"]').exists()).toBe(false)
+    w.unmount()
+  })
+
   it('shows an image service and keeps its image fields on a toggle', async () => {
     const qdrant: ServiceView = {
       name: 'qdrant', image: 'docker.io/qdrant/qdrant', args: ['./entrypoint.sh'], ports: ['6333'], volumes: ['q:/qdrant/storage'], health_cmd: 'true',

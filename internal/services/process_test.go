@@ -54,6 +54,9 @@ func TestRefuseBatchShim(t *testing.T) {
 	if err := refuseBatchShim(`C:\bin\docker.cmd`, []string{"run", "-v", "a&b:/x"}); err == nil {
 		t.Error("a & argument through a .cmd shim should be refused")
 	}
+	if err := refuseBatchShim(`C:\bin\docker.cmd`, []string{"image", "inspect", "a!b"}); err == nil {
+		t.Error("a ! argument (delayed expansion) through a .cmd shim should be refused")
+	}
 	if err := refuseBatchShim(`C:\bin\docker.cmd`, []string{"run", "--rm", "img"}); err != nil {
 		t.Errorf("plain arguments refused: %v", err)
 	}
@@ -79,5 +82,19 @@ func TestStartRefusesShellMetacharactersThroughABatchShim(t *testing.T) {
 	svc.Volumes = []string{"data:/data"}
 	if _, err := s.start(context.Background(), svc, newRing(10)); err != nil && strings.Contains(err.Error(), "cmd.exe") {
 		t.Fatalf("plain arguments refused: %v", err)
+	}
+}
+
+// Read image goes through the same refusal: the image name is the one argument
+// the caller chooses, and a docker.cmd shim runs it through cmd.exe.
+func TestInspectImageRefusesShellMetacharactersThroughABatchShim(t *testing.T) {
+	old := resolveDocker
+	resolveDocker = func(*zap.Logger) (string, error) { return filepath.Join(t.TempDir(), "docker.cmd"), nil }
+	t.Cleanup(func() { resolveDocker = old })
+
+	s := New(Options{DataDir: t.TempDir()})
+	t.Cleanup(func() { s.Close(context.Background()) })
+	if _, err := s.InspectImage(context.Background(), "img&calc"); err == nil || !strings.Contains(err.Error(), "cmd.exe") {
+		t.Fatalf("InspectImage with a & in the name through docker.cmd = %v, want a cmd.exe refusal", err)
 	}
 }

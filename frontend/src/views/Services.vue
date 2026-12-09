@@ -358,6 +358,8 @@ const form = reactive({
   ready_url: '', enabled: true, always_on: false, depends_on: [] as string[],
 })
 const inspecting = ref(false)
+// Counts editor openings: a Read image answer belongs to the editor it was asked in.
+let editorSession = 0
 const imageNote = ref('')
 const imageNoteError = ref(false)
 
@@ -369,8 +371,11 @@ async function inspectImage(): Promise<void> {
   imageNoteError.value = false
   try {
     const image = form.image
+    const session = editorSession
     const info = await api.inspectServiceImage(image)
-    if (form.image !== image) return // edited meanwhile: the answer is for another image
+    // Edited, or the editor reopened (for another service with the same image),
+    // meanwhile: the answer is for something else.
+    if (form.image !== image || session !== editorSession) return
     // The backend refuses sctp ports.
     const ports = info.ports.filter(p => !p.endsWith('/sctp')).map(p => p.replace(/\/tcp$/, ''))
     if (!lines(form.ports).length) form.ports = ports.join('\n')
@@ -398,6 +403,7 @@ function switchKind(): void {
 const otherServices = computed(() => store.services.map(s => s.name).filter(n => n !== form.name))
 
 function openEditor(svc: ServiceView | null): void {
+  editorSession++
   editing.value = svc
   formError.value = ''
   imageNote.value = ''

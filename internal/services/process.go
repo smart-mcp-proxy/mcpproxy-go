@@ -444,8 +444,8 @@ func refuseBatchShim(docker string, args []string) error {
 		return nil
 	}
 	for _, a := range args {
-		if strings.ContainsAny(a, "&|^%<>\"\r\n") {
-			return fmt.Errorf("docker is a %s shim, which runs through cmd.exe: an argument with & | ^ %% < > or a quote cannot be passed safely (%q)", ext, a)
+		if strings.ContainsAny(a, "&|^%<>!\"\r\n") {
+			return fmt.Errorf("docker is a %s shim, which runs through cmd.exe: an argument with & | ^ %% < > ! or a quote cannot be passed safely (%q)", ext, a)
 		}
 	}
 	return nil
