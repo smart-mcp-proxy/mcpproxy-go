@@ -1095,6 +1095,15 @@ func TestFormatErrorSummary_ExitedCommandKeepsOutputOutOfTheSummary(t *testing.T
 	assert.Equal(t, "the command exited (exit status 3)", got)
 }
 
+// A command that exits without printing anything has no output marker, and an
+// exit during connect carries a suffix: both still summarise as the exit line.
+func TestFormatErrorSummary_ExitedCommandWithoutOutputOrDuringConnect(t *testing.T) {
+	assert.Equal(t, "the command exited (exit status 1)",
+		formatErrorSummary("failed to launch local upstream: launcher wait-for-url: the command exited (exit status 1) before http://127.0.0.1:18080/mcp accepted connections"))
+	assert.Equal(t, "the command exited (exit status 3)",
+		formatErrorSummary("the command exited (exit status 3) while mcpproxy was connecting"))
+}
+
 func TestFormatErrorSummary_TruncationKeepsValidUTF8(t *testing.T) {
 	// 60 bytes of 3-byte runes: the 47-byte cut lands inside a rune.
 	got := formatErrorSummary(strings.Repeat("世", 20))

@@ -839,19 +839,19 @@ func formatErrorSummary(lastError string) string {
 		return "Connection error"
 	}
 
-	// A launched command that exited quotes its own output after this marker
-	// (core.launcherExitError). The summary is the exit line alone: the output
+	// A launched command that exited (core.launcherExitError) is summarised by
+	// its exit line alone: any output it printed follows "; its last output:" and
 	// stays in detail, and its words must not pick a friendly message. The real
 	// error wraps that line ("failed to launch local upstream: launcher
 	// wait-for-url: the command exited (exit status 3) before http://... accepted
-	// connections"), so the summary starts at the exit and stops before the URL.
-	if i := strings.Index(lastError, "; its last output:"); i > 0 {
-		head := lastError[:i]
-		if j := strings.Index(head, "the command exited"); j >= 0 {
-			head = head[j:]
-		}
-		if j := strings.Index(head, " before "); j > 0 {
-			head = head[:j]
+	// connections"), so the summary starts at the exit and stops before the URL
+	// or the connect suffix. A command that printed nothing has no marker.
+	if i := strings.Index(lastError, "the command exited"); i >= 0 {
+		head := lastError[i:]
+		for _, sep := range []string{"; its last output:", " before ", " while mcpproxy was connecting"} {
+			if j := strings.Index(head, sep); j > 0 {
+				head = head[:j]
+			}
 		}
 		if len(head) > 50 {
 			head = stringutil.UTF8Prefix(head, 47) + "..."
