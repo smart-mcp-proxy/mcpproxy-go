@@ -142,6 +142,11 @@ func PortHeld(ctx context.Context, rawURL string, dial func(ctx context.Context,
 	}
 }
 
+// ProbeAddr is the host:port WaitForURL and PortHeld probe for rawURL. Callers
+// name it in their own errors instead of the URL, which may carry a token in
+// its userinfo, query or fragment (issue #2222). Its error never quotes rawURL.
+func ProbeAddr(rawURL string) (string, error) { return addrFromURL(rawURL) }
+
 // addrFromURL extracts host:port from rawURL. If the URL omits a port, a
 // default is inferred from the scheme (http→80, https→443). Unsupported
 // schemes return an explanatory error so misconfigurations surface early.

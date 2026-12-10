@@ -27,6 +27,7 @@ func TestValidateServices(t *testing.T) {
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "http://u:p@127.0.0.1/"}}}, "ready_url"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "http://127.0.0.1/healthz?token=s"}}}, "ready_url"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "http://127.0.0.1/healthz#token=s"}}}, "fragment"},
+		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "http://127.0.0.1/healthz#"}}}, "fragment"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", DependsOn: []string{"nope"}}}}, `no service is named "nope"`},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", DependsOn: []string{"x"}}}}, "itself"},
 		{Config{Services: []ServiceConfig{
@@ -54,6 +55,7 @@ func TestValidateServices_ReadyURLErrorsHideSecrets(t *testing.T) {
 		"http://user:" + secret + "/healthz",
 		"http://127.0.0.1/%zz?token=" + secret,
 		"http://us er:" + secret + "@127.0.0.1/",
+		"http://127.0.0.1/healthz#%zz" + secret,
 	} {
 		cfg := Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: raw}}}
 		errs := cfg.ValidateServices()
