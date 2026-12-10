@@ -15,3 +15,14 @@ func TestValidateEnvKeys(t *testing.T) {
 		require.Error(t, err, "%q", key)
 	}
 }
+
+// The part after '=' may be a credential pasted into the name: it never
+// appears in the error.
+func TestValidateEnvKeys_ErrorHidesWhatFollowsTheSeparator(t *testing.T) {
+	for _, key := range []string{"AUTH=blue-finch-7", "AUTH\x00blue-finch-7"} {
+		err := ValidateEnvKeys(map[string]string{key: "v"})
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "blue-finch-7")
+		require.Contains(t, err.Error(), `"AUTH"`)
+	}
+}

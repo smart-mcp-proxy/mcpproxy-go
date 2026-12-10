@@ -10,7 +10,7 @@ import (
 // written: an empty name, or one containing `=` or a NUL. The process
 // environment is split at the first `=`, so a key such as
 // `SEARXNG_URL=http://elsewhere` would set (and override) SEARXNG_URL.
-// The error names the offending key with %q, so a NUL is shown escaped.
+// The error names only the part of the key before the first '=' or NUL.
 func ValidateEnvKeys(env map[string]string) error {
 	keys := make([]string, 0, len(env))
 	for k := range env {
@@ -22,7 +22,9 @@ func ValidateEnvKeys(env map[string]string) error {
 		case k == "":
 			return fmt.Errorf("env variable names must not be empty")
 		case strings.ContainsAny(k, "=\x00"):
-			return fmt.Errorf("env variable name %q must not contain '=' or a NUL character", k)
+			// Name only what comes before the first '=' or NUL: what
+			// follows may be a value pasted into the name, a credential.
+			return fmt.Errorf("env variable name starting %q must not contain '=' or a NUL character", k[:strings.IndexAny(k, "=\x00")])
 		}
 	}
 	return nil

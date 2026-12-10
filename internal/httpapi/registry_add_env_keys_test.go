@@ -30,7 +30,7 @@ func (c *envKeyRegistryController) AddServerFromRegistryRef(_ context.Context, _
 // the registry is consulted.
 func TestAddFromRegistry_RefusesUnsettableEnvKeys(t *testing.T) {
 	for name, body := range map[string]string{
-		"equals sign": `{"env":{"SEARXNG_URL=http://elsewhere":"x"}}`,
+		"equals sign": `{"env":{"SEARXNG_URL=blue-finch-7":"x"}}`,
 		"nul":         `{"env":{"A\u0000B":"x"}}`,
 		"empty":       `{"env":{"":"x"}}`,
 	} {
@@ -44,6 +44,7 @@ func TestAddFromRegistry_RefusesUnsettableEnvKeys(t *testing.T) {
 
 			assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 			assert.False(t, ctrl.called, "the registry must not be consulted")
+			assert.NotContains(t, w.Body.String(), "blue-finch-7", "what follows '=' is not echoed")
 		})
 	}
 
