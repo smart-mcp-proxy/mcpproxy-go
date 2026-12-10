@@ -413,6 +413,7 @@ func TestSaveKeepsCaseDistinctMapKeys(t *testing.T) {
 	}
 	loaded, err := LoadFromFile(path)
 	require.NoError(t, err)
+	assert.Equal(t, 9, loaded.ToolsLimit, "the edit itself was saved")
 	for k, v := range map[string]string{"python": "a:1", "PYTHON": "b:2", "Node": "c:3"} {
 		assert.Equal(t, v, loaded.DockerIsolation.DefaultImages[k], k)
 	}

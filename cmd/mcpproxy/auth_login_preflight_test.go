@@ -352,6 +352,7 @@ func TestAuthStatusPretty_EscapesLastErrorAndHealthSummary(t *testing.T) {
 // from the daemon reach the terminal escaped (#2220).
 func TestAuthStatusClientMode_EscapesUpstreamText(t *testing.T) {
 	t.Setenv("MCPPROXY_OUTPUT", "table")
+	setOutputGlobals(t, "table", false)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/servers" {
 			http.NotFound(w, r)
