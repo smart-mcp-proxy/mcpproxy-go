@@ -2555,7 +2555,9 @@ func (m *Manager) ClearOAuthState(serverName string) error {
 	if err := m.db.db.Update(func(tx *bbolt.Tx) error {
 		bucket := tx.Bucket([]byte(OAuthTokenBucket))
 		if bucket == nil {
-			return fmt.Errorf("oauth token bucket not found")
+			// No bucket, no OAuth state: nothing to clear. An error here read
+			// as "not found", which the REST logout maps to a 404 (#2220).
+			return nil
 		}
 		n, err := clearOAuthStateTx(bucket, serverName)
 		cleared = n

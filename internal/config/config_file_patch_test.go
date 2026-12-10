@@ -395,3 +395,25 @@ func TestSavePatchesKeySpelledInAnotherCase(t *testing.T) {
 	assert.Contains(t, got, `"TOOLS_LIMIT": 15`, "a key the file holds stays, even at its default")
 	assert.Contains(t, got, `"Logging": {"LEVEL": "warn"}`, got)
 }
+
+// A map's keys are the user's own, not field names: two that differ only in
+// case both survive a save that edits something else (#2220).
+func TestSaveKeepsCaseDistinctMapKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	original := "{\n  \"docker_isolation\": {\"default_images\": {\"python\": \"a:1\", \"PYTHON\": \"b:2\", \"Node\": \"c:3\"}}\n}\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "b:2", cfg.DockerIsolation.DefaultImages["PYTHON"])
+
+	cfg.ToolsLimit = 9
+	got := saveAndRead(t, path, cfg)
+	for _, k := range []string{`"python": "a:1"`, `"PYTHON": "b:2"`, `"Node": "c:3"`} {
+		assert.Contains(t, got, k, got)
+	}
+	loaded, err := LoadFromFile(path)
+	require.NoError(t, err)
+	for k, v := range map[string]string{"python": "a:1", "PYTHON": "b:2", "Node": "c:3"} {
+		assert.Equal(t, v, loaded.DockerIsolation.DefaultImages[k], k)
+	}
+}

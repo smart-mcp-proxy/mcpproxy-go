@@ -43,8 +43,9 @@ func TestClearOAuthToken_RemovesTheStoredToken(t *testing.T) {
 	m, sm := clearTokenManager(t, sc)
 
 	require.NoError(t, m.ClearOAuthToken("alpha"))
-	_, err := sm.GetBoltDB().GetOAuthToken(oauth.GenerateServerKey(sc.Name, sc.URL))
-	assert.Error(t, err, "the token must be gone")
+	tok, err := sm.GetBoltDB().GetOAuthToken(oauth.GenerateServerKey(sc.Name, sc.URL))
+	assert.Nil(t, tok, "the token must be gone")
+	assert.ErrorContains(t, err, "oauth token not found", "a miss, not some other read failure")
 }
 
 // A logout with nothing stored still succeeds: ClearOAuthState treats an

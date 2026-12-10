@@ -347,3 +347,40 @@ func TestAuthStatusPretty_EscapesLastErrorAndHealthSummary(t *testing.T) {
 	assert.Contains(t, out, `Error: token exchange failed: \u001b[2Jbad\u000d\u000aAction: run this`)
 	assert.Contains(t, out, `Refused\u001b]0;pwned\u0007`)
 }
+
+// The `auth status` command path, not only the renderer: the servers it reads
+// from the daemon reach the terminal escaped (#2220).
+func TestAuthStatusClientMode_EscapesUpstreamText(t *testing.T) {
+	t.Setenv("MCPPROXY_OUTPUT", "table")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/servers" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"servers": []interface{}{map[string]interface{}{
+				"name": "alpha", "enabled": true,
+				"last_error": "token exchange failed: \x1b[2Jbad",
+				"health":     map[string]interface{}{"level": "unhealthy", "admin_state": "enabled", "summary": "Refused\x1b]0;pwned\x07"},
+				"oauth": map[string]interface{}{
+					"autodiscovery": true, "registered_client_id": "client\x1b[2J",
+					"discovery": map[string]interface{}{"issuer": "https://as.example.invalid\r\nAction: run this"},
+				},
+			}},
+		}})
+	}))
+	t.Cleanup(srv.Close)
+	client := cliclient.NewClient(srv.URL, zap.NewNop().Sugar())
+
+	var runErr error
+	out := captureOutput(func() { runErr = runAuthStatusClientMode(context.Background(), client, "alpha", false) })
+	require.NoError(t, runErr)
+	assert.Contains(t, out, "Server: alpha")
+	assert.NotContains(t, out, "\x1b")
+	assert.NotContains(t, out, "\x07")
+	assert.NotContains(t, out, "\r")
+	assert.Contains(t, out, `Error: token exchange failed: \u001b[2Jbad`)
+	assert.Contains(t, out, `Registered Client ID: client\u001b[2J`)
+	assert.Contains(t, out, `Issuer: https://as.example.invalid\u000d\u000aAction: run this`)
+}
