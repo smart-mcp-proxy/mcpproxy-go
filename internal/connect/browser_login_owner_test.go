@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // afterPendingPublished runs fn once, right after the writer's pending state has
@@ -181,6 +182,57 @@ func TestConcurrentWriters_EndWithOneConsistentState(t *testing.T) {
 		if strings.Contains(n, "undo-tmp") {
 			t.Fatalf("stray temp %s", n)
 		}
+	}
+}
+
+// A connect reads the config only once it holds the config's lock, so it never
+// reads a file another writer in this process is replacing. Its read once ran
+// before the lock; on Windows, opening the file while another writer renamed
+// over it failed with an access error and the connect was reported as denied
+// (#2164).
+func TestConnect_ReadsTheConfigUnderItsLock(t *testing.T) {
+	svc, home := testService(t)
+	withFakeMinter(svc)
+	cfg := ConfigPath("claude-code", home)
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte(`{"mcpServers":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	unlock, err := lockConfig(cfg) // another writer, mid-write
+	if err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		res *ConnectResult
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		res, err := svc.ConnectWithOptions("claude-code", "", ConnectOptions{})
+		done <- outcome{res, err}
+	}()
+	// Give a read outside the lock every chance to happen first; with the
+	// read under the lock the result does not depend on this wait.
+	time.Sleep(50 * time.Millisecond)
+	// The other writer's write lands, then it releases the lock.
+	if err := os.WriteFile(cfg, []byte(`{"mcpServers":{"mcpproxy":{"type":"http","url":"http://example.invalid/mcp"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+
+	select {
+	case o := <-done:
+		if o.err != nil {
+			t.Fatalf("connect: %v", o.err)
+		}
+		if o.res == nil || o.res.Action != "already_exists" {
+			t.Fatalf("the connect must decide on the file as the other writer left it: %+v", o.res)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the connect never finished")
 	}
 }
 

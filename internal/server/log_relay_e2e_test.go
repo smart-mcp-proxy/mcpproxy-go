@@ -34,6 +34,30 @@ import (
 // once, then waits.
 func newLogUpstream(t *testing.T, name string) string {
 	t.Helper()
+	url, _ := newLogUpstreamWithStats(t, name)
+	return url
+}
+
+// logUpstreamStats is what a log upstream saw of its "work" calls: the order
+// they entered in (by "who") and the most that ran at once.
+type logUpstreamStats struct {
+	mu      sync.Mutex
+	entered []string
+	peak    int32
+}
+
+func (s *logUpstreamStats) snapshot() ([]string, int32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.entered...), s.peak
+}
+
+// newLogUpstreamWithStats is newLogUpstream that also reports what its "work"
+// tool saw, so a test can assert ordering from the upstream itself rather
+// than from wall-clock durations.
+func newLogUpstreamWithStats(t *testing.T, name string) (string, *logUpstreamStats) {
+	t.Helper()
+	stats := &logUpstreamStats{}
 	hooks := &mcpserver.Hooks{}
 	hooks.AddBeforeSetLevel(func(context.Context, any, *mcp.SetLevelRequest) {
 		t.Errorf("%s: a client's logging/setLevel reached the upstream", name)
@@ -50,9 +74,13 @@ func newLogUpstream(t *testing.T, name string) string {
 	var working atomic.Int32 // "work" calls in the upstream
 	srv.AddTool(mcp.Tool{Name: "work", Description: "Does slow work and logs", InputSchema: schema},
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			working.Add(1)
+			n := working.Add(1)
 			defer working.Add(-1)
 			who, _ := req.GetArguments()["who"].(string)
+			stats.mu.Lock()
+			stats.entered = append(stats.entered, who)
+			stats.peak = max(stats.peak, n)
+			stats.mu.Unlock()
 			ms, _ := req.GetArguments()["ms"].(float64)
 			if ms == 0 {
 				ms = 300
@@ -121,7 +149,7 @@ func newLogUpstream(t *testing.T, name string) string {
 		})
 	hs := httptest.NewServer(mcpserver.NewStreamableHTTPServer(srv))
 	t.Cleanup(func() { closeHTTPFixture(hs) })
-	return hs.URL
+	return hs.URL, stats
 }
 
 // logNotes collects the log messages one client receives.
@@ -461,7 +489,8 @@ func mintScopedAgentToken(t *testing.T, srv *Server, name string, servers ...str
 // it.
 func TestLogRelay_QueuedCallGetsNothingBeforeItsTurn(t *testing.T) {
 	one := 1
-	env := startFwdEnv(t, []*config.ServerConfig{fwdServerCfg("slow", newLogUpstream(t, "slow"), func(sc *config.ServerConfig) {
+	upstreamURL, stats := newLogUpstreamWithStats(t, "slow")
+	env := startFwdEnv(t, []*config.ServerConfig{fwdServerCfg("slow", upstreamURL, func(sc *config.ServerConfig) {
 		sc.MaxConcurrentRequests, sc.QueueSize = &one, &one
 	})}, nil)
 	ca, _, la := env.logClient("/mcp", nil)
@@ -477,18 +506,29 @@ func TestLogRelay_QueuedCallGetsNothingBeforeItsTurn(t *testing.T) {
 			"intent": map[string]any{"operation_type": "read"},
 		})
 	}()
-	time.Sleep(200 * time.Millisecond) // a is in flight upstream
-	var bTook time.Duration
+	// a's first message means a is running in the upstream, so it holds the
+	// server's only slot. A fixed sleep here let b win the slot on a slow
+	// runner, which reversed the order the test is about.
+	var gotA []map[string]any
+	require.Eventually(t, func() bool {
+		gotA = append(gotA, la.take()...)
+		for _, f := range gotA {
+			if f["data"] == "slow qa 0" {
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 5*time.Millisecond, "a reached the upstream: %v", gotA)
 	go func() {
 		defer wg.Done()
-		start := time.Now()
 		logCall(t, cb, "call_tool_read", logWrapperArgs("slow", "work", "qb"))
-		bTook = time.Since(start)
 	}()
-	gotA := waitDone(t, la, "slow", "qa")
+	gotA = append(gotA, waitDone(t, la, "slow", "qa")...)
 	require.GreaterOrEqual(t, len(gotA), 3, "a got its own messages: %v", gotA)
 	wg.Wait()
-	assert.Greater(t, bTook, 800*time.Millisecond, "b waited for a's turn to end")
+	entered, peak := stats.snapshot()
+	assert.Equal(t, []string{"qa", "qb"}, entered, "b reached the upstream after a")
+	assert.Equal(t, int32(1), peak, "b waited for a's turn to end")
 	gotB := waitDone(t, lb, "slow", "qb")
 	for _, f := range gotB {
 		assert.Contains(t, f["data"], "slow qb ", "b, queued behind a, got only its own: %v", gotB)
