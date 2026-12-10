@@ -50,6 +50,54 @@ From the CLI see [Catalog Commands](../cli/catalog-commands.md); the
 `GET /api/v1/catalog/search` ([REST API](../api/rest-api.md#catalog)) and the MCP
 tool is `search_servers`.
 
+## Recipes: servers that bring their services
+
+Some built-in entries are recipes: a server plus the [services](services.md)
+it needs. Adding `reference/searxng` adds a server named `searxng` that runs
+`npx -y mcp-searxng`, with `SEARXNG_URL` set and `depends_on: ["searxng"]`,
+and adds a `searxng` service that runs a private SearXNG instance in Docker on
+`127.0.0.1:18888`. The Web UI card, `catalog show`, and the `services` field
+of a REST catalog result or a `search_servers` item name each service before
+you add.
+
+- A service that already exists with the same command, args, env, working
+  directory and `ready_url` is reused, and its other settings (such as
+  `enabled`) are left as you set them.
+- A different service with the same name refuses the add with
+  `service_conflict` (HTTP 409) and writes nothing. Rename or remove that
+  service, then add again. The services and the server are saved in one
+  commit, so an add that fails writes neither. A release that pins a newer
+  image counts as different from the copy an older release added, so a second
+  add after an upgrade needs the old service renamed or removed first.
+- A recipe's fixed env keys (`SEARXNG_URL`) cannot be overridden on the add
+  (`recipe_env_fixed`, HTTP 400), since the service is started to match them.
+  The recipe uses port 18888. To use another port, change it in three places
+  after adding: the service's `-p` argument, its `ready_url` and the server's
+  `SEARXNG_URL`.
+- The server is quarantined as usual. Its services stay idle until the server
+  is approved, and then start. Until then the server waits for them, so its
+  tools cannot be inspected before approval. A service runs for any approved
+  server that depends on its name, so a server you approved earlier with
+  `depends_on: ["searxng"]` and no such service starts it as soon as the
+  recipe adds it.
+- A recipe counts as added only for a server that depends on its services:
+  your own `npx -y mcp-searxng` server pointing at another instance does not
+  stop the card from offering the recipe.
+- `mcpproxy catalog search` says under its table when an entry also runs a
+  service.
+- Recipes cannot be added through the MCP `upstream_servers` tool
+  (`recipe_not_allowed`): an agent must not start a service. Use the Web UI,
+  `mcpproxy catalog add` or the REST API.
+- With [Docker isolation](docker-isolation.md) on, the server runs in a
+  container where `127.0.0.1` is the container itself, so it can't reach the
+  service. Turn isolation off for that server with
+  `"isolation": {"mode": "none"}`.
+
+Only the built-in reference source has recipes. A service runs a command on
+your machine, so a catalog source fetched over the network can never supply
+one: the services and env of a recipe are not part of the registry JSON
+format.
+
 ## Security model
 
 - **The client never sends a config blob.** Only the registry reference plus
@@ -163,6 +211,8 @@ Failure carries the cross-surface error code:
 ```
 
 `missing_inputs` is present only for `code == "missing_required_input"`.
+A recipe whose service name is taken by a different service fails with
+`409` and `code: "service_conflict"`.
 
 ### Refresh a registry's cache
 

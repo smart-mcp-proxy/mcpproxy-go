@@ -141,7 +141,7 @@ func (s *Supervisor) Apply(cfg *config.Config) {
 		}
 		keep[svc.Name] = true
 		r := s.runners[svc.Name]
-		if r != nil && sameProcess(r.spec, svc) {
+		if r != nil && SameProcess(r.spec, svc) {
 			r.spec = svc
 			continue
 		}
@@ -216,9 +216,9 @@ func wantedServices(cfg *config.Config) map[string]bool {
 	return wanted
 }
 
-// sameProcess reports whether a and b start the same process, so a running
+// SameProcess reports whether a and b start the same process, so a running
 // service is not restarted for an edit of enabled or always_on.
-func sameProcess(a, b config.ServiceConfig) bool {
+func SameProcess(a, b config.ServiceConfig) bool {
 	return a.Command == b.Command && slices.Equal(a.Args, b.Args) && maps.Equal(a.Env, b.Env) &&
 		a.WorkingDir == b.WorkingDir && a.ReadyURL == b.ReadyURL
 }
@@ -273,7 +273,7 @@ func (s *Supervisor) startLocked(svc config.ServiceConfig, prev *runner) {
 // exit, back off, start again.
 func (s *Supervisor) run(ctx context.Context, r *runner) {
 	defer close(r.done)
-	// Apply only ever changes enabled or always_on of a live runner (sameProcess), so the
+	// Apply only ever changes enabled or always_on of a live runner (SameProcess), so the
 	// fields that start the process are read once.
 	s.mu.Lock()
 	spec, out := r.spec, s.logs[r.spec.Name]

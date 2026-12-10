@@ -7050,8 +7050,9 @@ func (s *Server) handleSearchRegistryServers(w http.ResponseWriter, r *http.Requ
 // @Param        serverId  path      string                            true   "Server ID within the registry"
 // @Param        body      body      contracts.AddFromRegistryRequest  false  "Optional overrides (name, env, enabled)"
 // @Success      200       {object}  contracts.SuccessResponse         "Server added (quarantined)"
-// @Failure      400       {object}  contracts.ErrorResponse           "no_install_info | missing_required_input | duplicate_name"
+// @Failure      400       {object}  contracts.ErrorResponse           "no_install_info | missing_required_input | duplicate_name | recipe_env_fixed"
 // @Failure      404       {object}  contracts.ErrorResponse           "registry_not_found | server_not_found"
+// @Failure      409       {object}  contracts.ErrorResponse           "service_conflict (a service of that name already runs something else)"
 // @Failure      500       {object}  contracts.ErrorResponse           "Internal server error"
 // @Security     ApiKeyAuth
 // @Security     ApiKeyQuery
@@ -7313,11 +7314,13 @@ func registryAddErrorStatus(code string) int {
 	case "registry_not_found", "server_not_found":
 		return http.StatusNotFound
 	case "no_install_info", "missing_required_input", "duplicate_name", "invalid_registry_url",
-		"registry_source_unusable", "unsupported_registry_protocol":
+		"registry_source_unusable", "unsupported_registry_protocol", "recipe_env_fixed":
 		return http.StatusBadRequest
+	case "recipe_not_allowed":
+		return http.StatusForbidden
 	case "registries_locked":
 		return http.StatusForbidden
-	case "registry_shadows_builtin", "duplicate_registry":
+	case "registry_shadows_builtin", "duplicate_registry", "service_conflict":
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError

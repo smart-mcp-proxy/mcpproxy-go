@@ -2161,13 +2161,20 @@ func (p *MCPProxyServer) handleSearchServers(ctx context.Context, request mcp.Ca
 		p.emitActivityInternalToolCall(ctx, "search_servers", "", "", "", sessionID, requestID, "error", err.Error(), measuredSince(startTime), args, nil, nil, "")
 		return mcp.NewToolResultError(fmt.Sprintf("Search failed: %v", err)), nil
 	}
+	type registryServerEntry struct {
+		registries.ServerEntry
+		// Services a built-in recipe also adds and starts; ServerEntry keeps
+		// them out of its JSON.
+		Services []config.ServiceConfig `json:"services,omitempty"`
+	}
+	out := make([]registryServerEntry, len(servers))
 	for i := range servers {
-		servers[i] = catalogServerEntryWithSecretLike(servers[i])
+		out[i] = registryServerEntry{catalogServerEntryWithSecretLike(servers[i]), servers[i].Services}
 	}
 
 	// Format response
 	response := map[string]interface{}{
-		"servers":  servers,
+		"servers":  out,
 		"registry": registry,
 		"total":    len(servers),
 		"query":    search,
@@ -2215,6 +2222,9 @@ type mcpCatalogServerEntry struct {
 	// because its live search failed (Spec 109 D35); the source is then also in
 	// the response's unavailable[] with fallback "cached_listing".
 	FromCache bool `json:"from_cache,omitempty"`
+	// Services are the helper processes adding this entry also adds and
+	// starts (built-in recipes only); ServerEntry keeps them out of its JSON.
+	Services []config.ServiceConfig `json:"services,omitempty"`
 }
 
 // catalogServerEntryWithSecretLike returns a copy of entry whose
@@ -2266,6 +2276,7 @@ func (p *MCPProxyServer) handleSearchServersAllSources(ctx context.Context, sess
 			Popularity:  h.Popularity,
 			Source:      h.Source,
 			FromCache:   h.FromCache,
+			Services:    h.Entry.Services,
 		})
 	}
 

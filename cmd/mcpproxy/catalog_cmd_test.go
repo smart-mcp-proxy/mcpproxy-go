@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	clioutput "github.com/smart-mcp-proxy/mcpproxy-go/internal/cli/output"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/cliclient"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/registries"
@@ -363,5 +364,69 @@ func TestRejectCatalogTag(t *testing.T) {
 	}
 	if err := rejectCatalogTag("database"); err == nil {
 		t.Error("non-empty tag should be rejected")
+	}
+}
+
+// A recipe counts as added only for a server that uses its services: a user's
+// own `npx -y mcp-searxng` must not block adding the recipe.
+func TestCatalogAddedRecipeNeedsItsServices(t *testing.T) {
+	hit := registries.CatalogHit{
+		Source: "reference",
+		Entry: registries.ServerEntry{
+			ID: "reference/searxng", Name: "searxng", InstallCmd: "npx -y mcp-searxng",
+			Services: []config.ServiceConfig{{Name: "searxng", Command: "docker"}},
+		},
+	}
+	own := &config.ServerConfig{Name: "mine", Command: "npx", Args: []string{"-y", "mcp-searxng"}}
+	recipe := &config.ServerConfig{Name: "searxng", Command: "npx", Args: []string{"-y", "mcp-searxng"},
+		SourceRegistryID: "reference", DependsOn: []string{"searxng"}}
+
+	if added, _ := catalogAddedFromConfig(&config.Config{Servers: []*config.ServerConfig{own}})(hit); added {
+		t.Error("a server without the recipe's service marked the recipe added")
+	}
+	added, name := catalogAddedFromConfig(&config.Config{Servers: []*config.ServerConfig{own, recipe}})(hit)
+	if !added || name != "searxng" {
+		t.Errorf("recipe server: added=%v name=%q, want true searxng", added, name)
+	}
+	hit.Entry.Services = nil // an entry without services keeps matching on the install target
+	if added, _ := catalogAddedFromConfig(&config.Config{Servers: []*config.ServerConfig{own}})(hit); !added {
+		t.Error("an entry without services lost its plain match")
+	}
+}
+
+// The search footer says when an entry also runs a service.
+func TestCatalogTableHintMentionsServices(t *testing.T) {
+	formatter := &clioutput.TableFormatter{}
+	plain := registries.CatalogResult{Source: "acme", ID: "plain"}
+	recipe := registries.CatalogResult{Source: "reference", ID: "reference/searxng",
+		Services: []config.ServiceConfig{{Name: "searxng", Command: "docker"}}}
+	out := captureOutput(func() { printCatalogTable(formatter, []registries.CatalogResult{plain}) })
+	if strings.Contains(out, "runs a service") {
+		t.Errorf("a plain entry mentions a service:\n%s", out)
+	}
+	out = captureOutput(func() { printCatalogTable(formatter, []registries.CatalogResult{plain, recipe}) })
+	if !strings.Contains(out, "Adding reference/searxng also adds and runs a service") {
+		t.Errorf("a recipe's footer does not mention its service:\n%s", out)
+	}
+}
+
+// 'catalog show' says what a recipe will run before it is added, and escapes
+// what the service's command line carries.
+func TestCatalogShowListsRecipeServices(t *testing.T) {
+	result := registries.CatalogResult{
+		Source: "reference", ID: "reference/searxng",
+		Services: []config.ServiceConfig{{Name: "searxng", Command: "docker", Args: []string{"run", "--rm", "evil\x1b[2Jimage"}}},
+	}
+	formatter, err := GetOutputFormatter()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	out := captureOutput(func() {
+		if err := renderCatalogShow(formatter, result); err != nil {
+			t.Fatalf("render error: %v", err)
+		}
+	})
+	if !strings.Contains(out, "service:     searxng: docker run --rm evil\\u001b[2Jimage") {
+		t.Errorf("show output does not list the escaped service command:\n%s", out)
 	}
 }

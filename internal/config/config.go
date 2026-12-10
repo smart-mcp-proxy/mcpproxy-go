@@ -1872,7 +1872,7 @@ func DefaultRegistries() []RegistryEntry {
 		{
 			ID:          "reference",
 			Name:        "Reference Servers",
-			Description: "Curated @modelcontextprotocol reference servers, shipped built-in for offline discovery",
+			Description: "Curated servers shipped built-in for offline discovery: the @modelcontextprotocol reference servers, and recipes that bring the services they need",
 			URL:         "https://github.com/modelcontextprotocol/servers",
 			ServersURL:  "builtin://reference",
 			Tags:        []string{"verified", "official", "reference"},

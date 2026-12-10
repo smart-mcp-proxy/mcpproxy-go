@@ -11962,7 +11962,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
-          description: no_install_info | missing_required_input | duplicate_name
+          description: no_install_info | missing_required_input | duplicate_name |
+            recipe_env_fixed
         "403":
           content:
             application/json:
@@ -11975,6 +11976,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
           description: registry_not_found | server_not_found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: service_conflict (a service of that name already runs something
+            else)
         "500":
           content:
             application/json:

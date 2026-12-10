@@ -1146,6 +1146,8 @@ export interface CatalogResult {
    * search failed (Spec 109 D35). The source is then also in `unavailable`.
    */
   from_cache?: boolean
+  /** Helper processes adding this entry also adds and starts (built-in recipes only). */
+  services?: ServiceConfig[]
 }
 
 export interface CatalogSourceError {
