@@ -4800,6 +4800,9 @@ func (p *MCPProxyServer) handleAddServerFromRegistry(ctx context.Context, reques
 		if err := json.Unmarshal([]byte(envJSON), &env); err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("Invalid env_json format: %v", err)), nil
 		}
+		if err := contracts.ValidateEnvKeys(env); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 	}
 
 	// enabled defaults to true; an explicit false disables on add.

@@ -518,6 +518,15 @@ func (s *Supervisor) WaitFor(dependsOn []string) *types.ServiceWait {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cfg == nil {
+		// No config applied yet, so no service has started: wait rather than
+		// let the server connect without its helper (#2221). The first Apply
+		// starts the services, and each one's transition to running
+		// reconnects its servers.
+		for _, name := range dependsOn {
+			if name != "" {
+				return &types.ServiceWait{Service: name, Detail: "services are not started yet"}
+			}
+		}
 		return nil
 	}
 	var first *types.ServiceWait
