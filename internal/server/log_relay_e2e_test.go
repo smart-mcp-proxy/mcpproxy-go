@@ -509,21 +509,25 @@ func TestLogRelay_QueuedCallGetsNothingBeforeItsTurn(t *testing.T) {
 	// a's first message means a is running in the upstream, so it holds the
 	// server's only slot. A fixed sleep here let b win the slot on a slow
 	// runner, which reversed the order the test is about.
-	var gotA []map[string]any
-	require.Eventually(t, func() bool {
-		gotA = append(gotA, la.take()...)
-		for _, f := range gotA {
-			if f["data"] == "slow qa 0" {
-				return true
+	var gotA []map[string]any // one accumulator: a poll may drain "done" too
+	waitA := func(data string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			gotA = append(gotA, la.take()...)
+			for _, f := range gotA {
+				if f["data"] == data {
+					return true
+				}
 			}
-		}
-		return false
-	}, 10*time.Second, 5*time.Millisecond, "a reached the upstream: %v", gotA)
+			return false
+		}, 10*time.Second, 5*time.Millisecond, "a sent %q: %v", data, gotA)
+	}
+	waitA("slow qa 0")
 	go func() {
 		defer wg.Done()
 		logCall(t, cb, "call_tool_read", logWrapperArgs("slow", "work", "qb"))
 	}()
-	gotA = append(gotA, waitDone(t, la, "slow", "qa")...)
+	waitA("slow qa done")
 	require.GreaterOrEqual(t, len(gotA), 3, "a got its own messages: %v", gotA)
 	wg.Wait()
 	entered, peak := stats.snapshot()

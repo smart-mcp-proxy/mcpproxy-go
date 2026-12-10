@@ -201,10 +201,13 @@ func TestConnect_ReadsTheConfigUnderItsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	unlock, err := lockConfig(cfg) // another writer, mid-write
+	unlockOnce, err := lockConfig(cfg) // another writer, mid-write
 	if err != nil {
 		t.Fatal(err)
 	}
+	var release sync.Once
+	unlock := func() { release.Do(unlockOnce) }
+	defer unlock() // also on a failed write below, so the connect is not left waiting
 	type outcome struct {
 		res *ConnectResult
 		err error
