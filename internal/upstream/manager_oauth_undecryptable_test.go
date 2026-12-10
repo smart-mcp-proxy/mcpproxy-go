@@ -20,7 +20,6 @@ import (
 	"go.etcd.io/bbolt"
 	"go.uber.org/zap"
 
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
@@ -94,14 +93,6 @@ func TestRefreshOAuthToken_UndecryptableRow(t *testing.T) {
 	assert.Equal(t, before, managerRaw(t, sm, key))
 }
 
-// manager.go storedAccessToken (the header injector's read): "" and no
-// panic; it never triggers a login.
-func TestStoredAccessToken_UndecryptableRow(t *testing.T) {
-	sc := &config.ServerConfig{Name: "sealed-header", URL: "https://sealed.example.invalid/mcp", Protocol: "http", Enabled: true}
-	m, _, _ := undecryptableManager(t, sc)
-	assert.Equal(t, "", m.storedAccessToken(sc, commitview.CredentialBinding{}))
-}
-
 // oauthReadPathInventory is plan D8: every production caller (file and
 // enclosing function) of a stored-OAuth-token read outside internal/storage.
 // Each one was reviewed to distinguish the undecryptable error from "no
@@ -123,6 +114,10 @@ var oauthReadPathInventory = []string{
 	"internal/oauth/refresh_manager.go:RefreshManager.lookupToken",
 	"internal/runtime/runtime.go:Runtime.GetAllServers",
 	"internal/upstream/core/client.go:Client.RefreshOAuthTokenDirect",
+	// GH #2193: an undecryptable row reads as "no stored token" here, but
+	// every manual login is refused on it first
+	// (rejectManualLoginOnUndecryptableToken), so this never decides one.
+	"internal/upstream/core/connection_oauth.go:Client.hasStoredOAuthToken",
 	"internal/upstream/core/connection_oauth.go:Client.storedOAuthTokenUndecryptable",
 	"internal/upstream/core/connection_oauth.go:Client.trySSEOAuthAuth",
 	"internal/upstream/core/connection_oauth.go:Client.tryOAuthAuth",
@@ -132,7 +127,6 @@ var oauthReadPathInventory = []string{
 	"internal/upstream/core/oauth_refresh_replay.go:Client.withRefreshReplay",
 	"internal/upstream/manager.go:Manager.RefreshOAuthToken",
 	"internal/upstream/manager.go:Manager.scanForNewTokens",
-	"internal/upstream/manager.go:Manager.storedAccessToken",
 }
 
 var oauthReadFuncs = map[string]bool{

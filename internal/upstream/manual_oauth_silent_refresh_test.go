@@ -114,13 +114,15 @@ func TestStartManualOAuthQuick_SilentRefreshDoesNotEndLogin(t *testing.T) {
 // with a stored token must start a real authorization.
 func TestStartManualOAuthQuick_StoredTokenNoOAuthBlockStartsAuthorization(t *testing.T) {
 	f := newSilentRefreshFixture(t, "relogin-no-oauth-block", nil)
-	before := f.accessToken(t)
 
 	result, err := f.m.StartManualOAuthQuick(f.name)
 	require.NoError(t, err, "a user-requested sign-in on a server with a stored token must start")
 	require.NotNil(t, result)
 	require.NotEmpty(t, result.AuthURL)
 	assert.Contains(t, result.AuthURL, f.srv.AuthorizationEndpoint)
+	// Compare with the token after the sign-in's own silent refresh, so only
+	// this sign-in's code exchange can satisfy the check below.
+	before := f.accessToken(t)
 
 	completeTestSignIn(t, f.srv, result.AuthURL)
 	require.Eventually(t, func() bool {

@@ -98,11 +98,9 @@ func (c *Client) storedDCRClientCleared(serverKey string) bool {
 	if c.storage == nil {
 		return false
 	}
-	rec, err := c.storage.GetOAuthTokenBound(serverKey, c.CredentialBinding())
-	if err != nil {
-		return false
-	}
-	return rec == nil || rec.ClientID == ""
+	// A deleted row (a logout) reads as no client, without an error.
+	clientID, _, _, _, _, err := c.storage.GetOAuthClientCredentialsBound(serverKey, c.CredentialBinding())
+	return err == nil && clientID == ""
 }
 
 // errDCRRegistrationSuperseded: another login stored its own client

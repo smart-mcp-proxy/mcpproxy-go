@@ -3305,7 +3305,10 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 		}
 		m.logger.Info("OAuth token obtained, triggering reconnect",
 			zap.String("server", cfg.Name))
-		if err := m.RetryConnection(cfg.Name); err != nil {
+		// Reconnect only the instance this login ran for: a same-name
+		// replacement registered meanwhile is not this login's.
+		binding := client.CredentialBinding()
+		if err := m.retryConnection(cfg.Name, binding, !binding.IsZero()); err != nil {
 			m.logger.Warn("Failed to trigger reconnect after OAuth",
 				zap.String("server", cfg.Name),
 				zap.Error(err))
@@ -3313,27 +3316,6 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	}()
 
 	return result, nil
-}
-
-// storedAccessToken returns the access token persisted for the server, or ""
-// when there is none (or no storage).
-func (m *Manager) storedAccessToken(cfg *config.ServerConfig, b commitview.CredentialBinding) string {
-	if m.storage == nil {
-		return ""
-	}
-	record, err := m.storage.GetOAuthTokenBound(oauth.GenerateServerKey(cfg.Name, cfg.URL), b)
-	if oauth.IsTokenUndecryptable(err) {
-		// Spec 123 FR-031: the header injector sends no token; the
-		// connection path reports the undecryptable row, nothing here
-		// starts a login.
-		m.logger.Debug("Stored OAuth token cannot be decrypted; no access token to inject",
-			zap.String("server", cfg.Name), zap.Error(err))
-		return ""
-	}
-	if err != nil || record == nil {
-		return ""
-	}
-	return record.AccessToken
 }
 
 // StartManualOAuthWithInfo performs an in-process OAuth flow and returns the auth URL and browser status.
