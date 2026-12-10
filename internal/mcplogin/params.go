@@ -45,6 +45,9 @@ func RepeatedParam(v url.Values, names []string) string {
 // counts here, its key decoded when it can be.
 func RepeatedParamInQuery(rawQuery string, names []string) string {
 	count := make(map[string]int, len(names))
+	for _, name := range names {
+		count[name] = 0
+	}
 	for _, pair := range strings.Split(rawQuery, "&") {
 		if pair == "" {
 			continue
@@ -53,7 +56,9 @@ func RepeatedParamInQuery(rawQuery string, names []string) string {
 		if k, err := url.QueryUnescape(key); err == nil {
 			key = k
 		}
-		count[key]++
+		if _, named := count[key]; named {
+			count[key]++
+		}
 	}
 	for _, name := range names {
 		if count[name] > 1 {
@@ -61,4 +66,14 @@ func RepeatedParamInQuery(rawQuery string, names []string) string {
 		}
 	}
 	return ""
+}
+
+// StateToEcho is the state an error redirect may carry: none when state
+// itself was sent more than once, whatever other parameter also repeats,
+// since the client could not tell which of its values came back.
+func StateToEcho(rawQuery, state string) string {
+	if RepeatedParamInQuery(rawQuery, []string{"state"}) != "" {
+		return ""
+	}
+	return state
 }

@@ -60,3 +60,12 @@ func TestRepeatedParamInQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestStateToEcho(t *testing.T) {
+	if got := StateToEcho("state=a&response_type=code", "a"); got != "a" {
+		t.Fatalf("single state: got %q", got)
+	}
+	if got := StateToEcho("state=a&response_type=code&response_type=x&state=b", "a"); got != "" {
+		t.Fatalf("repeated state must not be echoed: got %q", got)
+	}
+}

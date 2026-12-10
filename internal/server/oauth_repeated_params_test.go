@@ -65,6 +65,20 @@ func TestOAuthLoginHTTP_Authorize_RepeatedParameterRefused(t *testing.T) {
 		}
 	}
 
+	// A repeated state is not echoed even when another repeated parameter
+	// decides the error.
+	{
+		q := base()
+		q.Add("response_type", "code")
+		q.Add("state", "other")
+		rec := f.get("/oauth/authorize?"+q.Encode(), nil)
+		require.Equal(t, http.StatusFound, rec.Code)
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		require.NoError(t, err)
+		assert.Equal(t, "invalid_request", loc.Query().Get("error"))
+		assert.False(t, loc.Query().Has("state"), "a repeated state is not echoed: %s", loc)
+	}
+
 	// A repeated resource is refused the same way whichever value comes
 	// first, an eligible one or one naming no client (#2220).
 	for _, order := range [][]string{

@@ -229,4 +229,15 @@ func TestRemoteOAuthHTTP_RepeatedParameterOrderAndMalformedPairs(t *testing.T) {
 	assert.Empty(t, rec.Header().Get("Location"))
 	assert.Contains(t, rec.Body.String(), "client_id must not be repeated")
 
+	// A repeated state is not echoed even when another repeated parameter
+	// decides the error.
+	q := query()
+	q.Add("response_type", "code")
+	q.Add("state", "other")
+	rec = authorize(q)
+	require.Equal(t, http.StatusFound, rec.Code, rec.Body.String())
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	require.NoError(t, err)
+	assert.Equal(t, "invalid_request", loc.Query().Get("error"))
+	assert.False(t, loc.Query().Has("state"), "a repeated state is not echoed: %s", loc)
 }
