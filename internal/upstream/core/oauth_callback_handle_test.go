@@ -115,22 +115,30 @@ func TestWaitForOAuthCallbackAsync_ProductionCallsPassWaiter(t *testing.T) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "connection_oauth.go", nil, 0)
 	require.NoError(t, err)
-	calls := 0
+	// GH #2193: both launch branches go through startCallbackWait, which
+	// reports the wait's outcome; it is the one caller of the consumer.
+	argAt := map[string]int{"waitForOAuthCallbackAsync": 4, "startCallbackWait": 6}
+	calls := map[string]int{}
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "waitForOAuthCallbackAsync" {
+		if !ok {
 			return true
 		}
-		calls++
-		require.Len(t, call.Args, 6)
-		id, ok := call.Args[4].(*ast.Ident)
+		at, watched := argAt[sel.Sel.Name]
+		if !watched {
+			return true
+		}
+		calls[sel.Sel.Name]++
+		require.Greater(t, len(call.Args), at)
+		id, ok := call.Args[at].(*ast.Ident)
 		require.True(t, ok, "%s: waiter argument must be the variable from getAuthorizationURLQuick", fset.Position(call.Pos()))
 		assert.Equal(t, "waiter", id.Name, fset.Position(call.Pos()).String())
 		return true
 	})
-	assert.Equal(t, 2, calls, "both launch branches (HEADLESS and browser) are checked")
+	assert.Equal(t, 1, calls["waitForOAuthCallbackAsync"], "startCallbackWait is the one launcher of the consumer")
+	assert.Equal(t, 2, calls["startCallbackWait"], "both launch branches (HEADLESS and browser) are checked")
 }

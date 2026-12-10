@@ -91,6 +91,20 @@ func (c *Client) persistDCRRegistration(clientID, clientSecret string) (int, err
 	return callbackPort, nil
 }
 
+// storedDCRClientCleared reports whether storage, read under this instance's
+// binding, holds no client registration for serverKey. A read error (an
+// undecryptable row, say) reports false, keeping the caller's cautious path.
+func (c *Client) storedDCRClientCleared(serverKey string) bool {
+	if c.storage == nil {
+		return false
+	}
+	rec, err := c.storage.GetOAuthTokenBound(serverKey, c.CredentialBinding())
+	if err != nil {
+		return false
+	}
+	return rec == nil || rec.ClientID == ""
+}
+
 // errDCRRegistrationSuperseded: another login stored its own client
 // registration while this login's DCR call was in flight. Every DCR in this
 // file runs only when storage held no client id, so the save is conditional
@@ -231,6 +245,17 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 			c.logger.Warn("Failed to clear the rejected DCR client registration",
 				zap.String("server", c.config.Name),
 				logSafeErrorField(clearErr))
+		} else if !cleared && c.storedDCRClientCleared(serverKey) {
+			// GH #2193: nothing replaced the registration; something else
+			// (a refresh that found the client deleted, a logout) cleared it
+			// after this attempt read it. The outcome this clear wanted is
+			// already there, so go on and re-register; the save below is
+			// conditional on storage still holding no client, so a login that
+			// stores one meanwhile still wins.
+			c.logger.Info("Stored DCR registration already cleared - re-registering",
+				zap.String("server", c.config.Name),
+				zap.String("correlation_id", correlationID),
+				zap.String("old_client_id", persistedClientID))
 		} else if !cleared {
 			// Another login replaced the rejected registration after this
 			// attempt read it. Registering yet another client here would

@@ -346,7 +346,11 @@ To switch accounts or recover an OAuth error, use **Sign in again** in the
 server card’s **More actions** menu or the detail page’s **Actions** menu.
 For an OAuth-capable upstream this remains available during reconnect attempts
 and generic timeout errors, even when the health panel does not suggest login.
-After logout it is labelled **Sign in**. Select the intended account/workspace
+After logout it is labelled **Sign in**. It starts a real authorization even
+while the stored token still works (also for a server with no `oauth` block),
+and MCPProxy keeps waiting for that sign-in until you finish it or the
+30-minute window ends, even if it refreshes the old token meanwhile.
+Select the intended account/workspace
 at the provider; if the provider reuses its own browser session, switch that
 account before starting sign-in again.
 

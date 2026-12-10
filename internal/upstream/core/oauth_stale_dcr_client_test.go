@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
@@ -616,4 +617,116 @@ func TestStaleDCRClient_RefreshAfterAbandonedSignInOnNewPort(t *testing.T) {
 	tok, err := c.oauthRefreshOnce(newStaleDCRHelperHandler(f, newID))(context.Background(), rec)
 	require.NoError(t, err, "the refresh token was issued to the stored client and must still refresh")
 	assert.NotEmpty(t, tok.AccessToken)
+}
+
+// GH #2193 item 4: the test above refreshes while the abandoned sign-in's
+// callback waiter is still pending, and its second sign-in's initialize
+// refreshes the expired token itself. Here the second sign-in starts with a
+// valid token, is abandoned completely (its wait has ended and its state is
+// gone), and only then does the access token expire: the refresh must still
+// use the stored old client, which the refresh token was issued to.
+func TestStaleDCRClient_RefreshAfterFullyAbandonedSignIn(t *testing.T) {
+	f := newStaleDCRFixture(t, oauthserver.ErrorMode{}, "kept-dcr-fully-abandoned")
+	c := f.client(t, &config.OAuthConfig{Scopes: []string{"read"}})
+
+	first, err := quickLogin(t, c)
+	require.NoError(t, err)
+	status, body := browserApprove(t, f.srv, first.AuthURL)
+	require.Equal(t, http.StatusOK, status, body)
+	var rec *storage.OAuthTokenRecord
+	require.Eventually(t, func() bool {
+		rec, err = f.db.GetOAuthToken(f.key)
+		return err == nil && rec.RefreshToken != "" && rec.CallbackPort > 0
+	}, 10*time.Second, 20*time.Millisecond)
+	oldID := rec.ClientID
+	validAccess := rec.AccessToken
+
+	// Another process takes the stored port; the access token is still valid.
+	require.NoError(t, oauth.GetGlobalCallbackManager().StopCallbackServer(f.name))
+	var squatter net.Listener
+	require.Eventually(t, func() bool {
+		squatter, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", rec.CallbackPort))
+		return err == nil
+	}, 5*time.Second, 20*time.Millisecond)
+	t.Cleanup(func() { _ = squatter.Close() })
+
+	// A sign-in on the new port re-registers, then is abandoned for good.
+	ctx, cancel := context.WithCancel(context.Background())
+	second, err := c.StartOAuthFlowQuick(ctx)
+	require.NoError(t, err)
+	newID := clientIDOf(t, second.AuthURL)
+	require.NotEqual(t, oldID, newID)
+	cancel()
+	select {
+	case exchanged, ok := <-second.Done():
+		require.True(t, ok)
+		require.False(t, exchanged, "an abandoned sign-in exchanged nothing")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the abandoned sign-in's wait did not end")
+	}
+	cb, ok := oauth.GetCallbackServer(f.name)
+	if ok {
+		assert.False(t, cb.HasState(stateOf(t, second.AuthURL)), "the abandoned sign-in's state must be gone")
+	}
+
+	rec, err = f.db.GetOAuthToken(f.key)
+	require.NoError(t, err)
+	require.Equal(t, oldID, rec.ClientID, "the abandoned sign-in stored nothing")
+	require.Equal(t, validAccess, rec.AccessToken, "the second sign-in did not refresh the valid token")
+
+	// Only now does the access token expire.
+	rec.ExpiresAt = time.Now().Add(-time.Minute)
+	require.NoError(t, f.db.SaveOAuthToken(rec))
+	tok, err := c.oauthRefreshOnce(newStaleDCRHelperHandler(f, newID))(context.Background(), rec)
+	require.NoError(t, err, "the refresh token was issued to the stored client and must still refresh")
+	assert.NotEmpty(t, tok.AccessToken)
+	rec, err = f.db.GetOAuthToken(f.key)
+	require.NoError(t, err)
+	assert.Equal(t, oldID, rec.ClientID, "the refresh keeps the stored client")
+}
+
+func stateOf(t *testing.T, authURL string) string {
+	t.Helper()
+	u, err := url.Parse(authURL)
+	require.NoError(t, err)
+	return u.Query().Get("state")
+}
+
+// GH #2193 item 3: a refresh that found the provider had deleted the client
+// clears the stored registration between this sign-in's read of it and its
+// compare-and-clear. Nothing replaced the registration, so this sign-in must
+// re-register as if it had cleared it itself, not ask for a second sign-in.
+func TestRecoverStaleDCRClient_ClearedConcurrentlyReRegisters(t *testing.T) {
+	ctx := context.Background()
+	f := newStaleDCRFixture(t, oauthserver.ErrorMode{AuthorizeUnknownClientJSON400: true}, "stale-dcr-cleared-meanwhile")
+	f.seedPersistedClient(t, "dead-client")
+	c := &Client{
+		config:  &config.ServerConfig{Name: f.name, URL: f.srv.MCPURL, Protocol: "http"},
+		logger:  zap.NewNop(),
+		storage: f.db,
+	}
+	h := newStaleDCRHelperHandler(f, "dead-client")
+	authURL, err := h.GetAuthorizationURL(ctx, "st", "cc")
+	require.NoError(t, err)
+
+	restore := oauth.SetBindingTestHooks(oauth.BindingTestHooks{
+		BeforeClear: func(server string, b commitview.CredentialBinding, op string) {
+			if server != f.name || op != "dcr_client" {
+				return
+			}
+			// The refresh's own clear of the deleted client lands first.
+			cleared, err := f.db.ClearOAuthClientIfBoundAndClientID(f.key, f.name, b, "dead-client")
+			require.NoError(t, err)
+			require.True(t, cleared)
+		},
+	})
+	t.Cleanup(restore)
+
+	recovered, err := c.recoverStaleDCRClient(ctx, h, "dead-client", authURL, "st", "cc", nil, "corr")
+	require.NoError(t, err, "a registration cleared (not replaced) meanwhile must not stop the sign-in")
+	newID := clientIDOf(t, recovered)
+	assert.NotEmpty(t, newID)
+	assert.NotEqual(t, "dead-client", newID)
+	assert.Equal(t, newID, f.storedClientID(t), "the new registration must be persisted")
+	assert.EqualValues(t, 1, f.srv.Server.RegistrationCount())
 }
