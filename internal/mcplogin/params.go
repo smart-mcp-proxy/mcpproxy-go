@@ -1,6 +1,9 @@
 package mcplogin
 
-import "net/url"
+import (
+	"net/url"
+	"strings"
+)
 
 // AuthorizeParams are the parameters the authorization endpoints read.
 // client_id and redirect_uri come first: RepeatedParam reports them before
@@ -29,6 +32,31 @@ var TokenParams = []string{
 func RepeatedParam(v url.Values, names []string) string {
 	for _, name := range names {
 		if len(v[name]) > 1 {
+			return name
+		}
+	}
+	return ""
+}
+
+// RepeatedParamInQuery is RepeatedParam over a raw query string. url.Query
+// and url.ParseQuery drop a pair whose key or value does not decode, so a
+// parameter sent once well-formed and once malformed looks single in
+// url.Values, and the endpoint would use the well-formed one. Every pair
+// counts here, its key decoded when it can be.
+func RepeatedParamInQuery(rawQuery string, names []string) string {
+	count := make(map[string]int, len(names))
+	for _, pair := range strings.Split(rawQuery, "&") {
+		if pair == "" {
+			continue
+		}
+		key, _, _ := strings.Cut(pair, "=")
+		if k, err := url.QueryUnescape(key); err == nil {
+			key = k
+		}
+		count[key]++
+	}
+	for _, name := range names {
+		if count[name] > 1 {
 			return name
 		}
 	}

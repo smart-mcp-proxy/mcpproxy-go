@@ -366,7 +366,7 @@ func (s *Server) remoteAuthorize(w http.ResponseWriter, r *http.Request, d remot
 		RegistrationID: q.Get("client_id"), RedirectURI: q.Get("redirect_uri"), State: q.Get("state"),
 		CodeChallenge: q.Get("code_challenge"), Method: q.Get("code_challenge_method"),
 		Resource: q.Get("resource"), ResponseType: q.Get("response_type"), RequesterAddr: addr,
-		Repeated: mcplogin.RepeatedParam(q, mcplogin.AuthorizeParams),
+		Repeated: mcplogin.RepeatedParamInQuery(r.URL.RawQuery, mcplogin.AuthorizeParams),
 	})
 	if aerr != nil {
 		switch aerr.Kind {
