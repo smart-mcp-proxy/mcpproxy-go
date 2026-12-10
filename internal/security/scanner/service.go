@@ -1414,6 +1414,11 @@ func (a *scanCallbackAdapter) OnScanCompleted(job *ScanJob, reports []*ScanRepor
 	summary := make(map[string]int)
 	for _, r := range reports {
 		for _, f := range r.Findings {
+			if f.Informational {
+				// A passing / not-applicable SARIF result is not a finding to
+				// announce or count in telemetry (#2217).
+				continue
+			}
 			summary[f.Severity]++
 		}
 	}
@@ -2267,7 +2272,8 @@ func deduplicatePass2Findings(reports []*ScanReport) []*ScanReport {
 	pass1Keys := make(map[string]struct{})
 	for _, r := range reports {
 		for _, f := range r.Findings {
-			if f.ScanPass == ScanPassSecurityScan {
+			// A Pass-1 pass result (#2217) must not hide a Pass-2 failure.
+			if f.ScanPass == ScanPassSecurityScan && !f.Informational {
 				key := f.Scanner + "|" + f.RuleID + "|" + f.Title
 				pass1Keys[key] = struct{}{}
 			}
@@ -2845,6 +2851,11 @@ func (s *Service) GetOverview(ctx context.Context) (*SecurityOverview, error) {
 	if err == nil {
 		for _, r := range reports {
 			for i, f := range r.Findings {
+				if f.Informational {
+					// The scanner said this is not a problem (#2217); the
+					// overview counts issues.
+					continue
+				}
 				switch f.Severity {
 				case SeverityCritical:
 					overview.FindingsBySeverity.Critical++
