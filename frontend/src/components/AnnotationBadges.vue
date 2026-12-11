@@ -19,9 +19,10 @@
       <UiIcon v-else name="eye" class="w-4 h-4" label="Read-only" />
     </div>
 
-    <!-- Destructive -->
+    <!-- Destructive: destructiveHint is meaningful only when readOnlyHint is
+         false (MCP schema), so a read-only tool never shows it (#2231). -->
     <div
-      v-if="annotations?.destructiveHint"
+      v-if="annotations?.destructiveHint && !annotations?.readOnlyHint"
       :class="badgeClasses('error')"
       :title="compact ? 'Destructive: May delete or modify data' : ''"
     >

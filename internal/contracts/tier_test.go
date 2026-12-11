@@ -23,9 +23,14 @@ func TestAnnotationTier(t *testing.T) {
 		{"nil annotations -> unannotated", nil, TierUnannotated},
 		{"empty annotations -> unannotated", &config.ToolAnnotations{}, TierUnannotated},
 		{
-			"destructiveHint=true -> destructive, highest priority",
-			&config.ToolAnnotations{DestructiveHint: boolPtr(true), ReadOnlyHint: boolPtr(true)},
+			"destructiveHint=true -> destructive",
+			&config.ToolAnnotations{DestructiveHint: boolPtr(true)},
 			TierDestructive,
+		},
+		{
+			"readOnlyHint=true outranks destructiveHint=true -> read (#2231)",
+			&config.ToolAnnotations{DestructiveHint: boolPtr(true), ReadOnlyHint: boolPtr(true)},
+			TierRead,
 		},
 		{
 			"destructiveHint=false, readOnlyHint=false -> write",

@@ -62,6 +62,10 @@ func (r *Runtime) StartBackgroundInitialization() {
 	// are released. Persisted marker; nothing on a fresh install.
 	r.warnScanDefaultOnce()
 
+	// #2231: one-time notice naming approved tools whose tier moved from
+	// destructive to read (readOnlyHint=true now outranks destructiveHint).
+	r.warnReadOnlyPrecedenceOnce()
+
 	// Clean up orphaned OAuth tokens before starting the refresh manager
 	// This removes tokens for servers that were deleted while mcpproxy was not running
 	if r.storageManager != nil {

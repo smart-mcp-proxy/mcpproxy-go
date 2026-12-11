@@ -1667,7 +1667,8 @@ struct ToolRow: View {
                     if annotations.readOnlyHint == true {
                         annotationHintBadge("read-only", color: .secondary)
                     }
-                    if annotations.destructiveHint == true {
+                    // destructiveHint is meaningful only when readOnlyHint is false (MCP schema, #2231).
+                    if annotations.destructiveHint == true && annotations.readOnlyHint != true {
                         annotationHintBadge("destructive", color: .red)
                     }
                     if annotations.idempotentHint == true {
@@ -1787,7 +1788,8 @@ struct ToolRow: View {
             if annotations.readOnlyHint == true {
                 badge(text: "read-only", color: .green, icon: "eye")
             }
-            if annotations.destructiveHint == true {
+            // destructiveHint is meaningful only when readOnlyHint is false (MCP schema, #2231).
+            if annotations.destructiveHint == true && annotations.readOnlyHint != true {
                 badge(text: "destructive", color: .red, icon: "trash")
             }
             if annotations.idempotentHint == true {

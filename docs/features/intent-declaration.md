@@ -90,7 +90,7 @@ Or with optional metadata:
 
 **Validation:**
 - `operation_type` automatically inferred as "read"
-- Rejected if server marks tool as `destructiveHint: true`
+- Rejected if server marks tool as `destructiveHint: true` and not `readOnlyHint: true`
 
 ### call_tool_write
 
@@ -106,7 +106,7 @@ Execute state-modifying operations that create or update resources.
 
 **Validation:**
 - `operation_type` automatically inferred as "write"
-- Rejected if server marks tool as `destructiveHint: true`
+- Rejected if server marks tool as `destructiveHint: true` and not `readOnlyHint: true`
 
 ### call_tool_destructive
 
@@ -162,11 +162,11 @@ MCPProxy validates agent intent against server-provided annotations:
 
 | Tool Variant | Server Annotation | Result |
 |--------------|-------------------|--------|
-| `call_tool_read` | `readOnlyHint: true` | ALLOW |
-| `call_tool_read` | `destructiveHint: true` | **REJECT** |
+| `call_tool_read` | `readOnlyHint: true` (any `destructiveHint`) | ALLOW |
+| `call_tool_read` | `destructiveHint: true`, `readOnlyHint` false or unset | **REJECT** |
 | `call_tool_read` | No annotation | ALLOW (trust agent) |
-| `call_tool_write` | `readOnlyHint: true` | WARN + ALLOW |
-| `call_tool_write` | `destructiveHint: true` | **REJECT** |
+| `call_tool_write` | `readOnlyHint: true` (any `destructiveHint`) | WARN + ALLOW |
+| `call_tool_write` | `destructiveHint: true`, `readOnlyHint` false or unset | **REJECT** |
 | `call_tool_write` | No annotation | ALLOW |
 | `call_tool_destructive` | Any | ALLOW (most permissive) |
 
@@ -217,6 +217,30 @@ The `retrieve_tools` response includes annotations and guidance:
 ```
 
 The `call_with` field recommends which tool variant to use based on server annotations.
+
+### How annotations map to a variant
+
+| `readOnlyHint` | `destructiveHint` | `call_with` | Tier |
+|---|---|---|---|
+| `true` | `true`, `false` or unset | `call_tool_read` | `read` |
+| `false` | `true` | `call_tool_destructive` | `destructive` |
+| `false` | `false` or unset | `call_tool_write` | `write` |
+| unset | `true` | `call_tool_destructive` | `destructive` |
+| unset | `false` or unset | `call_tool_read` | `unannotated` |
+
+An explicit `readOnlyHint: true` always means read. The MCP schema defines `destructiveHint` as meaningful only when `readOnlyHint` is false, and its default is `true`, so SDKs commonly send `readOnlyHint: true` together with `destructiveHint: true` for ordinary read tools such as search or history. A tool with neither hint is routed through `call_tool_read` and has the `unannotated` tier, which a [profile](https://docs.mcpproxy.app/features/profiles) decides through its `unannotated` setting.
+
+The annotations in `retrieve_tools` are the ones the upstream sent; MCPProxy does not rewrite them. Annotations are hints from the server: MCPProxy cannot verify them, so quarantine and approval still apply to every tool.
+
+### Upgrade note: read-only tools with destructiveHint
+
+Before v0.78.0, `destructiveHint: true` outranked `readOnlyHint: true`, so such tools were routed through `call_tool_destructive` and had the `destructive` tier. They are now `read`. What changes for them:
+
+- `call_with` is `call_tool_read`, and strict validation accepts `call_tool_read` and `call_tool_write` for them.
+- Agent tokens with only `read` permission can call them, and profiles with `max_tier: "read"` include them.
+- `session_risk` and the Web UI and macOS badges no longer count them as destructive.
+
+Their approval is kept as it is: the definition and hints the administrator approved did not change, and they were approved under the stricter label. They are not held for review again. On the first start after the upgrade, MCPProxy logs one warning that lists every approved tool whose tier moved from `destructive` to `read` (log field `tools`, issue `2231`). Review those tools, block them, or narrow the profiles and tokens that reach them if read access is not what you want.
 
 ## CLI Commands
 
