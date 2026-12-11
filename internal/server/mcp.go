@@ -5713,9 +5713,12 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 
 		// Calculate unified health status
 		healthInput := health.HealthCalculatorInput{
-			Name:           server.Name,
-			Enabled:        server.Enabled,
-			Quarantined:    server.Quarantined,
+			Name:        server.Name,
+			Enabled:     server.Enabled,
+			Quarantined: server.Quarantined,
+			// Spec 144 FR-025: the MCP listing must agree with the runtime
+			// projection: a sleeper reads healthy/sleeping, not disconnected.
+			Sleeping:       runtimeSleeping[server.Name],
 			State:          strings.ToLower(connState),
 			Connected:      isConnected,
 			LastError:      lastError,

@@ -3573,9 +3573,13 @@ func (r *Runtime) GetAllServers() ([]map[string]interface{}, error) {
 			Name:        serverStatus.Name,
 			Enabled:     serverStatus.Enabled,
 			Quarantined: serverStatus.Quarantined,
-			State:       serverStatus.State,
-			Connected:   connected,
-			LastError:   lastError,
+			// Spec 144 FR-025: a sleeper is intentionally stopped, so the
+			// health object must say "sleeping" (healthy, usable) instead of
+			// reading the intentional disconnect as an error.
+			Sleeping:  serverStatus.Sleeping,
+			State:     serverStatus.State,
+			Connected: connected,
+			LastError: lastError,
 			// Only a URL-addressed server has an endpoint the user can edit; a
 			// stdio server's own network failures must not offer "Edit URL".
 			HasEndpointURL:        url != "",

@@ -12,6 +12,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/health"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/stateview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
@@ -114,15 +115,23 @@ func TestIdleSleepVisibility_ContractSerialization(t *testing.T) {
 // The runtime status projection that backs REST/SSE/MCP must
 // carry the same marker; an awake server must not gain the key.
 func TestIdleSleepVisibility_RuntimeProjectionCarriesSleeping(t *testing.T) {
-	rt, _ := newSpec116Runtime(t, nil, manualStdio("awake", false), manualStdio("sleepy", false))
+	// Enabled: a disabled server short-circuits health to "Disabled" before
+	// the sleeping branch, which would hide the very projection under test.
+	awakeCfg := manualStdio("awake", false)
+	awakeCfg.Enabled = true
+	sleepyCfg := manualStdio("sleepy", false)
+	sleepyCfg.Enabled = true
+	rt, _ := newSpec116Runtime(t, nil, awakeCfg, sleepyCfg)
 	// The boot fixture may not have emitted an event for every configured
 	// server; seed both statuses so the projection has an awake control row.
 	rt.Supervisor().StateView().UpdateServer("awake", func(st *stateview.ServerStatus) {
 		st.Name = "awake"
+		st.Enabled = true
 		st.Sleeping = false
 	})
 	rt.Supervisor().StateView().UpdateServer("sleepy", func(st *stateview.ServerStatus) {
 		st.Name = "sleepy"
+		st.Enabled = true
 		st.Sleeping = true
 		st.Tools = []stateview.ToolInfo{{Name: "lookup"}}
 		st.ToolCount = 1
@@ -141,6 +150,22 @@ func TestIdleSleepVisibility_RuntimeProjectionCarriesSleeping(t *testing.T) {
 	assert.Equal(t, 1, byName["sleepy"]["tool_count"])
 	_, hasKey := byName["awake"]["sleeping"]
 	assert.False(t, hasKey, "awake servers keep the existing payload shape")
+
+	// Spec 144 FR-025: the same row's health object must carry the sleeping
+	// verdict, not the disconnected/error one. This map backs REST and the SSE
+	// servers.changed embed, and the tray/CLI/doctor read the REST form of it.
+	sleepyHealth, ok := byName["sleepy"]["health"].(*contracts.HealthStatus)
+	require.True(t, ok, "the projection always carries a health object")
+	assert.Equal(t, health.StatusSleeping, sleepyHealth.Status)
+	assert.Equal(t, health.LevelHealthy, sleepyHealth.Level)
+	assert.True(t, sleepyHealth.Usable)
+	assert.Equal(t, "Sleeping — starts on the next call", sleepyHealth.Summary)
+	assert.Equal(t, health.ActionNone, sleepyHealth.Action)
+
+	awakeHealth, ok := byName["awake"]["health"].(*contracts.HealthStatus)
+	require.True(t, ok)
+	assert.NotEqual(t, health.StatusSleeping, awakeHealth.Status,
+		"an awake server must not inherit the sleeping verdict")
 }
 
 // The GLOBAL idle-sleep timeout must survive the

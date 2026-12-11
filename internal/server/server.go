@@ -2162,10 +2162,15 @@ func (s *Server) GetAllServers() ([]map[string]interface{}, error) {
 			Name:        serverStatus.Name,
 			Enabled:     serverStatus.Enabled,
 			Quarantined: serverStatus.Quarantined,
-			State:       status,
-			Connected:   connected,
-			LastError:   serverStatus.LastError,
-			ToolCount:   serverStatus.ToolCount,
+			// Spec 144 FR-025: must be supplied at every CalculateHealth call
+			// site or the tray/legacy REST fallback reports a sleeper as a
+			// broken disconnected server while the runtime projection says
+			// healthy/sleeping.
+			Sleeping:  serverStatus.Sleeping,
+			State:     status,
+			Connected: connected,
+			LastError: serverStatus.LastError,
+			ToolCount: serverStatus.ToolCount,
 			// Extract missing secret and OAuth config error from last error
 			MissingSecret:  health.ExtractMissingSecret(serverStatus.LastError),
 			OAuthConfigErr: health.ExtractOAuthConfigError(serverStatus.LastError),
