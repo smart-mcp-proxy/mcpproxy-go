@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/httpx"
 )
 
 // ServiceConfig is a long-running helper process that mcpproxy starts, keeps
@@ -142,7 +144,8 @@ func (c *Config) serviceCycle() []string {
 func validateReadyURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("invalid URL: %v", err)
+		// Never the parse error itself: it quotes the URL (issue #2222).
+		return fmt.Errorf("invalid URL: %s", httpx.URLParseReason(err))
 	}
 	// The address shows in server health, which scoped callers can read.
 	if u.User != nil {
@@ -150,6 +153,9 @@ func validateReadyURL(raw string) error {
 	}
 	if u.RawQuery != "" || u.ForceQuery {
 		return fmt.Errorf("must not contain a query string (it would show in server health and the services list)")
+	}
+	if u.Fragment != "" || strings.Contains(raw, "#") {
+		return fmt.Errorf("must not contain a fragment (it would show in server health and the services list)")
 	}
 	switch u.Scheme {
 	case "http", "https":

@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -151,4 +153,50 @@ func TestConnectWithLauncher_PortInUse_SpawnsNothing(t *testing.T) {
 	require.ErrorContains(t, err, "already accepts connections from another process")
 	assert.False(t, spawned, "nothing may be spawned onto a port in use")
 	assert.Nil(t, c.launcherHandle)
+}
+
+// The launcher's own errors become last_error and the manager's log line, so
+// they name the address it probes, never the configured URL's userinfo, query
+// or fragment: oauth.LogSafeURL keeps a bare user name, a short value under an
+// unrecognised parameter name and the fragment (#2222).
+func TestConnectWithLauncher_ErrorsNameOnlyTheAddress(t *testing.T) {
+	const user, query, frag = "K4n7p9user", "Q8v2L6opaque", "J3r5W9frag"
+	secretURL := func(addr string) string {
+		return "http://" + user + "@" + addr + "/mcp?opaque=" + query + "#" + frag
+	}
+	noSecrets := func(t *testing.T, err error) {
+		t.Helper()
+		for _, s := range []string{user, query, frag} {
+			assert.NotContains(t, err.Error(), s)
+		}
+	}
+
+	t.Run("port in use", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		defer ln.Close()
+		c := newRetireCoreClient(t, &config.ServerConfig{
+			Name: "launcher-port-in-use-secret", URL: secretURL(ln.Addr().String()), Protocol: "http",
+			Command: "mcpproxy-test-command-that-must-not-run", Enabled: true,
+		}, nil)
+		c.mu.Lock()
+		err = c.connectWithLauncher(context.Background())
+		c.mu.Unlock()
+		require.ErrorContains(t, err, "already accepts connections from another process")
+		require.ErrorContains(t, err, ln.Addr().String())
+		noSecrets(t, err)
+	})
+
+	t.Run("command exits", func(t *testing.T) {
+		addr := "127.0.0.1:" + strconv.Itoa(freeLoopbackPort(t))
+		c := newRetireCoreClient(t, &config.ServerConfig{
+			Name: "launcher-exits-secret", URL: secretURL(addr), Protocol: "http", Enabled: true,
+			Command: os.Args[0], Args: []string{"-test.run=^$"},
+		}, nil)
+		err := c.Connect(context.Background())
+		require.Error(t, err)
+		require.ErrorContains(t, err, "the command exited")
+		require.ErrorContains(t, err, addr)
+		noSecrets(t, err)
+	})
 }
