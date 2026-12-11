@@ -683,6 +683,19 @@ func (s *Service) ConnectWithOptions(clientID, serverName string, opts ConnectOp
 	// this package does not use — an external rewrite landing in that last
 	// instant is a pre-existing, general limitation of the whole write path,
 	// not something this fix introduces or claims to solve.
+	//
+	// The config's lock is taken BEFORE that read, not just around the write:
+	// the undo state's transitions of one config never interleave, in the
+	// process or (on Unix) across processes (see undo_state.go), and no writer
+	// in this process reads the config while another replaces it. A read
+	// outside the lock raced a concurrent writer's rename on Windows, where
+	// opening a file being replaced fails with an access error, and a
+	// concurrent connect then failed as "access denied" (#2164).
+	unlock, lockErr := lockConfig(cfgPath)
+	if lockErr != nil {
+		return nil, s.asAccessError(client, cfgPath, lockErr)
+	}
+	defer unlock()
 	pre, err := s.preWriteState(client, cfgPath, serverName)
 	if err != nil {
 		return nil, s.asAccessError(client, cfgPath, err)
@@ -1196,13 +1209,9 @@ func (s *Service) connectJSON(client *ClientDef, cfgPath, serverName string, for
 		return nil, err
 	}
 
-	// The undo state's transitions of one config never interleave, in the process
-	// or (on Unix) across processes (see undo_state.go).
-	unlock, lockErr := lockConfig(cfgPath)
-	if lockErr != nil {
-		return nil, lockErr
-	}
-	defer unlock()
+	// The caller (ConnectWithOptions) holds the config's lock (lockConfig) from
+	// before its pre-write read, so the undo state's transitions of one config
+	// never interleave, in the process or (on Unix) across processes.
 
 	// Create backup before modifying
 	// A browser-login connect must be able to see the directory's undo records
@@ -1435,13 +1444,9 @@ func (s *Service) connectTOML(client *ClientDef, cfgPath, serverName string, for
 		return nil, err
 	}
 
-	// The undo state's transitions of one config never interleave, in the process
-	// or (on Unix) across processes (see undo_state.go).
-	unlock, lockErr := lockConfig(cfgPath)
-	if lockErr != nil {
-		return nil, lockErr
-	}
-	defer unlock()
+	// The caller (ConnectWithOptions) holds the config's lock (lockConfig) from
+	// before its pre-write read, so the undo state's transitions of one config
+	// never interleave, in the process or (on Unix) across processes.
 
 	// Backup
 	if cred.oauth {

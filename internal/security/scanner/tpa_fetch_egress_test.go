@@ -403,6 +403,38 @@ func TestEgress_RateLimitMovesNextCheckAndNothingIsRecorded(t *testing.T) {
 	assert.Equal(t, watermark, f.store.persisted(t))
 }
 
+// The next check is published before the loop timer is armed, so a reader
+// that sees the timer re-armed (the harness's tick) also sees the time it is
+// armed for. It once was published just after the Reset, and a Windows run read
+// the previous cycle's next_check_at in that window (#2187).
+func TestEgress_NextCheckIsPublishedBeforeTheTimerIsArmed(t *testing.T) {
+	ch := newTestChannel(t)
+	f := newChannelFixture(t, ch)
+	h := newRefresherHarness(t, f, func(o *BundleRefresherOptions) { o.IntervalOverride = 10 * time.Minute })
+	var mu sync.Mutex
+	var mismatches []string
+	h.clock.setOnArm(func(d time.Duration) {
+		if d == refreshCycleDeadline {
+			return // the per-cycle deadline timer, not the loop's
+		}
+		info := BundleStatus()
+		want := h.clock.Now().Add(d)
+		if info.Refresh.NextCheckAt == nil || !info.Refresh.NextCheckAt.Equal(want) {
+			mu.Lock()
+			mismatches = append(mismatches, fmt.Sprintf("armed for %s, status says %v", want, info.Refresh.NextCheckAt))
+			mu.Unlock()
+		}
+	})
+	h.start()
+	for _, retryAfter := range []string{"7200", "360000", "30"} {
+		ch.serve(releasesPath, 429, nil, map[string]string{"Retry-After": retryAfter})
+		h.tick()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Empty(t, mismatches)
+}
+
 func TestEgress_CycleDeadlineCutsATrickledBody(t *testing.T) {
 	ch := newTestChannel(t)
 	reached := make(chan struct{})
