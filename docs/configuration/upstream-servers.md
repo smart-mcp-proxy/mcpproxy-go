@@ -132,11 +132,9 @@ than stopping the daemon from booting.
 | `forward_headers` | array | No | Names of inbound MCP client HTTP headers to forward to this server on `tools/call` (streamable HTTP only; ignored for `stdio` and `sse`). See [Client Header Forwarding](#client-header-forwarding). |
 | `depends_on` | array | No | Names of [services](../features/services.md) this server needs. It connects once they are ready and disconnects when one stops. `[]` clears it. |
 | `reconnect_on_use` | boolean | No | Reconnect a disconnected server on the next tool call. Required for idle sleep. |
-| `idle_sleep_timeout` | duration | No | Per-server idle timer (`0s` disables, overriding the global value). Accepts `0s` or `1m`–`24h`. An explicit value pins this server to `fixed` mode. |
-| `max_lifetime` | duration | No | Per-server age-based recycle timer (`0s` disables). Independent of idleness. |
-| `idle_sleep_mode` | string | No | Per-server `fixed`/`adaptive` override; an explicit `idle_sleep_timeout` wins over adaptive mode. |
+| `idle_sleep_timeout` | duration | No | Per-server idle timer (`0s` disables, overriding the global value). Accepts `0s` or `1m`–`24h`; unset inherits the global value (off by default). |
 
-See [Tool Discovery & Health Check Intervals](/configuration/config-file#tool-discovery--health-check-intervals) for the global defaults, accepted ranges, and trade-offs, and [Idle Sleep](/configuration/config-file#idle-sleep) for the full timer, guard and observability semantics.
+See [Tool Discovery & Health Check Intervals](/configuration/config-file#tool-discovery--health-check-intervals) for the global defaults, accepted ranges, and trade-offs, and [Idle Sleep](/configuration/config-file#idle-sleep) for the timer, guard and observability semantics.
 
 ## Headers, Environment Variables, and Secrets
 
