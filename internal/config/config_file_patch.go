@@ -115,7 +115,7 @@ func canonicalizeSpellings(doc *hujson.Value) map[string]string {
 				continue // a repeated key: left for the rewrite fallback
 			}
 			p := prefix + name
-			if name != written {
+			if name != written && !keepsSpelling(t, name) {
 				spellings[p] = written
 				m.Name.Value = hujson.String(name)
 			}
@@ -161,6 +161,15 @@ func restoreSpellings(doc *hujson.Value, spellings map[string]string) {
 		}
 		walk(obj, "")
 	}
+}
+
+// keepsSpelling reports whether a field's key is left as the file spells it.
+// A server's "quarantined" is: the loader takes only that exact spelling as
+// the operator's statement (ServerConfig.UnmarshalJSON), so a save that
+// changes it writes a "quarantined" key next to the other spelling rather than
+// renaming it, which would make the patched file read back differently.
+func keepsSpelling(t reflect.Type, name string) bool {
+	return t == reflect.TypeOf(ServerConfig{}) && name == "quarantined"
 }
 
 func serverSpellingPrefix(name string) string {

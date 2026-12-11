@@ -419,6 +419,36 @@ func TestSavePatchesCasedServerFieldsAfterReorder(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(strings.ToLower(got), `"url"`), got)
 }
 
+// A server's "quarantined" counts as stated only under that exact spelling,
+// so approving a server whose file spells it "QUARANTINED" adds the key next
+// to it instead of renaming it, and the file keeps its comments.
+func TestSaveApprovesServerWithCasedQuarantinedKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	original := `{
+  // keep me
+  "mcpServers": [
+    {"name": "one", "URL": "https://one.example/mcp", "QUARANTINED": true, "created": "2026-01-01T00:00:00Z"}
+  ]
+}
+`
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	require.True(t, cfg.Servers[0].Quarantined)
+	cfg.Servers[0].Quarantined = false
+	cfg.Servers[0].MarkQuarantineExplicitlySet(true)
+
+	got := saveAndRead(t, path, cfg)
+	assert.Contains(t, got, "// keep me", got)
+	assert.Contains(t, got, `"URL": "https://one.example/mcp"`, got)
+	assert.Contains(t, got, `"quarantined": false`, got)
+	assert.NoFileExists(t, path+".rewritten.bak")
+	reloaded, err := LoadFromFile(path)
+	require.NoError(t, err)
+	assert.False(t, reloaded.Servers[0].Quarantined)
+	assert.True(t, reloaded.Servers[0].QuarantineExplicitlySet())
+}
+
 // A map's keys are the user's own, not field names: two that differ only in
 // case both survive a save that edits something else (#2220).
 func TestSaveKeepsCaseDistinctMapKeys(t *testing.T) {
