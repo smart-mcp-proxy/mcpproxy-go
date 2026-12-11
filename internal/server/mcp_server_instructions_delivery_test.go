@@ -25,6 +25,9 @@ func TestInstructionsDelivery_OncePerSessionPerHash(t *testing.T) {
 	assert.Equal(t, map[string]string{"a": "use a"}, d.unsent("s1", "p", texts, changed),
 		"a newly approved copy is sent again")
 
+	d.markSent("s1", "p", map[string]string{"a": changed["a"]})
+	assert.Nil(t, d.unsent("s1", "p", texts, hashes), "rolling back to an already sent copy does not resend it")
+
 	assert.Equal(t, texts, d.unsent("", "p", texts, hashes), "session-less caller")
 	d.markSent("", "p", hashes)
 	assert.Equal(t, texts, d.unsent("", "p", texts, hashes), "session-less caller, every time")
