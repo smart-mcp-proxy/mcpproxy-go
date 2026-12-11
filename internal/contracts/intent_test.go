@@ -468,12 +468,12 @@ func TestDeriveCallWith(t *testing.T) {
 			want: ToolVariantRead,
 		},
 		{
-			name: "both hints true - destructive takes priority",
+			name: "both hints true - readOnlyHint takes priority (#2231)",
 			annotations: &config.ToolAnnotations{
 				DestructiveHint: &trueVal,
 				ReadOnlyHint:    &trueVal,
 			},
-			want: ToolVariantDestructive,
+			want: ToolVariantRead,
 		},
 		{
 			name: "destructiveHint=false, readOnlyHint=true - returns read",
