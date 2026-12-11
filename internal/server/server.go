@@ -5066,23 +5066,49 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 	// dispatch is pinned to that generation, so a reconnect between this
 	// check and the transport is refused by the managed client.
 	client, exists := s.mcpProxy.upstreamManager.GetClient(original.ServerName)
-	if !exists || !client.IsConnected() {
+	if !exists {
 		message := fmt.Sprintf("Server '%s' is not connected - use 'upstream_servers' tool to check server configuration", original.ServerName)
-		if exists {
-			message = fmt.Sprintf("Server '%s' is not connected (state: %s) - use 'upstream_servers' tool to check server configuration", original.ServerName, client.GetState().String())
-		}
+		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, message, telemetry.BlockReasonToolNotCallable)
+	}
+	// A sleeping server is intentionally disconnected. Wake it through the same
+	// eligibility and pinning the other front-door routes use. A connecting
+	// client keeps the wait message (the wake is in flight), and an
+	// erroring/backing-off server keeps its fast not-connected answer.
+	wakeAdmitted := !client.IsConnected() && !client.IsConnecting() && s.mcpProxy.canWakeOnUse(client, original.ServerName)
+	if !client.IsConnected() && !wakeAdmitted {
+		message := fmt.Sprintf("Server '%s' is not connected (state: %s) - use 'upstream_servers' tool to check server configuration", original.ServerName, client.GetState().String())
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, message, telemetry.BlockReasonToolNotCallable)
 	}
 	discoveryWindow := unresolvedToolIdentityMessage(original.ServerName, original.ToolName, false)
-	if !identity.certified() {
+	// A sleeping client is disconnected by definition, so its retained
+	// identity can never be "certified" (that needs a connected live client).
+	// The wake path below re-resolves the tool on the connection it opens, so
+	// the strict pre-wake certification applies only when no wake is admitted.
+	if !wakeAdmitted && !identity.certified() {
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, discoveryWindow, telemetry.BlockReasonToolNotCallable)
 	}
 	certified, message, refuse := s.mcpProxy.liveIdentityRefusal(gate.serverConfig, original.ServerName, original.ToolName, identity, client)
 	if refuse {
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, message, telemetry.BlockReasonToolNotCallable)
 	}
-	if !certified.certified() || certified.DiscoveryEpoch != identity.DiscoveryEpoch {
+	if !wakeAdmitted && (!certified.certified() || certified.DiscoveryEpoch != identity.DiscoveryEpoch) {
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, discoveryWindow, telemetry.BlockReasonToolNotCallable)
+	}
+	// Wake AFTER the live check, exactly as handleCallToolVariant does: while
+	// the client is disconnected the live check stands aside, and the epoch the
+	// wake opens is what the dispatch pins to (the recheck after the wake
+	// re-resolves the tool on that connection).
+	var pinnedEpoch int64
+	if wakeAdmitted {
+		var wakeErr error
+		pinnedEpoch, wakeErr = s.mcpProxy.wakeForDispatch(ctx, client, original.ServerName, original.ToolName, true, gate.identity)
+		if wakeErr != nil {
+			return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, wakeErr.Error(), telemetry.BlockReasonToolNotCallable)
+		}
+	}
+	dispatchEpoch := certified.DiscoveryEpoch
+	if !certified.certified() && pinnedEpoch != 0 {
+		dispatchEpoch = pinnedEpoch
 	}
 
 	// Spec 107 (round-3 cross-review finding, PR-D): the persisted record's
@@ -5101,7 +5127,7 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 	ctx = s.mcpProxy.withReviewDirtyRecheck(ctx, original.ServerName)
 	result, err := s.runtime.ReplayToolCallWithOptions(ctx, id, arguments, runtime.ReplayOptions{
 		PinEpoch: true,
-		Epoch:    certified.DiscoveryEpoch,
+		Epoch:    dispatchEpoch,
 	})
 	durationMs := time.Since(startTime).Milliseconds()
 
