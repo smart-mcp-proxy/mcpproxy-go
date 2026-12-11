@@ -2629,6 +2629,16 @@ func applyServerUpdates(existing, updates *config.ServerConfig) {
 		existing.InitTimeout = updates.InitTimeout
 	}
 
+	// IdleSleepTimeout (Spec 144) is tri-state like InitTimeout, plus a CLEAR
+	// mark: a nil pointer alone means "leave unchanged", so an explicit null
+	// on REST PATCH is carried as IdleSleepRemoved. Never write the built-in
+	// default here: an unset server must stay unset (FR-034).
+	if updates.IdleSleepRemoved() {
+		existing.IdleSleepTimeout = nil
+	} else if updates.IdleSleepTimeout != nil {
+		existing.IdleSleepTimeout = updates.IdleSleepTimeout
+	}
+
 	// F9 / Spec 093: tri-state pointers the PATCH handler resolves against the
 	// existing server; nil means "leave unchanged".
 	if updates.ExposePrompts != nil {

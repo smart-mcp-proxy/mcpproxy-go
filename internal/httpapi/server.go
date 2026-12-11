@@ -2116,6 +2116,7 @@ func (s *Server) handleGetServers(w http.ResponseWriter, r *http.Request) {
 		// stay out of the patch and the backend keeps the real string.
 		// See PR #425 for the original threat model.
 		s.redactServerSecrets(r.Context(), serverValues)
+		s.enrichServersWithIdleSleep(serverValues)
 
 		// Dereference stats pointer
 		var statsValue contracts.ServerStats
@@ -2161,6 +2162,7 @@ func (s *Server) handleGetServers(w http.ResponseWriter, r *http.Request) {
 
 	// See note above the management-service path for redaction rationale.
 	s.redactServerSecrets(r.Context(), servers)
+	s.enrichServersWithIdleSleep(servers)
 
 	// #1166, legacy branch. This branch is invisible to a test suite whose
 	// default mock returns a non-nil management service, which is exactly how
@@ -2248,6 +2250,50 @@ func (s *Server) redactServerSecrets(ctx context.Context, servers []contracts.Se
 // delivery.
 func redactServerSecretFields(server *contracts.Server) {
 	oauth.RedactServerSecretFields(server)
+}
+
+// idleSleepSource names the layer that supplied an effective idle-sleep
+// timeout (Spec 144 FR-036): the per-server override wins over the global
+// setting, which wins over the built-in default.
+func idleSleepSource(global, server *config.Duration) string {
+	switch {
+	case server != nil:
+		return "server"
+	case global != nil:
+		return "global"
+	default:
+		return "default"
+	}
+}
+
+// enrichServersWithIdleSleep adds the RAW per-server override (absent stays
+// absent) plus the resolved timeout and its source to each REST server
+// payload (Spec 144 FR-036). Servers the desired config does not know are left
+// untouched rather than given a fabricated value.
+func (s *Server) enrichServersWithIdleSleep(servers []contracts.Server) {
+	cfg := s.controller.GetCurrentConfig()
+	if cfg == nil {
+		return
+	}
+	for i := range servers {
+		var sc *config.ServerConfig
+		for _, candidate := range cfg.Servers {
+			if candidate != nil && candidate.Name == servers[i].Name {
+				sc = candidate
+				break
+			}
+		}
+		if sc == nil {
+			continue
+		}
+		if sc.IdleSleepTimeout != nil {
+			raw := *sc.IdleSleepTimeout
+			servers[i].IdleSleepTimeout = &raw
+		}
+		effective := config.Duration(cfg.ResolveIdleSleepTimeout(sc))
+		servers[i].IdleSleepTimeoutEffective = &effective
+		servers[i].IdleSleepTimeoutSource = idleSleepSource(cfg.IdleSleepTimeout, sc.IdleSleepTimeout)
+	}
 }
 
 // enrichServersWithQuarantineStats adds quarantine metrics (pending/changed tool counts)
@@ -2369,6 +2415,14 @@ type AddServerRequest struct {
 	// pointer means "leave unchanged" on PATCH; a present value is applied.
 	// Mirrors config.ServerConfig.InitTimeout's *Duration tri-state.
 	InitTimeout *config.Duration `json:"init_timeout,omitempty" swaggertype:"string"`
+	// IdleSleepTimeout is the per-server idle-sleep override (Spec 144). It is
+	// tri-state on the wire: absent = leave unchanged on PATCH (and inherit on
+	// create), explicit JSON null = CLEAR the override back to unset, a
+	// duration string = set it (including "0s", an explicit opt-out). A plain
+	// *config.Duration cannot tell absent from null, hence NullableDuration;
+	// `omitzero` keeps an absent key absent (a pointer field would decode null
+	// to nil without ever calling UnmarshalJSON).
+	IdleSleepTimeout NullableDuration `json:"idle_sleep_timeout,omitzero" swaggertype:"string"`
 	// MaxConcurrentRequests / QueueSize / QueueTimeout are the per-server
 	// concurrency overrides (spec 093 / GH #955, FR-020 scope (c)). Each is
 	// tri-state: a nil pointer means "leave unchanged" on PATCH and "inherit
@@ -2488,6 +2542,46 @@ func (n *NullableBool) UnmarshalJSON(data []byte) error {
 // way in, so an unset field must not survive a re-marshal — that is what
 // IsolationRequest.MarshalJSON deletes.
 func (n NullableBool) MarshalJSON() ([]byte, error) {
+	if !n.Set || n.Value == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(*n.Value)
+}
+
+// NullableDuration distinguishes an absent JSON key from an explicit `null`
+// and from a real duration, which a plain *config.Duration cannot do: both
+// absence and `null` decode to a nil pointer. Used for tri-state PATCH fields
+// where "clear this back to inherit" has to be expressible (Spec 144
+// idle_sleep_timeout, FR-037).
+type NullableDuration struct {
+	// Set is true when the key was present in the request body at all.
+	Set bool
+	// Value is the decoded duration, or nil when the key was present as `null`.
+	Value *config.Duration
+}
+
+// UnmarshalJSON records that the key was present, and decodes its value unless
+// it was the literal `null`.
+func (n *NullableDuration) UnmarshalJSON(data []byte) error {
+	n.Set = true
+	if string(data) == "null" {
+		n.Value = nil
+		return nil
+	}
+	var d config.Duration
+	if err := json.Unmarshal(data, &d); err != nil {
+		return err
+	}
+	n.Value = &d
+	return nil
+}
+
+// IsZero makes `omitzero` drop a key the request never carried, while a
+// present-but-null key (Set true, Value nil) still marshals as null.
+func (n NullableDuration) IsZero() bool { return !n.Set }
+
+// MarshalJSON encodes a set value, and null for an explicit null.
+func (n NullableDuration) MarshalJSON() ([]byte, error) {
 	if !n.Set || n.Value == nil {
 		return []byte("null"), nil
 	}
@@ -2758,6 +2852,11 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 	// MCP-3322: carry the per-server init_timeout override through on create.
 	if req.InitTimeout != nil {
 		serverConfig.InitTimeout = req.InitTimeout
+	}
+	// Spec 144: a JSON null on CREATE has no meaning (there is nothing to
+	// clear); only a value creates the idle-sleep key.
+	if req.IdleSleepTimeout.Set && req.IdleSleepTimeout.Value != nil {
+		serverConfig.IdleSleepTimeout = req.IdleSleepTimeout.Value
 	}
 	// Spec 093: carry the per-server concurrency overrides through on create.
 	// Tri-state pointers — only set when the caller actually provided them, so
@@ -3118,6 +3217,20 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 		hasUpdates = true
 	} else if existingSrv != nil {
 		updates.InitTimeout = existingSrv.InitTimeout
+	}
+	// Spec 144 FR-037: idle_sleep_timeout is tri-state. Absent keeps the
+	// stored override, explicit null CLEARS it back to unset (inherit), and a
+	// duration sets it. A PATCH carrying only this key is a real update, so
+	// even the clear path must set hasUpdates.
+	if req.IdleSleepTimeout.Set {
+		if req.IdleSleepTimeout.Value == nil {
+			updates.MarkIdleSleepRemoved()
+		} else {
+			updates.IdleSleepTimeout = req.IdleSleepTimeout.Value
+		}
+		hasUpdates = true
+	} else if existingSrv != nil {
+		updates.IdleSleepTimeout = existingSrv.IdleSleepTimeout
 	}
 	// Spec 093: the per-server concurrency overrides are tri-state pointers —
 	// preserve the existing values when the request omits them so an unrelated
@@ -6317,6 +6430,11 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 		ConfigPath: s.controller.GetConfigPath(),
 		FileKeys:   config.FileSettingPaths(s.controller.GetConfigPath()),
 	}
+	// Spec 144 FR-036: report the RESOLVED global timeout and its layer next
+	// to the raw document, which keeps the key only when the user set it.
+	globalEffective := config.Duration(cfg.ResolveIdleSleepTimeout(nil))
+	response.IdleSleepTimeoutEffective = &globalEffective
+	response.IdleSleepTimeoutSource = idleSleepSource(cfg.IdleSleepTimeout, nil)
 
 	s.writeSuccess(w, response)
 }
