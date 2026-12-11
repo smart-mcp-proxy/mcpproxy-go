@@ -43,3 +43,27 @@ func TestConnectionProgress_NilSleepingPredicate(t *testing.T) {
 		t.Fatalf("connectionProgress = (%d, %d, %d), want (0, 0, 1)", connected, sleepingCount, total)
 	}
 }
+
+// The status line must move on when the sleeper wakes: the old "(1 sleeping)"
+// text used to stay forever because no branch ran once everything was up.
+func TestConnectionPhaseMessage(t *testing.T) {
+	cases := []struct {
+		name                            string
+		connected, sleepingCount, total int
+		want                            string
+	}{
+		{"retrying", 1, 1, 4, "Connected to 1/4 servers, retrying..."},
+		{"sleeper settled, nothing pending", 3, 1, 4, "Connected to 3/4 servers (1 sleeping)"},
+		{"sleeper woke", 4, 0, 4, "Connected to 4/4 servers"},
+		{"sleeper left", 3, 0, 3, "Connected to 3/3 servers"},
+		{"no servers", 0, 0, 0, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := connectionPhaseMessage(tc.connected, tc.sleepingCount, tc.total); got != tc.want {
+				t.Fatalf("connectionPhaseMessage(%d, %d, %d) = %q, want %q",
+					tc.connected, tc.sleepingCount, tc.total, got, tc.want)
+			}
+		})
+	}
+}

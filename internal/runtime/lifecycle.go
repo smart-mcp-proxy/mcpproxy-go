@@ -282,17 +282,34 @@ func (r *Runtime) connectAllWithRetry(ctx context.Context) {
 	connectedCount, sleepingCount, totalCount := connectionProgress(serverStats, sleeping)
 	settledCount := connectedCount + sleepingCount
 
-	if settledCount < totalCount {
-		r.UpdatePhaseMessage(fmt.Sprintf("Connected to %d/%d servers, retrying...", connectedCount, totalCount))
+	if message := connectionPhaseMessage(connectedCount, sleepingCount, totalCount); message != "" {
+		r.UpdatePhaseMessage(message)
+	}
 
+	if settledCount < totalCount {
 		connectCtx, cancel := context.WithTimeout(ctx, connectAttemptTimeout)
 		defer cancel()
 
 		if err := r.upstreamManager.ConnectAll(connectCtx); err != nil {
 			r.logger.Warn("Some upstream servers failed to connect", zap.Error(err))
 		}
-	} else if sleepingCount > 0 && connectedCount < totalCount {
-		r.UpdatePhaseMessage(fmt.Sprintf("Connected to %d/%d servers (%d sleeping)", connectedCount, totalCount, sleepingCount))
+	}
+}
+
+// connectionPhaseMessage renders the /status line for the background connect
+// loop. The last case matters: once a sleeper wakes (or disappears), the old
+// "(%d sleeping)" line would otherwise stay on screen forever because no branch
+// overwrote it.
+func connectionPhaseMessage(connected, sleepingCount, total int) string {
+	switch {
+	case connected+sleepingCount < total:
+		return fmt.Sprintf("Connected to %d/%d servers, retrying...", connected, total)
+	case sleepingCount > 0 && connected < total:
+		return fmt.Sprintf("Connected to %d/%d servers (%d sleeping)", connected, total, sleepingCount)
+	case total > 0:
+		return fmt.Sprintf("Connected to %d/%d servers", connected, total)
+	default:
+		return ""
 	}
 }
 
