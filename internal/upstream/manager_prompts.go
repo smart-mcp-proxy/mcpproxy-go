@@ -88,7 +88,8 @@ func capPromptResultSize(result *mcp.GetPromptResult, limit int, logger *zap.Log
 // non-quarantined upstream client. Each returned prompt's Name is rewritten
 // to "serverName:promptName" so a subsequent GetPrompt call can be routed
 // back to the right server. A per-client failure is logged and that client
-// is skipped; the rest of the aggregation proceeds.
+// is skipped; the rest of the aggregation proceeds. A sleeping server is not
+// skipped: it contributes its retained prompts (Spec 144 FR-016).
 func (m *Manager) ListPrompts(ctx context.Context) ([]mcp.Prompt, error) {
 	type clientSnapshot struct {
 		id          string
@@ -124,7 +125,17 @@ func (m *Manager) ListPrompts(ctx context.Context) ([]mcp.Prompt, error) {
 	var allPrompts []mcp.Prompt
 	for _, snapshot := range snapshots {
 		c := snapshot.client
-		if c == nil || !snapshot.enabled || snapshot.quarantined || !c.IsConnected() {
+		if c == nil || !snapshot.enabled || snapshot.quarantined {
+			continue
+		}
+		if !c.IsConnected() {
+			// Spec 144 FR-016: a sleeping server keeps its last published
+			// prompts in the aggregate listing. The disconnect is intentional,
+			// so serve the retained copy instead of dropping them (which the
+			// servers.changed fired by the sleep would otherwise publish).
+			if m.serverIsSleeping(snapshot.name) {
+				allPrompts = append(allPrompts, m.retainedPromptsFor(snapshot.name)...)
+			}
 			continue
 		}
 
@@ -152,6 +163,8 @@ func (m *Manager) ListPrompts(ctx context.Context) ([]mcp.Prompt, error) {
 		for i := range prompts {
 			prompts[i].Name = snapshot.name + ":" + prompts[i].Name
 		}
+		// Retain the prefixed copy for the next sleep window of this server.
+		m.retainPrompts(snapshot.name, prompts)
 		allPrompts = append(allPrompts, prompts...)
 	}
 
@@ -166,6 +179,24 @@ func (m *Manager) ListPrompts(ctx context.Context) ([]mcp.Prompt, error) {
 	}
 
 	return allPrompts, nil
+}
+
+// retainPrompts stores one server's prefixed prompt list for its next sleep
+// window. In memory only: a restart re-lists every server at its first start.
+func (m *Manager) retainPrompts(serverName string, prompts []mcp.Prompt) {
+	m.retainedPromptsMu.Lock()
+	defer m.retainedPromptsMu.Unlock()
+	if m.retainedPrompts == nil {
+		m.retainedPrompts = make(map[string][]mcp.Prompt)
+	}
+	m.retainedPrompts[serverName] = append([]mcp.Prompt(nil), prompts...)
+}
+
+// retainedPromptsFor returns a copy of the last listed prompts of serverName.
+func (m *Manager) retainedPromptsFor(serverName string) []mcp.Prompt {
+	m.retainedPromptsMu.Lock()
+	defer m.retainedPromptsMu.Unlock()
+	return append([]mcp.Prompt(nil), m.retainedPrompts[serverName]...)
 }
 
 // GetPrompt resolves a colon-qualified "serverName:promptName" and forwards

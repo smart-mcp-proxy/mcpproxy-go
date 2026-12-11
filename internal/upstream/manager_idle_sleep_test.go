@@ -63,6 +63,75 @@ func TestIdleSleep_ConnectAllStillRetriesAwakeClient(t *testing.T) {
 	assert.NotNil(t, client.GetLastError(), "an awake client is still retried")
 }
 
+// Docker recovery (ForceReconnectAll) carries no wake authority: a sleeping
+// server is skipped before the Docker filter, and the same row without the
+// marker falls through to it (proving the skip is driven by the marker).
+func TestIdleSleep_ForceReconnectAllSkipsSleepingServer(t *testing.T) {
+	m, _ := createTestManagerWithClient(t, idleSleepCfg("sleepy", true))
+
+	m.SetSleepingChecker(func(name string) bool { return name == "sleepy" })
+	asleep := m.ForceReconnectAll("docker_recovered")
+	assert.Equal(t, "sleeping", asleep.SkippedServers["sleepy"])
+	assert.Zero(t, asleep.AttemptedServers, "a sleeper is never attempted")
+
+	m.SetSleepingChecker(func(string) bool { return false })
+	awake := m.ForceReconnectAll("docker_recovered")
+	assert.Equal(t, "not a Docker server", awake.SkippedServers["sleepy"],
+		"without the marker the row reaches the ordinary Docker filter")
+}
+
+// A sleeping server keeps its last published prompts in the aggregate: the
+// servers.changed a sleep fires must not drop them (Spec 144 FR-016).
+func TestIdleSleep_ListPromptsKeepsSleepingServerPrompts(t *testing.T) {
+	m := newTestManager(t)
+	addConnectedTestServer(t, m, "p", "prompt-srv", "greet")
+
+	first, err := m.ListPrompts(context.Background())
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	require.Equal(t, "prompt-srv:greet", first[0].Name)
+
+	client, ok := m.GetClient("p")
+	require.True(t, ok)
+	require.NoError(t, client.Disconnect())
+
+	m.SetSleepingChecker(func(name string) bool { return name == "prompt-srv" })
+	second, err := m.ListPrompts(context.Background())
+	require.NoError(t, err)
+	require.Len(t, second, 1, "the sleeper's retained prompt stays in the aggregate")
+	assert.Equal(t, "prompt-srv:greet", second[0].Name)
+
+	// Control: a genuinely disconnected (not sleeping) server is still skipped.
+	m.SetSleepingChecker(func(string) bool { return false })
+	third, err := m.ListPrompts(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, third)
+}
+
+// The wake log names the route's real target (the tool), not a fixed string
+// borrowed from another dispatch path.
+func TestIdleSleep_WakeLogNamesTheToolTarget(t *testing.T) {
+	m, server, fresh := connectWakeFixture(t)
+	client, ok := m.GetClient(server)
+	require.True(t, ok)
+	rec := approvalRecordFor(server, fresh)
+
+	core, logs := observer.New(zap.InfoLevel)
+	m.logger = zap.New(core)
+
+	require.NoError(t, client.Disconnect())
+	m.SetSleepingChecker(func(name string) bool { return name == server })
+
+	_, _, err := m.WakeToolIfSleeping(context.Background(), server, fresh.Name, rec)
+	require.NoError(t, err)
+
+	var target string
+	for _, entry := range logs.FilterMessage("wake: attempting synchronous reconnect").All() {
+		target, _ = entry.ContextMap()["target"].(string)
+	}
+	assert.Equal(t, fresh.Name, target, "the wake log names the real tool")
+}
+
 // WakeOnUse must honor the sleeping predicate itself, so an
 // erroring/backing-off server is never woken just because it is disconnected.
 func TestIdleSleep_WakeOnUseHonorsSleepingPredicate(t *testing.T) {

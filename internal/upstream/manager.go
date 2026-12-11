@@ -147,9 +147,15 @@ type Manager struct {
 	// intentionally asleep so ConnectAll leaves it alone. Guarded
 	// by mu; see SetSleepingChecker.
 	sleepingChecker func(name string) bool
-	storage         *storage.BoltDB
-	notificationMgr *NotificationManager
-	secretResolver  *secret.Resolver
+	// retainedPrompts keeps the last successfully listed (name-prefixed)
+	// prompts per server. A sleeping server cannot answer prompts/list, so the
+	// aggregate serves this retained copy until the server wakes and re-lists
+	// (Spec 144 FR-016). Guarded by retainedPromptsMu.
+	retainedPromptsMu sync.Mutex
+	retainedPrompts   map[string][]mcp.Prompt
+	storage           *storage.BoltDB
+	notificationMgr   *NotificationManager
+	secretResolver    *secret.Resolver
 	// secretResolverMu guards secretResolver, which SetSecretResolver swaps on
 	// a secret_file_dirs hot reload while connects read it.
 	secretResolverMu sync.RWMutex
@@ -1746,7 +1752,14 @@ func (m *Manager) clientByServerName(serverName string) *managed.Client {
 // sleeping, independent of reconnect_on_use. woke reports that the server was
 // sleeping and a wake was attempted; err is the wake failure. The epoch is the
 // connection generation captured at connect completion (0 on failure).
-func (m *Manager) WakeIfSleeping(ctx context.Context, serverName string) (epoch int64, woke bool, err error) {
+func (m *Manager) WakeIfSleeping(ctx context.Context, serverName string) (int64, bool, error) {
+	return m.wakeIfSleeping(ctx, serverName, "wake")
+}
+
+// wakeIfSleeping is WakeIfSleeping with the log target named by the caller:
+// the tool name for a tool route, the URI for a resource read, "wake" when no
+// narrower target exists. Without it every route logged the same target.
+func (m *Manager) wakeIfSleeping(ctx context.Context, serverName, target string) (epoch int64, woke bool, err error) {
 	client := m.clientByServerName(serverName)
 	if client == nil {
 		return 0, false, nil
@@ -1761,7 +1774,7 @@ func (m *Manager) WakeIfSleeping(ctx context.Context, serverName string) (epoch 
 	if client.IsConnected() {
 		return client.ObservedConnectionEpoch(), true, nil
 	}
-	epoch, err = m.wakeClient(ctx, client, serverName, "wake", wakeReasonSleep)
+	epoch, err = m.wakeClient(ctx, client, serverName, target, wakeReasonSleep)
 	return epoch, true, err
 }
 
@@ -1771,7 +1784,7 @@ func (m *Manager) WakeIfSleeping(ctx context.Context, serverName string) (epoch 
 // which may rewrite it); after the wake the fresh listing on the new
 // connection must still carry the same definition.
 func (m *Manager) WakeToolIfSleeping(ctx context.Context, serverName, toolName string, approval *storage.ToolApprovalRecord) (int64, bool, error) {
-	epoch, woke, err := m.WakeIfSleeping(ctx, serverName)
+	epoch, woke, err := m.wakeIfSleeping(ctx, serverName, toolName)
 	if !woke {
 		return epoch, false, nil
 	}
@@ -3015,6 +3028,18 @@ func (m *Manager) ForceReconnectAll(reason string) *ReconnectResult {
 	for id, client := range clientMap {
 		if client == nil {
 			result.SkippedServers[id] = "nil client"
+			continue
+		}
+
+		// Spec 144 FR-015/FR-021b: Docker recovery carries no wake authority,
+		// so it must never start (or tear down) a sleeping server. Checked
+		// before the container probe: a sleeper has no running process to
+		// verify, and rebuilding it would undo the sleep.
+		if m.serverIsSleeping(id) {
+			result.SkippedServers[id] = "sleeping"
+			m.logger.Debug("Skipping reconnect - server sleeping",
+				zap.String("server", id),
+				zap.String("reason", reason))
 			continue
 		}
 
