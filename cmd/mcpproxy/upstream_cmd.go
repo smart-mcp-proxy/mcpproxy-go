@@ -615,6 +615,16 @@ func runUpstreamListFromConfig(globalConfig *config.Config) error {
 		if srv.TrustMode != "" {
 			servers[i]["trust_mode"] = srv.TrustMode
 		}
+
+		// Spec 144 FR-036: the same raw/effective/source keys the REST payload
+		// carries, resolved locally when no daemon can. The raw override is
+		// omitted when unset ("absent stays absent").
+		if srv.IdleSleepTimeout != nil {
+			servers[i]["idle_sleep_timeout"] = srv.IdleSleepTimeout
+		}
+		effective := globalConfig.ResolveIdleSleepTimeout(srv)
+		servers[i]["idle_sleep_timeout_effective"] = effective.String()
+		servers[i]["idle_sleep_timeout_source"] = idleSleepSource(globalConfig.IdleSleepTimeout, srv.IdleSleepTimeout)
 	}
 
 	return outputServers(servers)
@@ -653,7 +663,7 @@ func outputServers(servers []map[string]interface{}) error {
 	}
 
 	// For table format, build headers and rows with formatted data
-	headers := []string{"", "NAME", "PROTOCOL", "TOOLS", "STATUS", "ACTION"}
+	headers := []string{"", "NAME", "PROTOCOL", "TOOLS", "STATUS", "ACTION", "SLEEP"}
 	rows := upstreamServerRows(servers)
 
 	result, err := formatter.FormatTable(headers, rows)
@@ -817,6 +827,40 @@ func serverHoldSummary(srv map[string]interface{}) (count int, label string) {
 	return pending + changed + blocked, strings.Join(parts, ", ")
 }
 
+// idleSleepSource names the layer that supplied an effective idle-sleep
+// timeout (Spec 144 FR-036). The REST payload carries it, but the daemon-less
+// path must resolve it locally, so the rule lives here too.
+func idleSleepSource(global, server *config.Duration) string {
+	switch {
+	case server != nil:
+		return "server"
+	case global != nil:
+		return "global"
+	default:
+		return "default"
+	}
+}
+
+// idleSleepCell renders the SLEEP column: the effective timeout and its
+// source, with off spelled out rather than a bare 0s.
+func idleSleepCell(effective, source string) string {
+	if effective == "" {
+		return "-"
+	}
+	d, err := time.ParseDuration(effective)
+	if err != nil {
+		return effective
+	}
+	label := d.String()
+	if d == 0 {
+		label = "off"
+	}
+	if source == "" {
+		return label
+	}
+	return fmt.Sprintf("%s (%s)", label, source)
+}
+
 // upstreamServerRows builds the `mcpproxy upstream list` table rows.
 func upstreamServerRows(servers []map[string]interface{}) [][]string {
 	rows := make([][]string, 0, len(servers))
@@ -896,6 +940,11 @@ func upstreamServerRows(servers []map[string]interface{}) [][]string {
 				statusEmoji = "❌"
 			}
 		}
+		// FR-028: sleeping is a neutral third state, not a failure: replace the
+		// green all-clear check that level healthy gives it with a sleep marker.
+		if healthStatusValue == health.StatusSleeping {
+			statusEmoji = "💤"
+		}
 
 		// Format action as CLI command hint (Spec 109 FR-014, internal/health.ActionLabels).
 		actionHint := "-"
@@ -941,6 +990,7 @@ func upstreamServerRows(servers []map[string]interface{}) [][]string {
 			fmt.Sprintf("%d", toolCount),
 			healthStatusText,
 			actionHint,
+			idleSleepCell(getStringField(srv, "idle_sleep_timeout_effective"), getStringField(srv, "idle_sleep_timeout_source")),
 		})
 	}
 
