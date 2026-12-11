@@ -41,7 +41,13 @@ func TestRemoteOAuth_AuthorizeRefusesRepeatedParameters(t *testing.T) {
 		require.Equal(t, AuthorizeRedirect, aerr.Kind, p)
 		require.Equal(t, code, aerr.Code, p)
 		require.Equal(t, remoteRedirectT, aerr.RedirectURI, p)
-		require.Equal(t, "st-1", aerr.State, p)
+		if p == "state" {
+			// A repeated state is not echoed: the client could not tell
+			// which of its values came back.
+			require.Empty(t, aerr.State, p)
+		} else {
+			require.Equal(t, "st-1", aerr.State, p)
+		}
 	}
 	require.Empty(t, h.svc.existingRequests().ListPending(), "no sign-in request was created")
 

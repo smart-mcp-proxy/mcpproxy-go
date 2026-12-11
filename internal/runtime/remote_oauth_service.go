@@ -798,6 +798,9 @@ func (s *RemoteOAuthService) BeginAuthorization(in RemoteAuthorizeInput) (*Remot
 	if aerr := repeatedNoRedirect(in.Repeated); aerr != nil {
 		return nil, aerr
 	}
+	if in.Repeated == "state" {
+		in.State = "" // which of the values is the client's own is unknown
+	}
 	reg, err := s.store.GetRemoteOAuthRegistration(in.RegistrationID)
 	if err != nil || reg == nil {
 		return nil, authzNoRedirect("unknown client_id")
@@ -818,14 +821,17 @@ func (s *RemoteOAuthService) BeginAuthorization(in RemoteAuthorizeInput) (*Remot
 		}
 		return &AuthorizeError{Kind: AuthorizeRedirect, Code: code, Description: desc, RedirectURI: redirect, State: in.State}
 	}
+	// A repeated parameter is refused before its first value decides
+	// anything else: a repeated resource naming an unknown client first was
+	// a 404, the other order invalid_target.
+	if in.Repeated != "" {
+		return nil, fail(repeatedRedirect(in.Repeated))
+	}
 	clientID, generic, ok := mcplogin.ParseResource(origin, in.Resource)
 	if ok && !generic {
 		if _, err := s.eligible(cfg, clientID); err != nil {
 			return nil, notFound
 		}
-	}
-	if in.Repeated != "" {
-		return nil, fail(repeatedRedirect(in.Repeated))
 	}
 	if in.ResponseType != "code" {
 		return nil, fail("unsupported_response_type", "only response_type=code is supported")
