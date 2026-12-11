@@ -909,14 +909,6 @@
                   <dd>{{ idleSleepSummary.reconnect }}</dd>
                   <dt class="text-base-content/60">Idle timeout</dt>
                   <dd>{{ idleSleepSummary.timeout }}</dd>
-                  <dt class="text-base-content/60">Wake timeout</dt>
-                  <dd>{{ idleSleepSummary.wakeTimeout }}</dd>
-                  <dt class="text-base-content/60">Maximum lifetime</dt>
-                  <dd>{{ idleSleepSummary.lifetime }}</dd>
-                  <dt class="text-base-content/60">Timing mode</dt>
-                  <dd>{{ idleSleepSummary.mode }}</dd>
-                  <dt class="text-base-content/60">Adaptive bounds</dt>
-                  <dd>{{ idleSleepSummary.bounds }}</dd>
                 </dl>
 
                 <form
@@ -944,18 +936,6 @@
 
                   <div class="grid gap-3 sm:grid-cols-2 max-w-3xl">
                     <label class="form-control">
-                      <span class="label-text text-base-content/60 mb-1">Timing mode</span>
-                      <select
-                        v-model="idleDraft.mode"
-                        class="select select-bordered select-sm w-full"
-                        data-test="server-idle-sleep-mode"
-                      >
-                        <option value="">Use current default</option>
-                        <option value="fixed">Fixed — configured timeout</option>
-                        <option value="adaptive">Adaptive — bounded counters (no ML)</option>
-                      </select>
-                    </label>
-                    <label class="form-control">
                       <span class="label-text text-base-content/60 mb-1">Idle timeout</span>
                       <input
                         v-model="idleDraft.timeout"
@@ -967,64 +947,12 @@
                         data-test="server-idle-sleep-timeout"
                       />
                     </label>
-                    <label class="form-control">
-                      <span class="label-text text-base-content/60 mb-1">Wake timeout</span>
-                      <input
-                        v-model="idleDraft.wakeTimeout"
-                        type="text"
-                        class="input input-bordered input-sm font-mono w-full"
-                        placeholder="60s"
-                        autocomplete="off"
-                        spellcheck="false"
-                        data-test="server-idle-sleep-wake-timeout"
-                      />
-                      <span class="label-text-alt mt-1 text-base-content/60">
-                        Default 60s; the first call waits while the sleeping server starts. Blank or 0 uses the default.
-                      </span>
-                    </label>
-                    <label class="form-control">
-                      <span class="label-text text-base-content/60 mb-1">Maximum lifetime</span>
-                      <input
-                        v-model="idleDraft.maxLifetime"
-                        type="text"
-                        class="input input-bordered input-sm font-mono w-full"
-                        placeholder="2h"
-                        autocomplete="off"
-                        spellcheck="false"
-                        data-test="server-idle-sleep-lifetime"
-                      />
-                    </label>
-                    <label class="form-control">
-                      <span class="label-text text-base-content/60 mb-1">Adaptive minimum</span>
-                      <input
-                        v-model="idleDraft.min"
-                        type="text"
-                        class="input input-bordered input-sm font-mono w-full"
-                        placeholder="1m"
-                        autocomplete="off"
-                        spellcheck="false"
-                        data-test="server-idle-sleep-min"
-                      />
-                    </label>
-                    <label class="form-control">
-                      <span class="label-text text-base-content/60 mb-1">Adaptive maximum</span>
-                      <input
-                        v-model="idleDraft.max"
-                        type="text"
-                        class="input input-bordered input-sm font-mono w-full"
-                        placeholder="24h"
-                        autocomplete="off"
-                        spellcheck="false"
-                        data-test="server-idle-sleep-max"
-                      />
-                    </label>
                   </div>
 
                   <p v-if="idleDraftError" class="text-error text-xs" role="alert" data-test="server-idle-sleep-error">{{ idleDraftError }}</p>
                   <p v-else class="text-base-content/60 text-xs" data-test="server-idle-sleep-hint">
-                    Blank = use the current default. 0 or 0s = never for a sleep timer, but wake timeout then uses its
-                    60s default. An explicit idle timeout forces fixed behaviour; adaptive mode uses deterministic
-                    counters with min/max bounds, never a learned model.
+                    Blank = no sleep. 0 or 0s = never sleep. A positive timeout stops the server after it has been
+                    idle that long; the next call wakes it.
                   </p>
                   <div class="flex gap-2">
                     <button
@@ -4199,20 +4127,14 @@ async function saveTrustMode(mode: TrustMode) {
 // the config document. Arrays are replaced wholesale by PATCH /config, so a
 // save always edits a freshly read mcpServers array by NAME — never a stale
 // snapshot captured when the editor opened.
-type IdleModeChoice = '' | 'fixed' | 'adaptive'
 type ReconnectChoice = '' | 'on' | 'off'
 interface IdleSleepDraft {
   timeout: string
-  wakeTimeout: string
-  maxLifetime: string
-  mode: IdleModeChoice
-  min: string
-  max: string
   reconnectOnUse: ReconnectChoice
 }
 
 function emptyIdleSleepDraft(): IdleSleepDraft {
-  return { timeout: '', wakeTimeout: '', maxLifetime: '', mode: '', min: '', max: '', reconnectOnUse: '' }
+  return { timeout: '', reconnectOnUse: '' }
 }
 
 const idleDraft = reactive<IdleSleepDraft>(emptyIdleSleepDraft())
@@ -4225,14 +4147,8 @@ const idleDraftError = ref('')
 function readIdleSleepDraft(entry: any): IdleSleepDraft {
   if (!entry || typeof entry !== 'object') return emptyIdleSleepDraft()
   const str = (v: unknown) => (v == null ? '' : String(v))
-  const mode = str(entry.idle_sleep_mode)
   return {
     timeout: str(entry.idle_sleep_timeout),
-    wakeTimeout: str(entry.wake_timeout),
-    maxLifetime: str(entry.max_lifetime),
-    mode: mode === 'fixed' || mode === 'adaptive' ? mode : '',
-    min: str(entry.idle_sleep_min),
-    max: str(entry.idle_sleep_max),
     reconnectOnUse: entry.reconnect_on_use === true ? 'on' : entry.reconnect_on_use === false ? 'off' : '',
   }
 }
@@ -4245,13 +4161,6 @@ function idleLabel(value: string): string {
   return s
 }
 
-// wake_timeout is the one duration where 0 means "use default", not "never".
-function wakeLabel(value: string): string {
-  const s = value.trim()
-  if (!s || s === '0' || s === '0s') return 'Use current default (60s)'
-  return s
-}
-
 const idleSleepSummary = computed(() => ({
   reconnect:
     idleSaved.reconnectOnUse === 'on'
@@ -4260,17 +4169,6 @@ const idleSleepSummary = computed(() => ({
         ? 'Off — not eligible for sleep'
         : 'Use current default',
   timeout: idleLabel(idleSaved.timeout),
-  wakeTimeout: wakeLabel(idleSaved.wakeTimeout),
-  lifetime: idleLabel(idleSaved.maxLifetime),
-  mode:
-    idleSaved.mode === 'fixed'
-      ? 'Fixed'
-      : idleSaved.mode === 'adaptive'
-        ? 'Adaptive (bounded counters, no ML)'
-        : 'Use current default',
-  bounds: idleSaved.min || idleSaved.max
-    ? `${idleLabel(idleSaved.min)} – ${idleLabel(idleSaved.max)}`
-    : 'Use current default',
 }))
 
 async function loadIdleSleepSettings(expectedName = props.serverName) {
@@ -4311,12 +4209,6 @@ function applyIdleSleepDraft(entry: Record<string, any>, d: IdleSleepDraft) {
     else entry[key] = s === '0' ? '0s' : s
   }
   setDuration('idle_sleep_timeout', d.timeout)
-  setDuration('wake_timeout', d.wakeTimeout)
-  setDuration('max_lifetime', d.maxLifetime)
-  setDuration('idle_sleep_min', d.min)
-  setDuration('idle_sleep_max', d.max)
-  if (d.mode) entry.idle_sleep_mode = d.mode
-  else delete entry.idle_sleep_mode
   if (d.reconnectOnUse === 'on') entry.reconnect_on_use = true
   else if (d.reconnectOnUse === 'off') entry.reconnect_on_use = false
   else delete entry.reconnect_on_use
@@ -4326,10 +4218,6 @@ async function saveIdleSleep() {
   if (!server.value || idleSleepSaving.value) return
   for (const [label, value] of [
     ['Idle timeout', idleDraft.timeout],
-    ['Wake timeout', idleDraft.wakeTimeout],
-    ['Maximum lifetime', idleDraft.maxLifetime],
-    ['Adaptive minimum', idleDraft.min],
-    ['Adaptive maximum', idleDraft.max],
   ] as const) {
     const problem = validateDurationInput(value, true)
     if (problem) {

@@ -302,9 +302,8 @@ export const SECURITY_FIELDS: SettingField[] = [
 ]
 
 // ---- Idle sleep (General tab subheading) ----
-// Blank = inherit the current server default. `0` / `0s` explicitly disables
-// a sleep timer. Valid non-zero range is 1m–24h; wake_timeout is the exception:
-// it uses the 60s default when blank or 0 and accepts 1s–5m.
+// Blank = no sleep (the built-in default). `0` / `0s` explicitly disables the
+// timer too. Valid non-zero range is 1m–24h.
 export const IDLE_SLEEP_FIELDS: SettingField[] = [
   {
     key: 'idle_sleep_timeout',
@@ -313,55 +312,8 @@ export const IDLE_SLEEP_FIELDS: SettingField[] = [
     control: 'duration',
     optional: true,
     clearWhenBlank: true,
-    placeholder: '15m',
-    help: 'Stop an idle server after this long; its tools stay listed and the next call wakes it. Leave blank to inherit the current default. 0 or 0s = never sleep. A timeout set on a server overrides this value and forces fixed mode.',
-  },
-  {
-    key: 'wake_timeout',
-    label: 'Wake timeout',
-    control: 'duration',
-    optional: true,
-    clearWhenBlank: true,
-    placeholder: '60s',
-    help: 'Default 60s (1s–5m). The first call waits this long while a sleeping server starts, then fails with a wake-specific error. Leave blank or enter 0 to use the default.',
-  },
-  {
-    key: 'max_lifetime',
-    label: 'Maximum lifetime',
-    control: 'duration',
-    optional: true,
-    clearWhenBlank: true,
-    placeholder: '0 (never)',
-    help: 'Recycle a server after this much uptime even if it is never idle. Independent of the idle timer, and OFF by default. Leave blank to inherit the current default; 0 or 0s = never recycle.',
-  },
-  {
-    key: 'idle_sleep_mode',
-    label: 'Timing mode',
-    control: 'select',
-    help: 'Fixed uses the configured timeout. Adaptive derives a bounded timeout from short deterministic activity counters (no machine learning), clamped to the bounds below. An explicit per-server timeout always uses fixed behaviour.',
-    options: [
-      { value: '', label: 'Use current default' },
-      { value: 'fixed', label: 'Fixed — configured timeout' },
-      { value: 'adaptive', label: 'Adaptive — bounded counters (no ML)' },
-    ],
-  },
-  {
-    key: 'idle_sleep_min',
-    label: 'Adaptive minimum',
-    control: 'duration',
-    optional: true,
-    clearWhenBlank: true,
-    placeholder: '15m',
-    help: 'Lower clamp for adaptive timing. Leave blank to use the current default (15m).',
-  },
-  {
-    key: 'idle_sleep_max',
-    label: 'Adaptive maximum',
-    control: 'duration',
-    optional: true,
-    clearWhenBlank: true,
-    placeholder: '2h',
-    help: 'Upper clamp for adaptive timing. Leave blank to use the current default (2h).',
+    placeholder: 'e.g. 15m',
+    help: 'Stop an idle server after this long; its tools stay listed and the next call wakes it. Leave blank for no sleep. 0 or 0s = never sleep. A timeout set on a server overrides this value.',
   },
 ]
 
