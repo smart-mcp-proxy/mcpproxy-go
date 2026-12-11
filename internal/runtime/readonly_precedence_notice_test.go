@@ -37,12 +37,22 @@ func TestReadOnlyPrecedenceNotice_OncePerInstallation(t *testing.T) {
 		PreviousAnnotations: &config.ToolAnnotations{ReadOnlyHint: &tr, DestructiveHint: &tr},
 		CurrentAnnotations:  &config.ToolAnnotations{ReadOnlyHint: &tr},
 	}))
-	// A real change (description moved the hash) stays held and is not named.
+	// The same hint drop alongside another change (the hash moved): the
+	// dispatch move no longer holds it, so a clean scan-mode decision may
+	// release it. Named too.
 	require.NoError(t, rt.storageManager.SaveToolApproval(&storage.ToolApprovalRecord{
-		ServerName: "slack", ToolName: "held_real_change", Status: storage.ToolApprovalStatusChanged,
+		ServerName: "slack", ToolName: "held_with_other_change", Status: storage.ToolApprovalStatusChanged,
 		ApprovedHash: "h1", CurrentHash: "h2",
 		PreviousAnnotations: &config.ToolAnnotations{ReadOnlyHint: &tr, DestructiveHint: &tr},
 		CurrentAnnotations:  &config.ToolAnnotations{ReadOnlyHint: &tr},
+	}))
+	// A held hint change that is still a change under the new rule
+	// (readOnly true -> false) is not named.
+	require.NoError(t, rt.storageManager.SaveToolApproval(&storage.ToolApprovalRecord{
+		ServerName: "slack", ToolName: "held_real_flip", Status: storage.ToolApprovalStatusChanged,
+		ApprovedHash: "h1", CurrentHash: "h3",
+		PreviousAnnotations: &config.ToolAnnotations{ReadOnlyHint: &tr, DestructiveHint: &tr},
+		CurrentAnnotations:  &config.ToolAnnotations{ReadOnlyHint: &fa, DestructiveHint: &tr},
 	}))
 
 	state, err := rt.storageManager.LoadReadOnlyPrecedenceNoticeState()
@@ -55,8 +65,8 @@ func TestReadOnlyPrecedenceNotice_OncePerInstallation(t *testing.T) {
 	require.NotNil(t, state)
 	assert.Equal(t, []string{"slack:search"}, state.Tools,
 		"only approved tools whose tier moved destructive -> read are named")
-	assert.Equal(t, []string{"slack:held_by_dispatch"}, state.ReleasedHolds,
-		"held tools the new rule releases on the next discovery pass are named apart")
+	assert.Equal(t, []string{"slack:held_by_dispatch", "slack:held_with_other_change"}, state.ReleasedHolds,
+		"held tools the dispatch move no longer holds are named apart")
 	first := state.NoticedAt
 
 	rt.warnReadOnlyPrecedenceOnce()

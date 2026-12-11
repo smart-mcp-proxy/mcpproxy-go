@@ -231,9 +231,8 @@ type ReadOnlyPrecedenceNoticeState struct {
 	// Tools names ("server:tool") the approved tools whose tier moved from
 	// destructive to read (empty when there were none).
 	Tools []string `json:"tools,omitempty"`
-	// ReleasedHolds names ("server:tool") the held (changed) tools whose only
-	// held change was the old destructive -> read dispatch move; the next
-	// discovery pass restores them to approved as a proven revert.
+	// ReleasedHolds names ("server:tool") the held (changed) tools held for
+	// the old destructive -> read dispatch move, which no longer holds them.
 	ReleasedHolds []string `json:"released_holds,omitempty"`
 }
 

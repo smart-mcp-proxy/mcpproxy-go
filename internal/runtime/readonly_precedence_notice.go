@@ -18,10 +18,10 @@ const readOnlyPrecedenceNoticeMessage = "Approved tools annotated readOnlyHint=t
 
 // readOnlyPrecedenceReleaseMessage is the one-time #2231 notice for held
 // tools the new rule releases.
-const readOnlyPrecedenceReleaseMessage = "Held tools whose only held change was dropping destructiveHint from a readOnlyHint=true tool " +
-	"are released to approved on their next discovery: under the MCP rule the tool was read before and after the change, " +
-	"so nothing the approval covers changed. They are reachable by read-only agent tokens and profiles with max_tier \"read\". " +
-	"Review them, or block them, if that is not what you want."
+const readOnlyPrecedenceReleaseMessage = "Held tools whose held change includes dropping destructiveHint from a readOnlyHint=true tool " +
+	"are no longer held for that part: under the MCP rule the tool was read before and after. If nothing else changed they are " +
+	"released to approved on their next discovery; any other change is decided by the server's trust mode as usual (scan may approve it). " +
+	"Released tools are reachable by read-only agent tokens and profiles with max_tier \"read\". Review them, or block them, if that is not what you want."
 
 // warnReadOnlyPrecedenceOnce logs, once per installation, which APPROVED tools
 // moved from the destructive tier to read when explicit readOnlyHint=true
@@ -104,15 +104,16 @@ func movedByReadOnlyPrecedence(a *config.ToolAnnotations) bool {
 		a.DestructiveHint != nil && *a.DestructiveHint
 }
 
-// holdReleasedByReadOnlyPrecedence reports whether a held (changed) record's
-// only held change was the dispatch move #2231 removes: the hash did not
-// move, one side of the approved/live pair is readOnly=true with
-// destructive=true, and under the new rule the pair proves a revert
-// (equal effective hints, same call_tool variant), so the discovery pass's
-// hash-match path restores it to approved.
+// holdReleasedByReadOnlyPrecedence reports whether a held (changed) record
+// was held, at least in part, for the dispatch move #2231 removes: one side
+// of the approved/live pair is readOnly=true with destructive=true, and under
+// the new rule the hints of the pair prove a revert (equal effective hints,
+// same call_tool variant). With an unchanged hash the discovery pass's
+// hash-match path restores it to approved; with a changed hash the rest of
+// the change is decided as usual (scan mode may approve it, manual keeps it
+// held), so the dispatch move alone no longer holds it either way.
 func holdReleasedByReadOnlyPrecedence(rec *storage.ToolApprovalRecord) bool {
-	if rec.Status != storage.ToolApprovalStatusChanged || rec.PreviousAnnotations == nil ||
-		rec.ApprovedHash == "" || rec.ApprovedHash != rec.CurrentHash {
+	if rec.Status != storage.ToolApprovalStatusChanged || rec.PreviousAnnotations == nil {
 		return false
 	}
 	if !movedByReadOnlyPrecedence(rec.PreviousAnnotations) && !movedByReadOnlyPrecedence(rec.CurrentAnnotations) {
