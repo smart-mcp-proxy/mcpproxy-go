@@ -277,6 +277,15 @@ components:
             non-streaming endpoints (REST, Web UI, health). Unset = 120s; "0s"
             disables it globally. MCP and SSE /events routes are exempt by design.
           type: string
+        idle_sleep_timeout:
+          description: |-
+            Idle sleep (issue #2098). *Duration tri-state: nil = inherit,
+            pointer to 0 = explicitly disabled, positive = that interval. Validated
+            to {0} ∪ [1m, 24h]. The per-server override uses the same JSON key name
+            and resolves via ResolveIdleSleepTimeout. An unset key resolves to the
+            built-in default (0 in v1: no sleep); an explicit 0 always wins.
+            IdleSleepTimeout stops an idle upstream after the resolved interval.
+          type: string
         init_timeout:
           description: |-
             InitTimeout is the global default deadline for an upstream's MCP
@@ -1458,6 +1467,14 @@ components:
             forward-compat, but the periodic index sweep is governed by the global
             cadence in this iteration (see spec 074 plan §C).
           type: string
+        idle_sleep_timeout:
+          description: |-
+            IdleSleepTimeout overrides the global idle-sleep timeout for this server
+            (issue #2098). Same JSON key as the global setting, snake_case
+            mapstructure name as for the other per-server fields. nil = inherit the
+            global/resolved value; a pointer to 0 explicitly disables sleep for this
+            server.
+          type: string
         init_timeout:
           description: |-
             InitTimeout overrides the global init_timeout for this server's MCP
@@ -2508,6 +2525,15 @@ components:
             type: string
           type: array
           uniqueItems: false
+        idle_sleep_timeout_effective:
+          description: |-
+            IdleSleepTimeoutEffective and IdleSleepTimeoutSource report the RESOLVED
+            global idle-sleep timeout and its layer (Spec 144 FR-036): "global" when
+            the config document sets idle_sleep_timeout, "default" when it does not.
+            The raw value stays in Config (absent when unset).
+          type: string
+        idle_sleep_timeout_source:
+          type: string
       type: object
     contracts.GetRegistriesResponse:
       properties:
@@ -2677,9 +2703,10 @@ components:
           description: |-
             Status is the ONE status vocabulary rendered as text on every surface
             (Web UI, macOS, tray, CLI) — Spec 109 FR-010/FR-011. Values: "ready",
-            "connecting", "sign_in_required", "needs_review", "needs_secret",
-            "needs_config", "error", "disabled". Unlike Level (a severity signal for
-            badge/tray coloring only), no renderer may print Level as text.
+            "sleeping", "connecting", "sign_in_required", "needs_review",
+            "needs_secret", "needs_config", "error", "disabled". Unlike Level (a
+            severity signal for badge/tray coloring only), no renderer may print
+            Level as text.
           type: string
         summary:
           description: Summary is a human-readable status message (e.g., "Connected
@@ -2687,8 +2714,9 @@ components:
           type: string
         usable:
           description: |-
-            Usable reports whether the server can currently serve tool calls. True
-            only when Status == "ready".
+            Usable reports whether the server can currently serve tool calls: true
+            for Status "ready", and for "sleeping" (Spec 144 FR-025: it is stopped on
+            purpose and the next call wakes it).
           type: boolean
       type: object
     contracts.InfoEndpoints:
@@ -3810,6 +3838,22 @@ components:
           $ref: '#/components/schemas/contracts.HealthStatus'
         id:
           type: string
+        idle_sleep_timeout:
+          description: |-
+            IdleSleepTimeout mirrors config.ServerConfig.IdleSleepTimeout (Spec 144
+            FR-036): the RAW per-server override exactly as configured. Omitted when
+            unset, so "absent stays absent" on the read surface. PATCH/POST accept it
+            via AddServerRequest.
+          type: string
+        idle_sleep_timeout_effective:
+          description: |-
+            IdleSleepTimeoutEffective is the RESOLVED timeout after per-server →
+            global → built-in default precedence (Spec 144 FR-036), always present on
+            an enriched payload. IdleSleepTimeoutSource says which layer supplied it:
+            "server", "global" or "default".
+          type: string
+        idle_sleep_timeout_source:
+          type: string
         incarnation:
           description: |-
             Incarnation changes only when the name is removed and created again
@@ -3895,6 +3939,12 @@ components:
         security_scan:
           $ref: '#/components/schemas/contracts.SecurityScanSummary'
         should_retry:
+          type: boolean
+        sleeping:
+          description: |-
+            Sleeping reports an enabled server stopped by the idle-sleep timer
+            Omitted for awake servers, so existing payloads keep
+            their shape; retained tools remain visible on REST/MCP surfaces.
           type: boolean
         source_registry_id:
           description: |-
@@ -5154,6 +5204,16 @@ components:
           additionalProperties:
             type: string
           type: object
+        idle_sleep_timeout:
+          description: |-
+            IdleSleepTimeout is the per-server idle-sleep override (Spec 144). It is
+            tri-state on the wire: absent = leave unchanged on PATCH (and inherit on
+            create), explicit JSON null = CLEAR the override back to unset, a
+            duration string = set it (including "0s", an explicit opt-out). A plain
+            *config.Duration cannot tell absent from null, hence NullableDuration;
+            `omitzero` keeps an absent key absent (a pointer field would decode null
+            to nil without ever calling UnmarshalJSON).
+          type: string
         init_timeout:
           description: |-
             InitTimeout is the per-server MCP `initialize` handshake deadline override
