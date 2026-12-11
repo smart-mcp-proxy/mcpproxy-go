@@ -165,7 +165,7 @@ MCPProxy validates agent intent against server-provided annotations:
 | `call_tool_read` | `readOnlyHint: true` (any `destructiveHint`) | ALLOW |
 | `call_tool_read` | `destructiveHint: true`, `readOnlyHint` false or unset | **REJECT** |
 | `call_tool_read` | No annotation | ALLOW (trust agent) |
-| `call_tool_write` | `readOnlyHint: true` (any `destructiveHint`) | WARN + ALLOW |
+| `call_tool_write` | `readOnlyHint: true` (any `destructiveHint`) | ALLOW |
 | `call_tool_write` | `destructiveHint: true`, `readOnlyHint` false or unset | **REJECT** |
 | `call_tool_write` | No annotation | ALLOW |
 | `call_tool_destructive` | Any | ALLOW (most permissive) |
@@ -237,10 +237,10 @@ The annotations in `retrieve_tools` are the ones the upstream sent; MCPProxy doe
 Before v0.78.0, `destructiveHint: true` outranked `readOnlyHint: true`, so such tools were routed through `call_tool_destructive` and had the `destructive` tier. They are now `read`. What changes for them:
 
 - `call_with` is `call_tool_read`, and strict validation accepts `call_tool_read` and `call_tool_write` for them.
-- Agent tokens with only `read` permission can call them, and profiles with `max_tier: "read"` include them.
+- Agent tokens with `read` permission can call them, and profiles with `max_tier: "read"` include them. Token permissions match the tool's tier exactly, so a token that holds `destructive` but not `read` can no longer call them.
 - `session_risk` and the Web UI and macOS badges no longer count them as destructive.
 
-Their approval is kept as it is: the definition and hints the administrator approved did not change, and they were approved under the stricter label. They are not held for review again. On the first start after the upgrade, MCPProxy logs one warning that lists every approved tool whose tier moved from `destructive` to `read` (log field `tools`, issue `2231`). Review those tools, block them, or narrow the profiles and tokens that reach them if read access is not what you want.
+Their approval is kept as it is: the definition and hints the administrator approved did not change, and they were approved under the stricter label. They are not held for review again. A tool that an earlier version held for review only because its `destructiveHint: true` was dropped (the routing moved from destructive to read, Spec 120) is released to approved on its next discovery: under this rule it was read before and after, and nothing else changed. On the first start after the upgrade, MCPProxy logs one warning that lists every approved tool whose tier moved from `destructive` to `read`, and one that lists the held tools it will release (log field `tools`, issue `2231`). Review those tools, block them, or narrow the profiles and tokens that reach them if read access is not what you want.
 
 ## CLI Commands
 

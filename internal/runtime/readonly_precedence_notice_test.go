@@ -28,6 +28,22 @@ func TestReadOnlyPrecedenceNotice_OncePerInstallation(t *testing.T) {
 	save("archive", storage.ToolApprovalStatusApproved, &config.ToolAnnotations{ReadOnlyHint: &fa, DestructiveHint: &tr})
 	save("pending_search", storage.ToolApprovalStatusPending, &config.ToolAnnotations{ReadOnlyHint: &tr, DestructiveHint: &tr})
 	save("legacy", storage.ToolApprovalStatusApproved, nil)
+	// A Spec 120 hold whose only cause was the old destructive -> read
+	// dispatch move (both hints true, then destructiveHint dropped): the next
+	// discovery pass releases it as a proven revert, so it is named too.
+	require.NoError(t, rt.storageManager.SaveToolApproval(&storage.ToolApprovalRecord{
+		ServerName: "slack", ToolName: "held_by_dispatch", Status: storage.ToolApprovalStatusChanged,
+		ApprovedHash: "h1", CurrentHash: "h1",
+		PreviousAnnotations: &config.ToolAnnotations{ReadOnlyHint: &tr, DestructiveHint: &tr},
+		CurrentAnnotations:  &config.ToolAnnotations{ReadOnlyHint: &tr},
+	}))
+	// A real change (description moved the hash) stays held and is not named.
+	require.NoError(t, rt.storageManager.SaveToolApproval(&storage.ToolApprovalRecord{
+		ServerName: "slack", ToolName: "held_real_change", Status: storage.ToolApprovalStatusChanged,
+		ApprovedHash: "h1", CurrentHash: "h2",
+		PreviousAnnotations: &config.ToolAnnotations{ReadOnlyHint: &tr, DestructiveHint: &tr},
+		CurrentAnnotations:  &config.ToolAnnotations{ReadOnlyHint: &tr},
+	}))
 
 	state, err := rt.storageManager.LoadReadOnlyPrecedenceNoticeState()
 	require.NoError(t, err)
@@ -39,6 +55,8 @@ func TestReadOnlyPrecedenceNotice_OncePerInstallation(t *testing.T) {
 	require.NotNil(t, state)
 	assert.Equal(t, []string{"slack:search"}, state.Tools,
 		"only approved tools whose tier moved destructive -> read are named")
+	assert.Equal(t, []string{"slack:held_by_dispatch"}, state.ReleasedHolds,
+		"held tools the new rule releases on the next discovery pass are named apart")
 	first := state.NoticedAt
 
 	rt.warnReadOnlyPrecedenceOnce()
