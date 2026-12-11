@@ -34,7 +34,7 @@ var errConfigNotPatchable = errors.New("config file cannot be patched in place")
 // its default value. The file is edited in place: only settings whose value
 // changed are touched, so comments, key order and layout survive the save. A
 // new file starts with "$schema".
-func renderConfigFile(current, next []byte) ([]byte, error) {
+func renderConfigFile(current, next []byte, serverRenames map[string]string) ([]byte, error) {
 	nextDoc, err := hujson.Parse(next)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse marshaled config: %w", err)
@@ -82,7 +82,7 @@ func renderConfigFile(current, next []byte) ([]byte, error) {
 		dropCreated(&nextDoc, name)
 	}
 
-	e := &docEditor{doc: &raw, unit: indentUnit(&raw)}
+	e := &docEditor{doc: &raw, unit: indentUnit(&raw), serverRenames: serverRenames}
 	if err := e.sync("", 0, &base, &nextDoc); err != nil {
 		return nil, err
 	}
@@ -339,8 +339,9 @@ func pruneDefaults(v, def, raw *hujson.Value) {
 // inserted or removed member with it), then lays out what it inserted to
 // match the file.
 type docEditor struct {
-	doc  *hujson.Value
-	unit string // one indentation level of the file
+	doc           *hujson.Value
+	unit          string // one indentation level of the file
+	serverRenames map[string]string
 }
 
 // sync makes the value at ptr in the file go from base to next, touching only
@@ -435,6 +436,13 @@ func (e *docEditor) syncByName(ptr string, depth int, b []hujson.Value, bn []str
 	vals := make([]*hujson.Value, len(b))
 	for i := range b {
 		vals[i] = &b[i]
+	}
+	if ptr == "/mcpServers" {
+		for i, old := range bn {
+			if name := e.serverRenames[old]; name != "" && slices.Contains(nn, name) && !slices.Contains(bn, name) {
+				cur[i] = name
+			}
+		}
 	}
 	for i := len(cur) - 1; i >= 0; i-- {
 		if !slices.Contains(nn, cur[i]) {

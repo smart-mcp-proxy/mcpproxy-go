@@ -171,8 +171,11 @@ func (i *IntentDeclaration) ValidateAgainstServerAnnotations(toolVariant, server
 		return nil
 	}
 
-	// Check for destructive tool being called with non-destructive variant
-	if annotations.DestructiveHint != nil && *annotations.DestructiveHint {
+	// Check for destructive tool being called with non-destructive variant.
+	// The tool is destructive exactly when DeriveCallWith routes it there:
+	// per the MCP schema destructiveHint is meaningful only when readOnlyHint
+	// is false, so an explicit readOnlyHint=true is never refused here (#2231).
+	if DeriveCallWith(annotations) == ToolVariantDestructive {
 		if toolVariant == ToolVariantRead || toolVariant == ToolVariantWrite {
 			if strict {
 				return NewIntentValidationError(
@@ -204,23 +207,27 @@ func (i *IntentDeclaration) ValidateAgainstServerAnnotations(toolVariant, server
 // guess, decide whether that call is admitted.
 //
 // Priority:
-//  1. destructiveHint=true → call_tool_destructive
-//  2. readOnlyHint=false (explicitly NOT read-only) → call_tool_write
-//  3. readOnlyHint=true → call_tool_read
+//  1. readOnlyHint=true → call_tool_read, whatever destructiveHint says: the
+//     MCP schema defines destructiveHint as "meaningful only when
+//     readOnlyHint == false" and defaults it to true, so SDKs emit
+//     readOnly=true + destructive=true for ordinary read tools (#2231)
+//  2. destructiveHint=true → call_tool_destructive
+//  3. readOnlyHint=false (explicitly NOT read-only) → call_tool_write
 //  4. No hints / nil annotations → call_tool_read (safe default)
+//
+// AnnotationTier applies the same precedence; keep the two in step.
 func DeriveCallWith(annotations *config.ToolAnnotations) string {
 	if annotations != nil {
-		// Destructive takes highest priority
+		// Explicit readOnlyHint=true: destructiveHint does not apply.
+		if annotations.ReadOnlyHint != nil && *annotations.ReadOnlyHint {
+			return ToolVariantRead
+		}
 		if annotations.DestructiveHint != nil && *annotations.DestructiveHint {
 			return ToolVariantDestructive
 		}
 		// Explicit readOnlyHint=false means server says it's NOT read-only
 		if annotations.ReadOnlyHint != nil && !*annotations.ReadOnlyHint {
 			return ToolVariantWrite
-		}
-		// Explicit readOnlyHint=true
-		if annotations.ReadOnlyHint != nil && *annotations.ReadOnlyHint {
-			return ToolVariantRead
 		}
 	}
 	// No annotations, or annotations without any hints set:

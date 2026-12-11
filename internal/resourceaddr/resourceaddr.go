@@ -195,7 +195,7 @@ func ValidTemplate(pattern string) bool {
 			return false
 		}
 		end := strings.IndexByte(rest[open:], '}')
-		if end < 0 {
+		if end <= 1 || strings.IndexByte(rest[open+1:open+end], '{') >= 0 {
 			return false
 		}
 		rest = rest[open+end+1:]

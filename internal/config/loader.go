@@ -581,6 +581,15 @@ func SaveConfig(cfg *Config, path string) error {
 // telemetry.persistConfig documents — but a field it merely carries from an
 // override is restored from the file, never from that stale copy.)
 func SaveConfigWithEdits(cfg, mergeBase *Config, path string) error {
+	return saveConfig(cfg, mergeBase, path, nil)
+}
+
+// SaveConfigWithServerRenames keeps comments attached to renamed server entries.
+func SaveConfigWithServerRenames(cfg, mergeBase *Config, path string, renames map[string]string) error {
+	return saveConfig(cfg, mergeBase, path, renames)
+}
+
+func saveConfig(cfg, mergeBase *Config, path string, renames map[string]string) error {
 	if err := cfg.validateToolArgumentErrorModes(); err != nil {
 		return err
 	}
@@ -593,7 +602,7 @@ func SaveConfigWithEdits(cfg, mergeBase *Config, path string) error {
 	if saveConfigTestHook != nil {
 		saveConfigTestHook()
 	}
-	return writeConfigFile(persisted, path)
+	return writeConfigFile(persisted, path, renames)
 }
 
 // saveConfigMu serialises the read-base-then-write of every in-process save.
@@ -624,8 +633,8 @@ func RestoreConfigFileBytes(path string, data []byte, perm os.FileMode) error {
 }
 
 // writeConfigFile writes cfg exactly as given (see configFileBytes), atomically.
-func writeConfigFile(cfg *Config, path string) error {
-	data, current, err := configFileBytes(cfg, path)
+func writeConfigFile(cfg *Config, path string, renames map[string]string) error {
+	data, current, err := configFileBytes(cfg, path, renames)
 	if err != nil {
 		return err
 	}
@@ -658,7 +667,7 @@ func writeConfigFile(cfg *Config, path string) error {
 // renderConfigFile). When the file cannot be patched, or the patched file
 // would not load back to cfg, the file is rewritten from scratch (still only
 // non-default settings) after a copy of it is kept in <path>.rewritten.bak.
-func configFileBytes(cfg *Config, path string) (data, current []byte, err error) {
+func configFileBytes(cfg *Config, path string, renames map[string]string) (data, current []byte, err error) {
 	full, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to marshal config: %w", err)
@@ -667,7 +676,7 @@ func configFileBytes(cfg *Config, path string) (data, current []byte, err error)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return full, nil, nil
 	}
-	if patched, err := renderConfigFile(current, full); err == nil && FileHoldsConfig(patched, full) {
+	if patched, err := renderConfigFile(current, full, renames); err == nil && FileHoldsConfig(patched, full) {
 		return patched, current, nil
 	}
 	if len(bytes.TrimSpace(current)) > 0 {
@@ -677,7 +686,7 @@ func configFileBytes(cfg *Config, path string) (data, current []byte, err error)
 		}
 		emitLoadWarningVisible("the config file could not be edited in place (for example, it repeats a key), so it was rewritten without its comments; the old file is kept", "backup", backup)
 	}
-	if fresh, err := renderConfigFile(nil, full); err == nil && FileHoldsConfig(fresh, full) {
+	if fresh, err := renderConfigFile(nil, full, nil); err == nil && FileHoldsConfig(fresh, full) {
 		return fresh, current, nil
 	}
 	return full, current, nil
