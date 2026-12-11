@@ -12,6 +12,8 @@ import { HEALTH_STATUS_LABELS, type HealthStatusValue } from '@/types/contracts'
 
 const TONES: Record<HealthStatusValue, string> = {
   ready: 'ok',
+  // Spec 144 FR-025/FR-029: sleeping is healthy on purpose, shown neutral.
+  sleeping: 'neutral',
   needs_review: 'review',
   connecting: 'busy',
   disabled: 'off',
@@ -32,7 +34,7 @@ describe('StatusPill (spec 134 FR-003)', () => {
     })
   }
 
-  it('covers all eight Spec 109 statuses', () => {
+  it('covers every Spec 109 status', () => {
     expect(Object.keys(TONES).sort()).toEqual(Object.keys(HEALTH_STATUS_LABELS).sort())
   })
 
@@ -86,19 +88,15 @@ describe('StateTag', () => {
   })
 })
 
-// A sleeping server is disconnected on purpose, so its backend
-// health still reads "error". The sleep marker must own the pill.
+// A sleeping server is disconnected on purpose, but its health now says
+// `sleeping` (Spec 144 FR-025), so the pill owns the neutral tone through the
+// ordinary status vocabulary rather than a separate sleep marker.
 describe('StatusPill sleeping', () => {
-  it('shows Sleeping instead of Error for a sleeping server', () => {
-    const wrapper = mount(StatusPill, { props: { status: 'error', sleeping: true } })
+  it('shows Sleeping in the neutral tone', () => {
+    const wrapper = mount(StatusPill, { props: { status: 'sleeping' } })
     const pill = wrapper.get('[data-test="status-pill"]')
     expect(pill.text()).toBe('Sleeping')
-    expect(pill.attributes('data-tone')).toBe('busy')
-  })
-
-  it('renders the sleep pill even when health status is absent', () => {
-    const wrapper = mount(StatusPill, { props: { sleeping: true } })
-    expect(wrapper.get('[data-test="status-pill"]').text()).toBe('Sleeping')
+    expect(pill.attributes('data-tone')).toBe('neutral')
   })
 
   it('keeps the Error pill for a non-sleeping error', () => {

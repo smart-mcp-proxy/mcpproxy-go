@@ -232,6 +232,7 @@ import {
   type SettingField,
   type SettingsAccordion,
 } from '@/views/settings/fields'
+import { backendIdleSleepResolution, idleSleepResolutionLabel, type IdleSleepResolution } from '@/utils/idleSleep'
 import api from '@/services/api'
 import { useOnboardingStore } from '@/stores/onboarding'
 import { lockedKeysChanged, telemetrySettingLock } from '@/utils/telemetryState'
@@ -242,7 +243,17 @@ const route = useRoute()
 const router = useRouter()
 
 const securityFields = SECURITY_FIELDS
-const generalFields = GENERAL_FIELDS
+// Spec 144 FR-036: the resolved GLOBAL idle timeout and its source, straight
+// from GET /config (the Go resolver is the only reader of the built-in
+// default). Injected into the idle field row for display; the raw value in the
+// form stays exactly as the config file has it.
+const idleGlobalResolution = ref<IdleSleepResolution | null>(null)
+const generalFields = computed<SettingField[]>(() =>
+  GENERAL_FIELDS.map((f) => {
+    if (f.key !== 'idle_sleep_timeout' || !idleGlobalResolution.value) return f
+    return { ...f, effectiveLabel: `Effective: ${idleSleepResolutionLabel(idleGlobalResolution.value)}` }
+  })
+)
 const serverEditionFields = SERVER_EDITION_FIELDS
 const serverEditionTitle = SERVER_EDITION_SECTION_TITLE
 
@@ -324,7 +335,7 @@ const hasServerEdition = computed(() => systemStore.status?.edition === 'server'
 const search = ref('')
 const allFields = computed<SettingField[]>(() => [
   ...securityFields,
-  ...generalFields,
+  ...generalFields.value,
   ...advancedAccordions.value.flatMap((a) => a.fields),
   ...(hasServerEdition.value ? serverEditionFields : []),
 ])
@@ -473,6 +484,10 @@ async function loadConfig() {
       // their <select> shows the real default instead of an empty box. Applied
       // to both copies — otherwise the untouched field would read as dirty.
       const hydrated = hydrateConfigState(cfg, { edition: systemStore.status?.edition })
+      idleGlobalResolution.value = backendIdleSleepResolution(
+        (response.data as any).idle_sleep_timeout_effective,
+        (response.data as any).idle_sleep_timeout_source
+      )
       configFileKeys.value = new Set(response.data.file_keys ?? [])
       state.working = hydrated.working
       state.original = hydrated.original
@@ -593,7 +608,7 @@ function tabForFieldKey(key: string): string {
   // Spec 108-i: the anonymous-callers control is not a fields.ts entry.
   if (key === 'anonymous_profile') return 'security'
   if (securityFields.some((f) => f.key === key)) return 'security'
-  if (generalFields.some((f) => f.key === key)) return 'general'
+  if (generalFields.value.some((f) => f.key === key)) return 'general'
   if (advancedAccordions.value.some((a) => a.fields.some((f) => f.key === key))) return 'advanced'
   if (serverEditionFields.some((f) => f.key === key)) return 'teams'
   return activeTab.value

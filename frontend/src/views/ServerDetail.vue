@@ -908,7 +908,7 @@
                   <dt class="text-base-content/60">Reconnect on use</dt>
                   <dd>{{ idleSleepSummary.reconnect }}</dd>
                   <dt class="text-base-content/60">Idle timeout</dt>
-                  <dd>{{ idleSleepSummary.timeout }}</dd>
+                  <dd data-test="server-idle-sleep-effective">{{ idleSleepSummary.timeout }}</dd>
                 </dl>
 
                 <form
@@ -925,9 +925,9 @@
                       class="select select-bordered select-sm w-full"
                       data-test="server-idle-sleep-reconnect"
                     >
-                      <option value="">Use current default</option>
+                      <option value="">Leave unchanged</option>
                       <option value="on">On — allow wake on first call</option>
-                      <option value="off">Off — this server will never sleep</option>
+                      <option value="off">Off</option>
                     </select>
                     <span class="label-text-alt mt-1 text-base-content/60">
                       A sleeping server can only wake when a call reconnects it. Keep this on to allow sleep.
@@ -946,13 +946,26 @@
                         spellcheck="false"
                         data-test="server-idle-sleep-timeout"
                       />
+                      <span class="label-text-alt mt-1 flex flex-wrap items-center gap-2 text-base-content/60">
+                        <button
+                          type="button"
+                          class="btn btn-ghost btn-xs"
+                          data-test="server-idle-sleep-inherit"
+                          @click="inheritIdleTimeout"
+                        >Inherit</button>
+                        <span>Removes this server's override.</span>
+                      </span>
                     </label>
                   </div>
 
+                  <p class="text-base-content/60 text-xs" data-test="server-idle-sleep-current">
+                    Effective now: {{ idleSleepSummary.timeout }}
+                  </p>
+
                   <p v-if="idleDraftError" class="text-error text-xs" role="alert" data-test="server-idle-sleep-error">{{ idleDraftError }}</p>
                   <p v-else class="text-base-content/60 text-xs" data-test="server-idle-sleep-hint">
-                    Blank = no sleep. 0 or 0s = never sleep. A positive timeout stops the server after it has been
-                    idle that long; the next call wakes it.
+                    Blank = inherit (the global setting, or the built-in default). 0 or 0s = never sleep. A positive
+                    timeout stops the server after it has been idle that long; the next call wakes it.
                   </p>
                   <div class="flex gap-2">
                     <button
@@ -1830,6 +1843,7 @@ import {
   type QuarantineBannerAction,
 } from '@/utils/quarantineBanner'
 import { validateDurationInput } from '@/views/settings/fields'
+import { backendIdleSleepResolution, buildIdleSleepPatch, idleSleepResolutionLabel, resolveIdleSleep } from '@/utils/idleSleep'
 
 interface Props {
   // MCP-1112: vue-router decodes the percent-encoded ':serverName' param, so
@@ -2841,6 +2855,7 @@ watch(
     trustModeRestartRequired.value = false
     Object.assign(idleDraft, emptyIdleSleepDraft())
     Object.assign(idleSaved, emptyIdleSleepDraft())
+    idleGlobalTimeout.value = ''
     editingIdleSleep.value = false
     idleConfigLoaded.value = false
     idleDraftError.value = ''
@@ -4122,11 +4137,13 @@ async function saveTrustMode(mode: TrustMode) {
 }
 
 // --- Per-server idle sleep ------------------------------------
-// These keys live on config.ServerConfig but are NOT part of the REST server
-// PATCH body (AddServerRequest), so the editor reads and writes them through
-// the config document. Arrays are replaced wholesale by PATCH /config, so a
-// save always edits a freshly read mcpServers array by NAME — never a stale
-// snapshot captured when the editor opened.
+// idle_sleep_timeout is a field of the REST server PATCH body
+// (AddServerRequest, PATCH /api/v1/servers/{id}, handlePatchServer in
+// internal/httpapi/server.go). The editor patches that one server instead of
+// sending the whole mcpServers array back through PATCH /config: a whole-array
+// save fails when a credential is masked in args, and it can overwrite a
+// concurrent edit to another server. A blank timeout is the explicit JSON null
+// that clears the override (inherit), never the current default value.
 type ReconnectChoice = '' | 'on' | 'off'
 interface IdleSleepDraft {
   timeout: string
@@ -4139,6 +4156,9 @@ function emptyIdleSleepDraft(): IdleSleepDraft {
 
 const idleDraft = reactive<IdleSleepDraft>(emptyIdleSleepDraft())
 const idleSaved = reactive<IdleSleepDraft>(emptyIdleSleepDraft())
+// The global raw value, read beside the server's own entry so the summary can
+// name the source of the effective timeout (server / global / default).
+const idleGlobalTimeout = ref('')
 const editingIdleSleep = ref(false)
 const idleConfigLoaded = ref(false)
 const idleSleepSaving = ref(false)
@@ -4153,29 +4173,34 @@ function readIdleSleepDraft(entry: any): IdleSleepDraft {
   }
 }
 
-// Blank means "no explicit override" — the current backend default applies.
-function idleLabel(value: string): string {
-  const s = value.trim()
-  if (!s) return 'Use current default'
-  if (s === '0' || s === '0s') return 'Never (0)'
-  return s
-}
+// FR-036: the REST server payload resolves per-server → global → default and
+// names the source; use it when present. The config document is the fallback
+// (older core) and still supplies the raw values the editor shows.
+const idleResolution = computed(
+  () =>
+    backendIdleSleepResolution(
+      (server.value as any)?.idle_sleep_timeout_effective,
+      (server.value as any)?.idle_sleep_timeout_source
+    ) ?? resolveIdleSleep(idleSaved.timeout, idleGlobalTimeout.value)
+)
 
 const idleSleepSummary = computed(() => ({
   reconnect:
     idleSaved.reconnectOnUse === 'on'
       ? 'On — wake on first call'
       : idleSaved.reconnectOnUse === 'off'
-        ? 'Off — not eligible for sleep'
-        : 'Use current default',
-  timeout: idleLabel(idleSaved.timeout),
+        ? 'Off'
+        : 'Not set',
+  timeout: idleSleepResolutionLabel(idleResolution.value),
 }))
 
 async function loadIdleSleepSettings(expectedName = props.serverName) {
   try {
     const resp = await api.getConfig()
     if (props.serverName !== expectedName) return
-    const servers = resp.success && resp.data ? (resp.data as any).config?.mcpServers : undefined
+    const cfg = resp.success && resp.data ? (resp.data as any).config : undefined
+    idleGlobalTimeout.value = cfg?.idle_sleep_timeout ?? ''
+    const servers = cfg?.mcpServers
     const entry = Array.isArray(servers)
       ? servers.find((s: any) => s && s.name === expectedName)
       : undefined
@@ -4183,7 +4208,7 @@ async function loadIdleSleepSettings(expectedName = props.serverName) {
     Object.assign(idleSaved, next)
     if (!editingIdleSleep.value) Object.assign(idleDraft, next)
   } catch {
-    // The card stays usable with empty ("use default") values; a later reload
+    // The card stays usable with empty ("inherit") values; a later reload
     // or save will surface the real error rather than breaking the page.
   } finally {
     if (props.serverName === expectedName) idleConfigLoaded.value = true
@@ -4202,42 +4227,23 @@ function cancelEditIdleSleep() {
   editingIdleSleep.value = false
 }
 
-function applyIdleSleepDraft(entry: Record<string, any>, d: IdleSleepDraft) {
-  const setDuration = (key: string, value: string) => {
-    const s = value.trim()
-    if (!s) delete entry[key]
-    else entry[key] = s === '0' ? '0s' : s
-  }
-  setDuration('idle_sleep_timeout', d.timeout)
-  if (d.reconnectOnUse === 'on') entry.reconnect_on_use = true
-  else if (d.reconnectOnUse === 'off') entry.reconnect_on_use = false
-  else delete entry.reconnect_on_use
+// "Inherit" clears the box: save turns it into the explicit JSON null that
+// removes the key, so the global value (or the built-in default) applies.
+function inheritIdleTimeout() {
+  idleDraft.timeout = ''
 }
 
 async function saveIdleSleep() {
   if (!server.value || idleSleepSaving.value) return
-  for (const [label, value] of [
-    ['Idle timeout', idleDraft.timeout],
-  ] as const) {
-    const problem = validateDurationInput(value, true)
-    if (problem) {
-      idleDraftError.value = `${label}: ${problem}`
-      return
-    }
+  const problem = validateDurationInput(idleDraft.timeout, true)
+  if (problem) {
+    idleDraftError.value = `Idle timeout: ${problem}`
+    return
   }
   idleSleepSaving.value = true
   idleDraftError.value = ''
   try {
-    const current = await api.getConfig()
-    if (!current.success || !current.data) throw new Error(current.error || 'Failed to read configuration')
-    const servers: any[] = (current.data as any).config?.mcpServers
-    if (!Array.isArray(servers)) throw new Error('Configuration has no server list')
-    const index = servers.findIndex((s: any) => s && s.name === props.serverName)
-    if (index < 0) throw new Error(`Server "${props.serverName}" is not in the configuration`)
-    const updated = servers.slice()
-    updated[index] = { ...servers[index] }
-    applyIdleSleepDraft(updated[index], idleDraft)
-    const result = await api.patchConfig({ mcpServers: updated })
+    const result = await api.patchServer(server.value.name, buildIdleSleepPatch(idleDraft))
     if (!result.success) {
       const validation = (result.data as any)?.validation_errors
       const detail = Array.isArray(validation) && validation.length
@@ -4248,9 +4254,9 @@ async function saveIdleSleep() {
     Object.assign(idleSaved, { ...idleDraft })
     editingIdleSleep.value = false
     systemStore.addToast({
-      type: result.data?.requires_restart ? 'warning' : 'success',
+      type: 'success',
       title: 'Idle sleep settings saved',
-      message: result.data?.requires_restart ? 'Restart required for the new settings to take effect.' : '',
+      message: '',
     })
     await loadIdleSleepSettings()
     await serversStore.fetchServers(true)

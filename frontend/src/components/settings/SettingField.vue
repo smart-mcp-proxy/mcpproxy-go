@@ -161,6 +161,14 @@
 
       <!-- text / duration -->
       <div v-else-if="field.control === 'text' || field.control === 'duration'" class="flex flex-col items-end">
+        <div v-if="field.resetDefault != null" class="flex justify-end mb-1">
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs text-base-content/50 hover:text-base-content"
+            :data-test="`setting-reset-${field.key}`"
+            @click="emitText(field.resetDefault ?? '')"
+          >↩ Use default</button>
+        </div>
         <input
           type="text"
           class="input input-bordered input-sm w-56 font-mono"
@@ -172,6 +180,14 @@
           :data-test="`setting-text-${field.key}`"
           @input="emitText(($event.target as HTMLInputElement).value)"
         />
+        <!-- FR-036: the value in the box is the raw config value; say which
+             source it is. A cleared box is the built-in default (source
+             `default`), anything else is the global setting (source `global`). -->
+        <span
+          v-if="field.effectiveLabel || field.clearWhenBlank"
+          class="text-xs text-base-content/50 mt-1"
+          :data-test="`setting-source-${field.key}`"
+        >{{ !dirty && field.effectiveLabel ? field.effectiveLabel : (modelValue == null || modelValue === '' ? 'Using the built-in default' : 'Set in the global configuration') }}</span>
         <span v-if="validationError" class="text-error text-xs mt-1" :data-test="`setting-error-${field.key}`">{{ validationError }}</span>
       </div>
 

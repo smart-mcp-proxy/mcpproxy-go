@@ -71,6 +71,9 @@ export interface SettingField {
   // parse "" as a Go duration.
   clearWhenBlank?: boolean
   resetDefault?: string // when set, render an inline "Reset to default" button that emits this value
+  // Spec 144 FR-036: the backend-resolved effective value and its source, when
+  // the page has them (e.g. "15m · from the global setting"). Display only.
+  effectiveLabel?: string
   // Value an absent/blank key actually resolves to on the Go side. Only needed
   // for `omitempty` fields whose zero value is meaningful (the serialization
   // modes: "" means "full") and for nullable (*bool) keys whose nil resolves to
@@ -302,8 +305,9 @@ export const SECURITY_FIELDS: SettingField[] = [
 ]
 
 // ---- Idle sleep (General tab subheading) ----
-// Blank = no sleep (the built-in default). `0` / `0s` explicitly disables the
-// timer too. Valid non-zero range is 1m–24h.
+// Three states, like the Go *Duration: blank = inherit (sent as JSON null),
+// `0` / `0s` = explicitly never, a positive duration = sleep after that long.
+// Valid non-zero range is 1m–24h.
 export const IDLE_SLEEP_FIELDS: SettingField[] = [
   {
     key: 'idle_sleep_timeout',
@@ -312,8 +316,11 @@ export const IDLE_SLEEP_FIELDS: SettingField[] = [
     control: 'duration',
     optional: true,
     clearWhenBlank: true,
+    // Renders the "Use default" action: it clears the box, and the save sends
+    // the JSON null that removes the key (Spec 144 FR-037).
+    resetDefault: '',
     placeholder: 'e.g. 15m',
-    help: 'Stop an idle server after this long; its tools stay listed and the next call wakes it. Leave blank for no sleep. 0 or 0s = never sleep. A timeout set on a server overrides this value.',
+    help: 'Stop an idle server after this long; its tools stay listed and the next call wakes it. Leave blank to inherit the built-in default (off). 0 or 0s = never sleep. A timeout set on a server overrides this value.',
   },
 ]
 
