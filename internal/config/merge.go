@@ -372,6 +372,25 @@ func MergeServerConfig(base, patch *ServerConfig, opts MergeOptions) (*ServerCon
 		merged.InitTimeout = &it
 	}
 
+	// IdleSleepTimeout (Spec 144 FR-033/FR-037): absent = keep, explicit null
+	// = clear, value = set. A plain nil pointer cannot say "clear", so the MCP
+	// door carries an explicit null as a remove marker (like env/headers
+	// keys). The base value is already carried by CopyServerConfig.
+	if opts.ShouldRemove("idle_sleep_timeout") {
+		if base.IdleSleepTimeout != nil {
+			if diff != nil {
+				diff.Removed = append(diff.Removed, "idle_sleep_timeout")
+			}
+			merged.IdleSleepTimeout = nil
+		}
+	} else if patch.IdleSleepTimeout != nil {
+		v := *patch.IdleSleepTimeout
+		if diff != nil && (base.IdleSleepTimeout == nil || *base.IdleSleepTimeout != v) {
+			diff.Modified["idle_sleep_timeout"] = FieldChange{Path: "idle_sleep_timeout", From: base.IdleSleepTimeout, To: patch.IdleSleepTimeout}
+		}
+		merged.IdleSleepTimeout = &v
+	}
+
 	// ExposePrompts: same tri-state patch semantics as InitTimeout — a
 	// non-nil pointer sets/replaces the per-server override (including an
 	// explicit false = opt out), nil leaves the base value untouched.

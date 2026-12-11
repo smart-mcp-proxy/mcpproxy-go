@@ -101,17 +101,8 @@ const (
 	// `initialize` handshake when no per-server or global override is set
 	// (MCP-3322 / GH #760). It preserves the historical ~30s behaviour.
 	defaultInitTimeout = 30 * time.Second
-	// Idle-sleep defaults (issue #2098). They live in the resolver, not in
-	// DefaultConfig, because REST write paths decode zero-valued Config
-	// documents that never see the constructor.
-	//
-	// v1 keeps only idle_sleep_timeout. The built-in default is 0: an UNSET
-	// key means NO sleep. An explicit pointer to 0 is still an explicit
-	// opt-out, distinct from unset, so a future non-zero built-in default can
-	// change the unset case without re-enabling a deliberate 0s.
-	defaultIdleSleepTimeout = time.Duration(0)
-	// Validation bounds: a user may choose 0 (off) or any interval in
-	// [1m, 24h].
+	// Validation bounds for idle sleep: a user may choose 0 (off) or any
+	// interval in [1m, 24h].
 	minIdleSleepInterval = time.Minute
 	maxIdleSleepInterval = 24 * time.Hour
 
@@ -135,6 +126,20 @@ const (
 	defaultHTTPWriteTimeout = 120 * time.Second
 	defaultHTTPIdleTimeout  = 180 * time.Second
 )
+
+// defaultIdleSleepTimeout is the idle-sleep built-in default (issue #2098).
+// It lives in the resolver, not in DefaultConfig, because REST write paths
+// decode zero-valued Config documents that never see the constructor.
+//
+// v1 keeps only idle_sleep_timeout. The built-in default is 0: an UNSET key
+// means NO sleep. An explicit pointer to 0 is still an explicit opt-out,
+// distinct from unset, so a future non-zero built-in default can change the
+// unset case without re-enabling a deliberate 0s.
+//
+// A var, not a const, only so the FR-039 default-flip test can exercise the
+// real resolver with the other value and restore it; it is never written at
+// runtime, and the resolver is its only reader (FR-035).
+var defaultIdleSleepTimeout = time.Duration(0)
 
 // resolveHTTPTimeout applies the tri-state contract shared by the three HTTP
 // server deadlines (GH #965): nil = the built-in default, a pointer to 0 =
@@ -828,6 +833,11 @@ type ServerConfig struct {
 	// PATCH with `"oauth": null`), which a nil OAuth ("leave unchanged")
 	// cannot say. Never decoded or persisted.
 	oauthRemoved bool
+	// idleSleepRemoved marks a partial update that CLEARS the per-server
+	// idle-sleep override (an explicit null on REST PATCH, Spec 144 FR-037).
+	// A nil IdleSleepTimeout alone means "leave unchanged", so the clear
+	// needs its own bit, exactly like oauthRemoved. Never decoded or persisted.
+	idleSleepRemoved bool
 	// SkipQuarantine is DEPRECATED (MCP-2930): use AutoApproveToolChanges instead.
 	// Kept for back-compat parsing; on config load a legacy skip_quarantine:true is
 	// migrated to auto_approve_tool_changes:true only when the new field is unset
@@ -2269,6 +2279,20 @@ func (sc *ServerConfig) MarkOAuthRemoved() {
 // OAuthRemoved reports whether a partial update deletes the oauth block.
 func (sc *ServerConfig) OAuthRemoved() bool {
 	return sc != nil && sc.oauthRemoved
+}
+
+// MarkIdleSleepRemoved marks a partial update that clears the per-server
+// idle-sleep override back to unset (Spec 144 FR-037).
+func (sc *ServerConfig) MarkIdleSleepRemoved() {
+	if sc != nil {
+		sc.idleSleepRemoved = true
+	}
+}
+
+// IdleSleepRemoved reports whether a partial update clears the per-server
+// idle-sleep override. A nil IdleSleepTimeout without this bit means "keep".
+func (sc *ServerConfig) IdleSleepRemoved() bool {
+	return sc != nil && sc.idleSleepRemoved
 }
 
 // QuarantineDefaultForServer resolves the add-time Quarantined default for a
