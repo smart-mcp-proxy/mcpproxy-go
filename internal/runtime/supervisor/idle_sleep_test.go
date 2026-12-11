@@ -105,7 +105,7 @@ func TestIdleSleep_SleepDecisionGuardsAndReason(t *testing.T) {
 	now := time.Now()
 	old := now.Add(-16 * time.Minute)
 	srv := &config.ServerConfig{
-		Name: "s", Enabled: true, ReconnectOnUse: true,
+		Name: "s", Enabled: true, ReconnectOnUse: true, Command: "npx",
 		IdleSleepTimeout: sleepDuration(15 * time.Minute),
 	}
 	retained := retainedConnected(true, old, old.Add(-time.Hour))
@@ -125,6 +125,88 @@ func TestIdleSleep_SleepDecisionGuardsAndReason(t *testing.T) {
 	stampActual(t, up, func(state *ServerState) { state.InFlight = 1 })
 	plan = sup.computeReconcilePlan(snap, up.GetAllStates(), map[string]bool{})
 	require.Equal(t, ActionNone, plan.Actions["s"])
+}
+
+// TestIdleSleep_EligibilityGatesSleep is Spec 144 FR-005: only a stdio server
+// MCPProxy launches itself, without Docker isolation, may be planned to sleep.
+func TestIdleSleep_EligibilityGatesSleep(t *testing.T) {
+	old := time.Now().Add(-16 * time.Minute)
+	cases := []struct {
+		name   string
+		global func(*config.Config)
+		srv    func(*config.ServerConfig)
+		want   ReconcileAction
+	}{
+		{"stdio self-started", nil, func(s *config.ServerConfig) { s.Command = "npx" }, ActionSleep},
+		{"remote transport with command", nil, func(s *config.ServerConfig) {
+			s.Command = "npx"
+			s.URL = "http://127.0.0.1:1"
+		}, ActionNone},
+		{"http protocol", nil, func(s *config.ServerConfig) {
+			s.Command = "npx"
+			s.Protocol = "http"
+		}, ActionNone},
+		{"no command", nil, func(s *config.ServerConfig) { s.Command = "" }, ActionNone},
+		{"docker isolated stdio", func(g *config.Config) {
+			g.DockerIsolation = &config.DockerIsolationConfig{Enabled: true}
+		}, func(s *config.ServerConfig) { s.Command = "npx" }, ActionNone},
+		{"container CLI command", nil, func(s *config.ServerConfig) { s.Command = "docker" }, ActionNone},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := &config.ServerConfig{
+				Name: "s", Enabled: true, ReconnectOnUse: true,
+				IdleSleepTimeout: sleepDuration(15 * time.Minute),
+			}
+			tc.srv(srv)
+			global := &config.Config{}
+			if tc.global != nil {
+				tc.global(global)
+			}
+			retained := retainedConnected(true, old, old.Add(-time.Hour))
+			stampDiscovery(retained)
+			sup, up, snap := idleSleepFixture(t, global, srv, retained)
+			require.NoError(t, up.ConnectServer(context.Background(), "s"))
+			stampActual(t, up, func(state *ServerState) {
+				state.LastActivity = old
+				state.ConnectedAt = old.Add(-time.Hour)
+			})
+
+			plan := sup.computeReconcilePlan(snap, up.GetAllStates(), map[string]bool{})
+			require.Equal(t, tc.want, plan.Actions["s"])
+			if tc.want == ActionNone {
+				require.Empty(t, plan.SleepReasons)
+			}
+		})
+	}
+}
+
+// TestIdleSleep_DisableClearsSleepingMarker: disabling (or quarantining) a
+// sleeping server takes the admin state, not the stale sleep marker.
+func TestIdleSleep_DisableClearsSleepingMarker(t *testing.T) {
+	srv := &config.ServerConfig{Name: "s", Enabled: false}
+	retained := retainedConnected(true, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour))
+	retained.Connected = false
+	retained.Sleeping = true
+	sup, _, snap := idleSleepFixture(t, &config.Config{}, srv, retained)
+
+	actual := &ServerState{Name: "s", Connected: false, LastActivity: retained.LastActivity}
+	sup.updateSnapshot(snap, map[string]*ServerState{"s": actual})
+	require.False(t, sup.serverSleeping("s"), "a disabled server must not stay marked sleeping")
+}
+
+// TestIdleSleep_SetSleepingMarkerBumpsVersion: every published snapshot is a
+// new version, so readers keyed on it never observe a stale marker.
+func TestIdleSleep_SetSleepingMarkerBumpsVersion(t *testing.T) {
+	srv := &config.ServerConfig{Name: "s", Enabled: true}
+	sup, _, _ := idleSleepFixture(t, &config.Config{}, srv, retainedConnected(true, time.Now(), time.Now()))
+	before := sup.CurrentSnapshot().Version
+
+	sup.setSleepingMarker("s", true)
+
+	after := sup.CurrentSnapshot()
+	require.True(t, after.Servers["s"].Sleeping)
+	require.Greater(t, after.Version, before, "a published marker change must move the snapshot version")
 }
 
 type staleSleepUpstream struct {
@@ -318,7 +400,7 @@ func (u *activityCheckedSleepUpstream) DisconnectServerAtIfIdle(_ string, _ int6
 	if u.activity.After(expected) {
 		return upstream.ErrStaleGeneration
 	}
-	return u.MockUpstreamAdapter.DisconnectServerAt("s", 0, 0)
+	return u.DisconnectServerAt("s", 0, 0)
 }
 
 func TestIdleSleep_StaleActivityMakesSleepANoop(t *testing.T) {
@@ -387,7 +469,7 @@ func TestIdleSleep_ActivityEdgeClearsStickySleepMarker(t *testing.T) {
 func TestIdleSleep_NoSleepWithoutCompletedDiscoveryStamp(t *testing.T) {
 	old := time.Now().Add(-16 * time.Minute)
 	srv := &config.ServerConfig{
-		Name: "s", Enabled: true, ReconnectOnUse: true,
+		Name: "s", Enabled: true, ReconnectOnUse: true, Command: "npx",
 		IdleSleepTimeout: sleepDuration(15 * time.Minute),
 	}
 	for _, tc := range []struct {

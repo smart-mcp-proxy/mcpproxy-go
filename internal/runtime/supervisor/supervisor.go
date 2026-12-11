@@ -679,6 +679,12 @@ func (s *Supervisor) idleSleepInput(global *config.Config, desired *config.Serve
 		ReconnectOnUse: desired.ReconnectOnUse,
 		IdleTimeout:    global.ResolveIdleSleepTimeout(desired),
 	}
+	// Spec 144 FR-005: an ineligible server ignores the setting entirely. Zero
+	// the timeout so Evaluate's guards answer "none" without adding an
+	// eligibility field to the pure policy.
+	if !idleSleepEligible(global, desired) {
+		in.IdleTimeout = 0
+	}
 	if in.IdleTimeout <= 0 {
 		return in
 	}
@@ -711,6 +717,35 @@ func idleSleepEnabled(global *config.Config, srv *config.ServerConfig) bool {
 		return false
 	}
 	return global.ResolveIdleSleepTimeout(srv) > 0
+}
+
+// idleSleepEligible implements Spec 144 FR-005: only a stdio server that
+// MCPProxy launches itself as a local process, without Docker isolation, may
+// sleep. Sleep stops the local child; it cannot stop what a remote transport or
+// a container actually serves, and the stop cannot confirm a container is gone.
+func idleSleepEligible(global *config.Config, srv *config.ServerConfig) bool {
+	if srv == nil {
+		return false
+	}
+	// Self-started stdio only. A URL means a remote transport (HTTP/SSE),
+	// even when a command is also configured (out of scope for v1).
+	if srv.Command == "" || srv.URL != "" {
+		return false
+	}
+	if srv.Protocol != "" && srv.Protocol != "stdio" {
+		return false
+	}
+	// The command itself launches a container: MCPProxy cannot prove it owns
+	// that container, and killing the local CLI does not stop a remote one.
+	if config.IsDockerCommand(srv.Command) {
+		return false
+	}
+	// Docker isolation is out of scope for v1 (a container-identity design is
+	// a follow-up): the confirmed stop cannot verify the container is gone.
+	if global != nil && config.ResolveIsolation(global.DockerIsolation, srv).Mode == config.IsolationModeDocker {
+		return false
+	}
+	return true
 }
 
 // sleepTimings fills the log/event detail fields for a planned sleep action.
@@ -1027,8 +1062,11 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 			}
 			// Sleep metadata lives on the retained snapshot. Tools
 			// are NOT cleared for a sleep disconnect; only a real disconnect
-			// event clears the StateView copy (phase 5).
-			state.Sleeping = existing.Sleeping
+			// event clears the StateView copy (phase 5). A disabled or
+			// quarantined server is not asleep: the admin state wins, so the
+			// stale marker cannot keep showing "Sleeping" on that row or
+			// suppress its reconnect after re-enabling (Spec 144 FR-025).
+			state.Sleeping = existing.Sleeping && srv.Enabled && !srv.Quarantined
 			if state.LastActivity.IsZero() {
 				state.LastActivity = previousActivity
 			}
@@ -1043,17 +1081,22 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 			// but the call that tried to wake has already advanced
 			// LastActivity. Leaving the marker in place would make every
 			// later reconcile plan ActionNone and suppress reconnect
-			// forever. The activity edge is therefore a wake
-			// even without an observed connect edge.
-			wakeEdge := (state.Connected && state.Sleeping) || (state.Sleeping && activityEdge)
-			if wakeEdge {
+			// forever, so the activity edge clears it. It is NOT a wake
+			// though: the server stayed down, and reporting server.woken here
+			// would tell the UI and the activity log that it came back. Only
+			// an observed connect edge is a wake and emits the event.
+			if state.Sleeping && activityEdge && !state.Connected {
 				state.Sleeping = false
-				// A wake detected only here — a failed reconnect whose
-				// call advanced LastActivity, or a dropped connect event — must
-				// still be observable. The retained marker is cleared only by
-				// whichever path emits, under stateMu: the upstream connect
-				// handler and executeAction clear it before this branch can see
-				// it again, so wakeEdge is the precise, duplicate-free guard.
+				s.logger.Debug("Sleep marker cleared after a wake attempt that did not connect",
+					zap.String("server", srv.Name),
+					zap.Time("last_activity", state.LastActivity))
+			}
+			if state.Connected && state.Sleeping {
+				state.Sleeping = false
+				// The upstream connect handler and executeAction normally
+				// clear the marker and emit first; this covers a dropped
+				// connect event under stateMu, where the edge is still
+				// precise and duplicate-free.
 				s.emitEvent(Event{
 					Type:       EventServerWoken,
 					ServerName: srv.Name,
@@ -2136,10 +2179,15 @@ func (s *Supervisor) setSleepingMarker(name string, sleeping bool) {
 	if !ok || state == nil || state.Sleeping == sleeping {
 		return
 	}
+	// A published snapshot is a new version: readers (and the reconcile
+	// ordering checks) key staleness on it, so it must move exactly like
+	// every other publish path (updateSnapshot, updateSnapshotFromEvent).
+	nextVersion := current.Version + 1
+	s.version = nextVersion
 	next := &ServerStateSnapshot{
 		Servers:   make(map[string]*ServerState, len(current.Servers)),
 		Timestamp: time.Now(),
-		Version:   s.version,
+		Version:   nextVersion,
 	}
 	for serverName, existing := range current.Servers {
 		if existing == nil {

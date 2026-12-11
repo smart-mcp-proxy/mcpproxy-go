@@ -24,9 +24,10 @@ func drainWakeEvents(ch <-chan Event) []Event {
 	}
 }
 
-// A wake detected only by reconcile (a failed reconnect whose call advanced
-// LastActivity, with no connect event) emits exactly one canonical event/log.
-func TestIdleSleep_ReconcileDetectedWakeEmitsEventAndLog(t *testing.T) {
+// A wake attempt that advanced LastActivity but left the server disconnected
+// is a FAILED wake: reconcile clears the marker (so retry/backoff applies) but
+// must not report server.woken or log a wake.
+func TestIdleSleep_ReconcileFailedWakeDoesNotReportWoken(t *testing.T) {
 	now := time.Now()
 	old := now.Add(-10 * time.Minute)
 	newer := now.Add(-time.Minute)
@@ -47,15 +48,11 @@ func TestIdleSleep_ReconcileDetectedWakeEmitsEventAndLog(t *testing.T) {
 	sup.updateSnapshot(snap, map[string]*ServerState{"s": actual})
 
 	state := sup.CurrentSnapshot().Servers["s"]
-	require.False(t, state.Sleeping, "the retained marker must still be cleared")
+	require.False(t, state.Sleeping, "the retained marker must still be cleared so retry can run")
 
-	seen := drainWakeEvents(events)
-	require.Len(t, seen, 1, "exactly one wake event on the reconcile-only path")
-	require.Equal(t, EventServerWoken, seen[0].Type)
-	require.Equal(t, wakeReasonOnUse, seen[0].Payload["reason"])
-	entries := logs.FilterMessage("Server woken from idle sleep").All()
-	require.Len(t, entries, 1)
-	require.Equal(t, wakeReasonOnUse, entries[0].ContextMap()["reason"])
+	require.Empty(t, drainWakeEvents(events), "a failed wake must not emit server.woken")
+	require.Empty(t, logs.FilterMessage("Server woken from idle sleep").All(),
+		"a failed wake must not log a wake")
 }
 
 // When the upstream connect handler already emitted for this wake it cleared
@@ -88,8 +85,9 @@ func TestIdleSleep_ReconcileDoesNotDuplicateUpstreamWake(t *testing.T) {
 
 // A wake-on-use can advance LastActivity before the manager's connect event
 // reaches the supervisor. Reconcile sees the activity edge first and clears the
-// marker; the later connect must neither swallow nor duplicate the woken event.
-func TestIdleSleep_ActivityEdgeBeforeConnectEventEmitsOneWake(t *testing.T) {
+// marker without claiming a wake; the later connect must not emit a duplicate
+// (the marker it would have reported on is already gone).
+func TestIdleSleep_ActivityEdgeBeforeConnectEventDoesNotReportWoken(t *testing.T) {
 	now := time.Now()
 	old := now.Add(-10 * time.Minute)
 	newer := now.Add(-time.Minute)
@@ -108,13 +106,12 @@ func TestIdleSleep_ActivityEdgeBeforeConnectEventEmitsOneWake(t *testing.T) {
 	actual := &ServerState{Name: "s", Connected: false, LastActivity: newer, ConnectedAt: old}
 	sup.updateSnapshot(snap, map[string]*ServerState{"s": actual})
 	require.False(t, sup.serverSleeping("s"))
-	first := drainWakeEvents(events)
-	require.Len(t, first, 1, "the activity edge must publish server.woken")
-	require.Equal(t, EventServerWoken, first[0].Type)
+	require.Empty(t, drainWakeEvents(events), "the activity edge alone must not publish server.woken")
 
-	// The manager connect arrives afterwards: the wake is already published.
+	// The manager connect arrives afterwards: the marker is already gone, so
+	// the connect handler has nothing to report either. One wake, zero claims.
 	require.NoError(t, up.ConnectServer(context.Background(), "s"))
 	sup.updateSnapshotFromEvent(connectionEvent("s", true))
-	require.Empty(t, drainWakeEvents(events), "the later connect must not emit a second wake")
+	require.Empty(t, drainWakeEvents(events))
 	require.False(t, sup.serverSleeping("s"))
 }
