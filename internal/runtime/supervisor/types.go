@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime/idlesleep"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/types"
 )
@@ -69,14 +68,11 @@ type ServerState struct {
 	// Idle sleeping state (issue #2098). Sleeping marks an enabled
 	// server whose process was intentionally stopped after a sleep decision;
 	// its retained Tools stay readable. LastActivity and InFlight come from
-	// the managed client; ConnectedAt is the connection-age anchor used by
-	// max_lifetime. Idle holds the bounded adaptive-mode counters; nil when
-	// no sleep timer is armed.
+	// the managed client.
 	Sleeping     bool
 	LastActivity time.Time
 	ConnectedAt  time.Time
 	InFlight     int
-	Idle         *idlesleep.Counters
 
 	// Reconciliation metadata
 	DesiredVersion int64 // Config version that defines this desired state
@@ -136,13 +132,6 @@ func (s *ServerStateSnapshot) Clone() *ServerStateSnapshot {
 			if state.Tools != nil {
 				stateCopy.Tools = make([]*config.ToolMetadata, len(state.Tools))
 				copy(stateCopy.Tools, state.Tools)
-			}
-			// The adaptive counters are mutable history; never
-			// let a clone share the gap slice with its source.
-			if state.Idle != nil {
-				idleCopy := *state.Idle
-				idleCopy.Gaps = append([]time.Duration(nil), state.Idle.Gaps...)
-				stateCopy.Idle = &idleCopy
 			}
 			cloned.Servers[name] = &stateCopy
 		}

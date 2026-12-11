@@ -17,24 +17,18 @@ import (
 )
 
 // SaveConfiguration rebuilds the JSON server list from
-// UpstreamRecord rows, so every idle-sleep key must survive both the sync and
-// async save doors and both conversion directions.
+// UpstreamRecord rows, so the idle-sleep timeout must survive both the sync
+// and async save doors and both conversion directions.
 func TestIdleSleepVisibility_StorageRoundTrip(t *testing.T) {
 	m, err := storage.NewManager(t.TempDir(), zap.NewNop().Sugar())
 	require.NoError(t, err)
 	defer func() { _ = m.Close() }()
 
-	window := config.IdleWarmWindow{Start: "09:00", End: "17:00", Timezone: "UTC"}
 	in := &config.ServerConfig{
-		Name:                 "sleepy",
-		Enabled:              true,
-		ReconnectOnUse:       true,
-		IdleSleepTimeout:     durationPtr(15 * time.Minute),
-		MaxLifetime:          durationPtr(2 * time.Hour),
-		IdleSleepMode:        "adaptive",
-		IdleSleepMin:         durationPtr(time.Minute),
-		IdleSleepMax:         durationPtr(12 * time.Hour),
-		IdleSleepWarmWindows: []config.IdleWarmWindow{window},
+		Name:             "sleepy",
+		Enabled:          true,
+		ReconnectOnUse:   true,
+		IdleSleepTimeout: durationPtr(15 * time.Minute),
 	}
 	require.NoError(t, m.SaveUpstreamServer(in))
 
@@ -42,38 +36,20 @@ func TestIdleSleepVisibility_StorageRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got.IdleSleepTimeout)
 	assert.Equal(t, 15*time.Minute, got.IdleSleepTimeout.Duration())
-	require.NotNil(t, got.MaxLifetime)
-	assert.Equal(t, 2*time.Hour, got.MaxLifetime.Duration())
-	assert.Equal(t, "adaptive", got.IdleSleepMode)
-	require.NotNil(t, got.IdleSleepMin)
-	assert.Equal(t, time.Minute, got.IdleSleepMin.Duration())
-	require.NotNil(t, got.IdleSleepMax)
-	assert.Equal(t, 12*time.Hour, got.IdleSleepMax.Duration())
-	require.Equal(t, []config.IdleWarmWindow{window}, got.IdleSleepWarmWindows)
 
-	// The stored row itself must carry the config JSON tags; without them a
-	// later SaveConfiguration rebuild silently drops the keys.
+	// The stored row itself must carry the config JSON tag; without it a
+	// later SaveConfiguration rebuild silently drops the key.
 	rec, err := m.GetBoltDB().GetUpstream("sleepy")
 	require.NoError(t, err)
 	raw, err := json.Marshal(rec)
 	require.NoError(t, err)
-	for _, key := range []string{
-		"idle_sleep_timeout", "max_lifetime", "idle_sleep_mode",
-		"idle_sleep_min", "idle_sleep_max", "idle_sleep_warm_windows",
-	} {
-		assert.Contains(t, string(raw), `"`+key+`"`)
-	}
+	assert.Contains(t, string(raw), `"idle_sleep_timeout"`)
 
-	// The async door builds its own record literal; it must copy the same six
-	// fields or a REST/UI save would wipe them on the next sync save.
+	// The async door builds its own record literal; it must copy the same
+	// field or a REST/UI save would wipe it on the next sync save.
 	asyncIn := &config.ServerConfig{
-		Name:                 "async-sleepy",
-		IdleSleepTimeout:     durationPtr(10 * time.Minute),
-		MaxLifetime:          durationPtr(3 * time.Hour),
-		IdleSleepMode:        "fixed",
-		IdleSleepMin:         durationPtr(2 * time.Minute),
-		IdleSleepMax:         durationPtr(6 * time.Hour),
-		IdleSleepWarmWindows: []config.IdleWarmWindow{window},
+		Name:             "async-sleepy",
+		IdleSleepTimeout: durationPtr(10 * time.Minute),
 	}
 	am := storage.NewAsyncManager(m.GetBoltDB(), zap.NewNop().Sugar())
 	am.Start()
@@ -84,14 +60,6 @@ func TestIdleSleepVisibility_StorageRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, asyncGot.IdleSleepTimeout)
 	assert.Equal(t, 10*time.Minute, asyncGot.IdleSleepTimeout.Duration())
-	require.NotNil(t, asyncGot.MaxLifetime)
-	assert.Equal(t, 3*time.Hour, asyncGot.MaxLifetime.Duration())
-	assert.Equal(t, "fixed", asyncGot.IdleSleepMode)
-	require.NotNil(t, asyncGot.IdleSleepMin)
-	assert.Equal(t, 2*time.Minute, asyncGot.IdleSleepMin.Duration())
-	require.NotNil(t, asyncGot.IdleSleepMax)
-	assert.Equal(t, 6*time.Hour, asyncGot.IdleSleepMax.Duration())
-	assert.Equal(t, []config.IdleWarmWindow{window}, asyncGot.IdleSleepWarmWindows)
 }
 
 func durationPtr(d time.Duration) *config.Duration {
@@ -175,48 +143,29 @@ func TestIdleSleepVisibility_RuntimeProjectionCarriesSleeping(t *testing.T) {
 	assert.False(t, hasKey, "awake servers keep the existing payload shape")
 }
 
-// The six GLOBAL idle-sleep keys must survive the
+// The GLOBAL idle-sleep timeout must survive the
 // runtime's SaveConfiguration/ConfigService file rewrite and a fresh
 // LoadFromFile — not just the storage-row path asserted above. LoadFromFile
 // also runs Config.Validate, so a dropped or malformed key fails the reload.
 func TestIdleSleepVisibility_GlobalKeysSurviveConfigSaveReload(t *testing.T) {
-	window := config.IdleWarmWindow{Start: "09:00", End: "17:00", Timezone: "UTC"}
 	rt, cfgPath := newSpec116Runtime(t, func(cfg *config.Config) {
 		cfg.IdleSleepTimeout = durationPtr(15 * time.Minute)
-		cfg.MaxLifetime = durationPtr(2 * time.Hour)
-		cfg.IdleSleepMode = "adaptive"
-		cfg.IdleSleepMin = durationPtr(time.Minute)
-		cfg.IdleSleepMax = durationPtr(12 * time.Hour)
-		cfg.IdleSleepWarmWindows = []config.IdleWarmWindow{window}
 	})
 
 	require.NoError(t, rt.SaveConfiguration())
 
 	raw, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
-	for _, key := range []string{
-		"idle_sleep_timeout", "max_lifetime", "idle_sleep_mode",
-		"idle_sleep_min", "idle_sleep_max", "idle_sleep_warm_windows",
-	} {
-		assert.Contains(t, string(raw), `"`+key+`"`, "%s must survive SaveConfiguration", key)
-	}
+	assert.Contains(t, string(raw), `"idle_sleep_timeout"`, "idle_sleep_timeout must survive SaveConfiguration")
 
 	reloaded, err := config.LoadFromFile(cfgPath)
 	require.NoError(t, err)
-	require.NoError(t, reloaded.Validate(), "round-tripped global idle-sleep settings must validate")
+	require.NoError(t, reloaded.Validate(), "round-tripped global idle-sleep setting must validate")
 	require.NotNil(t, reloaded.IdleSleepTimeout)
 	assert.Equal(t, 15*time.Minute, reloaded.IdleSleepTimeout.Duration())
-	require.NotNil(t, reloaded.MaxLifetime)
-	assert.Equal(t, 2*time.Hour, reloaded.MaxLifetime.Duration())
-	assert.Equal(t, "adaptive", reloaded.IdleSleepMode)
-	require.NotNil(t, reloaded.IdleSleepMin)
-	assert.Equal(t, time.Minute, reloaded.IdleSleepMin.Duration())
-	require.NotNil(t, reloaded.IdleSleepMax)
-	assert.Equal(t, 12*time.Hour, reloaded.IdleSleepMax.Duration())
-	assert.Equal(t, []config.IdleWarmWindow{window}, reloaded.IdleSleepWarmWindows)
 }
 
-// A lone edit of any global idle-sleep key is
+// A lone edit of the global idle-sleep timeout is
 // hot-reloadable, so DetectConfigChanges must report exactly that JSON key
 // instead of answering "No configuration changes detected".
 func TestIdleSleepVisibility_DetectConfigChangesReportsLoneGlobalKey(t *testing.T) {
@@ -226,13 +175,6 @@ func TestIdleSleepVisibility_DetectConfigChangesReportsLoneGlobalKey(t *testing.
 		mutate func(*config.Config)
 	}{
 		{"idle_sleep_timeout", func(c *config.Config) { c.IdleSleepTimeout = durationPtr(15 * time.Minute) }},
-		{"max_lifetime", func(c *config.Config) { c.MaxLifetime = durationPtr(2 * time.Hour) }},
-		{"idle_sleep_mode", func(c *config.Config) { c.IdleSleepMode = "adaptive" }},
-		{"idle_sleep_min", func(c *config.Config) { c.IdleSleepMin = durationPtr(2 * time.Minute) }},
-		{"idle_sleep_max", func(c *config.Config) { c.IdleSleepMax = durationPtr(20 * time.Hour) }},
-		{"idle_sleep_warm_windows", func(c *config.Config) {
-			c.IdleSleepWarmWindows = []config.IdleWarmWindow{{Start: "09:00", End: "17:00", Timezone: "UTC"}}
-		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.key, func(t *testing.T) {

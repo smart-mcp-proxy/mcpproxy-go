@@ -1669,17 +1669,12 @@ func (m *Manager) tryReconnectOnUse(ctx context.Context, client *managed.Client,
 	// ends when the wake request arrives, not after the transport comes back.
 	client.NoteActivity()
 
-	gc := m.globalConfig.Load()
-	if gc == nil {
-		gc = &config.Config{}
-	}
-	wakeTimeout := gc.ResolveWakeTimeout(cfg)
+	wakeTimeout := 15 * time.Second
 
 	m.logger.Info("reconnect_on_use: attempting reconnect",
 		zap.String("server", serverName),
 		zap.String("target", target),
-		zap.String("state", client.GetState().String()),
-		zap.Duration("wake_timeout", wakeTimeout))
+		zap.String("state", client.GetState().String()))
 
 	reconnectCtx, reconnectCancel := context.WithTimeout(ctx, wakeTimeout)
 	epoch, reconnectErr := client.TryReconnectSyncEpoch(reconnectCtx)
@@ -1834,28 +1829,21 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 		reconnected := false
 		wakeAttempted := false
 		var reconnectErr error
-		var wakeTimeout time.Duration
 		if targetClient.GetConfig().ReconnectOnUse &&
 			!targetClient.IsUserLoggedOut() &&
 			!targetClient.GetConfig().Quarantined {
 			wakeAttempted = true
-			gc := m.globalConfig.Load()
-			if gc == nil {
-				gc = &config.Config{}
-			}
-			wakeTimeout = gc.ResolveWakeTimeout(targetClient.GetConfig())
 
 			m.logger.Info("reconnect_on_use: attempting reconnect for tool call",
 				zap.String("server", serverName),
 				zap.String("tool", actualToolName),
-				zap.String("state", state.String()),
-				zap.Duration("wake_timeout", wakeTimeout))
+				zap.String("state", state.String()))
 
 			// No manager lock is held here (FR-008): the client was snapshotted
 			// above and released, so a slow reconnect cannot block server
-			// management. The first call blocks for the resolved wake budget;
-			// a successful wake stays silent to the client.
-			reconnectCtx, reconnectCancel := context.WithTimeout(ctx, wakeTimeout)
+			// management. The first call blocks for up to 15s; a successful
+			// wake stays silent to the client.
+			reconnectCtx, reconnectCancel := context.WithTimeout(ctx, 15*time.Second)
 			reconnectErr = targetClient.TryReconnectSync(reconnectCtx)
 			reconnectCancel()
 
@@ -1884,9 +1872,9 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 					cause = reconnectErr
 				}
 				if cause == nil {
-					return fmt.Errorf("server '%s' is not connected (asleep) and did not wake within %s - check server configuration or raise wake_timeout", serverName, wakeTimeout)
+					return fmt.Errorf("server '%s' is not connected (asleep) and did not wake within 15s - check server configuration", serverName)
 				}
-				return fmt.Errorf("server '%s' is not connected (asleep) and did not wake within %s: %s", serverName, wakeTimeout, cause)
+				return fmt.Errorf("server '%s' is not connected (asleep) and did not wake within 15s: %s", serverName, cause)
 			}
 
 			// Include last error if available with enhanced context

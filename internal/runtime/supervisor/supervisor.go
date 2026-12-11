@@ -660,9 +660,9 @@ func (s *Supervisor) computeReconcilePlan(configSnapshot *configsvc.Snapshot, ac
 }
 
 // idleSleepInput builds the pure policy input from the desired config and the
-// actual/snapshot state. Unset keys resolve to adaptive/15m/[15m,2h], so the
-// default-on contract reaches Evaluate; an explicit 0 on every relevant key
-// is the only way to leave the input unarmed.
+// actual/snapshot state. An unset idle_sleep_timeout resolves to the built-in
+// default (0 in v1: no sleep), so only an explicit positive value arms
+// Evaluate.
 func (s *Supervisor) idleSleepInput(global *config.Config, desired *config.ServerConfig, actual, current *ServerState, loggedOut bool, now time.Time) idlesleep.Input {
 	if global == nil {
 		global = &config.Config{}
@@ -678,23 +678,16 @@ func (s *Supervisor) idleSleepInput(global *config.Config, desired *config.Serve
 		UserLoggedOut:  loggedOut,
 		ReconnectOnUse: desired.ReconnectOnUse,
 		IdleTimeout:    global.ResolveIdleSleepTimeout(desired),
-		MaxLifetime:    global.ResolveMaxLifetime(desired),
-		Mode:           global.ResolveIdleSleepMode(desired),
 	}
-	in.Min, in.Max = global.ResolveIdleSleepBounds(desired)
-	// Bounds-only adaptive mode is armed even with both timers zero (review
-	// follow-up): adaptive evaluation derives its timeout from the bounds
-	// and gap history. An explicit opt-out (all timers 0, fixed mode, no
-	// armed bounds) is the only path that skips state collection.
-	if in.IdleTimeout <= 0 && in.MaxLifetime <= 0 && !adaptiveBoundsArmed(global, desired) {
+	if in.IdleTimeout <= 0 {
 		return in
 	}
 
-	lastActivity, connectedAt := time.Time{}, time.Time{}
+	lastActivity := time.Time{}
 	if actual != nil {
 		in.Connected = actual.Connected
 		in.InFlight = actual.InFlight
-		lastActivity, connectedAt = actual.LastActivity, actual.ConnectedAt
+		lastActivity = actual.LastActivity
 	}
 	if current != nil {
 		// Only a completed discovery pass for THIS connection certifies
@@ -707,72 +700,17 @@ func (s *Supervisor) idleSleepInput(global *config.Config, desired *config.Serve
 		if lastActivity.IsZero() {
 			lastActivity = current.LastActivity
 		}
-		if connectedAt.IsZero() {
-			connectedAt = current.ConnectedAt
-		}
-		if current.Idle != nil {
-			in.Counters = *current.Idle
-		}
 	}
-	in.LastActivity, in.ConnectedAt = lastActivity, connectedAt
-	in.Counters.AgeStart = connectedAt
-	in.LastWake = in.Counters.LastWake
-	if in.LastWake.IsZero() {
-		in.LastWake = lastActivity
-	}
-
-	in.WarmWindows = resolveWarmWindows(global, desired)
+	in.LastActivity = lastActivity
 	return in
 }
 
-// resolveWarmWindows returns the effective warm-window list for desired: a
-// per-server override wins over the global list. The conversion is shared by
-// the policy input and the sleep log so both evaluate the same windows.
-func resolveWarmWindows(global *config.Config, desired *config.ServerConfig) []idlesleep.WarmWindow {
-	if global == nil || desired == nil {
-		return nil
-	}
-	source := global.IdleSleepWarmWindows
-	if len(desired.IdleSleepWarmWindows) > 0 {
-		source = desired.IdleSleepWarmWindows
-	}
-	out := make([]idlesleep.WarmWindow, 0, len(source))
-	for _, w := range source {
-		out = append(out, idlesleep.WarmWindow{Start: w.Start, End: w.End, Timezone: w.Timezone})
-	}
-	return out
-}
-
-// adaptiveBoundsArmed reports whether srv is in adaptive mode with usable
-// bounds, which arms evaluation even when no explicit timer is configured.
-// ResolveIdleSleepMode deliberately forces fixed when the server carries an
-// explicit IdleSleepTimeout, so this never overrides that user choice.
-func adaptiveBoundsArmed(global *config.Config, srv *config.ServerConfig) bool {
-	if global == nil {
-		return false
-	}
-	if global.ResolveIdleSleepMode(srv) != idlesleep.ModeAdaptive {
-		return false
-	}
-	min, max := global.ResolveIdleSleepBounds(srv)
-	return min > 0 || max > 0
-}
-
-// idleSleepEnabled reports whether either sleep timer, or adaptive bounds,
-// are armed for srv.
+// idleSleepEnabled reports whether the idle-sleep timer is armed for srv.
 func idleSleepEnabled(global *config.Config, srv *config.ServerConfig) bool {
 	if global == nil {
 		return false
 	}
-	return global.ResolveIdleSleepTimeout(srv) > 0 ||
-		global.ResolveMaxLifetime(srv) > 0 ||
-		adaptiveBoundsArmed(global, srv)
-}
-
-// adaptiveIdleSleepEnabled gates adaptive counter allocation: fixed mode and
-// explicitly disabled configs keep no counters.
-func adaptiveIdleSleepEnabled(global *config.Config, srv *config.ServerConfig) bool {
-	return idleSleepEnabled(global, srv) && global.ResolveIdleSleepMode(srv) == idlesleep.ModeAdaptive
+	return global.ResolveIdleSleepTimeout(srv) > 0
 }
 
 // sleepTimings fills the log/event detail fields for a planned sleep action.
@@ -781,21 +719,6 @@ func sleepTimings(global *config.Config, desired *config.ServerConfig, actual, c
 		return 0, 0
 	}
 	timeout = global.ResolveIdleSleepTimeout(desired)
-	if reason == idlesleep.ReasonMaxLifetime {
-		timeout = global.ResolveMaxLifetime(desired)
-	}
-	if reason == idlesleep.ReasonAdaptive {
-		// Adaptive mode derives its threshold from the gap history and bounds;
-		// the resolved fixed timeout is 0 here. Report the exact value the
-		// policy applied, from the same retained counters the decision used.
-		min, max := global.ResolveIdleSleepBounds(desired)
-		var gaps []time.Duration
-		if current != nil && current.Idle != nil {
-			gaps = current.Idle.Gaps
-		}
-		timeout = idlesleep.EffectiveTimeout(gaps, min, max,
-			global.ResolveIdleSleepTimeout(desired), now, resolveWarmWindows(global, desired))
-	}
 	last := time.Time{}
 	if actual != nil {
 		last = actual.LastActivity
@@ -1116,11 +1039,6 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 			if state.InFlight == 0 {
 				state.InFlight = existing.InFlight
 			}
-			if existing.Idle != nil {
-				idleCopy := *existing.Idle
-				idleCopy.Gaps = append([]time.Duration(nil), existing.Idle.Gaps...)
-				state.Idle = &idleCopy
-			}
 			activityEdge := !previousActivity.IsZero() && !state.LastActivity.IsZero() && state.LastActivity.After(previousActivity)
 			if state.Sleeping && !idleSleepEnabled(configSnapshot.Config, srv) {
 				// Timer disabled while sleeping: drop the marker so the normal
@@ -1153,35 +1071,6 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 				s.logger.Info("Server woken from idle sleep",
 					zap.String("server", srv.Name),
 					zap.String("reason", wakeReasonOnUse))
-			}
-			if state.Idle == nil && adaptiveIdleSleepEnabled(configSnapshot.Config, srv) {
-				state.Idle = &idlesleep.Counters{}
-			}
-			if wakeEdge && state.Idle != nil {
-				// A wake is a new connection: restart the adaptive hysteresis
-				// and the cooldown without recording a gap. Copy the gap slice
-				// so no reader shares mutable history with the old snapshot.
-				counterCopy := *state.Idle
-				counterCopy.Gaps = append([]time.Duration(nil), state.Idle.Gaps...)
-				counterCopy.LastWake = now
-				counterCopy.ConsecutiveIdle = 0
-				state.Idle = &counterCopy
-			}
-			if state.Idle != nil && state.Connected && !wakeEdge {
-				if activityEdge {
-					// ObserveActivity may compact Gaps in place; never alias
-					// the previous snapshot's slice.
-					counterCopy := *state.Idle
-					counterCopy.Gaps = append([]time.Duration(nil), state.Idle.Gaps...)
-					// Use the real activity stamp, not the 30 s reconcile tick:
-					// the tick can bias adaptive gaps by up to one interval.
-					counterCopy.ObserveActivity(state.LastActivity)
-					state.Idle = &counterCopy
-				} else {
-					counterCopy := *state.Idle
-					counterCopy.ConsecutiveIdle++
-					state.Idle = &counterCopy
-				}
 			}
 			state.ConnectionGeneration = existing.ConnectionGeneration
 			// Reconcile is authoritative for Connected, so it is authoritative
@@ -2029,13 +1918,6 @@ func (s *Supervisor) updateSnapshotFromEvent(event Event) {
 			// ActionNone for an already-connected server.
 			if connected && sleeping {
 				state.Sleeping = false
-				if state.Idle != nil {
-					counterCopy := *state.Idle
-					counterCopy.Gaps = append([]time.Duration(nil), state.Idle.Gaps...)
-					counterCopy.LastWake = event.Timestamp
-					counterCopy.ConsecutiveIdle = 0
-					state.Idle = &counterCopy
-				}
 				s.emitEvent(Event{
 					Type:       EventServerWoken,
 					ServerName: event.ServerName,

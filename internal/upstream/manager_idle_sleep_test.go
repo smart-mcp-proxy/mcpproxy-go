@@ -389,40 +389,6 @@ func TestIdleSleep_BeginCallCoversWholeCall(t *testing.T) {
 	}
 }
 
-// A failed wake must name the resolved budget, and the per-server override
-// must win over the global one. The budget is read live from globalConfig.
-func TestIdleSleep_WakeFailureNamesResolvedBudget(t *testing.T) {
-	dur := func(d time.Duration) *config.Duration {
-		v := config.Duration(d)
-		return &v
-	}
-	for _, tc := range []struct {
-		name       string
-		global     *config.Duration
-		server     *config.Duration
-		wantBudget string
-	}{
-		{"default", nil, nil, "1m0s"},
-		{"global", dur(2 * time.Second), nil, "2s"},
-		{"server overrides global", dur(2 * time.Second), dur(3 * time.Second), "3s"},
-		{"explicit zero uses default", dur(2 * time.Second), dur(0), "1m0s"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := idleSleepCfg("idle-sleep", true)
-			cfg.WakeTimeout = tc.server
-			m, client := createTestManagerWithClient(t, cfg)
-			m.globalConfig.Store(&config.Config{WakeTimeout: tc.global})
-			client.StateManager.SetError(fmt.Errorf("connection refused"))
-
-			_, err := m.CallTool(context.Background(), "idle-sleep:any_tool", nil)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "not connected (asleep)")
-			assert.Contains(t, err.Error(), "did not wake within "+tc.wantBudget)
-			assert.Contains(t, err.Error(), "connection refused")
-		})
-	}
-}
-
 func TestIdleSleep_WakeFailureKeepsOAuthEnrichment(t *testing.T) {
 	m, client := createTestManagerWithClient(t, idleSleepCfg("idle-sleep", true))
 	m.globalConfig.Store(&config.Config{})

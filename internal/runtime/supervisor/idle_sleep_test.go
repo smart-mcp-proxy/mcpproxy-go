@@ -69,7 +69,6 @@ func retainedConnected(tools bool, lastActivity, connectedAt time.Time) *ServerS
 		Connected:    true,
 		LastActivity: lastActivity,
 		ConnectedAt:  connectedAt,
-		Idle:         &idlesleep.Counters{},
 	}
 	if tools {
 		state.Tools = []*config.ToolMetadata{{Name: "tool", ServerName: "s"}}
@@ -126,29 +125,6 @@ func TestIdleSleep_SleepDecisionGuardsAndReason(t *testing.T) {
 	stampActual(t, up, func(state *ServerState) { state.InFlight = 1 })
 	plan = sup.computeReconcilePlan(snap, up.GetAllStates(), map[string]bool{})
 	require.Equal(t, ActionNone, plan.Actions["s"])
-}
-
-func TestIdleSleep_MaxLifetimeWinsOverIdle(t *testing.T) {
-	now := time.Now()
-	idleSince := now.Add(-16 * time.Minute)
-	connectedAt := now.Add(-2 * time.Hour)
-	srv := &config.ServerConfig{
-		Name: "s", Enabled: true, ReconnectOnUse: true,
-		IdleSleepTimeout: sleepDuration(15 * time.Minute),
-		MaxLifetime:      sleepDuration(time.Hour),
-	}
-	retained := retainedConnected(true, idleSince, connectedAt)
-	stampDiscovery(retained)
-	sup, up, snap := idleSleepFixture(t, &config.Config{}, srv, retained)
-	require.NoError(t, up.ConnectServer(context.Background(), "s"))
-	stampActual(t, up, func(state *ServerState) {
-		state.LastActivity = idleSince
-		state.ConnectedAt = connectedAt
-	})
-
-	plan := sup.computeReconcilePlan(snap, up.GetAllStates(), map[string]bool{})
-	require.Equal(t, ActionSleep, plan.Actions["s"])
-	require.Equal(t, idlesleep.ReasonMaxLifetime, plan.SleepReasons["s"], "age has deterministic precedence")
 }
 
 type staleSleepUpstream struct {
@@ -230,15 +206,14 @@ func TestIdleSleep_SnapshotRetainsToolsAcrossSleep(t *testing.T) {
 }
 
 // TestIdleSleep_ExplicitZeroPlansNoSleep pins the opt-out syntax: an explicit
-// "0s" on every timer wins over the default-on policy, and no counters are kept.
+// "0s" timeout never plans a sleep.
 func TestIdleSleep_ExplicitZeroPlansNoSleep(t *testing.T) {
 	old := time.Now().Add(-48 * time.Hour)
 	srv := &config.ServerConfig{
 		Name: "s", Enabled: true, ReconnectOnUse: true,
-		IdleSleepTimeout: sleepDuration(0), MaxLifetime: sleepDuration(0),
+		IdleSleepTimeout: sleepDuration(0),
 	}
 	retained := retainedConnected(true, old, old)
-	retained.Idle = nil
 	sup, up, snap := idleSleepFixture(t, &config.Config{}, srv, retained)
 	require.NoError(t, up.ConnectServer(context.Background(), "s"))
 	stampActual(t, up, func(state *ServerState) {
@@ -249,21 +224,16 @@ func TestIdleSleep_ExplicitZeroPlansNoSleep(t *testing.T) {
 	plan := sup.computeReconcilePlan(snap, up.GetAllStates(), map[string]bool{})
 	require.Equal(t, ActionNone, plan.Actions["s"])
 	require.Empty(t, plan.SleepReasons)
-	sup.updateSnapshot(snap, up.GetAllStates())
-	require.Nil(t, sup.CurrentSnapshot().Servers["s"].Idle, "explicit 0 keeps no counters")
 }
 
-// TestIdleSleep_DefaultsOnPlansSleepForFreshServer proves the user's
-// default-on contract end to end: with ALL sleep keys unset the built-in
-// adaptive/15m/[15m,2h] defaults reach the policy and a server that satisfies
-// the documented hysteresis gates does get a sleep decision.
-func TestIdleSleep_DefaultsOnPlansSleepForFreshServer(t *testing.T) {
+// TestIdleSleep_UnsetPlansNoSleep proves the v1 default-off contract end to
+// end: with every sleep key unset an otherwise-idle server is never slept.
+func TestIdleSleep_UnsetPlansNoSleep(t *testing.T) {
 	last := time.Now().Add(-16 * time.Minute)
 	connected := last.Add(-time.Hour)
 	srv := &config.ServerConfig{Name: "s", Enabled: true, ReconnectOnUse: true}
 	retained := retainedConnected(true, last, connected)
 	stampDiscovery(retained)
-	retained.Idle = &idlesleep.Counters{ConsecutiveIdle: 2, LastWake: connected}
 
 	sup, up, snap := idleSleepFixture(t, &config.Config{}, srv, retained)
 	require.NoError(t, up.ConnectServer(context.Background(), "s"))
@@ -273,35 +243,8 @@ func TestIdleSleep_DefaultsOnPlansSleepForFreshServer(t *testing.T) {
 	})
 
 	plan := sup.computeReconcilePlan(snap, up.GetAllStates(), map[string]bool{})
-	require.Equal(t, ActionSleep, plan.Actions["s"])
-	require.Equal(t, idlesleep.ReasonAdaptive, plan.SleepReasons["s"])
-}
-
-func TestIdleSleep_ActivityStampRefreshesCountersWithoutAliasing(t *testing.T) {
-	old := time.Now().Add(-10 * time.Minute)
-	now := time.Now()
-	srv := &config.ServerConfig{Name: "s", Enabled: true, ReconnectOnUse: true}
-	retained := retainedConnected(true, old, old)
-	retained.Idle = &idlesleep.Counters{
-		Gaps:            []time.Duration{time.Minute},
-		ConsecutiveIdle: 3,
-		LastWake:        old,
-	}
-	sup, _, snap := idleSleepFixture(t, &config.Config{}, srv, retained)
-
-	actual := &ServerState{
-		Name: "s", Connected: true, LastActivity: now, ConnectedAt: old,
-	}
-	sup.updateSnapshot(snap, map[string]*ServerState{"s": actual})
-
-	updated := sup.CurrentSnapshot().Servers["s"]
-	require.NotSame(t, retained, updated, "snapshot state must be replaced, not mutated")
-	require.NotNil(t, updated.Idle)
-	require.NotSame(t, retained.Idle, updated.Idle)
-	require.Equal(t, 2, len(updated.Idle.Gaps), "the new activity records one gap")
-	require.Zero(t, updated.Idle.ConsecutiveIdle)
-	require.Equal(t, 1, len(retained.Idle.Gaps), "the prior snapshot's gap slice is untouched")
-	require.Equal(t, 3, retained.Idle.ConsecutiveIdle)
+	require.Equal(t, ActionNone, plan.Actions["s"])
+	require.Empty(t, plan.SleepReasons)
 }
 
 func TestIdleSleep_WakeClearsMarkerAndEmitsEvent(t *testing.T) {
@@ -426,7 +369,6 @@ func TestIdleSleep_ActivityEdgeClearsStickySleepMarker(t *testing.T) {
 	retained := retainedConnected(true, old, old)
 	retained.Connected = false
 	retained.Sleeping = true
-	retained.Idle = &idlesleep.Counters{ConsecutiveIdle: 5, LastWake: old}
 	sup, _, snap := idleSleepFixture(t, &config.Config{}, srv, retained)
 
 	// The wake attempt failed: still disconnected, but the call advanced
@@ -437,8 +379,6 @@ func TestIdleSleep_ActivityEdgeClearsStickySleepMarker(t *testing.T) {
 	updated := sup.CurrentSnapshot().Servers["s"]
 	require.False(t, updated.Sleeping)
 	require.Len(t, updated.Tools, 1, "sleep tools are retained on a failed wake")
-	require.NotNil(t, updated.Idle)
-	require.Zero(t, updated.Idle.ConsecutiveIdle, "adaptive hysteresis restarts on the activity edge")
 
 	plan := sup.computeReconcilePlan(snap, map[string]*ServerState{"s": actual}, map[string]bool{})
 	require.Equal(t, ActionConnect, plan.Actions["s"], "normal reconnect rules must apply again")
@@ -473,26 +413,4 @@ func TestIdleSleep_NoSleepWithoutCompletedDiscoveryStamp(t *testing.T) {
 			require.Equal(t, tc.wantAct, plan.Actions["s"])
 		})
 	}
-}
-
-func TestIdleSleep_BoundsOnlyAdaptiveReachesEvaluate(t *testing.T) {
-	old := time.Now().Add(-2 * time.Hour)
-	min := config.Duration(time.Minute)
-	global := &config.Config{IdleSleepMode: idlesleep.ModeAdaptive, IdleSleepMin: &min}
-	srv := &config.ServerConfig{Name: "s", Enabled: true, ReconnectOnUse: true}
-	retained := retainedConnected(true, old, old)
-	stampDiscovery(retained)
-	retained.Idle = &idlesleep.Counters{ConsecutiveIdle: 3, LastWake: old.Add(-time.Hour)}
-	sup, up, snap := idleSleepFixture(t, global, srv, retained)
-	require.NoError(t, up.ConnectServer(context.Background(), "s"))
-	stampActual(t, up, func(state *ServerState) {
-		state.LastActivity = old
-		state.ConnectedAt = old
-	})
-
-	require.True(t, adaptiveBoundsArmed(global, srv), "bounds alone arm adaptive mode")
-	require.True(t, idleSleepEnabled(global, srv), "the enable helpers must agree with idleSleepInput")
-	plan := sup.computeReconcilePlan(snap, up.GetAllStates(), map[string]bool{})
-	require.Equal(t, ActionSleep, plan.Actions["s"], "no timer, but adaptive bounds reach Evaluate")
-	require.Equal(t, idlesleep.ReasonAdaptive, plan.SleepReasons["s"])
 }

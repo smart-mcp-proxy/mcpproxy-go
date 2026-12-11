@@ -389,20 +389,10 @@ func TestSaveServerSyncFieldCoverage(t *testing.T) {
 		"ClientFeatures":       true, // #1964: persisted to BBolt so a server's granted client features survive restarts
 		"ForwardHeaders":       true, // Spec 112: persisted to BBolt so the header-forwarding allowlist survives restarts and SaveConfiguration rebuilds
 		"DependsOn":            true, // persisted to BBolt so a server keeps waiting for its services after restarts and SaveConfiguration rebuilds
-		// Idle-sleep settings round-trip through BBolt so a
-		// SaveConfiguration rebuild cannot drop them. JSON tags in both
-		// config.ServerConfig and UpstreamRecord: idle_sleep_timeout,
-		// max_lifetime, idle_sleep_mode, idle_sleep_min, idle_sleep_max,
-		// idle_sleep_warm_windows.
-		"IdleSleepTimeout":     true,
-		"MaxLifetime":          true,
-		"IdleSleepMode":        true,
-		"IdleSleepMin":         true,
-		"IdleSleepMax":         true,
-		"IdleSleepWarmWindows": true,
-		// Addendum: the wake budget must survive SaveConfiguration
-		// rebuilds together with the other idle-sleep fields.
-		"WakeTimeout": true,
+		// The idle-sleep timeout round-trips through BBolt so a
+		// SaveConfiguration rebuild cannot drop it. JSON tags in both
+		// config.ServerConfig and UpstreamRecord: idle_sleep_timeout.
+		"IdleSleepTimeout": true,
 	}
 
 	// Get all fields from ServerConfig
