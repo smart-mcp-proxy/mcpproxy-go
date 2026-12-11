@@ -1796,20 +1796,11 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 		return nil, fmt.Errorf("client for server %s is disabled", serverName)
 	}
 
-	// The in-flight guard must cover the WHOLE call, not
-	// just the final upstream exchange. A reconcile tick can dispatch a sleep
-	// in the window between this call's activity stamp and the reconnect /
-	// dispatch below; keeping the count non-zero across every return path
-	// makes that sleep a no-op. The pair is placed immediately after the
-	// client is resolved and the enabled guard passes.
-	targetClient.BeginCall()
-	defer targetClient.EndCall()
-
-	// Stamp before the disconnected-state branch. A sleeping server
-	// has been intentionally disconnected, so this stamp is the wake request's
-	// activity edge and must be visible to the supervisor's next tick. It also
-	// runs for pinned calls, whose refusal semantics below are untouched.
-	targetClient.NoteActivity()
+	// Idle-sleep activity and in-flight bookkeeping are stamped inside the
+	// managed client's own dispatch (CallTool / CallToolOnEpoch), so every
+	// route that reaches the upstream counts and no route can forget them.
+	// The wake path still stamps activity in tryReconnectOnUse, before the
+	// reconnect, so the supervisor sees the request edge during the wake.
 
 	// Check connection status and provide detailed error information
 	if !targetClient.IsConnected() {
@@ -1833,6 +1824,12 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 			!targetClient.IsUserLoggedOut() &&
 			!targetClient.GetConfig().Quarantined {
 			wakeAttempted = true
+
+			// Stamp before the reconnect so a sleeping server's idle window
+			// ends when the wake request arrives, not after the transport comes
+			// back (the dispatch stamps again once it runs). Mirrors
+			// tryReconnectOnUse.
+			targetClient.NoteActivity()
 
 			m.logger.Info("reconnect_on_use: attempting reconnect for tool call",
 				zap.String("server", serverName),

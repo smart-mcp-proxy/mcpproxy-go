@@ -32,6 +32,13 @@ func (mc *Client) ListPrompts(ctx context.Context) ([]mcp.Prompt, error) {
 // GetPrompt resolves a single prompt by its unqualified name on the
 // upstream server.
 func (mc *Client) GetPrompt(ctx context.Context, name string, args map[string]string) (*mcp.GetPromptResult, error) {
+	// Idle-sleep bookkeeping in the client's own dispatch (see callTool): the
+	// activity edge moves before any refusal and the in-flight count brackets
+	// the whole prompt request, with the deferred end on every return path.
+	mc.NoteActivity()
+	mc.BeginCall()
+	defer mc.EndCall()
+
 	if !mc.IsConnected() {
 		return nil, fmt.Errorf("client not connected (state: %s)", mc.StateManager.GetState().String())
 	}

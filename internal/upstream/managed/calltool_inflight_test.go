@@ -77,3 +77,52 @@ func TestCallTool_InFlightCounterTracksRealCall(t *testing.T) {
 	require.Eventually(t, func() bool { return !mc.hasInFlightToolCall() }, time.Second, 5*time.Millisecond,
 		"the in-flight counter must clear once the call returns")
 }
+
+// TestIdleSleepBookkeeping_BracketsToolDispatch proves the idle-sleep activity
+// stamp and in-flight count live inside the managed client's own dispatch, for
+// both entry points (unpinned CallTool and pinned CallToolOnEpoch). The count
+// must be non-zero for the whole blocked dispatch and drop on return; the
+// activity edge must move before the transport is entered.
+func TestIdleSleepBookkeeping_BracketsToolDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call func(*Client) (*mcp.CallToolResult, error)
+	}{
+		{"CallTool", func(mc *Client) (*mcp.CallToolResult, error) {
+			return mc.CallTool(context.Background(), "t", nil)
+		}},
+		{"CallToolOnEpoch", func(mc *Client) (*mcp.CallToolResult, error) {
+			return mc.CallToolOnEpoch(context.Background(), "t", nil, mc.connectionEpoch.Load())
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mc := newTestClientForHealth(t)
+			fake := newBlockingToolCaller()
+			mc.toolInvoker = fake
+			require.True(t, mc.LastActivity().IsZero(), "fixture: no stamp before the dispatch")
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = tc.call(mc)
+			}()
+
+			select {
+			case <-fake.started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for the fake tool call to start")
+			}
+			require.Eventually(t, func() bool { return mc.InFlightCalls() == 1 }, time.Second, 5*time.Millisecond,
+				"the idle-sleep in-flight count must be set for the whole blocked dispatch")
+			assert.False(t, mc.LastActivity().IsZero(), "the dispatch must stamp activity")
+
+			close(fake.release)
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for the call to return")
+			}
+			assert.Zero(t, mc.InFlightCalls(), "the deferred EndCall must clear the count")
+		})
+	}
+}

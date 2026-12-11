@@ -1077,9 +1077,10 @@ func (mc *Client) ConnectionEpoch() int64 {
 	return mc.connectionEpoch.Load()
 }
 
-// NoteActivity stamps now as the last activity edge. Manager.callTool and the
-// prompt path stamp BEFORE dispatch, including on the wake path, so the
-// supervisor never decides from an idle window that predates a call already
+// NoteActivity stamps now as the last activity edge. The managed client stamps
+// it at the top of its own dispatch (CallTool, CallToolOnEpoch, GetPrompt,
+// ReadResource), and the manager's wake path stamps it BEFORE the reconnect, so
+// the supervisor never decides from an idle window that predates a call already
 // arriving.
 func (mc *Client) NoteActivity() {
 	if mc == nil {
@@ -1841,6 +1842,16 @@ func (mc *Client) generationIs(expectedEpoch int64) bool {
 // callTool is the shared body of CallTool and CallToolOnEpoch; expectedEpoch
 // nil means unpinned.
 func (mc *Client) callTool(ctx context.Context, toolName string, args map[string]interface{}, expectedEpoch *int64) (*mcp.CallToolResult, error) {
+	// Idle-sleep bookkeeping lives HERE, in the client's own dispatch, so no
+	// route can forget it: call_tool_*, code execution, direct mode and REST
+	// replay all funnel through CallTool / CallToolOnEpoch. The activity edge
+	// is stamped before any refusal, and the in-flight count brackets the WHOLE
+	// call (admission wait included, so a long code_execution call stays
+	// protected). The deferred end runs on every return path.
+	mc.NoteActivity()
+	mc.BeginCall()
+	defer mc.EndCall()
+
 	// A pinned call on a moved generation is refused before the connection
 	// check: a Disconnect bumps the epoch, so a dropped client fails here
 	// too, with the generation verdict rather than the not-connected one.

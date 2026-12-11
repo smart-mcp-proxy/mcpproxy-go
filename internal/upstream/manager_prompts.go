@@ -215,18 +215,10 @@ func (m *Manager) GetPrompt(ctx context.Context, name string, args map[string]st
 		return nil, fmt.Errorf("server %s is quarantined", serverName)
 	}
 
-	// Cover the full call, including the
-	// reconnect-on-use window below, so a reconcile tick cannot sleep this
-	// server while a prompt wake is in progress. The deferred end runs on
-	// every refusal path too.
-	targetClient.BeginCall()
-	defer targetClient.EndCall()
-
-	// Stamp the activity edge for every prompt call, before the
-	// disconnected-state branch, exactly as callTool does. The shared
-	// tryReconnectOnUse helper stamps again on the wake path and emits the
-	// "server woken on use" log with reason=reconnect_on_use.
-	targetClient.NoteActivity()
+	// Idle-sleep activity and in-flight bookkeeping are stamped inside
+	// managed.Client.GetPrompt, in the client's own dispatch, so every route
+	// that reaches the upstream counts. The wake path below still stamps
+	// activity in tryReconnectOnUse, before the reconnect.
 
 	// Finding F15: match CallTool's reconnect-on-use recovery. A disconnected
 	// server with reconnect_on_use:true is recovered before the call instead of

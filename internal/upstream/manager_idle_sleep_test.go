@@ -76,21 +76,19 @@ func TestIdleSleep_WakeOnUseHonorsSleepingPredicate(t *testing.T) {
 	assert.False(t, client.IsConnected())
 }
 
-func TestIdleSleep_ActivityStampMovesOnToolCall(t *testing.T) {
+// The activity clock now lives in the managed client's own dispatch, so a call
+// refused before that dispatch (reconnect_on_use off, client disconnected)
+// never moves it. The wake path stamps separately, covered below.
+func TestIdleSleep_RefusedPredispatchCallLeavesClockUntouched(t *testing.T) {
 	m, client := createTestManagerWithClient(t, idleSleepCfg("idle-sleep", false))
 	client.StateManager.SetError(fmt.Errorf("connection lost"))
 	require.True(t, client.LastActivity().IsZero(), "fixture: no stamp before first call")
 
 	_, err := m.CallTool(context.Background(), "idle-sleep:any_tool", nil)
 	require.Error(t, err, "reconnect_on_use is off, so the call stays refused")
-	first := client.LastActivity()
-	require.False(t, first.IsZero(), "a refused-but-dispatched tool call must still stamp activity")
+	assert.True(t, client.LastActivity().IsZero(),
+		"a call refused before the managed dispatch never moves the idle clock")
 	assert.Zero(t, client.InFlightCalls(), "a pre-dispatch refusal never enters the in-flight window")
-
-	time.Sleep(5 * time.Millisecond)
-	_, err = m.CallTool(context.Background(), "idle-sleep:any_tool", nil)
-	require.Error(t, err)
-	assert.True(t, client.LastActivity().After(first), "a later call must advance the stamp")
 }
 
 func TestIdleSleep_InFlightBracketsBlockingToolCallAndAgeWindow(t *testing.T) {
@@ -184,7 +182,8 @@ func TestIdleSleep_PinnedCallStillRefusesDisconnectedClient(t *testing.T) {
 	_, err := m.CallToolOnEpoch(context.Background(), "idle-sleep:any_tool", nil, epoch)
 	require.ErrorIs(t, err, managed.ErrConnectionGenerationChanged,
 		"activity stamping must not reintroduce a pinned reconnect")
-	assert.False(t, client.LastActivity().IsZero(), "even a refused pinned call stamps activity")
+	assert.True(t, client.LastActivity().IsZero(),
+		"a pinned call refused before the managed dispatch does not stamp activity")
 	assert.Zero(t, client.InFlightCalls())
 }
 
@@ -233,7 +232,9 @@ func idleSleepSnapshotViaAdapterReadPath(m *Manager) map[string]*idleSleepStateS
 }
 
 func TestIdleSleep_LastActivityVisibleToSupervisorAdapterReadPath(t *testing.T) {
-	m, client := createTestManagerWithClient(t, idleSleepCfg("idle-sleep", false))
+	// reconnect_on_use makes the refused call go through the wake branch, which
+	// stamps activity before the (here failing) reconnect.
+	m, client := createTestManagerWithClient(t, idleSleepCfg("idle-sleep", true))
 	client.StateManager.SetError(fmt.Errorf("connection lost"))
 
 	before := idleSleepSnapshotViaAdapterReadPath(m)["idle-sleep"]
@@ -344,7 +345,13 @@ func reconnectWindowFixture(t *testing.T) (*Manager, *managed.Client) {
 	return m, client
 }
 
-func TestIdleSleep_BeginCallCoversWholeCall(t *testing.T) {
+// The wake window is protected by the ACTIVITY edge, not the in-flight count:
+// in-flight now brackets only the managed dispatch (CallTool, CallToolOnEpoch,
+// GetPrompt, ReadResource). This pins that the reshape did not lose the "do not
+// sleep a server that is being woken" protection: the request stamps activity
+// before the reconnect, while in-flight stays zero because nothing is
+// dispatched yet.
+func TestIdleSleep_WakeWindowStampsActivityWithoutInFlight(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		invoke func(*Manager, context.Context) error
@@ -360,22 +367,18 @@ func TestIdleSleep_BeginCallCoversWholeCall(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, client := reconnectWindowFixture(t)
+			before := client.LastActivity()
 
 			ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
 			defer cancel()
 			done := make(chan error, 1)
 			go func() { done <- tc.invoke(m, ctx) }()
 
-			observed := false
-			deadline := time.Now().Add(600 * time.Millisecond)
-			for time.Now().Before(deadline) {
-				if client.InFlightCalls() > 0 {
-					observed = true
-					break
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
-			require.True(t, observed, "in-flight must be visible during reconnect_on_use, before dispatch")
+			require.Eventually(t, func() bool { return client.LastActivity().After(before) },
+				600*time.Millisecond, 5*time.Millisecond,
+				"the wake request must stamp activity before the reconnect")
+			assert.Zero(t, client.InFlightCalls(),
+				"the reconnect window is not a dispatch: in-flight stays zero")
 
 			select {
 			case err := <-done:
@@ -384,7 +387,6 @@ func TestIdleSleep_BeginCallCoversWholeCall(t *testing.T) {
 				t.Fatal("call did not return after the reconnect context expired")
 			}
 			assert.Zero(t, client.InFlightCalls(), "the deferred EndCall must run on the refusal path")
-			assert.False(t, client.LastActivity().IsZero(), "the wake still stamps activity")
 		})
 	}
 }
@@ -402,4 +404,39 @@ func TestIdleSleep_WakeFailureKeepsOAuthEnrichment(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "requires OAuth authentication")
 	assert.NotContains(t, err.Error(), "did not wake within")
+}
+
+// prompts/get dispatches through managed.Client.GetPrompt, so the idle clock
+// must move even though the manager no longer stamps per route.
+func TestIdleSleep_PromptDispatchStampsActivity(t *testing.T) {
+	m := newTestManager(t)
+	addConnectedTestServer(t, m, "p", "prompt-srv", "greet")
+	client, ok := m.GetClient("p")
+	require.True(t, ok)
+	time.Sleep(time.Millisecond)
+	before := client.LastActivity()
+
+	_, err := m.GetPrompt(context.Background(), "prompt-srv:greet", nil)
+	require.NoError(t, err)
+	assert.True(t, client.LastActivity().After(before),
+		"prompts/get must stamp activity inside the managed dispatch")
+	assert.Zero(t, client.InFlightCalls(), "the deferred EndCall must clear the count")
+}
+
+// resources/read dispatches through managed.Client.ReadResource, which the
+// server layer reaches directly, so this route used to bypass every manager
+// stamp.
+func TestIdleSleep_ResourceReadStampsActivity(t *testing.T) {
+	m := newTestManager(t)
+	addConnectedResourceServer(t, m, "r", &config.ServerConfig{Name: "res-srv", Enabled: true}, 1)
+	client, ok := m.GetClient("r")
+	require.True(t, ok)
+	time.Sleep(time.Millisecond)
+	before := client.LastActivity()
+
+	_, err := m.ReadResource(context.Background(), "res-srv", "file:///doc0.md")
+	require.NoError(t, err)
+	assert.True(t, client.LastActivity().After(before),
+		"resources/read must stamp activity inside the managed dispatch")
+	assert.Zero(t, client.InFlightCalls(), "the deferred EndCall must clear the count")
 }
