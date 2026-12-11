@@ -49,7 +49,7 @@
           <h1 class="text-3xl font-bold break-words" :title="server.name">{{ displayName }}</h1>
           <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span data-test="server-status-badge">
-              <StatusPill v-if="server.health?.status || isSleeping" :status="server.health?.status" :sleeping="isSleeping" />
+              <StatusPill v-if="server.health?.status" :status="server.health?.status" />
               <span v-else :class="['badge badge-lg', statusBadgeClass]">{{ statusBadgeText }}</span>
             </span>
             <span v-if="reasonLine" class="text-sm text-base-content/80 min-w-0 [overflow-wrap:anywhere]" data-test="server-detail-reason">{{ reasonLine }}</span>

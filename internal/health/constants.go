@@ -49,6 +49,14 @@ const (
 	StatusNeedsConfig    = "needs_config"
 	StatusError          = "error"
 	StatusDisabled       = "disabled"
+	// StatusSleeping is the intentional third state of an enabled server
+	// stopped by the idle timer (Spec 144 FR-025): the level stays healthy,
+	// there is no action, and the next call wakes it. It is deliberately not
+	// in StatusOrder/StatusLabels yet: those feed the generated TS and Swift
+	// mirror tables, so adding it there also requires cmd/generate-types and
+	// native/macos updates. Until then every surface renders the raw value in
+	// its neutral tone, and StatusLabel's documented fallback covers it.
+	StatusSleeping = "sleeping"
 )
 
 // ActionPriority is the fixed cross-surface priority order for entries in
@@ -61,8 +69,9 @@ var ActionPriority = []string{
 	ActionApprove, ActionRestart, ActionViewLogs, ActionEnable,
 }
 
-// StatusOrder lists every Status* value in the priority order Spec 109
-// documents them. Used to iterate StatusLabels deterministically (e.g. code gen).
+// StatusOrder lists every Status* value that has a cross-surface label, in
+// the priority order Spec 109 documents them. Used to iterate StatusLabels
+// deterministically (e.g. code gen).
 var StatusOrder = []string{
 	StatusReady, StatusConnecting, StatusSignInRequired, StatusNeedsReview,
 	StatusNeedsSecret, StatusNeedsConfig, StatusError, StatusDisabled,

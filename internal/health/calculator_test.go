@@ -41,6 +41,67 @@ func TestCalculateHealth_QuarantinedServer(t *testing.T) {
 	assert.Equal(t, ActionApprove, result.Action)
 }
 
+// TestCalculateHealth_Sleeping is Spec 144 FR-025: a sleeping server is
+// healthy, `sleeping`, usable and has no action; disabled and quarantined
+// still win over sleeping; and a server that is not sleeping keeps its error.
+func TestCalculateHealth_Sleeping(t *testing.T) {
+	t.Run("sleeping is healthy, sleeping, usable, with no action", func(t *testing.T) {
+		// Deliberately carries the disconnected state and an error: the stop
+		// leaves both behind, and neither may leak into the result.
+		result := CalculateHealth(HealthCalculatorInput{
+			Name:      "sleepy",
+			Enabled:   true,
+			Sleeping:  true,
+			State:     "error",
+			LastError: "connection refused",
+		}, nil)
+
+		assert.Equal(t, LevelHealthy, result.Level)
+		assert.Equal(t, StateEnabled, result.AdminState)
+		assert.Equal(t, StatusSleeping, result.Status)
+		assert.Equal(t, "Sleeping — starts on the next call", result.Summary)
+		assert.Equal(t, ActionNone, result.Action)
+		assert.NotNil(t, result.Actions)
+		assert.Empty(t, result.Actions)
+		assert.True(t, result.Usable)
+	})
+
+	t.Run("disabled wins over sleeping", func(t *testing.T) {
+		result := CalculateHealth(HealthCalculatorInput{
+			Name:     "sleepy",
+			Enabled:  false,
+			Sleeping: true,
+		}, nil)
+
+		assert.Equal(t, StateDisabled, result.AdminState)
+		assert.Equal(t, StatusDisabled, result.Status)
+	})
+
+	t.Run("quarantined wins over sleeping", func(t *testing.T) {
+		result := CalculateHealth(HealthCalculatorInput{
+			Name:        "sleepy",
+			Enabled:     true,
+			Quarantined: true,
+			Sleeping:    true,
+		}, nil)
+
+		assert.Equal(t, StateQuarantined, result.AdminState)
+		assert.Equal(t, StatusNeedsReview, result.Status)
+	})
+
+	t.Run("a non-sleeping error is still an error", func(t *testing.T) {
+		result := CalculateHealth(HealthCalculatorInput{
+			Name:      "broken",
+			Enabled:   true,
+			State:     "error",
+			LastError: "connection refused",
+		}, nil)
+
+		assert.Equal(t, LevelUnhealthy, result.Level)
+		assert.Equal(t, StatusError, result.Status)
+	})
+}
+
 func TestCalculateHealth_ErrorState(t *testing.T) {
 	input := HealthCalculatorInput{
 		Name:      "test-server",
@@ -511,6 +572,7 @@ func TestCalculateHealth_AlwaysIncludesSummary(t *testing.T) {
 	}{
 		{"disabled server", HealthCalculatorInput{Name: "test", Enabled: false}},
 		{"quarantined server", HealthCalculatorInput{Name: "test", Enabled: true, Quarantined: true}},
+		{"sleeping server", HealthCalculatorInput{Name: "test", Enabled: true, Sleeping: true}},
 		{"error state", HealthCalculatorInput{Name: "test", Enabled: true, State: "error", LastError: "connection refused"}},
 		{"error state no message", HealthCalculatorInput{Name: "test", Enabled: true, State: "error", LastError: ""}},
 		{"disconnected state", HealthCalculatorInput{Name: "test", Enabled: true, State: "disconnected"}},

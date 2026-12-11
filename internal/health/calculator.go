@@ -36,6 +36,13 @@ type HealthCalculatorInput struct {
 	Enabled     bool
 	Quarantined bool
 
+	// Sleeping marks an enabled server stopped by the idle timer (Spec 144
+	// FR-025). It stays enabled and visible; the first call wakes it. A
+	// sleeping server is disconnected on purpose, so it can carry a stale
+	// LastError and an "error"/"disconnected" state: report it before those
+	// branches read them. Disabled and quarantined still win over sleeping.
+	Sleeping bool
+
 	// Connection state
 	State     string // "connected", "connecting", "error", "idle", "disconnected"
 	Connected bool
@@ -352,6 +359,24 @@ func calculateHealthBase(input HealthCalculatorInput, cfg *HealthCalculatorConfi
 			status.Actions = []string{ActionApprove, ActionViewLogs}
 		}
 		return status
+	}
+
+	// 1b. Sleeping (Spec 144 FR-025). An enabled, non-quarantined server stopped
+	// by the idle timer is intentional, not broken: healthy, `sleeping`, no
+	// action (the next call wakes it), and usable. Checked before every
+	// connection-state, OAuth and secret branch, because a sleeping server is
+	// disconnected on purpose and must never read as error/unhealthy. Disabled
+	// and quarantined returned above and still take precedence.
+	if input.Sleeping {
+		return &contracts.HealthStatus{
+			Level:      LevelHealthy,
+			AdminState: StateEnabled,
+			Summary:    "Sleeping — starts on the next call",
+			Action:     ActionNone,
+			Status:     StatusSleeping,
+			Usable:     true,
+			Actions:    []string{},
+		}
 	}
 
 	// 2. Missing secret check
