@@ -315,8 +315,8 @@ func (r *BundleRefresher) Start(ctx context.Context) {
 	if r.opts.IntervalOverride > 0 {
 		bundleRT.disp.setIntervalOverride(int(r.opts.IntervalOverride / time.Second))
 	}
+	bundleRT.disp.setNextCheck(due) // before the timer exists, as in armToDue
 	timer := r.clock.NewTimer(delay)
-	bundleRT.disp.setNextCheck(due)
 	go r.loop(base, timer, due)
 }
 
@@ -456,9 +456,11 @@ func (r *BundleRefresher) armToDue(t RefreshTimer, armedFor time.Time, armed boo
 	}
 	now := r.clock.Now()
 	d := max(due.Sub(now), 0)
+	// Publish first: once the timer is armed, a reader of the status must see
+	// the time it is armed for, never the previous one.
+	bundleRT.disp.setNextCheck(now.Add(d))
 	t.Stop()
 	t.Reset(d)
-	bundleRT.disp.setNextCheck(now.Add(d))
 	return due, true
 }
 
