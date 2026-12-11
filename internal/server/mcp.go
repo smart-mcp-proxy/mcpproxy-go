@@ -1871,6 +1871,9 @@ func (p *MCPProxyServer) buildManagementTools() []mcpserver.ServerTool {
 			mcp.WithString("init_timeout",
 				mcp.Description("Per-server MCP `initialize` handshake deadline as a duration string (e.g. '120s', '3m'). Raise this for upstreams that do legitimate first-run warmup (cache/index build) before responding to `initialize`, so they are not killed mid-startup. Unset → global default (30s). Bounds: 1s–30m. Used with add/update/patch."),
 			),
+			mcp.WithString("idle_sleep_timeout",
+				mcp.Description("Per-server idle-sleep timeout as a duration string (e.g. '15m', '0s'). Stops this server after it is idle that long while staying enabled. '0s' explicitly disables sleep for this server even when the global value is set; omit to leave it unchanged (update/patch) or inherit (add). Send JSON null with update/patch to CLEAR the override back to unset (inherit the global value). Bounds: 0s or 1m–24h. Used with add/update/patch."),
+			),
 			mcp.WithString("trust_mode",
 				mcp.Description("Per-server trust tier governing new-server admission AND tool-change approval (spec 086): 'auto' = approve without scanning; 'scan' = new tools and changed tools auto-approve only when the fast offline TPA scan is clean, else hold for review; 'manual' = human reviews every change. Empty → scan (the default). Used with add/update/patch."),
 				mcp.Enum("auto", "scan", "manual"),
@@ -6685,6 +6688,25 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 		initTimeout = &v
 	}
 
+	// Spec 144: optional per-server idle-sleep override on add. A JSON null
+	// has nothing to clear on create, so only a duration string creates the
+	// key; an omitted key stays unset (never the built-in default, FR-034).
+	var idleSleepTimeout *config.Duration
+	if rawArgs := request.GetArguments(); rawArgs != nil {
+		if raw, ok := rawArgs["idle_sleep_timeout"]; ok && raw != nil {
+			str, ok := raw.(string)
+			if !ok {
+				return mcp.NewToolResultError(fmt.Sprintf("invalid idle_sleep_timeout: must be a duration string, got %T", raw)), nil
+			}
+			d, perr := time.ParseDuration(str)
+			if perr != nil {
+				return mcp.NewToolResultError(fmt.Sprintf("Invalid idle_sleep_timeout %q: %v (expected a duration like '15m' or '0s')", str, perr)), nil
+			}
+			v := config.Duration(d)
+			idleSleepTimeout = &v
+		}
+	}
+
 	serverConfig := &config.ServerConfig{
 		Name:                  name,
 		URL:                   url,
@@ -6700,6 +6722,7 @@ func (p *MCPProxyServer) handleAddUpstream(ctx context.Context, request mcp.Call
 		Isolation:             isolation,
 		OAuth:                 oauth,
 		InitTimeout:           initTimeout,
+		IdleSleepTimeout:      idleSleepTimeout,
 		TrustMode:             trustMode, // spec 086: carry the per-server trust_mode through on create
 		ToolArgumentErrorMode: argumentErrorMode,
 	}
@@ -7295,6 +7318,27 @@ func (p *MCPProxyServer) buildPatchConfigFromRequest(request mcp.CallToolRequest
 		}
 		v := config.Duration(d)
 		patch.InitTimeout = &v
+	}
+
+	// Spec 144 FR-037: per-server idle-sleep override. Absent = keep, JSON
+	// null = clear (a remove marker, since a nil pointer alone means "keep"),
+	// a duration string = set. MergeServerConfig applies all three.
+	if args := request.GetArguments(); args != nil {
+		if raw, ok := args["idle_sleep_timeout"]; ok {
+			switch v := raw.(type) {
+			case nil:
+				opts = opts.WithRemoveMarker("idle_sleep_timeout")
+			case string:
+				d, perr := time.ParseDuration(v)
+				if perr != nil {
+					return nil, opts, fmt.Errorf("invalid idle_sleep_timeout %q: %v (expected a duration like '15m' or '0s')", v, perr)
+				}
+				dv := config.Duration(d)
+				patch.IdleSleepTimeout = &dv
+			default:
+				return nil, opts, fmt.Errorf("invalid idle_sleep_timeout: must be a duration string or null, got %T", raw)
+			}
+		}
 	}
 
 	// F9: per-server expose_prompts override. GetBool collapses absent→false, so
