@@ -113,7 +113,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	// other process, so mcpproxy would talk to a server it did not start.
 	// Our own previous child may still be exiting: give it time to let go.
 	if launcher.PortHeld(ctx, c.config.URL, c.Gate().DialContext(launcherProbeDialer.DialContext), launcherPortSettle) {
-		return fmt.Errorf("%s already accepts connections from another process; stop that process or give this server a free port", c.logSafeURL())
+		return fmt.Errorf("%s already accepts connections from another process; stop that process or give this server a free port", c.launcherAddr())
 	}
 
 	cmd, isDocker, cidFile, err := c.buildLauncherCmd(ctx, willUseDocker)
@@ -180,7 +180,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 
 	c.logger.Info("waiting for upstream URL to become reachable",
 		zap.String("server", c.config.Name),
-		zap.String("url", c.logSafeURL()),
+		zap.String("address", c.launcherAddr()),
 		zap.Duration("timeout", waitTimeout))
 
 	// The reachability probe dials through the gate (T4.14): a retired
@@ -196,7 +196,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 	}()
 	err = launcher.WaitForURLWithDial(waitCtx, c.config.URL, waitTimeout, c.Gate().DialContext(launcherProbeDialer.DialContext))
 	if errors.Is(context.Cause(waitCtx), errLauncherChildExited) {
-		err = c.launcherExitError(handle, " before "+c.logSafeURL()+" accepted connections")
+		err = c.launcherExitError(handle, " before "+c.launcherAddr()+" accepted connections")
 	}
 	cancelWait(nil)
 	if err != nil {
@@ -224,7 +224,7 @@ func (c *Client) connectWithLauncher(ctx context.Context) error {
 
 	c.logger.Info("upstream URL is reachable",
 		zap.String("server", c.config.Name),
-		zap.String("url", c.logSafeURL()))
+		zap.String("address", c.launcherAddr()))
 	return nil
 }
 
@@ -253,6 +253,17 @@ func (c *Client) StartLauncherForSignIn(ctx context.Context) error {
 	}
 	c.launcherKeptForSignIn = true
 	return nil
+}
+
+// launcherAddr is the host:port the launcher probes, for its errors and log
+// lines. The configured URL is never quoted there: oauth.LogSafeURL keeps a
+// bare user name, a value under an unrecognised parameter name and the
+// fragment, and these errors become last_error (issue #2222).
+func (c *Client) launcherAddr() string {
+	if addr, err := launcher.ProbeAddr(c.config.URL); err == nil {
+		return addr
+	}
+	return "the server url"
 }
 
 // errQuarantinedLaunch refuses to run the command of a quarantined server.
