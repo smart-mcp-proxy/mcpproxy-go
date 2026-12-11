@@ -16,7 +16,7 @@
 
 - [x] T090 [P] [US5] `docs/features/oauth-authentication.md`: fix lines 83, 216-224, 402 per plan "Docs plan / PR-1" (tokens are readable JSON in `config.db`, protected by file permissions; remove the keyring table)
 - [x] T091 [P] [US5] `docs/docker-isolation.md:515`, `docs/features/docker-isolation.md:435`, `docs/features/sandbox-isolation.md:94,109`: state plainly that `config.db` holds the tokens in readable form; `specs/023-oauth-state-persistence/plan.md:31` annotation; the `bbolt.go` comment
-- [ ] T092 [US5] Grep gate: `grep -rniE 'keyring' docs/features/oauth-authentication.md` returns no storage claim; probe the published URLs after merge
+- [x] T092 [US5] Grep gate: `grep -rniE 'keyring' docs/features/oauth-authentication.md` returns no storage claim; probe the published URLs after merge
 
 ## PR-2
 
@@ -69,7 +69,7 @@
 - [x] T034 [US3] `internal/config/config.go`: field `OAuthTokenEncryptionKey`; `Validate` does the syntax-only check. `internal/config/oauth_token_key.go`: `ResolveOAuthTokenKey`, `KeySource`, env constants, `ExitCodeOAuthTokenKeyError = 4`, errors as `NewStartupError` (makes T030, T031 pass)
 - [x] T035 [US3] `internal/runtime/config_hotreload.go` `restartGatedConfigFields` + `internal/runtime/restart_gated.go` `pinRestartGated` (makes T032 pass); redaction code (a field-specific rule: literal always masked, references verbatim, including `${file:}`) as T033 requires
 - [x] T036 [US1] Replace the `nil` keys of T024 with the resolved key at every open site; `runtime.New` resolves once before `storage.NewManager` and keeps key + `KeySource`; shared `openStorageForCLI(cfg)` helper in `cmd/mcpproxy`; `internal/upstream/cli/client.go` returns a resolution error instead of falling back to in-memory storage, except for the delete-only standalone `auth logout` path, which opens with a nil key when the key source is missing or unreadable (file absent, env var unset, keyring entry absent); a `NewBoltDB` error after successful resolution keeps the existing fallback (makes T038 pass)
-- [ ] T037 [P] [US3] Confirm no Settings row on either side (`fields.ts`, `SettingsCatalog.swift`; `scripts/check-settings-parity.py` needs no change); `make swagger` (`oas/swagger.yaml`, `oas/docs.go`)
+- [x] T037 [P] [US3] Confirm no Settings row on either side (`fields.ts`, `SettingsCatalog.swift`; `scripts/check-settings-parity.py` needs no change); `make swagger` (`oas/swagger.yaml`, `oas/docs.go`)
 
 ## Phase 4: boot sweep, OAuth read paths and health (FR-016, FR-031)
 
