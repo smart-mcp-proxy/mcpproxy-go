@@ -2,6 +2,7 @@
   "_comment": "Golden health vocabulary shared by Go (internal/health/status_fixtures_test.go) and Swift (HealthVocabularyTests.swift). Edit together with internal/health/constants.go and HealthStatus.statusLabels/actionLabels in native/macos/MCPProxy/MCPProxy/API/Models.swift.",
   "status_order": [
     "ready",
+    "sleeping",
     "connecting",
     "sign_in_required",
     "needs_review",
@@ -12,6 +13,7 @@
   ],
   "status_labels": {
     "ready": "Online",
+    "sleeping": "Sleeping",
     "connecting": "Connecting",
     "sign_in_required": "Sign-in required",
     "needs_review": "Needs review",

@@ -3,6 +3,7 @@
  "health_status": {
   "values": [
    "ready",
+   "sleeping",
    "connecting",
    "sign_in_required",
    "needs_review",
@@ -19,7 +20,8 @@
    "needs_review": "Needs review",
    "needs_secret": "Secret required",
    "ready": "Online",
-   "sign_in_required": "Sign-in required"
+   "sign_in_required": "Sign-in required",
+   "sleeping": "Sleeping"
   }
  },
  "attention_kind": {

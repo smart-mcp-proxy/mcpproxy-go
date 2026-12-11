@@ -145,7 +145,8 @@ struct HealthStatus: Codable, Equatable {
     /// only — no renderer may print it as text. Optional at decode time only
     /// for tolerance against an older core; every current payload sets it.
     let status: String?
-    /// True only when `status == "ready"`.
+    /// True when the server can serve tool calls now: `status == "ready"`, or
+    /// `"sleeping"` (Spec 144 FR-025: the next call wakes it).
     let usable: Bool?
     /// Every applicable next step, in priority order (FR-012). `action`
     /// always equals `actions.first`, or is nil/empty when `actions` is empty.
@@ -205,9 +206,9 @@ struct HealthStatus: Codable, Equatable {
         return HealthStatus.statusLabels[status] ?? status
     }
 
-    /// True only when `status == "ready"`; defaults to the pre-Spec-109
-    /// reading (healthy level, not disabled/quarantined) when the field is
-    /// absent (older core).
+    /// True when the server can serve tool calls now (`ready`, or `sleeping`:
+    /// the next call wakes it); defaults to the pre-Spec-109 reading (healthy
+    /// level, not disabled/quarantined) when the field is absent (older core).
     ///
     /// A pre-Spec-109 core's "connecting"/"idle" branch
     /// (internal/health/calculator.go) already reported that exact shape —
@@ -224,6 +225,7 @@ struct HealthStatus: Codable, Equatable {
     /// One label table for every `status` value (Spec 109 FR-014).
     static let statusLabels: [String: String] = [
         "ready": "Online",
+        "sleeping": "Sleeping",
         "connecting": "Connecting",
         "sign_in_required": "Sign-in required",
         "needs_review": "Needs review",

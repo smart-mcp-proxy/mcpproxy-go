@@ -51,11 +51,9 @@ const (
 	StatusDisabled       = "disabled"
 	// StatusSleeping is the intentional third state of an enabled server
 	// stopped by the idle timer (Spec 144 FR-025): the level stays healthy,
-	// there is no action, and the next call wakes it. It is deliberately not
-	// in StatusOrder/StatusLabels yet: those feed the generated TS and Swift
-	// mirror tables, so adding it there also requires cmd/generate-types and
-	// native/macos updates. Until then every surface renders the raw value in
-	// its neutral tone, and StatusLabel's documented fallback covers it.
+	// there is no action, and the next call wakes it. It is a usable state,
+	// so it sits right after ready in StatusOrder and renders in a neutral
+	// tone on every surface.
 	StatusSleeping = "sleeping"
 )
 
@@ -73,14 +71,16 @@ var ActionPriority = []string{
 // the priority order Spec 109 documents them. Used to iterate StatusLabels
 // deterministically (e.g. code gen).
 var StatusOrder = []string{
-	StatusReady, StatusConnecting, StatusSignInRequired, StatusNeedsReview,
-	StatusNeedsSecret, StatusNeedsConfig, StatusError, StatusDisabled,
+	StatusReady, StatusSleeping, StatusConnecting, StatusSignInRequired,
+	StatusNeedsReview, StatusNeedsSecret, StatusNeedsConfig, StatusError,
+	StatusDisabled,
 }
 
 // StatusLabels is the one label table for `status`, binding for the Web UI,
 // the macOS window and tray, and the CLI table (Spec 109 FR-014).
 var StatusLabels = map[string]string{
 	StatusReady:          "Online",
+	StatusSleeping:       "Sleeping",
 	StatusConnecting:     "Connecting",
 	StatusSignInRequired: "Sign-in required",
 	StatusNeedsReview:    "Needs review",

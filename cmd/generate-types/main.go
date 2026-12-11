@@ -93,6 +93,7 @@ export type HealthAction =
 // severity signal for badge/tray coloring only; no renderer may print it as
 // text.
 export const HealthStatusReady = 'ready' as const;
+export const HealthStatusSleeping = 'sleeping' as const;
 export const HealthStatusConnecting = 'connecting' as const;
 export const HealthStatusSignInRequired = 'sign_in_required' as const;
 export const HealthStatusNeedsReview = 'needs_review' as const;
@@ -102,6 +103,7 @@ export const HealthStatusError = 'error' as const;
 export const HealthStatusDisabled = 'disabled' as const;
 export type HealthStatusValue =
   | typeof HealthStatusReady
+  | typeof HealthStatusSleeping
   | typeof HealthStatusConnecting
   | typeof HealthStatusSignInRequired
   | typeof HealthStatusNeedsReview
@@ -115,6 +117,7 @@ export type HealthStatusValue =
 // (StatusLabels / ActionLabels).
 export const HEALTH_STATUS_LABELS: Record<HealthStatusValue, string> = {
   [HealthStatusReady]: 'Online',
+  [HealthStatusSleeping]: 'Sleeping',
   [HealthStatusConnecting]: 'Connecting',
   [HealthStatusSignInRequired]: 'Sign-in required',
   [HealthStatusNeedsReview]: 'Needs review',
@@ -143,7 +146,7 @@ export interface HealthStatus {
   action?: HealthAction;
   /** The ONE status vocabulary rendered as text on every surface (FR-010/FR-011). */
   status: HealthStatusValue;
-  /** True only when status === 'ready'. */
+  /** True when the server can serve tool calls now: status 'ready', or 'sleeping' (the next call wakes it). */
   usable: boolean;
   /** Every applicable next step, in priority order (FR-012). Action always equals actions[0] (or action is '' when empty). */
   actions: HealthAction[];

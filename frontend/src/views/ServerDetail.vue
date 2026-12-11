@@ -4565,6 +4565,8 @@ function formatConfigTime(isoString: string | null | undefined): string {
 type HealthTone = 'success' | 'neutral' | 'warning' | 'error'
 const HEALTH_STATUS_TONE: Record<HealthStatusValue, HealthTone> = {
   ready: 'success',
+  // Spec 144 FR-025/FR-029: sleeping is healthy on purpose, shown neutral.
+  sleeping: 'neutral',
   connecting: 'neutral',
   disabled: 'neutral',
   sign_in_required: 'warning',

@@ -1630,13 +1630,15 @@ type HealthStatus struct {
 
 	// Status is the ONE status vocabulary rendered as text on every surface
 	// (Web UI, macOS, tray, CLI) — Spec 109 FR-010/FR-011. Values: "ready",
-	// "connecting", "sign_in_required", "needs_review", "needs_secret",
-	// "needs_config", "error", "disabled". Unlike Level (a severity signal for
-	// badge/tray coloring only), no renderer may print Level as text.
+	// "sleeping", "connecting", "sign_in_required", "needs_review",
+	// "needs_secret", "needs_config", "error", "disabled". Unlike Level (a
+	// severity signal for badge/tray coloring only), no renderer may print
+	// Level as text.
 	Status string `json:"status"`
 
-	// Usable reports whether the server can currently serve tool calls. True
-	// only when Status == "ready".
+	// Usable reports whether the server can currently serve tool calls: true
+	// for Status "ready", and for "sleeping" (Spec 144 FR-025: it is stopped on
+	// purpose and the next call wakes it).
 	Usable bool `json:"usable"`
 
 	// Actions lists every applicable next step in priority order (FR-012):
