@@ -125,6 +125,37 @@ type OAuthStartResult struct {
 	BrowserOpened bool   // Whether the browser was successfully opened
 	BrowserError  string // Error message if browser opening failed
 	CorrelationID string // Unique ID for tracking this OAuth flow
+
+	// done receives exactly one value when the flow's background callback
+	// wait ends, then is closed: true when THIS flow's authorization code was
+	// exchanged and its token stored, false when the wait ended any other way
+	// (refused, failed, timed out, cancelled, listener stopped, instance
+	// retired). Nil for a result that started no wait. GH #2193: the manager
+	// keys "this login finished" on it, never on a change of the stored
+	// token, which a silent refresh or another login also produces.
+	done chan bool
+}
+
+// Done returns the channel that reports how this flow's callback wait ended
+// (see the done field); nil when the flow started no wait, so a select on it
+// never fires.
+func (r *OAuthStartResult) Done() <-chan bool {
+	if r == nil {
+		return nil
+	}
+	return r.done
+}
+
+// startCallbackWait runs the background callback wait for a quick flow and
+// reports its outcome on result.done.
+func (c *Client) startCallbackWait(ctx context.Context, result *OAuthStartResult, release func(), oauthHandler *uptransport.OAuthHandler, codeVerifier, state string, waiter *callbackWaiter) {
+	done := make(chan bool, 1)
+	result.done = done
+	go func() {
+		defer close(done)
+		defer release()
+		done <- c.waitForOAuthCallbackAsync(ctx, oauthHandler, codeVerifier, state, waiter, result.CorrelationID)
+	}()
 }
 
 // parseOAuthError extracts structured error information from OAuth provider responses
@@ -2167,10 +2198,7 @@ func (c *Client) StartOAuthFlowQuick(ctx context.Context) (*OAuthStartResult, er
 
 		// Start OAuth callback handling in background
 		waiterOwnsRelease = true
-		go func() {
-			defer releaseManualFlow()
-			c.waitForOAuthCallbackAsync(ctx, oauthHandler, codeVerifier, state, waiter, result.CorrelationID)
-		}()
+		c.startCallbackWait(ctx, result, releaseManualFlow, oauthHandler, codeVerifier, state, waiter)
 
 		return result, nil
 	}
@@ -2191,10 +2219,7 @@ func (c *Client) StartOAuthFlowQuick(ctx context.Context) (*OAuthStartResult, er
 
 	// Start OAuth callback handling in background
 	waiterOwnsRelease = true
-	go func() {
-		defer releaseManualFlow()
-		c.waitForOAuthCallbackAsync(ctx, oauthHandler, codeVerifier, state, waiter, result.CorrelationID)
-	}()
+	c.startCallbackWait(ctx, result, releaseManualFlow, oauthHandler, codeVerifier, state, waiter)
 
 	return result, nil
 }
@@ -2210,19 +2235,44 @@ func (c *Client) StartOAuthFlowQuick(ctx context.Context) (*OAuthStartResult, er
 // the operator needed, turned away. When the operator declared OAuth with an
 // oauth block, synthesise the same error from the live transport's handler;
 // mcp-go's OAuth transports expose it whether or not a 401 ever happened.
+//
+// GH #2193: the same holds for a server with no oauth block that has a stored
+// OAuth token. Its initialize succeeds BECAUSE of that token (attached as is,
+// or silently refreshed by the OAuth transport), so "no authentication
+// required" is wrong and a forced re-login (to switch accounts, say) was
+// refused. A user-requested login on such a server starts a real
+// authorization.
+//
 // Returns nil (keep the historical "no auth needed" conclusion) when OAuth was
-// not declared or the transport carries no handler.
+// neither declared nor used through a stored token, or the transport carries
+// no handler.
 func (c *Client) forcedAuthorizationRequired() error {
-	if !c.oauthRequiredByConfig() {
+	declared := c.oauthRequiredByConfig()
+	if !declared && !c.hasStoredOAuthToken() {
 		return nil
 	}
 	handler := extractOAuthHandler(c.client)
 	if handler == nil {
 		return nil
 	}
-	c.logger.Info("🔐 Upstream accepted anonymous initialize but the server config declares OAuth - continuing manual login",
-		zap.String("server", c.config.Name))
+	if declared {
+		c.logger.Info("🔐 Upstream accepted anonymous initialize but the server config declares OAuth - continuing manual login",
+			zap.String("server", c.config.Name))
+	} else {
+		c.logger.Info("🔐 Upstream accepted initialize with the stored OAuth token - continuing the requested manual login",
+			zap.String("server", c.config.Name))
+	}
 	return &uptransport.OAuthAuthorizationRequiredError{Handler: handler}
+}
+
+// hasStoredOAuthToken reports whether the server has a stored OAuth token
+// (access or refresh) under this instance's credential binding.
+func (c *Client) hasStoredOAuthToken() bool {
+	if c.storage == nil || os.Getenv("MCPPROXY_DISABLE_OAUTH") == "true" {
+		return false
+	}
+	hasToken, hasRefresh, _, err := oauth.HasPersistedTokenBound(c.config.Name, c.config.URL, c.storage, c.CredentialBinding())
+	return err == nil && (hasToken || hasRefresh)
 }
 
 // getAuthorizationURLQuick gets the authorization URL without starting the full OAuth flow.
@@ -2511,7 +2561,10 @@ type callbackWaiter struct {
 //
 // waiter is the listener, channel and issuer check registered when the
 // authorization URL was built; with nil the sign-in is reported as failed.
-func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *uptransport.OAuthHandler, codeVerifier, state string, waiter *callbackWaiter, correlationID string) {
+//
+// It reports whether THIS flow's authorization code was exchanged and its
+// token stored (GH #2193).
+func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *uptransport.OAuthHandler, codeVerifier, state string, waiter *callbackWaiter, correlationID string) bool {
 	c.markOAuthInProgress()
 	defer func() {
 		c.oauthMu.Lock()
@@ -2542,68 +2595,29 @@ func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *up
 	// would be one without an issuer check.
 	if waiter == nil {
 		c.reportOAuthFailure(fmt.Errorf("OAuth sign-in for %s has no callback waiter - the authorization code cannot be received", c.config.Name))
-		return
+		return false
 	}
 	callbackServer, callbackCh := waiter.server, waiter.ch
 	defer callbackServer.UnregisterState(state)
 
+	var params oauth.CallbackResult
 	select {
-	case params := <-callbackCh:
-		if params.Err != nil {
-			c.logger.Error("❌ OAuth authorization response refused",
+	case params = <-callbackCh:
+
+	case <-callbackServer.Stopped():
+		// GH #2193: the listener this flow's state was parked on was stopped
+		// (another sign-in for the server completed, or the listener was
+		// replaced) and dropped the waiter: no callback can reach this flow
+		// any more. End now instead of holding the wait to its deadline —
+		// unless the callback was delivered just before the stop.
+		select {
+		case params = <-callbackCh:
+		default:
+			c.logger.Info("OAuth callback listener stopped while the sign-in was waiting; ending this sign-in",
 				zap.String("server", c.config.Name),
-				logSafeErrorField(params.Err))
-			c.reportOAuthFailure(fmt.Errorf("OAuth authorization for %s was refused: %w", c.config.Name, params.Err))
-			return
+				zap.String("correlation_id", correlationID))
+			return false
 		}
-		c.logger.Info("🎯 OAuth callback received",
-			zap.String("server", c.config.Name),
-			zap.String("correlation_id", correlationID))
-
-		// Defensive: dispatch is by state, so this cannot normally fire.
-		if params.Get("state") != state {
-			c.logger.Error("❌ State mismatch in OAuth callback",
-				zap.String("server", c.config.Name),
-				zap.String("expected", state),
-				zap.String("got", params.Get("state")))
-			c.reportOAuthFailure(fmt.Errorf("OAuth callback state mismatch for %s - the sign-in was not completed, please try again", c.config.Name))
-			return
-		}
-
-		// Get authorization code
-		code := params.Get("code")
-		if code == "" {
-			if params.Get("error") != "" {
-				c.logger.Error("❌ OAuth authorization failed",
-					zap.String("server", c.config.Name),
-					zap.String("error", params.Get("error")),
-					zap.String("description", params.Get("error_description")))
-				c.reportOAuthFailure(fmt.Errorf("OAuth authorization failed for %s: %s - %s",
-					c.config.Name, params.Get("error"), params.Get("error_description")))
-				return
-			}
-			c.reportOAuthFailure(fmt.Errorf("OAuth callback for %s carried no authorization code", c.config.Name))
-			return
-		}
-
-		// Exchange the authorization code for a token
-		clientStored, err := c.exchangeAuthorizationCode(ctx, oauthHandler, callbackServer, params.Query, waiter.issuer, codeVerifier)
-		if err != nil {
-			c.logger.Error("❌ Failed to exchange authorization code",
-				zap.String("server", c.config.Name),
-				logSafeErrorField(err))
-			c.reportOAuthFailure(fmt.Errorf("OAuth token exchange failed for %s: %w", c.config.Name, err))
-			return
-		}
-
-		c.logger.Info("✅ OAuth authorization successful",
-			zap.String("server", c.config.Name),
-			zap.String("correlation_id", correlationID))
-
-		// Mark OAuth as complete
-		c.finishOAuth(!clientStored)
-		tokenManager := oauth.GetTokenStoreManager()
-		tokenManager.MarkOAuthCompletedBound(c.config.Name, c.CredentialBinding())
 
 	case <-c.Gate().Context().Done():
 		// GH #1722: the instance this login runs behind was retired (the
@@ -2616,6 +2630,7 @@ func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *up
 			zap.String("server", c.config.Name),
 			zap.String("correlation_id", correlationID))
 		callbackServer.InvalidateState(state, reason)
+		return false
 
 	case <-ctx.Done():
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -2623,11 +2638,69 @@ func (c *Client) waitForOAuthCallbackAsync(ctx context.Context, oauthHandler *up
 				zap.String("server", c.config.Name),
 				zap.String("correlation_id", correlationID))
 			c.reportOAuthFailure(fmt.Errorf("OAuth authorization for %s was not completed before the sign-in window expired", c.config.Name))
-			return
+			return false
 		}
 		c.logger.Info("OAuth flow cancelled",
 			zap.String("server", c.config.Name))
+		return false
 	}
+
+	if params.Err != nil {
+		c.logger.Error("❌ OAuth authorization response refused",
+			zap.String("server", c.config.Name),
+			logSafeErrorField(params.Err))
+		c.reportOAuthFailure(fmt.Errorf("OAuth authorization for %s was refused: %w", c.config.Name, params.Err))
+		return false
+	}
+	c.logger.Info("🎯 OAuth callback received",
+		zap.String("server", c.config.Name),
+		zap.String("correlation_id", correlationID))
+
+	// Defensive: dispatch is by state, so this cannot normally fire.
+	if params.Get("state") != state {
+		c.logger.Error("❌ State mismatch in OAuth callback",
+			zap.String("server", c.config.Name),
+			zap.String("expected", state),
+			zap.String("got", params.Get("state")))
+		c.reportOAuthFailure(fmt.Errorf("OAuth callback state mismatch for %s - the sign-in was not completed, please try again", c.config.Name))
+		return false
+	}
+
+	// Get authorization code
+	code := params.Get("code")
+	if code == "" {
+		if params.Get("error") != "" {
+			c.logger.Error("❌ OAuth authorization failed",
+				zap.String("server", c.config.Name),
+				zap.String("error", params.Get("error")),
+				zap.String("description", params.Get("error_description")))
+			c.reportOAuthFailure(fmt.Errorf("OAuth authorization failed for %s: %s - %s",
+				c.config.Name, params.Get("error"), params.Get("error_description")))
+			return false
+		}
+		c.reportOAuthFailure(fmt.Errorf("OAuth callback for %s carried no authorization code", c.config.Name))
+		return false
+	}
+
+	// Exchange the authorization code for a token
+	clientStored, err := c.exchangeAuthorizationCode(ctx, oauthHandler, callbackServer, params.Query, waiter.issuer, codeVerifier)
+	if err != nil {
+		c.logger.Error("❌ Failed to exchange authorization code",
+			zap.String("server", c.config.Name),
+			logSafeErrorField(err))
+		c.reportOAuthFailure(fmt.Errorf("OAuth token exchange failed for %s: %w", c.config.Name, err))
+		return false
+	}
+
+	c.logger.Info("✅ OAuth authorization successful",
+		zap.String("server", c.config.Name),
+		zap.String("correlation_id", correlationID))
+
+	// Mark OAuth as complete
+	c.finishOAuth(!clientStored)
+	tokenManager := oauth.GetTokenStoreManager()
+	tokenManager.MarkOAuthCompletedBound(c.config.Name, c.CredentialBinding())
+	return true
 }
 
 // defaultOAuthCallbackWait bounds the background callback wait when the caller

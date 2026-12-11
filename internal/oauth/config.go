@@ -181,6 +181,38 @@ type CallbackServer struct {
 	// bounded by maxInvalidatedStates, oldest dropped first.
 	invalidated      map[string]string
 	invalidatedOrder []string
+	// stopped is closed when the manager stops this listener (and drops its
+	// waiters), so a flow parked on it can end instead of waiting out its
+	// deadline (GH #2193). Created lazily; protected by waitersMu.
+	stopped     chan struct{}
+	stoppedDone bool
+}
+
+// Stopped returns a channel closed once the manager has stopped this
+// listener. Waiters registered on it can no longer receive a callback then.
+func (c *CallbackServer) Stopped() <-chan struct{} {
+	c.waitersMu.Lock()
+	defer c.waitersMu.Unlock()
+	if c.stopped == nil {
+		c.stopped = make(chan struct{})
+		if c.stoppedDone {
+			close(c.stopped)
+		}
+	}
+	return c.stopped
+}
+
+// markStopped closes the Stopped channel (once).
+func (c *CallbackServer) markStopped() {
+	c.waitersMu.Lock()
+	defer c.waitersMu.Unlock()
+	if c.stoppedDone {
+		return
+	}
+	c.stoppedDone = true
+	if c.stopped != nil {
+		close(c.stopped)
+	}
 }
 
 // maxInvalidatedStates bounds CallbackServer.invalidated.
@@ -2353,6 +2385,7 @@ func (m *CallbackServerManager) stopCallbackServerLocked(serverName string, fall
 		logger.Warn("Stopped OAuth callback server while flows were still waiting",
 			zap.Int("waiters", dropped))
 	}
+	server.markStopped()
 
 	// Remove from map
 	delete(m.servers, serverName)
