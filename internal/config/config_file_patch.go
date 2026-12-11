@@ -92,8 +92,8 @@ func renderConfigFile(current, next []byte) ([]byte, error) {
 
 // canonicalizeSpellings renames every key of the file that the decoder
 // matches to a field under another spelling (it ignores case: "TOOLS_LIMIT"
-// fills tools_limit) to that field's JSON name, at any object depth but not
-// inside arrays, so the file's keys line up with the marshaled config's and a
+// fills tools_limit) to that field's JSON name, including in named server
+// entries, so the file's keys line up with the marshaled config's and a
 // save edits the member the file has instead of appending a second one. A key
 // is left alone when another key of its object maps to the same field. It
 // returns the original spelling of each renamed key by canonical path, for
@@ -129,6 +129,9 @@ func canonicalizeSpellings(doc *hujson.Value) map[string]string {
 	}
 	if obj := asObject(doc); obj != nil {
 		walk(obj, "", reflect.TypeOf(Config{}))
+		for name, server := range namedServerObjects(doc) {
+			walk(server, serverSpellingPrefix(name), reflect.TypeOf(ServerConfig{}))
+		}
 	}
 	return spellings
 }
@@ -153,8 +156,49 @@ func restoreSpellings(doc *hujson.Value, spellings map[string]string) {
 		}
 	}
 	if obj := asObject(doc); obj != nil {
+		for name, server := range namedServerObjects(doc) {
+			walk(server, serverSpellingPrefix(name))
+		}
 		walk(obj, "")
 	}
+}
+
+func serverSpellingPrefix(name string) string {
+	return "mcpServers\x00" + strconv.Quote(name) + "\x00"
+}
+
+func namedServerObjects(doc *hujson.Value) map[string]*hujson.Object {
+	servers := asArray(doc.Find("/mcpServers"))
+	if servers == nil {
+		return nil
+	}
+	out := make(map[string]*hujson.Object, len(servers.Elements))
+	for i := range servers.Elements {
+		obj := asObject(&servers.Elements[i])
+		if obj == nil {
+			continue
+		}
+		for _, member := range obj.Members {
+			key := memberName(member)
+			if !strings.EqualFold(key, "name") {
+				continue
+			}
+			if name, ok := stringMember(obj, key); ok {
+				if _, duplicate := out[name]; duplicate {
+					out[name] = nil
+				} else {
+					out[name] = obj
+				}
+			}
+			break
+		}
+	}
+	for name, obj := range out {
+		if obj == nil {
+			delete(out, name)
+		}
+	}
+	return out
 }
 
 // serversWithoutCreated names the servers the file lists without "created".

@@ -396,6 +396,29 @@ func TestSavePatchesKeySpelledInAnotherCase(t *testing.T) {
 	assert.Contains(t, got, `"Logging": {"LEVEL": "warn"}`, got)
 }
 
+func TestSavePatchesCasedServerFieldsAfterReorder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	original := `{
+  "MCPSERVERS": [
+    {"NAME": "one", "URL": "https://one.example/mcp"},
+    {"name": "two", "Url": "https://two.example/mcp"}
+  ]
+}
+`
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	require.Len(t, cfg.Servers, 2)
+	cfg.Servers[0], cfg.Servers[1] = cfg.Servers[1], cfg.Servers[0]
+	cfg.Servers[1].URL = "https://one.example/new"
+
+	got := saveAndRead(t, path, cfg)
+	assert.Contains(t, got, `"MCPSERVERS"`)
+	assert.Contains(t, got, `{"name": "two", "Url": "https://two.example/mcp"}`)
+	assert.Contains(t, got, `{"NAME": "one", "URL": "https://one.example/new"}`)
+	assert.Equal(t, 2, strings.Count(strings.ToLower(got), `"url"`), got)
+}
+
 // A map's keys are the user's own, not field names: two that differ only in
 // case both survive a save that edits something else (#2220).
 func TestSaveKeepsCaseDistinctMapKeys(t *testing.T) {
