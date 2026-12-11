@@ -704,3 +704,26 @@ func TestProfileUpdate_AllowRemote(t *testing.T) {
 	require.Error(t, err)
 	require.Empty(t, rec.all())
 }
+
+// create and update print the saved profile with the same block as show, so
+// their confirmation says whether remote clients may use it (#2220).
+func TestProfileCreateUpdate_ConfirmationShowsAllowRemote(t *testing.T) {
+	on := true
+	saved := readonlyView()
+	saved.AllowRemote = &on
+
+	newRESTRecorder(t, map[string]cannedResponse{
+		"POST /api/v1/profiles": createdResp(`{"profile":` + mustJSON(t, saved) + `,"warnings":[]}`),
+	})
+	out, _, err := runCLI(t, GetProfileCommand, "table", "create", "work-ro2", "--servers", "github", "--allow-remote", "on")
+	require.NoError(t, err)
+	require.Contains(t, out, "Allow remote: on\n")
+
+	newRESTRecorder(t, map[string]cannedResponse{
+		"GET /api/v1/profiles/work-ro2": okResp(mustJSON(t, readonlyView())),
+		"PUT /api/v1/profiles/work-ro2": okResp(`{"profile":` + mustJSON(t, saved) + `,"warnings":[]}`),
+	})
+	out, _, err = runCLI(t, GetProfileCommand, "table", "update", "work-ro2", "--allow-remote", "on")
+	require.NoError(t, err)
+	require.Contains(t, out, "Allow remote: on\n")
+}

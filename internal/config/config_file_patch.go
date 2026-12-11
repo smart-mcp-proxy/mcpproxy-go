@@ -119,7 +119,10 @@ func canonicalizeSpellings(doc *hujson.Value) map[string]string {
 				spellings[p] = written
 				m.Name.Value = hujson.String(name)
 			}
-			if child := asObject(&m.Value); child != nil {
+			// Only a struct's members are field names: a map's keys (and an
+			// unknown object's) are the user's, never renamed, so the walk
+			// stops there instead of copying the path at every depth.
+			if child := asObject(&m.Value); child != nil && ft != nil {
 				walk(child, p+"\x00", ft)
 			}
 		}

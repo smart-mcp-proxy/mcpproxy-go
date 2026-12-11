@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -701,4 +702,32 @@ func TestConfigWatcher_OwnRestartRequiredSaveUnderEnvOverrideNotReloaded(t *test
 	desired, err := rt.GetDesiredConfig()
 	require.NoError(t, err)
 	assert.Equal(t, "127.0.0.1:1", desired.Listen, "mcpproxy's own save must stay pending, not be reloaded")
+}
+
+// TestConfigWatcher_BackupRestoreOfOwnSaveCancelsPendingRestart: the restored
+// backup is itself one of mcpproxy's recent saves, so its bytes match a
+// self-write marker. It still cancels the pending restart-required change:
+// the marker check must not skip it (#2220).
+func TestConfigWatcher_BackupRestoreOfOwnSaveCancelsPendingRestart(t *testing.T) {
+	rt, initialCfg, cfgPath := newWatcherTestRuntime(t)
+	listenBefore := rt.ConfigSnapshot().Config.Listen
+
+	// mcpproxy's own save: the backup's bytes are a recorded self-write.
+	require.NoError(t, rt.SaveConfiguration())
+	backup, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	require.True(t, rt.matchesRecentSelfWrite(bytes.TrimSpace(backup)), "premise: the backup matches a self-write marker")
+
+	pending := editedConfig(initialCfg, initialCfg.ToolResponseLimit)
+	pending.Listen = "127.0.0.1:1"
+	result, err := rt.ApplyConfig(pending, cfgPath)
+	require.NoError(t, err)
+	require.True(t, result.RequiresRestart, "premise: a listen change requires a restart")
+
+	require.NoError(t, os.WriteFile(cfgPath, backup, 0o600))
+	rt.reloadFromDiskIfChanged(cfgPath)
+
+	desired, err := rt.GetDesiredConfig()
+	require.NoError(t, err)
+	assert.Equal(t, listenBefore, desired.Listen, "the restore cancels the pending address even though its bytes are a self-write")
 }

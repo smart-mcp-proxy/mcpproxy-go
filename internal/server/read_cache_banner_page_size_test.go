@@ -170,3 +170,42 @@ func TestReadCache_ChildBannerMakesProgress(t *testing.T) {
 	}
 	assert.Zero(t, retruncated, "a page of the child's suggested size must not be re-truncated")
 }
+
+// TestReadCache_SkewedRecordsResumeAfterAnOverflowingPage: the suggested page
+// size is sized from the AVERAGE record, so with tiny records first and large
+// ones last a page of the suggested size overflows. read_cache re-truncates it
+// under a child key; reading the child through its own banner and then
+// resuming the parent right after the child's records must still return every
+// record once, in order (#2220).
+func TestReadCache_SkewedRecordsResumeAfterAnOverflowingPage(t *testing.T) {
+	proxy := createTestMCPProxyServer(t)
+	ctx := adminCtx()
+	setTruncateLimit(proxy, bannerPageLimit)
+
+	items := make([]string, 0, bannerPageRecords)
+	for i := 0; i < bannerPageRecords; i++ {
+		body := "x"
+		if i >= bannerPageRecords/2 {
+			body = strings.Repeat(fmt.Sprintf("record %d filler. ", i), 90)
+		}
+		items = append(items, fmt.Sprintf(`{"id":%d,"body":%q}`, i, body))
+	}
+	upstream := &mcp.CallToolResult{Content: []mcp.Content{mcp.NewTextContent(`{"items":[` + strings.Join(items, ",") + `]}`)}}
+	forwarded, _, wasTruncated := forwardContentResult(
+		upstream,
+		truncate.NewTruncator(bannerPageLimit),
+		proxy.cacheStoreAs(proxy.cacheAuthorization(ctx)),
+		zap.NewNop(),
+		"synthetic:list_skewed_records",
+		map[string]interface{}{"q": "skewed"},
+	)
+	require.True(t, wasTruncated, "premise: the fixture exceeds the limit")
+	banner, ok := forwarded.Content[0].(mcp.TextContent)
+	require.True(t, ok)
+	require.Contains(t, banner.Text, fmt.Sprintf("records: %d)", bannerPageRecords), "premise: the response is paged by record")
+
+	var calls, retruncated int
+	records := followRecordBanner(t, proxy, ctx, banner.Text, &calls, &retruncated)
+	assert.Positive(t, retruncated, "premise: a page of the suggested size overflowed and was re-truncated")
+	requireLargeRecordsInOrder(t, records)
+}

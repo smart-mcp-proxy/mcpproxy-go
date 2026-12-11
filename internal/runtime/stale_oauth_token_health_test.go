@@ -294,3 +294,24 @@ func TestTriggerOAuthLogout_StorageFailureKeepsTheServerSignedIn(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to clear OAuth token")
 	assert.False(t, client.IsUserLoggedOut(), "a failed logout must not leave the server marked logged out")
 }
+
+// A failed logout of a server that was already logged out keeps it logged out:
+// the rollback restores the flag as it was, it does not clear it (#2220).
+func TestTriggerOAuthLogout_StorageFailureKeepsAnEarlierLogout(t *testing.T) {
+	rt := newStaleTokenRuntime(t)
+	sc := &config.ServerConfig{
+		Name:     staleTokenServerName,
+		URL:      staleTokenServerURL,
+		Protocol: "http",
+		Enabled:  true,
+	}
+	require.NoError(t, rt.upstreamManager.AddServerConfig(sc.Name, sc))
+	client, ok := rt.upstreamManager.GetClient(sc.Name)
+	require.True(t, ok)
+	client.SetUserLoggedOut(true)
+
+	require.NoError(t, rt.storageManager.GetBoltDB().Close()) // every later transaction fails
+
+	require.Error(t, rt.TriggerOAuthLogout(sc.Name))
+	assert.True(t, client.IsUserLoggedOut(), "the earlier logout must stand")
+}
