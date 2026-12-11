@@ -1585,11 +1585,14 @@ func (s *RemoteOAuthService) purgeLocked() (int, error) {
 	}
 	s.lifecycleMu.Unlock()
 	s.epoch.Add(1)
+	// The clock is read before the delete, as revoke and forget do: a login
+	// that expires while the delete commits was still one the reset ended.
+	now := s.now().UTC()
 	revoked, err := s.store.ResetRemoteOAuthState()
 	if err != nil {
 		return 0, err
 	}
-	return unexpiredGrants(revoked, s.now()), nil
+	return unexpiredGrants(revoked, now), nil
 }
 
 // --- activity -----------------------------------------------------------------------------
