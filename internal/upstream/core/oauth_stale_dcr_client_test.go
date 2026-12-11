@@ -638,6 +638,14 @@ func TestStaleDCRClient_RefreshAfterFullyAbandonedSignIn(t *testing.T) {
 		rec, err = f.db.GetOAuthToken(f.key)
 		return err == nil && rec.RefreshToken != "" && rec.CallbackPort > 0
 	}, 10*time.Second, 20*time.Millisecond)
+	// The token row is written during the exchange, before the flow marks
+	// itself finished; the next sign-in on this client must wait for that.
+	select {
+	case exchanged := <-first.Done():
+		require.True(t, exchanged)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first sign-in did not finish")
+	}
 	oldID := rec.ClientID
 	validAccess := rec.AccessToken
 
