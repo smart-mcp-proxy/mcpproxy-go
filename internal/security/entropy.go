@@ -24,13 +24,15 @@ func ShannonEntropy(s string) float64 {
 
 	// Count character frequencies
 	freq := make(map[rune]int)
+	runeCount := 0
 	for _, r := range s {
 		freq[r]++
+		runeCount++
 	}
 
 	// Calculate entropy: H(X) = -Σ p(x) * log2(p(x))
 	var entropy float64
-	length := float64(len(s))
+	length := float64(runeCount)
 	for _, count := range freq {
 		p := float64(count) / length
 		entropy -= p * math.Log2(p)
