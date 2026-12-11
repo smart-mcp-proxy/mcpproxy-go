@@ -211,7 +211,7 @@ const (
 // ReconcilePlan describes the actions to take during reconciliation.
 type ReconcilePlan struct {
 	Actions      map[string]ReconcileAction // server name -> action
-	SleepReasons map[string]string          // server name -> idle | max_lifetime | adaptive
+	SleepReasons map[string]string          // server name -> idle
 	Timestamp    time.Time
 	Reason       string
 }

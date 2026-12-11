@@ -761,9 +761,8 @@ type plannedAction struct {
 	Instance    managed.InstanceID
 	Activity    time.Time
 	SleepReason string
-	// SleepTimeout is the resolved idle timeout (or max_lifetime for an
-	// age-driven decision); IdleDuration is the observed idle time. Both
-	// are log/event detail only and never affect the decision.
+	// SleepTimeout is the resolved idle timeout; IdleDuration is the observed
+	// idle time. Both are log/event detail only and never affect the decision.
 	SleepTimeout time.Duration
 	IdleDuration time.Duration
 }
