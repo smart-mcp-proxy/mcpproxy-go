@@ -22,6 +22,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/clientrelay"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/commitview"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/hash"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qahooks"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
@@ -1649,75 +1650,268 @@ func (m *Manager) discoverTools(ctx context.Context, dueOnly bool) ([]*config.To
 	return allTools, listed, captures, nil
 }
 
-// tryReconnectOnUse attempts a single synchronous reconnect for a disconnected
-// client when reconnect_on_use is enabled and the server is eligible (not
-// user-logged-out, not quarantined). It returns true only if the client is
-// connected after the attempt. No manager lock is held here (Spec 093 FR-008):
-// the caller must have snapshotted and released m.mu first so a slow reconnect
-// cannot block server management.
-//
-// Extracted from CallTool's inline reconnect block so GetPrompt can recover a
-// reconnect_on_use server identically for prompts/get (Finding F15). CallTool
-// keeps its own inline copy for now; unifying that hot path is a follow-up.
-func (m *Manager) tryReconnectOnUse(ctx context.Context, client *managed.Client, serverName, target string) (int64, bool) {
-	cfg := client.GetConfig()
-	if cfg == nil || !cfg.ReconnectOnUse || client.IsUserLoggedOut() || cfg.Quarantined {
-		return 0, false
-	}
+// dispatchReconnectTimeout bounds ONE synchronous wake or reconnect_on_use
+// attempt. reconnect_on_use keeps its 15 s budget unchanged (spec 144 "Kept
+// for v1"); a wake uses the same budget.
+const dispatchReconnectTimeout = 15 * time.Second
 
-	// Stamp before the reconnect so a sleeping server's idle window
-	// ends when the wake request arrives, not after the transport comes back.
+// wakeReasonSleep and wakeReasonReconnectOnUse tag the wake logs. The
+// supervisor's canonical server.woken reason stays wakeReasonOnUse.
+const (
+	wakeReasonSleep          = "idle_sleep"
+	wakeReasonReconnectOnUse = "reconnect_on_use"
+)
+
+// serverIsSleeping reports the supervisor's retained sleep marker through the
+// installed checker. It is the ONLY condition that admits a wake: a server
+// that is down for any other reason keeps its own retry policy.
+func (m *Manager) serverIsSleeping(serverName string) bool {
+	if isSleeping := m.sleepingCheckerSnapshot(); isSleeping != nil {
+		return isSleeping(serverName)
+	}
+	return false
+}
+
+// wakeContext bounds one wake or reconnect_on_use attempt. Kept as its own
+// function so the 15 s budget is testable without waiting it out.
+func wakeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, dispatchReconnectTimeout)
+}
+
+// wakeClient is the ONE synchronous reconnect behind every wake and every
+// reconnect_on_use recovery. It stamps activity BEFORE the attempt (so the
+// supervisor's idle window ends when the request arrives, not when the
+// transport comes back), then runs the managed client's single-flight
+// TryReconnectSyncEpoch: concurrent callers share one attempt and each gets
+// the connection epoch captured at connect completion, which the caller pins
+// its dispatch to. No manager lock is held here (Spec 093 FR-008): the caller
+// snapshots the client and releases m.mu first, so a slow reconnect cannot
+// block server management.
+func (m *Manager) wakeClient(ctx context.Context, client *managed.Client, serverName, target, reason string) (int64, error) {
 	client.NoteActivity()
 
-	wakeTimeout := 15 * time.Second
-
-	m.logger.Info("reconnect_on_use: attempting reconnect",
+	m.logger.Info("wake: attempting synchronous reconnect",
 		zap.String("server", serverName),
 		zap.String("target", target),
+		zap.String("reason", reason),
 		zap.String("state", client.GetState().String()))
 
-	reconnectCtx, reconnectCancel := context.WithTimeout(ctx, wakeTimeout)
+	reconnectCtx, reconnectCancel := wakeContext(ctx)
 	epoch, reconnectErr := client.TryReconnectSyncEpoch(reconnectCtx)
 	reconnectCancel()
 
 	if reconnectErr != nil {
-		m.logger.Warn("reconnect_on_use: reconnect failed, falling through to error",
+		m.logger.Warn("wake: reconnect failed",
 			zap.String("server", serverName),
+			zap.String("reason", reason),
 			zap.Error(reconnectErr))
-		return 0, false
+		return 0, reconnectErr
 	}
-	if client.IsConnected() {
-		m.logger.Info("reconnect_on_use: reconnect succeeded",
-			zap.String("server", serverName),
-			zap.String("target", target))
-		m.logger.Info("server woken on use",
-			zap.String("server", serverName),
-			zap.String("reason", "reconnect_on_use"))
-		return epoch, true
+	if !client.IsConnected() {
+		return 0, fmt.Errorf("server '%s' did not connect", serverName)
 	}
-	return 0, false
+	m.logger.Info("wake: reconnect succeeded",
+		zap.String("server", serverName),
+		zap.String("target", target),
+		zap.String("reason", reason))
+	m.logger.Info("server woken on use",
+		zap.String("server", serverName),
+		zap.String("reason", reason))
+	return epoch, nil
 }
 
-// WakeOnUse attempts the synchronous reconnect_on_use wake for serverName and
-// returns the connection epoch captured at connect completion plus whether the
-// client is connected afterwards. It is the entry point for dispatch paths that
-// hold a managed client directly (the code-execution bridge) and would
-// otherwise bypass callTool's wake branch. Activity is stamped by
-// tryReconnectOnUse, even when the attempt fails, so the supervisor's idle
-// window ends at the request. A server that is not actually sleeping is left
-// alone: background/erroring disconnects have their own retry policy.
-func (m *Manager) WakeOnUse(ctx context.Context, serverName string) (int64, bool) {
-	client, ok := m.GetClient(serverName)
-	if !ok || client == nil {
-		return 0, false
+// wakeEligible is the shared admission rule for waking a sleeper: the server
+// must be enabled, not quarantined, not logged out by the user and not waiting
+// for a sign-in. reconnect_on_use is deliberately NOT part of it (spec 144
+// "Kept for v1": waking is independent of that flag).
+func wakeEligible(cfg *config.ServerConfig, userLoggedOut, needsSignIn bool) bool {
+	return cfg != nil && cfg.Enabled && !cfg.Quarantined && !userLoggedOut && !needsSignIn
+}
+
+// clientByServerName resolves a client by its CONFIG name. The clients map is
+// keyed by registration id, which in production equals the config name but is
+// not guaranteed to in every construction (tests register under short ids).
+func (m *Manager) clientByServerName(serverName string) *managed.Client {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, client := range m.clients {
+		if client != nil && client.GetConfig() != nil && client.GetConfig().Name == serverName {
+			return client
+		}
 	}
-	if isSleeping := m.sleepingCheckerSnapshot(); isSleeping != nil && !isSleeping(serverName) {
-		return 0, false
+	return nil
+}
+
+// WakeIfSleeping wakes serverName only when the supervisor says it is
+// sleeping, independent of reconnect_on_use. woke reports that the server was
+// sleeping and a wake was attempted; err is the wake failure. The epoch is the
+// connection generation captured at connect completion (0 on failure).
+func (m *Manager) WakeIfSleeping(ctx context.Context, serverName string) (epoch int64, woke bool, err error) {
+	client := m.clientByServerName(serverName)
+	if client == nil {
+		return 0, false, nil
+	}
+	if !m.serverIsSleeping(serverName) {
+		return 0, false, nil
+	}
+	cfg := client.GetConfig()
+	if !wakeEligible(cfg, client.IsUserLoggedOut(), client.NeedsSignIn()) {
+		return 0, false, nil
 	}
 	if client.IsConnected() {
-		return client.ObservedConnectionEpoch(), true
+		return client.ObservedConnectionEpoch(), true, nil
 	}
-	return m.tryReconnectOnUse(ctx, client, serverName, "code_execution")
+	epoch, err = m.wakeClient(ctx, client, serverName, "wake", wakeReasonSleep)
+	return epoch, true, err
+}
+
+// WakeToolIfSleeping is the tool-route wake: WakeIfSleeping plus the release
+// rule for the called tool. approval is the record the dispatch gate read
+// BEFORE the wake (never a fresh read: the connect edge kicks discovery,
+// which may rewrite it); after the wake the fresh listing on the new
+// connection must still carry the same definition.
+func (m *Manager) WakeToolIfSleeping(ctx context.Context, serverName, toolName string, approval *storage.ToolApprovalRecord) (int64, bool, error) {
+	epoch, woke, err := m.WakeIfSleeping(ctx, serverName)
+	if !woke {
+		return epoch, false, nil
+	}
+	if err != nil {
+		return 0, true, fmt.Errorf("server '%s' is asleep and could not be woken: %w", serverName, err)
+	}
+	if err := m.recheckToolAfterWake(ctx, serverName, toolName, approval); err != nil {
+		return 0, true, err
+	}
+	return epoch, true, nil
+}
+
+// recheckToolAfterWake re-lists the woken connection and confirms the called
+// tool is still offered with the definition its approval record describes.
+func (m *Manager) recheckToolAfterWake(ctx context.Context, serverName, toolName string, approval *storage.ToolApprovalRecord) error {
+	client := m.clientByServerName(serverName)
+	if client == nil {
+		return fmt.Errorf("server '%s' woke but has no client; refusing to dispatch under the retained approval", serverName)
+	}
+	recheckCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	tools, err := client.ListToolsFresh(recheckCtx)
+	if err != nil {
+		return fmt.Errorf("server '%s' woke but its tool list could not be re-read; refusing to dispatch under the retained approval: %w", serverName, err)
+	}
+	var fresh *config.ToolMetadata
+	for _, tool := range tools {
+		if tool != nil && config.RawToolName(tool) == toolName {
+			fresh = tool
+			break
+		}
+	}
+	if fresh == nil {
+		return fmt.Errorf("tool '%s:%s' is no longer listed after the wake; refusing to dispatch under the retained approval", serverName, toolName)
+	}
+	if approval != nil && !approvalContractMatchesFresh(approval, fresh) {
+		return fmt.Errorf("tool '%s:%s' changed while the server was sleeping; the new definition needs review before it can be called", serverName, toolName)
+	}
+	return nil
+}
+
+// approvalContractMatchesFresh reports whether the fresh definition is the
+// contract the approval record describes. It is equivalent to comparing the
+// v5 approval hash (internal/runtime, unimportable here): that hash covers
+// exactly the tool name, description, normalized input and output schema and
+// the EFFECTIVE safety hints. Titles are excluded on both sides - the record
+// keeps them in separate fields (Spec 137) and the hint comparison never
+// reads them - so the StateView's title strip cannot make a tool look changed.
+// A record with no recorded contract snapshot (legacy or synthetic) cannot
+// contradict the fresh definition and is accepted; the normal gate owns it.
+func approvalContractMatchesFresh(rec *storage.ToolApprovalRecord, fresh *config.ToolMetadata) bool {
+	if rec == nil || fresh == nil {
+		return false
+	}
+	if rec.CurrentHash == "" && rec.CurrentDescription == "" &&
+		rec.CurrentSchema == "" && rec.CurrentOutputSchema == "" {
+		return true
+	}
+	if rec.CurrentDescription != fresh.Description {
+		return false
+	}
+	if hash.NormalizeJSON(rec.CurrentSchema) != hash.NormalizeJSON(fresh.ParamsJSON) {
+		return false
+	}
+	if approvalOutputSchema(rec.CurrentOutputSchema) != approvalOutputSchema(fresh.OutputSchemaJSON) {
+		return false
+	}
+	return approvalHintsMatch(rec, fresh.Annotations)
+}
+
+// approvalOutputSchema mirrors the v5 approval hash's output-schema arm: an
+// absent schema has its own marker, distinct from every present one.
+func approvalOutputSchema(s string) string {
+	if normalized := hash.NormalizeJSON(s); normalized != "" {
+		return "present:" + normalized
+	}
+	return "absent"
+}
+
+// approvalHintsMatch compares the effective safety hints, the values the v5
+// approval hash folds in (safetyHintsFingerprint in internal/runtime). A
+// record written before hints joined the hash with no snapshot keeps the
+// upgrade leniency storedSafetyHintsMatch grants.
+func approvalHintsMatch(rec *storage.ToolApprovalRecord, fresh *config.ToolAnnotations) bool {
+	if rec.CurrentAnnotations == nil && rec.HashSchemaVersion < storage.AnnotationHashSchemaVersion {
+		return true
+	}
+	return approvalSafetyHints(rec.CurrentAnnotations) == approvalSafetyHints(fresh)
+}
+
+// approvalSafetyHints renders the EFFECTIVE MCP safety hints; a nil pointer
+// takes the MCP default. Title is not a hint and is never read.
+func approvalSafetyHints(a *config.ToolAnnotations) [4]bool {
+	readOnly, destructive, idempotent, openWorld := false, true, false, true
+	if a != nil {
+		if a.ReadOnlyHint != nil {
+			readOnly = *a.ReadOnlyHint
+		}
+		if a.DestructiveHint != nil {
+			destructive = *a.DestructiveHint
+		}
+		if a.IdempotentHint != nil {
+			idempotent = *a.IdempotentHint
+		}
+		if a.OpenWorldHint != nil {
+			openWorld = *a.OpenWorldHint
+		}
+	}
+	return [4]bool{readOnly, destructive, idempotent, openWorld}
+}
+
+// tryReconnectOnUse recovers a disconnected client for a dispatch: a sleeping
+// server is woken regardless of reconnect_on_use, and a server down for any
+// other reason keeps the flag's old meaning. It returns the epoch and whether
+// the client is connected afterwards.
+func (m *Manager) tryReconnectOnUse(ctx context.Context, client *managed.Client, serverName, target string) (int64, bool) {
+	cfg := client.GetConfig()
+	if cfg == nil {
+		return 0, false
+	}
+	if m.serverIsSleeping(serverName) {
+		epoch, woke, err := m.WakeIfSleeping(ctx, serverName)
+		return epoch, woke && err == nil
+	}
+	if !cfg.ReconnectOnUse || client.IsUserLoggedOut() || cfg.Quarantined {
+		return 0, false
+	}
+	epoch, err := m.wakeClient(ctx, client, serverName, target, wakeReasonReconnectOnUse)
+	return epoch, err == nil
+}
+
+// WakeOnUse wakes serverName when it is sleeping and returns the connection
+// epoch captured at connect completion plus whether the client is connected
+// afterwards. It is the entry point for dispatch paths that hold a managed
+// client directly (the code-execution bridge, REST replay, direct mode). A
+// server that is not actually sleeping is left alone: background/erroring
+// disconnects have their own retry policy.
+func (m *Manager) WakeOnUse(ctx context.Context, serverName string) (int64, bool) {
+	epoch, woke, err := m.WakeIfSleeping(ctx, serverName)
+	return epoch, woke && err == nil
 }
 
 // CallTool calls a tool on the appropriate upstream server
@@ -1799,7 +1993,7 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 	// Idle-sleep activity and in-flight bookkeeping are stamped inside the
 	// managed client's own dispatch (CallTool / CallToolOnEpoch), so every
 	// route that reaches the upstream counts and no route can forget them.
-	// The wake path still stamps activity in tryReconnectOnUse, before the
+	// The wake path still stamps activity in wakeClient, before the
 	// reconnect, so the supervisor sees the request edge during the wake.
 
 	// Check connection status and provide detailed error information
@@ -1816,47 +2010,31 @@ func (m *Manager) callTool(ctx context.Context, toolName string, args map[string
 			return nil, managed.ErrConnectionGenerationChanged
 		}
 
-		// Attempt reconnect-on-use if enabled for this server
+		// A sleeping server is woken through the one wake helper,
+		// independent of reconnect_on_use; a server down for any other
+		// reason keeps that flag's old meaning. A wake pins the dispatch to
+		// the generation it opened, after re-checking the called tool against
+		// its approval record.
 		reconnected := false
 		wakeAttempted := false
 		var reconnectErr error
-		if targetClient.GetConfig().ReconnectOnUse &&
+		if m.serverIsSleeping(serverName) {
+			wakeAttempted = true
+			var epoch int64
+			epoch, reconnectErr = m.wakeClient(ctx, targetClient, serverName, actualToolName, wakeReasonSleep)
+			if reconnectErr == nil {
+				if recheckErr := m.recheckToolAfterWake(ctx, serverName, actualToolName, nil); recheckErr != nil {
+					return nil, recheckErr
+				}
+				expectedEpoch = &epoch
+				reconnected = true
+			}
+		} else if targetClient.GetConfig().ReconnectOnUse &&
 			!targetClient.IsUserLoggedOut() &&
 			!targetClient.GetConfig().Quarantined {
 			wakeAttempted = true
-
-			// Stamp before the reconnect so a sleeping server's idle window
-			// ends when the wake request arrives, not after the transport comes
-			// back (the dispatch stamps again once it runs). Mirrors
-			// tryReconnectOnUse.
-			targetClient.NoteActivity()
-
-			m.logger.Info("reconnect_on_use: attempting reconnect for tool call",
-				zap.String("server", serverName),
-				zap.String("tool", actualToolName),
-				zap.String("state", state.String()))
-
-			// No manager lock is held here (FR-008): the client was snapshotted
-			// above and released, so a slow reconnect cannot block server
-			// management. The first call blocks for up to 15s; a successful
-			// wake stays silent to the client.
-			reconnectCtx, reconnectCancel := context.WithTimeout(ctx, 15*time.Second)
-			reconnectErr = targetClient.TryReconnectSync(reconnectCtx)
-			reconnectCancel()
-
-			if reconnectErr != nil {
-				m.logger.Warn("reconnect_on_use: reconnect failed, falling through to error",
-					zap.String("server", serverName),
-					zap.Error(reconnectErr))
-			} else if targetClient.IsConnected() {
-				m.logger.Info("reconnect_on_use: reconnect succeeded, proceeding with tool call",
-					zap.String("server", serverName),
-					zap.String("tool", actualToolName))
-				m.logger.Info("server woken on use",
-					zap.String("server", serverName),
-					zap.String("reason", "reconnect_on_use"))
-				reconnected = true
-			}
+			_, reconnectErr = m.wakeClient(ctx, targetClient, serverName, actualToolName, wakeReasonReconnectOnUse)
+			reconnected = reconnectErr == nil
 		}
 
 		if !reconnected {

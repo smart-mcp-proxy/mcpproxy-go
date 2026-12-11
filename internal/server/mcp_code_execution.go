@@ -1074,7 +1074,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 	wakeAdmitted := !certified.certified() && !client.IsConnected() && u.proxy != nil && u.proxy.canWakeOnUse(client, serverName)
 	if wakeAdmitted {
 		var wakeErr error
-		pinnedEpoch, wakeErr = u.proxy.wakeForDispatch(dispatchCtx, client, serverName, toolName, true, gate.identity)
+		pinnedEpoch, wakeErr = u.proxy.wakeForDispatch(dispatchCtx, client, serverName, toolName, true, gate.approval)
 		if wakeErr != nil {
 			return nil, wakeErr
 		}

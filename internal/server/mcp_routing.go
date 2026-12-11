@@ -27,6 +27,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/security/scanner"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toollisting"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/managed"
@@ -860,9 +861,11 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		// toolGate.serverConfig capture on the call_tool_* paths. A minimal
 		// unit-test proxy without storage keeps the default detailed behavior.
 		var argumentMode string
+		var directApproval *storage.ToolApprovalRecord
 		if p.storage != nil {
 			decision := newDirectCallabilityEvaluator(p).evaluate(serverName, toolName)
 			argumentMode = argumentErrorMode(decision.serverConfig)
+			directApproval = decision.approval
 			if blocked, reasonKey := p.directToolCallabilityBlockForDecision(ctx, decision, enrichedArgs); blocked != nil {
 				p.emitActivityPolicyDecision(ctx, serverName, toolName, sessionID, requestID, "blocked", "direct tool is not callable", reasonKey)
 				return blocked, nil
@@ -953,8 +956,32 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		// BEFORE the dispatch so a remove + re-add while the call is in flight
 		// cannot reclassify its outcome against the replacement.
 		callInc := p.toolCallIncarnation(serverName)
+		// A sleeping server is woken through the ONE wake helper before the
+		// dispatch, independent of reconnect_on_use, and the dispatch is
+		// pinned to the generation the wake opened. The approval record was
+		// captured by the gate above, before the wake, so the post-wake
+		// re-check compares the fresh definition with the definition the gate
+		// actually admitted (never with the title-stripped StateView copy).
+		var pinnedWakeEpoch int64
+		if client, exists := p.upstreamManager.GetClient(serverName); exists && client != nil {
+			wakeAdmitted := !client.IsConnected() && !client.IsConnecting() && p.canWakeOnUse(client, serverName)
+			if wakeAdmitted {
+				var wakeErr error
+				pinnedWakeEpoch, wakeErr = p.wakeForDispatch(dispatchCtx, client, serverName, toolName, true, directApproval)
+				if wakeErr != nil {
+					auditNoteErrorClass(ctx, audit.ErrorClassUpstreamUnavailable)
+					callerr.NoteOutcome(ctx, callerr.UnavailableOutcome())
+					p.emitActivityToolCallCompleted(ctx, serverName, toolName, sessionID, requestID, "mcp", "error", wakeErr.Error(),
+						runtime.NotMeasuredAfter(time.Since(startTime)), enrichedArgs, "", false, "", nil,
+						contracts.ContentTrustForTool(annotations), "", 0, 0, "", nil, "")
+					return mcp.NewToolResultError(wakeErr.Error()), nil
+				}
+			}
+		}
 		if epoch, ok := p.liveConnectionEpoch(serverName); ok {
 			result, err = p.upstreamManager.CallToolOnEpoch(dispatchCtx, qualifiedName, args, epoch)
+		} else if pinnedWakeEpoch != 0 {
+			result, err = p.upstreamManager.CallToolOnEpoch(dispatchCtx, qualifiedName, args, pinnedWakeEpoch)
 		} else {
 			result, err = p.upstreamManager.CallTool(dispatchCtx, qualifiedName, args)
 		}

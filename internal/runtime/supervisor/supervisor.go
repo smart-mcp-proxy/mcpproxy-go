@@ -1039,11 +1039,6 @@ func (s *Supervisor) updateSnapshot(configSnapshot *configsvc.Snapshot, actualSt
 				state.InFlight = existing.InFlight
 			}
 			activityEdge := !previousActivity.IsZero() && !state.LastActivity.IsZero() && state.LastActivity.After(previousActivity)
-			if state.Sleeping && !idleSleepEnabled(configSnapshot.Config, srv) {
-				// Timer disabled while sleeping: drop the marker so the normal
-				// reconcile branch may reconnect (edge cases).
-				state.Sleeping = false
-			}
 			// A wake attempt can fail: the manager still reports disconnected,
 			// but the call that tried to wake has already advanced
 			// LastActivity. Leaving the marker in place would make every

@@ -5101,7 +5101,7 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 	var pinnedEpoch int64
 	if wakeAdmitted {
 		var wakeErr error
-		pinnedEpoch, wakeErr = s.mcpProxy.wakeForDispatch(ctx, client, original.ServerName, original.ToolName, true, gate.identity)
+		pinnedEpoch, wakeErr = s.mcpProxy.wakeForDispatch(ctx, client, original.ServerName, original.ToolName, true, gate.approval)
 		if wakeErr != nil {
 			return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, wakeErr.Error(), telemetry.BlockReasonToolNotCallable)
 		}

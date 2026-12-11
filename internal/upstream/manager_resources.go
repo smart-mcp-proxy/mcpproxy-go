@@ -348,11 +348,21 @@ func (m *Manager) resourceClient(serverName string) (*managed.Client, error) {
 }
 
 // ReadResource reads uri from the named server. The server must exist, be
-// enabled, not quarantined, not opted out and connected; a disconnected
-// server is not reconnected for a resource read, because its announced
-// capabilities (a skills server is never read) are unknown until it is.
-// Every such refusal wraps ErrResourceServerUnavailable.
+// enabled, not quarantined, not opted out and connected; a sleeping server is
+// woken first through the same wake helper as every other route (independent
+// of reconnect_on_use), while a server down for any other reason is not
+// reconnected for a resource read, because its announced capabilities (a
+// skills server is never read) are unknown until it is. Every such refusal
+// wraps ErrResourceServerUnavailable.
 func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (*mcp.ReadResourceResult, error) {
+	if m.serverIsSleeping(serverName) {
+		if client := m.clientByServerName(serverName); client != nil &&
+			wakeEligible(client.GetConfig(), client.IsUserLoggedOut(), client.NeedsSignIn()) {
+			// A failed wake falls through: resourceClient answers the
+			// established unavailable refusal for a still-disconnected server.
+			_, _ = m.wakeClient(ctx, client, serverName, uri, wakeReasonSleep)
+		}
+	}
 	target, err := m.resourceClient(serverName)
 	if err != nil {
 		return nil, err

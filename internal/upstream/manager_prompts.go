@@ -220,11 +220,12 @@ func (m *Manager) GetPrompt(ctx context.Context, name string, args map[string]st
 	// that reaches the upstream counts. The wake path below still stamps
 	// activity in tryReconnectOnUse, before the reconnect.
 
-	// Finding F15: match CallTool's reconnect-on-use recovery. A disconnected
-	// server with reconnect_on_use:true is recovered before the call instead of
-	// failing prompts/get outright (the divergence this fixes). The
-	// Enabled/Quarantined guards above run first, so a quarantined server still
-	// returns "quarantined" and is never reconnected here.
+	// Finding F15: match CallTool's recovery for a disconnected server. A
+	// sleeping server is woken regardless of reconnect_on_use (the one wake
+	// helper decides), and a server down for another reason keeps the
+	// reconnect_on_use meaning. The Enabled/Quarantined guards above run
+	// first, so a quarantined server still returns "quarantined" and is
+	// never reconnected here.
 	if !targetClient.IsConnected() {
 		state := targetClient.GetState()
 		if targetClient.IsConnecting() {

@@ -58,6 +58,18 @@ func createTestProxyWithRuntimeCfg(t *testing.T, servers []*config.ServerConfig,
 	t.Cleanup(func() { _ = idx.Close() })
 
 	um := newTestUpstreamManager(t, logger, cfg, nil, secret.NewTestWildcardResolver(), nil)
+	// Production wires the supervisor's retained sleep marker into the
+	// upstream manager (runtime.go SetSleepingChecker). Mirror it here so a
+	// test that marks a server sleeping on the supervisor also admits its
+	// wake through the manager's one wake helper.
+	um.SetSleepingChecker(func(name string) bool {
+		if sup := rt.Supervisor(); sup != nil {
+			if status, ok := sup.CurrentSnapshot().Servers[name]; ok && status != nil {
+				return status.Sleeping
+			}
+		}
+		return false
+	})
 
 	cm, err := cache.NewManager(sm.GetDB(), logger)
 	require.NoError(t, err)

@@ -251,14 +251,41 @@ func TestIdleSleep_LastActivityVisibleToSupervisorAdapterReadPath(t *testing.T) 
 	assert.Zero(t, after.InFlight)
 }
 
-func TestIdleSleep_NoWakeWhenReconnectOnUseDisabled(t *testing.T) {
-	m, client := createTestManagerWithClient(t, idleSleepCfg("idle-sleep", false))
-	client.StateManager.SetError(fmt.Errorf("connection lost"))
+// A sleeping server wakes even with reconnect_on_use=false: the flag does not
+// gate a sleeping wake (spec 144 "Kept for v1").
+func TestIdleSleep_SleepingServerWakesWithoutReconnectOnUse(t *testing.T) {
+	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
+	tmpDir := t.TempDir()
+	db, err := storage.NewBoltDB(tmpDir, zap.NewNop().Sugar())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 
-	_, ok := m.tryReconnectOnUse(context.Background(), client, "idle-sleep", "any_tool")
-	assert.False(t, ok)
-	assert.False(t, client.IsConnected(), "a sleeping server with reconnect_on_use=false stays asleep")
-	assert.True(t, client.ConnectedSince().IsZero())
+	m := NewManager(zap.NewNop(), &config.Config{DataDir: tmpDir}, db, secret.NewTestWildcardResolver(), nil)
+	t.Cleanup(func() { m.DisconnectAll() })
+
+	fixture := servertest.NewTestStreamableHTTPServer(newTestPromptUpstreamServer(t, "wake"))
+	t.Cleanup(func() { closeHTTPFixture(fixture) })
+
+	cfg := &config.ServerConfig{
+		Name: "wake", Enabled: true, Protocol: "streamable-http",
+		URL: fixture.URL, ReconnectOnUse: false,
+	}
+	require.NoError(t, m.AddServerConfig("wake", cfg))
+	client, ok := m.GetClient("wake")
+	require.True(t, ok)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, client.Connect(ctx))
+	require.NoError(t, client.Disconnect(), "simulate sleep: process down, record retained")
+	m.SetSleepingChecker(func(name string) bool { return name == "wake" })
+	before := client.LastActivity()
+
+	result, err := m.GetPrompt(ctx, "wake:wake", nil)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	assert.True(t, client.IsConnected(), "the sleeping server wakes without reconnect_on_use")
+	assert.False(t, client.LastActivity().Before(before))
 }
 
 func TestIdleSleep_PromptWakeLogsReasonAndStampsActivity(t *testing.T) {

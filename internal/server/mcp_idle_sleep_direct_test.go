@@ -54,9 +54,10 @@ func TestIdleSleep_CallToolVariantWakesSleepingServer(t *testing.T) {
 	// this layer owns.
 }
 
-// Control: with reconnect_on_use off there is nothing to wake the server, so
-// the gate keeps its established refusal and never reaches the upstream.
-func TestIdleSleep_CallToolVariantRefusesWhenWakeDisabled(t *testing.T) {
+// A sleeping server is woken even when reconnect_on_use is off: waking is
+// independent of that flag (spec 144 "Kept for v1"). The flag keeps its old
+// meaning only for a server that is down for another reason.
+func TestIdleSleep_CallToolVariantWakesWithoutReconnectOnUse(t *testing.T) {
 	proxy, rt := createTestProxyWithRuntime(t, []*config.ServerConfig{
 		{Name: "sleepy", Enabled: true},
 	})
@@ -77,8 +78,9 @@ func TestIdleSleep_CallToolVariantRefusesWhenWakeDisabled(t *testing.T) {
 	rt.Supervisor().SetSleepingMarkerForTest("sleepy", true)
 
 	_, text := callToolReadResult(t, proxy, adminCtx(), "sleepy:echo")
-	assert.Contains(t, text, "is not connected")
-	assert.Equal(t, int64(0), up.count.Load())
+	assert.NotContains(t, text, "is not connected", "a sleeping server must be woken, not refused")
+	assert.Equal(t, int64(1), up.count.Load(), "the call must reach the upstream after the wake")
+	assert.True(t, client.IsConnected(), "a successful wake leaves the client connected")
 }
 
 // Wake eligibility is sleep-scoped and refuses every shape that is
@@ -100,7 +102,7 @@ func TestWakeOnUseEligible_Negatives(t *testing.T) {
 		{"not sleeping", base(), false, false, false, false},
 		{"disabled", func() *config.ServerConfig { c := base(); c.Enabled = false; return c }(), true, false, false, false},
 		{"quarantined", func() *config.ServerConfig { c := base(); c.Quarantined = true; return c }(), true, false, false, false},
-		{"reconnect off", func() *config.ServerConfig { c := base(); c.ReconnectOnUse = false; return c }(), true, false, false, false},
+		{"reconnect off still wakes a sleeper", func() *config.ServerConfig { c := base(); c.ReconnectOnUse = false; return c }(), true, false, false, true},
 		{"user logged out", base(), true, true, false, false},
 		{"needs sign-in", base(), true, false, true, false},
 		{"nil config", nil, true, false, false, false},
@@ -187,44 +189,6 @@ func TestIdleSleep_WakeThenDispatchIsPinned(t *testing.T) {
 	}
 	assert.Contains(t, text, "discovery has not completed", "a pin that no longer matches must refuse, got %s", text)
 	assert.Equal(t, int64(0), up.count.Load(), "the call must never reach the new upstream generation")
-}
-
-// The post-wake recheck refuses a definition that changed while the
-// server slept, and a retained identity that never resolved.
-func TestSameRetainedDefinition(t *testing.T) {
-	retained := toolIdentity{
-		Found:            true,
-		Description:      "Echo",
-		Annotations:      &config.ToolAnnotations{ReadOnlyHint: boolPtr(true)},
-		InputSchema:      map[string]interface{}{"type": "object"},
-		OutputSchemaJSON: "",
-	}
-	fresh := func() *config.ToolMetadata {
-		return &config.ToolMetadata{
-			Name:        "echo",
-			Description: "Echo",
-			ParamsJSON:  `{"type":"object"}`,
-			Annotations: &config.ToolAnnotations{ReadOnlyHint: boolPtr(true)},
-		}
-	}
-
-	assert.True(t, sameRetainedDefinition(retained, fresh()), "identical definition matches")
-
-	changed := fresh()
-	changed.Description = "Echo v2"
-	assert.False(t, sameRetainedDefinition(retained, changed), "a changed description is refused")
-
-	changed = fresh()
-	changed.ParamsJSON = `{"type":"object","properties":{"text":{"type":"string"}}}`
-	assert.False(t, sameRetainedDefinition(retained, changed), "a changed input schema is refused")
-
-	changed = fresh()
-	changed.Annotations = &config.ToolAnnotations{ReadOnlyHint: boolPtr(false)}
-	assert.False(t, sameRetainedDefinition(retained, changed), "changed annotations are refused")
-
-	unresolved := retained
-	unresolved.Found = false
-	assert.False(t, sameRetainedDefinition(unresolved, fresh()), "an unresolved retained identity cannot be matched")
 }
 
 // An intentionally sleeping server is stopped, not
