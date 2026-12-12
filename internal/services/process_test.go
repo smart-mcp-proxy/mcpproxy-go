@@ -2,12 +2,15 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -51,11 +54,22 @@ func TestRemoveContainerKeepsTheIDFileWhenTheRemoveFails(t *testing.T) {
 }
 
 func TestRefuseBatchShim(t *testing.T) {
-	if err := refuseBatchShim(`C:\bin\docker.cmd`, []string{"run", "-v", "a&b:/x"}); err == nil {
-		t.Error("a & argument through a .cmd shim should be refused")
-	}
-	if err := refuseBatchShim(`C:\bin\docker.cmd`, []string{"image", "inspect", "a!b"}); err == nil {
-		t.Error("a ! argument (delayed expansion) through a .cmd shim should be refused")
+	// Each of these is reinterpreted by cmd.exe: a second command, a pipe, an
+	// escape, a variable, a redirect, delayed expansion, a quote, a line break.
+	for _, c := range "&|^%<>!\"\r\n" {
+		for _, shim := range []string{`C:\bin\docker.cmd`, `C:\bin\DOCKER.BAT`} {
+			arg := "hunter2-secret" + string(c) + "x"
+			err := refuseBatchShim(shim, []string{"run", arg})
+			if err == nil {
+				t.Errorf("%q through %s should be refused", arg, shim)
+				continue
+			}
+			// The error reaches the health of the servers that use the service:
+			// it names the character, not the argument (a health_cmd can hold a password).
+			if strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("the refusal repeats the argument: %v", err)
+			}
+		}
 	}
 	if err := refuseBatchShim(`C:\bin\docker.cmd`, []string{"run", "--rm", "img"}); err != nil {
 		t.Errorf("plain arguments refused: %v", err)
@@ -66,8 +80,8 @@ func TestRefuseBatchShim(t *testing.T) {
 }
 
 // Starting an image service through a docker.cmd shim (resolved by a fake
-// resolver) is refused when an argument cmd.exe would reinterpret, and the
-// refusal comes before any process is spawned.
+// resolver) is refused when an argument cmd.exe would reinterpret, before the
+// container is started.
 func TestStartRefusesShellMetacharactersThroughABatchShim(t *testing.T) {
 	old := resolveDocker
 	resolveDocker = func(*zap.Logger) (string, error) { return filepath.Join(t.TempDir(), "docker.cmd"), nil }
@@ -96,5 +110,56 @@ func TestInspectImageRefusesShellMetacharactersThroughABatchShim(t *testing.T) {
 	t.Cleanup(func() { s.Close(context.Background()) })
 	if _, err := s.InspectImage(context.Background(), "img&calc"); err == nil || !strings.Contains(err.Error(), "cmd.exe") {
 		t.Fatalf("InspectImage with a & in the name through docker.cmd = %v, want a cmd.exe refusal", err)
+	}
+}
+
+// An image service's arguments, shell metacharacters included, reach docker
+// each as one argument of its own: they are what the config says, so none can
+// become a docker flag or a second command.
+func TestStartPassesImageArgumentsToDockerVerbatim(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := resolveDocker
+	resolveDocker = func(*zap.Logger) (string, error) { return exe, nil } // the test binary records its arguments
+	t.Cleanup(func() { resolveDocker = old })
+
+	argvFile := filepath.Join(t.TempDir(), "argv.jsonl")
+	s := New(Options{DataDir: t.TempDir()})
+	t.Cleanup(func() { s.Close(context.Background()) })
+	args := []string{"a b; c", "$(touch x)", "`id`", "x && y | z > w", "'q' \"d\"", "%PATH%", "--flag=${HOME}"}
+	svc := config.ServiceConfig{
+		Name: "db", Image: "docker.io/library/postgres:16", Args: args,
+		Volumes: []string{"a;b:/data"}, HealthCmd: "pg_isready -h 127.0.0.1 && true | cat",
+		Env: map[string]string{"SERVICES_TEST_HELPER": "argv", "SERVICES_TEST_ARGV_FILE": argvFile},
+	}
+	if _, err := s.start(context.Background(), svc, newRing(10)); err != nil {
+		t.Fatal(err)
+	}
+	var run []string
+	deadline := time.Now().Add(10 * time.Second)
+	for run == nil && time.Now().Before(deadline) {
+		b, _ := os.ReadFile(argvFile)
+		for _, line := range strings.Split(string(b), "\n") {
+			var got []string
+			if json.Unmarshal([]byte(line), &got) == nil && len(got) > 0 && got[0] == "run" {
+				run = got
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if run == nil {
+		t.Fatal("docker was not run")
+	}
+	// The image is followed by the args, each as it was written.
+	i := slices.Index(run, svc.Image)
+	if i < 0 || !slices.Equal(run[i+1:], args) {
+		t.Errorf("arguments after the image = %q, want %q", run[i+1:], args)
+	}
+	for _, flag := range [][2]string{{"-v", svc.Volumes[0]}, {"--health-cmd", svc.HealthCmd}} {
+		if j := slices.Index(run, flag[0]); j < 0 || run[j+1] != flag[1] {
+			t.Errorf("%s argument = %q, want %q", flag[0], run, flag[1])
+		}
 	}
 }

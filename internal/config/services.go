@@ -43,7 +43,9 @@ type ServiceConfig struct {
 	HealthCmd string `json:"health_cmd,omitempty" mapstructure:"health_cmd"`
 	// ReadyURL tells when the service is ready: an http(s):// URL is ready once
 	// it answers with a status below 500, a tcp://host:port once the port
-	// accepts a connection. Empty: ready as soon as the process started.
+	// accepts a connection. Empty: a command is ready as soon as it started; an
+	// image, once its container is healthy (with no health check, once its first
+	// published tcp port accepts a connection).
 	ReadyURL string `json:"ready_url,omitempty" mapstructure:"ready_url"`
 	Enabled  *bool  `json:"enabled,omitempty" mapstructure:"enabled"` // Default true
 	// AlwaysOn keeps the service running while it is enabled, even when no

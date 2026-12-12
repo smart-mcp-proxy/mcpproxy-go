@@ -173,7 +173,7 @@
               </label>
               <label class="form-control w-full">
                 <span class="label-text">Health check command (optional)</span>
-                <input v-model.trim="form.health_cmd" class="input input-bordered w-full font-mono" placeholder="pg_isready -U postgres" data-test="service-form-health-cmd" />
+                <input v-model.trim="form.health_cmd" class="input input-bordered w-full font-mono" placeholder="pg_isready -h 127.0.0.1 -U postgres" data-test="service-form-health-cmd" />
                 <span class="label-text-alt text-base-content/70">Runs inside the container; the service is ready once it succeeds. Replaces the image's own health check.</span>
               </label>
             </template>

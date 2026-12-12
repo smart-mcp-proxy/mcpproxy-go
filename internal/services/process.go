@@ -38,7 +38,8 @@ type process struct {
 
 // start launches svc's command through the user's login shell (the same way
 // stdio servers start, so a GUI-launched mcpproxy finds docker, kubectl, ...)
-// with the same filtered environment plus the service's own env.
+// with the same filtered environment plus the service's own env. An image
+// service runs docker itself, with no shell.
 func (s *Supervisor) start(ctx context.Context, svc config.ServiceConfig, out *ring) (*process, error) {
 	env, err := s.environment(ctx, svc)
 	if err != nil {
@@ -74,7 +75,9 @@ func (s *Supervisor) start(ctx context.Context, svc config.ServiceConfig, out *r
 		// hold the name and ports: remove it before starting a new one.
 		removeContainer(ctx, p, s.log)
 		if svc.Image != "" {
-			args = imageRunArgs(svc, startIntervalSupported(ctx, p))
+			if args, err = imageRunArgs(svc, startIntervalSupported(ctx, p)); err != nil {
+				return nil, err
+			}
 		}
 		args = append([]string{"run", "--cidfile", p.cidFile}, args[1:]...)
 	}
@@ -134,8 +137,10 @@ func (s *Supervisor) environment(ctx context.Context, svc config.ServiceConfig) 
 }
 
 // imageRunArgs is the docker command line of an image service. Env values stay
-// out of it: `-e KEY` takes them from docker's own environment.
-func imageRunArgs(svc config.ServiceConfig, startInterval bool) []string {
+// out of it: `-e KEY` takes them from docker's own environment. A port that
+// does not parse is an error: skipping it would leave the service unreachable
+// yet ready.
+func imageRunArgs(svc config.ServiceConfig, startInterval bool) ([]string, error) {
 	args := []string{"run", "--rm", "--label", "com.mcpproxy.service=" + svc.Name, "--health-start-period", "10m"}
 	if startInterval {
 		// Check every second while starting, whatever interval the image's own
@@ -146,9 +151,11 @@ func imageRunArgs(svc config.ServiceConfig, startInterval bool) []string {
 		args = append(args, "--health-cmd", svc.HealthCmd)
 	}
 	for _, spec := range svc.Ports {
-		if port, err := config.ParseServicePort(spec); err == nil {
-			args = append(args, "-p", port.PublishArg())
+		port, err := config.ParseServicePort(spec)
+		if err != nil {
+			return nil, fmt.Errorf("port %q: %w", spec, err)
 		}
+		args = append(args, "-p", port.PublishArg())
 	}
 	for _, v := range svc.Volumes {
 		args = append(args, "-v", v)
@@ -156,7 +163,7 @@ func imageRunArgs(svc config.ServiceConfig, startInterval bool) []string {
 	for _, k := range slices.Sorted(maps.Keys(svc.Env)) {
 		args = append(args, "-e", k)
 	}
-	return append(append(args, svc.Image), svc.Args...)
+	return append(append(args, svc.Image), svc.Args...), nil
 }
 
 // startIntervalSupported reports whether p's docker client and daemon both
@@ -437,15 +444,17 @@ func (r *ring) tail(n int) []string {
 }
 
 // refuseBatchShim refuses arguments cmd.exe would reinterpret: Go runs a
-// docker.cmd or docker.bat shim through cmd.exe.
+// docker.cmd or docker.bat shim through cmd.exe. The error names the
+// character, never the argument: it can hold a secret (a health_cmd) or a path,
+// and it ends up in the health of the servers that use the service.
 func refuseBatchShim(docker string, args []string) error {
 	ext := strings.ToLower(filepath.Ext(docker))
 	if ext != ".cmd" && ext != ".bat" {
 		return nil
 	}
 	for _, a := range args {
-		if strings.ContainsAny(a, "&|^%<>!\"\r\n") {
-			return fmt.Errorf("docker is a %s shim, which runs through cmd.exe: an argument with & | ^ %% < > ! or a quote cannot be passed safely (%q)", ext, a)
+		if i := strings.IndexAny(a, "&|^%<>!\"\r\n"); i >= 0 {
+			return fmt.Errorf("docker is a %s shim, which runs through cmd.exe: an argument contains %q, which cannot be passed safely (check image, args, ports, volumes and health_cmd)", ext, a[i])
 		}
 	}
 	return nil

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -45,6 +46,13 @@ func TestMain(m *testing.M) {
 	case "inspect": // a docker that answers `docker inspect` with SERVICES_TEST_INSPECT
 		fmt.Println(os.Getenv("SERVICES_TEST_INSPECT"))
 		os.Exit(0)
+	case "argv": // a docker that appends its arguments, as a JSON line, to SERVICES_TEST_ARGV_FILE
+		line, _ := json.Marshal(os.Args[1:])
+		if f, err := os.OpenFile(os.Getenv("SERVICES_TEST_ARGV_FILE"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.Write(append(line, '\n'))
+			_ = f.Close()
+		}
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
@@ -55,7 +63,10 @@ func TestImageRunArgs(t *testing.T) {
 		Ports: []string{"6333", "0.0.0.0:6334:6334"}, Volumes: []string{"qdrant:/qdrant/storage"},
 		Env: map[string]string{"TOKEN": "secret", "A": "1"}, HealthCmd: "curl -f localhost:6333",
 	}
-	got := imageRunArgs(svc, true)
+	got, err := imageRunArgs(svc, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []string{
 		"run", "--rm", "--label", "com.mcpproxy.service=qdrant",
 		"--health-start-period", "10m", "--health-start-interval", "1s",
@@ -69,8 +80,79 @@ func TestImageRunArgs(t *testing.T) {
 		t.Errorf("imageRunArgs =\n%q\nwant\n%q", got, want)
 	}
 	// Docker before 25 refuses the whole run with --health-start-interval.
-	if got := imageRunArgs(svc, false); slices.Contains(got, "--health-start-interval") || !slices.Contains(got, "--health-start-period") {
+	if got, _ := imageRunArgs(svc, false); slices.Contains(got, "--health-start-interval") || !slices.Contains(got, "--health-start-period") {
 		t.Errorf("imageRunArgs without the start interval = %q", got)
+	}
+	// A port that does not parse is an error, not a port left unpublished
+	// while the service counts as ready.
+	svc.Ports = []string{"6333", "not-a-port"}
+	if got, err := imageRunArgs(svc, true); err == nil || got != nil {
+		t.Errorf("imageRunArgs with a bad port = %q, %v; want an error", got, err)
+	}
+}
+
+// TestSameProcess: an edit of anything that starts the process restarts the
+// service, and the recipe conflict check treats it as another service; an edit
+// of when it runs does not.
+func TestSameProcess(t *testing.T) {
+	base := config.ServiceConfig{
+		Name: "s", Command: "c", Args: []string{"a"}, Env: map[string]string{"K": "v"}, WorkingDir: "/w",
+		ReadyURL: "tcp://127.0.0.1:1", Image: "img", Ports: []string{"80"}, Volumes: []string{"v:/v"}, HealthCmd: "true",
+	}
+	off := false
+	for name, edit := range map[string]func(*config.ServiceConfig){
+		"command":     func(s *config.ServiceConfig) { s.Command = "d" },
+		"args":        func(s *config.ServiceConfig) { s.Args = []string{"b"} },
+		"env":         func(s *config.ServiceConfig) { s.Env = map[string]string{"K": "w"} },
+		"working_dir": func(s *config.ServiceConfig) { s.WorkingDir = "/x" },
+		"ready_url":   func(s *config.ServiceConfig) { s.ReadyURL = "tcp://127.0.0.1:2" },
+		"image":       func(s *config.ServiceConfig) { s.Image = "other" },
+		"ports":       func(s *config.ServiceConfig) { s.Ports = []string{"81"} },
+		"volumes":     func(s *config.ServiceConfig) { s.Volumes = []string{"w:/v"} },
+		"health_cmd":  func(s *config.ServiceConfig) { s.HealthCmd = "false" },
+	} {
+		other := base
+		edit(&other)
+		if SameProcess(base, other) {
+			t.Errorf("editing %s is not seen as another process", name)
+		}
+	}
+	other := base
+	other.Enabled, other.AlwaysOn, other.DependsOn = &off, true, []string{"x"}
+	if !SameProcess(base, other) {
+		t.Error("enabled, always_on and depends_on do not start another process")
+	}
+}
+
+// TestReadyCheck: a command with no ready_url is ready once started; an image
+// is ready when its container is; a ready_url wins over both.
+func TestReadyCheck(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cidFile := filepath.Join(t.TempDir(), "x.cid")
+	if err := os.WriteFile(cidFile, []byte("abc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proc := func(inspect string) *process {
+		return &process{docker: exe, cidFile: cidFile, env: append(os.Environ(), "SERVICES_TEST_HELPER=inspect", "SERVICES_TEST_INSPECT="+inspect)}
+	}
+	ctx := context.Background()
+	if readyCheck(config.ServiceConfig{Command: "c"}, proc("")) != nil {
+		t.Error("a command with no ready_url should be ready once started")
+	}
+	img := config.ServiceConfig{Image: "img"}
+	check := readyCheck(img, proc("true healthy"))
+	if check == nil || !check(ctx) {
+		t.Error("an image is ready when its container is healthy")
+	}
+	if check := readyCheck(img, proc("true starting")); check == nil || check(ctx) {
+		t.Error("an image is not ready while its container is still starting")
+	}
+	img.ReadyURL = "tcp://" + freeAddr(t) // nothing listens there
+	if check := readyCheck(img, proc("true healthy")); check == nil || check(ctx) {
+		t.Error("a ready_url wins over the container's health")
 	}
 }
 

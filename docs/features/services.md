@@ -36,7 +36,9 @@ Most services are a container. Give the service an `image` instead of a `command
 - `args` replaces the image's command.
 - **Ready** comes from the container itself, unless you set a `ready_url`. If the image declares a health check (a `HEALTHCHECK`), the service is ready once Docker reports it healthy. MCPProxy has Docker run that check every second while the container starts, whatever interval the image sets. Docker before 25 lacks that option, so there the image's own interval applies. Few images declare one, so you can give your own with `health_cmd`, run inside the container: `pg_isready -h 127.0.0.1 -U postgres` for Postgres (the address keeps it from counting the init-time server that listens only on the socket), `redis-cli ping` for Redis. It runs in the container's shell and its text is kept in the config and shown by `docker inspect`, so take a password from `env` (for Redis, set `REDISCLI_AUTH` in `env`, which `redis-cli` reads, so the password is not in its arguments) rather than writing it in. With neither, the service is ready once its first published port accepts a connection and keeps it open.
 
-In the Web UI, **Add service** starts on this form. **Read image** fills in the ports the image exposes and says whether it has a health check, without pulling it. An image that is not pulled yet is read from its registry, which needs the docker buildx plugin.
+An image with no health check (and no `health_cmd`) is ready once its first published tcp port accepts a connection, or as soon as the container runs when it publishes none, or only udp ports.
+
+In the Web UI, **Add service** starts on this form. **Read image** fills in the ports the image exposes and says whether it has a health check, without pulling it. An image that is not pulled yet is read from its registry, which needs the docker buildx plugin. It runs docker with the `environment.custom_vars` of the config, so a `DOCKER_HOST` set only in a service's own `env` does not reach it.
 
 ## Example: SearXNG for mcp-searxng
 
@@ -159,7 +161,7 @@ Like stdio servers, a command service runs through your login shell and stops wi
 
 ### Docker containers
 
-An `image` service runs `docker run --rm` directly (not through a shell), labelled `com.mcpproxy.service=<name>`. For it, and for a `docker run` or `podman run` command, MCPProxy also adds `--cidfile` and stops the container with `docker stop` (with the service's `env`, so `DOCKER_HOST` and `DOCKER_CONTEXT` apply) rather than by killing the CLI, so the container gets a clean shutdown. If mcpproxy was killed and left a container running, the next start removes it before running a new one, so its name and ports are free.
+An `image` service runs `docker run --rm` directly (not through a shell), labelled `com.mcpproxy.service=<name>`. When `docker` is a `.cmd` or `.bat` shim on Windows, Go runs it through `cmd.exe`, so MCPProxy refuses to start (and to read an image) with an argument that has one of `& | ^ % < > ! "` or a line break, and says which character. Keep those characters out of `image`, `args`, `ports`, `volumes` and `health_cmd`. For it, and for a `docker run` or `podman run` command, MCPProxy also adds `--cidfile` and stops the container with `docker stop` (with the service's `env`, so `DOCKER_HOST` and `DOCKER_CONTEXT` apply) rather than by killing the CLI, so the container gets a clean shutdown. If mcpproxy was killed and left a container running, the next start removes it before running a new one, so its name and ports are free.
 
 ## Web UI
 
