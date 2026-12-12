@@ -378,7 +378,7 @@ func assertUpstreamServersDelta(t *testing.T, surface string, preM, curM map[str
 		if props, ok := schema["properties"].(map[string]interface{}); ok {
 			np := make(map[string]interface{}, len(props))
 			for k, v := range props {
-				if k != spec112Param && k != "tool_argument_error_mode" && k != "expose_skills" && k != "expose_resources" {
+				if k != spec112Param && k != "tool_argument_error_mode" && k != "expose_skills" && k != "expose_resources" && k != "idle_sleep_timeout" {
 					np[k] = v
 				}
 			}
