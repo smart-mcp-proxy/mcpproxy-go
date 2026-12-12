@@ -28,8 +28,13 @@ type instructionsDelivery struct {
 }
 
 type deliveredInstructions struct {
-	byPrincipal map[string]map[string]string // principal -> server -> approved hash sent
+	byPrincipal map[string]map[instructionsCopy]struct{}
 	touched     time.Time
+}
+
+type instructionsCopy struct {
+	server string
+	hash   string
 }
 
 // unsent returns the entries of texts whose approved hash (hashes) principal
@@ -43,13 +48,13 @@ func (d *instructionsDelivery) unsent(sessionID, principal string, texts, hashes
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var sent map[string]string
+	var sent map[instructionsCopy]struct{}
 	if s := d.sessions[sessionID]; s != nil {
 		sent = s.byPrincipal[principal]
 	}
 	var out map[string]string
 	for server, text := range texts {
-		if sent != nil && sent[server] == hashes[server] {
+		if _, ok := sent[instructionsCopy{server: server, hash: hashes[server]}]; ok {
 			continue
 		}
 		if out == nil {
@@ -76,16 +81,16 @@ func (d *instructionsDelivery) markSent(sessionID, principal string, hashes map[
 		if len(d.sessions) >= maxInstructionsDeliverySessions {
 			d.evictOldestLocked()
 		}
-		s = &deliveredInstructions{byPrincipal: make(map[string]map[string]string, 1)}
+		s = &deliveredInstructions{byPrincipal: make(map[string]map[instructionsCopy]struct{}, 1)}
 		d.sessions[sessionID] = s
 	}
 	sent := s.byPrincipal[principal]
 	if sent == nil {
-		sent = make(map[string]string, len(hashes))
+		sent = make(map[instructionsCopy]struct{}, len(hashes))
 		s.byPrincipal[principal] = sent
 	}
 	for server, hash := range hashes {
-		sent[server] = hash
+		sent[instructionsCopy{server: server, hash: hash}] = struct{}{}
 	}
 	s.touched = time.Now()
 }

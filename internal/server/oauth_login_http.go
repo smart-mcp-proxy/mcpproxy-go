@@ -257,10 +257,10 @@ func (s *Server) oauthAuthorize(w http.ResponseWriter, r *http.Request, svc *run
 	q := r.URL.Query()
 	origin := mcplogin.Origin(r)
 	id, aerr := svc.BeginAuthorization(runtime.AuthorizeInput{
-		Origin: origin, ClientID: q.Get("client_id"), RedirectURI: q.Get("redirect_uri"), State: q.Get("state"),
+		Origin: origin, ClientID: q.Get("client_id"), RedirectURI: q.Get("redirect_uri"), State: mcplogin.StateToEcho(r.URL.RawQuery, q.Get("state")),
 		CodeChallenge: q.Get("code_challenge"), Method: q.Get("code_challenge_method"),
 		Resource: q.Get("resource"), ResponseType: q.Get("response_type"),
-		Repeated: mcplogin.RepeatedParam(q, mcplogin.AuthorizeParams),
+		Repeated: mcplogin.RepeatedParamInQuery(r.URL.RawQuery, mcplogin.AuthorizeParams),
 	})
 	if aerr != nil {
 		switch aerr.Kind {

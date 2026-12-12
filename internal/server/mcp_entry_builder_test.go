@@ -272,6 +272,11 @@ func TestBuildToolEntry_CompactPreservesExplicitCallRoute(t *testing.T) {
 		{name: "annotated read", annotations: &config.ToolAnnotations{ReadOnlyHint: boolPtr(true), DestructiveHint: boolPtr(false)}, want: "call_tool_read"},
 		{name: "annotated write", annotations: &config.ToolAnnotations{ReadOnlyHint: boolPtr(false), DestructiveHint: boolPtr(false)}, want: "call_tool_write"},
 		{name: "annotated destructive", annotations: &config.ToolAnnotations{ReadOnlyHint: boolPtr(false), DestructiveHint: boolPtr(true)}, want: "call_tool_destructive"},
+		// Issue #2231: destructiveHint is meaningful only when readOnlyHint is
+		// false, so an explicit read-only tool is routed read whatever the
+		// (default-true) destructiveHint says.
+		{name: "read-only with destructive=true", annotations: &config.ToolAnnotations{ReadOnlyHint: boolPtr(true), DestructiveHint: boolPtr(true)}, want: "call_tool_read"},
+		{name: "read-only with destructive unset", annotations: &config.ToolAnnotations{ReadOnlyHint: boolPtr(true)}, want: "call_tool_read"},
 		{name: "unannotated fallback", want: "call_tool_read"},
 	}
 	for _, tc := range tests {

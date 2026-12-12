@@ -174,3 +174,29 @@ func TestPortHeld(t *testing.T) {
 	assert.False(t, PortHeld(context.Background(), "http://"+addr+"/mcp", nil, 0))
 	assert.False(t, PortHeld(context.Background(), "not a url", nil, 0))
 }
+
+// TestAddrFromURL_ErrorsHideSecrets pins issue #2222: the errors of a
+// malformed server URL reach the launch error, the server's last_error and the
+// manager log, so they must never carry the URL's userinfo, path, query or
+// fragment, where a token may sit.
+func TestAddrFromURL_ErrorsHideSecrets(t *testing.T) {
+	const secret = "S3CRETVALUE"
+	for _, raw := range []string{
+		"http://user:" + secret + "@127.0.0.1:80x/mcp?token=" + secret + "#" + secret, // bad port
+		"http://user:" + secret + "/mcp?token=" + secret,                              // "@host" forgotten: password parsed as port
+		"http:///mcp?token=" + secret,                                                 // no host
+		"http://user:" + secret + "@:8080/mcp?token=" + secret,                        // empty host
+		"//user:" + secret + "@127.0.0.1/mcp?token=" + secret + "#" + secret,          // no scheme
+		"ftp://user:" + secret + "@127.0.0.1/mcp?token=" + secret + "#" + secret,      // unsupported scheme
+		"http://127.0.0.1/%zz?token=" + secret,                                        // bad escape
+	} {
+		_, err := addrFromURL(raw)
+		require.Error(t, err, raw)
+		assert.NotContains(t, err.Error(), secret, "addrFromURL(%q)", raw)
+		assert.NotContains(t, err.Error(), "token=", "addrFromURL(%q)", raw)
+
+		err = WaitForURL(context.Background(), raw, time.Millisecond)
+		require.Error(t, err, raw)
+		assert.NotContains(t, err.Error(), secret, "WaitForURL(%q)", raw)
+	}
+}

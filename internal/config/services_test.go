@@ -28,6 +28,8 @@ func TestValidateServices(t *testing.T) {
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "tcp://nohost"}}}, "ready_url"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "http://u:p@127.0.0.1/"}}}, "ready_url"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "http://127.0.0.1/healthz?token=s"}}}, "ready_url"},
+		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "http://127.0.0.1/healthz#token=s"}}}, "fragment"},
+		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: "http://127.0.0.1/healthz#"}}}, "fragment"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", DependsOn: []string{"nope"}}}}, `no service is named "nope"`},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", DependsOn: []string{"x"}}}}, "itself"},
 		{Config{Services: []ServiceConfig{{Name: "x", Command: "x", Image: "redis"}}}, "either command or image"},
@@ -67,6 +69,34 @@ func TestParseServicePort(t *testing.T) {
 	for _, bad := range []string{"", "0", "x", "1:2:3:4/sctp", "8080/sctp", "localhost:1:2", "1:"} {
 		if _, err := ParseServicePort(bad); err == nil {
 			t.Errorf("ParseServicePort(%q) accepted", bad)
+		}
+	}
+}
+
+// TestValidateServices_ReadyURLErrorsHideSecrets pins issue #2222 for the
+// service ready_url: a malformed URL's validation error names the reason only,
+// never the URL's userinfo, query or fragment (url.Parse's own error quotes the
+// whole URL).
+func TestValidateServices_ReadyURLErrorsHideSecrets(t *testing.T) {
+	const secret = "S3CRETVALUE"
+	for _, raw := range []string{
+		"http://user:" + secret + "@127.0.0.1:80x/healthz?token=" + secret + "#" + secret,
+		"http://127.0.0.1:" + secret + "/healthz",
+		"http://user:" + secret + "/healthz",
+		"http://127.0.0.1/%zz?token=" + secret,
+		"http://us er:" + secret + "@127.0.0.1/",
+		"http://127.0.0.1/healthz#%zz" + secret,
+	} {
+		cfg := Config{Services: []ServiceConfig{{Name: "x", Command: "x", ReadyURL: raw}}}
+		errs := cfg.ValidateServices()
+		if len(errs) == 0 {
+			t.Errorf("ready_url %q accepted", raw)
+			continue
+		}
+		for _, err := range errs {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("ready_url error leaks the secret: %v", err)
+			}
 		}
 	}
 }

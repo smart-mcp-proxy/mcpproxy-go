@@ -217,6 +217,17 @@ describe('groupFindingsByTool', () => {
     expect(groups.map((g) => g.tool)).toEqual(['create_issue'])
   })
 
+  it('skips a result the scanner marked informational (#2217)', () => {
+    const groups = groupFindingsByTool(
+      [
+        finding({ location: 'github:passed', threat_level: 'info', informational: true, sarif_kind: 'pass' }),
+        finding({ location: 'github:failed', threat_level: 'warning' }),
+      ],
+      'github',
+    )
+    expect(groups.map((g) => g.tool)).toEqual(['failed'])
+  })
+
   it('de-duplicates rule ids within a group', () => {
     const groups = groupFindingsByTool(
       [

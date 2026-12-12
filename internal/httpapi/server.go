@@ -7111,6 +7111,11 @@ func (s *Server) handleAddFromRegistry(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if err := contracts.ValidateEnvKeys(req.Env); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	logger := s.getRequestLogger(r)
 	cfg, rerr, err := s.controller.AddServerFromRegistryRef(r.Context(), registryID, serverID, req.Name, req.Env, req.Enabled)
 	if err != nil {

@@ -1079,7 +1079,7 @@ func (r *Runtime) writeCommitDisk(tx *CommitTx, path string) (func(), error) {
 	if tx.disk != nil {
 		cfg, mergeBase := tx.disk.cfg, tx.disk.mergeBase
 		r.noteConfigSelfWriteWithEdits(cfg, mergeBase, path)
-		if err := config.SaveConfigWithEdits(cfg, mergeBase, path); err != nil {
+		if err := config.SaveConfigWithServerRenames(cfg, mergeBase, path, tx.renamed); err != nil {
 			r.forgetConfigSelfWriteWithEdits(cfg, mergeBase, path)
 			return nil, err
 		}
@@ -1090,7 +1090,7 @@ func (r *Runtime) writeCommitDisk(tx *CommitTx, path string) (func(), error) {
 		diskCfg = pending
 	}
 	r.noteConfigSelfWrite(diskCfg, path)
-	if err := config.SaveConfig(diskCfg, path); err != nil {
+	if err := config.SaveConfigWithServerRenames(diskCfg, nil, path, tx.renamed); err != nil {
 		r.forgetConfigSelfWrite(diskCfg, path)
 		return nil, err
 	}

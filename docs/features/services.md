@@ -83,7 +83,7 @@ The container starts with MCPProxy, `searxng-search` connects once `/healthz` an
 
 This example needs Docker isolation off for `searxng-search`: with isolation on, `npx` runs in a container where `127.0.0.1:8888` is not the host.
 
-A `ready_url` with a query string is refused: the address shows in the services list and in server health. An `https://` `ready_url` on this machine (`127.0.0.1`, `::1`, `localhost`) is probed without verifying its certificate, so a self-signed service works and the status code decides. Anywhere else the certificate must verify; otherwise use `tcp://host:port`.
+A `ready_url` with a user name, password, query string or fragment is refused: the address shows in the services list and in server health. An `https://` `ready_url` on this machine (`127.0.0.1`, `::1`, `localhost`) is probed without verifying its certificate, so a self-signed service works and the status code decides. Anywhere else the certificate must verify; otherwise use `tcp://host:port`.
 
 ## Example: a port-forward to a database
 

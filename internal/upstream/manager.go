@@ -3261,10 +3261,6 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	// Clear OAuth state for fresh flow
 	coreClient.ClearOAuthState()
 
-	// Snapshot BEFORE the flow starts so a completion can never precede it
-	// (the watcher below detects completion as a change from this value).
-	before := m.storedAccessToken(cfg, client.CredentialBinding())
-
 	// Start the quick OAuth flow - this returns immediately with browser status
 	result, err := coreClient.StartOAuthFlowQuick(ctx)
 	if client.Retired() || dialgate.IsRetired(err) {
@@ -3283,61 +3279,43 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	// Set up reconnection after OAuth completes (in background).
 	//
 	// The watcher owns the login context: its deferred cancel ends the
-	// callback wait. It therefore must only finish when THIS login is over —
-	// a new token landed, or the 30-minute deadline passed. It used to stop
-	// after 2 minutes, or after ~2 s when HasRecentOAuthCompletion was already
-	// true from an earlier sign-in (the re-login a declared-OAuth server now
-	// permits, GH #1271), and the browser callback then found nobody waiting
-	// ("mcpproxy is not waiting for this sign-in"). Completion is detected as
-	// a CHANGE of the stored access token, snapshotted before the flow; the
-	// watcher also ends with the manager so it never outlives a shutdown.
+	// callback wait. It therefore must only finish when THIS login is over:
+	// its own callback wait ended (result.Done(): the code exchange of this
+	// flow's state, or the wait failing, timing out or losing its listener),
+	// the 30-minute deadline passed, or the manager shut down.
+	//
+	// GH #2193: completion used to be detected as a change of the stored
+	// access token. The sign-in's own initialize refreshes an expired token
+	// silently, and the refresh manager or another login write the row too,
+	// so the watcher cancelled the wait and the user who approved in the
+	// browser afterwards was told mcpproxy was not waiting for the sign-in.
+	// Before that it stopped after a fixed time or on a recent completion
+	// (GH #1271). Only this flow's outcome ends the wait now.
 	go func() {
 		defer cancel()
-		ticker := time.NewTicker(2 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-m.shutdownCtx.Done():
-				return
-			case <-ticker.C:
-			}
-			if tok := m.storedAccessToken(cfg, client.CredentialBinding()); tok != "" && tok != before {
-				m.logger.Info("OAuth token obtained, triggering reconnect",
-					zap.String("server", cfg.Name))
-				if err := m.RetryConnection(cfg.Name); err != nil {
-					m.logger.Warn("Failed to trigger reconnect after OAuth",
-						zap.String("server", cfg.Name),
-						zap.Error(err))
-				}
+		select {
+		case exchanged := <-result.Done():
+			if !exchanged {
 				return
 			}
+		case <-ctx.Done():
+			return
+		case <-m.shutdownCtx.Done():
+			return
+		}
+		m.logger.Info("OAuth token obtained, triggering reconnect",
+			zap.String("server", cfg.Name))
+		// Reconnect only the instance this login ran for: a same-name
+		// replacement registered meanwhile is not this login's.
+		binding := client.CredentialBinding()
+		if err := m.retryConnection(cfg.Name, binding, !binding.IsZero()); err != nil {
+			m.logger.Warn("Failed to trigger reconnect after OAuth",
+				zap.String("server", cfg.Name),
+				zap.Error(err))
 		}
 	}()
 
 	return result, nil
-}
-
-// storedAccessToken returns the access token persisted for the server, or ""
-// when there is none (or no storage).
-func (m *Manager) storedAccessToken(cfg *config.ServerConfig, b commitview.CredentialBinding) string {
-	if m.storage == nil {
-		return ""
-	}
-	record, err := m.storage.GetOAuthTokenBound(oauth.GenerateServerKey(cfg.Name, cfg.URL), b)
-	if oauth.IsTokenUndecryptable(err) {
-		// Spec 123 FR-031: the header injector sends no token; the
-		// connection path reports the undecryptable row, nothing here
-		// starts a login.
-		m.logger.Debug("Stored OAuth token cannot be decrypted; no access token to inject",
-			zap.String("server", cfg.Name), zap.Error(err))
-		return ""
-	}
-	if err != nil || record == nil {
-		return ""
-	}
-	return record.AccessToken
 }
 
 // StartManualOAuthWithInfo performs an in-process OAuth flow and returns the auth URL and browser status.

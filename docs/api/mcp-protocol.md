@@ -124,7 +124,7 @@ The operation type is **inferred from the variant you call** (`read`, `write` or
 }
 ```
 
-**Validation:** `call_tool_read` and `call_tool_write` are rejected if the server marks the tool as `destructiveHint: true`; `call_tool_destructive` is the most permissive and is allowed regardless of server annotations.
+**Validation:** `call_tool_read` and `call_tool_write` are rejected if the server marks the tool as `destructiveHint: true` without `readOnlyHint: true` (an explicit `readOnlyHint: true` is a read tool whatever `destructiveHint` says); `call_tool_destructive` is the most permissive and is allowed regardless of server annotations.
 
 **Policy blocks are errors:** when the quarantine gate refuses a call (a tool on a quarantined server, or a tool that is pending approval or changed since approval), the result has `isError: true` and its text body is JSON, in one of two shapes: a quarantined server gives `status: "QUARANTINED_SERVER_BLOCKED"` with `message` and `instructions`; a pending or changed tool gives `status: "TOOL_QUARANTINED"` with `reason`, `message` and `action`. In both cases the upstream tool is never invoked. A call refused earlier, for example an agent token calling a server outside its scope, is an `isError` result with a plain-text message instead. Over REST (`POST /api/v1/tools/call`) a quarantine-gate refusal is answered with HTTP `403`, which `mcpproxy call tool-read` / `tool-write` / `tool-destructive` report as an error.
 

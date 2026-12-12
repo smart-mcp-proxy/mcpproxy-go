@@ -35,3 +35,37 @@ func TestRepeatedParam(t *testing.T) {
 		})
 	}
 }
+
+// url.ParseQuery drops a pair whose value does not decode, so a parameter
+// sent once well-formed and once malformed looks single to url.Values. The raw
+// query still holds it twice (#2220).
+func TestRepeatedParamInQuery(t *testing.T) {
+	for _, c := range []struct {
+		name, query, want string
+	}{
+		{"none", "client_id=a&state=s", ""},
+		{"empty", "", ""},
+		{"repeated", "client_id=a&client_id=b", "client_id"},
+		{"one malformed occurrence", "client_id=a&client_id=%zz", "client_id"},
+		{"malformed first", "state=%zz&state=s", "state"},
+		{"encoded key", "client%5Fid=a&client_id=b", "client_id"},
+		{"key without a value", "state&state=s", "state"},
+		{"client_id and redirect_uri before the rest", "state=1&state=2&redirect_uri=x&redirect_uri=%zz", "redirect_uri"},
+		{"unread parameter is ignored", "scope=a&scope=%zz&client_id=a", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := RepeatedParamInQuery(c.query, AuthorizeParams); got != c.want {
+				t.Errorf("RepeatedParamInQuery(%q) = %q, want %q", c.query, got, c.want)
+			}
+		})
+	}
+}
+
+func TestStateToEcho(t *testing.T) {
+	if got := StateToEcho("state=a&response_type=code", "a"); got != "a" {
+		t.Fatalf("single state: got %q", got)
+	}
+	if got := StateToEcho("state=a&response_type=code&response_type=x&state=b", "a"); got != "" {
+		t.Fatalf("repeated state must not be echoed: got %q", got)
+	}
+}

@@ -1028,6 +1028,52 @@ func (m *Manager) LoadScanDefaultNoticeState() (*ScanDefaultNoticeState, error) 
 	return state, err
 }
 
+// SaveReadOnlyPrecedenceNoticeState persists the one-time #2231 notice
+// marker. Installation-wide; no server purge touches it.
+func (m *Manager) SaveReadOnlyPrecedenceNoticeState(state ReadOnlyPrecedenceNoticeState) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.db.db.Update(func(tx *bbolt.Tx) error {
+		bucket, err := tx.CreateBucketIfNotExists([]byte(MetaBucket))
+		if err != nil {
+			return fmt.Errorf("failed to create meta bucket: %w", err)
+		}
+		data, err := json.Marshal(state)
+		if err != nil {
+			return fmt.Errorf("failed to marshal read-only precedence notice state: %w", err)
+		}
+		return bucket.Put([]byte(ReadOnlyPrecedenceNoticeDoneKey), data)
+	})
+}
+
+// LoadReadOnlyPrecedenceNoticeState returns the #2231 notice marker, or
+// (nil, nil) when the notice has never run here. A value that cannot be
+// decoded is an error, never a silent nil.
+func (m *Manager) LoadReadOnlyPrecedenceNoticeState() (*ReadOnlyPrecedenceNoticeState, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var state *ReadOnlyPrecedenceNoticeState
+	err := m.db.db.View(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket([]byte(MetaBucket))
+		if bucket == nil {
+			return nil
+		}
+		data := bucket.Get([]byte(ReadOnlyPrecedenceNoticeDoneKey))
+		if data == nil {
+			return nil
+		}
+		parsed := &ReadOnlyPrecedenceNoticeState{}
+		if err := json.Unmarshal(data, parsed); err != nil {
+			return fmt.Errorf("failed to decode read-only precedence notice state: %w", err)
+		}
+		state = parsed
+		return nil
+	})
+	return state, err
+}
+
 // LoadBundleReprotectState returns the re-protection marker, or the zero value
 // when no sweep has ever completed. A read never creates the bucket. A value
 // that cannot be decoded is an error, never a silent zero: the caller decides
@@ -2555,7 +2601,9 @@ func (m *Manager) ClearOAuthState(serverName string) error {
 	if err := m.db.db.Update(func(tx *bbolt.Tx) error {
 		bucket := tx.Bucket([]byte(OAuthTokenBucket))
 		if bucket == nil {
-			return fmt.Errorf("oauth token bucket not found")
+			// No bucket, no OAuth state: nothing to clear. An error here read
+			// as "not found", which the REST logout maps to a 404 (#2220).
+			return nil
 		}
 		n, err := clearOAuthStateTx(bucket, serverName)
 		cleared = n

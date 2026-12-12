@@ -14,7 +14,7 @@ import (
 type SessionRisk struct {
 	Level          string `json:"level"`           // "high", "medium", "low"
 	HasOpenWorld   bool   `json:"has_open_world"`  // Any tool with openWorldHint=true or nil
-	HasDestructive bool   `json:"has_destructive"` // Any tool with destructiveHint=true or nil
+	HasDestructive bool   `json:"has_destructive"` // Any non-read-only tool with destructiveHint=true or nil
 	HasWrite       bool   `json:"has_write"`       // Any tool with readOnlyHint=false or nil
 	LethalTrifecta bool   `json:"lethal_trifecta"` // All three categories present
 	Warning        string `json:"warning,omitempty"`
@@ -125,15 +125,21 @@ func classifyToolRisk(annotations *config.ToolAnnotations, hasOpenWorld, hasDest
 		*hasOpenWorld = true
 	}
 
+	// readOnlyHint=true: neither destructive nor write capable. The MCP
+	// schema makes destructiveHint meaningful only when readOnlyHint is
+	// false, so its (default-true) value is ignored here (#2231), as in
+	// contracts.AnnotationTier and the exclude_destructive filter.
+	if annotations.ReadOnlyHint != nil && *annotations.ReadOnlyHint {
+		return
+	}
+
 	// destructiveHint: nil or true → destructive
 	if annotations.DestructiveHint == nil || *annotations.DestructiveHint {
 		*hasDestructive = true
 	}
 
 	// readOnlyHint: nil or false → not read-only (write capable)
-	if annotations.ReadOnlyHint == nil || !*annotations.ReadOnlyHint {
-		*hasWrite = true
-	}
+	*hasWrite = true
 }
 
 // annotatedSearchResult pairs a search result with its resolved annotations

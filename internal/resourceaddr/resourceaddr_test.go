@@ -133,6 +133,7 @@ func TestValidOriginalAndTemplate(t *testing.T) {
 	for tmpl, want := range map[string]bool{
 		"file:///{+path}": true, "db://{t}/{id}?q={q}": true, "{+all}": true,
 		"": false, "https://[::1]/{p}": false, "file:///{p": false, "file:///p}": false, "a b{x}": false,
+		"file:///{}": false, "file:///{a{b}": false,
 	} {
 		if got := ValidTemplate(tmpl); got != want {
 			t.Errorf("ValidTemplate(%q) = %v, want %v", tmpl, got, want)

@@ -217,6 +217,25 @@ type ScanDefaultNoticeState struct {
 	Servers []string `json:"servers,omitempty"`
 }
 
+// ReadOnlyPrecedenceNoticeDoneKey holds the ReadOnlyPrecedenceNoticeState
+// marker in MetaBucket (#2231): the one-time startup notice naming approved
+// tools that moved from the destructive tier to read when readOnlyHint=true
+// started to outrank destructiveHint=true has run.
+const ReadOnlyPrecedenceNoticeDoneKey = "readonly_precedence_notice_done"
+
+// ReadOnlyPrecedenceNoticeState records that the one-time #2231 notice ran on
+// this installation. Absence means it never ran.
+type ReadOnlyPrecedenceNoticeState struct {
+	// NoticedAt is when the notice ran.
+	NoticedAt time.Time `json:"noticed_at"`
+	// Tools names ("server:tool") the approved tools whose tier moved from
+	// destructive to read (empty when there were none).
+	Tools []string `json:"tools,omitempty"`
+	// ReleasedHolds names ("server:tool") the held (changed) tools held for
+	// the old destructive -> read dispatch move, which no longer holds them.
+	ReleasedHolds []string `json:"released_holds,omitempty"`
+}
+
 // BundleReprotectDoneKey holds the BundleReprotectState marker in MetaBucket.
 const BundleReprotectDoneKey = "tpa_bundle_reprotect_done"
 

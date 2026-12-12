@@ -1,6 +1,9 @@
 package mcplogin
 
-import "net/url"
+import (
+	"net/url"
+	"strings"
+)
 
 // AuthorizeParams are the parameters the authorization endpoints read.
 // client_id and redirect_uri come first: RepeatedParam reports them before
@@ -33,4 +36,44 @@ func RepeatedParam(v url.Values, names []string) string {
 		}
 	}
 	return ""
+}
+
+// RepeatedParamInQuery is RepeatedParam over a raw query string. url.Query
+// and url.ParseQuery drop a pair whose key or value does not decode, so a
+// parameter sent once well-formed and once malformed looks single in
+// url.Values, and the endpoint would use the well-formed one. Every pair
+// counts here, its key decoded when it can be.
+func RepeatedParamInQuery(rawQuery string, names []string) string {
+	count := make(map[string]int, len(names))
+	for _, name := range names {
+		count[name] = 0
+	}
+	for _, pair := range strings.Split(rawQuery, "&") {
+		if pair == "" {
+			continue
+		}
+		key, _, _ := strings.Cut(pair, "=")
+		if k, err := url.QueryUnescape(key); err == nil {
+			key = k
+		}
+		if _, named := count[key]; named {
+			count[key]++
+		}
+	}
+	for _, name := range names {
+		if count[name] > 1 {
+			return name
+		}
+	}
+	return ""
+}
+
+// StateToEcho is the state an error redirect may carry: none when state
+// itself was sent more than once, whatever other parameter also repeats,
+// since the client could not tell which of its values came back.
+func StateToEcho(rawQuery, state string) string {
+	if RepeatedParamInQuery(rawQuery, []string{"state"}) != "" {
+		return ""
+	}
+	return state
 }
