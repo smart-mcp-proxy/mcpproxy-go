@@ -454,7 +454,7 @@ func refuseBatchShim(docker string, args []string) error {
 	}
 	for _, a := range args {
 		if i := strings.IndexAny(a, "&|^%<>!\"\r\n"); i >= 0 {
-			return fmt.Errorf("docker is a %s shim, which runs through cmd.exe: an argument contains %q, which cannot be passed safely (check image, args, ports, volumes and health_cmd)", ext, a[i])
+			return fmt.Errorf("docker is a %s shim, which runs through cmd.exe: an argument contains %q, which cannot be passed safely (check image, args, ports, volumes, health_cmd and the path of mcpproxy's data directory)", ext, a[i])
 		}
 	}
 	return nil

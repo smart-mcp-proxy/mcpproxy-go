@@ -36,7 +36,7 @@ Most services are a container. Give the service an `image` instead of a `command
 - `args` replaces the image's command.
 - **Ready** comes from the container itself, unless you set a `ready_url`. If the image declares a health check (a `HEALTHCHECK`), the service is ready once Docker reports it healthy. MCPProxy has Docker run that check every second while the container starts, whatever interval the image sets. Docker before 25 lacks that option, so there the image's own interval applies. Few images declare one, so you can give your own with `health_cmd`, run inside the container: `pg_isready -h 127.0.0.1 -U postgres` for Postgres (the address keeps it from counting the init-time server that listens only on the socket), `redis-cli ping` for Redis. It runs in the container's shell and its text is kept in the config and shown by `docker inspect`, so take a password from `env` (for Redis, set `REDISCLI_AUTH` in `env`, which `redis-cli` reads, so the password is not in its arguments) rather than writing it in. With neither, the service is ready once its first published port accepts a connection and keeps it open.
 
-An image with no health check (and no `health_cmd`) is ready once its first published tcp port accepts a connection, or as soon as the container runs when it publishes none, or only udp ports.
+An image with no health check (and no `health_cmd`) is ready once its first published tcp port accepts a connection, or as soon as the container runs when it publishes none, or only udp ports. That port is looked for on this machine, so with a `DOCKER_HOST` that points at another one, give a `health_cmd` or a `ready_url`.
 
 In the Web UI, **Add service** starts on this form. **Read image** fills in the ports the image exposes and says whether it has a health check, without pulling it. An image that is not pulled yet is read from its registry, which needs the docker buildx plugin. It runs docker with the `environment.custom_vars` of the config, so a `DOCKER_HOST` set only in a service's own `env` does not reach it.
 
@@ -171,7 +171,7 @@ An `image` service runs `docker run --rm` directly (not through a shell), labell
 
 All routes are administrator-only: services run commands on this machine. Agent tokens get `403`.
 
-Credentials in `env` and `args` are masked in every answer, as they are for servers, unless `reveal_secret_headers` is on. A `PUT` that sends a masked `env` value back keeps the stored one; a masked argument is refused, so send the real value.
+Credentials in `env` and `args` are masked in every answer, as they are for servers, unless `reveal_secret_headers` is on. `health_cmd` is not masked (it is also on the `docker run` command line), so take a password from `env`. A `PUT` that sends a masked `env` value back keeps the stored one; a masked argument is refused, so send the real value.
 
 | Method and path | Does |
 |---|---|

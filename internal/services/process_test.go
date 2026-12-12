@@ -126,7 +126,16 @@ func TestStartPassesImageArgumentsToDockerVerbatim(t *testing.T) {
 	t.Cleanup(func() { resolveDocker = old })
 
 	argvFile := filepath.Join(t.TempDir(), "argv.jsonl")
-	s := New(Options{DataDir: t.TempDir()})
+	dataDir := t.TempDir()
+	// A container an earlier run left behind (mcpproxy was killed) holds the
+	// name and ports: it goes before the new one starts.
+	if err := os.MkdirAll(filepath.Join(dataDir, "services"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "services", "db.cid"), []byte("oldcid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(Options{DataDir: dataDir})
 	t.Cleanup(func() { s.Close(context.Background()) })
 	args := []string{"a b; c", "$(touch x)", "`id`", "x && y | z > w", "'q' \"d\"", "%PATH%", "--flag=${HOME}"}
 	svc := config.ServiceConfig{
@@ -138,19 +147,27 @@ func TestStartPassesImageArgumentsToDockerVerbatim(t *testing.T) {
 		t.Fatal(err)
 	}
 	var run []string
+	var calls []string // the first word of each docker call, in order
 	deadline := time.Now().Add(10 * time.Second)
 	for run == nil && time.Now().Before(deadline) {
+		calls = calls[:0]
 		b, _ := os.ReadFile(argvFile)
 		for _, line := range strings.Split(string(b), "\n") {
 			var got []string
-			if json.Unmarshal([]byte(line), &got) == nil && len(got) > 0 && got[0] == "run" {
-				run = got
+			if json.Unmarshal([]byte(line), &got) == nil && len(got) > 0 {
+				calls = append(calls, got[0])
+				if got[0] == "run" {
+					run = got
+				}
 			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	if run == nil {
 		t.Fatal("docker was not run")
+	}
+	if rm, runAt := slices.Index(calls, "rm"), slices.Index(calls, "run"); rm < 0 || rm > runAt {
+		t.Errorf("docker calls = %q, want the old container removed before the new one runs", calls)
 	}
 	// The image is followed by the args, each as it was written.
 	i := slices.Index(run, svc.Image)
