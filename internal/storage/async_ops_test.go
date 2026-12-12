@@ -381,7 +381,12 @@ func TestSaveServerSyncFieldCoverage(t *testing.T) {
 		// PATCH): applyServerUpdates reads it to delete the oauth block. It
 		// describes the update, not the server, so it is deliberately NOT
 		// persisted; the stored result is simply OAuth == nil.
-		"oauthRemoved":         true,
+		"oauthRemoved": true,
+		// idleSleepRemoved marks a partial update that CLEARS the per-server
+		// idle-sleep override (an explicit null on REST PATCH, Spec 144 FR-037).
+		// A nil IdleSleepTimeout alone means "leave unchanged", so the clear
+		// needs its own bit, exactly like oauthRemoved. Never decoded or persisted.
+		"idleSleepRemoved":     true,
 		"ExposePrompts":        true, // persisted to BBolt so the per-server override survives restarts
 		"ExposeResources":      true, // Spec 139: persisted to BBolt so excluding a server from resources survives restarts
 		"ExposeSkills":         true, // Spec 125: persisted to BBolt so excluding a server from skills survives restarts
@@ -438,6 +443,10 @@ func TestSaveServerSyncFieldCoverage(t *testing.T) {
 		}
 		if fieldName == "oauthRemoved" {
 			// Write-only update flag, never persisted (see above)
+			continue
+		}
+		if fieldName == "idleSleepRemoved" {
+			// Write-only update flag for clearing idle sleep timeout, never persisted (see above)
 			continue
 		}
 		if !upstreamFields[fieldName] {
