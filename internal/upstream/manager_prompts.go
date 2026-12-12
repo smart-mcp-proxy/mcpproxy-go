@@ -141,7 +141,7 @@ func (m *Manager) ListPrompts(ctx context.Context) ([]mcp.Prompt, error) {
 
 		prompts, err := c.ListPrompts(ctx)
 		if err != nil {
-			m.logger.Warn("Failed to list prompts from client",
+			m.logger().Warn("Failed to list prompts from client",
 				zap.String("id", snapshot.id),
 				zap.String("server", snapshot.name),
 				zap.Error(err))
@@ -152,7 +152,7 @@ func (m *Manager) ListPrompts(ctx context.Context) ([]mcp.Prompt, error) {
 		// not be able to advertise 100k prompts and dominate the aggregated
 		// surface. No silent drop — the excess is logged.
 		if len(prompts) > maxPromptsPerServer {
-			m.logger.Warn("upstream server advertised more prompts than the per-server cap; extra dropped",
+			m.logger().Warn("upstream server advertised more prompts than the per-server cap; extra dropped",
 				zap.String("server", snapshot.name),
 				zap.Int("advertised", len(prompts)),
 				zap.Int("cap", maxPromptsPerServer),
@@ -171,7 +171,7 @@ func (m *Manager) ListPrompts(ctx context.Context) ([]mcp.Prompt, error) {
 	// Finding F12 (P2): total aggregated prompt-count cap as a backstop across
 	// all servers. Logged, never silent.
 	if len(allPrompts) > maxAggregatedPrompts {
-		m.logger.Warn("aggregated upstream prompt count exceeded cap; extra prompts dropped",
+		m.logger().Warn("aggregated upstream prompt count exceeded cap; extra prompts dropped",
 			zap.Int("total", len(allPrompts)),
 			zap.Int("cap", maxAggregatedPrompts),
 			zap.Int("dropped", len(allPrompts)-maxAggregatedPrompts))
@@ -277,6 +277,6 @@ func (m *Manager) GetPrompt(ctx context.Context, name string, args map[string]st
 
 	// Finding F12 (P2): cap the size of forwarded prompt message text. Prompts
 	// have no read_cache pagination, so oversized text is truncated in place.
-	capPromptResultSize(result, maxPromptResultChars, m.logger, serverName, promptName)
+	capPromptResultSize(result, maxPromptResultChars, m.logger(), serverName, promptName)
 	return result, nil
 }

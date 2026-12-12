@@ -1,6 +1,7 @@
 package upstream
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,7 +54,8 @@ func TestConnectBudget_ServerRunningDockerItself(t *testing.T) {
 // shutdown skip container cleanup, leaking containers (GH #1142).
 func TestShouldEnableDockerRecovery_HonorsIsolationModes(t *testing.T) {
 	newManager := func(global *config.DockerIsolationConfig, servers ...*config.ServerConfig) *Manager {
-		m := &Manager{logger: zap.NewNop()}
+		m := &Manager{loggerPtr: atomic.Pointer[zap.Logger]{}}
+		m.loggerPtr.Store(zap.NewNop())
 		m.globalConfig.Store(&config.Config{DockerIsolation: global, Servers: servers})
 		return m
 	}

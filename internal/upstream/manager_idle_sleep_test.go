@@ -117,7 +117,7 @@ func TestIdleSleep_WakeLogNamesTheToolTarget(t *testing.T) {
 	rec := approvalRecordFor(server, fresh)
 
 	core, logs := observer.New(zap.InfoLevel)
-	m.logger = zap.New(core)
+	m.SetLoggerForTest(zap.New(core))
 
 	require.NoError(t, client.Disconnect())
 	m.SetSleepingChecker(func(name string) bool { return name == server })

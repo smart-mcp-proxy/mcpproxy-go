@@ -155,7 +155,7 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 			sctx = core.WithResourceSendCheck(sctx, live)
 			items, listing, err := list(sctx, c)
 			if err != nil {
-				m.logger.Warn("Failed to list "+what+" from server", zap.String("server", name), zap.Error(err))
+				m.logger().Warn("Failed to list "+what+" from server", zap.String("server", name), zap.Error(err))
 				return
 			}
 			n := 0
@@ -168,7 +168,7 @@ func listEach[T any](ctx context.Context, m *Manager, clients []eligibleClient, 
 				return
 			}
 			if n > budget {
-				m.logger.Warn("aggregated upstream "+what+" exceeded the listing byte budget; server's listing dropped",
+				m.logger().Warn("aggregated upstream "+what+" exceeded the listing byte budget; server's listing dropped",
 					zap.String("server", name), zap.Int("budget_bytes", maxAggregatedListingBytes))
 				out[i] = listOutcome[T]{ok: true}
 				return
@@ -257,7 +257,7 @@ func (m *Manager) ListResources(ctx context.Context) (ResourceInventory, error) 
 		}
 	}
 	if dropped > 0 {
-		m.logger.Warn("aggregated upstream resource count exceeded cap; extra resources dropped",
+		m.logger().Warn("aggregated upstream resource count exceeded cap; extra resources dropped",
 			zap.Int("cap", maxAggregatedResources), zap.Int("dropped", dropped))
 	}
 	return inv, nil
@@ -292,7 +292,7 @@ func (m *Manager) ListResourceTemplates(ctx context.Context) (ResourceInventory,
 		}
 	}
 	if dropped > 0 {
-		m.logger.Warn("aggregated upstream resource template count exceeded cap; extra templates dropped",
+		m.logger().Warn("aggregated upstream resource template count exceeded cap; extra templates dropped",
 			zap.Int("cap", maxAggregatedResourceTemplates), zap.Int("dropped", dropped))
 	}
 	return inv, nil
