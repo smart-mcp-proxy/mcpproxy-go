@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -277,6 +278,15 @@ func (s *ServicesService) Delete(ctx context.Context, a Actor, name string) erro
 		d.Services = slices.Delete(slices.Clone(d.Services), i, i+1)
 		return nil
 	})
+}
+
+// InspectImage reads an image's exposed ports and health check for a service
+// form, without pulling it.
+func (s *ServicesService) InspectImage(ctx context.Context, image string) (*services.ImageInfo, error) {
+	if s.rt.services == nil {
+		return nil, errors.New("services are not running")
+	}
+	return s.rt.services.InspectImage(ctx, image)
 }
 
 // Restart stops and starts a running service now.

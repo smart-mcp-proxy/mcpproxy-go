@@ -1,6 +1,6 @@
 import type { APIResponse, Server, Tool, ToolApproval, SearchResult, StatusUpdate, StatusResponse, SecretRef, MigrationAnalysis, ConfigSecretsResponse, GetToolCallsResponse, GetToolCallDetailResponse, GetServerToolCallsResponse, GetConfigResponse, ValidateConfigResponse, ConfigApplyResult, ServerTokenMetrics, GetRegistriesResponse, SearchRegistryServersResponse, RegistrySummary, CatalogSearchResponse, GetSessionsResponse, GetSessionDetailResponse, InfoResponse, ActivityListResponse, ActivityDetailResponse, ActivityRecord, ActivitySummaryResponse, ImportResponse, AgentTokenInfo, CreateAgentTokenRequest, CreateAgentTokenResponse, RoutingInfo, ConnectStatusResponse, ClientStatus, ConnectResult, ConnectPreview, OnboardingStateResponse, OnboardingMarkRequest, DiagnosticFixResponse, GlobalToolsResponse, UsageAggregateResponse, UsageWindow, UsageSort, UsageStatus, AttentionResponse, ReviewQueueResponse, ServerReviewResponse } from '@/types'
 import type { ProfileConfig, ProfileList, ProfileView, ProfileWriteResult, ProfileRenameResult, ProfileDeleteResult, EffectiveToolsResult, TryProfileResponse, AccessExplanation, ExplainSubjectQuery, ClientView, ClientsResponse, BulkAssignResponse, CustomClientResponse, RotateResponse, UpgradePreview, UpgradeApplyResult, ForgetClientResponse, RevokeCredentialResponse, ConnectOptions, OAuthAuthorization, OAuthApprovalBody, OAuthPreview, OAuthDecision, SkillsListResponse, SkillContentResponse, SkillCopy, SkillsResponse, InstructionsResponse, InstructionsDecisionResponse, WorkSession, WorkSessionListParams, WorkSessionListResponse, WorkSessionTimelineParams, WorkSessionTimelineResponse } from '@/types/api'
-import type { ServerRenameResult, ServiceConfig, ServiceView, RemoteOAuthStatus, RemoteClient, RemoteSignInRequest, RemoteClientCreate } from '@/types/api'
+import type { ServerRenameResult, ServiceConfig, ServiceImageInfo, ServiceView, RemoteOAuthStatus, RemoteClient, RemoteSignInRequest, RemoteClientCreate } from '@/types/api'
 
 import { joinHoldEvidence, type HoldEvidenceSource } from '@/utils/holdEvidence'
 
@@ -416,6 +416,11 @@ class APIService {
 
   async restartService(name: string): Promise<void> {
     await this.data(`/api/v1/services/${encodeURIComponent(name)}/restart`, { method: 'POST' })
+  }
+
+  /** Reads the ports an image exposes and its health check, without pulling it. */
+  inspectServiceImage(image: string): Promise<ServiceImageInfo> {
+    return this.data<ServiceImageInfo>('/api/v1/services/inspect-image', { method: 'POST', body: JSON.stringify({ image }) })
   }
 
   async getServiceLogs(name: string, tail = 200): Promise<string[]> {

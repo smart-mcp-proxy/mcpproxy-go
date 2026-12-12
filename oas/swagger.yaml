@@ -1582,13 +1582,14 @@ components:
             enabled server depends on it.
           type: boolean
         args:
-          description: Arguments for command
+          description: Arguments for command; with Image, the container's command
           items:
             type: string
           type: array
           uniqueItems: false
         command:
-          description: Program to run; it must stay in the foreground
+          description: Program to run; it must stay in the foreground. Set this or
+            Image
           type: string
         depends_on:
           description: |-
@@ -1604,18 +1605,47 @@ components:
         env:
           additionalProperties:
             type: string
-          description: Extra environment; values may be ${env:NAME} or ${keyring:NAME}
-            references
+          description: 'Extra environment (with Image: the container''s); values may
+            be ${env:NAME} or ${keyring:NAME} references'
           type: object
+        health_cmd:
+          description: |-
+            HealthCmd is a command run inside the container to tell it is ready, in
+            place of a health check the image declares.
+          type: string
+        image:
+          description: |-
+            Image runs this container image with docker instead of Command. The
+            container is removed when it stops.
+          type: string
         name:
           description: Unique service name
           type: string
+        ports:
+          description: |-
+            Ports publishes container ports: "8080", "8888:8080" (host:container) or
+            "0.0.0.0:8888:8080", with an optional "/udp". Without an address a port
+            is published on 127.0.0.1 only.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         ready_url:
           description: |-
             ReadyURL tells when the service is ready: an http(s):// URL is ready once
             it answers with a status below 500, a tcp://host:port once the port
-            accepts a connection. Empty: ready as soon as the process started.
+            accepts a connection. Empty: a command is ready as soon as it started; an
+            image, once its container is healthy (with no health check, once its first
+            published tcp port accepts a connection).
           type: string
+        volumes:
+          description: |-
+            Volumes mounts volumes into the container, as docker run -v takes them:
+            "name:/path" or "/host/path:/path[:ro]".
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         working_dir:
           description: Working directory for command
           type: string
@@ -5724,6 +5754,11 @@ components:
           type: array
           uniqueItems: false
       type: object
+    httpapi.InspectImageRequest:
+      properties:
+        image:
+          type: string
+      type: object
     httpapi.IsolationRequest:
       description: |-
         Isolation carries per-server Docker isolation overrides (enabled,
@@ -6999,13 +7034,14 @@ components:
             enabled server depends on it.
           type: boolean
         args:
-          description: Arguments for command
+          description: Arguments for command; with Image, the container's command
           items:
             type: string
           type: array
           uniqueItems: false
         command:
-          description: Program to run; it must stay in the foreground
+          description: Program to run; it must stay in the foreground. Set this or
+            Image
           type: string
         depends_on:
           description: |-
@@ -7020,9 +7056,19 @@ components:
         env:
           additionalProperties:
             type: string
-          description: Extra environment; values may be ${env:NAME} or ${keyring:NAME}
-            references
+          description: 'Extra environment (with Image: the container''s); values may
+            be ${env:NAME} or ${keyring:NAME} references'
           type: object
+        health_cmd:
+          description: |-
+            HealthCmd is a command run inside the container to tell it is ready, in
+            place of a health check the image declares.
+          type: string
+        image:
+          description: |-
+            Image runs this container image with docker instead of Command. The
+            container is removed when it stops.
+          type: string
         name:
           description: Unique service name
           type: string
@@ -7032,11 +7078,22 @@ components:
             type: string
           type: array
           uniqueItems: false
+        ports:
+          description: |-
+            Ports publishes container ports: "8080", "8888:8080" (host:container) or
+            "0.0.0.0:8888:8080", with an optional "/udp". Without an address a port
+            is published on 127.0.0.1 only.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         ready_url:
           description: |-
             ReadyURL tells when the service is ready: an http(s):// URL is ready once
             it answers with a status below 500, a tcp://host:port once the port
-            accepts a connection. Empty: ready as soon as the process started.
+            accepts a connection. Empty: a command is ready as soon as it started; an
+            image, once its container is healthy (with no health check, once its first
+            published tcp port accepts a connection).
           type: string
         status:
           $ref: '#/components/schemas/services.Status'
@@ -7044,6 +7101,14 @@ components:
           description: |-
             UsedBy lists the servers whose depends_on names the service. Read-only:
             the dependency is set on each server.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        volumes:
+          description: |-
+            Volumes mounts volumes into the container, as docker run -v takes them:
+            "name:/path" or "/host/path:/path[:ro]".
           items:
             type: string
           type: array
@@ -7335,6 +7400,24 @@ components:
           type: boolean
         inherit_system_safe:
           type: boolean
+      type: object
+    services.ImageInfo:
+      properties:
+        health_check:
+          description: HealthCheck is the image's own health check command, "" when
+            it has none.
+          type: string
+        health_check_known:
+          description: |-
+            HealthCheckKnown is false when the image was read from its registry,
+            which does not tell whether it has a health check.
+          type: boolean
+        ports:
+          description: Ports the image exposes, such as "6333/tcp".
+          items:
+            type: string
+          type: array
+          uniqueItems: false
       type: object
     services.State:
       type: string
@@ -14771,9 +14854,10 @@ paths:
       - services
     put:
       description: Replaces the named service. Omitting args (or sending null) keeps
-        the stored arguments; send [] to clear them. A change to how it starts (command,
-        args, env, working_dir, ready_url) restarts it. A service cannot be renamed.
-        Administrator-only.
+        the stored arguments, unless the service switches between command and image;
+        send [] to clear them. A change to how it starts (command, args, env, working_dir,
+        image, ports, volumes, health_cmd, ready_url) restarts it. A service cannot
+        be renamed. Administrator-only.
       parameters:
       - description: Service name
         in: path
@@ -14917,11 +15001,66 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
-          description: The service is not started (disabled, or no server needs it)
+          description: The service is not started (disabled, no server needs it, or
+            it waits for another service)
       security:
       - ApiKeyAuth: []
       - ApiKeyQuery: []
       summary: Restart a service
+      tags:
+      - services
+  /api/v1/services/inspect-image:
+    post:
+      description: 'Reads the ports an image exposes and its health check, without
+        pulling it: from the local image, or else from its registry (which does not
+        tell the health check). Runs docker. Administrator-only.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.InspectImageRequest'
+        description: The image
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: What the image declares
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Not an image reference
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Docker could not read the image
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Read a container image for a service
       tags:
       - services
   /api/v1/sessions:

@@ -438,6 +438,7 @@ var AdminDoors = []AdminDoor{
 	{Door: "REST GET /api/v1/services/", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "REST GET /api/v1/services/{name}", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "REST GET /api/v1/services/{name}/logs", Status: DoorExempt, Reason: "read-only: no committed effect"},
+	{Door: "REST POST /api/v1/services/inspect-image", Status: DoorExempt, Reason: "read-only: reads an image's config through docker, writes nothing"},
 	{Door: "REST GET /api/v1/servers/{id}/review", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "REST GET /api/v1/servers/{id}/scan/files", Status: DoorExempt, Reason: "read-only: no committed effect"},
 	{Door: "REST GET /api/v1/servers/{id}/scan/report", Status: DoorExempt, Reason: "read-only: no committed effect"},

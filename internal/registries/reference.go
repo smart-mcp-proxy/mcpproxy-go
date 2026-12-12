@@ -133,6 +133,7 @@ func referenceServers() []ServerEntry {
 		}
 		for _, svc := range r.services {
 			svc.Args, svc.Env, svc.DependsOn = slices.Clone(svc.Args), maps.Clone(svc.Env), slices.Clone(svc.DependsOn)
+			svc.Ports, svc.Volumes = slices.Clone(svc.Ports), slices.Clone(svc.Volumes)
 			e.Services = append(e.Services, svc)
 		}
 		servers = append(servers, e)
