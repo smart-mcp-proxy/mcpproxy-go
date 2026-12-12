@@ -408,7 +408,7 @@ func init() {
 	addConfigFlag(upstreamListCmd.Flags(), &upstreamConfigPath, "Path to MCP configuration file")
 	upstreamListCmd.Flags().StringArrayVar(&upstreamListStatus, "status", nil,
 		"Filter by health status (repeatable; a comma-separated value is equivalent to repeating the flag): "+
-			"ready, connecting, sign_in_required, needs_review, needs_secret, needs_config, error, disabled")
+			"ready, sleeping, connecting, sign_in_required, needs_review, needs_secret, needs_config, error, disabled")
 
 	upstreamLogsCmd.Flags().IntVarP(&upstreamLogsTail, "tail", "n", 50, "Number of log lines to show")
 	upstreamLogsCmd.Flags().BoolVarP(&upstreamLogsFollow, "follow", "f", false, "Follow log output (requires daemon)")
