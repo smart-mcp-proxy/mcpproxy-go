@@ -7,6 +7,19 @@ import api from '@/services/api'
 // Keep the established test bodies while exercising the extracted owner.
 const ConnectModal = ClientConnectList
 
+// A denied row as the Connect listing reports it. `remediation` is left off:
+// only a content read writes it, so each test adds the text it needs.
+const deniedClient = {
+  id: 'claude-code',
+  name: 'Claude Code',
+  config_path: '/Users/test/.claude.json',
+  exists: true,
+  connected: false,
+  supported: true,
+  icon: 'claude-code',
+  access_state: 'denied',
+}
+
 vi.mock('@/services/api', () => ({
   default: {
     getConnectStatus: vi.fn(),
@@ -376,6 +389,99 @@ describe('ClientConnectList', () => {
     expect(wrapper.find('[data-test="connect-blocked-badge"]').exists()).toBe(true)
     // The exact reset command is one-click copyable.
     expect(wrapper.find('[data-test="connect-copy-tccutil"]').exists()).toBe(true)
+  })
+
+  // #2194: a denial outside macOS is a locked file or a mode bit, and the core's
+  // generic fix has nothing to reset. The banner must not dress it up as a TCC
+  // block, and the copy-tccutil button belongs to the macOS text only.
+  it('renders a generic denial without macOS text or a copy-tccutil button', async () => {
+    ;(api.getConnectStatus as any).mockResolvedValue({
+      success: true,
+      data: [
+        {
+          ...deniedClient,
+          remediation:
+            "mcpproxy was denied access to Claude Code's configuration.\n" +
+            'Fix: make sure the account running mcpproxy can read and write the file ' +
+            'and that no other program has it open or locked, then try again.',
+        },
+      ],
+    })
+
+    const wrapper = mount(ConnectModal, {
+      props: { show: false },
+      global: { plugins: [pinia] },
+    })
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    const banner = wrapper.find('[data-test="connect-denied-banner"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain(
+      "denied access to Claude Code's configuration",
+    )
+    expect(banner.text()).toContain(
+      'account running mcpproxy can read and write the file',
+    )
+    expect(banner.text()).not.toContain('macOS')
+    expect(banner.text()).not.toContain('tccutil')
+    expect(wrapper.find('[data-test="connect-blocked-badge"]').exists()).toBe(
+      true,
+    )
+    expect(wrapper.find('[data-test="connect-copy-tccutil"]').exists()).toBe(
+      false,
+    )
+  })
+
+  // The stat-only listing can already report a denial (a stat it was not
+  // allowed to make) without the remediation text, which only a content read
+  // writes. The view's fallback then follows the host: the macOS App-Data fix
+  // with its copy button on a Mac, the generic fix elsewhere.
+  it('falls back to the fix of the host platform when a listing denial carries no remediation', async () => {
+    const mountDenied = async () => {
+      ;(api.getConnectStatus as any).mockResolvedValue({
+        success: true,
+        data: [{ ...deniedClient }],
+      })
+      const wrapper = mount(ConnectModal, {
+        props: { show: false },
+        global: { plugins: [pinia] },
+      })
+      await wrapper.setProps({ show: true })
+      await flushPromises()
+      return wrapper
+    }
+
+    // jsdom reports no platform, which reads as "not a Mac".
+    const offMac = await mountDenied()
+    const offMacBanner = offMac.find('[data-test="connect-denied-banner"]')
+    expect(offMacBanner.exists()).toBe(true)
+    expect(offMacBanner.text()).toContain(
+      "denied access to Claude Code's configuration",
+    )
+    expect(offMacBanner.text()).not.toContain('macOS')
+    expect(offMac.find('[data-test="connect-copy-tccutil"]').exists()).toBe(
+      false,
+    )
+
+    Object.defineProperty(navigator, 'platform', {
+      value: 'MacIntel',
+      configurable: true,
+    })
+    try {
+      const onMac = await mountDenied()
+      const onMacBanner = onMac.find('[data-test="connect-denied-banner"]')
+      expect(onMacBanner.exists()).toBe(true)
+      expect(onMacBanner.text()).toContain('macOS blocked mcpproxy')
+      expect(onMacBanner.text()).toContain(
+        'tccutil reset SystemPolicyAppData com.smartmcpproxy.mcpproxy',
+      )
+      expect(onMac.find('[data-test="connect-copy-tccutil"]').exists()).toBe(
+        true,
+      )
+    } finally {
+      delete (navigator as { platform?: string }).platform
+    }
   })
 
   // Spec 075 FR-003: a malformed config is reported distinctly from a denial.

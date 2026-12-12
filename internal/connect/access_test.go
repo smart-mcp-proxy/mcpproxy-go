@@ -84,7 +84,8 @@ func TestRemediationText(t *testing.T) {
 
 // TestRemediationText_NotMacOS asserts a denial on any other platform is not
 // reported as a macOS App Data block (issue #2164: a Windows access error read
-// "macOS blocked mcpproxy ... (Privacy & Security ▸ App Data)").
+// "macOS blocked mcpproxy ... (Privacy & Security ▸ App Data)"), and that it
+// carries the generic fix instead (#2194).
 func TestRemediationText_NotMacOS(t *testing.T) {
 	for _, goos := range []string{"windows", "linux"} {
 		t.Run(goos, func(t *testing.T) {
@@ -92,6 +93,9 @@ func TestRemediationText_NotMacOS(t *testing.T) {
 			got := remediationText("Claude Code")
 			if !strings.Contains(got, "Claude Code's configuration") {
 				t.Errorf("remediation must name the client, got:\n%s", got)
+			}
+			if !strings.Contains(got, "account running mcpproxy can read and write the file") {
+				t.Errorf("remediation must carry the generic fix, got:\n%s", got)
 			}
 			for _, macOnly := range []string{"macOS", "Privacy & Security", "App Data", "tccutil", bundleIDProd} {
 				if strings.Contains(got, macOnly) {

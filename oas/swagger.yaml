@@ -9774,8 +9774,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
-          description: Administrator credentials required or access denied by macOS
-            App Data
+          description: Administrator credentials required or permission denied
         "404":
           content:
             application/json:

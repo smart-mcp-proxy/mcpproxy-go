@@ -26,7 +26,8 @@ func denyingReader(path string) ([]byte, error) {
 }
 
 // assertDeniedRemediation checks that a denial carries the remediation for the
-// host platform: the macOS App Data fix on macOS, and no macOS text elsewhere.
+// host platform: the macOS App Data fix on macOS, and the generic fix with no
+// macOS text elsewhere.
 func assertDeniedRemediation(t *testing.T, text string) {
 	t.Helper()
 	assert.Contains(t, text, "Claude Code's configuration")
@@ -34,6 +35,7 @@ func assertDeniedRemediation(t *testing.T, text string) {
 		assert.Contains(t, text, "tccutil reset SystemPolicyAppData")
 	} else {
 		assert.NotContains(t, text, "macOS")
+		assert.Contains(t, text, "account running mcpproxy can read and write the file")
 	}
 }
 
