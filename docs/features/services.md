@@ -4,7 +4,7 @@ title: Services
 sidebar_label: Services
 sidebar_position: 15.5
 description: Let MCPProxy keep helper processes running for your MCP servers, such as a SearXNG container or a kubectl port-forward to a database. A server that uses a service waits for it to be ready, connects once it is, and disconnects when it stops.
-keywords: [services, long-running process, docker container, kubectl port-forward, searxng, depends_on, ready_url, dependencies]
+keywords: [services, long-running process, docker container, docker image, healthcheck, ports, volumes, kubectl port-forward, searxng, depends_on, ready_url, dependencies]
 ---
 
 # Services
@@ -16,6 +16,29 @@ A server names the services it needs in its own `depends_on`, so the dependency 
 :::tip When the process is the MCP server itself
 If the command you want to run *is* the MCP endpoint (an HTTP MCP server, or a port-forward straight to one), you don't need a service: give the server a `command` and an HTTP `url`, and MCPProxy launches it for you. Services are for what a server talks to, not for the server.
 :::
+
+## Running a container image
+
+Most services are a container. Give the service an `image` instead of a `command`, and MCPProxy runs it with Docker:
+
+```json
+{
+  "name": "qdrant",
+  "image": "docker.io/qdrant/qdrant:latest",
+  "ports": ["6333"],
+  "volumes": ["qdrant-data:/qdrant/storage"]
+}
+```
+
+- `ports` publishes container ports on `127.0.0.1` only: `6333` publishes the container's 6333 as 6333, `8888:8080` its 8080 as 8888. To reach it from other machines, start the entry with an address (`0.0.0.0:8888:8080`). On Linux, Docker before 28 does not fully stop other hosts on your network from reaching a `127.0.0.1` publish, so do not rely on it to keep a service private there.
+- `volumes` keeps data across restarts: a Docker volume (`name:/path`) or a folder (`/host/path:/path`). The container itself is removed when it stops.
+- `env` is set inside the container. Its values stay out of the `docker run` command line, so `${keyring:NAME}` secrets don't show in a process list. The same `env` is also the environment of the `docker` command MCPProxy runs: a `DOCKER_HOST` set there picks the daemon (and is set in the container too), and a `HOME`, `PATH` or proxy variable there changes how docker itself runs.
+- `args` replaces the image's command.
+- **Ready** comes from the container itself, unless you set a `ready_url`. If the image declares a health check (a `HEALTHCHECK`), the service is ready once Docker reports it healthy. MCPProxy has Docker run that check every second while the container starts, whatever interval the image sets. Docker before 25 lacks that option, so there the image's own interval applies. Few images declare one, so you can give your own with `health_cmd`, run inside the container: `pg_isready -h 127.0.0.1 -U postgres` for Postgres (the address keeps it from counting the init-time server that listens only on the socket), `redis-cli ping` for Redis. It runs in the container's shell and its text is kept in the config and shown by `docker inspect`, so take a password from `env` (for Redis, set `REDISCLI_AUTH` in `env`, which `redis-cli` reads, so the password is not in its arguments) rather than writing it in. With neither, the service is ready once its first published port accepts a connection and keeps it open.
+
+An image with no health check (and no `health_cmd`) is ready once its first published tcp port accepts a connection, or as soon as the container runs when it publishes none, or only udp ports. That port is looked for on this machine, so with a `DOCKER_HOST` that points at another one, give a `health_cmd` or a `ready_url`.
+
+In the Web UI, **Add service** starts on this form. **Read image** fills in the ports the image exposes and says whether it has a health check, without pulling it. An image that is not pulled yet is read from its registry, which needs the docker buildx plugin. It runs docker with the `environment.custom_vars` of the config, so a `DOCKER_HOST` set only in a service's own `env` does not reach it.
 
 ## Example: SearXNG for mcp-searxng
 
@@ -39,9 +62,9 @@ Then add the service and the server that uses it to `mcp_config.json`:
   "services": [
     {
       "name": "searxng",
-      "command": "docker",
-      "args": ["run", "--rm", "-p", "127.0.0.1:8888:8080",
-               "-v", "/home/me/searxng:/etc/searxng", "docker.io/searxng/searxng"],
+      "image": "docker.io/searxng/searxng",
+      "ports": ["8888:8080"],
+      "volumes": ["/home/me/searxng:/etc/searxng"],
       "ready_url": "http://127.0.0.1:8888/healthz"
     }
   ],
@@ -88,9 +111,8 @@ A service can list other services in its own `depends_on`. It starts only once e
 "services": [
   {
     "name": "qdrant",
-    "command": "docker",
-    "args": ["run", "--rm", "-p", "127.0.0.1:6333:6333", "docker.io/qdrant/qdrant"],
-    "ready_url": "http://127.0.0.1:6333/healthz"
+    "image": "docker.io/qdrant/qdrant",
+    "ports": ["6333"]
   },
   {
     "name": "memory-api",
@@ -112,10 +134,14 @@ A service can list other services in its own `depends_on`. It starts only once e
 | Field | Meaning |
 |---|---|
 | `name` | Required. Letters, digits, `.`, `_` and `-`, up to 64 characters. |
-| `command`, `args` | Required command and its arguments. It must stay in the foreground: MCPProxy treats an exit as a failure and restarts it. For Docker use `docker run --rm`, never `-d`. |
-| `env` | Extra environment variables. Values may use `${env:NAME}` and `${keyring:NAME}`. The service gets the same filtered environment as stdio servers, plus these. |
-| `working_dir` | Directory the command runs in. |
-| `ready_url` | When the service counts as ready: `http://` or `https://` (any answer below 500), or `tcp://host:port` (the port accepts a connection and keeps it open, so a port Docker publishes before the program in the container listens doesn't count). Without it, the service is ready as soon as the process starts. It may not contain a user name or password, because server status shows it. |
+| `command`, `args` | The command and its arguments; a service needs this or `image`. It must stay in the foreground: MCPProxy treats an exit as a failure and restarts it. For your own `docker run`, use `--rm`, never `-d`. |
+| `image` | A container image to run with Docker instead of a command ([above](#running-a-container-image)). `args` then replaces the image's command. |
+| `ports` | With `image`: container ports to publish, `6333`, `8888:8080` or `0.0.0.0:8888:8080`, each with an optional `/udp`. Without an address, only on `127.0.0.1`. |
+| `volumes` | With `image`: volumes to mount, as `docker run -v` takes them. |
+| `health_cmd` | With `image`: a command run in the container that tells it is ready, in place of the image's own health check. |
+| `env` | Extra environment variables (with `image`, set in the container). Values may use `${env:NAME}` and `${keyring:NAME}`. A command service gets the same filtered environment as stdio servers, plus these. |
+| `working_dir` | Directory the command runs in. Not for `image`. |
+| `ready_url` | When the service counts as ready: `http://` or `https://` (any answer below 500), or `tcp://host:port` (the port accepts a connection and keeps it open, so a port Docker publishes before the program in the container listens doesn't count). Without it, a command service is ready as soon as the process starts, and an image service as [above](#running-a-container-image). It may not contain a user name, password or query string, because server status shows it. |
 | `enabled` | `false` stops the service and keeps its servers waiting. Default `true`. |
 | `always_on` | `true` keeps the service running while it is enabled, even when no enabled server depends on it. Default `false`. |
 | `depends_on` | Services that must be running before this one starts ([above](#services-that-need-other-services)). Editing it does not restart a running service. |
@@ -129,13 +155,13 @@ On a server, `depends_on` lists service names. It is set like any other server f
 - A service that exits is restarted after 1 second, then 2, 4 and so on up to a minute. The wait goes back to 1 second once it has stayed up for a minute.
 - A service that takes more than a minute to become ready is reported as a problem on the servers that wait for it, with how long it has been waiting. It keeps trying: a first image pull can take that long. A wrong `ready_url` is the usual cause.
 - `ready_url` only checks that something answers, not that it is this service. If another program already holds the port (a copy you started by hand, or one left running after mcpproxy was killed), the service looks ready, then fails to bind and restarts, and its servers connect and drop each time. Stop the other program.
-- Editing how a service starts (`command`, `args`, `env`, `working_dir`, `ready_url`) restarts it. Changing a server's `depends_on` or the service's `always_on` does not.
+- Editing how a service starts (`command`, `args`, `env`, `working_dir`, `image`, `ports`, `volumes`, `health_cmd`, `ready_url`) restarts it. Changing a server's `depends_on` or the service's `always_on` does not.
 
-Like stdio servers, a service runs through your login shell and stops with its process tree on mcpproxy shutdown and when no server needs it. If mcpproxy is killed outright, Windows takes the service down with it (a Job Object); on macOS and Linux the process keeps running, so stop it yourself, except for a Docker container, which the next start removes (below).
+Like stdio servers, a command service runs through your login shell and stops with its process tree on mcpproxy shutdown and when no server needs it. If mcpproxy is killed outright, Windows takes the service down with it (a Job Object); on macOS and Linux the process keeps running, so stop it yourself, except for a Docker container, which the next start removes (below).
 
 ### Docker containers
 
-For `docker run` and `podman run`, MCPProxy also adds `--cidfile` and stops the container with `docker stop` (with the service's `env`, so `DOCKER_HOST` and `DOCKER_CONTEXT` apply) rather than by killing the CLI, so the container gets a clean shutdown. If mcpproxy was killed and left a container running, the next start removes it before running a new one, so its name and ports are free.
+An `image` service runs `docker run --rm` directly (not through a shell), labelled `com.mcpproxy.service=<name>`. When `docker` is a `.cmd` or `.bat` shim on Windows, Go runs it through `cmd.exe`, so MCPProxy refuses to start (and to read an image) with an argument that has one of `& | ^ % < > ! "` or a line break, and says which character. Keep those characters out of `image`, `args`, `ports`, `volumes` and `health_cmd`. For it, and for a `docker run` or `podman run` command, MCPProxy also adds `--cidfile` and stops the container with `docker stop` (with the service's `env`, so `DOCKER_HOST` and `DOCKER_CONTEXT` apply) rather than by killing the CLI, so the container gets a clean shutdown. If mcpproxy was killed and left a container running, the next start removes it before running a new one, so its name and ports are free.
 
 ## Web UI
 
@@ -145,7 +171,7 @@ For `docker run` and `podman run`, MCPProxy also adds `--cidfile` and stops the 
 
 All routes are administrator-only: services run commands on this machine. Agent tokens get `403`.
 
-Credentials in `env` and `args` are masked in every answer, as they are for servers, unless `reveal_secret_headers` is on. A `PUT` that sends a masked `env` value back keeps the stored one; a masked argument is refused, so send the real value.
+Credentials in `env` and `args` are masked in every answer, as they are for servers, unless `reveal_secret_headers` is on. `health_cmd` is not masked (it is also on the `docker run` command line), so take a password from `env`. A `PUT` that sends a masked `env` value back keeps the stored one; a masked argument is refused, so send the real value.
 
 | Method and path | Does |
 |---|---|
@@ -156,5 +182,6 @@ Credentials in `env` and `args` are masked in every answer, as they are for serv
 | `DELETE /api/v1/services/{name}` | Stop and remove a service. Servers that depend on it wait until a service of that name exists again. `409` while another service depends on it. |
 | `POST /api/v1/services/{name}/restart` | Restart now, skipping any backoff. `409` while the service is not started. |
 | `GET /api/v1/services/{name}/logs?tail=200` | The last lines of output (up to 500), with credentials masked. |
+| `POST /api/v1/services/inspect-image` | Body `{"image": "…"}`: the ports the image exposes and its health check, read from the local image or else its registry, without pulling it. The registry doesn't tell the health check (`health_check_known: false`). `422` when Docker can't read the image. |
 
 Each change of state, and each config edit to services or to a server's `depends_on`, is published on `/events` as `services.changed`, which scoped callers don't receive.

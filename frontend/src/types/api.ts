@@ -2068,10 +2068,20 @@ export type SkillsResponse<T> = APIResponse<T> & { errorCode?: string }
 /** A service: a long-running helper process mcpproxy keeps running for the servers whose depends_on names it (config "services"). */
 export interface ServiceConfig {
   name: string
-  command: string
+  /** Program to run; empty when image is set. */
+  command?: string
+  /** Arguments for command; with image, the container's command. */
   args?: string[]
   env?: Record<string, string>
   working_dir?: string
+  /** Run this container image with docker instead of command. */
+  image?: string
+  /** Published ports: "8080", "8888:8080" or "0.0.0.0:8888:8080" (127.0.0.1 when no address). */
+  ports?: string[]
+  /** Volumes as docker run -v takes them. */
+  volumes?: string[]
+  /** Command run in the container to tell it is ready. */
+  health_cmd?: string
   ready_url?: string
   enabled?: boolean
   /** Keep it running while enabled, even when no enabled server depends on it. */
@@ -2081,6 +2091,16 @@ export interface ServiceConfig {
 }
 
 export type ServiceState = 'disabled' | 'idle' | 'starting' | 'running' | 'restarting'
+
+/** What a container image declares, for the service form. */
+export interface ServiceImageInfo {
+  /** Exposed ports, such as "6333/tcp". */
+  ports: string[]
+  /** The image's own health check command; empty when it has none. */
+  health_check?: string
+  /** False when read from the registry, which does not tell the health check. */
+  health_check_known: boolean
+}
 
 export interface ServiceStatus {
   name: string

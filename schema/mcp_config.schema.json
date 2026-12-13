@@ -539,7 +539,7 @@
           },
           "command": {
             "type": "string",
-            "description": "Program to run; it must stay in the foreground."
+            "description": "Program to run; it must stay in the foreground. Set this or Image."
           },
           "args": {
             "type": [
@@ -549,11 +549,11 @@
             "items": {
               "type": "string"
             },
-            "description": "Arguments for command."
+            "description": "Arguments for command; with Image, the container's command."
           },
           "env": {
             "type": "object",
-            "description": "Extra environment; values may be ${env:NAME} or ${keyring:NAME} references.",
+            "description": "Extra environment (with Image: the container's); values may be ${env:NAME} or ${keyring:NAME} references.",
             "additionalProperties": {
               "type": "string"
             }
@@ -562,9 +562,37 @@
             "type": "string",
             "description": "Working directory for command."
           },
+          "image": {
+            "type": "string",
+            "description": "Image runs this container image with docker instead of Command. The container is removed when it stops."
+          },
+          "ports": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Ports publishes container ports: \"8080\", \"8888:8080\" (host:container) or \"0.0.0.0:8888:8080\", with an optional \"/udp\". Without an address a port is published on 127.0.0.1 only."
+          },
+          "volumes": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Volumes mounts volumes into the container, as docker run -v takes them: \"name:/path\" or \"/host/path:/path[:ro]\"."
+          },
+          "health_cmd": {
+            "type": "string",
+            "description": "HealthCmd is a command run inside the container to tell it is ready, in place of a health check the image declares."
+          },
           "ready_url": {
             "type": "string",
-            "description": "ReadyURL tells when the service is ready: an http(s):// URL is ready once it answers with a status below 500, a tcp://host:port once the port accepts a connection. Empty: ready as soon as the process started."
+            "description": "ReadyURL tells when the service is ready: an http(s):// URL is ready once it answers with a status below 500, a tcp://host:port once the port accepts a connection. Empty: a command is ready as soon as it started; an image, once its container is healthy (with no health check, once its first published tcp port accepts a connection)."
           },
           "enabled": {
             "type": [

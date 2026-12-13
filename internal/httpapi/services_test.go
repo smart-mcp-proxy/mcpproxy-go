@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -63,6 +64,13 @@ func (f *fakeServices) Logs(name string, _ int) ([]string, error) {
 	return []string{"line"}, nil
 }
 
+func (f *fakeServices) InspectImage(_ context.Context, image string) (*services.ImageInfo, error) {
+	if image == "missing" {
+		return nil, errors.New("could not read missing")
+	}
+	return &services.ImageInfo{Ports: []string{"6333/tcp"}}, nil
+}
+
 func TestServicesREST_StatusCodes(t *testing.T) {
 	ctrl := &scopeController{cfg: profilesFixtureConfig(), servers: scopeFixtureServers(), withManagement: true}
 	srv, token := scopedAgentServer(t, ctrl, []string{"alpha"})
@@ -92,6 +100,9 @@ func TestServicesREST_StatusCodes(t *testing.T) {
 		{http.MethodPost, "/api/v1/services/a/restart", "", http.StatusConflict},
 		{http.MethodGet, "/api/v1/services/a/logs?tail=5", "", http.StatusOK},
 		{http.MethodGet, "/api/v1/services/nope/logs", "", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/services/inspect-image", `{"image":"qdrant/qdrant"}`, http.StatusOK},
+		{http.MethodPost, "/api/v1/services/inspect-image", `{"image":"--privileged"}`, http.StatusBadRequest},
+		{http.MethodPost, "/api/v1/services/inspect-image", `{"image":"missing"}`, http.StatusUnprocessableEntity},
 	} {
 		rec := do(scopeAdminAPIKey, c.method, c.path, c.body)
 		assert.Equal(t, c.want, rec.Code, "%s %s %s: %s", c.method, c.path, c.body, rec.Body.String())
@@ -102,6 +113,8 @@ func TestServicesREST_StatusCodes(t *testing.T) {
 		rec := do(token, method, "/api/v1/services", `{"name":"d","command":"x"}`)
 		require.Equal(t, http.StatusForbidden, rec.Code, "%s by an agent token: %s", method, rec.Body.String())
 	}
+	rec := do(token, http.MethodPost, "/api/v1/services/inspect-image", `{"image":"qdrant/qdrant"}`)
+	require.Equal(t, http.StatusForbidden, rec.Code, "inspect-image by an agent token: %s", rec.Body.String())
 }
 
 // secretServices holds one service whose env and args carry a credential.
@@ -176,6 +189,11 @@ func TestServicesREST_MasksCredentials(t *testing.T) {
 	rec = do(http.MethodPut, "/api/v1/services/a", string(body))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, []string{"--token", serviceSecret}, fake.updated.Args)
+
+	// Switched to an image, the command's args are not the container's command.
+	rec = do(http.MethodPut, "/api/v1/services/a", `{"image":"docker.io/library/redis"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Empty(t, fake.updated.Args)
 
 	// [] clears them.
 	rec = do(http.MethodPut, "/api/v1/services/a", `{"command":"x","args":[]}`)

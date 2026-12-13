@@ -20,8 +20,7 @@
 
     <div v-else-if="!store.services.length" class="card bg-base-100 border border-dashed border-base-300" data-test="services-empty">
       <div class="card-body p-4 space-y-2 text-sm">
-        <p>No services yet. Add one when a server needs something else running first, for example a SearXNG instance for a search server:</p>
-        <pre class="bg-base-200 rounded p-2 text-xs overflow-x-auto">docker run --rm --name mcpproxy-searxng -p 127.0.0.1:8888:8080 docker.io/searxng/searxng</pre>
+        <p>No services yet. Add one when a server needs something else running first: a vector database for a memory server (image <code>docker.io/qdrant/qdrant</code>, port <code>6333</code>), or a <code>kubectl port-forward</code> in front of a remote one.</p>
         <button type="button" class="btn btn-primary btn-sm self-start" @click="openEditor(null)">Add service</button>
       </div>
     </div>
@@ -64,9 +63,19 @@
                 <span v-for="dep in svc.depends_on" :key="dep" class="badge badge-outline font-mono">{{ dep }}</span>
               </dd>
             </div>
-            <div v-if="svc.ready_url" class="flex items-center gap-1.5 min-w-0">
+            <div v-if="svc.ports?.length" class="flex flex-wrap items-center gap-1.5">
+              <dt class="text-base-content/70">Ports</dt>
+              <dd class="flex flex-wrap gap-1" data-test="service-ports">
+                <span v-for="port in svc.ports" :key="port" class="badge badge-outline font-mono">{{ port }}</span>
+              </dd>
+            </div>
+            <div v-if="svc.volumes?.length" class="flex flex-wrap items-center gap-1.5 min-w-0">
+              <dt class="text-base-content/70">Volumes</dt>
+              <dd class="font-mono text-xs break-all" data-test="service-volumes">{{ svc.volumes.join(', ') }}</dd>
+            </div>
+            <div v-if="readyWhen(svc)" class="flex items-center gap-1.5 min-w-0">
               <dt class="text-base-content/70">Ready when</dt>
-              <dd class="font-mono text-xs break-all">{{ svc.ready_url }} answers</dd>
+              <dd class="text-xs break-all" data-test="service-ready-when">{{ readyWhen(svc) }}</dd>
             </div>
           </dl>
 
@@ -87,19 +96,55 @@
           <span class="label-text">Name</span>
           <input v-model.trim="form.name" class="input input-bordered w-full font-mono" :disabled="!!editing" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" data-test="service-form-name" />
         </label>
-        <label class="form-control w-full">
-          <span class="label-text">Command</span>
-          <input v-model.trim="form.command" class="input input-bordered w-full font-mono" required placeholder="docker" data-test="service-form-command" />
-          <span class="label-text-alt text-base-content/70">It must stay in the foreground: MCPProxy restarts it when it exits. For Docker use <code>docker run --rm</code> without <code>-d</code>.</span>
-        </label>
-        <label class="form-control w-full">
-          <span class="label-text">Arguments, one per line</span>
-          <textarea v-model="form.args" class="textarea textarea-bordered w-full font-mono text-sm" rows="4" placeholder="run&#10;--rm&#10;-p&#10;127.0.0.1:8888:8080&#10;docker.io/searxng/searxng" data-test="service-form-args"></textarea>
-        </label>
+        <fieldset class="flex flex-wrap gap-x-4" data-test="service-form-kind">
+          <legend class="label-text mb-1">Runs</legend>
+          <label class="label cursor-pointer gap-2 justify-start py-0.5">
+            <input v-model="form.kind" type="radio" class="radio radio-sm" value="image" @change="switchKind" data-test="service-form-kind-image" />
+            <span class="text-sm">A container image</span>
+          </label>
+          <label class="label cursor-pointer gap-2 justify-start py-0.5">
+            <input v-model="form.kind" type="radio" class="radio radio-sm" value="command" @change="switchKind" data-test="service-form-kind-command" />
+            <span class="text-sm">A command</span>
+          </label>
+        </fieldset>
+        <template v-if="form.kind === 'image'">
+          <div class="form-control w-full">
+            <label class="label-text" for="service-form-image">Image</label>
+            <div class="flex gap-2">
+              <input id="service-form-image" v-model.trim="form.image" class="input input-bordered w-full font-mono" required placeholder="docker.io/qdrant/qdrant:latest" data-test="service-form-image" />
+              <button type="button" class="btn btn-outline" :disabled="!form.image || inspecting" data-test="service-form-inspect" @click="inspectImage">
+                <span v-if="inspecting" class="loading loading-spinner loading-sm"></span>Read image
+              </button>
+            </div>
+            <span class="label-text-alt text-base-content/70">Run with Docker and removed when it stops. Read image fills in the ports it exposes.</span>
+            <span v-if="imageNote" class="label-text-alt mt-1" :class="imageNoteError ? 'text-error' : 'text-base-content/70'" data-test="service-form-image-note">{{ imageNote }}</span>
+          </div>
+          <label class="form-control w-full">
+            <span class="label-text">Ports, one per line</span>
+            <textarea v-model="form.ports" class="textarea textarea-bordered w-full font-mono text-sm" rows="2" placeholder="6333&#10;8888:8080" data-test="service-form-ports"></textarea>
+            <span class="label-text-alt text-base-content/70"><code>6333</code> publishes the container's port 6333 as 6333, <code>8888:8080</code> its 8080 as 8888. Only this computer can reach them, unless you start the line with an address (<code>0.0.0.0:8888:8080</code>).</span>
+          </label>
+          <label class="form-control w-full">
+            <span class="label-text">Volumes, one per line (optional)</span>
+            <textarea v-model="form.volumes" class="textarea textarea-bordered w-full font-mono text-sm" rows="2" placeholder="qdrant-data:/qdrant/storage" data-test="service-form-volumes"></textarea>
+            <span class="label-text-alt text-base-content/70">Keep data across restarts: <code>name:/path/in/container</code> for a Docker volume, or <code>/host/path:/path/in/container</code>.</span>
+          </label>
+        </template>
+        <template v-else>
+          <label class="form-control w-full">
+            <span class="label-text">Command</span>
+            <input v-model.trim="form.command" class="input input-bordered w-full font-mono" required placeholder="kubectl" data-test="service-form-command" />
+            <span class="label-text-alt text-base-content/70">It must stay in the foreground: MCPProxy restarts it when it exits.</span>
+          </label>
+          <label class="form-control w-full">
+            <span class="label-text">Arguments, one per line</span>
+            <textarea v-model="form.args" class="textarea textarea-bordered w-full font-mono text-sm" rows="4" placeholder="port-forward&#10;svc/postgres&#10;5432:5432" data-test="service-form-args"></textarea>
+          </label>
+        </template>
         <label class="form-control w-full">
           <span class="label-text">Ready URL (optional)</span>
           <input v-model.trim="form.ready_url" class="input input-bordered w-full font-mono" placeholder="http://127.0.0.1:8888/healthz or tcp://127.0.0.1:9000" data-test="service-form-ready-url" />
-          <span class="label-text-alt text-base-content/70">The service counts as ready once this answers. Without it, as soon as the process starts.</span>
+          <span class="label-text-alt text-base-content/70">{{ form.kind === 'image' ? 'Without it, the container is ready once its health check passes or, with none, once its first port accepts connections.' : 'The service counts as ready once this answers. Without it, as soon as the process starts.' }}</span>
         </label>
         <fieldset v-if="otherServices.length" class="space-y-1" data-test="service-form-depends-on">
           <legend class="label-text">Starts after (optional)</legend>
@@ -112,15 +157,27 @@
           <p class="label-text-alt text-base-content/70">This service starts only once those run (are ready), and running this one runs them too. Example: a database the service needs.</p>
         </fieldset>
         <p class="text-xs text-base-content/70">To make a server wait for this service, pick it on the server's page under Configuration, Services. The service runs while one of those servers is enabled, or always with Always on below.</p>
-        <details class="collapse collapse-arrow border border-base-300" :open="!!(form.env || form.working_dir)">
-          <summary class="collapse-title text-sm min-h-0 py-2">Environment and working directory</summary>
+        <details class="collapse collapse-arrow border border-base-300" :open="!!(form.env || form.working_dir || (form.kind === 'image' && (form.args || form.health_cmd)))">
+          <summary class="collapse-title text-sm min-h-0 py-2">{{ form.kind === 'image' ? 'Environment, command and health check' : 'Environment and working directory' }}</summary>
           <div class="collapse-content space-y-3">
             <label class="form-control w-full">
               <span class="label-text">Environment, one KEY=value per line</span>
-              <textarea v-model="form.env" class="textarea textarea-bordered w-full font-mono text-sm" rows="3" placeholder="KUBECONFIG=${env:KUBECONFIG}" data-test="service-form-env"></textarea>
-              <span class="label-text-alt text-base-content/70">Values may use <code>${env:NAME}</code> and <code>${keyring:NAME}</code>.</span>
+              <textarea v-model="form.env" class="textarea textarea-bordered w-full font-mono text-sm" rows="3" :placeholder="form.kind === 'image' ? 'QDRANT__SERVICE__API_KEY=${keyring:qdrant}' : 'KUBECONFIG=${env:KUBECONFIG}'" data-test="service-form-env"></textarea>
+              <span class="label-text-alt text-base-content/70">{{ form.kind === 'image' ? 'Set inside the container. ' : '' }}Values may use <code>${env:NAME}</code> and <code>${keyring:NAME}</code>.</span>
             </label>
-            <label class="form-control w-full">
+            <template v-if="form.kind === 'image'">
+              <label class="form-control w-full">
+                <span class="label-text">Container command, one argument per line (optional)</span>
+                <textarea v-model="form.args" class="textarea textarea-bordered w-full font-mono text-sm" rows="2" data-test="service-form-args"></textarea>
+                <span class="label-text-alt text-base-content/70">Replaces the image's own command.</span>
+              </label>
+              <label class="form-control w-full">
+                <span class="label-text">Health check command (optional)</span>
+                <input v-model.trim="form.health_cmd" class="input input-bordered w-full font-mono" placeholder="pg_isready -h 127.0.0.1 -U postgres" data-test="service-form-health-cmd" />
+                <span class="label-text-alt text-base-content/70">Runs inside the container; the service is ready once it succeeds. Replaces the image's own health check.</span>
+              </label>
+            </template>
+            <label v-else class="form-control w-full">
               <span class="label-text">Working directory</span>
               <input v-model.trim="form.working_dir" class="input input-bordered w-full font-mono" data-test="service-form-working-dir" />
             </label>
@@ -205,7 +262,8 @@ function stateDetail(svc: ServiceView): string {
     case 'running': return `Up ${ago(st.started_at)}, PID ${st.pid}${restarts}`
     case 'starting':
       if (st.waiting_for) return `Waiting for the service ${st.waiting_for} to run first`
-      return svc.ready_url ? `Waiting for ${svc.ready_url} to answer (PID ${st.pid ?? '…'})` : 'Starting'
+      if (svc.ready_url) return `Waiting for ${svc.ready_url} to answer (PID ${st.pid ?? '…'})`
+      return svc.image ? 'Waiting for the container to be ready (the first start pulls the image)' : 'Starting'
     case 'restarting': {
       const next = st.next_start_at ? Math.max(0, Math.round((Date.parse(st.next_start_at) - now.value) / 1000)) : 0
       return `Stopped; starting again in ${next}s${restarts}`
@@ -221,12 +279,20 @@ function canRestart(svc: ServiceView): boolean {
 }
 function commandLine(svc: ServiceConfig): string {
   const quote = (a: string) => (/[\s"'$]/.test(a) || a === '' ? JSON.stringify(a) : a)
-  return [svc.command, ...(svc.args ?? [])].map(quote).join(' ')
+  return [svc.image ?? svc.command ?? '', ...(svc.args ?? [])].map(quote).join(' ')
+}
+function readyWhen(svc: ServiceConfig): string {
+  if (svc.ready_url) return `${svc.ready_url} answers`
+  if (!svc.image) return ''
+  if (svc.health_cmd) return `${svc.health_cmd} succeeds in the container`
+  // The first tcp port, as the backend probes it.
+  const port = svc.ports?.find(p => !p.endsWith('/udp'))?.split('/')[0].split(':').slice(-2)[0]
+  return port ? `its health check passes or, with none, port ${port} accepts connections` : 'its health check passes, or it runs'
 }
 
 function configOf(svc: ServiceView): ServiceConfig {
-  const { name, command, args, env, working_dir, ready_url, enabled, always_on, depends_on } = svc
-  return { name, command, args, env, working_dir, ready_url, enabled, always_on, depends_on }
+  const { name, command, args, env, working_dir, image, ports, volumes, health_cmd, ready_url, enabled, always_on, depends_on } = svc
+  return { name, command, args, env, working_dir, image, ports, volumes, health_cmd, ready_url, enabled, always_on, depends_on }
 }
 
 async function run(name: string, fn: () => Promise<unknown>, done: string): Promise<boolean> {
@@ -285,16 +351,70 @@ const editorOpen = ref(false)
 const editing = ref<ServiceView | null>(null)
 const saving = ref(false)
 const formError = ref('')
-const form = reactive({ name: '', command: '', args: '', env: '', working_dir: '', ready_url: '', enabled: true, always_on: false, depends_on: [] as string[] })
+const form = reactive({
+  kind: 'image' as 'image' | 'command',
+  name: '', command: '', args: '', env: '', working_dir: '',
+  image: '', ports: '', volumes: '', health_cmd: '',
+  ready_url: '', enabled: true, always_on: false, depends_on: [] as string[],
+})
+const inspecting = ref(false)
+// Counts editor openings: a Read image answer belongs to the editor it was asked in.
+let editorSession = 0
+const imageNote = ref('')
+const imageNoteError = ref(false)
+
+// Read image: fill in the ports the image exposes (when none are typed yet)
+// and say how its readiness will be told.
+async function inspectImage(): Promise<void> {
+  inspecting.value = true
+  imageNote.value = ''
+  imageNoteError.value = false
+  try {
+    const image = form.image
+    const session = editorSession
+    const info = await api.inspectServiceImage(image)
+    // Edited, or the editor reopened (for another service with the same image),
+    // meanwhile: the answer is for something else.
+    if (form.image !== image || session !== editorSession) return
+    // The backend refuses sctp ports.
+    const ports = info.ports.filter(p => !p.endsWith('/sctp')).map(p => p.replace(/\/tcp$/, ''))
+    if (!lines(form.ports).length) form.ports = ports.join('\n')
+    const exposes = ports.length ? `It exposes ${ports.join(', ')}.` : 'It exposes no ports.'
+    const health = info.health_check
+      ? `Its health check (${info.health_check}) tells when it is ready.`
+      : info.health_check_known
+        ? 'It has no health check: it counts as ready once its first port accepts connections, unless you add a health check command.'
+        : 'Whether it has a health check shows once it is pulled; without one, it counts as ready once its first port accepts connections.'
+    imageNote.value = `${exposes} ${health}`
+  } catch (err) {
+    imageNote.value = err instanceof Error ? err.message : String(err)
+    imageNoteError.value = true
+  } finally {
+    inspecting.value = false
+  }
+}
+// Args mean another thing for the other kind: they start empty there, and the
+// stored ones come back on switching back.
+function switchKind(): void {
+  const svc = editing.value
+  form.args = svc && !!svc.image === (form.kind === 'image') ? (svc.args ?? []).join('\n') : ''
+}
 // The services this one may start after: every other one, in config order.
 const otherServices = computed(() => store.services.map(s => s.name).filter(n => n !== form.name))
 
 function openEditor(svc: ServiceView | null): void {
+  editorSession++
   editing.value = svc
   formError.value = ''
+  imageNote.value = ''
   Object.assign(form, {
+    kind: svc && !svc.image ? 'command' : 'image',
     name: svc?.name ?? '',
     command: svc?.command ?? '',
+    image: svc?.image ?? '',
+    ports: (svc?.ports ?? []).join('\n'),
+    volumes: (svc?.volumes ?? []).join('\n'),
+    health_cmd: svc?.health_cmd ?? '',
     args: (svc?.args ?? []).join('\n'),
     env: Object.entries(svc?.env ?? {}).map(([k, v]) => `${k}=${v}`).join('\n'),
     working_dir: svc?.working_dir ?? '',
@@ -320,13 +440,20 @@ async function save(): Promise<void> {
     }
     env[line.slice(0, i).trim()] = line.slice(i + 1)
   }
+  const image = form.kind === 'image'
   const cfg: ServiceConfig = {
     name: form.name,
-    command: form.command,
-    // Unchanged args are left out so their masked credentials keep the stored values.
-    args: editing.value && form.args === (editing.value.args ?? []).join('\n') ? undefined : lines(form.args),
+    // The fields of the other kind are dropped, so a service switched over keeps none.
+    command: image ? undefined : form.command,
+    // Unchanged args are left out so their masked credentials keep the stored
+    // values; not after a switch between image and command, where they mean another thing.
+    args: editing.value && !!editing.value.image === image && form.args === (editing.value.args ?? []).join('\n') ? undefined : lines(form.args),
     env: Object.keys(env).length ? env : undefined,
-    working_dir: form.working_dir || undefined,
+    working_dir: (!image && form.working_dir) || undefined,
+    image: (image && form.image) || undefined,
+    ports: image && lines(form.ports).length ? lines(form.ports).map(l => l.trim()) : undefined,
+    volumes: image && lines(form.volumes).length ? lines(form.volumes).map(l => l.trim()) : undefined,
+    health_cmd: (image && form.health_cmd) || undefined,
     ready_url: form.ready_url || undefined,
     enabled: form.enabled,
     always_on: form.always_on || undefined,
