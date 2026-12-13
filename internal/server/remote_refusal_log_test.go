@@ -450,9 +450,14 @@ func TestRemoteRefusalLog_PeerSummaryAndCloseFlush(t *testing.T) {
 	// flushAll does not lift the budget for what follows (a restarted listener).
 	assert.Equal(t, budget, l.globalBudget)
 	logs.TakeAll()
+	clk.advance(remoteRefusalWindow) // a new budget window, not one flushAll opened
 	l.globalBudget, l.maxKeys = 3, 100
 	for i := range 6 {
 		l.log(remoteRefusalEvent{reason: "x", clientIP: fmt.Sprintf("203.0.113.%d", 20+i)})
 	}
+	assert.Len(t, refusalLines(logs), 3)
+	// flushAll keeps the running window: nothing more this minute.
+	l.flushAll()
+	l.log(remoteRefusalEvent{reason: "x", clientIP: "203.0.113.99"})
 	assert.Len(t, refusalLines(logs), 3)
 }

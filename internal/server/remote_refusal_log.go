@@ -429,8 +429,15 @@ func (l *remoteRefusalLog) flushAll() {
 		l.summarizeForcedLocked(k, c, true)
 		delete(l.keys, k)
 	}
-	l.windowStart = time.Time{}
-	l.rollWindowLocked(l.now())
+	// The overflow is reported now, but the budget window keeps running: a
+	// listener restarted in the same minute gets no fresh budget.
+	if l.overflow > 0 {
+		l.emitLocked(remoteRefusalOverflowMessage,
+			zap.Int("suppressed", l.overflow),
+			zap.Time("since", l.overflowFrom))
+		l.overflow = 0
+		l.overflowFrom = time.Time{}
+	}
 }
 
 // --- sign-in outcomes ------------------------------------------------------------
