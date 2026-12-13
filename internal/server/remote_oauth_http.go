@@ -306,7 +306,7 @@ func (s *Server) remoteRegister(w http.ResponseWriter, r *http.Request, _ remote
 		return
 	}
 	var req mcplogin.RegistrationRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, mcplogin.MaxBodyBytes))
+	dec := json.NewDecoder(http.MaxBytesReader(bodyLimitWriter(w), r.Body, mcplogin.MaxBodyBytes))
 	err := dec.Decode(&req)
 	if err == nil {
 		var extra json.RawMessage
@@ -582,7 +582,7 @@ func (s *Server) remoteToken(w http.ResponseWriter, r *http.Request, _ remoteing
 		oauthJSONError(w, http.StatusBadRequest, "invalid_request", "the body must be application/x-www-form-urlencoded")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, mcplogin.MaxBodyBytes)
+	r.Body = http.MaxBytesReader(bodyLimitWriter(w), r.Body, mcplogin.MaxBodyBytes)
 	if err := r.ParseForm(); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {

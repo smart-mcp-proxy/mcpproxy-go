@@ -335,7 +335,7 @@ and the line are written in one place, so they always agree.
 2026-12-13T08:14:04.250+02:00 | WARN | server/remote_refusal_log.go:115 | remote request refused | {"reason": "not_allowed", "signal": "authority", "status": 404, "method": "GET", "path": "/.env", "client_ip": "198.51.100.23", "peer": "127.0.0.1"}
 2026-12-13T08:14:04.276+02:00 | WARN | server/remote_refusal_log.go:115 | remote request refused | {"reason": "unauthorized", "signal": "authority", "status": 401, "method": "POST", "path": "/mcp/oauth/chatgpt", "client_ip": "198.51.100.23", "peer": "127.0.0.1", "client_id": "chatgpt"}
 2026-12-13T08:14:04.283+02:00 | WARN | server/remote_refusal_log.go:115 | remote request refused | {"reason": "token_failed", "signal": "authority", "status": 400, "method": "POST", "path": "/oauth/token", "client_ip": "198.51.100.23", "peer": "127.0.0.1", "oauth_error": "invalid_grant"}
-2026-12-13T08:15:05.300+02:00 | WARN | server/remote_refusal_log.go:327 | remote requests refused (repeats suppressed) | {"client_ip": "198.51.100.23", "from_peer": false, "reason": "not_allowed", "suppressed": 12, "since": "2026-12-13T08:14:04.250+02:00"}
+2026-12-13T08:15:05.300+02:00 | WARN | server/remote_refusal_log.go:327 | remote requests refused (repeats suppressed) | {"client_ip": "198.51.100.23", "reason": "not_allowed", "suppressed": 12, "since": "2026-12-13T08:14:04.250+02:00"}
 ```
 
 Fields:
@@ -364,7 +364,9 @@ bodies.
 
 **Volume is bounded.** Per client IP and reason, the first 5 refusals of a minute are written
 at once and the rest are folded into one `repeats suppressed` line when the minute ends.
-Requests without a client IP are grouped by `peer` (`from_peer: true`). All lines share a
+Requests without a client IP are grouped by `peer`; their summary says `client_ip: "unknown"`
+and names the `peer`, so a ban filter never matches the tunnel connector. On shutdown,
+whatever is still held back is written at once. All lines share a
 budget of 240 a minute, and at most 1,024 client/reason pairs are tracked; anything past
 either is reported in one `remote requests refused (log budget exceeded)` line a minute.
 The counters are never folded.

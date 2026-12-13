@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -126,8 +127,10 @@ func (s *Server) refuseRemote(w http.ResponseWriter, r *http.Request, res remote
 	refuseRequest(w, r, status)
 }
 
-// requestPathForLog is the raw request target without its query or fragment
-// (for an absolute-form target, the whole target before the query).
+// requestPathForLog is the raw request target without its query or fragment.
+// An absolute-form target is logged as scheme://host/path with any userinfo
+// dropped (a target such as http://user:secret@host/ must not put the
+// password in the log); one that does not parse is logged as "-".
 func requestPathForLog(r *http.Request) string {
 	p := r.RequestURI
 	if p == "" && r.URL != nil {
@@ -136,7 +139,17 @@ func requestPathForLog(r *http.Request) string {
 	if i := strings.IndexAny(p, "?#"); i >= 0 {
 		p = p[:i]
 	}
-	return p
+	if p == "" || p[0] == '/' || p == "*" {
+		return p
+	}
+	u, err := url.Parse(p)
+	if err != nil || u.Scheme == "" || u.Opaque != "" {
+		if !strings.ContainsAny(p, "@/") {
+			return p // authority-form (CONNECT host:port)
+		}
+		return "-"
+	}
+	return u.Scheme + "://" + u.Host + u.EscapedPath()
 }
 
 // logSafeToken percent-encodes every byte outside printable ASCII, and the
@@ -215,6 +228,28 @@ type remoteRefusalLog struct {
 	lastSweep    time.Time
 	stopTimer    func() bool
 	closed       bool
+	// pending holds lines decided under mu; they are written after mu is
+	// released, so a slow log sink never holds up the refusal bookkeeping.
+	pending []remoteRefusalLine
+}
+
+type remoteRefusalLine struct {
+	msg    string
+	fields []zap.Field
+}
+
+func (l *remoteRefusalLog) emitLocked(msg string, fields ...zap.Field) {
+	l.pending = append(l.pending, remoteRefusalLine{msg: msg, fields: fields})
+}
+
+// unlockAndWrite releases mu and writes the lines decided under it.
+func (l *remoteRefusalLog) unlockAndWrite() {
+	lines := l.pending
+	l.pending = nil
+	l.mu.Unlock()
+	for _, ln := range lines {
+		l.logger.Warn(ln.msg, ln.fields...)
+	}
 }
 
 func newRemoteRefusalLog(logger *zap.Logger, now func() time.Time) *remoteRefusalLog {
@@ -246,7 +281,7 @@ func (l *remoteRefusalLog) log(e remoteRefusalEvent) {
 		return
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.unlockAndWrite()
 	now := l.now()
 	l.rollWindowLocked(now)
 	if now.Sub(l.lastSweep) >= remoteRefusalSweepEvery {
@@ -270,7 +305,7 @@ func (l *remoteRefusalLog) log(e remoteRefusalEvent) {
 	if c.logged < l.burst && l.windowLines < l.globalBudget {
 		c.logged++
 		l.windowLines++
-		l.logger.Warn(remoteRefusalMessage, e.fields()...)
+		l.emitLocked(remoteRefusalMessage, e.fields()...)
 		return
 	}
 	c.suppressed++
@@ -286,7 +321,7 @@ func (l *remoteRefusalLog) rollWindowLocked(now time.Time) {
 	l.windowStart = now
 	l.windowLines = 0
 	if l.overflow > 0 {
-		l.logger.Warn(remoteRefusalOverflowMessage,
+		l.emitLocked(remoteRefusalOverflowMessage,
 			zap.Int("suppressed", l.overflow),
 			zap.Time("since", l.overflowFrom))
 		l.overflow = 0
@@ -313,12 +348,20 @@ func (l *remoteRefusalLog) summarizeLocked(k remoteRefusalKey, c *remoteRefusalC
 		return
 	}
 	l.windowLines++
-	l.logger.Warn(remoteRefusalSuppressedMessage,
-		zap.String("client_ip", strings.TrimPrefix(k.ip, "peer:")),
-		zap.Bool("from_peer", strings.HasPrefix(k.ip, "peer:")),
+	clientIP, peer := k.ip, ""
+	if p, ok := strings.CutPrefix(k.ip, "peer:"); ok {
+		// No client IP: the key is the TCP peer (the tunnel connector),
+		// which must never be offered to a ban tool as the visitor.
+		clientIP, peer = "unknown", p
+	}
+	fields := []zap.Field{zap.String("client_ip", clientIP)}
+	if peer != "" {
+		fields = append(fields, zap.String("peer", peer))
+	}
+	l.emitLocked(remoteRefusalSuppressedMessage, append(fields,
 		zap.String("reason", k.reason),
 		zap.Int("suppressed", c.suppressed),
-		zap.Time("since", c.start))
+		zap.Time("since", c.start))...)
 }
 
 // sweepLocked closes every key whose minute has ended.
@@ -345,7 +388,7 @@ func (l *remoteRefusalLog) armLocked() {
 // still held.
 func (l *remoteRefusalLog) flush() {
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.unlockAndWrite()
 	l.stopTimer = nil
 	if l.closed {
 		return
@@ -365,18 +408,30 @@ func (l *remoteRefusalLog) flush() {
 	}
 }
 
-// close stops the flush timer.
+// close stops the flush timer and reports everything still held back, ended
+// windows or not and past the budget, so a shutdown loses no refusal from
+// the log.
 func (l *remoteRefusalLog) close() {
 	if l == nil {
 		return
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.unlockAndWrite()
+	if l.closed {
+		return
+	}
 	l.closed = true
 	if l.stopTimer != nil {
 		l.stopTimer()
 		l.stopTimer = nil
 	}
+	l.globalBudget = int(^uint(0) >> 1)
+	for k, c := range l.keys {
+		l.summarizeLocked(k, c)
+		delete(l.keys, k)
+	}
+	l.windowStart = time.Time{}
+	l.rollWindowLocked(l.now())
 }
 
 // --- sign-in outcomes ------------------------------------------------------------
@@ -429,6 +484,17 @@ func (w *remoteOutcomeWriter) oauthError() string {
 		return ""
 	}
 	return v.Error
+}
+
+// bodyLimitWriter is the writer to hand http.MaxBytesReader: net/http learns
+// of an oversized body through an unexported method of its own
+// ResponseWriter (it then closes the connection instead of draining the
+// body before the answer), which remoteOutcomeWriter would hide.
+func bodyLimitWriter(w http.ResponseWriter) http.ResponseWriter {
+	if ow, ok := w.(*remoteOutcomeWriter); ok {
+		return ow.ResponseWriter
+	}
+	return w
 }
 
 // outcomeWriterOf finds a remoteOutcomeWriter in w's wrapper chain.

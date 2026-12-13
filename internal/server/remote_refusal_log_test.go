@@ -398,3 +398,52 @@ func TestRemoteRefusalLog_CounterIncrementedOnlyByRecorder(t *testing.T) {
 	}
 	assert.Equal(t, []string{"remote_refusal_log.go:recordRefusal"}, sites)
 }
+
+// An absolute-form target is logged without its userinfo (review round 1).
+func TestRemoteRefusalLog_AbsoluteFormDropsUserinfo(t *testing.T) {
+	cases := map[string]string{
+		"http://user:hunter2@evil.example/x?q=1": "http://evil.example/x",
+		"http://evil.example":                    "http://evil.example",
+		"evil.example:443":                       "evil.example:443",
+		"*":                                      "*",
+		"http://%zz@x/":                          "-",
+	}
+	for target, want := range cases {
+		r, _ := http.NewRequest(http.MethodGet, "http://localhost/", nil)
+		r.RequestURI = target
+		assert.Equal(t, want, requestPathForLog(r), target)
+	}
+}
+
+// A suppressed line for a request without a client IP names the peer as
+// the peer, never as client_ip (a ban tool must not ban the connector), and
+// shutdown reports what is still held back (review round 1).
+func TestRemoteRefusalLog_PeerSummaryAndCloseFlush(t *testing.T) {
+	core, logs := observer.New(zapcore.DebugLevel)
+	clk := &fakeClock{t: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
+	l := newRemoteRefusalLog(zap.New(core), clk.now)
+	l.afterFunc = func(time.Duration, func()) func() bool { return func() bool { return true } }
+	for range 8 {
+		l.log(remoteRefusalEvent{reason: "not_allowed", signal: "authority", status: 404, method: "GET", path: "/", clientIP: "unknown", peer: "127.0.0.1"})
+	}
+	for range 7 {
+		l.log(remoteRefusalEvent{reason: "not_allowed", signal: "header", status: 404, method: "GET", path: "/", clientIP: "203.0.113.8", peer: "127.0.0.1"})
+	}
+	l.maxKeys = 2
+	l.log(remoteRefusalEvent{reason: "body", signal: "header", status: 413, method: "GET", path: "/", clientIP: "203.0.113.9", peer: "127.0.0.1"})
+	require.Len(t, refusalLines(logs), 10)
+	l.close() // before any window ended
+	sums := logs.FilterMessage(remoteRefusalSuppressedMessage).AllUntimed()
+	require.Len(t, sums, 2)
+	byIP := map[string]observer.LoggedEntry{}
+	for _, s := range sums {
+		byIP[fieldString(s, "client_ip")] = s
+	}
+	assert.Equal(t, "127.0.0.1", fieldString(byIP["unknown"], "peer"))
+	assert.EqualValues(t, 3, fieldInt(byIP["unknown"], "suppressed"))
+	assert.EqualValues(t, 2, fieldInt(byIP["203.0.113.8"], "suppressed"))
+	over := logs.FilterMessage(remoteRefusalOverflowMessage).AllUntimed()
+	require.Len(t, over, 1)
+	assert.EqualValues(t, 1, fieldInt(over[0], "suppressed"))
+	l.log(remoteRefusalEvent{reason: "x", clientIP: "203.0.113.10"}) // after close: still safe
+}

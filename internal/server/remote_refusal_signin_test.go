@@ -3,7 +3,10 @@
 package server
 
 import (
+	"bufio"
 	"context"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -122,4 +125,44 @@ func TestRemoteRefusalLog_FailedSignIns(t *testing.T) {
 	rec := send(http.MethodGet, "/.well-known/oauth-authorization-server", "", "", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Empty(t, refusalLines(logs))
+}
+
+// An oversized chunked body on a sign-in route still tells net/http the body
+// was too large (it closes the connection instead of draining the body before
+// the answer), through the outcome writer (review round 1).
+func TestRemoteRefusalLog_OversizedBodyClosesConnection(t *testing.T) {
+	srv := newOAuthLoginTestServer(t, func(c *config.Config) {
+		c.MCPOAuthEnabled = true
+		c.RemoteOAuth = &config.RemoteOAuthConfig{Enabled: true, PublicOrigin: remoteTestOrigin, ClientIPHeader: "CF-Connecting-IP"}
+	})
+	require.NotNil(t, srv.remoteSvc())
+	logs, _, _ := observeRefusals(srv.remote)
+	ts := httptest.NewServer(srv.remoteChokePoint(http.NotFoundHandler()))
+	defer ts.Close()
+	for _, path := range []string{"/oauth/token", "/oauth/register"} {
+		conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+		require.NoError(t, err)
+		ctype := "application/x-www-form-urlencoded"
+		if path == "/oauth/register" {
+			ctype = "application/json"
+		}
+		_, err = fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: mcp.example.com\r\nCF-Connecting-IP: 203.0.113.60\r\nContent-Type: %s\r\nTransfer-Encoding: chunked\r\n\r\n", path, ctype)
+		require.NoError(t, err)
+		chunk := strings.Repeat("a", 32<<10)
+		if path == "/oauth/register" {
+			chunk = `{"client_name":"` + chunk + `"}`
+		}
+		_, err = fmt.Fprintf(conn, "%x\r\n%s\r\n0\r\n\r\n", len(chunk), chunk)
+		require.NoError(t, err)
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		require.NoError(t, err, path)
+		_ = resp.Body.Close()
+		_ = conn.Close()
+		assert.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode, path)
+		assert.True(t, resp.Close, "%s: net/http learned the body was too large", path)
+	}
+	lines := refusalLines(logs)
+	require.Len(t, lines, 2)
+	assert.EqualValues(t, http.StatusRequestEntityTooLarge, fieldInt(lines[0], "status"))
 }
