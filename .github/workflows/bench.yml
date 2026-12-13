@@ -56,7 +56,7 @@ jobs:
           cache-dependency-path: bench/tscg/package-lock.json
 
       - name: Set up uv (uvx-launched MCP reference servers)
-        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
 
       # tiktoken (bench/tokens.go) fetches its BPE vocabulary from a remote host
       # the first time an encoding is loaded, unless TIKTOKEN_CACHE_DIR points at
@@ -271,7 +271,7 @@ jobs:
           cache: true
 
       - name: Set up uv (ToolRet parquet fetch)
-        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e  # v10.4.1
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
 
       # Same tiktoken vocabulary cache as the dashboard job above (this job also
       # runs the bench binary, so it needs the vocabulary on disk); see there for
