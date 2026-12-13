@@ -80,6 +80,18 @@ func TestShannonEntropy(t *testing.T) {
 			minExpect: 0.9,
 			maxExpect: 1.1,
 		},
+		{
+			name:      "repeated multi-byte UTF-8 rune has zero entropy",
+			input:     "éééé",
+			minExpect: 0,
+			maxExpect: 0,
+		},
+		{
+			name:      "two distinct multi-byte UTF-8 runes have 1 bit of entropy",
+			input:     "你好",
+			minExpect: 0.99,
+			maxExpect: 1.01,
+		},
 	}
 
 	for _, tt := range tests {
