@@ -1693,10 +1693,6 @@ func (s *Server) Shutdown() error {
 	signal := s.shutdownSignal
 	s.mu.Unlock()
 
-	if s.remote != nil {
-		s.remote.refusals.close()
-	}
-
 	// Spec 024: Emit system_stop event before actual shutdown begins
 	if s.runtime != nil && !startTime.IsZero() {
 		uptimeSeconds := int64(time.Since(startTime).Seconds())
@@ -1767,6 +1763,12 @@ func (s *Server) Shutdown() error {
 	// Spec 132: join the browser-login watcher. Only now: the HTTP shutdown
 	// above lets their calls finish and ends their streams like any other.
 	s.stopOAuthStreamsOfRun(oauthRun)
+
+	// Issue #2247: the listener has drained; write the refusals the log
+	// still holds back.
+	if s.remote != nil {
+		s.remote.refusals.flushAll()
+	}
 
 	// Spec 101 US3 (B17): unsubscribe the activation observer and join any
 	// running re-protection sweep BEFORE the runtime closes, so no sweep
@@ -3050,6 +3052,12 @@ func (s *Server) stopServer(run *serverRun) error {
 	// Spec 132: join the browser-login watcher. Only now: the HTTP shutdown
 	// above lets their calls finish and ends their streams like any other.
 	s.stopOAuthStreamsOfRun(oauthRun)
+
+	// Issue #2247: the listener has drained; write the refusals the log
+	// still holds back.
+	if s.remote != nil {
+		s.remote.refusals.flushAll()
+	}
 
 	// STEP 2: Disconnect upstream servers AFTER HTTP server is shut down
 	// This ensures no new requests can come in while we're disconnecting

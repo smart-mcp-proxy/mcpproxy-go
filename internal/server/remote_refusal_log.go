@@ -227,7 +227,6 @@ type remoteRefusalLog struct {
 	overflowFrom time.Time
 	lastSweep    time.Time
 	stopTimer    func() bool
-	closed       bool
 	// pending holds lines decided under mu; they are written after mu is
 	// released, so a slow log sink never holds up the refusal bookkeeping.
 	pending []remoteRefusalLine
@@ -340,10 +339,16 @@ func (l *remoteRefusalLog) addOverflowLocked(now time.Time, n int) {
 // summarizeLocked writes the suppressed line of an ended key, within the
 // global budget; past it the count joins the overflow.
 func (l *remoteRefusalLog) summarizeLocked(k remoteRefusalKey, c *remoteRefusalCount) {
+	l.summarizeForcedLocked(k, c, false)
+}
+
+// summarizeForcedLocked is summarizeLocked; forced (flushAll only) writes
+// past the budget.
+func (l *remoteRefusalLog) summarizeForcedLocked(k remoteRefusalKey, c *remoteRefusalCount, forced bool) {
 	if c.suppressed == 0 {
 		return
 	}
-	if l.windowLines >= l.globalBudget {
+	if !forced && l.windowLines >= l.globalBudget {
 		l.addOverflowLocked(c.start, c.suppressed)
 		return
 	}
@@ -378,7 +383,7 @@ func (l *remoteRefusalLog) sweepLocked(now time.Time) {
 // armLocked arms the flush timer once something is held back, so a burst
 // followed by silence is still reported.
 func (l *remoteRefusalLog) armLocked() {
-	if l.stopTimer != nil || l.closed {
+	if l.stopTimer != nil {
 		return
 	}
 	l.stopTimer = l.afterFunc(remoteRefusalWindow+time.Second, l.flush)
@@ -390,9 +395,6 @@ func (l *remoteRefusalLog) flush() {
 	l.mu.Lock()
 	defer l.unlockAndWrite()
 	l.stopTimer = nil
-	if l.closed {
-		return
-	}
 	now := l.now()
 	l.rollWindowLocked(now)
 	l.sweepLocked(now)
@@ -408,26 +410,23 @@ func (l *remoteRefusalLog) flush() {
 	}
 }
 
-// close stops the flush timer and reports everything still held back, ended
-// windows or not and past the budget, so a shutdown loses no refusal from
-// the log.
-func (l *remoteRefusalLog) close() {
+// flushAll reports everything still held back, ended windows or not and
+// past the budget, and stops the flush timer. The server calls it once its
+// HTTP listener has drained (Shutdown, StopServer), so no refusal counted by
+// this process is missing from the log; the log keeps working afterwards
+// (a restarted listener).
+func (l *remoteRefusalLog) flushAll() {
 	if l == nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.unlockAndWrite()
-	if l.closed {
-		return
-	}
-	l.closed = true
 	if l.stopTimer != nil {
 		l.stopTimer()
 		l.stopTimer = nil
 	}
-	l.globalBudget = int(^uint(0) >> 1)
 	for k, c := range l.keys {
-		l.summarizeLocked(k, c)
+		l.summarizeForcedLocked(k, c, true)
 		delete(l.keys, k)
 	}
 	l.windowStart = time.Time{}

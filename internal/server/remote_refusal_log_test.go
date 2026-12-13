@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -432,7 +433,8 @@ func TestRemoteRefusalLog_PeerSummaryAndCloseFlush(t *testing.T) {
 	l.maxKeys = 2
 	l.log(remoteRefusalEvent{reason: "body", signal: "header", status: 413, method: "GET", path: "/", clientIP: "203.0.113.9", peer: "127.0.0.1"})
 	require.Len(t, refusalLines(logs), 10)
-	l.close() // before any window ended
+	budget := l.globalBudget
+	l.flushAll() // before any window ended
 	sums := logs.FilterMessage(remoteRefusalSuppressedMessage).AllUntimed()
 	require.Len(t, sums, 2)
 	byIP := map[string]observer.LoggedEntry{}
@@ -445,5 +447,12 @@ func TestRemoteRefusalLog_PeerSummaryAndCloseFlush(t *testing.T) {
 	over := logs.FilterMessage(remoteRefusalOverflowMessage).AllUntimed()
 	require.Len(t, over, 1)
 	assert.EqualValues(t, 1, fieldInt(over[0], "suppressed"))
-	l.log(remoteRefusalEvent{reason: "x", clientIP: "203.0.113.10"}) // after close: still safe
+	// flushAll does not lift the budget for what follows (a restarted listener).
+	assert.Equal(t, budget, l.globalBudget)
+	logs.TakeAll()
+	l.globalBudget, l.maxKeys = 3, 100
+	for i := range 6 {
+		l.log(remoteRefusalEvent{reason: "x", clientIP: fmt.Sprintf("203.0.113.%d", 20+i)})
+	}
+	assert.Len(t, refusalLines(logs), 3)
 }
