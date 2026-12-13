@@ -184,7 +184,7 @@ func (s *Server) handleGetConnectClientStatus(w http.ResponseWriter, r *http.Req
 // @Param       auth        query string false "key (default) or oauth: preview the browser login address (Spec 132; refused while mcp_oauth_enabled is off or for a client without support)" Enums(key, oauth)
 // @Success     200    {object} contracts.APIResponse "ConnectPreview"
 // @Failure     400    {object} ClientBindingErrorResponse "Invalid intent (field names the input; keyless with auth on or with a profile)"
-// @Failure     403    {object} contracts.ErrorResponse "Administrator credentials required or access denied by macOS App Data"
+// @Failure     403    {object} contracts.ErrorResponse "Administrator credentials required or permission denied"
 // @Failure     404    {object} contracts.ErrorResponse "Unknown client"
 // @Failure     503    {object} contracts.ErrorResponse "Service unavailable"
 // @Router      /api/v1/connect/{client}/preview [get]
