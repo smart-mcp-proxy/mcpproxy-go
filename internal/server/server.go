@@ -1764,6 +1764,12 @@ func (s *Server) Shutdown() error {
 	// above lets their calls finish and ends their streams like any other.
 	s.stopOAuthStreamsOfRun(oauthRun)
 
+	// Issue #2247: the listener has drained; write the refusals the log
+	// still holds back.
+	if s.remote != nil {
+		s.remote.refusals.flushAll()
+	}
+
 	// Spec 101 US3 (B17): unsubscribe the activation observer and join any
 	// running re-protection sweep BEFORE the runtime closes, so no sweep
 	// writes to the store once Close begins.
@@ -3046,6 +3052,12 @@ func (s *Server) stopServer(run *serverRun) error {
 	// Spec 132: join the browser-login watcher. Only now: the HTTP shutdown
 	// above lets their calls finish and ends their streams like any other.
 	s.stopOAuthStreamsOfRun(oauthRun)
+
+	// Issue #2247: the listener has drained; write the refusals the log
+	// still holds back.
+	if s.remote != nil {
+		s.remote.refusals.flushAll()
+	}
 
 	// STEP 2: Disconnect upstream servers AFTER HTTP server is shut down
 	// This ensures no new requests can come in while we're disconnecting

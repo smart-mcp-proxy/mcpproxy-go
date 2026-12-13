@@ -306,7 +306,7 @@ func (s *Server) remoteRegister(w http.ResponseWriter, r *http.Request, _ remote
 		return
 	}
 	var req mcplogin.RegistrationRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, mcplogin.MaxBodyBytes))
+	dec := json.NewDecoder(http.MaxBytesReader(bodyLimitWriter(w), r.Body, mcplogin.MaxBodyBytes))
 	err := dec.Decode(&req)
 	if err == nil {
 		var extra json.RawMessage
@@ -582,7 +582,7 @@ func (s *Server) remoteToken(w http.ResponseWriter, r *http.Request, _ remoteing
 		oauthJSONError(w, http.StatusBadRequest, "invalid_request", "the body must be application/x-www-form-urlencoded")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, mcplogin.MaxBodyBytes)
+	r.Body = http.MaxBytesReader(bodyLimitWriter(w), r.Body, mcplogin.MaxBodyBytes)
 	if err := r.ParseForm(); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
@@ -884,14 +884,15 @@ func (st *remoteState) releaseStream(grantID string) {
 	}
 }
 
-func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecision, _ remoteingress.Result, clientID string) {
+func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecision, res remoteingress.Result, clientID string) {
 	svc := s.remoteSvc()
 	handler := s.remoteMCPHandler
 	if svc == nil || handler == nil {
-		refuseRequest(w, r, http.StatusNotFound)
+		s.refuseRemote(w, r, res, remoteRefuseUnavailable, http.StatusNotFound)
 		return
 	}
 	unauthorized := func() {
+		s.recordRefusal(r, res, remoteRefuseUnauthorized, http.StatusUnauthorized, clientID, "")
 		w.Header().Set("WWW-Authenticate", mcplogin.Challenge(d.origin, clientID))
 		oauthNoStore(w)
 		w.Header().Set("Content-Type", "application/json")
@@ -910,6 +911,7 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 	if err != nil {
 		var fb *runtime.ErrRemoteForbidden
 		if errors.As(err, &fb) {
+			s.recordRefusal(r, res, remoteRefuseForbidden, http.StatusForbidden, clientID, "")
 			remoteJSONRPCError(w, http.StatusForbidden, -32001, "remote access refused: "+fb.Error())
 			return
 		}
