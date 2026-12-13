@@ -884,14 +884,15 @@ func (st *remoteState) releaseStream(grantID string) {
 	}
 }
 
-func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecision, _ remoteingress.Result, clientID string) {
+func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecision, res remoteingress.Result, clientID string) {
 	svc := s.remoteSvc()
 	handler := s.remoteMCPHandler
 	if svc == nil || handler == nil {
-		refuseRequest(w, r, http.StatusNotFound)
+		s.refuseRemote(w, r, res, remoteRefuseUnavailable, http.StatusNotFound)
 		return
 	}
 	unauthorized := func() {
+		s.recordRefusal(r, res, remoteRefuseUnauthorized, http.StatusUnauthorized, clientID, "")
 		w.Header().Set("WWW-Authenticate", mcplogin.Challenge(d.origin, clientID))
 		oauthNoStore(w)
 		w.Header().Set("Content-Type", "application/json")
@@ -910,6 +911,7 @@ func (s *Server) remoteMCP(w http.ResponseWriter, r *http.Request, d remoteDecis
 	if err != nil {
 		var fb *runtime.ErrRemoteForbidden
 		if errors.As(err, &fb) {
+			s.recordRefusal(r, res, remoteRefuseForbidden, http.StatusForbidden, clientID, "")
 			remoteJSONRPCError(w, http.StatusForbidden, -32001, "remote access refused: "+fb.Error())
 			return
 		}

@@ -1693,6 +1693,10 @@ func (s *Server) Shutdown() error {
 	signal := s.shutdownSignal
 	s.mu.Unlock()
 
+	if s.remote != nil {
+		s.remote.refusals.close()
+	}
+
 	// Spec 024: Emit system_stop event before actual shutdown begins
 	if s.runtime != nil && !startTime.IsZero() {
 		uptimeSeconds := int64(time.Since(startTime).Seconds())

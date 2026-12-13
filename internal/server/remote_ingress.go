@@ -117,6 +117,9 @@ type remoteMode struct {
 
 	inflight atomic.Int64
 	counters *remoteCounters
+	// refusals writes the bounded refusal log (issue #2247); recordRefusal
+	// is the only writer of both it and counters.refuse.
+	refusals *remoteRefusalLog
 
 	// onSince is when this process last saw remote mode switched on (unix
 	// milliseconds, 0 while off); everClassified is set by the first request
@@ -131,7 +134,8 @@ func newRemoteMode(store func() remoteMarkerStore, logger *zap.Logger) *remoteMo
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	return &remoteMode{store: store, now: time.Now, logger: logger, counters: newRemoteCounters(time.Now)}
+	return &remoteMode{store: store, now: time.Now, logger: logger, counters: newRemoteCounters(time.Now),
+		refusals: newRemoteRefusalLog(logger, time.Now)}
 }
 
 // remoteDecision is what the choke point needs for one request.
@@ -436,8 +440,7 @@ func (s *Server) remoteChokePoint(local http.Handler) http.Handler {
 		res := remoteingress.Classify(r, ipc, d.headers)
 		if !res.Remote {
 			if remoteingress.CarriesRemoteCredential(r) {
-				m.counters.refuse(remoteRefuseLocalCredential, remoteingress.SignalNone)
-				refuseRequest(w, r, http.StatusUnauthorized)
+				s.refuseRemote(w, r, res, remoteRefuseLocalCredential, http.StatusUnauthorized)
 				return
 			}
 			local.ServeHTTP(w, r.WithContext(remoteingress.WithResult(r.Context(), res)))
@@ -450,8 +453,7 @@ func (s *Server) remoteChokePoint(local http.Handler) http.Handler {
 			if d.markerFailed {
 				reason = remoteRefuseMarkerUnwritable
 			}
-			m.counters.refuse(reason, res.Signal)
-			refuseRequest(w, r, http.StatusNotFound)
+			s.refuseRemote(w, r, res, reason, http.StatusNotFound)
 			return
 		}
 		s.serveRemote(w, r.WithContext(remoteingress.WithResult(r.Context(), res)), d, res)
@@ -550,28 +552,24 @@ func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, d remoteDec
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(remoteReadDeadline))
 	kind, clientID := remoteRoute(r)
 	if kind == remoteRouteNone {
-		m.counters.refuse(remoteRefuseNotAllowed, res.Signal)
-		refuseRequest(w, r, http.StatusNotFound)
+		s.refuseRemote(w, r, res, remoteRefuseNotAllowed, http.StatusNotFound)
 		return
 	}
 	hasBody := r.ContentLength != 0 || len(r.TransferEncoding) > 0
 	switch kind {
 	case remoteRouteRegister, remoteRouteToken:
 		if r.ContentLength > mcplogin.MaxBodyBytes {
-			m.counters.refuse(remoteRefuseBody, res.Signal)
-			refuseRequest(w, r, http.StatusRequestEntityTooLarge)
+			s.refuseRemote(w, r, res, remoteRefuseBody, http.StatusRequestEntityTooLarge)
 			return
 		}
 	case remoteRouteMCP:
 		if (r.Method != http.MethodPost && hasBody) || r.ContentLength > remoteMCPMaxBody {
-			m.counters.refuse(remoteRefuseBody, res.Signal)
-			refuseRequest(w, r, http.StatusRequestEntityTooLarge)
+			s.refuseRemote(w, r, res, remoteRefuseBody, http.StatusRequestEntityTooLarge)
 			return
 		}
 	default:
 		if hasBody {
-			m.counters.refuse(remoteRefuseBody, res.Signal)
-			refuseRequest(w, r, http.StatusRequestEntityTooLarge)
+			s.refuseRemote(w, r, res, remoteRefuseBody, http.StatusRequestEntityTooLarge)
 			return
 		}
 	}
@@ -585,14 +583,24 @@ func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, d remoteDec
 	}
 	if m.inflight.Add(1) > remoteMaxInFlight {
 		m.inflight.Add(-1)
-		m.counters.refuse(remoteRefuseBusy, res.Signal)
-		refuseRequest(w, r, http.StatusTooManyRequests)
+		s.refuseRemote(w, r, res, remoteRefuseBusy, http.StatusTooManyRequests)
 		return
 	}
 	defer m.inflight.Add(-1)
 	// Processing deadline (FR-009): the response must be written within
 	// remoteProcessingDeadline.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(remoteProcessingDeadline))
+	// A failed sign-in (any 4xx a sign-in route answers, whatever exit its
+	// handler took) is recorded here, once (issue #2247).
+	if reason := signInFailureReason(kind); reason != "" {
+		ow := &remoteOutcomeWriter{ResponseWriter: w}
+		w = ow
+		defer func() {
+			if ow.status >= 400 && ow.status < 500 {
+				s.recordRefusal(r, res, reason, ow.status, "", ow.oauthError())
+			}
+		}()
+	}
 	switch kind {
 	case remoteRouteASMetadata:
 		md := mcplogin.AuthorizationServerMetadata(d.origin)
@@ -621,6 +629,9 @@ func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, d remoteDec
 // response is written and net/http resets the stream since the body is
 // unread.
 func refuseRequest(w http.ResponseWriter, r *http.Request, status int) {
+	if ow := outcomeWriterOf(w); ow != nil {
+		ow.noteStatus(status)
+	}
 	body := refusalBody(status)
 	if r.ProtoMajor == 1 {
 		if conn, brw, err := http.NewResponseController(w).Hijack(); err == nil {
@@ -708,8 +719,8 @@ func closeWrite(conn net.Conn) {
 // --- counters (FR-034) ------------------------------------------------------------
 
 // remoteCounters counts classified and refused remote requests per minute,
-// by reason and by the classifying signal, for the last 24 hours. Nothing is
-// logged per request.
+// by reason and by the classifying signal, for the last 24 hours. Refusals
+// are counted only by recordRefusal, which also logs them (issue #2247).
 type remoteCounters struct {
 	mu      sync.Mutex
 	now     func() time.Time

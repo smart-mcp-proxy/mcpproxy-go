@@ -1,0 +1,125 @@
+//go:build !server
+
+package server
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
+)
+
+// Issue #2247: failed sign-ins on the remote allow-list (a rejected bearer on
+// /mcp/oauth/<client>, a failed /oauth/token or /oauth/register, an unknown
+// sign-in on /oauth/authorize) are counted and logged like the choke point's
+// refusals, without any credential, code or query value.
+func TestRemoteRefusalLog_FailedSignIns(t *testing.T) {
+	on := true
+	srv := newOAuthLoginTestServer(t, func(c *config.Config) {
+		c.MCPOAuthEnabled = true
+		c.RemoteOAuth = &config.RemoteOAuthConfig{Enabled: true, PublicOrigin: remoteTestOrigin, ClientIPHeader: "CF-Connecting-IP"}
+		c.Profiles = append(c.Profiles, config.ProfileConfig{Name: "phone", MaxTier: "read", AllowRemote: &on})
+	})
+	svc := srv.remoteSvc()
+	require.NotNil(t, svc)
+	_, err := svc.CreateClient(context.Background(), runtime.Actor{Kind: "admin", Name: "test"}, "chatgpt", "ChatGPT", "phone")
+	require.NoError(t, err)
+	if srv.remoteMCPHandler == nil {
+		srv.remoteMCPHandler = http.NotFoundHandler()
+	}
+	require.NotNil(t, srv.remote)
+	logs, _, _ := observeRefusals(srv.remote)
+	h := srv.remoteChokePoint(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("a remote request reached the local chain")
+	}))
+
+	send := func(method, target, ctype, body string, hdr map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, remoteTestOrigin+target, strings.NewReader(body))
+		r.RequestURI = target
+		r.RemoteAddr = "127.0.0.1:40000"
+		r.Header.Set("CF-Connecting-IP", "203.0.113.50")
+		if ctype != "" {
+			r.Header.Set("Content-Type", ctype)
+		}
+		if body == "" {
+			r.Body = http.NoBody
+			r.ContentLength = 0
+		}
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+
+	cases := []struct {
+		name       string
+		do         func() *httptest.ResponseRecorder
+		status     int
+		reason     string
+		clientID   string
+		oauthError string
+		path       string
+	}{
+		{"bogus bearer on the remote MCP address", func() *httptest.ResponseRecorder {
+			return send(http.MethodPost, "/mcp/oauth/chatgpt", "application/json", `{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+				map[string]string{"Authorization": "Bearer mcp_rat_bogussecret"})
+		}, http.StatusUnauthorized, "unauthorized", "chatgpt", "", "/mcp/oauth/chatgpt"},
+		{"no bearer on the remote MCP address", func() *httptest.ResponseRecorder {
+			return send(http.MethodPost, "/mcp/oauth/chatgpt", "application/json", `{}`, nil)
+		}, http.StatusUnauthorized, "unauthorized", "chatgpt", "", "/mcp/oauth/chatgpt"},
+		{"bogus code at the token endpoint", func() *httptest.ResponseRecorder {
+			form := url.Values{"grant_type": {"authorization_code"}, "code": {"mcp_rac_bogussecret"}, "client_id": {"x"},
+				"code_verifier": {"verifiersecret"}, "redirect_uri": {"https://chatgpt.com/connector_platform_oauth_redirect"}}
+			return send(http.MethodPost, "/oauth/token", "application/x-www-form-urlencoded", form.Encode(), nil)
+		}, http.StatusBadRequest, "token_failed", "", "invalid_grant", "/oauth/token"},
+		{"wrong media type at the token endpoint", func() *httptest.ResponseRecorder {
+			return send(http.MethodPost, "/oauth/token", "text/plain", "code=mcp_rac_bogussecret", nil)
+		}, http.StatusBadRequest, "token_failed", "", "invalid_request", "/oauth/token"},
+		{"bad registration", func() *httptest.ResponseRecorder {
+			return send(http.MethodPost, "/oauth/register", "application/json", `{"redirect_uris":"bogussecret"`, nil)
+		}, http.StatusBadRequest, "register_failed", "", "invalid_client_metadata", "/oauth/register"},
+		{"unknown sign-in at authorize", func() *httptest.ResponseRecorder {
+			return send(http.MethodGet, "/oauth/authorize?client_id=nobody&state=bogussecret", "", "", nil)
+		}, http.StatusBadRequest, "authorize_failed", "", "", "/oauth/authorize"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			logs.TakeAll()
+			key := c.reason + "/authority"
+			before := srv.remote.counters.snapshot(24 * time.Hour).Refused[key]
+			rec := c.do()
+			require.Equal(t, c.status, rec.Code, rec.Body.String())
+			lines := refusalLines(logs)
+			require.Len(t, lines, 1)
+			assert.Equal(t, 1, srv.remote.counters.snapshot(24 * time.Hour).Refused[key]-before, "counted with the line")
+			e := lines[0]
+			assert.Equal(t, c.reason, fieldString(e, "reason"))
+			assert.Equal(t, "authority", fieldString(e, "signal"), "the public Host is the first rule that matches")
+			assert.EqualValues(t, c.status, fieldInt(e, "status"))
+			assert.Equal(t, c.path, fieldString(e, "path"))
+			assert.Equal(t, "203.0.113.50", fieldString(e, "client_ip"))
+			assert.Equal(t, c.clientID, fieldString(e, "client_id"))
+			assert.Equal(t, c.oauthError, fieldString(e, "oauth_error"))
+			text := logText(lines)
+			assert.NotContains(t, text, "bogussecret")
+			assert.NotContains(t, text, "verifiersecret")
+		})
+	}
+
+	// A successful metadata request is not a refusal.
+	logs.TakeAll()
+	rec := send(http.MethodGet, "/.well-known/oauth-authorization-server", "", "", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Empty(t, refusalLines(logs))
+}
