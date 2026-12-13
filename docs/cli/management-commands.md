@@ -212,7 +212,7 @@ and every other key on the stored config is preserved.
 This means you can rotate a single Bearer token without seeing or
 touching any other header. The same applies to env vars on stdio servers.
 
-`--init-timeout` raises the deadline for the upstream's MCP `initialize`
+`--init-timeout` sets the deadline for the upstream's MCP `initialize`
 handshake, for a server that needs longer to start answering; it accepts a
 duration such as `120s` or `3m` and can be combined with the header and env
 flags below.
@@ -238,7 +238,7 @@ mcpproxy upstream patch obsidian-pilot \
 mcpproxy upstream patch slow-start --init-timeout 3m
 ```
 
-**Flags** (all repeatable):
+**Flags** (the header and env flags are repeatable):
 
 | Flag | Semantics |
 |---|---|
@@ -246,7 +246,7 @@ mcpproxy upstream patch slow-start --init-timeout 3m
 | `--header-remove NAME` | Delete a header by name |
 | `--env KEY=value` | Upsert one env var |
 | `--env-remove KEY` | Delete an env var by name |
-| `--init-timeout DURATION` | Set the MCP `initialize` handshake deadline (e.g. `120s`, `3m`); see [`init_timeout`](../configuration.md#server-fields) |
+| `--init-timeout DURATION` | Set the MCP `initialize` handshake deadline (e.g. `120s`, `3m`); given once (a repeat replaces the earlier value); see [`init_timeout`](../configuration.md#server-fields) |
 
 **Notes:**
 
