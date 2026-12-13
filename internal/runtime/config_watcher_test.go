@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -621,6 +622,67 @@ func TestConfigWatcher_SecretFileDirsWildcardToEmptyReloads(t *testing.T) {
 	got := rt.ConfigSnapshot().Config.SecretFileDirs
 	require.NotNil(t, got, "the edit must reach the running config")
 	assert.Empty(t, *got, "secret_file_dirs: [] from the file must be the running allow-list")
+}
+
+// TestConfigWatcher_SelfWriteSuppressedByMarkerWhenMemorySecretFileDirsIsStale:
+// memory can hold a different secret_file_dirs than the file (a reload that
+// failed for another reason leaves it stale). The snapshot comparison cannot
+// recognise mcpproxy's own save then — PersistableConfig takes the field from
+// the file, so FileEditsRestoredFields reads the file as edited — and the
+// self-write marker alone must keep the watcher from hot-reloading that save
+// (#2194). Without it every save re-ran ConnectAll and the reindex.
+func TestConfigWatcher_SelfWriteSuppressedByMarkerWhenMemorySecretFileDirsIsStale(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "mcp_config.json")
+
+	wildcard := config.SecretFileDirs{"*"}
+	initialCfg := config.DefaultConfig()
+	initialCfg.Listen = "127.0.0.1:0"
+	initialCfg.DataDir = tmpDir
+	initialCfg.SecretFileDirs = &wildcard
+	require.NoError(t, config.SaveConfig(initialCfg, cfgPath))
+	rt, err := New(initialCfg, cfgPath, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	// The file turns file references off; memory keeps "*" (written straight
+	// to the path, without a reload, as a failed one leaves it).
+	off := *initialCfg
+	none := config.SecretFileDirs{}
+	off.SecretFileDirs = &none
+	staging := filepath.Join(tmpDir, "staging.json")
+	require.NoError(t, config.SaveConfig(&off, staging))
+	edited, err := os.ReadFile(staging)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cfgPath, edited, 0o600))
+	require.Equal(t, wildcard, *rt.ConfigSnapshot().Config.SecretFileDirs, "premise: memory is stale on secret_file_dirs")
+
+	// mcpproxy's own save: the file keeps [] (the save takes it from the file)
+	// and the marker is armed for exactly those bytes.
+	require.NoError(t, rt.SaveConfiguration())
+	onDisk, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	trimmed := bytes.TrimSpace(onDisk)
+	require.True(t, rt.matchesRecentSelfWrite(trimmed), "premise: the saved bytes match a self-write marker")
+	// Premise: the snapshot comparison alone cannot vouch for them. The file
+	// holds the running config, but its secret_file_dirs is not memory's.
+	snap := rt.ConfigSnapshot().Config
+	current, err := json.Marshal(config.PersistableConfig(snap, cfgPath))
+	require.NoError(t, err)
+	require.True(t, config.FileHoldsConfig(trimmed, current), "premise: the file holds the persistable running config")
+	require.True(t, config.FileEditsRestoredFields(trimmed, snap), "premise: the file's secret_file_dirs differs from memory's")
+
+	rt.reloadFromDiskIfChanged(cfgPath)
+
+	assert.Equal(t, wildcard, *rt.ConfigSnapshot().Config.SecretFileDirs, "the marker alone must keep mcpproxy's own save from being reloaded")
+
+	// The same bytes are an external edit once no marker covers them, so it
+	// was the marker that suppressed the reload above.
+	rt.clearSelfWrites()
+	rt.reloadFromDiskIfChanged(cfgPath)
+	got := rt.ConfigSnapshot().Config.SecretFileDirs
+	require.NotNil(t, got, "without a marker the same bytes reload")
+	assert.Empty(t, *got)
 }
 
 // TestConfigWatcher_BackupRestoreCancelsPendingRestart: restoring a backup

@@ -86,7 +86,7 @@ type Fixture struct {
 	requests []Request
 	failList bool
 	delay    time.Duration
-	// hold, when not nil, keeps every answer back until it is closed.
+	// hold, when not nil, keeps skills/list answers back until it is closed.
 	hold chan struct{}
 	// closed is set by Close; a Hold after it holds nothing, so a handler
 	// still running during shutdown cannot pick up a new gate.
@@ -222,11 +222,14 @@ func (f *Fixture) SetDelay(d time.Duration) {
 	f.delay = d
 }
 
-// Hold keeps every answer back until release is called, while each message is
-// still recorded as it arrives. A test can then see a request counted and
-// change state before its answer goes out, with no timing window to miss on a
-// slow runner. A cancelled request stops waiting. release may be called more
-// than once, and Close releases what is still held.
+// Hold keeps skills/list answers back until release is called, while each
+// message is still recorded as it arrives. A test can then see a listing
+// counted and change state before its answer goes out, with no timing window
+// to miss on a slow runner. Only the listing waits: initialize, ping and the
+// file reads are answered at once, so a reconnect begun during a held refresh
+// (a retired connection, a reload) is not stalled behind it. A cancelled
+// request stops waiting. release may be called more than once, and Close
+// releases what is still held.
 func (f *Fixture) Hold() (release func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -383,7 +386,7 @@ func (f *Fixture) handle(w http.ResponseWriter, r *http.Request) {
 	hold := f.hold
 	f.mu.Unlock()
 
-	if hold != nil {
+	if hold != nil && req.Method == "skills/list" {
 		select {
 		case <-hold:
 		case <-r.Context().Done():
