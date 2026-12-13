@@ -597,7 +597,7 @@ func (s *Server) serveRemote(w http.ResponseWriter, r *http.Request, d remoteDec
 		w = ow
 		defer func() {
 			if ow.status >= 400 && ow.status < 500 {
-				s.recordRefusal(r, res, reason, ow.status, "", ow.oauthError())
+				s.recordRefusal(r, res, reason, ow.status, "", ow.oauthError)
 			}
 		}()
 	}

@@ -94,6 +94,9 @@ func oauthWriteJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func oauthJSONError(w http.ResponseWriter, status int, code, desc string) {
+	if ow := outcomeWriterOf(w); ow != nil {
+		ow.noteOAuthError(code) // a remote sign-in failure's log line (#2247)
+	}
 	oauthWriteJSON(w, status, map[string]string{"error": code, "error_description": desc})
 }
 

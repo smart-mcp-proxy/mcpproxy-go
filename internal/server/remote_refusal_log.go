@@ -1,8 +1,6 @@
 package server
 
 import (
-	"bytes"
-	"encoding/json"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -444,31 +442,21 @@ func (l *remoteRefusalLog) flushAll() {
 
 // remoteOutcomeWriter records the status and, for an error, the OAuth error
 // code a remote sign-in handler answered with, so serveRemote can record a
-// failed sign-in in one place whatever exit the handler took.
+// failed sign-in in one place whatever exit the handler took. It only
+// observes: it never sees or writes the response body (Write is the embedded
+// writer's own), and the error code is reported by oauthJSONError, which
+// chose it, not read back from the body.
 type remoteOutcomeWriter struct {
 	http.ResponseWriter
-	status int
-	body   bytes.Buffer // the start of an error body, to read its OAuth error code
+	status     int
+	oauthError string
 }
-
-const remoteOutcomeBodyPeek = 512
 
 func (w *remoteOutcomeWriter) WriteHeader(status int) {
 	if w.status == 0 {
 		w.status = status
 	}
 	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *remoteOutcomeWriter) Write(p []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	if w.status >= 400 && w.body.Len() < remoteOutcomeBodyPeek {
-		n := min(len(p), remoteOutcomeBodyPeek-w.body.Len())
-		w.body.Write(p[:n])
-	}
-	return w.ResponseWriter.Write(p)
 }
 
 func (w *remoteOutcomeWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -481,15 +469,11 @@ func (w *remoteOutcomeWriter) noteStatus(status int) {
 	}
 }
 
-// oauthError is the "error" member of a JSON error body, if any.
-func (w *remoteOutcomeWriter) oauthError() string {
-	var v struct {
-		Error string `json:"error"`
+// noteOAuthError is how oauthJSONError reports the error code it answers.
+func (w *remoteOutcomeWriter) noteOAuthError(code string) {
+	if w.oauthError == "" {
+		w.oauthError = code
 	}
-	if json.Unmarshal(w.body.Bytes(), &v) != nil {
-		return ""
-	}
-	return v.Error
 }
 
 // bodyLimitWriter is the writer to hand http.MaxBytesReader: net/http learns
