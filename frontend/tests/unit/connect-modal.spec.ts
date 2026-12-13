@@ -12,7 +12,7 @@ const deniedClient = {
   id: 'claude-code',
   name: 'Claude Code',
   config_path: '/Users/test/.claude.json',
-  exists: true,
+  exists: false,
   connected: false,
   supported: true,
   icon: 'claude-code',
