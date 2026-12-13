@@ -246,7 +246,7 @@ mcpproxy upstream patch slow-start --init-timeout 3m
 | `--header-remove NAME` | Delete a header by name |
 | `--env KEY=value` | Upsert one env var |
 | `--env-remove KEY` | Delete an env var by name |
-| `--init-timeout DURATION` | Set the MCP `initialize` handshake deadline (e.g. `120s`, `3m`); given once (a repeat replaces the earlier value); see [`init_timeout`](../configuration.md#server-fields) |
+| `--init-timeout DURATION` | Set the MCP `initialize` handshake deadline (e.g. `120s`, `3m`); given once (a repeat replaces the earlier value); stored as the server's `init_timeout` field (`1s`–`30m`; unset, the server inherits the global value, 30s by default) |
 
 **Notes:**
 
