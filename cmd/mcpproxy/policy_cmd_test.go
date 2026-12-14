@@ -19,7 +19,9 @@ import (
 func runPolicyCLI(t *testing.T, cfgPath, format, stdin string, args ...string) (string, string, error) {
 	t.Helper()
 	prevCfg, prevData, prevFormat, prevJSON := configFile, dataDir, globalOutputFormat, globalJSONOutput
-	t.Cleanup(func() { configFile, dataDir, globalOutputFormat, globalJSONOutput = prevCfg, prevData, prevFormat, prevJSON })
+	t.Cleanup(func() {
+		configFile, dataDir, globalOutputFormat, globalJSONOutput = prevCfg, prevData, prevFormat, prevJSON
+	})
 	configFile, dataDir, globalOutputFormat, globalJSONOutput = cfgPath, "", format, false
 
 	cmd := newPolicyCmd()
@@ -232,5 +234,21 @@ func TestPolicyMigrate_NoDatabase(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(data, "config.db")); !os.IsNotExist(err) {
 		t.Fatal("migrate --dry-run created config.db")
+	}
+}
+
+// A document's keys and values reach the issue messages; control characters
+// in them must not reach the terminal.
+func TestPolicyValidate_EscapesControlCharacters(t *testing.T) {
+	doc := "version: mcpproxy.policy/v1\nprofiles: {}\n\"evil\\e]52;c;aGk=\\a\": 1\n"
+	out, _, err := runPolicyCLI(t, "", "table", doc, "validate", "-")
+	if err == nil {
+		t.Fatal("want an invalid document")
+	}
+	if strings.ContainsRune(out, 0x1b) || strings.ContainsRune(out, 0x07) {
+		t.Fatalf("control characters reached the output: %q", out)
+	}
+	if !strings.Contains(out, `\u001b`) {
+		t.Errorf("escape not shown: %q", out)
 	}
 }

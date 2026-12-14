@@ -190,11 +190,13 @@
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/matcher"
-          }
+          },
+          "minProperties": 1
         },
         "when": {
           "type": "string",
-          "maxLength": 2048
+          "maxLength": 2048,
+          "pattern": "\\S"
         },
         "limit": {
           "$ref": "#/$defs/limit"
@@ -489,22 +491,64 @@
           ]
         }
       },
-      "if": {
-        "properties": {
-          "subject": {
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "subject": {
+                "required": [
+                  "anonymous"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "mode"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "subject": {
+                "required": [
+                  "client"
+                ]
+              }
+            }
+          },
+          "then": {
             "required": [
-              "anonymous"
+              "mode"
             ]
           }
+        },
+        {
+          "if": {
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "switchable"
+              }
+            }
+          },
+          "else": {
+            "required": [
+              "profile"
+            ],
+            "properties": {
+              "profile": {
+                "minLength": 1
+              }
+            }
+          }
         }
-      },
-      "then": {
-        "not": {
-          "required": [
-            "mode"
-          ]
-        }
-      }
+      ]
     },
     "subject": {
       "type": "object",

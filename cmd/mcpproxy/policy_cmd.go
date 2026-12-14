@@ -9,8 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net/http"
 	"os"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -59,7 +63,7 @@ When a configuration file is found, warnings also name servers that are not
 configured. Exit code 0 means valid (warnings allowed); 4 means invalid.`,
 		Example: `  mcpproxy policy validate policy.yaml
   cat policy.yaml | mcpproxy policy validate - -o json`,
-		Args: cobra.ExactArgs(1),
+		Args: argsOrHelpJSON(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var data []byte
 			var err error
@@ -150,7 +154,24 @@ func issueLine(is policy.Issue) string {
 	if path == "" {
 		path = "(document)"
 	}
-	return fmt.Sprintf("%s  %s  %s", path, is.Code, is.Message)
+	return fmt.Sprintf("%s  %s  %s", escapeControls(path), is.Code, escapeControls(is.Message))
+}
+
+// escapeControls makes control characters from a document (keys and values
+// are echoed in messages) visible instead of sending them to the terminal.
+func escapeControls(s string) string {
+	if !strings.ContainsFunc(s, unicode.IsControl) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			fmt.Fprintf(&b, "\\u%04x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // printStructuredTo writes v as JSON or YAML, per -o.
@@ -195,11 +216,14 @@ func newPolicyMigrateCmd() *cobra.Command {
 		Short: "Print the policy document the current profile configuration converts to",
 		Long: `Convert the profiles and anonymous_profile of the configuration file, the
 profile pins of agent tokens and client credentials, and the browser-login
-client bindings into a policy document, and print it. Nothing is written.
+client bindings into a policy document, and print it. No policy,
+configuration or credential is written.
 
 The credential records are read from config.db opened read-only. When a
-running core holds the database, they are read from that core over its REST
-API instead.
+running core holds the database (or it belongs to the service account), they
+are read from that core over its REST API instead; as with mcpproxy doctor,
+listing clients there lets the core finalize a key rotation whose overlap has
+ended.
 
 Every tools.allow / tools.deny entry becomes one rule with the id allow-<n>
 or deny-<n> (n counts from 1 in file order), so the output is stable.`,
@@ -243,14 +267,16 @@ func policyBindingSources(cfg *config.Config) ([]auth.AgentToken, []policy.OAuth
 			source = bindingSourceNone
 		}
 		return tokens, oauthRecords(stored), source, nil, nil
-	case errors.As(err, &locked):
-		tokens, oauth, cerr := policyBindingSourcesFromCore(cfg)
+	case errors.As(err, &locked) || errors.Is(err, fs.ErrPermission):
+		// Held by the running core, or owned by the service account on a
+		// packaged install: ask the core.
+		tokens, oauth, notes, cerr := policyBindingSourcesFromCore(cfg)
 		if cerr != nil {
-			return nil, nil, "", nil, fmt.Errorf("config.db is in use by another process and the running core could not be asked: %w", cerr)
+			return nil, nil, "", nil, fmt.Errorf("config.db could not be read (%v) and the running core could not be asked: %w", err, cerr)
 		}
-		return tokens, oauth, bindingSourceCore, []string{
+		return tokens, oauth, bindingSourceCore, append([]string{
 			"bindings were read from the running core's REST API; a browser-login binding is visible there only for a client with no API-key record",
-		}, nil
+		}, notes...), nil
 	default:
 		return nil, nil, "", nil, err
 	}
@@ -265,16 +291,19 @@ func oauthRecords(in map[string]storage.OAuthClientBinding) []policy.OAuthBindin
 }
 
 // policyBindingSourcesFromCore lists token records and client bindings from
-// the running core (GET /api/v1/tokens and /api/v1/clients).
-func policyBindingSourcesFromCore(cfg *config.Config) ([]auth.AgentToken, []policy.OAuthBindingRecord, error) {
+// the running core (GET /api/v1/tokens and /api/v1/clients). Listing clients
+// is not free of effects: like `mcpproxy doctor`, it lets the core finalize a
+// staged key rotation whose overlap has ended (reconcile on read). A core
+// without the clients list (server edition) gives the token pins alone.
+func policyBindingSourcesFromCore(cfg *config.Config) ([]auth.AgentToken, []policy.OAuthBindingRecord, []string, error) {
 	client, ok := newDaemonClient(cfg, nil)
 	if !ok {
-		return nil, nil, errors.New("no running core found")
+		return nil, nil, nil, errors.New("no running core found")
 	}
 	sess := &restSession{client: client}
 	data, ref, err := sess.call("GET", "/api/v1/tokens", nil)
 	if err := refusalError(ref, err); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var tr struct {
 		Tokens []struct {
@@ -287,7 +316,7 @@ func policyBindingSourcesFromCore(cfg *config.Config) ([]auth.AgentToken, []poli
 		} `json:"tokens"`
 	}
 	if err := json.Unmarshal(data, &tr); err != nil {
-		return nil, nil, fmt.Errorf("decode token list: %w", err)
+		return nil, nil, nil, fmt.Errorf("decode token list: %w", err)
 	}
 	tokens := make([]auth.AgentToken, 0, len(tr.Tokens))
 	for _, t := range tr.Tokens {
@@ -299,8 +328,11 @@ func policyBindingSourcesFromCore(cfg *config.Config) ([]auth.AgentToken, []poli
 	}
 
 	data, ref, err = sess.call("GET", "/api/v1/clients", nil)
+	if err == nil && ref != nil && ref.Status == http.StatusNotFound {
+		return tokens, nil, []string{"this core has no client list (server edition): browser-login bindings are not included"}, nil
+	}
 	if err := refusalError(ref, err); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var cr struct {
 		Clients []struct {
@@ -312,7 +344,7 @@ func policyBindingSourcesFromCore(cfg *config.Config) ([]auth.AgentToken, []poli
 		} `json:"clients"`
 	}
 	if err := json.Unmarshal(data, &cr); err != nil {
-		return nil, nil, fmt.Errorf("decode client list: %w", err)
+		return nil, nil, nil, fmt.Errorf("decode client list: %w", err)
 	}
 	var oauth []policy.OAuthBindingRecord
 	for _, c := range cr.Clients {
@@ -322,7 +354,7 @@ func policyBindingSourcesFromCore(cfg *config.Config) ([]auth.AgentToken, []poli
 			oauth = append(oauth, policy.OAuthBindingRecord{ClientID: c.ID, ProfilePin: c.Profile, ProfileMode: c.ProfileMode})
 		}
 	}
-	return tokens, oauth, nil
+	return tokens, oauth, nil, nil
 }
 
 func runPolicyMigrate(cmd *cobra.Command, cfg *config.Config, tokens []auth.AgentToken, oauth []policy.OAuthBindingRecord, source string) error {
@@ -365,8 +397,12 @@ func runPolicyMigrate(cmd *cobra.Command, cfg *config.Config, tokens []auth.Agen
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "# mcpproxy policy migrate --dry-run: nothing was written.\n# bindings read from: %s\n# content hash: %s\n", source, hash)
-		_, _ = out.Write(y)
+		if _, err := fmt.Fprintf(out, "# mcpproxy policy migrate --dry-run: nothing was written.\n# bindings read from: %s\n# content hash: %s\n", source, hash); err != nil {
+			return err
+		}
+		if _, err := out.Write(y); err != nil {
+			return err
+		}
 		stderr := cmd.ErrOrStderr()
 		for _, e := range errs {
 			fmt.Fprintf(stderr, "error    %s\n", issueLine(e))

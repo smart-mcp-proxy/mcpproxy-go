@@ -90,6 +90,9 @@ func (v *validator) err(path, code, format string, args ...any) {
 }
 
 func (v *validator) warnf(path, code, format string, args ...any) {
+	if len(v.warn) >= MaxWarnings {
+		return
+	}
 	v.warn = append(v.warn, Issue{Path: path, Code: code, Message: fmt.Sprintf(format, args...)})
 }
 
@@ -341,6 +344,10 @@ func (v *validator) rule(profileName string, p Profile, inProfile map[string]str
 		v.err(rp+"/limit", CodeLimitNotAllowed, "a `limit` block is only allowed on a limit rule")
 	}
 
+	if r.Args != nil && len(r.Args) == 0 {
+		v.err(rp+"/args", CodeInvalidValue, "rule %q: `args` must not be empty; leave it out for a rule without argument matchers", r.ID)
+	}
+
 	// Features the rule uses must be listed in `requires` (FR-004).
 	if len(r.Args) > 0 && !v.listed[FeatureArgs] {
 		v.err(rp+"/args", CodeUnlistedFeature, "rule %q uses argument matchers: list %q in `requires`", r.ID, FeatureArgs)
@@ -515,6 +522,15 @@ func selectorsOverlap(a, b Rule, env *Env) bool {
 	return false
 }
 
+func sharesArgPath(a, b Rule) bool {
+	for path := range b.Args {
+		if _, ok := a.Args[path]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // disjointRequires warns about two require rules that can apply to one tool
 // and pin the same argument path to disjoint equals / one_of values: no call
 // can satisfy both.
@@ -523,8 +539,14 @@ func (v *validator) disjointRequires(profileName, base string, rules []Rule) {
 		if rules[j].Effect != EffectRequire {
 			continue
 		}
+		if len(rules[j].Args) == 0 {
+			continue
+		}
 		for k := j + 1; k < len(rules); k++ {
-			if rules[k].Effect != EffectRequire || !selectorsOverlap(rules[j], rules[k], v.env) {
+			if len(v.warn) >= MaxWarnings {
+				return
+			}
+			if rules[k].Effect != EffectRequire || !sharesArgPath(rules[j], rules[k]) || !selectorsOverlap(rules[j], rules[k], v.env) {
 				continue
 			}
 			for path, mk := range rules[k].Args {
@@ -580,6 +602,9 @@ func (v *validator) bindings() {
 			v.err(bp+"/mode", CodeModeNotAllowed, "the anonymous binding takes no mode")
 		case b.Mode != "" && b.Mode != ModeLocked && b.Mode != ModeSwitchable:
 			v.err(bp+"/mode", CodeInvalidEnum, "invalid mode %q: must be locked or switchable", b.Mode)
+		case s.Client != "" && b.Mode == "":
+			// A Spec 108 client credential always carries its mode.
+			v.err(bp+"/mode", CodeInvalidEnum, "a client binding needs mode locked or switchable")
 		}
 
 		switch {

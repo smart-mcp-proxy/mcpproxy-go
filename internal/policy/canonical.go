@@ -23,7 +23,22 @@ const HashPrefix = "pr1-"
 // round-trips through encoding/json, including null operands and the
 // pointer-to-empty-list fields).
 func clone(doc *Document) (*Document, error) {
-	b, err := json.Marshal(doc)
+	// A pointer to a nil list means "present and empty"; encoding/json would
+	// write it as null and lose that, so make those lists non-nil first.
+	src := *doc
+	if doc.Profiles != nil {
+		src.Profiles = make(map[string]Profile, len(doc.Profiles))
+		for name, p := range doc.Profiles {
+			if p.Rules != nil && *p.Rules == nil {
+				p.Rules = &[]Rule{}
+			}
+			if p.SwitchableTo != nil && *p.SwitchableTo == nil {
+				p.SwitchableTo = &[]string{}
+			}
+			src.Profiles[name] = p
+		}
+	}
+	b, err := json.Marshal(&src)
 	if err != nil {
 		return nil, err
 	}

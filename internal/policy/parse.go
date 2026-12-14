@@ -2,6 +2,7 @@ package policy
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ func Parse(data []byte) (*Document, []Issue) {
 	if len(data) > MaxDocumentBytes {
 		return nil, []Issue{{Path: "", Code: CodeTooLarge, Message: fmt.Sprintf("the document is %d bytes; at most %d (1 MiB) are allowed", len(data), MaxDocumentBytes)}}
 	}
+	data = jsonForYAML(data)
 	var root yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&root); err != nil {
@@ -36,6 +38,9 @@ func Parse(data []byte) (*Document, []Issue) {
 	}
 	if root.Kind != yaml.DocumentNode || len(root.Content) != 1 {
 		return nil, []Issue{{Path: "", Code: CodeInvalidSyntax, Message: "the document is empty"}}
+	}
+	if issue, ok := checkNodeBudget(root.Content[0]); !ok {
+		return nil, []Issue{issue}
 	}
 	var issues []Issue
 	walkNode(root.Content[0], reflect.TypeOf(Document{}), "", &issues)
@@ -52,6 +57,54 @@ func Parse(data []byte) (*Document, []Issue) {
 	}
 	normalize(&doc)
 	return &doc, nil
+}
+
+// jsonForYAML re-escapes the string literals of a JSON document in the
+// form the YAML reader takes. yaml.v3 refuses two escapes JSON allows: `\/`
+// and UTF-16 surrogate pairs (`\ud83d\ude80`). Each literal that has a
+// backslash is decoded by encoding/json and written back with only the
+// escapes both accept. It touches only valid JSON, where every string is
+// double-quoted and on one line, so line numbers are kept.
+func jsonForYAML(data []byte) []byte {
+	if !bytes.Contains(data, []byte(`\`)) || !json.Valid(data) {
+		return data
+	}
+	out := make([]byte, 0, len(data))
+	for i := 0; i < len(data); {
+		if data[i] != '"' {
+			out = append(out, data[i])
+			i++
+			continue
+		}
+		j := i + 1
+		escaped := false
+		for ; j < len(data) && data[j] != '"'; j++ {
+			if data[j] == '\\' {
+				escaped = true
+				j++
+			}
+		}
+		lit := data[i : j+1]
+		i = j + 1
+		if !escaped {
+			out = append(out, lit...)
+			continue
+		}
+		var str string
+		if err := json.Unmarshal(lit, &str); err != nil {
+			out = append(out, lit...)
+			continue
+		}
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(str); err != nil {
+			out = append(out, lit...)
+			continue
+		}
+		out = append(out, bytes.TrimSuffix(buf.Bytes(), []byte("\n"))...)
+	}
+	return out
 }
 
 // Load parses and validates a document: the one entry point for file load,
@@ -100,7 +153,53 @@ func ptr(base string, tokens ...any) string {
 	return b.String()
 }
 
-var tMatcher = reflect.TypeOf(Matcher{})
+var (
+	tMatcher = reflect.TypeOf(Matcher{})
+	tRule    = reflect.TypeOf(Rule{})
+)
+
+// maxNodes bounds the parsed tree. A 1 MiB document holds far fewer nodes
+// than this; the bound only stops pathological inputs before the walk.
+const maxNodes = 1 << 20
+
+// checkNodeBudget refuses YAML anchors and aliases (an alias re-reads a
+// subtree, so a small document could expand without bound in the walk and
+// in the decoder) and trees over maxNodes nodes. Policy documents have no
+// use for them: every rule and binding is written out.
+func checkNodeBudget(root *yaml.Node) (Issue, bool) {
+	stack := []*yaml.Node{root}
+	count := 0
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		count++
+		if count > maxNodes {
+			return Issue{Path: "", Code: CodeTooLarge, Message: fmt.Sprintf("the document has more than %d nodes", maxNodes)}, false
+		}
+		if n.Kind == yaml.AliasNode || n.Anchor != "" {
+			return Issue{Path: "", Code: CodeInvalidSyntax, Message: fmt.Sprintf("line %d: YAML anchors and aliases (&name, *name) are not supported in a policy document", n.Line)}, false
+		}
+		stack = append(stack, n.Content...)
+	}
+	return Issue{}, true
+}
+
+func isNull(n *yaml.Node) bool {
+	return n.Kind == yaml.ScalarNode && n.ShortTag() == "!!null"
+}
+
+// emptyCondition reports an empty `when` string or `args` mapping: written
+// out, they would read as a condition while meaning none, and an empty value
+// would slip past the feature gate (FR-004).
+func emptyCondition(key string, v *yaml.Node) bool {
+	switch key {
+	case "when":
+		return v.Kind == yaml.ScalarNode && v.ShortTag() == "!!str" && strings.TrimSpace(v.Value) == ""
+	case "args":
+		return v.Kind == yaml.MappingNode && len(v.Content) == 0
+	}
+	return false
+}
 
 // yamlFields maps a struct's yaml keys to field types.
 func yamlFields(rt reflect.Type) map[string]reflect.Type {
@@ -131,8 +230,12 @@ func typeIssue(path, want string, n *yaml.Node) Issue {
 // walkNode checks node n against Go type rt the way the strict decoder will,
 // but reports every problem with its JSON pointer.
 func walkNode(n *yaml.Node, rt reflect.Type, path string, issues *[]Issue) {
-	n = resolveAlias(n)
 	if n == nil {
+		return
+	}
+	// An explicit null is the field left out, for the kinds whose zero
+	// value means "absent" (servers: null is servers: []).
+	if isNull(n) && (rt.Kind() == reflect.Pointer || rt.Kind() == reflect.Slice || rt.Kind() == reflect.Map) {
 		return
 	}
 	if rt == tMatcher {
@@ -152,6 +255,10 @@ func walkNode(n *yaml.Node, rt reflect.Type, path string, issues *[]Issue) {
 			ft, ok := fields[key]
 			if !ok {
 				*issues = append(*issues, Issue{Path: p, Code: CodeUnknownField, Message: fmt.Sprintf("unknown field %q (line %d)", key, v.Line)})
+				return
+			}
+			if rt == tRule && emptyCondition(key, v) {
+				*issues = append(*issues, Issue{Path: p, Code: CodeInvalidValue, Message: fmt.Sprintf("%s must not be empty (line %d): leave the key out for a rule without conditions", key, v.Line)})
 				return
 			}
 			walkNode(v, ft, p, issues)
@@ -199,7 +306,7 @@ func walkNode(n *yaml.Node, rt reflect.Type, path string, issues *[]Issue) {
 func walkMapping(n *yaml.Node, path string, issues *[]Issue, visit func(key string, v *yaml.Node, p string)) {
 	seen := map[string]bool{}
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		k := resolveAlias(n.Content[i])
+		k := n.Content[i]
 		if k.Kind != yaml.ScalarNode || (k.ShortTag() != "!!str") || k.Value == "<<" {
 			*issues = append(*issues, Issue{Path: path, Code: CodeInvalidType, Message: fmt.Sprintf("line %d: a key must be a plain string", k.Line)})
 			continue

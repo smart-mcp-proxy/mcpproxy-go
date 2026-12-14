@@ -68,6 +68,8 @@ const (
 
 // Limits of the spec's Edge Cases (FR-006).
 const (
+	// MaxWarnings caps the warnings one Validate returns.
+	MaxWarnings       = 1000
 	MaxDocumentBytes  = 1 << 20
 	MaxProfiles       = 200
 	MaxRules          = 2000

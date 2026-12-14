@@ -54,7 +54,7 @@ In this version a document may only use what profiles can already express: uncon
 
 ### Limits
 
-A document is at most 1 MiB, with at most 200 profiles, 2,000 rules and 64 values in any list.
+A document is at most 1 MiB, with at most 200 profiles and 2,000 rules. The `servers`, `switchable_to`, `requires` and rule `tools` lists, and the value lists of argument matchers, hold at most 64 entries each. YAML anchors and aliases (`&name`, `*name`) are not accepted: write every rule and binding out.
 
 ## Checking a document
 
@@ -74,7 +74,7 @@ mcpproxy policy migrate --dry-run
 mcpproxy policy migrate --dry-run -o json
 ```
 
-This prints the document your current configuration converts to: the `profiles` and `anonymous_profile` of `mcp_config.json`, the profile pins of agent tokens and client credentials, and the browser-login client bindings. It writes nothing: the credential records are read from `config.db` opened read-only, or, when a running core holds the database, from that core over its REST API. Every `tools.allow` and `tools.deny` entry becomes one rule with the id `allow-<n>` or `deny-<n>` (`n` counts from 1 in the order of the file), so the preview is the same every time.
+This prints the document your current configuration converts to: the `profiles` and `anonymous_profile` of `mcp_config.json`, the profile pins of agent tokens and client credentials, and the browser-login client bindings. It writes no policy, configuration or credential: the credential records are read from `config.db` opened read-only, or, when a running core holds the database (or the database belongs to the service account), from that core over its REST API. Listing clients through the core has the same effect as `mcpproxy doctor`: a staged key rotation whose overlap has ended is finalized. A core without the client list (server edition) gives the token pins alone. Every `tools.allow` and `tools.deny` entry becomes one rule with the id `allow-<n>` or `deny-<n>` (`n` counts from 1 in the order of the file), so the preview is the same every time.
 
 The conversion changes no access decision: every converted profile decides every tool exactly as the original profile does. A test in the repository checks this for every profile fixture of the profile test suites.
 

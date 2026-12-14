@@ -127,9 +127,11 @@ func Diff(a, b *Document) []Change {
 		switch {
 		case !inA:
 			out = append(out, Change{Op: OpAdd, Kind: ChangeProfile, Profile: name, Path: base})
+			out = append(out, diffRules(name, base, nil, pb.RuleList(), a, b)...)
 			continue
 		case !inB:
 			out = append(out, Change{Op: OpRemove, Kind: ChangeProfile, Profile: name, Path: base})
+			out = append(out, diffRules(name, base, pa.RuleList(), nil, a, b)...)
 			continue
 		}
 		for _, f := range profileFields {
@@ -152,13 +154,42 @@ func Diff(a, b *Document) []Change {
 				out = append(out, Change{Op: op(va, vb), Kind: ChangeProfileField, Profile: name, Field: f, Path: base + "/" + f})
 			}
 		}
-		out = append(out, diffRules(name, base, pa.RuleList(), pb.RuleList())...)
+		out = append(out, diffRules(name, base, pa.RuleList(), pb.RuleList(), a, b)...)
 	}
-	out = append(out, diffBindings(ca.Bindings, cb.Bindings)...)
+	out = append(out, diffBindings(ca.Bindings, cb.Bindings, a, b)...)
 	return out
 }
 
-func diffRules(name, base string, a, b []Rule) []Change {
+// ruleIndex returns the position of rule id in profile name of doc as the
+// caller wrote it (paths point into the caller's document, not the sorted
+// canonical copy), or -1.
+func ruleIndex(doc *Document, name, id string) int {
+	if doc == nil {
+		return -1
+	}
+	for i, r := range doc.Profiles[name].RuleList() {
+		if r.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func bindingIndex(doc *Document, key SubjectKey) int {
+	if doc == nil {
+		return -1
+	}
+	for i, x := range doc.Bindings {
+		if x.Subject.Key() == key {
+			return i
+		}
+	}
+	return -1
+}
+
+// diffRules compares the canonical rule lists a and b; origA and origB are
+// the documents as given, for paths.
+func diffRules(name, base string, a, b []Rule, origA, origB *Document) []Change {
 	type pos struct {
 		i int
 		r Rule
@@ -184,17 +215,17 @@ func diffRules(name, base string, a, b []Rule) []Change {
 		rb, inB := ib[id]
 		switch {
 		case !inA:
-			out = append(out, Change{Op: OpAdd, Kind: ChangeRule, Profile: name, RuleID: id, Path: ptr(base, "rules", rb.i)})
+			out = append(out, Change{Op: OpAdd, Kind: ChangeRule, Profile: name, RuleID: id, Path: ptr(base, "rules", ruleIndex(origB, name, id))})
 		case !inB:
-			out = append(out, Change{Op: OpRemove, Kind: ChangeRule, Profile: name, RuleID: id, Path: ptr(base, "rules", ra.i)})
+			out = append(out, Change{Op: OpRemove, Kind: ChangeRule, Profile: name, RuleID: id, Path: ptr(base, "rules", ruleIndex(origA, name, id))})
 		case jsonOf(ra.r) != jsonOf(rb.r):
-			out = append(out, Change{Op: OpChange, Kind: ChangeRule, Profile: name, RuleID: id, Path: ptr(base, "rules", rb.i)})
+			out = append(out, Change{Op: OpChange, Kind: ChangeRule, Profile: name, RuleID: id, Path: ptr(base, "rules", ruleIndex(origB, name, id))})
 		}
 	}
 	return out
 }
 
-func diffBindings(a, b []Binding) []Change {
+func diffBindings(a, b []Binding, origA, origB *Document) []Change {
 	type pos struct {
 		i int
 		b Binding
@@ -220,11 +251,11 @@ func diffBindings(a, b []Binding) []Change {
 		bb, inB := ib[SubjectKey(k)]
 		switch {
 		case !inA:
-			out = append(out, Change{Op: OpAdd, Kind: ChangeBinding, Subject: k, Path: ptr("/bindings", bb.i)})
+			out = append(out, Change{Op: OpAdd, Kind: ChangeBinding, Subject: k, Path: ptr("/bindings", bindingIndex(origB, SubjectKey(k)))})
 		case !inB:
-			out = append(out, Change{Op: OpRemove, Kind: ChangeBinding, Subject: k, Path: ptr("/bindings", ba.i)})
+			out = append(out, Change{Op: OpRemove, Kind: ChangeBinding, Subject: k, Path: ptr("/bindings", bindingIndex(origA, SubjectKey(k)))})
 		case jsonOf(ba.b) != jsonOf(bb.b):
-			out = append(out, Change{Op: OpChange, Kind: ChangeBinding, Subject: k, Path: ptr("/bindings", bb.i)})
+			out = append(out, Change{Op: OpChange, Kind: ChangeBinding, Subject: k, Path: ptr("/bindings", bindingIndex(origB, SubjectKey(k)))})
 		}
 	}
 	return out
