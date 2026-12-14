@@ -199,7 +199,7 @@ type RuleOp struct {
 
 `Actor` = `{Kind, Name, CredentialID}`; `CredentialID` is the id of the credential that authenticated the request (token record id for an API key or agent token; OAuth grant id for a browser-login session, also when the client has a token record too); ownership checks compare it.
 
-`policy_pending` also holds the `policy_change` row, written in the commit transaction (research R8). The funnel carries no credential operations.
+`policy_pending` also holds the `policy_change` row, written in the commit transaction (research R8). The funnel carries no credential operations. Credential records gain one flag, `reconnect_hold`, which resolves the client to deny-all while a mixed-direction reconnect is in progress (research R8); it is credential state, not policy.
 
 A proposal from a scoped caller always has `Ops` on the proposer's own effective profile; `Document` proposals come only from an administrator credential on the MCP door.
 
