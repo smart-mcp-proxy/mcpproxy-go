@@ -12,7 +12,8 @@ No storage changes. Three new top-level config fields (both editions), read per 
 
 `web_ui_base_path` / prefix header value (one function, `webprefix.Validate`, used by both paths):
 - config: empty → off. Header: absent → no prefix.
-- `^/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$`, ≤ 256 bytes, ≤ 16 segments, no segment equal to `.` or `..`, first segment not reserved (spec FR-003 list, case-insensitive).
+- `^/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$`, ≤ 256 bytes, ≤ 16 segments, no segment equal to `.` or `..`.
+- Static `web_ui_base_path` only: must not overlap a registered route or UI deep-link prefix (spec FR-003a). Header values are not subject to this.
 - A present header that is empty or `/` is invalid (400).
 - Anything else is an error naming the rule; never trimmed or cleaned.
 

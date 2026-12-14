@@ -14,7 +14,7 @@ From `origin/main` 2b098a774. Line numbers may drift by a few lines. "Change" sa
 | `src/services/api.ts:1357-1389` | activity export URL for `window.open` | prefixed [PR-2] |
 | `src/services/api.ts:127-179` | API key from `?apikey=`, kept in `localStorage` | under a prefix: no `localStorage`, remove old entry; replacement per OQ-1 [PR-3] |
 | `src/services/auth-api.ts:2,51-108` | `API_BASE='/api/v1'`; `getLoginUrl` → `/api/v1/auth/login?redirect_uri=<pathname>` | prefixed via helper [PR-2] |
-| `src/stores/auth.ts:155` | `window.location.href = getLoginUrl(pathname)` | unchanged once helper is prefixed [PR-2] |
+| `src/stores/auth.ts:155` | `window.location.href = getLoginUrl(pathname)` | send the route path WITHOUT the prefix (`/ui/...`, FR-011a); only the login URL itself is prefixed [PR-2] |
 | `src/views/teams/{UserServers,UserActivity,UserTokens,UserDiagnostics,AdminDashboard,AdminUsers,AdminServers}.vue` | raw `fetch('/api/v1/…')` (≈25 calls) | route through the API helper; ESLint rule forbids `'/api/v1` literals outside `services/` [PR-2] |
 | `src/utils/mcpEndpoint.ts:3-12`, `utils/routingMode.ts`, `components/ModeSwitcher.vue` | `origin + '/mcp…'` snippets | `origin + prefix + '/mcp…'`, labelled "through the proxy" [PR-2] |
 | `src/components/OnboardingWizard.vue:1263` | `router.resolve(path).href` | already router-relative |
@@ -28,7 +28,7 @@ From `origin/main` 2b098a774. Line numbers may drift by a few lines. "Change" sa
 | `internal/server/server.go:4172` | `remoteChokePoint(s.localHandler)` outermost | unchanged; alias middleware goes inside `localHandler` [PR-1] |
 | `internal/server/server.go:4086-4087` | `StripPrefix("/ui")`, mount `/ui/` | unchanged (alias strips `<base>` before the mux) [PR-1] |
 | `internal/server/server.go:4089-4100` | root → `/ui/`; deep link → `uiRedirectTarget` | `P/ui/` [PR-1] |
-| `internal/server/ui_redirect.go:66` | `"/ui" + escaped` | `P + "/ui" + escaped` [PR-1] |
+| `internal/server/ui_redirect.go:66` | `"/ui" + escaped` | unchanged: the FR-011 `Location` wrapper adds `P`; the handler must NOT [PR-1] |
 | `internal/server/server.go:874-893` `createSelectiveWebUIProtectedHandler` | `frame-ancestors 'none'` + `DENY` on every UI response | policy from live config, consent route always `'none'`, `base-uri 'self'`, `Sec-Fetch-Dest` refusal [PR-1 base-uri, PR-4 framing] |
 | `web/web.go:66-130` | serves index for SPA routes; adds edition `<meta>` | rewrite the one `<base>`; `Cache-Control: no-store` on index documents [PR-1] |
 | `internal/server/web_ui_handler.go` | wraps the handler with startup config | reads live config [PR-1] |
@@ -51,11 +51,11 @@ From `origin/main` 2b098a774. Line numbers may drift by a few lines. "Change" sa
 | Where | Today | Change |
 |---|---|---|
 | `auth/session_store.go:113-124` | session cookie `Path=/` | `Path=P/` when a prefix applies; set/clear symmetric [PR-3s] |
-| `auth/oauth_handler.go:188,923-940` | `defaultLoginRedirect="/ui/"`; `sanitizeLoginRedirect` | `P/ui/`; accept only `P/ui/…` [PR-3s] |
+| `auth/oauth_handler.go:188,923-940` | `defaultLoginRedirect="/ui/"`; `sanitizeLoginRedirect` | default stays `/ui/` (wrapper adds `P`); accept only unprefixed, normal-form `/ui/…` (FR-011a) [PR-3s] |
 | `auth/oauth_handler.go:268-272,964` | callback from `public_url` + `/api/v1/auth/callback` | `public_url + web_ui_base_path + callbackPath`; doctor error for header mode + OIDC without static base [PR-3s, PR-6] |
 | `config/server_edition_config.go:246` `ValidatePublicURL` | rejects any path | unchanged (public_url stays origin-only) |
 | `auth/login_pages.go:42` | `<a href="/api/v1/auth/login">` | `P/api/v1/auth/login` (escaped) [PR-3s] |
-| `api/credential_handlers.go:33,308-341` | `/ui/?…` redirects | `P/ui/?…` [PR-3s] |
+| `api/credential_handlers.go:33,308-341` | `/ui/?…` landing redirects; provider callback URL | landing unchanged (wrapper adds `P`); provider callback built per FR-014a with the static base [PR-3s] |
 
 ## CLI (`cmd/mcpproxy`)
 
