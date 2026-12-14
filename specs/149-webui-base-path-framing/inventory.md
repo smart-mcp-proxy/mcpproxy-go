@@ -1,0 +1,70 @@
+# Inventory: every place that builds or assumes a UI, API, SSE, redirect, OAuth or cookie URL
+
+From `origin/main` 2b098a774. Line numbers may drift by a few lines. "Change" says what Spec 149 does there (slice in brackets, see plan.md).
+
+## Frontend (`frontend/`)
+
+| Where | Builds today | Change |
+|---|---|---|
+| `vite.config.ts:8` | `base: '/ui/'` → asset URLs `/ui/assets/…` | production `base: './'`; dev keeps `/ui/` [PR-2] |
+| `index.html:5` | favicon `/favicon.svg` (rewritten to `/ui/favicon.svg` at build) | relative under `<base>`; add `<base href="/ui/">` as the one element the server rewrites [PR-2] |
+| `src/router/index.ts:5` | `createWebHistory(import.meta.env.BASE_URL)` | history base from `document.baseURI` [PR-2] |
+| `src/services/api.ts:109-117` | `baseUrl = ''`; ~100 `'/api/v1/…'` literals | `baseUrl = prefix` from one helper `uiPrefix()` [PR-2] |
+| `src/services/api.ts:766-778` | `/events[?apikey=]` | `${prefix}/events` [PR-2] |
+| `src/services/api.ts:1357-1389` | activity export URL for `window.open` | prefixed [PR-2] |
+| `src/services/api.ts:127-179` | API key from `?apikey=`, kept in `localStorage` | under a prefix: no `localStorage`, remove old entry; replacement per OQ-1 [PR-3] |
+| `src/services/auth-api.ts:2,51-108` | `API_BASE='/api/v1'`; `getLoginUrl` → `/api/v1/auth/login?redirect_uri=<pathname>` | prefixed via helper [PR-2] |
+| `src/stores/auth.ts:155` | `window.location.href = getLoginUrl(pathname)` | unchanged once helper is prefixed [PR-2] |
+| `src/views/teams/{UserServers,UserActivity,UserTokens,UserDiagnostics,AdminDashboard,AdminUsers,AdminServers}.vue` | raw `fetch('/api/v1/…')` (≈25 calls) | route through the API helper; ESLint rule forbids `'/api/v1` literals outside `services/` [PR-2] |
+| `src/utils/mcpEndpoint.ts:3-12`, `utils/routingMode.ts`, `components/ModeSwitcher.vue` | `origin + '/mcp…'` snippets | `origin + prefix + '/mcp…'`, labelled "through the proxy" [PR-2] |
+| `src/components/OnboardingWizard.vue:1263` | `router.resolve(path).href` | already router-relative |
+| `src/utils/navigate.ts`, `utils/oauthLogin.ts`, `CommandPalette.vue:159` | external URLs | unchanged |
+| new: `src/composables/useFramed.ts` + gate component | — | FR-024 gate [PR-5] |
+
+## Go core
+
+| Where | Today | Change |
+|---|---|---|
+| `internal/server/server.go:4172` | `remoteChokePoint(s.localHandler)` outermost | unchanged; alias middleware goes inside `localHandler` [PR-1] |
+| `internal/server/server.go:4086-4087` | `StripPrefix("/ui")`, mount `/ui/` | unchanged (alias strips `<base>` before the mux) [PR-1] |
+| `internal/server/server.go:4089-4100` | root → `/ui/`; deep link → `uiRedirectTarget` | `P/ui/` [PR-1] |
+| `internal/server/ui_redirect.go:66` | `"/ui" + escaped` | `P + "/ui" + escaped` [PR-1] |
+| `internal/server/server.go:874-893` `createSelectiveWebUIProtectedHandler` | `frame-ancestors 'none'` + `DENY` on every UI response | policy from live config, consent route always `'none'`, `base-uri 'self'`, `Sec-Fetch-Dest` refusal [PR-1 base-uri, PR-4 framing] |
+| `web/web.go:66-130` | serves index for SPA routes; adds edition `<meta>` | rewrite the one `<base>`; `Cache-Control: no-store` on index documents [PR-1] |
+| `internal/server/web_ui_handler.go` | wraps the handler with startup config | reads live config [PR-1] |
+| `internal/server/oauth_login_http.go:286` | `origin+"/ui/authorize?request="` | site-relative `P/ui/authorize…` [PR-1] |
+| `internal/server/oauth_login_http.go:133-143` `oauthErrorPage` | CSP without `frame-ancestors` | add `frame-ancestors 'none'` + `DENY` [PR-4] |
+| `internal/server/remote_oauth_http.go:399-405,443,521-522` | remote cookies `Path=/`, `DENY` | unchanged (remote route, out of scope) |
+| `internal/server/host_validation.go` | Host/Origin checks on `/mcp*` | unchanged |
+| `internal/httpapi/swagger.go:31,134` | HTML `url: "/swagger/doc.json"`, no framing header | relative `doc.json`; `'none'` + `DENY` [PR-1 / PR-4] |
+| `internal/httpapi/server.go:1927-2000` `buildWebUIURL` | `web_ui_url` from listen address + `/ui/` | unchanged by design (FR-019) |
+| `internal/httpapi/credential_delivery.go:27-77` | links from `mcpEndpointURL()` + `/ui` | unchanged (local listener); server edition links from `public_url` already include the operator's path [PR-1 check] |
+| `internal/httpapi/session_principal.go:105` | `/events`, `/api/v1` path tests | run after the alias strip, so unchanged; test it [PR-1] |
+| `internal/config/trusted_proxies.go` | `ForwardedHeaders` trust | reuse its peer check (export `PeerTrusted`) [PR-1] |
+| `internal/config/config.go`, `loader.go` env block, `config_hotreload.go:458` | — | three fields, validation tiers, env, `DetectConfigChanges` [PR-1, PR-4] |
+| `internal/oauth/logging.go:1157-1230` | redacts `/ui/…apikey=` | also under any prefix (FR-015a) [PR-1] |
+| `internal/management/diagnostics.go` | — | `web_ui_exposure` check [PR-6] |
+| `internal/runtime/activity_service.go:1334` | `config_change` rows | new fields included [PR-6] |
+
+## Server edition (`internal/serveredition/`)
+
+| Where | Today | Change |
+|---|---|---|
+| `auth/session_store.go:113-124` | session cookie `Path=/` | `Path=P/` when a prefix applies; set/clear symmetric [PR-3s] |
+| `auth/oauth_handler.go:188,923-940` | `defaultLoginRedirect="/ui/"`; `sanitizeLoginRedirect` | `P/ui/`; accept only `P/ui/…` [PR-3s] |
+| `auth/oauth_handler.go:268-272,964` | callback from `public_url` + `/api/v1/auth/callback` | unchanged; doctor warns on `public_url` path ≠ base path [PR-6] |
+| `auth/login_pages.go:42` | `<a href="/api/v1/auth/login">` | `P/api/v1/auth/login` (escaped) [PR-3s] |
+| `api/credential_handlers.go:33,308-341` | `/ui/?…` redirects | `P/ui/?…` [PR-3s] |
+
+## CLI (`cmd/mcpproxy`)
+
+`api_key_banner.go:42`, `status_cmd.go:526-541` build `http://<listen>/ui/…`; `activity_cmd.go`, `credential_cmd.go`, `internal/cliclient` append `/api/v1/…` to a local base URL. All talk to the direct listener: unchanged (FR-019). `status` shows the effective base path and framing state as extra lines [PR-6].
+
+## Trays
+
+- macOS: `State/WebUILink.swift:10-22`, `MCPProxyApp.swift:2191-2215` build `<base>/ui…`; `CoreProcessManager.swift:1583-1591` keeps only scheme/host/port from `web_ui_url`. Loopback, unchanged (FR-019).
+- Go tray: `cmd/mcpproxy-tray/internal/api/client.go:889-960` appends routes to `web_ui_url`. Unchanged.
+
+## Docs that state the UI lives at `/ui`
+
+`docs/getting-started/installation.md`, `docs/web-ui/dashboard.md`, `docs/cli/status-command.md`, `docs/setup.md`, `docs/web-ui/activity-log.md`, `docs/web-ui/server-detail.md`, `docs/features/settings-page.md`, `docs/features/skills.md`, `docs/features/mcp-credential-lifecycle.md`, `docs/features/client-oauth-login.md`, `docs/features/remote-oauth.md`, `docs/features/oauth-authentication.md`, `docs/operations/reverse-proxy.md`, `docs/development/server-edition-multiuser-auth.md`, `docs/development/web-ui-verification.md`. Only `reverse-proxy.md`, `configuration.md`, `web-ui/dashboard.md`, `client-oauth-login.md` and the multi-user auth doc need edits; the rest describe the direct listener and stay true.
