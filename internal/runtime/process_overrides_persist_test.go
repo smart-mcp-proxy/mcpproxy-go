@@ -25,11 +25,11 @@ func newOverriddenRuntime(t *testing.T) (*Runtime, string) {
 
 	tmp := t.TempDir()
 	cfgPath := filepath.Join(tmp, "mcp_config.json")
-	initial := config.DefaultConfig()
-	initial.Listen = "127.0.0.1:8080"
-	initial.DataDir = tmp
-	initial.ToolResponseMode = "full"
-	require.NoError(t, config.SaveConfig(initial, cfgPath))
+	// Written by hand: a save leaves out settings at their default, and these
+	// tests need the file itself to name listen.
+	initial, err := json.Marshal(map[string]any{"listen": "127.0.0.1:8080", "data_dir": tmp, "tool_response_mode": "full"})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cfgPath, initial, 0o600))
 
 	cfg, err := config.DecodeConfigFile(cfgPath)
 	require.NoError(t, err)

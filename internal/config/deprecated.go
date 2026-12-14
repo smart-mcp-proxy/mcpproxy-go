@@ -1,9 +1,10 @@
 package config
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
+
+	"github.com/tailscale/hujson"
 )
 
 // DeprecatedField describes a deprecated configuration field.
@@ -40,14 +41,17 @@ func CheckDeprecatedFields(configPath string) []DeprecatedField {
 		return nil
 	}
 
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
+	doc, err := hujson.Parse(data)
+	if err != nil {
 		return nil
 	}
+	return deprecatedIn(&doc)
+}
 
+func deprecatedIn(doc *hujson.Value) []DeprecatedField {
 	var found []DeprecatedField
 	for _, df := range deprecatedFields {
-		if _, exists := raw[df.JSONKey]; exists {
+		if findMember(asObject(doc), df.JSONKey) != nil {
 			found = append(found, df)
 		}
 	}
@@ -67,18 +71,11 @@ func CleanDeprecatedFields(configPath string) ([]DeprecatedField, error) {
 		return nil, fmt.Errorf("reading config: %w", err)
 	}
 
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
+	doc, err := hujson.Parse(data)
+	if err != nil || asObject(&doc) == nil {
 		return nil, nil // unparseable config — leave it alone
 	}
-
-	// Find which deprecated keys are present.
-	var found []DeprecatedField
-	for _, df := range deprecatedFields {
-		if _, exists := raw[df.JSONKey]; exists {
-			found = append(found, df)
-		}
-	}
+	found := deprecatedIn(&doc)
 	if len(found) == 0 {
 		return nil, nil
 	}
@@ -96,26 +93,18 @@ func CleanDeprecatedFields(configPath string) ([]DeprecatedField, error) {
 		return nil, fmt.Errorf("creating backup: %w", err)
 	}
 
-	// Remove deprecated keys.
+	// Remove deprecated keys; everything else, comments included, stays.
+	e := &docEditor{doc: &doc}
 	for _, df := range found {
-		delete(raw, df.JSONKey)
+		for findMember(asObject(&doc), df.JSONKey) != nil {
+			if err := e.patch("remove", "/"+escapePointer(df.JSONKey), nil); err != nil {
+				return nil, err
+			}
+		}
 	}
 
-	// Marshal back with indentation.
-	cleaned, err := json.MarshalIndent(raw, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshaling cleaned config: %w", err)
-	}
-	cleaned = append(cleaned, '\n')
-
-	// Write to temp file then rename for atomicity.
-	tmpPath := configPath + ".tmp"
-	if err := os.WriteFile(tmpPath, cleaned, perm); err != nil {
-		return nil, fmt.Errorf("writing cleaned config: %w", err)
-	}
-	noteSupersededConfig(configPath)
-	if err := os.Rename(tmpPath, configPath); err != nil {
-		os.Remove(tmpPath) // best-effort cleanup
+	// Atomic, and through a symlink to the file it points to.
+	if err := atomicWriteFileMode(configPath, doc.Pack(), perm, false, nil); err != nil {
 		return nil, fmt.Errorf("replacing config: %w", err)
 	}
 

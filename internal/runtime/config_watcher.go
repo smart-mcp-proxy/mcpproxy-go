@@ -64,12 +64,29 @@ func (r *Runtime) startConfigFileWatcher(ctx context.Context, cfgPath string) er
 		return err
 	}
 
+	// A config symlinked into a dotfiles repository changes in the target's
+	// directory; watch that too (the poll still covers a retargeted link).
+	if target := symlinkTarget(absPath); target != absPath {
+		if err := watcher.Add(filepath.Dir(target)); err != nil {
+			r.logger.Warn("Config file watcher cannot watch the symlink target; its edits reload within the poll interval",
+				zap.String("target", target), zap.Error(err))
+		}
+	}
+
 	r.logger.Info("Config file watcher started", zap.String("path", absPath))
 	// Snapshot the content synchronously, with the watch already armed, so an
 	// edit racing the goroutine start is seen by either the event or the poll.
 	initial, _ := os.ReadFile(absPath)
 	go r.runConfigWatchLoop(ctx, watcher, absPath, initial, configWatchPollInterval)
 	return nil
+}
+
+// symlinkTarget is the file path resolves to, or path itself.
+func symlinkTarget(path string) string {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		return target
+	}
+	return path
 }
 
 // runConfigWatchLoop is the watcher event loop: it filters events down to the
@@ -97,6 +114,7 @@ func (r *Runtime) runConfigWatchLoop(ctx context.Context, watcher *fsnotify.Watc
 	// Rename/Remove re-arm the debounce so the follow-up recreate isn't
 	// missed. Chmod is deliberately ignored.
 	const relevantOps = fsnotify.Create | fsnotify.Write | fsnotify.Rename | fsnotify.Remove
+	target := symlinkTarget(absPath)
 
 	for {
 		select {
@@ -113,7 +131,7 @@ func (r *Runtime) runConfigWatchLoop(ctx context.Context, watcher *fsnotify.Watc
 			if !ok {
 				return
 			}
-			if filepath.Clean(ev.Name) != absPath || ev.Op&relevantOps == 0 {
+			if name := filepath.Clean(ev.Name); name != absPath && name != target || ev.Op&relevantOps == 0 {
 				continue
 			}
 			debounce.Reset(configWatchDebounce)
@@ -154,6 +172,18 @@ const (
 type selfWriteEntry struct {
 	payload []byte
 	at      time.Time
+	// raw: payload is file bytes to match exactly; otherwise it is a marshaled
+	// config, matched when the file holds it (config.FileHoldsConfig), since
+	// a save patches the file and its bytes depend on what the file held.
+	raw bool
+}
+
+// matches reports whether trimmed disk bytes are what this entry recorded.
+func (e selfWriteEntry) matches(trimmedDisk []byte) bool {
+	if e.raw {
+		return bytes.Equal(e.payload, trimmedDisk)
+	}
+	return config.FileHoldsConfig(trimmedDisk, e.payload)
 }
 
 // noteConfigSelfWrite records the marshaled form of a config mcpproxy itself
@@ -161,9 +191,10 @@ type selfWriteEntry struct {
 // the in-memory snapshot intentionally diverges from the file — the
 // restart-required ApplyConfig path saves to disk but defers the in-memory
 // apply until restart (`requires_restart` contract), and the watcher must not
-// hot-apply it behind the API's back. Marshals exactly as config.SaveConfig
-// does; a marshal failure just skips recording (the write itself would have
-// failed the same way). Recording an already-present payload refreshes its
+// hot-apply it behind the API's back. It records the config itself, not the
+// bytes the save writes (those depend on the file it patches); a marshal
+// failure just skips recording (the write itself would have failed the same
+// way). Recording an already-present payload refreshes its
 // timestamp; when full, the oldest entry is evicted.
 //
 // path is the file the save targets: the payload is the PERSISTABLE form of
@@ -215,7 +246,7 @@ func (r *Runtime) noteConfigSelfWriteBytes(data []byte) {
 			return
 		}
 	}
-	r.recentSelfWrites = append(r.recentSelfWrites, selfWriteEntry{payload: append([]byte(nil), payload...), at: now})
+	r.recentSelfWrites = append(r.recentSelfWrites, selfWriteEntry{payload: append([]byte(nil), payload...), at: now, raw: true})
 	if len(r.recentSelfWrites) > selfWriteMaxEntries {
 		r.recentSelfWrites = r.recentSelfWrites[len(r.recentSelfWrites)-selfWriteMaxEntries:]
 	}
@@ -258,7 +289,7 @@ func (r *Runtime) matchesRecentSelfWrite(trimmedDisk []byte) bool {
 	defer r.selfWriteMu.Unlock()
 	r.pruneExpiredSelfWritesLocked(time.Now())
 	for _, e := range r.recentSelfWrites {
-		if bytes.Equal(e.payload, trimmedDisk) {
+		if e.matches(trimmedDisk) {
 			return true
 		}
 	}
@@ -305,23 +336,47 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 		return nil
 	}
 
-	// Self-write suppression: marshal the current snapshot exactly as
-	// config.SaveConfig does and byte-compare with disk. Equal bytes mean the
-	// event came from our own save. If a future save path diverges, this
+	// Self-write suppression: if saving the current snapshot would leave the
+	// file unchanged (config.FileHoldsConfig), the event came from our own
+	// save. If a future save path diverges, this
 	// degrades to one redundant (idempotent) reload — never a loop, since
 	// ReloadConfiguration never writes the file.
 	// Compared in its PERSISTABLE form: with a serve flag or MCPPROXY_* env
 	// override in force the file legitimately differs from memory in exactly
 	// those fields (config.PersistableConfig), and reading that difference as
 	// an external edit would reload the file over the override on every save.
+	// The persistable form takes secret_file_dirs from the file (management
+	// surfaces cannot change it), so it always agrees with the file on that
+	// field; an edit of only secret_file_dirs matches memory only if memory
+	// already holds the file's value (#2186).
 	trimmedDisk := bytes.TrimSpace(diskBytes)
-	if current, merr := json.MarshalIndent(config.PersistableConfig(r.ConfigSnapshot().Config, absPath), "", "  "); merr == nil {
-		if bytes.Equal(bytes.TrimSpace(current), trimmedDisk) {
+	snapCfg := r.ConfigSnapshot().Config
+	cancelsPending := false
+	if current, merr := json.Marshal(config.PersistableConfig(snapCfg, absPath)); merr == nil {
+		// PersistableConfig takes secret_file_dirs and serve-default fields
+		// from the file, so the comparison cannot see a hand edit of them.
+		holdsMemory := snapCfg != nil && config.FileHoldsConfig(trimmedDisk, current) && !config.FileEditsRestoredFields(trimmedDisk, snapCfg)
+		// A file that holds the running config while a restart-gated change
+		// is still pending (e.g. a backup restored before the restart) has
+		// cancelled that change. mcpproxy's own saves write the pending value
+		// while one is pending, so this is an external edit: reload, which
+		// resets the desired config to the file. Skipping it left the pending
+		// value in the desired config, and the next save wrote the cancelled
+		// value back (#2186).
+		//
+		// The file must not also hold the pending-aware config, though: with a
+		// serve flag or MCPPROXY_* env override on the pending field,
+		// PersistableConfig takes that field from the file, so mcpproxy's own
+		// restart-required save matches memory too and must stay suppressed.
+		if pending := r.pendingAwareDiskConfig(snapCfg); holdsMemory && pending != nil {
+			withPending, perr := json.Marshal(config.PersistableConfig(pending, absPath))
+			cancelsPending = perr == nil && !config.FileHoldsConfig(trimmedDisk, withPending)
+		}
+		if holdsMemory && !cancelsPending {
 			// The file now matches memory. If that content matches none of
-			// the recorded self-writes, the file has moved past our saves
-			// (e.g. an external revert cancelling a pending restart-required
-			// apply) — drop the stale markers so a later external re-write of
-			// those old self-saved bytes still reloads.
+			// the recorded self-writes, the file has moved past our saves —
+			// drop the stale markers so a later external re-write of those
+			// old self-saved bytes still reloads.
 			if !r.matchesRecentSelfWrite(trimmedDisk) {
 				r.clearSelfWrites()
 			}
@@ -334,7 +389,7 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 	// Restart-required applies save to disk without touching memory, so the
 	// snapshot comparison above can't recognize them as ours — check the
 	// recorded recent self-writes too.
-	if r.matchesRecentSelfWrite(trimmedDisk) {
+	if !cancelsPending && r.matchesRecentSelfWrite(trimmedDisk) {
 		r.logger.Debug("Config file event matches one of mcpproxy's own recent saves; skipping reload",
 			zap.String("path", absPath))
 		return diskBytes

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -35,6 +36,7 @@ type serverInfo struct {
 	HealthLevel    string
 	HealthSummary  string
 	HealthAction   string
+	SignInURL      string // a sign-in page the server asked for itself
 	AdminState     string
 	ToolCount      int
 	OAuthStatus    string
@@ -130,6 +132,7 @@ func fetchServers(client Client, ctx context.Context) tea.Cmd {
 				s.HealthLevel = strVal(health, "level")
 				s.HealthSummary = strVal(health, "summary")
 				s.HealthAction = strVal(health, "action")
+				s.SignInURL = strVal(health, "sign_in_url")
 				s.AdminState = strVal(health, "admin_state")
 			}
 
@@ -193,6 +196,15 @@ func serverActionCmd(client Client, ctx context.Context, name, action string) te
 	}
 }
 
+// signInURLMsg shows the sign-in page a server asked for itself. The TUI does
+// not open it: that needs the URL shown first and confirmed, which the Web UI
+// and `mcpproxy auth login` do.
+func signInURLMsg(s serverInfo) tea.Cmd {
+	return func() tea.Msg {
+		return statusMsg(fmt.Sprintf("%s asks you to sign in at %s - open it from the Web UI or `mcpproxy auth login --server %s`", s.Name, s.SignInURL, s.Name))
+	}
+}
+
 func oauthLoginCmd(client Client, ctx context.Context, name string) tea.Cmd {
 	return func() tea.Msg {
 		if err := client.TriggerOAuthLogin(ctx, name); err != nil {
@@ -211,7 +223,12 @@ func (m model) triggerOAuthRefresh() tea.Cmd {
 		// Trigger OAuth login for each server that needs auth
 		var count int
 		var lastErr error
+		var ownSignIn []string
 		for _, s := range m.servers {
+			if s.SignInURL != "" {
+				ownSignIn = append(ownSignIn, s.Name)
+				continue
+			}
 			if s.HealthAction == "login" {
 				count++
 				err := m.client.TriggerOAuthLogin(ctx, s.Name)
@@ -225,11 +242,15 @@ func (m model) triggerOAuthRefresh() tea.Cmd {
 			return errMsg{fmt.Errorf("oauth refresh failed: %w", lastErr)}
 		}
 
+		skipped := ""
+		if len(ownSignIn) > 0 {
+			skipped = fmt.Sprintf("; %s asked for their own sign-in page (press l on one to see it)", strings.Join(ownSignIn, ", "))
+		}
 		if count == 0 {
-			return statusMsg("No servers need OAuth login")
+			return statusMsg("No servers need OAuth login" + skipped)
 		}
 
-		return statusMsg(fmt.Sprintf("OAuth login started for %d server(s)", count))
+		return statusMsg(fmt.Sprintf("OAuth login started for %d server(s)%s", count, skipped))
 	}
 }
 

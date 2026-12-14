@@ -20,9 +20,8 @@ import (
 // included) in the raw schema text; for the description they are 0 and
 // len(description). Exact reports that Text[i] sits at raw byte RawStart+1+i:
 // true for the description and for a schema string with no escape sequence,
-// false when the token carried an escape or was truncated. A highlight span
-// inside a schema string is produced only for an exact field (FieldSpan): a
-// mark on the wrong characters is worse than no mark.
+// false when the token carried an escape or was truncated. Spans do not depend
+// on it: a schema span indexes the decoded Text at Path (FieldSpan, #2197).
 type Field struct {
 	Path     string
 	Field    SpanField
@@ -93,45 +92,65 @@ func FieldStrings(tool ToolView) (fields []Field, partial string) {
 }
 
 // FieldSpan builds the highlight span for a check that matched
-// f.Text[byteStart:byteEnd], or nil when no honest span exists: the field is
-// not exact, the range is not inside the text, or the conversion to UTF-16
-// offsets against the RAW field text fails. tool supplies the raw texts.
+// f.Text[byteStart:byteEnd], or nil when no honest span exists: the range is
+// not inside the text or does not convert to UTF-16 offsets. tool supplies the
+// raw description.
+//
+// A schema span's offsets index f.Text, the DECODED string value at f.Path
+// (#2197), so an escaped or truncated token still gets a span: the Web UI
+// slices the same value out of the parsed schema object, and the snippet
+// checksum catches any disagreement.
 func FieldSpan(checkID string, tier Tier, tool ToolView, f Field, byteStart, byteEnd int) []Span {
-	if f.Field == SpanFieldDescription {
+	return fieldSpan(checkID, tier, tool, f, byteStart, byteEnd, false)
+}
+
+// MaskedFieldSpan is FieldSpan for a match that is itself a credential: the
+// span locates it, and its snippet is MaskSpanSnippet, so the credential is
+// never part of the span.
+func MaskedFieldSpan(checkID string, tier Tier, tool ToolView, f Field, byteStart, byteEnd int) []Span {
+	return fieldSpan(checkID, tier, tool, f, byteStart, byteEnd, true)
+}
+
+func fieldSpan(checkID string, tier Tier, tool ToolView, f Field, byteStart, byteEnd int, masked bool) []Span {
+	if !masked && f.Field == SpanFieldDescription {
 		return DescriptionSpan(checkID, tier, tool.Description, byteStart, byteEnd)
 	}
-	if !f.Exact || byteStart < 0 || byteEnd > len(f.Text) || byteStart >= byteEnd {
-		return nil
+	text := f.Text
+	if f.Field == SpanFieldDescription {
+		text = tool.Description
 	}
-	var raw string
 	switch f.Field {
-	case SpanFieldInputSchema:
-		raw = string(tool.InputSchema)
-	case SpanFieldOutputSchema:
-		raw = string(tool.OutputSchema)
+	case SpanFieldDescription, SpanFieldInputSchema, SpanFieldOutputSchema:
 	default:
 		return nil
 	}
-	rs, re := f.RawStart+1+byteStart, f.RawStart+1+byteEnd
-	if re > len(raw) || raw[rs:re] != f.Text[byteStart:byteEnd] {
+	if byteStart < 0 || byteEnd > len(text) || byteStart >= byteEnd {
 		return nil
 	}
-	snippet, covered, truncated := CapSpanSnippet(f.Text[byteStart:byteEnd])
-	if covered <= 0 {
+	var snippet string
+	covered, truncated := byteEnd-byteStart, false
+	if masked {
+		snippet = MaskSpanSnippet(text[byteStart:byteEnd])
+	} else {
+		snippet, covered, truncated = CapSpanSnippet(text[byteStart:byteEnd])
+	}
+	if covered <= 0 || snippet == "" {
 		return nil
 	}
-	start, end, ok := UTF16Offsets(raw, rs, rs+covered)
+	start, end, ok := UTF16Offsets(text, byteStart, byteStart+covered)
 	if !ok {
 		return nil
 	}
 	return []Span{{
 		Field:     f.Field,
+		Path:      f.Path,
 		Start:     start,
 		End:       end,
 		CheckID:   checkID,
 		Tier:      tier.String(),
 		Snippet:   snippet,
 		Truncated: truncated,
+		Masked:    masked,
 	}}
 }
 

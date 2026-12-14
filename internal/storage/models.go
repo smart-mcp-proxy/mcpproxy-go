@@ -217,6 +217,25 @@ type ScanDefaultNoticeState struct {
 	Servers []string `json:"servers,omitempty"`
 }
 
+// ReadOnlyPrecedenceNoticeDoneKey holds the ReadOnlyPrecedenceNoticeState
+// marker in MetaBucket (#2231): the one-time startup notice naming approved
+// tools that moved from the destructive tier to read when readOnlyHint=true
+// started to outrank destructiveHint=true has run.
+const ReadOnlyPrecedenceNoticeDoneKey = "readonly_precedence_notice_done"
+
+// ReadOnlyPrecedenceNoticeState records that the one-time #2231 notice ran on
+// this installation. Absence means it never ran.
+type ReadOnlyPrecedenceNoticeState struct {
+	// NoticedAt is when the notice ran.
+	NoticedAt time.Time `json:"noticed_at"`
+	// Tools names ("server:tool") the approved tools whose tier moved from
+	// destructive to read (empty when there were none).
+	Tools []string `json:"tools,omitempty"`
+	// ReleasedHolds names ("server:tool") the held (changed) tools held for
+	// the old destructive -> read dispatch move, which no longer holds them.
+	ReleasedHolds []string `json:"released_holds,omitempty"`
+}
+
 // BundleReprotectDoneKey holds the BundleReprotectState marker in MetaBucket.
 const BundleReprotectDoneKey = "tpa_bundle_reprotect_done"
 
@@ -342,6 +361,9 @@ type UpstreamRecord struct {
 	// Persisted here because SaveConfiguration rebuilds the JSON server list
 	// from these records: a field absent here is wiped on the next mutation.
 	ForwardHeaders []string `json:"forward_headers,omitempty"`
+	// DependsOn names the services the server waits for; persisted for the
+	// same reason as ForwardHeaders.
+	DependsOn []string `json:"depends_on,omitempty"`
 
 	// Generation and Incarnation are the committed ServerGen of the config
 	// commit that last wrote this row (Spec 116). A row written before Spec

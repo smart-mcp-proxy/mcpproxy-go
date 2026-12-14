@@ -581,12 +581,14 @@ func (s *RemoteOAuthService) ForgetClient(ctx context.Context, a Actor, clientID
 		return 0, err
 	}
 	s.cancelForClient(clientID)
-	revoked, err := s.store.DeleteRemoteOAuthClient(clientID, s.now().UTC())
+	now := s.now().UTC()
+	revoked, err := s.store.DeleteRemoteOAuthClient(clientID, now)
 	if err != nil {
 		return 0, err
 	}
-	s.writeRow(ctx, a, profile.ChangeForget, "", c.Profile, clientID, map[string]interface{}{"remote_client": "forgotten", "revoked_logins": len(revoked)})
-	return len(revoked), nil
+	n := unexpiredGrants(revoked, now)
+	s.writeRow(ctx, a, profile.ChangeForget, "", c.Profile, clientID, map[string]interface{}{"remote_client": "forgotten", "revoked_logins": n})
+	return n, nil
 }
 
 // RevokeClientLogins revokes every login of the client, keeping the client.
@@ -601,15 +603,31 @@ func (s *RemoteOAuthService) RevokeClientLogins(ctx context.Context, a Actor, cl
 		return 0, err
 	}
 	s.cancelForClient(clientID)
+	now := s.now().UTC()
 	revoked, err := s.store.RevokeRemoteOAuthGrantsWhere(func(g storage.RemoteOAuthGrant) bool { return g.Client == clientID },
-		storage.OAuthRevokeAdmin, s.now().UTC())
+		storage.OAuthRevokeAdmin, now)
 	if err != nil {
 		return 0, err
 	}
 	for _, g := range revoked {
 		s.writeGrantRow(profile.ChangeRevoke, a, g, c.Profile, "admin")
 	}
-	return len(revoked), nil
+	return unexpiredGrants(revoked, now), nil
+}
+
+// unexpiredGrants counts the logins a revoke, forget or reset ended. The
+// store also revokes grants that had already expired, but those were no
+// longer logins: the client list (Logins) does not count them, so neither
+// does the reported number. Every grant passed here was unrevoked before
+// the call.
+func unexpiredGrants(grants []storage.RemoteOAuthGrant, now time.Time) int {
+	n := 0
+	for i := range grants {
+		if !grants[i].Expired(now) {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *RemoteOAuthService) cancelForClient(clientID string) {
@@ -664,6 +682,10 @@ func (s *RemoteOAuthService) Register(req mcplogin.RegistrationRequest) (map[str
 // RemoteAuthorizeInput is a remote authorization request.
 type RemoteAuthorizeInput struct {
 	RegistrationID, RedirectURI, State, CodeChallenge, Method, Resource, ResponseType string
+	// Repeated names a parameter the query held more than once
+	// (mcplogin.RepeatedParam over mcplogin.AuthorizeParams), or "". The
+	// fields above then hold its first value only.
+	Repeated string
 	// RequesterAddr is the address the tunnel reported (display only).
 	RequesterAddr string
 }
@@ -773,6 +795,12 @@ func (s *RemoteOAuthService) BeginAuthorization(in RemoteAuthorizeInput) (*Remot
 	if origin == "" {
 		return nil, notFound
 	}
+	if aerr := repeatedNoRedirect(in.Repeated); aerr != nil {
+		return nil, aerr
+	}
+	if in.Repeated == "state" {
+		in.State = "" // which of the values is the client's own is unknown
+	}
 	reg, err := s.store.GetRemoteOAuthRegistration(in.RegistrationID)
 	if err != nil || reg == nil {
 		return nil, authzNoRedirect("unknown client_id")
@@ -792,6 +820,12 @@ func (s *RemoteOAuthService) BeginAuthorization(in RemoteAuthorizeInput) (*Remot
 			return authzNoRedirect(desc)
 		}
 		return &AuthorizeError{Kind: AuthorizeRedirect, Code: code, Description: desc, RedirectURI: redirect, State: in.State}
+	}
+	// A repeated parameter is refused before its first value decides
+	// anything else: a repeated resource naming an unknown client first was
+	// a 404, the other order invalid_target.
+	if in.Repeated != "" {
+		return nil, fail(repeatedRedirect(in.Repeated))
 	}
 	clientID, generic, ok := mcplogin.ParseResource(origin, in.Resource)
 	if ok && !generic {
@@ -1551,11 +1585,14 @@ func (s *RemoteOAuthService) purgeLocked() (int, error) {
 	}
 	s.lifecycleMu.Unlock()
 	s.epoch.Add(1)
+	// The clock is read before the delete, as revoke and forget do: a login
+	// that expires while the delete commits was still one the reset ended.
+	now := s.now().UTC()
 	revoked, err := s.store.ResetRemoteOAuthState()
 	if err != nil {
 		return 0, err
 	}
-	return len(revoked), nil
+	return unexpiredGrants(revoked, now), nil
 }
 
 // --- activity -----------------------------------------------------------------------------

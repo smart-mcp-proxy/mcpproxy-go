@@ -220,10 +220,19 @@ struct ServerDetailView: View {
 
             // Action buttons — OAuth login-required surfaces a calm, prominent
             // "Sign in" affordance, consistent with the Web UI (MCP-1819/T3).
-            if server.isOAuthLoginRequired {
+            // Read from the app's live list, not the snapshot this view opened
+            // with: a sign-in can start, or move on to its next page, while
+            // the view is open.
+            if liveServer.isOAuthLoginRequired {
                 Button("Sign in") {
-                    Task { await performAction { try await apiClient?.loginServer(server.id) }
-                        actionMessage = "Sign-in started for \(server.name)"
+                    Task {
+                        var started = false
+                        await performAction {
+                            if let apiClient {
+                                started = try await URLSignIn.login(id: server.id, in: appState.servers, client: apiClient)
+                            }
+                        }
+                        if started { actionMessage = "Sign-in started for \(server.name)" }
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -1146,6 +1155,12 @@ struct ServerDetailView: View {
         }
     }
 
+    /// This server as the app's live list has it now (the view's own copy
+    /// while the list does not have it).
+    private var liveServer: ServerStatus {
+        appState.servers.first(where: { $0.id == server.id }) ?? server
+    }
+
     /// Refresh server status from API to update the view after mutations.
     private func refreshServer() async {
         guard let client = apiClient else { return }
@@ -1652,7 +1667,8 @@ struct ToolRow: View {
                     if annotations.readOnlyHint == true {
                         annotationHintBadge("read-only", color: .secondary)
                     }
-                    if annotations.destructiveHint == true {
+                    // destructiveHint is meaningful only when readOnlyHint is false (MCP schema, #2231).
+                    if annotations.destructiveHint == true && annotations.readOnlyHint != true {
                         annotationHintBadge("destructive", color: .red)
                     }
                     if annotations.idempotentHint == true {
@@ -1772,7 +1788,8 @@ struct ToolRow: View {
             if annotations.readOnlyHint == true {
                 badge(text: "read-only", color: .green, icon: "eye")
             }
-            if annotations.destructiveHint == true {
+            // destructiveHint is meaningful only when readOnlyHint is false (MCP schema, #2231).
+            if annotations.destructiveHint == true && annotations.readOnlyHint != true {
                 badge(text: "destructive", color: .red, icon: "trash")
             }
             if annotations.idempotentHint == true {

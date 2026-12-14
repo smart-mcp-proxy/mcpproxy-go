@@ -39,7 +39,7 @@ func TestSaveConfigKeepsDeliberateGroupRead(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := SaveConfig(DefaultConfig(), path); err != nil {
+			if err := SaveConfig(changedConfig(), path); err != nil {
 				t.Fatalf("SaveConfig: %v", err)
 			}
 			info, err := os.Stat(path)
@@ -88,7 +88,7 @@ func TestSaveConfigDropsGroupReadWhenGroupWouldChange(t *testing.T) {
 	if err := os.Chmod(path, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveConfig(DefaultConfig(), path); err != nil {
+	if err := SaveConfig(changedConfig(), path); err != nil {
 		t.Fatalf("SaveConfig: %v", err)
 	}
 	info, err := os.Stat(path)
@@ -124,4 +124,12 @@ func TestAtomicWriteExactModeCreatesOwnerOnly(t *testing.T) {
 	if info, _ := os.Stat(path); info.Mode().Perm() != 0o640 {
 		t.Errorf("final mode = %#o, want 0640", info.Mode().Perm())
 	}
+}
+
+// changedConfig differs from the file these tests write, so the save rewrites
+// it: a save that changes nothing leaves the file alone, mode and all.
+func changedConfig() *Config {
+	cfg := DefaultConfig()
+	cfg.Listen = "127.0.0.1:1"
+	return cfg
 }

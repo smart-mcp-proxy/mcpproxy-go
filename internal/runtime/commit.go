@@ -1044,6 +1044,15 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	if r.upstreamManager != nil {
 		r.upstreamManager.SetGlobalConfig(tx.next)
 	}
+	if r.services != nil {
+		r.services.Apply(tx.next)
+		// A config edit that changes no service state (a server's depends_on, a
+		// disabled service added or removed) still changes what the services
+		// page shows.
+		if oldCfg == nil || !reflect.DeepEqual(oldCfg.Services, tx.next.Services) || !reflect.DeepEqual(dependsOnOf(oldCfg), dependsOnOf(tx.next)) {
+			r.publishEvent(newEvent(EventTypeServicesChanged, map[string]any{"reason": "config"}))
+		}
+	}
 	if tx.bootstrap {
 		r.bootstrapped.Store(true)
 	}
@@ -1070,7 +1079,7 @@ func (r *Runtime) writeCommitDisk(tx *CommitTx, path string) (func(), error) {
 	if tx.disk != nil {
 		cfg, mergeBase := tx.disk.cfg, tx.disk.mergeBase
 		r.noteConfigSelfWriteWithEdits(cfg, mergeBase, path)
-		if err := config.SaveConfigWithEdits(cfg, mergeBase, path); err != nil {
+		if err := config.SaveConfigWithServerRenames(cfg, mergeBase, path, tx.renamed); err != nil {
 			r.forgetConfigSelfWriteWithEdits(cfg, mergeBase, path)
 			return nil, err
 		}
@@ -1081,7 +1090,7 @@ func (r *Runtime) writeCommitDisk(tx *CommitTx, path string) (func(), error) {
 		diskCfg = pending
 	}
 	r.noteConfigSelfWrite(diskCfg, path)
-	if err := config.SaveConfig(diskCfg, path); err != nil {
+	if err := config.SaveConfigWithServerRenames(diskCfg, nil, path, tx.renamed); err != nil {
 		r.forgetConfigSelfWrite(diskCfg, path)
 		return nil, err
 	}

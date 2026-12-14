@@ -72,7 +72,36 @@ describe('manual OAuth sign-in', () => {
     expect(action.text()).toBe('Sign in again')
     expect(action.attributes('disabled')).toBeUndefined()
     await action.trigger('click'); await flushPromises()
-    expect(spy).toHaveBeenCalledWith('notion')
+    expect(spy).toHaveBeenCalledWith('notion', undefined) // no sign-in URL of its own
+    detail.unmount()
+  })
+  it("opens a server's own sign-in page only from the panel that shows its URL", async () => {
+    const url = 'https://accounts.example.com/connect?state=abc'
+    server = {
+      name: 'files', protocol: 'stdio', command: 'files-mcp', enabled: true, connected: true, tool_count: 1,
+      health: { level: 'degraded', admin_state: 'enabled', summary: 'Sign-in required', detail: 'Connect your account.', action: 'login', actions: ['login'], sign_in_url: url },
+    } as Server
+    const router = createRouter({ history: createWebHistory(), routes: [{ path: '/servers/:serverName', component: { template: '<div/>' } }] })
+    await router.push('/servers/files'); await router.isReady()
+    const pinia = createPinia(); setActivePinia(pinia)
+    const spy = vi.spyOn(useServersStore(), 'triggerOAuthLogin').mockResolvedValue({ browser_opened: true })
+    const detail = mount(ServerDetail, { props: { serverName: 'files' }, global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises(); await flushPromises()
+
+    const panelLogin = detail.find('[data-test="oauth-signin-login-btn"]')
+    expect(detail.find('[data-test="server-detail-menu-login"]').text()).toBe('Sign in') // connected, but never signed in
+    for (const sel of ['server-detail-primary-action', 'server-detail-menu-login']) {
+      const button = detail.find(`[data-test="${sel}"]`)
+      expect(button.exists(), sel).toBe(true)
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      await button.trigger('click'); await flushPromises()
+      expect(spy, sel).not.toHaveBeenCalled()
+      expect(document.activeElement, sel).toBe(panelLogin.element)
+    }
+
+    expect(detail.find('[data-test="oauth-signin-full-url"]').text()).toBe(url)
+    await panelLogin.trigger('click'); await flushPromises()
+    expect(spy).toHaveBeenCalledWith('files', url)
     detail.unmount()
   })
 })

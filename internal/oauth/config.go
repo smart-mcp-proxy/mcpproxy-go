@@ -181,6 +181,38 @@ type CallbackServer struct {
 	// bounded by maxInvalidatedStates, oldest dropped first.
 	invalidated      map[string]string
 	invalidatedOrder []string
+	// stopped is closed when the manager stops this listener (and drops its
+	// waiters), so a flow parked on it can end instead of waiting out its
+	// deadline (GH #2193). Created lazily; protected by waitersMu.
+	stopped     chan struct{}
+	stoppedDone bool
+}
+
+// Stopped returns a channel closed once the manager has stopped this
+// listener. Waiters registered on it can no longer receive a callback then.
+func (c *CallbackServer) Stopped() <-chan struct{} {
+	c.waitersMu.Lock()
+	defer c.waitersMu.Unlock()
+	if c.stopped == nil {
+		c.stopped = make(chan struct{})
+		if c.stoppedDone {
+			close(c.stopped)
+		}
+	}
+	return c.stopped
+}
+
+// markStopped closes the Stopped channel (once).
+func (c *CallbackServer) markStopped() {
+	c.waitersMu.Lock()
+	defer c.waitersMu.Unlock()
+	if c.stoppedDone {
+		return
+	}
+	c.stoppedDone = true
+	if c.stopped != nil {
+		close(c.stopped)
+	}
 }
 
 // maxInvalidatedStates bounds CallbackServer.invalidated.
@@ -1041,6 +1073,18 @@ func clearOAuthCredentials(logger *zap.Logger, storage *storage.BoltDB, env Env,
 	}
 }
 
+// registrationHoldsRefreshGrant reports whether the stored DCR registration is
+// a public client (no secret) whose record holds a refresh token. A
+// confidential one is cleared as before: recoverStaleDCRClient stops a
+// sign-in that would re-register one instead of replacing it in place.
+func registrationHoldsRefreshGrant(storage *storage.BoltDB, env Env, serverKey string) bool {
+	if storage == nil {
+		return false
+	}
+	rec, err := storage.GetOAuthTokenBound(serverKey, env.Binding)
+	return err == nil && rec.ClientID != "" && rec.ClientSecret == "" && rec.RefreshToken != ""
+}
+
 // createOAuthConfigInternal is the internal implementation that accepts extraParams
 // for transport wrapper injection. This enables both manual and auto-detected params
 // to be injected into token exchange and refresh requests.
@@ -1360,6 +1404,18 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 				zap.Int("stored_port", preferredPort),
 				zap.Int("new_port", callbackServer.Port),
 				zap.String("hint", "pin the port with oauth.redirect_uri if the provider requires an exact callback URL"))
+		case registrationHoldsRefreshGrant(storage, env, serverKey):
+			// A refresh token only works for the client it was issued to
+			// (RFC 6749 §6), and a refresh request carries no redirect_uri, so
+			// clearing the registration here would leave the stored refresh
+			// token unusable until the user signs in again. The redirect_uri
+			// only matters for a new authorization: recoverStaleDCRClient
+			// re-registers when a sign-in sends a different one.
+			logger.Warn("⚠️ Callback port changed; keeping the DCR registration because the stored refresh token was issued to it",
+				zap.String("server", serverConfig.Name),
+				zap.Int("stored_port", preferredPort),
+				zap.Int("new_port", callbackServer.Port),
+				zap.String("hint", "a sign-in on the new port registers a new client"))
 		default:
 			logger.Warn("⚠️ Callback port changed, clearing DCR credentials for re-registration",
 				zap.String("server", serverConfig.Name),
@@ -2329,6 +2385,7 @@ func (m *CallbackServerManager) stopCallbackServerLocked(serverName string, fall
 		logger.Warn("Stopped OAuth callback server while flows were still waiting",
 			zap.Int("waiters", dropped))
 	}
+	server.markStopped()
 
 	// Remove from map
 	delete(m.servers, serverName)

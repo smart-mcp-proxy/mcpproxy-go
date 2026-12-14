@@ -75,7 +75,7 @@ The field names are identical in the config file, REST, the CLI (as kebab-case f
 
 ### Tiers
 
-A tool's tier comes from its MCP annotations: `destructiveHint: true` is `destructive`; `readOnlyHint: false` is `write`; `readOnlyHint: true` is `read`; a tool with neither hint is **unannotated**. MCPProxy never guesses a tier for an unannotated tool; a profile decides through `unannotated` or a `tools.classify` entry.
+A tool's tier comes from its MCP annotations: `readOnlyHint: true` is `read` whatever `destructiveHint` says (the MCP schema makes `destructiveHint` meaningful only when `readOnlyHint` is false); otherwise `destructiveHint: true` is `destructive` and `readOnlyHint: false` is `write`; a tool with neither hint is **unannotated**. See [how annotations map to a variant](https://docs.mcpproxy.app/features/intent-declaration#how-annotations-map-to-a-variant). MCPProxy never guesses a tier for an unannotated tool; a profile decides through `unannotated` or a `tools.classify` entry.
 
 ### How a tool is decided
 

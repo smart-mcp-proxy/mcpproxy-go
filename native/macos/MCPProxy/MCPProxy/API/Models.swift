@@ -150,6 +150,10 @@ struct HealthStatus: Codable, Equatable {
     /// Every applicable next step, in priority order (FR-012). `action`
     /// always equals `actions.first`, or is nil/empty when `actions` is empty.
     let actions: [String]?
+    /// The page Sign in opens when the server asked for its own sign-in (MCP
+    /// URL elicitation). Shown in full before opening, then sent back to
+    /// `POST /login`, which refuses it otherwise. Nil for OAuth.
+    let signInURL: String?
 
     enum CodingKeys: String, CodingKey {
         case level
@@ -160,6 +164,7 @@ struct HealthStatus: Codable, Equatable {
         case status
         case usable
         case actions
+        case signInURL = "sign_in_url"
     }
 
     /// Every actionable next step, falling back to the legacy singular

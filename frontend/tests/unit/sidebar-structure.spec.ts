@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   getGlobalTools: vi.fn(),
   getConfigSecrets: vi.fn(),
   getClients: vi.fn(),
+  getServices: vi.fn(),
 }))
 
 vi.mock('@/services/api', () => {
@@ -73,6 +74,7 @@ describe('sidebar structure (Spec 109-i FR-050)', () => {
     mocks.getGlobalTools.mockReset().mockResolvedValue({ success: true, data: { stats: { total: 0 } } })
     mocks.getConfigSecrets.mockReset().mockResolvedValue({ success: true, data: { total_secrets: 0 } })
     mocks.getClients.mockReset().mockResolvedValue({ success: true, data: { clients: [] } })
+    mocks.getServices.mockReset().mockResolvedValue([])
   })
 
   it('renders an unlabeled primary block, then PROTECT and MONITOR (Spec 134 FR-010)', async () => {
@@ -86,10 +88,10 @@ describe('sidebar structure (Spec 109-i FR-050)', () => {
     expect(groups.map((g) => g.text().toUpperCase())).toEqual(['', 'PROTECT', 'MONITOR'])
   })
 
-  it('orders items home, servers, tools, clients, review, secrets, activity, usage, settings, then the footer (Spec 134 FR-010)', async () => {
+  it('orders items home, servers, services, tools, clients, review, secrets, activity, usage, settings, then the footer (Spec 134 FR-010)', async () => {
     const wrapper = await mountSidebar()
     expect(testIds(wrapper, 'sidebar-item-')).toEqual([
-      'home', 'servers', 'tools', 'clients', 'review', 'secrets', 'activity', 'usage',
+      'home', 'servers', 'services', 'tools', 'clients', 'review', 'secrets', 'activity', 'usage',
       'settings', 'docs', 'feedback', 'theme',
     ])
   })
@@ -170,6 +172,25 @@ describe('sidebar structure (Spec 109-i FR-050)', () => {
     }
   })
 
+  it('badges Services with the number of services and follows services.changed', async () => {
+    mocks.getServices.mockResolvedValue([{ name: 'searxng' }, { name: 'qdrant' }])
+    const wrapper = await mountSidebar()
+    expect(wrapper.get('[data-test="sidebar-services-badge"]').text()).toBe('2')
+    vi.useFakeTimers()
+    mocks.getServices.mockResolvedValue([{ name: 'searxng' }])
+    window.dispatchEvent(new Event('mcpproxy:services.changed'))
+    await vi.advanceTimersByTimeAsync(300)
+    vi.useRealTimers()
+    await flushPromises()
+    expect(wrapper.get('[data-test="sidebar-services-badge"]').text()).toBe('1')
+    mocks.getServices.mockResolvedValue([])
+    window.dispatchEvent(new Event('mcpproxy:services.changed'))
+    await new Promise(r => setTimeout(r, 300))
+    await flushPromises()
+    expect(wrapper.find('[data-test="sidebar-services-badge"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('hides the Clients badge at zero live clients', async () => {
     const wrapper = await mountSidebar()
     expect(wrapper.find('[data-test="sidebar-clients-badge"]').exists()).toBe(false)
@@ -193,7 +214,7 @@ describe('sidebar structure (Spec 109-i FR-050)', () => {
 
     const withRoute = await mountSidebar([{ path: '/profiles' }])
     const ids = testIds(withRoute, 'sidebar-item-')
-    expect(ids.slice(0, 5)).toEqual(['home', 'servers', 'tools', 'clients', 'profiles'])
+    expect(ids.slice(0, 6)).toEqual(['home', 'servers', 'services', 'tools', 'clients', 'profiles'])
   })
 
   it('labels every link in collapsed mode', async () => {

@@ -130,6 +130,7 @@ than stopping the daemon from booting.
 | `health_check_interval` | duration | No | Per-server override for the liveness `ping` cadence (`0s` disables; falls back to the global value, then the `30s` default). No-op for Docker-isolated servers. |
 | `tool_discovery_interval` | duration | No | Per-server override for the `tools/list` re-index sweep (`0s` disables; falls back to the global value, then the `5m` default). |
 | `forward_headers` | array | No | Names of inbound MCP client HTTP headers to forward to this server on `tools/call` (streamable HTTP only; ignored for `stdio` and `sse`). See [Client Header Forwarding](#client-header-forwarding). |
+| `depends_on` | array | No | Names of [services](../features/services.md) this server needs. It connects once they are ready and disconnects when one stops. `[]` clears it. |
 
 See [Tool Discovery & Health Check Intervals](/configuration/config-file#tool-discovery--health-check-intervals) for the global defaults, accepted ranges, and trade-offs.
 

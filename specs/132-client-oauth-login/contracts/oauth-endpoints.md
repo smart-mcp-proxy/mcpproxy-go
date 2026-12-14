@@ -59,7 +59,8 @@ Request (JSON, at most 16 KiB): `redirect_uris` (required), `client_name`, `soft
 
 Query: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge`, `code_challenge_method=S256`, `resource`, `state` (optional), `scope` (ignored).
 
-- Unknown `client_id` or `redirect_uri` not registered (loopback port ignored) → `400` HTML error page, **no redirect**.
+- Unknown `client_id` or `redirect_uri` not registered (loopback port ignored) → `400` HTML error page, **no redirect**. The same for a repeated `client_id` or `redirect_uri` (RFC 6749 §3.1: parameters must not be repeated).
+- Any other parameter of the query above (except the ignored `scope`) repeated → `invalid_request`; a repeated `resource` → `invalid_target` (one resource per login). Each is redirected like the errors below, before any of the repeated values is read (so a repeated `resource` is never a `404`), without `state` when `state` is the repeated one, and no request is created. A pair whose value does not decode still counts as an occurrence.
 - `resource` is `<origin>/mcp/oauth/{client}` with a client id that does not exist → `404` HTML page, **no redirect** (FR-015). Checked before the general `resource` rule.
 - Other errors → redirect to `redirect_uri` with `error` (`invalid_request`, `unsupported_response_type`, `invalid_target`, `temporarily_unavailable`) and `state`.
 - Any other `resource` that is not `<origin>/mcp/oauth` or `<origin>/mcp/oauth/{known client}` → `invalid_target`.
@@ -102,6 +103,7 @@ Errors (`400` JSON `{error, error_description}`):
 | refresh token malformed, bad MAC, unknown, revoked or expired grant, wrong `client_id` | `invalid_grant` | **none**; all indistinguishable; an expired login is never extended |
 | authentic refresh token that is not the current one | `invalid_grant` | grant revoked (`replay`) |
 | `resource` differs from the approved one | `invalid_target` | none |
+| a parameter listed above sent more than once (RFC 6749 §3.2) | `invalid_request` (`invalid_target` for `resource`) | none; refused before the code or refresh token is read |
 | other grant type | `unsupported_grant_type` | none |
 | over the rate limit | `429` + `Retry-After` | none |
 

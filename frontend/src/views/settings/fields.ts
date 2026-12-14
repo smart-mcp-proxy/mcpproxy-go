@@ -3,6 +3,7 @@
 // mcpproxy config to a labelled control. Keeping this declarative makes the
 // page auditable ("every non-deprecated option reachable") and gives every
 // control a systematic data-test id.
+import type { InjectionKey, Ref } from 'vue'
 
 export type ControlType =
   | 'toggle'
@@ -91,6 +92,9 @@ export interface SettingsAccordion {
 // The label of the per-section save button. The Settings header copy
 // interpolates the same constant, so the instruction and the button cannot drift.
 export const SAVE_CHANGES_LABEL = 'Save changes'
+
+// Provided by Settings.vue: the dotted keys the config file sets.
+export const CONFIG_FILE_KEYS: InjectionKey<Ref<Set<string>>> = Symbol('configFileKeys')
 
 // Base URL for the hosted documentation; field/accordion `docs` are paths under it.
 export const DOCS_BASE = 'https://docs.mcpproxy.app'

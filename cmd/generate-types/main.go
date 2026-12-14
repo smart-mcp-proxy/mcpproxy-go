@@ -147,6 +147,8 @@ export interface HealthStatus {
   usable: boolean;
   /** Every applicable next step, in priority order (FR-012). Action always equals actions[0] (or action is '' when empty). */
   actions: HealthAction[];
+  /** The page the login action opens when the server asked for its own sign-in; show it before opening and send it back to POST /login. */
+  sign_in_url?: string;
 }
 
 // Needs-attention list (Spec 109 FR-001-007) - generated from
@@ -364,6 +366,7 @@ export interface PreflightResponse {
   client_features?: string[]; // Which of the calling client's features this server may use: 'elicitation' | 'sampling' | 'roots'; absent = none
   expose_prompts?: boolean; // F9 per-server prompt-aggregation override; absent = inherit default aggregation, false = exclude this server's prompts
   forward_headers?: string[]; // Spec 112 allowlist of inbound MCP client header names forwarded to this server on tools/call (names only, never values)
+  depends_on?: string[]; // Services (config "services") this server waits for before it connects; absent = none
   security_scan?: SecurityScanSummary; // Latest scan summary (spec 086); ABSENT when no scan has ever run
   // Spec 093 (#955) per-server concurrency overrides. Tri-state: absent =
   // inherit server_concurrency_defaults, 0 = disabled for this server,

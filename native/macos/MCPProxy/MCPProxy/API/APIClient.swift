@@ -288,8 +288,13 @@ actor APIClient {
     }
 
     /// Trigger OAuth login for a server via `POST /api/v1/servers/{id}/login`.
-    func loginServer(_ id: String) async throws {
-        try await postAction(path: "/api/v1/servers/\(Self.escapePathComponent(id))/login")
+    /// `signInURL` confirms the server's own sign-in page (`health.sign_in_url`)
+    /// after the user saw it; use `URLSignIn.login` rather than passing it here.
+    func loginServer(_ id: String, signInURL: String? = nil) async throws {
+        try await postAction(
+            path: "/api/v1/servers/\(Self.escapePathComponent(id))/login",
+            body: signInURL.map { ["sign_in_url": $0] as [String: Any] }
+        )
     }
 
     /// Quarantine a server via `POST /api/v1/servers/{id}/quarantine`.

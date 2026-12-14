@@ -119,7 +119,8 @@ Every profile starts with remote connections off. Open one, preferably read-only
 
 - Web UI: **Profiles → edit → Allow remote connection through the tunnel**.
 - macOS tray: the same switch in the profile editor.
-- CLI: `mcpproxy profile update chatgpt-ro --allow-remote on`
+- CLI: `mcpproxy profile update chatgpt-ro --allow-remote on` (`mcpproxy profile show chatgpt-ro -o table`
+  then prints `Allow remote: on`)
 
 Then add a remote client bound to it:
 
@@ -321,3 +322,75 @@ mcpproxy oauth remote reset
 Remote calls appear in the activity log with `origin: remote` and the caller
 `remote:<client-id>`. Audit lines caused by a remote token use caller kind `oauth` with the
 login's `grant_id` (see [audit log](audit-log.md)).
+
+## Auditing refused requests
+
+Every refused remote request and every failed remote sign-in writes one `WARN` line to the
+main log (`main.log`, written at the default `info` level and at `warn`), so you can see who
+is knocking and feed a ban tool such as fail2ban or CrowdSec. The same refusals are counted in
+`mcpproxy doctor` and `mcpproxy oauth remote status` ("refused (reason/signal)"); the counter
+and the line are written in one place, so they always agree.
+
+```text
+2026-12-13T08:14:04.250+02:00 | WARN | server/remote_refusal_log.go:115 | remote request refused | {"reason": "not_allowed", "signal": "authority", "status": 404, "method": "GET", "path": "/.env", "client_ip": "198.51.100.23", "peer": "127.0.0.1"}
+2026-12-13T08:14:04.276+02:00 | WARN | server/remote_refusal_log.go:115 | remote request refused | {"reason": "unauthorized", "signal": "authority", "status": 401, "method": "POST", "path": "/mcp/oauth/chatgpt", "client_ip": "198.51.100.23", "peer": "127.0.0.1", "client_id": "chatgpt"}
+2026-12-13T08:14:04.283+02:00 | WARN | server/remote_refusal_log.go:115 | remote request refused | {"reason": "token_failed", "signal": "authority", "status": 400, "method": "POST", "path": "/oauth/token", "client_ip": "198.51.100.23", "peer": "127.0.0.1", "oauth_error": "invalid_grant"}
+2026-12-13T08:15:05.300+02:00 | WARN | server/remote_refusal_log.go:327 | remote requests refused (repeats suppressed) | {"client_ip": "198.51.100.23", "reason": "not_allowed", "suppressed": 12, "since": "2026-12-13T08:14:04.250+02:00"}
+```
+
+Fields:
+
+- `reason` — `not_allowed` (outside the remote allow-list), `body` (a body where none is
+  allowed), `busy` (too many remote requests at once), `mode_off` (remote mode off after use),
+  `marker_unwritable`, `remote_credential` (a remote token sent to a local address);
+  failed sign-ins: `unauthorized` (no or a rejected token on `/mcp/oauth/<client-id>`),
+  `forbidden`, `register_failed`, `authorize_failed`, `wait_failed`, `token_failed` (any
+  `4xx` from that endpoint, rate limits included), `unavailable`.
+- `signal` — the rule that classified the request remote (`authority`, `target`, `peer`,
+  `header`; `local` for `remote_credential`).
+- `path` — the request target **without its query**, at most 200 bytes (`path_truncated`
+  when cut), with every byte outside printable ASCII, `"` and `\` percent-encoded, so a
+  probe cannot forge or split a log line.
+- `client_ip` — the address in `client_ip_header`, when the request carries exactly one
+  parseable address there; otherwise `unknown` (no header configured, header absent,
+  repeated, or not an address). It is what the tunnel reports: trust it only while the port
+  is reachable through the tunnel alone (the default loopback `listen`).
+- `peer` — the TCP peer address (the tunnel connector, usually `127.0.0.1`).
+- `client_id` — the remote client named in the MCP address; `oauth_error` — the OAuth error
+  code MCPProxy answered with.
+
+Never logged: tokens, authorization codes, code verifiers, cookies, query strings, request
+bodies.
+
+**Volume is bounded.** Per client IP and reason, the first 5 refusals of a minute are written
+at once and the rest are folded into one `repeats suppressed` line when the minute ends.
+Requests without a client IP are grouped by `peer`; their summary says `client_ip: "unknown"`
+and names the `peer`, so a ban filter never matches the tunnel connector. On shutdown,
+whatever is still held back is written at once. All lines share a
+budget of 240 a minute, and at most 1,024 client/reason pairs are tracked; anything past
+either is reported in one `remote requests refused (log budget exceeded)` line a minute.
+The counters are never folded.
+
+A fail2ban filter (`/etc/fail2ban/filter.d/mcpproxy-remote.conf`):
+
+```ini
+[Definition]
+failregex = \| WARN \| \S+ \| remote requests? refused[^|]*\| \{.*"client_ip": ?"<HOST>"
+ignoreregex =
+```
+
+and a jail that bans an address after 5 refusals in 10 minutes:
+
+```ini
+[mcpproxy-remote]
+enabled  = true
+filter   = mcpproxy-remote
+logpath  = /home/mcpproxy/.mcpproxy/logs/main.log
+maxretry = 5
+findtime = 10m
+bantime  = 1h
+```
+
+Ban at the tunnel (a Cloudflare WAF rule or a CrowdSec bouncer for Cloudflare), not with the
+local firewall: every tunnel request reaches MCPProxy from the connector on `127.0.0.1`. The
+same refusals are not written to the activity log.

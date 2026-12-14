@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"testing"
@@ -82,6 +83,22 @@ func TestRenameServer_KeepsStateAndRewritesReferences(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"beta"`)
 	assert.NotContains(t, string(raw), `"alpha"`, "the config file names the server only by its new name")
+}
+
+func TestRenameServer_KeepsConfigComments(t *testing.T) {
+	rt := renameFixture(t, nil)
+	raw, err := os.ReadFile(rt.cfgPath)
+	require.NoError(t, err)
+	old := []byte(`"name": "alpha"`)
+	require.Contains(t, string(raw), string(old))
+	withComment := bytes.Replace(raw, old, []byte(`"name": /* Work account */ "alpha"`), 1)
+	require.NoError(t, os.WriteFile(rt.cfgPath, withComment, 0o600))
+
+	_, err = rt.RenameServer("alpha", "beta")
+	require.NoError(t, err)
+	renamed, err := os.ReadFile(rt.cfgPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(renamed), `"name": /* Work account */ "beta"`)
 }
 
 // A quarantined server stays quarantined: a rename is never a way out of

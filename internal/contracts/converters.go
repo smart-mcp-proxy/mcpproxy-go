@@ -56,6 +56,7 @@ func ConvertServerConfig(cfg *config.ServerConfig, globalIsolation *config.Docke
 		ClientFeatures:  append([]string(nil), cfg.ClientFeatures...),
 		// Spec 112: allowlist of forwarded client header names (no values).
 		ForwardHeaders: append([]string(nil), cfg.ForwardHeaders...),
+		DependsOn:      append([]string(nil), cfg.DependsOn...),
 		// Spec 093: surface the per-server concurrency overrides (tri-state) so a
 		// caller that PATCHed a limit can read it back.
 		MaxConcurrentRequests: cfg.MaxConcurrentRequests,
@@ -321,6 +322,7 @@ func ConvertGenericServersToTyped(genericServers []map[string]interface{}) []Ser
 		// carries []string from the runtime projection or []interface{} after a
 		// JSON round-trip.
 		server.ForwardHeaders = stringListFromAny(generic["forward_headers"])
+		server.DependsOn = stringListFromAny(generic["depends_on"])
 		if mode, ok := generic["tool_argument_error_mode"].(string); ok {
 			server.ToolArgumentErrorMode = mode
 		}

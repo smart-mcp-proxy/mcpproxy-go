@@ -479,6 +479,22 @@ Restart a server.
 
 Initiate OAuth authentication flow for a server.
 
+A server can also ask for a sign-in of its own (an MCP URL elicitation, see
+[Servers that ask you to sign in themselves](../features/oauth-authentication.md#servers-that-ask-you-to-sign-in-themselves-stdio)).
+Its health then carries `sign_in_url`, the page the login opens. Show that URL
+to the user in full, then send it back:
+
+```json
+{"sign_in_url": "https://example.com/connect"}
+```
+
+A request without it, or with a URL that is no longer the pending one, opens
+nothing and answers `409 Conflict`; the error names the pending URL. With it,
+the response is the one below, with that page as `auth_url`. Agent tokens never
+see `sign_in_url` (on `GET /api/v1/servers`, `GET /api/v1/servers/{id}/diagnostics`
+or the SSE `servers.changed` payload), and for such a server they get the generic
+sign-in text as `health.detail` instead of the server's own message.
+
 **Response (200 OK):**
 ```json
 {
@@ -1302,6 +1318,23 @@ approve` and the MCP `quarantine_security` approval operations stay unbound.
 
 ### Catalog
 
+#### Services
+
+Administrator-only routes for [services](../features/services.md), the helper processes servers wait for. Agent tokens get `403`.
+
+| Method and path | Does |
+|---|---|
+| `GET /api/v1/services` | `{ "services": [ServiceView] }`: each service's config (with `depends_on`) plus `enabled`, `status` (`state` = `disabled`, `idle`, `starting`, `running` or `restarting`, `pid`, `started_at`, `ready_at`, `restarts`, `last_error`, `next_start_at`, and `waiting_for`: the service it waits for before it starts), `used_by` (the servers whose `depends_on` names it) and `needed_by` (the services whose `depends_on` names it); both read-only. |
+| `POST /api/v1/services` | Add a service (body: the service config). `201`; `400` when invalid; `409` when the name is taken. |
+| `GET /api/v1/services/{name}` | One `ServiceView`; `404` when unknown. |
+| `PUT /api/v1/services/{name}` | Replace a service. A change to `command`, `args`, `env`, `working_dir` or `ready_url` restarts it. A service cannot be renamed (`400`). |
+| `DELETE /api/v1/services/{name}` | Stop and remove the service; `409` while another service's `depends_on` names it. |
+| `POST /api/v1/services/{name}/restart` | Restart now; `409` while it is not started (disabled, no server needs it, or it waits for another service). |
+| `GET /api/v1/services/{name}/logs?tail=200` | `{ "lines": [...] }`, the last lines of output, oldest first (at most 500 kept, credentials masked). |
+| `POST /api/v1/services/inspect-image` | Body `{ "image": "…" }`. `{ "ports": ["6333/tcp"], "health_check": "…", "health_check_known": true }`: what the image declares, read from the local image or else its registry without pulling it (the registry doesn't tell the health check, so `health_check_known` is `false`). `400` for something that isn't an image reference, `422` when Docker can't read it. |
+
+A server waiting for a service reports it in its `health`: `summary` "Waiting for service &lt;name&gt;", level `healthy` while the service starts and `degraded` when it is disabled or restarting after a failure. State changes are published on `/events` as `services.changed` (dropped for scoped callers).
+
 #### GET /api/v1/catalog/search
 
 Search every enabled catalog source (registry) at once. Both editions; open to any authenticated caller, with `added` the only field that depends on the caller's scope.
@@ -1331,7 +1364,7 @@ Search every enabled catalog source (registry) at once. Both editions; open to a
 }
 ```
 
-Results are ranked by how well the name matches the query first (the publisher equals the query, then an exact name, a name prefix, a name word, a substring or description, and last a match through the namespace alone, which is how `io.github.*` entries match), then official source, verified publisher, popularity (a missing value counts as zero), title and id. `verified` means the publisher owns the source repository (or the entry comes from a trusted Docker or reference source), `official` means the entry comes from a built-in source, and `title` is the server's own title when it has one. The order is identical on the Web UI, macOS, the CLI (`mcpproxy catalog search`) and the MCP `search_servers` tool. A source that fails or times out is listed in `unavailable` and the other sources' results are still returned. When the daemon has a recent listing of that source (at most 24 hours old, kept in memory and filled by every successful fetch), the matches come from it instead: those results carry `from_cache: true` and the `unavailable` entry gains `fallback: "cached_listing"` and `cached_at`, so the source still reads as unavailable. An empty `q` lists `popular` before `official` in every surface, and `official` starts with the curated reference servers. `added` is true when a configured server visible to the caller has the same source and install target, and then `added_server_name` names it. Adding an entry stays `POST /api/v1/registries/{id}/servers/{serverId}/add`, which always quarantines the new server; see [Registry Add](../features/registry-add.md).
+Results are ranked by how well the name matches the query first (the publisher equals the query, then an exact name, a name prefix, a name word, a substring or description, and last a match through the namespace alone, which is how `io.github.*` entries match), then official source, verified publisher, popularity (a missing value counts as zero), title and id. `verified` means the publisher owns the source repository (or the entry comes from a trusted Docker or reference source), `official` means the entry comes from a built-in source, and `title` is the server's own title when it has one. The order is identical on the Web UI, macOS, the CLI (`mcpproxy catalog search`) and the MCP `search_servers` tool. A source that fails or times out is listed in `unavailable` and the other sources' results are still returned. When the daemon has a recent listing of that source (at most 24 hours old, kept in memory and filled by every successful fetch), the matches come from it instead: those results carry `from_cache: true` and the `unavailable` entry gains `fallback: "cached_listing"` and `cached_at`, so the source still reads as unavailable. An empty `q` lists `popular` before `official` in every surface, and `official` starts with the curated reference servers. `added` is true when a configured server visible to the caller has the same source and install target, and then `added_server_name` names it. `services` lists the services a built-in recipe adds and starts along with the server (absent for every other entry); adding the entry fails with `409` and `code: "service_conflict"` when a different service already has one of those names. Adding an entry stays `POST /api/v1/registries/{id}/servers/{serverId}/add`, which always quarantines the new server; see [Registry Add](../features/registry-add.md).
 
 ### Registries
 
@@ -1408,8 +1441,8 @@ additive-compatible and gains two fields:
 |-------|------|---------|
 | `exists` | bool | Config file present (metadata only). |
 | `connected` | bool | mcpproxy registered in the config. Authoritative **only** when `access_state == "accessible"`; `false`/unresolved in the overall listing. |
-| `access_state` | string | `"unknown"` in the overall listing (not content-checked); resolved to `"accessible"`, `"absent"`, `"malformed"`, or `"denied"` by an on-demand single-client read. |
-| `remediation` | string | Present only when `access_state == "denied"`; carries the actionable fix text (App Data toggle + `tccutil reset` command). |
+| `access_state` | string | `"unknown"` in the overall listing for an installed client (not content-checked); a stat that fails for any reason other than not-exist is classified there too (`"denied"` for a permission error, `"malformed"` for anything else), still without a content read. An on-demand single-client read resolves it to `"accessible"`, `"absent"`, `"malformed"`, or `"denied"`. |
+| `remediation` | string | Per-client status includes this text when checking file metadata or reading the file results in `access_state: "denied"`. The stat-only listing omits it. On macOS it describes the App Data toggle and `tccutil reset` command. On other platforms it explains how to check file permissions and file locks. |
 | `proxy_url` | string | **This** instance's MCP endpoint. Config-derived (no file read), so it is present on the overall listing too. |
 | `registered_url` | string | The endpoint the client's existing entry actually points at, projected through the same sanitizer as a connect preview's `existing_entry_summary.endpoint`: **scheme, host and path only** — query (the `?apikey=` carrier), userinfo and fragment are dropped, and a value that is not an absolute URL is not echoed at all. Resolved only by an on-demand read. |
 | `endpoint_match` | string | How `registered_url` relates to `proxy_url`: `"this"` (the entry addresses this instance), `"other"` (it addresses a different one), `"unknown"` (the entry has no comparable endpoint, e.g. a stdio command). Empty when `connected` is false or nothing was read. |
@@ -1632,8 +1665,8 @@ Safety semantics:
 - Undo takes its **own safety backup** of the current file before restoring or
   deleting, returned as `backup_path` in the result
   (`action` = `restored` or `deleted`).
-- A macOS App-Data denial returns `403` + remediation, like the other
-  per-client routes.
+- A permission denial (on macOS, typically App Data) returns `403` +
+  remediation, like the other per-client routes.
 
 ##### macOS App Data privacy & Connect
 
@@ -1651,6 +1684,10 @@ tccutil reset SystemPolicyAppData com.smartmcpproxy.mcpproxy
 The overall `GET /api/v1/connect` listing never triggers this prompt (it is
 content-read-free); only the per-client routes above (status, preview,
 connect/disconnect, undo) can.
+
+On other platforms a permission denial is reported the same way (`denied`,
+`403`), with a generic remediation: make sure the account running mcpproxy can
+read and write the file and that no other program holds it open or locked.
 
 ### Clients (personal edition)
 

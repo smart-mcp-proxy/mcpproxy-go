@@ -751,7 +751,7 @@ func deduplicateReviewPass2Findings(reports []*scanner.ScanReport) []*scanner.Sc
 	pass1 := make(map[string]struct{})
 	for _, report := range reports {
 		for _, finding := range report.Findings {
-			if finding.ScanPass == scanner.ScanPassSecurityScan {
+			if finding.ScanPass == scanner.ScanPassSecurityScan && !finding.Informational {
 				pass1[finding.Scanner+"|"+finding.RuleID+"|"+finding.Title] = struct{}{}
 			}
 		}

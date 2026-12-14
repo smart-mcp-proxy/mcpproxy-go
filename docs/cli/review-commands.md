@@ -132,8 +132,8 @@ On a quarantined server the command allows the same default selection as the Web
 |------|---------|
 | `--all` | Approve every pending or changed tool (the Web and macOS "Approve all"); tools blocked earlier on a re-quarantined server stay blocked. On a trusted server this is the default and changes nothing |
 | `--tools a,b` | Quarantined server: allow exactly these tools and block the rest. Trusted server: approve only these pending or changed tools |
-| `--except a,b` | Quarantined server only: block these tools as well, whichever base was chosen |
-| `--force` | Approve although the scan verdict is dangerous (use only after reading the findings) |
+| `--except a,b` | Quarantined server only: block these tools as well, whichever base was chosen. It does not lift a dangerous verdict: the scan verdict is for the whole server, so a hard finding on a tool you block still stops the approval until you pass `--force` |
+| `--force` | Approve although the scan verdict is dangerous (use only after reading the findings). Needed even when every flagged tool is in `--except` |
 | `--yes` | Skip the confirmation prompt. Without `--from-review` this approves what the server serves at that moment |
 | `--from-review <file>` | Bind the approval to a review saved with `mcpproxy review show <server> -o json`; the selection and the binding come from that file |
 | `--approve-titles` | Trusted server only: also approve the pending tool titles (see [Tool titles are reviewed](../features/security-quarantine.md#tool-titles)). The command prints every title it will approve, as `<tool> title: "approved" -> "pending"` with any scan findings, before the confirmation and also under `--yes`. With `--tools` only those tools' titles are named. Without this flag no title is approved, `--yes` included. On a quarantined server approve the server first, then run the command again with this flag |

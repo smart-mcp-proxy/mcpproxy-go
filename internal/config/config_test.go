@@ -429,7 +429,7 @@ func TestSaveAndLoadConfig(t *testing.T) {
 	}
 
 	// Load config
-	var loaded Config
+	loaded := *DefaultConfig()
 	err = loadConfigFile(configPath, &loaded)
 	if err != nil {
 		t.Fatalf("Failed to load config: %v", err)
@@ -516,8 +516,9 @@ func TestCreateSampleConfig(t *testing.T) {
 		t.Fatal("Sample config file was not created")
 	}
 
-	// Load and verify sample config
-	var loaded Config
+	// Load and verify sample config (decoded over the defaults, as the
+	// loader does: the file holds only what differs from them)
+	loaded := *DefaultConfig()
 	err = loadConfigFile(configPath, &loaded)
 	if err != nil {
 		t.Fatalf("Failed to load sample config: %v", err)
@@ -1491,7 +1492,8 @@ func TestServerConfig_ExposeSkills_RoundTrip(t *testing.T) {
 
 // enable_skills is on unless the config says "enable_skills": false, like
 // enable_prompts: a plain bool, true in DefaultConfig, decoded over the
-// defaults. A save writes the explicit value.
+// defaults. A save keeps the file's choice: an omitted value stays omitted
+// (the default applies), an explicit one is written back.
 func TestConfig_EnableSkills_DefaultOnAndRoundTrip(t *testing.T) {
 	assert.True(t, DefaultConfig().EnableSkills, "enable_skills defaults to true")
 
@@ -1504,6 +1506,7 @@ func TestConfig_EnableSkills_DefaultOnAndRoundTrip(t *testing.T) {
 		{"explicit true", `{"enable_skills":true}`, true},
 		{"explicit false", `{"enable_skills":false}`, false},
 	} {
+		inFile := tc.name != "omitted"
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "mcp_config.json")
 			require.NoError(t, os.WriteFile(path, []byte(tc.doc), 0o600))
@@ -1518,7 +1521,11 @@ func TestConfig_EnableSkills_DefaultOnAndRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			var doc map[string]any
 			require.NoError(t, json.Unmarshal(raw, &doc))
-			assert.Equal(t, tc.want, doc["enable_skills"], "saved file")
+			if inFile {
+				assert.Equal(t, tc.want, doc["enable_skills"], "saved file")
+			} else {
+				assert.NotContains(t, doc, "enable_skills", "a default the file omits stays omitted")
+			}
 
 			again, err := LoadFromFile(path)
 			require.NoError(t, err)

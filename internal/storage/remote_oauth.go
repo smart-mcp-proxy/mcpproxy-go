@@ -110,7 +110,13 @@ type RemoteOAuthGrant struct {
 
 // Live reports whether the grant can still be used at now.
 func (g *RemoteOAuthGrant) Live(now time.Time) bool {
-	return g != nil && !g.Revoked && g.RefreshExpiresAt.After(now) && g.AbsoluteExpiresAt.After(now)
+	return g != nil && !g.Revoked && !g.Expired(now)
+}
+
+// Expired reports whether the grant's refresh token or absolute lifetime has
+// run out at now, whether or not it was revoked.
+func (g *RemoteOAuthGrant) Expired(now time.Time) bool {
+	return !g.RefreshExpiresAt.After(now) || !g.AbsoluteExpiresAt.After(now)
 }
 
 func remoteClientTx(tx *bbolt.Tx, id string) (*RemoteOAuthClient, error) {
@@ -306,7 +312,8 @@ func (m *Manager) RenameRemoteOAuthClientsProfile(from, to string, now time.Time
 }
 
 // DeleteRemoteOAuthClient forgets a remote client: its grants are revoked and
-// deleted with it. It returns the grants that were live.
+// deleted with it. It returns the grants that were not revoked, expired ones
+// included.
 func (m *Manager) DeleteRemoteOAuthClient(id string, now time.Time) ([]RemoteOAuthGrant, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -671,8 +678,8 @@ func (m *Manager) RevokeRemoteOAuthGrant(id, reason string, now time.Time) (bool
 	return changed, err
 }
 
-// RevokeRemoteOAuthGrantsWhere revokes every live remote grant match selects
-// and returns them.
+// RevokeRemoteOAuthGrantsWhere revokes every unrevoked remote grant match
+// selects, expired ones included, and returns them.
 func (m *Manager) RevokeRemoteOAuthGrantsWhere(match func(RemoteOAuthGrant) bool, reason string, now time.Time) ([]RemoteOAuthGrant, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -729,7 +736,8 @@ func (m *Manager) TouchRemoteOAuthGrant(id string, at time.Time) error {
 var RemoteOAuthBuckets = []string{RemoteOAuthClientsBucket, RemoteOAuthRegistrationsBucket, RemoteOAuthGrantsBucket, RemoteOAuthAccessIndexBucket}
 
 // ResetRemoteOAuthState deletes every remote client, registration and grant
-// (FR-025a `oauth remote reset`). It returns the grants that were live.
+// (FR-025a `oauth remote reset`). It returns the grants that were not
+// revoked, expired ones included.
 func (m *Manager) ResetRemoteOAuthState() ([]RemoteOAuthGrant, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

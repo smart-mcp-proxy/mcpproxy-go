@@ -121,6 +121,8 @@ export function groupFindingsByTool(
   const byTool = new Map<string, FlaggedToolGroup>()
 
   for (const finding of findings ?? []) {
+    // A result the scanner says is not a problem (#2217) flags no tool.
+    if (finding.informational) continue
     const parsed = parseToolLocation(finding.location, { expectedServer })
     if (!parsed) continue
 

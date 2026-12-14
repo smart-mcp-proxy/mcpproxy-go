@@ -385,3 +385,22 @@ func TestDescriptionSpanRejectsImpossibleRanges(t *testing.T) {
 		})
 	}
 }
+
+// TestMaskSpanSnippetParityVectors is the Go half of the masked-span mirror
+// pair; frontend/tests/unit/span-snippet.spec.ts asserts the same vectors
+// against maskSpanSnippet() (#2197).
+func TestMaskSpanSnippetParityVectors(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"", ""},
+		{"abcd", "****"},
+		{"AKIA1234567890ABCDEF", "AKIA****************"},
+		{"\\a\U0000200Bbcd", `\\a\u200bb**`},
+		{"\U0001F600\U0001F600\U0001F600\U0001F600x", "\U0001F600\U0001F600\U0001F600\U0001F600*"},
+		{"a\nbcdef", `a\u000abc***`},
+	}
+	for _, tt := range tests {
+		if got := MaskSpanSnippet(tt.in); got != tt.want {
+			t.Errorf("MaskSpanSnippet(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}

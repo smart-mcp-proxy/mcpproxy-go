@@ -44,6 +44,14 @@ describe('ServerRow', () => {
     expect(reason.classes()).not.toContain('whitespace-normal')
   })
 
+  it("a server's own sign-in opens server detail (which shows the URL), never the page itself", () => {
+    const health = { level: 'degraded', admin_state: 'enabled', summary: 'Sign-in required', status: 'sign_in_required', usable: false, actions: ['login'], action: 'login' }
+    const own = mountRow(srv({ health: { ...health, sign_in_url: 'https://example.com/connect' } })).get('[data-test="server-card-primary-action"]')
+    expect(own.element.tagName).toBe('A')
+    expect(own.attributes('href')).toBe('/servers/alpha')
+    expect(mountRow(srv({ health })).get('[data-test="server-card-primary-action"]').element.tagName).toBe('BUTTON')
+  })
+
   it('no action cell content when health.actions is empty', () => {
     const w = mountRow(srv({ health: { level: 'healthy', admin_state: 'enabled', summary: 'ok', status: 'ready', usable: true, actions: [] } }))
     expect(w.find('[data-test="server-card-primary-action"]').exists()).toBe(false)

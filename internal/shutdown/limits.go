@@ -25,6 +25,9 @@ const (
 	// Sweep and SweepKill bound stopping, then killing, the containers Disconnect left behind.
 	Sweep     = 5 * time.Second
 	SweepKill = 5 * time.Second
+	// Services bounds stopping the services (config "services"), which runs alongside Upstreams:
+	// a container gets ContainerStop to exit, and the docker CLI around it the rest.
+	Services = ContainerStop + 5*time.Second
 	// Upstreams bounds stopping the upstream servers as a whole.
 	Upstreams = 25 * time.Second
 

@@ -24,9 +24,14 @@ type rpcError struct {
 
 func call(t *testing.T, fx *Fixture, method string, params any) (json.RawMessage, *rpcError, int) {
 	t.Helper()
+	return callWithContext(t, context.Background(), fx, method, params)
+}
+
+func callWithContext(t *testing.T, ctx context.Context, fx *Fixture, method string, params any) (json.RawMessage, *rpcError, int) {
+	t.Helper()
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "t-1", "method": method, "params": params})
 	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, fx.URL(), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fx.URL(), bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -310,6 +315,140 @@ func TestKnobs(t *testing.T) {
 		require.Nil(t, rerr)
 		assert.GreaterOrEqual(t, time.Since(start), 150*time.Millisecond)
 	})
+}
+
+// Hold records a request as it arrives but answers it only once released, so
+// a test can act between the two without a timing window.
+func TestHoldKeepsAnswersUntilReleased(t *testing.T) {
+	fx := New(t)
+	fx.AddSkill(Skill{Path: "k"})
+	release := fx.Hold()
+
+	// The request is bounded: a release that lets go of nothing fails the test
+	// instead of hanging it until the package timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	answered := make(chan int, 1)
+	go func() {
+		body := []byte(`{"jsonrpc":"2.0","id":"t-1","method":"skills/list","params":{}}`)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, fx.URL(), bytes.NewReader(body))
+		if err != nil {
+			answered <- 0
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			answered <- 0
+			return
+		}
+		_ = resp.Body.Close()
+		answered <- resp.StatusCode
+	}()
+
+	require.Eventually(t, func() bool { return fx.Count("skills/list") == 1 }, 10*time.Second, time.Millisecond)
+	select {
+	case <-answered:
+		t.Fatal("a held request was answered before release")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	release()
+	assert.Equal(t, http.StatusOK, <-answered)
+	release() // a second release is harmless
+	assert.Len(t, list(t, fx, "").Entries, 1, "answers after release are not held")
+}
+
+// A release ends only its own hold, and a Hold after Close holds nothing, so
+// a stale release or a late Hold cannot strand a handler.
+func TestHoldReleaseIsBoundToItsGate(t *testing.T) {
+	fx := New(t)
+	releaseA := fx.Hold()
+	releaseA()
+	releaseB := fx.Hold()
+	releaseA() // stale: must not end hold B
+	fx.mu.Lock()
+	held := fx.hold != nil
+	fx.mu.Unlock()
+	assert.True(t, held, "a stale release ended a later hold")
+	releaseB()
+
+	fx.Close()
+	fx.Hold()
+	fx.mu.Lock()
+	held = fx.hold != nil
+	fx.mu.Unlock()
+	assert.False(t, held, "a Hold after Close must hold nothing")
+}
+
+// postAsync sends one JSON-RPC request (id t-1) on ctx and reports how the
+// HTTP call ended: nil once the response headers are in, or the error. The
+// body is discarded.
+func postAsync(ctx context.Context, fx *Fixture, method string) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "t-1", "method": method, "params": map[string]any{}})
+		if err != nil {
+			done <- err
+			return
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, fx.URL(), bytes.NewReader(body))
+		if err != nil {
+			done <- err
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		done <- err
+	}()
+	return done
+}
+
+// A hold keeps skills/list answers back only. The handshake and other traffic
+// must still be answered while it is active: a reconnect during a held refresh
+// (a retired connection, a reload) begins with initialize, and a hold that
+// stops it stalls the test until the release (#2194). Each request is bounded,
+// so a held one fails the test instead of hanging it.
+func TestHoldGatesOnlyTheListing(t *testing.T) {
+	fx := New(t)
+	fx.AddSkill(pdfSkill())
+	release := fx.Hold()
+	defer release()
+
+	for _, request := range []struct {
+		method string
+		params map[string]any
+	}{
+		{method: "initialize"},
+		{method: "tools/list"},
+		{method: "resources/read", params: map[string]any{"uri": "skill://pdf/SKILL.md"}},
+	} {
+		t.Run(request.method, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			result, rpcErr, status := callWithContext(t, ctx, fx, request.method, request.params)
+			require.Equal(t, http.StatusOK, status)
+			require.Nil(t, rpcErr)
+			require.NotEmpty(t, result)
+		})
+	}
+
+	// The listing is what the hold keeps back, until released or cancelled.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	listing := postAsync(ctx, fx, "skills/list")
+	require.Eventually(t, func() bool { return fx.Count("skills/list") == 1 }, 10*time.Second, time.Millisecond)
+	select {
+	case err := <-listing:
+		t.Fatalf("a held skills/list ended before release or cancellation: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	assert.ErrorIs(t, <-listing, context.Canceled, "a cancelled held request gives up its place in the hold")
+	assert.Equal(t, 1, fx.Count("skills/list"))
 }
 
 func TestMutateChangesListingAndContent(t *testing.T) {

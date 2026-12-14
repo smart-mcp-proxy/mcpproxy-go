@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
@@ -2097,7 +2099,7 @@ func printFindingsList(findings []interface{}) {
 
 		// Title (when ruleID is the headline label)
 		if title != "" && label == ruleID {
-			fmt.Println("         Title:    " + title)
+			fmt.Println("         Title:    " + escapeControlRunes(title))
 		}
 
 		// Description: this is the long-form rule explanation. Previously the
@@ -2109,7 +2111,7 @@ func printFindingsList(findings []interface{}) {
 				desc = desc[:240] + "..."
 			}
 			desc = strings.ReplaceAll(desc, "\n", " ")
-			fmt.Println("         What:     " + desc)
+			fmt.Println("         What:     " + escapeControlRunes(desc))
 		}
 
 		// Threat classification context (already used in the Web UI but absent
@@ -2166,6 +2168,12 @@ func printFindingsList(findings []interface{}) {
 		if location != "" {
 			fmt.Println("         Location: " + location)
 		}
+		// Field (#2197): which string of the tool the match is in — the
+		// description or an input/output-schema field — named by the spans the
+		// in-process scanner recorded.
+		for _, line := range findingFieldLines(finding) {
+			fmt.Println("         Field:    " + line)
+		}
 
 		// Link to advisory
 		if helpURI != "" {
@@ -2181,6 +2189,56 @@ func printFindingsList(findings []interface{}) {
 			fmt.Println("         Evidence: " + evidence)
 		}
 	}
+}
+
+// findingFieldLines groups a finding's spans by field path, in first-seen
+// order, as "<path> (<check>, <check>)". Spans without a path (recorded before
+// #2197, raw-schema offsets) name no field and are skipped.
+func findingFieldLines(finding map[string]interface{}) []string {
+	rawSpans, _ := finding["spans"].([]interface{})
+	var order []string
+	checks := map[string][]string{}
+	for _, raw := range rawSpans {
+		sp, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		path := getMapString(sp, "path")
+		if path == "" {
+			continue
+		}
+		if _, seen := checks[path]; !seen {
+			order = append(order, path)
+			checks[path] = nil
+		}
+		if id := getMapString(sp, "check_id"); id != "" && !slices.Contains(checks[path], id) {
+			checks[path] = append(checks[path], id)
+		}
+	}
+	lines := make([]string, 0, len(order))
+	for _, path := range order {
+		line := escapeControlRunes(path)
+		if ids := checks[path]; len(ids) > 0 {
+			line += " (" + escapeControlRunes(strings.Join(ids, ", ")) + ")"
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// escapeControlRunes spells control and format runes (escape sequences, bidi
+// overrides, zero-width characters) as \uXXXX so upstream text — a schema
+// property name in a field path — cannot drive the terminal.
+func escapeControlRunes(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			fmt.Fprintf(&b, `\u%04x`, r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // printSarifOutput extracts and prints raw SARIF data from individual scanner reports.

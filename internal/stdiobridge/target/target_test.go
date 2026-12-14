@@ -222,6 +222,16 @@ func TestStdioDataDirEnvSelectsConfig(t *testing.T) {
 	assert.Equal(t, "unix:///tmp/inst2.sock", tg.Candidates[0].IPC)
 }
 
+// The config may be JSONC once the core keeps its comments.
+func TestStdioConfigAcceptsComments(t *testing.T) {
+	in := input(t, map[string]string{"MCPP_CONFIG": "/nope"})
+	writeConfig(t, filepath.Join(in.Home, ".mcpproxy"), "{\n// socket off\n\"enable_socket\": false,\n\"listen\": \"127.0.0.1:8080\", /* tcp */\n}\n")
+	in.TCPFallback = true
+	tg, err := Resolve(in)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:8080/mcp", tg.Candidates[len(tg.Candidates)-1].URL)
+}
+
 func TestURLContains(t *testing.T) {
 	const cred = "mcp_agt_secretsecret12"
 	assert.True(t, URLContains("https://h/mcp/p/mcp_agt_secretsecret12", cred))

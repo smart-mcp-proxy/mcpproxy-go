@@ -53,6 +53,17 @@ func TestResolveConnectTimeout(t *testing.T) {
 		assert.Equal(t, 3*time.Minute, m.resolveConnectTimeout(sc, true))
 	})
 
+	t.Run("launched http server adds the launcher wait to init_timeout", func(t *testing.T) {
+		m := NewManager(logger, &config.Config{}, nil, secret.NewTestWildcardResolver(), nil)
+		sc := &config.ServerConfig{Name: "pw", Protocol: "http", URL: "http://127.0.0.1:8931/mcp", Command: "npx",
+			LauncherWaitTimeout: config.Duration(2 * time.Minute)}
+		assert.Equal(t, 30*time.Second+2*time.Minute, m.resolveConnectTimeout(sc, false))
+		sc.LauncherWaitTimeout = 0
+		assert.Equal(t, 30*time.Second+config.DefaultLauncherWaitTimeout, m.resolveConnectTimeout(sc, false))
+		sc.Protocol = "" // command wins: a stdio server, nothing launched first
+		assert.Equal(t, 30*time.Second, m.resolveConnectTimeout(sc, false))
+	})
+
 	t.Run("docker-isolated honors a larger init_timeout above the floor", func(t *testing.T) {
 		m := NewManager(logger, &config.Config{}, nil, secret.NewTestWildcardResolver(), nil)
 		sc := &config.ServerConfig{Name: "s", InitTimeout: durPtr(10 * time.Minute)}

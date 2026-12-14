@@ -1,6 +1,7 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -74,7 +75,7 @@ func TestClientGetServers_LogsZeroServersOnlyOnStateChange(t *testing.T) {
 func TestClientGetServers_DecodesHealthVocabulary(t *testing.T) {
 	t.Parallel()
 
-	body := `{"success":true,"data":{"servers":[{"name":"quarantined-oauth-server","connected":false,"enabled":true,"quarantined":true,"health":{"level":"unhealthy","admin_state":"quarantined","summary":"Authentication required","action":"login","status":"sign_in_required","usable":false,"actions":["login","approve"]}}]}}`
+	body := `{"success":true,"data":{"servers":[{"name":"quarantined-oauth-server","connected":false,"enabled":true,"quarantined":true,"health":{"level":"unhealthy","admin_state":"quarantined","summary":"Authentication required","action":"login","status":"sign_in_required","usable":false,"actions":["login","approve"],"sign_in_url":"https://auth.example.com/start"}}]}}`
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -98,4 +99,25 @@ func TestClientGetServers_DecodesHealthVocabulary(t *testing.T) {
 	assert.Equal(t, "sign_in_required", servers[0].Health.Status)
 	assert.Equal(t, false, servers[0].Health.Usable)
 	assert.Equal(t, []string{"login", "approve"}, servers[0].Health.Actions)
+	assert.Equal(t, "https://auth.example.com/start", servers[0].Health.SignInURL)
+}
+
+// TestClientTriggerOAuthLogin_Body: an OAuth sign-in posts no body; a server's
+// own sign-in page is sent back as sign_in_url, which the core requires.
+func TestClientTriggerOAuthLogin_Body(t *testing.T) {
+	t.Parallel()
+
+	var got []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, string(b))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+	}))
+	defer server.Close()
+
+	client := &Client{baseURL: server.URL, httpClient: server.Client()}
+	require.NoError(t, client.TriggerOAuthLogin("oauth", ""))
+	require.NoError(t, client.TriggerOAuthLogin("docs", "https://auth.example.com/start?state=1"))
+	assert.Equal(t, []string{"", `{"sign_in_url":"https://auth.example.com/start?state=1"}`}, got)
 }

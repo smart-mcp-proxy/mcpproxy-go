@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	uptransport "github.com/mark3labs/mcp-go/client/transport"
 	"go.uber.org/zap"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
@@ -86,6 +89,18 @@ func (c *Client) persistDCRRegistration(clientID, clientSecret string) (int, err
 		return callbackPort, errDCRRegistrationSuperseded
 	}
 	return callbackPort, nil
+}
+
+// storedDCRClientCleared reports whether storage, read under this instance's
+// binding, holds no client registration for serverKey. A read error (an
+// undecryptable row, say) reports false, keeping the caller's cautious path.
+func (c *Client) storedDCRClientCleared(serverKey string) bool {
+	if c.storage == nil {
+		return false
+	}
+	// A deleted row (a logout) reads as no client, without an error.
+	clientID, _, _, _, _, err := c.storage.GetOAuthClientCredentialsBound(serverKey, c.CredentialBinding())
+	return err == nil && clientID == ""
 }
 
 // errDCRRegistrationSuperseded: another login stored its own client
@@ -169,6 +184,12 @@ func (c *Client) authorizationURLSafely(ctx context.Context, oauthHandler *uptra
 // persists the new registration, rebuilds the URL and probes it once more.
 // If the fresh client is rejected too, a structured error is returned (no
 // loop). Every probe failure is fail-open: authURL is returned unchanged.
+//
+// It also replaces, without a probe, a registration made for another
+// redirect_uri than the one authURL sends: Spec 022 keeps a public client
+// through a callback port change while its refresh token needs it. That
+// client stays stored until the exchange saves the new one, so a sign-in
+// that is abandoned leaves the refresh token usable.
 func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptransport.OAuthHandler, persistedClientID, authURL, state, codeChallenge string, extraParams map[string]string, correlationID string) (string, error) {
 	if persistedClientID == "" || oauthHandler == nil {
 		return authURL, nil
@@ -186,31 +207,53 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 		return authURL, nil
 	}
 
-	probe := oauth.ProbeAuthorizationClient(ctx, c.authorizeProbeClient(), authURL)
-	if !probe.ClientRejected {
-		if probe.Err != nil {
-			c.logger.Debug("Authorization endpoint probe failed - proceeding with the persisted DCR client_id",
-				zap.String("server", c.config.Name),
-				logSafeErrorField(probe.Err))
+	serverKey := oauth.GenerateServerKey(c.config.Name, c.config.URL)
+	var rejection string
+	// deferSave: a public client kept through a callback port change still
+	// refreshes the stored token, so it stays stored until this sign-in's
+	// exchange saves the new client with the new token (oauth.WithLoginClient).
+	deferSave := false
+	registered, sent := c.registeredRedirectURI(serverKey, persistedClientID), authURLParam(authURL, "redirect_uri")
+	if registered != "" && sent != "" && registered != sent {
+		rejection = fmt.Sprintf("registered for redirect_uri %s, this sign-in uses %s", registered, sent)
+		deferSave = oauthHandler.GetClientSecret() == ""
+	} else {
+		probe := oauth.ProbeAuthorizationClient(ctx, c.authorizeProbeClient(), authURL)
+		if !probe.ClientRejected {
+			if probe.Err != nil {
+				c.logger.Debug("Authorization endpoint probe failed - proceeding with the persisted DCR client_id",
+					zap.String("server", c.config.Name),
+					logSafeErrorField(probe.Err))
+			}
+			return authURL, nil
 		}
-		return authURL, nil
+		rejection = oauth.ScrubUpstreamText(probe.Summary())
 	}
-	rejection := oauth.ScrubUpstreamText(probe.Summary())
 
-	c.logger.Warn("⚠️ Authorization server rejected the persisted DCR client_id - clearing it and re-registering once",
+	c.logger.Warn("⚠️ Persisted DCR client_id cannot be used for this sign-in - re-registering once",
 		zap.String("server", c.config.Name),
 		zap.String("correlation_id", correlationID),
 		zap.String("old_client_id", persistedClientID),
-		zap.String("authorize_response", rejection))
+		zap.String("reason", rejection))
 
-	serverKey := oauth.GenerateServerKey(c.config.Name, c.config.URL)
-	if c.storage != nil {
+	if c.storage != nil && !deferSave {
 		oauth.BeforeClearHook(c.config.Name, c.CredentialBinding(), "dcr_client")
 		cleared, clearErr := c.storage.ClearOAuthClientIfBoundAndClientID(serverKey, c.config.Name, c.CredentialBinding(), persistedClientID)
 		if clearErr != nil {
 			c.logger.Warn("Failed to clear the rejected DCR client registration",
 				zap.String("server", c.config.Name),
 				logSafeErrorField(clearErr))
+		} else if !cleared && c.storedDCRClientCleared(serverKey) {
+			// GH #2193: nothing replaced the registration; something else
+			// (a refresh that found the client deleted, a logout) cleared it
+			// after this attempt read it. The outcome this clear wanted is
+			// already there, so go on and re-register; the save below is
+			// conditional on storage still holding no client, so a login that
+			// stores one meanwhile still wins.
+			c.logger.Info("Stored DCR registration already cleared - re-registering",
+				zap.String("server", c.config.Name),
+				zap.String("correlation_id", correlationID),
+				zap.String("old_client_id", persistedClientID))
 		} else if !cleared {
 			// Another login replaced the rejected registration after this
 			// attempt read it. Registering yet another client here would
@@ -221,7 +264,7 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 				zap.String("server", c.config.Name),
 				zap.String("correlation_id", correlationID),
 				zap.String("old_client_id", persistedClientID))
-			return "", c.signInAgainFlowError(correlationID, fmt.Sprintf("Server '%s' rejected the stored OAuth client registration (client_id %s: %s), and another sign-in has already replaced it",
+			return "", c.signInAgainFlowError(correlationID, fmt.Sprintf("Server '%s' cannot use the stored OAuth client registration (client_id %s: %s), and another sign-in has already replaced it",
 				c.config.Name, persistedClientID, rejection))
 		}
 	}
@@ -232,11 +275,11 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 	// client_id at code exchange. The rejected registration is already
 	// removed; the next sign-in builds a fresh handler and registers cleanly.
 	if oauthHandler.GetClientSecret() != "" {
-		c.logger.Warn("Rejected DCR registration was a confidential client - removed; the next sign-in registers a new client",
+		c.logger.Warn("Stored DCR registration was a confidential client - removed; the next sign-in registers a new client",
 			zap.String("server", c.config.Name),
 			zap.String("correlation_id", correlationID),
 			zap.String("old_client_id", persistedClientID))
-		return "", c.signInAgainFlowError(correlationID, fmt.Sprintf("Server '%s' rejected the stored OAuth client registration (client_id %s: %s); it has been removed",
+		return "", c.signInAgainFlowError(correlationID, fmt.Sprintf("Server '%s' cannot use the stored OAuth client registration (client_id %s: %s); it has been removed",
 			c.config.Name, persistedClientID, rejection))
 	}
 
@@ -251,7 +294,7 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 			ErrorCode:     contracts.OAuthCodeDCRFailed,
 			ServerName:    c.config.Name,
 			CorrelationID: correlationID,
-			Message: fmt.Sprintf("Server '%s' rejected the stored OAuth client registration (client_id %s: %s) and re-registering a new client failed: %v",
+			Message: fmt.Sprintf("Server '%s' cannot use the stored OAuth client registration (client_id %s: %s) and re-registering a new client failed: %v",
 				c.config.Name, persistedClientID, rejection, regErr),
 			Details: &contracts.OAuthErrorDetails{
 				ServerURL: c.logSafeURL(),
@@ -270,7 +313,7 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 			ErrorCode:     contracts.OAuthCodeDCRFailed,
 			ServerName:    c.config.Name,
 			CorrelationID: correlationID,
-			Message: fmt.Sprintf("Server '%s' rejected the stored OAuth client registration (client_id %s: %s) and re-registration did not return a new client_id",
+			Message: fmt.Sprintf("Server '%s' cannot use the stored OAuth client registration (client_id %s: %s) and re-registration did not return a new client_id",
 				c.config.Name, persistedClientID, rejection),
 			Details: &contracts.OAuthErrorDetails{
 				ServerURL: c.logSafeURL(),
@@ -281,7 +324,13 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 		})
 	}
 
-	if callbackPort, saveErr := c.persistDCRRegistration(newClientID, oauthHandler.GetClientSecret()); saveErr != nil && !errors.Is(saveErr, errDCRRegistrationSuperseded) {
+	if deferSave {
+		c.logger.Info("✅ Re-registered OAuth client for this sign-in's redirect_uri; it is stored with the token when the sign-in completes",
+			zap.String("server", c.config.Name),
+			zap.String("correlation_id", correlationID),
+			zap.String("old_client_id", persistedClientID),
+			zap.String("new_client_id", newClientID))
+	} else if callbackPort, saveErr := c.persistDCRRegistration(newClientID, oauthHandler.GetClientSecret()); saveErr != nil && !errors.Is(saveErr, errDCRRegistrationSuperseded) {
 		c.logger.Warn("Failed to persist the re-registered DCR credentials - token refresh may fail later",
 			zap.String("server", c.config.Name),
 			logSafeErrorField(saveErr))
@@ -293,10 +342,10 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 			zap.String("server", c.config.Name),
 			zap.String("correlation_id", correlationID),
 			zap.String("discarded_client_id", newClientID))
-		return "", c.signInAgainFlowError(correlationID, fmt.Sprintf("Server '%s' rejected the stored OAuth client registration (client_id %s: %s), and another sign-in stored a new one in the meantime",
+		return "", c.signInAgainFlowError(correlationID, fmt.Sprintf("Server '%s' cannot use the stored OAuth client registration (client_id %s: %s), and another sign-in stored a new one in the meantime",
 			c.config.Name, persistedClientID, rejection))
 	} else {
-		c.logger.Info("✅ Re-registered OAuth client after the persisted DCR client_id was rejected",
+		c.logger.Info("✅ Re-registered OAuth client after the persisted DCR client_id could not be used",
 			zap.String("server", c.config.Name),
 			zap.String("correlation_id", correlationID),
 			zap.String("old_client_id", persistedClientID),
@@ -344,7 +393,7 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 			ErrorCode:     contracts.OAuthCodeFlowFailed,
 			ServerName:    c.config.Name,
 			CorrelationID: correlationID,
-			Message: fmt.Sprintf("Server '%s' rejected the stored OAuth client registration (client_id %s: %s) and also rejected the freshly registered client (client_id %s: %s); the authorization server does not accept its own dynamically registered clients",
+			Message: fmt.Sprintf("Server '%s' cannot use the stored OAuth client registration (client_id %s: %s) and also rejected the freshly registered client (client_id %s: %s); the authorization server does not accept its own dynamically registered clients",
 				c.config.Name, persistedClientID, rejection, newClientID, secondRejection),
 			Details: &contracts.OAuthErrorDetails{
 				ServerURL: c.logSafeURL(),
@@ -360,9 +409,31 @@ func (c *Client) recoverStaleDCRClient(ctx context.Context, oauthHandler *uptran
 // authURLClientID returns the client_id query parameter of an authorization
 // URL ("" when absent or unparsable).
 func authURLClientID(authURL string) string {
+	return authURLParam(authURL, "client_id")
+}
+
+func authURLParam(authURL, name string) string {
 	u, err := url.Parse(authURL)
 	if err != nil {
 		return ""
 	}
-	return u.Query().Get("client_id")
+	return u.Query().Get(name)
+}
+
+// registeredRedirectURI is the redirect_uri the stored registration of
+// clientID was created for, or "" when storage holds another client or none.
+// A record from before the exact URI was stored has only the port; Spec 022
+// clears such records when pinned or remote, so it was the default loopback URI.
+func (c *Client) registeredRedirectURI(serverKey, clientID string) string {
+	if c.storage == nil {
+		return ""
+	}
+	storedID, _, port, redirectURI, _, err := c.storage.GetOAuthClientCredentialsBound(serverKey, c.CredentialBinding())
+	if err != nil || storedID != clientID {
+		return ""
+	}
+	if redirectURI == "" && port > 0 {
+		return fmt.Sprintf("http://%s%s", net.JoinHostPort(config.LoopbackIPv4Host, strconv.Itoa(port)), oauth.DefaultRedirectPath)
+	}
+	return redirectURI
 }

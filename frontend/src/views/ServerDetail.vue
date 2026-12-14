@@ -1,5 +1,5 @@
 <template>
-  <div class="space-y-6 touch-44">
+  <div ref="rootEl" class="space-y-6 touch-44">
     <!-- Loading State -->
     <div v-if="loading" class="text-center py-12">
       <span class="loading loading-spinner loading-lg"></span>
@@ -89,9 +89,9 @@
                 </button>
               </li>
               <li v-if="canSignIn">
-                <button @click="triggerOAuth" :disabled="actionLoading" data-test="server-detail-menu-login">
+                <button @click="startSignIn" :disabled="actionLoading" data-test="server-detail-menu-login">
                   <span v-if="actionLoading" class="loading loading-spinner loading-xs"></span>
-                  {{ server.authenticated || server.connected ? 'Sign in again' : 'Sign in' }}
+                  {{ !server.health?.sign_in_url && (server.authenticated || server.connected) ? 'Sign in again' : 'Sign in' }}
                 </button>
               </li>
               <li v-if="server.enabled && server.connected">
@@ -136,6 +136,8 @@
           :docs-url="server.diagnostic?.docs_url"
           :quarantined="server.quarantined"
           :loading="actionLoading"
+          :detail="server.health?.sign_in_url ? server.health?.detail : undefined"
+          :sign-in-url="server.health?.sign_in_url"
           @login="triggerOAuth"
         />
 
@@ -595,7 +597,7 @@
                 :id="toolCardId(tool.name)"
                 :key="tool.name"
                 tabindex="-1"
-                class="card shadow-md transition-colors scroll-mt-24"
+                class="card shadow-md transition-colors scroll-mt-4"
                 :class="[
                   isToolEnabled(tool.name) ? 'bg-base-100' : 'bg-base-200/70 border border-base-300',
                   focusedToolName === tool.name ? 'ring-2 ring-primary ring-offset-2 ring-offset-base-100' : '',
@@ -646,6 +648,10 @@
                         v-if="findingGroupForTool(tool.name)"
                         :state="findingGroupForTool(tool.name)!.level"
                         :count="findingGroupForTool(tool.name)!.findings.length"
+                        expandable
+                        :expanded="isFindingDetailsOpen(tool.name)"
+                        :controls="findingDetailsId(tool.name)"
+                        @toggle="toggleFindingDetails(tool.name)"
                       />
                     </div>
                     <label
@@ -680,6 +686,16 @@
                     <ToolDescription
                       :description="tool.description"
                       :findings="findingGroupForTool(tool.name)?.findings"
+                    />
+                    <!-- #2197: what the scan found on this tool — rule,
+                         severity, message, the field the match is in (with
+                         the match marked) and a link to the report. -->
+                    <ToolFindingDetails
+                      v-if="findingGroupForTool(tool.name) && isFindingDetailsOpen(tool.name)"
+                      :id="findingDetailsId(tool.name)"
+                      :findings="findingGroupForTool(tool.name)!.findings"
+                      :input-schema="tool.input_schema ?? tool.schema"
+                      :job-id="scanReport?.job_id"
                     />
                     <AnnotationBadges
                       v-if="tool.annotations"
@@ -1156,6 +1172,24 @@
                   </tbody>
                 </table>
                 <div v-else class="text-xs text-base-content/50 mt-2">No environment variables configured.</div>
+              </div>
+            </div>
+
+            <!-- Services (config "services") this server waits for: depends_on. -->
+            <div v-if="!isTenant && dependsOnChoices.length" class="card bg-base-100 shadow-sm" data-test="server-depends-on">
+              <div class="card-body py-4">
+                <h3 class="card-title text-base">Services</h3>
+                <p class="text-xs text-base-content/60">
+                  Helper processes this server needs. It connects only once they are ready and disconnects when one stops.
+                  Manage the services themselves on the <router-link to="/services" class="link">Services</router-link> page.
+                </p>
+                <div class="flex flex-wrap gap-x-4 gap-y-1 mt-1">
+                  <label v-for="dep in dependsOnChoices" :key="dep.name" class="label cursor-pointer gap-2 justify-start">
+                    <input type="checkbox" class="checkbox checkbox-sm" :checked="dep.checked" :disabled="kvPatchInFlight" :data-test="`server-depends-on-${dep.name}`" @change="toggleDependsOn(dep.name)" />
+                    <span class="font-mono text-sm">{{ dep.name }}</span>
+                    <span v-if="servicesStore.loaded && !dep.exists" class="text-xs text-error">no such service</span>
+                  </label>
+                </div>
               </div>
             </div>
 
@@ -1656,6 +1690,7 @@ import UiIcon from '@/components/UiIcon.vue'
 import { ref, computed, nextTick, onMounted, onUnmounted, watch, toRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useServersStore } from '@/stores/servers'
+import { useServicesStore } from '@/stores/services'
 import { useSystemStore } from '@/stores/system'
 import CollapsibleHintsPanel from '@/components/CollapsibleHintsPanel.vue'
 import AnnotationBadges from '@/components/AnnotationBadges.vue'
@@ -1666,6 +1701,7 @@ import KVValueCell from '@/components/KVValueCell.vue'
 import TrustModeSelector from '@/components/TrustModeSelector.vue'
 import HoldEvidenceBadge from '@/components/HoldEvidenceBadge.vue'
 import ToolDescription from '@/components/ToolDescription.vue'
+import ToolFindingDetails from '@/components/ToolFindingDetails.vue'
 import FindingChip from '@/components/FindingChip.vue'
 import FlaggedToolsPanel from '@/components/FlaggedToolsPanel.vue'
 import ReviewScreen from '@/components/ReviewScreen.vue'
@@ -1695,6 +1731,7 @@ import type { HealthStatusValue } from '@/types/contracts'
 import { describeIsolation } from '@/utils/isolationState'
 import { computeToolDiffSections } from '@/utils/toolDiff'
 import { groupFindingsByTool, type FlaggedToolGroup } from '@/utils/toolLocation'
+import { holdAtStart } from '@/utils/holdScroll'
 import { TRUST_MODES, type TrustMode } from '@/utils/trustMode'
 import { parseHoldEvidence } from '@/utils/holdEvidence'
 import {
@@ -2006,7 +2043,7 @@ async function runPrimaryAction() {
   const s = server.value
   if (!s) return
   switch (primaryAction.value) {
-    case 'login': await triggerOAuth(); break
+    case 'login': await startSignIn(); break
     case 'restart': await restartServer(); break
     case 'enable': await toggleEnabled(); break
     case 'approve': handleApproveClick(); break
@@ -2222,7 +2259,9 @@ const logTail = ref(100)
 const isHttpProtocol = computed(() => {
   return server.value?.protocol === 'http' || server.value?.protocol === 'streamable-http'
 })
-const canSignIn = computed(() => !!server.value && canStartOAuthLogin(server.value))
+// A server's own sign-in page (stdio included) is offered too; the menu item
+// then takes you to the panel that shows its URL.
+const canSignIn = computed(() => !!server.value && (canStartOAuthLogin(server.value) || !!server.value.health?.sign_in_url))
 
 // Suggested action from unified health status
 const healthAction = computed(() => {
@@ -3420,12 +3459,25 @@ async function restartServer() {
   }
 }
 
-async function triggerOAuth() {
+// startSignIn is Log in from anywhere but the sign-in panel. A server's own
+// sign-in page opens only from the panel that shows its URL, so for one the
+// panel is brought into view with its Log in focused instead.
+async function startSignIn() {
+  if (!server.value?.health?.sign_in_url) return triggerOAuth()
+  await nextTick()
+  const btn = alertsRegion.value?.querySelector<HTMLElement>('[data-test="oauth-signin-login-btn"]')
+  btn?.scrollIntoView?.({ block: 'center' })
+  btn?.focus?.({ preventScroll: true })
+}
+
+// triggerOAuth starts the login. signInUrl is the URL the sign-in panel
+// showed; nothing else may confirm a server's own sign-in page.
+async function triggerOAuth(signInUrl?: string) {
   if (!server.value) return
 
   actionLoading.value = true
   try {
-    const result = await serversStore.triggerOAuthLogin(server.value.name)
+    const result = await serversStore.triggerOAuthLogin(server.value.name, signInUrl)
     systemStore.addToast({
       type: result.browser_opened ? 'info' : 'warning',
       title: result.browser_opened ? 'Sign-in opened' : 'Open the sign-in page',
@@ -3515,6 +3567,26 @@ function findingGroupForTool(toolName: string): FlaggedToolGroup | undefined {
   return flaggedToolIndex.value.get(toolName)
 }
 
+// #2197: which tool cards have their finding details open. The chip toggles
+// one; "Show in description" and the ?tool= deep link open it.
+const openFindingDetails = ref<Set<string>>(new Set())
+
+function isFindingDetailsOpen(toolName: string): boolean {
+  return openFindingDetails.value.has(toolName)
+}
+
+function toggleFindingDetails(toolName: string, open?: boolean) {
+  const next = new Set(openFindingDetails.value)
+  const shouldOpen = open ?? !next.has(toolName)
+  if (shouldOpen) next.add(toolName)
+  else next.delete(toolName)
+  openFindingDetails.value = next
+}
+
+function findingDetailsId(toolName: string): string {
+  return `tool-finding-details-${toolName}`
+}
+
 /**
  * The tools the server currently exposes, or null while we do not yet know.
  *
@@ -3551,16 +3623,43 @@ async function showToolInDescription(toolName: string) {
     toolSearch.value = ''
   }
   focusedToolName.value = toolName
+  if (findingGroupForTool(toolName)) toggleFindingDetails(toolName, true)
+  else pendingFindingDetails.value = toolName
   await nextTick()
   const el = document.getElementById(toolCardId(toolName))
   if (!el) return
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  // Issue #2196: the card goes to the top of the page and stays there while the
+  // panels above it (flagged descriptions, quarantine notices) finish loading.
+  releaseToolCardHold()
+  const release = holdAtStart(el, rootEl.value, undefined, () => {
+    if (releaseToolCardHold === release) releaseToolCardHold = () => {}
+  })
+  releaseToolCardHold = release
   el.focus({ preventScroll: true })
 }
+const rootEl = ref<HTMLElement | null>(null)
+let releaseToolCardHold: () => void = () => {}
+// Dropping the release function too lets a card the Tools tab no longer shows be collected.
+function dropToolCardHold() {
+  releaseToolCardHold()
+  releaseToolCardHold = () => {}
+}
+watch(activeTab, (tab) => { if (tab !== 'tools') dropToolCardHold() })
+onUnmounted(dropToolCardHold)
 
 // ?tool=<name> deep-links a scan finding to the card whose description carries
 // the flagged words. Runs after the tools payload has landed (loadServerDetails
 // awaits it), so the element the focus targets actually exists.
+// A ?tool= link can land before the scan report does: the tool's finding
+// details then open once, when the report arrives (Sol c1 #2).
+const pendingFindingDetails = ref<string | null>(null)
+watch(scanReport, () => {
+  const toolName = pendingFindingDetails.value
+  if (!toolName || !scanReport.value) return
+  pendingFindingDetails.value = null
+  if (findingGroupForTool(toolName)) toggleFindingDetails(toolName, true)
+})
+
 function applyToolFocus() {
   const toolParam = route.query.tool
   const toolName = Array.isArray(toolParam) ? toolParam[0] : toolParam
@@ -3746,6 +3845,20 @@ async function startAddingEnv() {
   newEnvValue.value = ''
   await new Promise((r) => setTimeout(r, 0))
   newEnvKeyInput.value?.focus()
+}
+
+// depends_on: every configured service plus any name the server lists that no
+// service has. A change saves at once; [] clears the list.
+const servicesStore = useServicesStore()
+const dependsOnChoices = computed(() => {
+  const deps = server.value?.depends_on ?? []
+  const names = [...servicesStore.services.map(s => s.name), ...deps.filter(n => !servicesStore.services.some(s => s.name === n))]
+  return names.map(name => ({ name, checked: deps.includes(name), exists: servicesStore.services.some(s => s.name === name) }))
+})
+function toggleDependsOn(name: string): void {
+  const deps = server.value?.depends_on ?? []
+  const next = deps.includes(name) ? deps.filter(n => n !== name) : [...deps, name]
+  void patchServerDiff({ depends_on: next }, 'Updated services')
 }
 
 // patchServer with deep-merge semantics: the backend treats keys present

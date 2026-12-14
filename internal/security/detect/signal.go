@@ -98,6 +98,47 @@ type RegistryView struct {
 	Tools       []ToolView
 	ToolsByName map[string][]ToolView // name → tools with that name (collision detection)
 	ToolNames   map[string]struct{}   // fast membership for cross-tool references
+	// OwnVariants maps a server to the variant spellings of the tool names it
+	// exposes (FoldToolName of the name and OwnToolVariant), each to the real
+	// name it came from. A description token is looked up by its
+	// FoldToolName only: the server prefix is removed from the server's own
+	// tool names, never from the token, so "canvas_create_view" on server
+	// canvas does not match canvas's create_view. Shadowing
+	// reads it to recognise a description that calls one of its own server's
+	// tools by a short name (issue #2204). Nil in a hand-built view: no
+	// variant is known and nothing is lowered.
+	OwnVariants map[string]map[string]string
+}
+
+// OwnToolVariant is the spelling under which a description may name a tool
+// its own server exposes: the name lower-cased with "-" read as "_", and
+// with the server's own name and one separator removed from the front when
+// it starts with them ("notion-create-view" on server "notion" ->
+// "create_view"). Nothing else is removed or rewritten.
+func OwnToolVariant(server, name string) string {
+	n := FoldToolName(name)
+	if prefix := FoldToolName(server) + "_"; len(prefix) > 1 && strings.HasPrefix(n, prefix) && len(n) > len(prefix) {
+		return n[len(prefix):]
+	}
+	return n
+}
+
+// FoldToolName lower-cases s and reads "-" as "_".
+func FoldToolName(s string) string {
+	return strings.ReplaceAll(strings.ToLower(s), "-", "_")
+}
+
+func addOwnVariant(idx map[string]map[string]string, tv ToolView) {
+	byServer := idx[tv.Server]
+	if byServer == nil {
+		byServer = make(map[string]string)
+		idx[tv.Server] = byServer
+	}
+	for _, v := range []string{FoldToolName(tv.Name), OwnToolVariant(tv.Server, tv.Name)} {
+		if _, taken := byServer[v]; !taken {
+			byServer[v] = tv.Name
+		}
+	}
 }
 
 // NewRegistryView builds the cross-tool indexes and precomputes each tool's
@@ -106,6 +147,7 @@ type RegistryView struct {
 func NewRegistryView(tools []ToolView) RegistryView {
 	byName := make(map[string][]ToolView, len(tools))
 	names := make(map[string]struct{}, len(tools))
+	own := make(map[string]map[string]string)
 	out := make([]ToolView, len(tools))
 	for i, tv := range tools {
 		if tv.NormalizedText == "" {
@@ -117,8 +159,9 @@ func NewRegistryView(tools []ToolView) RegistryView {
 		out[i] = tv
 		byName[tv.Name] = append(byName[tv.Name], tv)
 		names[tv.Name] = struct{}{}
+		addOwnVariant(own, tv)
 	}
-	return RegistryView{Tools: out, ToolsByName: byName, ToolNames: names}
+	return RegistryView{Tools: out, ToolsByName: byName, ToolNames: names, OwnVariants: own}
 }
 
 // NewScopedRegistryView builds a view whose scan set (Tools) is targets only,
@@ -134,6 +177,7 @@ func NewRegistryView(tools []ToolView) RegistryView {
 func NewScopedRegistryView(targets, peers []ToolView) RegistryView {
 	byName := make(map[string][]ToolView, len(targets)+len(peers))
 	names := make(map[string]struct{}, len(targets)+len(peers))
+	own := make(map[string]map[string]string)
 	out := make([]ToolView, len(targets))
 	for i, tv := range targets {
 		if tv.NormalizedText == "" {
@@ -145,12 +189,14 @@ func NewScopedRegistryView(targets, peers []ToolView) RegistryView {
 		out[i] = tv
 		byName[tv.Name] = append(byName[tv.Name], tv)
 		names[tv.Name] = struct{}{}
+		addOwnVariant(own, tv)
 	}
 	for _, tv := range peers {
 		byName[tv.Name] = append(byName[tv.Name], tv)
 		names[tv.Name] = struct{}{}
+		addOwnVariant(own, tv)
 	}
-	return RegistryView{Tools: out, ToolsByName: byName, ToolNames: names}
+	return RegistryView{Tools: out, ToolsByName: byName, ToolNames: names, OwnVariants: own}
 }
 
 // combinedText concatenates the description with the raw schema text so the

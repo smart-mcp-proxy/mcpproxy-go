@@ -19,6 +19,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/httpx"
 )
 
 // defaultDialPerAttempt is the per-dial timeout while polling. Kept short so
@@ -77,9 +79,9 @@ func WaitForURLWithDial(ctx context.Context, rawURL string, timeout time.Duratio
 		if err := dialCtx.Err(); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
 				if lastErr != nil {
-					return fmt.Errorf("url %s not reachable in %s (last dial error: %w)", rawURL, timeout, lastErr)
+					return fmt.Errorf("%s not reachable in %s (last dial error: %w)", addr, timeout, lastErr)
 				}
-				return fmt.Errorf("url %s not reachable in %s", rawURL, timeout)
+				return fmt.Errorf("%s not reachable in %s", addr, timeout)
 			}
 			return err
 		}
@@ -103,21 +105,68 @@ func WaitForURLWithDial(ctx context.Context, rawURL string, timeout time.Duratio
 	}
 }
 
+// PortHeld reports whether something already listens on rawURL's
+// host:port, so that a child started for that URL could not bind it. Only a
+// loopback host is checked: the command may serve on an address mcpproxy
+// does not own the port of. A process that is still exiting (mcpproxy's own
+// previous child) releases the port within settle, so the port counts as
+// held only if it still accepts connections after settle. An unparseable
+// URL is not held: WaitForURL reports that error. Neither is a port whose
+// check ctx ended before settle.
+func PortHeld(ctx context.Context, rawURL string, dial func(ctx context.Context, network, addr string) (net.Conn, error), settle time.Duration) bool {
+	addr, err := addrFromURL(rawURL)
+	if err != nil || !httpx.IsLoopbackHost(addr) {
+		return false
+	}
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	deadline := time.Now().Add(settle)
+	for {
+		dialCtx, cancel := context.WithTimeout(ctx, defaultDialPerAttempt)
+		conn, err := dial(dialCtx, "tcp", addr)
+		cancel()
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+		if !time.Now().Before(deadline) {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			// Not known to be held: the caller's own launch fails on ctx.
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// ProbeAddr is the host:port WaitForURL and PortHeld probe for rawURL. Callers
+// name it in their own errors instead of the URL, which may carry a token in
+// its userinfo, query or fragment (issue #2222). Its error never quotes rawURL.
+func ProbeAddr(rawURL string) (string, error) { return addrFromURL(rawURL) }
+
 // addrFromURL extracts host:port from rawURL. If the URL omits a port, a
 // default is inferred from the scheme (http→80, https→443). Unsupported
 // schemes return an explanatory error so misconfigurations surface early.
+//
+// The errors never quote rawURL (issue #2222): they reach the launch error,
+// the server's last_error and the manager log, and a configured URL may carry
+// a token in its userinfo, query or fragment. They name the reason, and the
+// host where there is one.
 func addrFromURL(rawURL string) (string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return "", fmt.Errorf("parse url %q: %w", rawURL, err)
+		return "", fmt.Errorf("server url cannot be parsed: %s", httpx.URLParseReason(err))
 	}
 	if u.Host == "" {
-		return "", fmt.Errorf("url %q has no host component", rawURL)
+		return "", errors.New("server url has no host component")
 	}
 
 	host := u.Hostname()
 	if host == "" {
-		return "", fmt.Errorf("url %q has empty host", rawURL)
+		return "", errors.New("server url has empty host")
 	}
 
 	port := u.Port()
@@ -128,9 +177,9 @@ func addrFromURL(rawURL string) (string, error) {
 		case "https", "wss":
 			port = "443"
 		case "":
-			return "", fmt.Errorf("url %q has no scheme — cannot infer port", rawURL)
+			return "", fmt.Errorf("server url for host %s has no scheme — cannot infer port", host)
 		default:
-			return "", fmt.Errorf("url %q has unsupported scheme %q for TCP probe", rawURL, u.Scheme)
+			return "", fmt.Errorf("server url for host %s has unsupported scheme %q for TCP probe", host, u.Scheme)
 		}
 	}
 

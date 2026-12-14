@@ -51,8 +51,8 @@ const skillsDefaultMigrationAction = "skills_default_migration"
 // writes the in-memory enable_skills: true, which then stays.
 //
 // The write uses the shared atomic config writer and its file-mode policy,
-// like every config save: a symlinked config file is replaced by a regular
-// file, and the file gets mode 0600 (0640 kept) owned by the core's user.
+// like every config save: a symlinked config file has the file it points to
+// replaced, and the file gets mode 0600 (0640 kept) owned by the core's user.
 func migrateSkillsDefaultOnce(sm *storage.Manager, cfg *config.Config, cfgPath string, coreRanBefore bool, logger *zap.Logger) {
 	if sm == nil || cfg == nil {
 		return

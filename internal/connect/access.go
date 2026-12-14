@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"runtime"
 )
 
 // AccessOutcome classifies an attempt to read or write a client config file
@@ -70,10 +71,25 @@ func (e *AccessError) Error() string {
 // Unwrap exposes the underlying OS error for errors.Is/errors.As.
 func (e *AccessError) Unwrap() error { return e.Err }
 
-// remediationText builds the canonical privacy-denied message (data-model.md):
-// it names the cause, the App Data settings path, and the exact tccutil reset
-// command with both the prod and dev bundle identifiers (FR-005).
+// remediationGOOS is the OS the denial remediation is written for; a variable
+// so tests can exercise every platform's text on any host.
+var remediationGOOS = runtime.GOOS
+
+// remediationText builds the canonical privacy-denied message (data-model.md).
+// On macOS it names the cause, the App Data settings path, and the exact
+// tccutil reset command with both the prod and dev bundle identifiers (FR-005).
+// Elsewhere a permission denial has nothing to do with macOS privacy settings
+// (on Windows it is typically another process holding the file while it is
+// replaced), so the text names only the denial and the generic fix.
 func remediationText(client string) string {
+	if remediationGOOS != "darwin" {
+		return fmt.Sprintf(
+			"mcpproxy was denied access to %s's configuration.\n"+
+				"Fix: make sure the account running mcpproxy can read and write the file "+
+				"and that no other program has it open or locked, then try again.",
+			client,
+		)
+	}
 	return fmt.Sprintf(
 		"macOS blocked mcpproxy from reading %s's configuration (Privacy & Security ▸ App Data).\n"+
 			"Fix: System Settings ▸ Privacy & Security ▸ App Data ▸ enable mcpproxy,\n"+

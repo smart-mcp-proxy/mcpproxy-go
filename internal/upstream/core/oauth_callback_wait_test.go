@@ -121,3 +121,54 @@ func TestHandleOAuthAuthorization_StandsDownForManualFlow(t *testing.T) {
 	assert.True(t, c.isManualOAuthFlow(manualCtx),
 		"a manual flow must be recognised so it is not suppressed by its own claim")
 }
+
+// GH #2193: the manager no longer ends a sign-in's wait when the stored token
+// changes, so a wait whose listener was stopped (another sign-in for the
+// server completed and finishOAuth stopped the shared listener, dropping
+// every waiter) must end on its own instead of lingering to its deadline.
+func TestWaitForOAuthCallbackAsync_EndsWhenListenerStops(t *testing.T) {
+	serverName := "wait-listener-stopped"
+	manager := oauth.GetGlobalCallbackManager()
+	cs, err := manager.StartCallbackServer(serverName, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = manager.StopCallbackServer(serverName) })
+
+	const state = "state-listener-stopped"
+	ch := cs.RegisterState(state)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c := newOAuthWaitTestClient(serverName)
+
+	done := make(chan bool, 1)
+	go func() {
+		done <- c.waitForOAuthCallbackAsync(ctx, nil, "verifier", state, &callbackWaiter{server: cs, ch: ch}, "corr-stopped")
+	}()
+
+	require.NoError(t, manager.StopCallbackServer(serverName))
+	select {
+	case exchanged := <-done:
+		assert.False(t, exchanged, "a wait that lost its listener exchanged nothing")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the wait outlived its stopped listener")
+	}
+}
+
+// Stopped is closed for a listener stopped before anyone asked for it too.
+func TestCallbackServerStopped_ClosedAfterStop(t *testing.T) {
+	serverName := "stopped-before-asked"
+	manager := oauth.GetGlobalCallbackManager()
+	cs, err := manager.StartCallbackServer(serverName, 0)
+	require.NoError(t, err)
+	select {
+	case <-cs.Stopped():
+		t.Fatal("a running listener must not report stopped")
+	default:
+	}
+	require.NoError(t, manager.StopCallbackServer(serverName))
+	select {
+	case <-cs.Stopped():
+	case <-time.After(time.Second):
+		t.Fatal("Stopped must be closed once the listener is stopped")
+	}
+}

@@ -105,6 +105,24 @@ type fakeClock struct {
 	mu     sync.Mutex
 	now    time.Time
 	timers []*fakeTimer
+	onArm  func(d time.Duration) // called as each timer is created or Reset
+}
+
+// setOnArm installs a callback that runs as each timer is created or Reset,
+// before the arm takes effect: the moment a test's "re-armed" signal fires.
+func (c *fakeClock) setOnArm(f func(d time.Duration)) {
+	c.mu.Lock()
+	c.onArm = f
+	c.mu.Unlock()
+}
+
+func (c *fakeClock) armed(d time.Duration) {
+	c.mu.Lock()
+	f := c.onArm
+	c.mu.Unlock()
+	if f != nil {
+		f(d)
+	}
 }
 
 func newFakeClock() *fakeClock {
@@ -126,6 +144,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 }
 
 func (c *fakeClock) NewTimer(d time.Duration) RefreshTimer {
+	c.armed(d)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	t := &fakeTimer{clock: c, ch: make(chan time.Time, 1), active: true, durations: []time.Duration{d}}
@@ -181,6 +200,7 @@ func (t *fakeTimer) Stop() bool {
 }
 
 func (t *fakeTimer) Reset(d time.Duration) bool {
+	t.clock.armed(d)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	was := t.active

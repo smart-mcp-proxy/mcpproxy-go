@@ -88,7 +88,7 @@ jobs:
           cache: true
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
@@ -167,7 +167,7 @@ jobs:
           cache: true
 
       - name: Set up Node.js  # test-api-e2e.sh launches npx-based fixtures
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -233,7 +233,7 @@ jobs:
     name: Suite — race (personal + server)
     needs: build-candidate
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 100
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -266,10 +266,14 @@ jobs:
         # end-to-end by the server-type matrix job (matrix-invariants) here, and
         # the heavy property/timing variants still run unguarded in e2e-tests.yml's
         # stress-tests job.
+        # Package timeout 60m, the same as unit-tests.yml: internal/server under
+        # -race took 24.5 min at v0.76.0-rc.3 and passed 40 min at v0.77.0-rc.1
+        # (two runs in a row, no test hung). The job cap leaves room for this
+        # suite (60m), the server suite (20m) and setup.
         run: |
           ./dist-bin/release-gate run-suite \
             --name suite/unit-race --report-dir "${GATE_REPORT_DIR}" \
-            -- go test -short -race -timeout 40m \
+            -- go test -short -race -timeout 60m \
                  -skip "Binary|MCP|E2E|TestInfoEndpoint|TestGracefulShutdownNoPanic|TestSocketInfoEndpoint" \
                  ./internal/...
 
@@ -455,7 +459,7 @@ jobs:
           cache: true
 
       - name: Set up Node.js  # the Web UI reader drives Chromium via @playwright/test
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -546,7 +550,7 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
 
       - name: Set up Node.js  # the sweep installs @playwright/test + Chromium
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
 

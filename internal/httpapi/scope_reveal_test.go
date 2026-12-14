@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
@@ -438,4 +439,42 @@ func TestVisibleServers_NeverCompactsInPlace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"servers":[]`,
 		"an empty subset must marshal as [] and not null — the Swift tray decodes this strictly")
+}
+
+// TestScopedCallers_NeverSeeASignInPage: the page a server asks the user to
+// open, and the server's own message about it (which may hold a link too),
+// are for the administrator's surfaces only. Every door that hands a scoped
+// caller health is checked; the shared health is not changed in place.
+func TestScopedCallers_NeverSeeASignInPage(t *testing.T) {
+	const page = "https://example.com/connect/abc123"
+	const message = "Continue at " + page
+	servers := func() []contracts.Server {
+		s := scopeFixtureServers()
+		s[0].Health = &contracts.HealthStatus{Summary: "Sign-in required", Detail: message, SignInURL: page, Action: "login"}
+		return s
+	}
+
+	agent := auth.WithAuthContext(t.Context(), &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"alpha"}})
+	input := servers()
+	out := visibleServers(agent, input)
+	require.Len(t, out, 1)
+	assert.Equal(t, "Sign-in required", out[0].Health.Summary)
+	assert.Empty(t, out[0].Health.SignInURL)
+	assert.NotContains(t, out[0].Health.Detail, page)
+	assert.Equal(t, page, input[0].Health.SignInURL, "the shared health is untouched")
+	assert.Equal(t, message, input[0].Health.Detail, "the shared health is untouched")
+
+	for _, door := range []string{"/api/v1/servers", "/api/v1/servers/alpha/diagnostics"} {
+		ctrl := &scopeController{cfg: scopeFixtureConfig(false), servers: servers(), withManagement: true}
+		srv, token := scopedAgentServer(t, ctrl, []string{"alpha"})
+
+		rec := scopeGet(t, srv, door, token)
+		require.Equal(t, http.StatusOK, rec.Code, "%s: %s", door, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "Sign-in required", "%s: positive control", door)
+		assert.NotContains(t, rec.Body.String(), "example.com/connect", "%s: agent token", door)
+
+		rec = scopeGet(t, srv, door, scopeAdminAPIKey)
+		require.Equal(t, http.StatusOK, rec.Code, "%s: %s", door, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), `"sign_in_url":"`+page+`"`, "%s: administrator", door)
+	}
 }

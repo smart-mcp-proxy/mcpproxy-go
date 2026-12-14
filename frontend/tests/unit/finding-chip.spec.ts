@@ -94,3 +94,23 @@ describe('FindingChip', () => {
     expect(chip.attributes('title')).not.toContain('does not block the tool')
   })
 })
+
+describe('FindingChip — expandable (#2197)', () => {
+  it('is a plain badge unless expandable', () => {
+    const wrapper = mountChip({ state: 'warning', count: 1 })
+    expect(wrapper.find('button').exists()).toBe(false)
+  })
+
+  it('is a disclosure button that emits toggle', async () => {
+    const wrapper = mountChip({ state: 'warning', count: 1, expandable: true, expanded: false, controls: 'd1' })
+    const button = wrapper.get('button[data-test="finding-chip-warning"]')
+    expect(button.attributes('type')).toBe('button')
+    expect(button.attributes('aria-expanded')).toBe('false')
+    expect(button.attributes('aria-controls')).toBe('d1')
+    expect(button.text()).toContain('1 finding')
+    await button.trigger('click')
+    expect(wrapper.emitted('toggle')).toHaveLength(1)
+    await wrapper.setProps({ expanded: true })
+    expect(button.attributes('aria-expanded')).toBe('true')
+  })
+})

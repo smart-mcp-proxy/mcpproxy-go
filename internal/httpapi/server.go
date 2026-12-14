@@ -45,6 +45,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/updatecheck"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/limiter"
 )
 
@@ -357,6 +358,7 @@ type Server struct {
 	// (to inject a revoke failure after a completed disconnect).
 	forgetClientCredential func(ctx context.Context, a internalRuntime.Actor, clientID string, disconnected bool) (*internalRuntime.ClientCredentialView, error)
 	profilesService        ProfilesAPI        // Profiles service (Spec 108-f FR-034)
+	servicesService        ServicesAPI        // Configured helper processes (config "services")
 	securityController     SecurityController // Security scanner operations (Spec 039)
 
 	// sensitiveMasker masks detected secrets out of payloads before they are
@@ -1139,6 +1141,8 @@ func (s *Server) setupRoutes() {
 		// Routing mode endpoint
 		r.Get("/routing", s.handleGetRouting)
 		s.registerClientRoutes(r)
+
+		s.registerServiceRoutes(r)
 
 		// Profiles (Profiles v2 T2) — list + default active get/set for UI surfaces
 		r.Get("/profiles", s.handleListProfiles)
@@ -2347,6 +2351,10 @@ type AddServerRequest struct {
 	// unchanged and an empty array ([]) clears it. Invalid, denied, duplicate
 	// and static-header-colliding names are rejected with 400.
 	ForwardHeaders []string `json:"forward_headers,omitempty"`
+	// DependsOn names the services this server waits for (config "services").
+	// On PATCH a nil slice (field omitted) leaves the stored list unchanged and
+	// [] clears it.
+	DependsOn []string `json:"depends_on,omitempty"`
 	// TrustMode is the per-server trust tier (spec 086): "auto", "scan", or
 	// "manual". Empty means "leave unchanged" on PATCH (and inherit the migrated
 	// default on create). A non-empty value is applied to ServerConfig.TrustMode
@@ -2740,6 +2748,7 @@ func (s *Server) handleAddServer(w http.ResponseWriter, r *http.Request) {
 		}
 		serverConfig.ForwardHeaders = append([]string(nil), req.ForwardHeaders...)
 	}
+	serverConfig.DependsOn = append([]string(nil), req.DependsOn...)
 	// Spec 086: carry the per-server trust_mode through on create. Empty means
 	// "not specified" — leave it for the loader's legacy-flag migration to
 	// populate; a present value wins.
@@ -3085,6 +3094,12 @@ func resolveServerPatch(serverName string, req *AddServerRequest, existingSrv *c
 			}
 			updates.ForwardHeaders = existingSrv.ForwardHeaders
 		}
+	}
+	if req.DependsOn != nil {
+		updates.DependsOn = append([]string{}, req.DependsOn...)
+		hasUpdates = true
+	} else if existingSrv != nil {
+		updates.DependsOn = existingSrv.DependsOn
 	}
 	// Spec 086: trust_mode is a plain string — empty means "leave unchanged", so
 	// preserve the existing value when the request omits it (a bare PATCH of an
@@ -4041,14 +4056,18 @@ func (s *Server) toggleServerAsync(ctx context.Context, serverID string, enabled
 // handleServerLogin godoc
 // @Summary Trigger OAuth login for server
 // @Description Initiate OAuth authentication flow for a specific upstream MCP server. Returns structured OAuth start response with correlation ID for tracking.
+// @Description A server that asked for its own sign-in (health.sign_in_url) is signed in only when the body echoes that URL as sign_in_url, after the user saw it; otherwise the answer is 409 with the URL in the error.
 // @Tags servers
+// @Accept json
 // @Produce json
 // @Security ApiKeyAuth
 // @Security ApiKeyQuery
 // @Param id path string true "Server ID or name"
+// @Param body body contracts.ServerLoginRequest false "Confirmed sign-in URL"
 // @Success 200 {object} contracts.OAuthStartResponse "OAuth login initiated successfully"
 // @Failure 400 {object} contracts.OAuthFlowError "OAuth error (client_id required, DCR failed, etc.)"
 // @Failure 404 {object} contracts.ErrorResponse "Server not found"
+// @Failure 409 {object} contracts.ErrorResponse "The server's own sign-in URL was not confirmed"
 // @Failure 500 {object} contracts.ErrorResponse "Internal server error"
 // @Failure 403 {object} contracts.ErrorResponse "Forbidden (agent tokens cannot mutate servers)"
 // @Router /api/v1/servers/{id}/login [post]
@@ -4067,8 +4086,29 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := mgmtSvc.TriggerOAuthLoginQuick(r.Context(), serverID)
+	var req contracts.ServerLoginRequest
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			s.writeError(w, r, http.StatusBadRequest, "Invalid request body")
+			return
+		}
+	}
+	var result *core.OAuthStartResult
+	var err error
+	if req.SignInURL != "" {
+		result, err = mgmtSvc.OpenURLSignIn(r.Context(), serverID, req.SignInURL)
+	} else {
+		result, err = mgmtSvc.TriggerOAuthLoginQuick(r.Context(), serverID)
+	}
 	if err != nil {
+		// The server's own sign-in page opens only once the caller confirms
+		// the URL it shows the user; the message carries that URL. It may hold
+		// one-time state, so it goes to the caller and not into the log.
+		if errors.Is(err, core.ErrSignInNotConfirmed) {
+			s.logger.Infow("Login refused: the caller did not confirm the server's sign-in page", "server", serverID)
+			s.writeError(w, r, http.StatusConflict, err.Error())
+			return
+		}
 		s.logger.Errorw("Failed to trigger OAuth login", "server", serverID, "error", err)
 
 		// Spec 020: Check for structured OAuth errors and return them directly
@@ -4131,6 +4171,9 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 
 	// Determine appropriate message based on browser status
 	message := fmt.Sprintf("OAuth authentication started for server '%s'. Please complete authentication in browser.", serverID)
+	if req.SignInURL != "" {
+		message = fmt.Sprintf("Opened the sign-in page server '%s' asked for. Finish signing in in your browser.", serverID)
+	}
 	if !browserOpened && authURL != "" {
 		message = fmt.Sprintf("Could not open browser automatically. Please open this URL manually: %s", authURL)
 	}
@@ -6272,6 +6315,7 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	response := contracts.GetConfigResponse{
 		Config:     contracts.ConvertConfigToContract(published),
 		ConfigPath: s.controller.GetConfigPath(),
+		FileKeys:   config.FileSettingPaths(s.controller.GetConfigPath()),
 	}
 
 	s.writeSuccess(w, response)
@@ -7006,8 +7050,9 @@ func (s *Server) handleSearchRegistryServers(w http.ResponseWriter, r *http.Requ
 // @Param        serverId  path      string                            true   "Server ID within the registry"
 // @Param        body      body      contracts.AddFromRegistryRequest  false  "Optional overrides (name, env, enabled)"
 // @Success      200       {object}  contracts.SuccessResponse         "Server added (quarantined)"
-// @Failure      400       {object}  contracts.ErrorResponse           "no_install_info | missing_required_input | duplicate_name"
+// @Failure      400       {object}  contracts.ErrorResponse           "no_install_info | missing_required_input | duplicate_name | recipe_env_fixed"
 // @Failure      404       {object}  contracts.ErrorResponse           "registry_not_found | server_not_found"
+// @Failure      409       {object}  contracts.ErrorResponse           "service_conflict (a service of that name already runs something else)"
 // @Failure      500       {object}  contracts.ErrorResponse           "Internal server error"
 // @Security     ApiKeyAuth
 // @Security     ApiKeyQuery
@@ -7064,6 +7109,11 @@ func (s *Server) handleAddFromRegistry(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, r, http.StatusBadRequest, fmt.Sprintf("Invalid request body: %v", err))
 			return
 		}
+	}
+
+	if err := contracts.ValidateEnvKeys(req.Env); err != nil {
+		s.writeError(w, r, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	logger := s.getRequestLogger(r)
@@ -7269,11 +7319,13 @@ func registryAddErrorStatus(code string) int {
 	case "registry_not_found", "server_not_found":
 		return http.StatusNotFound
 	case "no_install_info", "missing_required_input", "duplicate_name", "invalid_registry_url",
-		"registry_source_unusable", "unsupported_registry_protocol":
+		"registry_source_unusable", "unsupported_registry_protocol", "recipe_env_fixed":
 		return http.StatusBadRequest
+	case "recipe_not_allowed":
+		return http.StatusForbidden
 	case "registries_locked":
 		return http.StatusForbidden
-	case "registry_shadows_builtin", "duplicate_registry":
+	case "registry_shadows_builtin", "duplicate_registry", "service_conflict":
 		return http.StatusConflict
 	default:
 		return http.StatusInternalServerError

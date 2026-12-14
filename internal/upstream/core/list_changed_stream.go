@@ -290,9 +290,9 @@ func (c *Client) newListChangedStream(cl *client.Client, info *mcp.InitializeRes
 // stream of cl's connection.
 func (c *Client) onStreamNotification(cl *client.Client, queue *notificationQueue, n mcp.JSONRPCNotification) {
 	// Not through the queue: it coalesces per method, and each completion
-	// is for a different elicitation. Complete never blocks.
+	// is for a different elicitation. Neither handler blocks.
 	if n.Method == string(mcp.MethodNotificationElicitationComplete) {
-		c.urlElicitations.Complete(n)
+		c.elicitationComplete(n)
 		return
 	}
 	// GH #1967: an upstream whose server library hands one session's

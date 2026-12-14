@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { capSpanSnippet, isEscapedRune, MAX_EVIDENCE_LEN } from '@/utils/spanSnippet'
+import { capSpanSnippet, isEscapedRune, maskSpanSnippet, MAX_EVIDENCE_LEN } from '@/utils/spanSnippet'
 
 // Phase 1 (TPA inline findings) — `capSpanSnippet` is a TypeScript mirror of
 // Go's `detect.CapSpanSnippet` (internal/security/detect/span.go).
@@ -149,5 +149,26 @@ describe('isEscapedRune', () => {
     // A /g regex would alternate true/false here via lastIndex.
     expect(isEscapedRune('\u{200b}')).toBe(true)
     expect(isEscapedRune('\u{200b}')).toBe(true)
+  })
+})
+
+// #2197 — ported one for one from Go's TestMaskSpanSnippetParityVectors.
+describe('maskSpanSnippet — parity with Go detect.MaskSpanSnippet', () => {
+  const vectors: Array<[input: string, want: string]> = [
+    ['', ''],
+    ['abcd', '****'],
+    ['AKIA1234567890ABCDEF', 'AKIA****************'],
+    ['\\a\u{200b}bcd', '\\\\a\\u200bb**'],
+    ['\u{1f600}\u{1f600}\u{1f600}\u{1f600}x', '\u{1f600}\u{1f600}\u{1f600}\u{1f600}*'],
+    ['a\nbcdef', 'a\\u000abc***'],
+  ]
+  for (const [input, want] of vectors) {
+    it(`masks ${JSON.stringify(input)}`, () => {
+      expect(maskSpanSnippet(input)).toBe(want)
+    })
+  }
+
+  it('caps at MAX_EVIDENCE_LEN code points', () => {
+    expect(Array.from(maskSpanSnippet('x'.repeat(5000))).length).toBe(MAX_EVIDENCE_LEN)
   })
 })

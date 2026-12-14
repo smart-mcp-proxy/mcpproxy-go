@@ -132,8 +132,10 @@ components:
             only on daemon (re)start or config reload.
           type: boolean
         allow_server_add:
+          description: Allow adding servers through the API and tools
           type: boolean
         allow_server_remove:
+          description: Allow removing servers through the API and tools
           type: boolean
         anonymous_profile:
           description: |-
@@ -151,6 +153,7 @@ components:
         audit_log:
           $ref: '#/components/schemas/config.AuditLogConfig'
         call_tool_timeout:
+          description: How long a tool call may run
           type: string
         check_server_repo:
           description: Repository detection settings
@@ -169,8 +172,11 @@ components:
           description: 'Timeout in milliseconds (default: 120000, max: 600000)'
           type: integer
         data_dir:
+          description: Directory for the database, search index and certificates.
+            Empty means ~/.mcpproxy
           type: string
         debug_search:
+          description: Debug logging for tool search
           type: boolean
         direct_tool_response_mode:
           description: |-
@@ -187,6 +193,7 @@ components:
             changes WHICH tools are listed, only how (FR-008). Hot-reloadable.
           type: string
         disable_management:
+          description: Disable server management operations (restart, enable, disable)
           type: boolean
         docker_isolation:
           $ref: '#/components/schemas/config.DockerIsolationConfig'
@@ -288,6 +295,8 @@ components:
         intent_declaration:
           $ref: '#/components/schemas/config.IntentDeclarationConfig'
         listen:
+          description: Address the HTTP API, Web UI and /mcp listen on. ":8080" listens
+            on every interface; 127.0.0.1 keeps it local
           type: string
         logging:
           $ref: '#/components/schemas/config.LogConfig'
@@ -329,6 +338,7 @@ components:
             query form. Live, no restart needed.
           type: boolean
         mcpServers:
+          description: The upstream MCP servers
           items:
             $ref: '#/components/schemas/config.ServerConfig'
           type: array
@@ -377,10 +387,13 @@ components:
             applies for the tool-level check on individual servers.
           type: boolean
         queue_size:
+          description: How many calls may wait for a slot of max_concurrent_requests;
+            0 sheds a call that arrives at the cap
           type: integer
         queue_timeout:
           type: string
         read_only_mode:
+          description: Prevent all configuration changes
           type: boolean
         registries:
           description: Registries configuration for MCP server discovery
@@ -444,6 +457,14 @@ components:
           $ref: '#/components/schemas/config.SensitiveDataDetectionConfig'
         server_concurrency_defaults:
           $ref: '#/components/schemas/config.ConcurrencyDefaults'
+        services:
+          description: |-
+            Services are long-running helper processes mcpproxy keeps running for
+            the servers that need them (see ServiceConfig). Absent means none.
+          items:
+            $ref: '#/components/schemas/config.ServiceConfig'
+          type: array
+          uniqueItems: false
         session_retention_days:
           description: |-
             SessionRetentionDays is how long a work session is listed and kept whole
@@ -470,6 +491,8 @@ components:
         tool_discovery_interval:
           type: string
         tool_response_limit:
+          description: Maximum characters of a tool response (0 = unlimited); a longer
+            one is truncated with a read_cache handle
           type: integer
         tool_response_mode:
           description: |-
@@ -491,6 +514,8 @@ components:
             on almost every call and wastes tokens.
           type: boolean
         tools_limit:
+          description: Maximum number of tools retrieve_tools returns per request
+            (1-1000)
           type: integer
         toon_min_savings_pct:
           description: |-
@@ -825,7 +850,8 @@ components:
           type: boolean
       type: object
     config.OAuthConfig:
-      description: OAuth configuration (keep even when empty to signal OAuth requirement)
+      description: 'OAuth configuration (an empty block is kept: it signals that OAuth
+        is required)'
       properties:
         auth_server_metadata_url:
           type: string
@@ -1318,6 +1344,7 @@ components:
     config.ServerConfig:
       properties:
         args:
+          description: Arguments for command
           items:
             type: string
           type: array
@@ -1346,9 +1373,21 @@ components:
           type: array
           uniqueItems: false
         command:
+          description: Program that starts a stdio server
           type: string
         created:
+          description: When the server was added (written by mcpproxy)
           type: string
+        depends_on:
+          description: |-
+            DependsOn names the services (config "services") this server needs. It
+            connects only once all of them are ready and disconnects when one stops.
+            A name no service has keeps the server waiting. A change reconnects the
+            server (ConnectionEquivalent), so the wait applies at once.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         disabled_tools:
           description: 'Denylist: these tools are hidden; mutually exclusive with
             enabled_tools'
@@ -1357,6 +1396,7 @@ components:
           type: array
           uniqueItems: false
         enabled:
+          description: Whether mcpproxy connects to the server
           type: boolean
         enabled_tools:
           description: 'Allowlist: only these tools are exposed; mutually exclusive
@@ -1368,6 +1408,8 @@ components:
         env:
           additionalProperties:
             type: string
+          description: Environment for a stdio server; values may be ${env:NAME} or
+            ${keyring:NAME} references
           type: object
         expose_prompts:
           description: |-
@@ -1433,7 +1475,8 @@ components:
             HTTP/SSE upstream's URL to become reachable after Spawn(). Only consulted
             when the server is configured with both Command and an HTTP/SSE URL — i.e.,
             mcpproxy starts the process AND connects via network. Stdio servers ignore
-            this field. Zero or unset → 30s default.
+            this field. Zero or unset → 30s (DefaultLauncherWaitTimeout). The connect
+            deadline of such a server is init_timeout plus this wait.
           type: string
         max_concurrent_requests:
           description: |-
@@ -1447,6 +1490,7 @@ components:
             global). Resolved by Config.ResolveServerConcurrency.
           type: integer
         name:
+          description: Unique server name; its tools are addressed as <name>:<tool>
           type: string
         oauth:
           $ref: '#/components/schemas/config.OAuthConfig'
@@ -1457,6 +1501,7 @@ components:
           description: Security quarantine status
           type: boolean
         queue_size:
+          description: How many calls may wait for this server's slot; omit to inherit
           type: integer
         queue_timeout:
           type: string
@@ -1513,6 +1558,7 @@ components:
             EffectiveTrustMode(), never the raw string.
           type: string
         updated:
+          description: When the server was last changed (written by mcpproxy)
           type: string
         upstream_instructions:
           description: |-
@@ -1522,9 +1568,86 @@ components:
             leaves any record dormant.
           type: string
         url:
+          description: Endpoint of a remote (HTTP or SSE) server
           type: string
         working_dir:
           description: Working directory for stdio servers
+          type: string
+      type: object
+    config.ServiceConfig:
+      properties:
+        always_on:
+          description: |-
+            AlwaysOn keeps the service running while it is enabled, even when no
+            enabled server depends on it.
+          type: boolean
+        args:
+          description: Arguments for command; with Image, the container's command
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        command:
+          description: Program to run; it must stay in the foreground. Set this or
+            Image
+          type: string
+        depends_on:
+          description: |-
+            DependsOn names the services that must be running (ready) before this
+            one starts. A service a needed service depends on is needed too.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        enabled:
+          description: Default true
+          type: boolean
+        env:
+          additionalProperties:
+            type: string
+          description: 'Extra environment (with Image: the container''s); values may
+            be ${env:NAME} or ${keyring:NAME} references'
+          type: object
+        health_cmd:
+          description: |-
+            HealthCmd is a command run inside the container to tell it is ready, in
+            place of a health check the image declares.
+          type: string
+        image:
+          description: |-
+            Image runs this container image with docker instead of Command. The
+            container is removed when it stops.
+          type: string
+        name:
+          description: Unique service name
+          type: string
+        ports:
+          description: |-
+            Ports publishes container ports: "8080", "8888:8080" (host:container) or
+            "0.0.0.0:8888:8080", with an optional "/udp". Without an address a port
+            is published on 127.0.0.1 only.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        ready_url:
+          description: |-
+            ReadyURL tells when the service is ready: an http(s):// URL is ready once
+            it answers with a status below 500, a tcp://host:port once the port
+            accepts a connection. Empty: a command is ready as soon as it started; an
+            image, once its container is healthy (with no health check, once its first
+            published tcp port accepts a connection).
+          type: string
+        volumes:
+          description: |-
+            Volumes mounts volumes into the container, as docker run -v takes them:
+            "name:/path" or "/host/path:/path[:ro]".
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        working_dir:
+          description: Working directory for command
           type: string
       type: object
     config.TLSConfig:
@@ -2406,6 +2529,15 @@ components:
         config_path:
           description: Path to config file
           type: string
+        file_keys:
+          description: |-
+            FileKeys are the dotted paths of the settings the config file itself
+            sets ("listen", "audit_log.enabled"); every other setting is at its
+            default. Lets a UI mark the settings the user changed.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
       type: object
     contracts.GetRegistriesResponse:
       properties:
@@ -2564,6 +2696,12 @@ components:
         level:
           description: 'Level indicates the health level: "healthy", "degraded", or
             "unhealthy"'
+          type: string
+        sign_in_url:
+          description: |-
+            SignInURL is the page the "login" action opens when the server asked
+            for its own sign-in (an MCP URL elicitation). Show it in full before
+            the user agrees, then send it back as ServerLoginRequest.SignInURL.
           type: string
         status:
           description: |-
@@ -3645,6 +3783,14 @@ components:
           type: boolean
         created:
           type: string
+        depends_on:
+          description: |-
+            DependsOn mirrors config.ServerConfig.DependsOn: the services this server
+            waits for. Omitted when none.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         diagnostic:
           $ref: '#/components/schemas/contracts.Diagnostic'
         enabled:
@@ -3831,6 +3977,14 @@ components:
           type: string
         success:
           type: boolean
+      type: object
+    contracts.ServerLoginRequest:
+      properties:
+        sign_in_url:
+          description: |-
+            SignInURL confirms the server's own sign-in page (health.sign_in_url),
+            which the user was shown; without it that page is not opened.
+          type: string
       type: object
     contracts.ServerStats:
       properties:
@@ -4880,7 +5034,7 @@ components:
     data:
       properties:
         data:
-          $ref: '#/components/schemas/httpapi.ServerRenameData'
+          $ref: '#/components/schemas/httpapi.ServiceLogsData'
       type: object
     httpapi.AccessExplanationData:
       properties:
@@ -4980,6 +5134,15 @@ components:
           uniqueItems: false
         command:
           type: string
+        depends_on:
+          description: |-
+            DependsOn names the services this server waits for (config "services").
+            On PATCH a nil slice (field omitted) leaves the stored list unchanged and
+            [] clears it.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
         enabled:
           type: boolean
         env:
@@ -5591,6 +5754,11 @@ components:
           type: array
           uniqueItems: false
       type: object
+    httpapi.InspectImageRequest:
+      properties:
+        image:
+          type: string
+      type: object
     httpapi.IsolationRequest:
       description: |-
         Isolation carries per-server Docker isolation overrides (enabled,
@@ -6084,6 +6252,22 @@ components:
           type: object
         to:
           type: string
+      type: object
+    httpapi.ServiceListData:
+      properties:
+        services:
+          items:
+            $ref: '#/components/schemas/runtime.ServiceView'
+          type: array
+          uniqueItems: false
+      type: object
+    httpapi.ServiceLogsData:
+      properties:
+        lines:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
       type: object
     httpapi.SetActiveProfileRequest:
       properties:
@@ -6842,6 +7026,97 @@ components:
         status:
           type: string
       type: object
+    runtime.ServiceView:
+      properties:
+        always_on:
+          description: |-
+            AlwaysOn keeps the service running while it is enabled, even when no
+            enabled server depends on it.
+          type: boolean
+        args:
+          description: Arguments for command; with Image, the container's command
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        command:
+          description: Program to run; it must stay in the foreground. Set this or
+            Image
+          type: string
+        depends_on:
+          description: |-
+            DependsOn names the services that must be running (ready) before this
+            one starts. A service a needed service depends on is needed too.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        enabled:
+          type: boolean
+        env:
+          additionalProperties:
+            type: string
+          description: 'Extra environment (with Image: the container''s); values may
+            be ${env:NAME} or ${keyring:NAME} references'
+          type: object
+        health_cmd:
+          description: |-
+            HealthCmd is a command run inside the container to tell it is ready, in
+            place of a health check the image declares.
+          type: string
+        image:
+          description: |-
+            Image runs this container image with docker instead of Command. The
+            container is removed when it stops.
+          type: string
+        name:
+          description: Unique service name
+          type: string
+        needed_by:
+          description: NeededBy lists the services whose depends_on names this one.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        ports:
+          description: |-
+            Ports publishes container ports: "8080", "8888:8080" (host:container) or
+            "0.0.0.0:8888:8080", with an optional "/udp". Without an address a port
+            is published on 127.0.0.1 only.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        ready_url:
+          description: |-
+            ReadyURL tells when the service is ready: an http(s):// URL is ready once
+            it answers with a status below 500, a tcp://host:port once the port
+            accepts a connection. Empty: a command is ready as soon as it started; an
+            image, once its container is healthy (with no health check, once its first
+            published tcp port accepts a connection).
+          type: string
+        status:
+          $ref: '#/components/schemas/services.Status'
+        used_by:
+          description: |-
+            UsedBy lists the servers whose depends_on names the service. Read-only:
+            the dependency is set on each server.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        volumes:
+          description: |-
+            Volumes mounts volumes into the container, as docker run -v takes them:
+            "name:/path" or "/host/path:/path[:ro]".
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        working_dir:
+          description: Working directory for command
+          type: string
+      type: object
     runtime.SuggestionKind:
       type: string
       x-enum-varnames:
@@ -7125,6 +7400,62 @@ components:
           type: boolean
         inherit_system_safe:
           type: boolean
+      type: object
+    services.ImageInfo:
+      properties:
+        health_check:
+          description: HealthCheck is the image's own health check command, "" when
+            it has none.
+          type: string
+        health_check_known:
+          description: |-
+            HealthCheckKnown is false when the image was read from its registry,
+            which does not tell whether it has a health check.
+          type: boolean
+        ports:
+          description: Ports the image exposes, such as "6333/tcp".
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+      type: object
+    services.State:
+      type: string
+      x-enum-comments:
+        StateDisabled: enabled is false
+        StateIdle: enabled, but no server that uses it is enabled
+        StateRestarting: the process exited or could not start; next try at NextStartAt
+        StateRunning: ready
+        StateStarting: process started, ready_url not answering yet
+      x-enum-varnames:
+      - StateDisabled
+      - StateIdle
+      - StateStarting
+      - StateRunning
+      - StateRestarting
+    services.Status:
+      properties:
+        last_error:
+          type: string
+        name:
+          type: string
+        next_start_at:
+          type: string
+        pid:
+          type: integer
+        ready_at:
+          type: string
+        restarts:
+          type: integer
+        started_at:
+          type: string
+        state:
+          $ref: '#/components/schemas/services.State'
+        waiting_for:
+          description: |-
+            WaitingFor names the service in depends_on that holds this one's start
+            because it is not running yet.
+          type: string
       type: object
     storage.ClientCredentialObservation:
       properties:
@@ -9526,8 +9857,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
-          description: Administrator credentials required or access denied by macOS
-            App Data
+          description: Administrator credentials required or permission denied
         "404":
           content:
             application/json:
@@ -11714,7 +12044,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
-          description: no_install_info | missing_required_input | duplicate_name
+          description: no_install_info | missing_required_input | duplicate_name |
+            recipe_env_fixed
         "403":
           content:
             application/json:
@@ -11727,6 +12058,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
           description: registry_not_found | server_not_found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: service_conflict (a service of that name already runs something
+            else)
         "500":
           content:
             application/json:
@@ -12795,8 +13133,9 @@ paths:
       - servers
   /api/v1/servers/{id}/login:
     post:
-      description: Initiate OAuth authentication flow for a specific upstream MCP
-        server. Returns structured OAuth start response with correlation ID for tracking.
+      description: |-
+        Initiate OAuth authentication flow for a specific upstream MCP server. Returns structured OAuth start response with correlation ID for tracking.
+        A server that asked for its own sign-in (health.sign_in_url) is signed in only when the body echoes that URL as sign_in_url, after the user saw it; otherwise the answer is 409 with the URL in the error.
       parameters:
       - description: Server ID or name
         in: path
@@ -12804,6 +13143,12 @@ paths:
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/contracts.ServerLoginRequest'
+        description: Confirmed sign-in URL
       responses:
         "200":
           content:
@@ -12829,6 +13174,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/contracts.ErrorResponse'
           description: Server not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: The server's own sign-in URL was not confirmed
         "500":
           content:
             application/json:
@@ -14326,6 +14677,391 @@ paths:
       summary: Restart all servers
       tags:
       - servers
+  /api/v1/services:
+    get:
+      description: Lists the configured services (long-running helper processes such
+        as a container or a port-forward that servers need) with their live status.
+        Administrator-only.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Services
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: List services
+      tags:
+      - services
+    post:
+      description: Adds a service to the configuration and starts it when it is needed.
+        Administrator-only.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/config.ServiceConfig'
+        description: The service
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Invalid service
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: A service with this name exists
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Add a service
+      tags:
+      - services
+  /api/v1/services/{name}:
+    delete:
+      description: Removes the named service from the configuration and stops it.
+        Administrator-only.
+      parameters:
+      - description: Service name
+        in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.SuccessResponse'
+          description: Deleted
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Service not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Other services depend on it
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Delete a service
+      tags:
+      - services
+    get:
+      description: Returns one configured service with its live status. Administrator-only.
+      parameters:
+      - description: Service name
+        in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Service
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Service not found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Get a service
+      tags:
+      - services
+    put:
+      description: Replaces the named service. Omitting args (or sending null) keeps
+        the stored arguments, unless the service switches between command and image;
+        send [] to clear them. A change to how it starts (command, args, env, working_dir,
+        image, ports, volumes, health_cmd, ready_url) restarts it. A service cannot
+        be renamed. Administrator-only.
+      parameters:
+      - description: Service name
+        in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/config.ServiceConfig'
+        description: The service
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Updated
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Invalid service
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Service not found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Replace a service
+      tags:
+      - services
+  /api/v1/services/{name}/logs:
+    get:
+      description: Returns the last lines a service wrote to stdout and stderr (up
+        to 500 are kept, in memory), with credentials masked. Administrator-only.
+      parameters:
+      - description: Service name
+        in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      - description: Number of lines (default 200, max 500)
+        in: query
+        name: tail
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: Output lines, oldest first
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Service not found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Read a service's output
+      tags:
+      - services
+  /api/v1/services/{name}/restart:
+    post:
+      description: Stops and starts a started service now, skipping any wait between
+        restarts. Administrator-only.
+      parameters:
+      - description: Service name
+        in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.SuccessResponse'
+          description: Restarting
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Service not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: The service is not started (disabled, no server needs it, or
+            it waits for another service)
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Restart a service
+      tags:
+      - services
+  /api/v1/services/inspect-image:
+    post:
+      description: 'Reads the ports an image exposes and its health check, without
+        pulling it: from the local image, or else from its registry (which does not
+        tell the health check). Runs docker. Administrator-only.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.InspectImageRequest'
+        description: The image
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: What the image declares
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Not an image reference
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Docker could not read the image
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Read a container image for a service
+      tags:
+      - services
   /api/v1/sessions:
     get:
       description: Retrieves paginated list of active and recent MCP client sessions.

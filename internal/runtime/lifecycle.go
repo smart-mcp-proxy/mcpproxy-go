@@ -62,6 +62,10 @@ func (r *Runtime) StartBackgroundInitialization() {
 	// are released. Persisted marker; nothing on a fresh install.
 	r.warnScanDefaultOnce()
 
+	// #2231: one-time notice naming approved tools whose tier moved from
+	// destructive to read (readOnlyHint=true now outranks destructiveHint).
+	r.warnReadOnlyPrecedenceOnce()
+
 	// Clean up orphaned OAuth tokens before starting the refresh manager
 	// This removes tokens for servers that were deleted while mcpproxy was not running
 	if r.storageManager != nil {
@@ -188,6 +192,14 @@ func (r *Runtime) StartBackgroundInitialization() {
 	if r.upstreamManager != nil {
 		r.upstreamManager.SetCallHealthObserver(func(serverName string) {
 			r.emitServersChanged("call_failure_rate", map[string]any{"server": serverName})
+		})
+	}
+
+	// A server's own sign-in request (URL elicitation) flips its health with
+	// no state event either; the managed client reports only real changes.
+	if r.upstreamManager != nil {
+		r.upstreamManager.SetSignInObserver(func(serverName string) {
+			r.emitServersChanged("sign_in", map[string]any{"server": serverName})
 		})
 	}
 

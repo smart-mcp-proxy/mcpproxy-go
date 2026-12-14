@@ -47,6 +47,9 @@ const (
 	// SSE. One emitter (the server's snapshot observer) covers service writes
 	// and hand edits alike.
 	EventTypeProfilesChanged EventType = "profiles.changed"
+	// EventTypeServicesChanged is emitted when a configured service (config
+	// "services") changes state. Administrator-only.
+	EventTypeServicesChanged EventType = "services.changed"
 	// EventTypeCredentialsChanged is emitted (Spec 115 FR-024) after a client
 	// credential or agent token is issued or revoked through the credentials
 	// service, and after a client is forgotten. Payload: {kind, id,

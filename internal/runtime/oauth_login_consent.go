@@ -26,6 +26,10 @@ import (
 // this request (mcplogin.Origin).
 type AuthorizeInput struct {
 	Origin, ClientID, RedirectURI, State, CodeChallenge, Method, Resource, ResponseType string
+	// Repeated names a parameter the query held more than once
+	// (mcplogin.RepeatedParam over mcplogin.AuthorizeParams), or "". The
+	// fields above then hold its first value only.
+	Repeated string
 }
 
 // AuthorizeErrorKind says what the HTTP layer does with a refusal.
@@ -69,6 +73,38 @@ func authzNoRedirect(desc string) *AuthorizeError {
 	return &AuthorizeError{Kind: AuthorizeNoRedirect, Code: "invalid_request", Description: desc}
 }
 
+// repeatedNoRedirect refuses a repeated client_id or redirect_uri without a
+// redirect: the request names no single client or callback to answer
+// (RFC 6749 §4.1.2.1). Any other repeated parameter is refused later, by
+// repeatedRedirect, once the callback is known.
+func repeatedNoRedirect(repeated string) *AuthorizeError {
+	if repeated == "client_id" || repeated == "redirect_uri" {
+		return authzNoRedirect(repeated + " must not be repeated")
+	}
+	return nil
+}
+
+// repeatedRedirect is the error code and description for a repeated
+// parameter other than client_id and redirect_uri (RFC 6749 §3.1). A repeated
+// resource asks for several resources (RFC 8707), which these servers do not
+// issue tokens for.
+func repeatedRedirect(repeated string) (code, desc string) {
+	if repeated == "resource" {
+		return "invalid_target", "only one resource may be requested"
+	}
+	return "invalid_request", repeated + " must not be repeated"
+}
+
+// stateToEcho is the state an error redirect may carry: none when the request
+// repeated it, since which value is the client's own is unknown (RFC 6749
+// §4.1.2.1 asks for "the" state).
+func stateToEcho(in AuthorizeInput) string {
+	if in.Repeated == "state" {
+		return ""
+	}
+	return in.State
+}
+
 // BeginAuthorization validates an authorization request in the order of
 // contracts/oauth-endpoints.md, stores it (10 minutes), marks the registration
 // authorized and publishes oauth.authorization_pending. It returns the request
@@ -77,8 +113,13 @@ func (s *OAuthLoginService) BeginAuthorization(in AuthorizeInput) (string, *Auth
 	if !s.Enabled() {
 		return "", &AuthorizeError{Kind: AuthorizeNotFound, Code: "not_found", Description: "not found"}
 	}
-	// 1. Unknown client_id, or a redirect URI the registration does not hold:
-	// no redirect, because neither can be trusted.
+	// 1. Unknown or repeated client_id, or a redirect URI the registration
+	// does not hold or that is repeated: no redirect, because neither can be
+	// trusted.
+	if aerr := repeatedNoRedirect(in.Repeated); aerr != nil {
+		return "", aerr
+	}
+	in.State = stateToEcho(in)
 	reg, err := s.store.GetOAuthRegistration(in.ClientID)
 	if err != nil || reg == nil {
 		return "", authzNoRedirect("unknown client_id")
@@ -90,13 +131,19 @@ func (s *OAuthLoginService) BeginAuthorization(in AuthorizeInput) (string, *Auth
 	fail := func(code, desc string) *AuthorizeError {
 		return &AuthorizeError{Kind: AuthorizeRedirect, Code: code, Description: desc, RedirectURI: redirect, State: in.State}
 	}
-	// 2. A per-client resource naming a client that does not exist: 404, no
+	// 2. Any other repeated parameter is redirected, before anything reads
+	// one of its values: the answer must not depend on which value came
+	// first (a repeated resource naming an unknown client first was a 404).
+	if in.Repeated != "" {
+		return "", fail(repeatedRedirect(in.Repeated))
+	}
+	// 3. A per-client resource naming a client that does not exist: 404, no
 	// redirect, checked before the general resource rule (FR-015).
 	pathClient, generic, resourceOK := mcplogin.ParseResource(in.Origin, in.Resource)
 	if resourceOK && !generic && !s.clientExists(pathClient) {
 		return "", &AuthorizeError{Kind: AuthorizeNotFound, Code: "not_found", Description: "unknown client"}
 	}
-	// 3. The rest are redirectable.
+	// 4. The rest are redirectable.
 	if in.ResponseType != "code" {
 		return "", fail("unsupported_response_type", "only response_type=code is supported")
 	}

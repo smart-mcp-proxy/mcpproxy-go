@@ -145,6 +145,7 @@ func upstreamRecordFromConfig(serverConfig *config.ServerConfig) *UpstreamRecord
 		EnabledTools:           serverConfig.EnabledTools,
 		DisabledTools:          serverConfig.DisabledTools,
 		ForwardHeaders:         serverConfig.ForwardHeaders,
+		DependsOn:              serverConfig.DependsOn,
 
 		SourceRegistryID:         serverConfig.SourceRegistryID,
 		SourceRegistryProvenance: serverConfig.SourceRegistryProvenance,
@@ -189,6 +190,7 @@ func serverConfigFromRecord(record *UpstreamRecord) *config.ServerConfig {
 		EnabledTools:           record.EnabledTools,
 		DisabledTools:          record.DisabledTools,
 		ForwardHeaders:         record.ForwardHeaders,
+		DependsOn:              record.DependsOn,
 
 		SourceRegistryID:         record.SourceRegistryID,
 		SourceRegistryProvenance: record.SourceRegistryProvenance,
@@ -317,6 +319,7 @@ func (m *Manager) ListQuarantinedUpstreamServers() ([]*config.ServerConfig, erro
 				EnabledTools:          record.EnabledTools,
 				DisabledTools:         record.DisabledTools,
 				ForwardHeaders:        record.ForwardHeaders,
+				DependsOn:             record.DependsOn,
 				ToolArgumentErrorMode: record.ToolArgumentErrorMode,
 
 				SourceRegistryID:         record.SourceRegistryID,
@@ -1018,6 +1021,52 @@ func (m *Manager) LoadScanDefaultNoticeState() (*ScanDefaultNoticeState, error) 
 		parsed := &ScanDefaultNoticeState{}
 		if err := json.Unmarshal(data, parsed); err != nil {
 			return fmt.Errorf("failed to decode scan default notice state: %w", err)
+		}
+		state = parsed
+		return nil
+	})
+	return state, err
+}
+
+// SaveReadOnlyPrecedenceNoticeState persists the one-time #2231 notice
+// marker. Installation-wide; no server purge touches it.
+func (m *Manager) SaveReadOnlyPrecedenceNoticeState(state ReadOnlyPrecedenceNoticeState) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.db.db.Update(func(tx *bbolt.Tx) error {
+		bucket, err := tx.CreateBucketIfNotExists([]byte(MetaBucket))
+		if err != nil {
+			return fmt.Errorf("failed to create meta bucket: %w", err)
+		}
+		data, err := json.Marshal(state)
+		if err != nil {
+			return fmt.Errorf("failed to marshal read-only precedence notice state: %w", err)
+		}
+		return bucket.Put([]byte(ReadOnlyPrecedenceNoticeDoneKey), data)
+	})
+}
+
+// LoadReadOnlyPrecedenceNoticeState returns the #2231 notice marker, or
+// (nil, nil) when the notice has never run here. A value that cannot be
+// decoded is an error, never a silent nil.
+func (m *Manager) LoadReadOnlyPrecedenceNoticeState() (*ReadOnlyPrecedenceNoticeState, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var state *ReadOnlyPrecedenceNoticeState
+	err := m.db.db.View(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket([]byte(MetaBucket))
+		if bucket == nil {
+			return nil
+		}
+		data := bucket.Get([]byte(ReadOnlyPrecedenceNoticeDoneKey))
+		if data == nil {
+			return nil
+		}
+		parsed := &ReadOnlyPrecedenceNoticeState{}
+		if err := json.Unmarshal(data, parsed); err != nil {
+			return fmt.Errorf("failed to decode read-only precedence notice state: %w", err)
 		}
 		state = parsed
 		return nil
@@ -2552,7 +2601,9 @@ func (m *Manager) ClearOAuthState(serverName string) error {
 	if err := m.db.db.Update(func(tx *bbolt.Tx) error {
 		bucket := tx.Bucket([]byte(OAuthTokenBucket))
 		if bucket == nil {
-			return fmt.Errorf("oauth token bucket not found")
+			// No bucket, no OAuth state: nothing to clear. An error here read
+			// as "not found", which the REST logout maps to a 404 (#2220).
+			return nil
 		}
 		n, err := clearOAuthStateTx(bucket, serverName)
 		cleared = n

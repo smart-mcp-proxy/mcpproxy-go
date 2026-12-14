@@ -230,6 +230,12 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 		(len(oldCfg.Profiles) > 0 && !jsonEqual(oldCfg.Profiles, newCfg.Profiles)) {
 		result.ChangedFields = append(result.ChangedFields, "profiles")
 	}
+	// Services are applied by the supervisor at every commit (services.Apply):
+	// it starts, stops and restarts only the services whose settings changed.
+	if len(oldCfg.Services) != len(newCfg.Services) ||
+		(len(oldCfg.Services) > 0 && !jsonEqual(oldCfg.Services, newCfg.Services)) {
+		result.ChangedFields = append(result.ChangedFields, "services")
+	}
 	if oldCfg.AnonymousProfile != newCfg.AnonymousProfile {
 		result.ChangedFields = append(result.ChangedFields, "anonymous_profile")
 	}

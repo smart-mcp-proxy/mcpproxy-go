@@ -182,6 +182,7 @@
 
 <script setup lang="ts">
 import { ref, computed, nextTick, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import type { Server, ActivityPerServer } from '@/types'
 import { useServersStore } from '@/stores/servers'
 import { useSystemStore } from '@/stores/system'
@@ -210,6 +211,7 @@ const props = defineProps<Props>()
 const displayName = computed(() => serverDisplayName(props.server))
 
 const serversStore = useServersStore()
+const router = useRouter()
 const systemStore = useSystemStore()
 const { hasEnabledScanners } = useSecurityScannerStatus()
 const loading = ref(false)
@@ -320,6 +322,9 @@ const primaryLabel = computed(() => healthActionLabel(primaryAction.value))
 const primaryKind = computed<'execute' | 'navigate' | ''>(() => {
   switch (primaryAction.value) {
     case 'login':
+      // A server's own sign-in page opens only from server detail, which
+      // shows its full URL first (MCP URL elicitation consent).
+      return props.server.health?.sign_in_url ? 'navigate' : 'execute'
     case 'restart':
     case 'enable':
       return 'execute'
@@ -479,6 +484,10 @@ async function restart() {
 }
 
 async function triggerOAuth() {
+  if (props.server.health?.sign_in_url) {
+    await router.push(serverDetailPath(props.server.name))
+    return
+  }
   loading.value = true
   try {
     const result = await serversStore.triggerOAuthLogin(props.server.name)

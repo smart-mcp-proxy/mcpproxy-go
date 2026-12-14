@@ -738,7 +738,7 @@ func (e *Engine) executeScan(ctx context.Context, job *ScanJob, scanners []resol
 			reports = append(reports, report)
 			mu.Unlock()
 
-			e.updateScannerStatus(job, scanner.ID, ScanJobStatusCompleted, time.Time{}, time.Now(), "", len(report.Findings))
+			e.updateScannerStatus(job, scanner.ID, ScanJobStatusCompleted, time.Time{}, time.Now(), "", countRiskFindings(report.Findings))
 			e.setScannerLogs(job, scanner.ID, scanLogs)
 			callback.OnScannerCompleted(e.snapshotJob(job), scanner.ID, report)
 		}(i, rs)
@@ -1082,14 +1082,14 @@ func (e *Engine) parseResults(data []byte, scannerID string) (*ScanReport, error
 
 	// Try generic JSON with findings array
 	var generic struct {
-		Findings []ScanFinding `json:"findings"`
-		Results  []ScanFinding `json:"results"`
+		Findings []genericFinding `json:"findings"`
+		Results  []genericFinding `json:"results"`
 	}
 	if err := json.Unmarshal(data, &generic); err == nil {
 		if len(generic.Findings) > 0 {
-			report.Findings = generic.Findings
+			report.Findings = fromGenericFindings(generic.Findings)
 		} else if len(generic.Results) > 0 {
-			report.Findings = generic.Results
+			report.Findings = fromGenericFindings(generic.Results)
 		}
 		if len(report.Findings) > 0 {
 			// Ensure scanner is set on all findings
@@ -1122,6 +1122,36 @@ func (e *Engine) parseResults(data []byte, scannerID string) (*ScanReport, error
 	report.Findings = []ScanFinding{}
 	report.RiskScore = 0
 	return report, nil
+}
+
+// genericFinding decodes one finding of a generic-JSON scanner report. The
+// informational mark and SARIF kind (#2217) are derived from SARIF by
+// NormalizeFindings only, so these shadow fields swallow whatever a generic
+// report sends under those names (of any JSON type) and are then dropped.
+type genericFinding struct {
+	ScanFinding
+	Informational json.RawMessage `json:"informational,omitempty"`
+	SARIFKind     json.RawMessage `json:"sarif_kind,omitempty"`
+}
+
+func fromGenericFindings(in []genericFinding) []ScanFinding {
+	out := make([]ScanFinding, len(in))
+	for i := range in {
+		out[i] = in[i].ScanFinding
+	}
+	return out
+}
+
+// countRiskFindings counts the findings that are not informational (#2217),
+// for the per-scanner "findings" count shown while a scan runs.
+func countRiskFindings(findings []ScanFinding) int {
+	n := 0
+	for i := range findings {
+		if !findings[i].Informational {
+			n++
+		}
+	}
+	return n
 }
 
 // scannerLogs captures stdout/stderr from a scanner execution
@@ -1207,7 +1237,7 @@ func AggregateReports(jobID, serverName string, reports []*ScanReport) *Aggregat
 	// Match only real CVE/package vulnerabilities so AI-scanner output from Pass 2
 	// doesn't get routed into the CVE section.
 	for i := range agg.Findings {
-		agg.Findings[i].SupplyChainAudit = isSupplyChainAudit(&agg.Findings[i])
+		agg.Findings[i].SupplyChainAudit = !agg.Findings[i].Informational && isSupplyChainAudit(&agg.Findings[i])
 	}
 
 	agg.RiskScore = CalculateRiskScore(agg.Findings)

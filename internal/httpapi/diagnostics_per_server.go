@@ -16,9 +16,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/diagnostics"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/health"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 )
 
@@ -108,6 +110,9 @@ func (s *Server) handleGetServerDiagnostics(w http.ResponseWriter, r *http.Reque
 		"connected": hit["connected"],
 		"status":    hit["status"],
 		"health":    redactHealthDetail(hit["health"], reveal),
+	}
+	if hs, ok := resp["health"].(*contracts.HealthStatus); ok && auth.IsScopedCaller(r.Context()) {
+		resp["health"] = health.ForScopedCaller(hs)
 	}
 	// The raw map values for diagnostic fields are typed
 	// (diagnostics.Code, diagnostics.Severity, []diagnostics.FixStep) which

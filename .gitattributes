@@ -65,3 +65,8 @@ scripts/*.sh text eol=lf
 # Spec 132 OAuth metadata goldens are byte-compared against LF-only
 # MarshalIndent output; pin LF so a Windows checkout does not yield CRLF.
 internal/mcplogin/testdata/*.json text eol=lf
+
+# The config JSON Schema is byte-compared against the LF-only generator output
+# (cmd/generate-config-schema TestSchemaInSync); pin LF so a Windows checkout
+# does not yield CRLF.
+schema/mcp_config.schema.json text eol=lf

@@ -51,6 +51,7 @@ vi.mock('@/services/api', () => {
               spans: [
                 {
                   field: 'description',
+                  path: 'description',
                   start: 1893,
                   end: 1899,
                   check_id: 'shadowing.cross_server',
@@ -142,5 +143,16 @@ describe('ScanReport — finding.location links into the tool it names', () => {
     // A last-colon split would produce a link to a server called "tool".
     expect(hrefs.some((href) => href.includes('/servers/tool'))).toBe(false)
     expect(wrapper.text()).toContain('tool:add_numbers')
+  })
+})
+
+describe('ScanReport — the field a finding matched in (#2197)', () => {
+  it('names the field from the span path, once per finding', async () => {
+    const wrapper = await mountReport()
+    const rows = wrapper.findAll('[data-test="finding-field"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('Field:')
+    expect(rows[0].text()).toContain('description')
+    expect(rows[0].text()).toContain('(shadowing.cross_server)')
   })
 })

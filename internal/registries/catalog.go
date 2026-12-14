@@ -9,12 +9,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secretlike"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/shellwords"
 )
@@ -89,8 +91,11 @@ type CatalogResult struct {
 	Transport      string         `json:"transport"`
 	Install        CatalogInstall `json:"install"`
 	RequiredInputs []CatalogInput `json:"required_inputs,omitempty"`
-	SourceCodeURL  string         `json:"source_code_url,omitempty"`
-	Added          bool           `json:"added"`
+	// Services are the helper processes adding this entry also adds and
+	// starts (built-in recipes only), shown so the user sees what will run.
+	Services      []config.ServiceConfig `json:"services,omitempty"`
+	SourceCodeURL string                 `json:"source_code_url,omitempty"`
+	Added         bool                   `json:"added"`
 	// AddedServerName identifies the one visible installed server that made
 	// Added true. It is intentionally omitted when no unique match exists.
 	// This lets clients open a credential-bearing install without attempting to
@@ -935,6 +940,7 @@ func ToCatalogResult(h CatalogHit, added bool) CatalogResult {
 		Transport:      transport,
 		Install:        install,
 		RequiredInputs: inputs,
+		Services:       h.Entry.Services,
 		SourceCodeURL:  h.Entry.SourceCodeURL,
 		Added:          added,
 		FromCache:      h.FromCache,
@@ -970,6 +976,20 @@ func toCatalogInstall(entry ServerEntry) (CatalogInstall, string) {
 		return CatalogInstall{URL: url}, "http"
 	}
 	return CatalogInstall{}, "stdio"
+}
+
+// RecipeServicesMet reports whether a configured server's depends_on names every
+// service the catalog result's recipe adds. A recipe is "added" only by a server
+// that uses its services: someone's own `npx mcp-searxng` pointed at their own
+// instance has the same command but is not the recipe, so it must not block
+// adding the recipe. A result without services is always met.
+func RecipeServicesMet(result CatalogResult, dependsOn []string) bool {
+	for _, svc := range result.Services {
+		if !slices.Contains(dependsOn, svc.Name) {
+			return false
+		}
+	}
+	return true
 }
 
 // CatalogInstallTarget returns a stable string identifying an install's

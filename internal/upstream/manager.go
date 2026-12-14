@@ -138,7 +138,10 @@ type Manager struct {
 	// hot-reload (SetGlobalConfig) can swap it lock-free while the construction
 	// paths and the Docker-recovery goroutine read it concurrently (spec 074:
 	// the new global health/discovery intervals must reach running clients).
-	globalConfig    atomic.Pointer[config.Config]
+	globalConfig atomic.Pointer[config.Config]
+	// serviceGate holds a connect while a needed service is not ready
+	// (SetServiceGate). Nil: no gate.
+	serviceGate     atomic.Pointer[func(dependsOn []string) *types.ServiceWait]
 	storage         *storage.BoltDB
 	notificationMgr *NotificationManager
 	secretResolver  *secret.Resolver
@@ -158,6 +161,9 @@ type Manager struct {
 	// the health calculator's failure-rate rule (Spec 113-d). In memory only.
 	callStats  *callstats.Registry
 	callHealth callHealthNotifier
+	// signInObserver is told when a server's own sign-in request (URL
+	// elicitation) appears, changes page or ends (SetSignInObserver).
+	signInObserver atomic.Pointer[func(server string)]
 
 	// tokenReconnect keeps last reconnect trigger time per server when detecting
 	// newly available OAuth tokens without explicit DB events (e.g., when CLI
@@ -321,6 +327,9 @@ func NewManager(logger *zap.Logger, globalConfig *config.Config, boltStorage *st
 	// point every entry point (serve, tray, CLI subcommands) has the loaded
 	// config available.
 	core.SetInstanceDataDir(globalConfig.DataDir)
+	// Children an earlier run left behind when it died would hold their ports;
+	// some belong to servers this run never launches again.
+	core.ReapOrphanedLaunchedChildren(logger)
 
 	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
 	manager := &Manager{
@@ -502,6 +511,17 @@ func (m *Manager) resolveConnectTimeout(serverConfig *config.ServerConfig, depen
 	}
 	if dependsOnDocker && timeout < 3*time.Minute {
 		timeout = 3 * time.Minute
+	}
+	// A server mcpproxy launches first waits for its URL to come up, then
+	// runs initialize: the launcher wait must not eat the initialize budget,
+	// nor be cut short by it (a launcher_wait_timeout above init_timeout
+	// otherwise never applied).
+	if launchesLocally(serverConfig) {
+		wait := serverConfig.LauncherWaitTimeout.Duration()
+		if wait <= 0 {
+			wait = config.DefaultLauncherWaitTimeout
+		}
+		timeout += wait
 	}
 	return timeout
 }
@@ -2053,8 +2073,12 @@ func (m *Manager) ConnectAll(ctx context.Context) error {
 			defer cancel()
 			m.observeConnectDeadline(c.GetConfig().Name, connectCtx)
 
+			var wait *types.ServiceWait
 			if err := c.Connect(connectCtx); errors.Is(err, managed.ErrInstanceUnregistered) || errors.Is(err, managed.ErrConnectAborted) {
 				m.logger.Debug("Connect skipped: the instance was superseded while ConnectAll ran",
+					zap.String("id", id), zap.Error(err))
+			} else if errors.As(err, &wait) {
+				m.logger.Debug("Connect deferred until a service is ready",
 					zap.String("id", id), zap.Error(err))
 			} else if err != nil {
 				m.logger.Error("Failed to connect to upstream server",
@@ -2488,6 +2512,15 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 		(*h)(serverName)
 	}
 
+	// A disabled server, or a quarantined one whose command mcpproxy
+	// launches, is never connected from here: that would start its command.
+	// The supervisor connects a quarantined server exempted for inspection.
+	if cfg := client.GetConfig(); cfg == nil || !cfg.Enabled || (cfg.Quarantined && launchesLocally(cfg)) {
+		m.logger.Info("Skipping retry: server is disabled or a quarantined launched server",
+			zap.String("server", serverName))
+		return nil
+	}
+
 	// If the client is already connected or connecting, do not force a
 	// reconnect. This prevents Ready→Disconnected flapping when duplicate
 	// OAuth completion events arrive.
@@ -2558,7 +2591,7 @@ func (m *Manager) retryConnection(serverName string, want commitview.CredentialB
 
 		// Important: Ensure a clean reconnect only if not already connected.
 		// Managed state guards above should make this idempotent.
-		if derr := client.Disconnect(); derr != nil {
+		if derr := client.DisconnectForReconnect(); derr != nil {
 			m.logger.Debug("Disconnect before retry returned",
 				zap.String("server", serverName),
 				zap.Error(derr))
@@ -3022,6 +3055,29 @@ func tokenFingerprint(tok *uptransport.Token, writtenAt time.Time) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// launchesLocally reports whether mcpproxy starts cfg's command itself and
+// talks to it over HTTP at cfg.URL.
+func launchesLocally(cfg *config.ServerConfig) bool {
+	return cfg != nil && cfg.Command != "" && cfg.URL != "" &&
+		transport.DetermineTransportType(cfg) != transport.TransportStdio
+}
+
+// startLaunchedForLogin starts the command of a launched server that is not
+// running before a login, so it serves the metadata the login reads (after a
+// logout, nothing else starts it again). A disabled or quarantined server's
+// command is never started (core.Client.StartLauncherForSignIn). A command
+// that fails to start is the login's error: the login could not reach the
+// server otherwise, and "connection refused" would hide why.
+func (m *Manager) startLaunchedForLogin(client *managed.Client) error {
+	cfg := client.GetConfig()
+	if !launchesLocally(cfg) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(m.shutdownCtx, m.resolveConnectTimeout(cfg, client.DependsOnDocker()))
+	defer cancel()
+	return client.StartLauncherForSignIn(ctx)
+}
+
 // StartManualOAuth performs an in-process OAuth flow for the given server.
 // This avoids cross-process DB locking by using the daemon's storage directly.
 func (m *Manager) StartManualOAuth(serverName string, force bool) error {
@@ -3064,6 +3120,10 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
 		return guardErr
 	}
+	// Only a login that may go ahead starts the server's command.
+	if err := m.startLaunchedForLogin(client); err != nil {
+		return err
+	}
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
@@ -3079,6 +3139,9 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 		if !force {
 			cpy := *cfg
 			cpy.Headers = cfg.Headers // preserve headers
+			// Probe the running server only: a launched one is already up
+			// (kept for sign-in), and a second copy could not bind its port.
+			cpy.Command = ""
 			// Try HTTP/SSE path with no OAuth
 			noAuthTransport := transport.DetermineTransportType(&cpy)
 			if noAuthTransport == "http" || noAuthTransport == "streamable-http" || noAuthTransport == "sse" {
@@ -3118,6 +3181,30 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 	return nil
 }
 
+// OpenURLSignIn opens the sign-in page a server asked for with a URL
+// elicitation. confirmedURL is the URL the user was shown; when it is not the
+// pending one, or no sign-in is pending, the error wraps
+// core.ErrSignInNotConfirmed.
+func (m *Manager) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error) {
+	m.mu.RLock()
+	client, exists := m.clients[serverName]
+	m.mu.RUnlock()
+	if !exists || client.Retired() {
+		return nil, fmt.Errorf("server not found: %s", serverName)
+	}
+	result, ok, err := client.StartURLSignIn(confirmedURL)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s no longer asks you to sign in", core.ErrSignInNotConfirmed, serverName)
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.logger.Info("Opened the sign-in the server asked for",
+		zap.String("server", serverName),
+		zap.Bool("browser_opened", result.BrowserOpened))
+	return result, nil
+}
+
 // StartManualOAuthQuick starts OAuth and returns browser status immediately.
 // Unlike StartManualOAuth (fully async, no result) or StartManualOAuthWithInfo (fully sync, blocks),
 // this returns browser status quickly but continues the OAuth callback handling in background.
@@ -3132,6 +3219,14 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	}
 
 	cfg := client.GetConfig()
+
+	// The server asked for a sign-in of its own with a URL elicitation
+	// (stdio servers included): that page opens only through OpenURLSignIn,
+	// with the URL the user was shown. Refused here with the URL to show.
+	if url, _ := client.PendingURLSignIn(); url != "" {
+		return nil, fmt.Errorf("%w: %s asks you to sign in at %s", core.ErrSignInNotConfirmed, cfg.Name, url)
+	}
+
 	m.logger.Info("Starting quick OAuth flow (returns browser status immediately)",
 		zap.String("server", cfg.Name))
 
@@ -3149,6 +3244,13 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	// Spec 116 PR4 (FR-024): behind the registered instance's gate.
 	coreClient.SetGate(client.Gate())
 	coreClient.SetCredentialBinding(client.CredentialBinding())
+	// Only a login that may go ahead starts the server's command.
+	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
+		return nil, guardErr
+	}
+	if err := m.startLaunchedForLogin(client); err != nil {
+		return nil, err
+	}
 	if qahooks.ParkLogin != nil {
 		qahooks.ParkLogin(cfg.Name)
 	}
@@ -3158,10 +3260,6 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 
 	// Clear OAuth state for fresh flow
 	coreClient.ClearOAuthState()
-
-	// Snapshot BEFORE the flow starts so a completion can never precede it
-	// (the watcher below detects completion as a change from this value).
-	before := m.storedAccessToken(cfg, client.CredentialBinding())
 
 	// Start the quick OAuth flow - this returns immediately with browser status
 	result, err := coreClient.StartOAuthFlowQuick(ctx)
@@ -3181,61 +3279,43 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	// Set up reconnection after OAuth completes (in background).
 	//
 	// The watcher owns the login context: its deferred cancel ends the
-	// callback wait. It therefore must only finish when THIS login is over —
-	// a new token landed, or the 30-minute deadline passed. It used to stop
-	// after 2 minutes, or after ~2 s when HasRecentOAuthCompletion was already
-	// true from an earlier sign-in (the re-login a declared-OAuth server now
-	// permits, GH #1271), and the browser callback then found nobody waiting
-	// ("mcpproxy is not waiting for this sign-in"). Completion is detected as
-	// a CHANGE of the stored access token, snapshotted before the flow; the
-	// watcher also ends with the manager so it never outlives a shutdown.
+	// callback wait. It therefore must only finish when THIS login is over:
+	// its own callback wait ended (result.Done(): the code exchange of this
+	// flow's state, or the wait failing, timing out or losing its listener),
+	// the 30-minute deadline passed, or the manager shut down.
+	//
+	// GH #2193: completion used to be detected as a change of the stored
+	// access token. The sign-in's own initialize refreshes an expired token
+	// silently, and the refresh manager or another login write the row too,
+	// so the watcher cancelled the wait and the user who approved in the
+	// browser afterwards was told mcpproxy was not waiting for the sign-in.
+	// Before that it stopped after a fixed time or on a recent completion
+	// (GH #1271). Only this flow's outcome ends the wait now.
 	go func() {
 		defer cancel()
-		ticker := time.NewTicker(2 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-m.shutdownCtx.Done():
-				return
-			case <-ticker.C:
-			}
-			if tok := m.storedAccessToken(cfg, client.CredentialBinding()); tok != "" && tok != before {
-				m.logger.Info("OAuth token obtained, triggering reconnect",
-					zap.String("server", cfg.Name))
-				if err := m.RetryConnection(cfg.Name); err != nil {
-					m.logger.Warn("Failed to trigger reconnect after OAuth",
-						zap.String("server", cfg.Name),
-						zap.Error(err))
-				}
+		select {
+		case exchanged := <-result.Done():
+			if !exchanged {
 				return
 			}
+		case <-ctx.Done():
+			return
+		case <-m.shutdownCtx.Done():
+			return
+		}
+		m.logger.Info("OAuth token obtained, triggering reconnect",
+			zap.String("server", cfg.Name))
+		// Reconnect only the instance this login ran for: a same-name
+		// replacement registered meanwhile is not this login's.
+		binding := client.CredentialBinding()
+		if err := m.retryConnection(cfg.Name, binding, !binding.IsZero()); err != nil {
+			m.logger.Warn("Failed to trigger reconnect after OAuth",
+				zap.String("server", cfg.Name),
+				zap.Error(err))
 		}
 	}()
 
 	return result, nil
-}
-
-// storedAccessToken returns the access token persisted for the server, or ""
-// when there is none (or no storage).
-func (m *Manager) storedAccessToken(cfg *config.ServerConfig, b commitview.CredentialBinding) string {
-	if m.storage == nil {
-		return ""
-	}
-	record, err := m.storage.GetOAuthTokenBound(oauth.GenerateServerKey(cfg.Name, cfg.URL), b)
-	if oauth.IsTokenUndecryptable(err) {
-		// Spec 123 FR-031: the header injector sends no token; the
-		// connection path reports the undecryptable row, nothing here
-		// starts a login.
-		m.logger.Debug("Stored OAuth token cannot be decrypted; no access token to inject",
-			zap.String("server", cfg.Name), zap.Error(err))
-		return ""
-	}
-	if err != nil || record == nil {
-		return ""
-	}
-	return record.AccessToken
 }
 
 // StartManualOAuthWithInfo performs an in-process OAuth flow and returns the auth URL and browser status.
@@ -3273,6 +3353,13 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 	if err != nil {
 		return nil, fmt.Errorf("failed to create core client for OAuth: %w", err)
 	}
+	// Only a login that may go ahead starts the server's command.
+	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
+		return nil, guardErr
+	}
+	if err := m.startLaunchedForLogin(client); err != nil {
+		return nil, err
+	}
 
 	if qahooks.ParkLogin != nil {
 		qahooks.ParkLogin(cfg.Name)
@@ -3287,6 +3374,7 @@ func (m *Manager) StartManualOAuthWithInfo(serverName string, force bool) (*core
 	if !force {
 		cpy := *cfg
 		cpy.Headers = cfg.Headers
+		cpy.Command = "" // probe the running server; never launch a second copy
 		noAuthTransport := transport.DetermineTransportType(&cpy)
 		if noAuthTransport == "http" || noAuthTransport == "streamable-http" || noAuthTransport == "sse" {
 			m.logger.Info("Running preflight no-auth initialize to check OAuth requirement", zap.String("server", cfg.Name))
@@ -3672,12 +3760,15 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 	// Clear token from persistent storage
 	// This works for both explicit OAuth config and discovered OAuth (server-announced)
 	if m.storageMgr != nil {
+		// ClearOAuthState succeeds when there is nothing to clear, so an error
+		// means the token and the registered client are still on disk: report
+		// it instead of telling the caller the server was signed out.
 		if err := m.storageMgr.ClearOAuthState(serverName); err != nil {
 			m.logger.Warn("Failed to clear OAuth state from storage",
 				zap.String("server", serverName),
 				zap.Bool("has_explicit_oauth", hasExplicitOAuth),
 				zap.Error(err))
-			// Continue - storage might not have the token
+			return fmt.Errorf("failed to clear stored OAuth state for %s: %w", serverName, err)
 		}
 	}
 	// A logout clears the credential whatever binding wrote it (an operator
@@ -3696,6 +3787,41 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 		zap.String("server", serverName),
 		zap.Bool("has_explicit_oauth", hasExplicitOAuth))
 
+	return nil
+}
+
+// SetServiceGate installs the function that says whether a server must wait
+// for a service before it connects (nil: never). Every client, existing and
+// future, consults it on each connect.
+func (m *Manager) SetServiceGate(gate func(dependsOn []string) *types.ServiceWait) {
+	if gate == nil {
+		m.serviceGate.Store(nil)
+		return
+	}
+	m.serviceGate.Store(&gate)
+}
+
+// ServiceWait reports what the named server is waiting for, or nil.
+func (m *Manager) ServiceWait(serverName string) *types.ServiceWait {
+	if m == nil {
+		return nil
+	}
+	client, ok := m.GetClient(serverName)
+	if !ok || client == nil {
+		return nil
+	}
+	cfg := client.GetConfig()
+	if cfg == nil {
+		return nil
+	}
+	return m.waitForServices(cfg.DependsOn)
+}
+
+// waitForServices asks the service gate about a server's depends_on.
+func (m *Manager) waitForServices(dependsOn []string) *types.ServiceWait {
+	if g := m.serviceGate.Load(); g != nil && len(dependsOn) > 0 {
+		return (*g)(dependsOn)
+	}
 	return nil
 }
 

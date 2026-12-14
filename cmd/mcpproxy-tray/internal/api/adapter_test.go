@@ -79,7 +79,7 @@ func (m *MockClient) UnquarantineServer(serverName string) error {
 	return nil
 }
 
-func (m *MockClient) TriggerOAuthLogin(serverName string) error {
+func (m *MockClient) TriggerOAuthLogin(serverName, _ string) error {
 	if m.oauthErr != nil {
 		return m.oauthErr
 	}
@@ -550,7 +550,7 @@ func TestServerAdapter_TriggerOAuthLogin_Success(t *testing.T) {
 	mock := NewMockClient()
 	adapter := NewServerAdapter(mock)
 
-	err := adapter.TriggerOAuthLogin("oauth-server")
+	err := adapter.TriggerOAuthLogin("oauth-server", "")
 	require.NoError(t, err)
 	assert.Contains(t, mock.oauthTriggered, "oauth-server")
 }
@@ -560,7 +560,7 @@ func TestServerAdapter_TriggerOAuthLogin_Error(t *testing.T) {
 	mock.oauthErr = errors.New("OAuth not supported")
 	adapter := NewServerAdapter(mock)
 
-	err := adapter.TriggerOAuthLogin("oauth-server")
+	err := adapter.TriggerOAuthLogin("oauth-server", "")
 	assert.Error(t, err)
 }
 

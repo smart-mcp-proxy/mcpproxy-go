@@ -490,6 +490,8 @@ func TestCodeExecutionDescriptions_EnumerationIsAdminOnly(t *testing.T) {
 					assert.Contains(t, props, "expose_resources",
 						"surface %s: upstream_servers carries the spec 139 parameter", surface)
 					delete(props, "expose_resources")
+					assert.NotContains(t, props, "depends_on_json",
+						"surface %s: upstream_servers must not carry a services parameter", surface)
 					var preM map[string]interface{}
 					require.NoError(t, json.Unmarshal(pre, &preM))
 					stripServerRenameDelta(t, surface, preM, postM)

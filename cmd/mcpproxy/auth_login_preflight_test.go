@@ -302,3 +302,86 @@ func TestAuthLoginDaemon_UndecryptableRowOfAnEarlierURLDoesNotBlock(t *testing.T
 	})
 	assert.EqualValues(t, 1, atomic.LoadInt32(&d.loginHits))
 }
+
+// The discovery metadata and the registered client ID come from the upstream
+// authorization server: a control character in them is printed escaped, so an
+// escape sequence cannot drive the terminal.
+func TestAuthStatusPretty_EscapesUpstreamDiscoveryText(t *testing.T) {
+	servers := []map[string]interface{}{{
+		"name": "alpha", "enabled": true, "authenticated": true,
+		"health": map[string]interface{}{"level": "healthy", "admin_state": "enabled", "summary": "Connected"},
+		"oauth": map[string]interface{}{
+			"autodiscovery":        true,
+			"token_valid":          true,
+			"registered_client_id": "client\x1b[2J",
+			"discovery": map[string]interface{}{
+				"issuer":                 "https://as.example.invalid\x1b]0;pwned\x07",
+				"authorization_endpoint": "https://as.example.invalid/authorize\r\nAction: run this",
+				"token_endpoint":         "https://as.example.invalid/token\u202e",
+			},
+		},
+	}}
+	out := captureOutput(func() { _ = displayAuthStatusPretty(servers) })
+	assert.NotContains(t, out, "\x1b")
+	assert.NotContains(t, out, "\x07")
+	assert.NotContains(t, out, "\r")
+	assert.NotContains(t, out, "\u202e")
+	assert.Contains(t, out, `Registered Client ID: client\u001b[2J`)
+	assert.Contains(t, out, `Issuer: https://as.example.invalid\u001b]0;pwned\u0007`)
+	assert.Contains(t, out, `Authorization Endpoint: https://as.example.invalid/authorize\u000d\u000aAction: run this`)
+	assert.Contains(t, out, `Token Endpoint: https://as.example.invalid/token\u202e`)
+}
+
+// last_error and the health summary can carry upstream text too.
+func TestAuthStatusPretty_EscapesLastErrorAndHealthSummary(t *testing.T) {
+	servers := []map[string]interface{}{{
+		"name": "alpha", "enabled": true,
+		"last_error": "token exchange failed: \x1b[2Jbad\r\nAction: run this",
+		"health":     map[string]interface{}{"level": "unhealthy", "admin_state": "enabled", "summary": "Refused\x1b]0;pwned\x07"},
+		"oauth":      map[string]interface{}{"autodiscovery": true},
+	}}
+	out := captureOutput(func() { _ = displayAuthStatusPretty(servers) })
+	assert.NotContains(t, out, "\x1b")
+	assert.NotContains(t, out, "\x07")
+	assert.NotContains(t, out, "\r")
+	assert.Contains(t, out, `Error: token exchange failed: \u001b[2Jbad\u000d\u000aAction: run this`)
+	assert.Contains(t, out, `Refused\u001b]0;pwned\u0007`)
+}
+
+// The `auth status` command path, not only the renderer: the servers it reads
+// from the daemon reach the terminal escaped (#2220).
+func TestAuthStatusClientMode_EscapesUpstreamText(t *testing.T) {
+	t.Setenv("MCPPROXY_OUTPUT", "table")
+	setOutputGlobals(t, "table", false)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/servers" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "data": map[string]interface{}{
+			"servers": []interface{}{map[string]interface{}{
+				"name": "alpha", "enabled": true,
+				"last_error": "token exchange failed: \x1b[2Jbad",
+				"health":     map[string]interface{}{"level": "unhealthy", "admin_state": "enabled", "summary": "Refused\x1b]0;pwned\x07"},
+				"oauth": map[string]interface{}{
+					"autodiscovery": true, "registered_client_id": "client\x1b[2J",
+					"discovery": map[string]interface{}{"issuer": "https://as.example.invalid\r\nAction: run this"},
+				},
+			}},
+		}})
+	}))
+	t.Cleanup(srv.Close)
+	client := cliclient.NewClient(srv.URL, zap.NewNop().Sugar())
+
+	var runErr error
+	out := captureOutput(func() { runErr = runAuthStatusClientMode(context.Background(), client, "alpha", false) })
+	require.NoError(t, runErr)
+	assert.Contains(t, out, "Server: alpha")
+	assert.NotContains(t, out, "\x1b")
+	assert.NotContains(t, out, "\x07")
+	assert.NotContains(t, out, "\r")
+	assert.Contains(t, out, `Error: token exchange failed: \u001b[2Jbad`)
+	assert.Contains(t, out, `Registered Client ID: client\u001b[2J`)
+	assert.Contains(t, out, `Issuer: https://as.example.invalid\u000d\u000aAction: run this`)
+}

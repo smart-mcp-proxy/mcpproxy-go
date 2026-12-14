@@ -651,7 +651,9 @@ func buildFileTreePaginated(job *scanner.ScanJob, report *scanner.AggregatedRepo
 	locationFindings := make(map[string][]string)
 	if report != nil {
 		for _, f := range report.Findings {
-			if f.Location != "" {
+			// A result the scanner says is not a problem (#2217) does not
+			// make a file suspicious.
+			if f.Location != "" && !f.Informational {
 				filePath := f.Location
 				if idx := lastIndexByte(filePath, ':'); idx > 0 {
 					filePath = filePath[:idx]

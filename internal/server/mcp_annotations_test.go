@@ -104,7 +104,9 @@ func TestAnalyzeSessionRisk_LowRisk(t *testing.T) {
 }
 
 func TestAnalyzeSessionRisk_MediumRisk(t *testing.T) {
-	// Two of three categories present: destructive + open world but all read-only
+	// Two of three categories present: write + open world, nothing
+	// destructive. (A destructive tool is never read-only: destructiveHint is
+	// meaningful only when readOnlyHint is false, #2231.)
 	snapshot := &stateview.ServerStatusSnapshot{
 		Servers: map[string]*stateview.ServerStatus{
 			"server": {
@@ -112,10 +114,10 @@ func TestAnalyzeSessionRisk_MediumRisk(t *testing.T) {
 				Connected: true,
 				Tools: []stateview.ToolInfo{
 					{
-						Name: "delete_thing",
+						Name: "update_thing",
 						Annotations: &config.ToolAnnotations{
-							DestructiveHint: boolPtr(true),
-							ReadOnlyHint:    boolPtr(true),
+							DestructiveHint: boolPtr(false),
+							ReadOnlyHint:    boolPtr(false),
 							OpenWorldHint:   boolPtr(false),
 						},
 					},
@@ -135,8 +137,8 @@ func TestAnalyzeSessionRisk_MediumRisk(t *testing.T) {
 
 	assert.Equal(t, "medium", risk.Level)
 	assert.True(t, risk.HasOpenWorld)
-	assert.True(t, risk.HasDestructive)
-	assert.False(t, risk.HasWrite)
+	assert.False(t, risk.HasDestructive)
+	assert.True(t, risk.HasWrite)
 	assert.False(t, risk.LethalTrifecta)
 	assert.Empty(t, risk.Warning)
 }

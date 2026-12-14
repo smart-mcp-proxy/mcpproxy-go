@@ -1764,6 +1764,12 @@ func (s *Server) Shutdown() error {
 	// above lets their calls finish and ends their streams like any other.
 	s.stopOAuthStreamsOfRun(oauthRun)
 
+	// Issue #2247: the listener has drained; write the refusals the log
+	// still holds back.
+	if s.remote != nil {
+		s.remote.refusals.flushAll()
+	}
+
 	// Spec 101 US3 (B17): unsubscribe the activation observer and join any
 	// running re-protection sweep BEFORE the runtime closes, so no sweep
 	// writes to the store once Close begins.
@@ -2197,6 +2203,11 @@ func (s *Server) GetAllServers() ([]map[string]interface{}, error) {
 		}
 
 		healthInput.NetworkFailure, healthInput.NetworkGaveUp, healthInput.NextRetryAt = s.runtime.NetworkRetryState(serverStatus.Name)
+		if um := s.runtime.UpstreamManager(); um != nil {
+			if w := um.ServiceWait(serverStatus.Name); w != nil {
+				healthInput.WaitingForService, healthInput.ServiceWaitDetail, healthInput.ServiceWaitProblem = w.Service, w.Detail, w.Problem
+			}
+		}
 		// T032: Wire refresh state into health calculation (Spec 023).
 		// Read through the runtime seam so a stale schedule for a server that
 		// no longer uses OAuth is not reported here either (GH #1172).
@@ -2468,6 +2479,12 @@ func (s *Server) UnquarantineServer(serverName string) error {
 // Spec 116: the add is one config commit — the live config, storage and the
 // file all hold the server when this returns.
 func (s *Server) AddServer(ctx context.Context, serverConfig *config.ServerConfig) error {
+	return s.addServer(ctx, serverConfig, nil)
+}
+
+// addServer is AddServer that also adds the services the server needs, in the
+// same config commit (a recipe add).
+func (s *Server) addServer(ctx context.Context, serverConfig *config.ServerConfig, svcs []config.ServiceConfig) error {
 	s.logger.Info("Adding upstream server",
 		zap.String("name", serverConfig.Name),
 		zap.String("protocol", serverConfig.Protocol),
@@ -2479,7 +2496,7 @@ func (s *Server) AddServer(ctx context.Context, serverConfig *config.ServerConfi
 
 	// Create-only: refuses an existing name (runtime config or storage) and
 	// commits it atomically. A failed add touches nothing.
-	committed, err := s.createServerCommitted(serverConfig)
+	committed, err := s.createServerCommitted(serverConfig, svcs)
 	if err != nil {
 		return err
 	}
@@ -2581,6 +2598,10 @@ func applyServerUpdates(existing, updates *config.ServerConfig) {
 	// preserves the existing slice when the request omits the field.
 	if updates.ForwardHeaders != nil {
 		existing.ForwardHeaders = append([]string{}, updates.ForwardHeaders...)
+	}
+	// DependsOn: same nil-means-unchanged rule.
+	if updates.DependsOn != nil {
+		existing.DependsOn = append([]string{}, updates.DependsOn...)
 	}
 
 	// TrustMode (spec 086) is a plain string: empty means "leave unchanged"; a
@@ -3031,6 +3052,12 @@ func (s *Server) stopServer(run *serverRun) error {
 	// Spec 132: join the browser-login watcher. Only now: the HTTP shutdown
 	// above lets their calls finish and ends their streams like any other.
 	s.stopOAuthStreamsOfRun(oauthRun)
+
+	// Issue #2247: the listener has drained; write the refusals the log
+	// still holds back.
+	if s.remote != nil {
+		s.remote.refusals.flushAll()
+	}
 
 	// STEP 2: Disconnect upstream servers AFTER HTTP server is shut down
 	// This ensures no new requests can come in while we're disconnecting
@@ -3790,6 +3817,7 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// Spec 108-f: the profiles service behind /profiles and /access/explain
 	// (both editions: profiles are admin-owned config in either).
 	httpAPIServer.SetProfilesService(s.runtime.ProfilesService())
+	httpAPIServer.SetServicesService(s.runtime.ServicesService())
 	// Spec 145 FR-025a: `mcpproxy oauth remote reset`.
 	httpAPIServer.SetRemoteOAuthReset(s.ResetRemoteOAuth)
 	httpAPIServer.SetRemoteOAuthService(s.runtime.RemoteOAuthService())

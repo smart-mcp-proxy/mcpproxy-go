@@ -60,6 +60,7 @@ type fakeDocker struct {
 	psPath     string
 	runErrPath string
 	failPath   string
+	runCIDPath string
 }
 
 // failVerbs makes every later invocation of the listed docker verbs (stop,
@@ -78,6 +79,53 @@ func (fd *fakeDocker) swapFixtureAfterPs(t *testing.T, n int, containers []fakeC
 	require.NoError(t, os.WriteFile(fd.psPath+".swapcount", []byte(fmt.Sprintf("%d\n", n)), 0o600))
 }
 
+// runWritesCID makes every later `docker run` create container cid, write
+// its id to the --cidfile and keep running, like a docker client attached to
+// its container; `inspect` then reports that --cidfile as the container's.
+// The client logs "TERM" when it is told to stop.
+func (fd *fakeDocker) runWritesCID(t *testing.T, cid string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(fd.runCIDPath, []byte(cid+"\n"), 0o600))
+}
+
+// runWritesCIDLate makes `docker run` write the --cidfile only when the
+// client is told to stop: the container was created while it stopped.
+func (fd *fakeDocker) runWritesCIDLate(t *testing.T) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(fd.runCIDPath+".late", nil, 0o600))
+}
+
+// runForgesCID makes `docker run` write foreign to its --cidfile instead of
+// the id of the container it created, as code in a container that mounts
+// the file's directory could; foreignCIDFile is the --cidfile Docker reports
+// for foreign.
+func (fd *fakeDocker) runForgesCID(t *testing.T, foreign, foreignCIDFile string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(fd.runCIDPath+".forge", []byte(foreign+"\n"), 0o600))
+	fd.created(t, foreign, foreignCIDFile)
+}
+
+// created records container id as created with cidFile, for `inspect`.
+func (fd *fakeDocker) created(t *testing.T, id, cidFile string) {
+	t.Helper()
+	f, err := os.OpenFile(fd.runCIDPath+".created", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = fmt.Fprintf(f, "%s\t%s\n", id, cidFile)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+}
+
+// stopEnv returns MCPPROXY_FAKE_DOCKER_MARK as each `docker stop` saw it.
+func (fd *fakeDocker) stopEnv(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile(fd.logPath + ".env")
+	if os.IsNotExist(err) {
+		return nil
+	}
+	require.NoError(t, err)
+	return strings.Split(strings.TrimSpace(string(raw)), "\n")
+}
+
 // failRunWith makes every `docker run` print stderr and exit 125.
 func (fd *fakeDocker) failRunWith(t *testing.T, stderr string) {
 	t.Helper()
@@ -89,11 +137,36 @@ LOG=%s
 PS=%s
 RUNERR=%s
 FAIL=%s
+RUNCID=%s
 printf '%%s\n' "$*" >> "$LOG"
+[ "$1" = stop ] && printf '%%s\n' "$MCPPROXY_FAKE_DOCKER_MARK" >> "$LOG.env"
 if [ "$1" = run ] && [ -s "$RUNERR" ]; then cat "$RUNERR" >&2; exit 125; fi
+if [ "$1" = run ] && [ -s "$RUNCID" ]; then
+  read -r cid < "$RUNCID"
+  for a in "$@"; do [ "$prev" = --cidfile ] && cidf="$a"; prev="$a"; done
+  printf '%%s\t%%s\n' "$cid" "$cidf" >> "$RUNCID.created"
+  written="$cid"
+  [ -s "$RUNCID.forge" ] && read -r written < "$RUNCID.forge"
+  if [ -f "$RUNCID.late" ]; then
+    trap 'printf "%%s" "$written" > "$cidf"; printf "TERM\n" >> "$LOG"; exit 143' TERM
+  else
+    printf '%%s' "$written" > "$cidf"
+    trap 'printf "TERM\n" >> "$LOG"; exit 143' TERM
+  fi
+  sleep 60 &
+  wait $!
+  exit 0
+fi
 if [ -f "$FAIL" ]; then
   read -r failverbs < "$FAIL"
   case " $failverbs " in *" $1 "*) exit 1 ;; esac
+fi
+if [ "$1" = inspect ]; then
+  if [ -p "$RUNCID.blocked" ]; then echo blocked > "$RUNCID.blocked"; read -r x < "$RUNCID.release"; fi
+  for a in "$@"; do last="$a"; done
+  awk -F'\t' -v id="$last" '$1 == id { p = $2 } END { if (p == "") exit 1; print p }' "$RUNCID.created" 2>/dev/null && exit 0
+  printf 'Error: No such object: %%s\n' "$last" >&2
+  exit 1
 fi
 [ "$1" = wait ] && exit 1 # still running
 [ "$1" = ps ] || exit 0
@@ -170,11 +243,12 @@ func installFakeDocker(t *testing.T, containers []fakeContainer) *fakeDocker {
 		psPath:     filepath.Join(dir, "ps.tsv"),
 		runErrPath: filepath.Join(dir, "run.stderr"),
 		failPath:   filepath.Join(dir, "fail.verbs"),
+		runCIDPath: filepath.Join(dir, "run.cid"),
 	}
 	require.NoError(t, os.WriteFile(fd.psPath, fakeFixtureTSV(containers), 0o600))
 
 	shim := filepath.Join(dir, "docker")
-	script := fmt.Sprintf(fakeDockerShim, dockerShellQuote(fd.logPath), dockerShellQuote(fd.psPath), dockerShellQuote(fd.runErrPath), dockerShellQuote(fd.failPath))
+	script := fmt.Sprintf(fakeDockerShim, dockerShellQuote(fd.logPath), dockerShellQuote(fd.psPath), dockerShellQuote(fd.runErrPath), dockerShellQuote(fd.failPath), dockerShellQuote(fd.runCIDPath))
 	require.NoError(t, os.WriteFile(shim, []byte(script), 0o755))
 
 	// PATH must expose sh and awk (the shim needs them) but never a real
@@ -183,7 +257,7 @@ func installFakeDocker(t *testing.T, containers []fakeContainer) *fakeDocker {
 	// links only the tools the shim uses.
 	toolDir := filepath.Join(dir, "path")
 	require.NoError(t, os.Mkdir(toolDir, 0o755))
-	for _, tool := range []string{"sh", "awk", "printf", "cat", "mv", "rm"} {
+	for _, tool := range []string{"sh", "awk", "printf", "cat", "mv", "rm", "sleep"} {
 		if real, err := exec.LookPath(tool); err == nil {
 			require.NoError(t, os.Symlink(real, filepath.Join(toolDir, tool)))
 		}

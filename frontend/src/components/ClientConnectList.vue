@@ -146,7 +146,8 @@
               </button>
             </div>
           </div>
-          <!-- Spec 075 US2: actionable remediation banner for a macOS App-Data denial. -->
+          <!-- Spec 075 US2: actionable remediation banner for a denial. The
+               macOS App-Data one also carries the reset command to copy. -->
           <div
             v-if="accessState(client) === 'denied'"
             data-test="connect-denied-banner"
@@ -155,6 +156,7 @@
             <p class="text-xs whitespace-pre-line leading-relaxed">{{ client.remediation || defaultRemediation(client) }}</p>
             <div class="flex items-center gap-2">
               <button
+                v-if="isMacDenial(client)"
                 data-test="connect-copy-tccutil"
                 @click="copyTccutil(client)"
                 class="btn btn-xs btn-outline btn-error"
@@ -1231,9 +1233,27 @@ async function checkAccess(clientId: string) {
   }
 }
 
-// Fallback remediation if the backend omitted the text (defensive; the core
-// always populates `remediation` on a denial). Mirrors connect/access.go.
+// isMacDenial says whether a denied client's fix is the macOS App-Data one. The
+// core writes the tccutil reset command into that remediation and nowhere else
+// (elsewhere a denial is a locked file or a mode bit, with a generic fix), so
+// the text decides. A listing row whose stat was denied carries no text; there
+// the browser's host stands in for the core's (#2194).
+function isMacDenial(client: ClientStatus): boolean {
+  if (client.remediation) return client.remediation.includes('tccutil')
+  return typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
+}
+
+// Fallback remediation if the backend omitted the text (defensive; a per-client
+// read always populates `remediation` on a denial, the stat-only listing
+// cannot). Mirrors connect/access.go for the host platform.
 function defaultRemediation(client: ClientStatus): string {
+  if (!isMacDenial(client)) {
+    return (
+      `mcpproxy was denied access to ${client.name}'s configuration.\n` +
+      'Fix: make sure the account running mcpproxy can read and write the file ' +
+      'and that no other program has it open or locked, then try again.'
+    )
+  }
   return (
     `macOS blocked mcpproxy from reading ${client.name}'s configuration (Privacy & Security ▸ App Data).\n` +
     'Fix: System Settings ▸ Privacy & Security ▸ App Data ▸ enable mcpproxy,\n' +

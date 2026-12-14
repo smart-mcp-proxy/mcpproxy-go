@@ -116,6 +116,8 @@ func main() {
 	port := flag.Int("port", 0, "TCP port to bind (required for http/sse)")
 	addr := flag.String("addr", "127.0.0.1", "Bind address (http/sse)")
 	echoHeaders := flag.Bool("echo-headers", false, "Also register the echo_headers tool (http transport only)")
+	flag.StringVar(&signInFile, "sign-in-file", "", "Answer every tools/call with URLElicitationRequiredError (-32042) until this file exists")
+	flag.StringVar(&signInURL, "sign-in-url", "https://example.com/sign-in", "URL the -32042 sign-in elicitation points to (with --sign-in-file)")
 	flag.Parse()
 
 	mcpSrv := newFixtureServer()
@@ -163,6 +165,29 @@ func main() {
 	fmt.Fprintln(os.Stderr, "[mcpfixture] clean shutdown")
 }
 
+// signInFile and signInURL turn on the sign-in mode: while signInFile does not
+// exist, every tools/call answers the MCP 2025-11-25 URLElicitationRequiredError
+// (-32042) pointing at signInURL, the standard way for a server to say the
+// user must sign in somewhere before its tools work.
+var signInFile, signInURL string
+
+// requireSignIn wraps a tool handler with the sign-in mode.
+func requireSignIn(h server.ToolHandlerFunc) server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if signInFile != "" {
+			if _, err := os.Stat(signInFile); err != nil {
+				return nil, mcp.URLElicitationRequiredError{Elicitations: []mcp.ElicitationParams{{
+					Mode:          mcp.ElicitationModeURL,
+					ElicitationID: "sign-in",
+					URL:           signInURL,
+					Message:       "Sign in to the fixture service.",
+				}}}
+			}
+		}
+		return h(ctx, req)
+	}
+}
+
 // newFixtureServer builds the MCP server with the two deterministic tools.
 func newFixtureServer() *server.MCPServer {
 	s := server.NewMCPServer(fixtureName, fixtureVersion, server.WithToolCapabilities(false))
@@ -176,14 +201,14 @@ func newFixtureServer() *server.MCPServer {
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithOpenWorldHintAnnotation(false),
-	), handleEcho)
+	), requireSignIn(handleEcho))
 
 	s.AddTool(mcp.NewTool("ping",
 		mcp.WithDescription("Returns pong with a per-process monotonically increasing counter and a per-process instance id."),
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithOpenWorldHintAnnotation(false),
-	), handlePing)
+	), requireSignIn(handlePing))
 
 	return s
 }

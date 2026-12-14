@@ -97,14 +97,26 @@ export type ThreatLevel = 'dangerous' | 'warning' | 'info'
 // `check_id`/`tier` are per-span because `aggregate()` emits exactly one Finding
 // per tool with the PRIMARY signal's rule_id/threat_level — a mark must be
 // labelled from its own span, never from the finding-level fields.
+//
+// `path` (#2197) names the exact string the offsets index: `description`, or a
+// schema field as `input_schema:/properties/x/description` (a JSON pointer).
+// For a schema span `start`/`end` index the string VALUE at that pointer in the
+// parsed schema object. A schema span without `path` predates #2197, carries
+// raw-JSON offsets, and is never rendered.
+//
+// `masked` (#2197) says the match is a credential: `snippet` is
+// `maskSpanSnippet()` of it (visible prefix + one `*` per remaining code
+// point), and the UI renders that mask in place of the matched text.
 export interface FindingSpan {
   field: 'description' | 'input_schema' | 'output_schema'
+  path?: string
   start: number
   end: number
   check_id: string
   tier: 'hard' | 'soft'
   snippet?: string
   truncated?: boolean
+  masked?: boolean
 }
 
 export interface SecurityScanFinding {
@@ -134,6 +146,8 @@ export interface SecurityScanFinding {
   // finding, unioned across every contributing signal. Absent for checks that
   // match normalized text, and for external/Docker scanners.
   spans?: FindingSpan[]
+  sarif_kind?: string           // SARIF result.kind as the external scanner sent it
+  informational?: boolean       // Scanner says not a problem (level none, kind pass/notApplicable/informational, or review/open with no level); never scored
 }
 
 export interface SecurityScanReport {
@@ -307,6 +321,8 @@ export interface Server {
   // as "io.github.owner/repo").
   title?: string
   url?: string
+  /** Services (config "services") this server waits for before it connects. */
+  depends_on?: string[]
   command?: string
   args?: string[]
   working_dir?: string
@@ -988,6 +1004,9 @@ export interface ConfigApplyResult {
 export interface GetConfigResponse {
   config: any  // The full configuration object
   config_path: string
+  // Dotted paths of the settings the config file itself sets; every other
+  // setting is at its default.
+  file_keys?: string[]
 }
 
 export interface ValidateConfigRequest {
@@ -1127,6 +1146,8 @@ export interface CatalogResult {
    * search failed (Spec 109 D35). The source is then also in `unavailable`.
    */
   from_cache?: boolean
+  /** Helper processes adding this entry also adds and starts (built-in recipes only). */
+  services?: ServiceConfig[]
 }
 
 export interface CatalogSourceError {
@@ -2044,6 +2065,64 @@ export type SkillCopy = 'current' | 'approved'
 /** A response of the skills routes: a failure also carries the body's stable error_code. */
 export type SkillsResponse<T> = APIResponse<T> & { errorCode?: string }
 
+/** A service: a long-running helper process mcpproxy keeps running for the servers whose depends_on names it (config "services"). */
+export interface ServiceConfig {
+  name: string
+  /** Program to run; empty when image is set. */
+  command?: string
+  /** Arguments for command; with image, the container's command. */
+  args?: string[]
+  env?: Record<string, string>
+  working_dir?: string
+  /** Run this container image with docker instead of command. */
+  image?: string
+  /** Published ports: "8080", "8888:8080" or "0.0.0.0:8888:8080" (127.0.0.1 when no address). */
+  ports?: string[]
+  /** Volumes as docker run -v takes them. */
+  volumes?: string[]
+  /** Command run in the container to tell it is ready. */
+  health_cmd?: string
+  ready_url?: string
+  enabled?: boolean
+  /** Keep it running while enabled, even when no enabled server depends on it. */
+  always_on?: boolean
+  /** Services that must be running before this one starts. */
+  depends_on?: string[]
+}
+
+export type ServiceState = 'disabled' | 'idle' | 'starting' | 'running' | 'restarting'
+
+/** What a container image declares, for the service form. */
+export interface ServiceImageInfo {
+  /** Exposed ports, such as "6333/tcp". */
+  ports: string[]
+  /** The image's own health check command; empty when it has none. */
+  health_check?: string
+  /** False when read from the registry, which does not tell the health check. */
+  health_check_known: boolean
+}
+
+export interface ServiceStatus {
+  name: string
+  state: ServiceState
+  pid?: number
+  started_at?: string
+  ready_at?: string
+  restarts: number
+  last_error?: string
+  next_start_at?: string
+  /** The service in depends_on this one waits for before it starts. */
+  waiting_for?: string
+}
+
+export interface ServiceView extends ServiceConfig {
+  enabled: boolean
+  status: ServiceStatus
+  /** The servers whose depends_on names this service. Read-only: set on each server. */
+  used_by: string[]
+  /** The services whose depends_on names this service. */
+  needed_by?: string[]
+}
 // Spec 146: reviewed upstream server instructions (administrator-only REST,
 // GET /api/v1/servers/{id}/instructions). Every text here was written by an
 // upstream server: render it as plain text only.

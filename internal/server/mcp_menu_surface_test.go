@@ -364,6 +364,9 @@ func assertUpstreamServersDelta(t *testing.T, surface string, preM, curM map[str
 		assert.Equal(t, "boolean", prop["type"], "surface %s: expose_resources is a boolean", surface)
 		assert.NotContains(t, requiredParams(curM), "expose_resources", "surface %s: expose_resources is optional", surface)
 	}
+	// depends_on stays off the agent surface: an agent must not choose which of
+	// the administrator's services a server starts.
+	assert.NotContains(t, curProps, "depends_on_json", "surface %s: upstream_servers must not expose depends_on_json", surface)
 	// Compare the two schemas with only the validated additions removed from the
 	// current side; everything else must be identical apart from the description.
 	curWithout := schemaWithout(curM, "description")

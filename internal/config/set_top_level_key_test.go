@@ -15,19 +15,21 @@ func TestSetTopLevelBoolInFile(t *testing.T) {
 	for _, tc := range []struct {
 		name, in, want string
 	}{
-		{"replaces in place, keeps order and references",
+		{"replaces in place, keeps everything else",
 			`{"listen":"127.0.0.1:8080","data_dir":"${env:MCPX_SET_KEY_DATADIR}","enable_skills":false,"mcpServers":[{"name":"a","command":"echo","protocol":"stdio","env":{"T":"${env:MCPX_SET_KEY_DATADIR}"}}]}`,
-			"{\n  \"listen\": \"127.0.0.1:8080\",\n  \"data_dir\": \"${env:MCPX_SET_KEY_DATADIR}\",\n  \"enable_skills\": true,\n  \"mcpServers\": [\n    {\n      \"name\": \"a\",\n      \"command\": \"echo\",\n      \"protocol\": \"stdio\",\n      \"env\": {\n        \"T\": \"${env:MCPX_SET_KEY_DATADIR}\"\n      }\n    }\n  ]\n}\n"},
-		{"appends when missing", `{"listen":"127.0.0.1:8080","data_dir":"${env:MCPX_SET_KEY_DATADIR}"}`,
-			"{\n  \"listen\": \"127.0.0.1:8080\",\n  \"data_dir\": \"${env:MCPX_SET_KEY_DATADIR}\",\n  \"enable_skills\": true\n}\n"},
+			`{"listen":"127.0.0.1:8080","data_dir":"${env:MCPX_SET_KEY_DATADIR}","enable_skills":true,"mcpServers":[{"name":"a","command":"echo","protocol":"stdio","env":{"T":"${env:MCPX_SET_KEY_DATADIR}"}}]}`},
+		{"appends inline to a one-line file", `{"listen":"127.0.0.1:8080","data_dir":"${env:MCPX_SET_KEY_DATADIR}"}`,
+			`{"listen":"127.0.0.1:8080","data_dir":"${env:MCPX_SET_KEY_DATADIR}", "enable_skills": true}`},
+		{"appends on its own line, keeps comments", "{\n    // where data lives\n    \"data_dir\": \"${env:MCPX_SET_KEY_DATADIR}\", // env\n}\n",
+			"{\n    // where data lives\n    \"data_dir\": \"${env:MCPX_SET_KEY_DATADIR}\", // env\n    \"enable_skills\": true\n}\n"},
 		{"sets every case variant", `{"data_dir":"${env:MCPX_SET_KEY_DATADIR}","ENABLE_SKILLS":false,"enable_skills":false}`,
-			"{\n  \"data_dir\": \"${env:MCPX_SET_KEY_DATADIR}\",\n  \"ENABLE_SKILLS\": true,\n  \"enable_skills\": true\n}\n"},
+			`{"data_dir":"${env:MCPX_SET_KEY_DATADIR}","ENABLE_SKILLS":true,"enable_skills":true}`},
 		{"keeps number text", `{"data_dir":"${env:MCPX_SET_KEY_DATADIR}","tool_response_limit":9007199254740993,"enable_skills":false}`,
-			"{\n  \"data_dir\": \"${env:MCPX_SET_KEY_DATADIR}\",\n  \"tool_response_limit\": 9007199254740993,\n  \"enable_skills\": true\n}\n"},
-		{"keeps the original text of other keys", `{"data_dir":"${env:MCPX_SET_KEY_DATADIR}", "\u006cisten" : "127.0.0.1:8080","enable_skills":false}`,
-			"{\n  \"data_dir\": \"${env:MCPX_SET_KEY_DATADIR}\",\n  \"\\u006cisten\": \"127.0.0.1:8080\",\n  \"enable_skills\": true\n}\n"},
+			`{"data_dir":"${env:MCPX_SET_KEY_DATADIR}","tool_response_limit":9007199254740993,"enable_skills":true}`},
+		{"keeps the original text of other keys", `{"data_dir":"${env:MCPX_SET_KEY_DATADIR}", "listen" : "127.0.0.1:8080","enable_skills":false}`,
+			`{"data_dir":"${env:MCPX_SET_KEY_DATADIR}", "listen" : "127.0.0.1:8080","enable_skills":true}`},
 		{"trailing white space is fine", "{\"data_dir\":\"${env:MCPX_SET_KEY_DATADIR}\",\"enable_skills\":false}\n\n",
-			"{\n  \"data_dir\": \"${env:MCPX_SET_KEY_DATADIR}\",\n  \"enable_skills\": true\n}\n"},
+			"{\"data_dir\":\"${env:MCPX_SET_KEY_DATADIR}\",\"enable_skills\":true}\n\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "mcp_config.json")

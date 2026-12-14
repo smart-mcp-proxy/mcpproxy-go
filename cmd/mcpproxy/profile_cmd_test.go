@@ -656,6 +656,26 @@ func TestApplyDraftSet_ToolResponseLimit(t *testing.T) {
 	require.Error(t, applyDraftSet(&p, "tool_response_limit=x"))
 }
 
+// Spec 145 FR-020a: `profile show` prints the remote switch, so the table
+// output says whether remote clients may use the profile.
+func TestProfileShow_AllowRemote(t *testing.T) {
+	on := true
+	off, open := readonlyView(), readonlyView()
+	open.Name, open.AllowRemote = "remote-ro", &on
+	newRESTRecorder(t, map[string]cannedResponse{
+		"GET /api/v1/profiles/work-ro2":  okResp(mustJSON(t, off)),
+		"GET /api/v1/profiles/remote-ro": okResp(mustJSON(t, open)),
+	})
+	for name, want := range map[string]string{
+		"work-ro2":  "Allow remote: off (default)\n",
+		"remote-ro": "Allow remote: on\n",
+	} {
+		out, _, err := runCLI(t, GetProfileCommand, "table", "show", name)
+		require.NoError(t, err)
+		require.Contains(t, out, want, name)
+	}
+}
+
 // Spec 145 FR-020a: --allow-remote sends the switch with the fetched value as
 // its base; an unrelated update re-sends the stored value with no base.
 func TestProfileUpdate_AllowRemote(t *testing.T) {
@@ -683,4 +703,27 @@ func TestProfileUpdate_AllowRemote(t *testing.T) {
 	_, _, err := runCLI(t, GetProfileCommand, "table", "update", "work-ro2", "--allow-remote", "inherit")
 	require.Error(t, err)
 	require.Empty(t, rec.all())
+}
+
+// create and update print the saved profile with the same block as show, so
+// their confirmation says whether remote clients may use it (#2220).
+func TestProfileCreateUpdate_ConfirmationShowsAllowRemote(t *testing.T) {
+	on := true
+	saved := readonlyView()
+	saved.AllowRemote = &on
+
+	newRESTRecorder(t, map[string]cannedResponse{
+		"POST /api/v1/profiles": createdResp(`{"profile":` + mustJSON(t, saved) + `,"warnings":[]}`),
+	})
+	out, _, err := runCLI(t, GetProfileCommand, "table", "create", "work-ro2", "--servers", "github", "--allow-remote", "on")
+	require.NoError(t, err)
+	require.Contains(t, out, "Allow remote: on\n")
+
+	newRESTRecorder(t, map[string]cannedResponse{
+		"GET /api/v1/profiles/work-ro2": okResp(mustJSON(t, readonlyView())),
+		"PUT /api/v1/profiles/work-ro2": okResp(`{"profile":` + mustJSON(t, saved) + `,"warnings":[]}`),
+	})
+	out, _, err = runCLI(t, GetProfileCommand, "table", "update", "work-ro2", "--allow-remote", "on")
+	require.NoError(t, err)
+	require.Contains(t, out, "Allow remote: on\n")
 }

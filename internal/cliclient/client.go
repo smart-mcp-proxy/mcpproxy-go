@@ -1364,12 +1364,34 @@ func (c *Client) TriggerOAuthLogin(ctx context.Context, serverName string) error
 // the browser could not be opened (headless hosts, SSH sessions).
 // Returns *contracts.OAuthFlowError for structured OAuth errors (Spec 020).
 func (c *Client) TriggerOAuthLoginWithResult(ctx context.Context, serverName string) (*OAuthLoginResult, error) {
+	return c.triggerLogin(ctx, serverName, "")
+}
+
+// TriggerURLSignIn opens the sign-in page a server asked for itself
+// (health.sign_in_url). signInURL is that page, which the user was shown:
+// the daemon opens it only when it matches.
+func (c *Client) TriggerURLSignIn(ctx context.Context, serverName, signInURL string) (*OAuthLoginResult, error) {
+	return c.triggerLogin(ctx, serverName, signInURL)
+}
+
+func (c *Client) triggerLogin(ctx context.Context, serverName, signInURL string) (*OAuthLoginResult, error) {
 	url := fmt.Sprintf("%s/api/v1/servers/%s/login", c.baseURL, url.PathEscape(serverName))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+	var body io.Reader
+	if signInURL != "" {
+		b, err := json.Marshal(contracts.ServerLoginRequest{SignInURL: signInURL})
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	c.prepareRequest(ctx, req)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

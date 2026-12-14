@@ -196,7 +196,7 @@ test('the sidebar has Home, the primary block, Protect, Monitor, Settings and th
     els.map((el) => el.getAttribute('data-test')!.replace('sidebar-item-', '')),
   )
   expect(items).toEqual([
-    'home', 'servers', 'tools', 'clients', 'profiles', 'review', 'secrets', 'activity', 'usage',
+    'home', 'servers', 'services', 'tools', 'clients', 'profiles', 'review', 'secrets', 'activity', 'usage',
     'settings', 'docs', 'feedback', 'theme',
   ])
 

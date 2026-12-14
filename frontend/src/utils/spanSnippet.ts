@@ -101,3 +101,33 @@ function escapeRune(ch: string): string {
     ? '\\U' + cp.toString(16).padStart(8, '0')
     : '\\u' + cp.toString(16).padStart(4, '0')
 }
+
+/** Leading code points of a masked match that stay visible. Mirrors Go's `maskVisibleRunes`. */
+export const MASK_VISIBLE_RUNES = 4
+
+/**
+ * Mirror of Go's `detect.MaskSpanSnippet` (#2197): the snippet of a MASKED span
+ * — one whose match is a credential. The first four code points are escaped
+ * exactly like `capSpanSnippet`, every remaining code point becomes `*`, and a
+ * match of four code points or fewer shows none of them. Capped at
+ * MAX_EVIDENCE_LEN code points like any snippet.
+ *
+ * It pins only the visible prefix and the length, so it is weaker than the
+ * injective `capSpanSnippet` checksum. That is why a masked span is rendered as
+ * this mask and never as the live text it points at: a stale mask hides a few
+ * characters, it never claims words a rule did not match.
+ */
+export function maskSpanSnippet(s: string): string {
+  const points = Array.from(s)
+  const showPrefix = points.length > MASK_VISIBLE_RUNES
+  let out = ''
+  let emitted = 0
+  for (const [i, ch] of points.entries()) {
+    const piece = showPrefix && i < MASK_VISIBLE_RUNES ? escapeRune(ch) : '*'
+    const n = Array.from(piece).length
+    if (emitted + n > MAX_EVIDENCE_LEN) break
+    out += piece
+    emitted += n
+  }
+  return out
+}

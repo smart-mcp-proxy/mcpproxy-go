@@ -552,3 +552,82 @@ func TestScannerEnableHint(t *testing.T) {
 		t.Errorf("malformed body must yield no hint, got %q", got)
 	}
 }
+
+// TestPrintFindingsListRendersFieldPath (#2197): a finding whose match sits in
+// an input-schema field description names that field, so an operator can find
+// it without dumping the raw schema. One line per distinct field; a span from
+// before #2197 (no path) adds nothing.
+func TestPrintFindingsListRendersFieldPath(t *testing.T) {
+	out := captureStdout(t, func() {
+		printFindingsList([]interface{}{
+			map[string]interface{}{
+				"severity": "low",
+				"rule_id":  "detect.secret.embedded",
+				"title":    "Embedded secret",
+				"location": "atlassian:createFocusAreaStatusUpdate",
+				"evidence": "status.key",
+				"spans": []interface{}{
+					map[string]interface{}{"field": "input_schema", "path": "input_schema:/properties/statusId/description", "start": 9.0, "end": 19.0, "check_id": "secret.embedded"},
+					map[string]interface{}{"field": "input_schema", "path": "input_schema:/properties/statusId/description", "start": 30.0, "end": 34.0, "check_id": "padding.hidden"},
+					map[string]interface{}{"field": "description", "path": "description", "start": 0.0, "end": 4.0, "check_id": "tpa.x"},
+					map[string]interface{}{"field": "input_schema", "start": 80.0, "end": 90.0, "check_id": "old"},
+				},
+			},
+		})
+	})
+	want := []string{
+		"Field:    input_schema:/properties/statusId/description (secret.embedded, padding.hidden)",
+		"Field:    description (tpa.x)",
+	}
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q in:\n%s", w, out)
+		}
+	}
+	if strings.Count(out, "Field:") != 2 {
+		t.Errorf("want exactly 2 Field lines, got:\n%s", out)
+	}
+}
+
+// Sol r1 A4: a schema property name is upstream text; control characters in
+// it must not reach the terminal raw.
+func TestPrintFindingsListFieldEscapesControlRunes(t *testing.T) {
+	out := captureStdout(t, func() {
+		printFindingsList([]interface{}{
+			map[string]interface{}{
+				"severity": "low",
+				"rule_id":  "detect.secret.embedded",
+				"spans": []interface{}{
+					map[string]interface{}{"field": "input_schema", "path": "input_schema:/properties/a\x1b[2Jb\u202e/description", "start": 0.0, "end": 1.0, "check_id": "secret.embedded"},
+				},
+			},
+		})
+	})
+	if strings.ContainsAny(out, "\x1b\u202e") {
+		t.Fatalf("control runes reached the terminal: %q", out)
+	}
+	if !strings.Contains(out, `a\u001b[2Jb\u202e/description`) {
+		t.Fatalf("escaped path missing: %q", out)
+	}
+}
+
+// A finding's message can quote tool text (padding, bidi); it is escaped like
+// the field path before it reaches the terminal (#2197, Sol r2 #4).
+func TestPrintFindingsListWhatEscapesControlRunes(t *testing.T) {
+	out := captureStdout(t, func() {
+		printFindingsList([]interface{}{
+			map[string]interface{}{
+				"severity":    "low",
+				"rule_id":     "detect.secret.embedded",
+				"title":       "T\x1b]0;x\x07itle",
+				"description": "Field a\u202eb\x1b[2J embeds a likely sensitive_file.",
+			},
+		})
+	})
+	if strings.ContainsAny(out, "\x1b\u202e\x07") {
+		t.Fatalf("control runes reached the terminal: %q", out)
+	}
+	if !strings.Contains(out, `a\u202eb\u001b[2J embeds`) || !strings.Contains(out, `T\u001b]0;x\u0007itle`) {
+		t.Fatalf("escaped message missing: %q", out)
+	}
+}

@@ -635,7 +635,9 @@ body {
   line-height: 1rem;
   font-weight: 600;
   white-space: nowrap;
-  color: var(--tone-muted);
+  /* --status-off is the grey tuned for the --status-off-soft fill; --tone-muted
+     is tuned for the page background and reads 3.48:1 on this fill in dark. */
+  color: var(--status-off);
   background: var(--status-off-soft);
 }
 .status-pill__dot {
@@ -651,7 +653,7 @@ body {
 .status-pill.tone-error { color: var(--status-error); background: var(--status-error-soft); }
 .status-pill.tone-busy { color: var(--status-busy); background: var(--status-busy-soft); }
 .status-pill.tone-off { color: var(--status-off); background: var(--status-off-soft); }
-.status-pill.tone-neutral { color: var(--tone-muted); background: var(--status-off-soft); }
+.status-pill.tone-neutral { color: var(--status-off); background: var(--status-off-soft); }
 
 /* Spec 134 FR-013: a visible focus ring on every interactive element. */
 :where(a, button, summary, [role="button"], input, select, textarea, [tabindex]):focus-visible {

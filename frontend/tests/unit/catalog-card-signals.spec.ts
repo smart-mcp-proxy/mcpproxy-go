@@ -110,6 +110,17 @@ describe('catalog card signals (FR-061)', () => {
     expect(thousands.find('[data-test="catalog-result-popularity"]').text()).toBe('★ 1.2k')
   })
 
+  it('names the services a recipe also adds and runs', async () => {
+    const wrapper = await search([
+      result({ services: [{ name: 'searxng', command: 'docker', args: ['run', '--rm', 'searxng'] }] }),
+    ])
+    const line = wrapper.find('[data-test="catalog-result-service-searxng"]')
+    expect(line.text()).toBe('Also adds and runs the service searxng (docker)')
+    expect(line.attributes('title')).toBe('docker run --rm searxng')
+    const plain = await search([result()])
+    expect(plain.text()).not.toContain('Also adds')
+  })
+
   it('shows no popularity element when there is no signal', async () => {
     const none = await search([result()])
     expect(none.find('[data-test="catalog-result-popularity"]').exists()).toBe(false)

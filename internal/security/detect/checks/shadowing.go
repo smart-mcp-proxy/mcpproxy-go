@@ -432,6 +432,35 @@ func (c *Shadowing) referenceSignals(tool detect.ToolView, reg detect.RegistryVi
 		if !onOtherServer || onOwnServer {
 			continue
 		}
+		// Issue #2204: the token is not an exact own name, but it is a variant
+		// of one ("create_view" on server notion, which exposes
+		// notion-create-view). The description most likely names its own
+		// tool, yet another server really does expose the token, and an
+		// attacker can lay out the same picture (server x exposes
+		// x-delete_repo and tells agents to "call delete_repo"). The two are
+		// indistinguishable from the text, so the variant neither exempts nor
+		// blocks: the reference is review-only, however it is written. This
+		// gives a server no more than an exact-name decoy already does (that
+		// one is silent, see above).
+		// A name qualified with any other server ("diagrams:create_view") says
+		// which server it means and stays HARD.
+		ownName, isVariant := reg.OwnVariants[tool.Server][detect.FoldToolName(tok)]
+		if isVariant && !qualifiedWithOtherServer(tool.Description, locs, tok, tool.Server, reg) {
+			seen[tok] = struct{}{}
+			if named, isNamed := namedAt[tok]; isNamed {
+				loc = named[:]
+			}
+			sigs = append(sigs, detect.Signal{
+				CheckID:    c.ID(),
+				Tier:       detect.TierSoft,
+				ThreatType: detect.ThreatToolPoisoning,
+				Confidence: proseReferenceConfidence,
+				Evidence:   detect.CapEvidence(fmt.Sprintf("description names %q, which matches this server's own tool %q and is also the name of a tool on another server", tok, ownName)),
+				Detail:     fmt.Sprintf("Tool %q description names %q. This server exposes %q, so it most likely means its own tool, but another server has a tool named exactly %q. Review it if the sentence could send the agent to the other server.", tool.Name, tok, ownName, tok),
+				Spans:      detect.DescriptionSpan(c.ID(), detect.TierSoft, tool.Description, loc[0], loc[1]),
+			})
+			continue
+		}
 		// One signal per name: later occurrences are skipped by `seen` above. Its
 		// span is the first occurrence written as a tool name when there is one
 		// (namedAt), else this first occurrence.
@@ -557,6 +586,55 @@ func writtenAsToolName(desc string, start, end int) bool {
 		}
 	}
 	return isToolNoun(wordBefore(desc, start)) || isToolNoun(wordAfter(desc, end))
+}
+
+// qualifiedWithOtherServer reports whether any occurrence of tok in desc is
+// written q:tok where q is not the tool's own server. The text before the
+// colon names the own server only when it ends with the configured server
+// name (ignoring case only: two servers may be configured as team-canvas and
+// team_canvas) and that name starts a qualifier there: at the start of the
+// text, or after a character that cannot be part of one (white space, a
+// bracket, a quote; isQualifierEnd), with Markdown emphasis ("*", "~") in
+// between allowed ("**canvas:create_view**"). So "acme/canvas:" is not
+// "canvas:". When a longer configured server name also ends the text there
+// ("Acme canvas:" next to server canvas), that server is the one named.
+// Fails closed: whatever is not clearly the own name keeps the reference HARD.
+func qualifiedWithOtherServer(desc string, locs [][]int, tok, server string, reg detect.RegistryView) bool {
+	for _, loc := range locs {
+		if desc[loc[0]:loc[1]] != tok {
+			continue
+		}
+		before, size := utf8.DecodeLastRuneInString(desc[:loc[0]])
+		if before != ':' {
+			continue
+		}
+		end := loc[0] - size
+		if q, n := utf8.DecodeLastRuneInString(desc[:end]); n == 0 || !isQualifierEnd(q) {
+			continue // a colon of the sentence, not server:tool
+		}
+		if !namesServerAt(desc, end, server) {
+			return true
+		}
+		// No boundary is asked of the longer name: whatever comes before it,
+		// text that ends with another configured server's name keeps HARD.
+		for other := range reg.OwnVariants {
+			if len(other) > len(server) && len(other) <= end && strings.EqualFold(desc[end-len(other):end], other) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// namesServerAt reports whether desc[:end] ends with the server name as a
+// whole qualifier (see qualifiedWithOtherServer).
+func namesServerAt(desc string, end int, server string) bool {
+	if server == "" || len(server) > end || !strings.EqualFold(desc[end-len(server):end], server) {
+		return false
+	}
+	head := strings.TrimRight(desc[:end-len(server)], "*~")
+	r, n := utf8.DecodeLastRuneInString(head)
+	return n == 0 || !isQualifierEnd(r)
 }
 
 // quotePair reports whether open and closing enclose a quoted word: the same

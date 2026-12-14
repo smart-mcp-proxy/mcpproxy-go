@@ -189,11 +189,23 @@ page disagree):
   added to the GET responses in the browser, since the sweep has no upstream
   that signs in), Forget registration asks first and then calls logout, and a
   server without OAuth shows no section.
+- `tool-finding-details.spec.ts` (#2197): a tool card's finding chip opens
+  the finding on the card (rule, severity, message, the input-schema field
+  with the match marked, evidence), by mouse and keyboard, in light and dark
+  at 1440 and 390 px; a credential is drawn as its mask and never reaches the
+  DOM; Open in scan report highlights only that finding (`?location=`); and a
+  `?tool=` link opens the details when the scan report arrives late. The
+  server, tools and report are answered in the browser: no fixture upstream.
 - `client-oauth-consent.spec.ts` (spec 132): the browser-login consent page.
   The sweep core runs with `MCPPROXY_MCP_OAUTH_ENABLED=true`; a scripted public
   client registers and authorizes, then the page is approved on the per-client
   and generic addresses (name suggestion, new client), denied, opened without
   an API key, shown a markup-shaped client name, and checked for frame headers.
+- `tool-card-jump.spec.ts` (#2196): a scan finding's Location link lands its
+  tool card at the top of Server Detail → Tools, below the header, and keeps it
+  there while the delayed scan report mounts the flagged-tools panel above it;
+  at 1440 and 390 px in both themes, opened by URL, and a wheel scroll right
+  after the jump is not undone. Needs no fixture upstream (routes are fulfilled).
 - `skills-tab.spec.ts` (spec 125): the Skills tab of Server Detail, run by its
   own launcher [`scripts/run-skills-tab-sweep.sh`](https://github.com/smart-mcp-proxy/mcpproxy-go/blob/main/scripts/run-skills-tab-sweep.sh)
   as a second step of the same job (it needs `enable_skills` and a

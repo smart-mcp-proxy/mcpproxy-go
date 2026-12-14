@@ -64,7 +64,7 @@ func TestPersistableConfig_UndecodableFileKeyDetection(t *testing.T) {
 	path := filepath.Join(dir, ConfigFileName)
 	for name, body := range map[string]string{
 		"upper-case key (decoder is case-insensitive)": `{"SECRET_FILE_DIRS": [], "listen": 5}`,
-		"trailing comma after the setting":             `{"secret_file_dirs": [], "listen": "127.0.0.1:8080",}`,
+		"doubled comma after the setting":              `{"secret_file_dirs": [], "listen": "127.0.0.1:8080",,}`,
 	} {
 		require.NoError(t, os.WriteFile(path, []byte(body), 0o600), name)
 		_, err := persistableConfigWithEdits(&Config{DataDir: dir, Listen: "127.0.0.1:8080"}, nil, path)
@@ -77,7 +77,7 @@ func TestPersistableConfig_EscapedKeyInMalformedFileRefuses(t *testing.T) {
 	t.Cleanup(ResetProcessOverrides)
 	dir := t.TempDir()
 	path := filepath.Join(dir, ConfigFileName)
-	require.NoError(t, os.WriteFile(path, []byte(`{"secret_file_dirs": [],}`), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(`{"secret_file_dirs": [],,}`), 0o600))
 	_, err := persistableConfigWithEdits(&Config{DataDir: dir, Listen: "127.0.0.1:8080"}, nil, path)
 	assert.ErrorIs(t, err, ErrSecretFileDirsUnverified)
 }

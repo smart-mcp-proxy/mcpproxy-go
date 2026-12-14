@@ -1,9 +1,12 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -528,4 +531,265 @@ func TestConfigWatcher_ReloadReportsEvaluatedBytes(t *testing.T) {
 
 	require.NoError(t, os.Remove(cfgPath))
 	require.Nil(t, rt.reloadFromDiskIfChanged(cfgPath))
+}
+
+// A config symlinked into a dotfiles repository reloads on the event from the
+// target's directory, not only on the poll (set to an hour here).
+func TestConfigWatcher_SymlinkTargetEditReloads(t *testing.T) {
+	dotfiles, home := t.TempDir(), t.TempDir()
+	target := filepath.Join(dotfiles, "mcp_config.json")
+	cfgPath := filepath.Join(home, "mcp_config.json")
+	initialCfg := config.DefaultConfig()
+	initialCfg.Listen = "127.0.0.1:0"
+	initialCfg.DataDir = home
+	require.NoError(t, config.SaveConfig(initialCfg, target))
+	if err := os.Symlink(target, cfgPath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	rt, err := New(initialCfg, cfgPath, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	watcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	require.NoError(t, watcher.Add(home))
+	require.NoError(t, watcher.Add(filepath.Dir(symlinkTarget(cfgPath)))) // as startConfigFileWatcher does
+	before, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	go rt.runConfigWatchLoop(rt.AppContext(), watcher, cfgPath, before, time.Hour)
+
+	require.NoError(t, config.SaveConfig(editedConfig(initialCfg, 13579), target))
+	require.Eventually(t, func() bool {
+		return rt.ConfigSnapshot().Config.ToolResponseLimit == 13579
+	}, 5*time.Second, 25*time.Millisecond, "an edit of the symlink target must reload")
+}
+
+// A hand edit that only adds secret_file_dirs must hot-reload: the watcher's
+// snapshot comparison goes through PersistableConfig, which takes that field
+// from the file.
+func TestConfigWatcher_SecretFileDirsOnlyEditReloads(t *testing.T) {
+	rt, _, cfgPath := newWatcherTestRuntime(t)
+	require.Nil(t, rt.ConfigSnapshot().Config.SecretFileDirs)
+
+	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"listen":"127.0.0.1:0","data_dir":`+
+		strconvQuote(rt.ConfigSnapshot().Config.DataDir)+`,"secret_file_dirs":[]}`), 0o600))
+
+	require.Eventually(t, func() bool {
+		d := rt.ConfigSnapshot().Config.SecretFileDirs
+		return d != nil && len(*d) == 0
+	}, 5*time.Second, 25*time.Millisecond, "secret_file_dirs-only edit must hot-reload")
+}
+
+func strconvQuote(s string) string { return strconv.Quote(s) }
+
+// TestConfigWatcher_SecretFileDirsWildcardToEmptyReloads: an operator edit of the
+// file that changes nothing but secret_file_dirs must hot-reload (#2186). The
+// self-write comparison builds the persistable form of memory, which takes
+// secret_file_dirs from the file, so before the fix such an edit compared
+// equal to memory and was skipped: turning ${file:} off with [] did nothing
+// until a restart.
+func TestConfigWatcher_SecretFileDirsWildcardToEmptyReloads(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "mcp_config.json")
+
+	wildcard := config.SecretFileDirs{"*"}
+	initialCfg := config.DefaultConfig()
+	initialCfg.Listen = "127.0.0.1:0"
+	initialCfg.DataDir = tmpDir
+	initialCfg.SecretFileDirs = &wildcard
+	require.NoError(t, config.SaveConfig(initialCfg, cfgPath))
+	rt, err := New(initialCfg, cfgPath, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	// The same config with file references off, written to a fresh path so
+	// the save does not take secret_file_dirs back from the live file, then
+	// copied over it: only secret_file_dirs differs on disk.
+	off := *initialCfg
+	none := config.SecretFileDirs{}
+	off.SecretFileDirs = &none
+	staging := filepath.Join(tmpDir, "staging.json")
+	require.NoError(t, config.SaveConfig(&off, staging))
+	edited, err := os.ReadFile(staging)
+	require.NoError(t, err)
+	before, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	require.NotEqual(t, before, edited)
+	require.NoError(t, os.WriteFile(cfgPath, edited, 0o600))
+
+	rt.reloadFromDiskIfChanged(cfgPath)
+
+	got := rt.ConfigSnapshot().Config.SecretFileDirs
+	require.NotNil(t, got, "the edit must reach the running config")
+	assert.Empty(t, *got, "secret_file_dirs: [] from the file must be the running allow-list")
+}
+
+// TestConfigWatcher_SelfWriteSuppressedByMarkerWhenMemorySecretFileDirsIsStale:
+// memory can hold a different secret_file_dirs than the file (a reload that
+// failed for another reason leaves it stale). The snapshot comparison cannot
+// recognise mcpproxy's own save then — PersistableConfig takes the field from
+// the file, so FileEditsRestoredFields reads the file as edited — and the
+// self-write marker alone must keep the watcher from hot-reloading that save
+// (#2194). Without it every save re-ran ConnectAll and the reindex.
+func TestConfigWatcher_SelfWriteSuppressedByMarkerWhenMemorySecretFileDirsIsStale(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "mcp_config.json")
+
+	wildcard := config.SecretFileDirs{"*"}
+	initialCfg := config.DefaultConfig()
+	initialCfg.Listen = "127.0.0.1:0"
+	initialCfg.DataDir = tmpDir
+	initialCfg.SecretFileDirs = &wildcard
+	require.NoError(t, config.SaveConfig(initialCfg, cfgPath))
+	rt, err := New(initialCfg, cfgPath, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	// The file turns file references off; memory keeps "*" (written straight
+	// to the path, without a reload, as a failed one leaves it).
+	off := *initialCfg
+	none := config.SecretFileDirs{}
+	off.SecretFileDirs = &none
+	staging := filepath.Join(tmpDir, "staging.json")
+	require.NoError(t, config.SaveConfig(&off, staging))
+	edited, err := os.ReadFile(staging)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cfgPath, edited, 0o600))
+	require.Equal(t, wildcard, *rt.ConfigSnapshot().Config.SecretFileDirs, "premise: memory is stale on secret_file_dirs")
+
+	// mcpproxy's own save: the file keeps [] (the save takes it from the file)
+	// and the marker is armed for exactly those bytes.
+	require.NoError(t, rt.SaveConfiguration())
+	onDisk, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	trimmed := bytes.TrimSpace(onDisk)
+	require.True(t, rt.matchesRecentSelfWrite(trimmed), "premise: the saved bytes match a self-write marker")
+	// Premise: the snapshot comparison alone cannot vouch for them. The file
+	// holds the running config, but its secret_file_dirs is not memory's.
+	snap := rt.ConfigSnapshot().Config
+	current, err := json.Marshal(config.PersistableConfig(snap, cfgPath))
+	require.NoError(t, err)
+	require.True(t, config.FileHoldsConfig(trimmed, current), "premise: the file holds the persistable running config")
+	require.True(t, config.FileEditsRestoredFields(trimmed, snap), "premise: the file's secret_file_dirs differs from memory's")
+
+	rt.reloadFromDiskIfChanged(cfgPath)
+
+	assert.Equal(t, wildcard, *rt.ConfigSnapshot().Config.SecretFileDirs, "the marker alone must keep mcpproxy's own save from being reloaded")
+
+	// The same bytes are an external edit once no marker covers them, so it
+	// was the marker that suppressed the reload above.
+	rt.clearSelfWrites()
+	rt.reloadFromDiskIfChanged(cfgPath)
+	got := rt.ConfigSnapshot().Config.SecretFileDirs
+	require.NotNil(t, got, "without a marker the same bytes reload")
+	assert.Empty(t, *got)
+}
+
+// TestConfigWatcher_BackupRestoreCancelsPendingRestart: restoring a backup
+// taken before a restart-required change cancels that change (#2186, finding
+// 2). The restored file matches the running config, so the watcher's snapshot
+// comparison skips the reload, but the desired config still held the pending
+// listen address: the restart-required report stayed up and the next save
+// wrote the cancelled address back to the file.
+func TestConfigWatcher_BackupRestoreCancelsPendingRestart(t *testing.T) {
+	rt, initialCfg, cfgPath := newWatcherTestRuntime(t)
+	listenBefore := rt.ConfigSnapshot().Config.Listen
+
+	backup, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+
+	// A restart-required change of listen only: written to disk, memory keeps
+	// the running address.
+	pending := editedConfig(initialCfg, initialCfg.ToolResponseLimit)
+	pending.Listen = "127.0.0.1:1"
+	result, err := rt.ApplyConfig(pending, cfgPath)
+	require.NoError(t, err)
+	require.True(t, result.RequiresRestart, "premise: a listen change requires a restart")
+	desired, err := rt.GetDesiredConfig()
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1:1", desired.Listen, "premise: the change is pending")
+
+	// The restore, evaluated directly so the test does not depend on the
+	// self-write markers having expired.
+	require.NoError(t, os.WriteFile(cfgPath, backup, 0o600))
+	rt.reloadFromDiskIfChanged(cfgPath)
+
+	desired, err = rt.GetDesiredConfig()
+	require.NoError(t, err)
+	assert.Equal(t, listenBefore, desired.Listen, "the restored file no longer holds the pending address")
+	assert.Equal(t, listenBefore, rt.ConfigSnapshot().Config.Listen)
+
+	// The next save must not write the cancelled address back.
+	require.NoError(t, rt.SaveConfiguration())
+	onDisk, err := config.LoadFromFile(cfgPath)
+	require.NoError(t, err)
+	assert.Equal(t, listenBefore, onDisk.Listen, "a save after the restore must keep the restored listen address")
+}
+
+// TestConfigWatcher_OwnRestartRequiredSaveUnderEnvOverrideNotReloaded: with
+// MCPPROXY_LISTEN in force, PersistableConfig takes listen from the file, so
+// mcpproxy's own restart-required listen save matches the running config too.
+// It must not be read as a restored backup: reloading it re-applies the env
+// override and drops the pending address from the desired config.
+func TestConfigWatcher_OwnRestartRequiredSaveUnderEnvOverrideNotReloaded(t *testing.T) {
+	t.Cleanup(config.ResetProcessOverrides)
+	config.ResetProcessOverrides()
+	t.Setenv("MCPPROXY_LISTEN", "127.0.0.1:0")
+
+	tmpDir := t.TempDir()
+	cfgPath := filepath.Join(tmpDir, "mcp_config.json")
+	fileCfg := config.DefaultConfig()
+	fileCfg.Listen = "127.0.0.1:2"
+	fileCfg.DataDir = tmpDir
+	require.NoError(t, config.SaveConfig(fileCfg, cfgPath))
+	cfg, err := config.LoadFromFile(cfgPath)
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1:0", cfg.Listen, "premise: the env override is in force")
+
+	rt, err := New(cfg, cfgPath, zap.NewNop())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = rt.Close() })
+
+	pending := editedConfig(cfg, cfg.ToolResponseLimit)
+	pending.Listen = "127.0.0.1:1"
+	result, err := rt.ApplyConfig(pending, cfgPath)
+	require.NoError(t, err)
+	require.True(t, result.RequiresRestart, "premise: a listen change requires a restart")
+	onDisk, err := config.DecodeConfigFile(cfgPath)
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1:1", onDisk.Listen, "premise: the save wrote the pending address")
+
+	rt.reloadFromDiskIfChanged(cfgPath)
+
+	desired, err := rt.GetDesiredConfig()
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1:1", desired.Listen, "mcpproxy's own save must stay pending, not be reloaded")
+}
+
+// TestConfigWatcher_BackupRestoreOfOwnSaveCancelsPendingRestart: the restored
+// backup is itself one of mcpproxy's recent saves, so its bytes match a
+// self-write marker. It still cancels the pending restart-required change:
+// the marker check must not skip it (#2220).
+func TestConfigWatcher_BackupRestoreOfOwnSaveCancelsPendingRestart(t *testing.T) {
+	rt, initialCfg, cfgPath := newWatcherTestRuntime(t)
+	listenBefore := rt.ConfigSnapshot().Config.Listen
+
+	// mcpproxy's own save: the backup's bytes are a recorded self-write.
+	require.NoError(t, rt.SaveConfiguration())
+	backup, err := os.ReadFile(cfgPath)
+	require.NoError(t, err)
+	require.True(t, rt.matchesRecentSelfWrite(bytes.TrimSpace(backup)), "premise: the backup matches a self-write marker")
+
+	pending := editedConfig(initialCfg, initialCfg.ToolResponseLimit)
+	pending.Listen = "127.0.0.1:1"
+	result, err := rt.ApplyConfig(pending, cfgPath)
+	require.NoError(t, err)
+	require.True(t, result.RequiresRestart, "premise: a listen change requires a restart")
+
+	require.NoError(t, os.WriteFile(cfgPath, backup, 0o600))
+	rt.reloadFromDiskIfChanged(cfgPath)
+
+	desired, err := rt.GetDesiredConfig()
+	require.NoError(t, err)
+	assert.Equal(t, listenBefore, desired.Listen, "the restore cancels the pending address even though its bytes are a self-write")
 }

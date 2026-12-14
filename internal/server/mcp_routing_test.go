@@ -547,12 +547,14 @@ func TestRequiredPermissionForDirectTool_MapsAnnotationsToAuthPermissions(t *tes
 			want: auth.PermDestructive,
 		},
 		{
-			name: "destructive hint takes precedence over read only hint",
+			// #2231: destructiveHint is meaningful only when readOnlyHint is
+			// false (MCP schema), so explicit read-only wins.
+			name: "read only hint takes precedence over destructive hint",
 			annotations: &config.ToolAnnotations{
 				ReadOnlyHint:    &readOnly,
 				DestructiveHint: &destructive,
 			},
-			want: auth.PermDestructive,
+			want: auth.PermRead,
 		},
 	}
 

@@ -28,9 +28,10 @@ const (
 // (research D1).
 //
 // Priority (highest first):
-//  1. destructiveHint == true            -> TierDestructive
-//  2. readOnlyHint == false (explicit)   -> TierWrite
-//  3. readOnlyHint == true               -> TierRead
+//  1. readOnlyHint == true               -> TierRead (destructiveHint is
+//     meaningful only when readOnlyHint is false, MCP schema; #2231)
+//  2. destructiveHint == true            -> TierDestructive
+//  3. readOnlyHint == false (explicit)   -> TierWrite
 //  4. nil annotations, or neither hint set -> TierUnannotated
 //
 // This is deliberately distinct from DeriveCallWith (Spec 018 call-variant
@@ -41,14 +42,14 @@ func AnnotationTier(a *config.ToolAnnotations) Tier {
 	if a == nil {
 		return TierUnannotated
 	}
+	if a.ReadOnlyHint != nil && *a.ReadOnlyHint {
+		return TierRead
+	}
 	if a.DestructiveHint != nil && *a.DestructiveHint {
 		return TierDestructive
 	}
 	if a.ReadOnlyHint != nil {
-		if !*a.ReadOnlyHint {
-			return TierWrite
-		}
-		return TierRead
+		return TierWrite
 	}
 	return TierUnannotated
 }

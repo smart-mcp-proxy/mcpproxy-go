@@ -9,6 +9,12 @@
       <div class="flex items-center gap-2 flex-wrap">
         <span class="font-medium">{{ field.label }}</span>
         <span v-if="dirty" class="badge badge-warning badge-soft badge-xs" title="Unsaved change">●</span>
+        <span
+          v-if="modified"
+          class="badge badge-info badge-soft badge-xs"
+          title="Set in the configuration file. Settings the file leaves out use their default."
+          :data-test="`setting-modified-${field.key}`"
+        >modified</span>
         <a
           v-if="docsHref"
           :href="docsHref"
@@ -206,8 +212,8 @@
 
 <script setup lang="ts">
 import UiIcon from '@/components/UiIcon.vue'
-import { ref, computed } from 'vue'
-import { docsUrl, validateField, type SettingField } from '@/views/settings/fields'
+import { ref, computed, inject } from 'vue'
+import { docsUrl, validateField, CONFIG_FILE_KEYS, type SettingField } from '@/views/settings/fields'
 
 const props = defineProps<{
   field: SettingField
@@ -218,6 +224,11 @@ const props = defineProps<{
   lock?: { reason: string; value?: unknown } | null
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: any): void }>()
+
+// The config file sets this key (any value, even the default); otherwise the
+// setting is at its default. Like VS Code's "Modified" marker.
+const fileKeys = inject(CONFIG_FILE_KEYS, null)
+const modified = computed(() => !!fileKeys?.value.has(props.field.key))
 
 const showSecret = ref(false)
 const helpOpen = ref(false)

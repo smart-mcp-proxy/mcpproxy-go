@@ -2161,13 +2161,20 @@ func (p *MCPProxyServer) handleSearchServers(ctx context.Context, request mcp.Ca
 		p.emitActivityInternalToolCall(ctx, "search_servers", "", "", "", sessionID, requestID, "error", err.Error(), measuredSince(startTime), args, nil, nil, "")
 		return mcp.NewToolResultError(fmt.Sprintf("Search failed: %v", err)), nil
 	}
+	type registryServerEntry struct {
+		registries.ServerEntry
+		// Services a built-in recipe also adds and starts; ServerEntry keeps
+		// them out of its JSON.
+		Services []config.ServiceConfig `json:"services,omitempty"`
+	}
+	out := make([]registryServerEntry, len(servers))
 	for i := range servers {
-		servers[i] = catalogServerEntryWithSecretLike(servers[i])
+		out[i] = registryServerEntry{catalogServerEntryWithSecretLike(servers[i]), servers[i].Services}
 	}
 
 	// Format response
 	response := map[string]interface{}{
-		"servers":  servers,
+		"servers":  out,
 		"registry": registry,
 		"total":    len(servers),
 		"query":    search,
@@ -2215,6 +2222,9 @@ type mcpCatalogServerEntry struct {
 	// because its live search failed (Spec 109 D35); the source is then also in
 	// the response's unavailable[] with fallback "cached_listing".
 	FromCache bool `json:"from_cache,omitempty"`
+	// Services are the helper processes adding this entry also adds and
+	// starts (built-in recipes only); ServerEntry keeps them out of its JSON.
+	Services []config.ServiceConfig `json:"services,omitempty"`
 }
 
 // catalogServerEntryWithSecretLike returns a copy of entry whose
@@ -2266,6 +2276,7 @@ func (p *MCPProxyServer) handleSearchServersAllSources(ctx context.Context, sess
 			Popularity:  h.Popularity,
 			Source:      h.Source,
 			FromCache:   h.FromCache,
+			Services:    h.Entry.Services,
 		})
 	}
 
@@ -4789,6 +4800,9 @@ func (p *MCPProxyServer) handleAddServerFromRegistry(ctx context.Context, reques
 		if err := json.Unmarshal([]byte(envJSON), &env); err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("Invalid env_json format: %v", err)), nil
 		}
+		if err := contracts.ValidateEnvKeys(env); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 	}
 
 	// enabled defaults to true; an explicit false disables on add.
@@ -5351,6 +5365,22 @@ func (p *MCPProxyServer) handleSetToolEnabledByName(request mcp.CallToolRequest,
 	return mcp.NewToolResultText(fmt.Sprintf("Tool '%s' on server '%s' has been %s.", toolName, serverName, action)), nil
 }
 
+// mcpListHealth copies a server's runtime health for upstream_servers list.
+// No MCP tool can open a sign-in page, and the page and its message come from
+// the upstream server, so both stay away from every agent, admin included.
+func mcpListHealth(canonical *contracts.HealthStatus, revealHeaders, scopedCaller bool) *contracts.HealthStatus {
+	hs := *canonical
+	if !revealHeaders {
+		hs.Summary = scrubUpstreamText(hs.Summary)
+		hs.Detail = scrubUpstreamText(hs.Detail)
+	}
+	if scopedCaller {
+		hs.Summary = logs.RedactContainerMentions(hs.Summary)
+		hs.Detail = logs.RedactContainerMentions(hs.Detail)
+	}
+	return health.ForScopedCaller(&hs)
+}
+
 func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallToolResult, error) {
 	servers, err := p.storage.ListUpstreamServers()
 	if err != nil {
@@ -5592,6 +5622,9 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 			RetryStoppedReason: retryStoppedReason,
 			RetryCount:         retryCount,
 		}
+		if w := p.upstreamManager.ServiceWait(server.Name); w != nil {
+			healthInput.WaitingForService, healthInput.ServiceWaitDetail, healthInput.ServiceWaitProblem = w.Service, w.Detail, w.Problem
+		}
 
 		// Spec 113-d: rolling tool-call failure rate (same source at all sites).
 		if p.upstreamManager != nil {
@@ -5615,16 +5648,7 @@ func (p *MCPProxyServer) handleListUpstreams(ctx context.Context) (*mcp.CallTool
 		if canonical := runtimeHealth[server.Name]; canonical != nil {
 			// Keep the MCP visibility/redaction boundary: copy only health, never
 			// the runtime's secret-bearing config fields or an out-of-scope server.
-			hs := *canonical
-			if !revealHeaders {
-				hs.Summary = scrubUpstreamText(hs.Summary)
-				hs.Detail = scrubUpstreamText(hs.Detail)
-			}
-			if scopedCaller {
-				hs.Summary = logs.RedactContainerMentions(hs.Summary)
-				hs.Detail = logs.RedactContainerMentions(hs.Detail)
-			}
-			serverMap["health"] = &hs
+			serverMap["health"] = mcpListHealth(canonical, revealHeaders, scopedCaller)
 		} else {
 			// During startup (or in a standalone proxy) no runtime snapshot may
 			// exist yet. Preserve the conservative connection-based fallback.

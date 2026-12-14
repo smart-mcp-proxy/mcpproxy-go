@@ -52,6 +52,14 @@ const (
 	// OverrideSourceEnv is a MCPPROXY_* environment variable, including the
 	// MCPPROXY_API_KEY that Validate folds into api_key.
 	OverrideSourceEnv OverrideSource = "env"
+	// OverrideSourceServeDefault is a value `serve` fills in when the file
+	// leaves the setting out (file logging on, the log directory). Like a
+	// flag it is never saved, so a file kept in a dotfiles repository is not
+	// changed by the first start on each machine.
+	OverrideSourceServeDefault OverrideSource = "serve-default"
+	// OverrideSourceExpanded is a ${env:}/${file:} reference in the file
+	// (data_dir) resolved for this process; a save keeps the reference.
+	OverrideSourceExpanded OverrideSource = "expanded"
 )
 
 // Field names a configuration value a process-only override can shadow. Set
@@ -269,6 +277,8 @@ type processOverride interface {
 	loadedValue() any
 	// supersededBy reports whether live no longer carries the process value.
 	supersededBy(live *Config) bool
+	// movedFrom reports whether cfg no longer holds the recorded file value.
+	movedFrom(cfg *Config) bool
 	// movedBetween reports whether the field differs between base and next.
 	movedBetween(base, next *Config) bool
 	// reapply layers the process value back onto a freshly loaded cfg and
@@ -302,6 +312,10 @@ func (o typedOverride[T]) restore(out, base *Config) {
 // supersededBy reports whether live no longer carries the process value.
 func (o typedOverride[T]) supersededBy(live *Config) bool {
 	return !reflect.DeepEqual(o.field.Get(live), o.process)
+}
+
+func (o typedOverride[T]) movedFrom(cfg *Config) bool {
+	return !reflect.DeepEqual(o.field.Get(cfg), o.loaded)
 }
 
 // movedBetween reports whether the field differs between base and next.
@@ -411,7 +425,8 @@ func (b *envOverrideBatch) commit() {
 	}
 }
 
-// ReapplyFlagOverrides layers every flag-sourced override back onto cfg — a
+// ReapplyFlagOverrides layers every flag-sourced override (and every serve
+// default the file still leaves out) back onto cfg — a
 // config freshly loaded from the file, on which the loader has already
 // re-applied the env overrides but knows nothing about the serve flags — and
 // refreshes each record's file value. Without it a hot reload after an
@@ -427,7 +442,12 @@ func ReapplyFlagOverrides(cfg, live *Config) {
 	processOverridesMu.Lock()
 	defer processOverridesMu.Unlock()
 	for key, o := range processOverrides {
-		if key.source != OverrideSourceFlag {
+		if key.source != OverrideSourceFlag && key.source != OverrideSourceServeDefault {
+			continue
+		}
+		// A serve default stands in only while the file leaves the field
+		// where it was at startup; a value the file now sets wins.
+		if key.source == OverrideSourceServeDefault && o.movedFrom(cfg) {
 			continue
 		}
 		if live != nil && o.supersededBy(live) {
@@ -449,15 +469,15 @@ func ReapplyFlagOverrides(cfg, live *Config) {
 }
 
 // effectiveOverridesLocked returns the one override that is in force per
-// field: a flag shadows an env override of the same field (the flag is
-// applied after the env value, so it is what the process actually runs with).
+// field: the one applied last, so a flag shadows an env override, which
+// shadows an expanded reference (that is the order the loader applies them).
 // Only the winner may decide whether the field was edited — the shadowed env
 // record would otherwise intercept an API edit that happens to equal the env
 // value. Caller must hold processOverridesMu (read or write).
 func effectiveOverridesLocked() []processOverride {
 	winners := make(map[string]processOverride, len(processOverrides))
 	for key, o := range processOverrides {
-		if prev, ok := winners[key.field]; ok && prev.source() == OverrideSourceFlag {
+		if prev, ok := winners[key.field]; ok && overrideRank(prev.source()) >= overrideRank(key.source) {
 			continue
 		}
 		winners[key.field] = o
@@ -467,6 +487,16 @@ func effectiveOverridesLocked() []processOverride {
 		out = append(out, o)
 	}
 	return out
+}
+
+func overrideRank(s OverrideSource) int {
+	switch s {
+	case OverrideSourceFlag:
+		return 2
+	case OverrideSourceEnv:
+		return 1
+	}
+	return 0
 }
 
 // ResetProcessOverrides forgets every recorded override. For tests.
@@ -498,8 +528,9 @@ func ProcessOverrideFields() []string {
 // given effective config: a shallow copy in which every field that still
 // carries its process-only override is replaced by the value the file at path
 // holds now (or held when the override was applied, if the file cannot be read).
-// Fields that were edited since keep the edit. With no overrides recorded the
-// effective config is returned as is.
+// Fields that were edited since keep the edit. The deprecated features block
+// is never part of it (#2184). With nothing to change the effective config is
+// returned as is.
 //
 // The copy shares Servers, Registries and every nested block it does not touch
 // with effective; the ones it restores are copied first. Callers must not
@@ -603,11 +634,15 @@ func persistableConfigWithEdits(effective, mergeBase *Config, path string) (*Con
 	}
 
 	out := *effective
+	// The deprecated `features` block is never written: DefaultConfig still
+	// fills it in memory, and doctor tells the user to remove it (#2184).
+	dropsFeatures := out.Features != nil //nolint:staticcheck // SA1019: dropping the deprecated block is the point.
+	out.Features = nil                   //nolint:staticcheck // SA1019: see above.
 	if base != nil {
 		RestoreSecretFileDirsFromFile(&out, base)
 	}
 	if len(overrides) == 0 {
-		if base != nil && !SecretFileDirsEqual(effective.SecretFileDirs, out.SecretFileDirs) {
+		if dropsFeatures || (base != nil && !SecretFileDirsEqual(effective.SecretFileDirs, out.SecretFileDirs)) {
 			return &out, nil
 		}
 		return effective, nil
@@ -619,4 +654,32 @@ func persistableConfigWithEdits(effective, mergeBase *Config, path string) (*Con
 		o.restore(&out, base)
 	}
 	return &out, nil
+}
+
+// FileEditsRestoredFields reports whether the file bytes disk hold a setting
+// that PersistableConfig takes from the file instead of from snap, so a
+// comparison made through it cannot see the edit: secret_file_dirs, and a
+// field `serve` fills in by default (logging.log_dir) that the file now sets
+// to something other than snap carries. The config watcher uses it to avoid
+// skipping the reload of such a hand edit. Fields a flag or env var overrides
+// are not included: a reload would keep the process value anyway.
+func FileEditsRestoredFields(disk []byte, snap *Config) bool {
+	if snap == nil {
+		return false
+	}
+	cfg := DefaultConfig()
+	if err := loadConfigBytes(disk, cfg); err != nil {
+		return true // cannot compare: let the reload decide
+	}
+	if !SecretFileDirsEqual(cfg.SecretFileDirs, snap.SecretFileDirs) {
+		return true
+	}
+	processOverridesMu.RLock()
+	defer processOverridesMu.RUnlock()
+	for key, o := range processOverrides {
+		if key.source == OverrideSourceServeDefault && o.movedFrom(cfg) && o.movedBetween(cfg, snap) {
+			return true
+		}
+	}
+	return false
 }
