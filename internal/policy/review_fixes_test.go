@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 const rfHead = "version: mcpproxy.policy/v1\nprofiles:\n  p:\n    servers: [fs]\n    max_tier: read\n    rules:\n"
@@ -200,5 +201,28 @@ func TestParse_InvalidUTF8IsRefused(t *testing.T) {
 		if _, issues := Parse([]byte(src)); !hasIssue(issues, "", CodeInvalidSyntax) {
 			t.Errorf("want invalid_syntax, got %+v", issues)
 		}
+	}
+}
+
+func TestParse_UTF16WithBOM(t *testing.T) {
+	src := "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    title: \"Café 🚀\"\n    servers: [fs]\n"
+	units := utf16.Encode([]rune(src))
+	le := []byte{0xFF, 0xFE}
+	be := []byte{0xFE, 0xFF}
+	for _, u := range units {
+		le = append(le, byte(u), byte(u>>8))
+		be = append(be, byte(u>>8), byte(u))
+	}
+	for name, data := range map[string][]byte{"le": le, "be": be} {
+		doc, issues := Parse(data)
+		if len(issues) > 0 {
+			t.Fatalf("%s: %+v", name, issues)
+		}
+		if doc.Profiles["a"].Title != "Café 🚀" {
+			t.Errorf("%s: title %q", name, doc.Profiles["a"].Title)
+		}
+	}
+	if _, issues := Parse(le[:len(le)-1]); !hasIssue(issues, "", CodeInvalidSyntax) {
+		t.Errorf("odd-length UTF-16: %+v", issues)
 	}
 }

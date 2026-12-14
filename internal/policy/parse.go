@@ -2,6 +2,7 @@ package policy
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
@@ -24,7 +26,8 @@ func Parse(data []byte) (*Document, []Issue) {
 	if len(data) > MaxDocumentBytes {
 		return nil, []Issue{{Path: "", Code: CodeTooLarge, Message: fmt.Sprintf("the document is %d bytes; at most %d (1 MiB) are allowed", len(data), MaxDocumentBytes)}}
 	}
-	if !utf8.Valid(data) {
+	data, ok := fromUTF16(data)
+	if !ok || !utf8.Valid(data) {
 		return nil, []Issue{{Path: "", Code: CodeInvalidSyntax, Message: "the document is not valid UTF-8"}}
 	}
 	data = jsonForYAML(data)
@@ -126,6 +129,40 @@ func yamlSafeQuote(s string) []byte {
 	}
 	b.WriteByte('"')
 	return b.Bytes()
+}
+
+// fromUTF16 converts a document that starts with a UTF-16 byte-order mark
+// (Windows PowerShell 5.1 writes redirected output that way) to UTF-8. Any
+// other input is returned unchanged. ok is false for malformed UTF-16.
+func fromUTF16(data []byte) ([]byte, bool) {
+	if len(data) < 2 {
+		return data, true
+	}
+	var order binary.ByteOrder
+	switch {
+	case data[0] == 0xFF && data[1] == 0xFE:
+		order = binary.LittleEndian
+	case data[0] == 0xFE && data[1] == 0xFF:
+		order = binary.BigEndian
+	default:
+		return data, true
+	}
+	body := data[2:]
+	if len(body)%2 != 0 {
+		return nil, false
+	}
+	units := make([]uint16, len(body)/2)
+	for i := range units {
+		units[i] = order.Uint16(body[2*i:])
+	}
+	var b strings.Builder
+	for _, r := range utf16.Decode(units) {
+		if r == utf8.RuneError {
+			return nil, false
+		}
+		b.WriteRune(r)
+	}
+	return []byte(b.String()), true
 }
 
 // Load parses and validates a document: the one entry point for file load,
