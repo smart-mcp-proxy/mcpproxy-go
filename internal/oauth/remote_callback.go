@@ -113,8 +113,11 @@ func (m *CallbackServerManager) AdmitRemoteCallback(r *http.Request, publicOrigi
 	}
 	// The raw request target, compared byte for byte: no normalisation may
 	// make another path match.
+	// net/http leaves a literal '#' of an origin-form target in RawQuery,
+	// so the raw target is checked for it too.
 	rawPath, rawQuery, hasQuery := strings.Cut(r.RequestURI, "?")
-	if !hasQuery || rawQuery == "" || rawQuery != r.URL.RawQuery || !strings.HasPrefix(rawPath, config.OAuthRemoteCallbackPrefix) {
+	if !hasQuery || rawQuery == "" || rawQuery != r.URL.RawQuery || strings.Contains(r.RequestURI, "#") ||
+		!strings.HasPrefix(rawPath, config.OAuthRemoteCallbackPrefix) {
 		return RemoteCallback{}, false
 	}
 	encodedName := strings.TrimPrefix(rawPath, config.OAuthRemoteCallbackPrefix)
@@ -122,12 +125,15 @@ func (m *CallbackServerManager) AdmitRemoteCallback(r *http.Request, publicOrigi
 	if err != nil || encodedName == "" || strings.Contains(encodedName, "/") {
 		return RemoteCallback{}, false
 	}
-	c, exists := m.GetCallbackServer(serverName)
-	if !exists {
-		return RemoteCallback{}, false
-	}
+	// The query is parsed before the server is looked up, so the work done
+	// for a known and an unknown name is the same and response timing does
+	// not reveal which server names exist.
 	query, err := ParseCallbackQuery(rawQuery)
 	if err != nil {
+		return RemoteCallback{}, false
+	}
+	c, exists := m.GetCallbackServer(serverName)
+	if !exists {
 		return RemoteCallback{}, false
 	}
 	state := query.Get("state")

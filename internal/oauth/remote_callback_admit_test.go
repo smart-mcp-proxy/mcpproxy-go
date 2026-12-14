@@ -73,6 +73,11 @@ func TestAdmitRemoteCallback(t *testing.T) {
 	frag.URL.Fragment = "f"
 	_, ok = m.AdmitRemoteCallback(frag, origin)
 	require.False(t, ok, "a fragment is refused")
+	hash := remoteReq(http.MethodGet, "/oauth/callback/linear?code=x&state=live")
+	hash.RequestURI = "/oauth/callback/linear?state=live&code=x#f"
+	hash.URL.RawQuery = "state=live&code=x#f"
+	_, ok = m.AdmitRemoteCallback(hash, origin)
+	require.False(t, ok, "a literal '#' left in the raw query is refused")
 	abs := remoteReq(http.MethodGet, "/oauth/callback/linear?code=x&state=live")
 	abs.RequestURI = origin + "/oauth/callback/linear?code=x&state=live"
 	_, ok = m.AdmitRemoteCallback(abs, origin)
