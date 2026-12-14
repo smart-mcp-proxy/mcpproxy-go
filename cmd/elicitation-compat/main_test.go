@@ -29,7 +29,9 @@ func run(t *testing.T, h client.ElicitationHandler) (string, string) {
 	}
 	c, err := client.NewInProcessClientWithOptions(newServer(f, 5*time.Second, true), opts...)
 	require.NoError(t, err)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	t.Cleanup(func() { _ = c.Close() })
 	require.NoError(t, c.Start(ctx))
 	_, err = c.Initialize(ctx, mcp.InitializeRequest{})
 	require.NoError(t, err)
@@ -65,6 +67,16 @@ func TestAccept(t *testing.T) {
 	require.Contains(t, msgs[1], "approve this call")
 	require.Contains(t, txt, "form: action=accept")
 	require.Contains(t, log, `"action":"accept"`)
+	require.Contains(t, log, `"call_id":1`)
+	require.Contains(t, log, `"session_id":"`)
+	// confirm: empty schema; form: required boolean approve
+	require.Equal(t, map[string]any{"type": "object", "properties": map[string]any{}}, schemas[0])
+	form, ok := schemas[1].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, []any{"approve"}, toAny(form["required"]))
+	props, _ := form["properties"].(map[string]any)
+	appr, _ := props["approve"].(map[string]any)
+	require.Equal(t, "boolean", appr["type"])
 	require.Contains(t, log, `"elicitation_set":true`)
 }
 
@@ -81,4 +93,36 @@ func TestNoCapability(t *testing.T) {
 	require.Contains(t, txt, "error")
 	require.Contains(t, log, `"elicitation_set":false`)
 	require.Contains(t, log, `"outcome":"error"`)
+}
+
+func toAny(v any) []any {
+	switch x := v.(type) {
+	case []any:
+		return x
+	case []string:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = e
+		}
+		return out
+	}
+	return nil
+}
+
+func TestLogWriteFailureFailsCall(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "log")
+	require.NoError(t, err)
+	require.NoError(t, f.Close()) // writes now fail
+	c, err := client.NewInProcessClientWithOptions(newServer(f, time.Second, true),
+		client.WithElicitationHandler(answer(mcp.ElicitationResponseActionAccept, map[string]any{"approve": true})))
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	t.Cleanup(func() { _ = c.Close() })
+	require.NoError(t, c.Start(ctx))
+	_, err = c.Initialize(ctx, mcp.InitializeRequest{})
+	require.NoError(t, err)
+	res, err := c.CallTool(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{Name: toolName}})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
 }

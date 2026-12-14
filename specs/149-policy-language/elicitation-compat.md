@@ -8,8 +8,8 @@ The tool `elicit_probe` sends (1) a plain confirm with an empty schema, then (2)
 
 | Client | Version | Run? | Declares `elicitation` | Protocol | Prompt shown to a person | Model can answer without a person | Decline | Cancel | Timeout |
 |---|---|---|---|---|---|---|---|---|---|
-| Codex CLI (`codex exec`) | 0.173.0 | yes | `form` + `url` | modern `2026-07-28` | **No person was present, so not observed.** Non-interactive mode answered itself | **No**: the request is answered by the client with `cancel` in 0–1 ms, the model is not asked and has no way to answer | not observed (no way to choose in `exec`) | `cancel` returned by the client automatically, `content` null | not applicable (client answers at once) |
-| opencode (`opencode run`) | 1.18.29 | yes | none | legacy `2025-11-25` | No: request fails with JSON-RPC "Method not found" | n/a (no prompt exists) | n/a | n/a | n/a |
+| Codex CLI (`codex exec`) | 0.173.0 | yes | `form` + `url` | modern `2026-07-28` | not observed (no person was present; the run returned `cancel` within 0–1 ms) | not established (only the fast `cancel` was logged; whether the model or the client produced it was not observed) | not observed | `cancel`, `content` null, 0–1 ms, in a non-interactive `exec` run | not observed (answered at once) |
+| opencode (`opencode run`) | 1.18.29 | yes | none | legacy `2025-11-25` | not observed: the client returned JSON-RPC error "Method not found" to `elicitation/create` (no capability declared); whether any dialog was drawn was not observed | not established | not observed | not observed | not observed |
 | Gemini CLI | 0.60.0 | partial | none (read at `initialize`) | legacy `2025-06-18` | not observed: the client could not reach a model (account tier retired: `UNSUPPORTED_CLIENT`), so the tool was never called | not observed | not observed | not observed | not observed |
 | Claude Code (`claude -p`) | 2.1.318 | **not run** | not observed | not observed | not observed | not observed | not observed | not observed | not observed |
 | Cursor CLI (`cursor-agent`) | 2026.07.09 | **not run** | not observed | not observed | not observed | not observed | not observed | not observed | not observed |
@@ -28,7 +28,7 @@ The tool `elicit_probe` sends (1) a plain confirm with an empty schema, then (2)
 ### Findings that affect part B
 
 1. **A modern-protocol client (Codex, `2026-07-28`) is refused by mcp-go v1.6.0 for a server-initiated `elicitation/create`**: "server-initiated requests are not supported in protocol version 2026-07-28 or later … return an InputRequests map … (SEP-2322)". The probe reproduces this with `--legacy-requests=false`. With mcp-go's `WithLegacyServerInitiatedRequests()` (default of the probe) the request is sent and Codex answers. Part B must choose between that option and the multi round-trip form, per client generation.
-2. **Codex in non-interactive mode cancels by itself.** That is safe for `ask` (cancel = denied), but it also means no run of `exec` can ever approve; "supported" needs an interactive session.
+2. **Codex in non-interactive mode returned `cancel` within 0–1 ms** with no person present. Cancel means denied for `ask`; whether `exec` can ever approve was not observed. "Supported" needs an interactive session.
 3. **opencode and (per its handshake) Gemini CLI declare no elicitation**, so `ask` reports `approval_unavailable` for them.
 
 ## Supported-client list (T139), derived from the rows above
@@ -37,7 +37,7 @@ A client is supported only when a run showed a prompt reaches a person and the m
 
 | Client | Status | Basis |
 |---|---|---|
-| Codex CLI 0.173.0 | **Not yet supported** | Declares elicitation and the model cannot answer, but no prompt reaching a person was observed (non-interactive run). Needs an interactive run. |
+| Codex CLI 0.173.0 | **Not yet supported** | Declares elicitation; no prompt reaching a person was observed and whether the model can answer is not established (non-interactive run returned `cancel` at once). Needs an interactive run. |
 | opencode 1.18.29 | Unsupported | No elicitation capability |
 | Gemini CLI 0.60.0 | Unsupported | No elicitation capability declared |
 | Claude Code, Cursor, Claude Desktop, VS Code + Copilot, Windsurf | Unknown | Not run |
@@ -46,7 +46,7 @@ A client is supported only when a run showed a prompt reaches a person and the m
 
 ## Manual runs (needs a person)
 
-Build once: `go build -o /tmp/ec ./cmd/elicitation-compat`. Then in each client add a throwaway stdio server `ec` (command `/tmp/ec`, args `--log /tmp/ec-<client>.jsonl --timeout 120s`), ask the model to "call elicit_probe once", answer the first prompt with **accept** (approve true), the second with **decline**, repeat choosing **cancel**, then once leave it unanswered for the timeout. Note whether a dialog appeared, whether the model answered by itself, and read the log (`event: initialize` / `call` / `elicit`). Remove the server afterwards.
+Build once: `go build -o /tmp/ec ./cmd/elicitation-compat`. Then in each client add a throwaway stdio server `ec` (command `/tmp/ec`, args `--log /tmp/ec-<client>.jsonl --timeout 120s`), ask the model to "call elicit_probe once", answer the confirm prompt with **accept**; answer the form once with **accept and `approve: true`** and once with **accept and `approve: false`**; then repeat choosing **decline** and **cancel**; then once leave it unanswered for the timeout. (Use `scenario: form` to ask only the form.) Note whether a dialog appeared, whether the model answered by itself, and read the log (`event: initialize` / `call` / `elicit`; records carry `session_id` and `call_id`). Remove the server afterwards.
 
 - **Claude Desktop**: Settings → Developer → Edit Config → add under `mcpServers`; restart; remove after.
 - **Cursor**: Settings → MCP → add server (or `.cursor/mcp.json` in a scratch folder); chat in agent mode.

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -33,40 +34,49 @@ func approveSchema() map[string]any {
 
 type probe struct {
 	mu      sync.Mutex
+	calls   atomic.Int64
 	logFile *os.File
 	timeout time.Duration
 	srv     *server.MCPServer
 }
 
-func (p *probe) log(event string, fields map[string]any) {
+func (p *probe) log(event string, fields map[string]any) error {
 	rec := map[string]any{"ts": time.Now().UTC().Format(time.RFC3339Nano), "event": event}
 	for k, v := range fields {
 		rec[k] = v
 	}
-	b, _ := json.Marshal(rec)
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.logFile != nil {
-		_, _ = p.logFile.Write(append(b, '\n'))
+	if p.logFile == nil {
+		return nil
 	}
+	_, err = p.logFile.Write(append(b, '\n'))
+	return err
 }
 
 func newServer(logFile *os.File, timeout time.Duration, legacy bool) *server.MCPServer {
 	p := &probe{logFile: logFile, timeout: timeout}
 	hooks := &server.Hooks{}
-	hooks.AddAfterInitialize(func(_ context.Context, _ any, req *mcp.InitializeRequest, res *mcp.InitializeResult) {
+	hooks.AddAfterInitialize(func(ctx context.Context, _ any, req *mcp.InitializeRequest, res *mcp.InitializeResult) {
 		var elic any
 		if req.Params.Capabilities.Elicitation != nil {
 			elic = req.Params.Capabilities.Elicitation
 		}
-		p.log("initialize", map[string]any{
+		if err := p.log("initialize", map[string]any{
+			"session_id":         sessionID(ctx),
 			"client_name":        req.Params.ClientInfo.Name,
 			"client_version":     req.Params.ClientInfo.Version,
 			"protocol_requested": req.Params.ProtocolVersion,
 			"protocol_answered":  res.ProtocolVersion,
 			"elicitation":        elic,
 			"elicitation_set":    req.Params.Capabilities.Elicitation != nil,
-		})
+		}); err != nil {
+			fmt.Fprintln(os.Stderr, "log write failed:", err)
+		}
 	})
 	opts := []server.ServerOption{server.WithElicitation(), server.WithHooks(hooks)}
 	if legacy {
@@ -83,16 +93,32 @@ func newServer(logFile *os.File, timeout time.Duration, legacy bool) *server.MCP
 	return s
 }
 
+func sessionID(ctx context.Context) string {
+	if sess := server.ClientSessionFromContext(ctx); sess != nil {
+		return sess.SessionID()
+	}
+	return ""
+}
+
 func (p *probe) handle(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	scenario := req.GetString("scenario", "both")
+	ids := map[string]any{"session_id": sessionID(ctx), "call_id": p.calls.Add(1)}
+	with := func(f map[string]any) map[string]any {
+		for k, v := range ids {
+			f[k] = v
+		}
+		return f
+	}
 	if sess, ok := server.ClientSessionFromContext(ctx).(server.SessionWithClientInfo); ok {
 		ci, caps := sess.GetClientInfo(), sess.GetClientCapabilities()
-		p.log("call", map[string]any{
+		if err := p.log("call", with(map[string]any{
 			"client_name": ci.Name, "client_version": ci.Version,
 			"elicitation": caps.Elicitation, "elicitation_set": caps.Elicitation != nil,
 			"protocol_in_request": server.RequestProtocolVersion(ctx),
 			"modern_protocol":     mcp.IsModernProtocol(server.RequestProtocolVersion(ctx)),
-		})
+		})); err != nil {
+			return mcp.NewToolResultError("log write failed: " + err.Error()), nil
+		}
 	}
 	type step struct {
 		name   string
@@ -121,10 +147,14 @@ func (p *probe) handle(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallT
 			if cctx.Err() == context.DeadlineExceeded {
 				kind = "timeout"
 			}
-			p.log("elicit", map[string]any{"step": st.name, "outcome": kind, "error": err.Error(), "ms": ms})
+			if lerr := p.log("elicit", with(map[string]any{"step": st.name, "outcome": kind, "error": err.Error(), "ms": ms})); lerr != nil {
+				return mcp.NewToolResultError("log write failed: " + lerr.Error()), nil
+			}
 			out = append(out, fmt.Sprintf("%s: %s (%v)", st.name, kind, err))
 		default:
-			p.log("elicit", map[string]any{"step": st.name, "outcome": "response", "action": string(res.Action), "content": res.Content, "ms": ms})
+			if lerr := p.log("elicit", with(map[string]any{"step": st.name, "outcome": "response", "action": string(res.Action), "content": res.Content, "ms": ms})); lerr != nil {
+				return mcp.NewToolResultError("log write failed: " + lerr.Error()), nil
+			}
 			out = append(out, fmt.Sprintf("%s: action=%s content=%v ms=%d", st.name, res.Action, res.Content, ms))
 		}
 	}
