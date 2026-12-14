@@ -52,6 +52,21 @@ func TestInstructionsDelivery_Bounded(t *testing.T) {
 	assert.Nil(t, d.unsent(last, "p", map[string]string{"a": "x"}, hashes), "the newest session is kept")
 }
 
+// A long-lived session whose upstream gets a new approved copy on every
+// reconnect keeps a bounded record, and still knows the copy it got last.
+func TestInstructionsDelivery_CopiesPerSessionBounded(t *testing.T) {
+	var d instructionsDelivery
+	for i := range maxDeliveredInstructionsCopies * 4 {
+		d.markSent("s1", "p", map[string]string{"a": fmt.Sprintf("h%d", i)})
+	}
+	d.mu.Lock()
+	n := len(d.sessions["s1"].byPrincipal["p"])
+	d.mu.Unlock()
+	assert.LessOrEqual(t, n, maxDeliveredInstructionsCopies)
+	last := map[string]string{"a": fmt.Sprintf("h%d", maxDeliveredInstructionsCopies*4-1)}
+	assert.Nil(t, d.unsent("s1", "p", map[string]string{"a": "use a"}, last), "the copy sent last is still recorded")
+}
+
 // A session id is not bound to a credential on the default endpoints, so
 // delivery is per (session, principal): another caller presenting the same
 // session id is not denied text it never received. Unregistering the session
