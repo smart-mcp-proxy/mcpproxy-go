@@ -36,8 +36,8 @@
 
 - [x] T011 [P] [US1] Write end-to-end tests over the MCP client (in-process `MCPProxyServer` with two fixture upstreams): list, templates list, read of listed and template-produced addresses, identical URI on two servers, content-item URI rewrite (FR-009), feature off golden handshake (SC-002), runtime on→off clears lists in `internal/server/mcp_resources_test.go`
 - [x] T012 [US1] Implement `RefreshResources` (live config, snapshot publish, `SetResources`/`SetResourceTemplates` on all four routing-mode servers, no registration when off and never on) and the read handlers for resources and templates in `internal/server/mcp_resources.go`
-- [ ] T013 [US1] Add `WithResourceCapabilities(false, false)` when the feature is on at construction in `internal/server/mcp.go` and `internal/server/mcp_routing.go` (routing-mode server options)
-- [ ] T014 [US1] Call `RefreshResources` next to each `RefreshPrompts` call in `internal/server/server.go` (servers changed, config reload) and on start
+- [x] T013 [US1] Add `WithResourceCapabilities(false, false)` when the feature is on at construction in `internal/server/mcp.go` and `internal/server/mcp_routing.go` (routing-mode server options)
+- [x] T014 [US1] Call `RefreshResources` next to each `RefreshPrompts` call in `internal/server/server.go` (servers changed, config reload) and on start
 
 ## Phase 4: User Story 2 - Quarantine, reach and profiles (P1)
 
@@ -75,8 +75,8 @@
 
 ## Phase 8: PR-2 — list changes and single-server endpoint (US5 list part, US6)
 
-- [ ] T028 [US5] Handle `notifications/resources/list_changed` in `internal/upstream/core/connection_lifecycle.go` → callback chain core → managed → manager → server, debounced per server; rebuild with fingerprint, notify only on change; advertise `listChanged:true`
-- [ ] T029 [US6] Register a server's resources with original URIs on `/mcp/s/<server>` in `internal/server/mcp_single_server.go` (new file for the resource part), merged capability with `nativeSkillsServerOptions`, native interceptor unchanged; tests for coexistence with Spec 125
+- [x] T028 [US5] Handle `notifications/resources/list_changed` in `internal/upstream/core/connection_lifecycle.go` → callback chain core → managed → manager → server, debounced per server; rebuild with fingerprint, notify only on change; advertise `listChanged:true`
+- [x] T029 [US6] Register a server's resources with original URIs on `/mcp/s/<server>` in `internal/server/mcp_single_server.go` (new file for the resource part), merged capability with `nativeSkillsServerOptions`, native interceptor unchanged; tests for coexistence with Spec 125
 
 ## Phase 9: PR-3 — subscriptions (US5)
 
