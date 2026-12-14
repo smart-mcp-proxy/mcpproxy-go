@@ -155,14 +155,20 @@ func fromUTF16(data []byte) ([]byte, bool) {
 	for i := range units {
 		units[i] = order.Uint16(body[2*i:])
 	}
-	var b strings.Builder
-	for _, r := range utf16.Decode(units) {
-		if r == utf8.RuneError {
+	// Refuse unpaired surrogates (utf16.Decode would turn them into U+FFFD,
+	// which a document may also hold on purpose).
+	for i := 0; i < len(units); i++ {
+		switch u := units[i]; {
+		case u >= 0xD800 && u < 0xDC00:
+			if i+1 >= len(units) || units[i+1] < 0xDC00 || units[i+1] > 0xDFFF {
+				return nil, false
+			}
+			i++
+		case u >= 0xDC00 && u <= 0xDFFF:
 			return nil, false
 		}
-		b.WriteRune(r)
 	}
-	return []byte(b.String()), true
+	return []byte(string(utf16.Decode(units))), true
 }
 
 // Load parses and validates a document: the one entry point for file load,

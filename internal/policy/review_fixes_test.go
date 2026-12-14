@@ -205,7 +205,7 @@ func TestParse_InvalidUTF8IsRefused(t *testing.T) {
 }
 
 func TestParse_UTF16WithBOM(t *testing.T) {
-	src := "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    title: \"Café 🚀\"\n    servers: [fs]\n"
+	src := "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    title: \"Café 🚀 \ufffd\"\n    servers: [fs]\n"
 	units := utf16.Encode([]rune(src))
 	le := []byte{0xFF, 0xFE}
 	be := []byte{0xFE, 0xFF}
@@ -218,11 +218,15 @@ func TestParse_UTF16WithBOM(t *testing.T) {
 		if len(issues) > 0 {
 			t.Fatalf("%s: %+v", name, issues)
 		}
-		if doc.Profiles["a"].Title != "Café 🚀" {
+		if doc.Profiles["a"].Title != "Café 🚀 \ufffd" {
 			t.Errorf("%s: title %q", name, doc.Profiles["a"].Title)
 		}
 	}
 	if _, issues := Parse(le[:len(le)-1]); !hasIssue(issues, "", CodeInvalidSyntax) {
 		t.Errorf("odd-length UTF-16: %+v", issues)
+	}
+	lone := append(append([]byte{}, le[:len(le)-2]...), 0x00, 0xD8, 0x0A, 0x00)
+	if _, issues := Parse(lone); !hasIssue(issues, "", CodeInvalidSyntax) {
+		t.Errorf("unpaired surrogate: %+v", issues)
 	}
 }
