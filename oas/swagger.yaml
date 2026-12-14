@@ -351,7 +351,8 @@ components:
             /oauth/callback/<server> to MCPProxy. A server's own value wins, and
             "loopback" there keeps the loopback callback. Env override
             MCPPROXY_OAUTH_CALLBACK_BASE_URL is process-only and never persisted.
-            Needs a restart: upstream clients read it when they are built.
+            Live: a reload pushes it to running upstream clients, and each
+            inheriting server's next sign-in uses it.
           type: string
         oauth_expiry_warning_hours:
           description: Health status settings
