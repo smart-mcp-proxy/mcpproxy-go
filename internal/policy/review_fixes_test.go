@@ -155,3 +155,39 @@ func TestSchema_RejectsEmptyConditionsAndModelessClients(t *testing.T) {
 		t.Errorf("switchable client with no profile: %v", err)
 	}
 }
+
+func TestParse_NullConditionIsRefused(t *testing.T) {
+	for want, rule := range map[string]string{
+		"/profiles/p/rules/0/when": `      - {id: r, effect: allow, tools: ["fs:write"], when: null}`,
+		"/profiles/p/rules/0/args": `      - {id: r, effect: allow, tools: ["fs:write"], args: null}`,
+	} {
+		_, issues := Parse([]byte(rfHead + rule + "\n"))
+		if !hasIssue(issues, want, CodeInvalidValue) {
+			t.Errorf("want invalid_value at %s, got %+v", want, issues)
+		}
+	}
+}
+
+// YAML folds U+0085, U+2028 and U+2029 inside a string into a space; a JSON
+// document must keep them, escaped or raw.
+func TestParse_JSONLineSeparatorsKept(t *testing.T) {
+	for _, title := range []string{"A\u0085B", "A\u2028B", "A\u2029B", "A\u00e9\U0001F680B"} {
+		for _, lit := range []string{fmt.Sprintf("%q", title), `"` + title + `"`} {
+			src := `{"version": "mcpproxy.policy/v1", "profiles": {"a": {"title": ` + lit + `, "servers": ["fs"]}}}`
+			doc, issues := Parse([]byte(src))
+			if len(issues) > 0 {
+				t.Fatalf("%s: %+v", lit, issues)
+			}
+			if got := doc.Profiles["a"].Title; got != title {
+				t.Errorf("%s: title = %q, want %q", lit, got, title)
+			}
+		}
+	}
+}
+
+func TestDiff_NilBaseline(t *testing.T) {
+	b := mustParse(t, "version: mcpproxy.policy/v1\nprofiles:\n  w:\n    servers: [fs]\n    rules:\n      - {id: d, effect: deny, tools: [\"fs:x\"]}\n")
+	if s := Summarize(Diff(nil, b)); len(s.ProfilesAdded) != 1 || len(s.RulesAdded) != 1 {
+		t.Errorf("summary from nil: %+v", s)
+	}
+}

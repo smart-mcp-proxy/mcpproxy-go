@@ -60,13 +60,15 @@ func Parse(data []byte) (*Document, []Issue) {
 }
 
 // jsonForYAML re-escapes the string literals of a JSON document in the
-// form the YAML reader takes. yaml.v3 refuses two escapes JSON allows: `\/`
-// and UTF-16 surrogate pairs (`\ud83d\ude80`). Each literal that has a
-// backslash is decoded by encoding/json and written back with only the
-// escapes both accept. It touches only valid JSON, where every string is
+// form the YAML reader takes the same way. yaml.v3 refuses two escapes JSON
+// allows (`\/` and UTF-16 surrogate pairs such as `\ud83d\ude80`), and it
+// folds a raw U+0085, U+2028 or U+2029 inside a string into a space. Each
+// literal with a backslash or a non-ASCII byte is decoded by encoding/json
+// and written back with ASCII escapes for everything YAML could read
+// differently. It touches only valid JSON, where every string is
 // double-quoted and on one line, so line numbers are kept.
 func jsonForYAML(data []byte) []byte {
-	if !bytes.Contains(data, []byte(`\`)) || !json.Valid(data) {
+	if !json.Valid(data) {
 		return data
 	}
 	out := make([]byte, 0, len(data))
@@ -77,34 +79,49 @@ func jsonForYAML(data []byte) []byte {
 			continue
 		}
 		j := i + 1
-		escaped := false
+		rewrite := false
 		for ; j < len(data) && data[j] != '"'; j++ {
-			if data[j] == '\\' {
-				escaped = true
+			switch {
+			case data[j] == '\\':
+				rewrite = true
 				j++
+			case data[j] >= 0x80:
+				rewrite = true
 			}
 		}
 		lit := data[i : j+1]
 		i = j + 1
-		if !escaped {
-			out = append(out, lit...)
-			continue
-		}
 		var str string
-		if err := json.Unmarshal(lit, &str); err != nil {
+		if !rewrite || json.Unmarshal(lit, &str) != nil {
 			out = append(out, lit...)
 			continue
 		}
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(str); err != nil {
-			out = append(out, lit...)
-			continue
-		}
-		out = append(out, bytes.TrimSuffix(buf.Bytes(), []byte("\n"))...)
+		out = append(out, yamlSafeQuote(str)...)
 	}
 	return out
+}
+
+// yamlSafeQuote writes s as a double-quoted string both JSON and YAML read
+// back as s: printable ASCII as is, every other rune as \uXXXX (a UTF-16
+// pair above the BMP is written as \UXXXXXXXX, which YAML takes).
+func yamlSafeQuote(s string) []byte {
+	var b bytes.Buffer
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r >= 0x20 && r < 0x7f:
+			b.WriteRune(r)
+		case r > 0xffff:
+			fmt.Fprintf(&b, "\\U%08x", r)
+		default:
+			fmt.Fprintf(&b, "\\u%04x", r)
+		}
+	}
+	b.WriteByte('"')
+	return b.Bytes()
 }
 
 // Load parses and validates a document: the one entry point for file load,
@@ -188,15 +205,15 @@ func isNull(n *yaml.Node) bool {
 	return n.Kind == yaml.ScalarNode && n.ShortTag() == "!!null"
 }
 
-// emptyCondition reports an empty `when` string or `args` mapping: written
+// emptyCondition reports an empty or null `when` string or `args` mapping: written
 // out, they would read as a condition while meaning none, and an empty value
 // would slip past the feature gate (FR-004).
 func emptyCondition(key string, v *yaml.Node) bool {
 	switch key {
 	case "when":
-		return v.Kind == yaml.ScalarNode && v.ShortTag() == "!!str" && strings.TrimSpace(v.Value) == ""
+		return isNull(v) || (v.Kind == yaml.ScalarNode && v.ShortTag() == "!!str" && strings.TrimSpace(v.Value) == "")
 	case "args":
-		return v.Kind == yaml.MappingNode && len(v.Content) == 0
+		return isNull(v) || (v.Kind == yaml.MappingNode && len(v.Content) == 0)
 	}
 	return false
 }

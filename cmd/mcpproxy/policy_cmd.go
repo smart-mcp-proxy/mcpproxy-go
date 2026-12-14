@@ -5,6 +5,7 @@ package main
 // in this build reads a policy document at run time yet.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -327,10 +328,22 @@ func policyBindingSourcesFromCore(cfg *config.Config) ([]auth.AgentToken, []poli
 		tokens = append(tokens, auth.AgentToken{Name: t.Name, Kind: kind, ClientID: t.ClientID, ProfilePin: t.ProfilePin, ProfileMode: t.ProfileMode, Revoked: t.Revoked})
 	}
 
-	data, ref, err = sess.call("GET", "/api/v1/clients", nil)
-	if err == nil && ref != nil && ref.Status == http.StatusNotFound {
+	ctx, cancel := context.WithTimeout(context.Background(), restTimeout)
+	defer cancel()
+	resp, err := client.DoRaw(ctx, http.MethodGet, "/api/v1/clients", nil)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("request failed: %w", err)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("read response: %w", err)
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		// The server edition registers no client list (its 404 is plain text).
 		return tokens, nil, []string{"this core has no client list (server edition): browser-login bindings are not included"}, nil
 	}
+	data, ref, err = decodeRESTResponse(resp.StatusCode, raw)
 	if err := refusalError(ref, err); err != nil {
 		return nil, nil, nil, err
 	}

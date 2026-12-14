@@ -25,6 +25,9 @@ const HashPrefix = "pr1-"
 func clone(doc *Document) (*Document, error) {
 	// A pointer to a nil list means "present and empty"; encoding/json would
 	// write it as null and lose that, so make those lists non-nil first.
+	if doc == nil {
+		doc = &Document{}
+	}
 	src := *doc
 	if doc.Profiles != nil {
 		src.Profiles = make(map[string]Profile, len(doc.Profiles))
