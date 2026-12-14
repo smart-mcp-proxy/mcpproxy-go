@@ -2,7 +2,7 @@
 
 **Feature Branch**: `127-profile-argument-rules`
 **Created**: 2026-11-19
-**Status**: Draft. It extends Spec 108 (profiles v3).
+**Status**: Superseded by Spec 149 (`specs/149-policy-language`), which carries these argument rules as matchers in the policy document. Never implemented. Kept because Spec 149 adopts its path dialect, path cleaning and evaluation budget.
 **Input**: Idea 1 of the LiteLLM MCP Gateway comparison (2026-11-19). LiteLLM has a per-tool
 `allowed_params` allowlist, enforced in `MCPServerManager.validate_allowed_params`
 (`litellm/proxy/mcp_server/mcp_server_manager.py:6215`), which refuses a call that sends a parameter
