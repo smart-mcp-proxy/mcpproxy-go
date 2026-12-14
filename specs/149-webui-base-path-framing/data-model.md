@@ -11,8 +11,9 @@ No storage changes. Three new top-level config fields (both editions), read per 
 ## Validation
 
 `web_ui_base_path` / prefix header value (one function, `webprefix.Validate`, used by both paths):
-- empty → off (config only; an empty header is "no header").
-- `^/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$`, ≤ 256 bytes, ≤ 16 segments, no segment equal to `.` or `..`.
+- config: empty → off. Header: absent → no prefix.
+- `^/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$`, ≤ 256 bytes, ≤ 16 segments, no segment equal to `.` or `..`, first segment not reserved (spec FR-003 list, case-insensitive).
+- A present header that is empty or `/` is invalid (400).
 - Anything else is an error naming the rule; never trimmed or cleaned.
 
 `web_ui_frame_ancestors` entries:
@@ -22,7 +23,7 @@ No storage changes. Three new top-level config fields (both editions), read per 
 ## Validation tiers (per the config-field rules: a bad value must not brick boot)
 
 - Write time (`ValidateDetailed`, REST `PATCH /api/v1/config`, CLI config writes): any invalid value refused with 400 / exit 4 and the rule broken.
-- Load time (`Validate` / boot): an invalid value is NOT fatal. Effective state: invalid `web_ui_base_path` → UI and alias answer 503 (fail closed, FR-004); invalid `web_ui_frame_ancestors` → treated as empty (deny). Both reported by doctor as errors.
+- Load time (`Validate` / boot): a well-typed but invalid value is NOT fatal (a wrong JSON type is a malformed file and follows the loader's existing behaviour). Effective state: invalid `web_ui_base_path` → UI and alias answer 503 (fail closed, FR-004); invalid `web_ui_frame_ancestors` → treated as empty (deny). Both reported by doctor as errors.
 
 ## Effective state (derived per request, not stored)
 

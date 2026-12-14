@@ -84,7 +84,7 @@ http.Server → remoteChokePoint (unchanged, classifies first)
             → existing mux (/ui/, /api/v1, /events, /mcp*, /swagger/, …)
 ```
 
-The middleware runs before `hostValidationMiddleware` and auth, which see the stripped path exactly as they would without a prefix. It never touches the remote router.
+The middleware runs before `hostValidationMiddleware` and auth, which see the stripped path exactly as they would without a prefix (both `URL.Path` and `URL.RawPath` are stripped, so an encoded slash in a server name survives). It never touches the remote router. It also wraps the `ResponseWriter`: on `WriteHeader`, a `Location` that starts with exactly one `/` gets the effective prefix prepended (FR-011). That single wrapper covers the root redirect, `uiRedirectTarget`, the Spec 132 consent redirect (made site-relative), server-edition landing redirects and the mux's own trailing-slash redirects (`/swagger` → `/swagger/`); no handler adds the prefix itself. Absolute `Location` values (IdP, provider, client `redirect_uri`) pass through untouched.
 
 ### D2 — Index document
 
@@ -92,7 +92,7 @@ The middleware runs before `hostValidationMiddleware` and auth, which see the st
 
 ### D3 — Browser side
 
-`frontend/src/services/uiPrefix.ts`: `uiPrefix()` = `new URL(document.baseURI).pathname` with the trailing `ui/` removed (throws in tests if the shape is unexpected). Router `createWebHistory(uiPrefix() + '/ui/')`; `api.ts` `baseUrl = uiPrefix()`; teams views move to `api.ts` helpers; `/events`, export and swagger links use it. ESLint `no-restricted-syntax` forbids string literals starting with `/api/v1` or `/events` outside `src/services/`.
+`frontend/src/services/uiPrefix.ts`: `uiPrefix()` = `new URL(document.baseURI).pathname` with the trailing `/ui/` removed, so `/ui/` → `""` and `/p/ui/` → `/p` (never a trailing `/`; throws in tests if the path does not end in `/ui/`). `main.ts` runs `normalizeLocation()` before creating the router: if `location.pathname` starts with `/ui/` but not with `uiPrefix() + '/ui/'`, `history.replaceState` to the same route under the prefix (FR-009a: tray deep links on loopback while a static base path is set). Router `createWebHistory(uiPrefix() + '/ui/')`; `api.ts` `baseUrl = uiPrefix()`; teams views move to `api.ts` helpers; `/events`, export and swagger links use it. ESLint `no-restricted-syntax` forbids string literals starting with `/api/v1` or `/events` outside `src/services/`.
 
 ### D4 — Header policy
 
@@ -104,7 +104,11 @@ The middleware runs before `hostValidationMiddleware` and auth, which see the st
 
 ### D6 — Server-edition cookie
 
-`SetSessionCookie(w, r, session)` and the clearing path read `webprefix.FromContext(r.Context())`; `Path = P + "/"` or `/`. The session record stores the path it was issued with so logout clears the same cookie even if the prefix changed in between.
+`SetSessionCookie(w, r, session)` and the clearing path read `webprefix.FromContext(r.Context())`; `Path = P + "/"` or `/`. The session record stores the cookie path it was issued with. `GetSessionFromRequest` compares it with the path the current request requires: on mismatch it revokes the session server-side and clears the cookie with the recorded path, so a pre-prefix `Path=/` session cannot outlive a logout under the prefix (FR-014). OIDC callback URL = `public_url + web_ui_base_path + callbackPath` (FR-014a); `ValidatePublicURL` is unchanged. Login `redirect_uri` is sent unprefixed and checked by the stricter `sanitizeLoginRedirect` (FR-011a).
+
+### D6a — Swagger
+
+HTML loads `doc.json` relative to its page; `buildServerURL` appends the effective prefix so the OpenAPI `servers` entry is `scheme://host<prefix>`; the page always carries `frame-ancestors 'none'` + `DENY`.
 
 ### D7 — Visibility
 
@@ -115,12 +119,14 @@ Doctor `web_ui_exposure` (management/diagnostics.go): warnings and errors per co
 **Unit (Go, `-race`)**
 - `webprefix.Validate`: table of ≥40 rejects (SC-002: `//x`, `/a//b`, `/..`, `/a/./b`, `/%2e%2e`, `/a%2Fb`, `\a`, `/a\b`, `https://x`, `/a:b`, `/a?b`, `/a#b`, ` /a`, `/a `, CR/LF/NUL/TAB, unicode `／` and `․`, trailing `/`, 257 bytes, 17 segments, empty header vs empty config) and accepts.
 - `FromRequest`: trusted vs untrusted peer (IPv4, IPv6, unix socket), flag off, static wins, repeated header, comma list, both headers differ, header from `X-Forwarded-For` chain spoof.
-- Alias: strips once (`/p/p/ui/` is not double-stripped), segment boundary (`/pp/ui/` not stripped for `/p`), auth and `session_principal` see the stripped path, remote router never sees the alias (choke-point test with remote mode on).
+- Alias: strips once (`/p/p/ui/` is not double-stripped), segment boundary (`/pp/ui/` not stripped for `/p`), `URL.Path`/`RawPath` consistency with an encoded slash (`/p/api/v1/servers/a%2Fb`), auth and `session_principal` see the stripped path, remote router never sees the alias (choke-point test with remote mode on), and the remote refusal writer's HTTP/1 hijack path still emits deny headers.
+- Reserved first segments (`/api`, `/UI`, `/mcp`, `/.well-known`, …) refused as base path.
+- `Location` wrapper: mux trailing-slash redirect under the alias (`/p/swagger` → `/p/swagger/`), header mode, absolute `Location` untouched, never `//`.
 - Headers: table test over {default, `'self'`, two origins} × {index, deep route, `/ui/authorize`, `/ui/AUTHORIZE/`, asset, stale-asset fallback} for CSP, `X-Frame-Options`, `Cache-Control`; `Sec-Fetch-Dest: iframe` on the consent route → 403; swagger and `oauthErrorPage` always deny; remote-classified responses always deny.
 - Index: exactly one `<base>`, escaped value, `no-store`; golden of default headers (SC-003).
 - Redirects: root, deep link, Spec 132 authorize, server-edition login/connect — all site-relative and prefixed; fuzz `uiRedirectTarget` with prefixes to assert `Location` never starts with `//` or a scheme.
 - Config: write-time refusals, load-time non-fatal (core starts, 503 on UI), `DetectConfigChanges` reports each field, env overrides.
-- Server edition (`-tags server`): cookie `Path` set and clear under prefix change, `sanitizeLoginRedirect` prefix table, login page link.
+- Server edition (`-tags server`): cookie `Path` set and clear under prefix change, a pre-prefix `Path=/` session revoked on first prefixed request, `sanitizeLoginRedirect` table (`/ui/../../x`, `/ui/%2e%2e/x`, `/ui/%2F/x` rejected), callback URL with base path, doctor error for header mode + OIDC without static base, login page link.
 - Source guard: no package outside `internal/webprefix` reads `X-Forwarded-Prefix` / `X-Ingress-Path`.
 
 **Frontend (vitest)**: `uiPrefix()` on `/ui/`, `/p/ui/`, deep base; API URL building; `localStorage` not written and old key removed under a prefix (PR-3); `useFramed` and the gated-component list.
@@ -134,7 +140,7 @@ Doctor `web_ui_exposure` (management/diagnostics.go): warnings and errors per co
 ## Docs
 
 - `docs/configuration.md`: three fields, defaults, validation, hot reload.
-- `docs/operations/reverse-proxy.md`: new "Serving under a path prefix" section (static vs header mode, nginx/Traefik/HA examples, remote-mode interaction, the shared-origin warning of FR-018, `?apikey=` in proxy logs).
+- `docs/operations/reverse-proxy.md`: new "Serving under a path prefix" section (static vs header mode, nginx/Traefik/HA examples, the requirement that the trusted proxy overwrite — not append to — any client-supplied prefix header, remote-mode interaction, the shared-origin warning of FR-018, `?apikey=` in proxy logs).
 - New `docs/features/web-ui-embedding.md`: framing setting, what is never framed, the in-frame gate and its honest limits (FR-025).
 - `docs/web-ui/dashboard.md`, `docs/features/client-oauth-login.md` (consent redirect is now site-relative), `docs/development/server-edition-multiuser-auth.md` (cookie path, redirect rule), `docs/cli/status-command.md` (new lines).
 - `docs/api/rest-api.md` if the config schema section lists fields; `make swagger`.
@@ -146,15 +152,15 @@ Each PR is independently shippable and default-off; each starts with its failing
 
 | PR | Scope | Depends on |
 |---|---|---|
-| **PR-1** core prefix | `internal/webprefix`, config fields `web_ui_base_path` + `web_ui_trust_forwarded_prefix` (validation tiers, env, hot reload), alias middleware, header mode, index `<base>` rewrite + `no-store`, `base-uri 'self'`, site-relative redirects (root, deep link, Spec 132 consent), swagger relative URL, log redaction under prefix, unit tests, prefix e2e script (HTML/redirect level). Also ship `<base href="/ui/">` in `index.html` and production `base: './'` so the rewrite has a target. | OQ-2 (or default to `X-Forwarded-Prefix` only) |
-| **PR-2** UI under prefix | `uiPrefix()`, router base, `api.ts`, `auth-api.ts`, teams views, `/events`, export, MCP snippets, ESLint guard, vitest, Playwright `prefix` project | PR-1 |
+| **PR-1** core prefix | `internal/webprefix`, alias middleware and `Location` wrapper wired to an internal (unexported, test-only) prefix source — no user-visible config field yet, header mode, index `<base>` rewrite + `no-store`, `base-uri 'self'`, site-relative redirects (root, deep link, Spec 132 consent), swagger relative URL, log redaction under prefix, unit tests, prefix e2e script (HTML/redirect level). Also ship `<base href="/ui/">` in `index.html` and production `base: './'` so the rewrite has a target. | OQ-2 (or default to `X-Forwarded-Prefix` only) |
+| **PR-2** UI under prefix + config | the user-visible fields `web_ui_base_path` + `web_ui_trust_forwarded_prefix` (validation tiers, env, hot reload) — in the personal edition refused at write time and ignored on load (doctor note) until PR-3 lands, because the key would otherwise sit in shared-origin `localStorage`; `uiPrefix()`, `normalizeLocation()`, router base, `api.ts`, `auth-api.ts`, teams views, `/events`, export, MCP snippets, ESLint guard, vitest, Playwright `prefix` project | PR-1 |
 | **PR-3** personal key storage | FR-016 replacement per OQ-1; doc FR-018 | PR-2, OQ-1 |
 | **PR-3s** server edition | cookie `Path`, login/logout/connect redirects, `sanitizeLoginRedirect`, login page link, `-tags server` tests | PR-1 (parallel with PR-2) |
 | **PR-4** framing headers | `web_ui_frame_ancestors` (validation, hot reload), header policy, consent route + `Sec-Fetch-Dest`, swagger/`oauthErrorPage` deny, header table tests | PR-1; OQ-3 for personal edition |
 | **PR-5** frame gate | `useFramed`, `<FrameGate>`, FR-024 list, consent refusal, Playwright `framed` project | PR-4 |
 | **PR-6** visibility + docs | doctor `web_ui_exposure`, `status` lines, `config_change` check, `public_url` path warning, docs listed above | PR-1, PR-4 |
 
-PR-4 must not merge before PR-5 is ready to follow in the same release: framing without the gate is a weaker state than either default or the full feature. Release notes mark the whole feature as experimental until PR-6.
+Ordering rule: no release exposes a setting whose browser side is missing. Hence the prefix fields arrive with PR-2 (server edition, after PR-3s or in the same release), and the personal edition accepts them only from PR-3. PR-4 must not merge before PR-5 is ready to follow in the same release: framing without the gate is a weaker state than either default or the full feature. Release notes mark the whole feature as experimental until PR-6.
 
 ## Wiring checklist (config fields)
 

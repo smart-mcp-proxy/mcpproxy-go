@@ -36,7 +36,7 @@ From `origin/main` 2b098a774. Line numbers may drift by a few lines. "Change" sa
 | `internal/server/oauth_login_http.go:133-143` `oauthErrorPage` | CSP without `frame-ancestors` | add `frame-ancestors 'none'` + `DENY` [PR-4] |
 | `internal/server/remote_oauth_http.go:399-405,443,521-522` | remote cookies `Path=/`, `DENY` | unchanged (remote route, out of scope) |
 | `internal/server/host_validation.go` | Host/Origin checks on `/mcp*` | unchanged |
-| `internal/httpapi/swagger.go:31,134` | HTML `url: "/swagger/doc.json"`, no framing header | relative `doc.json`; `'none'` + `DENY` [PR-1 / PR-4] |
+| `internal/httpapi/swagger.go:31,134` | HTML `url: "/swagger/doc.json"`, no framing header | relative `doc.json`; `buildServerURL` (108-116) adds the prefix to OpenAPI `servers`; `'none'` + `DENY` [PR-1 / PR-4] |
 | `internal/httpapi/server.go:1927-2000` `buildWebUIURL` | `web_ui_url` from listen address + `/ui/` | unchanged by design (FR-019) |
 | `internal/httpapi/credential_delivery.go:27-77` | links from `mcpEndpointURL()` + `/ui` | unchanged (local listener); server edition links from `public_url` already include the operator's path [PR-1 check] |
 | `internal/httpapi/session_principal.go:105` | `/events`, `/api/v1` path tests | run after the alias strip, so unchanged; test it [PR-1] |
@@ -52,7 +52,8 @@ From `origin/main` 2b098a774. Line numbers may drift by a few lines. "Change" sa
 |---|---|---|
 | `auth/session_store.go:113-124` | session cookie `Path=/` | `Path=P/` when a prefix applies; set/clear symmetric [PR-3s] |
 | `auth/oauth_handler.go:188,923-940` | `defaultLoginRedirect="/ui/"`; `sanitizeLoginRedirect` | `P/ui/`; accept only `P/ui/…` [PR-3s] |
-| `auth/oauth_handler.go:268-272,964` | callback from `public_url` + `/api/v1/auth/callback` | unchanged; doctor warns on `public_url` path ≠ base path [PR-6] |
+| `auth/oauth_handler.go:268-272,964` | callback from `public_url` + `/api/v1/auth/callback` | `public_url + web_ui_base_path + callbackPath`; doctor error for header mode + OIDC without static base [PR-3s, PR-6] |
+| `config/server_edition_config.go:246` `ValidatePublicURL` | rejects any path | unchanged (public_url stays origin-only) |
 | `auth/login_pages.go:42` | `<a href="/api/v1/auth/login">` | `P/api/v1/auth/login` (escaped) [PR-3s] |
 | `api/credential_handlers.go:33,308-341` | `/ui/?…` redirects | `P/ui/?…` [PR-3s] |
 

@@ -27,7 +27,9 @@ Body: the index contains exactly one `<base href="…">`, value `html.EscapeStri
 | consent route requested with `Sec-Fetch-Dest: iframe` | 403 | `this page cannot be shown in a frame` |
 | `web_ui_base_path` on disk invalid, request for `/ui/*` or under the alias | 503 | `web_ui_base_path is invalid; see mcpproxy doctor` |
 
-## Redirects (all site-relative; `P` = effective prefix, may be empty)
+## Redirects (to the core's own pages: site-relative; `P` = effective prefix, may be empty)
+
+Handlers emit the unprefixed path; the prefix middleware's response wrapper prepends `P` to any `Location` starting with exactly one `/`. Absolute redirects to external parties (IdP, provider, Spec 132 client `redirect_uri`) are unchanged.
 
 | From | Location |
 |---|---|
@@ -35,8 +37,11 @@ Body: the index contains exactly one `<base href="…">`, value `html.EscapeStri
 | prefix-less UI deep link (`uiRedirectTarget`) | `P/ui/<escaped path>[?query]` |
 | Spec 132 authorize → consent | `P/ui/authorize?request=<id>` (today: `<origin>/ui/authorize…`) |
 | server edition post-login default, credential connect | `P/ui/` |
-| server edition `redirect_uri` | accepted only if it starts with `P/ui/` and passes the existing single-leading-slash rule |
+| mux trailing-slash redirect (e.g. `/swagger`) | `P/swagger/` |
+| server edition `redirect_uri` | sent unprefixed; accepted only if it starts with `/ui/`, is in normal form (no dot segments, no `%2e`/`%2f`/`%5c`) and passes the existing rules; then `P` is prepended |
 
 ## Cookies (server edition)
 
-Session cookie: `Path=P/` when `P` non-empty, else `Path=/`; clearing uses the same path as setting. Other attributes unchanged.
+Session cookie: `Path=P/` when `P` non-empty, else `Path=/`; clearing uses the path recorded on the session. A session whose recorded path differs from the one the request requires is revoked and cleared. Other attributes unchanged.
+
+OIDC callback: `public_url + web_ui_base_path + /api/v1/auth/callback` (static base only).
