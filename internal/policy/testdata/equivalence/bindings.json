@@ -1,0 +1,28 @@
+{
+  "description": "Pins and client bindings from token records and the browser-login OAuth binding store, plus anonymous_profile",
+  "profiles": [
+    {"name": "ci", "servers": ["github"], "max_tier": "read"},
+    {"name": "ops", "servers": ["github", "filesystem"], "max_tier": "destructive", "switchable_to": ["ci"]},
+    {"name": "public", "servers": ["github"], "max_tier": "read", "unannotated": "deny", "code_execution": false, "management_tools": false, "switchable_to": []}
+  ],
+  "anonymous_profile": "public",
+  "tokens": [
+    {"name": "ci-bot", "profile_pin": "ci"},
+    {"name": "plain-agent"},
+    {"name": "client-cursor", "kind": "client", "client_id": "cursor", "profile_pin": "ops", "profile_mode": "switchable"},
+    {"name": "client-claude-code", "kind": "client", "client_id": "claude-code", "profile_pin": "ci", "profile_mode": "locked"},
+    {"name": "client-roamer", "kind": "client", "client_id": "roamer", "profile_mode": "switchable"},
+    {"name": "client-both", "kind": "client", "client_id": "both", "profile_pin": "ops", "profile_mode": "locked"}
+  ],
+  "oauth_bindings": [
+    {"client_id": "browser-only", "profile_pin": "ops", "profile_mode": "locked"},
+    {"client_id": "browser-switch", "profile_pin": "ci", "profile_mode": "switchable"},
+    {"client_id": "both", "profile_pin": "ops", "profile_mode": "locked"}
+  ],
+  "tools": {
+    "github:list_issues": "read",
+    "github:create_issue": "write",
+    "github:search_code": "unannotated",
+    "filesystem:delete_file": "destructive"
+  }
+}

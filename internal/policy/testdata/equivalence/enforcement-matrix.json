@@ -1,0 +1,35 @@
+{
+  "description": "Spec 108 contracts/enforcement-matrix.md fixture profiles (internal/profile/policy_test.go enforcementMatrixProfiles)",
+  "profiles": [
+    {
+      "name": "work-readonly",
+      "title": "Work · Read-only",
+      "servers": ["github", "notion"],
+      "max_tier": "read",
+      "tools": {
+        "allow": ["notion:update_page", "github:get_secret_scanning_alert", "filesystem:read_text_file"],
+        "deny": ["github:*secret*"]
+      },
+      "code_execution": false,
+      "management_tools": false,
+      "switchable_to": ["work-full"]
+    },
+    {
+      "name": "work-full",
+      "servers": ["github", "notion", "filesystem"],
+      "max_tier": "destructive",
+      "unannotated": "as_write",
+      "code_execution": true
+    },
+    {"name": "legacy", "servers": ["github"]}
+  ],
+  "tools": {
+    "github:list_issues": "read",
+    "github:create_issue": "write",
+    "github:delete_repo": "destructive",
+    "github:search_code": "unannotated",
+    "github:get_secret_scanning_alert": "read",
+    "notion:update_page": "write",
+    "filesystem:read_text_file": "read"
+  }
+}

@@ -27,8 +27,8 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 Open one tracking issue "Spec 149: policy document" with the slice table above as a checklist, and note its number in the PR description of each slice
-- [ ] T002 Create the package skeleton `internal/policy/doc.go` with the package comment (no imports from `internal/server`, `internal/runtime`, `internal/httpapi`) and an import-guard test `internal/policy/imports_test.go` that fails when one is added
+- [x] T001 Open one tracking issue "Spec 149: policy document" with the slice table above as a checklist, and note its number in the PR description of each slice
+- [x] T002 Create the package skeleton `internal/policy/doc.go` with the package comment (no imports from `internal/server`, `internal/runtime`, `internal/httpapi`) and an import-guard test `internal/policy/imports_test.go` that fails when one is added
 
 ---
 
@@ -40,27 +40,27 @@
 
 ### Tests first
 
-- [ ] T003 [P] [US1] Validator table test in `internal/policy/validate_test.go`: one case per error and per warning listed in data-model §1, each asserting `Issue.Path` and `Issue.Code`; includes `match` on any `allow` rule or on an unconditional `deny` (error) and `per_minute` > 10,000 (error)
-- [ ] T004 [P] [US1] Strict-parse test in `internal/policy/parse_test.go`: unknown field, unknown version, unknown and unlisted `requires` entry, the size limits (1 MiB, 200 profiles, 2,000 rules, 64 list values), YAML and JSON input give the same struct
-- [ ] T005 [P] [US1] Canonical-form test in `internal/policy/canonical_test.go`: hash is stable when rules, bindings and set-like lists are reordered; differs for any semantic change; canonical YAML round-trips; rule line ranges match the emitted YAML
-- [ ] T006 [P] [US1] Converter round-trip test in `internal/policy/convert_test.go`: for every profile fixture used by the Spec 108 and 057/105 tests (collect them in `internal/policy/testdata/equivalence/`), config → `Document` → projection is deep-equal to the input, including legacy profiles, `switchable_to: []` vs unset, `tool_response_limit: 0`, `allow_remote`, pins, client bindings and `anonymous_profile`; migration input includes browser-login bindings from the OAuth binding store (`runtime.LoadOAuthBindings`); legacy `tools: {}` vs absent `tools` maps to `rules: []` vs absent `rules` and back
-- [ ] T007 [US1] Equivalence test in `internal/policy/equivalence_test.go`: for every fixture and every tool of the fixture inventory, `profile.Compile(original).Decide` equals `Compiled.Profiles[name].Call.Decide` in admitted, reason and tier, and fingerprints of unchanged profiles are equal (FR-061; stays in the suite)
-- [ ] T008 [P] [US1] Schema test in `internal/policy/schema_test.go`: the embedded JSON Schema accepts every valid fixture, rejects every invalid one of T003 that is structural, and a reflection check fails when a struct field has no schema property; fails when a field's `json` and `yaml` tags differ
-- [ ] T009 [P] [US1] Diff test in `internal/policy/diff_test.go`: typed changes and `Summary` for add / change / remove of profiles, rules, bindings and each profile field
-- [ ] T010 [P] [US1] Field-set test in `internal/policy/document_test.go` pinning that `Profile` has no user, team or owner field (FR-065, the Spec 108 FR-009 rule)
+- [x] T003 [P] [US1] Validator table test in `internal/policy/validate_test.go`: one case per error and per warning listed in data-model §1, each asserting `Issue.Path` and `Issue.Code`; includes `match` on any `allow` rule or on an unconditional `deny` (error) and `per_minute` > 10,000 (error)
+- [x] T004 [P] [US1] Strict-parse test in `internal/policy/parse_test.go`: unknown field, unknown version, unknown and unlisted `requires` entry, the size limits (1 MiB, 200 profiles, 2,000 rules, 64 list values), YAML and JSON input give the same struct
+- [x] T005 [P] [US1] Canonical-form test in `internal/policy/canonical_test.go`: hash is stable when rules, bindings and set-like lists are reordered; differs for any semantic change; canonical YAML round-trips; rule line ranges match the emitted YAML
+- [x] T006 [P] [US1] Converter round-trip test in `internal/policy/convert_test.go`: for every profile fixture used by the Spec 108 and 057/105 tests (collect them in `internal/policy/testdata/equivalence/`), config → `Document` → projection is deep-equal to the input, including legacy profiles, `switchable_to: []` vs unset, `tool_response_limit: 0`, `allow_remote`, pins, client bindings and `anonymous_profile`; migration input includes browser-login bindings from the OAuth binding store (`runtime.LoadOAuthBindings`); legacy `tools: {}` vs absent `tools` maps to `rules: []` vs absent `rules` and back
+- [x] T007 [US1] Equivalence test in `internal/policy/equivalence_test.go`: for every fixture and every tool of the fixture inventory, `profile.Compile(original).Decide` equals `Compiled.Profiles[name].Call.Decide` in admitted, reason and tier, and fingerprints of unchanged profiles are equal (FR-061; stays in the suite)
+- [x] T008 [P] [US1] Schema test in `internal/policy/schema_test.go`: the embedded JSON Schema accepts every valid fixture, rejects every invalid one of T003 that is structural, and a reflection check fails when a struct field has no schema property; fails when a field's `json` and `yaml` tags differ
+- [x] T009 [P] [US1] Diff test in `internal/policy/diff_test.go`: typed changes and `Summary` for add / change / remove of profiles, rules, bindings and each profile field
+- [x] T010 [P] [US1] Field-set test in `internal/policy/document_test.go` pinning that `Profile` has no user, team or owner field (FR-065, the Spec 108 FR-009 rule)
 
 ### Implementation
 
-- [ ] T011 [US1] Types of data-model §1 in `internal/policy/document.go` (`Document`, `Profile`, `Capabilities`, `Rule`, `Match`, `Limit`, `Matcher`, `Binding`, `Subject`, `Issue`), with `MarshalJSON` / `UnmarshalYAML` only where a pointer-to-slice must round-trip as `[]`
-- [ ] T012 [US1] Strict decode and size limits in `internal/policy/parse.go` (`Parse(data []byte) (*Document, []Issue)`), using `yaml.v3` with `KnownFields(true)`
-- [ ] T013 [US1] `Validate(doc, env) (errs, warns []Issue)` in `internal/policy/validate.go`, reusing the slug, tier, unannotated and glob rules of `internal/config/profiles.go` through exported helpers (export what is needed there, do not copy); feature detection `RequiredFeatures(doc)`; in this slice the implemented feature set is empty, so any `requires` entry is rejected (FR-004)
-- [ ] T014 [P] [US1] JSON Schema file `internal/policy/policy-v1.schema.json` and `internal/policy/schema.go` (embed, `Schema() []byte`)
-- [ ] T015 [US1] Canonical JSON, hash `pr1-…`, canonical YAML and `RuleLines(yaml, profile, id)` in `internal/policy/canonical.go` (research R4)
-- [ ] T016 [US1] `FromConfig(profiles, anonymous, tokens) *Document` and `Project(doc) Projection` in `internal/policy/convert.go`; generated rule ids for migrated `tools.allow` / `tools.deny` entries are `allow-<n>` / `deny-<n>` in file order and stable across runs; reads bindings from token records and from the OAuth binding store
-- [ ] T017 [US1] `Diff(a, b) []Change` and `Summarize` in `internal/policy/diff.go`
-- [ ] T018 [US1] `Compile(doc, rev, hash) (*Compiled, error)` in `internal/policy/compile.go`, building `Call` and `Listing` with `profile.Compile` (unconditional rules only in this slice; both projections are identical)
-- [ ] T019 [US1] `cmd/mcpproxy/policy_cmd.go`: `policy validate <file|->` (offline, exit 4 when invalid) and `policy migrate --dry-run` (reads the config file, the token records and the browser-login OAuth binding store read-only when no core runs; asks the running core over REST when the database is locked; prints the document); `--help-json` and `-o json|yaml`
-- [ ] T020 [P] [US1] Docs stub `docs/features/policy.md` (format, example, "not yet active" note), `docs/schemas/policy-v1.schema.json` copied by a `go generate` line with a test that the two files are identical, entry in `website/sidebars.js`
+- [x] T011 [US1] Types of data-model §1 in `internal/policy/document.go` (`Document`, `Profile`, `Capabilities`, `Rule`, `Match`, `Limit`, `Matcher`, `Binding`, `Subject`, `Issue`), with `MarshalJSON` / `UnmarshalYAML` only where a pointer-to-slice must round-trip as `[]`
+- [x] T012 [US1] Strict decode and size limits in `internal/policy/parse.go` (`Parse(data []byte) (*Document, []Issue)`), using `yaml.v3` with `KnownFields(true)`
+- [x] T013 [US1] `Validate(doc, env) (errs, warns []Issue)` in `internal/policy/validate.go`, reusing the slug, tier, unannotated and glob rules of `internal/config/profiles.go` through exported helpers (export what is needed there, do not copy); feature detection `RequiredFeatures(doc)`; in this slice the implemented feature set is empty, so any `requires` entry is rejected (FR-004)
+- [x] T014 [P] [US1] JSON Schema file `internal/policy/policy-v1.schema.json` and `internal/policy/schema.go` (embed, `Schema() []byte`)
+- [x] T015 [US1] Canonical JSON, hash `pr1-…`, canonical YAML and `RuleLines(yaml, profile, id)` in `internal/policy/canonical.go` (research R4)
+- [x] T016 [US1] `FromConfig(profiles, anonymous, tokens) *Document` and `Project(doc) Projection` in `internal/policy/convert.go`; generated rule ids for migrated `tools.allow` / `tools.deny` entries are `allow-<n>` / `deny-<n>` in file order and stable across runs; reads bindings from token records and from the OAuth binding store
+- [x] T017 [US1] `Diff(a, b) []Change` and `Summarize` in `internal/policy/diff.go`
+- [x] T018 [US1] `Compile(doc, rev, hash) (*Compiled, error)` in `internal/policy/compile.go`, building `Call` and `Listing` with `profile.Compile` (unconditional rules only in this slice; both projections are identical)
+- [x] T019 [US1] `cmd/mcpproxy/policy_cmd.go`: `policy validate <file|->` (offline, exit 4 when invalid) and `policy migrate --dry-run` (reads the config file, the token records and the browser-login OAuth binding store read-only when no core runs; asks the running core over REST when the database is locked; prints the document); `--help-json` and `-o json|yaml`
+- [x] T020 [P] [US1] Docs stub `docs/features/policy.md` (format, example, "not yet active" note), `docs/schemas/policy-v1.schema.json` copied by a `go generate` line with a test that the two files are identical, entry in `website/sidebars.js`
 
 **Checkpoint**: PR 1. No runtime behaviour changed.
 

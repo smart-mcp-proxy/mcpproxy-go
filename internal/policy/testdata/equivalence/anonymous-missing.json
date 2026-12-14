@@ -1,0 +1,8 @@
+{
+  "description": "anonymous_profile naming a profile that does not exist (Spec 108 FR-008: deny-all, a warning)",
+  "profiles": [
+    {"name": "solo", "servers": ["github"]}
+  ],
+  "anonymous_profile": "gone",
+  "tools": {"github:list_issues": "read"}
+}
