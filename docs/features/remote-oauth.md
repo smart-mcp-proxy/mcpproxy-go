@@ -43,7 +43,7 @@ No header ever makes a request local. A remote request is answered only on:
 | `GET /oauth/authorize`, `GET /oauth/wait` | sign-in start and the waiting page with the code |
 | `POST /oauth/token` | code exchange and refresh |
 | `/mcp/oauth/<client-id>` (GET, POST, DELETE) | the client's MCP address, remote token required |
-| `GET /oauth/callback/<server>` | an upstream server's OAuth callback, only while that server's sign-in is waiting and its `oauth.callback_base_url` is `public_origin` |
+| `GET /oauth/callback/<server>` | an upstream server's OAuth callback, only while that server's sign-in is waiting and its effective callback origin (`oauth.callback_base_url`, else the inherited top-level `oauth_callback_base_url`; never for `"loopback"`) is `public_origin` |
 
 Everything else answers `404` to a remote request, whatever `require_mcp_auth` says and
 whatever key is sent. The upstream callback answers the same `404` when any of its conditions

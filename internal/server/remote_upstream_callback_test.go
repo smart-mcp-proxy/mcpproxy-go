@@ -155,3 +155,51 @@ func TestRemoteUpstreamCallback_InflightCap(t *testing.T) {
 	rig.s.remote.inflight.Store(0)
 	assert.False(t, strings.Contains(rec.Body.String(), name))
 }
+
+// Issue #2253 after #2255: admission follows the effective callback base URL.
+// A server that only inherits the global oauth_callback_base_url equal to
+// public_origin is admitted; a server set to "loopback" is not.
+func TestRemoteUpstreamCallback_EffectiveCallbackBaseURL(t *testing.T) {
+	skipUnlessRemoteServes(t)
+	fixture := func(t *testing.T, name, own string) *oauth.CallbackServer {
+		t.Helper()
+		t.Cleanup(func() { _ = oauth.GetGlobalCallbackManager().StopCallbackServer(name) })
+		_, _, err := oauth.CreateOAuthConfigWithEnv(oauth.Env{DefaultCallbackBaseURL: remoteTestOrigin}, &config.ServerConfig{
+			Name: name, URL: "http://127.0.0.1:1/mcp", Protocol: "http",
+			OAuth: &config.OAuthConfig{ClientID: "test-client", Scopes: []string{"read"}, CallbackBaseURL: own},
+		}, nil, zap.NewNop())
+		require.NoError(t, err)
+		c, ok := oauth.GetCallbackServer(name)
+		require.True(t, ok)
+		return c
+	}
+
+	t.Run("inherited global is admitted", func(t *testing.T) {
+		const name = "remote-cb-2253-inherit"
+		c := fixture(t, name, "")
+		ch := c.RegisterState("s")
+		rig := newRemoteTestRig(t, remoteOnConfig())
+		rec := rig.serve(remoteCallbackReq(http.MethodGet, "/oauth/callback/"+name+"?code=x&state=s"))
+		assert.Equal(t, http.StatusOK, rec.Code)
+		select {
+		case p := <-ch:
+			assert.Equal(t, "x", p.Get("code"))
+		case <-time.After(2 * time.Second):
+			t.Fatal("callback not delivered")
+		}
+		assert.Zero(t, rig.local.Load())
+	})
+
+	t.Run("loopback opt-out is refused", func(t *testing.T) {
+		const name = "remote-cb-2253-loopback"
+		c := fixture(t, name, config.OAuthCallbackBaseURLLoopback)
+		c.RegisterState("s")
+		rig := newRemoteTestRig(t, remoteOnConfig())
+		before := notAllowedRefusals(rig)
+		rec := rig.serve(remoteCallbackReq(http.MethodGet, "/oauth/callback/"+name+"?code=x&state=s"))
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+		assert.Equal(t, before+1, notAllowedRefusals(rig))
+		require.True(t, c.HasState("s"), "a refusal does not consume the waiter")
+		assert.Zero(t, rig.local.Load())
+	})
+}
