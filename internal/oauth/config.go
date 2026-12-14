@@ -1316,6 +1316,21 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 				zap.String("client_id", storedClientID),
 				zap.String("pinned_redirect_uri", pinnedRedirectURI))
 			clearOAuthCredentials(logger, storage, env, serverKey, serverConfig.Name, storedRev)
+		case storedRedirectURI != "" && storedRedirectURI != expectedRedirectURI && registrationHoldsRefreshGrant(storage, env, serverKey):
+			// The redirect URI moved while the server stayed signed in: a
+			// live change of the global oauth_callback_base_url does not sign
+			// inheriting servers out (issue #2253; a change to a server's own
+			// oauth block does, so it never reaches here with a grant). A
+			// refresh request carries no redirect_uri and works only for the
+			// client the refresh token was issued to, so keep the
+			// registration, as for a callback port change below; a sign-in on
+			// the new address re-registers (recoverStaleDCRClient).
+			logger.Warn("⚠️ Redirect URI changed; keeping the DCR registration because the stored refresh token was issued to it",
+				zap.String("server", serverConfig.Name),
+				zap.String("client_id", storedClientID),
+				zap.String("stored_redirect_uri", storedRedirectURI),
+				zap.String("expected_redirect_uri", expectedRedirectURI),
+				zap.String("hint", "a sign-in on the new redirect URI registers a new client"))
 		case storedRedirectURI != "" && storedRedirectURI != expectedRedirectURI:
 			// The registration was created for a different redirect_uri than
 			// the one about to be used, so the provider will reject it. This is

@@ -1,6 +1,10 @@
 package oauth
 
 import (
+	"time"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+	"github.com/stretchr/testify/assert"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -54,4 +58,55 @@ func TestCreateOAuthConfig_NoGlobalCallbackBaseURL(t *testing.T) {
 	cb, ok := GetCallbackServer(name)
 	require.True(t, ok)
 	require.Equal(t, cb.RedirectURI, cfg.RedirectURI)
+}
+
+// Review round 2 (issue #2253): a live change of the global callback origin
+// moves a signed-in server's redirect URI without signing it out. The stored
+// refresh token works only with the client it was issued to and a refresh
+// sends no redirect_uri, so the registration is kept while a public client's
+// refresh grant needs it (as for a callback port change); a sign-in on the
+// new address re-registers (recoverStaleDCRClient). Otherwise it is cleared
+// for re-registration as before.
+func TestCallbackBaseChangeKeepsRegistrationWithRefreshToken(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		refreshToken string
+		clientSecret string
+		wantClientID string
+	}{
+		{"refresh token stored", "rt-1", "", "dcr-client"},
+		{"no refresh token", "", "", ""},
+		{"confidential client", "rt-1", "secret", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := newUnreachableUpstream(t)
+			store := setupTestStorage(t)
+			serverName := "callback-base-change-refresh"
+			stopCallbackServer(t, serverName)
+			serverURL := upstream.URL + "/mcp"
+			serverKey := GenerateServerKey(serverName, serverURL)
+
+			require.NoError(t, store.SaveOAuthToken(&storage.OAuthTokenRecord{
+				ServerName:   serverKey,
+				AccessToken:  "at-1",
+				RefreshToken: tc.refreshToken,
+				TokenType:    "Bearer",
+				ExpiresAt:    time.Now().Add(time.Hour),
+				ClientID:     "dcr-client",
+				ClientSecret: tc.clientSecret,
+				CallbackPort: 43219,
+				RedirectURI:  "https://old.example/oauth/callback/" + serverName,
+			}))
+
+			cfg, _, err := CreateOAuthConfigWithEnv(Env{DefaultCallbackBaseURL: "https://new.example"}, &config.ServerConfig{Name: serverName, URL: serverURL}, store, zap.NewNop())
+			require.NoError(t, err)
+			require.Equal(t, "https://new.example/oauth/callback/"+serverName, cfg.RedirectURI)
+
+			assert.Equal(t, tc.wantClientID, cfg.ClientID)
+			rec, err := store.GetOAuthToken(serverKey)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantClientID, rec.ClientID)
+			assert.Equal(t, tc.refreshToken, rec.RefreshToken, "the token itself is never touched")
+		})
+	}
 }

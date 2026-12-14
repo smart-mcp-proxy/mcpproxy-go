@@ -540,12 +540,12 @@ top-level value follows the same HTTPS-origin rules as the per-server field,
 and an invalid one stops MCPProxy from loading the config.
 
 Changing `oauth_callback_base_url` needs no restart. Servers that are already
-signed in keep their tokens; each inheriting server sends the new redirect URI
-on its next sign-in. A dynamically registered client
-recorded for the old redirect URI is discarded and registered again; a static
-client must have the new callback URL registered with its provider first. If
-a server then shows that it needs a login, sign in again in the Web UI or with
-`mcpproxy auth login --server=<name>`. Editing a server's own
+signed in keep their tokens and keep refreshing them; each inheriting server
+sends the new redirect URI on its next sign-in. A dynamically registered client
+recorded for the old redirect URI is kept while its refresh token needs it and
+registered again at that sign-in; a static client must have the new callback
+URL registered with its provider first. If a server then shows that it needs a
+login, sign in again in the Web UI or with `mcpproxy auth login --server=<name>`. Editing a server's own
 `oauth.callback_base_url` (including setting `"loopback"`) still applies at
 once and signs that server out, like any other change to its `oauth` block.
 
