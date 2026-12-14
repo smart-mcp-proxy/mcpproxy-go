@@ -541,11 +541,13 @@ and an invalid one stops MCPProxy from loading the config.
 
 Changing `oauth_callback_base_url` needs no restart. Servers that are already
 signed in keep their tokens and keep refreshing them; each inheriting server
-sends the new redirect URI on its next sign-in. A dynamically registered client
-recorded for the old redirect URI is kept while its refresh token needs it and
-registered again at that sign-in; a static client must have the new callback
-URL registered with its provider first. If a server then shows that it needs a
-login, sign in again in the Web UI or with `mcpproxy auth login --server=<name>`. Editing a server's own
+sends the new redirect URI on its next sign-in. A dynamically registered public client
+(no client secret) recorded for the old redirect URI is kept while its refresh
+token needs it and registered again at that sign-in. A dynamically registered
+confidential client is registered again on the server's next reconnect, so
+that server needs one sign-in. A static client must have the new callback URL
+registered with its provider first. If a server shows that it needs a login,
+sign in again in the Web UI or with `mcpproxy auth login --server=<name>`. Editing a server's own
 `oauth.callback_base_url` (including setting `"loopback"`) still applies at
 once and signs that server out, like any other change to its `oauth` block.
 
