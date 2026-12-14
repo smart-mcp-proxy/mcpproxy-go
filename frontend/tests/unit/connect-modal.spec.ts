@@ -7,13 +7,12 @@ import api from '@/services/api'
 // Keep the established test bodies while exercising the extracted owner.
 const ConnectModal = ClientConnectList
 
-// A denied row as the Connect listing reports it. `remediation` is left off:
-// only a content read writes it, so each test adds the text it needs.
+// The stat-only Connect listing leaves remediation to the per-client endpoint.
 const deniedClient = {
   id: 'claude-code',
   name: 'Claude Code',
   config_path: '/Users/test/.claude.json',
-  exists: true,
+  exists: false,
   connected: false,
   supported: true,
   icon: 'claude-code',
@@ -397,45 +396,52 @@ describe('ClientConnectList', () => {
   it('renders a generic denial without macOS text or a copy-tccutil button', async () => {
     ;(api.getConnectStatus as any).mockResolvedValue({
       success: true,
-      data: [
-        {
-          ...deniedClient,
-          remediation:
-            "mcpproxy was denied access to Claude Code's configuration.\n" +
-            'Fix: make sure the account running mcpproxy can read and write the file ' +
-            'and that no other program has it open or locked, then try again.',
-        },
-      ],
+      data: [deniedClient],
+    })
+    ;(api.getConnectClientStatus as any).mockResolvedValue({
+      success: true,
+      data: {
+        ...deniedClient,
+        remediation:
+          "mcpproxy was denied access to Claude Code's configuration.\n" +
+          'Fix: make sure the account running mcpproxy can read and write the file ' +
+          'and that no other program has it open or locked, then try again.',
+      },
     })
 
-    const wrapper = mount(ConnectModal, {
-      props: { show: false },
-      global: { plugins: [pinia] },
-    })
-    await wrapper.setProps({ show: true })
-    await flushPromises()
+    // A macOS browser can be connected to a non-macOS daemon. The per-client
+    // remediation must replace the browser's macOS fallback.
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    try {
+      const wrapper = mount(ConnectModal, {
+        props: { show: false },
+        global: { plugins: [pinia] },
+      })
+      await wrapper.setProps({ show: true })
+      await flushPromises()
+      expect(wrapper.find('[data-test="connect-copy-tccutil"]').exists()).toBe(true)
 
-    const banner = wrapper.find('[data-test="connect-denied-banner"]')
-    expect(banner.exists()).toBe(true)
-    expect(banner.text()).toContain(
-      "denied access to Claude Code's configuration",
-    )
-    expect(banner.text()).toContain(
-      'account running mcpproxy can read and write the file',
-    )
-    expect(banner.text()).not.toContain('macOS')
-    expect(banner.text()).not.toContain('tccutil')
-    expect(wrapper.find('[data-test="connect-blocked-badge"]').exists()).toBe(
-      true,
-    )
-    expect(wrapper.find('[data-test="connect-copy-tccutil"]').exists()).toBe(
-      false,
-    )
+      const banner = wrapper.get('[data-test="connect-denied-banner"]')
+      const recheck = banner.findAll('button').find(button => button.text() === 'Re-check')
+      expect(recheck).toBeDefined()
+      await recheck!.trigger('click')
+      await flushPromises()
+
+      expect(api.getConnectClientStatus).toHaveBeenCalledWith(deniedClient.id)
+      expect(banner.text()).toContain("denied access to Claude Code's configuration")
+      expect(banner.text()).toContain('account running mcpproxy can read and write the file')
+      expect(banner.text()).not.toContain('macOS')
+      expect(banner.text()).not.toContain('tccutil')
+      expect(wrapper.find('[data-test="connect-blocked-badge"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="connect-copy-tccutil"]').exists()).toBe(false)
+    } finally {
+      platform.mockRestore()
+    }
   })
 
   // The stat-only listing can already report a denial (a stat it was not
-  // allowed to make) without the remediation text, which only a content read
-  // writes. The view's fallback then follows the host: the macOS App-Data fix
+  // allowed to make) without remediation text from the per-client endpoint.
+  // The view's fallback then follows the host: the macOS App-Data fix
   // with its copy button on a Mac, the generic fix elsewhere.
   it('falls back to the fix of the host platform when a listing denial carries no remediation', async () => {
     const mountDenied = async () => {

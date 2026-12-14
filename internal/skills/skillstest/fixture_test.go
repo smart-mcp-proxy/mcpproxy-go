@@ -24,9 +24,14 @@ type rpcError struct {
 
 func call(t *testing.T, fx *Fixture, method string, params any) (json.RawMessage, *rpcError, int) {
 	t.Helper()
+	return callWithContext(t, context.Background(), fx, method, params)
+}
+
+func callWithContext(t *testing.T, ctx context.Context, fx *Fixture, method string, params any) (json.RawMessage, *rpcError, int) {
+	t.Helper()
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": "t-1", "method": method, "params": params})
 	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, fx.URL(), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fx.URL(), bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -409,14 +414,26 @@ func postAsync(ctx context.Context, fx *Fixture, method string) <-chan error {
 // so a held one fails the test instead of hanging it.
 func TestHoldGatesOnlyTheListing(t *testing.T) {
 	fx := New(t)
+	fx.AddSkill(pdfSkill())
 	release := fx.Hold()
 	defer release()
 
-	for _, method := range []string{"initialize", "ping"} {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		err := <-postAsync(ctx, fx, method)
-		cancel()
-		require.NoError(t, err, "%s must be answered while a hold is active", method)
+	for _, request := range []struct {
+		method string
+		params map[string]any
+	}{
+		{method: "initialize"},
+		{method: "tools/list"},
+		{method: "resources/read", params: map[string]any{"uri": "skill://pdf/SKILL.md"}},
+	} {
+		t.Run(request.method, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			result, rpcErr, status := callWithContext(t, ctx, fx, request.method, request.params)
+			require.Equal(t, http.StatusOK, status)
+			require.Nil(t, rpcErr)
+			require.NotEmpty(t, result)
+		})
 	}
 
 	// The listing is what the hold keeps back, until released or cancelled.
@@ -431,7 +448,7 @@ func TestHoldGatesOnlyTheListing(t *testing.T) {
 	}
 	cancel()
 	assert.ErrorIs(t, <-listing, context.Canceled, "a cancelled held request gives up its place in the hold")
-	assert.Equal(t, 1, fx.Count("skills/list"), "initialize and ping are not listings")
+	assert.Equal(t, 1, fx.Count("skills/list"))
 }
 
 func TestMutateChangesListingAndContent(t *testing.T) {
