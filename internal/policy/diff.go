@@ -61,7 +61,7 @@ func fieldValue(p Profile, key string) string {
 		}
 		f := rv.Field(i)
 		switch f.Kind() {
-		case reflect.Ptr, reflect.Map:
+		case reflect.Pointer, reflect.Map:
 			if f.IsNil() {
 				return ""
 			}

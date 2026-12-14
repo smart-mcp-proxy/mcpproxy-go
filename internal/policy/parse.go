@@ -140,7 +140,7 @@ func walkNode(n *yaml.Node, rt reflect.Type, path string, issues *[]Issue) {
 		return
 	}
 	switch rt.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		walkNode(n, rt.Elem(), path, issues)
 	case reflect.Struct:
 		if n.Kind != yaml.MappingNode {
