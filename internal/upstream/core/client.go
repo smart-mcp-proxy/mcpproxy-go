@@ -58,8 +58,12 @@ type Client struct {
 	// pushed with SetExposeSkills like exposePrompts.
 	exposeSkills atomic.Pointer[bool]
 	globalConfig *config.Config
-	storage      *storage.BoltDB
-	logger       *zap.Logger
+	// oauthCallbackBase is the live global oauth_callback_base_url (issue
+	// #2253), pushed by SetDefaultOAuthCallbackBaseURL on a hot reload;
+	// nil until the first push, when globalConfig's value applies.
+	oauthCallbackBase atomic.Pointer[string]
+	storage           *storage.BoltDB
+	logger            *zap.Logger
 
 	// Upstream server specific logger for debugging
 	upstreamLogger *zap.Logger

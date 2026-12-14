@@ -187,20 +187,6 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 		return result
 	}
 
-	// 6. Default upstream OAuth callback origin (issue #2253). Upstream
-	// clients read the global config when they are built and keep it across
-	// reconnects, and the commit keeps an unchanged server entry's stamp, so a
-	// global-only edit cannot move a running server's redirect address. After
-	// the restart, the DCR hygiene in oauth.createOAuthConfigInternal
-	// re-registers a client that was registered for another redirect URI.
-	if oldCfg.OAuthCallbackBaseURL != newCfg.OAuthCallbackBaseURL {
-		result.ChangedFields = append(result.ChangedFields, "oauth_callback_base_url")
-		result.RequiresRestart = true
-		result.AppliedImmediately = false
-		result.RestartReason = "oauth_callback_base_url changed - upstream OAuth clients pick up the new callback address after a restart"
-		return result
-	}
-
 	// Track hot-reloadable changes
 
 	// secret_file_dirs (issue #1721 — hot-reloadable). Rebuilds the upstream
@@ -252,6 +238,17 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 	}
 	if oldCfg.AnonymousProfile != newCfg.AnonymousProfile {
 		result.ChangedFields = append(result.ChangedFields, "anonymous_profile")
+	}
+
+	// Default upstream OAuth callback origin (issue #2253 — hot-reloadable).
+	// ApplyConfig pushes it to every running upstream client
+	// (Manager.SetGlobalConfig → core.SetDefaultOAuthCallbackBaseURL), and the
+	// next sign-in of each inheriting server uses it. Connections already
+	// signed in keep their tokens; the DCR hygiene re-registers a client
+	// recorded for another redirect URI when its OAuth config is rebuilt.
+	// A trailing slash builds the same redirect URI, so it is no change.
+	if strings.TrimSuffix(oldCfg.OAuthCallbackBaseURL, "/") != strings.TrimSuffix(newCfg.OAuthCallbackBaseURL, "/") {
+		result.ChangedFields = append(result.ChangedFields, "oauth_callback_base_url")
 	}
 
 	// Tool limits (can be hot-reloaded)

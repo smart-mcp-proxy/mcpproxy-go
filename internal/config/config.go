@@ -433,7 +433,8 @@ type Config struct {
 	// /oauth/callback/<server> to MCPProxy. A server's own value wins, and
 	// "loopback" there keeps the loopback callback. Env override
 	// MCPPROXY_OAUTH_CALLBACK_BASE_URL is process-only and never persisted.
-	// Needs a restart: upstream clients read it when they are built.
+	// Live: a reload pushes it to running upstream clients, and each
+	// inheriting server's next sign-in uses it.
 	OAuthCallbackBaseURL string `json:"oauth_callback_base_url,omitempty" mapstructure:"oauth-callback-base-url"`
 	// RemoteOAuth is Spec 145 remote mode: browser login through a tunnel the
 	// user runs, on the existing listener. Off by default; requires

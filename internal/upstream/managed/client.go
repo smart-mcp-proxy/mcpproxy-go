@@ -2363,6 +2363,16 @@ func (mc *Client) GetGlobalConfig() *config.Config {
 // (spec 074, FR-012). Lock-free atomic swap.
 func (mc *Client) SetGlobalConfig(cfg *config.Config) {
 	mc.globalConfig.Store(cfg)
+	// Issue #2253: the core client resolves the OAuth callback address
+	// against the global default; push it so a running instance and a login
+	// client built from cfg agree.
+	if mc.coreClient != nil {
+		var base string
+		if cfg != nil {
+			base = cfg.OAuthCallbackBaseURL
+		}
+		mc.coreClient.SetDefaultOAuthCallbackBaseURL(base)
+	}
 }
 
 // resolveHealthCheckInterval resolves this server's effective health-check
