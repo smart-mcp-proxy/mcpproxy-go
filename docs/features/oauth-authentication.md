@@ -509,6 +509,11 @@ existing single-use state and PKCE flow. The callback needs no API key and does
 not start an OAuth flow; missing, expired, reused and cross-server states fail.
 Callback responses disable caching and referrer disclosure.
 
+If remote sign-in through a tunnel is on (`remote_oauth`, see
+[Remote sign-in](remote-oauth.md)) and `callback_base_url` equals
+`remote_oauth.public_origin`, the callback is answered through the tunnel while
+that server's sign-in is waiting; any other remote request to it gets `404`.
+
 Leave `HEADLESS=true` on a remote host: the Web UI opens the user's browser;
 turning off headless mode only attempts to open a browser on the proxy host.
 Without `callback_base_url`, loopback callbacks behave as before. A configured
