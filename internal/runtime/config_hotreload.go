@@ -240,6 +240,17 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 		result.ChangedFields = append(result.ChangedFields, "anonymous_profile")
 	}
 
+	// Default upstream OAuth callback origin (issue #2253 — hot-reloadable).
+	// ApplyConfig pushes it to every running upstream client
+	// (Manager.SetGlobalConfig → core.SetDefaultOAuthCallbackBaseURL), and the
+	// next sign-in of each inheriting server uses it. Connections already
+	// signed in keep their tokens; the DCR hygiene re-registers a client
+	// recorded for another redirect URI when its OAuth config is rebuilt.
+	// A trailing slash builds the same redirect URI, so it is no change.
+	if strings.TrimSuffix(oldCfg.OAuthCallbackBaseURL, "/") != strings.TrimSuffix(newCfg.OAuthCallbackBaseURL, "/") {
+		result.ChangedFields = append(result.ChangedFields, "oauth_callback_base_url")
+	}
+
 	// Tool limits (can be hot-reloaded)
 	if oldCfg.ToolsLimit != newCfg.ToolsLimit {
 		result.ChangedFields = append(result.ChangedFields, "tools_limit")

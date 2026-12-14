@@ -1042,6 +1042,11 @@ func applyTLSEnvOverrides(cfg *Config) {
 	}
 	envOverride(b, cfg, FieldMCPOAuthEnabled, mcpOAuth != nil, derefBool(mcpOAuth))
 
+	// Issue #2253: MCPPROXY_OAUTH_CALLBACK_BASE_URL sets the default upstream
+	// OAuth callback origin for this process (validated with the config).
+	value = os.Getenv(EnvOAuthCallbackBaseURL)
+	envOverride(b, cfg, FieldOAuthCallbackBaseURL, value != "", value)
+
 	// Spec 145: MCPPROXY_REMOTE_OAUTH_ENABLED (true|1 / false|0) and
 	// MCPPROXY_REMOTE_OAUTH_PUBLIC_ORIGIN, process-only like every override.
 	var remoteOn *bool

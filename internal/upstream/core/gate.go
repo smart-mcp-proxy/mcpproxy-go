@@ -80,7 +80,29 @@ func sendOnGatedTransport(ctx context.Context, cl *client.Client, req transport.
 // the OAuth HTTP client mcp-go uses for registration, code exchange and
 // refresh, run on the instance's gated transport.
 func (c *Client) oauthEnv(ctx context.Context) oauth.Env {
-	return oauth.Env{Ctx: ctx, Transport: c.Gate().HTTPTransport(), Binding: c.CredentialBinding()}
+	env := oauth.Env{Ctx: ctx, Transport: c.Gate().HTTPTransport(), Binding: c.CredentialBinding()}
+	env.DefaultCallbackBaseURL = c.DefaultOAuthCallbackBaseURL()
+	return env
+}
+
+// SetDefaultOAuthCallbackBaseURL pushes the global oauth_callback_base_url of
+// a hot-reloaded config (issue #2253), so this instance's next sign-in uses
+// the same callback address as a login client built from the new config.
+func (c *Client) SetDefaultOAuthCallbackBaseURL(base string) {
+	c.oauthCallbackBase.Store(&base)
+}
+
+// DefaultOAuthCallbackBaseURL is the global oauth_callback_base_url this
+// instance resolves a server's callback address against: the last pushed
+// value, else the one in the config the client was built with.
+func (c *Client) DefaultOAuthCallbackBaseURL() string {
+	if p := c.oauthCallbackBase.Load(); p != nil {
+		return *p
+	}
+	if c.globalConfig != nil {
+		return c.globalConfig.OAuthCallbackBaseURL
+	}
+	return ""
 }
 
 // SetCredentialBinding binds the instance's OAuth state to b, the committed

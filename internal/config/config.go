@@ -427,6 +427,15 @@ type Config struct {
 	// with it off nothing changes. Env override MCPPROXY_MCP_OAUTH_ENABLED is
 	// process-only and never persisted. Live, no restart needed.
 	MCPOAuthEnabled bool `json:"mcp_oauth_enabled,omitempty" mapstructure:"mcp-oauth-enabled"`
+	// OAuthCallbackBaseURL is the default for every upstream server's
+	// oauth.callback_base_url (issue #2253): an HTTPS origin, with no path,
+	// query or credentials, at which a reverse proxy forwards
+	// /oauth/callback/<server> to MCPProxy. A server's own value wins, and
+	// "loopback" there keeps the loopback callback. Env override
+	// MCPPROXY_OAUTH_CALLBACK_BASE_URL is process-only and never persisted.
+	// Live: a reload pushes it to running upstream clients, and each
+	// inheriting server's next sign-in uses it.
+	OAuthCallbackBaseURL string `json:"oauth_callback_base_url,omitempty" mapstructure:"oauth-callback-base-url"`
 	// RemoteOAuth is Spec 145 remote mode: browser login through a tunnel the
 	// user runs, on the existing listener. Off by default; requires
 	// MCPOAuthEnabled; personal edition only. Live, no restart needed.
@@ -2793,7 +2802,7 @@ func (c *Config) oauthRedirectURIErrors() []ValidationError {
 		if server == nil || server.OAuth == nil {
 			continue
 		}
-		if err := ValidateOAuthCallbackBaseURL(server.OAuth.CallbackBaseURL); err != nil {
+		if err := validateServerOAuthCallbackBaseURL(server.OAuth.CallbackBaseURL); err != nil {
 			errors = append(errors, ValidationError{
 				Field: fmt.Sprintf("mcpServers[%d].oauth.callback_base_url", i), Message: err.Error(),
 			})
@@ -2895,6 +2904,10 @@ func NormalizeForwardHeaders(cfg *Config) []ForwardHeaderNormalization {
 // is ignored. Never persisted.
 const EnvMCPOAuthEnabled = "MCPPROXY_MCP_OAUTH_ENABLED"
 
+// EnvOAuthCallbackBaseURL is the process-only environment override for
+// Config.OAuthCallbackBaseURL (issue #2253). Never persisted.
+const EnvOAuthCallbackBaseURL = "MCPPROXY_OAUTH_CALLBACK_BASE_URL"
+
 // EnvForwardClientHeaders is the environment kill switch for client header
 // forwarding (Spec 112 FR-003): false|0|off disables it for the process.
 const EnvForwardClientHeaders = "MCPPROXY_FORWARD_CLIENT_HEADERS"
@@ -2920,6 +2933,16 @@ func (c *Config) validateDetailedCore() []ValidationError {
 	// Spec 145 FR-002: remote mode refuses to start (or a reload is rejected)
 	// rather than serve a partial surface.
 	errors = append(errors, c.remoteOAuthErrors()...)
+
+	// Issue #2253: the global callback default has the per-server rules, minus
+	// the per-server "loopback" opt-out. Fatal at load: every server that
+	// inherits it would otherwise fail its sign-in with the same error.
+	if err := ValidateOAuthCallbackBaseURL(c.OAuthCallbackBaseURL); err != nil {
+		errors = append(errors, ValidationError{
+			Field:   "oauth_callback_base_url",
+			Message: strings.Replace(err.Error(), "oauth.callback_base_url", "oauth_callback_base_url", 1),
+		})
+	}
 
 	// Validate listen address format
 	if c.Listen != "" {
