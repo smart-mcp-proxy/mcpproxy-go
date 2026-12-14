@@ -72,7 +72,7 @@ func newServer(logFile *os.File, timeout time.Duration, legacy bool) *server.MCP
 	if legacy {
 		// Send elicitation/create even to a client on the modern protocol, to see
 		// what it does with it.
-		opts = append(opts, server.WithLegacyServerInitiatedRequests())
+		opts = append(opts, server.WithLegacyServerInitiatedRequests()) //nolint:staticcheck // deliberate: this tool probes the legacy path
 	}
 	s := server.NewMCPServer("elicitation-compat", "0.1.0", opts...)
 	p.srv = s
