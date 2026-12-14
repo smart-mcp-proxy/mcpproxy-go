@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -22,6 +23,9 @@ import (
 func Parse(data []byte) (*Document, []Issue) {
 	if len(data) > MaxDocumentBytes {
 		return nil, []Issue{{Path: "", Code: CodeTooLarge, Message: fmt.Sprintf("the document is %d bytes; at most %d (1 MiB) are allowed", len(data), MaxDocumentBytes)}}
+	}
+	if !utf8.Valid(data) {
+		return nil, []Issue{{Path: "", Code: CodeInvalidSyntax, Message: "the document is not valid UTF-8"}}
 	}
 	data = jsonForYAML(data)
 	var root yaml.Node

@@ -191,3 +191,14 @@ func TestDiff_NilBaseline(t *testing.T) {
 		t.Errorf("summary from nil: %+v", s)
 	}
 }
+
+func TestParse_InvalidUTF8IsRefused(t *testing.T) {
+	for _, src := range []string{
+		"{\"version\": \"mcpproxy.policy/v1\", \"profiles\": {\"a\": {\"title\": \"Caf\xe9\", \"servers\": []}}}",
+		"version: mcpproxy.policy/v1\nprofiles:\n  a:\n    title: \"Caf\xe9\"\n    servers: []\n",
+	} {
+		if _, issues := Parse([]byte(src)); !hasIssue(issues, "", CodeInvalidSyntax) {
+			t.Errorf("want invalid_syntax, got %+v", issues)
+		}
+	}
+}
