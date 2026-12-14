@@ -174,3 +174,41 @@
 - name: "help wanted"
   color: "008672"
   description: "Extra attention is needed"
+
+# ---------------------------------------------------------------------------
+# Labels other tools apply by name. The sync deletes any label not listed in
+# this file, so they must stay here: issue templates (bug, enhancement),
+# Dependabot (dependencies and the ecosystem labels) and the in-app feedback
+# pipeline (user-feedback).
+# ---------------------------------------------------------------------------
+- name: "bug"
+  color: "D73A4A"
+  description: "Something isn't working"
+
+- name: "enhancement"
+  color: "A2EEEF"
+  description: "New feature or request"
+
+- name: "dependencies"
+  color: "0366D6"
+  description: "Pull requests that update a dependency file"
+
+- name: "docker"
+  color: "21CEFF"
+  description: "Pull requests that update docker code"
+
+- name: "github_actions"
+  color: "000000"
+  description: "Pull requests that update GitHub Actions code"
+
+- name: "go"
+  color: "16E2E2"
+  description: "Pull requests that update go code"
+
+- name: "javascript"
+  color: "168700"
+  description: "Pull requests that update javascript code"
+
+- name: "user-feedback"
+  color: "FBCA04"
+  description: "Submitted through the in-app feedback form"
