@@ -10,7 +10,9 @@
 
 Hashed assets (`/ui/assets/*`): framing headers as today; caching unchanged.
 
-Body: the index contains exactly one `<base href="…">`, value `html.EscapeString(prefix + "/ui/")`.
+Body: the index contains exactly one `<base href="…">`, value `html.EscapeString(prefix + "/ui/")`. On the ingress listener it also carries `<meta name="mcpproxy-listener" content="ingress">` (fixed value).
+
+The same header policy applies on both listeners. `X-Forwarded-Prefix` is read only on the ingress listener; `X-Ingress-Path` is never read.
 
 ## Always `'none'` / `DENY`, whatever the setting
 
@@ -23,7 +25,9 @@ Body: the index contains exactly one `<base href="…">`, value `html.EscapeStri
 
 | Condition | Status | Body |
 |---|---|---|
-| trusted peer, header trust on, prefix header invalid, repeated, comma list, or both headers differ | 400 | `invalid forwarded prefix` (fixed text) |
+| ingress listener, `X-Forwarded-Prefix` invalid, empty, `/`, repeated or a comma list | 400 | `invalid forwarded prefix` (fixed text) |
+| ingress listener, route outside `/ui/`, `/api/v1/`, `/events` (incl. `/mcp*`, `/.well-known/*`, `/oauth/*`, `/swagger/`, `/ui/authorize`, `/api/v1/oauth/authorizations/*`) | 404 | standard not-found |
+| ingress listener, peer not in `allowed_peers`, wrong socket credentials, or loopback match while remote mode is on | — | connection closed before any HTTP is read |
 | consent route requested with `Sec-Fetch-Dest: iframe` | 403 | `this page cannot be shown in a frame` |
 | `web_ui_base_path` on disk invalid, request for `/ui/*` or under the alias | 503 | `web_ui_base_path is invalid; see mcpproxy doctor` |
 
@@ -42,6 +46,6 @@ Handlers emit the unprefixed path; the prefix middleware's response wrapper prep
 
 ## Cookies (server edition)
 
-Session cookie: `Path=P/` when `P` non-empty, else `Path=/`; clearing uses the path recorded on the session. A session whose recorded path differs from the one the request requires is revoked and cleared. Other attributes unchanged.
+Session cookie: `Path=P/` when `P` non-empty (static base, or a header prefix on the ingress listener), else `Path=/`; clearing uses the path recorded on the session. A session whose recorded path differs from the one the request requires is revoked and cleared. Other attributes unchanged.
 
 Provider callbacks (login with any provider, credential connect): `<public origin> + web_ui_base_path + <callback path>`, public origin = `public_url` or the trusted forwarded scheme+host; static base only, never a header prefix.

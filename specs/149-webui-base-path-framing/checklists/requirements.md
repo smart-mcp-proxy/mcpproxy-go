@@ -32,3 +32,4 @@
 ## Notes
 
 - OQ-1 (personal-edition key storage under a base path) blocks the slice that implements FR-016's replacement, not the rest.
+- 2026-12-14 revision: the header prefix moved to a separate opt-in ingress listener (FR-030..FR-039, maintainer decision on research option O3); OQ-2 resolved (`X-Ingress-Path` not read); OQ-4 added (same-origin frame exemption). This revision was self-checked only; the PR's review budget was already spent.

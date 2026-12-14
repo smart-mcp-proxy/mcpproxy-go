@@ -19,14 +19,19 @@ curl -s 127.0.0.1:18080/mcpproxy/ui/ | grep -c '<base'    # alias: → 1
 
 Then run the Playwright sweep through the test proxy (`e2e/web-ui-sweep`, `BASE_PATH=/mcpproxy PROXY_MODE=strip|keep`).
 
-## Header mode
+## Ingress listener (header prefix)
 
 ```bash
-# config: "trusted_proxies": ["127.0.0.1"], "web_ui_trust_forwarded_prefix": true
-curl -s 127.0.0.1:18080/ui/ -H 'X-Forwarded-Prefix: /api/hassio_ingress/abc' | grep -o '<base href="[^"]*">'
-curl -si 127.0.0.1:18080/ui/ -H 'X-Forwarded-Prefix: //evil.example' | head -1   # → 400
+# config: "web_ui_ingress": {"listen": "127.0.0.1:18099", "allowed_peers": ["127.0.0.1"]}   (remote mode off: loopback allowed)
+# restart the core after adding it
+curl -s 127.0.0.1:18099/ui/ -H 'X-Forwarded-Prefix: /api/hassio_ingress/abc' | grep -o '<base href="[^"]*">'
+# → <base href="/api/hassio_ingress/abc/ui/">
+curl -si 127.0.0.1:18099/ui/ -H 'X-Forwarded-Prefix: //evil.example' | head -1   # → 400
+curl -si 127.0.0.1:18099/mcp | head -1                                            # → 404
+curl -si 127.0.0.1:18099/api/v1/servers | head -1                                 # → 401 (key still required)
+curl -s 127.0.0.1:18080/ui/ -H 'X-Forwarded-Prefix: /x' | grep -o '<base href="[^"]*">'  # main listener → <base href="/ui/">
 ```
-Repeat from a non-loopback, untrusted address: the header is ignored.
+Turn remote mode on: the loopback ingress listener stops accepting (connections closed) and doctor reports an error. With a non-loopback `listen`, a connection from an unlisted address is closed before any response.
 
 ## Framing
 

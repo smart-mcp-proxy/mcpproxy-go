@@ -4,6 +4,10 @@ Date: 2026-12-14
 
 This is research only. It is not a decision. No code, spec or issue was changed.
 
+**Outcome (2026-12-14):** the maintainer chose option O3 ("Yes, spec it"). Spec 149 now specifies it (spec.md FR-030..FR-039).
+
+**CVE status (added when this report joined the Spec 149 PR).** Only these IDs were confirmed by the verification pass (section 7a): CVE-2024-45410, CVE-2024-45806, CVE-2026-39858, CVE-2025-49596, CVE-2025-66416. Every other CVE or GHSA ID in this report is **unconfirmed** (search snippet, aggregator, or not checked on NVD) and is marked so where it appears outside section 6. The spec, plan and contracts do not cite any of them as fact; the decision rests on the code facts in section 7 and on fail-closed reasoning, not on these IDs.
+
 ## Recommendation
 
 Do not try to tell ingress from a tunnel on the main listener. Give the trusted ingress its own listener with its own role (option O3). The main listener and the Spec 145 classifier (FR-005) stay as they are. The ingress listener is opt-in, is never the tunnel target, and fails closed. It starts only with an explicit, exact peer allow-list (for example `172.30.32.2`) or as a Unix socket with strict file permissions. It refuses an empty list, any wildcard or CIDR wider than a single address, and any loopback entry or loopback TCP bind while remote mode is on. It serves only `/ui`, `/api/v1` and `/events`. It never serves `/mcp` or the Spec 145 remote OAuth routes. The API key stays required on every request. `X-Forwarded-Prefix` is honoured only on this listener. For the Home Assistant (HA) case, the app sets `ingress_port` to the ingress listener, and the tunnel keeps pointing at the main listener. If felipecrs keeps his own proxy in front, the proxy does the `allow 172.30.32.2; deny all` check and forwards to the Unix socket. This is the same shape most HA apps already use: a dedicated ingress port pinned to `172.30.32.2` ([Node-RED app template](https://github.com/hassio-addons/addon-node-red/blob/main/node-red/rootfs/etc/nginx/templates/ingress.gtpl), [Zigbee2MQTT proxy](https://github.com/zigbee2mqtt/hassio-zigbee2mqtt/blob/master/zigbee2mqtt-proxy/nginx.conf.gtpl)). Second choice is O4 (an exact trusted peer on the shared listener): smaller change, but it breaks when his proxy sits in front. O5 (shared secret header) is a useful add-on, not a base. O1 (no code change) works today for him but depends on the "residual case" already accepted in Spec 145. Reject O7, O8 and O9.
@@ -122,7 +126,7 @@ Fail closed, by design. The listener refuses to start when: the allow-list is em
 
 ### Remaining risk
 - An operator places the tunnel app's address in the allow-list, or points a tunnel at the ingress listener from a listed address. Then tunnel traffic gets `/ui` and `/api/v1`, still behind the API key. `/mcp` is not served on this listener.
-- ESPHome shows the cost of a listener that skips auth and is bound too wide: before 1.0.10 its trusted ingress site bound `0.0.0.0` under host networking, and any LAN device got the unauthenticated dashboard (CVE-2026-59177, CVSS 8.8 per OSV) ([OSV](https://osv.dev/vulnerability/CVE-2026-59177)). Here the API key is still required, and wildcard binds and peers are refused.
+- ESPHome shows the cost of a listener that skips auth and is bound too wide: before 1.0.10 its trusted ingress site bound `0.0.0.0` under host networking, and any LAN device got the unauthenticated dashboard (CVE-2026-59177 (unconfirmed), CVSS 8.8 per OSV) ([OSV](https://osv.dev/vulnerability/CVE-2026-59177)). Here the API key is still required, and wildcard binds and peers are refused.
 - The peer address of HA ingress for `host_network: true` apps is not verified (see section 8).
 - Reverses nothing in OQ-1 as written. OQ-1 decided against "a second listener for remote traffic" (spec 145 spec.md:321, :333). That is the inverse of this option (see O9). The stated reason (spec 145 spec.md, "Relation to Spec 089") is that "the tunnel connects to `localhost`", so the operator configures only the public origin. That reason is about where the tunnel points; it does not cover a listener the tunnel never targets. O3 puts the trusted role on the new listener and leaves remote traffic on the one listener, so it is a different case; but the maintainer may read OQ-1 more broadly ("one listener"), so this needs his ruling.
 
@@ -155,7 +159,7 @@ Fail closed if validated like O3: refuse to start on empty, wildcard, loopback o
 The tunnel shares the listener. A single bug in the route allow-list or the class rule exposes the UI to a request class that should not have it. Peer addresses in Docker and HA networks can change; with `host_network` the peer may be the bridge gateway (not verified). Envoy's CVE-2024-45806 shows the danger of treating private-range peers as trusted by default ([NVD](https://nvd.nist.gov/vuln/detail/CVE-2024-45806); Envoy since 1.33.0 treats no address as internal unless configured, [headers docs](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/headers)).
 
 ### Evidence
-Same as O3 for the HA peer. Envoy and Grafana show the risk of broad lists: Grafana's IPv6 allow-list entries without a mask defaulted to `/32` (CVE-2026-33376, [advisory](https://grafana.com/security/security-advisories/cve-2026-33376)).
+Same as O3 for the HA peer. Envoy and Grafana show the risk of broad lists: Grafana's IPv6 allow-list entries without a mask defaulted to `/32` (CVE-2026-33376 (unconfirmed), [advisory](https://grafana.com/security/security-advisories/cve-2026-33376)).
 
 ---
 
@@ -262,7 +266,7 @@ Main listener rules relax (FR-005 (c), (d)). This is the second listener for rem
 Not fail closed. If the operator points the tunnel at the main listener, the relaxed main listener exposes the UI and API to the tunnel. Default and mistake paths both lead to exposure.
 
 ### Remaining risk
-It is acceptable only if the main listener keeps FR-005. Then it does not solve the HA case. Rejected. This is the shape ESPHome had when its auth-skipping site was bound too wide ([OSV](https://osv.dev/vulnerability/CVE-2026-59177)).
+It is acceptable only if the main listener keeps FR-005. Then it does not solve the HA case. Rejected. This is the shape ESPHome had when its auth-skipping site was bound too wide ([OSV](https://osv.dev/vulnerability/CVE-2026-59177 (unconfirmed))).
 
 ### Evidence
 Spec 145 OQ-1; ESPHome advisory.
@@ -319,14 +323,14 @@ All rows carry a source from the notes. Claims without a source in the notes wer
 
 | Product | Fact | Source |
 |---|---|---|
-| Gitea | Trusted proxies default `127.0.0.0/8,::1/128`. The official Docker template hard-coded `*` (CVE-2026-20896). | [app.example.ini](https://raw.githubusercontent.com/go-gitea/gitea/main/custom/conf/app.example.ini), [GitLab advisory](https://advisories.gitlab.com/golang/code.gitea.io/gitea/CVE-2026-20896/) |
+| Gitea | Trusted proxies default `127.0.0.0/8,::1/128`. The official Docker template hard-coded `*` (CVE-2026-20896 (unconfirmed)). | [app.example.ini](https://raw.githubusercontent.com/go-gitea/gitea/main/custom/conf/app.example.ini), [GitLab advisory](https://advisories.gitlab.com/golang/code.gitea.io/gitea/CVE-2026-20896/) |
 | Grafana | Auth proxy with optional IP `whitelist`. | [docs](https://grafana.com/docs/grafana/latest/setup-grafana/configure-security/configure-authentication/auth-proxy/) |
 | Vaultwarden | `IP_HEADER` honoured only from `IP_HEADER_TRUSTED_PROXIES`. | [.env.template](https://raw.githubusercontent.com/dani-garcia/vaultwarden/main/.env.template) |
 | Nextcloud | `trusted_proxies` list; "Any host in a trusted range can spoof X-Forwarded-For". | [docs](https://docs.nextcloud.com/server/latest/admin_manual/configuration_server/reverse_proxy_configuration.html) |
 | Jupyter | `trust_xheaders` default False; locality is by Host, not by peer. | [config](https://jupyter-server.readthedocs.io/en/latest/other/full-config.html) |
 | Syncthing | Localhost-bound GUI enforces a localhost-looking Host; GUI can be a Unix socket. | [config](https://docs.syncthing.net/users/config.html) |
 | Frigate | Ports split: 8971 authenticated, 5000 unauthenticated. Optional `X-Proxy-Secret`. | [auth docs](https://raw.githubusercontent.com/blakeblackshear/frigate/dev/docs/docs/configuration/authentication.md) |
-| ESPHome | Separate trusted ingress site; bound `0.0.0.0` before 1.0.10 (CVE-2026-59177). | [OSV](https://osv.dev/vulnerability/CVE-2026-59177) |
+| ESPHome | Separate trusted ingress site; bound `0.0.0.0` before 1.0.10 (CVE-2026-59177 (unconfirmed)). | [OSV](https://osv.dev/vulnerability/CVE-2026-59177) |
 | n8n | Hop-count trust (`N8N_PROXY_HOPS`); separate webhook hostname. | [deployment env](https://docs.n8n.io/hosting/configuration/environment-variables/deployment/), [webhook URL](https://docs.n8n.io/hosting/configuration/configuration-examples/webhook-url/) |
 | Sub-path norm | Static config: Grafana `root_url`, Gitea `ROOT_URL`, Pi-hole `webserver.paths.prefix`, Jupyter `base_url`, Vaultwarden `DOMAIN`. No product read honours a per-request prefix header. | [Grafana](https://grafana.com/tutorials/run-grafana-behind-a-proxy/), [Gitea](https://raw.githubusercontent.com/go-gitea/gitea/main/custom/conf/app.example.ini), [FTL](https://raw.githubusercontent.com/pi-hole/FTL/master/src/config/config.c), [Jupyter](https://jupyter-server.readthedocs.io/en/latest/other/full-config.html), [Vaultwarden](https://raw.githubusercontent.com/dani-garcia/vaultwarden/main/.env.template) |
 

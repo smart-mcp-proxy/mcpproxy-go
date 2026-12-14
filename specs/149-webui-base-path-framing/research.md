@@ -1,6 +1,6 @@
 # Research: Web UI base path and opt-in framing (Spec 149)
 
-Sources: issue #2254 and its repro; Traefik CVE-2020-15129 and CVE-2024-52003; OWASP Clickjacking Defense Cheat Sheet; Grafana `root_url` / `serve_from_sub_path` / `allow_embedding`; Home Assistant add-on ingress docs; MDN on `<base>`, `base-uri`, `frame-ancestors`, `X-Frame-Options`, `Sec-Fetch-Dest`, storage partitioning. Code facts are from `origin/main` at 2b098a774.
+Sources: issue #2254 and its repro; [research-ingress-vs-remote.md](research-ingress-vs-remote.md) (ingress vs remote tunnel on one listener, nine options, the basis of the ingress-listener decision; its unconfirmed CVE IDs are marked there and are not relied on here); Traefik CVE-2020-15129 and CVE-2024-52003; OWASP Clickjacking Defense Cheat Sheet; Grafana `root_url` / `serve_from_sub_path` / `allow_embedding`; Home Assistant add-on ingress docs; MDN on `<base>`, `base-uri`, `frame-ancestors`, `X-Frame-Options`, `Sec-Fetch-Dest`, storage partitioning. Code facts are from `origin/main` at 2b098a774.
 
 ## R1 — How the prefix reaches the page: `<base href>` vs relative URLs
 
@@ -20,12 +20,14 @@ Sources: issue #2254 and its repro; Traefik CVE-2020-15129 and CVE-2024-52003; O
 
 ## R2 — Accepting a prefix from a proxy header
 
-**Decision**: A static `web_ui_base_path` is the primary mechanism. `X-Forwarded-Prefix` (and `X-Ingress-Path`, OQ-2) are honoured only when `web_ui_trust_forwarded_prefix` is on, the static value is empty and the TCP peer is in `trusted_proxies` (the existing `config.ForwardedHeaders` trust decision). Validation rejects, never sanitises (FR-003). A header prefix changes generated URLs only, never routing.
+**Decision**: A static `web_ui_base_path` is the primary mechanism. `X-Forwarded-Prefix` is honoured only on the opt-in ingress listener (R7), when the static value is empty; the main listener never reads it, and `X-Ingress-Path` is not read anywhere (HA deprecates it). Validation rejects, never sanitises (FR-003). A header prefix changes generated URLs only, never routing.
+
+*Superseded draft*: an earlier version honoured the header on the main listener from a `trusted_proxies` peer behind a separate flag. It could not work while Spec 145 remote mode is on (the request is classed remote first), and `trusted_proxies` is a poor trust key (an HA Cloudflared app tells users to trust its whole network range there). Replaced by R7.
 
 **Rationale**:
 - Traefik CVE-2020-15129: Traefik built a redirect `Location` from `X-Forwarded-Prefix` taken from the client, giving an open redirect (`X-Forwarded-Prefix: //evil.example`). Lessons: never trust the header from an arbitrary peer; never put it in a redirect raw; refuse `//` and schemes.
 - Traefik CVE-2024-52003: years after the first fix, the header was still accepted from an untrusted client and could still steer a redirect to an external site. Lessons: the trust check must be on the peer, not on the header's shape; and a deny-list of bad shapes is fragile — an allow-list character set without `:`, `%`, `\`, with `//` and dot segments refused, plus site-relative redirect building, removes the class.
-- A trusted-peer check alone is not enough when `trusted_proxies` was set for another reason (Spec 107 server edition behind an ingress): a separate opt-in flag keeps an existing deployment's behaviour unchanged.
+- The trust check must not reuse `trusted_proxies`: it is set for other reasons (Spec 107 client IP, forwarded scheme/host) and honouring a new header there would change existing deployments silently.
 - Routing stays static so that no header can move a request onto a different handler (path confusion between what the proxy authorised and what the core serves).
 - The `remoteChokePoint` (`internal/server/remote_ingress.go`) is the outermost handler and classifies first (Spec 145 FR-005); prefix handling sits inside the local chain, so it cannot change classification.
 
@@ -55,8 +57,22 @@ Sources: issue #2254 and its repro; Traefik CVE-2020-15129 and CVE-2024-52003; O
 
 ## R5 — Hot reload
 
-**Decision**: All three settings are read per request from the live config and listed in `DetectConfigChanges` (`internal/runtime/config_hotreload.go`), like `trusted_proxies` at line 458. No route is registered differently: the alias is a middleware in the local chain that reads the live value.
+**Decision**: `web_ui_base_path` and `web_ui_frame_ancestors` are read per request from the live config and listed in `DetectConfigChanges` (`internal/runtime/config_hotreload.go`), like `trusted_proxies` at line 458. No route is registered differently: the alias is a middleware in the local chain that reads the live value. `web_ui_ingress` opens a socket, so it is restart-gated (`RequiresRestart`), like `listen`; its remote-mode loopback rule is checked per connection.
 
 ## R6 — Interaction with Spec 145 remote mode
 
-**Finding**: When remote mode is on (or was used and not reset), the choke point classifies every request; an ingress peer (`172.30.32.2`) is a non-loopback peer and carries forwarding headers, so it is remote and the UI is refused. This spec keeps that (FR-013) and documents it.
+**Finding**: When remote mode is on (or was used and not reset), the choke point classifies every request on the main listener; an ingress peer (`172.30.32.2`) is a non-loopback peer and carries forwarding headers, so it is remote and the UI is refused. This spec keeps that on the main listener (FR-013) and gives ingress its own listener (R7).
+
+## R7 — A separate ingress listener (maintainer decision, 2026-12-14)
+
+**Decision**: Option O3 of [research-ingress-vs-remote.md](research-ingress-vs-remote.md): an opt-in second listener with the ingress role (TCP with an exact peer allow-list, or a Unix socket with strict permissions), serving only `/ui`, `/api/v1` and `/events`, with the API key still required and its own connection source, reading `X-Forwarded-Prefix`; fail closed on an empty list, wildcard, CIDR wider than one address, wildcard bind, or a loopback bind/entry while remote mode is on.
+
+**Rationale** (detail in the report):
+- The classifier is strict on purpose: any forwarding header or a non-loopback peer makes a request remote. An HA ingress request carries both, so exempting one header (O2) does not help, and a header cannot separate ingress from a tunnel on one listener.
+- The only transport-level proof that a request came through Supervisor is the peer address (`172.30.32.2`); a dedicated port pinned to that peer is the HA app norm (Node-RED, Zigbee2MQTT templates).
+- A separate mux, not a filter on the main mux, so a routing mistake cannot expose `/mcp`.
+- The tray socket's admin-without-key source must not leak to an ingress socket: the source is decided by the accepting listener.
+
+**Relation to Spec 145 OQ-1**: that decision rejected a second listener for remote traffic (the tunnel connects to `localhost`). The ingress listener is never a tunnel target and serves no remote route, so remote traffic stays on the one listener; the maintainer approved it explicitly.
+
+**Alternatives considered**: O1 static path plus a header-stripping proxy (works today, relies on Spec 145's residual case); O2 header exemption; O4 exact peer on the shared listener (second choice; breaks behind the app's own proxy); O5 shared secret header, O6 PROXY protocol, O7 mTLS (possible add-ons, out of scope); O8 Host split and O9 dedicated remote listener (rejected: not fail closed).
