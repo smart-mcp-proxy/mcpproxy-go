@@ -71,6 +71,21 @@ func TestTruncate_TextChunkModeForJSONWithoutArrays(t *testing.T) {
 	assert.Contains(t, result.TruncatedContent, "text chunks:")
 }
 
+func TestTruncate_TextChunksPreserveOutOfRangeNumber(t *testing.T) {
+	content := `{"description":"` + strings.Repeat("x", rebuildLimit) + `","value":1e400}`
+	require.True(t, json.Valid([]byte(content)))
+
+	result := NewTruncator(rebuildLimit).Truncate(content, "synthetic:large_number", nil)
+	require.True(t, result.CacheAvailable)
+	require.Equal(t, cache.TextChunksRecordPath, result.RecordPath)
+	require.NotEmpty(t, result.CacheKey)
+
+	manager := newRebuildCache(t)
+	require.NoError(t, manager.Store(result.CacheKey, "synthetic:large_number", nil, content, result.RecordPath, result.TotalRecords))
+	chunks := joinAllPages(t, manager, result.CacheKey, suggestedPageSize(t, result.TruncatedContent))
+	assert.Equal(t, content, strings.Join(chunks, ""))
+}
+
 // TestTruncate_RecordModeStaysForPagedLists is the regression guard: a response
 // record paging can rebuild must keep the record banner and the array it names.
 func TestTruncate_RecordModeStaysForPagedLists(t *testing.T) {
