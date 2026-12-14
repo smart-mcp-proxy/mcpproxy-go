@@ -422,6 +422,11 @@ var errNoRecordArray = errors.New("no record array found")
 func (t *Truncator) analyzeJSONStructure(content, pinnedPath string) (*jsonAnalysis, error) {
 	var data interface{}
 	if err := json.Unmarshal([]byte(content), &data); err != nil {
+		// A valid number such as 1e400 can overflow float64. Record paging
+		// needs the same decode, but text chunks preserve the original bytes.
+		if _, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+			return nil, errNoRecordArray
+		}
 		return nil, fmt.Errorf("invalid JSON: %w", err)
 	}
 
