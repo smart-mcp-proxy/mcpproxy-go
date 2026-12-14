@@ -343,6 +343,16 @@ components:
             $ref: '#/components/schemas/config.ServerConfig'
           type: array
           uniqueItems: false
+        oauth_callback_base_url:
+          description: |-
+            OAuthCallbackBaseURL is the default for every upstream server's
+            oauth.callback_base_url (issue #2253): an HTTPS origin, with no path,
+            query or credentials, at which a reverse proxy forwards
+            /oauth/callback/<server> to MCPProxy. A server's own value wins, and
+            "loopback" there keeps the loopback callback. Env override
+            MCPPROXY_OAUTH_CALLBACK_BASE_URL is process-only and never persisted.
+            Needs a restart: upstream clients read it when they are built.
+          type: string
         oauth_expiry_warning_hours:
           description: Health status settings
           type: number

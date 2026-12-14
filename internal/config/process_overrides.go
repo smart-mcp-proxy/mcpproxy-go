@@ -100,6 +100,7 @@ var (
 	FieldHTTPWriteTimeout         = scalar("http_write_timeout", func(c *Config) **Duration { return &c.HTTPWriteTimeout })
 	FieldHTTPIdleTimeout          = scalar("http_idle_timeout", func(c *Config) **Duration { return &c.HTTPIdleTimeout })
 	FieldMCPOAuthEnabled          = scalar("mcp_oauth_enabled", func(c *Config) *bool { return &c.MCPOAuthEnabled })
+	FieldOAuthCallbackBaseURL     = scalar("oauth_callback_base_url", func(c *Config) *string { return &c.OAuthCallbackBaseURL })
 	FieldForwardClientHeaders     = scalar("forward_client_headers", func(c *Config) **bool { return &c.ForwardClientHeaders })
 
 	FieldLogLevel = Field[string]{

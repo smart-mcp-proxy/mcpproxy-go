@@ -509,6 +509,47 @@ existing single-use state and PKCE flow. The callback needs no API key and does
 not start an OAuth flow; missing, expired, reused and cross-server states fail.
 Callback responses disable caching and referrer disclosure.
 
+#### One callback origin for every server
+
+When every upstream sits behind the same reverse proxy (a container behind
+Home Assistant ingress or Tailscale Serve, say), set the origin once at the top
+level instead of in each server's `oauth` block:
+
+```json
+{
+  "oauth_callback_base_url": "https://proxy.example.ts.net:8447",
+  "mcpServers": [
+    { "name": "linear", "url": "https://mcp.linear.app/mcp", "protocol": "http" },
+    { "name": "github", "url": "https://api.githubcopilot.com/mcp/", "protocol": "http",
+      "oauth": { "client_id": "Iv1.abc", "callback_base_url": "loopback" } }
+  ]
+}
+```
+
+or, for one process, `MCPPROXY_OAUTH_CALLBACK_BASE_URL=https://proxy.example.ts.net:8447`
+(never written to the config file). The rules for each server:
+
+| Server's `oauth.callback_base_url` | Callback used |
+|---|---|
+| unset or `""` | the top-level `oauth_callback_base_url`, or loopback when that is unset |
+| an HTTPS origin | that origin; the server's own value always wins |
+| `"loopback"` | the loopback callback, whatever the top-level value |
+
+`"loopback"` is the only non-URL value accepted, and only per server; the
+top-level value follows the same HTTPS-origin rules as the per-server field,
+and an invalid one stops MCPProxy from loading the config.
+
+Changing `oauth_callback_base_url` needs a restart: running upstream
+connections keep the callback address they started with (a config apply
+reports `requires_restart`). After the restart each inheriting server sends
+its new redirect URI on its next sign-in. A dynamically registered client
+recorded for the old redirect URI is discarded and registered again; a static
+client must have the new callback URL registered with its provider first. If
+a server then shows that it needs a login, sign in again in the Web UI or with
+`mcpproxy auth login --server=<name>`. Editing a server's own
+`oauth.callback_base_url` (including setting `"loopback"`) still applies at
+once and signs that server out, like any other change to its `oauth` block.
+
 Leave `HEADLESS=true` on a remote host: the Web UI opens the user's browser;
 turning off headless mode only attempts to open a browser on the proxy host.
 Without `callback_base_url`, loopback callbacks behave as before. A configured

@@ -80,7 +80,11 @@ func sendOnGatedTransport(ctx context.Context, cl *client.Client, req transport.
 // the OAuth HTTP client mcp-go uses for registration, code exchange and
 // refresh, run on the instance's gated transport.
 func (c *Client) oauthEnv(ctx context.Context) oauth.Env {
-	return oauth.Env{Ctx: ctx, Transport: c.Gate().HTTPTransport(), Binding: c.CredentialBinding()}
+	env := oauth.Env{Ctx: ctx, Transport: c.Gate().HTTPTransport(), Binding: c.CredentialBinding()}
+	if c.globalConfig != nil {
+		env.DefaultCallbackBaseURL = c.globalConfig.OAuthCallbackBaseURL
+	}
+	return env
 }
 
 // SetCredentialBinding binds the instance's OAuth state to b, the committed

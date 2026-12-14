@@ -1192,13 +1192,11 @@ func createOAuthConfigInternal(env Env, serverConfig *config.ServerConfig, stora
 	// It is never obtained from — nor refreshable by — Dynamic Client Registration,
 	// so the DCR "clear and re-register" recovery paths below must never wipe it.
 	hasStaticClientID := serverConfig.OAuth != nil && serverConfig.OAuth.ClientID != ""
-	var remoteRedirectURI string
-	if serverConfig.OAuth != nil {
-		var err error
-		remoteRedirectURI, err = config.OAuthRemoteCallbackURL(serverConfig.OAuth.CallbackBaseURL, serverConfig.Name)
-		if err != nil {
-			return nil, err
-		}
+	// The effective callback base: the server's own oauth.callback_base_url,
+	// none for its "loopback" opt-out, else the global default (issue #2253).
+	remoteRedirectURI, err := config.OAuthRemoteCallbackURL(config.EffectiveOAuthCallbackBaseURL(env.DefaultCallbackBaseURL, serverConfig), serverConfig.Name)
+	if err != nil {
+		return nil, err
 	}
 
 	// An explicit `oauth.redirect_uri` pins the loopback callback port. Providers

@@ -187,6 +187,20 @@ func DetectConfigChanges(oldCfg, newCfg *config.Config) *ConfigApplyResult {
 		return result
 	}
 
+	// 6. Default upstream OAuth callback origin (issue #2253). Upstream
+	// clients read the global config when they are built and keep it across
+	// reconnects, and the commit keeps an unchanged server entry's stamp, so a
+	// global-only edit cannot move a running server's redirect address. After
+	// the restart, the DCR hygiene in oauth.createOAuthConfigInternal
+	// re-registers a client that was registered for another redirect URI.
+	if oldCfg.OAuthCallbackBaseURL != newCfg.OAuthCallbackBaseURL {
+		result.ChangedFields = append(result.ChangedFields, "oauth_callback_base_url")
+		result.RequiresRestart = true
+		result.AppliedImmediately = false
+		result.RestartReason = "oauth_callback_base_url changed - upstream OAuth clients pick up the new callback address after a restart"
+		return result
+	}
+
 	// Track hot-reloadable changes
 
 	// secret_file_dirs (issue #1721 — hot-reloadable). Rebuilds the upstream
