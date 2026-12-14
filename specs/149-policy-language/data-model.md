@@ -218,7 +218,6 @@ type PolicyRuleRef struct {
     ArgPath, MatcherKind string
     ArgsComplete bool // false when stored arguments were masked or cut
     Door         string // call_tool | direct | single_server | code_execution | rest_replay
-    AskEligible  bool   // FR-052 evaluated on the live session at refusal time; suggestions re-check the supported list and credential liveness
 }
 type PolicyChangeRef struct {
     Door, Outcome string        // outcome: applied|proposed|approved|rejected_proposal|stale|rejected|invalid_file|conflict_file
