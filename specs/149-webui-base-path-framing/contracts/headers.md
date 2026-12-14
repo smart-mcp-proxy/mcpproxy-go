@@ -44,4 +44,4 @@ Handlers emit the unprefixed path; the prefix middleware's response wrapper prep
 
 Session cookie: `Path=P/` when `P` non-empty, else `Path=/`; clearing uses the path recorded on the session. A session whose recorded path differs from the one the request requires is revoked and cleared. Other attributes unchanged.
 
-OIDC callback: `public_url + web_ui_base_path + /api/v1/auth/callback` (static base only).
+Provider callbacks (login with any provider, credential connect): `<public origin> + web_ui_base_path + <callback path>`, public origin = `public_url` or the trusted forwarded scheme+host; static base only, never a header prefix.

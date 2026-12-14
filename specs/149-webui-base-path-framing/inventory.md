@@ -52,7 +52,7 @@ From `origin/main` 2b098a774. Line numbers may drift by a few lines. "Change" sa
 |---|---|---|
 | `auth/session_store.go:113-124` | session cookie `Path=/` | `Path=P/` when a prefix applies; set/clear symmetric [PR-3s] |
 | `auth/oauth_handler.go:188,923-940` | `defaultLoginRedirect="/ui/"`; `sanitizeLoginRedirect` | default stays `/ui/` (wrapper adds `P`); accept only unprefixed, normal-form `/ui/…` (FR-011a) [PR-3s] |
-| `auth/oauth_handler.go:268-272,964` | callback from `public_url` + `/api/v1/auth/callback` | `public_url + web_ui_base_path + callbackPath`; doctor error for header mode + OIDC without static base [PR-3s, PR-6] |
+| `auth/oauth_handler.go:268-272,964` | callback from `public_url` + `/api/v1/auth/callback` | `<public origin> + web_ui_base_path + callbackPath` (public origin = `public_url` or the trusted forwarded scheme+host), for login (any provider) and credential connect; doctor error for header mode without static base when any login provider or credential connect is configured [PR-3s, PR-6] |
 | `config/server_edition_config.go:246` `ValidatePublicURL` | rejects any path | unchanged (public_url stays origin-only) |
 | `auth/login_pages.go:42` | `<a href="/api/v1/auth/login">` | `P/api/v1/auth/login` (escaped) [PR-3s] |
 | `api/credential_handlers.go:33,308-341` | `/ui/?…` landing redirects; provider callback URL | landing unchanged (wrapper adds `P`); provider callback built per FR-014a with the static base [PR-3s] |
