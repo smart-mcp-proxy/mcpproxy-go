@@ -198,6 +198,35 @@ var reservedProfileSlugs = map[string]struct{}{
 	"p":    {},
 }
 
+// IsReservedProfileSlug reports whether name is one of the reserved profile
+// slugs (FR-007). Exported for the Spec 149 policy validator, which applies
+// the same rule to document profile keys.
+func IsReservedProfileSlug(name string) bool {
+	_, reserved := reservedProfileSlugs[name]
+	return reserved
+}
+
+// IsValidProfileTier reports whether s is one of the FR-001 tier values
+// (read, write, destructive).
+func IsValidProfileTier(s string) bool {
+	_, ok := validProfileTiers[s]
+	return ok
+}
+
+// IsValidUnannotatedPolicy reports whether s is one of the FR-001
+// unannotated values (deny, as_write, as_read).
+func IsValidUnannotatedPolicy(s string) bool {
+	_, ok := validUnannotatedPolicies[s]
+	return ok
+}
+
+// ProfileTitleMaxLen and ProfileDescriptionMaxLen are the FR-001 display
+// field limits, counted in runes.
+const (
+	ProfileTitleMaxLen       = 80
+	ProfileDescriptionMaxLen = 500
+)
+
 // validProfileTiers / validUnannotatedPolicies are the FR-001 enum value
 // sets, used by ValidateProfiles' enum checks.
 var validProfileTiers = map[string]struct{}{
@@ -216,13 +245,13 @@ var validUnannotatedPolicies = map[string]struct{}{
 // "server:tool" rule pattern.
 var profilePatternCharPattern = regexp.MustCompile(`^[A-Za-z0-9_.\-/:*]+$`)
 
-// isValidToolPattern reports whether pattern is a syntactically valid
+// IsValidToolPattern reports whether pattern is a syntactically valid
 // "server:tool" glob (FR-004): drawn only from the allowed character set,
 // with a ':' separating a non-empty server segment from a non-empty tool
 // segment (the tool segment itself may contain '*' and further ':' — the
 // FIRST ':' is the separator, matching internal/profile's canonical-identity
 // convention).
-func isValidToolPattern(pattern string) bool {
+func IsValidToolPattern(pattern string) bool {
 	if pattern == "" || !profilePatternCharPattern.MatchString(pattern) {
 		return false
 	}
@@ -230,11 +259,11 @@ func isValidToolPattern(pattern string) bool {
 	return idx > 0 && idx < len(pattern)-1
 }
 
-// patternServer returns the literal server segment of a "server:tool"
+// ProfilePatternServer returns the literal server segment of a "server:tool"
 // pattern (the part before the first ':'), or "" when the pattern has no
 // ':' or that segment itself contains a wildcard (in which case it cannot be
 // resolved to a single server name for the FR-007 outside-servers warning).
-func patternServer(pattern string) (server string, literal bool) {
+func ProfilePatternServer(pattern string) (server string, literal bool) {
 	idx := indexByte(pattern, ':')
 	if idx <= 0 {
 		return "", false
@@ -374,11 +403,11 @@ func ValidateProfilesDetailed(cfg *Config) (warnings []ProfileWarning, err error
 		// Fatal: title / description length (FR-001 limits). Counted in
 		// runes, not bytes: a multi-byte character (e.g. Cyrillic, CJK,
 		// emoji) must count once against the limit, not once per UTF-8 byte.
-		if n := utf8.RuneCountInString(p.Title); n > 80 {
-			return warnings, profileErr(i, "title", "profiles[%d]: title too long (%d chars, max 80)", i, n)
+		if n := utf8.RuneCountInString(p.Title); n > ProfileTitleMaxLen {
+			return warnings, profileErr(i, "title", "profiles[%d]: title too long (%d chars, max %d)", i, n, ProfileTitleMaxLen)
 		}
-		if n := utf8.RuneCountInString(p.Description); n > 500 {
-			return warnings, profileErr(i, "description", "profiles[%d]: description too long (%d chars, max 500)", i, n)
+		if n := utf8.RuneCountInString(p.Description); n > ProfileDescriptionMaxLen {
+			return warnings, profileErr(i, "description", "profiles[%d]: description too long (%d chars, max %d)", i, n, ProfileDescriptionMaxLen)
 		}
 		// Fatal: a negative response limit (0 is the explicit "no limit").
 		if p.ToolResponseLimit != nil && *p.ToolResponseLimit < 0 {
@@ -396,12 +425,12 @@ func ValidateProfilesDetailed(cfg *Config) (warnings []ProfileWarning, err error
 		if p.Tools != nil {
 			// Fatal: pattern syntax, then classify value enum.
 			for _, pat := range p.Tools.Allow {
-				if !isValidToolPattern(pat) {
+				if !IsValidToolPattern(pat) {
 					return warnings, profileErr(i, "tools.allow", "profiles[%d]: invalid tool pattern %q", i, pat)
 				}
 			}
 			for _, pat := range p.Tools.Deny {
-				if !isValidToolPattern(pat) {
+				if !IsValidToolPattern(pat) {
 					return warnings, profileErr(i, "tools.deny", "profiles[%d]: invalid tool pattern %q", i, pat)
 				}
 			}
@@ -413,7 +442,7 @@ func ValidateProfilesDetailed(cfg *Config) (warnings []ProfileWarning, err error
 				// entry up by exact map key, so a '*' here would silently
 				// never match anything rather than classifying every tool
 				// it looks like it should.
-				if !isValidToolPattern(pat) || indexByte(pat, '*') >= 0 {
+				if !IsValidToolPattern(pat) || indexByte(pat, '*') >= 0 {
 					return warnings, profileErr(i, "tools.classify", "profiles[%d]: invalid tool pattern %q", i, pat)
 				}
 				if _, ok := validProfileTiers[tier]; !ok {
@@ -440,7 +469,7 @@ func ValidateProfilesDetailed(cfg *Config) (warnings []ProfileWarning, err error
 				inProfile[s] = struct{}{}
 			}
 			checkRule := func(pat string) {
-				server, literal := patternServer(pat)
+				server, literal := ProfilePatternServer(pat)
 				if !literal {
 					return
 				}

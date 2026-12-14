@@ -254,6 +254,7 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(clientCmd)
 	rootCmd.AddCommand(profileCmd)
 	rootCmd.AddCommand(accessCmd)
+	rootCmd.AddCommand(policyCmd) // Spec 149: policy document (validate, migrate --dry-run)
 	rootCmd.AddCommand(disconnectCmd)
 	rootCmd.AddCommand(GetVersionCommand())
 	rootCmd.AddCommand(GetUpdateCommand())

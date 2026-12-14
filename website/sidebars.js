@@ -109,6 +109,7 @@ const sidebars = {
         'features/tools-preflight',
         'features/needs-attention',
         'features/profiles',
+        'features/policy',
         'features/mcp-credential-lifecycle',
         'features/connect-clients',
         'features/clients-that-defer-tools',

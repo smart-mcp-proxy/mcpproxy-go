@@ -1,0 +1,38 @@
+{
+  "description": "Spec 108 v3 fields and delivery settings: switchable_to [] vs unset, tool_response_limit 0, allow_remote, tools {} vs absent, classify only, wildcard server rules, many allow entries",
+  "profiles": [
+    {"name": "none-switch", "servers": ["github"], "switchable_to": []},
+    {"name": "unset-switch", "servers": ["github"], "max_tier": "write"},
+    {"name": "limits-zero", "servers": ["github"], "tool_response_limit": 0},
+    {"name": "limits-500", "servers": ["github"], "tool_response_limit": 500, "allow_remote": true},
+    {"name": "remote-off", "servers": ["github"], "allow_remote": false},
+    {"name": "tools-empty", "servers": ["github"], "tools": {}},
+    {"name": "classify-only", "servers": ["github", "filesystem"], "max_tier": "read", "unannotated": "deny",
+     "tools": {"classify": {"github:search_code": "read", "filesystem:write_file": "destructive"}}},
+    {"name": "wild", "servers": ["github", "filesystem", "notion"], "max_tier": "write", "unannotated": "as_read",
+     "tools": {"deny": ["*:delete_*", "github:*secret*"], "allow": ["github:delete_branch", "notion:*"]},
+     "management_tools": true, "code_execution": false},
+    {"name": "many-allow", "servers": ["github"], "max_tier": "read",
+     "tools": {"allow": ["github:a1", "github:a2", "github:a3", "github:a4", "github:a5", "github:a6", "github:a7", "github:a8", "github:a9", "github:a10", "github:a11", "github:a1"]}},
+    {"name": "outside-rule", "servers": ["github"], "max_tier": "read",
+     "tools": {"allow": ["notion:update_page"], "deny": ["filesystem:*"], "classify": {"notion:x": "read"}}},
+    {"name": "destructive-unset", "servers": ["github", "filesystem"], "max_tier": "destructive", "switchable_to": ["none-switch", "wild"]}
+  ],
+  "tools": {
+    "github:list_issues": "read",
+    "github:create_issue": "write",
+    "github:delete_repo": "destructive",
+    "github:delete_branch": "destructive",
+    "github:search_code": "unannotated",
+    "github:get_secret_value": "read",
+    "github:a1": "destructive",
+    "github:a10": "write",
+    "github:a12": "write",
+    "filesystem:write_file": "unannotated",
+    "filesystem:delete_file": "destructive",
+    "filesystem:read_text_file": "read",
+    "notion:update_page": "write",
+    "notion:x": "unannotated",
+    "notion:delete_page": "destructive"
+  }
+}
