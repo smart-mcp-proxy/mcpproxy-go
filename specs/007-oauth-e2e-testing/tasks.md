@@ -241,7 +241,7 @@ Based on plan.md:
 - [x] T085 [US9] Implement OAuth health check in doctor command in `internal/management/diagnostics.go`
 - [ ] T086 [US9] Add discovery endpoint reachability check to doctor in `internal/management/diagnostics.go`
 - [x] T087 [US9] Add actionable hints for common OAuth errors to doctor in `internal/management/diagnostics.go`
-- [ ] T088 [US9] Write tests verifying auth status output format in `cmd/mcpproxy/auth_cmd_test.go`
+- [x] T088 [US9] Write tests verifying auth status output format in `cmd/mcpproxy/auth_cmd_test.go`
 - [x] T089 [US9] Write tests verifying doctor OAuth checks in `internal/management/diagnostics_test.go`
 
 **Checkpoint**: User Story 9 complete - Observability enhanced

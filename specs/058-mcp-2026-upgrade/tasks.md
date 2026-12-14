@@ -94,7 +94,7 @@ Single Go project. Backend paths are repo-relative: `internal/`, `cmd/`, `bench/
 
 **Independent test**: point a client of each era at the same instance; both discover and call tools; `server/discover` returns the supported set.
 
-- [ ] T037 [P] [US1] Write failing `forEachEra` tests for tool discovery and calling in `internal/server/protocol_era_test.go`
+- [x] T037 [P] [US1] Write failing `forEachEra` tests for tool discovery and calling in `internal/server/protocol_era_test.go`
 - [ ] T038 [P] [US1] Write a failing test that `server/discover` advertises both versions once unpinned, in `internal/server/protocol_era_test.go`
 - [ ] T039 [P] [US1] Write a failing test that an unsupported requested version yields `-32022`, in `internal/server/protocol_era_test.go`
 - [ ] T040 [P] [US1] Write failing status-parity tests for `GET`/`DELETE` on the MCP endpoints in both eras, in `internal/server/protocol_era_test.go`
@@ -155,7 +155,7 @@ Single Go project. Backend paths are repo-relative: `internal/`, `cmd/`, `bench/
 
 - [x] T063 [P] [US5] Write failing tests that list/read responses carry `ttlMs` and an identity-appropriate `cacheScope`, in `internal/server/cache_hints_test.go`
 - [x] T064 [US5] Configure cache hints — private for identity-scoped surfaces, public for shared ones — in `internal/server/mcp_routing.go` and `internal/server/mcp.go`
-- [ ] T065 [P] [US5] Write a failing test that repeated `tools/list` calls are byte-identical under unchanged state, in `internal/server/stateless_list_test.go`
+- [x] T065 [P] [US5] Write a failing test that repeated `tools/list` calls are byte-identical under unchanged state, in `internal/server/stateless_list_test.go`
 - [ ] T066 [US5] Make tool ordering deterministic wherever map iteration currently leaks in, in `internal/server/mcp_routing.go`
 - [ ] T067 [P] [US5] Write a failing test that external `$ref`s are not dereferenced and that schemas validate as JSON Schema 2020-12, in `internal/server/mcp_input_validation_test.go`
 - [x] T068 [US5] Install a rejecting loader so no external `$ref` is fetched, and confirm the dialect default, in `internal/server/mcp_input_validation.go`
@@ -173,7 +173,7 @@ Single Go project. Backend paths are repo-relative: `internal/`, `cmd/`, `bench/
 - [ ] T073 [P] Document both eras, the pin history and the stateless consequences in `docs/architecture.md`
 - [ ] T074 [P] Update `CLAUDE.md`'s MCP Protocol section for the served versions and the amended requirements
 - [ ] T075 [P] Add a modern-era correlation key for activity rows whose session id is empty, and check the Web UI grouping in `frontend/src/views/Activity.vue`
-- [ ] T076 Address the pre-existing legacy `SessionStore` leak — no idle sweeper, no `RemoveSession` caller — or file it separately, in `internal/server/session_store.go`
+- [x] T076 Address the pre-existing legacy `SessionStore` leak — no idle sweeper, no `RemoveSession` caller — or file it separately, in `internal/server/session_store.go`
 - [ ] T077 Run the deprecation-window closeout as its own wire-format PR: rewrite the `set_profile` description honestly, drop the session tier, and regenerate the seven affected goldens
 - [ ] T078 Cross-review the spec amendments and the implementation with the configured cross-model reviewer before merge
 - [ ] T079 Full-suite verification: `go test -race ./internal/...`, `go test -tags server ./internal/serveredition/... -race`, `./scripts/test-api-e2e.sh`, and golangci-lint v2 with the CI config
