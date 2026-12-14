@@ -1,0 +1,562 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.mcpproxy.app/schemas/policy-v1.schema.json",
+  "title": "mcpproxy policy document (mcpproxy.policy/v1)",
+  "description": "Profiles, rules and bindings of mcpproxy (Spec 149). Structural checks only: `mcpproxy policy validate` runs the full validator.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version"
+  ],
+  "properties": {
+    "version": {
+      "const": "mcpproxy.policy/v1"
+    },
+    "requires": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "enum": [
+          "args",
+          "cel",
+          "ask",
+          "limit",
+          "users"
+        ]
+      }
+    },
+    "profiles": {
+      "type": "object",
+      "maxProperties": 200,
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+        "not": {
+          "enum": [
+            "all",
+            "code",
+            "call",
+            "p"
+          ]
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/profile"
+      }
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/binding"
+      }
+    }
+  },
+  "$defs": {
+    "tier": {
+      "enum": [
+        "read",
+        "write",
+        "destructive"
+      ]
+    },
+    "scalar": {
+      "type": [
+        "string",
+        "number",
+        "boolean",
+        "null"
+      ]
+    },
+    "toolPattern": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_./*-]+:[A-Za-z0-9_./:*-]+$"
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "servers": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_tier": {
+          "$ref": "#/$defs/tier"
+        },
+        "unannotated": {
+          "enum": [
+            "deny",
+            "as_write",
+            "as_read"
+          ]
+        },
+        "classify": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_./-]+:[A-Za-z0-9_./:-]+$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/tier"
+          }
+        },
+        "capabilities": {
+          "$ref": "#/$defs/capabilities"
+        },
+        "switchable_to": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string"
+          }
+        },
+        "tool_response_limit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "allow_remote": {
+          "type": "boolean"
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code_execution": {
+          "type": "boolean"
+        },
+        "management_tools": {
+          "type": "boolean"
+        },
+        "policy": {
+          "enum": [
+            "propose"
+          ]
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "effect"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+        },
+        "effect": {
+          "enum": [
+            "allow",
+            "deny",
+            "require",
+            "ask",
+            "limit"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "tools": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/toolPattern"
+          }
+        },
+        "match": {
+          "$ref": "#/$defs/match"
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/matcher"
+          }
+        },
+        "when": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "limit": {
+          "$ref": "#/$defs/limit"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "tools"
+          ]
+        },
+        {
+          "required": [
+            "match"
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "effect": {
+                "const": "allow"
+              }
+            },
+            "required": [
+              "effect"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "match"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "effect": {
+                "const": "limit"
+              }
+            },
+            "required": [
+              "effect"
+            ]
+          },
+          "then": {
+            "required": [
+              "limit"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "limit"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tier"
+      ],
+      "properties": {
+        "tier": {
+          "$ref": "#/$defs/tier"
+        }
+      }
+    },
+    "limit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "per_minute": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "per_hour": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "per_minute"
+          ]
+        },
+        {
+          "required": [
+            "per_hour"
+          ]
+        }
+      ]
+    },
+    "matcher": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "optional": {
+          "type": "boolean",
+          "description": "When true, an absent argument makes the matcher hold."
+        },
+        "equals": {
+          "$ref": "#/$defs/scalar"
+        },
+        "not_equals": {
+          "$ref": "#/$defs/scalar"
+        },
+        "one_of": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/scalar"
+          }
+        },
+        "not_one_of": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/scalar"
+          }
+        },
+        "subset_of": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/scalar"
+          }
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "suffix": {
+          "type": "string"
+        },
+        "glob": {
+          "type": "string",
+          "description": "'*' is the only wildcard."
+        },
+        "matches": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "RE2 pattern, anchored at both ends."
+        },
+        "not_matches": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "path_prefix": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "max_length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min_length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "present": {
+          "const": true
+        },
+        "forbid": {
+          "const": true
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "equals"
+          ]
+        },
+        {
+          "required": [
+            "not_equals"
+          ]
+        },
+        {
+          "required": [
+            "one_of"
+          ]
+        },
+        {
+          "required": [
+            "not_one_of"
+          ]
+        },
+        {
+          "required": [
+            "subset_of"
+          ]
+        },
+        {
+          "required": [
+            "prefix"
+          ]
+        },
+        {
+          "required": [
+            "suffix"
+          ]
+        },
+        {
+          "required": [
+            "glob"
+          ]
+        },
+        {
+          "required": [
+            "matches"
+          ]
+        },
+        {
+          "required": [
+            "not_matches"
+          ]
+        },
+        {
+          "required": [
+            "path_prefix"
+          ]
+        },
+        {
+          "required": [
+            "min"
+          ]
+        },
+        {
+          "required": [
+            "max"
+          ]
+        },
+        {
+          "required": [
+            "max_length"
+          ]
+        },
+        {
+          "required": [
+            "min_length"
+          ]
+        },
+        {
+          "required": [
+            "present"
+          ]
+        },
+        {
+          "required": [
+            "forbid"
+          ]
+        }
+      ]
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject"
+      ],
+      "properties": {
+        "subject": {
+          "$ref": "#/$defs/subject"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "locked",
+            "switchable"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "subject": {
+            "required": [
+              "anonymous"
+            ]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "mode"
+          ]
+        }
+      }
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 1
+        },
+        "client": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,55}$"
+        },
+        "user": {
+          "type": "string",
+          "minLength": 1
+        },
+        "group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "anonymous": {
+          "const": true
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "token"
+          ]
+        },
+        {
+          "required": [
+            "client"
+          ]
+        },
+        {
+          "required": [
+            "user"
+          ]
+        },
+        {
+          "required": [
+            "group"
+          ]
+        },
+        {
+          "required": [
+            "anonymous"
+          ]
+        }
+      ]
+    }
+  }
+}
