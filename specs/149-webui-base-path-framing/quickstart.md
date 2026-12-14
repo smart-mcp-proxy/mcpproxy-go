@@ -22,7 +22,8 @@ Then run the Playwright sweep through the test proxy (`e2e/web-ui-sweep`, `BASE_
 ## Ingress listener (header prefix)
 
 ```bash
-# config: "web_ui_ingress": {"listen": "127.0.0.1:18099", "allowed_peers": ["127.0.0.1"]}   (remote mode off: loopback allowed)
+# config: remove "web_ui_base_path" from the previous section (a static base wins over the header), then add
+# "web_ui_ingress": {"listen": "127.0.0.1:18099", "allowed_peers": ["127.0.0.1"]}   (remote mode off: loopback allowed)
 # restart the core after adding it
 curl -s 127.0.0.1:18099/ui/ -H 'X-Forwarded-Prefix: /api/hassio_ingress/abc' | grep -o '<base href="[^"]*">'
 # → <base href="/api/hassio_ingress/abc/ui/">

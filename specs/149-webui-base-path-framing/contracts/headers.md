@@ -25,15 +25,16 @@ The same header policy applies on both listeners. `X-Forwarded-Prefix` is read o
 
 | Condition | Status | Body |
 |---|---|---|
-| ingress listener, `X-Forwarded-Prefix` invalid, empty, `/`, repeated or a comma list | 400 | `invalid forwarded prefix` (fixed text) |
-| ingress listener, route outside `/ui/`, `/api/v1/`, `/events` (incl. `/mcp*`, `/.well-known/*`, `/oauth/*`, `/swagger/`, `/ui/authorize`, `/api/v1/oauth/authorizations/*`) | 404 | standard not-found |
+| ingress listener, static base unset, `X-Forwarded-Prefix` invalid, empty, `/`, repeated or a comma list | 400 | `invalid forwarded prefix` (fixed text) |
+| ingress listener, route outside `/ui/`, `/api/v1/`, `/events` (incl. `/mcp*`, `/.well-known/*`, `/oauth/*`, `/swagger/`, `/ui/authorize`, `/api/v1/oauth/authorizations/*`, `/api/v1/oauth/remote/*`) | 404 |
+| server edition, ingress listener, login or credential connect with `public_url` unset | 409 | fixed text naming `public_url` | standard not-found |
 | ingress listener, peer not in `allowed_peers`, wrong socket credentials, or loopback match while remote mode is on | — | connection closed before any HTTP is read |
 | consent route requested with `Sec-Fetch-Dest: iframe` | 403 | `this page cannot be shown in a frame` |
 | `web_ui_base_path` on disk invalid, request for `/ui/*` or under the alias | 503 | `web_ui_base_path is invalid; see mcpproxy doctor` |
 
 ## Redirects (to the core's own pages: site-relative; `P` = effective prefix, may be empty)
 
-Handlers emit the unprefixed path; the prefix middleware's response wrapper prepends `P` to any `Location` starting with exactly one `/`. Absolute redirects to external parties (IdP, provider, Spec 132 client `redirect_uri`) are unchanged.
+Handlers emit the unprefixed path; the prefix middleware's response wrapper prepends `P` to any `Location` starting with exactly one `/`, and adds `Cache-Control: no-store` when `P` came from the header. Absolute redirects to external parties (IdP, provider, Spec 132 client `redirect_uri`) are unchanged.
 
 | From | Location |
 |---|---|
