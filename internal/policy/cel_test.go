@@ -219,3 +219,26 @@ func TestCEL_RegexPatternMustBeLiteral(t *testing.T) {
 		}
 	}
 }
+
+// TestCEL_NonFiniteArithmeticIsUnevaluable: double division by zero and
+// overflow are errors, never an infinity that satisfies a comparison; a
+// double literal at or past 2^53 is refused when compiled.
+func TestCEL_NonFiniteArithmeticIsUnevaluable(t *testing.T) {
+	in := celInput(map[string]any{"total": 0.5, "count": float64(0), "amount": 0.5, "big": 1e300})
+	for _, expr := range []string{
+		"args.total / double(args.count) > 0.0",
+		"args.amount / 0.0 > 100.0",
+		"args.big * args.big > 0.0",
+		"!(args.amount / 0.0 < 1.0)",
+	} {
+		if got := evalCEL(t, expr, in); got != Unevaluable {
+			t.Errorf("%q: got %s, want unevaluable", expr, got)
+		}
+	}
+	if got := evalCEL(t, "args.total / 0.25 == 2.0", in); got != Holds {
+		t.Errorf("ordinary division: got %s, want holds", got)
+	}
+	if _, err := compileCEL("args.id == 9007199254740992.0"); err == nil {
+		t.Error("double literal at 2^53 accepted")
+	}
+}

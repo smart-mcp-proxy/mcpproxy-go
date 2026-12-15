@@ -494,3 +494,31 @@ profiles:
 		t.Fatalf("got %s, want admitted by the cap (the allow's budget does not touch the require)", describe(d))
 	}
 }
+
+// TestDecideCall_EachAllowHasItsOwnBudget: one allow reading a large
+// argument cannot make another allow unevaluable, so removing an allow
+// never widens; an argument named like an internal marker changes nothing.
+func TestDecideCall_EachAllowHasItsOwnBudget(t *testing.T) {
+	c := mustCompile(t, `version: mcpproxy.policy/v1
+requires: [args]
+profiles:
+  ops:
+    servers: [github]
+    max_tier: write
+    rules:
+      - {id: a-blob, effect: allow, tools: ["github:delete_repo"], args: {blob: {max_length: 5}}}
+      - {id: b-sandbox, effect: allow, tools: ["github:delete_repo"], args: {repo: {equals: "acme/sandbox"}, note: {prefix: ""}}}
+`)
+	in := call("github", "delete_repo", profile.TierDestructive, map[string]any{"repo": "acme/sandbox", "note": strings.Repeat("n", maxBudgetBytes-20), "blob": strings.Repeat("a", 100)})
+	if d := DecideCall(c, in); !d.Admitted {
+		t.Fatalf("got %s, want admitted by b-sandbox", describe(d))
+	}
+	t.Run("marker-like argument names", func(t *testing.T) {
+		items := make([]any, maxBudgetNodes+1)
+		e := newArgEval(map[string]any{"=items": true, "items": items})
+		e.prepare([]string{"=items", "items"}, false)
+		if !e.spent {
+			t.Fatal("an argument named =items let the items array skip the budget")
+		}
+	})
+}

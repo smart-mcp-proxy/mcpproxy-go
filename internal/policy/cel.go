@@ -8,7 +8,10 @@ import (
 	"cel.dev/cel-go/cel"
 	celast "cel.dev/cel-go/common/ast"
 	"cel.dev/cel-go/common/cost"
+	"cel.dev/cel-go/common/operators"
 	"cel.dev/cel-go/common/types"
+	celref "cel.dev/cel-go/common/types/ref"
+	"cel.dev/cel-go/interpreter"
 )
 
 // CEL conditions (spec "CEL conditions", research R11). The environment has
@@ -52,6 +55,38 @@ func celEnv() (*cel.Env, error) {
 	return celEnvVal, celEnvErr
 }
 
+// finiteArithmetic makes a non-finite double from `+ - * /` an error
+// (unevaluable) instead of a value: `args.x / 0.0` is infinity in CEL, which
+// would satisfy `> 0.0`, while integer division by zero already errors.
+func finiteArithmetic(i interpreter.InterpretableV2) (interpreter.InterpretableV2, error) {
+	call, ok := i.(interpreter.InterpretableCall)
+	if !ok {
+		return i, nil
+	}
+	switch call.Function() {
+	case operators.Add, operators.Subtract, operators.Multiply, operators.Divide:
+		return finiteCall{call}, nil
+	}
+	return i, nil
+}
+
+type finiteCall struct{ interpreter.InterpretableCall }
+
+func finite(v celref.Val) celref.Val {
+	if d, ok := v.(types.Double); ok && (math.IsInf(float64(d), 0) || math.IsNaN(float64(d))) {
+		return types.NewErr("arithmetic result is not a finite number")
+	}
+	return v
+}
+
+func (c finiteCall) Eval(a interpreter.Activation) celref.Val {
+	return finite(c.InterpretableCall.Eval(a))
+}
+
+func (c finiteCall) Exec(f *interpreter.ExecutionFrame) celref.Val {
+	return finite(c.InterpretableCall.Exec(f))
+}
+
 // celProgram is a compiled, type-checked `when` expression, built once per
 // revision (Compile) and shared by every call.
 type celProgram struct {
@@ -84,6 +119,9 @@ func compileCEL(src string) (*celProgram, error) {
 	if err := regexPatternsLiteral(ast); err != nil {
 		return nil, err
 	}
+	if err := numericSafe(ast); err != nil {
+		return nil, err
+	}
 	est, err := env.EstimateCost(ast, celSizeEstimator{})
 	if err != nil {
 		return nil, fmt.Errorf("cost estimate: %w", err)
@@ -91,7 +129,7 @@ func compileCEL(src string) (*celProgram, error) {
 	if est.Min > celCostLimit {
 		return nil, fmt.Errorf("the condition costs at least %d to evaluate; the limit is %d", est.Min, celCostLimit)
 	}
-	prg, err := env.Program(ast, cel.CostLimit(celCostLimit), cel.EvalOptions(cel.OptOptimize))
+	prg, err := env.Program(ast, cel.CostLimit(celCostLimit), cel.EvalOptions(cel.OptOptimize), cel.CustomDecoratorV2(finiteArithmetic))
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +165,23 @@ func regexPatternsLiteral(a *cel.Ast) error {
 		}
 		if pattern == nil || pattern.Kind() != celast.LiteralKind {
 			bad = fmt.Errorf("matches() takes only a string literal pattern")
+		}
+	}))
+	return bad
+}
+
+// numericSafe refuses double literals at or past 2^53: an int argument is
+// converted to double to compare with one, so 2^53 + 1 would equal
+// 9007199254740992.0. (A non-finite arithmetic result is an error at
+// run time: see finiteArithmetic.)
+func numericSafe(a *cel.Ast) error {
+	var bad error
+	celast.PreOrderVisit(a.NativeRep().Expr(), celast.NewExprVisitor(func(e celast.Expr) {
+		if bad != nil || e.Kind() != celast.LiteralKind {
+			return
+		}
+		if d, ok := e.AsLiteral().(types.Double); ok && !operandNumberExact(float64(d)) {
+			bad = fmt.Errorf("number %v is too large to compare exactly (at most 2^53 in magnitude)", float64(d))
 		}
 	}))
 	return bad

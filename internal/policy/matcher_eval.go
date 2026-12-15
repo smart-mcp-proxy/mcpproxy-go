@@ -311,9 +311,35 @@ type argEval struct {
 	prepared bool
 	whole    bool // the whole tree was charged (CEL)
 	cache    map[string]resolved
-	// charged: path prefixes ("a", "a.b") and terminal values ("=a.b")
-	// already paid for, so a later prepare never pays twice.
-	charged map[string]bool
+	// charged: path prefixes ("a", "a.b") already paid for; valCharged:
+	// paths whose terminal value is paid for. Two maps, so no argument name
+	// can collide with a marker. A later prepare never pays twice.
+	charged, valCharged map[string]bool
+}
+
+// argSnap is the budget state after DecideCall's narrowing phase; every
+// allow rule is charged from it on its own (see DecideCall).
+type argSnap struct {
+	nodes, bytes        int
+	spent, whole        bool
+	charged, valCharged map[string]bool
+}
+
+func copySet(m map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func (e *argEval) snapshot() argSnap {
+	return argSnap{e.nodes, e.bytes, e.spent, e.whole, copySet(e.charged), copySet(e.valCharged)}
+}
+
+func (e *argEval) restore(s argSnap) {
+	e.nodes, e.bytes, e.spent, e.whole = s.nodes, s.bytes, s.spent, s.whole
+	e.charged, e.valCharged = copySet(s.charged), copySet(s.valCharged)
 }
 
 // prepare resolves and charges paths (and the whole tree when whole). It
@@ -325,6 +351,7 @@ func (e *argEval) prepare(paths []string, whole bool) {
 	if e.cache == nil {
 		e.cache = make(map[string]resolved, len(paths))
 		e.charged = map[string]bool{}
+		e.valCharged = map[string]bool{}
 	}
 	if whole || e.whole {
 		e.chargeWhole()
@@ -337,9 +364,7 @@ func (e *argEval) prepare(paths []string, whole bool) {
 	}
 	root := &pathTrie{}
 	for _, p := range paths {
-		if _, ok := e.cache[p]; !ok {
-			root.add(p)
-		}
+		root.add(p) // already-paid nodes and values are skipped by the walk
 	}
 	e.walkTrie(e.args, "", root)
 }
@@ -460,8 +485,8 @@ func (e *argEval) walkTrie(cur any, prefix string, t *pathTrie) {
 			}
 		}
 		if len(child.ends) > 0 {
-			if !e.charged["="+key] {
-				e.charged["="+key] = true
+			if !e.valCharged[key] {
+				e.valCharged[key] = true
 				if !e.chargeValue(next) {
 					return
 				}

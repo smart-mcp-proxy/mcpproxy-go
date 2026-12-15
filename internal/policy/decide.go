@@ -159,6 +159,15 @@ const (
 	allRules              // both (the cumulative charge after phase 2)
 )
 
+// argPaths lists the rule's argument paths (sorted, as compiled).
+func (r *CompiledRule) argPaths() []string {
+	out := make([]string, 0, len(r.matchers))
+	for _, m := range r.matchers {
+		out = append(out, m.path)
+	}
+	return out
+}
+
 func ruleGroups(cp *CompiledProfile, which int) [][]CompiledRule {
 	switch which {
 	case narrowingRules:
@@ -280,8 +289,11 @@ func DecideCall(c *Compiled, in CallInput) Decision {
 
 	// Step 5: admission. An allow rule whose conditions hold admits (it
 	// lifts the tier cap and the unannotated handling, as in Spec 108);
-	// otherwise the Spec 108 cap decides.
-	ce.prepare(cp, identity, allowRules)
+	// otherwise the Spec 108 cap decides. Each allow is charged on its own
+	// from the state after the narrowing phase (its paths, or the whole
+	// tree with `when`), so no allow can spend the budget another needs:
+	// removing an allow never widens.
+	snap := ce.args.snapshot()
 	var missed *RuleRef
 	var missedReason string
 	var admittedBy *RuleRef
@@ -289,6 +301,10 @@ func DecideCall(c *Compiled, in CallInput) Decision {
 		r := &cp.Allow[i]
 		if !r.selects(identity, tier) {
 			continue
+		}
+		if r.Conditional {
+			ce.args.restore(snap)
+			ce.args.prepare(r.argPaths(), r.program != nil)
 		}
 		o, p, k := r.conditions(ce)
 		if o == Holds {
