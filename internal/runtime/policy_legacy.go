@@ -323,6 +323,19 @@ func keepDocumentOnlyFields(head, converted policy.Profile, name string) policy.
 			seen[rules[i].ID] = true
 		}
 		out.Rules = &rules
+	} else if head.Rules != nil {
+		// The tool rules were cleared: the conditional rules, which the config
+		// form cannot show or edit, are kept (dropping a conditional deny would
+		// widen the profile).
+		var rules []policy.Rule
+		for _, h := range *head.Rules {
+			if h.Conditional() {
+				rules = append(rules, h)
+			}
+		}
+		if len(rules) > 0 {
+			out.Rules = &rules
+		}
 	}
 	if head.Capabilities != nil && head.Capabilities.Policy != "" {
 		caps := policy.Capabilities{Policy: head.Capabilities.Policy}

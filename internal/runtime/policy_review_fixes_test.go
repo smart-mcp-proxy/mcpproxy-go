@@ -374,3 +374,16 @@ func TestPolicyReview_ExplicitUnboundTokenBindingIsKept(t *testing.T) {
 	assert.False(t, changed)
 	assert.Len(t, out.Bindings, 1)
 }
+
+// Round 5: clearing a profile's tool rules through a legacy door keeps the
+// document's conditional rules, which the config form cannot show.
+func TestPolicyReview_ClearedToolsKeepConditionalRules(t *testing.T) {
+	head := policy.Profile{Servers: []string{"a"}, Rules: &[]policy.Rule{
+		{ID: "deny-1", Effect: policy.EffectDeny, Tools: []string{"a:export"}},
+		{ID: "no-prod", Effect: policy.EffectDeny, Tools: []string{"a:deploy"}, When: "true"},
+	}}
+	out := keepDocumentOnlyFields(head, policy.Profile{Servers: []string{"a"}}, "ro")
+	require.NotNil(t, out.Rules)
+	require.Len(t, *out.Rules, 1)
+	assert.Equal(t, "no-prod", (*out.Rules)[0].ID)
+}
