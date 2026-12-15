@@ -270,7 +270,8 @@ type fix struct {
 
 // fixes lists the changes of the refusing rule that could let the call
 // pass: extend the failing list matcher (one_of, subset_of, path_prefix),
-// raise or lower the failing bound (max, max_length, min, min_length), add
+// raise or lower the failing bound (max, max_length, min, min_length),
+// raise a spent limit (rate_limited), add
 // a conditional allow pinning the call's arguments (for an allow rule), or
 // remove the rule (deny, require, ask, limit). Each is verified by the
 // caller before it is offered.
@@ -287,6 +288,12 @@ func (s *suggester) fixes(doc *Document, refusal *RuleRef, reason string) []fix 
 			out = append(out, f)
 		}
 	}
+	if reason == ReasonRateLimited && r.Effect == EffectLimit {
+		if f, ok := raiseLimit(doc, refusal, *r); ok {
+			f.key = key
+			out = append(out, f)
+		}
+	}
 	switch r.Effect {
 	case EffectAllow:
 		if f, ok := s.conditionalAllow(doc, refusal.Profile); ok {
@@ -298,6 +305,45 @@ func (s *suggester) fixes(doc *Document, refusal *RuleRef, reason string) []fix 
 		}
 	}
 	return out
+}
+
+// raiseLimit doubles a spent limit rule's N within the same unit, capped at
+// MaxLimitPerWindow. The unit is kept: a same-unit change keeps the calls
+// already counted (FR-055), so the verifier, which previews the live
+// budget, checks the candidate against them; a unit change would start the
+// budget spent and could never be a fix. Whether the doubled limit is
+// enough depends on the calls counted when the verifier runs, not when the
+// call was refused: only a candidate the verifier passes is offered.
+func raiseLimit(doc *Document, refusal *RuleRef, r Rule) (fix, bool) {
+	if r.Limit == nil {
+		return fix{}, false
+	}
+	_, n, ok := r.Limit.Window()
+	if !ok || n >= MaxLimitPerWindow {
+		return fix{}, false
+	}
+	raised := n * 2
+	if raised > MaxLimitPerWindow {
+		raised = MaxLimitPerWindow
+	}
+	nl := *r.Limit
+	unit := "minute"
+	if nl.PerMinute > 0 {
+		nl.PerMinute = raised
+	} else {
+		nl.PerHour = raised
+		unit = "hour"
+	}
+	d, err := clone(doc)
+	if err != nil {
+		return fix{}, false
+	}
+	nr := findRule(d, refusal.Profile, refusal.ID)
+	if nr == nil {
+		return fix{}, false
+	}
+	nr.Limit = &nl
+	return fix{doc: d, desc: fmt.Sprintf("raise the limit of rule `%s` from %d to %d per %s", r.ID, n, raised, unit)}, true
 }
 
 func (s *suggester) masked(argPath string) bool {

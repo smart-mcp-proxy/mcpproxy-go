@@ -92,6 +92,32 @@ profiles:
 - **Paths are checked as text.** `path_prefix` compares the path the agent sends; it does not resolve symlinks. A symlink inside the workspace that points outside it is not caught, so keep such links out of the directory or confine the server itself.
 - **Lists of tools.** Without arguments a conditional `deny` or `require` hides nothing and a conditional `allow` shows its tools, so a listed tool may still refuse some calls.
 
+### Rate limits (`limit` rules, defined, not enforced yet)
+
+A `limit` rule caps how many matching calls one caller may make in a sliding window. `mcpproxy policy validate` checks its shape, but this version still rejects a document that lists `limit` in `requires`, because no door charges the budget yet.
+
+```yaml
+requires: [limit]
+profiles:
+  ops:
+    servers: [github]
+    rules:
+      - id: destructive-rate
+        effect: limit
+        match: {tier: destructive}
+        limit: {per_minute: 5}
+```
+
+- **One window.** A `limit` block sets exactly one of `per_minute` or `per_hour`, from 1 to 10,000. A `limit` rule may select tools by `tools` globs or by `match: {tier}`, and may carry `args` and `when` conditions: a call whose conditions do not hold is not counted; a call whose conditions cannot be evaluated is refused (`rule_unevaluable`).
+- **When it is checked.** After the server, `deny`, `require` and admission steps have let the call through. A call refused earlier takes nothing from the budget. When several `limit` rules match, the call takes one unit from each or from none; the rule reported is the first spent one by id.
+- **Sliding window.** Never more than N calls in any window of that length: under `per_minute: 5`, five calls followed by a sixth 12 seconds later refuse the sixth with `rate_limited`, the rule id and the seconds to wait (48 here: until the first call leaves the window).
+- **Per caller.** Each budget belongs to one caller identity (token, client, or anonymous), one profile and one rule id. Two tokens that select the same profile have separate budgets; all anonymous callers share one.
+- **Calls that do not go out.** A call that is admitted but then not sent upstream, or that waits for approval, gets its unit back.
+- **Changing a limit.** Lowering or raising a limit within the same unit keeps the calls already counted: going from 5 to 2 and back to 5 within a minute admits no extra call. Changing the unit (`per_minute` to `per_hour` or back) starts every caller's budget for that rule spent for one window of the new length, because the history the new window needs was not kept. Removing a rule drops its budgets.
+- **Best effort.** Budgets live in memory in one core process and start empty after a restart.
+- **Binding guard.** A profile reachable without a credential counts as wider than the bound one unless it has every `limit` rule of the bound profile with the same conditions and the same limit; a lower limit is not the same limit.
+- **Fix this.** A call refused by a spent limit gets a candidate that doubles the limit (same unit, up to 10,000), checked against the calls already counted, besides removing the rule.
+
 ### Limits
 
 A document is at most 1 MiB, with at most 200 profiles and 2,000 rules. The `servers`, `switchable_to`, `requires` and rule `tools` lists, and the value lists of argument matchers, hold at most 64 entries each. YAML anchors and aliases (`&name`, `*name`) are not accepted: write every rule and binding out.

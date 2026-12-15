@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 )
@@ -233,7 +234,7 @@ func shuffledDoc(r *rand.Rand, rules []string) string {
 	order := append([]string(nil), rules...)
 	r.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
 	return `version: mcpproxy.policy/v1
-requires: [args, cel]
+requires: [args, cel, limit]
 profiles:
   ops:
     servers: [github, fs]
@@ -254,6 +255,9 @@ func TestDecideCall_OrderIndependent(t *testing.T) {
 		"      - {id: a1, effect: allow, tools: [\"github:delete_*\"], args: {repo: {prefix: \"acme/\"}}}\n",
 		"      - {id: a0, effect: allow, tools: [\"github:delete_repo\"], args: {repo: {equals: \"acme/x\"}}}\n",
 		"      - {id: a2, effect: allow, tools: [\"github:admin\"]}\n",
+		"      - {id: l1, effect: limit, tools: [\"github:delete_*\"], args: {repo: {prefix: \"acme/\"}}, limit: {per_minute: 2}}\n",
+		"      - {id: l0, effect: limit, match: {tier: destructive}, limit: {per_minute: 3}}\n",
+		"      - {id: l2, effect: limit, tools: [\"github:admin\"], when: 'args.reason == \"r\"', limit: {per_hour: 1}}\n",
 	}
 	calls := []CallInput{
 		call("github", "push", profile.TierWrite, map[string]any{"force": true, "danger": 1, "reason": "x"}),
@@ -267,32 +271,54 @@ func TestDecideCall_OrderIndependent(t *testing.T) {
 		call("github", "admin", profile.TierDestructive, map[string]any{"reason": "r"}),
 		call("github", "list", profile.TierRead, nil),
 	}
+	// Each call is made three times against one budget per shuffle (the
+	// limit rules spend and report in id order), and once more after the
+	// window moved.
+	run := func(c *Compiled) []Decision {
+		b := NewBudgets()
+		var out []Decision
+		for _, now := range []time.Time{at(0), at(1), at(2), at(70)} {
+			for _, in := range calls {
+				out = append(out, DecideCall(c, in, WithBudget(b, now)))
+			}
+		}
+		for _, in := range calls {
+			out = append(out, DecideCall(c, in)) // no budget: fail closed, by id
+		}
+		return out
+	}
 	base := mustCompile(t, shuffledDoc(rand.New(rand.NewSource(0)), rules))
-	want := make([]Decision, len(calls))
-	for i, in := range calls {
-		want[i] = DecideCall(base, in)
+	want := run(base)
+	sawLimit := false
+	for _, d := range want {
+		if d.Reason == ReasonRateLimited {
+			sawLimit = true
+		}
+	}
+	if !sawLimit {
+		t.Fatal("setup: no call reached a spent limit")
 	}
 	r := rand.New(rand.NewSource(149))
 	for n := 0; n < 100; n++ {
 		c := mustCompile(t, shuffledDoc(r, rules))
-		for i, in := range calls {
-			got := DecideCall(c, in)
-			if !sameDecision(got, want[i]) {
-				t.Fatalf("shuffle %d, call %d: got %s, want %s", n, i, describe(got), describe(want[i]))
+		got := run(c)
+		for i := range got {
+			if !sameDecision(got[i], want[i]) {
+				t.Fatalf("shuffle %d, decision %d: got %s, want %s", n, i, describe(got[i]), describe(want[i]))
 			}
 		}
 	}
 }
 
 func sameDecision(a, b Decision) bool {
-	if a.Admitted != b.Admitted || a.Step != b.Step || a.Reason != b.Reason || (a.Rule == nil) != (b.Rule == nil) {
+	if a.Admitted != b.Admitted || a.Step != b.Step || a.Reason != b.Reason || a.RetryAfterSeconds != b.RetryAfterSeconds || (a.Rule == nil) != (b.Rule == nil) {
 		return false
 	}
 	return a.Rule == nil || *a.Rule == *b.Rule
 }
 
 func describe(d Decision) string {
-	s := fmt.Sprintf("{admitted=%v step=%s reason=%s", d.Admitted, d.Step, d.Reason)
+	s := fmt.Sprintf("{admitted=%v step=%s reason=%s retry=%d", d.Admitted, d.Step, d.Reason, d.RetryAfterSeconds)
 	if d.Rule != nil {
 		s += fmt.Sprintf(" rule=%+v", *d.Rule)
 	}

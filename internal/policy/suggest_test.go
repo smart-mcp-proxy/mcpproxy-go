@@ -3,6 +3,7 @@ package policy
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -407,4 +408,85 @@ func TestSuggest_DecimalBound(t *testing.T) {
 		t.Fatalf("no candidate raising max to 0.2: %+v", s.Candidates)
 	}
 	assertVerified(t, src, in, s)
+}
+
+// TestSuggest_RaiseTheLimit is T135: a call refused by a spent limit gets
+// a "raise the limit" candidate (same unit, so the counted calls are kept
+// and the candidate is checked against them) besides removing the rule.
+func TestSuggest_RaiseTheLimit(t *testing.T) {
+	const src = `version: mcpproxy.policy/v1
+requires: [limit]
+profiles:
+  ops:
+    servers: [github]
+    rules:
+      - {id: push-rate, effect: limit, tools: ["github:push"], limit: {per_minute: 5}}
+`
+	in := call("github", "push", profile.TierWrite, nil)
+	b := NewBudgets()
+	c, err := Compile(mustParse(t, src), 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if d := DecideCall(c, in, WithBudget(b, at(i))); !d.Admitted {
+			t.Fatalf("setup: call %d refused: %s", i, describe(d))
+		}
+	}
+	refused := DecideCall(c, in, WithBudget(b, at(10)))
+	if refused.Reason != ReasonRateLimited {
+		t.Fatalf("setup: %s", describe(refused))
+	}
+	// The verifier previews the live budget (no unit taken), as explain does.
+	verify := func(doc *Document) Verdict {
+		cc, err := Compile(doc, 2, "")
+		if err != nil {
+			t.Fatalf("candidate does not compile: %v", err)
+		}
+		d := DecideCall(cc, in, WithBudgetPreview(b, at(11)))
+		switch {
+		case !d.Admitted && d.Rule != nil:
+			return Verdict{Refusal: d.Rule, Reason: d.Reason}
+		case !d.Admitted:
+			return Verdict{Gate: d.Reason}
+		}
+		return Verdict{Passes: true}
+	}
+	s, err := Suggest(SuggestInput{Doc: mustParse(t, src), Base: 41, DecisionID: "dec-1", Call: in, Refusal: refused.Rule, Reason: refused.Reason, ArgsComplete: true}, verify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Candidates) != 2 {
+		t.Fatalf("got %d candidates, want raise + remove: %+v", len(s.Candidates), s)
+	}
+	raise := s.Candidates[0]
+	op := opFor(raise, "push-rate")
+	if op == nil || op.Op != OpReplace || op.Rule == nil || op.Rule.Limit == nil || op.Rule.Limit.PerMinute != 10 || op.Rule.Limit.PerHour != 0 {
+		t.Fatalf("first candidate is not a raise to 10 per minute: %+v", raise)
+	}
+	if !strings.Contains(raise.Description, "raise the limit") && !strings.Contains(raise.Description, "Raise the limit") {
+		t.Fatalf("description %q", raise.Description)
+	}
+	if raise.Label != LabelWidening {
+		t.Fatalf("label %q", raise.Label)
+	}
+	if rm := opFor(s.Candidates[1], "push-rate"); rm == nil || rm.Op != OpRemove {
+		t.Fatalf("second candidate is not the removal: %+v", s.Candidates[1])
+	}
+	if b.entries(BudgetKey{Caller: in.Caller, Profile: "ops", Rule: "push-rate"}) != 5 {
+		t.Fatal("suggesting charged the budget")
+	}
+
+	// A limit at the maximum cannot be raised: only the removal is offered.
+	maxSrc := strings.Replace(src, "per_minute: 5", fmt.Sprintf("per_minute: %d", MaxLimitPerWindow), 1)
+	s, err = Suggest(SuggestInput{Doc: mustParse(t, maxSrc), Call: in, Refusal: refused.Rule, Reason: ReasonRateLimited, ArgsComplete: true},
+		func(*Document) Verdict { return Verdict{Refusal: refused.Rule, Reason: ReasonRateLimited} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range s.Candidates {
+		if op := opFor(c, "push-rate"); op != nil && op.Op == OpReplace {
+			t.Fatalf("raise offered above the maximum: %+v", c)
+		}
+	}
 }

@@ -236,8 +236,8 @@ func TestRequiredFeatures(t *testing.T) {
 	if len(ImplementedFeatures()) != 0 {
 		t.Fatalf("no feature is enforced on every door yet, got %v", ImplementedFeatures())
 	}
-	if got := strings.Join(DecidableFeatures(), ","); got != "args,cel" {
-		t.Fatalf("DecideCall implements args and cel, got %v", got)
+	if got := strings.Join(DecidableFeatures(), ","); got != "args,cel,limit" {
+		t.Fatalf("DecideCall implements args, cel and limit, got %v", got)
 	}
 }
 
@@ -254,6 +254,16 @@ func TestValidate_DecidableButNotEnforced(t *testing.T) {
 	}
 	if _, err := Compile(doc, 1, ""); err != nil {
 		t.Fatalf("Compile must accept the decidable features: %v", err)
+	}
+	// limit (slice 6a) is decidable too: Compile accepts it, Validate does
+	// not until the doors charge and release budgets (slice 6b).
+	limitSrc := "version: mcpproxy.policy/v1\nrequires: [limit]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: limit, tools: ['github:push'], limit: {per_minute: 5}}\n"
+	limitDoc, limitErrs, _ := Load([]byte(limitSrc), nil)
+	if !hasIssue(limitErrs, "/requires/0", CodeUnsupportedFeature) {
+		t.Fatalf("Validate accepted limit before the doors enforce it: %+v", limitErrs)
+	}
+	if _, err := Compile(limitDoc, 1, ""); err != nil {
+		t.Fatalf("Compile must accept limit: %v", err)
 	}
 	// ask stays rejected by Compile too.
 	askDoc, _ := Parse([]byte("version: mcpproxy.policy/v1\nrequires: [ask]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: ask, tools: ['github:push']}\n"))
