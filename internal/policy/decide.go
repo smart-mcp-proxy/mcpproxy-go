@@ -397,28 +397,33 @@ type limitRefusal struct {
 }
 
 // decideLimit is step 6. The limit rules that select the tool are tried in
-// id order: a rule whose conditions cannot be evaluated refuses before any
-// unit is taken; a rule whose conditions fail does not apply. Every rule
-// that applies is charged in one atomic step; the first spent one by id is
-// reported.
+// id order. A rule refuses when its conditions cannot be evaluated or when
+// its budget is spent; the first refusing rule by id is reported (FR-012)
+// and nothing is charged. A rule whose conditions fail does not apply.
+// When none refuses, every rule that applies is charged in one atomic step.
 func decideLimit(cp *CompiledProfile, ce *callEval, identity string, tier profile.Tier, o decideOptions) (*Reservation, *limitRefusal) {
 	var matching []*CompiledRule
+	var unev *limitRefusal
 	for i := range cp.Limit {
 		r := &cp.Limit[i]
 		if !r.selects(identity, tier) {
 			continue
 		}
-		switch out, p, k := r.conditions(ce); out {
-		case Unevaluable:
-			return nil, &limitRefusal{Reason: ReasonRuleUnevaluable, Rule: ref(cp.Name, r, p, k)}
-		case Holds:
+		out, p, k := r.conditions(ce)
+		if out == Unevaluable {
+			// The rules before it by id may still refuse first (spent).
+			unev = &limitRefusal{Reason: ReasonRuleUnevaluable, Rule: ref(cp.Name, r, p, k)}
+			break
+		}
+		if out == Holds {
 			matching = append(matching, r)
 		}
 	}
 	if len(matching) == 0 {
-		return nil, nil
+		return nil, unev
 	}
 	if o.budgets == nil {
+		// Every matching rule refuses (it cannot be decided): the first by id.
 		return nil, &limitRefusal{Reason: ReasonRuleUnevaluable, Rule: ref(cp.Name, matching[0], "", "")}
 	}
 	reqs := make([]BudgetRequest, len(matching))
@@ -427,7 +432,7 @@ func decideLimit(cp *CompiledProfile, ce *callEval, identity string, tier profil
 	}
 	var res *Reservation
 	var spent *BudgetRefusal
-	if o.preview {
+	if o.preview || unev != nil {
 		spent = o.budgets.Check(o.now, reqs...)
 	} else {
 		res, spent = o.budgets.Reserve(o.now, reqs...)
@@ -438,6 +443,9 @@ func decideLimit(cp *CompiledProfile, ce *callEval, identity string, tier profil
 			idx = 0
 		}
 		return nil, &limitRefusal{Reason: ReasonRateLimited, Rule: ref(cp.Name, matching[idx], "", ""), RetryAfterSeconds: retrySeconds(spent.RetryAfter)}
+	}
+	if unev != nil {
+		return nil, unev
 	}
 	return res, nil
 }

@@ -234,3 +234,36 @@ profiles:
 	}
 	checkDecision(t, DecideCall(c, in, WithBudget(b, at(1))), wantDecision{step: StepLimit, reason: ReasonRateLimited, rule: "hot"})
 }
+
+// TestDecideCall_LimitFirstRefusingByID: within step 6 the reported rule
+// is the first refusing one by id, whether it refuses because its budget
+// is spent or because its conditions cannot be evaluated (FR-012); no unit
+// is taken either way.
+func TestDecideCall_LimitFirstRefusingByID(t *testing.T) {
+	c := mustCompile(t, `version: mcpproxy.policy/v1
+requires: [cel, limit]
+profiles:
+  ops:
+    servers: [stripe]
+    rules:
+      - {id: a-refund, effect: limit, tools: ["stripe:refund"], limit: {per_minute: 1}}
+      - {id: z-region, effect: limit, tools: ["stripe:refund"], when: 'args.region == "us"', limit: {per_minute: 9}}
+      - {id: m-region, effect: limit, tools: ["stripe:other"], when: 'args.region == "us"', limit: {per_minute: 9}}
+      - {id: b-other, effect: limit, tools: ["stripe:other"], limit: {per_minute: 1}}
+`)
+	b := NewBudgets()
+	refund := call("stripe", "refund", profile.TierWrite, map[string]any{"region": "us"})
+	checkDecision(t, DecideCall(c, refund, WithBudget(b, at(0))), wantDecision{admitted: true, step: StepAdmission})
+	noRegion := call("stripe", "refund", profile.TierWrite, map[string]any{})
+	d := DecideCall(c, noRegion, WithBudget(b, at(1)))
+	checkDecision(t, d, wantDecision{step: StepLimit, reason: ReasonRateLimited, rule: "a-refund"})
+	if d.RetryAfterSeconds != 59 {
+		t.Fatalf("retry %d, want 59", d.RetryAfterSeconds)
+	}
+	// Unevaluable first by id: refused as unevaluable, nothing charged.
+	other := call("stripe", "other", profile.TierWrite, map[string]any{})
+	checkDecision(t, DecideCall(c, other, WithBudget(b, at(2))), wantDecision{step: StepLimit, reason: ReasonRuleUnevaluable, rule: "m-region", kind: MatcherKindWhen, cond: true})
+	if n := b.entries(BudgetKey{Caller: other.Caller, Profile: "ops", Rule: "b-other"}); n != 0 {
+		t.Fatalf("an unevaluable refusal charged b-other: %d", n)
+	}
+}

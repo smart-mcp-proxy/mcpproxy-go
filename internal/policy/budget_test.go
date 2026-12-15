@@ -341,3 +341,24 @@ func TestBudget_ClockStepsBack(t *testing.T) {
 	mustRefuse(t, b, at(159), r)
 	mustReserve(t, b, at(160), r)
 }
+
+// TestBudget_SyncUnitChangeBeforeFirstCall: a unit change between two
+// revisions starts the rule spent even when no call was charged yet.
+func TestBudget_SyncUnitChangeBeforeFirstCall(t *testing.T) {
+	b := NewBudgets()
+	b.Sync(mustCompile(t, fmt.Sprintf(budgetSyncDoc, "      - {id: r, effect: limit, tools: [\"github:*\"], limit: {per_minute: 5}}\n")), at(0))
+	b.Sync(mustCompile(t, fmt.Sprintf(budgetSyncDoc, "      - {id: r, effect: limit, tools: [\"github:*\"], limit: {per_hour: 1}}\n")), at(10))
+	mustRefuse(t, b, at(20), budgetReq("r", perHour(1)))
+	mustReserve(t, b, at(3610), budgetReq("r", perHour(1)))
+}
+
+// TestBudget_ReleaseAfterRuleRecreated: a reservation of a dropped rule
+// gives nothing back to the rule recreated under the same id.
+func TestBudget_ReleaseAfterRuleRecreated(t *testing.T) {
+	b := NewBudgets()
+	old := mustReserve(t, b, at(0), budgetReq("r", perMinute(1)))
+	b.Sync(nil, at(0))
+	mustReserve(t, b, at(0), budgetReq("r", perMinute(1)))
+	old.Release()
+	mustRefuse(t, b, at(1), budgetReq("r", perMinute(1)))
+}

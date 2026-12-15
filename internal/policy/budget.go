@@ -29,7 +29,22 @@ import (
 type Budgets struct {
 	mu      sync.Mutex
 	rules   map[budgetRuleKey]*ruleBudget
-	reserve int // reservations since the last sweep
+	reserve int    // reservations since the last sweep
+	lastGen uint64 // generations are unique across the store
+}
+
+func (b *Budgets) newRule(window time.Duration) *ruleBudget {
+	b.lastGen++
+	return &ruleBudget{window: window, gen: b.lastGen, callers: map[Identity][]time.Time{}}
+}
+
+// reset starts the rule's budgets spent for one window of the new length.
+func (b *Budgets) reset(rb *ruleBudget, window time.Duration, now time.Time) {
+	b.lastGen++
+	rb.window = window
+	rb.spentUntil = now.Add(window)
+	rb.gen = b.lastGen
+	rb.callers = map[Identity][]time.Time{}
 }
 
 // BudgetKey names one budget.
@@ -76,8 +91,8 @@ type ruleBudget struct {
 	window time.Duration
 	// spentUntil: after a unit change no call is admitted before this time.
 	spentUntil time.Time
-	// gen changes when the budget is reset, so a release taken before the
-	// reset gives nothing back to the new budget.
+	// gen changes when the budget is reset or recreated, so a release
+	// taken before gives nothing back to the new budget.
 	gen     uint64
 	callers map[Identity][]time.Time // sorted, oldest first
 }
@@ -164,7 +179,7 @@ func (b *Budgets) check(now time.Time, apply bool, reqs []BudgetRequest) *Budget
 		rb := b.rules[rk]
 		if rb == nil {
 			if apply {
-				rb = &ruleBudget{window: window, callers: map[Identity][]time.Time{}}
+				rb = b.newRule(window)
 				b.rules[rk] = rb
 			}
 			continue // a new budget is empty
@@ -174,7 +189,7 @@ func (b *Budgets) check(now time.Time, apply bool, reqs []BudgetRequest) *Budget
 				spent(i, window)
 				continue
 			}
-			rb.reset(window, now)
+			b.reset(rb, window, now)
 		}
 		if now.Before(rb.spentUntil) {
 			spent(i, rb.spentUntil.Sub(now))
@@ -208,14 +223,6 @@ func (b *Budgets) check(now time.Time, apply bool, reqs []BudgetRequest) *Budget
 func pruneIndex(entries []time.Time, now time.Time, window time.Duration) int {
 	edge := now.Add(-window)
 	return sort.Search(len(entries), func(i int) bool { return entries[i].After(edge) })
-}
-
-// reset starts the rule's budgets spent for one window of the new length.
-func (rb *ruleBudget) reset(window time.Duration, now time.Time) {
-	rb.window = window
-	rb.spentUntil = now.Add(window)
-	rb.gen++
-	rb.callers = map[Identity][]time.Time{}
 }
 
 // Release gives the call's units back: the call was not dispatched, or it
@@ -253,8 +260,10 @@ func (r *Reservation) Release() {
 // Sync brings the budgets in line with a revision that came into force at
 // now: budgets of rules no longer in the policy as limit rules are dropped,
 // a unit change starts the rule's budgets spent for one window from now,
-// and a limit change within the same unit keeps every counted call. It also
-// drops idle callers. A nil policy drops every budget.
+// and a limit change within the same unit keeps every counted call. Rules
+// not seen before get a record of their unit (no unit taken), so a unit
+// change between two revisions is caught before the rule's first call. It
+// also drops idle callers. A nil policy drops every budget.
 func (b *Budgets) Sync(c *Compiled, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -280,7 +289,22 @@ func (b *Budgets) Sync(c *Compiled, now time.Time) {
 			continue
 		}
 		if window != rb.window {
-			rb.reset(window, now)
+			b.reset(rb, window, now)
+		}
+	}
+	// Record the unit of every limit rule not seen yet, so a unit change in
+	// a later revision is caught even before the rule's first call.
+	if c != nil {
+		for name, cp := range c.Profiles {
+			if cp == nil {
+				continue
+			}
+			for i := range cp.Limit {
+				rk := budgetRuleKey{name, cp.Limit[i].ID}
+				if window, _, ok := cp.Limit[i].Limit.Window(); ok && b.rules[rk] == nil {
+					b.rules[rk] = b.newRule(window)
+				}
+			}
 		}
 	}
 	b.sweep(now)
