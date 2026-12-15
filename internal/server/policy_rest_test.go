@@ -1,0 +1,260 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+)
+
+// Spec 149 T051/T052: REST /api/v1/policy over the real runtime and router.
+
+type policyRESTFixture struct {
+	*restV3Fixture
+}
+
+func newPolicyRESTFixture(t *testing.T, configure func(*config.Config)) *policyRESTFixture {
+	t.Helper()
+	f := newProfilesV3RESTFixture(t, func(cfg *config.Config) {
+		cfg.RequireMCPAuth = true
+		if configure != nil {
+			configure(cfg)
+		}
+	})
+	f.wireProfiles()
+	f.api.SetPolicyService(f.rt)
+	return &policyRESTFixture{f}
+}
+
+// req drives the router with optional If-Match and a raw or JSON body.
+func (f *policyRESTFixture) req(method, path, key string, ifMatch string, body any, contentType string) (int, map[string]any) {
+	f.t.Helper()
+	var rdr *bytes.Reader
+	switch b := body.(type) {
+	case nil:
+		rdr = bytes.NewReader(nil)
+	case string:
+		rdr = bytes.NewReader([]byte(b))
+	default:
+		raw, err := json.Marshal(b)
+		require.NoError(f.t, err)
+		rdr = bytes.NewReader(raw)
+	}
+	r := httptest.NewRequest(method, path, rdr)
+	if contentType == "" {
+		contentType = "application/json"
+	}
+	r.Header.Set("Content-Type", contentType)
+	if key != "" {
+		r.Header.Set("X-API-Key", key)
+	}
+	if ifMatch != "" {
+		r.Header.Set("If-Match", ifMatch)
+	}
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, r)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if out == nil {
+		out = map[string]any{"_raw": rec.Body.String()}
+	}
+	return rec.Code, out
+}
+
+func (f *policyRESTFixture) head() uint64 { return f.rt.PolicySnapshot().Revision }
+
+func etag(n uint64) string { return fmt.Sprintf("%q", fmt.Sprint(n)) }
+
+func (f *policyRESTFixture) grant(profile string) {
+	f.t.Helper()
+	doc, err := policydoc.Clone(f.rt.PolicySnapshot().Document)
+	require.NoError(f.t, err)
+	p := doc.Profiles[profile]
+	p.Capabilities = &policydoc.Capabilities{Policy: policydoc.PolicyCapabilityPropose}
+	doc.Profiles[profile] = p
+	code, out := f.req(http.MethodPut, "/api/v1/policy", restV3AdminKey, etag(f.head()), map[string]any{"document": doc}, "")
+	require.Equal(f.t, http.StatusOK, code, out)
+}
+
+func opsBody(ops ...map[string]any) map[string]any {
+	list := make([]any, 0, len(ops))
+	for _, o := range ops {
+		list = append(list, o)
+	}
+	return map[string]any{"ops": list}
+}
+
+func TestPolicyREST_ReadAndConditions(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	code, out := f.req(http.MethodGet, "/api/v1/policy", restV3AdminKey, "", nil, "")
+	require.Equal(t, http.StatusOK, code, out)
+	data := dataOf(out)
+	assert.EqualValues(t, f.head(), data["revision"])
+	assert.Contains(t, data["yaml"], "mcpproxy.policy/v1")
+
+	code, _ = f.req(http.MethodGet, "/api/v1/policy/schema", restV3AdminKey, "", nil, "")
+	assert.Equal(t, http.StatusOK, code)
+
+	body := opsBody(denyRuleOp("work-full", "d1", "x:y"))
+	code, out = f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, "", body, "")
+	assert.Equal(t, http.StatusPreconditionRequired, code, out)
+
+	base := f.head()
+	code, out = f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, etag(base), body, "")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, policydoc.LabelNarrowing, dataOf(out)["label"])
+	assert.Equal(t, base+1, f.head())
+
+	code, out = f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, etag(base), opsBody(denyRuleOp("work-full", "d2", "x:z")), "")
+	require.Equal(t, http.StatusConflict, code, out)
+	assert.Equal(t, "revision_conflict", out["code"])
+	assert.EqualValues(t, base+1, out["current_revision"])
+
+	code, out = f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, etag(f.head()),
+		opsBody(map[string]any{"op": "remove", "profile": "work-full", "id": "missing"}), "")
+	require.Equal(t, http.StatusUnprocessableEntity, code, out)
+	assert.Equal(t, "policy_invalid", out["code"])
+	assert.NotEmpty(t, out["errors"])
+
+	// The rule reads back with its lines.
+	code, out = f.req(http.MethodGet, "/api/v1/policy/rules/work-full/d1", restV3AdminKey, "", nil, "")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Contains(t, dataOf(out)["yaml"], "d1")
+
+	// History, one revision, its diff, rollback.
+	code, out = f.req(http.MethodGet, "/api/v1/policy/revisions", restV3AdminKey, "", nil, "")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.GreaterOrEqual(t, len(dataOf(out)["revisions"].([]any)), 2)
+	code, out = f.req(http.MethodGet, fmt.Sprintf("/api/v1/policy/revisions/%d/diff", base+1), restV3AdminKey, "", nil, "")
+	require.Equal(t, http.StatusOK, code, out)
+	code, out = f.req(http.MethodPost, "/api/v1/policy/rollback", restV3AdminKey, etag(f.head()), map[string]any{"to": base}, "")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, base+2, f.head())
+}
+
+func TestPolicyREST_PutYAMLAndInvalid(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	y, err := policydoc.CanonicalYAML(f.rt.PolicySnapshot().Document)
+	require.NoError(t, err)
+	code, out := f.req(http.MethodPut, "/api/v1/policy", restV3AdminKey, etag(f.head()), string(y), "application/yaml")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, true, dataOf(out)["no_change"])
+
+	code, out = f.req(http.MethodPut, "/api/v1/policy", restV3AdminKey, etag(f.head()), "version: nope\n", "application/yaml")
+	require.Equal(t, http.StatusUnprocessableEntity, code, out)
+}
+
+func TestPolicyREST_ScopedCallerSeesOnlyItsOwnProfile(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	key := f.mint("ro-agent", "work-readonly")
+
+	code, out := f.req(http.MethodGet, "/api/v1/policy", key, "", nil, "")
+	require.Equal(t, http.StatusOK, code, out)
+	data := dataOf(out)
+	assert.Equal(t, "work-readonly", data["profile"])
+	raw, _ := json.Marshal(data)
+	assert.NotContains(t, string(raw), "work-full\":")
+	assert.NotContains(t, string(raw), "bindings")
+
+	code, _ = f.req(http.MethodGet, "/api/v1/policy?view=full", key, "", nil, "")
+	assert.Equal(t, http.StatusForbidden, code)
+
+	// Revisions are administrator-only.
+	code, _ = f.req(http.MethodGet, "/api/v1/policy/revisions", key, "", nil, "")
+	assert.Equal(t, http.StatusForbidden, code)
+
+	// Another profile's rule reads as absent.
+	base := f.head()
+	code, out = f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, etag(base), opsBody(denyRuleOp("work-full", "d1", "x:y")), "")
+	require.Equal(t, http.StatusOK, code, out)
+	code, _ = f.req(http.MethodGet, "/api/v1/policy/rules/work-full/d1", key, "", nil, "")
+	assert.Equal(t, http.StatusNotFound, code)
+
+	// Without the capability it cannot write or validate.
+	code, out = f.req(http.MethodPatch, "/api/v1/policy/rules", key, etag(f.head()), opsBody(denyRuleOp("work-readonly", "d2", "x:y")), "")
+	assert.Equal(t, http.StatusForbidden, code, out)
+	code, _ = f.req(http.MethodPost, "/api/v1/policy/validate", key, "", opsBody(denyRuleOp("work-readonly", "d2", "x:y")), "")
+	assert.Equal(t, http.StatusForbidden, code)
+}
+
+func TestPolicyREST_ProposerSeesOnlyItsOwnProposals(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	f.grant("work-readonly")
+	k1 := f.mint("p1", "work-readonly")
+	k2 := f.mint("p2", "work-readonly")
+
+	// A whole document or another profile's rule is refused.
+	code, out := f.req(http.MethodPatch, "/api/v1/policy/rules", k1, etag(f.head()), opsBody(denyRuleOp("work-full", "d1", "x:y")), "")
+	assert.Equal(t, http.StatusForbidden, code, out)
+	code, out = f.req(http.MethodPut, "/api/v1/policy", k1, etag(f.head()), map[string]any{"document": f.rt.PolicySnapshot().Document}, "")
+	assert.Equal(t, http.StatusForbidden, code, out)
+
+	// Narrowing applies.
+	base := f.head()
+	code, out = f.req(http.MethodPatch, "/api/v1/policy/rules", k1, etag(base), opsBody(denyRuleOp("work-readonly", "d1", "x:y")), "")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, base+1, f.head())
+
+	// Widening is a 202 proposal, nothing changes.
+	code, out = f.req(http.MethodPatch, "/api/v1/policy/rules", k1, etag(f.head()), opsBody(allowRuleOp("work-readonly", "a1", "x:y")), "")
+	require.Equal(t, http.StatusAccepted, code, out)
+	prop, _ := dataOf(out)["proposal"].(map[string]any)
+	id, _ := prop["id"].(string)
+	require.NotEmpty(t, id)
+	assert.Equal(t, base+1, f.head())
+
+	code, out = f.req(http.MethodGet, "/api/v1/policy/proposals", k1, "", nil, "")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Len(t, dataOf(out)["proposals"], 1)
+	code, out = f.req(http.MethodGet, "/api/v1/policy/proposals", k2, "", nil, "")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Len(t, dataOf(out)["proposals"], 0)
+	code, _ = f.req(http.MethodGet, "/api/v1/policy/proposals/"+id, k2, "", nil, "")
+	assert.Equal(t, http.StatusNotFound, code)
+
+	// A proposer cannot approve its own proposal.
+	code, _ = f.req(http.MethodPost, "/api/v1/policy/proposals/"+id+"/approve", k1, etag(f.head()), nil, "")
+	assert.Equal(t, http.StatusForbidden, code)
+
+	// The administrator approves it.
+	code, out = f.req(http.MethodPost, "/api/v1/policy/proposals/"+id+"/approve", restV3AdminKey, etag(f.head()), nil, "")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, base+2, f.head())
+}
+
+func TestPolicyREST_GatesBlockWrites(t *testing.T) {
+	f := newPolicyRESTFixture(t, func(c *config.Config) { c.ReadOnlyMode = true })
+	base := f.head()
+	code, out := f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, etag(base), opsBody(denyRuleOp("work-full", "d1", "x:y")), "")
+	require.Equal(t, http.StatusForbidden, code, out)
+	assert.True(t, strings.Contains(fmt.Sprint(out["error"]), "read-only"), out)
+	assert.Equal(t, base, f.head())
+}
+
+func TestPolicyREST_EveryAttemptWritesAPolicyChangeRow(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	before := countPolicyRows(t, f)
+	base := f.head()
+	code, _ := f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, etag(base), opsBody(denyRuleOp("work-full", "d1", "x:y")), "")
+	require.Equal(t, http.StatusOK, code)
+	code, _ = f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, etag(base), opsBody(denyRuleOp("work-full", "d2", "x:y")), "")
+	require.Equal(t, http.StatusConflict, code)
+	assert.Equal(t, before+2, countPolicyRows(t, f))
+}
+
+func countPolicyRows(t *testing.T, f *policyRESTFixture) int {
+	t.Helper()
+	rows, _, err := f.rt.StorageManager().ListActivities(storage.ActivityFilter{Types: []string{string(storage.ActivityTypePolicyChange)}, Limit: 1000})
+	require.NoError(t, err)
+	return len(rows)
+}

@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"encoding/json"
 	"time"
 )
 
@@ -47,10 +48,13 @@ type ActivityRecord struct {
 	// the call was measured: a call that took under a millisecond has no
 	// duration_ms but a duration_us (0 or more). Absent on rows with no run
 	// time (refused before dispatch, not a call) and on rows stored before it.
-	DurationUs         *int64                 `json:"duration_us,omitempty"`
-	Timestamp          time.Time              `json:"timestamp"`                               // When activity occurred
-	SessionID          string                 `json:"session_id,omitempty"`                    // MCP transport session ID (regenerated on every reconnect)
-	WorkSessionID      string                 `json:"work_session_id,omitempty"`               // Spec 082: one client, one project, across reconnects
+	DurationUs    *int64    `json:"duration_us,omitempty"`
+	Timestamp     time.Time `json:"timestamp"`                 // When activity occurred
+	SessionID     string    `json:"session_id,omitempty"`      // MCP transport session ID (regenerated on every reconnect)
+	WorkSessionID string    `json:"work_session_id,omitempty"` // Spec 082: one client, one project, across reconnects
+	// PolicyChange is set on a policy_change row (Spec 149 FR-024): which
+	// door, what happened and which revision. Administrator-only rows.
+	PolicyChange       *ActivityPolicyChange  `json:"policy_change,omitempty"`
 	RequestID          string                 `json:"request_id,omitempty"`                    // Correlation id: for a call_tool_* dispatch the attempt id MCPProxy mints; some REST-written rows (skill access, config change) use the X-Request-Id here
 	TransportRequestID string                 `json:"transport_request_id,omitempty"`          // X-Request-Id of the REST request that caused the row (empty for /mcp); differs from request_id on call_tool_* rows
 	ParentID           string                 `json:"parent_id,omitempty"`                     // Correlation id of the parent call (the code_execution whose sandbox issued this sub-call)
@@ -222,4 +226,20 @@ type ActivityTopTool struct {
 	Server string `json:"server"` // Server name
 	Tool   string `json:"tool"`   // Tool name
 	Count  int    `json:"count"`  // Activity count
+}
+
+// ActivityPolicyChange is the policy part of a policy_change activity row
+// (Spec 149 FR-024). Outcome is one of applied, proposed, approved,
+// rejected_proposal, stale, rejected, invalid_file, conflict_file.
+type ActivityPolicyChange struct {
+	Door       string          `json:"door"`
+	Outcome    string          `json:"outcome"`
+	ActorKind  string          `json:"actor_kind,omitempty"`
+	ActorName  string          `json:"actor_name,omitempty"`
+	Base       uint64          `json:"base,omitempty"`
+	Revision   uint64          `json:"revision,omitempty"`
+	Label      string          `json:"label,omitempty"`
+	Summary    json.RawMessage `json:"summary,omitempty" swaggertype:"object"`
+	ProposalID string          `json:"proposal_id,omitempty"`
+	Error      string          `json:"error,omitempty"`
 }

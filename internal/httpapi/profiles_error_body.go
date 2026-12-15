@@ -123,6 +123,11 @@ func profilesErrorBody(err error) (int, map[string]any, bool) {
 	case errors.Is(err, internalRuntime.ErrConfigUnavailable):
 		return http.StatusInternalServerError, errorBody("Configuration unavailable", "", ""), true
 	}
+	// Spec 149: a legacy door write runs through the policy funnel and may
+	// fail the way a policy door does.
+	if status, body, ok := policyErrorBody(err); ok {
+		return status, body, true
+	}
 	return 0, nil, false
 }
 

@@ -178,7 +178,9 @@ type PolicyProposalView struct {
 // proposerAllowed reports whether a scoped caller may write or propose:
 // its effective profile sets capabilities.policy: propose (FR-033).
 func proposerAllowed(snap *PolicySnapshot, c PolicyCaller) bool {
-	if c.Admin || c.Profile == "" || snap == nil || !snap.Active || snap.Document == nil {
+	// A proposer must carry a credential id: proposal ownership compares it,
+	// so an anonymous session (no id) never proposes, whatever its profile.
+	if c.Admin || c.Profile == "" || c.Actor.CredentialID == "" || snap == nil || !snap.Active || snap.Document == nil {
 		return false
 	}
 	p, ok := snap.Document.Profiles[c.Profile]
@@ -654,4 +656,53 @@ func (r *Runtime) publishPolicyChangeRow(row *storage.ActivityRecord) {
 		"base": pc.Base, "label": pc.Label, "proposal_id": pc.ProposalID, "error": pc.Error,
 		"actor_kind": pc.ActorKind, "actor_name": pc.ActorName,
 	}))
+}
+
+// ---- doors helpers ------------------------------------------------------
+
+// PolicyDoorFor is the revision source of a write from a REST request's
+// actor: cli, ui or rest (MCP has its own tool).
+func PolicyDoorFor(a Actor) string { return policySourceForActor(a) }
+
+// ErrPolicyAlreadyMigrated refuses POST /policy/migrate once a revision
+// exists.
+var ErrPolicyAlreadyMigrated = errors.New("the policy is already in force; the migration runs once")
+
+// PolicyMigrationPreview is the document the first-start migration would
+// write from the current configuration and credential bindings.
+func (r *Runtime) PolicyMigrationPreview() (*policy.Document, []policy.Issue, error) {
+	if r.policy == nil || r.policy.sm == nil {
+		return nil, nil, ErrPolicyUnavailable
+	}
+	cfg := r.Config()
+	if cfg == nil {
+		return nil, nil, ErrConfigUnavailable
+	}
+	creds, warns, err := storeBindings(r.policy.sm)
+	if err != nil {
+		return nil, nil, err
+	}
+	doc, w2 := policy.FromConfig(cfg.Profiles, cfg.AnonymousProfile, creds)
+	return doc, append(warns, w2...), nil
+}
+
+// RunPolicyMigration runs the first-start migration when no revision exists
+// yet (an install with nothing to migrate at start).
+func (r *Runtime) RunPolicyMigration() (*PolicySnapshot, error) {
+	unlock := r.LockBindingWrites()
+	defer unlock()
+	if r.policy == nil || r.policy.sm == nil {
+		return nil, ErrPolicyUnavailable
+	}
+	if snap := r.policy.Snapshot(); snap.Active {
+		return snap, ErrPolicyAlreadyMigrated
+	}
+	cfg := r.Config()
+	if cfg == nil {
+		return nil, ErrConfigUnavailable
+	}
+	if err := r.migratePolicy(cloneCommitConfig(cfg)); err != nil {
+		return nil, err
+	}
+	return r.policy.Snapshot(), nil
 }

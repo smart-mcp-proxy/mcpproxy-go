@@ -1,0 +1,162 @@
+package runtime
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
+)
+
+// Spec 149 FR-032 on the Spec 108 `profiles` MCP tool: its mutating
+// operations are classified like a `policy` submit. A narrowing write applies
+// as before; a widening one is stored as a whole-document proposal and
+// changes nothing. The marker rides on the context so only the `profiles`
+// tool is classified: other MCP doors that touch profiles as a side effect
+// (an upstream server rename rewriting server lists) keep their Spec 108
+// behaviour.
+
+type classifyPolicyWriteKey struct{}
+
+// WithPolicyWriteClassified marks ctx as a legacy door write that must be
+// classified (the `profiles` MCP tool).
+func WithPolicyWriteClassified(ctx context.Context) context.Context {
+	return context.WithValue(ctx, classifyPolicyWriteKey{}, true)
+}
+
+func policyWriteClassified(ctx context.Context) bool {
+	v, _ := ctx.Value(classifyPolicyWriteKey{}).(bool)
+	return v
+}
+
+// PolicyProposedError is returned by a classified legacy door when the write
+// widened access: nothing changed and the proposal holds the change.
+type PolicyProposedError struct {
+	Proposal *PolicyProposalView
+}
+
+func (e *PolicyProposedError) Error() string {
+	return fmt.Sprintf("the change widens access; it was stored as proposal %s and needs an administrator's approval (Web UI or `mcpproxy policy proposals approve %s`)", e.Proposal.ID, e.Proposal.ID)
+}
+
+// proposeIfWideningLocked classifies head → cand and, when the change widens,
+// stores it as a proposal. It returns nil when the change narrows. The
+// binding-write lock is held.
+func (r *Runtime) proposeIfWideningLocked(ctx context.Context, actor Actor, head *PolicySnapshot, cand *policy.Document) (*PolicyProposalView, error) {
+	gb, ga, err := r.policyGuardValues(head.Document, cand)
+	if err != nil {
+		return nil, err
+	}
+	cls := policy.Classify(head.Document, cand, gb, ga)
+	if cls.Label != policy.LabelWidening {
+		return nil, nil
+	}
+	return r.createProposalLocked(ctx, PolicySubmission{
+		Caller:   PolicyCaller{Actor: actor, Admin: true},
+		Door:     PolicySourceMCP,
+		Base:     head.Revision,
+		Document: cand,
+	}, head, head.Document, cand, cls)
+}
+
+// ProposeClientBinding is the `profiles` tool's `assign` while a policy is in
+// force: a binding change always widens (FR-031), so it is stored as a
+// proposal of the document with the client's binding set, and nothing
+// changes. from != "" moves every document binding of a client on profile
+// from (the bulk form); otherwise clientID is bound to profileName.
+func (r *Runtime) ProposeClientBinding(ctx context.Context, actor Actor, clientID, from, profileName string, modeArg *string) (*PolicyProposalView, error) {
+	if from == "" && !auth.ValidClientID(clientID) {
+		return nil, &ValidationError{Field: "id", Message: fmt.Sprintf("invalid client id %q", clientID)}
+	}
+	unlock := r.LockBindingWrites()
+	defer unlock()
+	if _, err := r.reconcilePolicyFileLocked(); err != nil {
+		return nil, err
+	}
+	head := r.policy.Snapshot()
+	if !head.Active || head.Document == nil {
+		return nil, ErrPolicyUnavailable
+	}
+	if profileName != "" {
+		if _, ok := head.Document.Profiles[profileName]; !ok {
+			return nil, &ValidationError{Field: "profile", Message: fmt.Sprintf("unknown profile %q", profileName)}
+		}
+	}
+	cand, err := policy.Clone(head.Document)
+	if err != nil {
+		return nil, err
+	}
+	changed := false
+	if from != "" || clientID == "" {
+		for i := range cand.Bindings {
+			b := &cand.Bindings[i]
+			if b.Subject.Client == "" || b.Profile != from {
+				continue
+			}
+			mode, merr := resolveMode(profileName, modeArg, b.Mode)
+			if merr != nil {
+				return nil, merr
+			}
+			b.Profile, b.Mode = profileName, mode
+			changed = true
+		}
+	} else {
+		found := false
+		for i := range cand.Bindings {
+			b := &cand.Bindings[i]
+			if b.Subject.Client != clientID {
+				continue
+			}
+			found = true
+			mode, merr := resolveMode(profileName, modeArg, b.Mode)
+			if merr != nil {
+				return nil, merr
+			}
+			if b.Profile != profileName || b.Mode != mode {
+				b.Profile, b.Mode = profileName, mode
+				changed = true
+			}
+		}
+		if !found && profileName != "" {
+			mode, merr := resolveMode(profileName, modeArg, "")
+			if merr != nil {
+				return nil, merr
+			}
+			cand.Bindings = append(cand.Bindings, policy.Binding{
+				Subject: policy.Subject{Client: clientID}, Profile: profileName, Mode: mode,
+			})
+			changed = true
+		}
+	}
+	if !changed {
+		return nil, nil
+	}
+	cand.Bindings = dropEmptyClientBindings(cand.Bindings)
+	if errs, _ := policy.Validate(cand, nil); len(errs) > 0 {
+		return nil, &ValidationError{Field: "policy" + errs[0].Path, Message: errs[0].Message}
+	}
+	gb, ga, err := r.policyGuardValues(head.Document, cand)
+	if err != nil {
+		return nil, err
+	}
+	cls := policy.Classify(head.Document, cand, gb, ga)
+	return r.createProposalLocked(ctx, PolicySubmission{
+		Caller:   PolicyCaller{Actor: actor, Admin: true},
+		Door:     PolicySourceMCP,
+		Base:     head.Revision,
+		Document: cand,
+	}, head, head.Document, cand, cls)
+}
+
+// dropEmptyClientBindings removes client bindings left with no profile and
+// no mode (an unbind): the document says nothing about the client.
+func dropEmptyClientBindings(in []policy.Binding) []policy.Binding {
+	out := in[:0]
+	for _, b := range in {
+		if b.Subject.Client != "" && b.Profile == "" && b.Mode == "" {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}

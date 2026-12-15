@@ -299,6 +299,83 @@
     },
     "name": "describe_tool"
   },
+  "policy": {
+    "annotations": {
+      "title": "Read and change the policy",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "description": "Read and change the MCPProxy policy (policy.yaml, mcpproxy.policy/v1). Operations: read, schema, validate, diff, explain, suggest, submit, proposal_status; a scoped caller may send only rule `ops` on its own effective profile. Every submit is classified: a narrowing change applies at once, a widening change is stored as a proposal that a person must approve in the Web UI or with `mcpproxy policy proposals approve \u003cid\u003e` - tell your user when that happens.",
+    "inputSchema": {
+      "properties": {
+        "base_revision": {
+          "description": "submit: the revision you read (read returns it).",
+          "type": "number"
+        },
+        "decision_id": {
+          "description": "submit/suggest: the refused call this answers.",
+          "type": "string"
+        },
+        "document": {
+          "description": "validate/diff/submit/explain: a whole policy document (administrators only).",
+          "properties": {},
+          "type": "object"
+        },
+        "id": {
+          "description": "proposal_status: one proposal id; omit for all of yours.",
+          "type": "string"
+        },
+        "operation": {
+          "description": "The operation.",
+          "enum": [
+            "read",
+            "schema",
+            "validate",
+            "diff",
+            "explain",
+            "suggest",
+            "submit",
+            "proposal_status"
+          ],
+          "type": "string"
+        },
+        "ops": {
+          "description": "validate/diff/submit: rule operations [{op: add|replace|remove, profile, id, rule}].",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "submit: why (kept with a proposal).",
+          "type": "string"
+        },
+        "subject": {
+          "description": "explain: token:\u003cname\u003e, client:\u003cid\u003e, profile:\u003cname\u003e or anonymous (administrators only).",
+          "type": "string"
+        },
+        "tool": {
+          "description": "explain: server:tool.",
+          "type": "string"
+        },
+        "view": {
+          "description": "read: effective (your profile) or full (administrators).",
+          "enum": [
+            "effective",
+            "full"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation"
+      ],
+      "type": "object"
+    },
+    "name": "policy"
+  },
   "profiles": {
     "annotations": {
       "title": "Manage profiles and client bindings",

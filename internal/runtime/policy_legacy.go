@@ -131,6 +131,17 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 		if _, err := buildSnapshot(doc, 0, "", r.policyMirrorOptions()); err != nil {
 			return nil, nil, &ValidationError{Field: "policy", Message: err.Error()}
 		}
+		// Spec 149 FR-032: the `profiles` MCP tool's writes are classified;
+		// a widening one becomes a proposal and nothing below runs.
+		if policyWriteClassified(ctx) {
+			pv, perr := r.proposeIfWideningLocked(ctx, actor, head, doc)
+			if perr != nil {
+				return nil, nil, perr
+			}
+			if pv != nil {
+				return nil, nil, &PolicyProposedError{Proposal: pv}
+			}
+		}
 	}
 	authFirst := otherChanged && desired.RequireMCPAuth && !before.RequireMCPAuth
 	if authFirst {

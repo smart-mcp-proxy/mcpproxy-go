@@ -489,6 +489,7 @@ func storageToContractActivity(a *storage.ActivityRecord) contracts.ActivityReco
 		Timestamp:          a.Timestamp,
 		SessionID:          a.SessionID,
 		WorkSessionID:      a.WorkSessionID,
+		PolicyChange:       contractPolicyChange(a.PolicyChange),
 		RequestID:          a.RequestID,
 		TransportRequestID: a.TransportRequestID,
 		ParentID:           a.ParentID,
@@ -666,6 +667,7 @@ func storageToContractActivityForExport(a *storage.ActivityRecord, includeBodies
 		Timestamp:          a.Timestamp,
 		SessionID:          a.SessionID,
 		WorkSessionID:      a.WorkSessionID,
+		PolicyChange:       contractPolicyChange(a.PolicyChange),
 		RequestID:          a.RequestID,
 		TransportRequestID: a.TransportRequestID,
 		ParentID:           a.ParentID,
@@ -906,7 +908,37 @@ func activityToCSVRow(a *storage.ActivityRecord, redactForeign bool) string {
 		escapeCSV(a.EffectiveBlockReason()),
 		csvDurationUs(a.DurationUs),
 		escapeCSV(transportRequestID),
+		policyRevisionCell(a.PolicyChange),
+		escapeCSV(policyOutcomeCell(a.PolicyChange)),
 	}, ",") + "\n"
+}
+
+// contractPolicyChange copies a policy_change row's policy part (Spec 149).
+func contractPolicyChange(p *storage.PolicyChangeRef) *contracts.ActivityPolicyChange {
+	if p == nil {
+		return nil
+	}
+	return &contracts.ActivityPolicyChange{
+		Door: p.Door, Outcome: p.Outcome, ActorKind: p.ActorKind, ActorName: p.ActorName,
+		Base: p.Base, Revision: p.Revision, Label: p.Label, Summary: p.Summary,
+		ProposalID: p.ProposalID, Error: p.Error,
+	}
+}
+
+// policyRevisionCell is the policy_revision CSV cell: empty when the row made
+// no revision.
+func policyRevisionCell(p *storage.PolicyChangeRef) string {
+	if p == nil || p.Revision == 0 {
+		return ""
+	}
+	return strconv.FormatUint(p.Revision, 10)
+}
+
+func policyOutcomeCell(p *storage.PolicyChangeRef) string {
+	if p == nil {
+		return ""
+	}
+	return p.Outcome
 }
 
 // csvDurationUs is the duration_us CSV cell: empty when the row was not
@@ -920,7 +952,7 @@ func csvDurationUs(us *int64) string {
 
 // activityExportCSVHeader is the CSV export's header row. Columns are only
 // ever APPENDED (see handleExportActivity); duration_us is the last one.
-const activityExportCSVHeader = "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id\n"
+const activityExportCSVHeader = "id,type,source,server_name,tool_name,status,error_message,duration_ms,timestamp,session_id,request_id,response_truncated,parent_id,profile,profile_source,client_id,client_name,token_name,block_reason,duration_us,transport_request_id,policy_revision,policy_change_outcome\n"
 
 // parsePeriodDuration converts a period string to a time.Duration.
 func parsePeriodDuration(period string) (time.Duration, error) {

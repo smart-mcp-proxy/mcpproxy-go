@@ -45,8 +45,9 @@ func TestActivityExport_TransportRequestIDVisibility(t *testing.T) {
 		rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
 		require.NoError(t, err)
 		header := rows[0]
-		last := len(header) - 1
-		require.Equal(t, "transport_request_id", header[last], "transport_request_id is the last column")
+		// Spec 149 appended policy_revision and policy_change_outcome after it.
+		last := len(header) - 3
+		require.Equal(t, "transport_request_id", header[last], "transport_request_id comes before the Spec 149 policy columns")
 		require.Equal(t, "duration_us", header[last-1], "right after duration_us")
 		out := map[string]string{}
 		for _, row := range rows[1:] {

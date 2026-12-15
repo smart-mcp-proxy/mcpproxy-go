@@ -245,9 +245,9 @@ var toolsListAllowedDelta = map[string][]string{
 //     per-session visibility, so the goldens carry it too. The `profiles` entry
 //     itself is byte-equal (TestToolsList_CredentialsBesideProfiles).
 var toolsListAllowedAdditions = map[string][]string{
-	"default_server":      {"code_execution", "profiles", "credentials"},
-	"retrieve_tools_mode": {"profiles", "credentials"},
-	"code_execution_mode": {"profiles", "credentials"},
+	"default_server":      {"code_execution", "profiles", "credentials", "policy"},
+	"retrieve_tools_mode": {"profiles", "credentials", "policy"},
+	"code_execution_mode": {"profiles", "credentials", "policy"},
 }
 
 // TestToolsListSnapshot_DeltaIsEnumerated is the FR-014 gate: the goldens
