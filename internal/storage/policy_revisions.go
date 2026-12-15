@@ -414,9 +414,21 @@ func (m *Manager) CommitPolicyPending() (*PolicyRevision, error) {
 // CommitPolicyPendingWith is CommitPolicyPending with a hook that runs inside
 // the commit transaction.
 func (m *Manager) CommitPolicyPendingWith(hook func(tx *bbolt.Tx, p *PolicyPending) error) (*PolicyRevision, error) {
+	rev, _, err := m.commitPolicyPending(hook)
+	return rev, err
+}
+
+// CommitPolicyPendingRow is CommitPolicyPending that also returns the
+// policy_change row written in the commit (nil when none was staged).
+func (m *Manager) CommitPolicyPendingRow() (*PolicyRevision, *ActivityRecord, error) {
+	return m.commitPolicyPending(nil)
+}
+
+func (m *Manager) commitPolicyPending(hook func(tx *bbolt.Tx, p *PolicyPending) error) (*PolicyRevision, *ActivityRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var rev *PolicyRevision
+	var committedRow *ActivityRecord
 	err := m.db.db.Update(func(tx *bbolt.Tx) error {
 		meta, revs, err := policyBuckets(tx)
 		if err != nil {
@@ -453,6 +465,27 @@ func (m *Manager) CommitPolicyPendingWith(hook func(tx *bbolt.Tx, p *PolicyPendi
 				return err
 			}
 		}
+		// Spec 149 research R8: the policy_change row of the write is part
+		// of the commit, so a crash right after the commit still has it.
+		if len(p.Activity) > 0 {
+			var row ActivityRecord
+			if err := json.Unmarshal(p.Activity, &row); err != nil {
+				return fmt.Errorf("staged policy activity row: %w", err)
+			}
+			if row.PolicyChange == nil {
+				row.PolicyChange = &PolicyChangeRef{}
+			}
+			row.PolicyChange.Revision = p.Revision.ID
+			row.PolicyChange.Base = p.Revision.Base
+			if row.Timestamp.IsZero() {
+				row.Timestamp = p.Revision.Time
+			}
+			prepareActivity(&row)
+			if err := saveActivityTx(tx, &row); err != nil {
+				return err
+			}
+			committedRow = &row
+		}
 		if hook != nil {
 			if err := hook(tx, &p); err != nil {
 				return err
@@ -469,9 +502,9 @@ func (m *Manager) CommitPolicyPendingWith(hook func(tx *bbolt.Tx, p *PolicyPendi
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return rev, nil
+	return rev, committedRow, nil
 }
 
 func prunePolicyRevisionsTx(revs *bbolt.Bucket, keep int) error {

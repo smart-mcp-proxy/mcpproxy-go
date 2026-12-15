@@ -46,6 +46,8 @@ final class ScopeFilterTests: XCTestCase {
             "tool_title_approved", "tool_title_withheld",
             // Spec 146: administrator-only instructions decision rows.
             "instructions_change",
+            // Spec 149: administrator-only policy change rows.
+            "policy_change",
         ]))
         XCTAssertFalse(types.contains("tool_call"))
         XCTAssertFalse(types.contains("internal_tool_call"))

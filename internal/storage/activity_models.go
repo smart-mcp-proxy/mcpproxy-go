@@ -101,6 +101,11 @@ const (
 	// carries the outcome (forwarded | unanswered | failed) and the shape of
 	// the answer (action, field names and sizes, response_bytes, root_count).
 	ActivityTypeClientRequest ActivityType = "client_request"
+	// ActivityTypePolicyChange records one attempt to change the policy
+	// document (Spec 149 FR-024): an applied write, a hand edit, the
+	// migration, a rollback, a proposal created, approved, rejected or gone
+	// stale, a rejected write or an invalid file. Administrator-only.
+	ActivityTypePolicyChange ActivityType = "policy_change"
 )
 
 // ValidActivityTypes is the list of all valid activity types for filtering (Spec 024)
@@ -125,6 +130,7 @@ var ValidActivityTypes = []string{
 	string(ActivityTypeProfileChange),
 	string(ActivityTypeUpstreamEvent),
 	string(ActivityTypeClientRequest),
+	string(ActivityTypePolicyChange),
 	string(ActivityTypeToolTitleApproved),
 	string(ActivityTypeToolTitleWithheld),
 }
@@ -137,7 +143,7 @@ var ValidActivityTypes = []string{
 // (#1964). A tool title row carries title text that may be unreviewed (Spec
 // 137 FR-010a).
 func IsAdminOnlyActivityType(t ActivityType) bool {
-	return t == ActivityTypeSkillQuarantineChange || t == ActivityTypeInstructionsChange || t == ActivityTypeSkillAccess || t == ActivityTypeClientRequest ||
+	return t == ActivityTypePolicyChange || t == ActivityTypeSkillQuarantineChange || t == ActivityTypeInstructionsChange || t == ActivityTypeSkillAccess || t == ActivityTypeClientRequest ||
 		t == ActivityTypeToolTitleApproved || t == ActivityTypeToolTitleWithheld
 }
 
@@ -341,6 +347,9 @@ type ActivityRecord struct {
 	// of its attempt, because a tool_call row records the same attempt
 	// (Spec 124 D2). Set by the emit site.
 	Companion bool `json:"companion,omitempty"`
+
+	// PolicyChange is set on a policy_change row (Spec 149 FR-024).
+	PolicyChange *PolicyChangeRef `json:"policy_change,omitempty"`
 
 	// BodiesRemoved is set when retention stripped Arguments and Response from
 	// this row to stay under the size cap while keeping the row (Spec 124
@@ -998,4 +1007,36 @@ func extractIntentType(record *ActivityRecord) string {
 	}
 
 	return ""
+}
+
+// Outcomes of a policy_change row (Spec 149 data-model §5).
+const (
+	PolicyChangeApplied          = "applied"
+	PolicyChangeProposed         = "proposed"
+	PolicyChangeApproved         = "approved"
+	PolicyChangeRejectedProposal = "rejected_proposal"
+	PolicyChangeStale            = "stale"
+	PolicyChangeRejected         = "rejected"
+	PolicyChangeInvalidFile      = "invalid_file"
+	PolicyChangeConflictFile     = "conflict_file"
+)
+
+// PolicyChangeRef is what a policy_change row records (Spec 149 FR-024).
+// The full diff is read from the revision history by Revision, or from the
+// proposal by ProposalID.
+type PolicyChangeRef struct {
+	// Door is where the attempt came from: rest, cli, mcp, ui, file,
+	// migration, rollback, proposal, credential or config.
+	Door    string `json:"door"`
+	Outcome string `json:"outcome"`
+	// Actor is the caller (kind and name), or kind "file" for a hand edit.
+	ActorKind string `json:"actor_kind,omitempty"`
+	ActorName string `json:"actor_name,omitempty"`
+	Base      uint64 `json:"base,omitempty"`
+	Revision  uint64 `json:"revision,omitempty"`
+	// Label is narrowing, widening or initial.
+	Label      string          `json:"label,omitempty"`
+	Summary    json.RawMessage `json:"summary,omitempty"`
+	ProposalID string          `json:"proposal_id,omitempty"`
+	Error      string          `json:"error,omitempty"`
 }

@@ -372,6 +372,7 @@ func (t *AgentToken) AuthContext() *AuthContext {
 		CredentialKind:  CredentialKindAgentToken,
 		TokenPrefix:     t.authenticatedPrefix(),
 		TokenGeneration: t.MatchedGeneration,
+		CredentialID:    TokenCredentialID(t),
 		AllowedServers:  t.AllowedServers,
 		Permissions:     t.Permissions,
 		RateLimit:       t.RateLimit,
@@ -386,6 +387,19 @@ func (t *AgentToken) AuthContext() *AuthContext {
 		Provider: t.OwnerProvider,
 		Role:     t.OwnerRole,
 	})
+}
+
+// TokenCredentialID is the credential id of a token record (Spec 149
+// research R17): its name and creation time, so a token re-created under the
+// same name is a different credential. Empty for nil.
+func TokenCredentialID(t *AgentToken) string {
+	if t == nil {
+		return ""
+	}
+	if t.CreatedAt.IsZero() {
+		return "token:" + t.Name
+	}
+	return "token:" + t.Name + "@" + strconv.FormatInt(t.CreatedAt.UTC().UnixNano(), 10)
 }
 
 // ClientIdentity is everything the one AuthContext builder needs. Both the
@@ -403,6 +417,9 @@ type ClientIdentity struct {
 	CredentialKind CredentialKind
 	// GrantID is the browser-login grant id (oauth only).
 	GrantID string
+	// CredentialID is the credential record's id (TokenCredentialID); a
+	// browser login leaves it empty and gets "grant:<GrantID>".
+	CredentialID string
 	// TokenPrefix is the display prefix; TokenGeneration identifies the
 	// authenticated secret (a browser login uses its grant id).
 	TokenPrefix, TokenGeneration string
@@ -427,6 +444,10 @@ func ClientAuthContext(id ClientIdentity) *AuthContext {
 		name = ClientTokenName(id.ClientID)
 	}
 	servers, perms := id.AllowedServers, id.Permissions
+	credID := id.CredentialID
+	if credID == "" && id.CredentialKind == CredentialKindOAuth && id.GrantID != "" {
+		credID = "grant:" + id.GrantID
+	}
 	if id.CredentialKind == CredentialKindOAuth {
 		if servers == nil {
 			servers = []string{"*"}
@@ -448,6 +469,7 @@ func ClientAuthContext(id ClientIdentity) *AuthContext {
 		Role:            id.Role,
 		CredentialKind:  id.CredentialKind,
 		GrantID:         id.GrantID,
+		CredentialID:    credID,
 		TokenKind:       kind,
 		ClientID:        id.ClientID,
 		ProfileMode:     id.ProfileMode,

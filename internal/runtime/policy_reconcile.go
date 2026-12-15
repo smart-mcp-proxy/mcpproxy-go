@@ -72,6 +72,7 @@ func (r *Runtime) reconcilePolicyFileLocked() (string, error) {
 	}
 	doc, err := loadDocument(data)
 	if err != nil {
+		r.recordInvalidFile(err)
 		ps.setRejected(h)
 		r.logger.Warn("the policy file is invalid; the revision in force stays", zap.String("path", ps.path), zap.Error(err))
 		r.refuseWithoutRevision()
@@ -82,6 +83,7 @@ func (r *Runtime) reconcilePolicyFileLocked() (string, error) {
 	// revision records the file as it is (T025).
 	head := ps.Snapshot()
 	if err := r.checkPolicyGuard(orEmpty(head.Document), doc); err != nil {
+		r.recordInvalidFile(err)
 		ps.setRejected(h)
 		r.logger.Warn("the policy file edit is refused by the binding guard; the revision in force stays",
 			zap.String("path", ps.path), zap.Error(err))
@@ -93,6 +95,7 @@ func (r *Runtime) reconcilePolicyFileLocked() (string, error) {
 		doc: doc, source: PolicySourceFile, actor: storage.PolicyActor{Kind: "file"},
 		fileBytes: data, writeFile: false,
 	}); err != nil {
+		r.recordInvalidFile(err)
 		ps.setRejected(h)
 		ps.setHealth(PolicyStateInvalidFile, err.Error())
 		return "", fmt.Errorf("%w: %v", ErrPolicyFileInvalid, err)
@@ -302,4 +305,13 @@ func (r *Runtime) policyAfterBoot() {
 			r.logger.Warn("config mirror could not be written at startup", zap.Error(err))
 		}
 	}
+}
+
+// recordInvalidFile writes the policy_change row of a hand edit that was not
+// loaded (FR-024). It is called once per distinct file content: a refused
+// content is remembered and not looked at again.
+func (r *Runtime) recordInvalidFile(cause error) {
+	r.recordPolicyChange(storage.PolicyActor{Kind: "file"}, &storage.PolicyChangeRef{
+		Door: PolicySourceFile, Outcome: storage.PolicyChangeInvalidFile, Error: cause.Error(),
+	})
 }

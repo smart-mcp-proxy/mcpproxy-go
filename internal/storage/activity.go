@@ -77,29 +77,48 @@ func (m *Manager) SaveActivity(record *ActivityRecord) error {
 	}
 
 	return m.db.db.Update(func(tx *bbolt.Tx) error {
-		bucket, err := tx.CreateBucketIfNotExists([]byte(ActivityRecordsBucket))
-		if err != nil {
-			return fmt.Errorf("failed to create activity bucket: %w", err)
-		}
-
-		data, err := record.MarshalBinary()
-		if err != nil {
-			return fmt.Errorf("failed to marshal activity record: %w", err)
-		}
-
-		key := activityKey(record.Timestamp, record.ID)
-		if err := bucket.Put(key, data); err != nil {
-			return fmt.Errorf("failed to store activity record: %w", err)
-		}
-
-		// Spec 124: the row's index entry and its work-session summary are
-		// written in this same transaction, so the summary can never disagree
-		// with the rows after a crash, and no writer can skip it.
-		if err := indexActivityTx(tx, record, key, AttemptRoleOf(record)); err != nil {
-			return err
-		}
-		return indexUpstreamEventTx(tx, record, key)
+		return saveActivityTx(tx, record)
 	})
+}
+
+// prepareActivity fills the id and timestamp of a record about to be saved
+// and applies the administrator-only rule.
+func prepareActivity(record *ActivityRecord) {
+	if record.ID == "" {
+		record.ID = ulid.Make().String()
+	}
+	if record.Timestamp.IsZero() {
+		record.Timestamp = time.Now().UTC()
+	}
+	if IsAdminOnlyActivityType(record.Type) {
+		record.WorkSessionID = ""
+	}
+}
+
+// saveActivityTx writes one prepared record and its index entries inside tx.
+func saveActivityTx(tx *bbolt.Tx, record *ActivityRecord) error {
+	bucket, err := tx.CreateBucketIfNotExists([]byte(ActivityRecordsBucket))
+	if err != nil {
+		return fmt.Errorf("failed to create activity bucket: %w", err)
+	}
+
+	data, err := record.MarshalBinary()
+	if err != nil {
+		return fmt.Errorf("failed to marshal activity record: %w", err)
+	}
+
+	key := activityKey(record.Timestamp, record.ID)
+	if err := bucket.Put(key, data); err != nil {
+		return fmt.Errorf("failed to store activity record: %w", err)
+	}
+
+	// Spec 124: the row's index entry and its work-session summary are
+	// written in this same transaction, so the summary can never disagree
+	// with the rows after a crash, and no writer can skip it.
+	if err := indexActivityTx(tx, record, key, AttemptRoleOf(record)); err != nil {
+		return err
+	}
+	return indexUpstreamEventTx(tx, record, key)
 }
 
 // GetActivity retrieves an activity record by ID.

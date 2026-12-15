@@ -53,7 +53,14 @@ type AuthContext struct {
 	// GrantID is the browser-login grant that authenticated this request
 	// (Spec 132; empty for every other credential). Activity rows carry it so
 	// two logins of one client can be told apart.
-	GrantID        string
+	GrantID string
+	// CredentialID identifies the credential record that authenticated this
+	// request (Spec 149 research R17): "token:<name>@<created>" for an agent
+	// token or client credential, "grant:<id>" for a browser login. Unlike a
+	// name it is never reused by a re-created credential. Empty for the
+	// administrator credentials and anonymous contexts. Internal: it decides
+	// proposal ownership and is never returned.
+	CredentialID   string
 	AllowedServers []string // Servers this token can access (nil = all for admin)
 	Permissions    []string // Permission tiers (nil = all for admin)
 	ProfilePin     string   // Profile this agent token is pinned to (Profiles v2 T3; empty if unpinned)

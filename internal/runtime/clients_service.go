@@ -95,6 +95,9 @@ type Actor struct {
 	Kind    string          // actor_kind: api_key, socket, agent_token, cookie, cli_offline, ...
 	Name    string          // actor_name: token name / user email, "" otherwise
 	Surface profile.Surface // web, macos, cli, mcp, api
+	// CredentialID is the authenticating credential's id (Spec 149 research
+	// R17, auth.AuthContext.CredentialID); proposal ownership compares it.
+	CredentialID string
 }
 
 // ActorFromContext derives the actor from the request's AuthContext (D21).
@@ -109,6 +112,7 @@ func ActorFromContext(ctx context.Context, surface profile.Surface) Actor {
 		return a
 	}
 	a.Kind = string(ac.CredentialKind)
+	a.CredentialID = ac.CredentialID
 	if a.Kind == "" {
 		// REST contexts do not stamp CredentialKind; infer it from the type so
 		// the record still names who acted.
