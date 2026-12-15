@@ -217,6 +217,12 @@ func TestCEL_NumbersFollowTheValue(t *testing.T) {
 	if _, err := compileCEL("args.id == 9007199254740993"); err == nil {
 		t.Error("integer literal past 2^53 accepted")
 	}
+	if got := evalCEL(t, "uint(args.base) + 2u >= (4503599627370496.0 * 2.0)", in); got != Unevaluable {
+		t.Errorf("computed unsigned past 2^53: got %s, want unevaluable", got)
+	}
+	if _, err := compileCEL("uint(args.id) == 9007199254740993u"); err == nil {
+		t.Error("unsigned literal past 2^53 accepted")
+	}
 	in = celInput(map[string]any{"rate": json.Number("0.1")})
 	if got := evalCEL(t, "args.rate == 0.1", in); got != Holds {
 		t.Errorf("0.1: got %s, want holds", got)

@@ -75,8 +75,11 @@ func RulesWider(a, b *CompiledProfile, t GuardTool) bool {
 	// Only when a's admission rests on a conditional allow: if a's cap
 	// admits the tool, so does b's (ToolContained checks that), whatever the
 	// budget does to the allows.
+	// Likewise when b's cap admits the tool: b then admits every call
+	// whatever its allows do.
 	capAdmitsA, _, _ := a.Call.Decide(t.Server, t.Tool, t.Intrinsic)
-	if !wholeA && !capAdmitsA && aHasConditionalAllow(a, identity, tierA) {
+	capAdmitsB, _, _ := b.Call.Decide(t.Server, t.Tool, t.Intrinsic)
+	if !wholeA && !capAdmitsA && !capAdmitsB && aHasConditionalAllow(a, identity, tierA) {
 		if wholeB {
 			return true
 		}

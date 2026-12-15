@@ -84,6 +84,10 @@ func finite(v celref.Val) celref.Val {
 		if x >= maxExactInteger || x <= -maxExactInteger {
 			return types.NewErr("arithmetic result is too large to compare exactly")
 		}
+	case types.Uint:
+		if x >= maxExactInteger {
+			return types.NewErr("arithmetic result is too large to compare exactly")
+		}
 	}
 	return v
 }
@@ -197,6 +201,10 @@ func numericSafe(a *cel.Ast) error {
 		case types.Int:
 			if v >= maxExactInteger || v <= -maxExactInteger {
 				bad = fmt.Errorf("number %d is too large to compare exactly (at most 2^53 in magnitude)", int64(v))
+			}
+		case types.Uint:
+			if v >= maxExactInteger {
+				bad = fmt.Errorf("number %d is too large to compare exactly (at most 2^53 in magnitude)", uint64(v))
 			}
 		}
 	}))
