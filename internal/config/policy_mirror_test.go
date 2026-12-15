@@ -45,8 +45,9 @@ func TestPolicyMirror_HandEditDetected(t *testing.T) {
 }
 
 func TestPolicyFile_ResolveAndValidate(t *testing.T) {
-	cfg := &Config{PolicyFile: "/abs/p.yaml"}
-	assert.Equal(t, "/abs/p.yaml", ResolvePolicyFilePath(cfg, "/x/mcp_config.json"))
+	abs := filepath.Join(t.TempDir(), "p.yaml") // absolute on every platform
+	cfg := &Config{PolicyFile: abs}
+	assert.Equal(t, abs, ResolvePolicyFilePath(cfg, "/x/mcp_config.json"))
 	cfg = &Config{PolicyFile: "sub/p.yaml"}
 	assert.Equal(t, filepath.Join("/x", "sub", "p.yaml"), ResolvePolicyFilePath(cfg, "/x/mcp_config.json"))
 	cfg = &Config{}

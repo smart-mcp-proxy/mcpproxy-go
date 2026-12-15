@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 	"time"
 
@@ -44,7 +45,9 @@ func TestPolicyFileReplace_KeepsAnEditorSave(t *testing.T) {
 			require.Len(t, res.Conflicts, 1, "the editor's save is never overwritten")
 			saved, _ := os.ReadFile(res.Conflicts[0])
 			assert.Equal(t, "EDITOR", string(saved))
-			assert.Equal(t, !fallback, res.Exchanged)
+			// Windows has no atomic exchange: it always takes the fallback.
+			exchange := goruntime.GOOS == "linux" || goruntime.GOOS == "darwin"
+			assert.Equal(t, !fallback && exchange, res.Exchanged)
 		})
 	}
 }
