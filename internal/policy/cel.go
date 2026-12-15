@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sync"
@@ -73,8 +74,16 @@ func finiteArithmetic(i interpreter.InterpretableV2) (interpreter.InterpretableV
 type finiteCall struct{ interpreter.InterpretableCall }
 
 func finite(v celref.Val) celref.Val {
-	if d, ok := v.(types.Double); ok && (math.IsInf(float64(d), 0) || math.IsNaN(float64(d))) {
-		return types.NewErr("arithmetic result is not a finite number")
+	switch x := v.(type) {
+	case types.Double:
+		if math.IsInf(float64(x), 0) || math.IsNaN(float64(x)) {
+			return types.NewErr("arithmetic result is not a finite number")
+		}
+	case types.Int:
+		// Past 2^53 a comparison with a double rounds the integer.
+		if x >= maxExactInteger || x <= -maxExactInteger {
+			return types.NewErr("arithmetic result is too large to compare exactly")
+		}
 	}
 	return v
 }
@@ -180,8 +189,15 @@ func numericSafe(a *cel.Ast) error {
 		if bad != nil || e.Kind() != celast.LiteralKind {
 			return
 		}
-		if d, ok := e.AsLiteral().(types.Double); ok && !operandNumberExact(float64(d)) {
-			bad = fmt.Errorf("number %v is too large to compare exactly (at most 2^53 in magnitude)", float64(d))
+		switch v := e.AsLiteral().(type) {
+		case types.Double:
+			if !operandNumberExact(float64(v)) {
+				bad = fmt.Errorf("number %v is too large to compare exactly (at most 2^53 in magnitude)", float64(v))
+			}
+		case types.Int:
+			if v >= maxExactInteger || v <= -maxExactInteger {
+				bad = fmt.Errorf("number %d is too large to compare exactly (at most 2^53 in magnitude)", int64(v))
+			}
 		}
 	}))
 	return bad
@@ -251,12 +267,12 @@ func celArgs(v any) (any, error) {
 		return x, nil
 	case float64:
 		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return types.NewErr("number out of range"), nil
+			return nil, errors.New("number out of range")
 		}
 		if x == math.Trunc(x) {
 			if math.Abs(x) >= maxExactInteger {
 				// The plain decoder may already have rounded it.
-				return types.NewErr("integer too large to read exactly"), nil
+				return nil, errors.New("integer too large to read exactly")
 			}
 			return int64(x), nil
 		}
@@ -264,19 +280,19 @@ func celArgs(v any) (any, error) {
 	}
 	r, ok := exactNumber(v)
 	if !ok {
-		return types.NewErr("number cannot be read exactly"), nil
+		return nil, errors.New("number cannot be read exactly")
 	}
 	if r.IsInt() {
 		// Past 2^53 CEL may compare the integer with a (computed) double,
 		// rounding it: such numbers are not evaluated (send ids as strings).
 		if !r.Num().IsInt64() || r.Num().Int64() >= maxExactInteger || r.Num().Int64() <= -maxExactInteger {
-			return types.NewErr("integer too large to read exactly"), nil
+			return nil, errors.New("integer too large to read exactly")
 		}
 		return r.Num().Int64(), nil
 	}
 	f, _ := r.Float64()
 	if math.IsInf(f, 0) || ratOfFloat(f).Cmp(r) != 0 {
-		return types.NewErr("number is not exactly a double"), nil
+		return nil, errors.New("number is not exactly a double")
 	}
 	return f, nil
 }

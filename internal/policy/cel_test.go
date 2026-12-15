@@ -116,12 +116,21 @@ func TestCEL_Evaluation(t *testing.T) {
 // TestCEL_JSONNumbers: a door that decodes arguments with UseNumber (to
 // keep them lossless for matchers) gives CEL the same values.
 func TestCEL_JSONNumbers(t *testing.T) {
-	in := celInput(map[string]any{"amount": json.Number("501"), "rate": json.Number("0.5"), "big": json.Number("1e999999")})
+	in := celInput(map[string]any{"amount": json.Number("501"), "rate": json.Number("0.5")})
 	if got := evalCEL(t, "args.amount > 500 && args.rate < 1.0", in); got != Holds {
 		t.Fatalf("got %s, want holds", got)
 	}
-	if got := evalCEL(t, "args.big > 1", in); got != Unevaluable {
-		t.Fatalf("out-of-range number: got %s, want unevaluable", got)
+	// An unreadable number anywhere makes every condition unevaluable (an
+	// error value inside a list could be swallowed by list equality).
+	in = celInput(map[string]any{"amount": json.Number("501"), "ids": []any{json.Number("1e999999")}})
+	for _, expr := range []string{"args.amount > 500", "args.ids == [42]"} {
+		if got := evalCEL(t, expr, in); got != Unevaluable {
+			t.Fatalf("%q with an unreadable number: got %s, want unevaluable", expr, got)
+		}
+	}
+	in = celInput(map[string]any{"ids": []any{json.Number("9007199254740993")}})
+	if got := evalCEL(t, "args.ids == [42]", in); got != Unevaluable {
+		t.Fatalf("list holding an integer past 2^53: got %s, want unevaluable", got)
 	}
 }
 
@@ -193,14 +202,20 @@ func TestCEL_NumbersFollowTheValue(t *testing.T) {
 		}
 	}
 	in := celInput(map[string]any{"id": json.Number("9007199254740993")})
-	for _, expr := range []string{"args.id == 9007199254740993", "args.id == (4503599627370496.0 * 2.0)", "args.id == double(9007199254740992)"} {
+	for _, expr := range []string{"args.id == 9007199254740991", "args.id == (4503599627370496.0 * 2.0)", "args.id == double(9007199254740991)"} {
 		if got := evalCEL(t, expr, in); got != Unevaluable {
 			t.Errorf("%q with an integer past 2^53: got %s, want unevaluable", expr, got)
 		}
 	}
-	in = celInput(map[string]any{"id": json.Number("9007199254740991")})
+	in = celInput(map[string]any{"id": json.Number("9007199254740991"), "base": json.Number("9007199254740991")})
 	if got := evalCEL(t, "args.id == 9007199254740991", in); got != Holds {
 		t.Errorf("largest exact integer: got %s, want holds", got)
+	}
+	if got := evalCEL(t, "args.base + 2 >= (4503599627370496.0 * 2.0)", in); got != Unevaluable {
+		t.Errorf("computed integer past 2^53: got %s, want unevaluable", got)
+	}
+	if _, err := compileCEL("args.id == 9007199254740993"); err == nil {
+		t.Error("integer literal past 2^53 accepted")
 	}
 	in = celInput(map[string]any{"rate": json.Number("0.1")})
 	if got := evalCEL(t, "args.rate == 0.1", in); got != Holds {
@@ -227,11 +242,11 @@ func TestCEL_RegexPatternMustBeLiteral(t *testing.T) {
 // overflow are errors, never an infinity that satisfies a comparison; a
 // double literal at or past 2^53 is refused when compiled.
 func TestCEL_NonFiniteArithmeticIsUnevaluable(t *testing.T) {
-	in := celInput(map[string]any{"total": 0.5, "count": float64(0), "amount": 0.5, "big": 1e300})
+	in := celInput(map[string]any{"total": 0.5, "count": float64(0), "amount": 0.5, "big": 4503599627370495.5})
 	for _, expr := range []string{
 		"args.total / double(args.count) > 0.0",
 		"args.amount / 0.0 > 100.0",
-		"args.big * args.big > 0.0",
+		"args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big * args.big > 0.0",
 		"!(args.amount / 0.0 < 1.0)",
 	} {
 		if got := evalCEL(t, expr, in); got != Unevaluable {

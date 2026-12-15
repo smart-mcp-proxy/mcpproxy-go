@@ -72,7 +72,11 @@ func RulesWider(a, b *CompiledProfile, t GuardTool) bool {
 	// out of budget on that allow where a does not.
 	pathsA, wholeA := selectedArgUse(a, identity, tierA, allRules)
 	pathsB, wholeB := selectedArgUse(b, identity, tierB, allRules)
-	if !wholeA && aHasConditionalAllow(a, identity, tierA) {
+	// Only when a's admission rests on a conditional allow: if a's cap
+	// admits the tool, so does b's (ToolContained checks that), whatever the
+	// budget does to the allows.
+	capAdmitsA, _, _ := a.Call.Decide(t.Server, t.Tool, t.Intrinsic)
+	if !wholeA && !capAdmitsA && aHasConditionalAllow(a, identity, tierA) {
 		if wholeB {
 			return true
 		}
