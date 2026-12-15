@@ -275,7 +275,7 @@ func policyDiff(sess *restSession, doc []byte) (*policyDiffView, error) {
 	}
 	if !v.Valid {
 		var b strings.Builder
-		b.WriteString(fmt.Sprintf("policy document is invalid: %d error(s)", len(v.Errors)))
+		fmt.Fprintf(&b, "policy document is invalid: %d error(s)", len(v.Errors))
 		for _, e := range v.Errors {
 			b.WriteString("\n  " + issueLine(e))
 		}
