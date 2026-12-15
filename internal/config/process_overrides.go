@@ -80,6 +80,7 @@ var (
 	FieldDataDir                  = scalar("data_dir", func(c *Config) *string { return &c.DataDir })
 	FieldAPIKey                   = scalar("api_key", func(c *Config) *string { return &c.APIKey })
 	FieldTrayEndpoint             = scalar("tray_endpoint", func(c *Config) *string { return &c.TrayEndpoint })
+	FieldPolicyFile               = scalar("policy_file", func(c *Config) *string { return &c.PolicyFile })
 	FieldEnableSocket             = scalar("enable_socket", func(c *Config) *bool { return &c.EnableSocket })
 	FieldToolResponseLimit        = scalar("tool_response_limit", func(c *Config) *int { return &c.ToolResponseLimit })
 	FieldToolResponseMode         = scalar("tool_response_mode", func(c *Config) *string { return &c.ToolResponseMode })

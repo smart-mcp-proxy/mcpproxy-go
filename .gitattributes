@@ -70,3 +70,4 @@ internal/mcplogin/testdata/*.json text eol=lf
 # (cmd/generate-config-schema TestSchemaInSync); pin LF so a Windows checkout
 # does not yield CRLF.
 schema/mcp_config.schema.json text eol=lf
+internal/policy/testdata/invalid/** -text -diff

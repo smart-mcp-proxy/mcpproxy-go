@@ -9,6 +9,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 )
 
 // ErrConfigUnavailable is returned by MutateConfig when the desired
@@ -70,6 +71,10 @@ func (r *Runtime) MutateConfig(
 ) (*ConfigApplyResult, *ConfigDiff, error) {
 	unlock := r.LockBindingWrites()
 	defer unlock()
+	if r.PolicyStoreActive() {
+		return r.mutateConfigViaPolicyLocked(ctx, actor, mutate, tokens)
+	}
+	defer r.adoptPolicyIfNeededLocked()
 
 	// Spec 116: steps 1-5 run inside one config commit. The desired config is
 	// read under the commit lock, so the mutation lands on top of every commit
@@ -236,5 +241,23 @@ func (r *Runtime) GuardedApplyConfig(newCfg *config.Config, cfgPath string) (*Co
 	if err := CheckBindingGuard(r.BindingGuard(), current, candidate); err != nil {
 		return nil, err
 	}
+	if snap := r.PolicySnapshot(); snap.Active && newCfg != nil {
+		// Spec 149: profile changes become a policy revision first; the
+		// commit's overlay then keeps the projection in the config.
+		cur := r.Config()
+		if config.MirrorEdited(newCfg, cur.Profiles, cur.AnonymousProfile) &&
+			config.MirrorEdited(newCfg, snap.Mirror.Profiles, snap.Mirror.AnonymousProfile) {
+			if _, _, err := r.mutateConfigViaPolicyLocked(context.Background(),
+				Actor{Kind: "api_key", Surface: profile.SurfaceAPI},
+				func(d *config.Config) (ChangeHint, error) {
+					d.Profiles, d.AnonymousProfile = newCfg.Profiles, newCfg.AnonymousProfile
+					return ChangeHint{}, nil
+				}, TokenRewrite{}); err != nil {
+				return nil, err
+			}
+		}
+		return r.ApplyConfig(newCfg, cfgPath)
+	}
+	defer r.adoptPolicyIfNeededLocked()
 	return r.ApplyConfig(newCfg, cfgPath)
 }

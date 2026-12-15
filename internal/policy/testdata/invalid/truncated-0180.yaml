@@ -1,0 +1,9 @@
+version: mcpproxy.policy/v1
+
+profiles:
+  ro:
+    servers: [a]
+    max_tier: read
+    rules:
+      - {id: no-secret, effect: deny, tools: ["a:*secret*"]}
+      - {id: reader, effect

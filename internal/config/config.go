@@ -282,6 +282,16 @@ type Config struct {
 	// configured profile resolves anonymous callers to deny-all and is
 	// reported as a validation warning (data-model.md §1).
 	AnonymousProfile string `json:"anonymous_profile,omitempty" mapstructure:"anonymous-profile"`
+	// PolicyFile is the policy document (Spec 149, mcpproxy.policy/v1) that
+	// holds profiles, rules and bindings. Empty means "policy.yaml" beside the
+	// config file; a relative path is resolved against the config file's
+	// directory. Read once at startup (restart-gated); flag --policy-file.
+	PolicyFile string `json:"policy_file,omitempty" mapstructure:"policy-file"`
+	// PolicyMirror marks Profiles and AnonymousProfile as a generated mirror
+	// of PolicyFile for older releases (Spec 149 R6). It is written by the
+	// core; a hand edit of the mirrored keys is reported and rewritten.
+	// Releases before Spec 149 ignore this key and policy_file.
+	PolicyMirror *PolicyMirror `json:"policy_mirror,omitempty" mapstructure:"policy-mirror"`
 	// Deprecated: TopK is superseded by ToolsLimit and has no runtime effect. Kept for backward compatibility.
 	TopK              int      `json:"top_k,omitempty" mapstructure:"top-k"`
 	ToolsLimit        int      `json:"tools_limit" mapstructure:"tools-limit"`                                  // Maximum number of tools retrieve_tools returns per request (1-1000)
@@ -2609,6 +2619,7 @@ func (c *Config) ValidateDetailed() []ValidationError {
 	if _, err := ValidateProfiles(c); err != nil {
 		errors = append(errors, ValidationError{Field: "profiles", Message: err.Error()})
 	}
+	errors = append(errors, c.policyFileErrors()...)
 	return errors
 }
 

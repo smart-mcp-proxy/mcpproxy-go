@@ -36,9 +36,13 @@ func guardedApplyServer(t *testing.T, mutate func(*config.Config)) (*Server, str
 	srv, err := NewServerWithConfigPath(cfg, cfgPath, zap.NewNop())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = srv.Shutdown() })
+	// Under the binding-write lock, as the credential door writes it: the
+	// release syncs the binding into the policy file (Spec 149).
+	unlock := srv.runtime.LockBindingWrites()
 	_, err = srv.runtime.StorageManager().MintClientCredential(
 		"cursor", "mcp_cli_apply_guard_test", []byte("apply-guard-key"),
 		"locked", "ro", time.Now().Add(time.Hour))
+	unlock()
 	require.NoError(t, err)
 	return srv, cfgPath
 }
@@ -119,4 +123,23 @@ func TestServerApplyConfig_AlreadyBypassableStateIsNotRefused(t *testing.T) {
 	next.ToolsLimit = 21
 	_, err := srv.ApplyConfig(next, cfgPath)
 	require.NoError(t, err)
+}
+
+// TestPolicyMirror_NoWriteAfterShutdown: the policy store's background work
+// (the boot mirror write, a deferred fold, a watcher reload) is joined in
+// Close, so nothing writes the config directory after shutdown (Spec 149; CI
+// saw "TempDir RemoveAll cleanup: directory not empty").
+func TestPolicyMirror_NoWriteAfterShutdown(t *testing.T) {
+	for i := 0; i < 10; i++ {
+		srv, cfgPath := guardedApplyServer(t, nil)
+		off := cloneConfig(t, srv.runtime.Config())
+		off.RequireMCPAuth = false
+		_, _ = srv.ApplyConfig(off, cfgPath)
+		dir := filepath.Dir(cfgPath)
+		require.NoError(t, srv.Shutdown())
+		require.NoError(t, os.RemoveAll(dir))
+		time.Sleep(300 * time.Millisecond)
+		left, _ := os.ReadDir(dir)
+		require.Empty(t, left, "iteration %d: a file was written after Shutdown", i)
+	}
 }

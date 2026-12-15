@@ -823,7 +823,7 @@ func (s *Server) mcpAuthMiddleware(next http.Handler) http.Handler {
 				}
 			}()
 
-			authCtx := agentToken.AuthContext()
+			authCtx := s.runtime.ApplyPolicyBinding(agentToken.AuthContext())
 			ctx := auth.WithAuthContext(r.Context(), authCtx)
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
@@ -6373,4 +6373,21 @@ func (s *Server) serveSingleServer(w http.ResponseWriter, r *http.Request) {
 	// GH #1968: setLevel's session check, after the endpoint's own.
 	next = setLevelSessionGuard(s.knownMCPSession, next)
 	singleServerSessionGuard(name, ep.gen, clientFacingEraGuard(next)).ServeHTTP(w, r.WithContext(ctx))
+}
+
+// ApplyPolicyBinding applies the Spec 149 policy binding to a credential's
+// context (httpapi's optional policyBinder).
+func (s *Server) ApplyPolicyBinding(ac *auth.AuthContext) *auth.AuthContext {
+	if s == nil || s.runtime == nil {
+		return ac
+	}
+	return s.runtime.ApplyPolicyBinding(ac)
+}
+
+// PolicyHealth is the Spec 149 /status policy block.
+func (s *Server) PolicyHealth() runtime.PolicyHealth {
+	if s == nil || s.runtime == nil {
+		return runtime.PolicyHealth{State: runtime.PolicyStateNoPolicy}
+	}
+	return s.runtime.PolicyHealth()
 }

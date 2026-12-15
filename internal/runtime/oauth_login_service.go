@@ -81,13 +81,15 @@ type OAuthLoginService struct {
 	activity func(*storage.ActivityRecord) error
 	publish  func(Event)
 	now      func() time.Time
-	mu       *sync.Mutex
+	mu       sync.Locker
 	logger   *zap.Logger
 	// commitLock is the lock every config publication holds (the runtime's
 	// configCommitMu); nil in tests that build the service without a runtime.
 	commitLock sync.Locker
 
 	notifier BindingNotifier
+	// policyBind is the runtime's Spec 149 binding step (ApplyPolicyBinding).
+	policyBind func(*auth.AuthContext) *auth.AuthContext
 
 	// presence: see OAuthLoginDeps.Presence.
 	presence func() map[string]time.Time
@@ -158,7 +160,7 @@ type OAuthLoginDeps struct {
 	Activity func(*storage.ActivityRecord) error
 	Publish  func(Event)
 	Now      func() time.Time
-	Mu       *sync.Mutex
+	Mu       sync.Locker
 	Logger   *zap.Logger
 	// Requests is the in-memory request and code store (tests inject one with
 	// a fake clock).

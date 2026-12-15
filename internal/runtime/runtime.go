@@ -455,7 +455,12 @@ type Runtime struct {
 	// serializes guard-check + write for every guarded path (binding_guard.go).
 	bindingGuardMu sync.RWMutex
 	bindingGuard   BindingGuard
-	bindingWriteMu sync.Mutex
+	bindingWriteMu bindingWriteLock
+	// policy is the Spec 149 policy store (policy_store.go).
+	policy *policyStore
+	// policyWork joins the policy store's background work (the boot mirror
+	// write, a deferred fold, a watcher reload) in Close.
+	policyWork policyWorkGroup
 	// pinStoreOverride replaces the storage manager as the target of a token
 	// pin rewrite (UpdateConfig); tests inject failures through it.
 	pinStoreOverride ProfilePinStore
@@ -665,6 +670,11 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 
 	appCtx, appCancel := context.WithCancel(context.Background())
 
+	// Spec 149 slice 2: the policy file is the source of truth for profiles
+	// and bindings. Loaded (or migrated) before the config service publishes
+	// cfg, whose Spec 108 keys become the projection of the policy in force.
+	policyStore := bootstrapPolicy(storageManager, cfg, cfgPath, logger)
+
 	// Initialize ConfigService for lock-free snapshot-based reads
 	configSvc := configsvc.NewService(cfg, cfgPath, logger)
 
@@ -758,6 +768,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		cfgPath:            cfgPath,
 		logger:             logger,
 		configSvc:          configSvc,
+		policy:             policyStore,
 		storageManager:     storageManager,
 		indexManager:       indexManager,
 		upstreamManager:    upstreamManager,
@@ -852,6 +863,7 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 		Logger:           logger,
 		ConfigCommitLock: &rt.configCommitMu,
 	})
+	rt.oauthLoginService.policyBind = rt.ApplyPolicyBinding
 	rt.remoteOAuthService = NewRemoteOAuthService(RemoteOAuthDeps{
 		Store: storageManager,
 		HMACKey: func() ([]byte, error) {
@@ -895,6 +907,12 @@ func New(cfg *config.Config, cfgPath string, logger *zap.Logger) (*Runtime, erro
 	// covered by construction.
 	rt.installRejectionObserver()
 	rt.installUpstreamEventObserver()
+
+	// Spec 149: credential doors keep the document's bindings in step with
+	// the stores before the binding-write lock is released.
+	// The startup sync and mirror write run after the boot reconcile
+	// (policyAfterBoot).
+	rt.bindingWriteMu.beforeUnlock = rt.syncPolicyBindingsLocked
 
 	return rt, nil
 }
@@ -1339,6 +1357,8 @@ func (r *Runtime) Close() error {
 	// stopped and joined first, while the activity consumer still runs, so a
 	// decision they commit keeps its activity row.
 	r.instructions.shutdown()
+	// Spec 149: no policy write (config mirror, revision) lands after Close.
+	r.policyWork.closeAndWait()
 
 	r.mu.Lock()
 	if r.appCancel != nil {

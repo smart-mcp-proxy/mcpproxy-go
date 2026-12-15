@@ -657,7 +657,7 @@ var undiffedHotConfigFields = []string{
 // two keys. SessionRetentionDays (Spec 124) sets the work-session window once
 // in Runtime.New (ActivityService.SetSessionWindow). EnableClientFeatures is
 // declared to each upstream at initialize.
-var restartGatedConfigFields = []string{"TrayEndpoint", "EnableSocket", "DebugSearch", "Tokenizer", "EnablePrompts", "Instructions", "OAuthTokenEncryptionKey", "SessionRetentionDays", "EnableClientFeatures"}
+var restartGatedConfigFields = []string{"TrayEndpoint", "EnableSocket", "DebugSearch", "Tokenizer", "EnablePrompts", "Instructions", "OAuthTokenEncryptionKey", "SessionRetentionDays", "EnableClientFeatures", "PolicyFile"}
 
 func configFieldValue(cfg *config.Config, goName string) interface{} {
 	return reflect.ValueOf(cfg).Elem().FieldByName(goName).Interface()

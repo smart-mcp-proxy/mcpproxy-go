@@ -84,6 +84,10 @@ var allowedBindingWriteSites = map[string]int{
 	// Regular (non-client) agent tokens are rewritten directly by repin; client
 	// records go through the writer.
 	"repinProfile|assign:t.ProfilePin": 1,
+	// Spec 149: the policy funnel writes a regular agent token's pin the same
+	// way (sentinel, document binding, restore); client records go through
+	// writeClientBindingTx in the same function.
+	"writePolicyPinTx|assign:tok.ProfilePin": 1,
 	// The restore entry carries the OLD binding in these fields.
 	"repinRestoreEntry|literal:ProfilePin":  1,
 	"repinRestoreEntry|literal:ProfileMode": 1,
