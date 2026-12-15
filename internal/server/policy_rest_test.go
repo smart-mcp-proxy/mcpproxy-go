@@ -379,3 +379,59 @@ func clonePolicyDoc(t *testing.T, d *policydoc.Document) *policydoc.Document {
 	require.NotNil(t, out, issues)
 	return out
 }
+
+// Round-1 review: what a scoped proposer's write returns and records.
+func TestPolicyREST_ScopedWriteResponseHoldsNoDocument(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	f.grant("work-readonly")
+	key := f.mint("p1", "work-readonly")
+	code, out := f.req(http.MethodPatch, "/api/v1/policy/rules", key, etag(f.head()), opsBody(denyRuleOp("work-readonly", "d1", "x:y")), "")
+	require.Equal(t, http.StatusOK, code, out)
+	raw, _ := json.Marshal(out)
+	for _, leak := range []string{"canonical", "yaml", "credential_id", "work-full", "bindings"} {
+		assert.NotContains(t, string(raw), leak)
+	}
+	rev, _ := dataOf(out)["revision"].(map[string]any)
+	assert.EqualValues(t, f.head(), rev["id"])
+}
+
+func TestPolicyREST_ScopedExplainOfAHiddenToolIsNotFound(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	key := f.mint("ro-agent", "work-readonly")
+	explain := func() int {
+		code, _ := f.req(http.MethodPost, "/api/v1/policy/explain", key, "", map[string]any{"tool": "github:list_issues"}, "")
+		return code
+	}
+	require.Equal(t, http.StatusOK, explain())
+	code, out := f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, etag(f.head()), opsBody(denyRuleOp("work-readonly", "hide", "github:list_issues")), "")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, http.StatusNotFound, explain(), "a denied tool answers like an unknown one")
+
+	// A candidate document is for administrators.
+	code, _ = f.req(http.MethodPost, "/api/v1/policy/explain", key, "", map[string]any{"tool": "github:list_issues", "document": f.rt.PolicySnapshot().Document}, "")
+	assert.Equal(t, http.StatusForbidden, code)
+}
+
+func TestPolicyREST_RefusedAndUnchangedAttemptsWriteRows(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	before := countPolicyRows(t, f)
+	// No If-Match: 428 precondition_required, one row.
+	code, out := f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, "", opsBody(denyRuleOp("work-full", "d1", "x:y")), "")
+	require.Equal(t, http.StatusPreconditionRequired, code, out)
+	assert.Equal(t, "precondition_required", out["code"])
+	assert.Equal(t, before+1, countPolicyRows(t, f))
+	// The document in force again: no_change, one row.
+	y, err := policydoc.CanonicalYAML(f.rt.PolicySnapshot().Document)
+	require.NoError(t, err)
+	code, out = f.req(http.MethodPut, "/api/v1/policy", restV3AdminKey, etag(f.head()), string(y), "application/yaml")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, before+2, countPolicyRows(t, f))
+}
+
+func TestPolicyREST_GateRefusalWritesARow(t *testing.T) {
+	f := newPolicyRESTFixture(t, func(cfg *config.Config) { cfg.ReadOnlyMode = true })
+	before := countPolicyRows(t, f)
+	code, _ := f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, etag(f.head()), opsBody(denyRuleOp("work-full", "d1", "x:y")), "")
+	require.Equal(t, http.StatusForbidden, code)
+	assert.Equal(t, before+1, countPolicyRows(t, f))
+}

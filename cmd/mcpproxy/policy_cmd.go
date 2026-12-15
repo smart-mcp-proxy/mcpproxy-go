@@ -223,10 +223,13 @@ func newPolicyMigrateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "migrate [--dry-run]",
 		Short: "Print (--dry-run) or run the conversion of the profile configuration to a policy document",
-		Long: `Convert the profiles and anonymous_profile of the configuration file, the
-profile pins of agent tokens and client credentials, and the browser-login
-client bindings into a policy document, and print it. No policy,
-configuration or credential is written.
+		Long: `With --dry-run: convert the profiles and anonymous_profile of the
+configuration file, the profile pins of agent tokens and client credentials,
+and the browser-login client bindings into a policy document, and print it.
+No policy, configuration or credential is written.
+
+Without --dry-run: ask the running core to run that conversion now, when it
+has not run yet; it writes policy.yaml and the first revision.
 
 The credential records are read from config.db opened read-only. When a
 running core holds the database (or it belongs to the service account), they
@@ -444,5 +447,12 @@ func runPolicyMigrate(cmd *cobra.Command, cfg *config.Config, tokens []auth.Agen
 func yamlUnmarshalStrict(data []byte, v any) error {
 	dec := yaml.NewDecoder(strings.NewReader(string(data)))
 	dec.KnownFields(true)
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("more than one YAML document")
+	}
+	return nil
 }

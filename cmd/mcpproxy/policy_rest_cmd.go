@@ -61,6 +61,7 @@ func (s *restSession) policyCall(method, path string, body []byte, contentType, 
 	if env.Error == "" {
 		env.Error = fmt.Sprintf("HTTP %d", resp.StatusCode)
 	}
+	env.Error = escapeControls(env.Error) // messages echo document keys
 	return nil, &policyRefusal{Status: resp.StatusCode, Error: env.Error, Code: env.Code, CurrentRevision: env.CurrentRevision, Errors: env.Errors}, nil
 }
 
@@ -176,7 +177,7 @@ func newPolicyShowCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "show",
 		Short: "Print the policy document in force (YAML), with its revision on the first line",
-		Example: `  mcpproxy policy show > policy.yaml
+		Example: `  mcpproxy policy show > draft.yaml
   mcpproxy policy show --revision 12
   mcpproxy policy show -o json`,
 		Args: argsOrHelpJSON(cobra.NoArgs),
@@ -837,6 +838,10 @@ func runPolicyMigrateOnCore(cmd *cobra.Command) error {
 			Revision uint64 `json:"revision"`
 		}
 		_ = json.Unmarshal(data, &d)
+		if d.Revision == 0 {
+			fmt.Fprintln(cmd.OutOrStdout(), "nothing to migrate: no profiles or bindings are configured")
+			return nil
+		}
 		fmt.Fprintf(cmd.OutOrStdout(), "migrated: revision %d\n", d.Revision)
 		return nil
 	})
@@ -846,7 +851,15 @@ func runPolicyMigrateOnCore(cmd *cobra.Command) error {
 func yamlOrJSON(data []byte, v any) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) > 0 && trimmed[0] == '{' {
-		return json.Unmarshal(trimmed, v)
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		dec.DisallowUnknownFields() // a mistyped key must not drop a condition
+		if err := dec.Decode(v); err != nil {
+			return err
+		}
+		if dec.More() {
+			return errors.New("more than one JSON value")
+		}
+		return nil
 	}
 	return yamlUnmarshalStrict(data, v)
 }

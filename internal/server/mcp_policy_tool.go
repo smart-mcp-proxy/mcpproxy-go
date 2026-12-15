@@ -14,6 +14,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/httpapi"
 	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
@@ -212,13 +213,21 @@ func (p *MCPProxyServer) runPolicyOperation(ctx context.Context, caller runtime.
 			field: "operation",
 		}
 	}
+	// refuse answers a write attempt refused before the runtime saw it, and
+	// records its policy_change row (FR-024).
+	refuse := func(err error) (any, error) {
+		if rt := p.runtimeForProfiles(); rt != nil {
+			rt.RecordPolicyWriteRefusal(caller.Actor, runtime.PolicySourceMCP, err)
+		}
+		return nil, err
+	}
 	if policyMutatingOps[op] {
 		if cfg := p.currentConfig(); cfg != nil {
 			if cfg.ReadOnlyMode {
-				return nil, &profilesArgError{msg: "Operation not allowed in read-only mode"}
+				return refuse(&profilesArgError{msg: "Operation not allowed in read-only mode"})
 			}
 			if cfg.DisableManagement {
-				return nil, &profilesArgError{msg: "Server management is disabled for security"}
+				return refuse(&profilesArgError{msg: "Server management is disabled for security"})
 			}
 		}
 	}
@@ -230,7 +239,9 @@ func (p *MCPProxyServer) runPolicyOperation(ctx context.Context, caller runtime.
 	case "schema":
 		return json.RawMessage(policydoc.Schema()), nil
 	case "read":
-		return p.policyRead(rt, caller, args)
+		return p.policyRead(rt, caller, args, func(server string) bool {
+			return p.serverInScope(auth.AuthContextFromContext(ctx), res.Scope, server)
+		})
 	case "validate", "diff":
 		doc, ops, err := policyToolArgs(args)
 		if err != nil {
@@ -250,22 +261,22 @@ func (p *MCPProxyServer) runPolicyOperation(ctx context.Context, caller runtime.
 	case "submit":
 		base, present, err := argUint(args, "base_revision")
 		if err != nil {
-			return nil, err
+			return refuse(err)
 		}
 		if !present {
-			return nil, missingArg(op, "base_revision")
+			return refuse(missingArg(op, "base_revision"))
 		}
 		doc, ops, err := policyToolArgs(args)
 		if err != nil {
-			return nil, err
+			return refuse(err)
 		}
 		reason, _, err := argString(args, "reason")
 		if err != nil {
-			return nil, err
+			return refuse(err)
 		}
 		decision, _, err := argString(args, "decision_id")
 		if err != nil {
-			return nil, err
+			return refuse(err)
 		}
 		out, err := rt.SubmitPolicy(ctx, runtime.PolicySubmission{
 			Caller: caller, Door: runtime.PolicySourceMCP, Base: base,
@@ -317,7 +328,7 @@ func policySubmitResult(out *runtime.PolicyOutcome) map[string]any {
 
 // policyRead is `read`: the caller's own profile, or the whole document for
 // an administrator.
-func (p *MCPProxyServer) policyRead(rt *runtime.Runtime, caller runtime.PolicyCaller, args map[string]any) (any, error) {
+func (p *MCPProxyServer) policyRead(rt *runtime.Runtime, caller runtime.PolicyCaller, args map[string]any, visible func(string) bool) (any, error) {
 	view, _, err := argString(args, "view")
 	if err != nil {
 		return nil, err
@@ -343,6 +354,9 @@ func (p *MCPProxyServer) policyRead(rt *runtime.Runtime, caller runtime.PolicyCa
 	}
 	out := map[string]any{"revision": snap.Revision, "profile": caller.Profile}
 	if pr, ok := snap.Document.Profiles[caller.Profile]; ok && caller.Profile != "" {
+		if !caller.Admin {
+			pr = policydoc.ProfileVisibleTo(pr, visible)
+		}
 		out["rules"] = pr
 	}
 	return out, nil
@@ -377,11 +391,17 @@ func (p *MCPProxyServer) policyExplain(ctx context.Context, caller runtime.Polic
 			return nil, &runtime.PolicyForbiddenError{Reason: "subject is for administrators"}
 		}
 		server, _, _ := strings.Cut(tool, ":")
-		if !p.serverInScope(auth.AuthContextFromContext(ctx), res.Scope, server) {
+		ac := auth.AuthContextFromContext(ctx)
+		if !p.serverInScope(ac, res.Scope, server) {
 			return nil, &profilesArgError{msg: "tool not found", field: "tool"}
 		}
-		q.Profile = caller.Profile
-		return views.ExplainAccess(ctx, q)
+		httpapi.ScopedExplainSubject(ac, caller.Profile, &q)
+		out, err := views.ExplainAccess(ctx, q)
+		if err != nil || out == nil || out.Verdict == profile.ExplainVerdictHidden {
+			// A tool the caller cannot see answers like one that does not exist.
+			return nil, &profilesArgError{msg: "tool not found", field: "tool"}
+		}
+		return out, nil
 	}
 	kind, name, _ := strings.Cut(subject, ":")
 	switch kind {

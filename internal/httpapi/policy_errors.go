@@ -31,6 +31,11 @@ const (
 func PolicyErrorBody(err error) (int, map[string]any) {
 	status, body, known := policyErrorBody(err)
 	if !known {
+		// The Spec 108 refusals a policy write can meet too (the binding
+		// guard, a missing profile).
+		status, body, known = profilesErrorBody(err)
+	}
+	if !known {
 		return http.StatusInternalServerError, map[string]any{"error": "policy operation failed"}
 	}
 	return status, body
@@ -50,7 +55,11 @@ func policyErrorBody(err error) (int, map[string]any, bool) {
 	var req *requestError
 	switch {
 	case errors.As(err, &req):
-		return req.status, errorBody(req.msg, PolicyCodeBadRequest, ""), true
+		code := PolicyCodeBadRequest
+		if req.status == http.StatusPreconditionRequired {
+			code = PolicyCodePreconditionRequired
+		}
+		return req.status, errorBody(req.msg, code, ""), true
 	case errors.As(err, &conflict):
 		b := errorBody(conflict.Error(), PolicyCodeRevisionConflict, "")
 		b["current_revision"] = conflict.Current

@@ -46,6 +46,7 @@ type PolicyAPI interface {
 	RebasePolicyProposal(ctx context.Context, c internalRuntime.PolicyCaller, door, id string) (*internalRuntime.PolicyProposalView, error)
 	PolicyMigrationPreview() (*policy.Document, []policy.Issue, error)
 	RunPolicyMigration() (*internalRuntime.PolicySnapshot, error)
+	RecordPolicyWriteRefusal(a internalRuntime.Actor, door string, cause error)
 	ExplainCandidate(ctx context.Context, subject profile.AccessSubject, tool string, cand *policy.Document) (*internalRuntime.AccessExplanation, error)
 }
 
@@ -89,6 +90,27 @@ func (s *Server) policyAPI(w http.ResponseWriter, r *http.Request) PolicyAPI {
 	return s.policyService
 }
 
+// ScopedExplainSubject makes a scoped caller's explain about its own
+// credential (its token permissions and servers apply), or its profile when
+// it holds no named credential.
+func ScopedExplainSubject(ac *auth.AuthContext, profileName string, q *ExplainRequest) {
+	switch {
+	case ac != nil && ac.ClientID != "" && clientRoutesSupported:
+		q.Client = ac.ClientID
+	case ac != nil && ac.AgentName != "" && ac.ClientID == "":
+		q.Token = ac.AgentName
+	default:
+		q.Profile = profileName
+	}
+}
+
+// callerSeesServer is the request credential's server visibility (Spec 118:
+// grant ∩ pin reach); no credential sees nothing.
+func callerSeesServer(r *http.Request) func(string) bool {
+	ac := auth.AuthContextFromContext(r.Context())
+	return func(server string) bool { return ac != nil && ac.CanAccessServer(server) }
+}
+
 // policyCaller resolves who calls: an administrator (config write), else a
 // scoped caller whose effective profile is its bound pin.
 func policyCaller(r *http.Request) internalRuntime.PolicyCaller {
@@ -129,13 +151,30 @@ func (s *Server) policyGateClosed(w http.ResponseWriter, r *http.Request) bool {
 	}
 	switch {
 	case cfg.ReadOnlyMode:
+		s.recordPolicyRefusal(r, errors.New("operation not allowed in read-only mode"))
 		s.writeError(w, r, http.StatusForbidden, "Operation not allowed in read-only mode")
 		return true
 	case cfg.DisableManagement:
+		s.recordPolicyRefusal(r, errors.New("server management is disabled for security"))
 		s.writeError(w, r, http.StatusForbidden, "Server management is disabled for security")
 		return true
 	}
 	return false
+}
+
+// refusePolicyWrite answers a write attempt the door refused before the
+// runtime saw it, and records its policy_change row (FR-024).
+func (s *Server) refusePolicyWrite(w http.ResponseWriter, r *http.Request, err error) {
+	s.recordPolicyRefusal(r, err)
+	s.writePolicyError(w, r, err)
+}
+
+func (s *Server) recordPolicyRefusal(r *http.Request, err error) {
+	if s.policyService == nil {
+		return
+	}
+	c := policyCaller(r)
+	s.policyService.RecordPolicyWriteRefusal(c.Actor, internalRuntime.PolicyDoorFor(c.Actor), err)
 }
 
 // policyIfMatch reads the mandatory base revision (FR-030).
@@ -283,6 +322,9 @@ func (s *Server) handleGetPolicy(w http.ResponseWriter, r *http.Request) {
 		data := PolicyEffectiveData{Revision: rev, Profile: c.Profile}
 		if snap != nil && snap.Document != nil && c.Profile != "" {
 			if p, ok := snap.Document.Profiles[c.Profile]; ok {
+				if !c.Admin {
+					p = policy.ProfileVisibleTo(p, callerSeesServer(r))
+				}
 				data.Rules = &p
 			}
 		}
@@ -441,7 +483,7 @@ func (s *Server) submitPolicy(w http.ResponseWriter, r *http.Request, wholeDocum
 	}
 	c := policyCaller(r)
 	if !c.Admin && !api.CanProposePolicy(c) {
-		s.writePolicyError(w, r, &internalRuntime.PolicyForbiddenError{Reason: "Agent tokens cannot change the policy unless their profile sets capabilities.policy: propose"})
+		s.refusePolicyWrite(w, r, &internalRuntime.PolicyForbiddenError{Reason: "Agent tokens cannot change the policy unless their profile sets capabilities.policy: propose"})
 		return
 	}
 	if s.policyGateClosed(w, r) {
@@ -449,20 +491,20 @@ func (s *Server) submitPolicy(w http.ResponseWriter, r *http.Request, wholeDocum
 	}
 	base, err := policyIfMatch(r)
 	if err != nil {
-		s.writePolicyError(w, r, err)
+		s.refusePolicyWrite(w, r, err)
 		return
 	}
 	doc, body, err := readPolicyCandidate(r)
 	if err != nil {
-		s.writePolicyError(w, r, err)
+		s.refusePolicyWrite(w, r, err)
 		return
 	}
 	switch {
 	case wholeDocument && doc == nil:
-		s.writePolicyError(w, r, policyBadRequest("PUT /policy needs a document"))
+		s.refusePolicyWrite(w, r, policyBadRequest("PUT /policy needs a document"))
 		return
 	case !wholeDocument && (doc != nil || len(body.Ops) == 0):
-		s.writePolicyError(w, r, policyBadRequest("PATCH /policy/rules needs ops and no document"))
+		s.refusePolicyWrite(w, r, policyBadRequest("PATCH /policy/rules needs ops and no document"))
 		return
 	}
 	out, err := api.SubmitPolicy(r.Context(), internalRuntime.PolicySubmission{
@@ -549,7 +591,7 @@ func (s *Server) handleGetPolicyRule(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if found == nil {
+	if found == nil || (!c.Admin && !policy.RuleVisibleTo(*found, callerSeesServer(r))) {
 		notFound()
 		return
 	}
@@ -687,12 +729,13 @@ func (s *Server) handlePolicyRollback(w http.ResponseWriter, r *http.Request) {
 	}
 	base, err := policyIfMatch(r)
 	if err != nil {
-		s.writePolicyError(w, r, err)
+		s.refusePolicyWrite(w, r, err)
 		return
 	}
 	var req PolicyRollbackRequest
+	r.Body = http.MaxBytesReader(w, r.Body, policyBodyLimit)
 	if err := decodeProfileBody(r, &req); err != nil || req.To == 0 {
-		s.writePolicyError(w, r, policyBadRequest("body must be {\"to\": <revision>}"))
+		s.refusePolicyWrite(w, r, policyBadRequest("body must be {\"to\": <revision>}"))
 		return
 	}
 	c := policyCaller(r)
@@ -727,6 +770,7 @@ type PolicyExplainRequest struct {
 // @Router /api/v1/policy/explain [post]
 func (s *Server) handlePolicyExplain(w http.ResponseWriter, r *http.Request) {
 	var req PolicyExplainRequest
+	r.Body = http.MaxBytesReader(w, r.Body, policyBodyLimit)
 	if err := decodeProfileBody(r, &req); err != nil {
 		s.writePolicyError(w, r, policyBadRequest("invalid body: "+err.Error()))
 		return
@@ -748,7 +792,15 @@ func (s *Server) handlePolicyExplain(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, r, http.StatusNotFound, "tool not found")
 			return
 		}
-		q.Profile = c.Profile
+		ScopedExplainSubject(ac, c.Profile, &q)
+		res, err := s.ExplainAccess(r.Context(), q)
+		if err != nil || res == nil || res.Verdict == profile.ExplainVerdictHidden {
+			// A tool the caller cannot see answers like one that does not exist.
+			s.writeError(w, r, http.StatusNotFound, "tool not found")
+			return
+		}
+		s.writeSuccess(w, res)
+		return
 	} else {
 		kind, name, _ := strings.Cut(req.Subject, ":")
 		switch kind {
@@ -854,7 +906,7 @@ func (s *Server) handleApprovePolicyProposal(w http.ResponseWriter, r *http.Requ
 	}
 	base, err := policyIfMatch(r)
 	if err != nil {
-		s.writePolicyError(w, r, err)
+		s.refusePolicyWrite(w, r, err)
 		return
 	}
 	c := policyCaller(r)
@@ -890,8 +942,9 @@ func (s *Server) handleRejectPolicyProposal(w http.ResponseWriter, r *http.Reque
 	}
 	var req PolicyRejectRequest
 	if r.ContentLength != 0 {
+		r.Body = http.MaxBytesReader(w, r.Body, policyBodyLimit)
 		if err := decodeProfileBody(r, &req); err != nil && !errors.Is(err, io.EOF) {
-			s.writePolicyError(w, r, policyBadRequest("invalid body: "+err.Error()))
+			s.refusePolicyWrite(w, r, policyBadRequest("invalid body: "+err.Error()))
 			return
 		}
 	}
@@ -953,15 +1006,16 @@ func (s *Server) handlePolicyMigrate(w http.ResponseWriter, r *http.Request) {
 	}
 	var req PolicyMigrateRequest
 	if r.ContentLength != 0 {
+		r.Body = http.MaxBytesReader(w, r.Body, policyBodyLimit)
 		if err := decodeProfileBody(r, &req); err != nil && !errors.Is(err, io.EOF) {
-			s.writePolicyError(w, r, policyBadRequest("invalid body: "+err.Error()))
+			s.refusePolicyWrite(w, r, policyBadRequest("invalid body: "+err.Error()))
 			return
 		}
 	}
 	if req.DryRun {
 		doc, warns, err := api.PolicyMigrationPreview()
 		if err != nil {
-			s.writePolicyError(w, r, err)
+			s.writePolicyError(w, r, err) // a preview writes nothing
 			return
 		}
 		data := map[string]any{"document": doc, "warnings": issuesOrEmpty(warns)}
@@ -977,6 +1031,7 @@ func (s *Server) handlePolicyMigrate(w http.ResponseWriter, r *http.Request) {
 	snap, err := api.RunPolicyMigration()
 	if err != nil {
 		if errors.Is(err, internalRuntime.ErrPolicyAlreadyMigrated) {
+			s.recordPolicyRefusal(r, err)
 			b := errorBody(err.Error(), "already_migrated", "")
 			b["success"] = false
 			if snap != nil {
@@ -985,7 +1040,7 @@ func (s *Server) handlePolicyMigrate(w http.ResponseWriter, r *http.Request) {
 			s.writeJSON(w, http.StatusConflict, b)
 			return
 		}
-		s.writePolicyError(w, r, err)
+		s.refusePolicyWrite(w, r, err)
 		return
 	}
 	s.writeSuccess(w, map[string]any{"revision": snap.Revision, "hash": snap.Hash})

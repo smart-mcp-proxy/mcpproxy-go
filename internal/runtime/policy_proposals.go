@@ -336,7 +336,12 @@ func (r *Runtime) ApprovePolicyProposal(_ context.Context, c PolicyCaller, door,
 }
 
 // RejectPolicyProposal closes a pending (or stale) proposal unapplied.
-func (r *Runtime) RejectPolicyProposal(_ context.Context, c PolicyCaller, door, id, reason string) (*PolicyProposalView, error) {
+func (r *Runtime) RejectPolicyProposal(_ context.Context, c PolicyCaller, door, id, reason string) (_ *PolicyProposalView, err error) {
+	defer func() {
+		if err != nil {
+			r.recordPolicyRejection(c.Actor, door, 0, err)
+		}
+	}()
 	if err := requireAdmin(c); err != nil {
 		return nil, err
 	}
@@ -367,7 +372,12 @@ func (r *Runtime) RejectPolicyProposal(_ context.Context, c PolicyCaller, door, 
 
 // RebasePolicyProposal re-applies a per-rule proposal's operations to the
 // head and re-validates it; it is pending again on the new base.
-func (r *Runtime) RebasePolicyProposal(_ context.Context, c PolicyCaller, _ string, id string) (*PolicyProposalView, error) {
+func (r *Runtime) RebasePolicyProposal(_ context.Context, c PolicyCaller, door string, id string) (_ *PolicyProposalView, err error) {
+	defer func() {
+		if err != nil {
+			r.recordPolicyRejection(c.Actor, door, 0, err)
+		}
+	}()
 	if err := requireAdmin(c); err != nil {
 		return nil, err
 	}
@@ -399,12 +409,19 @@ func (r *Runtime) RebasePolicyProposal(_ context.Context, c PolicyCaller, _ stri
 	if err != nil {
 		return nil, err
 	}
+	if err := checkDocumentSize(cand); err != nil {
+		return nil, err
+	}
 	cls := policy.Classify(base, cand, gb, ga)
 	diff, _ := json.Marshal(policy.Summarize(policy.Diff(base, cand)))
 	p.Base, p.State, p.Closed, p.Label, p.Diff = head.Revision, PolicyProposalPending, time.Time{}, cls.Label, diff
 	if err := r.policy.sm.PutPolicyProposal(p); err != nil {
 		return nil, err
 	}
+	r.recordPolicyChange(policyActorOf(c.Actor), &storage.PolicyChangeRef{
+		Door: door, Outcome: storage.PolicyChangeProposed, Base: p.Base, Label: p.Label,
+		Summary: p.Diff, ProposalID: p.ID,
+	})
 	r.publishEvent(newEvent(EventTypePolicyProposal, map[string]any{"id": p.ID, "state": p.State}))
 	return r.proposalView(p, c), nil
 }

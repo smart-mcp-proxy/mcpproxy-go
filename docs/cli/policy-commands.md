@@ -32,10 +32,10 @@ mcpproxy policy
 Every change is a new **revision**. A write names the revision it was made against (its **base**); when the policy changed in the meantime the write is refused and nothing changes.
 
 ```bash
-mcpproxy policy show > policy.yaml   # first line: "# revision: 12"
-$EDITOR policy.yaml
-mcpproxy policy diff policy.yaml      # narrowing or widening, rule by rule
-mcpproxy policy apply policy.yaml     # base = 12, from the first line
+mcpproxy policy show > draft.yaml    # first line: "# revision: 12"
+$EDITOR draft.yaml
+mcpproxy policy diff draft.yaml       # narrowing or widening, rule by rule
+mcpproxy policy apply draft.yaml      # base = 12, from the first line
 ```
 
 `apply` takes the base from the `# revision: N` first line that `show` writes, or from `--base N`; `--base head` applies to whatever is current. `apply` prints the diff and asks before writing unless `--yes`; without a terminal `--yes` is required.

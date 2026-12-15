@@ -1012,6 +1012,7 @@ func extractIntentType(record *ActivityRecord) string {
 // Outcomes of a policy_change row (Spec 149 data-model §5).
 const (
 	PolicyChangeApplied          = "applied"
+	PolicyChangeNoChange         = "no_change"
 	PolicyChangeProposed         = "proposed"
 	PolicyChangeApproved         = "approved"
 	PolicyChangeRejectedProposal = "rejected_proposal"

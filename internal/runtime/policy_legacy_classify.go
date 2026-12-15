@@ -59,14 +59,24 @@ func (r *Runtime) proposeIfWideningLocked(ctx context.Context, actor Actor, head
 	}, head, head.Document, cand, cls)
 }
 
+// ClientBindingTarget is one client an `assign` names, with the mode its
+// credential record holds now (used when the document has no binding for it).
+type ClientBindingTarget struct {
+	ClientID    string
+	CurrentMode string
+}
+
 // ProposeClientBinding is the `profiles` tool's `assign` while a policy is in
-// force: a binding change always widens (FR-031), so it is stored as a
-// proposal of the document with the client's binding set, and nothing
-// changes. from != "" moves every document binding of a client on profile
-// from (the bulk form); otherwise clientID is bound to profileName.
-func (r *Runtime) ProposeClientBinding(ctx context.Context, actor Actor, clientID, from, profileName string, modeArg *string) (*PolicyProposalView, error) {
-	if from == "" && !auth.ValidClientID(clientID) {
-		return nil, &ValidationError{Field: "id", Message: fmt.Sprintf("invalid client id %q", clientID)}
+// force: a binding change always widens (FR-031), so it is stored as one
+// proposal of the document with every target's binding set, and nothing
+// changes. The caller resolves the targets (one known client, or every
+// client on the bulk form's from profile). A nil view means nothing would
+// change.
+func (r *Runtime) ProposeClientBinding(ctx context.Context, actor Actor, targets []ClientBindingTarget, profileName string, modeArg *string) (*PolicyProposalView, error) {
+	for _, t := range targets {
+		if !auth.ValidClientID(t.ClientID) {
+			return nil, &ValidationError{Field: "id", Message: fmt.Sprintf("invalid client id %q", t.ClientID)}
+		}
 	}
 	unlock := r.LockBindingWrites()
 	defer unlock()
@@ -87,24 +97,11 @@ func (r *Runtime) ProposeClientBinding(ctx context.Context, actor Actor, clientI
 		return nil, err
 	}
 	changed := false
-	if from != "" || clientID == "" {
-		for i := range cand.Bindings {
-			b := &cand.Bindings[i]
-			if b.Subject.Client == "" || b.Profile != from {
-				continue
-			}
-			mode, merr := resolveMode(profileName, modeArg, b.Mode)
-			if merr != nil {
-				return nil, merr
-			}
-			b.Profile, b.Mode = profileName, mode
-			changed = true
-		}
-	} else {
+	for _, t := range targets {
 		found := false
 		for i := range cand.Bindings {
 			b := &cand.Bindings[i]
-			if b.Subject.Client != clientID {
+			if b.Subject.Client != t.ClientID {
 				continue
 			}
 			found = true
@@ -118,12 +115,12 @@ func (r *Runtime) ProposeClientBinding(ctx context.Context, actor Actor, clientI
 			}
 		}
 		if !found && profileName != "" {
-			mode, merr := resolveMode(profileName, modeArg, "")
+			mode, merr := resolveMode(profileName, modeArg, t.CurrentMode)
 			if merr != nil {
 				return nil, merr
 			}
 			cand.Bindings = append(cand.Bindings, policy.Binding{
-				Subject: policy.Subject{Client: clientID}, Profile: profileName, Mode: mode,
+				Subject: policy.Subject{Client: t.ClientID}, Profile: profileName, Mode: mode,
 			})
 			changed = true
 		}
@@ -134,6 +131,9 @@ func (r *Runtime) ProposeClientBinding(ctx context.Context, actor Actor, clientI
 	cand.Bindings = dropEmptyClientBindings(cand.Bindings)
 	if errs, _ := policy.Validate(cand, nil); len(errs) > 0 {
 		return nil, &ValidationError{Field: "policy" + errs[0].Path, Message: errs[0].Message}
+	}
+	if err := checkDocumentSize(cand); err != nil {
+		return nil, err
 	}
 	gb, ga, err := r.policyGuardValues(head.Document, cand)
 	if err != nil {

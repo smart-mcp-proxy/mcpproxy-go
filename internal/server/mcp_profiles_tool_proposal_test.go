@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -55,13 +56,27 @@ func TestProfilesTool_NarrowingUpdateApplies(t *testing.T) {
 
 func TestProfilesTool_AssignBecomesProposal(t *testing.T) {
 	f := newPolicyToolFixture(t, nil)
+	f.mintClient("cursor", "", auth.ProfileModeSwitchable) // on All servers
 	base := f.head()
+
+	// An unknown client is refused, as Spec 108 refuses it.
+	_, isErr, text := f.call(apiKeyCtx(), map[string]any{"operation": "assign", "client": "no-such-client", "profile": "work-full"})
+	require.True(t, isErr, text)
+	assert.Contains(t, text, "no_client_credential")
+
 	out, isErr, text := f.call(apiKeyCtx(), map[string]any{"operation": "assign", "client": "cursor", "profile": "work-full"})
 	require.False(t, isErr, text)
 	require.NotEmpty(t, out["proposal"], text)
 	assert.Equal(t, base, f.head())
+	// The unbound client keeps the mode its record holds.
+	stored, err := f.rt.StorageManager().GetPolicyProposal(out["proposal"].(string))
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Contains(t, string(stored.Document), "switchable")
 
-	out, isErr, text = f.call(apiKeyCtx(), map[string]any{"operation": "assign", "from_profile": "work-readonly", "to_profile": "work-full"})
+	// Bulk from "All servers" proposes the move of every unbound client.
+	out, isErr, text = f.call(apiKeyCtx(), map[string]any{"operation": "assign", "from_profile": "", "to_profile": "work-full"})
 	require.False(t, isErr, text)
-	_ = out
+	require.NotEmpty(t, out["proposal"], text)
+	assert.Equal(t, base, f.head())
 }

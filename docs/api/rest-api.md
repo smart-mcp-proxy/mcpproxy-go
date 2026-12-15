@@ -2363,7 +2363,7 @@ Get session details.
 
 ### Policy
 
-The [policy document](../features/policy.md) and its revisions, proposals and per-rule operations. Writes carry the base revision in `If-Match` (`"12"`, `W/"12"` or `12`): none is `428 precondition_required`, a moved head is `409 revision_conflict` with `current_revision`. An invalid document is `422 policy_invalid` with `errors` and `warnings`. Under `read_only_mode` or `disable_management` writes are `403`. Every write attempt writes one `policy_change` activity row (administrators only).
+The [policy document](../features/policy.md) and its revisions, proposals and per-rule operations. Writes carry the base revision in `If-Match` (`"12"`, `W/"12"` or `12`): none is `428 precondition_required`, a moved head is `409 revision_conflict` with `current_revision`. An invalid document is `422 policy_invalid` with `errors` and `warnings`. Under `read_only_mode` or `disable_management` writes are `403`. Every write attempt, including one refused before it reached the policy (no `If-Match`, a closed gate, an unreadable body) and one that changes nothing, writes one `policy_change` activity row (administrators only). A scoped caller's answers carry the revision's id and label but never the document, and only issues about its own operations and profile; its effective view and rule reads leave out rules about servers it cannot see, and its explain evaluates its own credential, answering `404` for a tool it cannot see.
 
 | Method | Path | Who | What |
 |--------|------|-----|------|

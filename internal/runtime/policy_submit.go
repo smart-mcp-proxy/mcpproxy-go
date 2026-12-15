@@ -291,6 +291,9 @@ func (r *Runtime) SubmitPolicy(ctx context.Context, s PolicySubmission) (out *Po
 		if err != nil {
 			r.recordPolicyRejection(s.Caller.Actor, s.Door, s.Base, err)
 		}
+		if !s.Caller.Admin {
+			out, err = scopeOutcome(s.Caller.Profile, out, err)
+		}
 	}()
 	if len(s.Reason) > PolicyProposalReasonMax {
 		return nil, &PolicyInvalidError{Errors: []policy.Issue{{Path: "/reason", Code: policy.CodeTooLong, Message: fmt.Sprintf("reason is longer than %d characters", PolicyProposalReasonMax)}}}
@@ -312,7 +315,13 @@ func (r *Runtime) SubmitPolicy(ctx context.Context, s PolicySubmission) (out *Po
 	if err != nil {
 		return nil, err
 	}
+	if err := checkDocumentSize(cand); err != nil {
+		return nil, err
+	}
 	if head.Active && sameDocument(base, cand) {
+		r.recordPolicyChange(policyActorOf(s.Caller.Actor), &storage.PolicyChangeRef{
+			Door: s.Door, Outcome: storage.PolicyChangeNoChange, Base: head.Revision, Revision: head.Revision,
+		})
 		return &PolicyOutcome{NoChange: true, Label: policy.LabelNarrowing, Warnings: warns}, nil
 	}
 	gb, ga, err := r.policyGuardValues(base, cand)
@@ -371,6 +380,9 @@ func (r *Runtime) applyCandidateLocked(actor Actor, source string, base, cand *p
 	if err != nil {
 		return nil, err
 	}
+	if int64(len(yaml)) > policy.MaxDocumentBytes {
+		return nil, documentTooLarge(len(yaml))
+	}
 	return r.commitPolicyDocLocked(policyCommitInput{
 		doc: cand, source: source, actor: policyActorOf(actor),
 		fileBytes: yaml, writeFile: true, expectHash: expect,
@@ -428,6 +440,64 @@ func (r *Runtime) ValidatePolicyCandidate(_ context.Context, c PolicyCaller, doc
 	sum := policy.Summarize(changes)
 	view.Summary, view.Changes = &sum, changes
 	return view, nil
+}
+
+// checkDocumentSize refuses a candidate whose file would be larger than the
+// loader accepts: committing it would leave a policy.yaml no start can load.
+func checkDocumentSize(cand *policy.Document) error {
+	y, err := policy.CanonicalYAML(cand)
+	if err != nil {
+		return err
+	}
+	if int64(len(y)) > policy.MaxDocumentBytes {
+		return documentTooLarge(len(y))
+	}
+	return nil
+}
+
+func documentTooLarge(n int) error {
+	return &PolicyInvalidError{Errors: []policy.Issue{{Code: policy.CodeTooLarge,
+		Message: fmt.Sprintf("the policy document would be %d bytes; the limit is %d", n, policy.MaxDocumentBytes)}}}
+}
+
+// scopeOutcome is what a scoped proposer may learn from its own submission
+// (FR-033): the revision's id and label, never the document; issues about its
+// operations or its own profile only; and no detail of an error outside them.
+func scopeOutcome(profile string, out *PolicyOutcome, err error) (*PolicyOutcome, error) {
+	if err != nil {
+		var inv *PolicyInvalidError
+		var conflict *PolicyConflictError
+		var forbidden *PolicyForbiddenError
+		switch {
+		case errors.As(err, &inv):
+			errs := opsOnlyIssues(inv.Errors, profile)
+			for _, is := range inv.Errors {
+				if is.Code == policy.CodeTooLarge && is.Path == "" {
+					errs = append(errs, is) // says nothing about any profile
+				}
+			}
+			if len(errs) == 0 {
+				errs = []policy.Issue{{Code: "invalid_elsewhere", Message: "the policy in force cannot take this change; ask an administrator"}}
+			}
+			return nil, &PolicyInvalidError{Errors: errs, Warnings: []policy.Issue{}}
+		case errors.As(err, &conflict), errors.As(err, &forbidden),
+			errors.Is(err, ErrPolicyUnavailable), errors.Is(err, ErrPolicyFileInvalid), errors.Is(err, ErrPolicyNoCandidate),
+			IsPolicyProposalError(err):
+			return nil, err
+		}
+		return nil, errors.New("the policy change could not be made; ask an administrator")
+	}
+	if out == nil {
+		return nil, nil
+	}
+	scoped := *out
+	scoped.Warnings = opsOnlyIssues(out.Warnings, profile)
+	if out.Revision != nil {
+		scoped.Revision = &storage.PolicyRevision{ID: out.Revision.ID, Hash: out.Revision.Hash, Time: out.Revision.Time,
+			Source: out.Revision.Source, Base: out.Revision.Base, Label: out.Revision.Label,
+			Actor: storage.PolicyActor{Kind: out.Revision.Actor.Kind, Name: out.Revision.Actor.Name}}
+	}
+	return &scoped, nil
 }
 
 // changesForOps keeps the rule changes the operations name.
@@ -618,6 +688,13 @@ func policyActivitySource(door string) storage.ActivitySource {
 		return storage.ActivitySourceAPI
 	}
 	return storage.ActivitySourceInternal
+}
+
+// RecordPolicyWriteRefusal writes the policy_change row of a write attempt a
+// door refused before it reached the runtime (a global gate, a missing
+// If-Match, an unreadable body), so every attempt leaves one (FR-024).
+func (r *Runtime) RecordPolicyWriteRefusal(a Actor, door string, cause error) {
+	r.recordPolicyRejection(a, door, 0, cause)
 }
 
 // recordPolicyChange writes one policy_change row that is not part of a

@@ -464,7 +464,15 @@ func (p *MCPProxyServer) profilesAssign(ctx context.Context, rt *runtime.Runtime
 			return nil, &profilesArgError{msg: `assign: missing required argument "profile" (use "" for All servers)`, field: "profile"}
 		}
 		if policyActive {
-			pv, err := rt.ProposeClientBinding(ctx, profilesActor(ctx), client, "", target, mode)
+			view, err := clients.Get(client)
+			if err != nil {
+				return nil, err
+			}
+			if view == nil {
+				return nil, &runtime.NoClientCredentialError{ClientID: client}
+			}
+			pv, err := rt.ProposeClientBinding(ctx, profilesActor(ctx),
+				[]runtime.ClientBindingTarget{{ClientID: client, CurrentMode: view.Mode}}, target, mode)
 			if err != nil {
 				return nil, err
 			}
@@ -489,7 +497,17 @@ func (p *MCPProxyServer) profilesAssign(ctx context.Context, rt *runtime.Runtime
 		return nil, &runtime.ValidationError{Field: "to_profile", Message: fmt.Sprintf("unknown profile %q", to)}
 	}
 	if policyActive {
-		pv, err := rt.ProposeClientBinding(ctx, profilesActor(ctx), "", from, to, mode)
+		all, err := clients.List()
+		if err != nil {
+			return nil, err
+		}
+		var targets []runtime.ClientBindingTarget
+		for _, v := range all {
+			if v.Profile == from {
+				targets = append(targets, runtime.ClientBindingTarget{ClientID: v.ID, CurrentMode: v.Mode})
+			}
+		}
+		pv, err := rt.ProposeClientBinding(ctx, profilesActor(ctx), targets, to, mode)
 		if err != nil {
 			return nil, err
 		}

@@ -298,3 +298,29 @@ func TestClassify_GuardStateBothDirections(t *testing.T) {
 		t.Fatal("guard values with the same names in another order must be equal")
 	}
 }
+
+func TestProfileVisibleTo_DropsWhatTheCallerCannotSee(t *testing.T) {
+	doc := classifyDoc(t)
+	p := doc.Profiles["dev"]
+	rules := append(p.RuleList(), Rule{ID: "deny-notion", Effect: EffectDeny, Tools: []string{"notion:delete"}},
+		Rule{ID: "any", Effect: EffectDeny, Tools: []string{"*:drop"}})
+	p.Rules = &rules
+	p.Classify = map[string]string{"fs:probe": "read", "notion:x": "write"}
+	got := ProfileVisibleTo(p, func(s string) bool { return s == "github" || s == "fs" })
+	if len(got.Servers) != 2 {
+		t.Fatalf("servers: %v", got.Servers)
+	}
+	ids := map[string]bool{}
+	for _, r := range got.RuleList() {
+		ids[r.ID] = true
+	}
+	if ids["deny-notion"] || !ids["any"] || !ids["allow-gh"] {
+		t.Fatalf("rules: %v", ids)
+	}
+	if _, ok := got.Classify["notion:x"]; ok {
+		t.Fatalf("classify: %v", got.Classify)
+	}
+	if len(p.Servers) != 3 || len(p.RuleList()) != len(rules) {
+		t.Fatal("the input profile was changed")
+	}
+}
