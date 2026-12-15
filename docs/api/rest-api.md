@@ -2361,6 +2361,31 @@ idle client does not appear until its first tool call.
 
 Get session details.
 
+### Policy
+
+The [policy document](../features/policy.md) and its revisions, proposals and per-rule operations. Writes carry the base revision in `If-Match` (`"12"`, `W/"12"` or `12`): none is `428 precondition_required`, a moved head is `409 revision_conflict` with `current_revision`. An invalid document is `422 policy_invalid` with `errors` and `warnings`. Under `read_only_mode` or `disable_management` writes are `403`. Every write attempt writes one `policy_change` activity row (administrators only).
+
+| Method | Path | Who | What |
+|--------|------|-----|------|
+| GET | `/api/v1/policy` | admin; scoped: own profile | `{revision, hash, document, yaml, health}`; `?view=effective` (default for a scoped caller) is `{revision, profile, rules}`; `?revision=N` a kept revision |
+| PUT | `/api/v1/policy` | admin | Replace the document (`application/yaml` body, or JSON `{document, reason}`) |
+| GET | `/api/v1/policy/schema` | any | The JSON Schema |
+| POST | `/api/v1/policy/validate` | admin; scoped: `ops` only | `{valid, errors, warnings, hash}` |
+| POST | `/api/v1/policy/diff` | admin; scoped: `ops` only | `{base_revision, valid, label, guard_changed, changes}` |
+| PATCH | `/api/v1/policy/rules` | admin; proposer | `{ops: [{op: add|replace|remove, profile, id, rule}], reason}` |
+| GET | `/api/v1/policy/rules/{profile}/{id}` | admin; scoped: own profile | The rule, its YAML and line range |
+| POST | `/api/v1/policy/explain` | admin; scoped: own profile | `{subject, tool}` → the decision trace |
+| GET | `/api/v1/policy/revisions` | admin | `{revisions}` newest first (`?limit=`) |
+| GET | `/api/v1/policy/revisions/{id}` · `/{id}/diff` | admin | A kept revision; its diff to its base |
+| POST | `/api/v1/policy/rollback` | admin | `{to}`: a new revision with a kept revision's document |
+| GET | `/api/v1/policy/proposals` · `/{id}` | admin: all; proposer: its own | `?state=pending|stale|approved|rejected` |
+| POST | `/api/v1/policy/proposals/{id}/approve` · `/reject` · `/rebase` | admin | Approve applies on the proposal's base (`If-Match` must equal it) |
+| POST | `/api/v1/policy/migrate` | admin | Run the first-start migration when it has not run (`409 already_migrated` otherwise) |
+
+A write answers `200 {label, warnings, revision}` (`no_change: true` when the document is unchanged). A widening change from a profile with `capabilities.policy: propose` (or any widening change through the MCP `policy` tool) answers `202 {proposal}` and changes nothing. A proposer may send only `ops` on its own effective profile, and sees only the effect of its own operations.
+
+The Spec 108 profile and binding doors (`POST/PUT/DELETE /profiles…`, `PUT /clients/{client}/binding`, `POST /clients/bulk-assign`, `POST /tokens`, `POST /connect/{client}`, `PATCH /config`) keep their shapes; while a policy is in force they accept an optional `If-Match` and their JSON answers carry `policy_revision`.
+
 ### Work sessions
 
 A work session is one agent's run of work (see [Activity log](../features/activity-log.md#work-sessions-and-the-failure-timeline)). These doors are separate from `/api/v1/sessions`, which lists MCP connections and is admin-only.

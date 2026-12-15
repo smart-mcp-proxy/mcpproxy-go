@@ -25,6 +25,7 @@ The activity log captures:
 | `policy_decision` | Tool calls blocked by policy rules |
 | `quarantine_change` | Server quarantine/unquarantine events |
 | `server_change` | Server enable/disable/restart events |
+| `policy_change` | Every [policy](policy.md) write attempt (applied, no change, proposed, refused, stale, approved, rejected), with its door, base and resulting revision, label and outcome. Administrators only: scoped callers never see these rows on any read door or on SSE. CSV exports carry `policy_revision` and `policy_change_outcome` columns. |
 | `credential_broker` | Per-user `oauth_connect` consent/callback outcomes (`connect` is the only action ever recorded; the credential is stored, never injected) — server edition only |
 
 ### System Lifecycle Events

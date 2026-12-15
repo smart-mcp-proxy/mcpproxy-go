@@ -7,7 +7,7 @@ description: "The mcpproxy.policy/v1 document: profiles, rules and bindings in o
 # Policy document
 
 :::note Policy file in force
-From this version the policy file is the source of truth for profiles and bindings. The first start converts your configuration to it once (see [First start: the migration](#first-start-the-migration)). The Spec 108 doors you already use (the Web UI **Profiles** pages, `mcpproxy profile ...`, the MCP `profiles` tool, the REST `/profiles` and client binding routes) keep working and write the policy file for you.
+From this version the policy file is the source of truth for profiles and bindings. The first start converts your configuration to it once (see [First start: the migration](#first-start-the-migration)). The Spec 108 doors you already use (the Web UI **Profiles** pages, `mcpproxy profile ...`, the MCP `profiles` tool, the REST `/profiles` and client binding routes) keep working and write the policy file for you; the MCP `profiles` tool turns a widening change into a [proposal](#changing-the-policy-from-the-cli-rest-and-agents).
 :::
 
 The policy document (`mcpproxy.policy/v1`) holds your [profiles](profiles.md), their tool rules and the bindings that attach a profile to a client, an agent token or anonymous callers, in one YAML file beside `mcp_config.json`. Rules are data with stable ids, so the Web UI, the CLI and agents read and write the same thing.
@@ -108,6 +108,25 @@ Edit `policy.yaml` with any editor. MCPProxy watches the file and loads a saved 
 MCPProxy writes the file without ever overwriting an edit it has not read. On macOS and Linux the new file is swapped in atomically; if an editor saved the file at that instant, the editor's file is kept as `policy.yaml.conflict-<UTC time>` and the health state is `conflict_file` until you have looked at it. Elsewhere MCPProxy moves the current file aside first and creates the new one only if nothing appeared meanwhile.
 
 Each revision keeps the document, its source and author. The last 50 are kept in `config.db`.
+
+## Changing the policy from the CLI, REST and agents
+
+Every change is a new revision made against a **base** revision; a write whose base is no longer current is refused and nothing changes. The same change through any door commits the same document and hash.
+
+- **CLI**: `mcpproxy policy show | diff | apply | rule | history | rollback | proposals` ([Policy commands](../cli/policy-commands.md)).
+- **REST**: `/api/v1/policy…` ([REST API](../api/rest-api.md#policy)).
+- **MCP**: the `policy` tool (`read`, `schema`, `validate`, `diff`, `explain`, `submit`, `proposal_status`), listed for administrators and for agents whose profile has `capabilities.policy: propose`.
+
+Each change is labelled **narrowing** (it can only take access away) or **widening** (anything else, including description and title changes, a changed classification, a removed profile and a moved binding). A widening change from an agent does not take effect: it becomes a **proposal** that an administrator approves (`mcpproxy policy proposals approve <id>`), which applies it on the revision it was made against. This holds for an administrator credential on MCP too, and for the `profiles` tool: its widening writes answer with the proposal instead of changing anything.
+
+```yaml
+profiles:
+  work:
+    capabilities:
+      policy: propose   # agents bound to "work" may propose rule changes for "work"
+```
+
+A proposer sends per-rule operations on its own profile only, and sees only the effect of its own operations. Every write attempt, applied or not, is a `policy_change` [activity](activity-log.md) row visible to administrators only.
 
 ## What happens to mcp_config.json
 
