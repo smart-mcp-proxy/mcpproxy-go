@@ -1,8 +1,8 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -45,12 +45,14 @@ func (r *Runtime) startPolicyFileWatcher(ctx context.Context) {
 	} else {
 		w = nil
 	}
-	initial, _ := os.ReadFile(abs)
-	go r.runPolicyWatchLoop(ctx, w, events, errs, abs, initial)
+	// No baseline: the first poll reconciles, which is a no-op when the file
+	// is the one the store loaded, so a save made between startup and this
+	// point is not taken for the known file.
+	go r.runPolicyWatchLoop(ctx, w, events, errs, abs, "")
 }
 
 func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, events <-chan fsnotify.Event,
-	errs <-chan error, abs string, last []byte) {
+	errs <-chan error, abs string, last string) {
 	if w != nil {
 		defer func() { _ = w.Close() }()
 	}
@@ -60,11 +62,11 @@ func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, e
 	poll := time.NewTicker(policyWatchPollInterval)
 	defer poll.Stop()
 	fire := func() {
-		data, _ := os.ReadFile(abs)
-		if bytes.Equal(data, last) {
+		sig := policyFileSignature(abs)
+		if sig == last && last != "" {
 			return
 		}
-		last = data
+		last = sig
 		if err := r.ReloadPolicyFile(); err != nil {
 			r.logger.Warn("policy file edit not loaded", zap.String("path", abs), zap.Error(err))
 		}
@@ -91,4 +93,16 @@ func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, e
 			fire()
 		}
 	}
+}
+
+// policyFileSignature identifies the content of the policy file without
+// reading more than the loader's limit: the hash of its first bytes plus its
+// size and modification time.
+func policyFileSignature(path string) string {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "absent"
+	}
+	h, _, _ := fileHashOf(path)
+	return fmt.Sprintf("%s/%d/%d", h, fi.Size(), fi.ModTime().UnixNano())
 }

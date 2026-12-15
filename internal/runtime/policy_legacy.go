@@ -90,7 +90,43 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 
 	profilesChanged := tokens.active() ||
 		config.MirrorEdited(desired, before.Profiles, before.AnonymousProfile)
-	result := &ConfigApplyResult{Success: true, AppliedImmediately: true}
+	result := &ConfigApplyResult{Success: true, AppliedImmediately: true, ChangedFields: policyChangedFields(before, desired)}
+	otherChanged := !sameExceptProfiles(before, desired)
+	// applyOther commits the keys the policy does not own. The mutation is run
+	// again on the config read under the commit lock, so a concurrent server
+	// write is not reverted by the copy read above (Spec 116).
+	applyOther := func() error {
+		res, aerr := r.applyConfigWith(func(base *config.Config) (*config.Config, error) {
+			// The mutation sees the profile keys it saw the first time, so a
+			// profile step it repeats (an add) does not trip on its own write.
+			c := cloneCommitConfig(base)
+			c.Profiles, c.AnonymousProfile = cloneProfileList(before.Profiles), before.AnonymousProfile
+			if _, merr := mutate(c); merr != nil {
+				return nil, merr
+			}
+			c.Profiles, c.AnonymousProfile, c.PolicyMirror = base.Profiles, base.AnonymousProfile, base.PolicyMirror
+			return c, nil
+		})
+		if aerr != nil {
+			if res != nil {
+				result = res
+			}
+			return aerr
+		}
+		res.ChangedFields = append(res.ChangedFields, result.ChangedFields...)
+		result = res
+		return nil
+	}
+	// A request that turns require_mcp_auth on commits that first: the policy
+	// change (say, clearing anonymous_profile) never runs with authentication
+	// still off. Every other mix commits the policy first.
+	authFirst := otherChanged && desired.RequireMCPAuth && !before.RequireMCPAuth
+	if authFirst {
+		if err := applyOther(); err != nil {
+			return result, nil, err
+		}
+		otherChanged = false
+	}
 	if profilesChanged {
 		doc := patchDocFromConfig(head.Document, desired, tokens)
 		if errs, _ := policy.Validate(doc, nil); len(errs) > 0 {
@@ -131,21 +167,29 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 		}
 	}
 
-	if !sameExceptProfiles(before, desired) {
-		res, aerr := r.applyConfigWith(func(base *config.Config) (*config.Config, error) {
-			c := cloneCommitConfig(desired)
-			c.Profiles, c.AnonymousProfile, c.PolicyMirror = base.Profiles, base.AnonymousProfile, base.PolicyMirror
-			return c, nil
-		})
-		if aerr != nil {
-			return res, nil, aerr
+	if otherChanged {
+		if err := applyOther(); err != nil {
+			return result, nil, err
 		}
-		result = res
 	}
 
 	diff := &ConfigDiff{Changes: diffProfiles(before, desired, hint)}
 	r.writeProfileChanges(ctx, actor, diff.Changes)
 	return result, diff, nil
+}
+
+// policyChangedFields reports the policy-owned keys a request changed, as
+// the config apply reports them (changed_fields).
+func policyChangedFields(before, desired *config.Config) []string {
+	var out []string
+	if len(before.Profiles) != len(desired.Profiles) ||
+		(len(before.Profiles) > 0 && !jsonEqual(before.Profiles, desired.Profiles)) {
+		out = append(out, "profiles")
+	}
+	if before.AnonymousProfile != desired.AnonymousProfile {
+		out = append(out, "anonymous_profile")
+	}
+	return out
 }
 
 // sameExceptProfiles reports whether two configs differ only in the keys the
@@ -161,9 +205,9 @@ func sameExceptProfiles(a, b *config.Config) bool {
 // whose config form equals the projection of head's profile (under its old
 // name for a rename) keeps head's form, rule ids and document-only rules
 // included; a changed or new profile is converted from its config form.
-// Credential bindings are kept, moved by a rename, and dropped when their
-// profile is gone (the credential's stored pin then disagrees with the
-// document and resolves to deny-all, as a dangling Spec 108 pin does).
+// Credential bindings are kept (also when their profile is gone: a dangling
+// binding denies everything, as a dangling Spec 108 pin does) and moved by a
+// rename.
 func patchDocFromConfig(head *policy.Document, desired *config.Config, tokens TokenRewrite) *policy.Document {
 	conv, _ := policy.FromConfig(desired.Profiles, desired.AnonymousProfile, nil)
 	out := &policy.Document{
@@ -182,9 +226,13 @@ func patchDocFromConfig(head *policy.Document, desired *config.Config, tokens To
 				src = tokens.From
 			}
 		}
-		if hp, ok := head.Profiles[src]; ok && jsonEqual(policy.ProjectProfile(name, hp), byName[name]) {
+		hp, ok := head.Profiles[src]
+		if ok && jsonEqual(policy.ProjectProfile(name, hp), byName[name]) {
 			out.Profiles[name] = hp
 			continue
+		}
+		if ok {
+			p = keepDocumentOnlyFields(hp, p, name)
 		}
 		out.Profiles[name] = p
 	}
@@ -195,17 +243,37 @@ func patchDocFromConfig(head *policy.Document, desired *config.Config, tokens To
 		if tokens.active() && b.Profile == tokens.From {
 			b.Profile = tokens.To
 		}
-		if b.Profile != "" {
-			if _, ok := out.Profiles[b.Profile]; !ok {
-				continue
-			}
-		}
+		// A binding to a deleted profile is kept: its credential resolves to
+		// the missing profile and is denied everything, as a dangling Spec 108
+		// pin is. Dropping it would unpin the credential and widen it.
 		out.Bindings = append(out.Bindings, b)
 	}
 	for _, b := range conv.Bindings {
 		if b.Subject.Anonymous {
 			out.Bindings = append(out.Bindings, b)
 		}
+	}
+	return out
+}
+
+// keepDocumentOnlyFields carries over from the document's form of a profile
+// what its config form cannot hold, when the config form did not change it:
+// the rules (ids, descriptions, conditional rules) and classify map when the
+// tool rules project the same, and the capabilities.policy setting.
+func keepDocumentOnlyFields(head, converted policy.Profile, name string) policy.Profile {
+	out := converted
+	cfgHead := policy.ProjectProfile(name, head)
+	cfgNew := policy.ProjectProfile(name, converted)
+	if jsonEqual(cfgHead.Tools, cfgNew.Tools) {
+		out.Rules, out.Classify = head.Rules, head.Classify
+	}
+	if head.Capabilities != nil && head.Capabilities.Policy != "" {
+		caps := policy.Capabilities{Policy: head.Capabilities.Policy}
+		if converted.Capabilities != nil {
+			caps.CodeExecution = converted.Capabilities.CodeExecution
+			caps.ManagementTools = converted.Capabilities.ManagementTools
+		}
+		out.Capabilities = &caps
 	}
 	return out
 }

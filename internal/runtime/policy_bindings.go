@@ -176,6 +176,9 @@ func syncedDocument(doc *policy.Document, creds []policy.CredentialBinding, live
 	}
 	var added []policy.Binding
 	for k, w := range want {
+		if w.Profile == "" {
+			continue // an unbound record adds no binding
+		}
 		if !seen[k] && live[k] && !pending[k] {
 			if _, inDoc := bindingIndex(doc)[k]; inDoc {
 				continue
@@ -257,15 +260,25 @@ func (r *Runtime) syncPolicyBindingsLocked() {
 	if ps == nil || ps.sm == nil || !ps.Snapshot().Active || ps.Snapshot().Refuse {
 		return
 	}
-	creds, _, err := storeBindings(ps.sm)
-	if err != nil {
+	read := func() ([]policy.CredentialBinding, map[policy.SubjectKey]bool, bool) {
+		creds, _, err := storeBindings(ps.sm)
+		if err == nil {
+			var live map[policy.SubjectKey]bool
+			if live, err = liveSubjects(ps.sm); err == nil {
+				return creds, live, true
+			}
+		}
 		r.logger.Warn("policy binding sync: cannot read the credential stores", zap.Error(err))
+		return nil, nil, false
+	}
+	creds, live, ok := read()
+	if !ok {
 		return
 	}
-	live, err := liveSubjects(ps.sm)
-	if err != nil {
-		r.logger.Warn("policy binding sync: cannot read the credential stores", zap.Error(err))
-		return
+	if r.adoptDocumentBindingsForNewSubjects(creds, live) {
+		if creds, live, ok = read(); !ok {
+			return
+		}
 	}
 	head := ps.Snapshot()
 	doc, changed := syncedDocument(head.Document, creds, live)
@@ -281,6 +294,11 @@ func (r *Runtime) syncPolicyBindingsLocked() {
 	expect, err := r.reconcilePolicyFileLocked()
 	if err != nil {
 		r.logger.Warn("policy binding sync deferred: the policy file cannot be written", zap.Error(err))
+		return
+	}
+	// The reconcile may have loaded an edit and written its pins: read the
+	// stores again so the sync does not put back what the edit changed.
+	if creds, live, ok = read(); !ok {
 		return
 	}
 	head = ps.Snapshot()
@@ -362,11 +380,57 @@ func applyPolicyBinding(snap *PolicySnapshot, ac *auth.AuthContext) *auth.AuthCo
 // normalizeMode treats an unset client mode as the Spec 108 default for its
 // pin, so a record written before modes existed agrees with the document.
 func normalizeMode(mode, pin string) string {
+	if pin == "" {
+		return "" // an unbound credential: its mode decides nothing
+	}
 	if mode != "" {
 		return mode
 	}
-	if pin == "" {
-		return ""
-	}
 	return auth.ProfileModeLocked
+}
+
+// adoptDocumentBindingsForNewSubjects gives a credential that appeared since
+// the last sync, created without a profile, the binding the document already
+// holds for it (a document may bind a client before it connects): the record
+// takes the document's pin instead of the document losing its binding. A
+// credential created with an explicit profile keeps it (the sync then writes
+// it into the document). It reports whether it wrote any record.
+func (r *Runtime) adoptDocumentBindingsForNewSubjects(creds []policy.CredentialBinding, live map[policy.SubjectKey]bool) bool {
+	ps := r.policy
+	prev := ps.lastLive
+	ps.lastLive = live
+	if prev == nil {
+		return false // first sync after start: the records decide
+	}
+	pinned := map[policy.SubjectKey]bool{}
+	for _, c := range creds {
+		if c.Profile == "" {
+			continue
+		}
+		k := policy.Subject{Token: c.Name}.Key()
+		if c.Kind == policy.SubjectKindClient {
+			k = policy.Subject{Client: c.Name}.Key()
+		}
+		pinned[k] = true
+	}
+	idx := bindingIndex(ps.Snapshot().Document)
+	var bind []policy.Binding
+	for k := range live {
+		if prev[k] || pinned[k] {
+			continue
+		}
+		if b, ok := idx[k]; ok && b.Profile != "" {
+			bind = append(bind, b)
+		}
+	}
+	if len(bind) == 0 {
+		return false
+	}
+	writes := pinWritesFor(orEmpty(nil), &policy.Document{Bindings: bind}, true)
+	if err := ps.sm.WritePolicyPins(writes); err != nil {
+		r.logger.Warn("policy binding sync: a new credential could not take its document binding; it is denied until the next write",
+			zap.Error(err))
+		return false
+	}
+	return true
 }

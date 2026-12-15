@@ -361,7 +361,12 @@ func (r *Runtime) commitPolicyDocLocked(in policyCommitInput) (*storage.PolicyRe
 	if h := ps.hook(func(h *policyTestHooks) func() error { return h.afterCommit }); h != nil {
 		_ = h()
 	}
-	r.policyPublished(old, snap)
+	// The Spec 108 doors (rename, delete with reassign, the credential
+	// services) notify the sessions they move themselves; a hand edit or a
+	// fold has no door to do it.
+	if in.source == PolicySourceFile || in.source == PolicySourceConfig {
+		r.policyPublished(old, snap)
+	}
 	return rev, nil
 }
 

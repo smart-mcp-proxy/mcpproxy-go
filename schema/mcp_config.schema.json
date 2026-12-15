@@ -623,6 +623,29 @@
       "type": "string",
       "description": "AnonymousProfile confines every caller whose request authenticates as credential kind \"anonymous\" (no credential, or an unrecognised non-agent token accepted by the require_mcp_auth:false back-compat branch) to the named profile (Spec 108 FR-008). Empty (default) means unconfined, legacy anonymous behaviour. A name that does not match any configured profile resolves anonymous callers to deny-all and is reported as a validation warning (data-model.md §1)."
     },
+    "policy_file": {
+      "type": "string",
+      "description": "PolicyFile is the policy document (Spec 149, mcpproxy.policy/v1) that holds profiles, rules and bindings. Empty means \"policy.yaml\" beside the config file; a relative path is resolved against the config file's directory. Read once at startup (restart-gated); flag --policy-file."
+    },
+    "policy_mirror": {
+      "type": [
+        "null",
+        "object"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hash": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "description": "PolicyMirror marks Profiles and AnonymousProfile as a generated mirror of PolicyFile for older releases (Spec 149 R6). It is written by the core; a hand edit of the mirrored keys is reported and rewritten. Releases before Spec 149 ignore this key and policy_file."
+    },
     "top_k": {
       "type": "integer",
       "description": "Deprecated: TopK is superseded by ToolsLimit and has no runtime effect. Kept for backward compatibility."

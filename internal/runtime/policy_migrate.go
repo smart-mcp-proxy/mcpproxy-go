@@ -77,8 +77,15 @@ func (r *Runtime) loadPolicyAtStartup(cfg *config.Config) {
 			break
 		}
 		if head != nil && headDoc != nil {
+			// The edit is loaded once the runtime is up (policyAfterBoot), with
+			// the binding guard, as a running reload would; the stored head is
+			// in force until then.
 			r.adoptHead(head, headDoc)
+			ps.fileHash = head.FileHash
+			ps.bootEdit = true
+			break
 		}
+		// No revision yet: a hand-written first file, put in force now.
 		if _, err := r.commitPolicyDocLocked(policyCommitInput{
 			doc: doc, source: PolicySourceFile, actor: storage.PolicyActor{Kind: "file"},
 			fileBytes: data, writeFile: false,

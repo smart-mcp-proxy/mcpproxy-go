@@ -138,7 +138,15 @@ func (p *MCPProxyServer) cacheAuthorizationWith(ctx context.Context, profileName
 		// Spec 149 FR-028a (T045): the stamp also carries the policy revision
 		// the request was resolved under, so a page cached under one revision
 		// is refused under the next whatever changed.
-		if rev := policyRevisionOf(ctx); rev != 0 {
+		rev := policyRevisionOf(ctx)
+		if rev == 0 && p.mainServer != nil && p.mainServer.runtime != nil {
+			// A caller whose context carries no revision (anonymous under
+			// anonymous_profile) is stamped with the revision in force.
+			if snap := p.mainServer.runtime.PolicySnapshot(); snap != nil && snap.Active {
+				rev = snap.Revision
+			}
+		}
+		if rev != 0 {
 			a.PolicyFingerprint += "@r" + strconv.FormatUint(rev, 10)
 		}
 		if p.mainServer != nil && p.mainServer.runtime != nil {

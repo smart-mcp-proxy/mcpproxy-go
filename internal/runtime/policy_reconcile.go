@@ -41,8 +41,14 @@ func (r *Runtime) reconcilePolicyFileLocked() (string, error) {
 		return "", fmt.Errorf("%w: %v", ErrPolicyFileInvalid, err)
 	}
 	if !exists {
-		if snap := ps.Snapshot(); snap.Active {
+		snap := ps.Snapshot()
+		switch {
+		case snap.Active:
 			ps.setHealth(PolicyStateInvalidFile, fmt.Sprintf("the policy file %s is missing; revision %d stays in force and the next policy write recreates the file", ps.path, snap.Revision))
+		case snap.Refuse:
+			// The invalid first file is gone: back to no policy.
+			ps.publish(&PolicySnapshot{})
+			ps.setHealth(PolicyStateNoPolicy, "")
 		}
 		return "", nil
 	}
@@ -64,6 +70,7 @@ func (r *Runtime) reconcilePolicyFileLocked() (string, error) {
 	if err != nil {
 		ps.setRejected(h)
 		r.logger.Warn("the policy file is invalid; the revision in force stays", zap.String("path", ps.path), zap.Error(err))
+		r.refuseWithoutRevision()
 		ps.setHealth(PolicyStateInvalidFile, err.Error())
 		return "", fmt.Errorf("%w: %v", ErrPolicyFileInvalid, err)
 	}
@@ -74,6 +81,7 @@ func (r *Runtime) reconcilePolicyFileLocked() (string, error) {
 		ps.setRejected(h)
 		r.logger.Warn("the policy file edit is refused by the binding guard; the revision in force stays",
 			zap.String("path", ps.path), zap.Error(err))
+		r.refuseWithoutRevision()
 		ps.setHealth(PolicyStateInvalidFile, err.Error())
 		return "", fmt.Errorf("%w: %v", ErrPolicyFileInvalid, err)
 	}
@@ -87,6 +95,14 @@ func (r *Runtime) reconcilePolicyFileLocked() (string, error) {
 	}
 	r.logger.Info("policy file edit loaded", zap.String("path", ps.path), zap.Uint64("revision", ps.Snapshot().Revision))
 	return h, nil
+}
+
+// refuseWithoutRevision applies FR-027 to a file that cannot be loaded while
+// no revision is in force: covered credentials are refused until it is fixed.
+func (r *Runtime) refuseWithoutRevision() {
+	if snap := r.policy.Snapshot(); !snap.Active && !snap.Refuse {
+		r.policy.publish(&PolicySnapshot{Refuse: true})
+	}
 }
 
 // ReloadPolicyFile loads an edit of the policy file (the watcher's entry).
@@ -180,6 +196,12 @@ func (r *Runtime) policyOverlayCommit(tx *CommitTx) {
 		case policyMirrorCommitReason:
 			// The policy's own mirror write: the policy wins.
 		default:
+			// Only a commit that changed the keys itself is folded. One that
+			// merely started from a config the policy has not finished
+			// mirroring yet (a closed or previous mirror) is overlaid.
+			if base := r.Config(); base == nil || !config.MirrorEdited(next, base.Profiles, base.AnonymousProfile) {
+				break
+			}
 			profiles := cloneProfileList(next.Profiles)
 			anon := next.AnonymousProfile
 			tx.policyFold = true
@@ -258,6 +280,13 @@ func (r *Runtime) policyAfterBoot() {
 		return
 	}
 	unlock := r.LockBindingWrites() // the release runs the binding sync
+	if r.policy.takeBootEdit() {
+		// An edit found at startup is loaded here, through the same checks
+		// (the binding guard included) as an edit made while running.
+		if _, err := r.reconcilePolicyFileLocked(); err != nil {
+			r.logger.Warn("policy file edit found at startup not loaded", zap.Error(err))
+		}
+	}
 	unlock()
 	if r.policy.takeMirrorDirty() {
 		if err := r.persistPolicyMirror(); err != nil {

@@ -121,6 +121,11 @@ type policyStore struct {
 	// orderHint is the profile order the last legacy write listed; the
 	// projection keeps it (the document keys profiles by name).
 	orderHint atomic.Pointer[[]config.ProfileConfig]
+	// lastLive is the set of live credential subjects at the last binding
+	// sync (binding-write lock held); nil before the first.
+	lastLive map[policy.SubjectKey]bool
+	// bootEdit: an edit found at startup waits for policyAfterBoot.
+	bootEdit bool
 }
 
 // setOrderHint records the profile order of a legacy write (names only).
@@ -337,4 +342,12 @@ func (s *policyStore) headRevision() (*storage.PolicyRevision, *policy.Document,
 		return rev, nil, fmt.Errorf("stored policy revision %d does not parse", head)
 	}
 	return rev, doc, nil
+}
+
+// takeBootEdit reports (once) whether an edit found at startup waits to be
+// loaded. The binding-write lock is held.
+func (s *policyStore) takeBootEdit() bool {
+	v := s.bootEdit
+	s.bootEdit = false
+	return v
 }

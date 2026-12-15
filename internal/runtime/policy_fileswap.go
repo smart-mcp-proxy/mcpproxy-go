@@ -105,13 +105,12 @@ func conflictName(path string, now time.Time) string {
 // editor's save and is kept as a conflict file.
 func keepAside(aside, path, expectHash string, now time.Time, res *replaceResult) error {
 	h, ok, err := fileHashOf(aside)
-	if err != nil {
-		return err
-	}
-	if !ok {
+	if err == nil && !ok {
 		return nil
 	}
-	if h == expectHash {
+	// A file that cannot be inspected is kept as a conflict file: it is never
+	// deleted unread.
+	if err == nil && h == expectHash {
 		return os.Remove(aside)
 	}
 	name := conflictName(path, now)
@@ -143,7 +142,12 @@ func replacePolicyFile(path string, data []byte, expectHash string, now time.Tim
 	if err != nil {
 		return res, err
 	}
-	defer func() { _ = os.Remove(tmp) }()
+	ownTmp := true // false once tmp names the file displaced by an exchange
+	defer func() {
+		if ownTmp {
+			_ = os.Remove(tmp)
+		}
+	}()
 
 	if h := policyBeforeReplaceHook; h != nil {
 		h(path)
@@ -154,7 +158,10 @@ func replacePolicyFile(path string, data []byte, expectHash string, now time.Tim
 			ok, xerr := exchangeFiles(tmp, path)
 			if xerr == nil && ok {
 				res.Exchanged = true
-				// tmp now names what was at the path.
+				// tmp now names what was at the path: keepAside deletes it only
+				// when it holds the bytes the caller read, and a failure leaves
+				// it where it is rather than deleting it.
+				ownTmp = false
 				return res, keepAside(tmp, path, expectHash, now, &res)
 			}
 			if xerr != nil && !errors.Is(xerr, os.ErrNotExist) {
