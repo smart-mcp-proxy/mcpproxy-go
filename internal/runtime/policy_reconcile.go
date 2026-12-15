@@ -47,7 +47,9 @@ func (r *Runtime) reconcilePolicyFileLocked() (string, error) {
 		case snap.Active:
 			ps.setHealth(PolicyStateInvalidFile, fmt.Sprintf("the policy file %s is missing; revision %d stays in force and the next policy write recreates the file", ps.path, snap.Revision))
 		case snap.Refuse:
-			// The invalid first file is gone: back to no policy.
+			// The invalid first file is gone: back to no policy. Restoring it
+			// is a new load, refused and reported again.
+			ps.setRejected("")
 			ps.publish(&PolicySnapshot{})
 			ps.setHealth(PolicyStateNoPolicy, "")
 		}

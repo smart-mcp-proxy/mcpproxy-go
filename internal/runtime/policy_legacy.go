@@ -230,7 +230,10 @@ func patchDocFromConfig(head *policy.Document, desired *config.Config, tokens To
 	for name, p := range conv.Profiles {
 		src := name
 		if tokens.active() && name == tokens.To {
-			if _, ok := head.Profiles[tokens.From]; ok {
+			// A rename carries the old profile's document fields; a delete
+			// that reassigns to an existing profile keeps that profile's own.
+			_, toExisted := head.Profiles[tokens.To]
+			if _, ok := head.Profiles[tokens.From]; ok && !toExisted {
 				src = tokens.From
 			}
 		}
@@ -279,21 +282,45 @@ func keepDocumentOnlyFields(head, converted policy.Profile, name string) policy.
 		// description, and the document's conditional rules (which the config
 		// form cannot hold) are kept.
 		rules := make([]policy.Rule, 0, len(*converted.Rules))
+		kept := make([]bool, 0, len(*converted.Rules))
+		owned := map[string]bool{}
 		used := map[int]bool{}
 		for _, c := range *converted.Rules {
+			match := false
 			for i, h := range *head.Rules {
 				if !used[i] && !h.Conditional() && h.Effect == c.Effect && jsonEqual(h.Tools, c.Tools) && h.Match == nil && h.Limit == nil {
 					c.ID, c.Description = h.ID, h.Description
-					used[i] = true
+					used[i], match, owned[h.ID] = true, true, true
 					break
 				}
 			}
 			rules = append(rules, c)
+			kept = append(kept, match)
 		}
 		for _, h := range *head.Rules {
 			if h.Conditional() {
 				rules = append(rules, h)
+				kept = append(kept, true)
+				owned[h.ID] = true
 			}
+		}
+		// A generated id that a kept rule already holds gets the next free
+		// one, so ids stay unique.
+		seen := map[string]bool{}
+		for i := range rules {
+			if kept[i] || rules[i].ID == "" {
+				continue
+			}
+			if owned[rules[i].ID] || seen[rules[i].ID] {
+				for n := 1; ; n++ {
+					id := fmt.Sprintf("%s-%d", rules[i].Effect, n)
+					if !owned[id] && !seen[id] {
+						rules[i].ID = id
+						break
+					}
+				}
+			}
+			seen[rules[i].ID] = true
 		}
 		out.Rules = &rules
 	}

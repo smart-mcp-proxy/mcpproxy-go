@@ -248,6 +248,8 @@ func TestPolicyReview_ChangedToolRulesKeepUnchangedRuleIDs(t *testing.T) {
 		}
 	}
 	require.NotNil(t, cur.Tools)
+	tools := *cur.Tools // a copy: cur.Tools points into the live config
+	cur.Tools = &tools
 	cur.Tools.Deny = append(cur.Tools.Deny, "a:wipe")
 	_, err := g.rt.ProfilesService().Update(context.Background(), funnelActor(), "ro", cur)
 	require.NoError(t, err)
@@ -272,6 +274,8 @@ func TestPolicyReview_RestoredRejectedFileRefusesAgain(t *testing.T) {
 	require.NoError(t, os.WriteFile(g.policyPath(), bad, 0o600))
 	require.Error(t, g.rt.ReloadPolicyFile())
 	assert.True(t, g.rt.PolicySnapshot().Refuse)
+	assert.Equal(t, PolicyStateInvalidFile, g.rt.PolicyHealth().State, "and reports why")
+	assert.NotEmpty(t, g.rt.PolicyHealth().Error)
 }
 
 // Round 2: a record whose pin is cleared removes its document binding.
@@ -283,4 +287,85 @@ func TestPolicyReview_ClearedPinRemovesTheBinding(t *testing.T) {
 	out, changed := syncedDocument(doc, creds, live)
 	require.True(t, changed)
 	assert.Empty(t, out.Bindings)
+}
+
+// Round 3: a generated rule id never collides with a kept one.
+func TestPolicyReview_PrependedRuleGetsAFreeID(t *testing.T) {
+	g := newPolicyRig(t, nil)
+	editPolicyFile(t, g.rt, func(doc *policy.Document) {
+		p := doc.Profiles["ro"]
+		rules := []policy.Rule{{ID: "deny-1", Effect: policy.EffectDeny, Description: "no exports", Tools: []string{"a:export"}}}
+		p.Rules = &rules
+		doc.Profiles["ro"] = p
+	})
+	var cur config.ProfileConfig
+	for _, p := range g.rt.Config().Profiles {
+		if p.Name == "ro" {
+			cur = p
+		}
+	}
+	require.NotNil(t, cur.Tools)
+	tools := *cur.Tools // a copy: cur.Tools points into the live config
+	cur.Tools = &tools
+	cur.Tools.Deny = append([]string{"a:wipe"}, cur.Tools.Deny...)
+	_, err := g.rt.ProfilesService().Update(context.Background(), funnelActor(), "ro", cur)
+	require.NoError(t, err)
+	p := g.rt.PolicySnapshot().Document.Profiles["ro"]
+	require.NotNil(t, p.Rules)
+	ids := map[string]string{}
+	for _, r := range *p.Rules {
+		require.NotContains(t, ids, r.ID, "rule ids stay unique")
+		ids[r.ID] = r.Tools[0]
+	}
+	assert.Equal(t, "a:export", ids["deny-1"], "the unchanged rule keeps its id")
+}
+
+// Round 3: delete with reassign keeps the destination's own rule metadata.
+func TestPolicyReview_ReassignKeepsDestinationMetadata(t *testing.T) {
+	g := newPolicyRig(t, nil)
+	editPolicyFile(t, g.rt, func(doc *policy.Document) {
+		for name, id := range map[string]string{"ro": "ro-deny", "full": "full-deny"} {
+			p := doc.Profiles[name]
+			rules := []policy.Rule{{ID: id, Effect: policy.EffectDeny, Description: name, Tools: []string{"a:export"}}}
+			p.Rules = &rules
+			doc.Profiles[name] = p
+		}
+	})
+	mintPinned(t, g.rt, "bot", "ro")
+	_, err := g.rt.ProfilesService().Delete(context.Background(), funnelActor(), "ro", "full", false)
+	require.NoError(t, err)
+	p := g.rt.PolicySnapshot().Document.Profiles["full"]
+	require.NotNil(t, p.Rules)
+	require.Len(t, *p.Rules, 1)
+	assert.Equal(t, "full-deny", (*p.Rules)[0].ID)
+}
+
+// Round 3: an unbound binding the unbound record agrees with is kept.
+func TestPolicyReview_ExplicitUnboundBindingIsKept(t *testing.T) {
+	creds := []policy.CredentialBinding{{Kind: policy.SubjectKindClient, Name: "cursor", Profile: "", Mode: auth.ProfileModeSwitchable}}
+	live := map[policy.SubjectKey]bool{policy.SubjectKey("client:cursor"): true}
+	doc := &policy.Document{Version: policy.Version, Profiles: map[string]policy.Profile{"ro": {Servers: []string{"a"}}},
+		Bindings: []policy.Binding{{Subject: policy.Subject{Client: "cursor"}, Mode: auth.ProfileModeSwitchable}}}
+	out, changed := syncedDocument(doc, creds, live)
+	assert.False(t, changed)
+	assert.Len(t, out.Bindings, 1)
+}
+
+// Round 3: a credential created while the core was stopped takes the
+// document's binding on the first sync, never erasing it.
+func TestPolicyReview_FirstSyncAdoptsForOfflineCredential(t *testing.T) {
+	g := newPolicyRig(t, nil)
+	editPolicyFile(t, g.rt, func(doc *policy.Document) {
+		doc.Bindings = append(doc.Bindings, policy.Binding{Subject: policy.Subject{Token: "offline"}, Profile: "ro"})
+	})
+	raw, err := auth.GenerateToken()
+	require.NoError(t, err)
+	require.NoError(t, g.rt.StorageManager().CreateAgentToken(auth.AgentToken{
+		Name: "offline", AllowedServers: []string{"*"}, Permissions: []string{auth.PermRead},
+		ExpiresAt: time.Now().Add(time.Hour),
+	}, raw, funnelKey))
+	g.rt.policy.lastLive = nil // as after a restart
+	mintPinned(t, g.rt, "other", "")
+	assert.Equal(t, "ro", storedPin(t, g.rt, "offline"))
+	assert.Equal(t, "ro", g.rt.PolicySnapshot().Compiled.Bindings[policy.SubjectKey("token:offline")].Profile)
 }
