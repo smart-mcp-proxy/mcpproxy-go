@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +101,36 @@ func TestRenameServer_KeepsConfigComments(t *testing.T) {
 	renamed, err := os.ReadFile(rt.cfgPath)
 	require.NoError(t, err)
 	assert.Contains(t, string(renamed), `"name": /* Work account */ "beta"`)
+}
+
+// A comment line in front of a server entry stays in front of that entry
+// when it is renamed, and its neighbour keeps its own.
+func TestRenameServer_KeepsLeadingEntryComments(t *testing.T) {
+	rt := renameFixture(t, nil)
+	raw, err := os.ReadFile(rt.cfgPath)
+	require.NoError(t, err)
+	withComments := raw
+	for name, comment := range map[string]string{"alpha": "// Work account", "held": "// Held for review"} {
+		at := bytes.Index(withComments, []byte(`"name": "`+name+`"`))
+		require.Positive(t, at, name)
+		entry := bytes.LastIndexByte(withComments[:at], '{')
+		withComments = slices.Concat(withComments[:entry], []byte(comment+"\n    "), withComments[entry:])
+	}
+	require.NoError(t, os.WriteFile(rt.cfgPath, withComments, 0o600))
+
+	_, err = rt.RenameServer("alpha", "beta")
+	require.NoError(t, err)
+	renamed, err := os.ReadFile(rt.cfgPath)
+	require.NoError(t, err)
+	got := string(renamed)
+	for name, comment := range map[string]string{"beta": "// Work account", "held": "// Held for review"} {
+		at := strings.Index(got, comment)
+		require.Positive(t, at, "%s is kept: %s", comment, got)
+		next := strings.Index(got[at:], `"name": "`)
+		require.Positive(t, next, got)
+		assert.True(t, strings.HasPrefix(got[at+next:], `"name": "`+name+`"`), "%s still leads %s: %s", comment, name, got)
+	}
+	assert.NotContains(t, got, `"alpha"`)
 }
 
 // A quarantined server stays quarantined: a rename is never a way out of
