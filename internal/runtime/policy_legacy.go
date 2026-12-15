@@ -52,6 +52,11 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 	if !head.Active || head.Document == nil {
 		return nil, nil, ErrPolicyUnavailable
 	}
+	// Spec 149 FR-038: a Spec 108 door sent with If-Match writes only on
+	// that base, checked under the binding-write lock.
+	if base, ok := policyBaseFrom(ctx); ok && base != head.Revision {
+		return nil, nil, &PolicyConflictError{Base: base, Current: head.Revision}
+	}
 	before, err := r.GetDesiredConfig()
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrConfigUnavailable, err)

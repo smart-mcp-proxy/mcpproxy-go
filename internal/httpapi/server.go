@@ -1132,6 +1132,9 @@ func (s *Server) setupRoutes() {
 		// a closure so the registry can be installed after route setup.
 		r.Use(SurfaceClassifierMiddleware(func() *telemetry.CounterRegistry { return s.telemetryRegistry }))
 		r.Use(RESTEndpointHistogramMiddleware(func() *telemetry.CounterRegistry { return s.telemetryRegistry }))
+		// Spec 149 FR-038: optional If-Match and policy_revision on the Spec 108
+		// profile and binding doors.
+		r.Use(s.policyRevisionMiddleware)
 
 		// Status endpoint
 		r.Get("/status", s.handleGetStatus)

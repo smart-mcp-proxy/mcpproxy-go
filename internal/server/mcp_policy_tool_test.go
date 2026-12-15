@@ -237,3 +237,11 @@ func TestPolicyTool_DescriptionExplainsProposals(t *testing.T) {
 	assert.Contains(t, d, "proposal")
 	assert.Contains(t, d, "mcpproxy policy proposals approve")
 }
+
+func TestResolveProfileV3_CarriesPolicyCapability(t *testing.T) {
+	f := newPolicyToolFixture(t, nil)
+	ctx := policyAgentCtx("work-readonly", "a1")
+	assert.Equal(t, "", f.proxy.ResolveProfileV3(ctx, nil).PolicyCapability, "off by default")
+	f.grant("work-readonly")
+	assert.Equal(t, policydoc.PolicyCapabilityPropose, f.proxy.ResolveProfileV3(ctx, nil).PolicyCapability)
+}

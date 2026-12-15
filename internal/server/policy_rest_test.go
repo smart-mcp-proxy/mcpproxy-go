@@ -258,3 +258,41 @@ func countPolicyRows(t *testing.T, f *policyRESTFixture) int {
 	require.NoError(t, err)
 	return len(rows)
 }
+
+// T058: the Spec 108 doors accept an optional If-Match and report the
+// revision in force.
+func TestPolicyREST_ExistingDoorsCarryPolicyRevision(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	base := f.head()
+	cur := f.profileByNameREST("work-full")
+	cur["servers"] = []any{cur["servers"].([]any)[0]}
+
+	code, out := f.req(http.MethodPut, "/api/v1/profiles/work-full", restV3AdminKey, etag(base+7), cur, "")
+	require.Equal(t, http.StatusConflict, code, out)
+	assert.Equal(t, "revision_conflict", out["code"])
+	assert.Equal(t, base, f.head())
+
+	code, out = f.req(http.MethodPut, "/api/v1/profiles/work-full", restV3AdminKey, etag(base), cur, "")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.EqualValues(t, base+1, out["policy_revision"])
+
+	// Without If-Match it still writes, and reports the revision.
+	code, out = f.req(http.MethodPut, "/api/v1/profiles/work-full", restV3AdminKey, "", cur, "")
+	require.Equal(t, http.StatusOK, code, out)
+	assert.NotNil(t, out["policy_revision"])
+}
+
+func (f *policyRESTFixture) profileByNameREST(name string) map[string]any {
+	f.t.Helper()
+	for _, p := range f.rt.Config().Profiles {
+		if p.Name == name {
+			raw, err := json.Marshal(p)
+			require.NoError(f.t, err)
+			out := map[string]any{}
+			require.NoError(f.t, json.Unmarshal(raw, &out))
+			return out
+		}
+	}
+	f.t.Fatalf("no profile %q", name)
+	return nil
+}

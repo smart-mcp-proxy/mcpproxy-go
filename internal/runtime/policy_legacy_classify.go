@@ -160,3 +160,17 @@ func dropEmptyClientBindings(in []policy.Binding) []policy.Binding {
 	}
 	return out
 }
+
+type policyBaseKey struct{}
+
+// WithPolicyBase carries the optional base revision a Spec 108 door was
+// sent in If-Match (Spec 149 FR-038). The config funnel refuses the write
+// with *PolicyConflictError when the head moved.
+func WithPolicyBase(ctx context.Context, base uint64) context.Context {
+	return context.WithValue(ctx, policyBaseKey{}, base)
+}
+
+func policyBaseFrom(ctx context.Context) (uint64, bool) {
+	v, ok := ctx.Value(policyBaseKey{}).(uint64)
+	return v, ok
+}
