@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"time"
 
@@ -379,13 +380,13 @@ func (r *Runtime) commitPolicyDocLocked(in policyCommitInput) (*storage.PolicyRe
 	r.publishEvent(newEvent(EventTypePolicyChanged, map[string]any{
 		"revision": rev.ID, "source": rev.Source, "label": rev.Label,
 	}))
-	// A revision that leaves the mirrored keys as the running config already
-	// has them (a binding of a non-anonymous credential, a rule an older
+	// A revision that leaves the mirrored keys as the running config and the
+	// config file already have them (a binding of a non-anonymous credential, a rule an older
 	// release cannot express either way) commits no config: it would only
 	// move the marker's revision, which the boot reconcile brings up to date
 	// at the next start, and re-run the commit's reconcile on every
 	// credential write. A closed mirror written in step 4 is always replaced.
-	if closedWritten || !old.Active || policyMirrorKeysDiffer(r.Config(), snap) {
+	if closedWritten || !old.Active || policyMirrorKeysDiffer(r.Config(), snap) || policyDiskMirrorDiffers(r.funnelConfigPath(), snap) {
 		if err := r.persistPolicyMirror(); err != nil {
 			r.logger.Error("policy revision committed but the config mirror could not be written",
 				zap.Uint64("revision", id), zap.Error(err))
@@ -532,4 +533,32 @@ func policyMirrorKeysDiffer(cfg *config.Config, snap *PolicySnapshot) bool {
 		return true
 	}
 	return config.MirrorEdited(cfg, snap.Mirror.Profiles, snap.Mirror.AnonymousProfile)
+}
+
+// policyDiskMirrorDiffers reports whether the config file's mirrored keys
+// differ from the mirror of snap (round 7: a wider mirror restored into the
+// file by hand and not reloaded yet must be rewritten, not left for an older
+// binary). Any other read failure or a parse failure counts as a difference.
+func policyDiskMirrorDiffers(path string, snap *PolicySnapshot) bool {
+	if path == "" || snap == nil {
+		return true
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		// No file holds no mirror at all: an older binary reads no profile,
+		// so a pinned credential is denied, never widened.
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	var onDisk struct {
+		Profiles         []config.ProfileConfig `json:"profiles"`
+		AnonymousProfile string                 `json:"anonymous_profile"`
+	}
+	if err := json.Unmarshal(data, &onDisk); err != nil {
+		return true
+	}
+	return config.MirrorEdited(&config.Config{Profiles: onDisk.Profiles, AnonymousProfile: onDisk.AnonymousProfile},
+		snap.Mirror.Profiles, snap.Mirror.AnonymousProfile)
 }

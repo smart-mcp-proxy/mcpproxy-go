@@ -124,3 +124,22 @@ func TestServerApplyConfig_AlreadyBypassableStateIsNotRefused(t *testing.T) {
 	_, err := srv.ApplyConfig(next, cfgPath)
 	require.NoError(t, err)
 }
+
+// TestPolicyMirror_NoWriteAfterShutdown: the policy store's background work
+// (the boot mirror write, a deferred fold, a watcher reload) is joined in
+// Close, so nothing writes the config directory after shutdown (Spec 149; CI
+// saw "TempDir RemoveAll cleanup: directory not empty").
+func TestPolicyMirror_NoWriteAfterShutdown(t *testing.T) {
+	for i := 0; i < 10; i++ {
+		srv, cfgPath := guardedApplyServer(t, nil)
+		off := cloneConfig(t, srv.runtime.Config())
+		off.RequireMCPAuth = false
+		_, _ = srv.ApplyConfig(off, cfgPath)
+		dir := filepath.Dir(cfgPath)
+		require.NoError(t, srv.Shutdown())
+		require.NoError(t, os.RemoveAll(dir))
+		time.Sleep(300 * time.Millisecond)
+		left, _ := os.ReadDir(dir)
+		require.Empty(t, left, "iteration %d: a file was written after Shutdown", i)
+	}
+}

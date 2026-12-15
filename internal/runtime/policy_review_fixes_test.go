@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -386,4 +387,34 @@ func TestPolicyReview_ClearedToolsKeepConditionalRules(t *testing.T) {
 	require.NotNil(t, out.Rules)
 	require.Len(t, *out.Rules, 1)
 	assert.Equal(t, "no-prod", (*out.Rules)[0].ID)
+}
+
+// Round 7: a binding-only revision skips the mirror write only when the file
+// on disk already carries the mirror too. A wider profile restored into
+// mcp_config.json by hand (not reloaded yet) is rewritten, never left for an
+// older binary to read.
+func TestPolicyReview_BindingWriteRepairsAWiderDiskMirror(t *testing.T) {
+	g := newPolicyRig(t, nil)
+	raw, err := os.ReadFile(g.cfgPath)
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	for _, p := range doc["profiles"].([]any) {
+		if m := p.(map[string]any); m["name"] == "ro" {
+			m["servers"] = []any{"a", "b"}
+		}
+	}
+	wider, err := json.MarshalIndent(doc, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(g.cfgPath, wider, 0o600))
+
+	mintPinned(t, g.rt, "bot", "ro") // a binding-only revision
+
+	onDisk, err := config.LoadFromFile(g.cfgPath)
+	require.NoError(t, err)
+	for _, p := range onDisk.Profiles {
+		if p.Name == "ro" {
+			assert.Equal(t, []string{"a"}, p.Servers, "the wider hand-restored mirror is rewritten")
+		}
+	}
 }

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"go.uber.org/zap"
 
@@ -257,7 +258,11 @@ func (r *Runtime) foldProfilesIntoPolicy(profiles []config.ProfileConfig, anon s
 		r.bindingWriteMu.Unlock()
 		return
 	}
+	if !r.policyWork.begin() {
+		return
+	}
 	go func() {
+		defer r.policyWork.end()
 		r.bindingWriteMu.Lock()
 		defer r.bindingWriteMu.Unlock()
 		run()
@@ -288,9 +293,10 @@ func (r *Runtime) policyDiskConfig(cfg *config.Config) *config.Config {
 // older binary since the last start) and a mirror write wanted at startup is
 // made.
 func (r *Runtime) policyAfterBoot() {
-	if r.policy == nil {
+	if r.policy == nil || !r.policyWork.begin() {
 		return
 	}
+	defer r.policyWork.end()
 	unlock := r.LockBindingWrites() // the release runs the binding sync
 	if r.policy.takeBootEdit() {
 		// An edit found at startup is loaded here, through the same checks
@@ -314,4 +320,31 @@ func (r *Runtime) recordInvalidFile(cause error) {
 	r.recordPolicyChange(storage.PolicyActor{Kind: "file"}, &storage.PolicyChangeRef{
 		Door: PolicySourceFile, Outcome: storage.PolicyChangeInvalidFile, Error: cause.Error(),
 	})
+}
+
+// policyWorkGroup tracks the policy store's background work so Close can wait
+// for it; once closed, new work is refused.
+type policyWorkGroup struct {
+	mu     sync.Mutex
+	closed bool
+	wg     sync.WaitGroup
+}
+
+func (g *policyWorkGroup) begin() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return false
+	}
+	g.wg.Add(1)
+	return true
+}
+
+func (g *policyWorkGroup) end() { g.wg.Done() }
+
+func (g *policyWorkGroup) closeAndWait() {
+	g.mu.Lock()
+	g.closed = true
+	g.mu.Unlock()
+	g.wg.Wait()
 }
