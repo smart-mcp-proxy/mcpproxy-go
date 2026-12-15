@@ -495,10 +495,11 @@ profiles:
 	}
 }
 
-// TestDecideCall_EachAllowHasItsOwnBudget: one allow reading a large
-// argument cannot make another allow unevaluable, so removing an allow
-// never widens; an argument named like an internal marker changes nothing.
-func TestDecideCall_EachAllowHasItsOwnBudget(t *testing.T) {
+// TestDecideCall_AllowsShareOnePerCallBudget: the allow rules' paths are
+// charged together (one per-call budget, Spec 127 FR-014); over it every
+// allow is unevaluable and the cap decides. An argument named like an
+// internal marker changes nothing.
+func TestDecideCall_AllowsShareOnePerCallBudget(t *testing.T) {
 	c := mustCompile(t, `version: mcpproxy.policy/v1
 requires: [args]
 profiles:
@@ -509,9 +510,10 @@ profiles:
       - {id: a-blob, effect: allow, tools: ["github:delete_repo"], args: {blob: {max_length: 5}}}
       - {id: b-sandbox, effect: allow, tools: ["github:delete_repo"], args: {repo: {equals: "acme/sandbox"}, note: {prefix: ""}}}
 `)
-	in := call("github", "delete_repo", profile.TierDestructive, map[string]any{"repo": "acme/sandbox", "note": strings.Repeat("n", maxBudgetBytes-20), "blob": strings.Repeat("a", 100)})
-	if d := DecideCall(c, in); !d.Admitted {
-		t.Fatalf("got %s, want admitted by b-sandbox", describe(d))
+	half := strings.Repeat("n", maxBudgetBytes/2+1)
+	in := call("github", "delete_repo", profile.TierDestructive, map[string]any{"repo": "acme/sandbox", "note": half, "blob": half})
+	if d := DecideCall(c, in); d.Admitted || d.Reason != ReasonRuleUnevaluable {
+		t.Fatalf("got %s, want refused rule_unevaluable (1 MiB per call across all allows)", describe(d))
 	}
 	t.Run("marker-like argument names", func(t *testing.T) {
 		items := make([]any, maxBudgetNodes+1)

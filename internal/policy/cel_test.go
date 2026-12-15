@@ -193,11 +193,14 @@ func TestCEL_NumbersFollowTheValue(t *testing.T) {
 		}
 	}
 	in := celInput(map[string]any{"id": json.Number("9007199254740993")})
-	if got := evalCEL(t, "args.id == 9007199254740993", in); got != Holds {
-		t.Errorf("exact large integer: got %s, want holds", got)
+	for _, expr := range []string{"args.id == 9007199254740993", "args.id == (4503599627370496.0 * 2.0)", "args.id == double(9007199254740992)"} {
+		if got := evalCEL(t, expr, in); got != Unevaluable {
+			t.Errorf("%q with an integer past 2^53: got %s, want unevaluable", expr, got)
+		}
 	}
-	if got := evalCEL(t, "args.id == 9007199254740992", in); got != Fails {
-		t.Errorf("neighbouring large integer: got %s, want fails", got)
+	in = celInput(map[string]any{"id": json.Number("9007199254740991")})
+	if got := evalCEL(t, "args.id == 9007199254740991", in); got != Holds {
+		t.Errorf("largest exact integer: got %s, want holds", got)
 	}
 	in = celInput(map[string]any{"rate": json.Number("0.1")})
 	if got := evalCEL(t, "args.rate == 0.1", in); got != Holds {

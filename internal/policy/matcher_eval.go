@@ -317,31 +317,6 @@ type argEval struct {
 	charged, valCharged map[string]bool
 }
 
-// argSnap is the budget state after DecideCall's narrowing phase; every
-// allow rule is charged from it on its own (see DecideCall).
-type argSnap struct {
-	nodes, bytes        int
-	spent, whole        bool
-	charged, valCharged map[string]bool
-}
-
-func copySet(m map[string]bool) map[string]bool {
-	out := make(map[string]bool, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
-}
-
-func (e *argEval) snapshot() argSnap {
-	return argSnap{e.nodes, e.bytes, e.spent, e.whole, copySet(e.charged), copySet(e.valCharged)}
-}
-
-func (e *argEval) restore(s argSnap) {
-	e.nodes, e.bytes, e.spent, e.whole = s.nodes, s.bytes, s.spent, s.whole
-	e.charged, e.valCharged = copySet(s.charged), copySet(s.valCharged)
-}
-
 // prepare resolves and charges paths (and the whole tree when whole). It
 // may be called again with more paths (DecideCall: narrowing rules first,
 // then allows); the total charge is always that of the union of the paths

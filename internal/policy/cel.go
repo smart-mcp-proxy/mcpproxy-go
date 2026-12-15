@@ -267,8 +267,10 @@ func celArgs(v any) (any, error) {
 		return types.NewErr("number cannot be read exactly"), nil
 	}
 	if r.IsInt() {
-		if !r.Num().IsInt64() {
-			return types.NewErr("integer out of range"), nil
+		// Past 2^53 CEL may compare the integer with a (computed) double,
+		// rounding it: such numbers are not evaluated (send ids as strings).
+		if !r.Num().IsInt64() || r.Num().Int64() >= maxExactInteger || r.Num().Int64() <= -maxExactInteger {
+			return types.NewErr("integer too large to read exactly"), nil
 		}
 		return r.Num().Int64(), nil
 	}

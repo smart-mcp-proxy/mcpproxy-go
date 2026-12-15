@@ -63,11 +63,29 @@ func RulesWider(a, b *CompiledProfile, t GuardTool) bool {
 	// any `when` on a counted rule makes a wider (checked below).
 	tierDiffers := tierA != tierB
 
-	// Budget (Spec 127 FR-014, FR-018): DecideCall charges the narrowing
-	// rules' paths first, then each allow on its own on top. (i) puts b's
-	// narrowing rules (hence their paths and CEL) in a and (ii) puts a's
-	// conditional allows in b, so b's charge for every outcome that counts
-	// is at most a's: no separate budget check is needed.
+	// Budget (Spec 127 FR-014, FR-018): b's charged work must not exceed
+	// a's where an outcome that counts depends on it. Narrowing rules are
+	// charged first (phase 1) and (i) puts every one of b's in a, so b's
+	// phase-1 paths are inside a's. Allows are charged after (phase 2):
+	// when a relies on a conditional allow ((ii) puts it in b), b's
+	// cumulative paths (or whole tree) must be inside a's, or b could run
+	// out of budget on that allow where a does not.
+	pathsA, wholeA := selectedArgUse(a, identity, tierA, allRules)
+	pathsB, wholeB := selectedArgUse(b, identity, tierB, allRules)
+	if !wholeA && aHasConditionalAllow(a, identity, tierA) {
+		if wholeB {
+			return true
+		}
+		inA := make(map[string]bool, len(pathsA))
+		for _, p := range pathsA {
+			inA[p] = true
+		}
+		for _, p := range pathsB {
+			if !inA[p] {
+				return true
+			}
+		}
+	}
 
 	// (i) b's narrowing rules must be in a.
 	for _, group := range []struct {
@@ -161,6 +179,17 @@ func RulesBypassable(anonymous, bound []*CompiledProfile, tools []GuardTool) boo
 			if !contained {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// aHasConditionalAllow reports whether a has a conditional allow rule that
+// selects the tool.
+func aHasConditionalAllow(a *CompiledProfile, identity string, tierA profile.Tier) bool {
+	for i := range a.Allow {
+		if r := &a.Allow[i]; r.Conditional && r.selects(identity, tierA) {
+			return true
 		}
 	}
 	return false
