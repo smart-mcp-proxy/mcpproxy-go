@@ -3623,13 +3623,13 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 		case <-m.shutdownCtx.Done():
 			return
 		}
-		m.logger.Info("OAuth token obtained, triggering reconnect",
+		m.logger().Info("OAuth token obtained, triggering reconnect",
 			zap.String("server", cfg.Name))
 		// Reconnect only the instance this login ran for: a same-name
 		// replacement registered meanwhile is not this login's.
 		binding := client.CredentialBinding()
 		if err := m.retryConnection(cfg.Name, binding, !binding.IsZero()); err != nil {
-			m.logger.Warn("Failed to trigger reconnect after OAuth",
+			m.logger().Warn("Failed to trigger reconnect after OAuth",
 				zap.String("server", cfg.Name),
 				zap.Error(err))
 		}
