@@ -441,6 +441,25 @@ func (v *validator) matcher(path, argPath string, m Matcher) {
 			v.err(path+"/"+name, CodeInvalidMatcher, "%s must list at least one value", name)
 		}
 	}
+	numbers := map[string][]Scalar{"one_of": m.OneOf, "not_one_of": m.NotOneOf, "subset_of": m.SubsetOf}
+	if m.Equals != nil {
+		numbers["equals"] = []Scalar{*m.Equals}
+	}
+	if m.NotEquals != nil {
+		numbers["not_equals"] = []Scalar{*m.NotEquals}
+	}
+	for name, list := range numbers {
+		for _, sc := range list {
+			if f, ok := sc.Value.(float64); ok && !operandNumberExact(f) {
+				v.err(path+"/"+name, CodeInvalidMatcher, "number %v is too large to compare exactly (at most 2^53 in magnitude); write it as a string", f)
+			}
+		}
+	}
+	for name, b := range map[string]*float64{"min": m.Min, "max": m.Max} {
+		if b != nil && !operandNumberExact(*b) {
+			v.err(path+"/"+name, CodeInvalidMatcher, "%s %v is too large to compare exactly (at most 2^53 in magnitude)", name, *b)
+		}
+	}
 	for j, pfx := range m.PathPrefix {
 		if !strings.HasPrefix(pfx, "/") || !cleanPathValue(pfx) || escapesRoot(pfx) {
 			v.err(ptr(path, "path_prefix", j), CodePathNotAbsolute, "path_prefix entry %q is not an absolute POSIX path", pfx)

@@ -152,20 +152,37 @@ func (ce *callEval) celVars() (map[string]any, bool) {
 	return ce.vars, true
 }
 
-// prepare charges the call's budget once for every rule of the profile that
-// selects the tool, before any rule is evaluated (see argEval).
-func (ce *callEval) prepare(cp *CompiledProfile, identity string) {
-	paths, whole := selectedArgUse(cp, identity, ce.tier)
+// Rule groups charged together (see DecideCall).
+const (
+	narrowingRules = iota // deny, require, ask, limit
+	allowRules            // allow
+	allRules              // both (the cumulative charge after phase 2)
+)
+
+func ruleGroups(cp *CompiledProfile, which int) [][]CompiledRule {
+	switch which {
+	case narrowingRules:
+		return [][]CompiledRule{cp.Deny, cp.Require, cp.Ask, cp.Limit}
+	case allowRules:
+		return [][]CompiledRule{cp.Allow}
+	}
+	return [][]CompiledRule{cp.Deny, cp.Require, cp.Ask, cp.Limit, cp.Allow}
+}
+
+// prepare charges the call's budget for one group of the profile's rules
+// that select the tool, before any of them is evaluated (see argEval).
+func (ce *callEval) prepare(cp *CompiledProfile, identity string, which int) {
+	paths, whole := selectedArgUse(cp, identity, ce.tier, which)
 	ce.args.prepare(paths, whole)
 }
 
 // selectedArgUse lists the distinct argument paths read by the profile's
-// conditional rules that select the tool, sorted, and whether any of them
-// has a CEL condition (which reads the whole argument tree).
-func selectedArgUse(cp *CompiledProfile, identity string, tier profile.Tier) ([]string, bool) {
+// conditional rules of the group that select the tool, sorted, and whether
+// any of them has a CEL condition (which reads the whole argument tree).
+func selectedArgUse(cp *CompiledProfile, identity string, tier profile.Tier, which int) ([]string, bool) {
 	seen := map[string]bool{}
 	whole := false
-	for _, rules := range [][]CompiledRule{cp.Deny, cp.Require, cp.Allow, cp.Ask, cp.Limit} {
+	for _, rules := range ruleGroups(cp, which) {
 		for i := range rules {
 			r := &rules[i]
 			if !r.Conditional || !r.selects(identity, tier) {
@@ -223,7 +240,11 @@ func DecideCall(c *Compiled, in CallInput) Decision {
 	}
 	identity := in.Server + ":" + in.Tool
 	ce := newCallEval(in, tier)
-	ce.prepare(cp, identity)
+	// Budget phase 1: the narrowing rules' paths, before any is evaluated.
+	// Allows are charged after deny and require are decided, so an allow
+	// can never spend the budget a require needs (removing an allow never
+	// widens).
+	ce.prepare(cp, identity, narrowingRules)
 	refuse := func(step, reason string, r *RuleRef) Decision {
 		d.Step, d.Reason, d.Rule = step, reason, r
 		return d
@@ -260,6 +281,7 @@ func DecideCall(c *Compiled, in CallInput) Decision {
 	// Step 5: admission. An allow rule whose conditions hold admits (it
 	// lifts the tier cap and the unannotated handling, as in Spec 108);
 	// otherwise the Spec 108 cap decides.
+	ce.prepare(cp, identity, allowRules)
 	var missed *RuleRef
 	var missedReason string
 	var admittedBy *RuleRef

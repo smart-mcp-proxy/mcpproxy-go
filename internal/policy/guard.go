@@ -64,16 +64,15 @@ func RulesWider(a, b *CompiledProfile, t GuardTool) bool {
 	tierDiffers := tierA != tierB
 
 	// Budget (Spec 127 FR-014, FR-018): b's charged work must not exceed
-	// a's, or b could refuse as "too large" a call that a admits. The charge
-	// is a function of the set of selected paths (or the whole tree with
-	// CEL), so b's set must be inside a's.
-	pathsA, wholeA := selectedArgUse(a, identity, tierA)
-	pathsB, wholeB := selectedArgUse(b, identity, tierB)
-	// Only rules whose outcome counts can be flipped by the budget: b's
-	// conditional narrowing rules and the allows a relies on (which (ii)
-	// requires in b). Extra allows that only b has can make nothing refuse
-	// there: an unevaluable allow falls back to the cap.
-	if !wholeA && budgetCounts(a, b, identity, tierA, tierB) {
+	// a's where an outcome that counts depends on it. Narrowing rules are
+	// charged first (phase 1) and (i) puts every one of b's in a, so b's
+	// phase-1 paths are inside a's. Allows are charged after (phase 2):
+	// when a relies on a conditional allow ((ii) puts it in b), b's
+	// cumulative paths (or whole tree) must be inside a's, or b could run
+	// out of budget on that allow where a does not.
+	pathsA, wholeA := selectedArgUse(a, identity, tierA, allRules)
+	pathsB, wholeB := selectedArgUse(b, identity, tierB, allRules)
+	if !wholeA && aHasConditionalAllow(a, identity, tierA) {
 		if wholeB {
 			return true
 		}
@@ -185,16 +184,9 @@ func RulesBypassable(anonymous, bound []*CompiledProfile, tools []GuardTool) boo
 	return false
 }
 
-// budgetCounts reports whether, for the tool, b has a conditional deny,
-// require, ask or limit rule, or a has a conditional allow rule.
-func budgetCounts(a, b *CompiledProfile, identity string, tierA, tierB profile.Tier) bool {
-	for _, rules := range [][]CompiledRule{b.Deny, b.Require, b.Ask, b.Limit} {
-		for i := range rules {
-			if r := &rules[i]; r.Conditional && r.selects(identity, tierB) {
-				return true
-			}
-		}
-	}
+// aHasConditionalAllow reports whether a has a conditional allow rule that
+// selects the tool.
+func aHasConditionalAllow(a *CompiledProfile, identity string, tierA profile.Tier) bool {
 	for i := range a.Allow {
 		if r := &a.Allow[i]; r.Conditional && r.selects(identity, tierA) {
 			return true

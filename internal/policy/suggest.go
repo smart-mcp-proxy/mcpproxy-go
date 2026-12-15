@@ -143,10 +143,6 @@ func Suggest(in SuggestInput, verify VerifyFunc) (Suggestion, error) {
 	if in.Doc == nil || verify == nil {
 		return out, errors.New("suggest: no document or verifier")
 	}
-	if findRule(in.Doc, in.Refusal.Profile, in.Refusal.ID) == nil {
-		out.Note = fmt.Sprintf("rule %q is no longer in the policy", in.Refusal.ID)
-		return out, nil
-	}
 	s := &suggester{in: in, verify: verify, seen: map[string]bool{}, noted: map[string]bool{}}
 	// The stored refusal may be older than the policy: decide the call
 	// against the base revision first and start from what refuses it now.
@@ -157,6 +153,9 @@ func Suggest(in SuggestInput, verify VerifyFunc) (Suggestion, error) {
 		return out, nil
 	case now.Refusal != nil:
 		if now.Refusal.Profile != in.Refusal.Profile || now.Refusal.ID != in.Refusal.ID {
+			if findRule(in.Doc, in.Refusal.Profile, in.Refusal.ID) == nil {
+				s.note(fmt.Sprintf("rule %q is no longer in the policy", in.Refusal.ID))
+			}
 			s.note(fmt.Sprintf("the call is now refused by rule %q", now.Refusal.ID))
 		}
 		s.expand(start, now.Refusal, now.Reason, 0)
@@ -338,8 +337,10 @@ func scalarOperand(v any) (Scalar, bool) {
 	if !ok {
 		return Scalar{}, false
 	}
-	f, exact := r.Float64()
-	if !exact || math.IsInf(f, 0) {
+	// The value must be the double its decimal spelling names (0.2 is), so
+	// the operand written into a patch compares equal to the call's value.
+	f, _ := r.Float64()
+	if math.IsInf(f, 0) || !operandNumberExact(f) || ratOfFloat(f).Cmp(r) != 0 {
 		return Scalar{}, false
 	}
 	return Scalar{Value: f}, true

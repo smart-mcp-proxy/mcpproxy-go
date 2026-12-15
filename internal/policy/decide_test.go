@@ -446,3 +446,51 @@ func TestCompile_OperandsAsWritten(t *testing.T) {
 		t.Fatalf("got %s, want denied_by_rule", describe(d))
 	}
 }
+
+// TestCompile_NoAliasAndFaithfulHash: the compiled form owns its operands,
+// and the canonical copy (and hash) keep a U+0085 operand.
+func TestCompile_NoAliasAndFaithfulHash(t *testing.T) {
+	src := "version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  ops:\n    servers: [github]\n    rules:\n      - {id: d, effect: deny, tools: [\"github:push\"], args: {tag: {prefix: \"prod/\"}}}\n"
+	doc, _ := Parse([]byte(src))
+	c, err := Compile(doc, 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	*(*doc.Profiles["ops"].Rules)[0].Args["tag"].Prefix = "sandbox/"
+	if d := DecideCall(c, call("github", "push", profile.TierWrite, map[string]any{"tag": "prod/x"})); d.Admitted {
+		t.Fatal("editing the source document changed the compiled revision")
+	}
+	hashOf := func(v string) string {
+		d, issues := Parse([]byte(strings.Replace(src, `prefix: "prod/"`, `equals: "`+v+`"`, 1)))
+		if len(issues) > 0 {
+			t.Fatal(issues)
+		}
+		h, err := Hash(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	if hashOf(`A B`) == hashOf(`A\u0085B`) {
+		t.Fatal("U+0085 folded into a space by the canonical form")
+	}
+}
+
+// TestDecideCall_AllowNeverSpendsRequireBudget: allows are charged after
+// deny and require are decided, so removing an allow never widens.
+func TestDecideCall_AllowNeverSpendsRequireBudget(t *testing.T) {
+	c := mustCompile(t, `version: mcpproxy.policy/v1
+requires: [args]
+profiles:
+  ops:
+    servers: [github]
+    max_tier: write
+    rules:
+      - {id: known-repo, effect: require, tools: ["github:push"], args: {repo: {equals: "acme/web"}}}
+      - {id: blob-ok, effect: allow, tools: ["github:push"], args: {blob: {max_length: 5}}}
+`)
+	in := call("github", "push", profile.TierWrite, map[string]any{"repo": "acme/web", "blob": strings.Repeat("a", maxBudgetBytes)})
+	if d := DecideCall(c, in); !d.Admitted {
+		t.Fatalf("got %s, want admitted by the cap (the allow's budget does not touch the require)", describe(d))
+	}
+}

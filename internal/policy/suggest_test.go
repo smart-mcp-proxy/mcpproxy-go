@@ -368,3 +368,43 @@ func TestSuggest_StaleRefusal(t *testing.T) {
 		t.Fatalf("got %+v, want no candidates and a note that the call passes", s)
 	}
 }
+
+// TestSuggest_RuleRenamed: the refusing rule was replaced under a new id;
+// the base is re-decided and the new rule is fixed.
+func TestSuggest_RuleRenamed(t *testing.T) {
+	in := call("github", "push", profile.TierWrite, map[string]any{"force": true})
+	old := mustParse(t, suggestDoc)
+	ref, reason := refusalOf(t, old, in)
+	src := strings.Replace(suggestDoc, "id: no-force-push", "id: never-force", 1)
+	s, err := Suggest(SuggestInput{Doc: mustParse(t, src), Base: 41, DecisionID: "dec-1", Call: in, Refusal: ref, Reason: reason, ArgsComplete: true}, decideVerifier(t, in, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Candidates) == 0 || opFor(s.Candidates[0], "never-force") == nil {
+		t.Fatalf("want a candidate on the renamed rule, got %+v", s)
+	}
+	assertVerified(t, src, in, s)
+}
+
+// TestSuggest_DecimalBound: a decimal value (0.2 from the plain decoder)
+// still yields a raised bound.
+func TestSuggest_DecimalBound(t *testing.T) {
+	src := strings.Replace(suggestDoc, "args: {amount: {max: 500}, note: {max_length: 10}}", "args: {amount: {max: 0.1}}", 1)
+	in := call("stripe", "refund", profile.TierWrite, map[string]any{"amount": 0.2})
+	s, err := suggestFor(t, src, in, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range s.Candidates {
+		if op := opFor(c, "small-refunds"); op != nil && op.Rule != nil {
+			if m := op.Rule.Args["amount"]; m.Max != nil && *m.Max == 0.2 {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no candidate raising max to 0.2: %+v", s.Candidates)
+	}
+	assertVerified(t, src, in, s)
+}

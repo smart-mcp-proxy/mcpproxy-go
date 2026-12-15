@@ -45,6 +45,12 @@ func clone(doc *Document) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	// encoding/json writes U+0085 (NEL) raw, and the matcher decoder reads
+	// JSON through YAML, which folds a raw NEL in a quoted string into a
+	// space: escape it, so the copy (and the hash) keep the value. Inside
+	// JSON a raw NEL can only occur in a string, so this is exact. (U+2028
+	// and U+2029 are already escaped by encoding/json.)
+	b = bytes.ReplaceAll(b, []byte("\xc2\x85"), []byte(`\u0085`))
 	var out Document
 	if err := json.Unmarshal(b, &out); err != nil {
 		return nil, err

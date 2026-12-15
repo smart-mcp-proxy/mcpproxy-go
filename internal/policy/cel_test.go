@@ -167,26 +167,39 @@ func TestCEL_ReadsIdentity(t *testing.T) {
 	}
 }
 
-// TestCEL_NumbersAreExactDoubles: every number reaches CEL as a double,
-// whichever decoder the door used, and a number that is not the double its
-// decimal spelling names is unevaluable instead of rounded.
-func TestCEL_NumbersAreExactDoubles(t *testing.T) {
+// TestCEL_NumbersFollowTheValue: a whole number reaches CEL as an int and
+// any other number as a double, whichever decoder the door used; a number
+// that is not exactly what its spelling names is unevaluable, never rounded.
+func TestCEL_NumbersFollowTheValue(t *testing.T) {
 	for name, v := range map[string]any{"float64": float64(499), "json.Number": json.Number("499"), "int": 499} {
 		in := celInput(map[string]any{"amount": v})
-		if got := evalCEL(t, "args.amount + 1.0 <= 500.0", in); got != Holds {
+		if got := evalCEL(t, "args.amount + 1 <= 500", in); got != Holds {
 			t.Errorf("%s: arithmetic got %s, want holds", name, got)
 		}
-		if got := evalCEL(t, "args.amount == 499", in); got != Holds {
-			t.Errorf("%s: equality with an int literal got %s, want holds", name, got)
+		if got := evalCEL(t, "args.amount == 499.0", in); got != Holds {
+			t.Errorf("%s: equality with a double literal got %s, want holds", name, got)
 		}
 	}
-	for _, lit := range []string{"500.00000000000001", "9007199254740993"} {
-		in := celInput(map[string]any{"amount": json.Number(lit)})
+	for name, v := range map[string]any{"float64": float64(0), "json.Number": json.Number("0")} {
+		in := celInput(map[string]any{"total": json.Number("1"), "count": v})
+		if got := evalCEL(t, "args.total / args.count > 0", in); got != Unevaluable {
+			t.Errorf("%s: division by zero got %s, want unevaluable", name, got)
+		}
+	}
+	for name, v := range map[string]any{"rounded decimal": json.Number("500.00000000000001"), "float64 past 2^53": float64(1 << 54)} {
+		in := celInput(map[string]any{"amount": v})
 		if got := evalCEL(t, "args.amount > 500.0", in); got != Unevaluable {
-			t.Errorf("%s: got %s, want unevaluable (not exactly a double)", lit, got)
+			t.Errorf("%s: got %s, want unevaluable", name, got)
 		}
 	}
-	in := celInput(map[string]any{"rate": json.Number("0.1")})
+	in := celInput(map[string]any{"id": json.Number("9007199254740993")})
+	if got := evalCEL(t, "args.id == 9007199254740993", in); got != Holds {
+		t.Errorf("exact large integer: got %s, want holds", got)
+	}
+	if got := evalCEL(t, "args.id == 9007199254740992", in); got != Fails {
+		t.Errorf("neighbouring large integer: got %s, want fails", got)
+	}
+	in = celInput(map[string]any{"rate": json.Number("0.1")})
 	if got := evalCEL(t, "args.rate == 0.1", in); got != Holds {
 		t.Errorf("0.1: got %s, want holds", got)
 	}

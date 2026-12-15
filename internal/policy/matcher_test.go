@@ -235,3 +235,26 @@ func parseOutcome(s string) (Outcome, bool) {
 	}
 	return Unevaluable, false
 }
+
+// TestMatcherBudget_PathsNeverCostMoreThanTheTree: absent keys are not
+// charged, so a set of paths costs at most what the whole tree costs.
+func TestMatcherBudget_PathsNeverCostMoreThanTheTree(t *testing.T) {
+	items := make([]any, maxBudgetNodes-2)
+	for i := range items {
+		items[i] = 1
+	}
+	args := map[string]any{"items": items}
+	whole := newArgEval(args)
+	if !whole.chargeWhole() {
+		t.Fatal("setup: the whole tree must fit")
+	}
+	e := newArgEval(args)
+	e.prepare([]string{"items", "x", "y", "z.w"}, false)
+	if e.spent || e.nodes > whole.nodes {
+		t.Fatalf("paths cost %d nodes (spent=%v), the whole tree %d", e.nodes, e.spent, whole.nodes)
+	}
+	e.prepare([]string{"items", "q"}, true)
+	if e.spent || e.nodes != whole.nodes {
+		t.Fatalf("after the whole tree: %d nodes, want %d", e.nodes, whole.nodes)
+	}
+}

@@ -88,13 +88,20 @@ func Compile(doc *Document, revision uint64, hash string) (*Compiled, error) {
 		}
 		hash = h
 	}
+	// The canonical copy: the compiled form never aliases the caller's
+	// document, and set-like matcher lists are sorted, so the guard's
+	// condition keys do not depend on list order.
+	canon, err := Canonicalize(doc)
+	if err != nil {
+		return nil, err
+	}
 	c := &Compiled{
 		Revision: revision,
 		Hash:     hash,
 		Profiles: make(map[string]*CompiledProfile, len(doc.Profiles)),
 		Bindings: make(map[SubjectKey]Binding, len(doc.Bindings)),
 	}
-	for name, p := range doc.Profiles {
+	for name, p := range canon.Profiles {
 		cp, err := compileProfile(name, p)
 		if err != nil {
 			return nil, fmt.Errorf("profile %q: %w", name, err)
@@ -120,11 +127,7 @@ func compileProfile(name string, p Profile) (*CompiledProfile, error) {
 		Config:        pc,
 		ListingConfig: lc,
 	}
-	// The rules as written (validated), sorted by id. Never the canonical
-	// copy: its YAML round trip may fold an operand (U+0085 to a space).
-	rules := append([]Rule(nil), p.RuleList()...)
-	sort.SliceStable(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
-	for _, r := range rules {
+	for _, r := range p.RuleList() { // canonical: sorted by id
 		cr, err := compileRule(r)
 		if err != nil {
 			return nil, fmt.Errorf("rule %q: %w", r.ID, err)

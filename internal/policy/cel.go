@@ -163,12 +163,13 @@ func (p *celProgram) eval(ce *callEval) Outcome {
 }
 
 // celArgs converts decoded JSON arguments into values the CEL type adapter
-// takes. The budget was charged before (argEval.chargeWhole). Every number
-// becomes a CEL double, whichever decoder the door used, so a condition
-// behaves the same for float64 and json.Number arguments: write `1.0` in
-// arithmetic (`args.n + 1.0`). A number that is not the double its decimal
-// spelling names (`500.00000000000001`, 2^53 + 1, `1e999`) is an error
-// value: unevaluable if the expression reads it, never silently rounded.
+// takes. The budget was charged before (argEval.chargeWhole). The type
+// follows the value, not the decoder: a whole number is a CEL int (so
+// `args.n + 1` works and division by zero is an error, not infinity), any
+// other number a double, for float64 and json.Number alike. A number that
+// is not exactly what its decimal spelling names (`500.00000000000001`, a
+// float64 integer at or past 2^53, `1e999`) is an error value: unevaluable
+// if the expression reads it, never silently rounded.
 func celArgs(v any) (any, error) {
 	switch x := v.(type) {
 	case map[string]any:
@@ -197,11 +198,24 @@ func celArgs(v any) (any, error) {
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return types.NewErr("number out of range"), nil
 		}
+		if x == math.Trunc(x) {
+			if math.Abs(x) >= maxExactInteger {
+				// The plain decoder may already have rounded it.
+				return types.NewErr("integer too large to read exactly"), nil
+			}
+			return int64(x), nil
+		}
 		return x, nil
 	}
 	r, ok := exactNumber(v)
 	if !ok {
 		return types.NewErr("number cannot be read exactly"), nil
+	}
+	if r.IsInt() {
+		if !r.Num().IsInt64() {
+			return types.NewErr("integer out of range"), nil
+		}
+		return r.Num().Int64(), nil
 	}
 	f, _ := r.Float64()
 	if math.IsInf(f, 0) || ratOfFloat(f).Cmp(r) != 0 {

@@ -165,8 +165,8 @@ func compileMatcher(argPath string, m Matcher) (*compiledMatcher, error) {
 		if v == nil {
 			v = m.Max
 		}
-		if math.IsNaN(*v) || math.IsInf(*v, 0) {
-			return nil, fmt.Errorf("%s must be a finite number", cm.kind)
+		if !operandNumberExact(*v) {
+			return nil, fmt.Errorf("%s must be a finite number below 2^53 in magnitude", cm.kind)
 		}
 		cm.bound = ratOfFloat(*v)
 	case "max_length", "min_length":
@@ -219,12 +219,23 @@ func operandOf(v any) (operand, bool) {
 	case bool:
 		return operand{t: typeBool, b: x}, true
 	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) {
+		if !operandNumberExact(x) {
 			return operand{}, false
 		}
 		return operand{t: typeNumber, num: ratOfFloat(x)}, true
 	}
 	return operand{}, false
+}
+
+// maxExactInteger is 2^53: past it a float64 operand may already be a
+// neighbour of the integer the author wrote (9007199254740993 parses as
+// ...992), so such operands are refused instead of compared.
+const maxExactInteger = 1 << 53
+
+// operandNumberExact reports whether a policy number operand can be
+// compared exactly: finite, and below 2^53 in magnitude.
+func operandNumberExact(x float64) bool {
+	return !math.IsNaN(x) && !math.IsInf(x, 0) && math.Abs(x) < maxExactInteger
 }
 
 // compileAnchored compiles a matches / not_matches pattern as a full match.
@@ -300,24 +311,37 @@ type argEval struct {
 	prepared bool
 	whole    bool // the whole tree was charged (CEL)
 	cache    map[string]resolved
+	// charged: path prefixes ("a", "a.b") and terminal values ("=a.b")
+	// already paid for, so a later prepare never pays twice.
+	charged map[string]bool
 }
 
-// prepare resolves and charges paths (and the whole tree when whole) once.
+// prepare resolves and charges paths (and the whole tree when whole). It
+// may be called again with more paths (DecideCall: narrowing rules first,
+// then allows); the total charge is always that of the union of the paths
+// (or of the whole tree), whatever the split.
 func (e *argEval) prepare(paths []string, whole bool) {
 	e.prepared = true
-	e.cache = make(map[string]resolved, len(paths))
-	if whole {
+	if e.cache == nil {
+		e.cache = make(map[string]resolved, len(paths))
+		e.charged = map[string]bool{}
+	}
+	if whole || e.whole {
 		e.chargeWhole()
 		for _, p := range paths {
-			e.cache[p] = e.walkFree(strings.Split(p, "."))
+			if _, ok := e.cache[p]; !ok {
+				e.cache[p] = e.walkFree(strings.Split(p, "."))
+			}
 		}
 		return
 	}
 	root := &pathTrie{}
 	for _, p := range paths {
-		root.add(p)
+		if _, ok := e.cache[p]; !ok {
+			root.add(p)
+		}
 	}
-	e.walkTrie(e.args, root)
+	e.walkTrie(e.args, "", root)
 }
 
 // chargeWhole charges every node of the argument tree once: one node per
@@ -325,10 +349,12 @@ func (e *argEval) prepare(paths []string, whole bool) {
 // is idempotent. A tree it accepts costs at least as much as any set of
 // paths through it.
 func (e *argEval) chargeWhole() bool {
-	if e.whole {
+	if e.whole || e.spent {
 		return !e.spent
 	}
 	e.whole = true
+	// The whole tree includes every path already charged: start over.
+	e.nodes, e.bytes = 0, 0
 	var walk func(v any) bool
 	walk = func(v any) bool {
 		if !e.charge(1, 0) {
@@ -399,7 +425,7 @@ func (e *argEval) setAll(t *pathTrie, r resolved) {
 
 // walkTrie resolves every path of t below cur, charging each visited node
 // once (one node per segment step, and each terminal value as walk does).
-func (e *argEval) walkTrie(cur any, t *pathTrie) {
+func (e *argEval) walkTrie(cur any, prefix string, t *pathTrie) {
 	segs := make([]string, 0, len(t.children))
 	for seg := range t.children {
 		segs = append(segs, seg)
@@ -407,8 +433,9 @@ func (e *argEval) walkTrie(cur any, t *pathTrie) {
 	sort.Strings(segs)
 	for _, seg := range segs {
 		child := t.children[seg]
-		if !e.charge(1, 0) {
-			return
+		key := seg
+		if prefix != "" {
+			key = prefix + "." + seg
 		}
 		if cur == nil {
 			e.setAll(child, resolved{}) // no arguments, or null on the way: absent
@@ -424,9 +451,20 @@ func (e *argEval) walkTrie(cur any, t *pathTrie) {
 			e.setAll(child, resolved{})
 			continue
 		}
-		if len(child.ends) > 0 {
-			if !e.chargeValue(next) {
+		// One node per argument value actually visited, so a set of paths
+		// never costs more than the whole tree (chargeWhole).
+		if !e.charged[key] {
+			e.charged[key] = true
+			if !e.charge(1, 0) {
 				return
+			}
+		}
+		if len(child.ends) > 0 {
+			if !e.charged["="+key] {
+				e.charged["="+key] = true
+				if !e.chargeValue(next) {
+					return
+				}
 			}
 			for _, p := range child.ends {
 				e.cache[p] = resolved{present: true, value: next}
@@ -439,7 +477,7 @@ func (e *argEval) walkTrie(cur any, t *pathTrie) {
 				}
 				continue
 			}
-			e.walkTrie(next, child)
+			e.walkTrie(next, key, child)
 			if e.spent {
 				return
 			}

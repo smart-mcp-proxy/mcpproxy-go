@@ -16,7 +16,7 @@
     {"name": "equals number, exponent spelling", "path": "n", "matcher": {"equals": 1}, "raw_args": "{\"n\": 1e0}", "want": "holds"},
     {"name": "equals zero, negative zero sent", "path": "n", "matcher": {"equals": 0}, "raw_args": "{\"n\": -0.0}", "want": "holds"},
     {"name": "equals number fails", "path": "n", "matcher": {"equals": 1}, "args": {"n": 2}, "want": "fails"},
-    {"name": "equals 2^53, 2^53+1 sent", "path": "n", "matcher": {"equals": 9007199254740992}, "raw_args": "{\"n\": 9007199254740993}", "want": "fails"},
+    {"name": "equals 2^53-1, 2^53+1 sent", "path": "n", "matcher": {"equals": 9007199254740991}, "raw_args": "{\"n\": 9007199254740993}", "want": "fails"},
     {"name": "equals null holds", "path": "x", "matcher": {"equals": null}, "args": {"x": null}, "want": "holds"},
     {"name": "equals null, string sent", "path": "x", "matcher": {"equals": null}, "args": {"x": "y"}, "want": "fails"},
     {"name": "not_equals holds", "path": "branch", "matcher": {"not_equals": "main"}, "args": {"branch": "dev"}, "want": "holds"},
