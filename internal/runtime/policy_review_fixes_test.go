@@ -351,21 +351,26 @@ func TestPolicyReview_ExplicitUnboundBindingIsKept(t *testing.T) {
 	assert.Len(t, out.Bindings, 1)
 }
 
-// Round 3: a credential created while the core was stopped takes the
-// document's binding on the first sync, never erasing it.
-func TestPolicyReview_FirstSyncAdoptsForOfflineCredential(t *testing.T) {
+// Round 4: the first sync after start lets the records decide: a pin cleared
+// by an older binary during a downgrade is taken into the document.
+func TestPolicyReview_FirstSyncImportsDowngradeChanges(t *testing.T) {
 	g := newPolicyRig(t, nil)
-	editPolicyFile(t, g.rt, func(doc *policy.Document) {
-		doc.Bindings = append(doc.Bindings, policy.Binding{Subject: policy.Subject{Token: "offline"}, Profile: "ro"})
-	})
-	raw, err := auth.GenerateToken()
-	require.NoError(t, err)
-	require.NoError(t, g.rt.StorageManager().CreateAgentToken(auth.AgentToken{
-		Name: "offline", AllowedServers: []string{"*"}, Permissions: []string{auth.PermRead},
-		ExpiresAt: time.Now().Add(time.Hour),
-	}, raw, funnelKey))
+	mintPinned(t, g.rt, "bot", "ro")
+	// As the older binary would: the stored pin cleared, nothing synced.
+	require.NoError(t, g.rt.StorageManager().WritePolicyPins([]storage.PolicyPinWrite{{Kind: policy.SubjectKindToken, Name: "bot", Pin: ""}}))
 	g.rt.policy.lastLive = nil // as after a restart
 	mintPinned(t, g.rt, "other", "")
-	assert.Equal(t, "ro", storedPin(t, g.rt, "offline"))
-	assert.Equal(t, "ro", g.rt.PolicySnapshot().Compiled.Bindings[policy.SubjectKey("token:offline")].Profile)
+	assert.Equal(t, "", storedPin(t, g.rt, "bot"))
+	_, bound := g.rt.PolicySnapshot().Compiled.Bindings[policy.SubjectKey("token:bot")]
+	assert.False(t, bound, "the cleared pin is imported")
+}
+
+// Round 4: an unbound token binding the unpinned token agrees with is kept.
+func TestPolicyReview_ExplicitUnboundTokenBindingIsKept(t *testing.T) {
+	live := map[policy.SubjectKey]bool{policy.SubjectKey("token:bot"): true}
+	doc := &policy.Document{Version: policy.Version, Profiles: map[string]policy.Profile{"ro": {Servers: []string{"a"}}},
+		Bindings: []policy.Binding{{Subject: policy.Subject{Token: "bot"}, Mode: auth.ProfileModeSwitchable}}}
+	out, changed := syncedDocument(doc, nil, live)
+	assert.False(t, changed)
+	assert.Len(t, out.Bindings, 1)
 }

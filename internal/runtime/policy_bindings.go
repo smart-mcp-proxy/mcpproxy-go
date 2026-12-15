@@ -165,9 +165,10 @@ func syncedDocument(doc *policy.Document, creds []policy.CredentialBinding, live
 		}
 		seen[k] = true
 		w, ok := want[k]
-		if ok && w.Profile == "" && b.Profile == "" {
+		if (!ok || w.Profile == "") && b.Profile == "" {
 			// An unbound binding (say, switchable with no starting profile)
-			// the unbound record agrees with: kept as written.
+			// the unbound record agrees with (an unpinned token has no entry
+			// in want): kept as written.
 			out = append(out, b)
 			continue
 		}
@@ -400,17 +401,16 @@ func normalizeMode(mode, pin string) string {
 // holds for it (a document may bind a client before it connects): the record
 // takes the document's pin instead of the document losing its binding. A
 // credential created with an explicit profile keeps it (the sync then writes
-// it into the document). On the first sync after start every unbound record
-// counts as new. It reports whether it wrote any record.
+// it into the document). It reports whether it wrote any record.
 func (r *Runtime) adoptDocumentBindingsForNewSubjects(creds []policy.CredentialBinding, live map[policy.SubjectKey]bool) bool {
 	ps := r.policy
 	prev := ps.lastLive
 	ps.lastLive = live
 	if prev == nil {
-		// First sync after start: a credential created while the core was
-		// stopped is new too, and the document's binding wins over an unbound
-		// record (narrower, never wider).
-		prev = map[policy.SubjectKey]bool{}
+		// First sync after start: the records decide. Only an older binary
+		// writes credentials while this core is stopped (a downgrade), and
+		// what it created or changed is taken into the document.
+		return false
 	}
 	pinned := map[policy.SubjectKey]bool{}
 	for _, c := range creds {
