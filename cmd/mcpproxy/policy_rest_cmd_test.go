@@ -195,3 +195,26 @@ func TestPolicyExplain_CandidateSendsTheDocument(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, ExitCodeConfigError, classifyError(err))
 }
+
+// Round-1/2 review: a rule file is read strictly.
+func TestYamlOrJSON_RefusesWhatItCannotReadExactly(t *testing.T) {
+	type rule struct {
+		Effect string   `json:"effect" yaml:"effect"`
+		Tools  []string `json:"tools" yaml:"tools"`
+	}
+	var ok rule
+	if err := yamlOrJSON([]byte(`{"effect":"deny","tools":["a:b"]}`), &ok); err != nil {
+		t.Fatalf("valid JSON: %v", err)
+	}
+	for name, in := range map[string]string{
+		"unknown key":     `{"effect":"allow","tools":["a:b"],"arg":{}}`,
+		"stray delimiter": `{"effect":"deny","tools":["a:b"]}}`,
+		"second value":    `{"effect":"deny","tools":["a:b"]} {}`,
+		"second YAML doc": "effect: deny\ntools: [a:b]\n---\neffect: allow\n",
+	} {
+		var got rule
+		if err := yamlOrJSON([]byte(in), &got); err == nil {
+			t.Errorf("%s: accepted %+v", name, got)
+		}
+	}
+}

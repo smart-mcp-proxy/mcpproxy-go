@@ -64,20 +64,20 @@ func (s *Server) registerPolicyRoutes(r chi.Router) {
 	r.Post("/policy/validate", s.handlePolicyValidate) // read-only: applies nothing
 	r.Post("/policy/diff", s.handlePolicyDiff)         // read-only: applies nothing
 	// guarded: SubmitPolicy runs the binding guard before any commit.
-	r.Put("/policy", s.requireServerOp(auth.ServerOpConfigWrite, s.handlePutPolicy))
+	r.Put("/policy", s.policyWriteOp(auth.ServerOpConfigWrite, s.handlePutPolicy))
 	r.Patch("/policy/rules", s.handlePatchPolicyRules) // guarded: SubmitPolicy
 	r.Get("/policy/rules/{profile}/{id}", s.handleGetPolicyRule)
 	r.Get("/policy/revisions", s.requireServerOp(auth.ServerOpConfigWrite, s.handleListPolicyRevisions))
 	r.Get("/policy/revisions/{id}", s.requireServerOp(auth.ServerOpConfigWrite, s.handleGetPolicyRevision))
 	r.Get("/policy/revisions/{id}/diff", s.requireServerOp(auth.ServerOpConfigWrite, s.handleGetPolicyRevisionDiff))
-	r.Post("/policy/rollback", s.requireServerOp(auth.ServerOpConfigWrite, s.handlePolicyRollback)) // guarded: commit
-	r.Post("/policy/explain", s.handlePolicyExplain)                                                // read-only
+	r.Post("/policy/rollback", s.policyWriteOp(auth.ServerOpConfigWrite, s.handlePolicyRollback)) // guarded: commit
+	r.Post("/policy/explain", s.handlePolicyExplain)                                              // read-only
 	r.Get("/policy/proposals", s.handleListPolicyProposals)
 	r.Get("/policy/proposals/{id}", s.handleGetPolicyProposal)
-	r.Post("/policy/proposals/{id}/approve", s.requireServerOp(auth.ServerOpConfigWrite, s.handleApprovePolicyProposal)) // guarded: commit
-	r.Post("/policy/proposals/{id}/reject", s.requireServerOp(auth.ServerOpConfigWrite, s.handleRejectPolicyProposal))
-	r.Post("/policy/proposals/{id}/rebase", s.requireServerOp(auth.ServerOpConfigWrite, s.handleRebasePolicyProposal))
-	r.Post("/policy/migrate", s.requireServerOp(auth.ServerOpConfigWrite, s.handlePolicyMigrate)) // guarded: commit
+	r.Post("/policy/proposals/{id}/approve", s.policyWriteOp(auth.ServerOpConfigWrite, s.handleApprovePolicyProposal)) // guarded: commit
+	r.Post("/policy/proposals/{id}/reject", s.policyWriteOp(auth.ServerOpConfigWrite, s.handleRejectPolicyProposal))
+	r.Post("/policy/proposals/{id}/rebase", s.policyWriteOp(auth.ServerOpConfigWrite, s.handleRebasePolicyProposal))
+	r.Post("/policy/migrate", s.policyWriteOp(auth.ServerOpConfigWrite, s.handlePolicyMigrate)) // guarded: commit
 }
 
 // ---- plumbing -----------------------------------------------------------
@@ -90,18 +90,54 @@ func (s *Server) policyAPI(w http.ResponseWriter, r *http.Request) PolicyAPI {
 	return s.policyService
 }
 
-// ScopedExplainSubject makes a scoped caller's explain about its own
-// credential (its token permissions and servers apply), or its profile when
-// it holds no named credential.
-func ScopedExplainSubject(ac *auth.AuthContext, profileName string, q *ExplainRequest) {
-	switch {
-	case ac != nil && ac.ClientID != "" && clientRoutesSupported:
-		q.Client = ac.ClientID
-	case ac != nil && ac.AgentName != "" && ac.ClientID == "":
-		q.Token = ac.AgentName
-	default:
-		q.Profile = profileName
+// ScopedExplain is a scoped caller's explain: about its own credential (its
+// token permissions and servers apply) AND about the profile in force for
+// this request (a session selection or /mcp/p/<profile> narrows the base
+// binding). A browser-login grant has no stored credential to evaluate, so
+// only the profile counts. nil means the caller cannot see the tool, and the
+// door answers as for one that does not exist; so do tools held for approval
+// or on a server that is not usable, which agents are not shown.
+func ScopedExplain(ctx context.Context, explain func(context.Context, ExplainRequest) (*internalRuntime.AccessExplanation, error), ac *auth.AuthContext, effectiveProfile, tool string) *internalRuntime.AccessExplanation {
+	if ac == nil {
+		return nil
 	}
+	visible := func(q ExplainRequest) *internalRuntime.AccessExplanation {
+		out, err := explain(ctx, q)
+		if err != nil || out == nil || out.Verdict == profile.ExplainVerdictHidden {
+			return nil
+		}
+		if out.Verdict == profile.ExplainVerdictBlocked &&
+			(out.FirstFailure == profile.StepToolApproval || out.FirstFailure == profile.StepServerState) {
+			return nil
+		}
+		return out
+	}
+	var cred *internalRuntime.AccessExplanation
+	switch {
+	case ac.GrantID != "":
+	case ac.ClientID != "" && clientRoutesSupported:
+		if cred = visible(ExplainRequest{Client: ac.ClientID, Tool: tool}); cred == nil {
+			return nil
+		}
+	case ac.AgentName != "" && ac.ClientID == "":
+		if cred = visible(ExplainRequest{Token: ac.AgentName, Tool: tool}); cred == nil {
+			return nil
+		}
+	}
+	if effectiveProfile == "" {
+		return cred
+	}
+	if cred != nil && cred.Profile.Name == effectiveProfile {
+		return cred
+	}
+	prof := visible(ExplainRequest{Profile: effectiveProfile, Tool: tool})
+	if prof == nil {
+		return nil
+	}
+	if cred != nil && cred.Verdict != profile.ExplainVerdictAllowed {
+		return cred // the credential refuses it whatever the profile says
+	}
+	return prof
 }
 
 // callerSeesServer is the request credential's server visibility (Spec 118:
@@ -160,6 +196,18 @@ func (s *Server) policyGateClosed(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	return false
+}
+
+// policyWriteOp is requireServerOp for a policy write: a caller refused
+// for lack of the operation still leaves its policy_change row (FR-024).
+func (s *Server) policyWriteOp(op string, next http.HandlerFunc) http.HandlerFunc {
+	guarded := s.requireServerOp(op, next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !auth.AuthorizeServerOp(auth.AuthContextFromContext(r.Context()), op) {
+			s.recordPolicyRefusal(r, errors.New("operation requires admin access"))
+		}
+		guarded(w, r)
+	}
 }
 
 // refusePolicyWrite answers a write attempt the door refused before the
@@ -792,9 +840,8 @@ func (s *Server) handlePolicyExplain(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, r, http.StatusNotFound, "tool not found")
 			return
 		}
-		ScopedExplainSubject(ac, c.Profile, &q)
-		res, err := s.ExplainAccess(r.Context(), q)
-		if err != nil || res == nil || res.Verdict == profile.ExplainVerdictHidden {
+		res := ScopedExplain(r.Context(), s.ExplainAccess, ac, c.Profile, req.Tool)
+		if res == nil {
 			// A tool the caller cannot see answers like one that does not exist.
 			s.writeError(w, r, http.StatusNotFound, "tool not found")
 			return
@@ -1042,6 +1089,10 @@ func (s *Server) handlePolicyMigrate(w http.ResponseWriter, r *http.Request) {
 		}
 		s.refusePolicyWrite(w, r, err)
 		return
+	}
+	if snap.Revision == 0 {
+		// Nothing to migrate: no revision, but the attempt is recorded.
+		s.recordPolicyRefusal(r, errors.New("nothing to migrate: no profiles or bindings are configured"))
 	}
 	s.writeSuccess(w, map[string]any{"revision": snap.Revision, "hash": snap.Hash})
 }

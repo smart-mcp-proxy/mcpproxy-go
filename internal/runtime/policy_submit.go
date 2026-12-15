@@ -380,8 +380,8 @@ func (r *Runtime) applyCandidateLocked(actor Actor, source string, base, cand *p
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(yaml)) > policy.MaxDocumentBytes {
-		return nil, documentTooLarge(len(yaml))
+	if err := checkDocumentSize(cand); err != nil {
+		return nil, err
 	}
 	return r.commitPolicyDocLocked(policyCommitInput{
 		doc: cand, source: source, actor: policyActorOf(actor),
@@ -444,13 +444,17 @@ func (r *Runtime) ValidatePolicyCandidate(_ context.Context, c PolicyCaller, doc
 
 // checkDocumentSize refuses a candidate whose file would be larger than the
 // loader accepts: committing it would leave a policy.yaml no start can load.
+// checkDocumentSize refuses a document either stored form of which (the
+// file's YAML, the revision's canonical JSON) the loader would refuse.
 func checkDocumentSize(cand *policy.Document) error {
-	y, err := policy.CanonicalYAML(cand)
-	if err != nil {
-		return err
-	}
-	if int64(len(y)) > policy.MaxDocumentBytes {
-		return documentTooLarge(len(y))
+	for _, form := range []func(*policy.Document) ([]byte, error){policy.CanonicalYAML, policy.CanonicalJSON} {
+		b, err := form(cand)
+		if err != nil {
+			return err
+		}
+		if int64(len(b)) > policy.MaxDocumentBytes {
+			return documentTooLarge(len(b))
+		}
 	}
 	return nil
 }
@@ -480,8 +484,10 @@ func scopeOutcome(profile string, out *PolicyOutcome, err error) (*PolicyOutcome
 				errs = []policy.Issue{{Code: "invalid_elsewhere", Message: "the policy in force cannot take this change; ask an administrator"}}
 			}
 			return nil, &PolicyInvalidError{Errors: errs, Warnings: []policy.Issue{}}
+		case errors.Is(err, ErrPolicyFileInvalid):
+			return nil, ErrPolicyFileInvalid // its detail may name any profile
 		case errors.As(err, &conflict), errors.As(err, &forbidden),
-			errors.Is(err, ErrPolicyUnavailable), errors.Is(err, ErrPolicyFileInvalid), errors.Is(err, ErrPolicyNoCandidate),
+			errors.Is(err, ErrPolicyUnavailable), errors.Is(err, ErrPolicyNoCandidate),
 			IsPolicyProposalError(err):
 			return nil, err
 		}
@@ -713,9 +719,6 @@ func (r *Runtime) recordPolicyChange(actor storage.PolicyActor, ref *storage.Pol
 
 // recordPolicyRejection records a rejected write.
 func (r *Runtime) recordPolicyRejection(a Actor, door string, base uint64, cause error) {
-	if errors.Is(cause, ErrProposalNotFound) {
-		return
-	}
 	r.recordPolicyChange(policyActorOf(a), &storage.PolicyChangeRef{
 		Door: door, Outcome: storage.PolicyChangeRejected, Base: base, Error: cause.Error(),
 	})

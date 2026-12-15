@@ -856,8 +856,8 @@ func yamlOrJSON(data []byte, v any) error {
 		if err := dec.Decode(v); err != nil {
 			return err
 		}
-		if dec.More() {
-			return errors.New("more than one JSON value")
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return errors.New("unexpected data after the JSON value")
 		}
 		return nil
 	}

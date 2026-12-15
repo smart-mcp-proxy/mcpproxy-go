@@ -468,7 +468,7 @@ func (p *MCPProxyServer) profilesAssign(ctx context.Context, rt *runtime.Runtime
 			if err != nil {
 				return nil, err
 			}
-			if view == nil {
+			if view == nil || !credentialActive(view.CredentialState) {
 				return nil, &runtime.NoClientCredentialError{ClientID: client}
 			}
 			pv, err := rt.ProposeClientBinding(ctx, profilesActor(ctx),
@@ -503,7 +503,7 @@ func (p *MCPProxyServer) profilesAssign(ctx context.Context, rt *runtime.Runtime
 		}
 		var targets []runtime.ClientBindingTarget
 		for _, v := range all {
-			if v.Profile == from {
+			if v.Profile == from && credentialActive(v.CredentialState) { // as BulkAssign
 				targets = append(targets, runtime.ClientBindingTarget{ClientID: v.ID, CurrentMode: v.Mode})
 			}
 		}
@@ -670,4 +670,10 @@ func profilesProposalData(pv *runtime.PolicyProposalView) map[string]any {
 		"label":    pv.Label,
 		"message":  "the change widens access and was not applied; an administrator must approve proposal " + pv.ID + " in the Web UI or with `mcpproxy policy proposals approve " + pv.ID + "`",
 	}
+}
+
+// credentialActive is a client whose binding Spec 108's assign would change:
+// not revoked, not expired.
+func credentialActive(st profile.CredentialState) bool {
+	return st != profile.CredentialStateRevoked && st != profile.CredentialStateExpired
 }

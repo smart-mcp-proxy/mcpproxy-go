@@ -71,10 +71,12 @@ A proposal applies only on the revision it was made against: once the policy cha
 
 ```bash
 mcpproxy policy explain --tool github:create_issue --subject token:ci
-mcpproxy policy explain --tool github:create_issue --subject token:ci --candidate policy.yaml
+mcpproxy policy explain --tool github:create_issue --subject token:ci --candidate draft.yaml
 ```
 
-`--subject` is `token:<name>`, `client:<id>`, `profile:<name>` or `anonymous`. `--candidate <file|->` explains as if that document were in force (its profiles and bindings; the tool catalog, approvals and quarantine are the live ones). Nothing is written.
+`--subject` is `token:<name>`, `client:<id>`, `profile:<name>` or `anonymous`. `--candidate <file|->` explains as if that document were in force (its profiles and bindings; the tool catalog, approvals and quarantine are the live ones, and so are the credential pins the anonymous binding guard compares against). Nothing is written.
+
+A scoped caller's explain answers for its own credential and for the profile in force for its request (a session selection or `/mcp/p/<profile>`); a tool it cannot see, one held for approval, or one on a server that is not usable answers as not found. Its effective view leaves out rules about servers it cannot see, including server globs other than `*`.
 
 ## Exit codes
 

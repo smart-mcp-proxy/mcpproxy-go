@@ -14,7 +14,6 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/httpapi"
 	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
-	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
@@ -395,9 +394,8 @@ func (p *MCPProxyServer) policyExplain(ctx context.Context, caller runtime.Polic
 		if !p.serverInScope(ac, res.Scope, server) {
 			return nil, &profilesArgError{msg: "tool not found", field: "tool"}
 		}
-		httpapi.ScopedExplainSubject(ac, caller.Profile, &q)
-		out, err := views.ExplainAccess(ctx, q)
-		if err != nil || out == nil || out.Verdict == profile.ExplainVerdictHidden {
+		out := httpapi.ScopedExplain(ctx, views.ExplainAccess, ac, caller.Profile, tool)
+		if out == nil {
 			// A tool the caller cannot see answers like one that does not exist.
 			return nil, &profilesArgError{msg: "tool not found", field: "tool"}
 		}
