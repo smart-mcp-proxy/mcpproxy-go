@@ -37,6 +37,7 @@ func (r *Runtime) reconcilePolicyFileLocked() (string, error) {
 	}
 	data, exists, err := ps.readPolicyFile()
 	if err != nil {
+		r.refuseWithoutRevision()
 		ps.setHealth(PolicyStateInvalidFile, "the policy file cannot be read: "+err.Error())
 		return "", fmt.Errorf("%w: %v", ErrPolicyFileInvalid, err)
 	}
@@ -57,6 +58,7 @@ func (r *Runtime) reconcilePolicyFileLocked() (string, error) {
 	known := ps.fileHash
 	ps.mu.Unlock()
 	if h != "" && h == ps.rejected() {
+		r.refuseWithoutRevision()
 		return "", fmt.Errorf("%w: %s", ErrPolicyFileInvalid, ps.Health().Error)
 	}
 	if h == known {
@@ -127,11 +129,16 @@ func (r *Runtime) persistPolicyMirror() error {
 		r.policy.mirrorDirty.Store(true)
 		return nil
 	}
-	if r.funnelConfigPath() == "" {
+	path := r.funnelConfigPath()
+	if path == "" {
 		return nil
 	}
 	before := r.Config()
 	_, err := r.Commit(policyMirrorCommitReason, func(tx *CommitTx) error {
+		if r.configSvc.Current().Path == "" {
+			// The same file the legacy config writer uses (funnelConfigPath).
+			tx.setPath(path)
+		}
 		tx.ForceDisk()
 		tx.noWorkers()
 		return nil

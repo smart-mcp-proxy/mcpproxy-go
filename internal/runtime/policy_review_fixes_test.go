@@ -219,3 +219,68 @@ func TestPolicyReview_AuthOnCommitsBeforeAnonymousIsCleared(t *testing.T) {
 	assert.Equal(t, "", g.rt.Config().AnonymousProfile)
 	assert.Contains(t, res.ChangedFields, "anonymous_profile")
 }
+
+// Round 2: a request whose policy half is refused applies nothing.
+func TestPolicyReview_RefusedPolicyHalfAppliesNothing(t *testing.T) {
+	g := newPolicyRig(t, func(cfg *config.Config) { cfg.RequireMCPAuth = false })
+	_, _, err := g.rt.MutateConfig(context.Background(), funnelActor(), func(d *config.Config) (ChangeHint, error) {
+		d.RequireMCPAuth = true
+		d.Profiles = append(d.Profiles, config.ProfileConfig{Name: "Bad Name", Servers: []string{"a"}})
+		return ChangeHint{}, nil
+	}, TokenRewrite{})
+	require.Error(t, err)
+	assert.False(t, g.rt.Config().RequireMCPAuth, "the authentication change is not applied either")
+}
+
+// Round 2: changing one tool rule keeps the ids of the unchanged ones.
+func TestPolicyReview_ChangedToolRulesKeepUnchangedRuleIDs(t *testing.T) {
+	g := newPolicyRig(t, nil)
+	editPolicyFile(t, g.rt, func(doc *policy.Document) {
+		p := doc.Profiles["ro"]
+		rules := []policy.Rule{{ID: "deny-export", Effect: policy.EffectDeny, Description: "no exports", Tools: []string{"a:export"}}}
+		p.Rules = &rules
+		doc.Profiles["ro"] = p
+	})
+	var cur config.ProfileConfig
+	for _, p := range g.rt.Config().Profiles {
+		if p.Name == "ro" {
+			cur = p
+		}
+	}
+	require.NotNil(t, cur.Tools)
+	cur.Tools.Deny = append(cur.Tools.Deny, "a:wipe")
+	_, err := g.rt.ProfilesService().Update(context.Background(), funnelActor(), "ro", cur)
+	require.NoError(t, err)
+	p := g.rt.PolicySnapshot().Document.Profiles["ro"]
+	require.NotNil(t, p.Rules)
+	var ids []string
+	for _, r := range *p.Rules {
+		ids = append(ids, r.ID)
+	}
+	assert.Contains(t, ids, "deny-export", "the unchanged rule keeps its id")
+}
+
+// Round 2: a rejected first file restored after a removal refuses again.
+func TestPolicyReview_RestoredRejectedFileRefusesAgain(t *testing.T) {
+	g := newPolicyRig(t, func(cfg *config.Config) { cfg.Profiles = nil })
+	bad := []byte("not: [valid")
+	require.NoError(t, os.WriteFile(g.policyPath(), bad, 0o600))
+	require.Error(t, g.rt.ReloadPolicyFile())
+	require.NoError(t, os.Remove(g.policyPath()))
+	require.NoError(t, g.rt.ReloadPolicyFile())
+	require.False(t, g.rt.PolicySnapshot().Refuse)
+	require.NoError(t, os.WriteFile(g.policyPath(), bad, 0o600))
+	require.Error(t, g.rt.ReloadPolicyFile())
+	assert.True(t, g.rt.PolicySnapshot().Refuse)
+}
+
+// Round 2: a record whose pin is cleared removes its document binding.
+func TestPolicyReview_ClearedPinRemovesTheBinding(t *testing.T) {
+	creds := []policy.CredentialBinding{{Kind: policy.SubjectKindClient, Name: "cursor", Profile: "", Mode: auth.ProfileModeSwitchable}}
+	live := map[policy.SubjectKey]bool{policy.SubjectKey("client:cursor"): true}
+	doc := &policy.Document{Version: policy.Version, Profiles: map[string]policy.Profile{"ro": {Servers: []string{"a"}}},
+		Bindings: []policy.Binding{{Subject: policy.Subject{Client: "cursor"}, Profile: "ro", Mode: auth.ProfileModeLocked}}}
+	out, changed := syncedDocument(doc, creds, live)
+	require.True(t, changed)
+	assert.Empty(t, out.Bindings)
+}

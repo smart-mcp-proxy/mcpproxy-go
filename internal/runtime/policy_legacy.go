@@ -120,6 +120,18 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 	// A request that turns require_mcp_auth on commits that first: the policy
 	// change (say, clearing anonymous_profile) never runs with authentication
 	// still off. Every other mix commits the policy first.
+	var doc *policy.Document
+	if profilesChanged {
+		// Validated before anything is committed, so a refused document never
+		// leaves the other half of the request applied.
+		doc = patchDocFromConfig(head.Document, desired, tokens)
+		if errs, _ := policy.Validate(doc, nil); len(errs) > 0 {
+			return nil, nil, &ValidationError{Field: "policy" + errs[0].Path, Message: errs[0].Message}
+		}
+		if _, err := buildSnapshot(doc, 0, "", r.policyMirrorOptions()); err != nil {
+			return nil, nil, &ValidationError{Field: "policy", Message: err.Error()}
+		}
+	}
 	authFirst := otherChanged && desired.RequireMCPAuth && !before.RequireMCPAuth
 	if authFirst {
 		if err := applyOther(); err != nil {
@@ -128,10 +140,6 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 		otherChanged = false
 	}
 	if profilesChanged {
-		doc := patchDocFromConfig(head.Document, desired, tokens)
-		if errs, _ := policy.Validate(doc, nil); len(errs) > 0 {
-			return nil, nil, &ValidationError{Field: "policy" + errs[0].Path, Message: errs[0].Message}
-		}
 		var moved []auth.AgentToken
 		if tokens.active() {
 			store := r.pinStore()
@@ -266,6 +274,28 @@ func keepDocumentOnlyFields(head, converted policy.Profile, name string) policy.
 	cfgNew := policy.ProjectProfile(name, converted)
 	if jsonEqual(cfgHead.Tools, cfgNew.Tools) {
 		out.Rules, out.Classify = head.Rules, head.Classify
+	} else if converted.Rules != nil && head.Rules != nil {
+		// The tool rules changed: an unchanged rule keeps its id and
+		// description, and the document's conditional rules (which the config
+		// form cannot hold) are kept.
+		rules := make([]policy.Rule, 0, len(*converted.Rules))
+		used := map[int]bool{}
+		for _, c := range *converted.Rules {
+			for i, h := range *head.Rules {
+				if !used[i] && !h.Conditional() && h.Effect == c.Effect && jsonEqual(h.Tools, c.Tools) && h.Match == nil && h.Limit == nil {
+					c.ID, c.Description = h.ID, h.Description
+					used[i] = true
+					break
+				}
+			}
+			rules = append(rules, c)
+		}
+		for _, h := range *head.Rules {
+			if h.Conditional() {
+				rules = append(rules, h)
+			}
+		}
+		out.Rules = &rules
 	}
 	if head.Capabilities != nil && head.Capabilities.Policy != "" {
 		caps := policy.Capabilities{Policy: head.Capabilities.Policy}

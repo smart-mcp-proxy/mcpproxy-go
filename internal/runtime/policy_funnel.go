@@ -362,8 +362,8 @@ func (r *Runtime) commitPolicyDocLocked(in policyCommitInput) (*storage.PolicyRe
 		_ = h()
 	}
 	// The Spec 108 doors (rename, delete with reassign, the credential
-	// services) notify the sessions they move themselves; a hand edit or a
-	// fold has no door to do it.
+	// services) notify the sessions they move themselves, once (FR-026); a
+	// hand edit or a fold has no door to do it.
 	if in.source == PolicySourceFile || in.source == PolicySourceConfig {
 		r.policyPublished(old, snap)
 	}

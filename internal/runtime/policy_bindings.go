@@ -165,7 +165,7 @@ func syncedDocument(doc *policy.Document, creds []policy.CredentialBinding, live
 		}
 		seen[k] = true
 		w, ok := want[k]
-		if !ok {
+		if !ok || w.Profile == "" {
 			changed = true // the record has no binding any more
 			continue
 		}

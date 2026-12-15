@@ -36,9 +36,13 @@ func guardedApplyServer(t *testing.T, mutate func(*config.Config)) (*Server, str
 	srv, err := NewServerWithConfigPath(cfg, cfgPath, zap.NewNop())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = srv.Shutdown() })
+	// Under the binding-write lock, as the credential door writes it: the
+	// release syncs the binding into the policy file (Spec 149).
+	unlock := srv.runtime.LockBindingWrites()
 	_, err = srv.runtime.StorageManager().MintClientCredential(
 		"cursor", "mcp_cli_apply_guard_test", []byte("apply-guard-key"),
 		"locked", "ro", time.Now().Add(time.Hour))
+	unlock()
 	require.NoError(t, err)
 	return srv, cfgPath
 }
