@@ -133,7 +133,7 @@ func (p *MCPProxyServer) NewAccessEvaluator(subject profile.AccessSubject) (*Acc
 				ev.failCredential("no active client credential")
 				return ev, nil
 			}
-			ac := record.AuthContext()
+			ac := p.policyBind(record.AuthContext())
 			ev.res = p.resolveProfileV3(auth.WithAuthContext(context.Background(), ac), idx)
 			ev.authCtx = ac
 		case profile.CredentialStateAdminKey:
@@ -201,7 +201,7 @@ func (p *MCPProxyServer) newTokenEvaluator(ev *AccessEvaluator, subject profile.
 		ev.failCredential(fmt.Sprintf("the token is %s", state))
 		return ev, nil
 	}
-	ac := rec.AuthContext()
+	ac := p.policyBind(rec.AuthContext())
 	ev.res = p.resolveProfileV3(auth.WithAuthContext(context.Background(), ac), ev.idx)
 	ev.authCtx = ac
 	ev.markDangling()
@@ -408,4 +408,13 @@ func (ev *AccessEvaluator) Evaluate(server, tool string) profile.AccessVerdict {
 	record(profile.StepToolApproval, approvalStatus, profile.AccessReasonToolApproval, approvalDetail)
 
 	return finish()
+}
+
+// policyBind applies the Spec 149 policy binding to a credential's context
+// (runtime.ApplyPolicyBinding); unchanged without a runtime.
+func (p *MCPProxyServer) policyBind(ac *auth.AuthContext) *auth.AuthContext {
+	if p == nil || p.mainServer == nil || p.mainServer.runtime == nil {
+		return ac
+	}
+	return p.mainServer.runtime.ApplyPolicyBinding(ac)
 }

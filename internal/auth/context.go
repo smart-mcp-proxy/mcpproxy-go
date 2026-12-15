@@ -68,6 +68,11 @@ type AuthContext struct {
 	ClientID    string
 	ProfileMode string
 
+	// PolicyRevision is the Spec 149 policy revision whose bindings were
+	// applied to this context (runtime.ApplyPolicyBinding); 0 when no policy
+	// revision is in force. A request keeps the revision it started with.
+	PolicyRevision uint64
+
 	// RateLimit is the calling agent token's own call budget (issue #1699),
 	// copied from AgentToken at authentication. Nil for every other context
 	// and for a token with none of its own; the managed-client admission seam

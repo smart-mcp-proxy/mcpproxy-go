@@ -122,8 +122,8 @@ func TestExchange_ConfigPublicationWaitsForTheExchange(t *testing.T) {
 func TestExchange_ReloadCompletedBeforeIsSeenAndRefused(t *testing.T) {
 	rt := enabledFunnelRuntime(t)
 	reg, code := rtApprovedNewClient(t, rt, "acme", "ro")
-	_, err := rt.Commit(commitReasonFileReload, func(tx *CommitTx) error { return tx.MutateGlobal(deleteProfileRO) })
-	require.NoError(t, err)
+	// Spec 149: the profile is deleted by an edit of the policy file.
+	editPolicyFile(t, rt, dropPolicyProfile("ro"))
 
 	_, terr := rt.OAuthLoginService().Exchange(rtToken(reg, code))
 	requireInvalidGrant(t, terr)

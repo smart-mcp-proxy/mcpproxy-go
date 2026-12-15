@@ -374,6 +374,15 @@ components:
           $ref: '#/components/schemas/config.OutputSanitisationConfig'
         output_validation:
           $ref: '#/components/schemas/config.OutputValidationConfig'
+        policy_file:
+          description: |-
+            PolicyFile is the policy document (Spec 149, mcpproxy.policy/v1) that
+            holds profiles, rules and bindings. Empty means "policy.yaml" beside the
+            config file; a relative path is resolved against the config file's
+            directory. Read once at startup (restart-gated); flag --policy-file.
+          type: string
+        policy_mirror:
+          $ref: '#/components/schemas/config.PolicyMirror'
         profiles:
           description: |-
             Profiles are optional named, server-scoped views exposed at /mcp/p/<name>
@@ -969,6 +978,20 @@ components:
         mode:
           description: '"off" | "warn" | "strict"; default "warn"'
           type: string
+      type: object
+    config.PolicyMirror:
+      description: |-
+        PolicyMirror marks Profiles and AnonymousProfile as a generated mirror
+        of PolicyFile for older releases (Spec 149 R6). It is written by the
+        core; a hand edit of the mirrored keys is reported and rewritten.
+        Releases before Spec 149 ignore this key and policy_file.
+      properties:
+        hash:
+          type: string
+        note:
+          type: string
+        revision:
+          type: integer
       type: object
     config.ProfileConfig:
       properties:

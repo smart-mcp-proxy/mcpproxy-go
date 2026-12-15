@@ -153,6 +153,9 @@ func (s *OAuthLoginService) Authenticate(accessToken, origin, path string, now t
 		CredentialKind: auth.CredentialKindOAuth, GrantID: grant.GrantID,
 		TokenPrefix: grant.DisplayPrefix, TokenGeneration: grant.GrantID,
 	})
+	if s.policyBind != nil {
+		ac = s.policyBind(ac)
+	}
 	return ac, grant, nil
 }
 
@@ -193,11 +196,15 @@ func (s *OAuthLoginService) GrantAuthContext(grantID string) (*auth.AuthContext,
 	if err != nil || !found {
 		return nil, false
 	}
-	return auth.ClientAuthContext(auth.ClientIdentity{
+	ac := auth.ClientAuthContext(auth.ClientIdentity{
 		ClientID: g.Client, ProfilePin: pin, ProfileMode: mode,
 		CredentialKind: auth.CredentialKindOAuth, GrantID: g.GrantID,
 		TokenPrefix: g.DisplayPrefix, TokenGeneration: g.GrantID,
-	}), true
+	})
+	if s.policyBind != nil {
+		ac = s.policyBind(ac)
+	}
+	return ac, true
 }
 
 // touchInterval bounds how often a grant's last-used stamp is rewritten.

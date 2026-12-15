@@ -1,0 +1,6 @@
+version: mcpproxy.policy/v1
+
+profiles:
+  ro:
+    servers: [a]
+    max_
