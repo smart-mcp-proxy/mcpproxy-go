@@ -67,6 +67,10 @@ func (r *Runtime) runPolicyWatchLoop(ctx context.Context, w *fsnotify.Watcher, e
 			return
 		}
 		last = sig
+		if !r.policyWork.begin() {
+			return
+		}
+		defer r.policyWork.end()
 		if err := r.ReloadPolicyFile(); err != nil {
 			r.logger.Warn("policy file edit not loaded", zap.String("path", abs), zap.Error(err))
 		}

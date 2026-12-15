@@ -458,6 +458,9 @@ type Runtime struct {
 	bindingWriteMu bindingWriteLock
 	// policy is the Spec 149 policy store (policy_store.go).
 	policy *policyStore
+	// policyWork joins the policy store's background work (the boot mirror
+	// write, a deferred fold, a watcher reload) in Close.
+	policyWork policyWorkGroup
 	// pinStoreOverride replaces the storage manager as the target of a token
 	// pin rewrite (UpdateConfig); tests inject failures through it.
 	pinStoreOverride ProfilePinStore
@@ -1354,6 +1357,8 @@ func (r *Runtime) Close() error {
 	// stopped and joined first, while the activity consumer still runs, so a
 	// decision they commit keeps its activity row.
 	r.instructions.shutdown()
+	// Spec 149: no policy write (config mirror, revision) lands after Close.
+	r.policyWork.closeAndWait()
 
 	r.mu.Lock()
 	if r.appCancel != nil {
