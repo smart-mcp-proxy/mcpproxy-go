@@ -36,9 +36,11 @@ var validEffects = map[string]struct{}{
 
 // ImplementedFeatures returns the `requires` entries this build enforces on
 // every dispatching door (FR-004), sorted. Empty in slice 1.
-func ImplementedFeatures() []string {
-	out := make([]string, 0, len(implementedFeatures))
-	for f := range implementedFeatures {
+func ImplementedFeatures() []string { return sortedKeys(implementedFeatures) }
+
+func sortedKeys(set map[string]struct{}) []string {
+	out := make([]string, 0, len(set))
+	for f := range set {
 		out = append(out, f)
 	}
 	sort.Strings(out)
@@ -81,6 +83,7 @@ func RequiredFeatures(doc *Document) []string {
 type validator struct {
 	doc        *Document
 	env        *Env
+	accept     map[string]struct{} // features accepted in `requires`
 	listed     map[string]bool
 	errs, warn []Issue
 }
@@ -101,10 +104,17 @@ func (v *validator) warnf(path, code, format string, args ...any) {
 // errors and warnings, each with a JSON pointer. It reuses the Spec 108 slug,
 // tier, unannotated and glob rules of internal/config. env may be nil.
 func Validate(doc *Document, env *Env) (errs, warns []Issue) {
+	return validate(doc, env, implementedFeatures)
+}
+
+// validate is Validate with the set of features accepted in `requires`:
+// implementedFeatures for every document that can be put in force,
+// decidableFeatures for Compile.
+func validate(doc *Document, env *Env, accept map[string]struct{}) (errs, warns []Issue) {
 	if env == nil {
 		env = &Env{}
 	}
-	v := &validator{doc: doc, env: env, listed: map[string]bool{}}
+	v := &validator{doc: doc, env: env, accept: accept, listed: map[string]bool{}}
 	if doc == nil {
 		v.err("", CodeInvalidType, "no document")
 		return v.errs, v.warn
@@ -126,7 +136,7 @@ func Validate(doc *Document, env *Env) (errs, warns []Issue) {
 			v.err(ptr("/requires", i), CodeUnknownFeature, "unknown feature %q; the v1 features are args, cel, ask, limit and users", f)
 			continue
 		}
-		if _, ok := implementedFeatures[f]; !ok {
+		if _, ok := v.accept[f]; !ok {
 			v.err(ptr("/requires", i), CodeUnsupportedFeature, "feature %q is not supported by this build; the document cannot be enforced and is rejected", f)
 		}
 	}
@@ -367,8 +377,12 @@ func (v *validator) rule(profileName string, p Profile, inProfile map[string]str
 	for _, k := range keys {
 		v.matcher(ptr(rp, "args", k), k, r.Args[k])
 	}
-	if r.When != "" && len(r.When) > MaxCELLength {
-		v.err(rp+"/when", CodeInvalidCEL, "the CEL condition is %d characters; at most %d", len(r.When), MaxCELLength)
+	if r.When != "" {
+		// Type-checked and cost-estimated here (FR-015): a condition that
+		// does not compile, is not boolean or is over the limits is an error.
+		if _, err := compileCEL(r.When); err != nil {
+			v.err(rp+"/when", CodeInvalidCEL, "rule %q: invalid CEL condition: %v", r.ID, err)
+		}
 	}
 
 	if r.Effect == EffectAllow && conditional && hasTools {
@@ -419,8 +433,35 @@ func (v *validator) matcher(path, argPath string, m Matcher) {
 			v.err(path+"/"+name, CodeTooManyValues, "%s lists %d values; at most %d", name, list, MaxListValues)
 		}
 	}
+	for name, present := range map[string]bool{"one_of": m.OneOf != nil, "not_one_of": m.NotOneOf != nil, "subset_of": m.SubsetOf != nil, "path_prefix": m.PathPrefix != nil} {
+		if !present {
+			continue
+		}
+		if n := map[string]int{"one_of": len(m.OneOf), "not_one_of": len(m.NotOneOf), "subset_of": len(m.SubsetOf), "path_prefix": len(m.PathPrefix)}[name]; n == 0 {
+			v.err(path+"/"+name, CodeInvalidMatcher, "%s must list at least one value", name)
+		}
+	}
+	numbers := map[string][]Scalar{"one_of": m.OneOf, "not_one_of": m.NotOneOf, "subset_of": m.SubsetOf}
+	if m.Equals != nil {
+		numbers["equals"] = []Scalar{*m.Equals}
+	}
+	if m.NotEquals != nil {
+		numbers["not_equals"] = []Scalar{*m.NotEquals}
+	}
+	for name, list := range numbers {
+		for _, sc := range list {
+			if f, ok := sc.Value.(float64); ok && !operandNumberExact(f) {
+				v.err(path+"/"+name, CodeInvalidMatcher, "number %v is too large to compare exactly (at most 2^53 in magnitude); write it as a string", f)
+			}
+		}
+	}
+	for name, b := range map[string]*float64{"min": m.Min, "max": m.Max} {
+		if b != nil && !operandNumberExact(*b) {
+			v.err(path+"/"+name, CodeInvalidMatcher, "%s %v is too large to compare exactly (at most 2^53 in magnitude)", name, *b)
+		}
+	}
 	for j, pfx := range m.PathPrefix {
-		if !strings.HasPrefix(pfx, "/") {
+		if !strings.HasPrefix(pfx, "/") || !cleanPathValue(pfx) || escapesRoot(pfx) {
 			v.err(ptr(path, "path_prefix", j), CodePathNotAbsolute, "path_prefix entry %q is not an absolute POSIX path", pfx)
 		}
 	}
@@ -432,7 +473,7 @@ func (v *validator) matcher(path, argPath string, m Matcher) {
 			v.err(path+"/"+name, CodeInvalidRegex, "%s pattern is %d characters; at most %d", name, len(*re), MaxRegexLength)
 			continue
 		}
-		if _, err := regexp.Compile(`^(?:` + *re + `)$`); err != nil {
+		if _, err := compileAnchored(*re); err != nil {
 			v.err(path+"/"+name, CodeInvalidRegex, "%s pattern does not compile under RE2: %v", name, err)
 		}
 	}

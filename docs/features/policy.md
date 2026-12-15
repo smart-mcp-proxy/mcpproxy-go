@@ -52,6 +52,46 @@ YAML and JSON are both accepted. Unknown fields are errors, never ignored.
 
 In this version a document may only use what profiles can already express: unconditional `allow` and `deny` rules selected by `tools`. The format also defines argument conditions, CEL conditions and the `require`, `ask` and `limit` effects. A document that uses them must name each such feature in a top-level `requires` list, and this version rejects every `requires` entry because it cannot enforce them yet.
 
+### Rule conditions (defined, not enforced yet)
+
+This section describes the rule syntax the next versions enforce. `mcpproxy policy validate` already checks it (matcher shapes, regular expressions, CEL type checks), but it still rejects a document that lists `args` or `cel` in `requires`, because no call is decided by these rules yet.
+
+```yaml
+version: mcpproxy.policy/v1
+requires: [args, cel]
+profiles:
+  ops:
+    servers: [fs, github, stripe]
+    max_tier: write
+    rules:
+      - id: no-force-push
+        effect: deny
+        tools: ["github:push"]
+        args: {force: {equals: true}}
+      - id: fs-stays-in-workspace
+        effect: require
+        tools: ["fs:*"]
+        args: {path: {path_prefix: ["/Users/me/work/"]}}
+      - id: sandbox-deletes
+        effect: allow
+        tools: ["github:delete_repo"]
+        args: {repo: {equals: "acme/sandbox"}}
+      - id: large-refunds
+        effect: deny
+        tools: ["stripe:create_refund"]
+        when: 'has(args.amount) && args.amount > 500'
+```
+
+- **Effects.** `deny` refuses a call when its conditions hold. `require` refuses a call when its conditions do not hold, and must have at least one condition. `allow` with conditions admits a call above `max_tier` only when its conditions hold.
+- **Selectors.** `tools` takes `"server:tool"` patterns. `require` and a conditional `deny` may instead select by tier with `match: {tier: write}`. This selects every tool whose profile tier is that tier or higher, and every unannotated tool the profile does not classify. `allow` rules and unconditional `deny` rules always use `tools`.
+- **Argument matchers** (`args`) only check arguments; they never change them. Each entry maps an argument path (a name, or a dotted path into nested objects, at most 8 segments) to exactly one kind: `equals`, `not_equals`, `one_of`, `not_one_of`, `subset_of`, `prefix`, `suffix`, `glob` (`*` only), `matches` / `not_matches` (RE2, matched against the whole value), `path_prefix` (absolute POSIX paths, compared after removing `.`, `..` and repeated `/`, on whole segments; a value whose `..` climbs above `/` cannot be checked), `min`, `max`, `max_length`, `min_length`, `present`, `forbid`. Lists hold 1 to 64 values. Numbers compare exactly as written: `0.1` equals `0.1`, `1` equals `1.0`. A number in a rule must be below 2^53 in magnitude; write larger ids as strings.
+- **Missing arguments.** A missing argument (or `null` on the way to it) makes `forbid` hold, `present` fail and every other kind fail, unless the matcher sets `optional: true`, in which case it holds. So `require` with `path_prefix` refuses a call that omits `path`, and `deny force: {equals: true}` does not match a call that omits `force`.
+- **Wrong types refuse.** A value of the wrong type (an array where a string is expected, `"true"` where `true` is expected, `null` where the listed values are strings, numbers or booleans; list `null` to accept it), a path through an array or a scalar, a path that is not absolute, has a backslash or a control character, or is longer than 4 KiB, cannot be checked. A `deny` or `require` rule that cannot be checked refuses the call; an `allow` rule that cannot be checked does not admit it. The same holds when the arguments are too large to check: the argument values read by the `deny` and `require` rules that apply to the tool are counted once, before any of them is evaluated, then those read by the `allow` rules (the whole arguments when such a rule has a `when`), all within one budget per call, so an `allow` never uses up the budget of a `deny` or `require`; more than 10,000 values or 1 MiB of text refuses.
+- **CEL** (`when`) is one boolean expression over `args`, `tool` (`server`, `name`, `tier`, `annotations` with the reviewed `read_only_hint`, `destructive_hint`, `idempotent_hint`, `open_world_hint`), `subject` (`kind`, `name` of the caller) and `profile` (the profile name). There is no clock, no network and no custom function. A condition that reads a missing field, divides by zero or runs past the cost limit cannot be evaluated and refuses like a matcher; use `has(args.x)` to test for a field. A whole argument number is a CEL `int` and any other number a `double`, however the client encoded it; a number that cannot be read exactly (more digits than a double holds) cannot be evaluated, and so cannot arithmetic that leaves the finite range (`args.x / 0.0`, overflow). Number literals and argument numbers must be below 2^53 in magnitude, and so must integer arithmetic results; send larger ids as strings. A number in the arguments that cannot be read exactly makes every `when` condition of the call unevaluable. A number in a rule is read as a double, so write at most 15 significant digits. `matches()` takes only a literal pattern.
+- **Order.** A call is decided in steps: the server must be in the profile; any `deny` rule refuses; any `require` rule refuses; then an `allow` rule whose conditions hold, or the tier cap, admits. The order of rules in the file never matters. Within a step, when several rules refuse, the one reported is the first by rule id; a `deny` always comes before a `require`.
+- **Paths are checked as text.** `path_prefix` compares the path the agent sends; it does not resolve symlinks. A symlink inside the workspace that points outside it is not caught, so keep such links out of the directory or confine the server itself.
+- **Lists of tools.** Without arguments a conditional `deny` or `require` hides nothing and a conditional `allow` shows its tools, so a listed tool may still refuse some calls.
+
 ### Limits
 
 A document is at most 1 MiB, with at most 200 profiles and 2,000 rules. The `servers`, `switchable_to`, `requires` and rule `tools` lists, and the value lists of argument matchers, hold at most 64 entries each. YAML anchors and aliases (`&name`, `*name`) are not accepted: write every rule and binding out.
