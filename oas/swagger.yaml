@@ -6044,6 +6044,11 @@ components:
       type: object
     httpapi.PolicyExplainRequest:
       properties:
+        document:
+          description: |-
+            Document, administrators only: explain as if this candidate were in
+            force. Nothing is written.
+          type: object
         subject:
           type: string
         tool:
@@ -11553,8 +11558,8 @@ paths:
   /api/v1/policy/explain:
     post:
       description: 'Administrators: any subject (token:<name>, client:<id>, profile:<name>,
-        anonymous). Scoped callers: their own profile and a server they can see. No
-        side effects.'
+        anonymous), optionally against a candidate document. Scoped callers: their
+        own profile and a server they can see. No side effects.'
       requestBody:
         content:
           application/json:

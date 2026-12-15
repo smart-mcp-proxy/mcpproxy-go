@@ -565,14 +565,28 @@ func newPolicyExplainCmd() *cobra.Command {
 			if tool == "" {
 				return flagValidationError{errors.New("--tool is required")}
 			}
+			req := map[string]any{"subject": subject, "tool": tool}
 			if candidate != "" {
-				return flagValidationError{errors.New("--candidate is not available in this version")}
+				data, _, err := readPolicyInput(cmd, candidate)
+				if err != nil {
+					return err
+				}
+				doc, issues := policy.Parse(data)
+				if doc == nil || len(issues) > 0 {
+					var b strings.Builder
+					b.WriteString("candidate document is invalid")
+					for _, e := range issues {
+						b.WriteString("\n  " + issueLine(e))
+					}
+					return config.NewStartupError(ExitCodeConfigError, b.String())
+				}
+				req["document"] = doc
 			}
 			sess, err := policySession()
 			if err != nil {
 				return err
 			}
-			body, _ := json.Marshal(map[string]string{"subject": subject, "tool": tool})
+			body, _ := json.Marshal(req)
 			data, ref, err := sess.policyCall(http.MethodPost, "/api/v1/policy/explain", body, "", "")
 			if err := policyErr(ref, err); err != nil {
 				return err
@@ -586,7 +600,7 @@ func newPolicyExplainCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&subject, "subject", "", "token:<name>, client:<id>, profile:<name> or anonymous")
 	cmd.Flags().StringVar(&tool, "tool", "", "server:tool")
-	cmd.Flags().StringVar(&candidate, "candidate", "", "A candidate document (not available yet)")
+	cmd.Flags().StringVar(&candidate, "candidate", "", "Explain against this document (<file|->) as if it were in force; writes nothing")
 	return cmd
 }
 

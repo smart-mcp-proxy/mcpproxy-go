@@ -327,3 +327,55 @@ func TestPolicyDoors_SameChangeSameHash(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, h, viaMCP, "the stored hash is the canonical hash of the document")
 }
+
+// T059/T068: explain against a candidate document, with no side effects.
+func TestPolicyExplain_CandidateDocument(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	f.proxy.profilesUnclassifiedForTest = false
+	head, rows := f.head(), countPolicyRows(t, f)
+
+	explain := func(body map[string]any, key string) (int, map[string]any) {
+		return f.req(http.MethodPost, "/api/v1/policy/explain", key, "", body, "")
+	}
+	code, out := explain(map[string]any{"subject": "profile:work-readonly", "tool": "github:list_issues"}, restV3AdminKey)
+	require.Equal(t, http.StatusOK, code, out)
+	assert.Equal(t, "allowed", dataOf(out)["verdict"])
+
+	cand := clonePolicyDoc(t, f.rt.PolicySnapshot().Document)
+	p := cand.Profiles["work-readonly"]
+	rules := append(p.RuleList(), policydoc.Rule{ID: "no-list", Effect: policydoc.EffectDeny, Tools: []string{"github:list_issues"}})
+	p.Rules = &rules
+	cand.Profiles["work-readonly"] = p
+
+	code, out = explain(map[string]any{"subject": "profile:work-readonly", "tool": "github:list_issues", "document": cand}, restV3AdminKey)
+	require.Equal(t, http.StatusOK, code, out)
+	assert.NotEqual(t, "allowed", dataOf(out)["verdict"], out)
+
+	// The same through the MCP tool.
+	f.proxy.SetAdminViews(f.api)
+	tool := &policyToolFixture{&profilesToolFixture{f.restV3Fixture}}
+	res, isErr, text := tool.callPolicy(apiKeyCtx(), map[string]any{
+		"operation": "explain", "subject": "profile:work-readonly", "tool": "github:list_issues", "document": cand,
+	})
+	require.False(t, isErr, text)
+	assert.NotEqual(t, "allowed", res["verdict"], text)
+
+	// An invalid candidate is 422; nothing was written anywhere.
+	bad := clonePolicyDoc(t, cand)
+	bp := bad.Profiles["work-readonly"]
+	bp.MaxTier = "nope"
+	bad.Profiles["work-readonly"] = bp
+	code, out = explain(map[string]any{"subject": "profile:work-readonly", "tool": "github:list_issues", "document": bad}, restV3AdminKey)
+	require.Equal(t, http.StatusUnprocessableEntity, code, out)
+	assert.Equal(t, head, f.head())
+	assert.Equal(t, rows, countPolicyRows(t, f))
+}
+
+func clonePolicyDoc(t *testing.T, d *policydoc.Document) *policydoc.Document {
+	t.Helper()
+	y, err := policydoc.CanonicalYAML(d)
+	require.NoError(t, err)
+	out, issues := policydoc.Parse(y)
+	require.NotNil(t, out, issues)
+	return out
+}

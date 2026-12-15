@@ -40,11 +40,14 @@ type AccessEvaluator struct {
 	credentialDetail string
 	skipCredential   bool
 
-	res      ProfileResolution
-	idx      *profileIndex
-	authCtx  *auth.AuthContext // the request identity after ScopedView; nil = administrator
-	dangling bool
-	cfg      *config.Config
+	res ProfileResolution
+	idx *profileIndex
+	// bind applies the policy binding to a credential record's identity:
+	// the document in force, or a candidate's (Spec 149 T068).
+	policyBinding func(*auth.AuthContext) *auth.AuthContext
+	authCtx       *auth.AuthContext // the request identity after ScopedView; nil = administrator
+	dangling      bool
+	cfg           *config.Config
 }
 
 // EvaluateAccess is the one-shot form of NewAccessEvaluator(...).Evaluate.
@@ -91,8 +94,14 @@ func failedAccessVerdict(step profile.ExplainStep, detail string) profile.Access
 func (p *MCPProxyServer) NewAccessEvaluator(subject profile.AccessSubject) (*AccessEvaluator, error) {
 	cfg := p.currentConfig()
 	base := auth.WithAuthContext(context.Background(), auth.AdminContext())
-	idx := p.profileIndexCurrent(base)
-	ev := &AccessEvaluator{p: p, subject: subject, idx: idx, cfg: cfg}
+	return p.newAccessEvaluatorIn(subject, cfg, p.profileIndexCurrent(base), p.policyBind)
+}
+
+// newAccessEvaluatorIn resolves the subject over an explicit config, index
+// and binding: the live ones, or a candidate policy's (Spec 149 T068).
+func (p *MCPProxyServer) newAccessEvaluatorIn(subject profile.AccessSubject, cfg *config.Config, idx *profileIndex, bind func(*auth.AuthContext) *auth.AuthContext) (*AccessEvaluator, error) {
+	base := auth.WithAuthContext(context.Background(), auth.AdminContext())
+	ev := &AccessEvaluator{p: p, subject: subject, idx: idx, cfg: cfg, policyBinding: bind}
 
 	switch subject.Kind {
 	case profile.AccessSubjectProfile:
@@ -133,7 +142,7 @@ func (p *MCPProxyServer) NewAccessEvaluator(subject profile.AccessSubject) (*Acc
 				ev.failCredential("no active client credential")
 				return ev, nil
 			}
-			ac := p.policyBind(record.AuthContext())
+			ac := ev.policyBinding(record.AuthContext())
 			ev.res = p.resolveProfileV3(auth.WithAuthContext(context.Background(), ac), idx)
 			ev.authCtx = ac
 		case profile.CredentialStateAdminKey:
@@ -201,7 +210,7 @@ func (p *MCPProxyServer) newTokenEvaluator(ev *AccessEvaluator, subject profile.
 		ev.failCredential(fmt.Sprintf("the token is %s", state))
 		return ev, nil
 	}
-	ac := p.policyBind(rec.AuthContext())
+	ac := ev.policyBinding(rec.AuthContext())
 	ev.res = p.resolveProfileV3(auth.WithAuthContext(context.Background(), ac), ev.idx)
 	ev.authCtx = ac
 	ev.markDangling()

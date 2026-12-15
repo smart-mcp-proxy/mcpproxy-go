@@ -15,7 +15,10 @@ import (
 // never from a stored record that disagrees with it. A new site fails here
 // until it is wrapped.
 func TestPolicyBinding_EveryCredentialAuthContextSiteIsBound(t *testing.T) {
-	wrappers := map[string]bool{"ApplyPolicyBinding": true, "policyBind": true, "bindCallerToPin": true}
+	wrappers := map[string]bool{"ApplyPolicyBinding": true, "policyBind": true, "bindCallerToPin": true,
+		// AccessEvaluator.policyBinding is policyBind, or a candidate policy's
+		// binding (runtime.CandidateView.Bind); set only by newAccessEvaluatorIn.
+		"policyBinding": true}
 	for _, dir := range []string{".", filepath.Join("..", "httpapi")} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil {

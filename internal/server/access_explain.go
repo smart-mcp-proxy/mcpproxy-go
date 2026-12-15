@@ -31,14 +31,35 @@ func splitExplainTool(tool string) (server, name string, ok bool) {
 
 // Explain implements runtime.ProfileEvaluator.
 func (p *MCPProxyServer) Explain(_ context.Context, subject profile.AccessSubject, tool string) (*runtime.AccessExplanation, error) {
-	serverName, toolName, ok := splitExplainTool(tool)
-	if !ok {
+	if _, _, ok := splitExplainTool(tool); !ok {
 		return nil, profile.ErrExplainBuiltinTool
 	}
 	ev, err := p.NewAccessEvaluator(subject)
 	if err != nil {
 		return nil, err
 	}
+	return p.explainWith(ev, subject, tool)
+}
+
+// ExplainCandidate implements runtime.CandidateExplainer: the same chain
+// over a candidate policy's profiles and bindings (Spec 149 T068). Tool
+// catalog, approvals and quarantine are the live ones.
+func (p *MCPProxyServer) ExplainCandidate(_ context.Context, subject profile.AccessSubject, tool string, view *runtime.CandidateView) (*runtime.AccessExplanation, error) {
+	if _, _, ok := splitExplainTool(tool); !ok {
+		return nil, profile.ErrExplainBuiltinTool
+	}
+	if view == nil || view.Config == nil || view.Bind == nil {
+		return nil, runtime.ErrEvaluatorUnavailable
+	}
+	ev, err := p.newAccessEvaluatorIn(subject, view.Config, newProfileIndex(view.Config), view.Bind)
+	if err != nil {
+		return nil, err
+	}
+	return p.explainWith(ev, subject, tool)
+}
+
+func (p *MCPProxyServer) explainWith(ev *AccessEvaluator, subject profile.AccessSubject, tool string) (*runtime.AccessExplanation, error) {
+	serverName, toolName, _ := splitExplainTool(tool)
 	verdict := ev.Evaluate(serverName, toolName)
 	_, catalogued := p.EffectiveAnnotations(serverName, toolName)
 	if !catalogued && verdict.Callable {

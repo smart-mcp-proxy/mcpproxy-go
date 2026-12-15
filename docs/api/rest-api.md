@@ -2374,7 +2374,7 @@ The [policy document](../features/policy.md) and its revisions, proposals and pe
 | POST | `/api/v1/policy/diff` | admin; scoped: `ops` only | `{base_revision, valid, label, guard_changed, changes}` |
 | PATCH | `/api/v1/policy/rules` | admin; proposer | `{ops: [{op: add|replace|remove, profile, id, rule}], reason}` |
 | GET | `/api/v1/policy/rules/{profile}/{id}` | admin; scoped: own profile | The rule, its YAML and line range |
-| POST | `/api/v1/policy/explain` | admin; scoped: own profile | `{subject, tool}` → the decision trace |
+| POST | `/api/v1/policy/explain` | admin; scoped: own profile | `{subject, tool, document?}` → the decision trace; `document` (admin only) explains against a candidate, writing nothing |
 | GET | `/api/v1/policy/revisions` | admin | `{revisions}` newest first (`?limit=`) |
 | GET | `/api/v1/policy/revisions/{id}` · `/{id}/diff` | admin | A kept revision; its diff to its base |
 | POST | `/api/v1/policy/rollback` | admin | `{to}`: a new revision with a kept revision's document |

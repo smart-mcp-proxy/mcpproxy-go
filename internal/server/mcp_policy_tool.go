@@ -364,11 +364,15 @@ func (p *MCPProxyServer) policyExplain(ctx context.Context, caller runtime.Polic
 	if err != nil {
 		return nil, err
 	}
-	if raw, ok := args["document"]; ok && raw != nil {
-		return nil, &profilesArgError{msg: "explain: a candidate document is not supported on this door yet", field: "document"}
+	cand, _, err := policyToolArgs(args)
+	if err != nil {
+		return nil, err
 	}
-	q := httpapi.ExplainRequest{Tool: tool}
+	q := httpapi.ExplainRequest{Tool: tool, Candidate: cand}
 	if !caller.Admin {
+		if cand != nil {
+			return nil, &runtime.PolicyForbiddenError{Reason: "a candidate document is for administrators"}
+		}
 		if subject != "" {
 			return nil, &runtime.PolicyForbiddenError{Reason: "subject is for administrators"}
 		}

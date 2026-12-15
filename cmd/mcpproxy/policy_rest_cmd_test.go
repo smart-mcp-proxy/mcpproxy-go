@@ -45,6 +45,8 @@ func newPolicyFakeCore(t *testing.T) *policyFakeCore {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/policy":
 			_, _ = w.Write([]byte(`{"success":true,"data":{"revision":7,"hash":"pr1-x","yaml":"apiVersion: mcpproxy.policy/v1\nprofiles: {}\n"}}`))
+		case r.URL.Path == "/api/v1/policy/explain":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"verdict":"blocked"}}`))
 		case r.URL.Path == "/api/v1/policy/diff":
 			_, _ = w.Write([]byte(`{"success":true,"data":{"base_revision":7,"valid":true,"errors":[],"warnings":[],"label":"narrowing"}}`))
 		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/policy", r.Method == http.MethodPatch:
@@ -174,4 +176,22 @@ func TestPolicyRule_OpsGoToTheHead(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(f.last(http.MethodPatch, "/api/v1/policy/rules").Body), &body))
 	assert.Equal(t, "remove", body.Ops[0]["op"])
 	assert.Equal(t, "no-delete", body.Ops[0]["id"])
+}
+
+func TestPolicyExplain_CandidateSendsTheDocument(t *testing.T) {
+	f := newPolicyFakeCore(t)
+	file := writePolicyFile(t, "# revision: 7\nversion: mcpproxy.policy/v1\nprofiles:\n  p:\n    servers: [github]\n")
+	_, err := runPolicyREST(t, "explain", "--tool", "github:x", "--subject", "profile:p", "--candidate", file)
+	require.NoError(t, err)
+	req := f.last(http.MethodPost, "/api/v1/policy/explain")
+	require.NotNil(t, req)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal([]byte(req.Body), &body))
+	assert.Equal(t, "github:x", body["tool"])
+	assert.NotNil(t, body["document"])
+
+	bad := writePolicyFile(t, "bogus_key: 1\n")
+	_, err = runPolicyREST(t, "explain", "--tool", "github:x", "--candidate", bad)
+	require.Error(t, err)
+	assert.Equal(t, ExitCodeConfigError, classifyError(err))
 }

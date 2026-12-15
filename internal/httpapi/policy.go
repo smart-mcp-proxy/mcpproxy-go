@@ -15,6 +15,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/reqcontext"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
@@ -45,6 +46,7 @@ type PolicyAPI interface {
 	RebasePolicyProposal(ctx context.Context, c internalRuntime.PolicyCaller, door, id string) (*internalRuntime.PolicyProposalView, error)
 	PolicyMigrationPreview() (*policy.Document, []policy.Issue, error)
 	RunPolicyMigration() (*internalRuntime.PolicySnapshot, error)
+	ExplainCandidate(ctx context.Context, subject profile.AccessSubject, tool string, cand *policy.Document) (*internalRuntime.AccessExplanation, error)
 }
 
 var _ PolicyAPI = (*internalRuntime.Runtime)(nil)
@@ -706,11 +708,14 @@ func (s *Server) handlePolicyRollback(w http.ResponseWriter, r *http.Request) {
 type PolicyExplainRequest struct {
 	Subject string `json:"subject,omitempty"`
 	Tool    string `json:"tool"`
+	// Document, administrators only: explain as if this candidate were in
+	// force. Nothing is written.
+	Document *policy.Document `json:"document,omitempty" swaggertype:"object"`
 }
 
 // handlePolicyExplain godoc
 // @Summary Explain one tool decision
-// @Description Administrators: any subject (token:<name>, client:<id>, profile:<name>, anonymous). Scoped callers: their own profile and a server they can see. No side effects.
+// @Description Administrators: any subject (token:<name>, client:<id>, profile:<name>, anonymous), optionally against a candidate document. Scoped callers: their own profile and a server they can see. No side effects.
 // @Tags policy
 // @Accept json
 // @Produce json
@@ -731,8 +736,12 @@ func (s *Server) handlePolicyExplain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := policyCaller(r)
-	q := ExplainRequest{Tool: req.Tool}
+	q := ExplainRequest{Tool: req.Tool, Candidate: req.Document}
 	if !c.Admin {
+		if req.Document != nil {
+			s.writePolicyError(w, r, &internalRuntime.PolicyForbiddenError{Reason: "a candidate document is for administrators"})
+			return
+		}
 		ac := auth.AuthContextFromContext(r.Context())
 		server, _, _ := strings.Cut(req.Tool, ":")
 		if req.Subject != "" || c.Profile == "" || ac == nil || !ac.CanAccessServer(server) {

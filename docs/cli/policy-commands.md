@@ -19,7 +19,7 @@ mcpproxy policy
 ├── diff <file|->
 ├── apply <file|-> [--base N|head] [--yes]
 ├── rule add|set|rm|show
-├── explain --tool <server:tool> [--subject <kind:name>]
+├── explain --tool <server:tool> [--subject <kind:name>] [--candidate <file|->]
 ├── history [-n N]
 ├── rollback <revision> [--yes]
 └── proposals [list|show|approve|reject|rebase]
@@ -71,9 +71,10 @@ A proposal applies only on the revision it was made against: once the policy cha
 
 ```bash
 mcpproxy policy explain --tool github:create_issue --subject token:ci
+mcpproxy policy explain --tool github:create_issue --subject token:ci --candidate policy.yaml
 ```
 
-`--subject` is `token:<name>`, `client:<id>`, `profile:<name>` or `anonymous`. `--candidate` (explaining against a document that is not in force) is not available yet.
+`--subject` is `token:<name>`, `client:<id>`, `profile:<name>` or `anonymous`. `--candidate <file|->` explains as if that document were in force (its profiles and bindings; the tool catalog, approvals and quarantine are the live ones). Nothing is written.
 
 ## Exit codes
 
