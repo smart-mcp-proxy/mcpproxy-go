@@ -468,7 +468,7 @@ func (p *MCPProxyServer) profilesAssign(ctx context.Context, rt *runtime.Runtime
 			if err != nil {
 				return nil, err
 			}
-			if view == nil || !credentialActive(view.CredentialState) {
+			if view == nil || !clientAssignable(view) {
 				return nil, &runtime.NoClientCredentialError{ClientID: client}
 			}
 			pv, err := rt.ProposeClientBinding(ctx, profilesActor(ctx),
@@ -503,7 +503,7 @@ func (p *MCPProxyServer) profilesAssign(ctx context.Context, rt *runtime.Runtime
 		}
 		var targets []runtime.ClientBindingTarget
 		for _, v := range all {
-			if v.Profile == from && credentialActive(v.CredentialState) { // as BulkAssign
+			if v.Profile == from && clientAssignable(&v) { // as BulkAssign
 				targets = append(targets, runtime.ClientBindingTarget{ClientID: v.ID, CurrentMode: v.Mode})
 			}
 		}
@@ -672,8 +672,16 @@ func profilesProposalData(pv *runtime.PolicyProposalView) map[string]any {
 	}
 }
 
-// credentialActive is a client whose binding Spec 108's assign would change:
-// not revoked, not expired.
-func credentialActive(st profile.CredentialState) bool {
-	return st != profile.CredentialStateRevoked && st != profile.CredentialStateExpired
+// clientAssignable is a client whose binding Spec 108's assign would change:
+// an API key that is neither revoked nor expired, or an active browser login.
+func clientAssignable(v *runtime.ClientCredentialView) bool {
+	if v.CredentialState != profile.CredentialStateRevoked && v.CredentialState != profile.CredentialStateExpired {
+		return true
+	}
+	for _, c := range v.Credentials {
+		if c.GrantID != "" && c.State == "active" {
+			return true
+		}
+	}
+	return false
 }

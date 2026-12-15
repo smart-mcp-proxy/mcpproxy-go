@@ -703,6 +703,18 @@ func (r *Runtime) RecordPolicyWriteRefusal(a Actor, door string, cause error) {
 	r.recordPolicyRejection(a, door, 0, cause)
 }
 
+// RecordPolicyNoChange records a write attempt that changed nothing (a
+// migrate with nothing to migrate).
+func (r *Runtime) RecordPolicyNoChange(a Actor, door string) {
+	var head uint64
+	if r.policy != nil {
+		head = r.policy.Snapshot().Revision
+	}
+	r.recordPolicyChange(policyActorOf(a), &storage.PolicyChangeRef{
+		Door: door, Outcome: storage.PolicyChangeNoChange, Base: head, Revision: head,
+	})
+}
+
 // recordPolicyChange writes one policy_change row that is not part of a
 // commit (a proposal, a rejected write, an invalid file), synchronously.
 func (r *Runtime) recordPolicyChange(actor storage.PolicyActor, ref *storage.PolicyChangeRef) {

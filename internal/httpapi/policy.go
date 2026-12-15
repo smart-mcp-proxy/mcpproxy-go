@@ -47,6 +47,7 @@ type PolicyAPI interface {
 	PolicyMigrationPreview() (*policy.Document, []policy.Issue, error)
 	RunPolicyMigration() (*internalRuntime.PolicySnapshot, error)
 	RecordPolicyWriteRefusal(a internalRuntime.Actor, door string, cause error)
+	RecordPolicyNoChange(a internalRuntime.Actor, door string)
 	ExplainCandidate(ctx context.Context, subject profile.AccessSubject, tool string, cand *policy.Document) (*internalRuntime.AccessExplanation, error)
 }
 
@@ -101,43 +102,61 @@ func ScopedExplain(ctx context.Context, explain func(context.Context, ExplainReq
 	if ac == nil {
 		return nil
 	}
-	visible := func(q ExplainRequest) *internalRuntime.AccessExplanation {
+	run := func(q ExplainRequest) *internalRuntime.AccessExplanation {
 		out, err := explain(ctx, q)
-		if err != nil || out == nil || out.Verdict == profile.ExplainVerdictHidden {
+		if err != nil || out == nil {
 			return nil
 		}
-		if out.Verdict == profile.ExplainVerdictBlocked &&
-			(out.FirstFailure == profile.StepToolApproval || out.FirstFailure == profile.StepServerState) {
-			return nil
+		for _, st := range out.Steps {
+			if st.Status == profile.AccessStepFail &&
+				(st.Step == profile.StepToolApproval || st.Step == profile.StepServerState) {
+				return nil // held or unusable: agents are not shown it
+			}
 		}
 		return out
 	}
 	var cred *internalRuntime.AccessExplanation
+	hasCred := false
 	switch {
 	case ac.GrantID != "":
 	case ac.ClientID != "" && clientRoutesSupported:
-		if cred = visible(ExplainRequest{Client: ac.ClientID, Tool: tool}); cred == nil {
-			return nil
-		}
+		hasCred, cred = true, run(ExplainRequest{Client: ac.ClientID, Tool: tool})
 	case ac.AgentName != "" && ac.ClientID == "":
-		if cred = visible(ExplainRequest{Token: ac.AgentName, Tool: tool}); cred == nil {
-			return nil
-		}
+		hasCred, cred = true, run(ExplainRequest{Token: ac.AgentName, Tool: tool})
 	}
-	if effectiveProfile == "" {
-		return cred
-	}
-	if cred != nil && cred.Profile.Name == effectiveProfile {
-		return cred
-	}
-	prof := visible(ExplainRequest{Profile: effectiveProfile, Tool: tool})
-	if prof == nil {
+	if hasCred && cred == nil {
 		return nil
 	}
-	if cred != nil && cred.Verdict != profile.ExplainVerdictAllowed {
-		return cred // the credential refuses it whatever the profile says
+	if effectiveProfile == "" || (cred != nil && cred.Profile.Name == effectiveProfile) {
+		if cred == nil || cred.Verdict == profile.ExplainVerdictHidden {
+			return nil
+		}
+		return cred
+	}
+	// The request runs under another profile than the credential's base
+	// (a session selection, /mcp/p/<profile>): that profile decides, and the
+	// credential's own refusals (its state, its permissions) still apply.
+	prof := run(ExplainRequest{Profile: effectiveProfile, Tool: tool})
+	if prof == nil || prof.Verdict == profile.ExplainVerdictHidden {
+		return nil
+	}
+	if cred != nil && cred.Verdict != profile.ExplainVerdictAllowed && !profileDriven(cred.FirstFailure) {
+		if cred.Verdict == profile.ExplainVerdictHidden {
+			return nil
+		}
+		return cred
 	}
 	return prof
+}
+
+// profileDriven is a failing step the request's profile decides, not the
+// credential.
+func profileDriven(step profile.ExplainStep) bool {
+	switch step {
+	case profile.StepProfile, profile.StepServerInScope, profile.StepToolRule, profile.StepTierCap:
+		return true
+	}
+	return false
 }
 
 // callerSeesServer is the request credential's server visibility (Spec 118:
@@ -1092,7 +1111,8 @@ func (s *Server) handlePolicyMigrate(w http.ResponseWriter, r *http.Request) {
 	}
 	if snap.Revision == 0 {
 		// Nothing to migrate: no revision, but the attempt is recorded.
-		s.recordPolicyRefusal(r, errors.New("nothing to migrate: no profiles or bindings are configured"))
+		c := policyCaller(r)
+		api.RecordPolicyNoChange(c.Actor, internalRuntime.PolicyDoorFor(c.Actor))
 	}
 	s.writeSuccess(w, map[string]any{"revision": snap.Revision, "hash": snap.Hash})
 }

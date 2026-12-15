@@ -76,7 +76,7 @@ mcpproxy policy explain --tool github:create_issue --subject token:ci --candidat
 
 `--subject` is `token:<name>`, `client:<id>`, `profile:<name>` or `anonymous`. `--candidate <file|->` explains as if that document were in force (its profiles and bindings; the tool catalog, approvals and quarantine are the live ones, and so are the credential pins the anonymous binding guard compares against). Nothing is written.
 
-A scoped caller's explain answers for its own credential and for the profile in force for its request (a session selection or `/mcp/p/<profile>`); a tool it cannot see, one held for approval, or one on a server that is not usable answers as not found. Its effective view leaves out rules about servers it cannot see, including server globs other than `*`.
+A scoped caller's explain answers for its own credential and for the profile in force for its request (a session selection or `/mcp/p/<profile>`); a tool it cannot see, one held for approval, or one on a server that is not usable answers as not found. Its effective view leaves out rules about servers it cannot see, including server or tool globs other than `*:*`.
 
 ## Exit codes
 

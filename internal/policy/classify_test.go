@@ -303,7 +303,8 @@ func TestProfileVisibleTo_DropsWhatTheCallerCannotSee(t *testing.T) {
 	doc := classifyDoc(t)
 	p := doc.Profiles["dev"]
 	rules := append(p.RuleList(), Rule{ID: "deny-notion", Effect: EffectDeny, Tools: []string{"notion:delete"}},
-		Rule{ID: "any", Effect: EffectDeny, Tools: []string{"*:drop"}},
+		Rule{ID: "any", Effect: EffectDeny, Tools: []string{"*:*"}},
+		Rule{ID: "any-drop", Effect: EffectDeny, Tools: []string{"*:drop"}},
 		Rule{ID: "fin-glob", Effect: EffectDeny, Tools: []string{"fin*:approve"}})
 	p.Rules = &rules
 	p.Classify = map[string]string{"fs:probe": "read", "notion:x": "write"}
@@ -315,7 +316,7 @@ func TestProfileVisibleTo_DropsWhatTheCallerCannotSee(t *testing.T) {
 	for _, r := range got.RuleList() {
 		ids[r.ID] = true
 	}
-	if ids["deny-notion"] || ids["fin-glob"] || !ids["any"] || !ids["allow-gh"] {
+	if ids["deny-notion"] || ids["fin-glob"] || ids["any-drop"] || !ids["any"] || !ids["allow-gh"] {
 		t.Fatalf("rules: %v", ids)
 	}
 	if _, ok := got.Classify["notion:x"]; ok {
