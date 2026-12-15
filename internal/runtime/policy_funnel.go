@@ -300,8 +300,10 @@ func (r *Runtime) commitPolicyDocLocked(in policyCommitInput) (*storage.PolicyRe
 
 	// Step 4: the closed mirror, written only when something an older binary
 	// reads changes.
+	closedWritten := false
 	if old.Active {
 		if closed, changed := closedMirrorFor(old.Mirror, probe.Mirror); changed {
+			closedWritten = true
 			ps.closedMirror.Store(&closed)
 			if err := r.persistPolicyMirror(); err != nil {
 				return nil, rollback(fmt.Errorf("write closed config mirror: %w", err), nil)
@@ -354,9 +356,17 @@ func (r *Runtime) commitPolicyDocLocked(in policyCommitInput) (*storage.PolicyRe
 	ps.closedMirror.Store(nil)
 	ps.publish(snap)
 	ps.setHealth(PolicyStateOK, "")
-	if err := r.persistPolicyMirror(); err != nil {
-		r.logger.Error("policy revision committed but the config mirror could not be written",
-			zap.Uint64("revision", id), zap.Error(err))
+	// A revision that leaves the mirrored keys as the running config already
+	// has them (a binding of a non-anonymous credential, a rule an older
+	// release cannot express either way) commits no config: it would only
+	// move the marker's revision, which the boot reconcile brings up to date
+	// at the next start, and re-run the commit's reconcile on every
+	// credential write. A closed mirror written in step 4 is always replaced.
+	if closedWritten || !old.Active || policyMirrorKeysDiffer(r.Config(), snap) {
+		if err := r.persistPolicyMirror(); err != nil {
+			r.logger.Error("policy revision committed but the config mirror could not be written",
+				zap.Uint64("revision", id), zap.Error(err))
+		}
 	}
 	if h := ps.hook(func(h *policyTestHooks) func() error { return h.afterCommit }); h != nil {
 		_ = h()
@@ -490,4 +500,13 @@ func movedBindingTokenNames(a, b *policy.Document) []string {
 		}
 	}
 	return out
+}
+
+// policyMirrorKeysDiffer reports whether the running config's mirrored keys
+// differ from the mirror of snap.
+func policyMirrorKeysDiffer(cfg *config.Config, snap *PolicySnapshot) bool {
+	if cfg == nil || snap == nil {
+		return true
+	}
+	return config.MirrorEdited(cfg, snap.Mirror.Profiles, snap.Mirror.AnonymousProfile)
 }

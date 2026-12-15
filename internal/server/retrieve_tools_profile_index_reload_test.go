@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 )
 
@@ -106,12 +107,33 @@ func (f *profileReloadFixture) editedConfig(t *testing.T, servers []string) *con
 	return next
 }
 
+// handEdit sets profile ro's servers the way an operator does: by editing
+// the policy file (Spec 149; the profiles in mcp_config.json are a generated
+// mirror whose hand edits are rewritten) and letting the core reload it.
+func (f *profileReloadFixture) handEdit(t *testing.T, servers []string) {
+	t.Helper()
+	rt := f.srv.runtime
+	snap := rt.PolicySnapshot()
+	require.True(t, snap != nil && snap.Active, "the first profile write creates the policy file")
+	doc := *snap.Document
+	doc.Profiles = map[string]policydoc.Profile{}
+	for k, v := range snap.Document.Profiles {
+		doc.Profiles[k] = v
+	}
+	p := doc.Profiles["ro"]
+	p.Servers = servers
+	doc.Profiles["ro"] = p
+	data, err := policydoc.CanonicalYAML(&doc)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(rt.PolicyHealth().Path, data, 0o600))
+	require.NoError(t, rt.ReloadPolicyFile())
+}
+
 func TestRetrieveTools_ProfileWidenedByHandEditIsSearchableImmediately(t *testing.T) {
 	f := newProfileReloadFixture(t, nil)
 	require.Empty(t, f.search(t, "beta_tool").Tools, "baseline: b is outside ro")
 
-	require.NoError(t, config.SaveConfig(f.editedConfig(t, []string{"a", "b"}), f.cfgPath))
-	require.NoError(t, f.srv.runtime.ReloadConfiguration())
+	f.handEdit(t, []string{"a", "b"})
 
 	assert.Equal(t, []string{"b:beta_tool"}, reloadToolNames(f.search(t, "beta_tool")))
 }
@@ -180,8 +202,7 @@ func TestRetrieveTools_ProfileNarrowedStaleIndexNeverExposes(t *testing.T) {
 				time.Sleep(50 * time.Millisecond)
 			}
 
-			require.NoError(t, config.SaveConfig(f.editedConfig(t, []string{"a"}), f.cfgPath))
-			require.NoError(t, f.srv.runtime.ReloadConfiguration())
+			f.handEdit(t, []string{"a"})
 			// Force the pre-fix window: the per-profile index still holds b.
 			require.NoError(t, f.srv.runtime.IndexManager().RebuildProfileFromShared("ro", []string{"a", "b"}))
 
