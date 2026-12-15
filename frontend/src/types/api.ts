@@ -1233,6 +1233,20 @@ export type RejectionReason = 'queue_full' | 'queue_timeout'
 /** Spec 093: which limiter tier shed the call (activity metadata). */
 export type RejectionScope = 'server' | 'global'
 
+/** Spec 149 FR-024: one policy write attempt. */
+export interface ActivityPolicyChange {
+  door: string
+  outcome: string
+  actor_kind?: string
+  actor_name?: string
+  base?: number
+  revision?: number
+  label?: string
+  summary?: Record<string, unknown>
+  proposal_id?: string
+  error?: string
+}
+
 export interface ActivityRecord {
   id: string
   type: ActivityType
@@ -1255,6 +1269,8 @@ export interface ActivityRecord {
   request_id?: string
   /** X-Request-Id of the REST request that wrote the row; absent for /mcp. `?request_id=` matches it too. */
   transport_request_id?: string
+  /** Spec 149: present on policy_change rows (administrators only). */
+  policy_change?: ActivityPolicyChange
   /**
    * Correlation id of the parent `code_execution` call this record was
    * dispatched from — equal to the parent record's `request_id`. Present only on

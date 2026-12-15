@@ -229,7 +229,7 @@ type PolicyDocumentData struct {
 	Hash     string                       `json:"hash,omitempty"`
 	Document *policy.Document             `json:"document,omitempty"`
 	YAML     string                       `json:"yaml,omitempty"`
-	Health   internalRuntime.PolicyHealth `json:"health"`
+	Health   internalRuntime.PolicyHealth `json:"health" swaggertype:"object"`
 }
 
 // PolicyEffectiveData is GET /policy?view=effective: the caller's own profile.

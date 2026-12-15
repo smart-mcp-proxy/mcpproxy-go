@@ -1976,6 +1976,32 @@ components:
           description: Server name
           type: string
       type: object
+    contracts.ActivityPolicyChange:
+      description: |-
+        PolicyChange is set on a policy_change row (Spec 149 FR-024): which
+        door, what happened and which revision. Administrator-only rows.
+      properties:
+        actor_kind:
+          type: string
+        actor_name:
+          type: string
+        base:
+          type: integer
+        door:
+          type: string
+        error:
+          type: string
+        label:
+          type: string
+        outcome:
+          type: string
+        proposal_id:
+          type: string
+        revision:
+          type: integer
+        summary:
+          type: object
+      type: object
     contracts.ActivityRecord:
       description: |-
         CallTool is, on a call made through call_tool_read / _write /
@@ -2053,6 +2079,8 @@ components:
           description: Correlation id of the parent call (the code_execution whose
             sandbox issued this sub-call)
           type: string
+        policy_change:
+          $ref: '#/components/schemas/contracts.ActivityPolicyChange'
         profile:
           description: |-
             Scope attribution (Spec 108 FR-029): the profile, client and token in
@@ -6001,6 +6029,59 @@ components:
           type: array
           uniqueItems: false
       type: object
+    httpapi.PolicyDocumentData:
+      properties:
+        document:
+          $ref: '#/components/schemas/policy.Document'
+        hash:
+          type: string
+        health:
+          type: object
+        revision:
+          type: integer
+        yaml:
+          type: string
+      type: object
+    httpapi.PolicyExplainRequest:
+      properties:
+        subject:
+          type: string
+        tool:
+          type: string
+      type: object
+    httpapi.PolicyMigrateRequest:
+      properties:
+        dry_run:
+          type: boolean
+      type: object
+    httpapi.PolicyRejectRequest:
+      properties:
+        reason:
+          type: string
+      type: object
+    httpapi.PolicyRollbackRequest:
+      properties:
+        to:
+          type: integer
+      type: object
+    httpapi.PolicyRuleData:
+      properties:
+        current:
+          type: boolean
+        lines:
+          properties:
+            end:
+              type: integer
+            start:
+              type: integer
+          type: object
+        revision:
+          type: integer
+        rule:
+          $ref: '#/components/schemas/policy.Rule'
+        yaml:
+          type: string
+      type: object
     httpapi.ProfileConflictResponse:
       properties:
         code:
@@ -6670,6 +6751,192 @@ components:
           description: '"ready" or "not_ready"'
           type: string
         timestamp:
+          type: string
+      type: object
+    policy.Binding:
+      properties:
+        mode:
+          type: string
+        profile:
+          type: string
+        subject:
+          $ref: '#/components/schemas/policy.Subject'
+      type: object
+    policy.Capabilities:
+      description: 'Capabilities: nil when none of its fields is set.'
+      properties:
+        code_execution:
+          type: boolean
+        management_tools:
+          type: boolean
+        policy:
+          description: '"" | "propose"'
+          type: string
+      type: object
+    policy.Document:
+      properties:
+        bindings:
+          items:
+            $ref: '#/components/schemas/policy.Binding'
+          type: array
+          uniqueItems: false
+        profiles:
+          additionalProperties:
+            $ref: '#/components/schemas/policy.Profile'
+          type: object
+        requires:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        version:
+          type: string
+      type: object
+    policy.Limit:
+      properties:
+        per_hour:
+          type: integer
+        per_minute:
+          type: integer
+      type: object
+    policy.Match:
+      properties:
+        tier:
+          type: string
+      type: object
+    policy.Matcher:
+      properties:
+        equals:
+          $ref: '#/components/schemas/policy.Scalar'
+        forbid:
+          type: boolean
+        glob:
+          type: string
+        matches:
+          type: string
+        max:
+          type: number
+        max_length:
+          type: integer
+        min:
+          type: number
+        min_length:
+          type: integer
+        not_equals:
+          $ref: '#/components/schemas/policy.Scalar'
+        not_matches:
+          type: string
+        not_one_of:
+          items:
+            $ref: '#/components/schemas/policy.Scalar'
+          type: array
+          uniqueItems: false
+        one_of:
+          items:
+            $ref: '#/components/schemas/policy.Scalar'
+          type: array
+          uniqueItems: false
+        optional:
+          type: boolean
+        path_prefix:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        prefix:
+          type: string
+        present:
+          type: boolean
+        subset_of:
+          items:
+            $ref: '#/components/schemas/policy.Scalar'
+          type: array
+          uniqueItems: false
+        suffix:
+          type: string
+      type: object
+    policy.Profile:
+      properties:
+        allow_remote:
+          type: boolean
+        capabilities:
+          $ref: '#/components/schemas/policy.Capabilities'
+        classify:
+          additionalProperties:
+            type: string
+          type: object
+        description:
+          type: string
+        max_tier:
+          type: string
+        rules:
+          description: |-
+            Rules: nil = absent (the legacy profile with no `tools` block), non-nil
+            empty = `rules: []` (the Spec 108 `tools: {}`), which makes a profile
+            non-legacy. A pointer so that difference survives both encoders.
+          items:
+            $ref: '#/components/schemas/policy.Rule'
+          type: array
+          uniqueItems: false
+        servers:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        switchable_to:
+          description: |-
+            SwitchableTo: nil = legacy (unset), non-nil empty = none. Both encoders
+            keep a non-nil pointer to an empty list as `[]`.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        title:
+          type: string
+        tool_response_limit:
+          type: integer
+        unannotated:
+          type: string
+      type: object
+    policy.Rule:
+      properties:
+        args:
+          additionalProperties:
+            $ref: '#/components/schemas/policy.Matcher'
+          type: object
+        description:
+          type: string
+        effect:
+          type: string
+        id:
+          type: string
+        limit:
+          $ref: '#/components/schemas/policy.Limit'
+        match:
+          $ref: '#/components/schemas/policy.Match'
+        tools:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        when:
+          type: string
+      type: object
+    policy.Scalar:
+      properties:
+        value: {}
+      type: object
+    policy.Subject:
+      properties:
+        anonymous:
+          type: boolean
+        client:
+          type: string
+        group:
+          type: string
+        token:
+          type: string
+        user:
           type: string
       type: object
     profile.AccessStepStatus:
@@ -11156,6 +11423,631 @@ paths:
       summary: Get onboarding wizard state and predicates (Spec 046)
       tags:
       - onboarding
+  /api/v1/policy:
+    get:
+      description: 'Administrators get {revision, document, yaml, health}; ?revision=N
+        returns a kept revision. Scoped callers get view=effective only: their own
+        profile.'
+      parameters:
+      - description: 'effective or full (full: administrators)'
+        in: query
+        name: view
+        schema:
+          type: string
+      - description: A kept revision (administrators)
+        in: query
+        name: revision
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: The document
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Agent tokens cannot read the full policy
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_not_kept
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Read the policy document
+      tags:
+      - policy
+    put:
+      description: 'If-Match carries the base revision (428 without, 409 when not
+        the head). Body: {"document": {...}} or application/yaml. Applied → 200 {revision,
+        label}; a narrowing or widening admin write applies.'
+      parameters:
+      - description: Base revision
+        in: header
+        name: If-Match
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revision, label}'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_invalid
+        "428":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: precondition_required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Replace the policy document
+      tags:
+      - policy
+  /api/v1/policy/diff:
+    post:
+      description: '{base_revision, summary, changes, label, guard_changed}. For a
+        proposer, changes lists only the rules its ops name.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The diff
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_forbidden
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Diff a candidate policy against the head
+      tags:
+      - policy
+  /api/v1/policy/explain:
+    post:
+      description: 'Administrators: any subject (token:<name>, client:<id>, profile:<name>,
+        anonymous). Scoped callers: their own profile and a server they can see. No
+        side effects.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.PolicyExplainRequest'
+        description: subject, tool
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The explanation
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: tool not found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Explain one tool decision
+      tags:
+      - policy
+  /api/v1/policy/migrate:
+    post:
+      description: dry_run returns the document the migration would write from the
+        current profiles and bindings. Without it the migration runs when no revision
+        exists yet (409 already_migrated otherwise).
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.PolicyMigrateRequest'
+        description: dry_run
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{document, warnings} or {revision}'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: already_migrated
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Run or preview the policy migration
+      tags:
+      - policy
+  /api/v1/policy/proposals:
+    get:
+      description: Administrators see all; a proposer sees its own.
+      parameters:
+      - description: pending, approved, rejected or stale
+        in: query
+        name: state
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{proposals}'
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Policy proposals
+      tags:
+      - policy
+  /api/v1/policy/proposals/{id}:
+    get:
+      parameters:
+      - description: Proposal id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The proposal
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: proposal_not_found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: One policy proposal with its diff
+      tags:
+      - policy
+  /api/v1/policy/proposals/{id}/approve:
+    post:
+      description: If-Match = the head, which must equal the proposal's base (409
+        proposal_stale otherwise).
+      parameters:
+      - description: Proposal id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: The head revision
+        in: header
+        name: If-Match
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revision, label}'
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: proposal_stale, proposal_closed or revision_conflict
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Approve a policy proposal
+      tags:
+      - policy
+  /api/v1/policy/proposals/{id}/rebase:
+    post:
+      parameters:
+      - description: Proposal id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The proposal
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: proposal_not_rebasable or proposal_closed
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_invalid
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Rebase a per-rule policy proposal onto the head
+      tags:
+      - policy
+  /api/v1/policy/proposals/{id}/reject:
+    post:
+      parameters:
+      - description: Proposal id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.PolicyRejectRequest'
+        description: reason
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The proposal
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: proposal_not_found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Reject a policy proposal
+      tags:
+      - policy
+  /api/v1/policy/revisions:
+    get:
+      parameters:
+      - description: At most this many (default 50)
+        in: query
+        name: limit
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revisions}'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: Administrator credentials required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Policy revisions, newest first
+      tags:
+      - policy
+  /api/v1/policy/revisions/{id}:
+    get:
+      parameters:
+      - description: Revision
+        in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revision, document}'
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_not_kept
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: One policy revision with its document
+      tags:
+      - policy
+  /api/v1/policy/revisions/{id}/diff:
+    get:
+      description: 'When the base is no longer kept: base_kept false and the summary
+        stored with the revision.'
+      parameters:
+      - description: Revision
+        in: path
+        name: id
+        required: true
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The diff
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_not_kept
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Diff of a revision against its base
+      tags:
+      - policy
+  /api/v1/policy/rollback:
+    post:
+      description: Makes a new revision (source rollback) with that revision's document.
+        If-Match = the head.
+      parameters:
+      - description: Base revision
+        in: header
+        name: If-Match
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.PolicyRollbackRequest'
+        description: to
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revision, label}'
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_not_kept
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_conflict
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Roll the policy back to a kept revision
+      tags:
+      - policy
+  /api/v1/policy/rules:
+    patch:
+      description: '{ops:[{op,profile,id,rule}], reason?, decision_id?} with If-Match.
+        Administrators: applies. A proposer (own profile only): narrowing applies,
+        widening → 202 with the proposal.'
+      parameters:
+      - description: Base revision
+        in: header
+        name: If-Match
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{revision, label}'
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{proposal}'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: revision_conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_invalid
+        "428":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: precondition_required
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Add, replace or remove rules
+      tags:
+      - policy
+  /api/v1/policy/rules/{profile}/{id}:
+    get:
+      description: 'Administrators: any profile. A scoped caller: its own profile
+        only (uniform 404 otherwise). ?revision=N reads a kept revision.'
+      parameters:
+      - description: Profile
+        in: path
+        name: profile
+        required: true
+        schema:
+          type: string
+      - description: Rule id
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: A kept revision
+        in: query
+        name: revision
+        schema:
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/data'
+                properties:
+                  data:
+                    type: object
+                  error:
+                    type: string
+                  request_id:
+                    type: string
+                  success:
+                    type: boolean
+                type: object
+          description: The rule
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: rule not found, or revision_not_kept
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: One rule with its source lines
+      tags:
+      - policy
+  /api/v1/policy/schema:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+          description: The JSON Schema
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: JSON Schema of mcpproxy.policy/v1
+      tags:
+      - policy
+  /api/v1/policy/validate:
+    post:
+      description: 'Administrators send a document or rule ops; a proposer (capabilities.policy:
+        propose) sends ops on its own profile only. Applies nothing.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: '{valid, errors, warnings, requires}'
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: policy_forbidden
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Validate a candidate policy
+      tags:
+      - policy
   /api/v1/preflight:
     post:
       description: 'Deterministic, side-effect-free availability check for a caller-supplied
