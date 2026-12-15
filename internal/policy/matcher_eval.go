@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"path"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -145,7 +146,7 @@ func compileMatcher(argPath string, m Matcher) (*compiledMatcher, error) {
 		if len(*src) > MaxRegexLength {
 			return nil, fmt.Errorf("%s pattern is longer than %d characters", cm.kind, MaxRegexLength)
 		}
-		cm.re, err = regexp.Compile(`^(?:` + *src + `)$`)
+		cm.re, err = compileAnchored(*src)
 	case "path_prefix":
 		if len(m.PathPrefix) == 0 || len(m.PathPrefix) > MaxListValues {
 			return nil, fmt.Errorf("path_prefix lists %d entries; 1 to %d", len(m.PathPrefix), MaxListValues)
@@ -155,6 +156,9 @@ func compileMatcher(argPath string, m Matcher) (*compiledMatcher, error) {
 				return nil, fmt.Errorf("path_prefix entry %q is not an absolute POSIX path", p)
 			}
 			cm.prefixes = append(cm.prefixes, path.Clean(p))
+			if escapesRoot(p) {
+				return nil, fmt.Errorf("path_prefix entry %q climbs above the root", p)
+			}
 		}
 	case "min", "max":
 		v := m.Min
@@ -164,7 +168,7 @@ func compileMatcher(argPath string, m Matcher) (*compiledMatcher, error) {
 		if math.IsNaN(*v) || math.IsInf(*v, 0) {
 			return nil, fmt.Errorf("%s must be a finite number", cm.kind)
 		}
-		cm.bound = new(big.Rat).SetFloat64(*v)
+		cm.bound = ratOfFloat(*v)
 	case "max_length", "min_length":
 		n := m.MaxLength
 		if n == nil {
@@ -218,9 +222,51 @@ func operandOf(v any) (operand, bool) {
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return operand{}, false
 		}
-		return operand{t: typeNumber, num: new(big.Rat).SetFloat64(x)}, true
+		return operand{t: typeNumber, num: ratOfFloat(x)}, true
 	}
 	return operand{}, false
+}
+
+// compileAnchored compiles a matches / not_matches pattern as a full match.
+// The pattern must compile on its own first: wrapping alone would accept
+// `dev)|(?:prod` and turn it into a start-only match.
+func compileAnchored(src string) (*regexp.Regexp, error) {
+	if _, err := regexp.Compile(src); err != nil {
+		return nil, err
+	}
+	return regexp.Compile(`^(?:` + src + `)$`)
+}
+
+// ratOfFloat reads a float64 as the decimal it was written as: the shortest
+// spelling that round-trips (strconv 'g', -1). A YAML operand `0.1` and a
+// caller's `0.1` (json.Number or float64) are then the same rational, and
+// the plain decoder and UseNumber agree on every number a float64 holds
+// exactly in decimal.
+func ratOfFloat(x float64) *big.Rat {
+	r, ok := new(big.Rat).SetString(strconv.FormatFloat(x, 'g', -1, 64))
+	if !ok {
+		return new(big.Rat).SetFloat64(x)
+	}
+	return r
+}
+
+// escapesRoot reports whether lexical cleaning of an absolute path climbs
+// above the root (a leading ".." after cleaning, Spec 127): "/../x".
+func escapesRoot(p string) bool {
+	depth := 0
+	for _, seg := range strings.Split(p, "/") {
+		switch seg {
+		case "", ".":
+		case "..":
+			depth--
+			if depth < 0 {
+				return true
+			}
+		default:
+			depth++
+		}
+	}
+	return false
 }
 
 // resolved is one argument path, resolved once per call.
@@ -234,12 +280,194 @@ type resolved struct {
 
 // argEval evaluates matchers against one call's arguments under one shared
 // budget. Not safe for concurrent use; one per call.
+//
+// DecideCall calls prepare first: every distinct path of every rule that
+// selects the tool is resolved and charged up front, without
+// short-circuiting (Spec 127 FR-014), or the whole argument tree when a CEL
+// condition reads `args`. The charge is then a function of the set of
+// paths alone, never of rule order or of which rule decided first: a rule
+// set whose paths are a subset of another's never runs out of budget where
+// the larger set completes (the guard relies on this, FR-018). When the
+// budget runs out every matcher of the call is unevaluable.
+//
+// Without prepare (matcher unit tests only) paths are charged lazily on
+// first use.
 type argEval struct {
-	args  map[string]any
-	nodes int
-	bytes int
-	spent bool
-	cache map[string]resolved
+	args     map[string]any
+	nodes    int
+	bytes    int
+	spent    bool
+	prepared bool
+	whole    bool // the whole tree was charged (CEL)
+	cache    map[string]resolved
+}
+
+// prepare resolves and charges paths (and the whole tree when whole) once.
+func (e *argEval) prepare(paths []string, whole bool) {
+	e.prepared = true
+	e.cache = make(map[string]resolved, len(paths))
+	if whole {
+		e.chargeWhole()
+		for _, p := range paths {
+			e.cache[p] = e.walkFree(strings.Split(p, "."))
+		}
+		return
+	}
+	root := &pathTrie{}
+	for _, p := range paths {
+		root.add(p)
+	}
+	e.walkTrie(e.args, root)
+}
+
+// chargeWhole charges every node of the argument tree once: one node per
+// value, and the bytes of every string, number spelling and object key. It
+// is idempotent. A tree it accepts costs at least as much as any set of
+// paths through it.
+func (e *argEval) chargeWhole() bool {
+	if e.whole {
+		return !e.spent
+	}
+	e.whole = true
+	var walk func(v any) bool
+	walk = func(v any) bool {
+		if !e.charge(1, 0) {
+			return false
+		}
+		switch x := v.(type) {
+		case map[string]any:
+			for k, el := range x {
+				if !e.charge(0, len(k)) || !walk(el) {
+					return false
+				}
+			}
+		case []any:
+			for _, el := range x {
+				if !walk(el) {
+					return false
+				}
+			}
+		case string:
+			return e.charge(0, len(x))
+		case json.Number:
+			return e.charge(0, len(x))
+		}
+		return true
+	}
+	if e.args != nil && !walk(e.args) {
+		return false
+	}
+	return !e.spent
+}
+
+// pathTrie is the set of argument paths of one call, by segment.
+type pathTrie struct {
+	children map[string]*pathTrie
+	ends     []string // full paths that end at this node
+}
+
+func (t *pathTrie) add(p string) {
+	n := t
+	for _, seg := range strings.Split(p, ".") {
+		if n.children == nil {
+			n.children = map[string]*pathTrie{}
+		}
+		c := n.children[seg]
+		if c == nil {
+			c = &pathTrie{}
+			n.children[seg] = c
+		}
+		n = c
+	}
+	for _, x := range n.ends {
+		if x == p {
+			return
+		}
+	}
+	n.ends = append(n.ends, p)
+}
+
+// setAll gives every path at or under t the same resolution.
+func (e *argEval) setAll(t *pathTrie, r resolved) {
+	for _, p := range t.ends {
+		e.cache[p] = r
+	}
+	for _, c := range t.children {
+		e.setAll(c, r)
+	}
+}
+
+// walkTrie resolves every path of t below cur, charging each visited node
+// once (one node per segment step, and each terminal value as walk does).
+func (e *argEval) walkTrie(cur any, t *pathTrie) {
+	segs := make([]string, 0, len(t.children))
+	for seg := range t.children {
+		segs = append(segs, seg)
+	}
+	sort.Strings(segs)
+	for _, seg := range segs {
+		child := t.children[seg]
+		if !e.charge(1, 0) {
+			return
+		}
+		if cur == nil {
+			e.setAll(child, resolved{}) // no arguments, or null on the way: absent
+			continue
+		}
+		obj, ok := cur.(map[string]any)
+		if !ok {
+			e.setAll(child, resolved{bad: true}) // an array or a scalar on the way
+			continue
+		}
+		next, found := obj[seg]
+		if !found {
+			e.setAll(child, resolved{})
+			continue
+		}
+		if len(child.ends) > 0 {
+			if !e.chargeValue(next) {
+				return
+			}
+			for _, p := range child.ends {
+				e.cache[p] = resolved{present: true, value: next}
+			}
+		}
+		if len(child.children) > 0 {
+			if next == nil {
+				for _, c := range child.children {
+					e.setAll(c, resolved{}) // null on the way: absent
+				}
+				continue
+			}
+			e.walkTrie(next, child)
+			if e.spent {
+				return
+			}
+		}
+	}
+}
+
+// walkFree resolves a path without charging (the tree is already paid).
+func (e *argEval) walkFree(segments []string) resolved {
+	var cur any = e.args
+	for i, seg := range segments {
+		if cur == nil {
+			return resolved{}
+		}
+		obj, ok := cur.(map[string]any)
+		if !ok {
+			return resolved{bad: true}
+		}
+		next, found := obj[seg]
+		if !found {
+			return resolved{}
+		}
+		if next == nil && i < len(segments)-1 {
+			return resolved{}
+		}
+		cur = next
+	}
+	return resolved{present: true, value: cur}
 }
 
 func newArgEval(args map[string]any) *argEval {
@@ -334,7 +562,15 @@ func (e *argEval) chargeValue(v any) bool {
 
 // eval gives the matcher's outcome for this call.
 func (e *argEval) eval(cm *compiledMatcher) Outcome {
-	r := e.resolve(cm)
+	var r resolved
+	if e.prepared {
+		var ok bool
+		if r, ok = e.cache[cm.path]; !ok || e.spent {
+			return Unevaluable // not prepared, or the call is over the budget
+		}
+	} else {
+		r = e.resolve(cm)
+	}
 	if r.bad {
 		return Unevaluable
 	}
@@ -389,13 +625,13 @@ func exactNumber(v any) (*big.Rat, bool) {
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return nil, false
 		}
-		return new(big.Rat).SetFloat64(x), true
+		return ratOfFloat(x), true
 	case float32:
 		f := float64(x)
 		if math.IsNaN(f) || math.IsInf(f, 0) {
 			return nil, false
 		}
-		return new(big.Rat).SetFloat64(f), true
+		return ratOfFloat(f), true
 	case int:
 		return new(big.Rat).SetInt64(int64(x)), true
 	case int64:
@@ -454,7 +690,12 @@ func (cm *compiledMatcher) inOperands(v operand, t valueType) (in, ok bool) {
 	case typeArray, typeObject, typeUnknown:
 		return false, false
 	case typeNull:
-		// null compares as a value: it equals only a null operand.
+		// null compares as a value only against a list that names null; a
+		// null where the operands expect another type is unevaluable (an
+		// upstream may read null as its default, e.g. branch main).
+		if len(cm.operandTypes) > 0 && !cm.hasNull() {
+			return false, false
+		}
 	default:
 		// Operands that are all null impose no type: any scalar is unequal.
 		if len(cm.operandTypes) > 0 && !cm.operandTypes[t] {
@@ -467,6 +708,15 @@ func (cm *compiledMatcher) inOperands(v operand, t valueType) (in, ok bool) {
 		}
 	}
 	return false, true
+}
+
+func (cm *compiledMatcher) hasNull() bool {
+	for _, op := range cm.operands {
+		if op.t == typeNull {
+			return true
+		}
+	}
+	return false
 }
 
 func (cm *compiledMatcher) evalValue(raw any) Outcome {
@@ -489,17 +739,18 @@ func (cm *compiledMatcher) evalValue(raw any) Outcome {
 		if !isArr {
 			return Unevaluable
 		}
+		// Every element is type-checked before membership decides, so the
+		// result does not depend on element order.
+		all := true
 		for _, el := range arr {
 			ev, et := valueOf(el)
 			in, ok := cm.inOperands(ev, et)
 			if !ok {
 				return Unevaluable
 			}
-			if !in {
-				return Fails
-			}
+			all = all && in
 		}
-		return Holds
+		return boolOutcome(all)
 	case "max_length", "min_length":
 		var n int
 		switch x := raw.(type) {
@@ -567,7 +818,10 @@ func (cm *compiledMatcher) pathPrefix(s string) Outcome {
 	if !strings.HasPrefix(s, "/") || !cleanPathValue(s) {
 		return Unevaluable
 	}
-	cleaned := path.Clean(s) // absolute: never escapes the root
+	if escapesRoot(s) {
+		return Unevaluable // Spec 127: a value climbing above the root is refused
+	}
+	cleaned := path.Clean(s)
 	for _, p := range cm.prefixes {
 		if p == "/" || cleaned == p || strings.HasPrefix(cleaned, p+"/") {
 			return Holds

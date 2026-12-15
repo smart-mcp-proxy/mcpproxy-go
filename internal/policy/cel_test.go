@@ -166,3 +166,43 @@ func TestCEL_ReadsIdentity(t *testing.T) {
 		}
 	}
 }
+
+// TestCEL_NumbersAreExactDoubles: every number reaches CEL as a double,
+// whichever decoder the door used, and a number that is not the double its
+// decimal spelling names is unevaluable instead of rounded.
+func TestCEL_NumbersAreExactDoubles(t *testing.T) {
+	for name, v := range map[string]any{"float64": float64(499), "json.Number": json.Number("499"), "int": 499} {
+		in := celInput(map[string]any{"amount": v})
+		if got := evalCEL(t, "args.amount + 1.0 <= 500.0", in); got != Holds {
+			t.Errorf("%s: arithmetic got %s, want holds", name, got)
+		}
+		if got := evalCEL(t, "args.amount == 499", in); got != Holds {
+			t.Errorf("%s: equality with an int literal got %s, want holds", name, got)
+		}
+	}
+	for _, lit := range []string{"500.00000000000001", "9007199254740993"} {
+		in := celInput(map[string]any{"amount": json.Number(lit)})
+		if got := evalCEL(t, "args.amount > 500.0", in); got != Unevaluable {
+			t.Errorf("%s: got %s, want unevaluable (not exactly a double)", lit, got)
+		}
+	}
+	in := celInput(map[string]any{"rate": json.Number("0.1")})
+	if got := evalCEL(t, "args.rate == 0.1", in); got != Holds {
+		t.Errorf("0.1: got %s, want holds", got)
+	}
+}
+
+// TestCEL_RegexPatternMustBeLiteral: a pattern from the arguments would be
+// compiled per call outside the cost limit.
+func TestCEL_RegexPatternMustBeLiteral(t *testing.T) {
+	for _, expr := range []string{`args.s.matches(args.p)`, `matches(args.s, args.p)`, `args.s.matches("^" + args.p)`, `args.s.matches("(")`} {
+		if _, err := compileCEL(expr); err == nil {
+			t.Errorf("%q accepted; want rejected", expr)
+		}
+	}
+	for _, expr := range []string{`args.s.matches("^a+$")`, `matches(args.s, "^a")`} {
+		if _, err := compileCEL(expr); err != nil {
+			t.Errorf("%q rejected: %v", expr, err)
+		}
+	}
+}

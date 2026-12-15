@@ -88,10 +88,6 @@ func Compile(doc *Document, revision uint64, hash string) (*Compiled, error) {
 		}
 		hash = h
 	}
-	canon, err := Canonicalize(doc)
-	if err != nil {
-		return nil, err
-	}
 	c := &Compiled{
 		Revision: revision,
 		Hash:     hash,
@@ -99,7 +95,7 @@ func Compile(doc *Document, revision uint64, hash string) (*Compiled, error) {
 		Bindings: make(map[SubjectKey]Binding, len(doc.Bindings)),
 	}
 	for name, p := range doc.Profiles {
-		cp, err := compileProfile(name, p, canon.Profiles[name])
+		cp, err := compileProfile(name, p)
 		if err != nil {
 			return nil, fmt.Errorf("profile %q: %w", name, err)
 		}
@@ -114,7 +110,7 @@ func Compile(doc *Document, revision uint64, hash string) (*Compiled, error) {
 	return c, nil
 }
 
-func compileProfile(name string, p, canon Profile) (*CompiledProfile, error) {
+func compileProfile(name string, p Profile) (*CompiledProfile, error) {
 	pc := ProjectProfile(name, p)
 	lc := ListingProjection(name, p)
 	cp := &CompiledProfile{
@@ -124,7 +120,11 @@ func compileProfile(name string, p, canon Profile) (*CompiledProfile, error) {
 		Config:        pc,
 		ListingConfig: lc,
 	}
-	for _, r := range canon.RuleList() { // sorted by id
+	// The rules as written (validated), sorted by id. Never the canonical
+	// copy: its YAML round trip may fold an operand (U+0085 to a space).
+	rules := append([]Rule(nil), p.RuleList()...)
+	sort.SliceStable(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
+	for _, r := range rules {
 		cr, err := compileRule(r)
 		if err != nil {
 			return nil, fmt.Errorf("rule %q: %w", r.ID, err)

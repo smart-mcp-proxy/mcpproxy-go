@@ -148,8 +148,24 @@ func Suggest(in SuggestInput, verify VerifyFunc) (Suggestion, error) {
 		return out, nil
 	}
 	s := &suggester{in: in, verify: verify, seen: map[string]bool{}, noted: map[string]bool{}}
-	s.expand(step{doc: in.Doc, ids: map[string]bool{}}, in.Refusal, in.Reason, 0)
-	out.Candidates = s.out
+	// The stored refusal may be older than the policy: decide the call
+	// against the base revision first and start from what refuses it now.
+	start := step{doc: in.Doc, ids: map[string]bool{}}
+	switch now := verify(in.Doc); {
+	case now.Passes && now.Ask == nil:
+		out.Note = "the call passes under the current policy; nothing to change"
+		return out, nil
+	case now.Refusal != nil:
+		if now.Refusal.Profile != in.Refusal.Profile || now.Refusal.ID != in.Refusal.ID {
+			s.note(fmt.Sprintf("the call is now refused by rule %q", now.Refusal.ID))
+		}
+		s.expand(start, now.Refusal, now.Reason, 0)
+	default:
+		s.follow(start, now, 0, false)
+	}
+	if len(s.out) > 0 {
+		out.Candidates = s.out
+	}
 	if len(s.out) == 0 && len(s.notes) == 0 {
 		s.note("no change of the deciding rule lets this call pass")
 	}

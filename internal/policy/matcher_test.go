@@ -168,6 +168,23 @@ func TestMatcherBudget(t *testing.T) {
 			t.Fatalf("second path after the budget is spent: got %s, want unevaluable", got)
 		}
 	})
+	t.Run("prepared: over the budget makes every path unevaluable, in any order", func(t *testing.T) {
+		for _, order := range [][]string{{"s", "t"}, {"t", "s"}} {
+			e := newArgEval(map[string]any{"s": big, "t": "x"})
+			e.prepare(order, false)
+			for _, p := range order {
+				if got := e.eval(mustMatcher(t, p, Matcher{Prefix: strPtr("")})); got != Unevaluable {
+					t.Fatalf("order %v, path %s: got %s, want unevaluable", order, p, got)
+				}
+			}
+		}
+	})
+	t.Run("prepared whole tree counts object keys", func(t *testing.T) {
+		e := newArgEval(map[string]any{strings.Repeat("k", maxBudgetBytes+1): true})
+		if e.chargeWhole() {
+			t.Fatal("a 1 MiB key fit the budget")
+		}
+	})
 	t.Run("unrelated large arguments cost nothing", func(t *testing.T) {
 		e := newArgEval(map[string]any{"blob": big + big, "force": true})
 		if got := e.eval(mustMatcher(t, "force", Matcher{Equals: &Scalar{Value: true}})); got != Holds {

@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -245,6 +246,9 @@ func TestSuggest_OtherGateStillRefuses(t *testing.T) {
 	if len(s.Candidates) != 0 {
 		t.Fatalf("candidates returned while another gate refuses: %+v", s.Candidates)
 	}
+	if b, _ := json.Marshal(s); !strings.Contains(string(b), `"candidates":[]`) {
+		t.Errorf("an empty candidate list must serialize as []: %s", b)
+	}
 	if !strings.Contains(s.Note, "tool_disabled") {
 		t.Fatalf("note does not name the gate: %q", s.Note)
 	}
@@ -345,5 +349,22 @@ func TestSuggest_NotARuleRefusal(t *testing.T) {
 	s, err := Suggest(SuggestInput{Doc: doc, Call: call("github", "push", profile.TierWrite, nil), Refusal: &RuleRef{Profile: "ops", ID: "gone", Effect: EffectDeny}, Reason: ReasonDeniedByRule, ArgsComplete: true}, func(*Document) Verdict { return Verdict{} })
 	if err != nil || len(s.Candidates) != 0 || s.Note == "" {
 		t.Fatalf("got %+v, %v", s, err)
+	}
+}
+
+// TestSuggest_StaleRefusal: a refusal recorded under an older revision is
+// re-decided against the base first; a call that passes now gets no
+// candidate (never "remove the rule that now admits it").
+func TestSuggest_StaleRefusal(t *testing.T) {
+	in := call("github", "push", profile.TierWrite, map[string]any{"force": true})
+	old := mustParse(t, suggestDoc)
+	ref, reason := refusalOf(t, old, in)
+	now := mustParse(t, strings.Replace(suggestDoc, "args: {force: {equals: true}}", "args: {force: {equals: false}}", 1))
+	s, err := Suggest(SuggestInput{Doc: now, Base: 42, DecisionID: "dec-1", Call: in, Refusal: ref, Reason: reason, ArgsComplete: true}, decideVerifier(t, in, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Candidates) != 0 || !strings.Contains(s.Note, "passes") {
+		t.Fatalf("got %+v, want no candidates and a note that the call passes", s)
 	}
 }

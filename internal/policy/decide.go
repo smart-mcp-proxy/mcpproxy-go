@@ -1,6 +1,8 @@
 package policy
 
 import (
+	"sort"
+
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 )
 
@@ -110,10 +112,15 @@ func (ce *callEval) celVars() (map[string]any, bool) {
 		return ce.vars, !ce.varsErr
 	}
 	ce.built = true
-	var nodes, bytes int
 	var args any = map[string]any{}
+	// The whole tree is charged to the call's one budget (DecideCall has
+	// already done so when a selected rule has `when`).
+	if !ce.args.chargeWhole() {
+		ce.varsErr = true
+		return nil, false
+	}
 	if ce.in.Args != nil {
-		a, err := celArgs(ce.in.Args, &nodes, &bytes)
+		a, err := celArgs(ce.in.Args)
 		if err != nil {
 			ce.varsErr = true
 			return nil, false
@@ -143,6 +150,41 @@ func (ce *callEval) celVars() (map[string]any, bool) {
 		celVarProfile: ce.in.Profile,
 	}
 	return ce.vars, true
+}
+
+// prepare charges the call's budget once for every rule of the profile that
+// selects the tool, before any rule is evaluated (see argEval).
+func (ce *callEval) prepare(cp *CompiledProfile, identity string) {
+	paths, whole := selectedArgUse(cp, identity, ce.tier)
+	ce.args.prepare(paths, whole)
+}
+
+// selectedArgUse lists the distinct argument paths read by the profile's
+// conditional rules that select the tool, sorted, and whether any of them
+// has a CEL condition (which reads the whole argument tree).
+func selectedArgUse(cp *CompiledProfile, identity string, tier profile.Tier) ([]string, bool) {
+	seen := map[string]bool{}
+	whole := false
+	for _, rules := range [][]CompiledRule{cp.Deny, cp.Require, cp.Allow, cp.Ask, cp.Limit} {
+		for i := range rules {
+			r := &rules[i]
+			if !r.Conditional || !r.selects(identity, tier) {
+				continue
+			}
+			for _, m := range r.matchers {
+				seen[m.path] = true
+			}
+			if r.program != nil {
+				whole = true
+			}
+		}
+	}
+	paths := make([]string, 0, len(seen))
+	for p := range seen {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	return paths, whole
 }
 
 func ref(profileName string, r *CompiledRule, argPath, kind string) *RuleRef {
@@ -181,6 +223,7 @@ func DecideCall(c *Compiled, in CallInput) Decision {
 	}
 	identity := in.Server + ":" + in.Tool
 	ce := newCallEval(in, tier)
+	ce.prepare(cp, identity)
 	refuse := func(step, reason string, r *RuleRef) Decision {
 		d.Step, d.Reason, d.Rule = step, reason, r
 		return d

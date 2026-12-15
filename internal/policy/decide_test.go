@@ -387,3 +387,62 @@ func TestDecideCall_EquivalentToSpec108(t *testing.T) {
 		}
 	}
 }
+
+// TestDecideCall_BudgetIsChargedOnce: the call's budget is charged up front
+// for every selected rule's paths (or the whole tree with CEL), once; the
+// result does not depend on which rule is evaluated first, and a matcher and
+// a CEL condition reading the same array do not pay for it twice.
+func TestDecideCall_BudgetIsChargedOnce(t *testing.T) {
+	big := strings.Repeat("a", maxBudgetBytes)
+	t.Run("over-budget paths refuse whatever the rule order", func(t *testing.T) {
+		c := mustCompile(t, `version: mcpproxy.policy/v1
+requires: [args]
+profiles:
+  ops:
+    servers: [github]
+    rules:
+      - {id: a, effect: deny, tools: ["github:push"], args: {blob: {equals: "x"}}}
+      - {id: b, effect: deny, tools: ["github:push"], args: {tag: {equals: "y"}}}
+`)
+		// Each path alone fits; together they are one byte over.
+		d := DecideCall(c, call("github", "push", profile.TierWrite, map[string]any{"blob": big, "tag": "x"}))
+		if d.Admitted || d.Reason != ReasonRuleUnevaluable {
+			t.Fatalf("got %s, want refused rule_unevaluable", describe(d))
+		}
+	})
+	t.Run("matcher and CEL share one charge", func(t *testing.T) {
+		items := make([]any, 6000)
+		for i := range items {
+			items[i] = "x"
+		}
+		c := mustCompile(t, `version: mcpproxy.policy/v1
+requires: [args, cel]
+profiles:
+  ops:
+    servers: [github]
+    rules:
+      - {id: r, effect: require, tools: ["github:push"], args: {items: {max_length: 6000}}, when: 'size(args.items) == 6000'}
+`)
+		d := DecideCall(c, call("github", "push", profile.TierWrite, map[string]any{"items": items}))
+		if !d.Admitted {
+			t.Fatalf("got %s, want admitted", describe(d))
+		}
+	})
+}
+
+// TestCompile_OperandsAsWritten: rules are compiled from the document as
+// written, never from its canonical round trip.
+func TestCompile_OperandsAsWritten(t *testing.T) {
+	doc, issues := Parse([]byte("version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  ops:\n    servers: [github]\n    rules:\n      - {id: d, effect: deny, tools: [\"github:push\"], args: {tag: {equals: \"A\\u0085B\"}}}\n"))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	c, err := Compile(doc, 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := DecideCall(c, call("github", "push", profile.TierWrite, map[string]any{"tag": "A\u0085B"}))
+	if d.Admitted || d.Reason != ReasonDeniedByRule {
+		t.Fatalf("got %s, want denied_by_rule", describe(d))
+	}
+}

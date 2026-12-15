@@ -442,7 +442,7 @@ func (v *validator) matcher(path, argPath string, m Matcher) {
 		}
 	}
 	for j, pfx := range m.PathPrefix {
-		if !strings.HasPrefix(pfx, "/") || !cleanPathValue(pfx) {
+		if !strings.HasPrefix(pfx, "/") || !cleanPathValue(pfx) || escapesRoot(pfx) {
 			v.err(ptr(path, "path_prefix", j), CodePathNotAbsolute, "path_prefix entry %q is not an absolute POSIX path", pfx)
 		}
 	}
@@ -454,7 +454,7 @@ func (v *validator) matcher(path, argPath string, m Matcher) {
 			v.err(path+"/"+name, CodeInvalidRegex, "%s pattern is %d characters; at most %d", name, len(*re), MaxRegexLength)
 			continue
 		}
-		if _, err := regexp.Compile(`^(?:` + *re + `)$`); err != nil {
+		if _, err := compileAnchored(*re); err != nil {
 			v.err(path+"/"+name, CodeInvalidRegex, "%s pattern does not compile under RE2: %v", name, err)
 		}
 	}

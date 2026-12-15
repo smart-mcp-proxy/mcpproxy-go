@@ -3,6 +3,7 @@ package policy
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
@@ -89,6 +90,21 @@ func TestGuard_RuleAware(t *testing.T) {
 			boundExtra: "    unannotated: as_read\n    classify: {\"github:mystery\": destructive}\n", anonExtra: "    unannotated: as_read\n    classify: {\"github:mystery\": read}\n",
 			boundRules: "      - {id: t, effect: require, match: {tier: write}, args: {reason: {present: true}}}\n",
 			anonRules:  "      - {id: t, effect: require, match: {tier: write}, args: {reason: {present: true}}}\n", want: true},
+		{name: "shared conditional allow, bound denies the tool outright",
+			boundExtra: "    max_tier: write\n", anonExtra: "    max_tier: write\n",
+			boundRules: allowDelete + "      - {id: no-delete, effect: deny, tools: [\"github:delete_repo\"]}\n",
+			anonRules:  allowDelete, want: true},
+		{name: "identical when reading tool.tier with different classifications",
+			boundExtra: "    unannotated: as_read\n    classify: {\"github:mystery\": write}\n", anonExtra: "    unannotated: as_read\n    classify: {\"github:mystery\": read}\n",
+			boundRules: "      - {id: w, effect: deny, tools: [\"github:mystery\"], when: 'tool.tier == \"write\"'}\n",
+			anonRules:  "      - {id: w, effect: deny, tools: [\"github:mystery\"], when: 'tool.tier == \"write\"'}\n", want: true},
+		{name: "bound's extra allow paths can spend the budget a shared allow needs",
+			boundExtra: "    max_tier: write\n", anonExtra: "    max_tier: write\n",
+			boundRules: allowDelete + "      - {id: a-items, effect: allow, tools: [\"github:delete_repo\"], args: {items: {max_length: 1}}}\n",
+			anonRules:  allowDelete, want: true},
+		{name: "bound repeats a shared rule many times",
+			boundRules: denyForce + strings.ReplaceAll(denyForce, "no-force", "no-force-2") + strings.ReplaceAll(denyForce, "no-force", "no-force-3"),
+			anonRules:  denyForce, want: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,13 +1,12 @@
 package policy
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"sync"
 
 	"cel.dev/cel-go/cel"
+	celast "cel.dev/cel-go/common/ast"
 	"cel.dev/cel-go/common/cost"
 	"cel.dev/cel-go/common/types"
 )
@@ -47,6 +46,7 @@ func celEnv() (*cel.Env, error) {
 			cel.CrossTypeNumericComparisons(true),
 			cel.ParserRecursionLimit(celMaxRecursion),
 			cel.ParserExpressionSizeLimit(MaxCELLength),
+			cel.ASTValidators(cel.ValidateRegexLiterals()),
 		)
 	})
 	return celEnvVal, celEnvErr
@@ -81,6 +81,9 @@ func compileCEL(src string) (*celProgram, error) {
 	if !ast.OutputType().IsExactType(cel.BoolType) {
 		return nil, fmt.Errorf("the condition must be boolean, it is %s; compare the value, for example `args.force == true`", ast.OutputType())
 	}
+	if err := regexPatternsLiteral(ast); err != nil {
+		return nil, err
+	}
 	est, err := env.EstimateCost(ast, celSizeEstimator{})
 	if err != nil {
 		return nil, fmt.Errorf("cost estimate: %w", err)
@@ -99,6 +102,34 @@ func compileCEL(src string) (*celProgram, error) {
 		}
 	}
 	return p, nil
+}
+
+// regexPatternsLiteral refuses a `matches` call whose pattern is not a
+// string literal: a pattern taken from the arguments would be compiled per
+// call, outside the cost limit. Literal patterns are compiled once, with the
+// program, and must be valid (cel.ValidateRegexLiterals).
+func regexPatternsLiteral(a *cel.Ast) error {
+	var bad error
+	celast.PreOrderVisit(a.NativeRep().Expr(), celast.NewExprVisitor(func(e celast.Expr) {
+		if bad != nil || e.Kind() != celast.CallKind {
+			return
+		}
+		call := e.AsCall()
+		if call.FunctionName() != "matches" {
+			return
+		}
+		args := call.Args()
+		pattern := celast.Expr(nil)
+		if call.IsMemberFunction() && len(args) == 1 {
+			pattern = args[0]
+		} else if !call.IsMemberFunction() && len(args) == 2 {
+			pattern = args[1]
+		}
+		if pattern == nil || pattern.Kind() != celast.LiteralKind {
+			bad = fmt.Errorf("matches() takes only a string literal pattern")
+		}
+	}))
+	return bad
 }
 
 // celSizeEstimator leaves every size to the default strategy.
@@ -131,23 +162,19 @@ func (p *celProgram) eval(ce *callEval) Outcome {
 	return boolOutcome(bool(b))
 }
 
-var errCELBudget = errors.New("arguments too large for a CEL condition")
-
 // celArgs converts decoded JSON arguments into values the CEL type adapter
-// takes, under the same node and byte budget as the matchers: json.Number
-// becomes an int64 when it is an exact integer that fits, else a float64;
-// a number that cannot be read is an error (unevaluable).
-func celArgs(v any, nodes, bytes *int) (any, error) {
-	*nodes++
-	if *nodes > maxBudgetNodes {
-		return nil, errCELBudget
-	}
+// takes. The budget was charged before (argEval.chargeWhole). Every number
+// becomes a CEL double, whichever decoder the door used, so a condition
+// behaves the same for float64 and json.Number arguments: write `1.0` in
+// arithmetic (`args.n + 1.0`). A number that is not the double its decimal
+// spelling names (`500.00000000000001`, 2^53 + 1, `1e999`) is an error
+// value: unevaluable if the expression reads it, never silently rounded.
+func celArgs(v any) (any, error) {
 	switch x := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, el := range x {
-			*bytes += len(k)
-			c, err := celArgs(el, nodes, bytes)
+			c, err := celArgs(el)
 			if err != nil {
 				return nil, err
 			}
@@ -157,37 +184,28 @@ func celArgs(v any, nodes, bytes *int) (any, error) {
 	case []any:
 		out := make([]any, len(x))
 		for i, el := range x {
-			c, err := celArgs(el, nodes, bytes)
+			c, err := celArgs(el)
 			if err != nil {
 				return nil, err
 			}
 			out[i] = c
 		}
 		return out, nil
-	case string:
-		*bytes += len(x)
-		if *bytes > maxBudgetBytes {
-			return nil, errCELBudget
-		}
+	case nil, bool, string:
 		return x, nil
-	case json.Number:
-		r, ok := ratFromLiteral(string(x))
-		if !ok {
-			// An error value: unevaluable only if the expression reads it.
-			return types.NewErr("number cannot be read exactly"), nil
-		}
-		if r.IsInt() && r.Num().IsInt64() {
-			return r.Num().Int64(), nil
-		}
-		f, _ := r.Float64()
-		if math.IsInf(f, 0) {
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return types.NewErr("number out of range"), nil
 		}
-		return f, nil
-	case nil, bool, float64, int64:
 		return x, nil
-	case int:
-		return int64(x), nil
 	}
-	return nil, fmt.Errorf("unsupported argument type %T", v)
+	r, ok := exactNumber(v)
+	if !ok {
+		return types.NewErr("number cannot be read exactly"), nil
+	}
+	f, _ := r.Float64()
+	if math.IsInf(f, 0) || ratOfFloat(f).Cmp(r) != 0 {
+		return types.NewErr("number is not exactly a double"), nil
+	}
+	return f, nil
 }
