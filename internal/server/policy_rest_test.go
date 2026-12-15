@@ -296,3 +296,34 @@ func (f *policyRESTFixture) profileByNameREST(name string) map[string]any {
 	f.t.Fatalf("no profile %q", name)
 	return nil
 }
+
+// T053: one change sent through REST (which the CLI drives) and through the
+// MCP policy tool commits the same canonical document, so the same hash.
+func TestPolicyDoors_SameChangeSameHash(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	f.proxy.profilesUnclassifiedForTest = false
+	base := f.head()
+	baseHash := f.rt.PolicySnapshot().Hash
+	op := denyRuleOp("work-readonly", "same-hash", "x:y")
+
+	code, out := f.req(http.MethodPatch, "/api/v1/policy/rules", restV3AdminKey, etag(base), opsBody(op), "")
+	require.Equal(t, http.StatusOK, code, out)
+	viaREST := f.rt.PolicySnapshot().Hash
+
+	code, out = f.req(http.MethodPost, "/api/v1/policy/rollback", restV3AdminKey, etag(f.head()), map[string]any{"to": base}, "")
+	require.Equal(t, http.StatusOK, code, out)
+	require.Equal(t, baseHash, f.rt.PolicySnapshot().Hash)
+
+	tool := &policyToolFixture{&profilesToolFixture{f.restV3Fixture}}
+	res, isErr, text := tool.callPolicy(apiKeyCtx(), map[string]any{
+		"operation": "submit", "base_revision": float64(f.head()), "ops": []any{op},
+	})
+	require.False(t, isErr, text)
+	require.NotNil(t, res["applied"], text)
+	viaMCP := f.rt.PolicySnapshot().Hash
+
+	assert.Equal(t, viaREST, viaMCP)
+	h, err := policydoc.Hash(f.rt.PolicySnapshot().Document)
+	require.NoError(t, err)
+	assert.Equal(t, h, viaMCP, "the stored hash is the canonical hash of the document")
+}
