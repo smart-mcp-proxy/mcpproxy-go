@@ -443,10 +443,11 @@ func TestCodeExecutionDescriptions_EnumerationIsAdminOnly(t *testing.T) {
 			// The tool SET is untouched: nothing added, nothing removed. The one
 			// addition since this baseline is the Spec 108-h `profiles` admin tool
 			// (declared in toolsListAllowedAdditions and asserted by
-			// TestToolsList_ProfilesPresentUnderReadOnlyMode).
+			// TestToolsList_ProfilesPresentUnderReadOnlyMode), with Spec 115
+			// `credentials` and Spec 149 `policy` beside it.
 			afterNames := []string{}
 			for _, name := range sortedToolNames(after) {
-				if name != "profiles" && name != "credentials" {
+				if name != "profiles" && name != "credentials" && name != "policy" {
 					afterNames = append(afterNames, name)
 				}
 			}

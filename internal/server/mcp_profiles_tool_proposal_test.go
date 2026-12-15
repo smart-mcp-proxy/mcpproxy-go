@@ -55,6 +55,9 @@ func TestProfilesTool_NarrowingUpdateApplies(t *testing.T) {
 }
 
 func TestProfilesTool_AssignBecomesProposal(t *testing.T) {
+	if !clientsEdition {
+		t.Skip("the server edition has no client credentials to assign")
+	}
 	f := newPolicyToolFixture(t, nil)
 	f.mintClient("cursor", "", auth.ProfileModeSwitchable) // on All servers
 	base := f.head()
