@@ -23,6 +23,8 @@ profiles:
       - {id: allow-gh, effect: allow, tools: ["github:*"]}
       - {id: deny-rm, effect: deny, tools: ["fs:rm"]}
       - {id: lim, effect: limit, tools: ["github:create_*"], limit: {per_minute: 10}}
+      - {id: allow-fs-cond, effect: allow, tools: ["fs:read"], when: "true"}
+      - {id: allow-fs-cond2, effect: allow, tools: ["fs:read"], when: "false"}
   ro:
     servers: [github]
     max_tier: read
@@ -84,6 +86,11 @@ var narrowingCases = []classifyCase{
 			return append(r, Rule{ID: "d2", Effect: EffectDeny, Tools: []string{"notion:*"}})
 		})
 	}},
+	{"add a conditional deny", func(d *Document) {
+		editRules(d, "dev", func(r []Rule) []Rule {
+			return append(r, Rule{ID: "d3", Effect: EffectDeny, Tools: []string{"fs:*"}, When: "true"})
+		})
+	}},
 	{"add require rule", func(d *Document) {
 		editRules(d, "dev", func(r []Rule) []Rule {
 			return append(r, Rule{ID: "rq", Effect: EffectRequire, Tools: []string{"fs:*"}, When: "true"})
@@ -123,6 +130,24 @@ var narrowingCases = []classifyCase{
 }
 
 var wideningCases = []classifyCase{
+	// Conditional allows on one tool share one evaluation budget (decide.go):
+	// removing one can make another evaluable that ran out of budget before.
+	{"remove a conditional allow", func(d *Document) {
+		editRules(d, "dev", func(r []Rule) []Rule { i := ruleByID(r, "allow-fs-cond"); return append(r[:i], r[i+1:]...) })
+	}},
+	{"add a conditional ask", func(d *Document) {
+		editRules(d, "dev", func(r []Rule) []Rule {
+			return append(r, Rule{ID: "ak2", Effect: EffectAsk, Tools: []string{"fs:*"}, When: "true"})
+		})
+	}},
+	{"add a conditional limit", func(d *Document) {
+		editRules(d, "dev", func(r []Rule) []Rule {
+			return append(r, Rule{ID: "l3", Effect: EffectLimit, Tools: []string{"fs:*"}, When: "true", Limit: &Limit{PerHour: 5}})
+		})
+	}},
+	{"edit the description of a conditional rule", func(d *Document) {
+		editRules(d, "dev", func(r []Rule) []Rule { r[ruleByID(r, "allow-fs-cond2")].Description = "x"; return r })
+	}},
 	{"change version", func(d *Document) { d.Version = "mcpproxy.policy/v2" }},
 	{"add requires", func(d *Document) { d.Requires = []string{"args"} }},
 	{"add profile", func(d *Document) { d.Profiles["new"] = Profile{Servers: []string{"github"}} }},

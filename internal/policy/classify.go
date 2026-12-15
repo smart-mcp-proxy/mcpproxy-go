@@ -251,18 +251,33 @@ func classifyRules(name string, before, after []Rule) []string {
 		rb, inB := mb[id]
 		ra, inA := ma[id]
 		switch {
+		// Conditional rules (args or when) share one per-call evaluation
+		// budget per tool (decide.go): removing or editing one can make
+		// another conditional allow evaluable where it ran out of budget
+		// before. So any change to a conditional rule is widening, except
+		// adding a new deny or require.
 		case !inB:
-			switch ra.Effect {
-			case EffectDeny, EffectRequire, EffectAsk, EffectLimit:
+			switch {
+			case ra.Effect == EffectDeny || ra.Effect == EffectRequire:
+			case ra.Conditional():
+				add("conditional rule %s added with effect %s", id, ra.Effect)
+			case ra.Effect == EffectAsk || ra.Effect == EffectLimit:
 			default:
 				add("rule %s added with effect %s", id, ra.Effect)
 			}
 		case !inA:
-			if rb.Effect != EffectAllow {
+			switch {
+			case rb.Conditional():
+				add("conditional rule %s removed with effect %s", id, rb.Effect)
+			case rb.Effect != EffectAllow:
 				add("rule %s removed with effect %s", id, rb.Effect)
 			}
 		default:
-			if !ruleNarrowed(rb, ra) {
+			if rb.Conditional() || ra.Conditional() {
+				if !reflect.DeepEqual(rb, ra) {
+					add("conditional rule %s edited", id)
+				}
+			} else if !ruleNarrowed(rb, ra) {
 				add("rule %s edited", id)
 			}
 		}
