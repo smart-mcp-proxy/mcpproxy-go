@@ -404,16 +404,17 @@ type limitRefusal struct {
 func decideLimit(cp *CompiledProfile, ce *callEval, identity string, tier profile.Tier, o decideOptions) (*Reservation, *limitRefusal) {
 	var matching []*CompiledRule
 	var unev *limitRefusal
+	unevAt := -1 // matching rules before the first unevaluable one by id
 	for i := range cp.Limit {
 		r := &cp.Limit[i]
 		if !r.selects(identity, tier) {
 			continue
 		}
 		out, p, k := r.conditions(ce)
-		if out == Unevaluable {
+		if out == Unevaluable && unev == nil {
 			// The rules before it by id may still refuse first (spent).
 			unev = &limitRefusal{Reason: ReasonRuleUnevaluable, Rule: ref(cp.Name, r, p, k)}
-			break
+			unevAt = len(matching)
 		}
 		if out == Holds {
 			matching = append(matching, r)
@@ -423,7 +424,11 @@ func decideLimit(cp *CompiledProfile, ce *callEval, identity string, tier profil
 		return nil, unev
 	}
 	if o.budgets == nil {
-		// Every matching rule refuses (it cannot be decided): the first by id.
+		// Every matching rule refuses (it cannot be decided): the first
+		// refusing rule by id.
+		if unev != nil && unevAt == 0 {
+			return nil, unev
+		}
 		return nil, &limitRefusal{Reason: ReasonRuleUnevaluable, Rule: ref(cp.Name, matching[0], "", "")}
 	}
 	reqs := make([]BudgetRequest, len(matching))
@@ -437,7 +442,10 @@ func decideLimit(cp *CompiledProfile, ce *callEval, identity string, tier profil
 	} else {
 		res, spent = o.budgets.Reserve(o.now, reqs...)
 	}
-	if spent != nil {
+	// The retry time covers every spent rule; the reported rule is the
+	// first refusing one by id, so an unevaluable rule before the first
+	// spent one wins.
+	if spent != nil && (unev == nil || spent.Index < unevAt) {
 		idx := spent.Index
 		if idx < 0 || idx >= len(matching) {
 			idx = 0

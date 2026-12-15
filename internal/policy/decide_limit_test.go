@@ -250,6 +250,7 @@ profiles:
       - {id: z-region, effect: limit, tools: ["stripe:refund"], when: 'args.region == "us"', limit: {per_minute: 9}}
       - {id: m-region, effect: limit, tools: ["stripe:other"], when: 'args.region == "us"', limit: {per_minute: 9}}
       - {id: b-other, effect: limit, tools: ["stripe:other"], limit: {per_minute: 1}}
+      - {id: zz-hourly, effect: limit, tools: ["stripe:refund"], limit: {per_hour: 1}}
 `)
 	b := NewBudgets()
 	refund := call("stripe", "refund", profile.TierWrite, map[string]any{"region": "us"})
@@ -257,8 +258,10 @@ profiles:
 	noRegion := call("stripe", "refund", profile.TierWrite, map[string]any{})
 	d := DecideCall(c, noRegion, WithBudget(b, at(1)))
 	checkDecision(t, d, wantDecision{step: StepLimit, reason: ReasonRateLimited, rule: "a-refund"})
-	if d.RetryAfterSeconds != 59 {
-		t.Fatalf("retry %d, want 59", d.RetryAfterSeconds)
+	// The wait covers every spent rule, also those after the unevaluable
+	// one by id: zz-hourly frees at t=3600.
+	if d.RetryAfterSeconds != 3599 {
+		t.Fatalf("retry %d, want 3599", d.RetryAfterSeconds)
 	}
 	// Unevaluable first by id: refused as unevaluable, nothing charged.
 	other := call("stripe", "other", profile.TierWrite, map[string]any{})
