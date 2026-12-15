@@ -125,6 +125,7 @@ func (m *Manager) GetActivity(id string) (*ActivityRecord, error) {
 				if err := record.UnmarshalBinary(v); err != nil {
 					return fmt.Errorf("failed to unmarshal activity record: %w", err)
 				}
+				restoreCompanionTx(tx, record, k)
 				return nil
 			}
 		}
@@ -167,11 +168,8 @@ func (m *Manager) ListActivities(filter ActivityFilter) ([]*ActivityRecord, int,
 				continue
 			}
 
-			// Check if record matches filter
+			restoreCompanionTx(tx, &record, k)
 			if !filter.Matches(&record) {
-				continue
-			}
-			if filter.Attempts && indexedAsUncountedDecisionTx(tx, &record, k) {
 				continue
 			}
 
@@ -382,10 +380,8 @@ func (m *Manager) StreamActivities(ctx context.Context, filter ActivityFilter) <
 						continue
 					}
 
+					restoreCompanionTx(tx, &record, k)
 					if !filter.Matches(&record) {
-						continue
-					}
-					if filter.Attempts && indexedAsUncountedDecisionTx(tx, &record, k) {
 						continue
 					}
 
