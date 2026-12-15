@@ -1,16 +1,16 @@
 ---
 title: "Policy document"
 sidebar_label: "Policy document"
-description: "The mcpproxy.policy/v1 document: profiles, rules and bindings in one YAML file. Not yet active: this version can validate a document and preview the migration."
+description: "The mcpproxy.policy/v1 document: profiles, rules and bindings in one YAML file beside mcp_config.json, the source of truth for who may use which tools."
 ---
 
 # Policy document
 
-:::caution Not yet active
-This version does **not** read a policy file. Profiles, tool rules and bindings still come from `mcp_config.json` and the credential records, exactly as described in [Profiles](profiles.md). What you can do today is check a policy document with `mcpproxy policy validate` and preview the document your current configuration converts to with `mcpproxy policy migrate --dry-run`. Neither command writes anything.
+:::note Policy file in force
+From this version the policy file is the source of truth for profiles and bindings. The first start converts your configuration to it once (see [First start: the migration](#first-start-the-migration)). The Spec 108 doors you already use (the Web UI **Profiles** pages, `mcpproxy profile ...`, the MCP `profiles` tool, the REST `/profiles` and client binding routes) keep working and write the policy file for you.
 :::
 
-The policy document (`mcpproxy.policy/v1`) will hold your [profiles](profiles.md), their tool rules and the bindings that attach a profile to a client, an agent token or anonymous callers, in one YAML file beside `mcp_config.json`. Rules are data with stable ids, so the Web UI, the CLI and agents read and write the same thing.
+The policy document (`mcpproxy.policy/v1`) holds your [profiles](profiles.md), their tool rules and the bindings that attach a profile to a client, an agent token or anonymous callers, in one YAML file beside `mcp_config.json`. Rules are data with stable ids, so the Web UI, the CLI and agents read and write the same thing.
 
 ## Format
 
@@ -80,4 +80,57 @@ The conversion changes no access decision: every converted profile decides every
 
 ## Comments in the file
 
-When MCPProxy writes the policy file itself (a later version), it writes it in a canonical form and does not keep comments. Use the `description` field of a profile or a rule for notes that should last.
+When MCPProxy writes the policy file itself, it writes it in a canonical form and does not keep comments. Use the `description` field of a profile or a rule for notes that should last.
+
+## Where the file lives
+
+The policy file is `policy.yaml` in the directory of `mcp_config.json` (by default `~/.mcpproxy/policy.yaml`). Set `policy_file` in the config, or pass `--policy-file` to `mcpproxy serve`, to use another path; a relative path is resolved against the config file's directory. Changing the path needs a restart.
+
+## First start: the migration
+
+On the first start of this version, when your configuration has `profiles`, an `anonymous_profile`, or a client credential, agent token or browser-login client with a profile, MCPProxy:
+
+1. copies `mcp_config.json` to `mcp_config.json.pre-policy.<UTC time>.bak`;
+2. writes the converted document to `policy.yaml` (the same document `mcpproxy policy migrate --dry-run` prints);
+3. records it as revision 1 with the source `migration`.
+
+The conversion changes no access decision. It runs once: later starts load the file. A configuration with no profiles and no bindings writes no file; the first profile you create (through any door) creates it. If the migration fails, the existing configuration stays in force and keeps working as before (profiles are still read from `mcp_config.json`), and `mcpproxy doctor` reports why.
+
+## Editing the file by hand
+
+Edit `policy.yaml` with any editor. MCPProxy watches the file and loads a saved edit within a moment, as a new revision with the source `file`; sessions whose tools change are told so. Every load is checked first:
+
+- **A valid edit** is in force at once. An edit that only changes formatting or comments still makes a revision.
+- **An invalid edit** (a syntax error, an unknown field, a rule this version cannot enforce, or a change the [binding guard](profiles.md#the-binding-guard) refuses) is not loaded. The previous revision stays in force, `/api/v1/status` and `mcpproxy doctor` report `invalid_file` with the error, and every policy write is refused until you fix or remove the edit, so your edit is never overwritten.
+- **No revision yet and an invalid file** (for example a hand-written file on a fresh install): callers with a credential that a policy could bind are refused until the file is fixed; administrators connect as usual.
+- **A deleted file**: the last revision stays in force and the next policy write recreates the file.
+
+MCPProxy writes the file without ever overwriting an edit it has not read. On macOS and Linux the new file is swapped in atomically; if an editor saved the file at that instant, the editor's file is kept as `policy.yaml.conflict-<UTC time>` and the health state is `conflict_file` until you have looked at it. Elsewhere MCPProxy moves the current file aside first and creates the new one only if nothing appeared meanwhile.
+
+Each revision keeps the document, its source and author. The last 50 are kept in `config.db`.
+
+## What happens to mcp_config.json
+
+`profiles` and `anonymous_profile` stay in `mcp_config.json` as a generated copy, marked by a `policy_mirror` block, so that an older MCPProxy binary still enforces them after a downgrade. Do not edit them there: an edit is reported (`mirror_edited`) and rewritten from the policy file. Where the policy holds something the old format cannot express, the copy is narrower, never wider, than the policy.
+
+## Credentials and bindings
+
+Minting an agent token with a profile, connecting a client with a profile, `client set-profile`, lock and unlock and forgetting a browser login keep their commands and responses; each also writes the binding into the policy file as a revision with the source `credential`. A credential is admitted with the profile and mode its binding in the policy file names. If its own record says otherwise (for example after a downgrade and upgrade), it is denied everything until the two agree again, never given the wider of the two.
+
+Forgetting a credential leaves its binding in the file, so a client that connects again under the same id is bound again. Remove the binding from the file to drop it.
+
+## Health
+
+`GET /api/v1/status` carries a `policy` block, and `mcpproxy doctor` a `policy.file` check:
+
+| State | Meaning |
+|-------|---------|
+| `ok` | The file is in force. |
+| `no_policy` | No profiles or bindings are configured; there is no file. |
+| `invalid_file` | The file (or its absence) could not be loaded; `revision` is the one in force. |
+| `conflict_file` | An editor's save was kept as a conflict file (`conflict_file`). |
+| `mirror_edited` | `profiles` or `anonymous_profile` were edited in `mcp_config.json` and were rewritten. |
+
+## Downgrading
+
+An older binary ignores `policy_file`, `policy_mirror` and `policy.yaml`, and enforces the generated `profiles` and `anonymous_profile` copy in `mcp_config.json`. On the next upgrade the policy file is in force again: profile edits made with the older binary in `mcp_config.json` are discarded and reported as `mirror_edited` (copy them into `policy.yaml` if you want them), and profile bindings of credentials the older binary created or changed are taken into the policy file at that start.

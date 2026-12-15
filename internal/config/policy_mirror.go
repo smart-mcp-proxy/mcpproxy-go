@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -85,7 +86,15 @@ func MirrorEdited(cfg *Config, profiles []ProfileConfig, anonymous string) bool 
 	if len(profiles) == 0 {
 		return false
 	}
-	a, errA := json.Marshal(cfg.Profiles)
-	b, errB := json.Marshal(profiles)
+	a, errA := json.Marshal(sortedProfiles(cfg.Profiles))
+	b, errB := json.Marshal(sortedProfiles(profiles))
 	return errA != nil || errB != nil || !bytes.Equal(a, b)
+}
+
+// sortedProfiles orders a copy by name: the mirror is compared by content,
+// not by list order (the policy keys profiles by name).
+func sortedProfiles(in []ProfileConfig) []ProfileConfig {
+	out := append([]ProfileConfig(nil), in...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }

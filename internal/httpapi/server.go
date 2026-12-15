@@ -1642,6 +1642,15 @@ func (s *Server) handleGetStatus(w http.ResponseWriter, r *http.Request) {
 		// the built-in default, never the user's current custom value.
 		"default_instructions": s.controller.DefaultInstructions(),
 	}
+	// Spec 149: the policy block. The file path and error text are local
+	// administration detail: scoped callers get the state and revision only.
+	if ph, ok := s.controller.(policyHealthProvider); ok {
+		h := ph.PolicyHealth()
+		if ac := auth.AuthContextFromContext(r.Context()); ac != nil && !ac.IsAdmin() {
+			h = internalRuntime.PolicyHealth{State: h.State, Revision: h.Revision}
+		}
+		response["policy"] = h
+	}
 
 	// Spec 044 (FR-018): expose process-level env_kind + env_markers so the
 	// tray and CLI can surface the classifier verdict without waiting for the

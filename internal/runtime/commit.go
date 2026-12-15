@@ -151,12 +151,19 @@ type CommitTx struct {
 	forceDisk       bool
 	skipDisk        bool
 	suppressWorkers bool
-	disk            *commitDiskPlan
-	path            string // UpdateConfig's new file path; published only with the commit
-	desired         *config.Config
-	onPublish       []func(oldCfg, newCfg *config.Config)
-	after           []func(*CommitResult)
-	eventExtra      map[string]any
+	// policyFold: the commit changed the policy-owned keys (Spec 149); its
+	// disk write keeps them as built and the change is folded into the
+	// policy after the commit (policyOverlayCommit).
+	policyFold bool
+	// policyRewrite: the config file's mirrored keys were edited by hand;
+	// the commit is not skipped so its after-commit step rewrites them.
+	policyRewrite bool
+	disk          *commitDiskPlan
+	path          string // UpdateConfig's new file path; published only with the commit
+	desired       *config.Config
+	onPublish     []func(oldCfg, newCfg *config.Config)
+	after         []func(*CommitResult)
+	eventExtra    map[string]any
 
 	storedLoaded bool
 	stored       map[string]*storage.StoredServer
@@ -654,6 +661,8 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	if tx.err != nil {
 		return nil, nil, tx.err
 	}
+	// Spec 149: the Spec 108 keys are the projection of the policy in force.
+	r.policyOverlayCommit(tx)
 	if h := hooks.afterBuild; h != nil {
 		h(reason)
 	}
@@ -821,7 +830,7 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 	}
 
 	// Skip rule (FR-001a): nothing to do unless something changed or was forced.
-	if !configChanged && !storageNeeded && !diskNeeded && !tx.bootstrap && !pathChanged && len(tx.hooks) == 0 && len(purgeOnly) == 0 {
+	if !configChanged && !storageNeeded && !diskNeeded && !tx.bootstrap && !pathChanged && len(tx.hooks) == 0 && len(purgeOnly) == 0 && !tx.policyRewrite {
 		if tx.reconcile {
 			if h := hooks.reconcileExit; h != nil {
 				h()
@@ -1078,6 +1087,9 @@ func (r *Runtime) commitLocked(reason string, fn func(tx *CommitTx) error) (*Com
 func (r *Runtime) writeCommitDisk(tx *CommitTx, path string) (func(), error) {
 	if tx.disk != nil {
 		cfg, mergeBase := tx.disk.cfg, tx.disk.mergeBase
+		if !tx.policyFold {
+			cfg = r.policyDiskConfig(cfg)
+		}
 		r.noteConfigSelfWriteWithEdits(cfg, mergeBase, path)
 		if err := config.SaveConfigWithServerRenames(cfg, mergeBase, path, tx.renamed); err != nil {
 			r.forgetConfigSelfWriteWithEdits(cfg, mergeBase, path)
@@ -1088,6 +1100,9 @@ func (r *Runtime) writeCommitDisk(tx *CommitTx, path string) (func(), error) {
 	diskCfg := tx.next
 	if pending := r.pendingAwareDiskConfig(tx.next); pending != nil {
 		diskCfg = pending
+	}
+	if !tx.policyFold {
+		diskCfg = r.policyDiskConfig(diskCfg)
 	}
 	r.noteConfigSelfWrite(diskCfg, path)
 	if err := config.SaveConfigWithServerRenames(diskCfg, nil, path, tx.renamed); err != nil {

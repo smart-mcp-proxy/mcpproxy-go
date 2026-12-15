@@ -37,7 +37,7 @@ type ClientsService struct {
 	activity func(*storage.ActivityRecord) error
 	publish  func(Event)
 	now      func() time.Time
-	mu       *sync.Mutex
+	mu       sync.Locker
 	logger   *zap.Logger
 
 	notifier BindingNotifier
@@ -207,7 +207,7 @@ type ClientsServiceDeps struct {
 	Activity func(*storage.ActivityRecord) error
 	Publish  func(Event)
 	Now      func() time.Time
-	Mu       *sync.Mutex
+	Mu       sync.Locker
 	Logger   *zap.Logger
 }
 

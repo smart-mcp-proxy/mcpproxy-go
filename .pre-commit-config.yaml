@@ -12,8 +12,11 @@ repos:
         # that lone space. Stripping it turns valid patches into ones git apply
         # rejects — observed on bench/mcpmark/mcpproxy_arm.patch, where the hook
         # silently rewrote 4 context lines.
-        exclude: '\.(patch|diff)$'
+        # The broken policy files of the Spec 149 corpus are broken on
+        # purpose (truncated, binary): never "fix" them.
+        exclude: '(\.(patch|diff)$|^internal/policy/testdata/invalid/)'
       - id: end-of-file-fixer
+        exclude: '^internal/policy/testdata/invalid/'
       - id: check-merge-conflict
       - id: check-added-large-files
         # A 43 MB `warmtiktoken` Mach-O binary was committed at the repo root

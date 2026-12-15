@@ -96,6 +96,9 @@ func collectProfileChecks(client *cliclient.Client) []profileCheck {
 		}
 	}
 	checks := []profileCheck{bypass, adminKey}
+	if pc, ok := collectPolicyCheck(sess); ok {
+		checks = append(checks, pc)
+	}
 
 	unchecked := 0
 	for _, c := range list.Clients {
@@ -170,4 +173,45 @@ func doctorFixLine(f runtime.GuardFix, bindingProfile string, step int) string {
 		return fmt.Sprintf("%d. rotate the admin API key (set a new api_key and restart): %s", step, adminKeyDocsURL)
 	}
 	return guardFixLine(f, bindingProfile)
+}
+
+// checkPolicyFile is the Spec 149 policy file health (T046), read from the
+// policy block of GET /api/v1/status. An older daemon has no block: no check.
+const checkPolicyFile = "policy.file"
+
+func collectPolicyCheck(sess *restSession) (profileCheck, bool) {
+	data, ref, err := sess.call(http.MethodGet, "/api/v1/status", nil)
+	if err != nil || ref != nil {
+		return profileCheck{}, false
+	}
+	var st struct {
+		Policy *runtime.PolicyHealth `json:"policy"`
+	}
+	if json.Unmarshal(data, &st) != nil || st.Policy == nil {
+		return profileCheck{}, false
+	}
+	return policyCheckOf(*st.Policy), true
+}
+
+// policyCheckOf turns the policy health block into a doctor check.
+func policyCheckOf(h runtime.PolicyHealth) profileCheck {
+	c := profileCheck{ID: checkPolicyFile, Status: "ok"}
+	switch h.State {
+	case runtime.PolicyStateOK:
+		c.Message = fmt.Sprintf("policy file %s is in force (revision %d)", h.Path, h.Revision)
+	case runtime.PolicyStateNoPolicy:
+		c.Status, c.Message = "info", "no policy file: no profiles or bindings are configured"
+	case runtime.PolicyStateInvalidFile:
+		c.Status = "warn"
+		c.Message = fmt.Sprintf("policy file %s is not in force: %s (revision %d stays in force)", h.Path, h.Error, h.Revision)
+	case runtime.PolicyStateConflictFile:
+		c.Status = "warn"
+		c.Message = fmt.Sprintf("an edit of the policy file was saved as %s; compare it with %s and apply what is still wanted", h.ConflictFile, h.Path)
+	case runtime.PolicyStateMirrorEdited:
+		c.Status = "warn"
+		c.Message = "profiles or anonymous_profile were edited in the config file and were rewritten; edit " + h.Path + " instead"
+	default:
+		c.Status, c.Message = "info", "policy state "+h.State
+	}
+	return c
 }

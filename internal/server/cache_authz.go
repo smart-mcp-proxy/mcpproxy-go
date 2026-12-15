@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 
 	"github.com/mark3labs/mcp-go/mcp"
 
@@ -133,6 +134,12 @@ func (p *MCPProxyServer) cacheAuthorizationWith(ctx context.Context, profileName
 			if pol := idx.PolicyFor(profileName); pol != nil {
 				a.PolicyFingerprint = hex.EncodeToString(pol.Fingerprint[:])
 			}
+		}
+		// Spec 149 FR-028a (T045): the stamp also carries the policy revision
+		// the request was resolved under, so a page cached under one revision
+		// is refused under the next whatever changed.
+		if rev := policyRevisionOf(ctx); rev != 0 {
+			a.PolicyFingerprint += "@r" + strconv.FormatUint(rev, 10)
 		}
 		if p.mainServer != nil && p.mainServer.runtime != nil {
 			if sup := p.mainServer.runtime.Supervisor(); sup != nil {
@@ -284,4 +291,13 @@ func readCacheRefusal(err error, reader cache.Authorization) *mcp.CallToolResult
 		return mcp.NewToolResultError("Cache entry is not readable with this credential: it was produced under a broader authorization (server scope, permission tier or profile) than this request holds. Re-run the original tool call with this credential to obtain your own cache key.")
 	}
 	return mcp.NewToolResultError(fmt.Sprintf("Failed to retrieve cached data: %v", err))
+}
+
+// policyRevisionOf is the Spec 149 policy revision the request's credential
+// was resolved against (auth.AuthContext.PolicyRevision), 0 when none.
+func policyRevisionOf(ctx context.Context) uint64 {
+	if ac := auth.AuthContextFromContext(ctx); ac != nil {
+		return ac.PolicyRevision
+	}
+	return 0
 }
