@@ -25,11 +25,13 @@ var knownFeatures = map[string]struct{}{
 var implementedFeatures = map[string]struct{}{}
 
 // decidableFeatures is the set DecideCall can decide: argument matchers and
-// CEL conditions (slice 4a). Compile accepts them, so the decision library
-// can be built and tested; Validate, the gate for every document that can
-// be put in force, does not until they are in implementedFeatures. `ask`,
-// `limit` and `users` are in neither.
-var decidableFeatures = map[string]struct{}{FeatureArgs: {}, FeatureCEL: {}}
+// CEL conditions (slice 4a) and limit rules (slice 6a, with a Budgets
+// store). Compile accepts them, so the decision library can be built and
+// tested; Validate, the gate for every document that can be put in force,
+// does not until they are in implementedFeatures (for `limit`: until every
+// door charges and releases budgets, slice 6b). `ask` and `users` are in
+// neither.
+var decidableFeatures = map[string]struct{}{FeatureArgs: {}, FeatureCEL: {}, FeatureLimit: {}}
 
 // DecidableFeatures returns the features DecideCall implements, sorted.
 func DecidableFeatures() []string { return sortedKeys(decidableFeatures) }

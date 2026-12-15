@@ -1,7 +1,9 @@
 package policy
 
 import (
+	"math"
 	"sort"
+	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 )
@@ -26,6 +28,7 @@ const (
 	ReasonRequirementFailed     = "requirement_failed"
 	ReasonAllowConditionsFailed = "allow_conditions_failed"
 	ReasonRuleUnevaluable       = "rule_unevaluable"
+	ReasonRateLimited           = "rate_limited"
 )
 
 // MatcherKindWhen is RuleRef.MatcherKind when the reported part of a rule's
@@ -87,6 +90,41 @@ type Decision struct {
 	Revision uint64
 	// ProfileTier is the tool's tier under the profile (Spec 108).
 	ProfileTier profile.Tier
+	// RetryAfterSeconds is set with ReasonRateLimited: whole seconds (at
+	// least 1) until every spent limit rule of the call has a unit again.
+	RetryAfterSeconds int
+
+	// reservation holds the limit units an admitted call took (WithBudget).
+	reservation *Reservation
+}
+
+// Release gives back the limit units the decision took: the caller calls
+// it when the admitted call is not dispatched after all (another gate
+// refused it, the upstream could not be reached before dispatch) or waits
+// for approval (FR-055, FR-050). It is safe to call more than once, on a
+// refusal and on a decision that took no unit.
+func (d Decision) Release() { d.reservation.Release() }
+
+// DecideOption configures the limit step of DecideCall.
+type DecideOption func(*decideOptions)
+
+type decideOptions struct {
+	budgets *Budgets
+	now     time.Time
+	preview bool
+}
+
+// WithBudget charges the call's limit rules against b at time now (step 6):
+// an admitted decision holds the units until Release. The clock is the
+// caller's; DecideCall never reads it.
+func WithBudget(b *Budgets, now time.Time) DecideOption {
+	return func(o *decideOptions) { o.budgets, o.now, o.preview = b, now, false }
+}
+
+// WithBudgetPreview checks the call's limit rules against b at time now
+// without taking a unit (explain, FR-023: no side effects).
+func WithBudgetPreview(b *Budgets, now time.Time) DecideOption {
+	return func(o *decideOptions) { o.budgets, o.now, o.preview = b, now, true }
 }
 
 // callEval holds one call's evaluation state: the argument evaluator with
@@ -208,18 +246,32 @@ func ref(profileName string, r *CompiledRule, argPath, kind string) *RuleRef {
 	return &RuleRef{Profile: profileName, ID: r.ID, Effect: r.Effect, ArgPath: argPath, MatcherKind: kind, Conditional: r.Conditional}
 }
 
-// DecideCall decides one tool call under the compiled policy: steps 2 to 5
+// DecideCall decides one tool call under the compiled policy: steps 2 to 6
 // of spec "How a call is decided" (FR-010). Step 1 (resolving the effective
-// profile) is the caller's; steps 6 (limit) and 7 (ask) belong to slices 6
-// and 7. This build accepts no limit or ask rule (they are unsupported
-// features, so Compile refuses such a document); should one ever reach
-// here it refuses the call (fail closed) instead of being skipped.
+// profile) is the caller's; step 7 (ask) belongs to slice 7. This build
+// accepts no ask rule (an unsupported feature, so Compile refuses such a
+// document); should one ever reach here it refuses the call (fail closed)
+// instead of being skipped.
+//
+// Step 6 (limit) takes one unit from the caller's budget of every matching
+// limit rule in one atomic step (FR-055); it needs WithBudget, or
+// WithBudgetPreview for a decision without side effects. Without either a
+// matching limit rule cannot be decided and refuses (rule_unevaluable): a
+// door that forgets the budget fails closed. A call refused before step 6
+// takes no unit.
 //
 // The result does not depend on rule order: inside each step rules are
 // tried in rule-id order and the first refusing one is reported (FR-012).
-// A condition that cannot be evaluated refuses for deny and require and
-// never admits for allow (FR-013). It has no side effects.
-func DecideCall(c *Compiled, in CallInput) Decision {
+// A condition that cannot be evaluated refuses for deny, require and limit
+// and never admits for allow (FR-013). Without WithBudget it has no side
+// effects.
+func DecideCall(c *Compiled, in CallInput, opts ...DecideOption) Decision {
+	var o decideOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
+		}
+	}
 	if c == nil {
 		return Decision{Step: StepServer, Reason: string(profile.ReasonServerNotInProfile)}
 	}
@@ -316,20 +368,103 @@ func DecideCall(c *Compiled, in CallInput) Decision {
 		return refuse(StepAdmission, string(reason108), nil)
 	}
 
-	// Steps 6 and 7 are not part of this build (see above): fail closed.
-	for _, rules := range []struct {
-		step  string
-		rules []CompiledRule
-	}{{StepLimit, cp.Limit}, {StepAsk, cp.Ask}} {
-		for i := range rules.rules {
-			if r := &rules.rules[i]; r.selects(identity, tier) {
-				return refuse(rules.step, ReasonRuleUnevaluable, ref(cp.Name, r, "", ""))
-			}
+	// Step 6: limit.
+	res, refusal := decideLimit(cp, ce, identity, tier, o)
+	if refusal != nil {
+		d.RetryAfterSeconds = refusal.RetryAfterSeconds
+		return refuse(StepLimit, refusal.Reason, refusal.Rule)
+	}
+
+	// Step 7 is not part of this build (see above): fail closed, and give
+	// the limit units back (a call that does not go on to dispatch).
+	for i := range cp.Ask {
+		if r := &cp.Ask[i]; r.selects(identity, tier) {
+			res.Release()
+			return refuse(StepAsk, ReasonRuleUnevaluable, ref(cp.Name, r, "", ""))
 		}
 	}
 
 	d.Admitted, d.Step, d.Rule = true, StepAdmission, admittedBy
+	d.reservation = res
 	return d
+}
+
+// limitRefusal is a refusal by step 6.
+type limitRefusal struct {
+	Reason            string
+	Rule              *RuleRef
+	RetryAfterSeconds int
+}
+
+// decideLimit is step 6. The limit rules that select the tool are tried in
+// id order. A rule refuses when its conditions cannot be evaluated or when
+// its budget is spent; the first refusing rule by id is reported (FR-012)
+// and nothing is charged. A rule whose conditions fail does not apply.
+// When none refuses, every rule that applies is charged in one atomic step.
+func decideLimit(cp *CompiledProfile, ce *callEval, identity string, tier profile.Tier, o decideOptions) (*Reservation, *limitRefusal) {
+	var matching []*CompiledRule
+	var unev *limitRefusal
+	unevAt := -1 // matching rules before the first unevaluable one by id
+	for i := range cp.Limit {
+		r := &cp.Limit[i]
+		if !r.selects(identity, tier) {
+			continue
+		}
+		out, p, k := r.conditions(ce)
+		if out == Unevaluable && unev == nil {
+			// The rules before it by id may still refuse first (spent).
+			unev = &limitRefusal{Reason: ReasonRuleUnevaluable, Rule: ref(cp.Name, r, p, k)}
+			unevAt = len(matching)
+		}
+		if out == Holds {
+			matching = append(matching, r)
+		}
+	}
+	if len(matching) == 0 {
+		return nil, unev
+	}
+	if o.budgets == nil {
+		// Every matching rule refuses (it cannot be decided): the first
+		// refusing rule by id.
+		if unev != nil && unevAt == 0 {
+			return nil, unev
+		}
+		return nil, &limitRefusal{Reason: ReasonRuleUnevaluable, Rule: ref(cp.Name, matching[0], "", "")}
+	}
+	reqs := make([]BudgetRequest, len(matching))
+	for i, r := range matching {
+		reqs[i] = BudgetRequest{Key: BudgetKey{Caller: ce.in.Caller, Profile: cp.Name, Rule: r.ID}, Limit: r.Limit}
+	}
+	var res *Reservation
+	var spent *BudgetRefusal
+	if o.preview || unev != nil {
+		spent = o.budgets.Check(o.now, reqs...)
+	} else {
+		res, spent = o.budgets.Reserve(o.now, reqs...)
+	}
+	// The retry time covers every spent rule; the reported rule is the
+	// first refusing one by id, so an unevaluable rule before the first
+	// spent one wins.
+	if spent != nil && (unev == nil || spent.Index < unevAt) {
+		idx := spent.Index
+		if idx < 0 || idx >= len(matching) {
+			idx = 0
+		}
+		return nil, &limitRefusal{Reason: ReasonRateLimited, Rule: ref(cp.Name, matching[idx], "", ""), RetryAfterSeconds: retrySeconds(spent.RetryAfter)}
+	}
+	if unev != nil {
+		return nil, unev
+	}
+	return res, nil
+}
+
+// retrySeconds rounds a wait up to whole seconds, at least 1.
+func retrySeconds(d time.Duration) int {
+	s := int(math.Ceil(d.Seconds()))
+	if s < 1 {
+		return 1
+	}
+	return s
 }
 
 // DecideListing decides whether a tool is listed: steps 2 to 5 without
