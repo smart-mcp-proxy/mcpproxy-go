@@ -1,0 +1,168 @@
+package policy
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
+)
+
+func celInput(args map[string]any) CallInput {
+	yes := true
+	return CallInput{
+		Profile:     "ops",
+		Server:      "github",
+		Tool:        "push",
+		Tier:        profile.TierWrite,
+		Annotations: ToolHints{DestructiveHint: &yes},
+		Args:        args,
+		Caller:      Identity{Kind: "token", Name: "ci-bot"},
+	}
+}
+
+func evalCEL(t *testing.T, expr string, in CallInput) Outcome {
+	t.Helper()
+	p, err := compileCEL(expr)
+	if err != nil {
+		t.Fatalf("compile %q: %v", expr, err)
+	}
+	return p.eval(newCallEval(in, profile.TierWrite))
+}
+
+// TestCEL_TypeCheckedAtValidation is T077: every expression is type-checked
+// and cost-estimated when compiled; non-boolean results, unknown variables
+// and functions (no clock) are rejected.
+func TestCEL_TypeCheckedAtValidation(t *testing.T) {
+	for _, expr := range []string{
+		"args.amount > 500",
+		"has(args.force) && args.force == true",
+		`profile == "ops"`,
+		`subject.kind == "token" && subject.name == "ci-bot"`,
+		`tool.server == "github" && tool.name == "push" && tool.tier == "write"`,
+		"tool.annotations.destructive_hint == true",
+		`!(args.currency in ["usd", "eur"])`,
+		`args.labels.all(l, l in ["bug", "docs"])`,
+		`args.path.startsWith("/tmp/")`,
+		`args.name.matches("^[a-z]+$")`,
+	} {
+		if _, err := compileCEL(expr); err != nil {
+			t.Errorf("%q: rejected: %v", expr, err)
+		}
+	}
+	for expr, why := range map[string]string{
+		"args.force": "dyn, not boolean",
+		"1 + 1":      "int, not boolean",
+		`"yes"`:      "string, not boolean",
+		"args.x ==":  "syntax",
+		"now() > 1":  "no clock",
+		`timestamp("2026-01-01T00:00:00Z") < now`: "no clock variable",
+		"request.x == 1":    "unknown variable",
+		"env.HOME == \"/\"": "unknown variable",
+		`profile == 1`:      "profile is a string",
+		`subject == "x"`:    "subject is an object",
+		`args.x.customFn()`: "no custom functions",
+		`[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25].map(a, [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25].map(b, [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25].map(c, a + b + c))).size() > 0`: "static cost bound",
+	} {
+		if _, err := compileCEL(expr); err == nil {
+			t.Errorf("%q accepted; want rejected (%s)", expr, why)
+		}
+	}
+	if _, err := compileCEL(strings.Repeat(" ", MaxCELLength) + "true"); err == nil {
+		t.Error("expression over the length limit accepted")
+	}
+}
+
+func TestCEL_Evaluation(t *testing.T) {
+	cases := []struct {
+		name string
+		expr string
+		args string
+		want Outcome
+	}{
+		{"holds", "args.amount > 500", `{"amount": 501}`, Holds},
+		{"fails", "args.amount > 500", `{"amount": 10}`, Fails},
+		{"int against double", "args.amount > 500", `{"amount": 500.5}`, Holds},
+		{"double equals int", "args.n == 1", `{"n": 1.0}`, Holds},
+		{"missing field is unevaluable", "args.amount > 500", `{}`, Unevaluable},
+		{"no arguments at all", "args.amount > 500", `null`, Unevaluable},
+		{"has() on a missing field", "has(args.force)", `{}`, Fails},
+		{"has() on a present field", "has(args.force)", `{"force": false}`, Holds},
+		{"type mismatch is unevaluable", "args.amount > 500", `{"amount": "lots"}`, Unevaluable},
+		{"nested field", "args.options.force == true", `{"options": {"force": true}}`, Holds},
+		{"list membership", `!(args.currency in ["usd", "eur"])`, `{"currency": "gbp"}`, Holds},
+		{"comprehension", `args.labels.all(l, l in ["bug", "docs"])`, `{"labels": ["bug", "x"]}`, Fails},
+		{"profile variable", `profile == "ops"`, `{}`, Holds},
+		{"subject variable", `subject.kind == "token" && subject.name == "ci-bot"`, `{}`, Holds},
+		{"tool variable", `tool.server == "github" && tool.name == "push" && tool.tier == "write"`, `{}`, Holds},
+		{"reviewed hint", "tool.annotations.destructive_hint == true", `{}`, Holds},
+		{"unset hint is unevaluable", "tool.annotations.read_only_hint == false", `{}`, Unevaluable},
+		{"has() on an unset hint", "has(tool.annotations.read_only_hint)", `{}`, Fails},
+		{"division by zero is unevaluable", "args.n / 0 == 1", `{"n": 1}`, Unevaluable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var args map[string]any
+			if err := json.Unmarshal([]byte(tc.args), &args); err != nil {
+				t.Fatal(err)
+			}
+			if got := evalCEL(t, tc.expr, celInput(args)); got != tc.want {
+				t.Errorf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestCEL_JSONNumbers: a door that decodes arguments with UseNumber (to
+// keep them lossless for matchers) gives CEL the same values.
+func TestCEL_JSONNumbers(t *testing.T) {
+	in := celInput(map[string]any{"amount": json.Number("501"), "rate": json.Number("0.5"), "big": json.Number("1e999999")})
+	if got := evalCEL(t, "args.amount > 500 && args.rate < 1.0", in); got != Holds {
+		t.Fatalf("got %s, want holds", got)
+	}
+	if got := evalCEL(t, "args.big > 1", in); got != Unevaluable {
+		t.Fatalf("out-of-range number: got %s, want unevaluable", got)
+	}
+}
+
+// TestCEL_CostLimit: an expression that would run past the run-time cost
+// limit is unevaluable, never true or false.
+func TestCEL_CostLimit(t *testing.T) {
+	items := make([]any, 400)
+	for i := range items {
+		items[i] = float64(i)
+	}
+	in := celInput(map[string]any{"items": items})
+	if got := evalCEL(t, "args.items.all(a, args.items.all(b, a + b >= 0.0))", in); got != Unevaluable {
+		t.Fatalf("got %s, want unevaluable (cost limit)", got)
+	}
+	// The same expression over a small list completes.
+	in = celInput(map[string]any{"items": []any{1.0, 2.0}})
+	if got := evalCEL(t, "args.items.all(a, args.items.all(b, a + b >= 0.0))", in); got != Holds {
+		t.Fatalf("small list: got %s, want holds", got)
+	}
+}
+
+// TestCEL_ReadsIdentity: FR-018 (iii) needs to know whether a condition
+// reads `subject` or `profile`.
+func TestCEL_ReadsIdentity(t *testing.T) {
+	for expr, want := range map[string]bool{
+		"args.amount > 500":                false,
+		`args.profile == "x"`:              false,
+		`tool.name == "push"`:              false,
+		`profile == "ops"`:                 true,
+		`subject.kind == "anonymous"`:      true,
+		`args.x == 1 || has(subject.name)`: true,
+		// Conservative: a comprehension variable named like an identity
+		// variable counts as reading it (fail closed for the guard).
+		`[1].exists(profile, profile == 1)`: true,
+	} {
+		p, err := compileCEL(expr)
+		if err != nil {
+			t.Fatalf("%q: %v", expr, err)
+		}
+		if p.readsIdentity != want {
+			t.Errorf("%q: readsIdentity = %v, want %v", expr, p.readsIdentity, want)
+		}
+	}
+}
