@@ -7,12 +7,9 @@ import (
 	"strings"
 )
 
-// Labels of a change (FR-031).
-const (
-	LabelNarrowing = "narrowing"
-	LabelWidening  = "widening"
-	LabelInitial   = "initial"
-)
+// LabelInitial labels the first revision; LabelNarrowing and LabelWidening
+// (suggest.go) label every later change (FR-031).
+const LabelInitial = "initial"
 
 // GuardValue is the binding-guard state of a policy as a comparable value
 // (research R14): the names of the bindings that are bypassable without

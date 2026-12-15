@@ -17,10 +17,24 @@ var knownFeatures = map[string]struct{}{
 	FeatureArgs: {}, FeatureCEL: {}, FeatureAsk: {}, FeatureLimit: {}, FeatureUsers: {},
 }
 
-// implementedFeatures is the set this build can enforce on every dispatching
-// door (FR-004). Slice 1 enforces nothing new, so the set is empty and any
-// `requires` entry is rejected.
+// implementedFeatures is the set this build enforces on EVERY dispatching
+// door (FR-004); Validate rejects any other `requires` entry. It stays empty
+// until slice 4b makes every door call DecideCall: a document whose
+// argument or CEL rules were accepted but not enforced would fail open
+// (the Spec 108 projection drops conditional rules).
 var implementedFeatures = map[string]struct{}{}
+
+// decidableFeatures is the set DecideCall can decide: argument matchers and
+// CEL conditions (slice 4a) and limit rules (slice 6a, with a Budgets
+// store). Compile accepts them, so the decision library can be built and
+// tested; Validate, the gate for every document that can be put in force,
+// does not until they are in implementedFeatures (for `limit`: until every
+// door charges and releases budgets, slice 6b). `ask` and `users` are in
+// neither.
+var decidableFeatures = map[string]struct{}{FeatureArgs: {}, FeatureCEL: {}, FeatureLimit: {}}
+
+// DecidableFeatures returns the features DecideCall implements, sorted.
+func DecidableFeatures() []string { return sortedKeys(decidableFeatures) }
 
 // Rule effects (FR-002).
 const (
