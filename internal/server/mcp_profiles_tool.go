@@ -185,7 +185,16 @@ func (p *MCPProxyServer) handleProfiles(ctx context.Context, request mcp.CallToo
 	requestID := mintCorrelationID(profilesToolName)
 	args := activityArgsFromRequest(request)
 
-	data, err := p.runProfilesOperation(ctx, request.GetArguments())
+	opCtx := ctx
+	if !p.profilesUnclassifiedForTest {
+		opCtx = runtime.WithPolicyWriteClassified(ctx)
+	}
+	data, err := p.runProfilesOperation(opCtx, request.GetArguments())
+	// Spec 149 FR-032: a widening write became a proposal and changed nothing.
+	var proposed *runtime.PolicyProposedError
+	if errors.As(err, &proposed) {
+		data, err = profilesProposalData(proposed.Proposal), nil
+	}
 
 	var result *mcp.CallToolResult
 	var responseText, errText string
@@ -439,6 +448,13 @@ func (p *MCPProxyServer) profilesAssign(ctx context.Context, rt *runtime.Runtime
 		return nil, runtime.ErrEvaluatorUnavailable
 	}
 
+	// Spec 149 FR-032: while a policy is in force a binding change through
+	// MCP always widens, so it is stored as a proposal and changes nothing.
+	policyActive := false
+	if snap := rt.PolicySnapshot(); snap != nil && snap.Active && !p.profilesUnclassifiedForTest {
+		policyActive = true
+	}
+
 	if !bulk {
 		target, hasProfile, err := argString(args, "profile")
 		if err != nil {
@@ -446,6 +462,24 @@ func (p *MCPProxyServer) profilesAssign(ctx context.Context, rt *runtime.Runtime
 		}
 		if !hasProfile {
 			return nil, &profilesArgError{msg: `assign: missing required argument "profile" (use "" for All servers)`, field: "profile"}
+		}
+		if policyActive {
+			view, err := clients.Get(client)
+			if err != nil {
+				return nil, err
+			}
+			if view == nil || !clientAssignable(view) {
+				return nil, &runtime.NoClientCredentialError{ClientID: client}
+			}
+			pv, err := rt.ProposeClientBinding(ctx, profilesActor(ctx),
+				[]runtime.ClientBindingTarget{{ClientID: client, CurrentMode: view.Mode}}, target, mode)
+			if err != nil {
+				return nil, err
+			}
+			if pv != nil {
+				return profilesProposalData(pv), nil
+			}
+			return views.ClientBindingData(ctx, client)
 		}
 		if _, err := clients.SetBinding(ctx, profilesActor(ctx), client, target, mode); err != nil {
 			return nil, err
@@ -461,6 +495,29 @@ func (p *MCPProxyServer) profilesAssign(ctx context.Context, rt *runtime.Runtime
 	}
 	if cfg := p.currentConfig(); cfg != nil && to != "" && !configHasProfileNamed(cfg, to) {
 		return nil, &runtime.ValidationError{Field: "to_profile", Message: fmt.Sprintf("unknown profile %q", to)}
+	}
+	if policyActive {
+		all, err := clients.List()
+		if err != nil {
+			return nil, err
+		}
+		var targets []runtime.ClientBindingTarget
+		for _, v := range all {
+			if v.Profile == from && clientAssignable(&v) { // as BulkAssign
+				targets = append(targets, runtime.ClientBindingTarget{ClientID: v.ID, CurrentMode: v.Mode})
+			}
+		}
+		pv, err := rt.ProposeClientBinding(ctx, profilesActor(ctx), targets, to, mode)
+		if err != nil {
+			return nil, err
+		}
+		if pv != nil {
+			return profilesProposalData(pv), nil
+		}
+		return struct {
+			Moved   []string          `json:"moved"`
+			Skipped []runtime.Skipped `json:"skipped"`
+		}{[]string{}, []runtime.Skipped{}}, nil
 	}
 	moved, skipped, err := clients.BulkAssign(ctx, profilesActor(ctx), from, to, mode)
 	if err != nil {
@@ -602,4 +659,29 @@ func profileConfigFromArgs(args map[string]any) (config.ProfileConfig, error) {
 		return config.ProfileConfig{}, invalidArg("tools", err.Error())
 	}
 	return cfg, nil
+}
+
+// profilesProposalData is a `profiles` write that widened access while a
+// policy is in force (Spec 149 FR-032): {proposal: id} and nothing changed.
+func profilesProposalData(pv *runtime.PolicyProposalView) map[string]any {
+	return map[string]any{
+		"proposal": pv.ID,
+		"state":    pv.State,
+		"label":    pv.Label,
+		"message":  "the change widens access and was not applied; an administrator must approve proposal " + pv.ID + " in the Web UI or with `mcpproxy policy proposals approve " + pv.ID + "`",
+	}
+}
+
+// clientAssignable is a client whose binding Spec 108's assign would change:
+// an API key that is neither revoked nor expired, or an active browser login.
+func clientAssignable(v *runtime.ClientCredentialView) bool {
+	if v.CredentialState != profile.CredentialStateRevoked && v.CredentialState != profile.CredentialStateExpired {
+		return true
+	}
+	for _, c := range v.Credentials {
+		if c.GrantID != "" && c.State == "active" {
+			return true
+		}
+	}
+	return false
 }

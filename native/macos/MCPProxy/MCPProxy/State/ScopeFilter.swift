@@ -101,6 +101,8 @@ struct ScopeFilter: Equatable {
         "client_request",
         // Spec 137: administrator-only tool title decisions.
         "tool_title_approved", "tool_title_withheld",
+        // Spec 149: administrator-only policy change rows.
+        "policy_change",
     ]
 
     static let systemTypes = knownTypes.filter { !callTypes.contains($0) }

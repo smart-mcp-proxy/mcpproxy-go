@@ -220,7 +220,11 @@ type MCPProxyServer struct {
 	// tool (Spec 108-h); installed by SetAdminViews where the REST server is
 	// wired. Nil on a bare test proxy, where every operation answers 503.
 	profilesViewsMu sync.RWMutex
-	profilesViews   profilesAdminViews
+	// profilesUnclassifiedForTest turns off the Spec 149 FR-032
+	// classification of `profiles` tool writes. Tests only: the Spec 108
+	// parity tests compare the tool with REST on writes that widen.
+	profilesUnclassifiedForTest bool
+	profilesViews               profilesAdminViews
 
 	// preflightStateSource overrides the connection-state snapshot the
 	// preflight glue reads (Spec 099). Nil in production, where
@@ -1756,6 +1760,12 @@ func (p *MCPProxyServer) registerTools(_ bool) {
 	// visibility predicate (adminToolAccess) and per-call gates.
 	credentialsTool := p.buildCredentialsServerTool()
 	p.server.AddTool(credentialsTool.Tool, credentialsTool.Handler)
+
+	// policy - Spec 149: read and change the policy document. Registered like
+	// `profiles`; visibility is the tool filter's (administrators and
+	// capabilities.policy proposers), mutations refuse per call.
+	policyTool := p.buildPolicyServerTool()
+	p.server.AddTool(policyTool.Tool, policyTool.Handler)
 
 	// Intent-based tool variants (Spec 018)
 	// These replace the legacy call_tool with three operation-specific variants

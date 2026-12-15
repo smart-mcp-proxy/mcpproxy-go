@@ -201,6 +201,25 @@ func (c *Client) DoRaw(ctx context.Context, method, path string, body []byte) (*
 	return c.httpClient.Do(req)
 }
 
+// DoRawWithHeaders is DoRaw with extra request headers (If-Match, a YAML
+// Content-Type). A header in extra replaces the default of the same name.
+func (c *Client) DoRawWithHeaders(ctx context.Context, method, path string, body []byte, extra http.Header) (*http.Response, error) {
+	var bodyReader io.Reader
+	if body != nil {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range extra {
+		req.Header[k] = v
+	}
+	c.prepareRequest(ctx, req)
+	return c.httpClient.Do(req)
+}
+
 // prepareRequest adds common headers to a request (correlation ID, API key, etc.)
 func (c *Client) prepareRequest(ctx context.Context, req *http.Request) {
 	if correlationID := reqcontext.GetCorrelationID(ctx); correlationID != "" {

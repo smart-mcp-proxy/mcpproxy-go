@@ -245,9 +245,9 @@ var toolsListAllowedDelta = map[string][]string{
 //     per-session visibility, so the goldens carry it too. The `profiles` entry
 //     itself is byte-equal (TestToolsList_CredentialsBesideProfiles).
 var toolsListAllowedAdditions = map[string][]string{
-	"default_server":      {"code_execution", "profiles", "credentials"},
-	"retrieve_tools_mode": {"profiles", "credentials"},
-	"code_execution_mode": {"profiles", "credentials"},
+	"default_server":      {"code_execution", "profiles", "credentials", "policy"},
+	"retrieve_tools_mode": {"profiles", "credentials", "policy"},
+	"code_execution_mode": {"profiles", "credentials", "policy"},
 }
 
 // TestToolsListSnapshot_DeltaIsEnumerated is the FR-014 gate: the goldens
@@ -443,10 +443,11 @@ func TestCodeExecutionDescriptions_EnumerationIsAdminOnly(t *testing.T) {
 			// The tool SET is untouched: nothing added, nothing removed. The one
 			// addition since this baseline is the Spec 108-h `profiles` admin tool
 			// (declared in toolsListAllowedAdditions and asserted by
-			// TestToolsList_ProfilesPresentUnderReadOnlyMode).
+			// TestToolsList_ProfilesPresentUnderReadOnlyMode), with Spec 115
+			// `credentials` and Spec 149 `policy` beside it.
 			afterNames := []string{}
 			for _, name := range sortedToolNames(after) {
-				if name != "profiles" && name != "credentials" {
+				if name != "profiles" && name != "credentials" && name != "policy" {
 					afterNames = append(afterNames, name)
 				}
 			}

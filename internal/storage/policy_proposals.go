@@ -19,6 +19,7 @@ type PolicyProposal struct {
 	Ops        json.RawMessage `json:"ops,omitempty"`
 	Document   []byte          `json:"document,omitempty"`
 	Diff       json.RawMessage `json:"diff,omitempty"`
+	Label      string          `json:"label,omitempty"`
 	Proposer   PolicyActor     `json:"proposer"`
 	Door       string          `json:"door"`
 	Reason     string          `json:"reason,omitempty"`
@@ -93,4 +94,17 @@ func (m *Manager) ListPolicyProposals() ([]PolicyProposal, error) {
 		})
 	})
 	return out, err
+}
+
+// DeletePolicyProposal removes a proposal (pruning of closed proposals).
+func (m *Manager) DeletePolicyProposal(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.db.db.Update(func(tx *bbolt.Tx) error {
+		b := tx.Bucket([]byte(PolicyProposalsBucket))
+		if b == nil {
+			return nil
+		}
+		return b.Delete([]byte(id))
+	})
 }

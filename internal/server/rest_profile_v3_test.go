@@ -183,6 +183,16 @@ func (f *restV3Fixture) activities() []*storage.ActivityRecord {
 	return records
 }
 
+func (f *restV3Fixture) nonPolicyChangeActivities() []*storage.ActivityRecord {
+	var out []*storage.ActivityRecord
+	for _, a := range f.activities() {
+		if a.Type != storage.ActivityTypePolicyChange {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // waitBlocked waits for a blocked policy_decision row on (server, tool) whose
 // block_reason is want ("" = the key must be absent) and returns it.
 func (f *restV3Fixture) waitBlocked(server, tool string, want profile.BlockReason) *storage.ActivityRecord {
@@ -356,7 +366,7 @@ func TestRESTProfileV3_ClientCredentialRefusedOnREST(t *testing.T) {
 	f := newProfilesV3RESTFixture(t, nil)
 	cli := f.mintClient("cursor", restV3ReadonlyID, auth.ProfileModeLocked)
 	f.settle()
-	rowsBefore := len(f.activities())
+	rowsBefore := len(f.nonPolicyChangeActivities())
 
 	for _, tc := range []struct {
 		name, path string
@@ -374,7 +384,9 @@ func TestRESTProfileV3_ClientCredentialRefusedOnREST(t *testing.T) {
 	}
 	require.Empty(t, f.totalDispatched())
 	f.settle()
-	require.Equal(t, rowsBefore+1, len(f.activities()), "a refused client credential writes no activity row (only the settle marker is new)")
+	// settle mints a pinned marker token, a binding write whose policy_change
+	// row (Spec 149) is not part of what this test counts.
+	require.Equal(t, rowsBefore+1, len(f.nonPolicyChangeActivities()), "a refused client credential writes no activity row (only the settle marker is new)")
 }
 
 // callRetrieveToolsV3Raw returns the raw retrieve_tools JSON text under ctx.

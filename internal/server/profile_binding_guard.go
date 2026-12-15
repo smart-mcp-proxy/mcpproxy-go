@@ -1,10 +1,12 @@
 package server
 
 import (
+	"sort"
 	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"go.uber.org/zap"
@@ -147,6 +149,30 @@ func (p *MCPProxyServer) BindingGuardDelta(current, candidate runtime.GuardState
 		}
 	}
 	runtime.SortBindingRefs(out)
+	return out
+}
+
+// BindingGuardValue is the guard state of one (config, bindings) state as a
+// value (Spec 149 research R14): the bindings bypassable without
+// authentication, and whether anonymous callers are therefore held to
+// deny-all. The classifier compares two of them; a change that moves either
+// part is widening.
+func (p *MCPProxyServer) BindingGuardValue(state runtime.GuardState) policydoc.GuardValue {
+	var out policydoc.GuardValue
+	if config.EffectiveRequireMCPAuth(state.Config) {
+		return out
+	}
+	e := p.newGuardEvaluation()
+	idx := newProfileIndex(state.Config)
+	tokens := state.EffectiveTokens(e.now)
+	for i := range tokens {
+		t := &tokens[i]
+		if e.bypassable(state.Config, idx, t) {
+			out.Bypassable = append(out.Bypassable, t.Name)
+		}
+	}
+	sort.Strings(out.Bypassable)
+	out.AnonymousHeld = len(out.Bypassable) > 0
 	return out
 }
 

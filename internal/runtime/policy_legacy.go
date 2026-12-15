@@ -52,6 +52,11 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 	if !head.Active || head.Document == nil {
 		return nil, nil, ErrPolicyUnavailable
 	}
+	// Spec 149 FR-038: a Spec 108 door sent with If-Match writes only on
+	// that base, checked under the binding-write lock.
+	if base, ok := policyBaseFrom(ctx); ok && base != head.Revision {
+		return nil, nil, &PolicyConflictError{Base: base, Current: head.Revision}
+	}
 	before, err := r.GetDesiredConfig()
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrConfigUnavailable, err)
@@ -130,6 +135,17 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 		}
 		if _, err := buildSnapshot(doc, 0, "", r.policyMirrorOptions()); err != nil {
 			return nil, nil, &ValidationError{Field: "policy", Message: err.Error()}
+		}
+		// Spec 149 FR-032: the `profiles` MCP tool's writes are classified;
+		// a widening one becomes a proposal and nothing below runs.
+		if policyWriteClassified(ctx) {
+			pv, perr := r.proposeIfWideningLocked(ctx, actor, head, doc)
+			if perr != nil {
+				return nil, nil, perr
+			}
+			if pv != nil {
+				return nil, nil, &PolicyProposedError{Proposal: pv}
+			}
 		}
 	}
 	authFirst := otherChanged && desired.RequireMCPAuth && !before.RequireMCPAuth

@@ -3817,6 +3817,8 @@ func (s *Server) startCustomHTTPServer(ctx context.Context, streamableServer *se
 	// Spec 108-f: the profiles service behind /profiles and /access/explain
 	// (both editions: profiles are admin-owned config in either).
 	httpAPIServer.SetProfilesService(s.runtime.ProfilesService())
+	// Spec 149 slice 3: /api/v1/policy.
+	httpAPIServer.SetPolicyService(s.runtime)
 	httpAPIServer.SetServicesService(s.runtime.ServicesService())
 	// Spec 145 FR-025a: `mcpproxy oauth remote reset`.
 	httpAPIServer.SetRemoteOAuthReset(s.ResetRemoteOAuth)

@@ -1,8 +1,8 @@
 package main
 
-// Spec 149 slice 1: `mcpproxy policy validate` and `mcpproxy policy migrate
-// --dry-run`. Both work without a running core and write nothing. Nothing
-// in this build reads a policy document at run time yet.
+// Spec 149: `mcpproxy policy validate` and `mcpproxy policy migrate
+// --dry-run` work without a running core and write nothing; the other
+// commands (policy_rest_cmd.go) talk to the running core.
 
 import (
 	"context"
@@ -31,15 +31,23 @@ var policyCmd = newPolicyCmd()
 func newPolicyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "policy",
-		Short: "Validate and preview the policy document (mcpproxy.policy/v1)",
+		Short: "Read, check and change the policy document (mcpproxy.policy/v1)",
 		Long: `The policy document (mcpproxy.policy/v1) holds profiles, rules and bindings
-in one YAML file. This build can check a document and preview the document
-your current profile configuration converts to; it does not read a policy
-file at run time yet, and no command here writes anything.
+in one YAML file (policy.yaml beside the configuration). validate and
+migrate --dry-run work offline; every other command talks to the running
+core. Writes carry the revision they were made against: policy show prints
+"# revision: N" as its first line, and apply uses it as the base. A change
+that widens access from an agent becomes a proposal an administrator
+approves with "policy proposals approve".
+
+Exit codes: 4 invalid document, 1 conflict (the message names the current
+revision) or refusal.
 
 Docs: https://docs.mcpproxy.app/features/policy`,
 	}
-	cmd.AddCommand(newPolicyValidateCmd(), newPolicyMigrateCmd())
+	cmd.AddCommand(newPolicyValidateCmd(), newPolicyMigrateCmd(), newPolicyShowCmd(), newPolicyDiffCmd(),
+		newPolicyApplyCmd(), newPolicyRuleCmd(), newPolicyExplainCmd(), newPolicyHistoryCmd(),
+		newPolicyRollbackCmd(), newPolicyProposalsCmd())
 	silenceUsageOnRun(cmd)
 	return cmd
 }
@@ -213,12 +221,15 @@ const bindingLockTimeout = 2 * time.Second
 func newPolicyMigrateCmd() *cobra.Command {
 	var dryRun bool
 	cmd := &cobra.Command{
-		Use:   "migrate --dry-run",
-		Short: "Print the policy document the current profile configuration converts to",
-		Long: `Convert the profiles and anonymous_profile of the configuration file, the
-profile pins of agent tokens and client credentials, and the browser-login
-client bindings into a policy document, and print it. No policy,
-configuration or credential is written.
+		Use:   "migrate [--dry-run]",
+		Short: "Print (--dry-run) or run the conversion of the profile configuration to a policy document",
+		Long: `With --dry-run: convert the profiles and anonymous_profile of the
+configuration file, the profile pins of agent tokens and client credentials,
+and the browser-login client bindings into a policy document, and print it.
+No policy, configuration or credential is written.
+
+Without --dry-run: ask the running core to run that conversion now, when it
+has not run yet; it writes policy.yaml and the first revision.
 
 The credential records are read from config.db opened read-only. When a
 running core holds the database (or it belongs to the service account), they
@@ -233,7 +244,9 @@ or deny-<n> (n counts from 1 in file order), so the output is stable.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !dryRun {
-				return flagValidationError{errors.New("only `policy migrate --dry-run` is available in this version; it writes nothing")}
+				// The core runs the first-start migration when it has not
+				// run yet (a 409 names the revision in force otherwise).
+				return runPolicyMigrateOnCore(cmd)
 			}
 			if resolveCLIConfigPath("") == "" && !legacyConfigExists() {
 				return flagValidationError{errors.New("no configuration file found: pass --config or --data-dir")}
@@ -252,7 +265,7 @@ or deny-<n> (n counts from 1 in file order), so the output is stable.`,
 			return runPolicyMigrate(cmd, cfg, tokens, oauth, source)
 		},
 	}
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print the converted document; write nothing (required)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print the converted document; write nothing")
 	return cmd
 }
 
@@ -426,6 +439,20 @@ func runPolicyMigrate(cmd *cobra.Command, cfg *config.Config, tokens []auth.Agen
 	}
 	if len(errs) > 0 {
 		return config.NewStartupError(ExitCodeConfigError, fmt.Sprintf("the converted policy document is invalid: %d error(s)", len(errs)))
+	}
+	return nil
+}
+
+// yamlUnmarshalStrict decodes YAML refusing unknown keys.
+func yamlUnmarshalStrict(data []byte, v any) error {
+	dec := yaml.NewDecoder(strings.NewReader(string(data)))
+	dec.KnownFields(true)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return errors.New("more than one YAML document")
 	}
 	return nil
 }

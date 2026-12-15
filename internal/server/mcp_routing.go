@@ -1057,6 +1057,7 @@ func (p *MCPProxyServer) buildCodeExecModeTools() []mcpserver.ServerTool {
 	tools = append(tools, p.setProfileServerTool())
 	tools = append(tools, p.buildProfilesServerTool())    // Spec 108-h admin tool
 	tools = append(tools, p.buildCredentialsServerTool()) // Spec 115 admin tool
+	tools = append(tools, p.buildPolicyServerTool())      // Spec 149 policy tool
 	tools = append(tools, mcpserver.ServerTool{
 		Tool:    retrieveToolsTool,
 		Handler: p.handleRetrieveToolsForMode(config.RoutingModeCodeExecution),
@@ -1133,6 +1134,7 @@ func (p *MCPProxyServer) buildCallToolModeTools() []mcpserver.ServerTool {
 	tools = append(tools, p.setProfileServerTool())
 	tools = append(tools, p.buildProfilesServerTool())    // Spec 108-h admin tool
 	tools = append(tools, p.buildCredentialsServerTool()) // Spec 115 admin tool
+	tools = append(tools, p.buildPolicyServerTool())      // Spec 149 policy tool
 
 	// call_tool_read / call_tool_write / call_tool_destructive — all three
 	// built from the shared helper in mcp.go so schema stays in sync across
@@ -1255,6 +1257,9 @@ func (p *MCPProxyServer) filterProfileV3Tools(ctx context.Context, tools []mcp.T
 	tools = p.filterProfilesTool(ctx, tools)
 	// Spec 115: `credentials` follows the identical predicate (FR-011).
 	tools = p.filterCredentialsTool(ctx, tools)
+	// Spec 149: `policy` is for administrators and capabilities.policy
+	// proposers only.
+	tools = p.filterPolicyTool(ctx, tools)
 	idx, ok := profileRequestIndexFromContext(ctx)
 	if !ok {
 		idx = p.profileIndexCurrent(ctx)

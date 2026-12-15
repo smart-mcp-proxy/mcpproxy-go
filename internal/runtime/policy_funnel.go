@@ -54,10 +54,13 @@ type policyCommitInput struct {
 	writeFile  bool
 	expectHash string // raw hash of the file read before the write
 	label      string
+	// outcome and proposalID go on the policy_change row (default applied).
+	outcome    string
+	proposalID string
 }
 
 func policyActorOf(a Actor) storage.PolicyActor {
-	return storage.PolicyActor{Kind: a.Kind, Name: a.Name}
+	return storage.PolicyActor{Kind: a.Kind, Name: a.Name, CredentialID: a.CredentialID}
 }
 
 // PolicyStoreActive reports whether a policy revision is in force.
@@ -98,7 +101,7 @@ func (r *Runtime) mutatePolicyLocked(_ context.Context, actor Actor, source stri
 		return nil, ErrPolicyFileInvalid
 	}
 	if baseRev != 0 && baseRev != head.Revision {
-		return nil, fmt.Errorf("%w: base revision %d, head is %d", ErrPolicyConflict, baseRev, head.Revision)
+		return nil, &PolicyConflictError{Base: baseRev, Current: head.Revision}
 	}
 	base, err := r.policyBaseDocument(head)
 	if err != nil {
@@ -260,13 +263,25 @@ func (r *Runtime) commitPolicyDocLocked(in policyCommitInput) (*storage.PolicyRe
 		label = "initial"
 	}
 	pins := pinWritesFor(oldDoc, in.doc, !old.Active)
+	now := time.Now().UTC()
+	outcome := in.outcome
+	if outcome == "" {
+		outcome = storage.PolicyChangeApplied
+	}
+	row, err := json.Marshal(policyChangeRecord(now, in.source, in.actor, &storage.PolicyChangeRef{
+		Door: in.source, Outcome: outcome, Label: label, Summary: summary, ProposalID: in.proposalID,
+	}, ""))
+	if err != nil {
+		return nil, err
+	}
 	pending := &storage.PolicyPending{
 		Revision: storage.PolicyRevision{
-			Hash: probe.Hash, Time: time.Now().UTC(), Source: in.source, Actor: in.actor,
+			Hash: probe.Hash, Time: now, Source: in.source, Actor: in.actor,
 			Label: label, Summary: summary, Canonical: canonical, YAML: in.fileBytes,
 			FileHash: policyFileHash(in.fileBytes),
 		},
-		Pins: pins,
+		Pins:     pins,
+		Activity: row,
 	}
 	id, err := ps.sm.StagePolicyRevision(pending)
 	if err != nil {
@@ -326,6 +341,10 @@ func (r *Runtime) commitPolicyDocLocked(in policyCommitInput) (*storage.PolicyRe
 		for _, c := range res.Conflicts {
 			r.logger.Warn("an edit of the policy file was moved aside", zap.String("conflict_file", c))
 			ps.setConflict(c)
+			r.recordPolicyChange(storage.PolicyActor{Kind: "file"}, &storage.PolicyChangeRef{
+				Door: PolicySourceFile, Outcome: storage.PolicyChangeConflictFile,
+				Error: fmt.Sprintf("an edit of the policy file was saved as %s", c),
+			})
 		}
 		if err != nil {
 			if errors.Is(err, errPolicyFileContended) {
@@ -341,7 +360,7 @@ func (r *Runtime) commitPolicyDocLocked(in policyCommitInput) (*storage.PolicyRe
 	}
 
 	// Step 6: commit.
-	rev, err := ps.sm.CommitPolicyPending()
+	rev, committedRow, err := ps.sm.CommitPolicyPendingRow()
 	if err != nil {
 		return nil, rollback(fmt.Errorf("commit policy revision: %w", err), restoreBytesFor(in.writeFile, previousBytes))
 	}
@@ -357,6 +376,10 @@ func (r *Runtime) commitPolicyDocLocked(in policyCommitInput) (*storage.PolicyRe
 	ps.closedMirror.Store(nil)
 	ps.publish(snap)
 	ps.setHealth(PolicyStateOK, "")
+	r.publishPolicyChangeRow(committedRow)
+	r.publishEvent(newEvent(EventTypePolicyChanged, map[string]any{
+		"revision": rev.ID, "source": rev.Source, "label": rev.Label,
+	}))
 	// A revision that leaves the mirrored keys as the running config and the
 	// config file already have them (a binding of a non-anonymous credential, a rule an older
 	// release cannot express either way) commits no config: it would only

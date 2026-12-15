@@ -34,6 +34,10 @@ type ProfileResolution struct {
 	// capabilities use this alongside Base so an empty anonymous_profile cannot
 	// retain the legacy administrator-shaped view.
 	BindingGuarded bool
+	// PolicyCapability is the resolved profile's capabilities.policy from
+	// the policy document in force (Spec 149 FR-033): "propose" or "" (off,
+	// the default).
+	PolicyCapability string
 }
 
 func (r ProfileResolution) anonymousConfinementActive() bool {
@@ -112,8 +116,29 @@ func resolveV3Base(ctx context.Context, idx *profileIndex) (name string, source 
 // resolveActiveProfileFromIndex.
 func (p *MCPProxyServer) ResolveProfileV3(ctx context.Context, idx *profileIndex) ProfileResolution {
 	res := p.resolveProfileV3(ctx, idx)
+	res.PolicyCapability = p.policyCapabilityOf(res.Name)
 	p.recordSessionResolution(ctx, res)
 	return res
+}
+
+// policyCapabilityOf reads capabilities.policy of a profile from the policy
+// document in force; "" when there is none.
+func (p *MCPProxyServer) policyCapabilityOf(name string) string {
+	if name == "" {
+		return ""
+	}
+	rt := p.runtimeForProfiles()
+	if rt == nil {
+		return ""
+	}
+	snap := rt.PolicySnapshot()
+	if snap == nil || !snap.Active || snap.Document == nil {
+		return ""
+	}
+	if pr, ok := snap.Document.Profiles[name]; ok && pr.Capabilities != nil {
+		return pr.Capabilities.Policy
+	}
+	return ""
 }
 
 // recordSessionResolution stores the latest effective profile and source on

@@ -24,6 +24,9 @@ func TestProfilesTool_AssignSendsListChangedLikeREST(t *testing.T) {
 	srv, api := newNotifyServer(t)
 	proxy := srv.mcpProxy
 	proxy.SetAdminViews(api)
+	// Spec 149 FR-032 turns this widening assign into a proposal; the Spec 108
+	// notification path is what this test checks.
+	proxy.profilesUnclassifiedForTest = true
 	mintClient(t, srv, "cursor", "ro")
 	cursor := clientCtx("cursor", "ro", auth.ProfileModeLocked)
 	session := initSession(t, defaultSurface(proxy), "cursor-assign", cursor)

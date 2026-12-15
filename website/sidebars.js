@@ -62,6 +62,7 @@ const sidebars = {
         'cli/management-commands',
         'cli/activity-commands',
         'cli/profile-commands',
+        'cli/policy-commands',
         'cli/sensitive-data-commands',
         'cli/security-commands',
         'cli/review-commands',

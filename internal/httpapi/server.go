@@ -358,6 +358,7 @@ type Server struct {
 	// (to inject a revoke failure after a completed disconnect).
 	forgetClientCredential func(ctx context.Context, a internalRuntime.Actor, clientID string, disconnected bool) (*internalRuntime.ClientCredentialView, error)
 	profilesService        ProfilesAPI        // Profiles service (Spec 108-f FR-034)
+	policyService          PolicyAPI          // Policy runtime (Spec 149 slice 3)
 	servicesService        ServicesAPI        // Configured helper processes (config "services")
 	securityController     SecurityController // Security scanner operations (Spec 039)
 
@@ -1131,6 +1132,9 @@ func (s *Server) setupRoutes() {
 		// a closure so the registry can be installed after route setup.
 		r.Use(SurfaceClassifierMiddleware(func() *telemetry.CounterRegistry { return s.telemetryRegistry }))
 		r.Use(RESTEndpointHistogramMiddleware(func() *telemetry.CounterRegistry { return s.telemetryRegistry }))
+		// Spec 149 FR-038: optional If-Match and policy_revision on the Spec 108
+		// profile and binding doors.
+		r.Use(s.policyRevisionMiddleware)
 
 		// Status endpoint
 		r.Get("/status", s.handleGetStatus)
@@ -1169,6 +1173,9 @@ func (s *Server) setupRoutes() {
 		// token could reshape the operator's view. Same gate as every other
 		// config-level write.
 		r.Put("/profiles/active", s.requireServerOp(auth.ServerOpConfigWrite, s.handleSetActiveProfile))
+
+		// Spec 149 slice 3: the policy document, revisions and proposals.
+		s.registerPolicyRoutes(r)
 
 		// Needs-attention list (Spec 109 FR-001): filtered per caller class,
 		// same rule as /servers (contracts/rest-api.md#attention).
