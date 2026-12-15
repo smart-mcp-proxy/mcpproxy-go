@@ -551,6 +551,13 @@ sign in again in the Web UI or with `mcpproxy auth login --server=<name>`. Editi
 `oauth.callback_base_url` (including setting `"loopback"`) still applies at
 once and signs that server out, like any other change to its `oauth` block.
 
+If remote sign-in through a tunnel is on (`remote_oauth`, see
+[Remote sign-in](remote-oauth.md)) and a server's effective callback origin
+(its own `callback_base_url`, or the top-level `oauth_callback_base_url` it
+inherits) equals `remote_oauth.public_origin`, the callback is answered through
+the tunnel while that server's sign-in is waiting; any other remote request to
+it, including one for a server set to `"loopback"`, gets `404`.
+
 Leave `HEADLESS=true` on a remote host: the Web UI opens the user's browser;
 turning off headless mode only attempts to open a browser on the proxy host.
 Without `callback_base_url` (per server or the top-level

@@ -416,6 +416,7 @@ func TestSavePatchesCasedServerFieldsAfterReorder(t *testing.T) {
 	assert.Contains(t, got, `"MCPSERVERS"`)
 	assert.Contains(t, got, `{"name": "two", "Url": "https://two.example/mcp"}`)
 	assert.Contains(t, got, `{"NAME": "one", "URL": "https://one.example/new"}`)
+	assert.Less(t, strings.Index(got, `"two"`), strings.Index(got, `"one"`), "the entries follow the new order: %s", got)
 	assert.Equal(t, 2, strings.Count(strings.ToLower(got), `"url"`), got)
 }
 
@@ -470,4 +471,43 @@ func TestSaveKeepsCaseDistinctMapKeys(t *testing.T) {
 	for k, v := range map[string]string{"python": "a:1", "PYTHON": "b:2", "Node": "c:3"} {
 		assert.Equal(t, v, loaded.DockerIsolation.DefaultImages[k], k)
 	}
+}
+
+// A zero "created" is no stamp: the loader fills it with the time of each
+// load, so a save that changes nothing must not write a load's time over it.
+func TestSaveKeepsZeroCreatedAsWritten(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	original := "{\n  \"mcpServers\": [\n    {\"name\": \"a\", \"url\": \"https://a.example/mcp\", \"CREATED\": \"0001-01-01T00:00:00Z\"},\n    {\"name\": \"b\", \"url\": \"https://b.example/mcp\", \"created\": \"0001-01-01T00:00:00Z\"}\n  ]\n}\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, original, saveAndRead(t, path, cfg))
+}
+
+// A key written with escapes keeps them: restoring its spelling must not
+// rewrite how the file writes it.
+func TestSaveKeepsEscapedKeyAsWritten(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	original := "{\n  \"tools_limit\": 7,\n  \"mcpServers\": [\n    {\"name\": \"s\", \"\\u0055RL\": \"https://s.example/mcp\", \"created\": \"2026-01-01T00:00:00Z\"}\n  ]\n}\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "https://s.example/mcp", cfg.Servers[0].URL)
+	cfg.ToolsLimit = 9
+	assert.Equal(t, strings.Replace(original, "7", "9", 1), saveAndRead(t, path, cfg))
+}
+
+// A renamed server keeps the spelling of its keys, its "Name" key included.
+func TestSaveRenameKeepsServerKeySpellings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	original := "{\n  \"mcpServers\": [\n    {\"Name\": \"old\", \"URL\": \"https://s.example/mcp\", \"created\": \"2026-01-01T00:00:00Z\"}\n  ]\n}\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	cfg.Servers[0].Name = "new"
+	require.NoError(t, SaveConfigWithServerRenames(cfg, nil, path, map[string]string{"old": "new"}))
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, strings.Replace(original, `"old"`, `"new"`, 1), string(got))
+	assert.NoFileExists(t, path+".rewritten.bak")
 }

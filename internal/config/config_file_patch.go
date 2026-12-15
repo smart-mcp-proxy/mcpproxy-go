@@ -62,7 +62,7 @@ func renderConfigFile(current, next []byte, serverRenames map[string]string) ([]
 			return nil, err
 		}
 	}
-	spellings := canonicalizeSpellings(&raw)
+	spellings := canonicalizeSpellings(&raw, serverRenames)
 
 	// The loader fills an unset (or empty) data_dir with ~/.mcpproxy; writing that back
 	// would pin a machine-specific path into a file that never named one.
@@ -96,10 +96,12 @@ func renderConfigFile(current, next []byte, serverRenames map[string]string) ([]
 // entries, so the file's keys line up with the marshaled config's and a
 // save edits the member the file has instead of appending a second one. A key
 // is left alone when another key of its object maps to the same field. It
-// returns the original spelling of each renamed key by canonical path, for
-// restoreSpellings.
-func canonicalizeSpellings(doc *hujson.Value) map[string]string {
-	spellings := map[string]string{}
+// returns the original key of each renamed member, as the file writes it
+// (escapes included), by canonical path, for restoreSpellings. A server the
+// save renames (serverRenames, old name to new) has its keys recorded under
+// its new name, where restoreSpellings finds it.
+func canonicalizeSpellings(doc *hujson.Value, serverRenames map[string]string) map[string]hujson.Literal {
+	spellings := map[string]hujson.Literal{}
 	var walk func(obj *hujson.Object, prefix string, t reflect.Type)
 	walk = func(obj *hujson.Object, prefix string, t reflect.Type) {
 		count := map[string]int{}
@@ -116,7 +118,7 @@ func canonicalizeSpellings(doc *hujson.Value) map[string]string {
 			}
 			p := prefix + name
 			if name != written && !keepsSpelling(t, name) {
-				spellings[p] = written
+				spellings[p] = m.Name.Value.(hujson.Literal)
 				m.Name.Value = hujson.String(name)
 			}
 			// Only a struct's members are field names: a map's keys (and an
@@ -129,7 +131,11 @@ func canonicalizeSpellings(doc *hujson.Value) map[string]string {
 	}
 	if obj := asObject(doc); obj != nil {
 		walk(obj, "", reflect.TypeOf(Config{}))
-		for name, server := range namedServerObjects(doc) {
+		servers := namedServerObjects(doc)
+		for name, server := range servers {
+			if to := serverRenames[name]; to != "" && servers[to] == nil {
+				name = to
+			}
 			walk(server, serverSpellingPrefix(name), reflect.TypeOf(ServerConfig{}))
 		}
 	}
@@ -138,7 +144,7 @@ func canonicalizeSpellings(doc *hujson.Value) map[string]string {
 
 // restoreSpellings gives the keys canonicalizeSpellings renamed their
 // original spelling back, so a save changes only values.
-func restoreSpellings(doc *hujson.Value, spellings map[string]string) {
+func restoreSpellings(doc *hujson.Value, spellings map[string]hujson.Literal) {
 	if len(spellings) == 0 {
 		return
 	}
@@ -148,7 +154,7 @@ func restoreSpellings(doc *hujson.Value, spellings map[string]string) {
 			m := &obj.Members[i]
 			p := prefix + memberName(*m)
 			if written, ok := spellings[p]; ok {
-				m.Name.Value = hujson.String(written)
+				m.Name.Value = written
 			}
 			if child := asObject(&m.Value); child != nil {
 				walk(child, p+"\x00")
@@ -210,18 +216,30 @@ func namedServerObjects(doc *hujson.Value) map[string]*hujson.Object {
 	return out
 }
 
-// serversWithoutCreated names the servers the file lists without "created".
+// serversWithoutCreated names the servers the file lists without a "created"
+// stamp: none, or the zero time, which the loader replaces just the same.
 func serversWithoutCreated(raw *hujson.Value) []string {
 	var names []string
 	if arr := asArray(raw.Find("/mcpServers")); arr != nil {
 		for i := range arr.Elements {
 			obj := asObject(&arr.Elements[i])
-			if name, ok := stringMember(obj, "name"); ok && findMember(obj, "created") == nil {
+			if name, ok := stringMember(obj, "name"); ok && !holdsCreatedStamp(obj) {
 				names = append(names, name)
 			}
 		}
 	}
 	return names
+}
+
+// holdsCreatedStamp reports whether a server entry holds a "created" the
+// loader keeps: a non-zero time.
+func holdsCreatedStamp(obj *hujson.Object) bool {
+	v := findMember(obj, "created")
+	if v == nil {
+		return false
+	}
+	var created time.Time
+	return json.Unmarshal(packTrimmed(v), &created) != nil || !created.IsZero()
 }
 
 // dropCreated removes "created" from the server named name in doc.
