@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qapilot"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
@@ -166,5 +167,27 @@ func TestRenderPolicyRuleForCaller(t *testing.T) {
 	}
 	if _, ok := admin["_persisted"]; ok {
 		t.Fatal("SSE: internal mark leaked to admin")
+	}
+}
+
+// The server-edition user/activity projector has no request context: it
+// never shows a policy rule.
+func TestActivityProjector_HidesPolicyRule(t *testing.T) {
+	s := &Server{}
+	got := s.ActivityProjector()(policyRuleRecord("ci", "mcp_agt_ci01", "work"))
+	if got.PolicyRule != nil || got.BlockReason != string(profile.BlockReasonBlockedByPolicy) {
+		t.Fatalf("projector leaked the rule: %+v / %s", got.PolicyRule, got.BlockReason)
+	}
+}
+
+func TestToolCallPolicyView_ScopedReaderSeesNoRule(t *testing.T) {
+	rec := &contracts.ToolCallRecord{Error: `blocked by policy: github:push: the call is denied by rule "no-force-push" (argument "force", equals) [policy revision 4, decision 01ABC]`}
+	withToolCallPolicyView(context.Background(), rec)
+	if !strings.Contains(rec.Error, "no-force-push") {
+		t.Fatal("an administrator reads the refusal in full")
+	}
+	withToolCallPolicyView(policyViewAgent("dev", "mcp_agt_dev1", "work"), rec)
+	if rec.Error != string(profile.BlockReasonBlockedByPolicy) {
+		t.Fatalf("scoped reader got %q", rec.Error)
 	}
 }

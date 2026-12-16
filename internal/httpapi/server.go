@@ -5988,7 +5988,7 @@ func (s *Server) handleGetToolCalls(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := contracts.GetToolCallsResponse{
-		ToolCalls: s.convertToolCallPointers(toolCalls),
+		ToolCalls: s.convertToolCallPointers(r.Context(), toolCalls),
 		Total:     total,
 		Limit:     limit,
 		Offset:    offset,
@@ -6042,6 +6042,7 @@ func (s *Server) handleGetToolCallDetail(w http.ResponseWriter, r *http.Request)
 
 	detail := *toolCall
 	s.maskToolCallRecord(&detail)
+	withToolCallPolicyView(r.Context(), &detail)
 
 	response := contracts.GetToolCallDetailResponse{
 		ToolCall: detail,
@@ -6096,7 +6097,7 @@ func (s *Server) handleGetServerToolCalls(w http.ResponseWriter, r *http.Request
 
 	response := contracts.GetServerToolCallsResponse{
 		ServerName: serverID,
-		ToolCalls:  s.convertToolCallPointers(toolCalls),
+		ToolCalls:  s.convertToolCallPointers(r.Context(), toolCalls),
 		Total:      len(toolCalls),
 	}
 
@@ -6104,12 +6105,13 @@ func (s *Server) handleGetServerToolCalls(w http.ResponseWriter, r *http.Request
 }
 
 // Helper to convert []*contracts.ToolCallRecord to []contracts.ToolCallRecord
-func (s *Server) convertToolCallPointers(pointers []*contracts.ToolCallRecord) []contracts.ToolCallRecord {
+func (s *Server) convertToolCallPointers(ctx context.Context, pointers []*contracts.ToolCallRecord) []contracts.ToolCallRecord {
 	records := make([]contracts.ToolCallRecord, 0, len(pointers))
 	for _, ptr := range pointers {
 		if ptr != nil {
 			record := *ptr
 			s.maskToolCallRecord(&record)
+			withToolCallPolicyView(ctx, &record)
 			records = append(records, record)
 		}
 	}
@@ -6234,6 +6236,7 @@ func (s *Server) handleReplayToolCall(w http.ResponseWriter, r *http.Request) {
 	// endpoints that list it.
 	replayed := *newToolCall
 	s.maskToolCallRecord(&replayed)
+	withToolCallPolicyView(r.Context(), &replayed)
 
 	response := contracts.ReplayToolCallResponse{
 		Success:      true,
@@ -6846,10 +6849,10 @@ func (s *Server) handleCallTool(w http.ResponseWriter, r *http.Request) {
 		Arguments map[string]interface{} `json:"arguments"`
 	}
 
-	// Exact numbers (Spec 149 FR-014), as the MCP doors decode them.
-	dec := json.NewDecoder(r.Body)
-	dec.UseNumber()
-	if err := dec.Decode(&request); err != nil || contracts.CheckJSONNumbersInRange(request.Arguments) != nil {
+	// Plain decoding: built-in tools read their numeric options as float64
+	// (read_cache offset/limit). The policy decides on this same map, so the
+	// arguments checked are the arguments dispatched.
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid JSON payload")
 		return
 	}

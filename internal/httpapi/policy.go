@@ -951,9 +951,10 @@ func policyExplainResponse(res *internalRuntime.AccessExplanation) PolicyExplain
 		others = []string{}
 	}
 	out.OtherMatchingRules = &others
-	if out.Step == "" && c.Gate != "" && c.Gate != "policy" {
-		// Refused before the policy decision: the step is the gate.
-		out.Step = c.Gate
+	if c.Gate != "" && c.Gate != "policy" {
+		// Refused by another gate (before or after the policy admitted the
+		// call): the step is that gate, and no rule decided.
+		out.Step, out.Reason, out.Rule = c.Gate, "", nil
 	}
 	return out
 }

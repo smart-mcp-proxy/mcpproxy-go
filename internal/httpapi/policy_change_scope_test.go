@@ -67,9 +67,9 @@ func TestActivity_PolicyChangeRowsAreAdminOnlyOnEveryDoor(t *testing.T) {
 }
 
 func TestActivity_CSVExportCarriesPolicyColumns(t *testing.T) {
-	assert.True(t, strings.HasSuffix(strings.TrimSpace(activityExportCSVHeader), ",policy_revision,policy_change_outcome"))
+	assert.True(t, strings.HasSuffix(strings.TrimSpace(activityExportCSVHeader), ",policy_revision,policy_change_outcome,rule_id,rule_effect,decision_step"))
 	row := activityToCSVRow(policyChangeRow(), false)
-	assert.True(t, strings.HasSuffix(strings.TrimSpace(row), ",5,applied"), row)
+	assert.True(t, strings.HasSuffix(strings.TrimSpace(row), ",5,applied,,,"), row)
 	assert.Equal(t, strings.Count(activityExportCSVHeader, ","), strings.Count(activityToCSVRow(agentActivityRecord(), false), ","))
 }
 

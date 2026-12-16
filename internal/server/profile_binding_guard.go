@@ -362,17 +362,19 @@ func bindingBypassable(idx *profileIndex, cfg *config.Config, token *auth.AgentT
 
 // rulesBypassable is the rule part of the guard (Spec 149 FR-018, T096):
 // the profiles reachable without and with the credential, compared per tool
-// by policydoc.RulesBypassable. A profile the compiled document does not
-// hold counts as deny-all on either side, like a dangling profile.
+// by policydoc.RulesBypassable.
 func rulesBypassable(compiled *policydoc.Compiled, anonymousReach, boundReach []string, tools []bindingGuardTool) bool {
 	if compiled == nil {
 		return false
 	}
+	missing := false
 	pick := func(names []string) []*policydoc.CompiledProfile {
 		out := make([]*policydoc.CompiledProfile, 0, len(names))
 		for _, n := range names {
 			if cp := compiled.Profiles[n]; cp != nil {
 				out = append(out, cp)
+			} else if n != "" {
+				missing = true
 			}
 		}
 		return out
@@ -381,7 +383,15 @@ func rulesBypassable(compiled *policydoc.Compiled, anonymousReach, boundReach []
 	for _, t := range tools {
 		gtools = append(gtools, policydoc.GuardTool{Server: t.server, Tool: t.tool, Intrinsic: t.tier})
 	}
-	return policydoc.RulesBypassable(pick(anonymousReach), pick(boundReach), gtools)
+	anon, bound := pick(anonymousReach), pick(boundReach)
+	if missing {
+		// The state names a profile the compiled document does not hold: a
+		// Spec 108 write (rename, create) checked against the document in
+		// force. Such a profile carries no conditional rule (Spec 108 cannot
+		// express one), so the Spec 108 comparison above is the whole answer.
+		return false
+	}
+	return policydoc.RulesBypassable(anon, bound, gtools)
 }
 
 // anonymousReachResolves reports whether anonymous access under cfg grants

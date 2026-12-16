@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
@@ -102,6 +103,16 @@ func withPolicyRuleView(ctx context.Context, a *storage.ActivityRecord) *storage
 	if policyRuleVisible(ctx, a) {
 		return a
 	}
+	return withPolicyRuleHidden(a)
+}
+
+// withPolicyRuleHidden is a copy of a policy rule row without the rule
+// reference and with every reason rewritten to blocked_by_policy; other
+// rows are returned unchanged.
+func withPolicyRuleHidden(a *storage.ActivityRecord) *storage.ActivityRecord {
+	if !policyRuleRow(a) {
+		return a
+	}
 	c := *a
 	c.PolicyRule = nil
 	hidden := string(profile.BlockReasonBlockedByPolicy)
@@ -177,3 +188,20 @@ func renderPolicyRuleForCaller(ctx context.Context, eventType internalRuntime.Ev
 	}
 	return out
 }
+
+// withToolCallPolicyView hides a policy rule refusal's text from a scoped
+// reader of the tool-call history (Spec 149 FR-019): the history has no
+// owner or profile to check the rule against, so every scoped reader reads
+// only blocked_by_policy there; the activity log shows its own rows in full.
+func withToolCallPolicyView(ctx context.Context, record *contracts.ToolCallRecord) {
+	if record == nil || !auth.IsScopedCaller(ctx) {
+		return
+	}
+	if strings.Contains(record.Error, policyRefusalPrefix) || strings.Contains(record.Error, "[policy revision ") {
+		record.Error = string(profile.BlockReasonBlockedByPolicy)
+	}
+}
+
+// policyRefusalPrefix starts the text of every policy rule refusal
+// (internal/server/policy_refusals.go).
+const policyRefusalPrefix = "blocked by policy"

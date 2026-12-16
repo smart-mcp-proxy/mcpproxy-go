@@ -33,10 +33,13 @@ func (p *MCPProxyServer) applicableRulesFor(ctx context.Context, server, tool st
 	}
 	ac := auth.AuthContextFromContext(ctx)
 	scoped := auth.IsNonAdmin(ac)
-	if scoped && !profileDisclosedTo(profile.Source(res.Source)) {
+	// The anonymous profile is operator-only whoever the keyless caller is
+	// taken for: its rules are never described (fail closed).
+	if (scoped || profile.Source(res.Source) == profile.SourceAnonymous) && !profileDisclosedTo(profile.Source(res.Source)) {
 		return nil
 	}
-	rules := policydoc.ApplicableRules(compiled, res.Name, server, tool, profile.IntrinsicTier(annotations, annotations != nil))
+	_, catalogued := p.EffectiveAnnotations(server, tool)
+	rules := policydoc.ApplicableRules(compiled, res.Name, server, tool, profile.IntrinsicTier(annotations, catalogued))
 	if len(rules) == 0 {
 		return nil
 	}

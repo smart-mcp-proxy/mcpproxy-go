@@ -11,6 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
 
@@ -107,4 +110,35 @@ func TestPolicySuggest_OtherGateNoCandidate(t *testing.T) {
 	data := dataOf(out)
 	assert.Empty(t, data["candidates"])
 	assert.True(t, strings.Contains(data["note"].(string), "tool_approval"), "note must name the gate: %v", data["note"])
+}
+
+// A refusal under a URL or session profile is verified under that profile,
+// not the credential's binding.
+func TestSuggestionSubject_SelectedProfile(t *testing.T) {
+	row := &storage.ActivityRecord{TokenName: "ci", Profile: "restricted", ProfileSource: "url",
+		PolicyRule: &storage.PolicyRuleRef{Profile: "restricted", RuleID: "r"}}
+	sub := suggestionSubject(row)
+	require.Equal(t, profile.AccessSubjectProfile, sub.Kind)
+	require.Equal(t, "restricted", sub.Profile)
+
+	row = &storage.ActivityRecord{ClientID: "cursor", TokenName: auth.ClientTokenName("cursor"), Profile: "restricted", ProfileSource: "session",
+		PolicyRule: &storage.PolicyRuleRef{Profile: "restricted", RuleID: "r"}}
+	sub = suggestionSubject(row)
+	require.Equal(t, profile.AccessSubjectClient, sub.Kind)
+	require.Equal(t, "restricted", sub.Profile)
+
+	row.ProfileSource = "pin"
+	require.Equal(t, profile.AccessSubjectClient, suggestionSubject(row).Kind)
+	require.Empty(t, suggestionSubject(row).Profile)
+}
+
+// A candidate quotes the whole rule: a scoped caller that cannot see every
+// server the rule names gets no suggestion.
+func TestRuleVisibleToCaller(t *testing.T) {
+	rules := []policydoc.Rule{{ID: "both", Effect: policydoc.EffectDeny, Tools: []string{"public:list", "private:list"}}}
+	doc := &policydoc.Document{Profiles: map[string]policydoc.Profile{"p": {Rules: &rules}}}
+	pub := &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"public"}}
+	require.False(t, ruleVisibleToCaller(doc, "p", "both", pub))
+	all := &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"public", "private"}}
+	require.True(t, ruleVisibleToCaller(doc, "p", "both", all))
 }

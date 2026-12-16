@@ -493,6 +493,12 @@ func (ev *AccessEvaluator) EvaluateCall(compiled *policydoc.Compiled, server, to
 		out.Gate = string(early)
 		return out
 	}
+	if _, catalogued := p.EffectiveAnnotations(server, tool); !catalogued {
+		// A name the proxy has no tool for is refused by a real call
+		// ("tool not found"); the explainer reports it at the approval step.
+		out.Gate = string(profile.StepToolApproval)
+		return out
+	}
 
 	if compiled != nil && ev.res.Name != "" && !ev.dangling {
 		annotations, found := p.EffectiveAnnotations(server, tool)

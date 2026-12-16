@@ -46,3 +46,28 @@ func TestToolCallResultEnvelopeHeaderIsOptIn(t *testing.T) {
 		})
 	}
 }
+
+type toolCallArgsProbe struct {
+	*baseController
+	args map[string]interface{}
+}
+
+func (p *toolCallArgsProbe) GetCurrentConfig() *config.Config { return nil }
+
+func (p *toolCallArgsProbe) CallTool(_ context.Context, _ string, args map[string]interface{}) (interface{}, error) {
+	p.args = args
+	return []interface{}{map[string]interface{}{"type": "text", "text": "ok"}}, nil
+}
+
+// Built-in tools read numeric options as float64 (read_cache offset/limit):
+// REST /tools/call must hand them numbers, not json.Number.
+func TestToolCall_NumericArgumentsStayFloat64(t *testing.T) {
+	probe := &toolCallArgsProbe{baseController: &baseController{}}
+	srv := &Server{controller: probe}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/tools/call", strings.NewReader(`{"tool_name":"read_cache","arguments":{"key":"k","offset":50,"limit":10}}`))
+	w := httptest.NewRecorder()
+	srv.handleCallTool(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.IsType(t, float64(0), probe.args["offset"])
+	require.Equal(t, float64(10), probe.args["limit"])
+}

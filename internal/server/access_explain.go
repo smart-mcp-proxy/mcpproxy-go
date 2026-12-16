@@ -83,12 +83,15 @@ func (p *MCPProxyServer) livePolicyCompiled() *policydoc.Compiled {
 // without, the answer depends on the arguments when a conditional rule
 // selects the tool. nil without a policy document or an effective profile.
 func (p *MCPProxyServer) explainCall(ctx context.Context, ev *AccessEvaluator, compiled *policydoc.Compiled, tool string) *runtime.ExplainCallView {
-	if compiled == nil || ev.res.Name == "" {
+	if compiled == nil {
 		return nil
 	}
 	server, name, _ := splitExplainTool(tool)
 	annotations, found := p.EffectiveAnnotations(server, name)
-	applicable := policydoc.ApplicableRules(compiled, ev.res.Name, server, name, profile.IntrinsicTier(annotations, found))
+	var applicable []policydoc.ApplicableRule
+	if ev.res.Name != "" {
+		applicable = policydoc.ApplicableRules(compiled, ev.res.Name, server, name, profile.IntrinsicTier(annotations, found))
+	}
 	view := &runtime.ExplainCallView{Revision: compiled.Revision, OtherMatchingRules: []string{}}
 	others := func(decided string) {
 		for _, r := range applicable {
@@ -101,20 +104,35 @@ func (p *MCPProxyServer) explainCall(ctx context.Context, ev *AccessEvaluator, c
 	view.ArgumentsGiven = given
 	if !given {
 		conditional := false
-		for _, r := range applicable {
-			if len(r.Args) > 0 || r.When != "" {
+		var unconditionalDeny *policydoc.ApplicableRule
+		for i, r := range applicable {
+			switch {
+			case len(r.Args) > 0 || r.When != "":
 				conditional = true
+			case r.Effect == policydoc.EffectDeny && unconditionalDeny == nil:
+				unconditionalDeny = &applicable[i]
 			}
 		}
 		verdict := ev.Evaluate(server, name)
+		failure := verdict.FirstFailure()
 		switch {
-		case conditional:
+		case !found:
+			view.Decision, view.Gate = "refused", string(profile.StepToolApproval)
+		case failure == profile.StepToolRule && unconditionalDeny != nil:
+			// An unconditional deny decides every call, whatever the
+			// arguments.
+			view.Decision, view.Gate = "refused", CallGatePolicy
+			view.Step, view.Reason = policydoc.StepDeny, policydoc.ReasonDeniedByRule
+			view.Rule = &runtime.ExplainRuleView{ID: unconditionalDeny.ID, Effect: unconditionalDeny.Effect}
+			others(unconditionalDeny.ID)
+			return view
+		case conditional && (verdict.Callable || failure == profile.StepTierCap || failure == profile.StepToolRule):
 			view.Decision = "depends_on_arguments"
 		case verdict.Callable:
 			view.Decision = "allowed"
 		default:
 			view.Decision = "refused"
-			view.Gate = string(verdict.FirstFailure())
+			view.Gate = string(failure)
 		}
 		others("")
 		return view

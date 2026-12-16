@@ -38,6 +38,11 @@ func (p *MCPProxyServer) SuggestFromRefusal(ctx context.Context, decisionID stri
 		return nil, runtime.ErrSuggestionNotFound
 	}
 	ref := row.PolicyRule
+	if ac := auth.AuthContextFromContext(ctx); !ac.IsAdmin() && !ruleVisibleToCaller(snap.Document, ref.Profile, ref.RuleID, ac) {
+		// A candidate quotes the whole rule: a rule naming servers the
+		// caller cannot see is withheld, as GET /policy/rules does.
+		return nil, runtime.ErrSuggestionNotFound
+	}
 	subject := suggestionSubject(row)
 	args := row.Arguments
 	if args == nil {
@@ -114,7 +119,13 @@ func suggestionVisibleTo(ac *auth.AuthContext, row *storage.ActivityRecord) bool
 // client credential, the agent token, or (keyless and administrator calls)
 // the profile it ran under.
 func suggestionSubject(row *storage.ActivityRecord) profile.AccessSubject {
+	selected := row.ProfileSource == "url" || row.ProfileSource == "session"
 	switch {
+	case selected && row.ClientID != "" && row.TokenName == auth.ClientTokenName(row.ClientID):
+		// The call ran under a profile the caller selected, not its binding.
+		return profile.AccessSubject{Kind: profile.AccessSubjectClient, ClientID: row.ClientID, Profile: row.EffectiveProfile()}
+	case selected:
+		return profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: row.EffectiveProfile()}
 	case row.ClientID != "" && row.TokenName == auth.ClientTokenName(row.ClientID):
 		return profile.AccessSubject{Kind: profile.AccessSubjectClient, ClientID: row.ClientID}
 	case row.TokenName != "" && !strings.Contains(row.TokenName, ":"):
@@ -122,4 +133,22 @@ func suggestionSubject(row *storage.ActivityRecord) profile.AccessSubject {
 	default:
 		return profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: row.PolicyRule.Profile}
 	}
+}
+
+// ruleVisibleToCaller reports whether the rule profile/id of doc names only
+// servers ac can see (policy.RuleVisibleTo).
+func ruleVisibleToCaller(doc *policydoc.Document, profileName, id string, ac *auth.AuthContext) bool {
+	if doc == nil || ac == nil {
+		return false
+	}
+	p, ok := doc.Profiles[profileName]
+	if !ok || p.Rules == nil {
+		return false
+	}
+	for _, r := range *p.Rules {
+		if r.ID == id {
+			return policydoc.RuleVisibleTo(r, ac.CanAccessServer)
+		}
+	}
+	return false
 }

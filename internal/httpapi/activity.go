@@ -420,7 +420,9 @@ func (s *Server) maskActivityPayloads(record *contracts.ActivityRecord) {
 // consumer that serves other callers' rows must redact them itself.
 func (s *Server) ActivityProjector() func(*storage.ActivityRecord) contracts.ActivityRecord {
 	return func(record *storage.ActivityRecord) contracts.ActivityRecord {
-		contract := storageToContractActivity(record)
+		// No request context: the rule of a policy refusal is never shown
+		// here (Spec 149 FR-019, fail closed); GET /activity shows it.
+		contract := storageToContractActivity(withPolicyRuleHidden(record))
 		s.maskActivityPayloads(&contract)
 		// With no request context the projector cannot tell which of the
 		// user's credentials sent the row's X-Request-Id, a label that
