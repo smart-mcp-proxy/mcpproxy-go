@@ -465,14 +465,32 @@ func TestBudget_PendingUnitCountsUntilDispatch(t *testing.T) {
 	res2.Restamp(at(1))
 	mustReserve(t, b2, at(2), r)
 
-	// A pending unit dispatched after its budget was reset is charged to
-	// the budget in force at its dispatch.
+	// A unit change while a call waits keeps its pending unit counted: the
+	// reset window ends at 61, the pending unit still holds the one unit
+	// (round-4 review), and its dispatch at 65 is charged under the new
+	// unit.
 	b3 := NewBudgets()
-	res3, _ := b3.ReservePending(at(0), budgetReq("r", perHour(5)))
+	res3, _ := b3.ReservePending(at(0), budgetReq("r", perHour(1)))
 	mustRefuse(t, b3, at(1), r) // unit change: spent until 61
-	res3.Restamp(at(70))
-	mustRefuse(t, b3, at(71), r)
-	mustReserve(t, b3, at(131), r)
+	mustRefuse(t, b3, at(62), r)
+	res3.Restamp(at(65))
+	mustRefuse(t, b3, at(66), r)
+	mustReserve(t, b3, at(126), r)
+
+	// A rule dropped while a call waits: its pending unit is not charged to
+	// the rule's new budget, and its Release changes nothing there.
+	b7 := NewBudgets()
+	res7, _ := b7.ReservePending(at(0), r)
+	b7.Sync(&Compiled{Profiles: map[string]*CompiledProfile{}}, at(1))
+	mustReserve(t, b7, at(2), r)
+	res7.Restamp(at(3))
+	if n := b7.entries(r.Key); n != 1 {
+		t.Fatalf("entries after restamp of a dropped rule's unit = %d, want 1", n)
+	}
+	res7.Release()
+	if n := b7.entries(r.Key); n != 1 {
+		t.Fatalf("entries after release = %d, want 1", n)
+	}
 
 	// Several pending units: each counts; the retry names the oldest
 	// dispatched unit when that frees one.
