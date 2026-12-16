@@ -390,7 +390,8 @@ a `revocation_endpoint`, MCPProxy asks it to revoke the token it just deleted
 `token_type_hint=refresh_token`, then the access token if it has not expired.
 The client is the one the token requests use: the configured `oauth.client_id`
 (with its secret reference resolved), else the dynamically registered client. A
-client secret goes in the request body, as at the token endpoint, unless the
+client secret goes in the request body, as at the token endpoint (retried once
+as HTTP Basic after a 401 when the metadata names no method), unless the
 metadata's `revocation_endpoint_auth_methods_supported` lists only
 `client_secret_basic`. With an `oauth.token_endpoint` override the revocation
 endpoint must be on the same origin as that token endpoint, otherwise nothing

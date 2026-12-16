@@ -390,3 +390,32 @@ func TestRevokeLoggedOutToken_AccessTokenTriedAfterRefreshFailure(t *testing.T) 
 	assert.Equal(t, "refresh_token: http_status_503", res.Detail)
 	assert.Len(t, as.requests(), 2)
 }
+
+// No methods listed: a 401 to client_secret_post is retried once with Basic
+// (RFC 8414's default), and Basic is kept for the access token.
+func TestRevokeLoggedOutToken_UnlistedMethodFallsBackToBasicOn401(t *testing.T) {
+	as := newRevokeAS(t)
+	as.handler = func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := r.BasicAuth(); ok {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}
+	rec := liveRecord()
+	rec.ClientSecret = revokeTestSecret
+	res := RevokeLoggedOutToken(Env{}, as.serverConfig("fallback"), taken(rec), nil)
+	assert.Equal(t, contracts.TokenRevocationRevoked, res.Status)
+	assert.Len(t, as.requests(), 3, "post, then basic for the refresh token; basic for the access token")
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	assert.Equal(t, []bool{false, true, true}, as.basicAuth)
+}
+
+func TestRevokeLoggedOutToken_PublicClient401IsNotRetried(t *testing.T) {
+	as := newRevokeAS(t)
+	as.handler = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }
+	res := RevokeLoggedOutToken(Env{}, as.serverConfig("pub401"), taken(liveRecord()), nil)
+	assert.Equal(t, "refresh_token: http_status_401", res.Detail)
+	assert.Len(t, as.requests(), 2, "one request per token, no Basic retry without a secret")
+}

@@ -47,6 +47,7 @@ const (
 	revokeDetailNetwork          = "network_error"
 	revokeDetailRedirect         = "redirect_refused"
 	revokeDetailOriginMismatch   = "endpoint_origin_mismatch"
+	revokeDetailUnauthorized     = "http_status_401"
 )
 
 // Client authentication at the revocation endpoint (RFC 7009 §2.1, RFC 8414 §2).
@@ -162,7 +163,16 @@ func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 	// worth revoking when the refresh token's request was refused.
 	firstFailure := ""
 	for _, tk := range tokens {
-		if d := postRevocation(ctx, httpClient, u.String(), tk.value, tk.hint, clientID, clientSecret, method); d != "" && firstFailure == "" {
+		d := postRevocation(ctx, httpClient, u.String(), tk.value, tk.hint, clientID, clientSecret, method)
+		if d == revokeDetailUnauthorized && method == revokeAuthPost && len(f.methods) == 0 {
+			// The metadata names no method, and RFC 8414's default for the
+			// revocation endpoint is client_secret_basic: a provider that
+			// refused the secret in the body gets it once more as Basic,
+			// and keeps Basic for the next token.
+			method = revokeAuthBasic
+			d = postRevocation(ctx, httpClient, u.String(), tk.value, tk.hint, clientID, clientSecret, method)
+		}
+		if d != "" && firstFailure == "" {
 			firstFailure = tk.hint + ": " + d
 		}
 	}
@@ -176,7 +186,9 @@ func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 // revocation endpoint: client_secret_post (the method mcpproxy uses and
 // registers at the token endpoint) unless the metadata lists methods for the
 // revocation endpoint that include client_secret_basic but not
-// client_secret_post. A public client sends its client_id only.
+// client_secret_post. With no methods listed, a 401 to client_secret_post is
+// retried once with client_secret_basic (RFC 8414's default for the
+// revocation endpoint). A public client sends its client_id only.
 func revocationAuthMethod(secret string, supported []string) string {
 	if secret == "" {
 		return ""
