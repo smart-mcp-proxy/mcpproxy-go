@@ -405,4 +405,23 @@ func TestBudget_RestampAtDispatch(t *testing.T) {
 	}
 	var nilRes *Reservation
 	nilRes.Restamp(at(3)) // nil-safe
+
+	// A unit pruned while its call waited is counted again at dispatch.
+	b5 := NewBudgets()
+	res5 := mustReserve(t, b5, at(0), r)
+	mustReserve(t, b5, at(61), r) // the pending unit left the window
+	res5.Restamp(at(65))
+	refused = mustRefuse(t, b5, at(70), r)
+	if refused.RetryAfter != 55*time.Second {
+		t.Fatalf("retry after %s, want 55s (both units must leave: the one dispatched at 65 leaves at 125)", refused.RetryAfter)
+	}
+	mustRefuse(t, b5, at(122), r) // the unit dispatched at 65 counts until 125
+	mustReserve(t, b5, at(126), r)
+
+	// A released reservation is never counted again by Restamp.
+	b6 := NewBudgets()
+	res6 := mustReserve(t, b6, at(0), r)
+	res6.Release()
+	res6.Restamp(at(70))
+	mustReserve(t, b6, at(71), r)
 }

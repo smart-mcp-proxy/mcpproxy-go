@@ -76,6 +76,8 @@ type Reservation struct {
 	b     *Budgets
 	once  sync.Once
 	units []reservedUnit
+	// released is set (under b.mu) once Release gave the units back.
+	released bool
 }
 
 type reservedUnit struct {
@@ -237,6 +239,7 @@ func (r *Reservation) Release() {
 		b := r.b
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		r.released = true
 		for _, u := range r.units {
 			rb := b.rules[u.rule]
 			if rb == nil || rb.gen != u.gen {
@@ -259,10 +262,18 @@ func (r *Reservation) Release() {
 
 // Restamp moves the call's units to now, the time it was dispatched: a unit
 // counts from the dispatch, so a call admitted at one time and sent later
-// (a call_tools element waiting for a worker) can never let more than N
-// dispatched calls fall in one window. A unit is never moved earlier; a
-// unit whose budget was reset or dropped since, or that was released, is
-// left alone. Release after Restamp gives the unit back as before.
+// (a call_tools element waiting for a worker) is counted in the windows its
+// dispatch falls in. A unit that already left the window while it waited
+// (it was pruned) is counted again at now, so later calls see it. A unit is
+// never moved earlier; a unit whose budget was reset or dropped since, or
+// that was released, is left alone. Release after Restamp gives the unit
+// back as before.
+//
+// A call that waits longer than a whole window between Reserve and its
+// dispatch can still share a window with N other dispatched calls: its
+// unit stopped counting while it waited. Doors dispatch right after the
+// decision; only a call_tools element queued behind slow calls waits, and
+// the script's execution timeout bounds that wait.
 func (r *Reservation) Restamp(now time.Time) {
 	if r == nil || r.b == nil {
 		return
@@ -270,6 +281,9 @@ func (r *Reservation) Restamp(now time.Time) {
 	b := r.b
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if r.released {
+		return
+	}
 	for k := range r.units {
 		u := &r.units[k]
 		if !now.After(u.at) {
@@ -281,10 +295,15 @@ func (r *Reservation) Restamp(now time.Time) {
 		}
 		entries := rb.callers[u.caller]
 		i := sort.Search(len(entries), func(i int) bool { return !entries[i].Before(u.at) })
-		if i >= len(entries) || !entries[i].Equal(u.at) {
+		switch {
+		case i < len(entries) && entries[i].Equal(u.at):
+			entries = append(entries[:i:i], entries[i+1:]...)
+		case !u.at.After(now.Add(-rb.window)):
+			// Pruned as it left the window while the call waited: count it
+			// again from its dispatch.
+		default:
 			continue
 		}
-		entries = append(entries[:i:i], entries[i+1:]...)
 		j := sort.Search(len(entries), func(j int) bool { return entries[j].After(now) })
 		entries = append(entries, time.Time{})
 		copy(entries[j+1:], entries[j:])
