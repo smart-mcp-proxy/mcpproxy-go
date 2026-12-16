@@ -156,7 +156,7 @@ func (p *MCPProxyServer) handlePolicy(ctx context.Context, request mcp.CallToolR
 		}
 		p.emitActivityInternalToolCall(ctx, policyToolName, "", "", "", sessionID, requestID, "error", errText, measuredSince(start), recorded, nil, nil, "")
 	} else {
-		var recordedResponse interface{} = redactBuiltinResponseForActivity(responseText)
+		recordedResponse := redactBuiltinResponseForActivity(responseText)
 		if _, sampled := args["arguments"]; sampled {
 			// The answer to explain with sample arguments may quote them
 			// (a schema error names the value): withheld like the arguments.

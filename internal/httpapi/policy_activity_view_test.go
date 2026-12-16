@@ -68,7 +68,8 @@ func TestPolicyRuleVisible(t *testing.T) {
 	}
 }
 
-func TestWithPolicyRuleView_HidesEverything(t *testing.T) {
+// Named TestQAPilot_ so the quarantine pilot workflow selects it (QP-28).
+func TestQAPilot_PolicyScopedReader_HidesEverything(t *testing.T) {
 	qapilot.Track(t, "policy/scoped-reader", "QP-28")
 	rec := policyRuleRecord("ci", "mcp_agt_ci01", "work")
 	view := withPolicyRuleView(policyViewAgent("dev", "mcp_agt_dev1", "work"), rec)
