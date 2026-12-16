@@ -541,3 +541,11 @@ func (c *Client) ClearOAuthToken(_ context.Context) error {
 
 	return nil
 }
+
+// SetNoBrowser makes this CLI client's OAuth flow open no browser
+// (`auth login --no-browser`, GH #2282).
+func (c *Client) SetNoBrowser(v bool) { c.coreClient.SetNoBrowser(v) }
+
+// SetAuthURLPrinter sets where the OAuth flow reports the full authorization
+// URL when it opened no browser. Set before the flow starts.
+func (c *Client) SetAuthURLPrinter(fn func(authURL string)) { c.coreClient.SetAuthURLPrinter(fn) }

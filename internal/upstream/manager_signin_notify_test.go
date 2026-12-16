@@ -21,6 +21,7 @@ import (
 // sign-in observer when it appears.
 func TestManager_URLSignIn(t *testing.T) {
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
+	t.Setenv("HEADLESS", "")
 	var opened []string
 	t.Cleanup(core.SetBrowserStartForTest(func(c *exec.Cmd) error { opened = c.Args; return nil }))
 
@@ -62,8 +63,18 @@ func TestManager_URLSignIn(t *testing.T) {
 	require.ErrorIs(t, err, core.ErrSignInNotConfirmed)
 	assert.Empty(t, opened)
 
-	res, err := m.OpenURLSignIn("acme", "https://example.com/connect")
+	// GH #2282: a login that asks for no browser gets the page back unopened.
+	res, err := m.OpenURLSignInWithOptions("acme", "https://example.com/connect", core.LoginOptions{NoBrowser: true})
 	require.NoError(t, err)
+	assert.False(t, res.BrowserOpened)
+	assert.Equal(t, "https://example.com/connect", res.AuthURL)
+	assert.Empty(t, opened, "no browser for a no-browser sign-in")
+
+	res, err = m.OpenURLSignIn("acme", "https://example.com/connect")
+	require.NoError(t, err)
+	if core.BrowserLauncherAvailable() {
+		assert.NotEmpty(t, opened)
+	}
 	assert.Equal(t, "https://example.com/connect", res.AuthURL)
 
 	require.NoError(t, inst.Disconnect())

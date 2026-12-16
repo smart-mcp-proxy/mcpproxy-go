@@ -1135,6 +1135,11 @@ type ServerLoginRequest struct {
 	// SignInURL confirms the server's own sign-in page (health.sign_in_url),
 	// which the user was shown; without it that page is not opened.
 	SignInURL string `json:"sign_in_url,omitempty"`
+	// NoBrowser asks the daemon to open no browser for this login and only
+	// return auth_url (GH #2282: `auth login --no-browser`, or HEADLESS set
+	// for the CLI). It never makes a headless daemon open one. A daemon that
+	// predates the field ignores it and opens the browser as before.
+	NoBrowser bool `json:"no_browser,omitempty"`
 }
 
 // OAuthStartResponse is returned by POST /api/v1/servers/{id}/login when OAuth flow starts successfully.
