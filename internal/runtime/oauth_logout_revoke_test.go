@@ -32,6 +32,7 @@ type logoutAS struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	tokens  []string
+	secrets []string
 	onFirst func()
 }
 
@@ -53,6 +54,7 @@ func newLogoutAS(t *testing.T) *logoutAS {
 		as.mu.Lock()
 		first := len(as.tokens) == 0
 		as.tokens = append(as.tokens, r.PostForm.Get("token"))
+		as.secrets = append(as.secrets, r.PostForm.Get("client_secret"))
 		hook := as.onFirst
 		as.mu.Unlock()
 		if first && hook != nil {
@@ -275,4 +277,25 @@ func TestRevokeLoggedOutTokenCallers(t *testing.T) {
 		"internal/runtime/runtime.go:Runtime.TriggerOAuthLogout",
 		"internal/upstream/cli/client.go:ClearOAuthTokenStandalone",
 	}, got, "only an explicit user logout may revoke the upstream token (issue #2281)")
+}
+
+// A static oauth.client_secret held as a reference is sent resolved: the
+// runtime revokes with the core client's resolved config, not the raw one.
+func TestTriggerOAuthLogout_SendsResolvedStaticClientSecret(t *testing.T) {
+	t.Setenv("REVOKE_RT_CLIENT_SECRET", "resolved-secret")
+	rt := newStaleTokenRuntime(t)
+	as := newLogoutAS(t)
+	sc := as.serverConfig("static-ref")
+	sc.OAuth.ClientID = "static-client"
+	sc.OAuth.ClientSecret = "${env:REVOKE_RT_CLIENT_SECRET}"
+	key := oauth.GenerateServerKey(sc.Name, sc.URL)
+	saveLiveToken(t, rt, key, sc.Name, "access-A", "refresh-A")
+	require.NoError(t, rt.upstreamManager.AddServerConfig(sc.Name, sc))
+
+	rev, err := rt.TriggerOAuthLogout(sc.Name)
+	require.NoError(t, err)
+	assert.Equal(t, contracts.TokenRevocationRevoked, rev.Status)
+	as.mu.Lock()
+	defer as.mu.Unlock()
+	assert.Equal(t, []string{"resolved-secret", "resolved-secret"}, as.secrets)
 }

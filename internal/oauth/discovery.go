@@ -34,7 +34,10 @@ type OAuthServerMetadata struct {
 	GrantTypesSupported               []string `json:"grant_types_supported,omitempty"`
 	TokenEndpointAuthMethodsSupported []string `json:"token_endpoint_auth_methods_supported,omitempty"`
 	RevocationEndpoint                string   `json:"revocation_endpoint,omitempty"`
-	RegistrationEndpoint              string   `json:"registration_endpoint,omitempty"`
+	// RevocationEndpointAuthMethodsSupported (RFC 8414 §2) is read by the
+	// logout's token revocation (issue #2281).
+	RevocationEndpointAuthMethodsSupported []string `json:"revocation_endpoint_auth_methods_supported,omitempty"`
+	RegistrationEndpoint                   string   `json:"registration_endpoint,omitempty"`
 
 	// grantTypesPresent records that the document carried grant_types_supported,
 	// even as an empty list (an empty list is not the same as an absent field).

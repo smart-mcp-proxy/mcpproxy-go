@@ -1161,7 +1161,7 @@ func formatLogoutRevocation(rev *contracts.TokenRevocation) string {
 	}
 	switch rev.Status {
 	case contracts.TokenRevocationRevoked:
-		return "   Upstream revocation: confirmed" + at + " (the provider revoked the token).\n"
+		return "   Upstream revocation: confirmed" + at + " (the provider accepted the revocation request).\n"
 	case contracts.TokenRevocationUnsupported:
 		return "   Upstream revocation: not supported (the provider lists no revocation endpoint);\n" +
 			"   the token stays valid at the provider until it expires.\n"

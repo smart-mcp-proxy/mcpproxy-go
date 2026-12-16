@@ -4230,8 +4230,15 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocat
 	env := oauth.Env{Ctx: r.AppContext()}
 	var serverConfig *config.ServerConfig
 	if hasClient && client != nil {
-		env.Transport = client.Gate().HTTPTransport()
-		serverConfig = client.GetConfig()
+		if g := client.Gate(); g != nil {
+			env.Transport = g.HTTPTransport()
+		}
+		// The resolved copy: a static oauth.client_secret held as a
+		// ${keyring:...} reference is sent as the token requests send it.
+		serverConfig = client.ResolvedConfig()
+		if serverConfig == nil {
+			serverConfig = client.GetConfig()
+		}
 	}
 	revocation := oauth.RevokeLoggedOutToken(env, serverConfig, taken, r.logger)
 	return &revocation, nil

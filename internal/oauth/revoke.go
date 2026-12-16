@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,15 +46,26 @@ const (
 	revokeDetailTimeout          = "timeout"
 	revokeDetailNetwork          = "network_error"
 	revokeDetailRedirect         = "redirect_refused"
+	revokeDetailOriginMismatch   = "endpoint_origin_mismatch"
+)
+
+// Client authentication at the revocation endpoint (RFC 7009 §2.1, RFC 8414 §2).
+const (
+	revokeAuthPost  = "client_secret_post"
+	revokeAuthBasic = "client_secret_basic"
 )
 
 // RevokeLoggedOutToken revokes, at the authorization server of serverConfig,
 // the tokens of the record an explicit logout removed (issue #2281):
 // the refresh token with token_type_hint=refresh_token, then the access token
-// with token_type_hint=access_token when it has not expired. The client
-// authenticates as it does at the token endpoint: the configured static
-// client, else the registration stored in the record, with the secret in the
-// request body (client_secret_post, Spec 135 FR-019) when there is one.
+// with token_type_hint=access_token when it has not expired. The client is the
+// one the token requests use: the configured static client (serverConfig must
+// carry resolved secrets), else the registration stored in the record. A
+// client secret goes in the request body (client_secret_post, as at the token
+// endpoint, Spec 135 FR-019) unless the metadata's
+// revocation_endpoint_auth_methods_supported lists only client_secret_basic.
+// With an oauth.token_endpoint override the revocation endpoint must share its
+// origin: the refresh token is only ever sent to that origin.
 //
 // It never fails the logout: every outcome is a contracts.TokenRevocation.
 // Requests go out on env's transport (the instance's gated transport in the
@@ -104,12 +116,13 @@ func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 	// cache; the logout waits for it only until the deadline.
 	type found struct {
 		endpoint string
+		methods  []string
 		ok       bool
 	}
 	ch := make(chan found, 1)
 	go func() {
-		ep, ok := revocationEndpoint(env, serverConfig, logger)
-		ch <- found{ep, ok}
+		ep, methods, ok := revocationEndpoint(env, serverConfig, logger)
+		ch <- found{ep, methods, ok}
 	}()
 	var f found
 	select {
@@ -128,29 +141,57 @@ func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 		return contracts.TokenRevocation{Status: contracts.TokenRevocationFailed, Detail: detail}
 	}
 	host := u.Host
+	if ov := overridesFromConfig(serverConfig); ov.token != "" {
+		tu, err := url.Parse(ov.token)
+		if err != nil || !sameOrigin(tu, u) {
+			return contracts.TokenRevocation{Status: contracts.TokenRevocationFailed, Detail: revokeDetailOriginMismatch, Endpoint: host}
+		}
+	}
 
 	clientID, clientSecret := rec.ClientID, rec.ClientSecret
 	if serverConfig.OAuth != nil && serverConfig.OAuth.ClientID != "" {
 		clientID, clientSecret = serverConfig.OAuth.ClientID, serverConfig.OAuth.ClientSecret
 	}
+	method := revocationAuthMethod(clientSecret, f.methods)
 	httpClient := &http.Client{
 		Transport: env.transport(),
 		// A revocation request carries a token: it is never re-sent anywhere.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	// Every token is tried, even after a failure: the access token is still
+	// worth revoking when the refresh token's request was refused.
+	firstFailure := ""
 	for _, tk := range tokens {
-		if d := postRevocation(ctx, httpClient, u.String(), tk.value, tk.hint, clientID, clientSecret); d != "" {
-			return contracts.TokenRevocation{Status: contracts.TokenRevocationFailed, Detail: tk.hint + ": " + d, Endpoint: host}
+		if d := postRevocation(ctx, httpClient, u.String(), tk.value, tk.hint, clientID, clientSecret, method); d != "" && firstFailure == "" {
+			firstFailure = tk.hint + ": " + d
 		}
 	}
+	if firstFailure != "" {
+		return contracts.TokenRevocation{Status: contracts.TokenRevocationFailed, Detail: firstFailure, Endpoint: host}
+	}
 	return contracts.TokenRevocation{Status: contracts.TokenRevocationRevoked, Endpoint: host}
+}
+
+// revocationAuthMethod picks how a confidential client authenticates at the
+// revocation endpoint: client_secret_post (the method mcpproxy uses and
+// registers at the token endpoint) unless the metadata lists methods for the
+// revocation endpoint that include client_secret_basic but not
+// client_secret_post. A public client sends its client_id only.
+func revocationAuthMethod(secret string, supported []string) string {
+	if secret == "" {
+		return ""
+	}
+	if len(supported) > 0 && !slices.Contains(supported, revokeAuthPost) && slices.Contains(supported, revokeAuthBasic) {
+		return revokeAuthBasic
+	}
+	return revokeAuthPost
 }
 
 // revocationEndpoint finds the revocation_endpoint the way the login and
 // refresh find their endpoints: the configured auth_server_metadata_url, else
 // the protected-resource / RFC 8414 preflight, both through the discovery
 // cache. ok is false when no metadata document could be had.
-func revocationEndpoint(env Env, serverConfig *config.ServerConfig, logger *zap.Logger) (string, bool) {
+func revocationEndpoint(env Env, serverConfig *config.ServerConfig, logger *zap.Logger) (string, []string, bool) {
 	ov := overridesFromConfig(serverConfig)
 	var doc *asMetadataDoc
 	if ov.metadataURL != "" {
@@ -164,9 +205,9 @@ func revocationEndpoint(env Env, serverConfig *config.ServerConfig, logger *zap.
 		_, doc = preflightMetadataURL(env, serverConfig, ov, logger)
 	}
 	if doc == nil || doc.meta == nil {
-		return "", false
+		return "", nil, false
 	}
-	return strings.TrimSpace(doc.meta.RevocationEndpoint), true
+	return strings.TrimSpace(doc.meta.RevocationEndpoint), doc.meta.RevocationEndpointAuthMethodsSupported, true
 }
 
 // checkRevocationEndpoint accepts an absolute https URL, or http on a
@@ -191,15 +232,17 @@ func checkRevocationEndpoint(raw string) (*url.URL, string) {
 
 // postRevocation sends one RFC 7009 request. It returns "" on 200 and a
 // detail code otherwise. The response body is drained (bounded) and dropped.
-func postRevocation(ctx context.Context, c *http.Client, endpoint, token, hint, clientID, clientSecret string) string {
+func postRevocation(ctx context.Context, c *http.Client, endpoint, token, hint, clientID, clientSecret, method string) string {
 	form := url.Values{}
 	form.Set("token", token)
 	form.Set("token_type_hint", hint)
-	if clientID != "" {
-		form.Set("client_id", clientID)
-	}
-	if clientSecret != "" {
-		form.Set("client_secret", clientSecret)
+	if method != revokeAuthBasic {
+		if clientID != "" {
+			form.Set("client_id", clientID)
+		}
+		if method == revokeAuthPost {
+			form.Set("client_secret", clientSecret)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -207,6 +250,10 @@ func postRevocation(ctx context.Context, c *http.Client, endpoint, token, hint, 
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	if method == revokeAuthBasic {
+		// RFC 6749 §2.3.1: form-encode the id and secret before Basic.
+		req.SetBasicAuth(url.QueryEscape(clientID), url.QueryEscape(clientSecret))
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {

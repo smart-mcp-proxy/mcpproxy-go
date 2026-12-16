@@ -38,6 +38,8 @@ type revokeAS struct {
 	handler    func(w http.ResponseWriter, r *http.Request)
 	revokePath string // "" = metadata lists no revocation_endpoint
 	revokeURL  string // overrides the advertised revocation_endpoint
+	// authMethods is revocation_endpoint_auth_methods_supported (nil: omitted).
+	authMethods []string
 }
 
 func newRevokeAS(t *testing.T) *revokeAS {
@@ -50,6 +52,9 @@ func newRevokeAS(t *testing.T) *revokeAS {
 			"authorization_endpoint":   as.srv.URL + "/authorize",
 			"token_endpoint":           as.srv.URL + "/token",
 			"response_types_supported": []string{"code"},
+		}
+		if as.authMethods != nil {
+			doc["revocation_endpoint_auth_methods_supported"] = as.authMethods
 		}
 		switch {
 		case as.revokeURL != "":
@@ -326,4 +331,62 @@ func assertNoSecrets(t *testing.T, res contracts.TokenRevocation, logs *observer
 func revokeJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+func TestRevokeLoggedOutToken_BasicOnlyRevocationEndpoint(t *testing.T) {
+	as := newRevokeAS(t)
+	as.authMethods = []string{"client_secret_basic"}
+	rec := liveRecord()
+	rec.ClientSecret = revokeTestSecret
+	res := RevokeLoggedOutToken(Env{}, as.serverConfig("basic"), taken(rec), nil)
+	require.Equal(t, contracts.TokenRevocationRevoked, res.Status)
+	for i, f := range as.requests() {
+		assert.True(t, as.basicAuth[i], "client_secret_basic when it is the only listed method")
+		_, hasSecret := f["client_secret"]
+		assert.False(t, hasSecret)
+		_, hasID := f["client_id"]
+		assert.False(t, hasID)
+	}
+}
+
+func TestRevocationAuthMethod(t *testing.T) {
+	assert.Equal(t, "", revocationAuthMethod("", []string{"client_secret_basic"}), "public client")
+	assert.Equal(t, "client_secret_post", revocationAuthMethod("s", nil))
+	assert.Equal(t, "client_secret_post", revocationAuthMethod("s", []string{"client_secret_basic", "client_secret_post"}))
+	assert.Equal(t, "client_secret_basic", revocationAuthMethod("s", []string{"client_secret_basic"}))
+	assert.Equal(t, "client_secret_post", revocationAuthMethod("s", []string{"private_key_jwt"}))
+}
+
+// With an oauth.token_endpoint override the refresh token only ever goes to
+// that origin; a revocation endpoint elsewhere is refused.
+func TestRevokeLoggedOutToken_TokenEndpointOverrideOriginMismatch(t *testing.T) {
+	as := newRevokeAS(t)
+	other := newRevokeAS(t)
+	as.revokeURL = other.srv.URL + "/revoke"
+	sc := as.serverConfig("override")
+	sc.OAuth.TokenEndpoint = as.srv.URL + "/token"
+	res := RevokeLoggedOutToken(Env{}, sc, taken(liveRecord()), nil)
+	assert.Equal(t, contracts.TokenRevocationFailed, res.Status)
+	assert.Equal(t, "endpoint_origin_mismatch", res.Detail)
+	assert.Empty(t, other.requests())
+
+	as.revokeURL = ""
+	same := as.serverConfig("override-same")
+	same.OAuth.TokenEndpoint = as.srv.URL + "/token"
+	res = RevokeLoggedOutToken(Env{}, same, taken(liveRecord()), nil)
+	assert.Equal(t, contracts.TokenRevocationRevoked, res.Status, "same origin as the override is fine")
+}
+
+func TestRevokeLoggedOutToken_AccessTokenTriedAfterRefreshFailure(t *testing.T) {
+	as := newRevokeAS(t)
+	as.handler = func(w http.ResponseWriter, r *http.Request) {
+		if r.PostForm.Get("token_type_hint") == "refresh_token" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+	res := RevokeLoggedOutToken(Env{}, as.serverConfig("partial"), taken(liveRecord()), nil)
+	assert.Equal(t, "refresh_token: http_status_503", res.Detail)
+	assert.Len(t, as.requests(), 2)
 }

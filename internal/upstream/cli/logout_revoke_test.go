@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,8 @@ import (
 // Issue #2281: the standalone `mcpproxy auth logout` (no daemon) revokes the
 // token it deleted, after closing config.db.
 
+var lastSecret atomic.Value
+
 func standaloneAS(t *testing.T, dataDir string) (*httptest.Server, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
@@ -39,6 +42,8 @@ func standaloneAS(t *testing.T, dataDir string) (*httptest.Server, func() []stri
 		})
 	})
 	mux.HandleFunc("/revoke", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		lastSecret.Store(r.PostForm.Get("client_secret"))
 		// config.db is closed by now: another process can open it.
 		db, err := storage.NewBoltDB(dataDir, zap.NewNop().Sugar())
 		if assert.NoError(t, err, "the revocation must not hold config.db") {
@@ -117,4 +122,29 @@ func TestClearOAuthTokenStandalone_UnreadableRowIsDeletedNotRevoked(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, &contracts.TokenRevocation{Status: contracts.TokenRevocationSkipped, Detail: "token_unreadable"}, rev)
 	assert.Empty(t, revoked())
+}
+
+// A static oauth.client_secret held as a reference is sent as its value.
+func TestClearOAuthTokenStandalone_ResolvesStaticClientSecret(t *testing.T) {
+	t.Setenv("REVOKE_TEST_CLIENT_SECRET", "resolved-secret")
+	dataDir := t.TempDir()
+	srv, revoked := standaloneAS(t, dataDir)
+	cfg, sc := standaloneConfig(dataDir, srv.URL)
+	sc.OAuth.ClientID = "static-client"
+	sc.OAuth.ClientSecret = "${env:REVOKE_TEST_CLIENT_SECRET}"
+	key := oauth.GenerateServerKey(sc.Name, sc.URL)
+
+	db, err := storage.NewBoltDB(dataDir, zap.NewNop().Sugar())
+	require.NoError(t, err)
+	require.NoError(t, db.SaveOAuthToken(&storage.OAuthTokenRecord{
+		ServerName: key, DisplayName: sc.Name, RefreshToken: "refresh-S",
+	}))
+	require.NoError(t, db.Close())
+
+	rev, err := ClearOAuthTokenStandalone(cfg, sc.Name, zap.NewNop().Sugar())
+	require.NoError(t, err)
+	assert.Equal(t, contracts.TokenRevocationRevoked, rev.Status)
+	assert.Equal(t, []string{"refresh-S"}, revoked())
+	assert.Equal(t, "resolved-secret", lastSecret.Load())
+	assert.Equal(t, "${env:REVOKE_TEST_CLIENT_SECRET}", sc.OAuth.ClientSecret, "the caller's config is not mutated")
 }

@@ -120,7 +120,15 @@ func ClearOAuthTokenStandalone(globalConfig *config.Config, serverName string, l
 	if err != nil {
 		return nil, err
 	}
-	revocation := oauth.RevokeLoggedOutToken(oauth.Env{}, serverConfig, taken, logger.Desugar())
+	// Resolve ${env:...} / ${keyring:...} references in a copy, as the login
+	// client does, so a static client secret is sent as its value. A
+	// reference that does not resolve stays literal and the provider refuses
+	// the request: reported as a failed revocation, the logout stands.
+	resolved := config.CopyServerConfig(serverConfig)
+	if resolver := config.BuildSecretResolver(globalConfig, globalConfig.ConfigFilePathForPolicy(), secret.ScopeUpstream); resolver != nil {
+		_ = resolver.ExpandStructSecretsCollectErrors(context.Background(), resolved)
+	}
+	revocation := oauth.RevokeLoggedOutToken(oauth.Env{}, resolved, taken, logger.Desugar())
 	return &revocation, nil
 }
 

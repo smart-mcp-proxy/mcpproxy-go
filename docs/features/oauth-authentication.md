@@ -388,9 +388,13 @@ and disconnects the server. Then, when the authorization server's metadata lists
 a `revocation_endpoint`, MCPProxy asks it to revoke the token it just deleted
 ([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)): the refresh token with
 `token_type_hint=refresh_token`, then the access token if it has not expired.
-The client authenticates as it does at the token endpoint: the configured
-`oauth.client_id`, else the dynamically registered client, with its secret in
-the request body when it has one.
+The client is the one the token requests use: the configured `oauth.client_id`
+(with its secret reference resolved), else the dynamically registered client. A
+client secret goes in the request body, as at the token endpoint, unless the
+metadata's `revocation_endpoint_auth_methods_supported` lists only
+`client_secret_basic`. With an `oauth.token_endpoint` override the revocation
+endpoint must be on the same origin as that token endpoint, otherwise nothing
+is sent (`endpoint_origin_mismatch`).
 
 Revocation is best effort and never undoes or blocks the logout:
 
@@ -412,8 +416,8 @@ The CLI prints the outcome, and the REST response carries it in `revocation`:
 
 | `status` | Meaning |
 |----------|---------|
-| `revoked` | The provider answered 200 to every revocation request |
-| `failed` | A request was refused, timed out or could not be sent; `detail` says which (for example `refresh_token: http_status_400`, `refresh_token: timeout`, `insecure_endpoint`, `metadata_unavailable`) |
+| `revoked` | The provider answered 200 to every revocation request (RFC 7009 also answers 200 for a token it already considered invalid) |
+| `failed` | A request was refused, timed out or could not be sent; `detail` says which (for example `refresh_token: http_status_400`, `refresh_token: timeout`, `insecure_endpoint`, `endpoint_origin_mismatch`, `metadata_unavailable`). Every token is still tried after a failure |
 | `unsupported` | The provider's metadata lists no `revocation_endpoint` |
 | `skipped` | Nothing could be revoked: `no_token`, `no_live_token` (only an expired access token) or `token_unreadable` |
 

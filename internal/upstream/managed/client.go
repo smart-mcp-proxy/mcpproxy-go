@@ -2752,6 +2752,18 @@ func (mc *Client) CredentialBinding() commitview.CredentialBinding {
 	return mc.coreClient.CredentialBinding()
 }
 
+// ResolvedConfig returns the server config the core client runs with: a copy
+// with ${env:...} and ${keyring:...} references expanded. Nil without a core
+// client. It holds resolved secrets: use it only to make the upstream's own
+// requests (the logout's token revocation, issue #2281), never to show or
+// return a config.
+func (mc *Client) ResolvedConfig() *config.ServerConfig {
+	if mc == nil || mc.coreClient == nil {
+		return nil
+	}
+	return mc.coreClient.GetConfig()
+}
+
 // Gate returns the instance's retirement barrier (Spec 116 PR4). The upstream
 // manager shares it with the transient clients of a manual OAuth flow.
 func (mc *Client) Gate() *dialgate.Gate {
