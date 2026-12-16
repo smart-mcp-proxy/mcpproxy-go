@@ -257,6 +257,43 @@ func (r *Reservation) Release() {
 	})
 }
 
+// Restamp moves the call's units to now, the time it was dispatched: a unit
+// counts from the dispatch, so a call admitted at one time and sent later
+// (a call_tools element waiting for a worker) can never let more than N
+// dispatched calls fall in one window. A unit is never moved earlier; a
+// unit whose budget was reset or dropped since, or that was released, is
+// left alone. Release after Restamp gives the unit back as before.
+func (r *Reservation) Restamp(now time.Time) {
+	if r == nil || r.b == nil {
+		return
+	}
+	b := r.b
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for k := range r.units {
+		u := &r.units[k]
+		if !now.After(u.at) {
+			continue
+		}
+		rb := b.rules[u.rule]
+		if rb == nil || rb.gen != u.gen {
+			continue
+		}
+		entries := rb.callers[u.caller]
+		i := sort.Search(len(entries), func(i int) bool { return !entries[i].Before(u.at) })
+		if i >= len(entries) || !entries[i].Equal(u.at) {
+			continue
+		}
+		entries = append(entries[:i:i], entries[i+1:]...)
+		j := sort.Search(len(entries), func(j int) bool { return entries[j].After(now) })
+		entries = append(entries, time.Time{})
+		copy(entries[j+1:], entries[j:])
+		entries[j] = now
+		rb.callers[u.caller] = entries
+		u.at = now
+	}
+}
+
 // Sync brings the budgets in line with a revision that came into force at
 // now: budgets of rules no longer in the policy as limit rules are dropped,
 // a unit change starts the rule's budgets spent for one window from now,

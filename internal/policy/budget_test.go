@@ -362,3 +362,47 @@ func TestBudget_ReleaseAfterRuleRecreated(t *testing.T) {
 	old.Release()
 	mustRefuse(t, b, at(1), budgetReq("r", perMinute(1)))
 }
+
+// TestBudget_RestampAtDispatch: a unit reserved at one time and dispatched
+// later counts from its dispatch: under per_minute: 1, a call reserved at 0
+// and dispatched at 20 keeps the budget spent until 80, not 60 (never more
+// than N dispatched calls in any window). Release after a restamp still
+// gives the unit back; a restamp of a reset budget changes nothing.
+func TestBudget_RestampAtDispatch(t *testing.T) {
+	b := NewBudgets()
+	r := budgetReq("r", perMinute(1))
+	res := mustReserve(t, b, at(0), r)
+	res.Restamp(at(20))
+	refused := mustRefuse(t, b, at(61), r)
+	if refused.RetryAfter != 19*time.Second {
+		t.Fatalf("retry after %s, want 19s (the unit counts from its dispatch at 20)", refused.RetryAfter)
+	}
+	mustReserve(t, b, at(81), r)
+
+	// Restamp then Release: the unit is found at its new time.
+	b2 := NewBudgets()
+	res2 := mustReserve(t, b2, at(0), r)
+	res2.Restamp(at(5))
+	res2.Release()
+	mustReserve(t, b2, at(6), r)
+
+	// A clock that steps back never moves a unit earlier.
+	b3 := NewBudgets()
+	res3 := mustReserve(t, b3, at(10), r)
+	res3.Restamp(at(5))
+	refused = mustRefuse(t, b3, at(66), r)
+	if refused.RetryAfter != 4*time.Second {
+		t.Fatalf("retry after %s, want 4s", refused.RetryAfter)
+	}
+
+	// After a unit change reset the budget, a restamp adds nothing.
+	b4 := NewBudgets()
+	res4 := mustReserve(t, b4, at(0), r)
+	mustRefuse(t, b4, at(1), budgetReq("r", perHour(5))) // resets the rule, spent
+	res4.Restamp(at(2))
+	if n := b4.entries(r.Key); n != 0 {
+		t.Fatalf("entries after restamp of a reset budget = %d, want 0", n)
+	}
+	var nilRes *Reservation
+	nilRes.Restamp(at(3)) // nil-safe
+}

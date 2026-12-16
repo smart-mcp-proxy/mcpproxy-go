@@ -5107,17 +5107,19 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 	if refusal := s.mcpProxy.askBeforeDispatch(ctx, callDecision); refusal != nil {
 		return nil, refusal.blockedError()
 	}
-	callDecision.MarkDispatched()
-
-	s.mcpProxy.auditAuthz(ctx, "allow", "")
-
 	// The runtime dispatches exactly the arguments the policy decided on
 	// (FR-014). A record whose stored arguments were shortened keeps the
-	// runtime's own refusal: those are a placeholder, never dispatched.
+	// runtime's own refusal: those are a placeholder, never dispatched, so
+	// such a call keeps no limit unit (FR-055).
 	dispatchArgs := arguments
 	if dispatchArgs == nil && !original.ArgumentsTruncated {
 		dispatchArgs = callArgs
 	}
+	if dispatchArgs != nil || !original.ArgumentsTruncated {
+		callDecision.MarkDispatched()
+	}
+
+	s.mcpProxy.auditAuthz(ctx, "allow", "")
 	startTime := time.Now()
 	ctx = s.mcpProxy.withReviewDirtyRecheck(ctx, original.ServerName)
 	result, err := s.runtime.ReplayToolCallWithOptions(ctx, id, dispatchArgs, runtime.ReplayOptions{
@@ -5130,6 +5132,7 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 	dirty := isReviewNotRecordedRefusal(err)
 	switch {
 	case dirty || errors.Is(err, managed.ErrConnectionGenerationChanged):
+		callDecision.releaseUnsent() // never reached the upstream (FR-055)
 		// The generation moved (or the review state changed) while the call
 		// waited: the managed client refused before the transport, so nothing
 		// reached the upstream. Same refusal bodies as the other dispatch
@@ -5144,6 +5147,7 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 			sessionIDFromContext(ctx), requestID, "blocked", message, telemetry.BlockReasonToolNotCallable)
 		return nil, &profile.ToolBlockedError{Reason: replayBlockReasonToolNotCallable, Message: message}
 	case errors.As(err, &limitErr) && limitErr.Shed():
+		callDecision.releaseUnsent() // never reached the upstream (FR-055)
 		// Spec 093 FR-011: a shed never reached the upstream, so it is the
 		// tool_call half of the authz-allow pair, never a second authz —
 		// mirrors auditToolCallShed's use at every other dispatch site.

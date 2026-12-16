@@ -49,6 +49,10 @@ type AccessEvaluator struct {
 	authCtx       *auth.AuthContext // the request identity after ScopedView; nil = administrator
 	dangling      bool
 	cfg           *config.Config
+	// budgetCaller, when set, is the caller whose limit budgets EvaluateCall
+	// previews instead of the subject's (a suggestion verifies against the
+	// budget the refused call was charged to).
+	budgetCaller *policydoc.Identity
 }
 
 // EvaluateAccess is the one-shot form of NewAccessEvaluator(...).Evaluate.
@@ -502,6 +506,9 @@ func (ev *AccessEvaluator) EvaluateCall(compiled *policydoc.Compiled, server, to
 			Annotations: toolHintsOf(annotations),
 			Args:        args,
 			Caller:      policyIdentityOf(ev.authCtx),
+		}
+		if ev.budgetCaller != nil {
+			in.Caller = *ev.budgetCaller
 		}
 		// A preview of the live budgets: explain and suggestions charge
 		// nothing (FR-023).

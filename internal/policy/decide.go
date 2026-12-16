@@ -105,6 +105,10 @@ type Decision struct {
 // refusal and on a decision that took no unit.
 func (d Decision) Release() { d.reservation.Release() }
 
+// Restamp moves the limit units the decision took to now, the time the call
+// is dispatched (Reservation.Restamp).
+func (d Decision) Restamp(now time.Time) { d.reservation.Restamp(now) }
+
 // DecideOption configures the limit step of DecideCall.
 type DecideOption func(*decideOptions)
 

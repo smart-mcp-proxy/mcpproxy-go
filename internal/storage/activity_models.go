@@ -1100,4 +1100,8 @@ type PolicyRuleRef struct {
 	// ArgsComplete is false when the stored arguments were masked or cut.
 	ArgsComplete bool   `json:"args_complete"`
 	Door         string `json:"door"`
+	// CallerKind is the kind of the caller identity the call was decided
+	// for (admin, anonymous, token, client, user): the budget a limit rule
+	// charged. Stored only; suggestions verify a raise against that budget.
+	CallerKind string `json:"caller_kind,omitempty"`
 }

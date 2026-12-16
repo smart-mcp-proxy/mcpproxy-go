@@ -52,6 +52,7 @@ func (p *MCPProxyServer) SuggestFromRefusal(ctx context.Context, decisionID stri
 		if err != nil {
 			return policydoc.Verdict{Gate: string(profile.StepProfile)}
 		}
+		ev.budgetCaller = suggestionCaller(row)
 		ce := ev.EvaluateCall(view.Compiled, row.ServerName, row.ToolName, args)
 		switch {
 		case ce.Callable:
@@ -108,6 +109,38 @@ func suggestionVisibleTo(ac *auth.AuthContext, row *storage.ActivityRecord) bool
 		return false
 	}
 	return ac.ProfilePin == "" || ac.ProfilePin == ruleProfile
+}
+
+// suggestionCaller is the caller identity the refused call was charged to
+// (its limit budgets), from the row; nil for a row that does not record it
+// (written before slice 6b), which leaves the subject's own identity.
+func suggestionCaller(row *storage.ActivityRecord) *policydoc.Identity {
+	if row.PolicyRule == nil {
+		return nil
+	}
+	var id policydoc.Identity
+	switch row.PolicyRule.CallerKind {
+	case "admin", "anonymous":
+		id = policydoc.Identity{Kind: row.PolicyRule.CallerKind}
+	case "client":
+		if row.ClientID == "" {
+			return nil
+		}
+		id = policydoc.Identity{Kind: "client", Name: row.ClientID}
+	case "token":
+		if row.TokenName == "" {
+			return nil
+		}
+		id = policydoc.Identity{Kind: "token", Name: row.TokenName}
+	case "user":
+		if row.UserID == "" {
+			return nil
+		}
+		id = policydoc.Identity{Kind: "user", Name: row.UserID}
+	default:
+		return nil
+	}
+	return &id
 }
 
 // suggestionSubject is the identity the refused call was made with: the

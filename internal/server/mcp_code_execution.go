@@ -1104,6 +1104,10 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 		result, err = client.CallTool(dispatchCtx, toolName, args)
 	}
 	u.proxy.noteUpstreamDispatched(dispatchCtx) // each JS sub-call counts its own requests; nil-safe
+
+	// Spec 149 FR-055: a call never handed to the transport keeps no limit unit.
+	callPolicyResultFrom(ctx).settleDispatch(dispatchCtx)
+
 	outcome := u.proxy.beginUpstreamOutcome(dispatchCtx, serverName, callInc)
 	defer outcome.record() // Spec 126 FR-035: one outcome on every exit below; nil-safe
 	callerr.Observe(ctx, result, err)

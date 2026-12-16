@@ -677,3 +677,108 @@ func TestPolicyLimit_CallToolsBatch(t *testing.T) {
 	require.Equal(t, 2, limited, text)
 	require.Equal(t, 5, f.calls("act"))
 }
+
+// TestPolicyLimit_SuggestVerifiesTheCallersBudget: a suggestion for an
+// administrator's rate-limited call verifies against the administrator's
+// budget, not the anonymous one, so it still offers the raise.
+func TestPolicyLimit_SuggestVerifiesTheCallersBudget(t *testing.T) {
+	f := newLimDoorFixture(t, "")
+	admin := withDirectRequestKindBox(profile.WithProfileScope(auth.WithAuthContext(context.Background(), auth.AdminContext()), f.proxy.profileScopeForSlug(limDoorProfile)))
+	read := limCallTool("read")
+	var out limOutcome
+	for i := 0; i < 6; i++ {
+		out = read(t, f, admin, "act", map[string]any{})
+	}
+	requireRateLimited(t, "admin sixth", out)
+	id := decisionIDFromText(out.text)
+	require.NotEmpty(t, id)
+	rec, err := f.rt.StorageManager().GetActivity(id)
+	require.NoError(t, err)
+	require.Equal(t, "admin", rec.PolicyRule.CallerKind)
+	sug, err := f.proxy.SuggestFromRefusal(auth.WithAuthContext(context.Background(), auth.AdminContext()), id)
+	require.NoError(t, err)
+	raw, _ := json.Marshal(sug)
+	require.Contains(t, string(raw), `"per_minute":10`, "a raise-the-limit candidate for the administrator: %s", raw)
+}
+
+// TestPolicyLimit_ReplayPlaceholderKeepsNoUnit: a replay of a record whose
+// stored arguments were cut, without replacement arguments, is refused by
+// the runtime before dispatch and gives its unit back.
+func TestPolicyLimit_ReplayPlaceholderKeepsNoUnit(t *testing.T) {
+	f := newLimDoorFixture(t, "")
+	mainSrv := f.proxy.mainServer
+	mainSrv.mcpProxy = f.proxy
+	seedReplayableCallWithID(t, f.proxy, mainSrv, "lim-cut-seed", "github", "act", f.up.URL, readSpec("act").Annotations)
+	ctx := limToken("lim-cut")
+	sm := f.rt.StorageManager()
+	identity, err := sm.RegisterServerIdentity(&config.ServerConfig{Name: "github", URL: f.up.URL, Protocol: "streamable-http", Enabled: true}, "")
+	require.NoError(t, err)
+	require.NoError(t, sm.RecordToolCall(&storage.ToolCallRecord{
+		ID: "lim-cut", ServerID: identity.ID, ServerName: "github", ToolName: "act",
+		Arguments: map[string]any{"_truncated": true}, ArgumentsTruncated: true,
+		Timestamp: time.Now(), Annotations: readSpec("act").Annotations,
+	}))
+	for i := 0; i < 4; i++ {
+		recordLimReplayable(t, f, fmt.Sprintf("lim-ok-%d", i), "act")
+		_, err := mainSrv.ReplayToolCall(ctx, fmt.Sprintf("lim-ok-%d", i), nil)
+		require.NoError(t, err)
+	}
+	before := f.calls("act")
+	for i := 0; i < 3; i++ {
+		_, err := mainSrv.ReplayToolCall(ctx, "lim-cut", nil)
+		require.Error(t, err, "a cut record without replacement arguments is refused")
+		require.NotContains(t, err.Error(), limDoorRule)
+	}
+	require.Equal(t, before, f.calls("act"))
+	recordLimReplayable(t, f, "lim-ok-5", "act")
+	_, err = mainSrv.ReplayToolCall(ctx, "lim-ok-5", nil)
+	require.NoError(t, err, "the refused placeholders kept units")
+	recordLimReplayable(t, f, "lim-ok-6", "act")
+	_, err = mainSrv.ReplayToolCall(ctx, "lim-ok-6", nil)
+	var blocked *profile.ToolBlockedError
+	require.ErrorAs(t, err, &blocked)
+	require.Equal(t, policydoc.ReasonRateLimited, blocked.Policy["reason"])
+}
+
+// TestPolicyLimit_UnitCountsFromDispatch: the unit of an admitted call
+// counts from the moment it is sent upstream, not from its decision. The
+// clock steps 10 s on every read (one read to decide, one to dispatch).
+func TestPolicyLimit_UnitCountsFromDispatch(t *testing.T) {
+	f := newLimDoorFixture(t, "")
+	setLimitRule(t, f.rt, policydoc.Limit{PerMinute: 1})
+	var reads atomic.Int64
+	base := f.clock.Now()
+	f.proxy.policyLimits.setClock(func() time.Time {
+		return base.Add(time.Duration(reads.Add(1)-1) * 10 * time.Second)
+	})
+	read := limCallTool("read")
+	ctx := limToken("lim-stamp")
+	require.False(t, read(t, f, ctx, "act", map[string]any{}).refused) // decided at 0, sent at 10
+	out := read(t, f, ctx, "act", map[string]any{})                    // decided at 20
+	requireRateLimited(t, "second", out)
+	require.Contains(t, out.text, "retry in 50 s", "the unit counts from its dispatch at 10: %s", out.text)
+}
+
+// TestPolicyLimit_StaleSyncNeverGoesBack: a request that read an older
+// revision (one without the limit rule) and syncs it late must not drop the
+// budgets the current revision charged.
+func TestPolicyLimit_StaleSyncNeverGoesBack(t *testing.T) {
+	f := newLimDoorFixture(t, "")
+	cur := f.rt.PolicySnapshot()
+	var old *policydoc.Compiled
+	for rev := cur.Revision - 1; rev > 0 && old == nil; rev-- {
+		if snap := f.rt.PolicySnapshotAt(rev); snap != nil && snap.Active && snap.Compiled != nil {
+			old = snap.Compiled
+		}
+	}
+	require.NotNil(t, old, "an older revision without the limit rule")
+	require.Empty(t, old.Profiles[limDoorProfile].Limit)
+	ctx := limToken("lim-stale")
+	read := limCallTool("read")
+	for i := 0; i < 5; i++ {
+		require.False(t, read(t, f, ctx, "act", map[string]any{}).refused)
+	}
+	f.proxy.policyLimits.catchUp(old, f.clock.Now())
+	f.proxy.policyLimits.sync(old, f.clock.Now()) // an out-of-order publish callback
+	requireRateLimited(t, "after a stale sync", read(t, f, ctx, "act", map[string]any{}))
+}

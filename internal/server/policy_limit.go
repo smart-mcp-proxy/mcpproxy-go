@@ -35,8 +35,10 @@ type policyLimitState struct {
 	budgets *policydoc.Budgets
 
 	mu sync.Mutex // serialises Sync
-	// synced is the revision last synced, +1 (0 = never; a store with no
-	// policy in force syncs as revision 0, i.e. 1 here).
+	// synced is the revision last synced, +1; 0 = nothing synced yet, 1 =
+	// no policy in force. Revisions only grow, so a sync never goes back to
+	// an older revision (a request that read the snapshot before a newer one
+	// was published must not drop the newer rules' budgets).
 	synced atomic.Uint64
 }
 
@@ -57,23 +59,46 @@ func (s *policyLimitState) clock() time.Time {
 // setClock replaces the clock (tests).
 func (s *policyLimitState) setClock(now func() time.Time) { s.now.Store(&now) }
 
-// sync brings the store in line with the revision in force (compiled nil:
-// no policy document, every budget dropped). It runs once per revision.
+// sync brings the store in line with a published snapshot (compiled nil:
+// no policy document in force, every budget dropped). A revision older than
+// the one synced is ignored; the same revision is synced once.
 func (s *policyLimitState) sync(compiled *policydoc.Compiled, now time.Time) {
-	var rev uint64
-	if compiled != nil {
-		rev = compiled.Revision
+	s.syncTo(compiled, now, true)
+}
+
+// catchUp syncs the revision in force before a charge, only when it is
+// newer than the one synced (the publish listener is the primary sync; this
+// is the safety net for a store attached after a publish). It never syncs
+// "no policy": only a publish does.
+func (s *policyLimitState) catchUp(compiled *policydoc.Compiled, now time.Time) {
+	if compiled == nil {
+		return
 	}
-	if s.synced.Load() == rev+1 {
+	s.syncTo(compiled, now, false)
+}
+
+func (s *policyLimitState) syncTo(compiled *policydoc.Compiled, now time.Time, published bool) {
+	want := uint64(1)
+	if compiled != nil {
+		want = compiled.Revision + 1
+	}
+	newer := func(cur uint64) bool {
+		if compiled == nil {
+			// Only a publish of "no policy" drops the budgets.
+			return published && cur != 1
+		}
+		return cur == 0 || cur == 1 || want > cur
+	}
+	if !newer(s.synced.Load()) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.synced.Load() == rev+1 {
+	if !newer(s.synced.Load()) {
 		return
 	}
 	s.store().Sync(compiled, now)
-	s.synced.Store(rev + 1)
+	s.synced.Store(want)
 }
 
 // attachPolicyBudgets syncs the budget store on every policy snapshot the
@@ -90,14 +115,14 @@ func (p *MCPProxyServer) attachPolicyBudgets() {
 		}
 		p.policyLimits.sync(compiled, p.policyLimits.clock())
 	})
-	p.policyLimits.sync(p.livePolicyCompiled(), p.policyLimits.clock())
+	p.policyLimits.catchUp(p.livePolicyCompiled(), p.policyLimits.clock())
 }
 
 // policyBudgetOptions are the DecideCall options of a call that may be
 // dispatched: the core's budget store, charged at now, after syncing it to
 // the revision in force.
 func (p *MCPProxyServer) policyBudgetOptions(now time.Time) []policydoc.DecideOption {
-	p.policyLimits.sync(p.livePolicyCompiled(), now)
+	p.policyLimits.catchUp(p.livePolicyCompiled(), now)
 	return []policydoc.DecideOption{policydoc.WithBudget(p.policyLimits.store(), now)}
 }
 

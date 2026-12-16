@@ -14,6 +14,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
 // Spec 149 research R2: the two hooks of every dispatching door.
@@ -66,13 +67,42 @@ type callPolicyResult struct {
 	Recorded bool
 
 	dispatched bool
+	// now is the budget clock (policy_limit.go); nil = no limit unit taken.
+	now func() time.Time
 }
 
-// MarkDispatched records that the call reached the upstream: its limit
-// units are spent and Release no longer gives them back.
+// MarkDispatched records that the call is being sent upstream: its limit
+// units are spent, counted from now (Restamp), and Release no longer gives
+// them back.
 func (r *callPolicyResult) MarkDispatched() {
+	if r == nil {
+		return
+	}
+	r.dispatched = true
+	if r.now != nil {
+		r.Decision.Restamp(r.now())
+	}
+}
+
+// releaseUnsent gives the limit units back for a call the door knows never
+// reached the upstream after MarkDispatched (a placeholder the runtime
+// refuses, a shed, a connection generation that moved): FR-055 charges only
+// dispatched calls.
+func (r *callPolicyResult) releaseUnsent() {
 	if r != nil {
-		r.dispatched = true
+		r.Decision.Release()
+	}
+}
+
+// settleDispatch gives the units back when the dispatch handed nothing to
+// the transport (the call recorder of dispatchCtx counted no hand-off: not
+// connected, shed, generation moved). Without a recorder it keeps them.
+func (r *callPolicyResult) settleDispatch(dispatchCtx context.Context) {
+	if r == nil {
+		return
+	}
+	if rec := transport.CallRecorderFrom(dispatchCtx); rec != nil && rec.Snapshot().Dispatches == 0 {
+		r.releaseUnsent()
 	}
 }
 
@@ -171,7 +201,7 @@ func (p *MCPProxyServer) policyDecideOptions(_ context.Context, now time.Time) [
 // refusal is emitted as before. The caller returns the refusal without
 // writing another row (Recorded).
 func (p *MCPProxyServer) decideCallPolicy(ctx context.Context, req callPolicyRequest) *callPolicyResult {
-	res := &callPolicyResult{}
+	res := &callPolicyResult{now: p.policyLimits.clock}
 	legacy := req.Resolution.Policy
 	if legacy == nil {
 		return res
@@ -293,6 +323,7 @@ func (p *MCPProxyServer) recordRuleRefusal(ctx context.Context, req callPolicyRe
 		Door:     req.Door,
 	}
 	ref.ArgPath, ref.MatcherKind = d.Rule.ArgPath, d.Rule.MatcherKind
+	ref.CallerKind = policyIdentityOf(auth.AuthContextFromContext(ctx)).Kind
 	if p.mainServer != nil && p.mainServer.runtime != nil {
 		attr := p.activityAttribution(ctx, req.SessionID)
 		id, err := p.mainServer.runtime.RecordPolicyRuleRefusal(runtime.PolicyRuleRefusal{
