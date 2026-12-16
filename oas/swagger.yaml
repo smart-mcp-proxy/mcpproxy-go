@@ -1928,6 +1928,11 @@ components:
           type: object
         error:
           type: string
+        policy:
+          description: |-
+            Policy is the machine-readable refusal of a call a policy rule refused
+            (Spec 149); only on a 403 from a dispatching REST door.
+          type: object
         request_id:
           type: string
         success:
@@ -2001,6 +2006,40 @@ components:
           type: integer
         summary:
           type: object
+      type: object
+    contracts.ActivityPolicyRule:
+      description: |-
+        PolicyRule is set on a refusal a policy rule decided (Spec 149
+        FR-021): the row id is the refusal's decision_id. A scoped caller sees
+        it only on its own rows under its own profile; on other rows it is
+        absent and block_reason reads blocked_by_policy.
+      properties:
+        arg_path:
+          description: |-
+            ArgPath and MatcherKind name the argument and matcher that decided
+            (empty for a CEL condition or an unconditional rule).
+          type: string
+        args_complete:
+          description: |-
+            ArgsComplete is false when the stored arguments are not the whole
+            call (masked, capped or stripped of internal keys).
+          type: boolean
+        door:
+          type: string
+        effect:
+          type: string
+        matcher_kind:
+          type: string
+        profile:
+          type: string
+        reason:
+          type: string
+        revision:
+          type: integer
+        rule_id:
+          type: string
+        step:
+          type: string
       type: object
     contracts.ActivityRecord:
       description: |-
@@ -2081,6 +2120,8 @@ components:
           type: string
         policy_change:
           $ref: '#/components/schemas/contracts.ActivityPolicyChange'
+        policy_rule:
+          $ref: '#/components/schemas/contracts.ActivityPolicyRule'
         profile:
           description: |-
             Scope attribution (Spec 108 FR-029): the profile, client and token in
@@ -2564,6 +2605,13 @@ components:
       properties:
         error:
           type: string
+        policy:
+          description: |-
+            Policy is the machine-readable refusal of a call a policy rule
+            refused (Spec 149 refusal shape: error "blocked_by_policy", reason,
+            rule, policy_revision, decision_id, retry_after_seconds). Only on a
+            403 from a dispatching REST door.
+          type: object
         request_id:
           type: string
         success:
@@ -5100,6 +5148,8 @@ components:
       type: object
     httpapi.AccessExplanationData:
       properties:
+        call:
+          $ref: '#/components/schemas/runtime.ExplainCallView'
         first_failure:
           type: string
           x-enum-varnames:
@@ -6044,6 +6094,12 @@ components:
       type: object
     httpapi.PolicyExplainRequest:
       properties:
+        arguments:
+          description: |-
+            Arguments, optional: decide a call with these sample arguments and
+            name the deciding rule (Spec 149 FR-023). Omitted is not `{}`: without
+            arguments the answer says whether it depends on them.
+          type: object
         document:
           description: |-
             Document, administrators only: explain as if this candidate were in
@@ -6085,6 +6141,11 @@ components:
         rule:
           $ref: '#/components/schemas/policy.Rule'
         yaml:
+          type: string
+      type: object
+    httpapi.PolicySuggestRequest:
+      properties:
+        decision_id:
           type: string
       type: object
     httpapi.ProfileConflictResponse:
@@ -6758,6 +6819,30 @@ components:
         timestamp:
           type: string
       type: object
+    policy.ApplicableRule:
+      properties:
+        args:
+          additionalProperties:
+            $ref: '#/components/schemas/policy.Matcher'
+          type: object
+        description:
+          type: string
+        effect:
+          type: string
+        id:
+          type: string
+        limit:
+          $ref: '#/components/schemas/policy.Limit'
+        match:
+          $ref: '#/components/schemas/policy.Match'
+        tools:
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        when:
+          type: string
+      type: object
     policy.Binding:
       properties:
         mode:
@@ -6966,6 +7051,14 @@ components:
       - BlockReasonCodeExecution
       - BlockReasonManagement
       - BlockReasonServerScope
+      - BlockReasonPolicyDeny
+      - BlockReasonPolicyRequire
+      - BlockReasonPolicyAllowConditions
+      - BlockReasonPolicyRateLimit
+      - BlockReasonPolicyApprovalDenied
+      - BlockReasonPolicyApprovalUnavailable
+      - BlockReasonPolicyUnevaluable
+      - BlockReasonBlockedByPolicy
     profile.CredentialState:
       description: |-
         Spec 108-f ClientView additions (data-model §7). The Spec 109 fields above
@@ -7114,9 +7207,56 @@ components:
           type: string
         profile_tier:
           type: string
+        rules:
+          description: |-
+            Rules are the policy rules of the profile that select this visible
+            tool (Spec 149 FR-022); a scoped viewer's copy names only servers it
+            can see.
+          items:
+            $ref: '#/components/schemas/policy.ApplicableRule'
+          type: array
+          uniqueItems: false
         server:
           type: string
         tool:
+          type: string
+      type: object
+    runtime.ExplainCallView:
+      description: |-
+        Call is the policy decision of a call (Spec 149 FR-023): on the
+        sample arguments when given, else whether the answer depends on them.
+        Absent without a policy document in force.
+      properties:
+        arguments_given:
+          type: boolean
+        decision:
+          description: |-
+            Decision is allowed, refused or depends_on_arguments (no arguments
+            given and a conditional rule applies).
+          type: string
+        gate:
+          description: |-
+            Gate is the first refusing gate: an access chain step,
+            argument_schema or policy.
+          type: string
+        other_matching_rules:
+          description: |-
+            OtherMatchingRules are the ids of the other rules that select the
+            tool.
+          items:
+            type: string
+          type: array
+          uniqueItems: false
+        reason:
+          type: string
+        revision:
+          type: integer
+        rule:
+          $ref: '#/components/schemas/runtime.ExplainRuleView'
+        schema_error:
+          type: string
+        step:
+          description: Step and Reason are the policy decision's (DecideCall).
           type: string
       type: object
     runtime.ExplainProfileView:
@@ -7124,6 +7264,18 @@ components:
         name:
           type: string
         source:
+          type: string
+      type: object
+    runtime.ExplainRuleView:
+      description: Rule is the rule that decided.
+      properties:
+        argument:
+          type: string
+        effect:
+          type: string
+        id:
+          type: string
+        matcher:
           type: string
       type: object
     runtime.ExplainStepView:
@@ -8025,6 +8177,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8104,6 +8261,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8350,6 +8512,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8407,6 +8574,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8664,6 +8836,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8787,6 +8964,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8936,6 +9118,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -8990,6 +9177,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9055,6 +9247,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9104,6 +9301,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9152,6 +9354,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9222,6 +9429,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9292,6 +9504,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9353,6 +9570,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9417,6 +9639,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -9469,6 +9696,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10439,6 +10671,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10560,6 +10797,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10619,6 +10861,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10716,6 +10963,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10758,6 +11010,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10811,6 +11068,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10856,6 +11118,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10911,6 +11178,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -10974,6 +11246,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11021,6 +11298,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11063,6 +11345,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11104,6 +11391,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11151,6 +11443,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11208,6 +11505,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11270,6 +11572,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11314,6 +11621,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11356,6 +11668,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11404,6 +11721,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11456,6 +11778,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -11992,6 +12319,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -12023,6 +12355,40 @@ paths:
       - ApiKeyAuth: []
       - ApiKeyQuery: []
       summary: JSON Schema of mcpproxy.policy/v1
+      tags:
+      - policy
+  /api/v1/policy/suggest:
+    post:
+      description: 'Candidate per-rule patches that would let the refused call of
+        decision_id pass, each verified against the whole access evaluation. Administrators:
+        any refusal. A proposer: its own refusals. Uniform 404 for a decision that
+        is not the caller''s, not visible, or not refused by a rule. Writes nothing;
+        apply a candidate with PATCH /policy/rules and If-Match set to the suggestion''s
+        base.'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/httpapi.PolicySuggestRequest'
+        description: The decision id from a refusal
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.APIResponse'
+          description: The suggestion
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/contracts.ErrorResponse'
+          description: decision not found
+      security:
+      - ApiKeyAuth: []
+      - ApiKeyQuery: []
+      summary: Suggest policy changes from a refusal
       tags:
       - policy
   /api/v1/policy/validate:
@@ -12080,6 +12446,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -12133,6 +12504,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -12177,6 +12553,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -12250,6 +12631,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -12310,6 +12696,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -12360,6 +12751,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -12447,6 +12843,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -12509,6 +12910,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -12636,6 +13042,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -14357,6 +14768,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -15625,6 +16041,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -15665,6 +16086,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -15758,6 +16184,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -15814,6 +16245,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -15872,6 +16308,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
@@ -15963,6 +16404,11 @@ paths:
                     type: object
                   error:
                     type: string
+                  policy:
+                    description: |-
+                      Policy is the machine-readable refusal of a call a policy rule refused
+                      (Spec 149); only on a 403 from a dispatching REST door.
+                    type: object
                   request_id:
                     type: string
                   success:
