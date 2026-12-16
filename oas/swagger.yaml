@@ -4083,6 +4083,8 @@ components:
           type: string
         async:
           type: boolean
+        revocation:
+          $ref: '#/components/schemas/contracts.TokenRevocation'
         server:
           type: string
         success:
@@ -4430,6 +4432,26 @@ components:
         was_truncated:
           description: Whether response was truncated
           type: boolean
+      type: object
+    contracts.TokenRevocation:
+      description: |-
+        Revocation is set on a logout only (issue #2281): what the upstream's
+        authorization server said about revoking the token the logout cleared.
+        The local logout succeeded whatever it says.
+      properties:
+        detail:
+          type: string
+        endpoint:
+          description: Endpoint is the host of the revocation endpoint the logout
+            used.
+          type: string
+        status:
+          enum:
+          - revoked
+          - failed
+          - unsupported
+          - skipped
+          type: string
       type: object
     contracts.Tool:
       properties:
@@ -6781,6 +6803,13 @@ components:
         failed:
           description: Number of failed operations
           type: integer
+        revocations:
+          additionalProperties:
+            $ref: '#/components/schemas/contracts.TokenRevocation'
+          description: |-
+            Revocations is set by LogoutAllOAuth only (issue #2281): per signed-out
+            server, the upstream token revocation outcome.
+          type: object
         successful:
           description: Number of successful operations
           type: integer
@@ -14548,7 +14577,10 @@ paths:
         MCP server. The server will need to re-authenticate before tools can be used
         again. The whole stored OAuth record goes, including a dynamically registered
         client, so the next sign-in registers a new one; this also works when no sign-in
-        was completed.
+        was completed. After the local logout the cleared token is revoked at the
+        upstream's authorization server when its metadata lists a revocation_endpoint
+        (RFC 7009, best effort, bounded); the response's revocation field reports
+        the outcome, and a failed revocation does not fail the logout.
       parameters:
       - description: Server ID or name
         in: path

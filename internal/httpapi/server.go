@@ -4225,7 +4225,7 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 
 // handleServerLogout godoc
 // @Summary Clear OAuth token and disconnect server
-// @Description Clear OAuth authentication token and disconnect a specific upstream MCP server. The server will need to re-authenticate before tools can be used again. The whole stored OAuth record goes, including a dynamically registered client, so the next sign-in registers a new one; this also works when no sign-in was completed.
+// @Description Clear OAuth authentication token and disconnect a specific upstream MCP server. The server will need to re-authenticate before tools can be used again. The whole stored OAuth record goes, including a dynamically registered client, so the next sign-in registers a new one; this also works when no sign-in was completed. After the local logout the cleared token is revoked at the upstream's authorization server when its metadata lists a revocation_endpoint (RFC 7009, best effort, bounded); the response's revocation field reports the outcome, and a failed revocation does not fail the logout.
 // @Tags servers
 // @Produce json
 // @Security ApiKeyAuth
@@ -4252,7 +4252,8 @@ func (s *Server) handleServerLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := mgmtSvc.TriggerOAuthLogout(r.Context(), serverID); err != nil {
+	revocation, err := mgmtSvc.TriggerOAuthLogout(r.Context(), serverID)
+	if err != nil {
 		s.logger.Errorw("Failed to trigger OAuth logout", "server", serverID, "error", err)
 
 		// Map errors to HTTP status codes
@@ -4269,9 +4270,10 @@ func (s *Server) handleServerLogout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := contracts.ServerActionResponse{
-		Server:  serverID,
-		Action:  "logout",
-		Success: true,
+		Server:     serverID,
+		Action:     "logout",
+		Success:    true,
+		Revocation: revocation,
 	}
 
 	s.writeSuccess(w, response)

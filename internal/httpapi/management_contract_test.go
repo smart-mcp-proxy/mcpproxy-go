@@ -11,6 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/management"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/upstream/core"
 )
@@ -66,9 +67,9 @@ func (m *fullMgmtService) TriggerOAuthLoginQuick(_ context.Context, name string,
 	return &core.OAuthStartResult{AuthURL: "https://example.test/authorize?server=" + name, BrowserOpened: true}, nil
 }
 
-func (m *fullMgmtService) TriggerOAuthLogout(context.Context, string) error {
+func (m *fullMgmtService) TriggerOAuthLogout(context.Context, string) (*contracts.TokenRevocation, error) {
 	m.record("TriggerOAuthLogout")
-	return nil
+	return nil, nil
 }
 
 func (m *fullMgmtService) GetServerTools(context.Context, string) ([]map[string]interface{}, error) {

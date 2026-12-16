@@ -570,6 +570,20 @@ stored OAuth record, including a dynamically registered client, so the next
 sign-in registers a new client. It works without a completed sign-in too, which
 clears a registration left over from a sign-in that never finished.
 
+After the local logout the deleted token is revoked at the upstream's
+authorization server when its metadata lists a `revocation_endpoint` (RFC 7009,
+best effort, at most 8 seconds). The response's additive `revocation` field
+reports the outcome; a failed revocation never fails the logout:
+
+```json
+{"success": true, "data": {"server": "github", "action": "logout", "success": true,
+  "revocation": {"status": "revoked", "endpoint": "auth.example.com"}}}
+```
+
+`revocation.status` is `revoked`, `failed`, `unsupported` or `skipped`;
+`detail` is a short reason code and `endpoint` the revocation endpoint's host.
+See [Logging out](../features/oauth-authentication.md#logging-out).
+
 #### POST /api/v1/servers/{name}/rename
 
 Rename a server, keeping its approvals, quarantine state and OAuth login. Body:

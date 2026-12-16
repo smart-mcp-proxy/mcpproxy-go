@@ -26,6 +26,9 @@ type BulkOperationResult struct {
 	Successful int               `json:"successful"` // Number of successful operations
 	Failed     int               `json:"failed"`     // Number of failed operations
 	Errors     map[string]string `json:"errors"`     // Map of server name to error message
+	// Revocations is set by LogoutAllOAuth only (issue #2281): per signed-out
+	// server, the upstream token revocation outcome.
+	Revocations map[string]*contracts.TokenRevocation `json:"revocations,omitempty"`
 }
 
 // Service defines the management interface for all server lifecycle and diagnostic operations.
@@ -120,7 +123,10 @@ type Service interface {
 	// Emits "servers.changed" event on successful logout.
 	// Returns error if server name is empty, server not found, config gates block operation,
 	// or server doesn't support OAuth.
-	TriggerOAuthLogout(ctx context.Context, name string) error
+	// On success it also returns what the upstream's authorization server
+	// said about revoking the cleared token (issue #2281); a failed
+	// revocation never fails the logout.
+	TriggerOAuthLogout(ctx context.Context, name string) (*contracts.TokenRevocation, error)
 
 	// LogoutAllOAuth clears OAuth tokens for all OAuth-enabled servers.
 	// Returns BulkOperationResult with success/failure counts.
@@ -189,7 +195,7 @@ type RuntimeOperations interface {
 	// OpenURLSignIn opens the sign-in page a server asked for itself (URL
 	// elicitation), only when confirmedURL is that page.
 	OpenURLSignIn(serverName, confirmedURL string, opts core.LoginOptions) (*core.OAuthStartResult, error)
-	TriggerOAuthLogout(serverName string) error
+	TriggerOAuthLogout(serverName string) (*contracts.TokenRevocation, error)
 	RefreshOAuthToken(serverName string) error
 }
 
@@ -1225,13 +1231,13 @@ func (s *service) AuthStatus(ctx context.Context, name string) (*contracts.AuthS
 
 // TriggerOAuthLogout clears OAuth token and disconnects a specific server.
 // This method checks config gates, delegates to runtime, and emits events on completion.
-func (s *service) TriggerOAuthLogout(ctx context.Context, name string) error {
+func (s *service) TriggerOAuthLogout(ctx context.Context, name string) (*contracts.TokenRevocation, error) {
 	correlationID := reqcontext.GetCorrelationID(ctx)
 	source := reqcontext.GetRequestSource(ctx)
 
 	// Validate input
 	if name == "" {
-		return fmt.Errorf("server name required")
+		return nil, fmt.Errorf("server name required")
 	}
 
 	s.logger.Infow("OAuth logout initiated",
@@ -1246,30 +1252,36 @@ func (s *service) TriggerOAuthLogout(ctx context.Context, name string) error {
 			"source", source,
 			"server", name,
 			"error", err)
-		return err
+		return nil, err
 	}
 
 	// Delegate to runtime
-	if err := s.runtime.TriggerOAuthLogout(name); err != nil {
+	revocation, err := s.runtime.TriggerOAuthLogout(name)
+	if err != nil {
 		s.logger.Errorw("Failed to trigger OAuth logout",
 			"correlation_id", correlationID,
 			"source", source,
 			"server", name,
 			"error", err)
-		return fmt.Errorf("failed to logout: %w", err)
+		return nil, fmt.Errorf("failed to logout: %w", err)
+	}
+	revocationStatus := ""
+	if revocation != nil {
+		revocationStatus = revocation.Status
 	}
 
 	s.logger.Infow("OAuth logout completed successfully",
 		"correlation_id", correlationID,
 		"source", source,
-		"server", name)
+		"server", name,
+		"upstream_revocation", revocationStatus)
 
 	// Emit event for UI updates
 	if s.eventEmitter != nil {
 		s.eventEmitter.EmitServersChanged("oauth_logout", map[string]any{"server": name})
 	}
 
-	return nil
+	return revocation, nil
 }
 
 // LogoutAllOAuth clears OAuth tokens for all OAuth-enabled servers.
@@ -1303,7 +1315,8 @@ func (s *service) LogoutAllOAuth(ctx context.Context) (*BulkOperationResult, err
 	}
 
 	result := &BulkOperationResult{
-		Errors: make(map[string]string),
+		Errors:      make(map[string]string),
+		Revocations: make(map[string]*contracts.TokenRevocation),
 	}
 
 	// Filter to only OAuth-enabled servers and attempt logout
@@ -1320,7 +1333,8 @@ func (s *service) LogoutAllOAuth(ctx context.Context) (*BulkOperationResult, err
 
 		result.Total++
 
-		if err := s.runtime.TriggerOAuthLogout(name); err != nil {
+		revocation, err := s.runtime.TriggerOAuthLogout(name)
+		if err != nil {
 			s.logger.Warnw("Failed to logout OAuth server in bulk operation",
 				"correlation_id", correlationID,
 				"server", name,
@@ -1329,6 +1343,9 @@ func (s *service) LogoutAllOAuth(ctx context.Context) (*BulkOperationResult, err
 			result.Errors[name] = err.Error()
 		} else {
 			result.Successful++
+			if revocation != nil {
+				result.Revocations[name] = revocation
+			}
 		}
 	}
 

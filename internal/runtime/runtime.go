@@ -4151,12 +4151,14 @@ func (r *Runtime) serverConnectedWithOAuth(name string) bool {
 }
 
 // TriggerOAuthLogout implements RuntimeOperations interface for management service.
-// Clears OAuth token and disconnects a specific server.
-func (r *Runtime) TriggerOAuthLogout(serverName string) error {
+// Clears OAuth token and disconnects a specific server, then revokes the
+// cleared token at the upstream's authorization server, best effort (issue
+// #2281). The returned revocation is nil only when the logout failed.
+func (r *Runtime) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocation, error) {
 	r.logger.Debug("Runtime.TriggerOAuthLogout called", zap.String("server", serverName))
 
 	if r.upstreamManager == nil {
-		return fmt.Errorf("upstream manager not available")
+		return nil, fmt.Errorf("upstream manager not available")
 	}
 
 	// Spec 116 PR3 (#1563): resolve the instance ONCE and run the logged-out
@@ -4182,15 +4184,21 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) error {
 		// Continue - still try to clear token
 	}
 
-	// Clear OAuth token from persistent storage
-	if err := r.upstreamManager.ClearOAuthToken(serverName); err != nil {
+	// Clear OAuth token from persistent storage. The record removed is read
+	// in the same transaction (issue #2281): the revocation below sends
+	// exactly these tokens, so a login that stores a new token after this
+	// point is never revoked, and a crash after this point leaves the user
+	// signed out locally (at worst with the old token still valid upstream,
+	// as before #2281).
+	taken, err := r.upstreamManager.ClearOAuthTokenForLogout(serverName)
+	if err != nil {
 		// The stored credentials are still there and the server stays
 		// connected: a failed logout leaves the instance as it found it, not
 		// marked logged out (which would stop it reconnecting).
 		if hasClient && client != nil && !wasLoggedOut {
 			client.SetUserLoggedOut(false)
 		}
-		return fmt.Errorf("failed to clear OAuth token: %w", err)
+		return nil, fmt.Errorf("failed to clear OAuth token: %w", err)
 	}
 
 	// GH #1172: the refresh schedule rides on the token that was just removed.
@@ -4214,7 +4222,26 @@ func (r *Runtime) TriggerOAuthLogout(serverName string) error {
 		}
 	}
 
-	return nil
+	// Revoke last, after the local logout is complete: it is best effort and
+	// bounded (oauth.RevocationTimeout), and its outcome never fails the
+	// logout. It runs on the instance's gated transport, like the instance's
+	// own token and refresh requests; with no instance there is no record
+	// either (the clear above refused it).
+	env := oauth.Env{Ctx: r.AppContext()}
+	var serverConfig *config.ServerConfig
+	if hasClient && client != nil {
+		if g := client.Gate(); g != nil {
+			env.Transport = g.HTTPTransport()
+		}
+		// The resolved copy: a static oauth.client_secret held as a
+		// ${keyring:...} reference is sent as the token requests send it.
+		serverConfig = client.ResolvedConfig()
+		if serverConfig == nil {
+			serverConfig = client.GetConfig()
+		}
+	}
+	revocation := oauth.RevokeLoggedOutToken(env, serverConfig, taken, r.logger)
+	return &revocation, nil
 }
 
 // CurrentCredentialBinding reports the credential binding of the instance

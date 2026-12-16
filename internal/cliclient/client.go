@@ -1494,50 +1494,53 @@ func (c *Client) TriggerLogin(ctx context.Context, serverName string, loginReq c
 	return result, nil
 }
 
-// TriggerOAuthLogout clears OAuth token and disconnects a server.
-func (c *Client) TriggerOAuthLogout(ctx context.Context, serverName string) error {
+// TriggerOAuthLogout clears OAuth token and disconnects a server. It returns
+// the upstream token revocation outcome the daemon reported (issue #2281);
+// nil from a daemon that predates it.
+func (c *Client) TriggerOAuthLogout(ctx context.Context, serverName string) (*contracts.TokenRevocation, error) {
 	url := fmt.Sprintf("%s/api/v1/servers/%s/logout", c.baseURL, url.PathEscape(serverName))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to call logout API: %w", err)
+		return nil, fmt.Errorf("failed to call logout API: %w", err)
 	}
 	defer resp.Body.Close()
 
 	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("failed to read response: %w", err)
+		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
+		return nil, fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
 
 	var apiResp struct {
 		Success bool `json:"success"`
 		Data    struct {
-			Server  string `json:"server"`
-			Action  string `json:"action"`
-			Success bool   `json:"success"`
+			Server     string                     `json:"server"`
+			Action     string                     `json:"action"`
+			Success    bool                       `json:"success"`
+			Revocation *contracts.TokenRevocation `json:"revocation"`
 		} `json:"data"`
 		Error     string `json:"error"`
 		RequestID string `json:"request_id"` // T023: Capture request_id for error correlation
 	}
 
 	if err := json.Unmarshal(bodyBytes, &apiResp); err != nil {
-		return fmt.Errorf("failed to parse response: %w", err)
+		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
 
 	if !apiResp.Success {
 		// T023: Return APIError with request_id for CLI display
-		return parseAPIError(apiResp.Error, apiResp.RequestID)
+		return nil, parseAPIError(apiResp.Error, apiResp.RequestID)
 	}
 
-	return nil
+	return apiResp.Data.Revocation, nil
 }
 
 // AddServerRequest represents the request body for adding a server.

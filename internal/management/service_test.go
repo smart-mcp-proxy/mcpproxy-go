@@ -802,14 +802,14 @@ func (m *mockRuntimeOperations) TriggerOAuthLoginQuick(serverName string, opts c
 }
 
 // TriggerOAuthLogout implements RuntimeOperations for testing
-func (m *mockRuntimeOperations) TriggerOAuthLogout(serverName string) error {
+func (m *mockRuntimeOperations) TriggerOAuthLogout(serverName string) (*contracts.TokenRevocation, error) {
 	if m.failOnServer != "" && serverName == m.failOnServer {
-		return fmt.Errorf("OAuth logout failed")
+		return nil, fmt.Errorf("OAuth logout failed")
 	}
 	if serverName == "" {
-		return fmt.Errorf("server name required")
+		return nil, fmt.Errorf("server name required")
 	}
-	return nil
+	return &contracts.TokenRevocation{Status: contracts.TokenRevocationRevoked, Endpoint: serverName + ".example.com"}, nil
 }
 
 // RefreshOAuthToken implements RuntimeOperations for testing

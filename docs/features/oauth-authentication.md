@@ -132,7 +132,9 @@ secret is ever shown.
 **Forget registration** (with a confirmation) deletes the stored registration
 and sign-in through `POST /api/v1/servers/{name}/logout`, so the next sign-in
 registers a new client. Use it when the provider rejects the registered client,
-or a sign-in was abandoned after the client was registered.
+or a sign-in was abandoned after the client was registered. Like every logout,
+it also asks the provider to revoke the stored token (see
+[Logging out](#logging-out)).
 
 ## Authentication Flow
 
@@ -373,6 +375,56 @@ mcpproxy auth status
 ```bash
 mcpproxy auth login --server=github-server --log-level=debug
 ```
+
+### Logging out
+
+```bash
+mcpproxy auth logout --server=github-server
+```
+
+Logging out (the CLI, `POST /api/v1/servers/{name}/logout`, the Web UI and the
+tray, which use that endpoint) deletes the stored token and client registration
+and disconnects the server. Then, when the authorization server's metadata lists
+a `revocation_endpoint`, MCPProxy asks it to revoke the token it just deleted
+([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)): the refresh token with
+`token_type_hint=refresh_token`, then the access token if it has not expired.
+The client is the one the token requests use: the configured `oauth.client_id`
+(with its secret reference resolved), else the dynamically registered client. A
+client secret goes in the request body, as at the token endpoint (retried once
+as HTTP Basic after a 401 or a 400 `invalid_client` when the metadata names no
+method), unless the
+metadata's `revocation_endpoint_auth_methods_supported` lists only
+`client_secret_basic`. With an `oauth.token_endpoint` override the revocation
+endpoint must be on the same origin as that token endpoint, otherwise nothing
+is sent (`endpoint_origin_mismatch`).
+
+Revocation is best effort and never undoes or blocks the logout:
+
+- The local token is deleted first. The revocation sends exactly the token that
+  was deleted, so a sign-in that completes meanwhile keeps its new token.
+- It waits at most 8 seconds. A missing endpoint, a network error, a timeout or
+  an error response leaves the local logout complete; the token may then stay
+  valid at the provider until it expires.
+- The token goes only to an `https` endpoint (plain `http` only on a loopback
+  host), over the same connection rules as the server's own token requests, and
+  a redirect is never followed.
+- An encrypted token that cannot be read
+  ([OAuth Token Encryption](oauth-token-encryption.md)) is deleted but cannot
+  be sent, so it is not revoked.
+- Only an explicit logout revokes. Removing a server, changing its OAuth
+  settings and reconnects clear tokens without contacting the provider.
+
+The CLI prints the outcome, and the REST response carries it in `revocation`:
+
+| `status` | Meaning |
+|----------|---------|
+| `revoked` | The provider answered 200 to every revocation request (RFC 7009 also answers 200 for a token it already considered invalid) |
+| `failed` | A request was refused, timed out or could not be sent; `detail` says which (for example `refresh_token: http_status_400`, `refresh_token: timeout`, `insecure_endpoint`, `endpoint_origin_mismatch`, `metadata_unavailable`). Every token is still tried after a failure |
+| `unsupported` | The provider's metadata lists no `revocation_endpoint` |
+| `skipped` | Nothing could be revoked: `no_token`, `no_live_token` (only an expired access token) or `token_unreadable` |
+
+Logs and the response name the endpoint by host only; no token, client secret
+or provider response body is logged or returned.
 
 ## RFC 8707 Resource Parameter
 
