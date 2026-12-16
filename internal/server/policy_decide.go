@@ -78,8 +78,7 @@ func (r *callPolicyResult) MarkDispatched() {
 
 // Release gives back the limit units of an admitted call that was not
 // dispatched after all (another gate refused it). Doors defer it right after
-// decideCallPolicy; it is a no-op once MarkDispatched ran, on a refusal, and
-// while no budget store is wired (slice 6b).
+// decideCallPolicy; it is a no-op once MarkDispatched ran and on a refusal.
 func (r *callPolicyResult) Release() {
 	if r == nil || r.dispatched {
 		return
@@ -155,11 +154,9 @@ func (p *MCPProxyServer) compiledPolicyFor(ctx context.Context) *policydoc.Compi
 }
 
 // policyDecideOptions are the DecideCall options of a call that may be
-// dispatched. Slice 6b adds the budget store here (policydoc.WithBudget); until
-// then a call matched by a limit rule is refused rule_unevaluable, and
-// validation keeps the `limit` feature closed.
-func (p *MCPProxyServer) policyDecideOptions(_ context.Context, _ time.Time) []policydoc.DecideOption {
-	return nil
+// dispatched: the core's budget store (slice 6b, policy_limit.go).
+func (p *MCPProxyServer) policyDecideOptions(_ context.Context, now time.Time) []policydoc.DecideOption {
+	return p.policyBudgetOptions(now)
 }
 
 // decideCallPolicy decides one call at a dispatching door (FR-010, FR-011).
@@ -200,7 +197,7 @@ func (p *MCPProxyServer) decideCallPolicy(ctx context.Context, req callPolicyReq
 		Args:        req.Args,
 		Caller:      policyIdentityOf(auth.AuthContextFromContext(ctx)),
 	}
-	d := policydoc.DecideCall(compiled, in, p.policyDecideOptions(ctx, time.Now())...)
+	d := policydoc.DecideCall(compiled, in, p.policyDecideOptions(ctx, p.policyLimits.clock())...)
 	res.Decision = d
 
 	switch {

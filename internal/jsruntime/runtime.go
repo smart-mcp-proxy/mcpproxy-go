@@ -737,7 +737,10 @@ func successEnvelope(result interface{}) map[string]interface{} {
 // effect stay with the callers, because the batch path accounts for both
 // across a whole batch before dispatching any of it.
 func (ec *ExecutionContext) checkDispatchGates(serverName, toolName string) (gateErr map[string]interface{}, requiredPerm string) {
-	gateErr, requiredPerm, _ = ec.resolveDispatchGates(serverName, toolName, nil)
+	var gate ToolGate
+	gateErr, requiredPerm, gate = ec.resolveDispatchGates(serverName, toolName, nil)
+	// Nothing is dispatched here: give back what the gate holds.
+	releaseGate(gate)
 	return gateErr, requiredPerm
 }
 

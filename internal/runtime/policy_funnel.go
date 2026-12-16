@@ -75,6 +75,17 @@ func (r *Runtime) PolicySnapshot() *PolicySnapshot { return r.policy.Snapshot() 
 // or still kept in memory, else nil.
 func (r *Runtime) PolicySnapshotAt(rev uint64) *PolicySnapshot { return r.policy.SnapshotAt(rev) }
 
+// OnPolicyPublished registers fn to run synchronously after every snapshot
+// is put in force (a new revision, no policy, or the refusing state), on the
+// publishing goroutine. fn must not call back into a policy write. The Spec
+// 149 budget store syncs its limit rules here (FR-055).
+func (r *Runtime) OnPolicyPublished(fn func(*PolicySnapshot)) {
+	if r == nil || r.policy == nil || fn == nil {
+		return
+	}
+	r.policy.onPublish(fn)
+}
+
 // PolicyHealth returns the policy health block.
 func (r *Runtime) PolicyHealth() PolicyHealth { return r.policy.Health() }
 

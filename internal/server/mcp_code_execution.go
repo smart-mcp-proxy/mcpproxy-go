@@ -910,6 +910,13 @@ func (u *upstreamToolCaller) CallTool(ctx context.Context, serverName, toolName 
 // read, which is the pre-r9 behaviour, never a bypass of the policy gate.
 func (u *upstreamToolCaller) CallToolWithGate(ctx context.Context, serverName, toolName string, args map[string]interface{}, gate jsruntime.ToolGate) (interface{}, error) {
 	captured, ok := gate.(*sandboxGate)
+	if ok && captured != nil && captured.decision != nil {
+		// The admitted decision rides on every path below, the fallbacks
+		// included: the dispatch marks it dispatched, any other return
+		// gives its limit units back (Spec 149 FR-055).
+		defer captured.decision.Release()
+		ctx = withCallPolicyResult(ctx, captured.decision)
+	}
 	switch {
 	case !ok || captured == nil:
 		return u.CallTool(ctx, serverName, toolName, args)
@@ -917,10 +924,6 @@ func (u *upstreamToolCaller) CallToolWithGate(ctx context.Context, serverName, t
 		return u.CallTool(ctx, serverName, toolName, args)
 	case !captured.gated && u.proxy != nil && u.proxy.storage != nil:
 		return u.CallTool(ctx, serverName, toolName, args)
-	}
-	if captured.decision != nil {
-		defer captured.decision.Release()
-		ctx = withCallPolicyResult(ctx, captured.decision)
 	}
 	return u.callTool(ctx, serverName, toolName, args, captured.gate, captured.gated)
 }

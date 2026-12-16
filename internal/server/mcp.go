@@ -117,6 +117,9 @@ func mcpServerVersion() string {
 
 // MCPProxyServer implements an MCP server that acts as a proxy
 type MCPProxyServer struct {
+	// policyLimits is the core's budget store for Spec 149 `limit` rules
+	// (policy_limit.go).
+	policyLimits policyLimitState
 	// skillsCatalogOverride replaces the runtime as the source of skills for
 	// the three agent tools (Spec 125 PR-3). Unit tests inject a fake; nil in
 	// production, where skills() resolves to the runtime.
@@ -1055,6 +1058,9 @@ func NewMCPProxyServer(
 	// direct surface when enable_skills is on at start. The routing-mode
 	// builders above already carry them; this call is a no-op for those.
 	proxy.RefreshSkillsAvailability()
+
+	// Spec 149 FR-055: the core's limit budgets follow every policy revision.
+	proxy.attachPolicyBudgets()
 
 	return proxy
 }

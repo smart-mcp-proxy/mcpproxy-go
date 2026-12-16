@@ -50,7 +50,7 @@ YAML and JSON are both accepted. Unknown fields are errors, never ignored.
 
 ### What this version accepts
 
-In this version a document may only use what profiles can already express: unconditional `allow` and `deny` rules selected by `tools`. The format also defines argument conditions, CEL conditions and the `require`, `ask` and `limit` effects. A document that uses them must name each such feature in a top-level `requires` list, and this version rejects every `requires` entry because it cannot enforce them yet.
+In this version a document may only use what profiles can already express: unconditional `allow` and `deny` rules selected by `tools`. The format also defines argument conditions, CEL conditions and the `require`, `ask` and `limit` effects. A document that uses them must name each such feature in a top-level `requires` list. This version enforces `args`, `cel` and `limit` on every door and rejects `ask` and `users`, which it cannot enforce yet.
 
 ### Rule conditions (defined, not enforced yet)
 
@@ -92,9 +92,9 @@ profiles:
 - **Paths are checked as text.** `path_prefix` compares the path the agent sends; it does not resolve symlinks. A symlink inside the workspace that points outside it is not caught, so keep such links out of the directory or confine the server itself.
 - **Lists of tools.** Without arguments a conditional `deny` or `require` hides nothing and a conditional `allow` shows its tools, so a listed tool may still refuse some calls.
 
-### Rate limits (`limit` rules, defined, not enforced yet)
+### Rate limits (`limit` rules)
 
-A `limit` rule caps how many matching calls one caller may make in a sliding window. `mcpproxy policy validate` checks its shape, but this version still rejects a document that lists `limit` in `requires`, because no door charges the budget yet.
+A `limit` rule caps how many matching calls one caller may make in a sliding window. List `limit` in `requires` to use it. Every door that sends a call upstream charges the same budget: `call_tool_read`, `call_tool_write` and `call_tool_destructive` (and REST `/tools/call` through them), the direct tools, `/mcp/s/<server>`, calls made inside `code_execution` (each `call_tool` and each `call_tools` element), and REST replay. Switching door does not give a caller fresh units.
 
 ```yaml
 requires: [limit]
@@ -112,9 +112,11 @@ profiles:
 - **When it is checked.** After the server, `deny`, `require` and admission steps have let the call through. A call refused earlier takes nothing from the budget. When several `limit` rules match, the call takes one unit from each or from none; the rule reported is the first spent one by id.
 - **Sliding window.** Never more than N calls in any window of that length: under `per_minute: 5`, five calls followed by a sixth 12 seconds later refuse the sixth with `rate_limited`, the rule id and the seconds to wait (48 here: until the first call leaves the window).
 - **Per caller.** Each budget belongs to one caller identity (token, client, or anonymous), one profile and one rule id. Two tokens that select the same profile have separate budgets; all anonymous callers share one.
-- **Calls that do not go out.** A call that is admitted but then not sent upstream, or that waits for approval, gets its unit back.
+- **Calls that do not go out.** A call that is admitted but then refused by a later gate (token permission, tool approval or quarantine, a disabled tool, argument-schema validation) or not sent upstream for any other reason gets its unit back, and so will a call that waits for approval. A call that was sent upstream keeps its unit even when the upstream fails it.
+- **The refusal.** The call is refused before anything is sent upstream. The MCP result and the REST replay body carry `reason: rate_limited`, the rule (`rule.id`, `rule.effect`), `retry_after_seconds` (whole seconds, at least 1) and the decision id of its `policy_decision` activity row; the text says `rule "<id>" allows no more calls now; retry in <n> s`.
 - **Changing a limit.** Lowering or raising a limit within the same unit keeps the calls already counted: going from 5 to 2 and back to 5 within a minute admits no extra call. Changing the unit (`per_minute` to `per_hour` or back) starts every caller's budget for that rule spent for one window of the new length, because the history the new window needs was not kept. Removing a rule drops its budgets.
 - **Best effort.** Budgets live in memory in one core process and start empty after a restart.
+- **Explain and suggestions charge nothing.** `policy explain` with sample arguments and the verification of `policy suggest` candidates read the live budgets (a spent budget explains as `rate_limited`) without taking a unit.
 - **Binding guard.** A profile reachable without a credential counts as wider than the bound one unless it has every `limit` rule of the bound profile with the same conditions and the same limit; a lower limit is not the same limit.
 - **Fix this.** A call refused by a spent limit gets a candidate that doubles the limit (same unit, up to 10,000), checked against the calls already counted, besides removing the rule.
 
