@@ -3,6 +3,8 @@
  * Extracted for reuse across Activity.vue and ActivityWidget.vue
  */
 
+import { policyChangeSummary } from '@/utils/policyActivity'
+import type { ActivityPolicyChange } from '@/types/api'
 import { formatDateTime } from './datetime'
 import type { UiIconName } from './uiIcons'
 import {
@@ -525,7 +527,7 @@ export const isChildCall = (a?: ActivityLinkFields | null): boolean => Boolean(a
  * the same six characters on the same row.
  */
 export const activityDetailsText = (
-  a?: (ActivityLinkFields & { metadata?: Record<string, any> | null }) | null
+  a?: (ActivityLinkFields & { metadata?: Record<string, any> | null; policy_change?: ActivityPolicyChange }) | null
 ): string => {
   if (!a) return ''
   if (a.tool_name) return a.tool_name
@@ -533,6 +535,8 @@ export const activityDetailsText = (
     const summary = formatPreflightSummary(a.metadata)
     if (summary) return summary
   }
+  // Spec 149: a policy_change row says what happened to which revision.
+  if (a.policy_change) return policyChangeSummary(a.policy_change)
   const action = a.metadata?.action
   return action ? String(action) : ''
 }
@@ -775,6 +779,9 @@ export interface ActivityRunFields {
   profile?: string
   profile_source?: string
   token_name?: string
+  // Spec 149: the rule that refused the call, and a policy change's own fields.
+  policy_rule?: { profile?: string; rule_id?: string; revision?: number } | null
+  policy_change?: ActivityPolicyChange
 }
 
 /** A run of identical consecutive rows. `count === 1` for an ordinary row. */
@@ -852,6 +859,9 @@ const runIdentity = (a: ActivityRunFields): string => {
     // A preflight or config change says everything in metadata.action / verdict;
     // two of them are only "the same row twice" if that text matches too.
     batch ? '' : activityDetailsText(a as Parameters<typeof activityDetailsText>[0]),
+    // Spec 149: refusals by different rules (or revisions) are not one row
+    // repeated: the drawer of the lead names one rule for all of them.
+    a.policy_rule ? [a.policy_rule.profile ?? '', a.policy_rule.rule_id ?? '', a.policy_rule.revision ?? 0] : '',
   ])
 }
 

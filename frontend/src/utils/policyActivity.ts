@@ -52,3 +52,14 @@ const OUTCOMES: Record<string, string> = {
 export function policyChangeOutcomeText(outcome: string): string {
   return OUTCOMES[outcome] ?? outcome
 }
+
+/** One line for a policy_change row in the table ("Applied: revision 4 → 5, widens access"). */
+export function policyChangeSummary(p: ActivityPolicyChange): string {
+  const parts = [policyChangeOutcomeText(p.outcome)]
+  if (p.revision && p.base !== undefined) parts.push(`revision ${p.base || 'none'} → ${p.revision}`)
+  else if (p.revision) parts.push(`revision ${p.revision}`)
+  else if (p.base) parts.push(`against revision ${p.base}`)
+  if (p.proposal_id) parts.push(`proposal ${p.proposal_id}`)
+  if (p.label) parts.push(p.label === 'widening' ? 'widens access' : p.label === 'narrowing' ? 'narrows access' : p.label)
+  return `${parts[0]}: ${parts.slice(1).join(', ')}`.replace(/: $/, '')
+}

@@ -1218,6 +1218,8 @@ export type ActivityType =
   | 'tool_title_approved'
   /** Spec 137: a tool title is withheld until reviewed (administrator-only; carries the title text). */
   | 'tool_title_withheld'
+  /** Spec 149: one attempt to change the policy document (administrator-only). */
+  | 'policy_change'
 
 export type ActivitySource = 'mcp' | 'cli' | 'api'
 

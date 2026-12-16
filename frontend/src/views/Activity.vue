@@ -838,6 +838,9 @@
                     >
                       {{ credentialLifecycleSummary(row.activity.metadata) }}
                     </span>
+                    <span v-else-if="row.activity.type === 'policy_change' && row.activity.policy_change" class="text-sm truncate" :title="policyChangeSummary(row.activity.policy_change)" data-test="activity-policy-change-row-summary">
+                      {{ policyChangeSummary(row.activity.policy_change) }}
+                    </span>
                     <span v-else-if="row.activity.type === 'instructions_change' && instructionsActivitySummary(row.activity.metadata)" class="text-sm" data-test="activity-instructions-summary">
                       {{ instructionsActivitySummary(row.activity.metadata) }}
                     </span>
@@ -1532,6 +1535,50 @@
                   </div>
                 </div>
               </div>
+              <!-- Spec 149 FR-045 / FR-046: the rule that refused the call, its
+                   link and Fix this. Only a row carrying policy_rule: the server
+                   leaves it out for a reader that may not see the rule. -->
+              <div v-if="selectedActivity.policy_rule" class="mt-3 rounded-box border border-base-300 p-3">
+                <h5 class="font-semibold text-sm mb-2">Policy rule</h5>
+                <RuleReference :key="selectedActivity.id" :refusal="selectedActivity.policy_rule" :decision-id="selectedActivity.id" :can-fix="true" />
+              </div>
+            </div>
+
+            <!-- Spec 149 FR-046: one attempt to change the policy. -->
+            <div v-if="selectedActivity.type === 'policy_change' && selectedActivity.policy_change" class="space-y-2" data-test="activity-policy-change">
+              <h4 class="font-semibold">Policy change</h4>
+              <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+                <dt class="font-semibold">Outcome</dt>
+                <dd data-test="activity-policy-change-outcome">{{ policyChangeOutcomeText(selectedActivity.policy_change.outcome) }}</dd>
+                <dt class="font-semibold">Door</dt>
+                <dd>{{ selectedActivity.policy_change.door }}</dd>
+                <template v-if="selectedActivity.policy_change.actor_kind || selectedActivity.policy_change.actor_name">
+                  <dt class="font-semibold">By</dt>
+                  <dd>{{ [selectedActivity.policy_change.actor_kind, selectedActivity.policy_change.actor_name].filter(Boolean).join(' ') }}</dd>
+                </template>
+                <template v-if="selectedActivity.policy_change.base">
+                  <dt class="font-semibold">Base</dt>
+                  <dd>revision {{ selectedActivity.policy_change.base }}</dd>
+                </template>
+                <template v-if="selectedActivity.policy_change.revision">
+                  <dt class="font-semibold">New</dt>
+                  <dd>revision {{ selectedActivity.policy_change.revision }}</dd>
+                </template>
+                <template v-if="selectedActivity.policy_change.label">
+                  <dt class="font-semibold">Label</dt>
+                  <dd>{{ LABEL_TEXT[selectedActivity.policy_change.label] ?? selectedActivity.policy_change.label }}</dd>
+                </template>
+                <template v-if="selectedActivity.policy_change.proposal_id">
+                  <dt class="font-semibold">Proposal</dt>
+                  <dd><code class="text-xs">{{ selectedActivity.policy_change.proposal_id }}</code></dd>
+                </template>
+              </dl>
+              <p v-if="policyChangeSummaryText(selectedActivity.policy_change)" class="text-xs opacity-80" data-test="activity-policy-change-summary">{{ policyChangeSummaryText(selectedActivity.policy_change) }}</p>
+              <p v-if="selectedActivity.policy_change.error" role="status" class="text-sm text-error break-words" data-test="activity-policy-change-error">{{ selectedActivity.policy_change.error }}</p>
+              <div class="flex flex-wrap gap-x-3 text-sm">
+                <router-link v-if="policyChangeLinks(selectedActivity.policy_change).revision" class="link" :to="policyChangeLinks(selectedActivity.policy_change).revision!" data-test="activity-policy-change-revision-link">Open the diff of revision {{ selectedActivity.policy_change.revision }}</router-link>
+                <router-link v-if="policyChangeLinks(selectedActivity.policy_change).proposal" class="link" :to="policyChangeLinks(selectedActivity.policy_change).proposal!" data-test="activity-policy-change-proposal-link">Open proposal {{ selectedActivity.policy_change.proposal_id }}</router-link>
+              </div>
             </div>
 
             <!-- Arguments (Request) -->
@@ -1623,6 +1670,11 @@ import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useSystemStore } from '@/stores/system'
 import { useAuthStore } from '@/stores/auth'
+import RuleReference from '@/components/policy/RuleReference.vue'
+import { policyChangeLinks, policyChangeOutcomeText, policyChangeSummary } from '@/utils/policyActivity'
+import { LABEL_TEXT, summaryText as policyChangeSummaryRaw } from '@/utils/policySave'
+import type { PolicySummary } from '@/types/policy'
+import type { ActivityPolicyChange } from '@/types/api'
 import api from '@/services/api'
 import type { ActivityRecord, ActivitySummaryResponse, MCPSession } from '@/types/api'
 import { buildSessionLabels } from '@/utils/sessionLabel'
@@ -1735,6 +1787,10 @@ const CALL_TYPES = new Set(['tool_call', 'internal_tool_call', 'policy_decision'
 const isCallType = (a: ActivityRecord | null): boolean => Boolean(a && CALL_TYPES.has(a.type))
 
 /** What the Details cell printed, for the row detail (Spec 134 FR-049). */
+function policyChangeSummaryText(p: ActivityPolicyChange): string {
+  return policyChangeSummaryRaw(p.summary as PolicySummary | undefined)
+}
+
 function detailsSummary(a: ActivityRecord): string {
   if (a.tool_name) return a.tool_name
   if (isPreflightActivity(a)) {
@@ -1745,6 +1801,8 @@ function detailsSummary(a: ActivityRecord): string {
     const life = credentialLifecycleSummary(a.metadata)
     if (life) return life
   }
+  // Spec 149: an attempt to change the policy (outcome, revisions, proposal).
+  if (a.type === 'policy_change' && a.policy_change) return policyChangeSummary(a.policy_change)
   // Spec 146: an instructions review decision (the row never carries the text).
   if (a.type === 'instructions_change') {
     const summary = instructionsActivitySummary(a.metadata)

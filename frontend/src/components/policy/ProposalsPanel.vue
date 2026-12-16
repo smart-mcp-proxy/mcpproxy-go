@@ -11,6 +11,7 @@
     <p v-if="loading && !proposals.length" class="text-sm" aria-busy="true"><span class="loading loading-spinner loading-xs" /> Loading&hellip;</p>
     <p v-else-if="error" role="alert" class="text-sm text-error" data-test="policy-proposals-error">{{ error }}</p>
     <p v-if="result" :role="resultKind === 'error' ? 'alert' : 'status'" class="text-sm" :class="resultKind === 'error' ? 'text-error' : resultKind === 'warning' ? 'text-warning' : 'text-success'" data-test="policy-proposals-result">{{ result }}</p>
+    <p v-if="linkMissing" role="status" class="text-sm text-warning" data-test="policy-proposal-link-missing">Proposal {{ linkMissing }} is not in the list: it may have been removed when the policy history was trimmed.</p>
     <p v-if="!loading && !error && !shown.length" class="text-sm opacity-70" data-test="policy-proposals-empty">{{ showClosed ? 'No proposals.' : 'No pending proposals.' }}</p>
     <ul class="space-y-2">
       <li v-for="p in shown" :key="p.id" class="rounded-lg border border-base-300" :data-test="`policy-proposal-${p.id}`">
@@ -70,7 +71,9 @@ import type { PolicyProposal } from '@/types/policy'
 // Spec 149 T121 / FR-043: pending proposals with their diff and proposer, and
 // Approve (If-Match = the head, which must equal the proposal's base), Reject
 // and Rebase. The diff and the backup notice sit above the Approve button.
-const props = withDefaults(defineProps<{ head: number; refreshKey?: number }>(), { refreshKey: 0 })
+// openProposal (Spec 149 T124): a proposal id from a link (?proposal=): its
+// review opens once, closed proposals included.
+const props = withDefaults(defineProps<{ head: number; refreshKey?: number; openProposal?: string }>(), { refreshKey: 0, openProposal: '' })
 const emit = defineEmits<{ (e: 'changed'): void; (e: 'count', n: number): void }>()
 
 const proposals = ref<PolicyProposal[]>([])
@@ -190,7 +193,20 @@ async function rebase(id: string) {
   }
 }
 
-onMounted(load)
+const linkMissing = ref('')
+let openedFromLink = ''
+function openLinked() {
+  const id = props.openProposal
+  if (!id || openedFromLink === id) return
+  openedFromLink = id
+  const p = proposals.value.find(x => x.id === id)
+  if (!p) { linkMissing.value = id; return }
+  linkMissing.value = ''
+  if (p.state !== 'pending' && p.state !== 'stale') showClosed.value = true
+  if (reviewId.value !== id) toggleReview(id)
+}
+onMounted(async () => { await load(); openLinked() })
+watch(() => props.openProposal, () => { if (!loading.value) openLinked() })
 watch(() => [props.refreshKey, props.head], () => {
   void load()
   // The open review follows the proposal (a rebase changes its base and diff).

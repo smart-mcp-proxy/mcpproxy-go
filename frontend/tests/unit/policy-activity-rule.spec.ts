@@ -199,3 +199,21 @@ describe('FixFromRefusalDialog', () => {
     expect(q('[data-test="fix-result"]')?.textContent).toMatch(/proposal pp-9/i)
   })
 })
+
+describe('folding repeated rows', () => {
+  it('never folds refusals by different rules, or different policy changes, into one run', async () => {
+    const { groupActivityRuns } = await import('@/utils/activity')
+    const base = { type: 'policy_decision', server_name: 'gh', tool_name: 't', status: 'blocked', timestamp: '2026-12-16T10:00:00Z' }
+    const rules = groupActivityRuns([
+      { ...base, id: 'a', policy_rule: { profile: 'dev', rule_id: 'r1', revision: 4 } },
+      { ...base, id: 'b', policy_rule: { profile: 'dev', rule_id: 'r2', revision: 4 } },
+    ], true)
+    expect(rules).toHaveLength(2)
+    const chg = { type: 'policy_change', status: 'success', timestamp: '2026-12-16T10:00:00Z' }
+    const changes = groupActivityRuns([
+      { ...chg, id: 'c', policy_change: { door: 'ui', outcome: 'applied', base: 4, revision: 5 } },
+      { ...chg, id: 'd', policy_change: { door: 'ui', outcome: 'applied', base: 5, revision: 6 } },
+    ], true)
+    expect(changes).toHaveLength(2)
+  })
+})

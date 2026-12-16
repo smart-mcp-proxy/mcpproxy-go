@@ -54,8 +54,8 @@
     <!-- Spec 149 FR-043: proposals and the revision history (administrators, policy in force). -->
     <template v-if="!tenant && policy">
       <!-- A proposal can exist before the first revision (it waits for approval). -->
-      <ProposalsPanel :head="policy.revision" :refresh-key="policyRefresh" @changed="loadPolicy" />
-      <RevisionHistory v-if="policy.revision" :head="policy.revision" :head-document="policy.document ?? null" :refresh-key="policyRefresh" @changed="loadPolicy" />
+      <ProposalsPanel :head="policy.revision" :refresh-key="policyRefresh" :open-proposal="linkedProposal" @changed="loadPolicy" />
+      <RevisionHistory v-if="policy.revision" :head="policy.revision" :head-document="policy.document ?? null" :refresh-key="policyRefresh" :open-revision="linkedRevision" @changed="loadPolicy" />
     </template>
 
     <ProfileCreateDialog :open="createOpen" @close="createOpen = false" @created="onCreated" />
@@ -86,6 +86,13 @@ import type { EffectiveToolsResult, ProfileView } from '@/types/api'
 // profiles it can reach, read only and without `used_by`.
 const route = useRoute()
 const router = useRouter()
+// Spec 149 T124: an Activity policy_change row links here with ?revision=N
+// (that revision's diff) or ?proposal=<id> (its review).
+const linkedRevision = computed(() => {
+  const n = Number(typeof route.query.revision === 'string' ? route.query.revision : '')
+  return Number.isInteger(n) && n > 0 ? n : 0
+})
+const linkedProposal = computed(() => (typeof route.query.proposal === 'string' ? route.query.proposal : ''))
 const auth = useAuthStore()
 const store = useProfilesStore()
 const clients = useClientsStore()

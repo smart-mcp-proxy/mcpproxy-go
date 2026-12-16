@@ -160,6 +160,16 @@
           <!-- Spec 149 FR-040: the profile's rules, from the policy document. -->
           <p v-if="policyError" role="alert" class="text-sm text-error" data-test="policy-load-error">{{ policyError }}. Saving is blocked until the policy can be read. <button v-if="!dirty" type="button" class="btn btn-ghost btn-xs" @click="retryPolicy">Retry</button><template v-else> Discard your edits to retry.</template></p>
           <template v-if="policyMode">
+            <!-- Spec 149 T123: opened from a refusal's rule link (?rule=&revision=). -->
+            <p v-if="linkedRule && linkedRuleMissing" role="status" class="alert alert-warning text-sm" data-test="policy-rule-link-missing">Rule {{ linkedRule }} is not in the current policy of this profile: it was removed or renamed after revision {{ linkedRevision || '?' }}.</p>
+            <div v-if="linkedRule && linkedOlder" role="status" class="rounded-box border border-base-300 p-3 space-y-2 text-sm" data-test="policy-rule-link-older">
+              <p v-if="linkedOlder.loading" aria-busy="true"><span class="loading loading-spinner loading-xs" /> Loading rule {{ linkedRule }} as it was in revision {{ linkedRevision }}&hellip;</p>
+              <p v-else-if="linkedOlder.error">{{ linkedOlder.error }}</p>
+              <template v-else-if="linkedOlder.view">
+                <p>You followed a link to rule <code class="text-xs">{{ linkedRule }}</code> as it was in revision {{ linkedOlder.view.revision }}. <template v-if="linkedOlder.view.current">It reads the same now (revision {{ policyData?.revision }}).</template><template v-else>The current policy differs (revision {{ policyData?.revision }}): this is the rule as it was.</template></p>
+                <PolicySource :source="linkedOlder.view.yaml" :first-line="linkedOlder.view.lines.start || 1" :caption="`policy.yaml — revision ${linkedOlder.view.revision}`" test-id="policy-rule-link-older-source" max-height="max-h-48" />
+              </template>
+            </div>
             <RuleList
               v-model="rules"
               :issues="ruleIssues"
@@ -170,6 +180,7 @@
               :yaml="policyData?.yaml ?? ''"
               :profile="saved.name"
               :has-source="Boolean(policyData?.yaml)"
+              :focus-rule="linkedRule"
               @show-source="showRuleSource"
             />
             <div v-if="otherIssues.length" role="alert" class="alert alert-error text-sm block" data-test="policy-live-issues">
@@ -294,7 +305,7 @@ import { POLICY_CHANGED_EVENT } from '@/utils/policyEvents'
 import { documentWith, fieldsFromProfile, issuesByField, pointerSegments, profileFromDraft, ruleToDraft, simpleList, toggleTool, unsafeIntegerPaths, type FormProblem, type ProfileFields, type RuleDraft } from '@/utils/policyRules'
 import { profileRange, ruleRange, type LineRange } from '@/utils/policySource'
 import { conflictText, proposalText, savePolicyDocument } from '@/utils/policySave'
-import type { PolicyDocument, PolicyDocumentData, PolicyIssue, PolicyProfile } from '@/types/policy'
+import type { PolicyDocument, PolicyDocumentData, PolicyIssue, PolicyProfile, PolicyRuleView } from '@/types/policy'
 import { useAuthStore } from '@/stores/auth'
 import { useClientsStore, CLIENT_BINDING_CHANGED_EVENT, CREDENTIALS_CHANGED_EVENT } from '@/stores/clients'
 import { useClientBindingsStore } from '@/stores/clientBindings'
@@ -906,6 +917,39 @@ function showRuleSource(id: string) {
   if (sourceEl.value) sourceEl.value.open = true
   sourceOpen.value = true
 }
+// Spec 149 T123 / FR-045: /profiles/:name?rule=<id>&revision=<n> opens the
+// editor at that rule: the form opens (RuleList focusRule) and the source
+// opens with the rule's lines marked. A link to an older revision also shows
+// the rule as it was then, and says whether the current policy differs.
+const linkedRule = computed(() => (typeof route.query.rule === 'string' ? route.query.rule : ''))
+const linkedRevision = computed(() => {
+  const n = Number(typeof route.query.revision === 'string' ? route.query.revision : '')
+  return Number.isInteger(n) && n > 0 ? n : 0
+})
+const linkedRuleMissing = computed(() => Boolean(linkedRule.value && policyMode.value && !(baseProfile.value?.rules ?? []).some(r => r.id === linkedRule.value)))
+const linkedOlder = ref<{ loading: boolean; error: string; view: PolicyRuleView | null } | null>(null)
+let linkHandled = ''
+watch(() => [linkedRule.value, linkedRevision.value, policyMode.value, policyData.value?.revision, props.name] as const, async ([id, rev, mode, head, name]) => {
+  if (!id || !mode || !head) { if (!id) linkedOlder.value = null; return }
+  const key = `${name}|${id}|${rev}|${head}`
+  if (key === linkHandled) return
+  linkHandled = key
+  if ((baseProfile.value?.rules ?? []).some(r => r.id === id)) showRuleSource(id)
+  if (!rev || rev === head) { linkedOlder.value = null; return }
+  linkedOlder.value = { loading: true, error: '', view: null }
+  try {
+    const view = await api.getPolicyRule(name, id, { revision: rev })
+    if (linkHandled === key) linkedOlder.value = { loading: false, error: '', view }
+  } catch (err) {
+    if (linkHandled !== key) return
+    const e = err as ApiError
+    const error = e?.status === 404 && e.code === 'revision_not_kept'
+      ? `Revision ${rev} is no longer stored, so rule ${id} cannot be shown as it was. Below is the policy as it is now.`
+      : e?.status === 404 ? `Rule ${id} was not in revision ${rev} of this profile.` : describeError(err, 'Could not load the linked rule')
+    linkedOlder.value = { loading: false, error, view: null }
+  }
+}, { immediate: true })
+
 watch(() => [sourceOpen.value, policyData.value?.yaml] as const, ([open]) => {
   if (open && !sourceHighlight.value) sourceHighlight.value = profileRange(policyData.value?.yaml ?? '', props.name)
 })

@@ -78,7 +78,9 @@ const props = withDefaults(defineProps<{
   editable?: boolean
   // Bumped by the page when the policy changed (SSE), to reload the list.
   refreshKey?: number
-}>(), { headDocument: null, editable: true, refreshKey: 0 })
+  // Spec 149 T124: a revision from a link (?revision=N): its diff opens once.
+  openRevision?: number
+}>(), { headDocument: null, editable: true, refreshKey: 0, openRevision: 0 })
 const emit = defineEmits<{ (e: 'changed'): void }>()
 
 const revisions = ref<PolicyRevision[]>([])
@@ -199,6 +201,15 @@ async function confirmRollback() {
   }
 }
 
-onMounted(load)
+let openedFromLink = 0
+async function openLinked() {
+  const id = props.openRevision
+  if (!id || openedFromLink === id) return
+  openedFromLink = id
+  if (openId.value !== id) await toggleDiff(id)
+  document.querySelector(`[data-test="policy-revision-${id}"]`)?.scrollIntoView?.({ block: 'nearest' })
+}
+onMounted(async () => { await load(); await openLinked() })
 watch(() => [props.refreshKey, props.head], () => { void load() })
+watch(() => props.openRevision, () => { void openLinked() })
 </script>

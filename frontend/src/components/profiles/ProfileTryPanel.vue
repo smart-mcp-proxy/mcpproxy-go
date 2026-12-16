@@ -44,16 +44,24 @@
           <label class="label py-0" for="profile-try-tool"><span class="label-text text-xs font-medium">Tool (server:tool)</span></label>
           <input id="profile-try-tool" v-model.trim="tool" class="input input-bordered input-sm w-full font-mono" placeholder="github:create_issue" data-test="profile-try-tool" />
         </div>
+        <div class="form-control basis-full">
+          <label class="label py-0" for="profile-try-args"><span class="label-text text-xs font-medium">Sample arguments (JSON object, optional)</span></label>
+          <textarea id="profile-try-args" v-model="argsText" rows="3" class="textarea textarea-bordered textarea-sm w-full font-mono text-xs" placeholder='{"repo": "acme/api"}' aria-describedby="profile-try-args-help" data-test="profile-try-args" />
+          <p id="profile-try-args-help" class="text-xs opacity-70 mt-1">Empty: whether the tool is listed (rules that depend on arguments are named). <code>{}</code>: a call with no arguments. The arguments are sent only in this check and not stored.</p>
+          <p v-if="argsError" role="alert" class="text-xs text-error" data-test="profile-try-args-error">{{ argsError }}</p>
+        </div>
         <button type="submit" class="btn btn-sm btn-outline" :disabled="checking || !tool.includes(':')" data-test="profile-try-check">
           <span v-if="checking" class="loading loading-spinner loading-xs" />
           Check
         </button>
       </form>
-      <p class="text-xs opacity-70" data-test="profile-try-no-args">Sample arguments cannot be sent yet: this version's explain route takes a tool but no arguments, so argument and CEL conditions are not evaluated here.</p>
       <div aria-live="polite" data-test="profile-try-explain-result">
         <p v-if="checkError" role="alert" class="text-sm text-error">{{ checkError }}</p>
         <template v-else-if="explanation">
-          <p class="text-sm"><span class="badge badge-sm" :class="explanation.verdict === 'allowed' ? 'badge-success' : 'badge-warning'" data-test="profile-try-verdict">{{ explanation.verdict }}</span> <code class="text-xs">{{ explanation.tool }}</code></p>
+          <p class="text-sm"><span class="badge badge-sm" :class="explanation.verdict === 'allowed' ? 'badge-success' : 'badge-warning'" data-test="profile-try-verdict">{{ explanation.verdict }}</span> <code class="text-xs">{{ explanation.tool }}</code><template v-if="checkedWithArgs"> with the sample arguments</template></p>
+          <p v-if="explanation.reason" class="text-sm" data-test="profile-try-decision">{{ refusalReasonText(explanation.reason) }}</p>
+          <p v-if="explanation.rule" class="text-sm" data-test="profile-try-rule">Deciding rule: <code class="text-xs">{{ explanation.rule.id }}</code> ({{ explanation.rule.effect }})<template v-if="explanation.rule.argument">, argument <code class="text-xs">{{ explanation.rule.argument }}</code><template v-if="explanation.rule.matcher"> ({{ explanation.rule.matcher }})</template></template><template v-if="explanation.revision">, revision {{ explanation.revision }}</template></p>
+          <p v-if="explanation.other_matching_rules?.length" class="text-xs opacity-80" data-test="profile-try-others">Other matching rules: {{ explanation.other_matching_rules.join(', ') }}</p>
           <ul class="text-xs space-y-0.5">
             <li v-for="step in explanation.steps" :key="step.step"><span class="font-medium">{{ step.step }}</span>: {{ step.status }}<template v-if="step.detail"> &mdash; {{ step.detail }}</template></li>
           </ul>
@@ -68,7 +76,8 @@ import { computed, ref, watch } from 'vue'
 import api from '@/services/api'
 import { describeError, reasonText, tryHitRow } from '@/utils/profiles'
 import type { AccessExplanation, ProfileConfig, TryProfileResponse } from '@/types/api'
-import type { PolicyDocument } from '@/types/policy'
+import type { PolicyDocument, PolicyExplainFields } from '@/types/policy'
+import { refusalReasonText } from '@/utils/policyActivity'
 
 // Spec 108-i I18: Try it posts the CURRENT DRAFT to POST /profiles/try, so an
 // operator can see what a change would hide before saving it. `dirty` says
@@ -86,23 +95,48 @@ const rows = computed(() => (result.value?.results ?? []).map(item => tryHitRow(
 const tool = ref('')
 const checking = ref(false)
 const checkError = ref('')
-const explanation = ref<AccessExplanation | null>(null)
+const explanation = ref<(AccessExplanation & PolicyExplainFields) | null>(null)
+const argsText = ref('')
+const argsError = ref('')
+const checkedWithArgs = ref(false)
+
+// The sample arguments as sent: undefined for an empty field (a listing
+// decision), else a JSON object; anything else is refused before sending.
+function parseArgs(): { ok: true; value: Record<string, unknown> | undefined } | { ok: false } {
+  const text = argsText.value.trim()
+  if (!text) return { ok: true, value: undefined }
+  try {
+    const v = JSON.parse(text)
+    if (v && typeof v === 'object' && !Array.isArray(v)) return { ok: true, value: v as Record<string, unknown> }
+  } catch { /* reported below */ }
+  return { ok: false }
+}
 // A verdict is for the form it was checked against: an edit clears it.
 let checkTicket = 0
 watch(() => {
   try { return JSON.stringify(props.candidate?.() ?? null) } catch { return 'unbuildable' }
 }, () => { explanation.value = null; checkTicket++ })
+// So is an answer for other sample arguments.
+watch(argsText, () => { explanation.value = null; checkTicket++ })
 
 async function check() {
   if (!props.profileName || !props.candidate) return
+  const args = parseArgs()
+  if (!args.ok) {
+    argsError.value = 'Sample arguments must be a JSON object, like {"repo": "acme/api"}.'
+    return
+  }
+  argsError.value = ''
   checking.value = true
   checkError.value = ''
   const mine = ++checkTicket
   try {
     const document = props.dirty ? props.candidate() ?? undefined : undefined
-    const answer = await api.explainPolicy({ subject: `profile:${props.profileName}`, tool: tool.value, document })
+    const body: Parameters<typeof api.explainPolicy>[0] = { subject: `profile:${props.profileName}`, tool: tool.value, document }
+    if (args.value !== undefined) body.arguments = args.value
+    const answer = await api.explainPolicy(body)
     // An answer for a form edited since is dropped.
-    if (mine === checkTicket) explanation.value = answer
+    if (mine === checkTicket) { explanation.value = answer; checkedWithArgs.value = args.value !== undefined }
   } catch (err) {
     if (mine !== checkTicket) return
     explanation.value = null
