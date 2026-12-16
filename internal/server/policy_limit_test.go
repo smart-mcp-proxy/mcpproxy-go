@@ -782,3 +782,35 @@ func TestPolicyLimit_StaleSyncNeverGoesBack(t *testing.T) {
 	f.proxy.policyLimits.sync(old, f.clock.Now()) // an out-of-order publish callback
 	requireRateLimited(t, "after a stale sync", read(t, f, ctx, "act", map[string]any{}))
 }
+
+// TestPolicyLimit_UnknownToolAndExplainChargeNothing: a call to a tool the
+// proxy does not know is refused before dispatch and keeps no unit, and
+// explain (the call view, with and without sample arguments, of a known and
+// an unknown tool, for a caller with no bound profile) never takes one.
+func TestPolicyLimit_UnknownToolAndExplainChargeNothing(t *testing.T) {
+	f := newLimDoorFixture(t, "")
+	anon := withDirectRequestKindBox(profile.WithProfileScope(context.Background(), f.proxy.profileScopeForSlug(limDoorProfile)))
+	read := limCallTool("read")
+	for i := 0; i < 4; i++ {
+		require.False(t, read(t, f, anon, "act", map[string]any{}).refused)
+	}
+	for i := 0; i < 3; i++ {
+		out := read(t, f, anon, "nosuch", map[string]any{})
+		require.True(t, out.refused, "an unknown tool is refused")
+		require.NotContains(t, out.text, limDoorRule, "refused before the limit: %s", out.text)
+	}
+	compiled := f.rt.PolicySnapshot().Compiled
+	ev, err := f.proxy.NewAccessEvaluator(profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: limDoorProfile})
+	require.NoError(t, err)
+	withArgs := runtime.WithExplainArguments(context.Background(), map[string]any{})
+	for i := 0; i < 10; i++ {
+		for _, tool := range []string{"github:act", "github:nosuch"} {
+			require.NotNil(t, f.proxy.explainCall(context.Background(), ev, compiled, tool), "call view for %s", tool)
+			require.NotNil(t, f.proxy.explainCall(withArgs, ev, compiled, tool), "call view for %s with arguments", tool)
+		}
+	}
+	// One unit left: the unknown-tool refusals and explain took none.
+	require.False(t, read(t, f, anon, "act", map[string]any{}).refused, "a pre-dispatch refusal or explain kept a unit")
+	requireRateLimited(t, "after the fifth", read(t, f, anon, "act", map[string]any{}))
+	require.Zero(t, f.calls("nosuch"))
+}
