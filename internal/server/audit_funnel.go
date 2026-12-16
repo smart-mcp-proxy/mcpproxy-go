@@ -328,6 +328,12 @@ func auditReasonFromBlockKeyAndProfileReason(reasonKey, profileReason string) (r
 	switch profile.BlockReason(profileReason) {
 	case profile.BlockReasonTier, profile.BlockReasonRule, profile.BlockReasonUnannotated:
 		return profileReason, true
+	case profile.BlockReasonPolicyDeny, profile.BlockReasonPolicyRequire, profile.BlockReasonPolicyAllowConditions,
+		profile.BlockReasonPolicyRateLimit, profile.BlockReasonPolicyApprovalDenied, profile.BlockReasonPolicyApprovalUnavailable,
+		profile.BlockReasonPolicyUnevaluable:
+		// Spec 149: the audit line's reason set is closed; a policy rule
+		// refusal is a profile_rule denial there.
+		return string(profile.BlockReasonRule), true
 	}
 	switch reasonKey {
 	case telemetry.BlockReasonTokenScope, telemetry.BlockReasonProfileScope:

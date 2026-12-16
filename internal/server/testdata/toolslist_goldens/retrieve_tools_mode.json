@@ -326,6 +326,11 @@
     "description": "Read and change the MCPProxy policy (policy.yaml, mcpproxy.policy/v1). Operations: read, schema, validate, diff, explain, suggest, submit, proposal_status; a scoped caller may send only rule `ops` on its own effective profile. Every submit is classified: a narrowing change applies at once, a widening change is stored as a proposal that a person must approve in the Web UI or with `mcpproxy policy proposals approve \u003cid\u003e` - tell your user when that happens.",
     "inputSchema": {
       "properties": {
+        "arguments": {
+          "description": "explain: sample call arguments; the answer names the rule that decides the call.",
+          "properties": {},
+          "type": "object"
+        },
         "base_revision": {
           "description": "submit: the revision you read (read returns it).",
           "type": "number"

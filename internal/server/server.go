@@ -5032,16 +5032,17 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 		return nil, s.mcpProxy.refuseReplay(ctx, original, requestID, replayBlockReasonToolNotCallable, message, telemetry.BlockReasonToolNotCallable)
 	}
 
-	if policy := profileResolution.Policy; policy != nil {
-		intrinsic := profile.IntrinsicTier(annotations, annotationsFound)
-		if admitted, reason, tier := policy.Decide(original.ServerName, original.ToolName, intrinsic); !admitted && reason != profile.ReasonServerNotInProfile {
-			message, blockReason := profileToolPolicyRefusal(reason, tier, policy.Cap, original.ServerName, original.ToolName, profileRefusalSubject(profileResolution, profileIndex))
-			refusal := &profile.ToolBlockedError{Reason: blockReason, Message: message}
-			s.mcpProxy.emitActivityPolicyDecisionWithBlockReason(ctx, original.ServerName, original.ToolName,
-				sessionIDFromContext(ctx), requestID, "blocked", message, telemetry.BlockReasonOther, string(blockReason))
-			return nil, refusal
-		}
+	// Spec 149 FR-010: the policy document decides on the arguments the
+	// replay dispatches (callArgs is what the runtime receives below).
+	callDecision := s.mcpProxy.decideCallPolicy(ctx, callPolicyRequest{
+		Door: storage.PolicyDoorRESTReplay, Resolution: profileResolution, Index: profileIndex,
+		Server: original.ServerName, Tool: original.ToolName, Annotations: annotations, AnnotationsFound: annotationsFound,
+		Args: callArgs, SessionID: sessionIDFromContext(ctx), RequestID: requestID,
+	})
+	if callDecision.Refused {
+		return nil, callDecision.blockedError()
 	}
+	defer callDecision.Release()
 
 	// Agent token authorization: replay dispatches a real call, so a scoped
 	// credential needs the TARGET tool's permission tier (fail closed to
@@ -5102,11 +5103,24 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 	// leave a replay that crashes mid-dispatch with no authorization record
 	// at all, unlike every other dispatch path (emitActivityToolCallStarted
 	// writes `allow` synchronously before its own upstream call).
+	// Spec 149 step 7 (ask): after every other gate, before the dispatch.
+	if refusal := s.mcpProxy.askBeforeDispatch(ctx, callDecision); refusal != nil {
+		return nil, refusal.blockedError()
+	}
+	callDecision.MarkDispatched()
+
 	s.mcpProxy.auditAuthz(ctx, "allow", "")
 
+	// The runtime dispatches exactly the arguments the policy decided on
+	// (FR-014). A record whose stored arguments were shortened keeps the
+	// runtime's own refusal: those are a placeholder, never dispatched.
+	dispatchArgs := arguments
+	if dispatchArgs == nil && !original.ArgumentsTruncated {
+		dispatchArgs = callArgs
+	}
 	startTime := time.Now()
 	ctx = s.mcpProxy.withReviewDirtyRecheck(ctx, original.ServerName)
-	result, err := s.runtime.ReplayToolCallWithOptions(ctx, id, arguments, runtime.ReplayOptions{
+	result, err := s.runtime.ReplayToolCallWithOptions(ctx, id, dispatchArgs, runtime.ReplayOptions{
 		PinEpoch: true,
 		Epoch:    certified.DiscoveryEpoch,
 	})

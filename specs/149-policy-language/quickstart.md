@@ -42,6 +42,7 @@ With a scoped token whose profile has `capabilities.policy: propose`: a `deny` r
 2. Call the fixture tools through `call_tool_write`, the direct surface, `/mcp/s/<server>`, `code_execution` and REST replay; each refuses the bad call with the same `rule.id` and `policy_revision`.
 3. `$P policy explain --subject token:ci-bot --tool github:push --args '{"force":true}'` names the same rule.
 4. `$P policy suggest --from <decision-id>` lists candidates; `--apply 1` makes the call pass.
+5. Decision budget (FR-016, CI-independent): `MCPPROXY_POLICY_BUDGET=1 go test ./internal/policy -run TestDecideCall_LatencyBudget -v` checks the 200-rule percentile budget on this machine.
 
 ## Slice 5: Web UI
 

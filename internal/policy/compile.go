@@ -58,6 +58,8 @@ type CompiledRule struct {
 	globs    []*regexp.Regexp
 	matchers []*compiledMatcher // sorted by argument path
 	program  *celProgram        // nil without `when`
+	// view is the rule as describe_tool and effective-tools list it.
+	view ApplicableRule
 	// condKey is the rule's effect, conditions and limit in canonical JSON:
 	// the structural "same conditions" of the binding guard (FR-018).
 	condKey string
@@ -172,6 +174,7 @@ func compileRule(r Rule) (CompiledRule, error) {
 		Tools:       append([]string(nil), r.Tools...),
 		Conditional: r.Conditional(),
 	}
+	cr.view = ApplicableRule{ID: r.ID, Effect: r.Effect, Description: r.Description, Tools: cr.Tools, Match: r.Match, Args: r.Args, When: r.When, Limit: r.Limit}
 	if r.Match != nil {
 		cr.Tier = r.Match.Tier
 		t, ok := tierOfName(r.Match.Tier)

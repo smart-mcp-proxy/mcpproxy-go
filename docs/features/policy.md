@@ -50,11 +50,11 @@ YAML and JSON are both accepted. Unknown fields are errors, never ignored.
 
 ### What this version accepts
 
-In this version a document may only use what profiles can already express: unconditional `allow` and `deny` rules selected by `tools`. The format also defines argument conditions, CEL conditions and the `require`, `ask` and `limit` effects. A document that uses them must name each such feature in a top-level `requires` list, and this version rejects every `requires` entry because it cannot enforce them yet.
+A document may use unconditional `allow` and `deny` rules selected by `tools` (what profiles could already express), and argument and CEL conditions on `allow`, `deny` and `require` rules. A document that uses conditions must name each such feature in a top-level `requires` list: `args` for argument matchers, `cel` for `when`. This version rejects `ask`, `limit` and `users` in `requires`, because it cannot enforce them yet.
 
-### Rule conditions (defined, not enforced yet)
+### Rule conditions
 
-This section describes the rule syntax the next versions enforce. `mcpproxy policy validate` already checks it (matcher shapes, regular expressions, CEL type checks), but it still rejects a document that lists `args` or `cel` in `requires`, because no call is decided by these rules yet.
+Every door that sends a call upstream decides it with these rules: `call_tool_read`, `call_tool_write` and `call_tool_destructive`, the direct tool surface, `/mcp/s/<server>`, calls made from `code_execution`, and REST replay. The arguments checked are the arguments sent.
 
 ```yaml
 version: mcpproxy.policy/v1
@@ -90,7 +90,47 @@ profiles:
 - **CEL** (`when`) is one boolean expression over `args`, `tool` (`server`, `name`, `tier`, `annotations` with the reviewed `read_only_hint`, `destructive_hint`, `idempotent_hint`, `open_world_hint`), `subject` (`kind`, `name` of the caller) and `profile` (the profile name). There is no clock, no network and no custom function. A condition that reads a missing field, divides by zero or runs past the cost limit cannot be evaluated and refuses like a matcher; use `has(args.x)` to test for a field. A whole argument number is a CEL `int` and any other number a `double`, however the client encoded it; a number that cannot be read exactly (more digits than a double holds) cannot be evaluated, and so cannot arithmetic that leaves the finite range (`args.x / 0.0`, overflow). Number literals and argument numbers must be below 2^53 in magnitude, and so must integer arithmetic results; send larger ids as strings. A number in the arguments that cannot be read exactly makes every `when` condition of the call unevaluable. A number in a rule is read as a double, so write at most 15 significant digits. `matches()` takes only a literal pattern.
 - **Order.** A call is decided in steps: the server must be in the profile; any `deny` rule refuses; any `require` rule refuses; then an `allow` rule whose conditions hold, or the tier cap, admits. The order of rules in the file never matters. Within a step, when several rules refuse, the one reported is the first by rule id; a `deny` always comes before a `require`.
 - **Paths are checked as text.** `path_prefix` compares the path the agent sends; it does not resolve symlinks. A symlink inside the workspace that points outside it is not caught, so keep such links out of the directory or confine the server itself.
-- **Lists of tools.** Without arguments a conditional `deny` or `require` hides nothing and a conditional `allow` shows its tools, so a listed tool may still refuse some calls.
+- **Lists of tools.** Without arguments a conditional `deny` or `require` hides nothing, so a listed tool may still refuse some calls. A conditional `allow` does not list the tools it admits beyond the profile's own reach in this version: they are callable by name through `call_tool_read|write|destructive` and `code_execution` when the condition holds, but `tools/list`, `retrieve_tools` and the direct surface do not show them. `describe_tool` and `GET /api/v1/profiles/{name}/effective-tools` list the rules that apply to each tool (`policy_rules` / `rules`), so an agent can see a condition before it calls.
+- **A rule never widens another gate.** Token permissions, quarantine, tool approval, a disabled server, `disabled_tools` / `enabled_tools` and the global gates refuse a call whatever the rules say. A conditional `allow` only lifts the tier cap.
+- **What not to use `matches` for.** A regular expression is a poor way to confine paths or URLs: `^/work/.*` admits `/work/../etc/passwd`. Use `path_prefix` for paths and `one_of` or `prefix` for fixed sets; keep `matches` for shapes such as ticket ids.
+
+#### Examples
+
+```yaml
+rules:
+  # Never force-push.
+  - {id: no-force-push, effect: deny, tools: ["github:push"], args: {force: {equals: true}}}
+  # Every file tool stays inside the workspace; a call without a path refuses.
+  - {id: fs-stays-in-workspace, effect: require, tools: ["fs:*"], args: {path: {path_prefix: ["/Users/me/work/"]}}}
+  # Refunds above 500 are refused; smaller ones pass the tier cap as before.
+  - {id: large-refunds, effect: deny, tools: ["stripe:create_refund"], when: 'has(args.amount) && args.amount > 500'}
+```
+
+### Refusals
+
+A call refused by a rule never reaches the upstream server. The agent gets one text, and REST replay and the tool result's structured content get one shape:
+
+```json
+{"error": "blocked_by_policy", "reason": "requirement_failed",
+ "rule": {"id": "fs-stays-in-workspace", "effect": "require", "argument": "path", "matcher": "path_prefix"},
+ "policy_revision": 42, "decision_id": "act_01JF…"}
+```
+
+`reason` is `denied_by_rule`, `requirement_failed`, `allow_conditions_failed` or `rule_unevaluable`. The refusal never names the profile or an argument value. `decision_id` is the id of the `policy_decision` activity row, written before the refusal is returned: `mcpproxy activity show <decision_id>`.
+
+### Fixes from a refusal
+
+`mcpproxy policy suggest --from <decision_id>` (REST `POST /api/v1/policy/suggest`, MCP `policy` operation `suggest`) turns a refusal into candidate changes: removing or narrowing the rule, or an `allow` for the refused call. Each candidate is checked against the policy in force before it is offered: a candidate that would not let the call through is not shown, and when another gate (approval, quarantine, permissions) refused the call there is no candidate. `--apply N` submits candidate N against the revision the suggestion was made on; a widening change from an agent becomes a proposal. Administrators can suggest from any refusal; a proposer agent from its own.
+
+### Explaining with arguments
+
+`mcpproxy policy explain --tool <server:tool> --subject <subject> --args '<json>'` decides a call on sample arguments without sending it and without writing anything. Without `--args`, the answer is `depends_on_arguments` when a conditional rule applies; `--args '{}'` decides a call with no arguments. The answer names the deciding rule and the other rules that select the tool.
+
+### Activity and the binding guard
+
+A refused call's row carries the rule (`policy_rule`: rule id, effect, step, reason, revision, argument path and matcher kind, never the value) and a block reason: `policy_deny`, `policy_require`, `policy_allow_conditions` or `policy_unevaluable`. Filter with `mcpproxy activity list --rule <id>` or `--policy-revision <n>`. A scoped caller sees the rule only on its own rows under its own profile; otherwise the row reads `blocked_by_policy`, and the rule filters never match it. See [Activity log](activity-log.md).
+
+The binding guard compares rules too: a profile reachable without a credential counts as wider than the bound one when the bound one has a conditional `deny` or `require` the anonymous side lacks, when the anonymous side has a conditional `allow` the bound one lacks, or when a rule reads `subject`.
 
 ### Rate limits (`limit` rules, defined, not enforced yet)
 
@@ -219,3 +259,5 @@ Forgetting a credential leaves its binding in the file, so a client that connect
 ## Downgrading
 
 An older binary ignores `policy_file`, `policy_mirror` and `policy.yaml`, and enforces the generated `profiles` and `anonymous_profile` copy in `mcp_config.json`. On the next upgrade the policy file is in force again: profile edits made with the older binary in `mcp_config.json` are discarded and reported as `mirror_edited` (copy them into `policy.yaml` if you want them), and profile bindings of credentials the older binary created or changed are taken into the policy file at that start.
+
+Conditional rules have no equivalent in the older format, so the copy is closed, never wider: a conditional `deny` or `require` becomes an outright deny of the tools it selects, a conditional `allow` grants nothing, and when the anonymous profile carries a conditional rule anonymous callers are held to `mcpproxy-policy-closed`, a profile that reaches nothing.

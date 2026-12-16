@@ -167,7 +167,20 @@ type ToolGate interface{}
 // from: the tier follows the ToolAnnotationLookup contract exactly
 // (including PermissionTierUnresolved), and the gate is handed to
 // GatedToolCaller.CallToolWithGate if the call is authorized.
-type ToolGateLookup func(serverName, toolName string) (tier string, gate ToolGate)
+//
+// args are the arguments the call will dispatch with, exactly (the same map
+// the dispatch receives): a host decides argument rules on them (Spec 149
+// FR-014). A gate that implements ReleaseGate() is released when the sandbox
+// refuses the call after the lookup, so it never dispatches.
+type ToolGateLookup func(serverName, toolName string, args map[string]interface{}) (tier string, gate ToolGate)
+
+// releaseGate gives back what a captured gate holds for a call the sandbox
+// refused after the lookup (Spec 149 limit units, slice 6b).
+func releaseGate(gate ToolGate) {
+	if r, ok := gate.(interface{ ReleaseGate() }); ok {
+		r.ReleaseGate()
+	}
+}
 
 // ToolCaller is an interface for calling upstream MCP tools
 type ToolCaller interface {
@@ -840,7 +853,7 @@ func (ec *ExecutionContext) resolveDispatchGates(serverName, toolName string, ar
 	lookedUp := false
 	switch {
 	case ec.toolGateFunc != nil:
-		requiredPerm, gate = ec.toolGateFunc(serverName, toolName)
+		requiredPerm, gate = ec.toolGateFunc(serverName, toolName, args)
 		lookedUp = true
 	case ec.toolAnnotationFunc != nil:
 		requiredPerm = ec.toolAnnotationFunc(serverName, toolName)
@@ -857,6 +870,7 @@ func (ec *ExecutionContext) resolveDispatchGates(serverName, toolName string, ar
 		if requiredPerm == PermissionTierUnresolved {
 			message := fmt.Sprintf("permission denied: tool '%s:%s' cannot be resolved against the current tool list of server '%s' (undiscovered or stale name), so no permission tier applies to it",
 				serverName, toolName, serverName)
+			releaseGate(gate)
 			ec.reportAuthzRefusal(serverName, toolName, ErrorCodePermissionDenied, message, requiredPerm, args, "")
 			return errorEnvelope(ErrorCodePermissionDenied, message), "", nil
 		}
@@ -883,6 +897,7 @@ func (ec *ExecutionContext) resolveDispatchGates(serverName, toolName string, ar
 	}
 
 	if !ec.authInfo.HasPermission(requiredPerm) {
+		releaseGate(gate)
 		message := fmt.Sprintf("token does not have '%s' permission for tool '%s:%s'", requiredPerm, serverName, toolName)
 		ec.reportAuthzRefusal(serverName, toolName, ErrorCodePermissionDenied, message, requiredPerm, args, "")
 		return errorEnvelope(ErrorCodePermissionDenied, message), "", nil

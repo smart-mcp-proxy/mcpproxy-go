@@ -61,6 +61,11 @@ var (
 	activityToken      string
 	activityClientName string
 
+	// Spec 149 FR-021: refusals a policy rule decided, by rule id and by the
+	// revision they were decided at (list and export).
+	activityRule           string
+	activityPolicyRevision uint64
+
 	// Spec 109-k (activity-scope-filters, url-filter-contract.md): the `view`
 	// segmented filter and the `--from`/`--to` aliases of `--start-time`/
 	// `--end-time` (accepting the same relative shorthand as the Web
@@ -119,6 +124,10 @@ type ActivityFilter struct {
 	Client     string
 	Token      string // REST also accepts `agent` as an alias
 	ClientName string // advisory; list, export and watch only
+
+	// Spec 149: rule id and policy revision of a rule refusal.
+	RuleID         string
+	PolicyRevision uint64
 }
 
 // The closed call-error taxonomy vocabularies (Spec 113-c FR-040).
@@ -335,7 +344,19 @@ func (f *ActivityFilter) ToQueryParams() url.Values {
 	if f.Attempts {
 		q.Set("attempts", "true")
 	}
+	if f.RuleID != "" {
+		q.Set("rule_id", f.RuleID)
+	}
+	if f.PolicyRevision != 0 {
+		q.Set("policy_revision", strconv.FormatUint(f.PolicyRevision, 10))
+	}
 	return q
+}
+
+// registerActivityRuleFlags adds the Spec 149 rule filters (list, export).
+func registerActivityRuleFlags(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&activityRule, "rule", "", "Filter refusals by the policy rule id that decided them")
+	cmd.Flags().Uint64Var(&activityPolicyRevision, "policy-revision", 0, "Filter refusals by the policy revision they were decided at")
 }
 
 // errActivityClientNameUnsupported is the REST text for `client_name` on an
@@ -1345,6 +1366,7 @@ func init() {
 	// Spec 028: Agent token identity filters
 	activityListCmd.Flags().StringVar(&activityAuthType, "auth-type", "", "Filter by auth type: admin, agent")
 	registerActivityScopeFlags(activityListCmd)
+	registerActivityRuleFlags(activityListCmd)
 	// Spec 109-k: view + --from/--to aliases (url-filter-contract.md)
 	activityListCmd.Flags().StringVar(&activityView, "view", "", "Filter by view: calls, system, all (default all); overridden by --type")
 	activityListCmd.Flags().StringVar(&activityFrom, "from", "", "Filter records after this time (RFC3339 or relative: -1h, -24h, -7d, -30d); alias of --start-time")
@@ -1389,6 +1411,7 @@ func init() {
 	activityExportCmd.Flags().StringVar(&activityFaultDomain, "fault-domain", "", "Export only failed tool calls of this fault domain: upstream, proxy, client")
 	activityExportCmd.Flags().StringVar(&activityParentID, "parent-id", "", "Export only child tool calls of a code_execution activity (value = the parent record request_id)")
 	registerActivityScopeFlags(activityExportCmd)
+	registerActivityRuleFlags(activityExportCmd)
 	// Spec 109-k: view + --from/--to (url-filter-contract.md)
 	activityExportCmd.Flags().StringVar(&activityView, "view", "", "Filter by view: calls, system, all (default all); overridden by --type")
 	activityExportCmd.Flags().StringVar(&activityFrom, "from", "", "Filter records after this time (RFC3339 or relative: -1h, -24h, -7d, -30d); alias of --start-time")
@@ -1470,29 +1493,31 @@ func runActivityList(cmd *cobra.Command, _ []string) error {
 
 	// Build filter
 	filter := &ActivityFilter{
-		Type:          typeFilter,
-		Attempts:      activityViewAttempts(activityType, activityView),
-		Server:        server,
-		Tool:          tool,
-		Status:        activityStatus,
-		SessionID:     activitySessionID,
-		StartTime:     startTime,
-		EndTime:       endTime,
-		Limit:         activityLimit,
-		Offset:        activityOffset,
-		IntentType:    activityIntentType,
-		RequestID:     activityRequestID,
-		ParentID:      activityParentID,
-		SensitiveData: sensitiveDataPtr,
-		DetectionType: activityDetectionType,
-		Severity:      activitySeverity,
-		AuthType:      activityAuthType,
-		ErrorClass:    activityErrorClass,
-		FaultDomain:   activityFaultDomain,
-		Profile:       scope.Profile,
-		Client:        scope.Client,
-		Token:         scope.Token,
-		ClientName:    scope.ClientName,
+		Type:           typeFilter,
+		Attempts:       activityViewAttempts(activityType, activityView),
+		Server:         server,
+		Tool:           tool,
+		Status:         activityStatus,
+		SessionID:      activitySessionID,
+		StartTime:      startTime,
+		EndTime:        endTime,
+		Limit:          activityLimit,
+		Offset:         activityOffset,
+		IntentType:     activityIntentType,
+		RequestID:      activityRequestID,
+		ParentID:       activityParentID,
+		SensitiveData:  sensitiveDataPtr,
+		DetectionType:  activityDetectionType,
+		Severity:       activitySeverity,
+		AuthType:       activityAuthType,
+		ErrorClass:     activityErrorClass,
+		FaultDomain:    activityFaultDomain,
+		Profile:        scope.Profile,
+		Client:         scope.Client,
+		Token:          scope.Token,
+		ClientName:     scope.ClientName,
+		RuleID:         activityRule,
+		PolicyRevision: activityPolicyRevision,
 	}
 
 	if err := filter.Validate(); err != nil {
@@ -2414,6 +2439,22 @@ func displayScopeAttribution(activity map[string]interface{}) {
 	if reason := getStringField(activity, "block_reason"); reason != "" {
 		fmt.Printf("Block reason: %s\n", reason)
 	}
+	// Spec 149: the rule that decided a refusal (absent where the reader
+	// may not see it); the row id is the refusal's decision id.
+	if rule, ok := activity["policy_rule"].(map[string]interface{}); ok {
+		line := getStringField(rule, "rule_id")
+		if effect := getStringField(rule, "effect"); effect != "" {
+			line += " (" + effect + ")"
+		}
+		if rev, ok := rule["revision"].(float64); ok && rev > 0 {
+			line += fmt.Sprintf(", revision %d", int64(rev))
+		}
+		fmt.Printf("Policy rule:  %s\n", line)
+		if arg := getStringField(rule, "arg_path"); arg != "" {
+			fmt.Printf("Argument:     %s (%s)\n", arg, getStringField(rule, "matcher_kind"))
+		}
+		fmt.Printf("Decision id:  %s\n", getStringField(activity, "id"))
+	}
 }
 
 // runActivitySummary implements the activity summary command
@@ -2668,6 +2709,12 @@ func activityExportQueryParams() (url.Values, error) {
 			return nil, fmt.Errorf("invalid fault-domain '%s': must be one of %v", activityFaultDomain, validFaultDomains)
 		}
 		q.Set("fault_domain", activityFaultDomain)
+	}
+	if activityRule != "" {
+		q.Set("rule_id", activityRule)
+	}
+	if activityPolicyRevision != 0 {
+		q.Set("policy_revision", strconv.FormatUint(activityPolicyRevision, 10))
 	}
 	// Spec 108 FR-031: scope filters (the advisory client name included).
 	scope, err := resolveActivityScope()

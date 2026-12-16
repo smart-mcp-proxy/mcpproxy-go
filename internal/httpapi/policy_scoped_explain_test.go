@@ -19,7 +19,12 @@ func TestScopedExplain_FollowsTheEffectiveProfile(t *testing.T) {
 	explain := func(_ context.Context, q ExplainRequest) (*internalRuntime.AccessExplanation, error) {
 		key := q.Profile
 		name := q.Profile
-		if q.Token != "" {
+		switch {
+		case q.Token != "" && q.AsProfile != "":
+			// The token under the selected profile (Spec 149: its identity
+			// reaches the rules).
+			key, name = q.AsProfile, q.AsProfile
+		case q.Token != "":
 			key, name = "token", "wide"
 		}
 		asked = append(asked, key)

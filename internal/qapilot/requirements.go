@@ -75,6 +75,10 @@ var Requirements = []Requirement{
 		Sources: []string{"specs/146-instructions-approval/spec.md FR-007, FR-011"}},
 	{ID: "QP-26", Mandatory: true, Title: "An operator approval of instructions is bound to the reviewed hash and releases exactly that text",
 		Sources: []string{"specs/146-instructions-approval/spec.md FR-010, FR-012"}},
+	{ID: "QP-27", Mandatory: true, Title: "A call refused by a policy rule reaches the upstream zero times and records the block reason of its step: a matched conditional deny is policy_deny, a failed requirement policy_require, a failed conditional allow that was the only admission policy_allow_conditions, an unevaluable condition policy_unevaluable; a call whose rule holds is dispatched once",
+		Sources: []string{"specs/149-policy-language/spec.md FR-010, FR-011, FR-013, FR-014, FR-016"}},
+	{ID: "QP-28", Mandatory: true, Title: "A scoped reader that may not see the deciding rule reads blocked_by_policy and no rule id; the administrator reads the rule and its revision",
+		Sources: []string{"specs/149-policy-language/spec.md FR-019", "specs/149-policy-language/contracts/rest-api.md 'Activity'"}},
 }
 
 // RequirementByID looks a requirement up.
@@ -101,6 +105,10 @@ func MandatoryCheckIDs() []string {
 		"security-approve/table",
 		"review-binding/stale-hash",
 		"incarnation/server-replaced",
+		"policy/scoped-reader",
+	}
+	for _, sc := range PolicyScenarios {
+		ids = append(ids, "policy/"+sc.ID)
 	}
 	for _, c := range ClassifyCells() {
 		ids = append(ids, c.ID)

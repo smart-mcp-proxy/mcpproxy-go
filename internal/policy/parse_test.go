@@ -72,9 +72,14 @@ func TestLoad_VersionAndRequires(t *testing.T) {
 	if !hasIssue(errs, "/profiles/a/rules/0/args", CodeUnlistedFeature) {
 		t.Errorf("unlisted requires entry: %+v", errs)
 	}
-	_, errs, _ = Load([]byte("version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [x]\n    rules:\n      - {id: r, effect: deny, tools: ['x:y'], args: {f: {equals: true}}}\n"), nil)
+	_, errs, _ = Load([]byte("version: mcpproxy.policy/v1\nrequires: [limit]\nprofiles:\n  a:\n    servers: [x]\n    rules:\n      - {id: r, effect: limit, tools: ['x:y'], limit: {per_minute: 1}}\n"), nil)
 	if !hasIssue(errs, "/requires/0", CodeUnsupportedFeature) {
 		t.Errorf("listed but unimplemented feature: %+v", errs)
+	}
+	// Slice 4b: args is enforced on every door.
+	_, errs, _ = Load([]byte("version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [x]\n    rules:\n      - {id: r, effect: deny, tools: ['x:y'], args: {f: {equals: true}}}\n"), nil)
+	if len(errs) != 0 {
+		t.Errorf("args is implemented: %+v", errs)
 	}
 }
 

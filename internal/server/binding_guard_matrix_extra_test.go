@@ -66,7 +66,7 @@ func TestBindingBypassable_FR008aMatrixExtraRows(t *testing.T) {
 			cfg.Profiles = tt.profiles
 			idx := newProfileIndex(cfg)
 			binding := &auth.AgentToken{Kind: auth.KindClient, ProfileMode: tt.mode, ProfilePin: tt.pin}
-			require.Equal(t, tt.want, bindingBypassable(idx, cfg, binding, tools))
+			require.Equal(t, tt.want, bindingBypassable(idx, cfg, binding, tools, nil))
 		})
 	}
 }
