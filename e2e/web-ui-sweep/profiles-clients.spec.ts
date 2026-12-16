@@ -24,6 +24,15 @@ function url(route: string): string {
   return KEY ? `${BASE}/ui${route}${sep}apikey=${encodeURIComponent(KEY)}` : `${BASE}/ui${route}`
 }
 
+// Spec 149: when the policy file is in force, Save first shows the diff with
+// the backup notice; the write is sent only from its confirm button.
+async function saveProfile(page: Page) {
+  await page.locator('[data-test="profile-editor-save"]').click()
+  const confirm = page.locator('[data-test="policy-diff-confirm"]')
+  await expect(confirm).toBeEnabled()
+  await confirm.click()
+}
+
 async function open(page: Page, route: string) {
   await page.goto(url(route))
   await page.waitForLoadState('domcontentloaded')
@@ -79,7 +88,7 @@ test('goal flow: create a profile, deny a tool, try it, mint a token, assign a c
   if (unannotated) {
     const uid = `${unannotated.server}__${unannotated.tool}`
     await page.locator(`[data-test="tool-classify-${uid}"]`).selectOption('read')
-    await page.locator('[data-test="profile-editor-save"]').click()
+    await saveProfile(page)
     await expect(page.locator(`[data-test="profile-tool-row-${uid}"]`)).toContainText('Visible')
   }
 
@@ -114,7 +123,7 @@ test('narrowing a bound profile is refused by the binding guard, and the fix lan
   const id = `${target.server}__${target.tool}`
   await open(page, `/profiles/${WORK}`)
   await page.locator(`[data-test="tool-deny-${id}"]`).check()
-  await page.locator('[data-test="profile-editor-save"]').click()
+  await saveProfile(page)
 
   // Anonymous callers reach e2e-ro, which is wider than the narrowed profile the
   // client is bound to: FR-008a refuses, nothing is written, the draft stays.
@@ -137,7 +146,7 @@ test('narrowing a bound profile is refused by the binding guard, and the fix lan
   // With anonymous callers on the same profile, the deny is no longer a bypass.
   await open(page, `/profiles/${WORK}`)
   await page.locator(`[data-test="tool-deny-${id}"]`).check()
-  await page.locator('[data-test="profile-editor-save"]').click()
+  await saveProfile(page)
   await expect(page.locator(`[data-test="profile-tool-row-${id}"]`)).toContainText('Denied by rule')
 })
 
