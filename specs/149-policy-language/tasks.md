@@ -199,7 +199,7 @@
 - [x] T108 [P] [US2] `make swagger`, generated types
 - [x] T109 [P] [US2] Docs: `docs/features/policy.md` (rules, matchers, CEL, evaluation order, what regex is not for, examples for force-push / workspace / refund), `docs/features/activity-log.md` (rule reference), `docs/cli/policy-commands.md` (`explain`, `suggest`, `rule show`), `docs/features/profiles.md`
 - [x] T110 [P] [US2] Mark `specs/127-profile-argument-rules/spec.md` definitions as ported (one line pointing to `internal/policy/matcher.go`)
-- [ ] T111 [US2] Run quickstart "Slice 4" by hand on a scratch core and attach the output to the PR
+- [x] T111 [US2] Run quickstart "Slice 4" by hand on a scratch core and attach the output to the PR
 
 **Checkpoint**: PR 4.
 
