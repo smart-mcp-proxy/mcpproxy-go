@@ -458,6 +458,20 @@ function unescapePointer(seg: string): string {
   return seg.replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
+/**
+ * unsafeIntegerPaths lists the JSON pointers of integers the browser cannot
+ * hold exactly (outside ±(2^53 − 1)). JSON.parse has already rounded them, so
+ * a whole-document write from here would change them: the editor refuses it.
+ */
+export function unsafeIntegerPaths(value: unknown, path = ''): string[] {
+  if (typeof value === 'number') return Number.isInteger(value) && !Number.isSafeInteger(value) ? [path || '/'] : []
+  if (Array.isArray(value)) return value.flatMap((v, i) => unsafeIntegerPaths(v, `${path}/${i}`))
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) => unsafeIntegerPaths(v, `${path}/${k.replace(/~/g, '~0').replace(/\//g, '~1')}`))
+  }
+  return []
+}
+
 export function pointerSegments(path: string): string[] {
   return path.split('/').slice(1).map(unescapePointer)
 }

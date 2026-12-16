@@ -310,6 +310,21 @@ describe('policy save flow (T114)', () => {
     expect(wrapper.findAll('[data-test^="policy-rule-id-"]').map(w => w.text())).toEqual(['deny-1', 'branch', 'future'])
   })
 
+  it('a number the browser cannot hold exactly blocks Save and names its place', async () => {
+    // As the core sends it: JSON text, parsed by the browser (9007199254740993 rounds).
+    const text = JSON.stringify({ revision: 7, document: DOC, yaml: '', health: { state: 'ok', revision: 7 } })
+      .replace('"other":{"servers":["notion"]}', '"other":{"servers":["notion"],"tool_response_limit":9007199254740993}')
+    expect(text).toContain('9007199254740993')
+    ;(api.getPolicy as any).mockResolvedValue(JSON.parse(text))
+    const wrapper = await mountEditor()
+    await editTitleAndSave(wrapper)
+    expect(api.diffPolicy).not.toHaveBeenCalled()
+    expect(api.putPolicy).not.toHaveBeenCalled()
+    const err = wrapper.get('[data-test="profile-save-error"]').text()
+    expect(err).toContain('/profiles/other/tool_response_limit')
+    expect(err).toContain('mcpproxy policy apply')
+  })
+
   it('edits typed while the post-save reload runs stay in the draft', async () => {
     const wrapper = await mountEditor()
     await editTitleAndSave(wrapper)

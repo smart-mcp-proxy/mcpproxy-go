@@ -291,7 +291,7 @@ import PolicySource from '@/components/policy/PolicySource.vue'
 import PolicyDiffDialog from '@/components/policy/PolicyDiffDialog.vue'
 import api from '@/services/api'
 import { POLICY_CHANGED_EVENT } from '@/utils/policyEvents'
-import { documentWith, fieldsFromProfile, issuesByField, pointerSegments, profileFromDraft, ruleToDraft, simpleList, toggleTool, type FormProblem, type ProfileFields, type RuleDraft } from '@/utils/policyRules'
+import { documentWith, fieldsFromProfile, issuesByField, pointerSegments, profileFromDraft, ruleToDraft, simpleList, toggleTool, unsafeIntegerPaths, type FormProblem, type ProfileFields, type RuleDraft } from '@/utils/policyRules'
 import { profileRange, ruleRange, type LineRange } from '@/utils/policySource'
 import { conflictText, proposalText, savePolicyDocument } from '@/utils/policySave'
 import type { PolicyDocument, PolicyDocumentData, PolicyIssue, PolicyProfile } from '@/types/policy'
@@ -724,7 +724,18 @@ async function save() {
     void revealRefusal()
     return
   }
-  if (policyMode.value) { openPolicySave(); return }
+  if (policyMode.value) {
+    // A number the browser rounded on load would be written back changed by a
+    // whole-document save: refuse (fail closed) and point to the CLI.
+    const unsafe = unsafeIntegerPaths(policyData.value?.document)
+    if (unsafe.length) {
+      saveError.value = `The policy holds a number too large for the browser to keep exactly (at ${unsafe.join(', ')}); saving here would change it. Nothing was saved. Edit the policy with \`mcpproxy policy apply\` instead.`
+      void revealRefusal()
+      return
+    }
+    openPolicySave()
+    return
+  }
   if (canEdit.value && seenRevision.value > 0) {
     saveError.value = 'A policy came into force while you were editing; nothing was saved. Reload to edit this profile under it.'
     void revealRefusal()
