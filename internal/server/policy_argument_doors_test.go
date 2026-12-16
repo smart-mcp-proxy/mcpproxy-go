@@ -156,7 +156,7 @@ func argDoorCtx() context.Context {
 
 // callRequest builds a tools/call request the way mcp-go decodes one from the
 // wire: the decoded map and the raw bytes it came from.
-func callRequest(t *testing.T, name string, raw []byte) mcp.CallToolRequest {
+func callRequest(t testing.TB, name string, raw []byte) mcp.CallToolRequest {
 	t.Helper()
 	req := mcp.CallToolRequest{}
 	req.Params.Name = name

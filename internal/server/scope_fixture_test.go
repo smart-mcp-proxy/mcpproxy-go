@@ -158,7 +158,7 @@ func (u *countingUpstream) serve(spec toolSpec) {
 // the proxy's upstream manager to a stub that exposes every tool and records
 // each call it receives. It generalises startCountingTargetTierUpstream so any
 // scope test can assert zero upstream calls; the older helper delegates here.
-func startCountingUpstream(t *testing.T, proxy *MCPProxyServer, rt *runtime.Runtime, server string, tools ...toolSpec) *countingUpstream {
+func startCountingUpstream(t testing.TB, proxy *MCPProxyServer, rt *runtime.Runtime, server string, tools ...toolSpec) *countingUpstream {
 	t.Helper()
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
 
@@ -253,7 +253,7 @@ func rebindDiscoveryToProxyConnection(t *testing.T, proxy *MCPProxyServer, rt *r
 // re-hydrates the StateView by hand after connecting must use it, or the
 // stamp reads as a previous connection's and every name resolves as
 // "discovery not completed" (astra r2 C3).
-func stampDiscoveredOnLiveConnection(t *testing.T, proxy *MCPProxyServer, rt *runtime.Runtime, server string, tools []stateview.ToolInfo) {
+func stampDiscoveredOnLiveConnection(t testing.TB, proxy *MCPProxyServer, rt *runtime.Runtime, server string, tools []stateview.ToolInfo) {
 	t.Helper()
 	client, ok := proxy.upstreamManager.GetClient(server)
 	require.True(t, ok, "fixture: server %q must have a live client", server)
