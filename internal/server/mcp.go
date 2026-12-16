@@ -117,6 +117,9 @@ func mcpServerVersion() string {
 
 // MCPProxyServer implements an MCP server that acts as a proxy
 type MCPProxyServer struct {
+	// policyLimits is the core's budget store for Spec 149 `limit` rules
+	// (policy_limit.go).
+	policyLimits policyLimitState
 	// skillsCatalogOverride replaces the runtime as the source of skills for
 	// the three agent tools (Spec 125 PR-3). Unit tests inject a fake; nil in
 	// production, where skills() resolves to the runtime.
@@ -1055,6 +1058,9 @@ func NewMCPProxyServer(
 	// direct surface when enable_skills is on at start. The routing-mode
 	// builders above already carry them; this call is a no-op for those.
 	proxy.RefreshSkillsAvailability()
+
+	// Spec 149 FR-055: the core's limit budgets follow every policy revision.
+	proxy.attachPolicyBudgets()
 
 	return proxy
 }
@@ -3306,9 +3312,14 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	var args map[string]interface{}
 	var argsErrMsg string
 	if argsJSON := request.GetString("args_json", ""); argsJSON != "" {
-		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+		// Exact numbers (Spec 149 FR-014): the policy decides on, and the
+		// upstream receives, the literal the caller sent.
+		decoded, err := decodeJSONObjectExact([]byte(argsJSON))
+		if err != nil {
 			args = nil
 			argsErrMsg = fmt.Sprintf("Invalid args_json format: %v", err)
+		} else {
+			args = decoded
 		}
 	}
 
@@ -3318,7 +3329,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	// alongside it (#1317) — only args_json actually contributing a key
 	// counts as "provided", hence len() rather than a nil check.
 	if len(args) == 0 && argsErrMsg == "" && request.Params.Arguments != nil {
-		if argumentsMap, ok := request.Params.Arguments.(map[string]interface{}); ok {
+		if argumentsMap := exactRequestArguments(request); argumentsMap != nil {
 			if argsParam, ok := argumentsMap["args"]; ok {
 				if argsMap, ok := argsParam.(map[string]interface{}); ok {
 					args = argsMap
@@ -3584,16 +3595,19 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	// reaches the upstream. It names the profile only to a caller whose
 	// effective profile is its own (pin, binding, url, session: Spec 108 D39);
 	// an anonymous caller keeps the non-disclosing text.
-	if policy := profileResolution.Policy; policy != nil {
-		intrinsic := profile.IntrinsicTier(annotations, annotationsFound)
-		admitted, reason, tier := policy.Decide(serverName, actualToolName, intrinsic)
-		if !admitted && reason != profile.ReasonServerNotInProfile {
-			errMsg, blockReason := profileToolPolicyRefusal(reason, tier, policy.Cap, serverName, actualToolName, profileRefusalSubject(profileResolution, profileIdx))
-			recordProfileToolRefusal(ctx, &profile.ToolBlockedError{Reason: blockReason, Message: errMsg})
-			p.emitActivityPolicyDecisionWithBlockReason(ctx, serverName, actualToolName, getSessionID(), requestID, "blocked", errMsg, telemetry.BlockReasonOther, string(blockReason))
-			return mcp.NewToolResultError(errMsg), nil
-		}
+	//
+	// Spec 149 FR-010: the policy document decides here on the arguments the
+	// upstream will receive (steps 2-6, research R2); askBeforeDispatch runs
+	// after every other gate, right before the dispatch.
+	callDecision := p.decideCallPolicy(ctx, callPolicyRequest{
+		Door: storage.PolicyDoorCallTool, Resolution: profileResolution, Index: profileIdx,
+		Server: serverName, Tool: actualToolName, Annotations: annotations, AnnotationsFound: annotationsFound,
+		Args: args, SessionID: getSessionID(), RequestID: requestID,
+	})
+	if callDecision.Refused {
+		return callDecision.toolResult(), nil
 	}
+	defer callDecision.Release()
 	if scopedCaller {
 		// Check the caller-selected variant permission after the profile gate,
 		// so a profile denial has the same precedence for every credential
@@ -3857,6 +3871,13 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		return mcp.NewToolResultError(errMsg), nil
 	}
 
+	// Spec 149 step 7 (ask): after every other gate, before the dispatch.
+	if refusal := p.askBeforeDispatch(ctx, callDecision); refusal != nil {
+		return refusal.toolResult(), nil
+	}
+	callDecision.MarkDispatched()
+	ctx = callDecision.withDispatchHook(ctx) // Spec 149 FR-055: the unit counts from the hand-off
+
 	// Emit activity started event with determined source
 	p.emitActivityToolCallStarted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, activityArgs)
 
@@ -3880,8 +3901,11 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	dispatchCtx = p.withLogRelay(dispatchCtx, serverName)                                             // GH #1968
 	result, err := p.dispatchOnEpoch(dispatchCtx, certified, toolName, args)
 	p.noteUpstreamDispatched(dispatchCtx) // one attempt per request that reached the transport
+
 	outcome := p.beginUpstreamOutcome(dispatchCtx, serverName, callInc)
 	defer outcome.record() // Spec 126 FR-035: one outcome on every exit below
+	// Spec 149 FR-055: a call never handed to the transport keeps no limit unit.
+	callDecision.settleDispatch(dispatchCtx)
 	callerr.Observe(ctx, result, err)
 	fwdOut := fwdSink.Outbound()
 	duration := time.Since(startTime)

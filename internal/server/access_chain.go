@@ -8,6 +8,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
+	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/preflight"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/toolreview"
@@ -48,6 +49,10 @@ type AccessEvaluator struct {
 	authCtx       *auth.AuthContext // the request identity after ScopedView; nil = administrator
 	dangling      bool
 	cfg           *config.Config
+	// budgetCaller, when set, is the caller whose limit budgets EvaluateCall
+	// previews instead of the subject's (a suggestion verifies against the
+	// budget the refused call was charged to).
+	budgetCaller *policydoc.Identity
 }
 
 // EvaluateAccess is the one-shot form of NewAccessEvaluator(...).Evaluate.
@@ -211,7 +216,18 @@ func (p *MCPProxyServer) newTokenEvaluator(ev *AccessEvaluator, subject profile.
 		return ev, nil
 	}
 	ac := ev.policyBinding(rec.AuthContext())
-	ev.res = p.resolveProfileV3(auth.WithAuthContext(context.Background(), ac), ev.idx)
+	ctx := auth.WithAuthContext(context.Background(), ac)
+	if subject.Profile != "" {
+		// The token's credential (its servers and permissions) under a
+		// profile it selected by URL or session (Spec 149 suggest): the
+		// selection goes through the resolver, which keeps the pin.
+		scope := profileScopeFromIndex(ev.idx, subject.Profile)
+		if scope == nil {
+			return nil, profile.ErrUnknownProfile
+		}
+		ctx = profile.WithProfileScope(ctx, scope)
+	}
+	ev.res = p.resolveProfileV3(ctx, ev.idx)
 	ev.authCtx = ac
 	ev.markDangling()
 	return ev, nil
@@ -426,4 +442,123 @@ func (p *MCPProxyServer) policyBind(ac *auth.AuthContext) *auth.AuthContext {
 		return ac
 	}
 	return p.mainServer.runtime.ApplyPolicyBinding(ac)
+}
+
+// CallEvaluation is what a call with these arguments would get (Spec 149
+// T106): the access chain, the Spec 085 argument-schema check and the
+// policy decision, without side effects (no activity row, no budget unit, no
+// upstream call).
+type CallEvaluation struct {
+	// Verdict is the access chain without arguments.
+	Verdict profile.AccessVerdict
+	// SchemaError is the Spec 085 refusal of the arguments ("" = valid or
+	// no schema to check).
+	SchemaError string
+	// Decision is the policy decision on the arguments; nil without a
+	// policy document or an effective profile.
+	Decision *policydoc.Decision
+	// Callable: every gate admits the call.
+	Callable bool
+	// Gate names the first refusing gate when not callable: an access
+	// chain step, "argument_schema" or "policy".
+	Gate string
+}
+
+// Gate names of CallEvaluation.Gate beyond the access chain steps.
+const (
+	CallGateArgumentSchema = "argument_schema"
+	CallGatePolicy         = "policy"
+)
+
+// EvaluateCall evaluates a call by the evaluator's subject with args under
+// compiled (the document in force, or a candidate; nil = no policy
+// document): the chain's gates, argument-schema validation, then
+// DecideCall, exactly as dispatch orders them. The policy decides the
+// tool_rule and tier_cap steps, so a conditional allow whose conditions hold
+// lifts the tier cap as at dispatch, and a decision the Spec 108 projection
+// does not share fails closed.
+func (ev *AccessEvaluator) EvaluateCall(compiled *policydoc.Compiled, server, tool string, args map[string]any) CallEvaluation {
+	p := ev.p
+	out := CallEvaluation{Verdict: ev.Evaluate(server, tool)}
+	// Steps before tool_rule (credential, profile, server scope) refuse
+	// before the policy is consulted; tool_rule and tier_cap are the
+	// policy's; the steps after it refuse after the policy admits.
+	policyRefused := false
+	early, late := profile.ExplainStep(""), profile.ExplainStep("")
+	reachedPolicy := false
+	for _, s := range out.Verdict.Steps {
+		if s.Step == profile.StepToolRule || s.Step == profile.StepTierCap {
+			reachedPolicy = true
+			if s.Status == profile.AccessStepFail {
+				policyRefused = true
+			}
+			continue
+		}
+		if s.Status != profile.AccessStepFail {
+			continue
+		}
+		switch {
+		case !reachedPolicy && early == "":
+			early = s.Step
+		case reachedPolicy && late == "":
+			late = s.Step
+		}
+	}
+	if early != "" {
+		out.Gate = string(early)
+		return out
+	}
+	if _, catalogued := p.EffectiveAnnotations(server, tool); !catalogued {
+		// A name the proxy has no tool for is refused by a real call
+		// ("tool not found"); the explainer reports a later failing gate
+		// (server quarantine, disabled server) first, else the approval step.
+		out.Gate = string(profile.StepToolApproval)
+		if late != "" {
+			out.Gate = string(late)
+		}
+		return out
+	}
+
+	if compiled != nil && ev.res.Name != "" && !ev.dangling {
+		annotations, found := p.EffectiveAnnotations(server, tool)
+		in := policydoc.CallInput{
+			Profile: ev.res.Name, Server: server, Tool: tool,
+			Tier:        profile.IntrinsicTier(annotations, found),
+			Annotations: toolHintsOf(annotations),
+			Args:        args,
+			Caller:      policyIdentityOf(ev.authCtx),
+		}
+		if ev.budgetCaller != nil {
+			in.Caller = *ev.budgetCaller
+		}
+		// A preview of the live budgets: explain and suggestions charge
+		// nothing (FR-023).
+		d := policydoc.DecideCall(compiled, in, p.policyBudgetPreview())
+		d.Release()
+		out.Decision = &d
+		lifted := d.Admitted && d.Rule != nil && d.Rule.Conditional && d.Rule.Effect == policydoc.EffectAllow
+		if !d.Admitted || (policyRefused && !lifted) {
+			out.Gate = CallGatePolicy
+			return out
+		}
+	} else if policyRefused {
+		out.Gate = CallGatePolicy
+		return out
+	}
+	if late != "" {
+		out.Gate = string(late)
+		return out
+	}
+
+	// Spec 085: the schema check runs after the policy at dispatch, on a
+	// callable target.
+	if meta := p.lookupIndexedTool(server, tool); meta != nil {
+		if ok, verr, _ := p.inputValidator.validateArgs(server+":"+tool, meta.Hash, meta.ParamsJSON, args); !ok {
+			out.SchemaError = oneLineValidationDetail(verr)
+			out.Gate = CallGateArgumentSchema
+			return out
+		}
+	}
+	out.Callable = true
+	return out
 }

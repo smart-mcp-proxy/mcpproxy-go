@@ -47,7 +47,7 @@ Docs: https://docs.mcpproxy.app/features/policy`,
 	}
 	cmd.AddCommand(newPolicyValidateCmd(), newPolicyMigrateCmd(), newPolicyShowCmd(), newPolicyDiffCmd(),
 		newPolicyApplyCmd(), newPolicyRuleCmd(), newPolicyExplainCmd(), newPolicyHistoryCmd(),
-		newPolicyRollbackCmd(), newPolicyProposalsCmd())
+		newPolicyRollbackCmd(), newPolicyProposalsCmd(), newPolicySuggestCmd())
 	silenceUsageOnRun(cmd)
 	return cmd
 }

@@ -19,6 +19,9 @@ type APIResponse struct {
 	Data      interface{} `json:"data,omitempty" swaggertype:"object"`
 	Error     string      `json:"error,omitempty"`
 	RequestID string      `json:"request_id,omitempty"`
+	// Policy is the machine-readable refusal of a call a policy rule refused
+	// (Spec 149); only on a 403 from a dispatching REST door.
+	Policy map[string]interface{} `json:"policy,omitempty" swaggertype:"object"`
 }
 
 // Server represents an upstream MCP server configuration and status
@@ -1603,6 +1606,11 @@ type ErrorResponse struct {
 	Success   bool   `json:"success"`
 	Error     string `json:"error"`
 	RequestID string `json:"request_id,omitempty"`
+	// Policy is the machine-readable refusal of a call a policy rule
+	// refused (Spec 149 refusal shape: error "blocked_by_policy", reason,
+	// rule, policy_revision, decision_id, retry_after_seconds). Only on a
+	// 403 from a dispatching REST door.
+	Policy map[string]interface{} `json:"policy,omitempty" swaggertype:"object"`
 }
 
 // HealthStatus represents the unified health status of an upstream MCP server.

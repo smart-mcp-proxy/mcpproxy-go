@@ -1,5 +1,5 @@
 version: mcpproxy.policy/v1
-requires: [cel]
+requires: [limit]
 
 profiles:
   ro:
@@ -8,6 +8,7 @@ profiles:
     rules:
       - {id: no-secret, effect: deny, tools: ["a:*secret*"]}
       - {id: reader, effect: allow, tools: ["a:get_*"]}
+      - {id: pace, effect: limit, tools: ["a:get_*"], limit: {per_minute: 5, per_hour: 50}}
   full:
     servers: [a, b]
     max_tier: destructive

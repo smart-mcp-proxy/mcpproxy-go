@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -557,9 +558,9 @@ func newPolicyRuleShowCmd() *cobra.Command {
 // ---- explain / history / rollback / proposals / migrate --------------------
 
 func newPolicyExplainCmd() *cobra.Command {
-	var subject, tool, candidate string
+	var subject, tool, candidate, sampleArgs string
 	cmd := &cobra.Command{
-		Use:   "explain --tool <server:tool> [--subject <kind:name>]",
+		Use:   "explain --tool <server:tool> [--subject <kind:name>] [--args <json|@file>]",
 		Short: "Explain the decision for one tool",
 		Args:  argsOrHelpJSON(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -567,6 +568,21 @@ func newPolicyExplainCmd() *cobra.Command {
 				return flagValidationError{errors.New("--tool is required")}
 			}
 			req := map[string]any{"subject": subject, "tool": tool}
+			if sampleArgs != "" {
+				raw := []byte(sampleArgs)
+				if strings.HasPrefix(sampleArgs, "@") {
+					b, err := os.ReadFile(strings.TrimPrefix(sampleArgs, "@"))
+					if err != nil {
+						return flagValidationError{fmt.Errorf("--args: %w", err)}
+					}
+					raw = b
+				}
+				var probe map[string]json.RawMessage
+				if err := json.Unmarshal(raw, &probe); err != nil || probe == nil {
+					return flagValidationError{errors.New("--args must be a JSON object")}
+				}
+				req["arguments"] = json.RawMessage(raw)
+			}
 			if candidate != "" {
 				data, _, err := readPolicyInput(cmd, candidate)
 				if err != nil {
@@ -602,6 +618,7 @@ func newPolicyExplainCmd() *cobra.Command {
 	cmd.Flags().StringVar(&subject, "subject", "", "token:<name>, client:<id>, profile:<name> or anonymous")
 	cmd.Flags().StringVar(&tool, "tool", "", "server:tool")
 	cmd.Flags().StringVar(&candidate, "candidate", "", "Explain against this document (<file|->) as if it were in force; writes nothing")
+	cmd.Flags().StringVar(&sampleArgs, "args", "", "Sample call arguments, a JSON object or @file: decide the call and name the deciding rule")
 	return cmd
 }
 
@@ -862,4 +879,71 @@ func yamlOrJSON(data []byte, v any) error {
 		return nil
 	}
 	return yamlUnmarshalStrict(data, v)
+}
+
+// ---- suggest ---------------------------------------------------------------
+
+func newPolicySuggestCmd() *cobra.Command {
+	var from string
+	var apply int
+	cmd := &cobra.Command{
+		Use:   "suggest --from <decision-id> [--apply N]",
+		Short: "Suggest rule changes that would let a refused call pass",
+		Long: "Lists verified candidate changes for the refusal whose decision id is given (from the refusal text or `activity show`).\n" +
+			"--apply N submits candidate N on the revision it was verified against: a rule edited since makes it conflict.",
+		Args: argsOrHelpJSON(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if from == "" {
+				return flagValidationError{errors.New("--from is required")}
+			}
+			sess, err := policySession()
+			if err != nil {
+				return err
+			}
+			body, _ := json.Marshal(map[string]any{"decision_id": from})
+			data, ref, err := sess.policyCall(http.MethodPost, "/api/v1/policy/suggest", body, "", "")
+			if err := policyErr(ref, err); err != nil {
+				return err
+			}
+			var sug policy.Suggestion
+			if err := json.Unmarshal(data, &sug); err != nil {
+				return err
+			}
+			if apply > 0 {
+				if apply > len(sug.Candidates) {
+					return flagValidationError{fmt.Errorf("--apply %d: the suggestion has %d candidate(s)", apply, len(sug.Candidates))}
+				}
+				c := sug.Candidates[apply-1]
+				payload, _ := json.Marshal(map[string]any{"ops": c.Ops, "decision_id": from})
+				out, ref, err := sess.policyCall(http.MethodPatch, "/api/v1/policy/rules", payload, "", strconv.FormatUint(sug.Base, 10))
+				if err := policyErr(ref, err); err != nil {
+					return err
+				}
+				return printPolicyOutcome(cmd, out)
+			}
+			return printPolicyData(cmd, data, func() error {
+				w := cmd.OutOrStdout()
+				fmt.Fprintf(w, "Decision %s (policy revision %d)\n", sug.DecisionID, sug.Base)
+				if len(sug.Candidates) == 0 {
+					fmt.Fprintln(w, "No candidate change.")
+				}
+				for i, c := range sug.Candidates {
+					fmt.Fprintf(w, "\n%d. [%s] %s\n", i+1, c.Label, c.Description)
+					for _, op := range c.Ops {
+						fmt.Fprintf(w, "   %s %s/%s\n", op.Op, op.Profile, op.ID)
+					}
+				}
+				if sug.Note != "" {
+					fmt.Fprintf(w, "\nNote: %s\n", sug.Note)
+				}
+				if len(sug.Candidates) > 0 {
+					fmt.Fprintf(w, "\nApply one with: mcpproxy policy suggest --from %s --apply N\n", sug.DecisionID)
+				}
+				return nil
+			})
+		},
+	}
+	cmd.Flags().StringVar(&from, "from", "", "Decision id of the refusal")
+	cmd.Flags().IntVar(&apply, "apply", 0, "Submit candidate N (1-based)")
+	return cmd
 }

@@ -98,6 +98,8 @@ type policyStore struct {
 	health  PolicyHealth
 	history map[uint64]*PolicySnapshot // recent snapshots by revision (request capture)
 	order   []uint64
+	// listeners run after every publish, in publish order (OnPolicyPublished).
+	listeners []func(*PolicySnapshot)
 
 	// fileHash is the raw hash of the file content the store last loaded or
 	// wrote; rejectedHash that of the last edit it refused (invalid, or
@@ -261,8 +263,19 @@ func (s *policyStore) publish(snap *PolicySnapshot) {
 			s.order = s.order[1:]
 		}
 	}
+	listeners := append([]func(*PolicySnapshot){}, s.listeners...)
 	s.mu.Unlock()
 	s.snap.Store(snap)
+	for _, fn := range listeners {
+		fn(snap)
+	}
+}
+
+// onPublish registers fn to run after every publish.
+func (s *policyStore) onPublish(fn func(*PolicySnapshot)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.listeners = append(s.listeners, fn)
 }
 
 // buildSnapshot compiles doc as revision rev.

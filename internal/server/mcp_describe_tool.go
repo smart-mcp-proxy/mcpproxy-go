@@ -434,6 +434,15 @@ func (p *MCPProxyServer) handleDescribeToolOnSurface(ctx context.Context, reques
 		// the shared builder would change indexed-surface bytes.
 		applyDirectSurfaceIdentity(entry, directDisplayName)
 
+		// Spec 149 FR-022: the rules that apply to this visible tool.
+		annotations := meta.Annotations
+		if opts.annotationsOverride != nil {
+			annotations = opts.annotationsOverride
+		}
+		if rules := p.applicableRulesFor(ctx, meta.ServerName, config.RawToolName(meta), annotations); len(rules) > 0 {
+			entry["policy_rules"] = rules
+		}
+
 		definitions = append(definitions, entry)
 		defServers = append(defServers, meta.ServerName)
 	}

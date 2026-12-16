@@ -64,7 +64,7 @@ var validateCases = []validateCase{
 	{name: "regex valid only once wrapped", doc: "version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: allow, tools: ['github:x'], args: {env: {matches: 'dev)|(?:prod'}}}\n", path: "/profiles/a/rules/0/args/env/matches", code: CodeInvalidRegex},
 	{name: "CEL regex pattern from the arguments", doc: "version: mcpproxy.policy/v1\nrequires: [cel]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:x'], when: 'args.s.matches(args.p)'}\n", path: "/profiles/a/rules/0/when", code: CodeInvalidCEL},
 	{name: "number operand past 2^53", doc: "version: mcpproxy.policy/v1\nrequires: [args]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: allow, tools: ['github:x'], args: {id: {equals: 9007199254740993}}}\n", path: "/profiles/a/rules/0/args/id/equals", code: CodeInvalidMatcher},
-	{name: "feature not implemented by this build", doc: "version: mcpproxy.policy/v1\nrequires: [limit]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: limit, tools: ['github:*'], limit: {per_minute: 5}}\n", path: "/requires/0", code: CodeUnsupportedFeature},
+	{name: "feature not implemented by this build", doc: "version: mcpproxy.policy/v1\nrequires: [ask]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: ask, tools: ['github:*']}\n", path: "/requires/0", code: CodeUnsupportedFeature},
 	{name: "unlisted feature args", doc: "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - id: r\n        effect: deny\n        tools: ['github:push']\n        args: {force: {equals: true}}\n", path: "/profiles/a/rules/0/args", code: CodeUnlistedFeature},
 	{name: "unlisted feature cel", doc: "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:push'], when: 'true'}\n", path: "/profiles/a/rules/0/when", code: CodeUnlistedFeature},
 	{name: "unlisted feature ask", doc: "version: mcpproxy.policy/v1\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: ask, tools: ['github:push']}\n", path: "/profiles/a/rules/0/effect", code: CodeUnlistedFeature},
@@ -231,36 +231,33 @@ func TestRequiredFeatures(t *testing.T) {
 	if got != "args,ask,cel,limit,users" {
 		t.Fatalf("RequiredFeatures = %s", got)
 	}
-	// FR-004: no door enforces args or cel yet (slice 4b), so Validate
-	// still rejects them; DecideCall implements them (slice 4a).
-	if len(ImplementedFeatures()) != 0 {
-		t.Fatalf("no feature is enforced on every door yet, got %v", ImplementedFeatures())
+	// FR-004: every door enforces args and cel (slice 4b) and charges and
+	// releases limit budgets (slice 6b).
+	if got := strings.Join(ImplementedFeatures(), ","); got != "args,cel,limit" {
+		t.Fatalf("ImplementedFeatures = %v, want args,cel,limit", got)
 	}
 	if got := strings.Join(DecidableFeatures(), ","); got != "args,cel,limit" {
 		t.Fatalf("DecideCall implements args, cel and limit, got %v", got)
 	}
 }
 
-// TestValidate_DecidableButNotEnforced pins the fail-closed gate between
-// slices 4a and 4b: a document with argument or CEL rules compiles (the
-// decision library), but Validate, the gate for anything put in force,
-// still rejects it, because no door calls DecideCall yet and the Spec 108
-// projection would drop the conditional rules (fail open).
+// TestValidate_DecidableButNotEnforced pins the fail-closed gate: args and
+// cel are enforced on every door since slice 4b and limit since slice 6b,
+// so Validate accepts them; ask is in neither set.
 func TestValidate_DecidableButNotEnforced(t *testing.T) {
 	src := "version: mcpproxy.policy/v1\nrequires: [args, cel]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:push'], args: {force: {equals: true}}, when: 'args.n > 1'}\n"
 	doc, errs, _ := Load([]byte(src), nil)
-	if !hasIssue(errs, "/requires/0", CodeUnsupportedFeature) || !hasIssue(errs, "/requires/1", CodeUnsupportedFeature) {
-		t.Fatalf("Validate accepted args/cel before the doors enforce them: %+v", errs)
+	if len(errs) != 0 {
+		t.Fatalf("Validate rejected args/cel, which every door enforces: %+v", errs)
 	}
 	if _, err := Compile(doc, 1, ""); err != nil {
 		t.Fatalf("Compile must accept the decidable features: %v", err)
 	}
-	// limit (slice 6a) is decidable too: Compile accepts it, Validate does
-	// not until the doors charge and release budgets (slice 6b).
+	// limit: every door charges and releases budgets (slice 6b).
 	limitSrc := "version: mcpproxy.policy/v1\nrequires: [limit]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: limit, tools: ['github:push'], limit: {per_minute: 5}}\n"
 	limitDoc, limitErrs, _ := Load([]byte(limitSrc), nil)
-	if !hasIssue(limitErrs, "/requires/0", CodeUnsupportedFeature) {
-		t.Fatalf("Validate accepted limit before the doors enforce it: %+v", limitErrs)
+	if len(limitErrs) != 0 {
+		t.Fatalf("Validate rejected limit, which every door enforces: %+v", limitErrs)
 	}
 	if _, err := Compile(limitDoc, 1, ""); err != nil {
 		t.Fatalf("Compile must accept limit: %v", err)

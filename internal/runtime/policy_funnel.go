@@ -71,6 +71,21 @@ func (r *Runtime) PolicyStoreActive() bool {
 // PolicySnapshot returns the policy in force (never nil).
 func (r *Runtime) PolicySnapshot() *PolicySnapshot { return r.policy.Snapshot() }
 
+// PolicySnapshotAt returns the snapshot of revision rev when it is in force
+// or still kept in memory, else nil.
+func (r *Runtime) PolicySnapshotAt(rev uint64) *PolicySnapshot { return r.policy.SnapshotAt(rev) }
+
+// OnPolicyPublished registers fn to run synchronously after every snapshot
+// is put in force (a new revision, no policy, or the refusing state), on the
+// publishing goroutine. fn must not call back into a policy write. The Spec
+// 149 budget store syncs its limit rules here (FR-055).
+func (r *Runtime) OnPolicyPublished(fn func(*PolicySnapshot)) {
+	if r == nil || r.policy == nil || fn == nil {
+		return
+	}
+	r.policy.onPublish(fn)
+}
+
 // PolicyHealth returns the policy health block.
 func (r *Runtime) PolicyHealth() PolicyHealth { return r.policy.Health() }
 
@@ -236,7 +251,16 @@ func guardStateFromDocument(base *config.Config, doc *policy.Document, tokens []
 		b := bind[policy.SubjectKey("client:"+outOAuth[i].ClientID)]
 		outOAuth[i].Pin, outOAuth[i].Mode = b.Profile, b.Mode
 	}
-	return GuardState{Config: cfg, Tokens: outTokens, OAuthBindings: outOAuth}
+	state := GuardState{Config: cfg, Tokens: outTokens, OAuthBindings: outOAuth}
+	// The conditional rules of doc (FR-018). A document that does not
+	// compile has no conditional rules the guard could read: the empty
+	// policy keeps the comparison to the projection, never the live one.
+	if compiled, err := policy.Compile(doc, 0, ""); err == nil {
+		state.Policy = compiled
+	} else {
+		state.Policy = &policy.Compiled{Profiles: map[string]*policy.CompiledProfile{}}
+	}
+	return state
 }
 
 // commitPolicyDocLocked runs steps 3-7 of the staged commit for a validated
