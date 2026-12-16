@@ -117,7 +117,12 @@ func (p *MCPProxyServer) explainCall(ctx context.Context, ev *AccessEvaluator, c
 		failure := verdict.FirstFailure()
 		switch {
 		case !found:
+			// Uncatalogued: a failing gate (quarantine, disabled server)
+			// is reported first, else the approval step.
 			view.Decision, view.Gate = "refused", string(profile.StepToolApproval)
+			if failure != "" {
+				view.Gate = string(failure)
+			}
 		case failure == profile.StepToolRule && unconditionalDeny != nil:
 			// An unconditional deny decides every call, whatever the
 			// arguments.

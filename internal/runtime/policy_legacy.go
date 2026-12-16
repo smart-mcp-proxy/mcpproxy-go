@@ -87,14 +87,31 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 		oauthCandidate = repinOAuthBindings(oauthCurrent, tokens.From, tokens.To)
 		candidateTokens = rewriteClientPins(current, tokens.From, tokens.To)
 	}
-	if err := CheckBindingGuard(r.BindingGuard(),
-		GuardState{Config: r.Config(), Tokens: current, OAuthBindings: oauthCurrent},
-		GuardState{Config: desired, Tokens: candidateTokens, OAuthBindings: oauthCandidate}); err != nil {
-		return nil, nil, err
-	}
-
 	profilesChanged := tokens.active() ||
 		config.MirrorEdited(desired, before.Profiles, before.AnonymousProfile)
+	// The document this write commits, built before the guard so the guard
+	// compares the candidate's own rules (a rename keeps its conditional
+	// rules; Spec 149 FR-018). Validated before anything is committed, so a
+	// refused document never leaves the other half of the request applied.
+	var doc *policy.Document
+	candidateGuard := GuardState{Config: desired, Tokens: candidateTokens, OAuthBindings: oauthCandidate}
+	if profilesChanged {
+		doc = patchDocFromConfig(head.Document, desired, tokens)
+		if errs, _ := policy.Validate(doc, nil); len(errs) > 0 {
+			return nil, nil, &ValidationError{Field: "policy" + errs[0].Path, Message: errs[0].Message}
+		}
+		if _, err := buildSnapshot(doc, 0, "", r.policyMirrorOptions()); err != nil {
+			return nil, nil, &ValidationError{Field: "policy", Message: err.Error()}
+		}
+		if compiled, cerr := policy.Compile(doc, 0, ""); cerr == nil {
+			candidateGuard.Policy = compiled
+		}
+	}
+	if err := CheckBindingGuard(r.BindingGuard(),
+		GuardState{Config: r.Config(), Tokens: current, OAuthBindings: oauthCurrent},
+		candidateGuard); err != nil {
+		return nil, nil, err
+	}
 	result := &ConfigApplyResult{Success: true, AppliedImmediately: true, ChangedFields: policyChangedFields(before, desired)}
 	otherChanged := !sameExceptProfiles(before, desired)
 	// applyOther commits the keys the policy does not own. The mutation is run
@@ -125,17 +142,7 @@ func (r *Runtime) mutateConfigViaPolicyLocked(
 	// A request that turns require_mcp_auth on commits that first: the policy
 	// change (say, clearing anonymous_profile) never runs with authentication
 	// still off. Every other mix commits the policy first.
-	var doc *policy.Document
 	if profilesChanged {
-		// Validated before anything is committed, so a refused document never
-		// leaves the other half of the request applied.
-		doc = patchDocFromConfig(head.Document, desired, tokens)
-		if errs, _ := policy.Validate(doc, nil); len(errs) > 0 {
-			return nil, nil, &ValidationError{Field: "policy" + errs[0].Path, Message: errs[0].Message}
-		}
-		if _, err := buildSnapshot(doc, 0, "", r.policyMirrorOptions()); err != nil {
-			return nil, nil, &ValidationError{Field: "policy", Message: err.Error()}
-		}
 		// Spec 149 FR-032: the `profiles` MCP tool's writes are classified;
 		// a widening one becomes a proposal and nothing below runs.
 		if policyWriteClassified(ctx) {

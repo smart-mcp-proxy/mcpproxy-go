@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
@@ -91,9 +92,32 @@ func (p *MCPProxyServer) SuggestFromRefusal(ctx context.Context, decisionID stri
 		return nil, err
 	}
 	if ac := auth.AuthContextFromContext(ctx); !ac.IsAdmin() {
+		n := len(out.Candidates)
 		out.Candidates = visibleCandidates(snap.Document, out.Candidates, ac)
+		if len(out.Candidates) < n || noteNamesHiddenRule(snap.Document, out.Note, ac) {
+			// The note may name the rule a withheld candidate changes.
+			out.Note = withheldSuggestionNote
+		}
 	}
 	return &out, nil
+}
+
+const withheldSuggestionNote = "a change to a rule outside your servers would be needed; ask an administrator"
+
+// noteNamesHiddenRule reports whether note quotes the id of a rule that
+// names a server the caller cannot see.
+func noteNamesHiddenRule(doc *policydoc.Document, note string, ac *auth.AuthContext) bool {
+	if note == "" || doc == nil {
+		return false
+	}
+	for _, p := range doc.Profiles {
+		for _, r := range p.RuleList() {
+			if strings.Contains(note, strconv.Quote(r.ID)) && !policydoc.RuleVisibleTo(r, ac.CanAccessServer) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // visibleCandidates keeps the candidates a scoped caller may read: every

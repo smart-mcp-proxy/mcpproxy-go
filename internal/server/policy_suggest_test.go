@@ -168,3 +168,14 @@ func TestVisibleCandidates_WithholdsHiddenRule(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, "a", got[0].Label)
 }
+
+func TestNoteNamesHiddenRule(t *testing.T) {
+	rules := []policydoc.Rule{
+		{ID: "pub", Effect: policydoc.EffectDeny, Tools: []string{"public:list"}},
+		{ID: "both", Effect: policydoc.EffectDeny, Tools: []string{"public:list", "private:list"}},
+	}
+	doc := &policydoc.Document{Profiles: map[string]policydoc.Profile{"p": {Rules: &rules}}}
+	pub := &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"public"}}
+	require.True(t, noteNamesHiddenRule(doc, `the call is now refused by rule "both"`, pub))
+	require.False(t, noteNamesHiddenRule(doc, `the call is now refused by rule "pub"`, pub))
+}

@@ -6849,19 +6849,25 @@ func (s *Server) handleCallTool(w http.ResponseWriter, r *http.Request) {
 		Arguments map[string]interface{} `json:"arguments"`
 	}
 
-	// Numbers are decoded exactly: the upstream arguments of call_tool_*
-	// (`args`) keep json.Number so a large integer reaches the policy and the
-	// upstream unrounded; every other option is a float64, as built-in tools
-	// read them (read_cache offset/limit). The policy decides on this same
-	// map, so the arguments checked are the arguments dispatched.
+	// Numbers are decoded exactly: every argument of call_tool_* (nested
+	// under `args` or flattened beside `name`; its own options are strings)
+	// keeps json.Number, so a large integer reaches the policy and the
+	// upstream unrounded; other tools get float64, as built-in tools read
+	// their options (read_cache offset/limit). A number no float64 holds is
+	// refused: it could not be stored or read back. The policy decides on
+	// this same map, so the arguments checked are the arguments dispatched.
 	dec := json.NewDecoder(r.Body)
 	dec.UseNumber()
 	if err := dec.Decode(&request); err != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid JSON payload")
 		return
 	}
-	for k, v := range request.Arguments {
-		if k != "args" {
+	if !numbersInRange(request.Arguments) {
+		s.writeError(w, r, http.StatusBadRequest, "a number in arguments is out of range")
+		return
+	}
+	if !strings.HasPrefix(request.ToolName, "call_tool_") {
+		for k, v := range request.Arguments {
 			request.Arguments[k] = numbersToFloat64(v)
 		}
 	}
@@ -8531,4 +8537,26 @@ func numbersToFloat64(v interface{}) interface{} {
 		return t
 	}
 	return v
+}
+
+// numbersInRange reports whether every json.Number in v fits a float64.
+func numbersInRange(v interface{}) bool {
+	switch t := v.(type) {
+	case json.Number:
+		_, err := t.Float64()
+		return err == nil
+	case map[string]interface{}:
+		for _, x := range t {
+			if !numbersInRange(x) {
+				return false
+			}
+		}
+	case []interface{}:
+		for _, x := range t {
+			if !numbersInRange(x) {
+				return false
+			}
+		}
+	}
+	return true
 }

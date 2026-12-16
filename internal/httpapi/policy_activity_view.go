@@ -217,7 +217,8 @@ func hidePolicyRefusalText(v interface{}, hidden string) interface{} {
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(t))
 		for k, x := range t {
-			out[k] = hidePolicyRefusalText(x, hidden)
+			// Keys too: a script may group results by refusal text.
+			out[policyRefusalTextRE.ReplaceAllString(k, hidden)] = hidePolicyRefusalText(x, hidden)
 		}
 		return out
 	case []interface{}:

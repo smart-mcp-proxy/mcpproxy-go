@@ -187,7 +187,7 @@ func TestToolCallPolicyView_ScopedReaderSeesNoRule(t *testing.T) {
 	if !strings.Contains(rec.Error, "no-force-push") {
 		t.Fatal("an administrator reads the refusal in full")
 	}
-	rec.Response = map[string]interface{}{"content": []interface{}{map[string]interface{}{"type": "text", "text": "script said: " + rec.Error}}}
+	rec.Response = map[string]interface{}{"content": []interface{}{map[string]interface{}{"type": "text", "text": "script said: " + rec.Error}}, rec.Error: 1}
 	scoped := policyViewAgent("dev", "mcp_agt_dev1", "work")
 	withToolCallPolicyView(scoped, rec)
 	if rec.Error != string(profile.BlockReasonBlockedByPolicy) {

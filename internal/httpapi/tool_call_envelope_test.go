@@ -78,5 +78,16 @@ func TestToolCall_NumericArgumentsStayFloat64(t *testing.T) {
 	srv.handleCallTool(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Equal(t, json.Number("9007199254740993"), probe.args["args"].(map[string]interface{})["id"])
-	require.Equal(t, float64(3), probe.args["limit"])
+	require.Equal(t, json.Number("3"), probe.args["limit"], "a call_tool_* argument keeps every digit, flattened too")
+
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/tools/call", strings.NewReader(`{"tool_name":"call_tool_write","arguments":{"name":"a:b","id":9007199254740993}}`))
+	w = httptest.NewRecorder()
+	srv.handleCallTool(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, json.Number("9007199254740993"), probe.args["id"])
+
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/tools/call", strings.NewReader(`{"tool_name":"call_tool_write","arguments":{"name":"a:b","args":{"amount":1e400}}}`))
+	w = httptest.NewRecorder()
+	srv.handleCallTool(w, req)
+	require.Equal(t, http.StatusBadRequest, w.Code, "a number no float64 holds is refused")
 }
