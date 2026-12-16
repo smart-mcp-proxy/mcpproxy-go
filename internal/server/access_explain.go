@@ -122,8 +122,11 @@ func (p *MCPProxyServer) explainCall(ctx context.Context, ev *AccessEvaluator, c
 			// (Not a tier or rule step: those read the fallback tier of a
 			// name the proxy does not know.)
 			view.Decision, view.Gate = "refused", string(profile.StepToolApproval)
-			if failure != "" && failure != profile.StepToolRule && failure != profile.StepTierCap {
-				view.Gate = string(failure)
+			for _, st := range verdict.Steps {
+				if st.Status == profile.AccessStepFail && st.Step != profile.StepToolRule && st.Step != profile.StepTierCap {
+					view.Gate = string(st.Step)
+					break
+				}
 			}
 		case failure == profile.StepToolRule && unconditionalDeny != nil:
 			// An unconditional deny decides every call, whatever the
