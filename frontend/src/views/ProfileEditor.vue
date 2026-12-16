@@ -157,6 +157,33 @@
             </fieldset>
           </fieldset>
 
+          <!-- Spec 149 FR-040: the profile's rules, from the policy document. -->
+          <template v-if="policyMode">
+            <RuleList
+              v-model="rules"
+              :issues="ruleIssues"
+              :problems="liveProblems"
+              :validating="validating"
+              :validated="validated"
+              :disabled="!canEdit"
+              :yaml="policyData?.yaml ?? ''"
+              :profile="saved.name"
+              :has-source="Boolean(policyData?.yaml)"
+              @show-source="showRuleSource"
+            />
+            <div v-if="otherIssues.length" role="alert" class="alert alert-error text-sm block" data-test="policy-live-issues">
+              <p v-for="(issue, i) in otherIssues" :key="i"><code class="text-xs">{{ issue.path }}</code> {{ issue.message }}</p>
+            </div>
+            <details ref="sourceEl" class="rounded-box border border-base-300" data-test="policy-source-section" @toggle="sourceOpen = ($event.target as HTMLDetailsElement).open">
+              <summary class="cursor-pointer px-3 py-2 text-sm font-medium">Policy source (revision {{ policyData?.revision }}, as saved)</summary>
+              <div class="p-2">
+                <p class="text-xs opacity-70 mb-2">The whole policy file, read only. This profile's lines are marked; the form above writes them.</p>
+                <PolicySource v-if="sourceOpen" :source="policyData?.yaml ?? ''" :highlight="sourceHighlight" :caption="`policy.yaml — revision ${policyData?.revision}`" test-id="policy-source" />
+              </div>
+            </details>
+          </template>
+          <p v-else-if="policyNote" class="text-xs opacity-70" data-test="policy-legacy-note">{{ policyNote }}</p>
+
           <!-- Assigned to: who points at this profile (administrators only). -->
           <section v-if="saved.used_by" class="space-y-2" aria-labelledby="profile-assigned-heading" data-test="profile-assigned">
             <h2 id="profile-assigned-heading" class="font-semibold">Assigned to</h2>
@@ -179,7 +206,12 @@
 
           <div ref="refusalEl">
             <GuardRefusal v-if="guard" :refusal="guard" />
+            <div v-else-if="saveConflict" role="alert" class="alert alert-warning text-sm" tabindex="-1" data-test="policy-save-conflict">
+              <span>{{ saveConflict }}</span>
+              <button type="button" class="btn btn-sm" data-test="policy-save-reload" @click="reloadFromServer">Reload</button>
+            </div>
             <div v-else-if="saveError" role="alert" class="alert alert-error text-sm" tabindex="-1" data-test="profile-save-error">{{ saveError }}</div>
+            <div v-if="proposalNote" role="status" class="alert alert-info text-sm" data-test="policy-save-proposal">{{ proposalNote }}</div>
           </div>
 
         </form>
@@ -205,7 +237,7 @@
             @classify="classify"
             @remove-classification="removeClassification"
           />
-          <ProfileTryPanel v-if="canEdit" :draft="() => toConfig(draft)" :dirty="dirty" />
+          <ProfileTryPanel v-if="canEdit" :draft="() => toConfig(draft)" :dirty="dirty" :profile-name="saved.name" :candidate="policyMode ? () => candidateDocument() : undefined" />
         </div>
       </div>
 
@@ -223,6 +255,20 @@
         </div>
       </div>
 
+      <PolicyDiffDialog
+        v-if="policyMode"
+        :open="diffOpen"
+        :candidate="pendingCandidate"
+        :base="policyData?.revision ?? 0"
+        :before="baseProfile"
+        :after="pendingCandidate?.profiles?.[saved.name]"
+        :title="`Save ${saved.title || saved.name}?`"
+        :busy="saving"
+        diff-heading="This profile, before and after"
+        @close="diffOpen = false"
+        @confirm="confirmPolicySave"
+        @reload="diffOpen = false; reloadFromServer()"
+      />
       <ProfileRenameDialog :open="renameOpen" :profile="saved" @close="renameOpen = false" @renaming="renaming = true" @rename-failed="renaming = false" @renamed="onRenamed" />
       <ProfileDeleteDialog :open="deleteOpen" :profile="saved" @close="deleteOpen = false" @deleted="onDeleted" />
       <AssignClientDialog :open="assignOpen" :profile-name="saved.name" @close="assignOpen = false" @assigned="loadProfile" />
@@ -239,7 +285,15 @@ import ProfileTryPanel from '@/components/profiles/ProfileTryPanel.vue'
 import ProfileRenameDialog from '@/components/profiles/ProfileRenameDialog.vue'
 import ProfileDeleteDialog from '@/components/profiles/ProfileDeleteDialog.vue'
 import AssignClientDialog from '@/components/profiles/AssignClientDialog.vue'
+import RuleList from '@/components/policy/RuleList.vue'
+import PolicySource from '@/components/policy/PolicySource.vue'
+import PolicyDiffDialog from '@/components/policy/PolicyDiffDialog.vue'
 import api from '@/services/api'
+import { POLICY_CHANGED_EVENT } from '@/utils/policyEvents'
+import { documentWith, fieldsFromProfile, issuesByField, pointerSegments, profileFromDraft, ruleToDraft, simpleList, toggleTool, type FormProblem, type ProfileFields, type RuleDraft } from '@/utils/policyRules'
+import { profileRange, ruleRange, type LineRange } from '@/utils/policySource'
+import { conflictText, proposalText, savePolicyDocument } from '@/utils/policySave'
+import type { PolicyDocument, PolicyDocumentData, PolicyIssue, PolicyProfile } from '@/types/policy'
 import { useAuthStore } from '@/stores/auth'
 import { useClientsStore, CLIENT_BINDING_CHANGED_EVENT, CREDENTIALS_CHANGED_EVENT } from '@/stores/clients'
 import { useClientBindingsStore } from '@/stores/clientBindings'
@@ -342,8 +396,11 @@ function toConfig(d: Draft, remoteSeen: boolean | null = remoteBase.value): Prof
   if (d.max_tier) cfg.max_tier = d.max_tier
   if (d.unannotated) cfg.unannotated = d.unannotated
   const tools: ProfileToolRules = {}
-  if (d.allow.length) tools.allow = [...d.allow]
-  if (d.deny.length) tools.deny = [...d.deny]
+  // In policy mode the simple allow / deny rules are the lists (Try it sends them).
+  const allow = policyMode.value ? simpleList(rules.value, 'allow') : d.allow
+  const deny = policyMode.value ? simpleList(rules.value, 'deny') : d.deny
+  if (allow.length) tools.allow = [...allow]
+  if (deny.length) tools.deny = [...deny]
   if (Object.keys(d.classify).length) tools.classify = { ...d.classify }
   if (Object.keys(tools).length) cfg.tools = tools
   const code = triTo(d.code_execution)
@@ -390,8 +447,76 @@ let unmounted = false
 // events the rename emits must not reload the OLD name (a 404 per event).
 const renaming = ref(false)
 
-const draftTools = computed<ProfileToolRules>(() => ({ allow: draft.allow, deny: draft.deny, classify: draft.classify }))
-const dirty = computed(() => Boolean(saved.value) && JSON.stringify(toConfig(draft)) !== JSON.stringify(toConfig(draftFrom(saved.value as ProfileView), null)))
+// --- Spec 149: the policy document -------------------------------------------
+// While a policy revision is in force (and this caller may read it), the
+// editor edits the profile in the document: the form's fields and the rule
+// list are written onto the loaded profile and saved with PUT /policy against
+// the revision the editor loaded, after the diff dialog (FR-041). Without a
+// revision (or for a reader that cannot load the document) the Spec 108 PUT
+// /profiles/{name} path below is unchanged.
+const policyData = ref<PolicyDocumentData | null>(null)
+const policyNote = ref('')
+const rules = ref<RuleDraft[]>([])
+const baseProfile = computed<PolicyProfile | null>(() => policyData.value?.document?.profiles?.[props.name] ?? null)
+const policyMode = computed(() => canEdit.value && Boolean(saved.value) && Boolean(policyData.value?.revision) && Boolean(baseProfile.value))
+const baseFields = computed<ProfileFields | null>(() => (baseProfile.value ? fieldsFromProfile(baseProfile.value, DEFAULT_RESPONSE_LIMIT) : null))
+const diffOpen = ref(false)
+const pendingCandidate = ref<PolicyDocument | null>(null)
+const saveConflict = ref('')
+const proposalNote = ref('')
+const serverIssues = ref<PolicyIssue[]>([])
+const validating = ref(false)
+const validated = ref(false)
+const sourceOpen = ref(false)
+const sourceEl = ref<HTMLDetailsElement | null>(null)
+const sourceHighlight = ref<LineRange | null>(null)
+
+function fieldsOf(d: Draft): ProfileFields {
+  const { allow: _a, deny: _d, ...fields } = d
+  return { ...fields, classify: { ...d.classify }, servers: [...d.servers], switchable_to: [...d.switchable_to] }
+}
+function draftFromPolicy(p: PolicyProfile): Draft {
+  return { ...(fieldsFromProfile(p, DEFAULT_RESPONSE_LIMIT) as Omit<Draft, 'allow' | 'deny'>), allow: [], deny: [] } as Draft
+}
+// The candidate profile; `problems` collects what the form refuses to send.
+function candidateProfile(problems: FormProblem[] = []): PolicyProfile | null {
+  if (!baseProfile.value || !baseFields.value) return null
+  return profileFromDraft(baseProfile.value, baseFields.value, fieldsOf(draft), rules.value, problems)
+}
+function candidateDocument(): PolicyDocument | null {
+  const doc = policyData.value?.document
+  const profile = candidateProfile()
+  return doc && profile ? documentWith(doc, props.name, profile) : null
+}
+// Local problems of the current draft (bad numbers, a repeated argument path).
+const liveProblems = computed<FormProblem[]>(() => {
+  if (!policyMode.value) return []
+  const problems: FormProblem[] = []
+  candidateProfile(problems)
+  return problems.filter(p => p.field.startsWith('rules.'))
+})
+const issueMap = computed(() => issuesByField(serverIssues.value, props.name, candidateDocumentSafe()))
+function candidateDocumentSafe(): PolicyDocument | null { try { return candidateDocument() } catch { return null } }
+const ruleIssues = computed(() => {
+  const out = new Map<string, PolicyIssue[]>()
+  for (const [k, v] of issueMap.value) if (/^rules\.\d+$/.test(k)) out.set(k, v)
+  return out
+})
+// Issues outside the rules: profile fields (also shown next to the field after a save), the document.
+const otherIssues = computed(() => {
+  const out: PolicyIssue[] = []
+  for (const [k, v] of issueMap.value) if (!k.startsWith('rules.')) out.push(...v)
+  return out
+})
+
+const draftTools = computed<ProfileToolRules>(() => (policyMode.value
+  ? { allow: simpleList(rules.value, 'allow'), deny: simpleList(rules.value, 'deny'), classify: draft.classify }
+  : { allow: draft.allow, deny: draft.deny, classify: draft.classify }))
+const dirty = computed(() => {
+  if (!saved.value) return false
+  if (policyMode.value) return JSON.stringify(candidateProfile()) !== JSON.stringify(baseProfile.value)
+  return JSON.stringify(toConfig(draft)) !== JSON.stringify(toConfig(draftFrom(saved.value as ProfileView), null))
+})
 const usedByAny = computed(() => {
   const used = saved.value?.used_by
   return Boolean(used && (used.clients.length || used.tokens.length || used.anonymous_profile))
@@ -433,6 +558,8 @@ function clearErrors() {
   for (const key of Object.keys(fieldErrors)) delete fieldErrors[key]
   saveError.value = ''
   guard.value = null
+  saveConflict.value = ''
+  proposalNote.value = ''
 }
 
 // Every load takes a ticket; a response that is not the latest is dropped. A
@@ -444,8 +571,9 @@ let loadTicket = 0
 async function loadProfile(ticket: number = ++loadTicket): Promise<boolean> {
   const name = props.name
   try {
-    const view = await api.getProfile(name)
+    const [view, policy] = await Promise.all([api.getProfile(name), loadPolicy()])
     if (ticket !== loadTicket) return false
+    policyData.value = policy
     saved.value = view
     notFound.value = false
     loadError.value = ''
@@ -456,6 +584,33 @@ async function loadProfile(ticket: number = ++loadTicket): Promise<boolean> {
     saved.value = null
   }
   return true
+}
+
+// GET /policy. Any failure (no administrator, an older core) leaves the editor
+// on the Spec 108 path; a missing revision says why.
+async function loadPolicy(): Promise<PolicyDocumentData | null> {
+  if (!canEdit.value) return null
+  try {
+    const data = await api.getPolicy()
+    policyNote.value = data?.revision ? '' : 'Rules with conditions need a policy file; it is created with the first profile change.'
+    return data?.revision && data.document ? data : null
+  } catch {
+    policyNote.value = ''
+    return null
+  }
+}
+
+function resetFromPolicy() {
+  if (!baseProfile.value) return
+  Object.assign(draft, draftFromPolicy(baseProfile.value))
+  rules.value = (baseProfile.value.rules ?? []).map(ruleToDraft)
+  serverIssues.value = []
+  validated.value = false
+}
+
+function resetDraft() {
+  if (policyMode.value) resetFromPolicy()
+  else if (saved.value) Object.assign(draft, draftFrom(saved.value))
 }
 
 async function loadTools(ticket: number) {
@@ -478,7 +633,8 @@ async function loadTools(ticket: number) {
 // The draft's content, independent of which profile it is for. Compared before
 // and after an await to tell whether the operator edited meanwhile.
 function draftSnapshot(): string {
-  return JSON.stringify({ ...toConfig(draft), name: '' })
+  // The rules as edited (not as written): independent of the loaded baseline.
+  return JSON.stringify({ ...toConfig(draft), name: '', rules: rules.value.map(r => (r.readOnly ? r.original : r.form)) })
 }
 
 // `force` replaces the draft whatever it holds (an explicit reload, or a switch
@@ -493,7 +649,7 @@ async function load(force = false) {
   if (!current) return
   if (saved.value) {
     if (force || draftSnapshot() === before) {
-      Object.assign(draft, draftFrom(saved.value))
+      resetDraft()
       remoteBase.value = null
       changedElsewhere.value = false
     } else {
@@ -520,6 +676,7 @@ async function save() {
     void revealRefusal()
     return
   }
+  if (policyMode.value) { openPolicySave(); return }
   saving.value = true
   // The profile this save is for: if the operator navigates to another profile
   // while the PUT is in flight, its answer must not replace the new page's state.
@@ -562,6 +719,118 @@ async function save() {
   }
 }
 
+// Spec 149 FR-041: Save shows the diff and the backup notice first; the write
+// carries the revision the editor loaded.
+function openPolicySave() {
+  const problems: FormProblem[] = []
+  const profile = candidateProfile(problems)
+  const doc = policyData.value?.document
+  if (problems.length || !profile || !doc) {
+    for (const p of problems) if (!p.field.startsWith('rules.')) fieldErrors[p.field] = p.message
+    if (problems.some(p => p.field.startsWith('rules.'))) saveError.value = 'Fix the marked rule fields first.'
+    void revealRefusal()
+    return
+  }
+  pendingCandidate.value = documentWith(doc, props.name, profile)
+  diffOpen.value = true
+}
+
+async function confirmPolicySave() {
+  const candidate = pendingCandidate.value
+  const base = policyData.value?.revision ?? 0
+  if (!candidate || saving.value) return
+  saving.value = true
+  const name = props.name
+  const sent = draftSnapshot()
+  try {
+    const result = await savePolicyDocument(candidate, base)
+    if (props.name !== name || unmounted) return
+    diffOpen.value = false
+    switch (result.kind) {
+      case 'applied': {
+        warnings.value = result.warnings.map(w => w.message)
+        // Edits typed while the write was in flight stay in the draft against the new baseline.
+        const untouched = draftSnapshot() === sent
+        const ticket = ++loadTicket
+        await loadProfile(ticket)
+        if (ticket !== loadTicket || props.name !== name) return
+        if (untouched) { resetDraft(); remoteBase.value = null }
+        savedNote.value = result.noChange ? 'No change' : `Saved as revision ${result.revision?.id ?? ''}`.trim()
+        void profiles.fetchProfiles()
+        await loadTools(loadTicket)
+        break
+      }
+      case 'proposal':
+        proposalNote.value = proposalText(result.proposal)
+        break
+      case 'conflict':
+        saveConflict.value = conflictText(result.current)
+        void revealRefusal(false)
+        break
+      case 'invalid': {
+        serverIssues.value = result.errors
+        for (const issue of result.errors) {
+          const seg = pointerSegments(issue.path)
+          if (seg[0] !== 'profiles' || seg[1] !== name || seg[2] === 'rules') continue
+          const field = seg[2] === 'capabilities' ? seg[3] : seg[2]
+          if (field && !fieldErrors[field]) fieldErrors[field] = issue.message
+        }
+        saveError.value = result.message || 'The policy would be invalid; nothing was saved.'
+        void revealRefusal()
+        break
+      }
+      case 'refused':
+        if (isGuardRefusal(result.error)) guard.value = result.error
+        else saveError.value = describeError(result.error, 'Failed to save the profile')
+        void revealRefusal()
+        break
+    }
+  } finally {
+    saving.value = false
+  }
+}
+
+// Live validation (T118): the candidate goes to POST /policy/validate, debounced;
+// the answer's issues are shown next to the fields they name, as is.
+let validateTimer: ReturnType<typeof setTimeout> | null = null
+let validateTicket = 0
+watch(() => (policyMode.value && dirty.value ? draftSnapshot() : ''), snapshot => {
+  if (validateTimer) clearTimeout(validateTimer)
+  validated.value = false
+  if (!snapshot) { serverIssues.value = []; validating.value = false; return }
+  validating.value = true
+  validateTimer = setTimeout(() => { validateTimer = null; void runValidation() }, 400)
+})
+async function runValidation() {
+  const mine = ++validateTicket
+  const doc = candidateDocumentSafe()
+  if (!doc) { validating.value = false; return }
+  try {
+    const view = await api.validatePolicy({ document: doc })
+    if (mine !== validateTicket || unmounted) return
+    serverIssues.value = view.errors ?? []
+    validated.value = true
+  } catch (err) {
+    if (mine !== validateTicket || unmounted) return
+    const e = err as ApiError
+    // A 422 from the strict parser carries its issues; other failures say nothing new.
+    serverIssues.value = e.errors ?? []
+    validated.value = Boolean(e.errors)
+  } finally {
+    if (mine === validateTicket) validating.value = false
+  }
+}
+
+function showRuleSource(id: string) {
+  const yaml = policyData.value?.yaml ?? ''
+  sourceHighlight.value = ruleRange(yaml, props.name, id) ?? profileRange(yaml, props.name)
+  if (sourceEl.value) sourceEl.value.open = true
+  sourceOpen.value = true
+}
+watch(() => [sourceOpen.value, policyData.value?.yaml] as const, ([open]) => {
+  if (open && !sourceHighlight.value) sourceHighlight.value = profileRange(policyData.value?.yaml ?? '', props.name)
+})
+
 // Focus is "where it was" if it is still there or has only fallen to <body> (a
 // disabled Save button drops it there); anything else is a move by the user.
 function focusStayed(at: Element | null): boolean {
@@ -601,7 +870,7 @@ async function revealRefusal(mayMoveFocusToField = true) {
 
 function discard() {
   if (!saved.value) return
-  Object.assign(draft, draftFrom(saved.value))
+  resetDraft()
   remoteBase.value = null
   clearErrors()
   savedNote.value = ''
@@ -609,6 +878,7 @@ function discard() {
 
 // --- draft edits from the table ------------------------------------------------
 function toggleRule(payload: { list: 'allow' | 'deny'; key: string }) {
+  if (policyMode.value) { rules.value = toggleTool(rules.value, payload.list, payload.key); return }
   const list = draft[payload.list]
   const index = list.indexOf(payload.key)
   if (index >= 0) list.splice(index, 1)
@@ -650,7 +920,7 @@ function onChangedElsewhere() {
     changedElsewhere.value = true
     // An untouched remote checkbox follows the stored value even while other edits
     // are pending; it is never sent unless the operator toggles it.
-    if (remoteBase.value === null) {
+    if (remoteBase.value === null && !policyMode.value) {
       const name = props.name
       void api.getProfile(name).then(view => {
         if (props.name !== name || remoteBase.value !== null) return
@@ -670,12 +940,15 @@ onMounted(() => {
   window.addEventListener(PROFILES_CHANGED_EVENT, onChangedElsewhere)
   window.addEventListener(CLIENT_BINDING_CHANGED_EVENT, onChangedElsewhere)
   window.addEventListener(CREDENTIALS_CHANGED_EVENT, onChangedElsewhere)
+  window.addEventListener(POLICY_CHANGED_EVENT, onChangedElsewhere)
 })
 onBeforeUnmount(() => {
   unmounted = true
   window.removeEventListener(PROFILES_CHANGED_EVENT, onChangedElsewhere)
   window.removeEventListener(CLIENT_BINDING_CHANGED_EVENT, onChangedElsewhere)
   window.removeEventListener(CREDENTIALS_CHANGED_EVENT, onChangedElsewhere)
+  window.removeEventListener(POLICY_CHANGED_EVENT, onChangedElsewhere)
+  if (validateTimer) clearTimeout(validateTimer)
 })
 watch(() => props.name, () => { renaming.value = false; void load(true) })
 </script>

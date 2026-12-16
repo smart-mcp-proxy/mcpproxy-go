@@ -343,8 +343,9 @@ export const useSystemStore = defineStore('system', () => {
     // profiles store and the clients store refetch. Scoped subscribers never
     // receive either event, so nothing relies on them for correctness.
     // Spec 115: credentials.changed (issue/revoke/forget on any surface) is the
-    // same kind of invalidation.
-    for (const name of ['profiles.changed', 'client.binding_changed', 'credentials.changed', 'services.changed']) {
+    // same kind of invalidation. Spec 149: policy.changed and policy.proposal
+    // (administrator sessions only) refresh the policy history and proposals.
+    for (const name of ['profiles.changed', 'client.binding_changed', 'credentials.changed', 'services.changed', 'policy.changed', 'policy.proposal']) {
       es.addEventListener(name, (event) => {
         let detail: unknown = null
         try { detail = JSON.parse((event as MessageEvent).data) } catch { /* the event is a bare invalidation */ }

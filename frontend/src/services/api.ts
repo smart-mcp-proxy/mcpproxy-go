@@ -2,6 +2,7 @@ import type { APIResponse, Server, Tool, ToolApproval, SearchResult, StatusUpdat
 import type { ProfileConfig, ProfileList, ProfileView, ProfileWriteResult, ProfileRenameResult, ProfileDeleteResult, EffectiveToolsResult, TryProfileResponse, AccessExplanation, ExplainSubjectQuery, ClientView, ClientsResponse, BulkAssignResponse, CustomClientResponse, RotateResponse, UpgradePreview, UpgradeApplyResult, ForgetClientResponse, RevokeCredentialResponse, ConnectOptions, OAuthAuthorization, OAuthApprovalBody, OAuthPreview, OAuthDecision, SkillsListResponse, SkillContentResponse, SkillCopy, SkillsResponse, InstructionsResponse, InstructionsDecisionResponse, WorkSession, WorkSessionListParams, WorkSessionListResponse, WorkSessionTimelineParams, WorkSessionTimelineResponse } from '@/types/api'
 import type { ServerRenameResult, ServiceConfig, ServiceImageInfo, ServiceView, RemoteOAuthStatus, RemoteClient, RemoteSignInRequest, RemoteClientCreate } from '@/types/api'
 
+import type { PolicyCandidateView, PolicyDocument, PolicyDocumentData, PolicyIssue, PolicyProposal, PolicyRevision, PolicyRevisionDiff, PolicyRuleOp, PolicyWriteOutcome } from '@/types/policy'
 import { joinHoldEvidence, type HoldEvidenceSource } from '@/utils/holdEvidence'
 
 // Event types for API service
@@ -65,6 +66,10 @@ export class ApiError extends Error {
   conflicting_token?: string
   remediation?: string
   action?: string
+  // Spec 149 policy doors: 422 policy_invalid issues, 409 revision_conflict head.
+  errors?: PolicyIssue[]
+  warnings?: PolicyIssue[]
+  current_revision?: number
   constructor(status: number, body: Record<string, any>, fallback: string) {
     super(typeof body?.error === 'string' && body.error ? body.error : fallback)
     this.name = 'ApiError'
@@ -78,6 +83,9 @@ export class ApiError extends Error {
     this.conflicting_token = body?.conflicting_token
     this.remediation = body?.remediation
     this.action = body?.action
+    if (Array.isArray(body?.errors)) this.errors = body.errors
+    if (Array.isArray(body?.warnings)) this.warnings = body.warnings
+    if (typeof body?.current_revision === 'number') this.current_revision = body.current_revision
   }
 }
 
@@ -311,7 +319,7 @@ class APIService {
   // the whole error body. It reports an auth error for a 401 only: a 403 from
   // requireServerOp means "not an administrator" and is shown inline, never as
   // a lost API key.
-  private async requestRaw<T>(endpoint: string, options: RequestInit = {}): Promise<APIResponse<T>> {
+  private async requestRaw<T>(endpoint: string, options: RequestInit = {}, onStatus?: (status: number) => void): Promise<APIResponse<T>> {
     if (!this.initialized) this.initializeAPIKey()
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -340,8 +348,16 @@ class APIService {
       if (response.status === 401) this.emitAuthError(error.message, response.status)
       throw error
     }
+    onStatus?.(response.status)
     if (response.status === 204) return { success: true } as APIResponse<T>
     return (await response.json()) as APIResponse<T>
+  }
+
+  // requestRaw plus the HTTP status, for doors whose 200 and 202 differ.
+  private async requestWithStatus<T>(endpoint: string, options: RequestInit = {}): Promise<{ status: number; response: APIResponse<T> }> {
+    let status = 0
+    const response = await this.requestRaw<T>(endpoint, options, s => { status = s })
+    return { status, response }
   }
 
   // The unwrapped form the new Profiles v3 methods return: the envelope's data.
@@ -433,6 +449,79 @@ class APIService {
 
   tryProfile(body: { profile: ProfileConfig; query: string; limit?: number }): Promise<TryProfileResponse> {
     return this.data<TryProfileResponse>('/api/v1/profiles/try', { method: 'POST', body: JSON.stringify(body) })
+  }
+
+  // --- Spec 149 policy document (contracts/rest-api.md) ------------------------
+  // Every method throws an ApiError; a write carries the base revision in
+  // If-Match and answers 200 (applied) or 202 (stored as a proposal).
+
+  getPolicy(opts: { revision?: number } = {}): Promise<PolicyDocumentData> {
+    return this.data<PolicyDocumentData>(`/api/v1/policy${queryString({ revision: opts.revision })}`)
+  }
+
+  validatePolicy(candidate: { document?: PolicyDocument; ops?: PolicyRuleOp[] }): Promise<PolicyCandidateView> {
+    return this.data<PolicyCandidateView>('/api/v1/policy/validate', { method: 'POST', body: JSON.stringify(candidate) })
+  }
+
+  diffPolicy(candidate: { document?: PolicyDocument; ops?: PolicyRuleOp[] }): Promise<PolicyCandidateView> {
+    return this.data<PolicyCandidateView>('/api/v1/policy/diff', { method: 'POST', body: JSON.stringify(candidate) })
+  }
+
+  private async policyWrite(endpoint: string, method: string, base: number, body?: unknown): Promise<PolicyWriteOutcome> {
+    const init: RequestInit = { method, headers: { 'If-Match': `"${base}"` } }
+    if (body !== undefined) init.body = JSON.stringify(body)
+    const { status, response } = await this.requestWithStatus<Omit<PolicyWriteOutcome, 'status'>>(endpoint, init)
+    return { ...(response.data ?? {}), status }
+  }
+
+  putPolicy(document: PolicyDocument, base: number): Promise<PolicyWriteOutcome> {
+    return this.policyWrite('/api/v1/policy', 'PUT', base, { document })
+  }
+
+  patchPolicyRules(ops: PolicyRuleOp[], base: number, extra: { reason?: string; decision_id?: string } = {}): Promise<PolicyWriteOutcome> {
+    return this.policyWrite('/api/v1/policy/rules', 'PATCH', base, { ops, ...extra })
+  }
+
+  listPolicyRevisions(limit = 50): Promise<{ revisions: PolicyRevision[] }> {
+    return this.data<{ revisions: PolicyRevision[] }>(`/api/v1/policy/revisions${queryString({ limit })}`)
+  }
+
+  getPolicyRevision(id: number): Promise<{ revision: PolicyRevision; document: PolicyDocument }> {
+    return this.data<{ revision: PolicyRevision; document: PolicyDocument }>(`/api/v1/policy/revisions/${id}`)
+  }
+
+  getPolicyRevisionDiff(id: number): Promise<PolicyRevisionDiff> {
+    return this.data<PolicyRevisionDiff>(`/api/v1/policy/revisions/${id}/diff`)
+  }
+
+  rollbackPolicy(to: number, base: number): Promise<PolicyWriteOutcome> {
+    return this.policyWrite('/api/v1/policy/rollback', 'POST', base, { to })
+  }
+
+  // POST /policy/explain on this build takes {subject, tool, document?}: no
+  // sample arguments yet (Spec 149 slice 4b), so none are sent.
+  explainPolicy(body: { subject?: string; tool: string; document?: PolicyDocument }): Promise<AccessExplanation> {
+    return this.data<AccessExplanation>('/api/v1/policy/explain', { method: 'POST', body: JSON.stringify(body) })
+  }
+
+  listPolicyProposals(state?: string): Promise<{ proposals: PolicyProposal[] }> {
+    return this.data<{ proposals: PolicyProposal[] }>(`/api/v1/policy/proposals${queryString({ state })}`)
+  }
+
+  getPolicyProposal(id: string): Promise<PolicyProposal> {
+    return this.data<PolicyProposal>(`/api/v1/policy/proposals/${encodeURIComponent(id)}`)
+  }
+
+  approvePolicyProposal(id: string, head: number): Promise<PolicyWriteOutcome> {
+    return this.policyWrite(`/api/v1/policy/proposals/${encodeURIComponent(id)}/approve`, 'POST', head)
+  }
+
+  rejectPolicyProposal(id: string, reason = ''): Promise<PolicyProposal> {
+    return this.data<PolicyProposal>(`/api/v1/policy/proposals/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) })
+  }
+
+  rebasePolicyProposal(id: string): Promise<PolicyProposal> {
+    return this.data<PolicyProposal>(`/api/v1/policy/proposals/${encodeURIComponent(id)}/rebase`, { method: 'POST' })
   }
 
   explainAccess(subject: ExplainSubjectQuery): Promise<AccessExplanation> {

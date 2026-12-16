@@ -8,6 +8,8 @@
       <button v-if="!tenant" type="button" class="btn btn-primary" data-test="profiles-add" @click="createOpen = true">Add profile</button>
     </div>
 
+    <PolicyHealthBanner v-if="!tenant" :health="policy?.health" />
+
     <div v-if="store.error" role="alert" class="alert alert-error" data-test="profiles-error">
       <span>{{ errorText }}</span>
       <button type="button" class="btn btn-sm" data-test="profiles-retry" @click="store.fetchProfiles()">Retry</button>
@@ -49,6 +51,12 @@
       </div>
     </div>
 
+    <!-- Spec 149 FR-043: proposals and the revision history (administrators, policy in force). -->
+    <template v-if="!tenant && policy?.revision">
+      <ProposalsPanel :head="policy.revision" :refresh-key="policyRefresh" @changed="loadPolicy" />
+      <RevisionHistory :head="policy.revision" :head-document="policy.document ?? null" :refresh-key="policyRefresh" @changed="loadPolicy" />
+    </template>
+
     <ProfileCreateDialog :open="createOpen" @close="createOpen = false" @created="onCreated" />
     <AssignClientDialog :open="!!assignTo" :profile-name="assignTo" @close="assignTo = ''" @assigned="store.fetchProfiles()" />
     <ProfileDeleteDialog v-if="deleting" :open="true" :profile="deleting" @close="deleting = null" @deleted="onDeleted" />
@@ -62,6 +70,11 @@ import ProfileCard from '@/components/profiles/ProfileCard.vue'
 import ProfileCreateDialog from '@/components/profiles/ProfileCreateDialog.vue'
 import ProfileDeleteDialog from '@/components/profiles/ProfileDeleteDialog.vue'
 import AssignClientDialog from '@/components/profiles/AssignClientDialog.vue'
+import PolicyHealthBanner from '@/components/policy/PolicyHealthBanner.vue'
+import ProposalsPanel from '@/components/policy/ProposalsPanel.vue'
+import RevisionHistory from '@/components/policy/RevisionHistory.vue'
+import { POLICY_CHANGED_EVENT, POLICY_PROPOSAL_EVENT } from '@/utils/policyEvents'
+import type { PolicyDocumentData } from '@/types/policy'
 import { useAuthStore } from '@/stores/auth'
 import { useProfilesStore } from '@/stores/profiles'
 import { useClientsStore } from '@/stores/clients'
@@ -102,6 +115,26 @@ function scheduleAccessCountsRefresh() {
   countsRefreshTimer = setTimeout(() => { countsRefreshTimer = null; void refreshAccessCounts() }, 150)
 }
 
+// Spec 149: the policy document's head, health and the panels that hang off it.
+// A failure (no administrator, an older core) shows none of them.
+const policy = ref<PolicyDocumentData | null>(null)
+const policyRefresh = ref(0)
+let policyTicket = 0
+async function loadPolicy() {
+  const mine = ++policyTicket
+  if (tenant.value) { policy.value = null; return }
+  try {
+    const data = await api.getPolicy()
+    if (mine === policyTicket) { policy.value = data; policyRefresh.value++ }
+  } catch {
+    if (mine === policyTicket) policy.value = null
+  }
+}
+function onPolicyEvent() {
+  void loadPolicy()
+  void store.fetchProfiles()
+}
+
 const errorText = computed(() => {
   if (store.errorStatus === 503) return 'Profile evaluation is unavailable; retry in a moment'
   return store.error ?? 'Failed to load profiles'
@@ -138,10 +171,16 @@ onMounted(() => {
   // Who uses a profile (client names) comes from the clients store.
   if (!tenant.value && (!clients.allClients.length || clients.stale)) void clients.refreshPresence()
   window.addEventListener('mcpproxy:servers-changed', scheduleAccessCountsRefresh)
+  window.addEventListener(POLICY_CHANGED_EVENT, onPolicyEvent)
+  window.addEventListener(POLICY_PROPOSAL_EVENT, onPolicyEvent)
+  void loadPolicy()
 })
 onUnmounted(() => {
   countsGeneration++
   if (countsRefreshTimer) clearTimeout(countsRefreshTimer)
   window.removeEventListener('mcpproxy:servers-changed', scheduleAccessCountsRefresh)
+  window.removeEventListener(POLICY_CHANGED_EVENT, onPolicyEvent)
+  window.removeEventListener(POLICY_PROPOSAL_EVENT, onPolicyEvent)
+  policyTicket++
 })
 </script>
