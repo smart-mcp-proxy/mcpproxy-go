@@ -3901,11 +3901,10 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	result, err := p.dispatchOnEpoch(dispatchCtx, certified, toolName, args)
 	p.noteUpstreamDispatched(dispatchCtx) // one attempt per request that reached the transport
 
-	// Spec 149 FR-055: a call never handed to the transport keeps no limit unit.
-	callDecision.settleDispatch(dispatchCtx)
-
 	outcome := p.beginUpstreamOutcome(dispatchCtx, serverName, callInc)
 	defer outcome.record() // Spec 126 FR-035: one outcome on every exit below
+	// Spec 149 FR-055: a call never handed to the transport keeps no limit unit.
+	callDecision.settleDispatch(dispatchCtx)
 	callerr.Observe(ctx, result, err)
 	fwdOut := fwdSink.Outbound()
 	duration := time.Since(startTime)
