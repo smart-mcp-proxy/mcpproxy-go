@@ -477,19 +477,45 @@ func TestBudget_PendingUnitCountsUntilDispatch(t *testing.T) {
 	mustRefuse(t, b3, at(66), r)
 	mustReserve(t, b3, at(126), r)
 
-	// A rule dropped while a call waits: its pending unit is not charged to
-	// the rule's new budget, and its Release changes nothing there.
+	// A rule removed and restored while a call waits (round-5 review): the
+	// pending unit still counts under the restored rule and is charged at
+	// its dispatch. A rule removed and not restored charges nothing at the
+	// dispatch, and its record goes with the last pending unit.
+	with := mustCompile(t, fmt.Sprintf(budgetSyncDoc, "      - {id: r, effect: limit, tools: [\"github:*\"], limit: {per_minute: 1}}\n"))
+	without := mustCompile(t, fmt.Sprintf(budgetSyncDoc, "      - {id: other, effect: limit, tools: [\"github:*\"], limit: {per_minute: 1}}\n"))
 	b7 := NewBudgets()
+	b7.Sync(with, at(0))
 	res7, _ := b7.ReservePending(at(0), r)
-	b7.Sync(&Compiled{Profiles: map[string]*CompiledProfile{}}, at(1))
-	mustReserve(t, b7, at(2), r)
-	res7.Restamp(at(3))
-	if n := b7.entries(r.Key); n != 1 {
-		t.Fatalf("entries after restamp of a dropped rule's unit = %d, want 1", n)
+	b7.Sync(without, at(1))
+	b7.Sync(with, at(2))
+	mustRefuse(t, b7, at(10), r) // the pending unit still holds the one unit
+	res7.Restamp(at(20))
+	mustRefuse(t, b7, at(21), r)
+	mustReserve(t, b7, at(81), r)
+
+	b8 := NewBudgets()
+	b8.Sync(with, at(0))
+	res8, _ := b8.ReservePending(at(0), r)
+	b8.Sync(without, at(1))
+	b8.Sync(without, at(2)) // a later revision without it keeps the hold
+	res8.Restamp(at(3))
+	if n := b8.entries(r.Key); n != 0 {
+		t.Fatalf("entries after the dispatch of a removed rule's unit = %d, want 0", n)
 	}
-	res7.Release()
-	if n := b7.entries(r.Key); n != 1 {
-		t.Fatalf("entries after release = %d, want 1", n)
+	if n := len(b8.rules); n != 1 {
+		t.Fatalf("rule records = %d, want 1 (the removed rule's record goes with its last pending unit)", n)
+	}
+	b8.Sync(with, at(4))
+	mustReserve(t, b8, at(5), r)
+
+	// Release of a removed rule's pending unit drops its record too.
+	b9 := NewBudgets()
+	b9.Sync(with, at(0))
+	res9, _ := b9.ReservePending(at(0), r)
+	b9.Sync(without, at(1))
+	res9.Release()
+	if n := len(b9.rules); n != 1 {
+		t.Fatalf("rule records after release = %d, want 1", n)
 	}
 
 	// Several pending units: each counts; the retry names the oldest

@@ -35,7 +35,7 @@ type Budgets struct {
 
 func (b *Budgets) newRule(window time.Duration) *ruleBudget {
 	b.lastGen++
-	return &ruleBudget{window: window, gen: b.lastGen, pgen: b.lastGen, callers: map[Identity][]time.Time{}, pending: map[Identity]int{}}
+	return &ruleBudget{window: window, gen: b.lastGen, callers: map[Identity][]time.Time{}, pending: map[Identity]int{}}
 }
 
 // reset starts the rule's budgets spent for one window of the new length.
@@ -106,9 +106,44 @@ type ruleBudget struct {
 	// dispatched or released, per caller: they hold no time and never leave
 	// the window while they wait.
 	pending map[Identity]int
-	// pgen is the generation of pending: it changes only when the rule's
-	// budget is recreated (the rule was dropped), not on a unit change.
-	pgen uint64
+	// dropped: the rule left the policy while calls it admitted still wait
+	// for their dispatch. The record stays, holding only those pending
+	// units, so a rule restored before they are dispatched still counts
+	// them; it goes once the last one is dispatched or released.
+	dropped bool
+}
+
+// drop removes the rule's budget, or keeps only its pending units.
+func (b *Budgets) drop(rk budgetRuleKey, rb *ruleBudget) {
+	if len(rb.pending) == 0 {
+		delete(b.rules, rk)
+		return
+	}
+	b.lastGen++
+	rb.gen = b.lastGen
+	rb.dropped = true
+	rb.spentUntil = time.Time{}
+	rb.callers = map[Identity][]time.Time{}
+}
+
+// restore brings a dropped rule back into the policy with an empty budget
+// under window: only the pending units it kept count.
+func (b *Budgets) restore(rb *ruleBudget, window time.Duration) {
+	b.lastGen++
+	rb.gen = b.lastGen
+	rb.dropped = false
+	rb.window = window
+	rb.spentUntil = time.Time{}
+	rb.callers = map[Identity][]time.Time{}
+}
+
+// settlePending ends one pending unit of caller; a dropped rule's record
+// goes with its last pending unit.
+func (b *Budgets) settlePending(rk budgetRuleKey, rb *ruleBudget, caller Identity) {
+	rb.dropPending(caller)
+	if rb.dropped && len(rb.pending) == 0 {
+		delete(b.rules, rk)
+	}
 }
 
 // sweepEvery bounds the memory held by callers that went idle: every so
@@ -162,7 +197,7 @@ func (b *Budgets) reserveUnits(now time.Time, pending bool, reqs []BudgetRequest
 		rb := b.rules[rk]
 		if pending {
 			rb.pending[r.Key.Caller]++
-			res.units = append(res.units, reservedUnit{rule: rk, caller: r.Key.Caller, gen: rb.pgen, at: now})
+			res.units = append(res.units, reservedUnit{rule: rk, caller: r.Key.Caller, at: now})
 			continue
 		}
 		entries := rb.callers[r.Key.Caller]
@@ -216,6 +251,17 @@ func (b *Budgets) check(now time.Time, apply bool, reqs []BudgetRequest) *Budget
 				b.rules[rk] = rb
 			}
 			continue // a new budget is empty
+		}
+		if rb.dropped {
+			// The rule is in use again (a caller that does not Sync).
+			if apply {
+				b.restore(rb, window)
+			} else if held := rb.pending[r.Key.Caller]; held >= n {
+				spent(i, window)
+				continue
+			} else {
+				continue
+			}
 		}
 		if rb.window != window {
 			if !apply {
@@ -281,8 +327,8 @@ func (r *Reservation) Release() {
 		for _, u := range r.units {
 			rb := b.rules[u.rule]
 			if r.pending {
-				if rb != nil && rb.pgen == u.gen {
-					rb.dropPending(u.caller)
+				if rb != nil {
+					b.settlePending(u.rule, rb, u.caller)
 				}
 				continue
 			}
@@ -329,18 +375,22 @@ func (r *Reservation) Restamp(now time.Time) {
 	}
 	if r.pending {
 		// The dispatch: each unit leaves the pending count of its budget and
-		// is charged at now, under the budget's unit in force (a unit change
-		// while the call waited kept the pending unit counted). A budget
-		// dropped or recreated since (the rule left the policy) is not
-		// charged: that rule no longer selects the call.
+		// is charged at now, under the budget's unit in force (a unit change,
+		// or a removal and restore of the rule, while the call waited kept
+		// the pending unit counted). A rule no longer in the policy charges
+		// nothing.
 		r.pending = false
 		for k := range r.units {
 			u := &r.units[k]
 			rb := b.rules[u.rule]
-			if rb == nil || rb.pgen != u.gen {
+			if rb == nil {
 				continue
 			}
-			rb.dropPending(u.caller)
+			dropped := rb.dropped
+			b.settlePending(u.rule, rb, u.caller)
+			if dropped {
+				continue
+			}
 			entries := rb.callers[u.caller]
 			j := sort.Search(len(entries), func(j int) bool { return entries[j].After(now) })
 			entries = append(entries, time.Time{})
@@ -411,12 +461,16 @@ func (b *Budgets) Sync(c *Compiled, now time.Time) {
 			}
 		}
 		if rule == nil {
-			delete(b.rules, rk)
+			b.drop(rk, rb)
 			continue
 		}
 		window, _, ok := rule.Limit.Window()
 		if !ok {
-			delete(b.rules, rk)
+			b.drop(rk, rb)
+			continue
+		}
+		if rb.dropped {
+			b.restore(rb, window)
 			continue
 		}
 		if window != rb.window {
