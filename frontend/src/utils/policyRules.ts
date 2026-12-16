@@ -77,6 +77,12 @@ export interface MatcherRow {
   value: string
   /** The operand's type for the scalar kinds (all values of a list share it). */
   valueType: ScalarType
+  /**
+   * The row as loaded and the matcher it came from. A row left as loaded is
+   * written back as that matcher, byte for byte: the text fields trim and
+   * split list values, which must never rewrite an operand nobody touched.
+   */
+  source?: { path: string; kind: MatcherKind; optional: boolean; value: string; valueType: ScalarType; matcher: PolicyMatcher }
 }
 
 export interface RuleForm {
@@ -130,6 +136,22 @@ function scalarText(v: PolicyScalar): string {
 
 /** matcherToRow maps one matcher, or explains why the form cannot show it. */
 export function matcherToRow(path: string, m: PolicyMatcher): MatcherRow | string {
+  const row = matcherToRowOf(path, m)
+  if (typeof row === 'string') return row
+  row.source = { path: row.path, kind: row.kind, optional: row.optional, value: row.value, valueType: row.valueType, matcher: m }
+  return row
+}
+
+function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T
+}
+
+function rowUnchanged(row: MatcherRow): boolean {
+  const src = row.source
+  return Boolean(src && src.path === row.path && src.kind === row.kind && src.optional === row.optional && src.value === row.value && src.valueType === row.valueType)
+}
+
+function matcherToRowOf(path: string, m: PolicyMatcher): MatcherRow | string {
   if (!m || typeof m !== 'object' || Array.isArray(m)) return `argument ${path}: not a matcher object`
   const unknown = Object.keys(m).filter(k => !MATCHER_KEY_SET.has(k))
   if (unknown.length) return `argument ${path}: unknown matcher kind ${unknown.join(', ')}`
@@ -259,6 +281,7 @@ function parseScalar(text: string, type: ScalarType, label: string, problems: Fo
 }
 
 export function rowToMatcher(row: MatcherRow, problems: FormProblem[] = [], field = ''): PolicyMatcher {
+  if (rowUnchanged(row)) return clone(row.source!.matcher)
   const m: Record<string, unknown> = {}
   if (row.optional) m.optional = true
   const label = row.path || 'argument'
@@ -365,7 +388,7 @@ export function nextRuleId(drafts: RuleDraft[], effect: string): string {
  * simple rule names is taken out of every simple rule of that effect (a rule
  * left with no tool is removed); otherwise a new one-tool rule is added.
  */
-export function toggleTool(drafts: RuleDraft[], effect: 'allow' | 'deny', key: string): RuleDraft[] {
+export function toggleTool(drafts: RuleDraft[], effect: 'allow' | 'deny', key: string, loaded: RuleDraft[] = []): RuleDraft[] {
   if (simpleList(drafts, effect).includes(key)) {
     const out: RuleDraft[] = []
     for (const d of drafts) {
@@ -373,6 +396,15 @@ export function toggleTool(drafts: RuleDraft[], effect: 'allow' | 'deny', key: s
       const rest = lines(d.form.tools).filter(t => t !== key)
       if (rest.length) out.push({ ...d, form: { ...d.form, tools: rest.join('\n') } })
     }
+    return out
+  }
+  // Switched off and on again: the loaded rule that held exactly this tool comes
+  // back as it was (id, description, position), not as a new generated rule.
+  const used = usedRuleIds(drafts)
+  const at = loaded.findIndex(d => isSimpleRule(d, effect) && lines(d.form.tools).length === 1 && lines(d.form.tools)[0] === key && !used.has(d.form.id.trim()))
+  if (at >= 0) {
+    const out = [...drafts]
+    out.splice(Math.min(at, out.length), 0, loaded[at])
     return out
   }
   return [...drafts, newRuleDraft({ id: nextRuleId(drafts, effect), effect, selector: 'tools', tools: key })]
@@ -531,6 +563,9 @@ export function profileFromDraft(base: PolicyProfile, baseFields: ProfileFields,
   const baseRules = base.rules
   if (baseRules === undefined && ruleList.length === 0) delete o.rules
   else if (baseRules && ruleList.length === baseRules.length && ruleList.every((r, i) => same(r, baseRules[i]))) out.rules = baseRules
+  // No rules left: the key goes, as a profile that never had rules (a
+  // servers-only profile stays servers-only).
+  else if (ruleList.length === 0) delete o.rules
   else out.rules = ruleList
   return out
 }

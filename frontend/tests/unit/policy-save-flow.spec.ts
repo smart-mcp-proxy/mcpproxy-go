@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ProfileEditor from '@/views/ProfileEditor.vue'
+import AssignClientDialog from '@/components/profiles/AssignClientDialog.vue'
 import api from '@/services/api'
 import { makeProfile } from './fixtures/profiles108i'
 import type { PolicyDocument } from '@/types/policy'
@@ -182,6 +183,54 @@ describe('policy save flow (T114)', () => {
     expect(sent.profiles['work-ro'].rules![0]).toEqual({ id: 'deny-1', effect: 'deny', tools: ['github:*secret*'], args: { force: { equals: true } } })
     expect(wrapper.get('[data-test="policy-rule-0-args-error"]').text()).toBe('feature "args" is not supported by this build; the document cannot be enforced and is rejected')
   })
+
+  // Review round 1 (#2274): a reload while the draft is dirty keeps the base.
+  it('a reload while editing (an assignment) keeps the loaded revision as the base', async () => {
+    const wrapper = await mountEditor()
+    await wrapper.get('[data-test="profile-title"]').setValue('Work RO 2')
+    const moved = structuredClone(DOC)
+    moved.profiles['work-ro'].rules!.push({ id: 'deny-9', effect: 'deny', tools: ['github:delete'] })
+    ;(api.getPolicy as any).mockResolvedValue({ revision: 8, document: moved, yaml: '', health: { state: 'ok', revision: 8 } })
+    // An assignment made from this page reloads the profile (and the policy).
+    wrapper.findComponent(AssignClientDialog).vm.$emit('assigned')
+    await flushPromises()
+    expect(api.getPolicy).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-test="profile-changed-elsewhere"]').exists()).toBe(true)
+    await wrapper.get('[data-test="profile-form"]').trigger('submit')
+    await flushPromises()
+    ;(api.putPolicy as any).mockRejectedValue(Object.assign(new Error('the policy changed'), { status: 409, code: 'revision_conflict', current_revision: 8 }))
+    confirmButton().click()
+    await flushPromises()
+    // The write carried revision 7: the other administrator's rule is not removed unseen.
+    expect((api.putPolicy as any).mock.calls[0][1]).toBe(7)
+    expect(wrapper.find('[data-test="policy-save-conflict"]').exists()).toBe(true)
+  })
+
+  it('a failed policy read blocks saving instead of using the old save path', async () => {
+    ;(api.getPolicy as any).mockRejectedValue(Object.assign(new Error('unavailable'), { status: 503 }))
+    const wrapper = await mountEditor()
+    expect(wrapper.find('[data-test="policy-load-error"]').exists()).toBe(true)
+    await editTitleAndSave(wrapper)
+    expect(api.updateProfile).not.toHaveBeenCalled()
+    expect(api.putPolicy).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-test="profile-save-error"]').text()).toContain('Nothing was saved')
+  })
+
+  it('edits typed while the post-save reload runs stay in the draft', async () => {
+    const wrapper = await mountEditor()
+    await editTitleAndSave(wrapper)
+    ;(api.putPolicy as any).mockResolvedValue({ status: 200, revision: { id: 8 }, label: 'narrowing', warnings: [] })
+    let release!: (v: unknown) => void
+    ;(api.getPolicy as any).mockReturnValue(new Promise(r => { release = r }))
+    confirmButton().click()
+    await flushPromises()
+    await wrapper.get('#profile-description').setValue('typed during the reload')
+    release({ revision: 8, document: { ...DOC, profiles: { ...DOC.profiles, 'work-ro': { ...DOC.profiles['work-ro'], title: 'Work RO 2' } } }, yaml: '', health: { state: 'ok', revision: 8 } })
+    await flushPromises()
+    expect((wrapper.get('#profile-description').element as HTMLTextAreaElement).value).toBe('typed during the reload')
+    expect(wrapper.get('[data-test="profile-save-status"]').text()).toBe('Unsaved changes')
+  })
+
 })
 
 describe('policy write requests (T114, T116)', () => {

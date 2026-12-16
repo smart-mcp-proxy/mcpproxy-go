@@ -64,7 +64,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import api from '@/services/api'
 import { describeError, reasonText, tryHitRow } from '@/utils/profiles'
 import type { AccessExplanation, ProfileConfig, TryProfileResponse } from '@/types/api'
@@ -87,6 +87,8 @@ const tool = ref('')
 const checking = ref(false)
 const checkError = ref('')
 const explanation = ref<AccessExplanation | null>(null)
+// A verdict is for the form it was checked against: an edit clears it.
+watch(() => JSON.stringify(props.candidate ?? null), () => { explanation.value = null })
 
 async function check() {
   if (!props.profileName || !props.candidate) return

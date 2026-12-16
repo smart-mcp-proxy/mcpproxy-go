@@ -34,6 +34,7 @@
             <ul v-if="detail.changes?.length" class="list-disc list-inside text-xs" :data-test="`policy-proposal-changes-${p.id}`">
               <li v-for="(c, i) in detail.changes" :key="i">{{ c.op }} {{ c.kind }} <code>{{ c.path }}</code></li>
             </ul>
+            <p v-if="detail.whole_document" class="text-xs text-warning" :data-test="`policy-proposal-whole-${p.id}`">This proposal replaces the whole document. This version lists only the places it changes, not the proposed values; review them with the proposer before approving.</p>
             <details v-if="detail.ops?.length" class="text-xs" open>
               <summary class="cursor-pointer font-medium">Rule operations</summary>
               <pre class="overflow-x-auto mt-1" :data-test="`policy-proposal-ops-${p.id}`">{{ JSON.stringify(detail.ops, null, 2) }}</pre>
@@ -147,7 +148,11 @@ async function after(message: string, kind: 'ok' | 'warning' | 'error', changed:
 async function approve(id: string) {
   busy.value = true
   try {
-    const r = outcomeToResult(await api.approvePolicyProposal(id, props.head))
+    // If-Match is the base of the proposal as reviewed here: approving after the
+    // policy moved (or the proposal was rebased) is refused, never applied unseen.
+    const base = detail.value?.id === id ? detail.value.base : null
+    if (base === null) return
+    const r = outcomeToResult(await api.approvePolicyProposal(id, base))
     await after(r.kind === 'applied' ? `Approved ${id}: the policy is now revision ${r.revision?.id ?? ''}.` : `Approved ${id}.`, 'ok', true)
   } catch (err) {
     const r = errorToResult(err)
@@ -186,5 +191,9 @@ async function rebase(id: string) {
 }
 
 onMounted(load)
-watch(() => [props.refreshKey, props.head], () => { void load() })
+watch(() => [props.refreshKey, props.head], () => {
+  void load()
+  // The open review follows the proposal (a rebase changes its base and diff).
+  if (reviewId.value) void loadDetail(reviewId.value)
+})
 </script>

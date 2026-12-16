@@ -52,9 +52,10 @@
     </div>
 
     <!-- Spec 149 FR-043: proposals and the revision history (administrators, policy in force). -->
-    <template v-if="!tenant && policy?.revision">
+    <template v-if="!tenant && policy">
+      <!-- A proposal can exist before the first revision (it waits for approval). -->
       <ProposalsPanel :head="policy.revision" :refresh-key="policyRefresh" @changed="loadPolicy" />
-      <RevisionHistory :head="policy.revision" :head-document="policy.document ?? null" :refresh-key="policyRefresh" @changed="loadPolicy" />
+      <RevisionHistory v-if="policy.revision" :head="policy.revision" :head-document="policy.document ?? null" :refresh-key="policyRefresh" @changed="loadPolicy" />
     </template>
 
     <ProfileCreateDialog :open="createOpen" @close="createOpen = false" @created="onCreated" />

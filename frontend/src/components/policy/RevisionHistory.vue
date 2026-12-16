@@ -45,8 +45,8 @@
     <PolicyDiffDialog
       :open="rollbackTo !== null"
       :candidate="rollbackDoc"
-      :base="head"
-      :before="headDocument"
+      :base="rollbackBase"
+      :before="rollbackBefore"
       :after="rollbackDoc"
       :title="`Roll back to revision ${rollbackTo}?`"
       confirm-label="Roll back"
@@ -93,6 +93,10 @@ const sourceText = ref('')
 const sourceError = ref('')
 const rollbackTo = ref<number | null>(null)
 const rollbackDoc = ref<PolicyDocument | null>(null)
+// The head the rollback diff was opened against: the write carries it, so a
+// change committed while the dialog is open is a conflict, not undone unseen.
+const rollbackBase = ref(0)
+const rollbackBefore = ref<PolicyDocument | null>(null)
 const rolling = ref(false)
 const result = ref('')
 const resultKind = ref<'ok' | 'warning' | 'error'>('ok')
@@ -145,8 +149,12 @@ async function toggleSource(id: number) {
 
 async function startRollback(id: number) {
   result.value = ''
+  const base = props.head
+  const before = props.headDocument
   try {
     rollbackDoc.value = (await api.getPolicyRevision(id)).document
+    rollbackBase.value = base
+    rollbackBefore.value = before
     rollbackTo.value = id
   } catch (err) {
     resultKind.value = 'error'
@@ -159,7 +167,7 @@ async function confirmRollback() {
   if (to === null || rolling.value) return
   rolling.value = true
   try {
-    const r = await rollbackPolicyTo(to, props.head)
+    const r = await rollbackPolicyTo(to, rollbackBase.value)
     rollbackTo.value = null
     switch (r.kind) {
       case 'applied':

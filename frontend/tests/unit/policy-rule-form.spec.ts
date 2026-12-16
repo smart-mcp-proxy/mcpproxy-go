@@ -175,3 +175,36 @@ describe('saving a profile through the form keeps what it does not show (T113, F
     expect(map.get('')?.[0].message).toBe('elsewhere')
   })
 })
+
+// Review round 1 (#2274).
+describe('round-1 review fixes', () => {
+  it('editing another field of a rule writes an untouched matcher back exactly', () => {
+    const rule: PolicyRule = { id: 'r', effect: 'deny', tools: ['a:b'], args: { name: { one_of: [' x', '  y  '] }, path: { path_prefix: [' /tmp '] } } }
+    const draft = ruleToDraft(rule)
+    draft.form = { ...draft.form, description: 'now described' }
+    expect(draftToRule(draft)).toEqual({ ...rule, description: 'now described' })
+  })
+
+  it('a tool switched off and on again brings back the loaded rule, not a new one', () => {
+    const loaded = [
+      { id: 'keep', effect: 'allow', tools: ['a:x'] },
+      { id: 'named', effect: 'deny', description: 'why', tools: ['a:b'] },
+    ].map(r => ruleToDraft(r as PolicyRule))
+    const off = toggleTool(loaded, 'deny', 'a:b', loaded)
+    expect(simpleList(off, 'deny')).toEqual([])
+    const on = toggleTool(off, 'deny', 'a:b', loaded)
+    expect(on.map(d => draftToRule(d))).toEqual([
+      { id: 'keep', effect: 'allow', tools: ['a:x'] },
+      { id: 'named', effect: 'deny', description: 'why', tools: ['a:b'] },
+    ])
+  })
+
+  it('removing the last rule drops the key, so a servers-only profile stays servers-only', () => {
+    const profile: PolicyProfile = { servers: ['a'], rules: [{ id: 'deny-1', effect: 'deny', tools: ['a:b'] }] }
+    const fields = fieldsFromProfile(profile)
+    expect(profileFromDraft(profile, fields, fieldsFromProfile(profile), [])).toEqual({ servers: ['a'] })
+    // An explicit empty list that nobody touched stays as it was.
+    const empty: PolicyProfile = { servers: ['a'], rules: [] }
+    expect(profileFromDraft(empty, fieldsFromProfile(empty), fieldsFromProfile(empty), [])).toEqual(empty)
+  })
+})
