@@ -240,7 +240,16 @@ func guardStateFromDocument(base *config.Config, doc *policy.Document, tokens []
 		b := bind[policy.SubjectKey("client:"+outOAuth[i].ClientID)]
 		outOAuth[i].Pin, outOAuth[i].Mode = b.Profile, b.Mode
 	}
-	return GuardState{Config: cfg, Tokens: outTokens, OAuthBindings: outOAuth}
+	state := GuardState{Config: cfg, Tokens: outTokens, OAuthBindings: outOAuth}
+	// The conditional rules of doc (FR-018). A document that does not
+	// compile has no conditional rules the guard could read: the empty
+	// policy keeps the comparison to the projection, never the live one.
+	if compiled, err := policy.Compile(doc, 0, ""); err == nil {
+		state.Policy = compiled
+	} else {
+		state.Policy = &policy.Compiled{Profiles: map[string]*policy.CompiledProfile{}}
+	}
+	return state
 }
 
 // commitPolicyDocLocked runs steps 3-7 of the staged commit for a validated
