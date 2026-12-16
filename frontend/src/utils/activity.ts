@@ -859,9 +859,11 @@ const runIdentity = (a: ActivityRunFields): string => {
     // A preflight or config change says everything in metadata.action / verdict;
     // two of them are only "the same row twice" if that text matches too.
     batch ? '' : activityDetailsText(a as Parameters<typeof activityDetailsText>[0]),
-    // Spec 149: refusals by different rules (or revisions) are not one row
-    // repeated: the drawer of the lead names one rule for all of them.
-    a.policy_rule ? [a.policy_rule.profile ?? '', a.policy_rule.rule_id ?? '', a.policy_rule.revision ?? 0] : '',
+    // Spec 149: refusals by different rules are not one row repeated: the
+    // drawer of the lead names one rule for all of them. The revision is left
+    // out: the same rule refusing the same call is one run (a re-created
+    // profile gets a new revision); the lead's drawer shows its revision.
+    a.policy_rule ? [a.policy_rule.profile ?? '', a.policy_rule.rule_id ?? ''] : '',
   ])
 }
 

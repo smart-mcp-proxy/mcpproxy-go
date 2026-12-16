@@ -273,4 +273,14 @@ describe('folding repeated rows', () => {
     ], true)
     expect(changes).toHaveLength(2)
   })
+
+  it('folds the same rule refusing the same call across revisions (a re-seeded profile)', async () => {
+    const { groupActivityRuns } = await import('@/utils/activity')
+    const base = { type: 'policy_decision', server_name: 'gh', tool_name: 't', status: 'blocked', timestamp: '2026-12-16T10:00:00Z' }
+    const runs = groupActivityRuns([
+      { ...base, id: 'a', policy_rule: { profile: 'dev', rule_id: 'deny-1', revision: 4 } },
+      { ...base, id: 'b', policy_rule: { profile: 'dev', rule_id: 'deny-1', revision: 7 } },
+    ], true)
+    expect(runs).toHaveLength(1)
+  })
 })
