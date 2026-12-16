@@ -471,6 +471,9 @@ const pendingName = ref('')
 // tell whether a policy is in force, so it saves nothing (never the Spec 108
 // path by default).
 const policyError = ref('')
+// The policy revision the last read saw (0: none in force). A Spec 108 draft
+// kept across a read that found a policy is not sent on the Spec 108 path.
+const seenRevision = ref(0)
 const saveConflict = ref('')
 const proposalNote = ref('')
 const serverIssues = ref<PolicyIssue[]>([])
@@ -589,6 +592,7 @@ async function loadProfile(ticket: number = ++loadTicket, adoptPolicy = false, f
     if (ticket !== loadTicket) return false
     // A dirty draft keeps the state it was built on (its revision, or the read
     // error that blocks its save).
+    seenRevision.value = policy.data?.revision ?? 0
     const keep = !adoptPolicy && dirty.value && props.name === name
     // A clean draft follows a newer revision, or a policy that appears: its
     // rules are reloaded with it, so the form never shows one revision's rules
@@ -667,8 +671,9 @@ async function loadTools(ticket: number) {
 // The draft's content, independent of which profile it is for. Compared before
 // and after an await to tell whether the operator edited meanwhile.
 function draftSnapshot(): string {
-  // The rules as edited (not as written): independent of the loaded baseline.
-  return JSON.stringify({ ...toConfig(draft), name: '', rules: rules.value.map(r => (r.readOnly ? r.original : r.form)) })
+  // The fields and rules as edited (not as written): independent of the loaded
+  // baseline and of the mode (policy or Spec 108) the editor is in.
+  return JSON.stringify({ draft: { ...draft }, remote: remoteBase.value, rules: rules.value.map(r => (r.readOnly ? r.original : r.form)) })
 }
 
 // `force` replaces the draft whatever it holds (an explicit reload, or a switch
@@ -719,6 +724,11 @@ async function save() {
     return
   }
   if (policyMode.value) { openPolicySave(); return }
+  if (canEdit.value && seenRevision.value > 0) {
+    saveError.value = 'A policy came into force while you were editing; nothing was saved. Reload to edit this profile under it.'
+    void revealRefusal()
+    return
+  }
   saving.value = true
   // The profile this save is for: if the operator navigates to another profile
   // while the PUT is in flight, its answer must not replace the new page's state.

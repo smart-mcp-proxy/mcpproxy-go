@@ -289,6 +289,21 @@ describe('policy save flow (T114)', () => {
     wrapper.findComponent(AssignClientDialog).vm.$emit('assigned')
     await flushPromises()
     expect((wrapper.get('[data-test="profile-title"]').element as HTMLInputElement).value).toBe('Typed before the policy appeared')
+    // It is not sent on the Spec 108 path now that a policy is in force.
+    await wrapper.get('[data-test="profile-form"]').trigger('submit')
+    await flushPromises()
+    expect(api.updateProfile).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-test="profile-save-error"]').text()).toContain('Reload')
+  })
+
+  it('Retry after a failed read loads the rules of a clean form', async () => {
+    ;(api.getProfile as any).mockResolvedValue(VIEW) // the Spec 108 view lists the deny rule
+    ;(api.getPolicy as any).mockRejectedValueOnce(Object.assign(new Error('unavailable'), { status: 503 }))
+    const wrapper = await mountEditor()
+    await wrapper.get('[data-test="policy-load-error"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-test="profile-changed-elsewhere"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-test^="policy-rule-id-"]').map(w => w.text())).toEqual(['deny-1', 'branch', 'future'])
   })
 
   it('edits typed while the post-save reload runs stay in the draft', async () => {
