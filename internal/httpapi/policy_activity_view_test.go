@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -186,8 +187,27 @@ func TestToolCallPolicyView_ScopedReaderSeesNoRule(t *testing.T) {
 	if !strings.Contains(rec.Error, "no-force-push") {
 		t.Fatal("an administrator reads the refusal in full")
 	}
-	withToolCallPolicyView(policyViewAgent("dev", "mcp_agt_dev1", "work"), rec)
+	rec.Response = map[string]interface{}{"content": []interface{}{map[string]interface{}{"type": "text", "text": "script said: " + rec.Error}}}
+	scoped := policyViewAgent("dev", "mcp_agt_dev1", "work")
+	withToolCallPolicyView(scoped, rec)
 	if rec.Error != string(profile.BlockReasonBlockedByPolicy) {
 		t.Fatalf("scoped reader got %q", rec.Error)
 	}
+	if got := mustJSONString(t, rec.Response); strings.Contains(got, "no-force-push") || strings.Contains(got, "01ABC") {
+		t.Fatalf("a nested refusal in the response leaks: %s", got)
+	}
+	upstream := &contracts.ToolCallRecord{Error: "upload blocked by policy: unsupported file type"}
+	withToolCallPolicyView(scoped, upstream)
+	if upstream.Error != "upload blocked by policy: unsupported file type" {
+		t.Fatalf("an upstream error is kept: %q", upstream.Error)
+	}
+}
+
+func mustJSONString(t *testing.T, v interface{}) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }

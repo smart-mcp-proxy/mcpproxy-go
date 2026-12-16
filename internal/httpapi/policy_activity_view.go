@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"regexp"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
@@ -192,16 +193,39 @@ func renderPolicyRuleForCaller(ctx context.Context, eventType internalRuntime.Ev
 // withToolCallPolicyView hides a policy rule refusal's text from a scoped
 // reader of the tool-call history (Spec 149 FR-019): the history has no
 // owner or profile to check the rule against, so every scoped reader reads
-// only blocked_by_policy there; the activity log shows its own rows in full.
+// blocked_by_policy in place of each proxy refusal text, in the error and
+// anywhere in the response (a code_execution script may return a nested
+// refusal). Upstream text that only resembles it is kept: the match needs
+// the proxy's own "[policy revision N…]" suffix.
 func withToolCallPolicyView(ctx context.Context, record *contracts.ToolCallRecord) {
 	if record == nil || !auth.IsScopedCaller(ctx) {
 		return
 	}
-	if strings.Contains(record.Error, policyRefusalPrefix) || strings.Contains(record.Error, "[policy revision ") {
-		record.Error = string(profile.BlockReasonBlockedByPolicy)
-	}
+	hidden := string(profile.BlockReasonBlockedByPolicy)
+	record.Error = policyRefusalTextRE.ReplaceAllString(record.Error, hidden)
+	record.Response = hidePolicyRefusalText(record.Response, hidden)
 }
 
-// policyRefusalPrefix starts the text of every policy rule refusal
-// (internal/server/policy_refusals.go).
-const policyRefusalPrefix = "blocked by policy"
+// policyRefusalTextRE matches the text of a policy rule refusal
+// (internal/server/policy_refusals.go policyRuleRefusalText).
+var policyRefusalTextRE = regexp.MustCompile(`blocked by policy: [^\n]*?\[policy revision \d+(?:, decision [0-9A-Za-z_-]+)?\]`)
+
+func hidePolicyRefusalText(v interface{}, hidden string) interface{} {
+	switch t := v.(type) {
+	case string:
+		return policyRefusalTextRE.ReplaceAllString(t, hidden)
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(t))
+		for k, x := range t {
+			out[k] = hidePolicyRefusalText(x, hidden)
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, len(t))
+		for i, x := range t {
+			out[i] = hidePolicyRefusalText(x, hidden)
+		}
+		return out
+	}
+	return v
+}

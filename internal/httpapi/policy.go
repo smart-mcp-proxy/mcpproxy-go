@@ -139,7 +139,17 @@ func ScopedExplain(ctx context.Context, explain func(context.Context, ExplainReq
 	// The request runs under another profile than the credential's base
 	// (a session selection, /mcp/p/<profile>): that profile decides, and the
 	// credential's own refusals (its state, its permissions) still apply.
-	prof := run(ExplainRequest{Profile: effectiveProfile, Tool: tool})
+	// The credential itself is evaluated under that profile when it has one,
+	// so a rule reading the caller's identity decides as at dispatch.
+	q := ExplainRequest{Profile: effectiveProfile, Tool: tool}
+	switch {
+	case ac.GrantID != "":
+	case ac.ClientID != "" && clientRoutesSupported:
+		q = ExplainRequest{Client: ac.ClientID, AsProfile: effectiveProfile, Tool: tool}
+	case ac.AgentName != "" && ac.ClientID == "":
+		q = ExplainRequest{Token: ac.AgentName, AsProfile: effectiveProfile, Tool: tool}
+	}
+	prof := run(q)
 	if prof == nil || prof.Verdict == profile.ExplainVerdictHidden {
 		return nil
 	}

@@ -147,3 +147,30 @@ bindings:
 	tools := []bindingGuardTool{{server: "a", tool: "push", tier: profile.TierWrite}}
 	require.False(t, bindingBypassable(idx, cfg, binding, tools, compiled))
 }
+
+// Review round 2: a profile missing from the compiled document is compiled
+// from the state's configuration, so the other profiles' conditional rules
+// still count. A new anonymous profile without the bound profile's
+// argument requirement is a bypass.
+func TestBindingGuard_RuleAware_NewAnonymousProfileAgainstConditionalBound(t *testing.T) {
+	doc, issues := policydoc.Parse([]byte(`version: mcpproxy.policy/v1
+requires: [args]
+profiles:
+  bound:
+    servers: [a]
+    max_tier: write
+    rules:
+      - {id: only-acme, effect: require, tools: ["a:push"], args: {repo: {glob: "acme/*"}}}
+`))
+	require.Empty(t, issues)
+	compiled, err := policydoc.Compile(doc, 1, "")
+	require.NoError(t, err)
+	cfg := config.DefaultConfig()
+	cfg.Servers = []*config.ServerConfig{{Name: "a", Enabled: true}}
+	cfg.Profiles = []config.ProfileConfig{{Name: "bound", Servers: []string{"a"}, MaxTier: "write"}, {Name: "anon-new", Servers: []string{"a"}, MaxTier: "write"}}
+	cfg.AnonymousProfile = "anon-new"
+	idx := newProfileIndex(cfg)
+	binding := &auth.AgentToken{Kind: auth.KindClient, ProfileMode: auth.ProfileModeLocked, ProfilePin: "bound"}
+	tools := []bindingGuardTool{{server: "a", tool: "push", tier: profile.TierWrite}}
+	require.True(t, bindingBypassable(idx, cfg, binding, tools, compiled))
+}

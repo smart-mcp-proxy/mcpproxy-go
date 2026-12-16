@@ -118,6 +118,13 @@ func TestSuggestionSubject_SelectedProfile(t *testing.T) {
 	row := &storage.ActivityRecord{TokenName: "ci", Profile: "restricted", ProfileSource: "url",
 		PolicyRule: &storage.PolicyRuleRef{Profile: "restricted", RuleID: "r"}}
 	sub := suggestionSubject(row)
+	require.Equal(t, profile.AccessSubjectToken, sub.Kind, "the token's permissions still apply")
+	require.Equal(t, "ci", sub.TokenName)
+	require.Equal(t, "restricted", sub.Profile)
+
+	row = &storage.ActivityRecord{TokenName: "", Profile: "restricted", ProfileSource: "url",
+		PolicyRule: &storage.PolicyRuleRef{Profile: "restricted", RuleID: "r"}}
+	sub = suggestionSubject(row)
 	require.Equal(t, profile.AccessSubjectProfile, sub.Kind)
 	require.Equal(t, "restricted", sub.Profile)
 
@@ -141,4 +148,23 @@ func TestRuleVisibleToCaller(t *testing.T) {
 	require.False(t, ruleVisibleToCaller(doc, "p", "both", pub))
 	all := &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"public", "private"}}
 	require.True(t, ruleVisibleToCaller(doc, "p", "both", all))
+}
+
+// Review round 2: a candidate touching a second rule that names a server
+// the caller cannot see is withheld.
+func TestVisibleCandidates_WithholdsHiddenRule(t *testing.T) {
+	rules := []policydoc.Rule{
+		{ID: "pub", Effect: policydoc.EffectDeny, Tools: []string{"public:list"}},
+		{ID: "both", Effect: policydoc.EffectDeny, Tools: []string{"public:list", "private:list"}},
+	}
+	doc := &policydoc.Document{Profiles: map[string]policydoc.Profile{"p": {Rules: &rules}}}
+	pub := &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"public"}}
+	cands := []policydoc.Candidate{
+		{Label: "a", Ops: []policydoc.CandidateOp{{Op: "remove", Profile: "p", ID: "pub"}}},
+		{Label: "b", Ops: []policydoc.CandidateOp{{Op: "remove", Profile: "p", ID: "pub"}, {Op: "remove", Profile: "p", ID: "both"}}},
+		{Label: "c", Ops: []policydoc.CandidateOp{{Op: "add", Profile: "p", ID: "new", Rule: &rules[1]}}},
+	}
+	got := visibleCandidates(doc, cands, pub)
+	require.Len(t, got, 1)
+	require.Equal(t, "a", got[0].Label)
 }

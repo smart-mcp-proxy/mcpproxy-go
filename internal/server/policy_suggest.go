@@ -90,7 +90,32 @@ func (p *MCPProxyServer) SuggestFromRefusal(ctx context.Context, decisionID stri
 	if err != nil {
 		return nil, err
 	}
+	if ac := auth.AuthContextFromContext(ctx); !ac.IsAdmin() {
+		out.Candidates = visibleCandidates(snap.Document, out.Candidates, ac)
+	}
 	return &out, nil
+}
+
+// visibleCandidates keeps the candidates a scoped caller may read: every
+// rule a candidate quotes or names (its new text and the rule it replaces
+// or removes) selects only servers the caller can see.
+func visibleCandidates(doc *policydoc.Document, cands []policydoc.Candidate, ac *auth.AuthContext) []policydoc.Candidate {
+	out := make([]policydoc.Candidate, 0, len(cands))
+	for _, c := range cands {
+		ok := true
+		for _, op := range c.Ops {
+			if op.Rule != nil && !policydoc.RuleVisibleTo(*op.Rule, ac.CanAccessServer) {
+				ok = false
+			}
+			if op.Op != "add" && !ruleVisibleToCaller(doc, op.Profile, op.ID, ac) {
+				ok = false
+			}
+		}
+		if ok {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // suggestionVisibleTo: an administrator sees every refusal; anyone else
@@ -124,6 +149,8 @@ func suggestionSubject(row *storage.ActivityRecord) profile.AccessSubject {
 	case selected && row.ClientID != "" && row.TokenName == auth.ClientTokenName(row.ClientID):
 		// The call ran under a profile the caller selected, not its binding.
 		return profile.AccessSubject{Kind: profile.AccessSubjectClient, ClientID: row.ClientID, Profile: row.EffectiveProfile()}
+	case selected && row.TokenName != "" && !strings.Contains(row.TokenName, ":"):
+		return profile.AccessSubject{Kind: profile.AccessSubjectToken, TokenName: row.TokenName, Profile: row.EffectiveProfile()}
 	case selected:
 		return profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: row.EffectiveProfile()}
 	case row.ClientID != "" && row.TokenName == auth.ClientTokenName(row.ClientID):

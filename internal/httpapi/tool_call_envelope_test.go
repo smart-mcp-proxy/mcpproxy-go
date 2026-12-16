@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -70,4 +71,12 @@ func TestToolCall_NumericArgumentsStayFloat64(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	require.IsType(t, float64(0), probe.args["offset"])
 	require.Equal(t, float64(10), probe.args["limit"])
+
+	// The upstream arguments of call_tool_* keep every digit.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/tools/call", strings.NewReader(`{"tool_name":"call_tool_write","arguments":{"name":"a:b","args":{"id":9007199254740993},"limit":3}}`))
+	w = httptest.NewRecorder()
+	srv.handleCallTool(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, json.Number("9007199254740993"), probe.args["args"].(map[string]interface{})["id"])
+	require.Equal(t, float64(3), probe.args["limit"])
 }

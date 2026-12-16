@@ -6849,12 +6849,21 @@ func (s *Server) handleCallTool(w http.ResponseWriter, r *http.Request) {
 		Arguments map[string]interface{} `json:"arguments"`
 	}
 
-	// Plain decoding: built-in tools read their numeric options as float64
-	// (read_cache offset/limit). The policy decides on this same map, so the
-	// arguments checked are the arguments dispatched.
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	// Numbers are decoded exactly: the upstream arguments of call_tool_*
+	// (`args`) keep json.Number so a large integer reaches the policy and the
+	// upstream unrounded; every other option is a float64, as built-in tools
+	// read them (read_cache offset/limit). The policy decides on this same
+	// map, so the arguments checked are the arguments dispatched.
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber()
+	if err := dec.Decode(&request); err != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid JSON payload")
 		return
+	}
+	for k, v := range request.Arguments {
+		if k != "args" {
+			request.Arguments[k] = numbersToFloat64(v)
+		}
 	}
 
 	if request.ToolName == "" {
@@ -8499,4 +8508,27 @@ func uniqueStrings(in []string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+// numbersToFloat64 turns every json.Number in v into a float64, as plain
+// JSON decoding would have.
+func numbersToFloat64(v interface{}) interface{} {
+	switch t := v.(type) {
+	case json.Number:
+		if f, err := t.Float64(); err == nil {
+			return f
+		}
+		return t.String()
+	case map[string]interface{}:
+		for k, x := range t {
+			t[k] = numbersToFloat64(x)
+		}
+		return t
+	case []interface{}:
+		for i, x := range t {
+			t[i] = numbersToFloat64(x)
+		}
+		return t
+	}
+	return v
 }

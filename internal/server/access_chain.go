@@ -212,7 +212,18 @@ func (p *MCPProxyServer) newTokenEvaluator(ev *AccessEvaluator, subject profile.
 		return ev, nil
 	}
 	ac := ev.policyBinding(rec.AuthContext())
-	ev.res = p.resolveProfileV3(auth.WithAuthContext(context.Background(), ac), ev.idx)
+	ctx := auth.WithAuthContext(context.Background(), ac)
+	if subject.Profile != "" {
+		// The token's credential (its servers and permissions) under a
+		// profile it selected by URL or session (Spec 149 suggest): the
+		// selection goes through the resolver, which keeps the pin.
+		scope := profileScopeFromIndex(ev.idx, subject.Profile)
+		if scope == nil {
+			return nil, profile.ErrUnknownProfile
+		}
+		ctx = profile.WithProfileScope(ctx, scope)
+	}
+	ev.res = p.resolveProfileV3(ctx, ev.idx)
 	ev.authCtx = ac
 	ev.markDangling()
 	return ev, nil
@@ -495,8 +506,12 @@ func (ev *AccessEvaluator) EvaluateCall(compiled *policydoc.Compiled, server, to
 	}
 	if _, catalogued := p.EffectiveAnnotations(server, tool); !catalogued {
 		// A name the proxy has no tool for is refused by a real call
-		// ("tool not found"); the explainer reports it at the approval step.
+		// ("tool not found"); the explainer reports a later failing gate
+		// (server quarantine, disabled server) first, else the approval step.
 		out.Gate = string(profile.StepToolApproval)
+		if late != "" {
+			out.Gate = string(late)
+		}
 		return out
 	}
 
