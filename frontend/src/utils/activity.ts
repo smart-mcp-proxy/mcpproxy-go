@@ -130,7 +130,7 @@ const typeIcons: Record<string, UiIconName> = {
   'upstream_event': 'plug',
   'skill_quarantine_change': 'book',
   'instructions_change': 'lightbulb',
-  'policy_change': 'shield',
+  'policy_change': 'pencil',
   'skill_access': 'bookOpen',
   'client_request': 'hand',
   'tool_title_approved': 'eye',
