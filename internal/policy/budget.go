@@ -35,7 +35,7 @@ type Budgets struct {
 
 func (b *Budgets) newRule(window time.Duration) *ruleBudget {
 	b.lastGen++
-	return &ruleBudget{window: window, gen: b.lastGen, callers: map[Identity][]time.Time{}}
+	return &ruleBudget{window: window, gen: b.lastGen, callers: map[Identity][]time.Time{}, pending: map[Identity]int{}}
 }
 
 // reset starts the rule's budgets spent for one window of the new length.
@@ -45,6 +45,7 @@ func (b *Budgets) reset(rb *ruleBudget, window time.Duration, now time.Time) {
 	rb.spentUntil = now.Add(window)
 	rb.gen = b.lastGen
 	rb.callers = map[Identity][]time.Time{}
+	rb.pending = map[Identity]int{}
 }
 
 // BudgetKey names one budget.
@@ -78,6 +79,9 @@ type Reservation struct {
 	units []reservedUnit
 	// released is set (under b.mu) once Release gave the units back.
 	released bool
+	// pending: the units wait for the dispatch (ReservePending) and count
+	// in ruleBudget.pending until Restamp or Release.
+	pending bool
 }
 
 type reservedUnit struct {
@@ -97,6 +101,10 @@ type ruleBudget struct {
 	// taken before gives nothing back to the new budget.
 	gen     uint64
 	callers map[Identity][]time.Time // sorted, oldest first
+	// pending counts the units reserved by ReservePending and not yet
+	// dispatched or released, per caller: they hold no time and never leave
+	// the window while they wait.
+	pending map[Identity]int
 }
 
 // sweepEvery bounds the memory held by callers that went idle: every so
@@ -125,15 +133,34 @@ func (l Limit) Window() (window time.Duration, n int, ok bool) {
 // or none when any is spent. A request with an invalid limit counts as
 // spent (fail closed).
 func (b *Budgets) Reserve(now time.Time, reqs ...BudgetRequest) (*Reservation, *BudgetRefusal) {
+	return b.reserveUnits(now, false, reqs)
+}
+
+// ReservePending is Reserve for a call whose dispatch comes later: its
+// units count as taken until Restamp (the dispatch) charges them at that
+// time or Release gives them back, however long the call waits, so a call
+// that waits longer than a window still never shares a window with N other
+// dispatched calls. Every pending reservation must end in Restamp or
+// Release; one that never does keeps its unit.
+func (b *Budgets) ReservePending(now time.Time, reqs ...BudgetRequest) (*Reservation, *BudgetRefusal) {
+	return b.reserveUnits(now, true, reqs)
+}
+
+func (b *Budgets) reserveUnits(now time.Time, pending bool, reqs []BudgetRequest) (*Reservation, *BudgetRefusal) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if refused := b.check(now, true, reqs); refused != nil {
 		return nil, refused
 	}
-	res := &Reservation{b: b, units: make([]reservedUnit, 0, len(reqs))}
+	res := &Reservation{b: b, units: make([]reservedUnit, 0, len(reqs)), pending: pending}
 	for _, r := range reqs {
 		rk := budgetRuleKey{r.Key.Profile, r.Key.Rule}
 		rb := b.rules[rk]
+		if pending {
+			rb.pending[r.Key.Caller]++
+			res.units = append(res.units, reservedUnit{rule: rk, caller: r.Key.Caller, gen: rb.gen, at: now})
+			continue
+		}
 		entries := rb.callers[r.Key.Caller]
 		i := sort.Search(len(entries), func(i int) bool { return entries[i].After(now) })
 		entries = append(entries, time.Time{})
@@ -209,13 +236,20 @@ func (b *Budgets) check(now time.Time, apply bool, reqs []BudgetRequest) *Budget
 			cut = 0
 		}
 		inside := entries[cut:]
-		if len(inside) >= n || len(inside) >= MaxLimitPerWindow {
-			// The (len-n)th oldest unit must leave the window first.
-			k := len(inside) - n
+		held := rb.pending[r.Key.Caller]
+		if count := len(inside) + held; count >= n || count >= MaxLimitPerWindow {
+			// The (count-n)th oldest dispatched unit must leave the window
+			// first; when that is not enough, a pending unit must be
+			// dispatched and leave: a whole window from now at the earliest.
+			k := count - n
 			if k < 0 {
 				k = 0
 			}
-			spent(i, inside[k].Add(window).Sub(now))
+			if k < len(inside) {
+				spent(i, inside[k].Add(window).Sub(now))
+			} else {
+				spent(i, window)
+			}
 		}
 	}
 	return refused
@@ -245,6 +279,10 @@ func (r *Reservation) Release() {
 			if rb == nil || rb.gen != u.gen {
 				continue
 			}
+			if r.pending {
+				rb.dropPending(u.caller)
+				continue
+			}
 			entries := rb.callers[u.caller]
 			i := sort.Search(len(entries), func(i int) bool { return !entries[i].Before(u.at) })
 			if i >= len(entries) || !entries[i].Equal(u.at) {
@@ -269,11 +307,10 @@ func (r *Reservation) Release() {
 // that was released, is left alone. Release after Restamp gives the unit
 // back as before.
 //
-// A call that waits longer than a whole window between Reserve and its
-// dispatch can still share a window with N other dispatched calls: its
-// unit stopped counting while it waited. Doors dispatch right after the
-// decision; only a call_tools element queued behind slow calls waits, and
-// the script's execution timeout bounds that wait.
+// A unit taken by Reserve stops counting once it leaves the window, so a
+// call that waits longer than a whole window between Reserve and its
+// dispatch can share a window with N other dispatched calls. A caller that
+// dispatches later uses ReservePending, whose units count until Restamp.
 func (r *Reservation) Restamp(now time.Time) {
 	if r == nil || r.b == nil {
 		return
@@ -282,6 +319,31 @@ func (r *Reservation) Restamp(now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if r.released {
+		return
+	}
+	if r.pending {
+		// The dispatch: each unit leaves the pending count of its budget and
+		// is charged at now, to the budget in force (a budget reset or
+		// recreated while the call waited is charged too: the call is
+		// dispatched now).
+		r.pending = false
+		for k := range r.units {
+			u := &r.units[k]
+			if rb := b.rules[u.rule]; rb != nil && rb.gen == u.gen {
+				rb.dropPending(u.caller)
+			}
+			rb := b.rules[u.rule]
+			if rb == nil {
+				continue
+			}
+			entries := rb.callers[u.caller]
+			j := sort.Search(len(entries), func(j int) bool { return entries[j].After(now) })
+			entries = append(entries, time.Time{})
+			copy(entries[j+1:], entries[j:])
+			entries[j] = now
+			rb.callers[u.caller] = entries
+			u.at, u.gen = now, rb.gen
+		}
 		return
 	}
 	for k := range r.units {
@@ -310,6 +372,14 @@ func (r *Reservation) Restamp(now time.Time) {
 		entries[j] = now
 		rb.callers[u.caller] = entries
 		u.at = now
+	}
+}
+
+func (rb *ruleBudget) dropPending(caller Identity) {
+	if n := rb.pending[caller]; n > 1 {
+		rb.pending[caller] = n - 1
+	} else {
+		delete(rb.pending, caller)
 	}
 }
 

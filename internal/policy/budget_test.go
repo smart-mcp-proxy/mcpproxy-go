@@ -425,3 +425,66 @@ func TestBudget_RestampAtDispatch(t *testing.T) {
 	res6.Restamp(at(70))
 	mustReserve(t, b6, at(71), r)
 }
+
+// TestBudget_PendingUnitCountsUntilDispatch: a unit reserved for a dispatch
+// that comes later (ReservePending) counts until it is dispatched or
+// released, however long the call waits, so a call that waits more than a
+// window never shares a window with N other dispatched calls (round-3
+// review: reserve at 0, another call at 61, the first dispatches at 65).
+func TestBudget_PendingUnitCountsUntilDispatch(t *testing.T) {
+	r := budgetReq("r", perMinute(1))
+	b := NewBudgets()
+	res, refused := b.ReservePending(at(0), r)
+	if refused != nil || res == nil {
+		t.Fatalf("pending reserve refused: %+v", refused)
+	}
+	// Still waiting at 61 and 3600: the unit counts.
+	if got := mustRefuse(t, b, at(61), r); got.RetryAfter != time.Minute {
+		t.Fatalf("retry after %s, want 1m (the pending unit counts a whole window from now)", got.RetryAfter)
+	}
+	b.Sweep(at(3600))
+	mustRefuse(t, b, at(3600), r)
+	res.Restamp(at(3605))
+	if got := mustRefuse(t, b, at(3610), r); got.RetryAfter != 55*time.Second {
+		t.Fatalf("retry after %s, want 55s (counts from its dispatch at 3605)", got.RetryAfter)
+	}
+	mustReserve(t, b, at(3666), r)
+
+	// Restamp at the reserve time itself still dispatches the unit.
+	b1 := NewBudgets()
+	res1, _ := b1.ReservePending(at(0), r)
+	res1.Restamp(at(0))
+	mustReserve(t, b1, at(61), r)
+
+	// Release gives a pending unit back; a second Release or a Restamp
+	// after it changes nothing.
+	b2 := NewBudgets()
+	res2, _ := b2.ReservePending(at(0), r)
+	res2.Release()
+	res2.Release()
+	res2.Restamp(at(1))
+	mustReserve(t, b2, at(2), r)
+
+	// A pending unit dispatched after its budget was reset is charged to
+	// the budget in force at its dispatch.
+	b3 := NewBudgets()
+	res3, _ := b3.ReservePending(at(0), budgetReq("r", perHour(5)))
+	mustRefuse(t, b3, at(1), r) // unit change: spent until 61
+	res3.Restamp(at(70))
+	mustRefuse(t, b3, at(71), r)
+	mustReserve(t, b3, at(131), r)
+
+	// Several pending units: each counts; the retry names the oldest
+	// dispatched unit when that frees one.
+	b4 := NewBudgets()
+	r2 := budgetReq("r", perMinute(2))
+	d := mustReserve(t, b4, at(0), r2)
+	_ = d
+	p, _ := b4.ReservePending(at(10), r2)
+	if got := mustRefuse(t, b4, at(20), r2); got.RetryAfter != 40*time.Second {
+		t.Fatalf("retry after %s, want 40s (the dispatched unit at 0 leaves first)", got.RetryAfter)
+	}
+	p.Restamp(at(30))
+	mustReserve(t, b4, at(61), r2)
+	mustRefuse(t, b4, at(62), r2)
+}

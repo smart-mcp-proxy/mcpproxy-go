@@ -120,10 +120,12 @@ func (p *MCPProxyServer) attachPolicyBudgets() {
 
 // policyBudgetOptions are the DecideCall options of a call that may be
 // dispatched: the core's budget store, charged at now, after syncing it to
-// the revision in force.
+// the revision in force. The units count from the decision until the door
+// dispatches (MarkDispatched charges them at that time) or releases them;
+// every door defers the release, so none is left pending.
 func (p *MCPProxyServer) policyBudgetOptions(now time.Time) []policydoc.DecideOption {
 	p.policyLimits.catchUp(p.livePolicyCompiled(), now)
-	return []policydoc.DecideOption{policydoc.WithBudget(p.policyLimits.store(), now)}
+	return []policydoc.DecideOption{policydoc.WithBudgetAtDispatch(p.policyLimits.store(), now)}
 }
 
 // policyBudgetPreview is the DecideCall option of a decision that must not

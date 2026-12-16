@@ -116,6 +116,8 @@ type decideOptions struct {
 	budgets *Budgets
 	now     time.Time
 	preview bool
+	// pending: the units wait for the dispatch (Decision.Restamp).
+	pending bool
 }
 
 // WithBudget charges the call's limit rules against b at time now (step 6):
@@ -123,6 +125,14 @@ type decideOptions struct {
 // caller's; DecideCall never reads it.
 func WithBudget(b *Budgets, now time.Time) DecideOption {
 	return func(o *decideOptions) { o.budgets, o.now, o.preview = b, now, false }
+}
+
+// WithBudgetAtDispatch is WithBudget for a caller that dispatches later
+// and says so: an admitted decision's units count from the decision until
+// Restamp charges them at the dispatch or Release gives them back
+// (Budgets.ReservePending). Every such decision must end in one of the two.
+func WithBudgetAtDispatch(b *Budgets, now time.Time) DecideOption {
+	return func(o *decideOptions) { o.budgets, o.now, o.preview, o.pending = b, now, false, true }
 }
 
 // WithBudgetPreview checks the call's limit rules against b at time now
@@ -441,9 +451,12 @@ func decideLimit(cp *CompiledProfile, ce *callEval, identity string, tier profil
 	}
 	var res *Reservation
 	var spent *BudgetRefusal
-	if o.preview || unev != nil {
+	switch {
+	case o.preview || unev != nil:
 		spent = o.budgets.Check(o.now, reqs...)
-	} else {
+	case o.pending:
+		res, spent = o.budgets.ReservePending(o.now, reqs...)
+	default:
 		res, spent = o.budgets.Reserve(o.now, reqs...)
 	}
 	// The retry time covers every spent rule; the reported rule is the
