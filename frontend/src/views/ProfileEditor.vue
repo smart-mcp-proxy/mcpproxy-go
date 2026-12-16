@@ -593,7 +593,8 @@ async function loadProfile(ticket: number = ++loadTicket, adoptPolicy = false, f
     // A dirty draft keeps the state it was built on (its revision, or the read
     // error that blocks its save).
     // A failed read says nothing: it never lowers what an earlier read saw.
-    if (!policy.error) seenRevision.value = policy.data?.revision ?? 0
+    // Nor does a 404 (data null): the highest revision any read saw is kept.
+    if (!policy.error) seenRevision.value = Math.max(seenRevision.value, policy.data?.revision ?? 0)
     const keep = !adoptPolicy && dirty.value && props.name === name
     // A clean draft follows a newer revision, or a policy that appears: its
     // rules are reloaded with it, so the form never shows one revision's rules
@@ -602,6 +603,10 @@ async function loadProfile(ticket: number = ++loadTicket, adoptPolicy = false, f
     const follow = followDraft && !adoptPolicy && !keep && saved.value !== null && (policy.data?.revision ?? 0) !== (policyData.value?.revision ?? 0)
     if (keep) {
       if (policy.data?.revision !== policyData.value?.revision) changedElsewhere.value = true
+      // A legacy draft has no revision for its write to be checked against: a
+      // failed read blocks its save (a policy may have come into force), and a
+      // later good read lifts that (seenRevision blocks it if a policy came).
+      if (!policyData.value) policyError.value = policy.error
     } else {
       policyData.value = policy.data
       policyError.value = policy.error
