@@ -67,23 +67,26 @@ func oversizeStructuredJSON(structured any, limit int, logger *zap.Logger, toolN
 //
 // Issue #2280: FastMCP wraps a return value that is not an object: the
 // structured result is {"result": <value>}, the result's _meta carries
-// fastmcp.wrap_result = true, and the text block holds the bare value —
-// compact JSON for a list, the JSON literal for a number or bool, the string
-// itself for a str. When wrapped is true and the structured result holds
-// "result" and nothing else, a text block equal to that value is a duplicate
-// too. Without the signal, or with any other key beside "result", only the
-// whole structured result counts: sending the data twice is better than
-// dropping it.
+// fastmcp.wrap_result = true, and the text block holds the bare value. When
+// wrapped is true, the structured result holds "result" and nothing else, and
+// that value is a JSON array or object, a text block equal to the value is a
+// duplicate too. A wrapped string or scalar keeps the JSON copy: FastMCP
+// writes a str as plain text, which is truncated without a read_cache handle,
+// so the JSON copy is the only way to page the rest. Without the signal, or
+// with any other key beside "result", only the whole structured result
+// counts: sending the data twice is better than losing it.
 func textDuplicatesStructured(content []mcp.Content, structuredJSON []byte, wrapped bool) bool {
 	var want any
 	if err := json.Unmarshal(structuredJSON, &want); err != nil {
 		return false
 	}
 	var inner any
-	hasInner := false
 	if wrapped {
 		if m, ok := want.(map[string]any); ok && len(m) == 1 {
-			inner, hasInner = m["result"]
+			switch v := m["result"].(type) {
+			case []any, map[string]any:
+				inner = v
+			}
 		}
 	}
 	for _, c := range content {
@@ -91,27 +94,15 @@ func textDuplicatesStructured(content []mcp.Content, structuredJSON []byte, wrap
 		if !ok {
 			continue
 		}
-		if hasInner {
-			if str, isStr := inner.(string); isStr {
-				// FastMCP writes a str return as the string itself.
-				if tc.Text == str {
-					return true
-				}
-				continue
-			}
-		}
 		s := strings.TrimSpace(tc.Text)
-		if s == "" {
-			continue
-		}
-		if !hasInner && s[0] != '{' && s[0] != '[' {
+		if s == "" || (s[0] != '{' && s[0] != '[') {
 			continue
 		}
 		var got any
 		if err := json.Unmarshal([]byte(s), &got); err != nil {
 			continue
 		}
-		if reflect.DeepEqual(got, want) || (hasInner && reflect.DeepEqual(got, inner)) {
+		if reflect.DeepEqual(got, want) || (inner != nil && reflect.DeepEqual(got, inner)) {
 			return true
 		}
 	}

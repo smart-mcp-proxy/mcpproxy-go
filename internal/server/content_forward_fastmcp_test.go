@@ -16,8 +16,10 @@ import (
 // {"result": <value>}, the result carries _meta.fastmcp.wrap_result = true,
 // and the text block holds the bare value: compact JSON for a list or an
 // object, the plain string for a str, the JSON literal for a number or bool.
-// withholdOversizeStructured must recognise that text as the same data and
-// not append the structured result a second time. Without the signal, or
+// For a wrapped list or object withholdOversizeStructured must recognise that
+// text as the same data and not append the structured result a second time.
+// A wrapped str or scalar keeps the JSON copy: plain text is truncated without
+// a read_cache handle, so dropping the copy would lose the rest. Without the signal, or
 // when the wrapper holds anything besides "result", it must keep appending:
 // sending the data twice is better than losing it.
 
@@ -61,13 +63,16 @@ func TestWithholdOversizeStructured_FastMCPWrapper(t *testing.T) {
 		{"plain object, text equal", string(mustJSONAny(t, map[string]any{"items": list})), map[string]any{"items": list}, nil, 500, 0},
 		{"plain object with signal, text equal", string(mustJSONAny(t, map[string]any{"items": list})), map[string]any{"items": list}, fastmcpWrapMeta(true), 500, 0},
 		{"plain object, text differs", "Found 10 items.", map[string]any{"items": list}, nil, 500, 2},
-		{"wrapped string as plain text", bigString, map[string]any{"result": bigString}, fastmcpWrapMeta(true), 500, 0},
+		// A str is written as plain text, which is truncated without a
+		// read_cache handle: the JSON copy stays so the rest can be paged.
+		{"wrapped string as plain text keeps the JSON copy", bigString, map[string]any{"result": bigString}, fastmcpWrapMeta(true), 500, 2},
+		{"wrapped string, text is the whole wrapper", string(mustJSONAny(t, map[string]any{"result": bigString})), map[string]any{"result": bigString}, fastmcpWrapMeta(true), 500, 0},
 		{"wrapped string, text differs", bigString + "!", map[string]any{"result": bigString}, fastmcpWrapMeta(true), 500, 2},
 		{"wrapped string without signal", bigString, map[string]any{"result": bigString}, nil, 500, 2},
 		{"wrapped JSON-looking string is not the list", listJSON, map[string]any{"result": "[1]"}, fastmcpWrapMeta(true), 5, 2},
-		{"wrapped number", "42", map[string]any{"result": float64(42)}, fastmcpWrapMeta(true), 5, 0},
+		{"wrapped number keeps the JSON copy", "42", map[string]any{"result": float64(42)}, fastmcpWrapMeta(true), 5, 2},
 		{"wrapped number, text differs", "43", map[string]any{"result": float64(42)}, fastmcpWrapMeta(true), 5, 2},
-		{"wrapped bool", "true", map[string]any{"result": true}, fastmcpWrapMeta(true), 5, 0},
+		{"wrapped bool keeps the JSON copy", "true", map[string]any{"result": true}, fastmcpWrapMeta(true), 5, 2},
 		{"wrapped number quoted text", `"42"`, map[string]any{"result": float64(42)}, fastmcpWrapMeta(true), 5, 2},
 	}
 	for _, tc := range cases {
@@ -114,6 +119,21 @@ func TestWithholdOversizeStructured_FastMCPListForwardedOnce(t *testing.T) {
 	assert.NotContains(t, blocks[0], "structuredContent withheld")
 	assert.Len(t, store.calls, 1, "one read_cache handle")
 }
+
+// The flag survives the real tools/call decoding, as FastMCP 4.2.10 sends it.
+func TestFastmcpWrapResult_FromWire(t *testing.T) {
+	wire := `{"_meta":{"fastmcp":{"wrap_result":true},"io.modelcontextprotocol/serverInfo":{"name":"w","version":"4.2.10"}},` +
+		`"content":[{"type":"text","text":"[{\"i\":1}]"}],"structuredContent":{"result":[{"i":1}]},"isError":false}`
+	ctr, err := mcp.ParseCallToolResult(ptrRaw(json.RawMessage(wire)))
+	require.NoError(t, err)
+	assert.True(t, fastmcpWrapResult(ctr))
+
+	plain, err := mcp.ParseCallToolResult(ptrRaw(json.RawMessage(`{"content":[{"type":"text","text":"{}"}],"structuredContent":{}}`)))
+	require.NoError(t, err)
+	assert.False(t, fastmcpWrapResult(plain))
+}
+
+func ptrRaw(r json.RawMessage) *json.RawMessage { return &r }
 
 func mustJSONAny(t *testing.T, v any) json.RawMessage {
 	t.Helper()
