@@ -267,6 +267,30 @@ describe('policy save flow (T114)', () => {
     expect(wrapper.find('[data-test="policy-load-error"]').exists()).toBe(true)
   })
 
+  it('opening a profile does not report a change made elsewhere', async () => {
+    const wrapper = await mountEditor()
+    expect(wrapper.find('[data-test="profile-changed-elsewhere"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="profile-save-status"]').text()).not.toBe('Unsaved changes')
+    // A policy change seen while the form is clean reloads it, without the banner.
+    const moved = structuredClone(DOC)
+    moved.profiles['work-ro'].rules!.push({ id: 'deny-9', effect: 'deny', tools: ['github:delete'] })
+    ;(api.getPolicy as any).mockResolvedValue({ revision: 8, document: moved, yaml: '', health: { state: 'ok', revision: 8 } })
+    window.dispatchEvent(new CustomEvent('mcpproxy:policy.changed'))
+    await flushPromises()
+    expect(wrapper.find('[data-test="profile-changed-elsewhere"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-test^="policy-rule-id-"]').map(w => w.text())).toContain('deny-9')
+  })
+
+  it('unsaved edits survive the first policy revision appearing on a reload', async () => {
+    ;(api.getPolicy as any).mockResolvedValue({ revision: 0, document: null, yaml: '', health: { state: 'no_policy' } })
+    const wrapper = await mountEditor()
+    await wrapper.get('[data-test="profile-title"]').setValue('Typed before the policy appeared')
+    ;(api.getPolicy as any).mockResolvedValue({ revision: 1, document: structuredClone(DOC), yaml: '', health: { state: 'ok', revision: 1 } })
+    wrapper.findComponent(AssignClientDialog).vm.$emit('assigned')
+    await flushPromises()
+    expect((wrapper.get('[data-test="profile-title"]').element as HTMLInputElement).value).toBe('Typed before the policy appeared')
+  })
+
   it('edits typed while the post-save reload runs stay in the draft', async () => {
     const wrapper = await mountEditor()
     await editTitleAndSave(wrapper)

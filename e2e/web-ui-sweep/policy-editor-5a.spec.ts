@@ -77,6 +77,7 @@ test('Profiles page shows proposals and the history', async ({ page }) => {
 test('editor lists the rules; an argument condition shows the server message as is', async ({ page }) => {
   await page.goto(url(`/profiles/${PROFILE}`))
   await expect(page.getByTestId('policy-rule-id-0')).toHaveText('deny-1')
+  await expect(page.getByTestId('profile-changed-elsewhere')).toHaveCount(0)
   await page.getByTestId('policy-rule-toggle-0').click()
   await page.getByTestId('policy-rule-0-arg-add').click()
   await page.getByTestId('policy-rule-0-arg-path-0').fill('force')

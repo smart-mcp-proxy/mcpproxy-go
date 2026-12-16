@@ -582,18 +582,19 @@ let loadTicket = 0
 // to this editor's own write). Otherwise a dirty policy draft keeps the
 // revision it was built from, so its write is checked against that revision
 // and a change made meanwhile is reported, never overwritten.
-async function loadProfile(ticket: number = ++loadTicket, adoptPolicy = false): Promise<boolean> {
+async function loadProfile(ticket: number = ++loadTicket, adoptPolicy = false, followDraft = true): Promise<boolean> {
   const name = props.name
   try {
     const [view, policy] = await Promise.all([api.getProfile(name), loadPolicy()])
     if (ticket !== loadTicket) return false
     // A dirty draft keeps the state it was built on (its revision, or the read
     // error that blocks its save).
-    const keep = !adoptPolicy && dirty.value && props.name === name && (policyMode.value || policyError.value !== '')
+    const keep = !adoptPolicy && dirty.value && props.name === name
     // A clean draft follows a newer revision, or a policy that appears: its
     // rules are reloaded with it, so the form never shows one revision's rules
     // against another's base.
-    const follow = !adoptPolicy && !keep && (policy.data?.revision ?? 0) !== (policyData.value?.revision ?? 0)
+    // (`load()` resets the draft itself and passes followDraft=false.)
+    const follow = followDraft && !adoptPolicy && !keep && saved.value !== null && (policy.data?.revision ?? 0) !== (policyData.value?.revision ?? 0)
     if (keep) {
       if (policy.data?.revision !== policyData.value?.revision) changedElsewhere.value = true
     } else {
@@ -678,7 +679,7 @@ async function load(force = false) {
   const before = draftSnapshot()
   loading.value = true
   clearErrors()
-  const current = await loadProfile(ticket, force)
+  const current = await loadProfile(ticket, force, false)
   if (!current) return
   if (saved.value) {
     if (force || draftSnapshot() === before) {
