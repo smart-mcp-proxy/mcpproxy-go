@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/connect"
 	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
@@ -85,6 +86,13 @@ func (p *MCPProxyServer) livePolicyCompiled() *policydoc.Compiled {
 func (p *MCPProxyServer) explainCall(ctx context.Context, ev *AccessEvaluator, compiled *policydoc.Compiled, tool string) *runtime.ExplainCallView {
 	if compiled == nil {
 		return nil
+	}
+	// A scoped caller explains its own calls (an administrator explains
+	// any subject): the limit preview reads the caller's own budget, never
+	// another caller's (Spec 149 FR-055).
+	if ac := auth.AuthContextFromContext(ctx); ac != nil && !ac.IsAdmin() && ev.budgetCaller == nil {
+		id := policyIdentityOf(ac)
+		ev.budgetCaller = &id
 	}
 	server, name, _ := splitExplainTool(tool)
 	annotations, found := p.EffectiveAnnotations(server, name)

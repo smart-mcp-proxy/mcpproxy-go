@@ -50,7 +50,7 @@ YAML and JSON are both accepted. Unknown fields are errors, never ignored.
 
 ### What this version accepts
 
-A document may use unconditional `allow` and `deny` rules selected by `tools` (what profiles could already express), and argument and CEL conditions on `allow`, `deny` and `require` rules. A document that uses conditions must name each such feature in a top-level `requires` list: `args` for argument matchers, `cel` for `when`. This version rejects `ask`, `limit` and `users` in `requires`, because it cannot enforce them yet.
+A document may use unconditional `allow` and `deny` rules selected by `tools` (what profiles could already express), argument and CEL conditions on `allow`, `deny` and `require` rules, and `limit` rules. A document that uses them must name each such feature in a top-level `requires` list: `args` for argument matchers, `cel` for `when`, `limit` for `limit` rules. This version rejects `ask` and `users` in `requires`, because it cannot enforce them yet.
 
 ### Rule conditions
 
@@ -132,9 +132,9 @@ A refused call's row carries the rule (`policy_rule`: rule id, effect, step, rea
 
 The binding guard compares rules too: a profile reachable without a credential counts as wider than the bound one when the bound one has a conditional `deny` or `require` the anonymous side lacks, when the anonymous side has a conditional `allow` the bound one lacks, or when a rule reads `subject`.
 
-### Rate limits (`limit` rules, defined, not enforced yet)
+### Rate limits (`limit` rules)
 
-A `limit` rule caps how many matching calls one caller may make in a sliding window. `mcpproxy policy validate` checks its shape, but this version still rejects a document that lists `limit` in `requires`, because no door charges the budget yet.
+A `limit` rule caps how many matching calls one caller may make in a sliding window. List `limit` in `requires` to use it. Every door that sends a call upstream charges the same budget: `call_tool_read`, `call_tool_write` and `call_tool_destructive` (and REST `/tools/call` through them), the direct tools, `/mcp/s/<server>`, calls made inside `code_execution` (each `call_tool` and each `call_tools` element), and REST replay. Switching door does not give a caller fresh units.
 
 ```yaml
 requires: [limit]
@@ -151,10 +151,12 @@ profiles:
 - **One window.** A `limit` block sets exactly one of `per_minute` or `per_hour`, from 1 to 10,000. A `limit` rule may select tools by `tools` globs or by `match: {tier}`, and may carry `args` and `when` conditions: a call whose conditions do not hold is not counted; a call whose conditions cannot be evaluated is refused (`rule_unevaluable`).
 - **When it is checked.** After the server, `deny`, `require` and admission steps have let the call through. A call refused earlier takes nothing from the budget. When several `limit` rules match, the call takes one unit from each or from none; the rule reported is the first spent one by id.
 - **Sliding window.** Never more than N calls in any window of that length: under `per_minute: 5`, five calls followed by a sixth 12 seconds later refuse the sixth with `rate_limited`, the rule id and the seconds to wait (48 here: until the first call leaves the window).
-- **Per caller.** Each budget belongs to one caller identity (token, client, or anonymous), one profile and one rule id. Two tokens that select the same profile have separate budgets; all anonymous callers share one.
-- **Calls that do not go out.** A call that is admitted but then not sent upstream, or that waits for approval, gets its unit back.
-- **Changing a limit.** Lowering or raising a limit within the same unit keeps the calls already counted: going from 5 to 2 and back to 5 within a minute admits no extra call. Changing the unit (`per_minute` to `per_hour` or back) starts every caller's budget for that rule spent for one window of the new length, because the history the new window needs was not kept. Removing a rule drops its budgets.
+- **Per caller.** Each budget belongs to one caller identity (token, client, signed-in user, or anonymous), one profile and one rule id. Two tokens that select the same profile have separate budgets; all anonymous callers share one, and so do all administrators.
+- **Calls that do not go out.** A call that is admitted but then refused by a later gate (token permission, tool approval or quarantine, a disabled tool, argument-schema validation) or never handed to the upstream connection (not connected, shed by the concurrency limit, a replay whose stored arguments were cut) gets its unit back, and so will a call that waits for approval. A call handed to the upstream keeps its unit even when the upstream fails it, and its unit counts from the moment it was handed to the upstream connection, so a `call_tools` element that waits for a worker, or a call that waits in the server's admission queue, counts from then.
+- **The refusal.** The call is refused before anything is sent upstream. The MCP result and the REST replay body carry `reason: rate_limited`, the rule (`rule.id`, `rule.effect`), `retry_after_seconds` (whole seconds, at least 1) and the decision id of its `policy_decision` activity row; the text says `rule "<id>" allows no more calls now; retry in <n> s`. Inside `code_execution` the script gets that text (with the rule id, the wait and the decision id) as the call's error.
+- **Changing a limit.** Lowering or raising a limit within the same unit keeps the calls already counted: going from 5 to 2 and back to 5 within a minute admits no extra call. Changing the unit (`per_minute` to `per_hour` or back) starts every caller's budget for that rule spent for one window of the new length, because the history the new window needs was not kept. Removing a rule drops its budgets. A call admitted before a change still goes out under the revision it was decided on; the change applies to the calls decided after it.
 - **Best effort.** Budgets live in memory in one core process and start empty after a restart.
+- **Explain and suggestions charge nothing.** `policy explain` with sample arguments and the verification of `policy suggest` candidates read the live budgets (a spent budget explains as `rate_limited`) without taking a unit. A caller that explains its own call sees its own budget.
 - **Binding guard.** A profile reachable without a credential counts as wider than the bound one unless it has every `limit` rule of the bound profile with the same conditions and the same limit; a lower limit is not the same limit.
 - **Fix this.** A call refused by a spent limit gets a candidate that doubles the limit (same unit, up to 10,000), checked against the calls already counted, besides removing the rule.
 
