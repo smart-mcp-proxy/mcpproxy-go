@@ -364,6 +364,24 @@ func OverrideForProcess[T any](cfg *Config, f Field[T], source OverrideSource, v
 	processOverridesMu.Unlock()
 }
 
+// rememberOverride returns a function that puts the override recorded now for
+// field and source back, or removes the entry when there is none.
+func rememberOverride(field string, source OverrideSource) (restore func()) {
+	key := overrideKey{field, source}
+	processOverridesMu.RLock()
+	prev, ok := processOverrides[key]
+	processOverridesMu.RUnlock()
+	return func() {
+		processOverridesMu.Lock()
+		defer processOverridesMu.Unlock()
+		if ok {
+			processOverrides[key] = prev
+		} else {
+			delete(processOverrides, key)
+		}
+	}
+}
+
 // newOverride builds the record for applying value to f WITHOUT setting it.
 // The recorded file value is what cfg holds now — unless this is a flag
 // layered over an env override of the same field, whose record already
@@ -660,11 +678,10 @@ func persistableConfigWithEdits(effective, mergeBase *Config, path string) (*Con
 
 // FileEditsRestoredFields reports whether the file bytes disk hold a setting
 // that PersistableConfig takes from the file instead of from snap, so a
-// comparison made through it cannot see the edit: secret_file_dirs, and a
-// field `serve` fills in by default (logging.log_dir) that the file now sets
-// to something other than snap carries. The config watcher uses it to avoid
-// skipping the reload of such a hand edit. Fields a flag or env var overrides
-// are not included: a reload would keep the process value anyway.
+// comparison made through it cannot see the edit: secret_file_dirs, a serve
+// default (logging.log_dir), or an expanded reference (data_dir). Fields a
+// flag or env var overrides are not included: a reload would keep the process
+// value anyway.
 func FileEditsRestoredFields(disk []byte, snap *Config) bool {
 	if snap == nil {
 		return false
@@ -678,9 +695,12 @@ func FileEditsRestoredFields(disk []byte, snap *Config) bool {
 	}
 	processOverridesMu.RLock()
 	defer processOverridesMu.RUnlock()
-	for key, o := range processOverrides {
-		if key.source == OverrideSourceServeDefault && o.movedFrom(cfg) && o.movedBetween(cfg, snap) {
-			return true
+	for _, o := range effectiveOverridesLocked() {
+		switch o.source() {
+		case OverrideSourceServeDefault, OverrideSourceExpanded:
+			if o.movedFrom(cfg) && o.movedBetween(cfg, snap) {
+				return true
+			}
 		}
 	}
 	return false
