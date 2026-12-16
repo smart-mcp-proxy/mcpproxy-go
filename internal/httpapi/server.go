@@ -1573,6 +1573,16 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, status int, 
 	s.writeJSON(w, status, contracts.NewErrorResponseWithRequestID(message, requestID))
 }
 
+// writeToolBlocked answers a refused dispatch with 403: the refusal text and,
+// when a policy rule decided, its machine-readable body (Spec 149).
+func (s *Server) writeToolBlocked(w http.ResponseWriter, r *http.Request, refusal *profile.ToolBlockedError) {
+	resp := contracts.NewErrorResponseWithRequestID(refusal.Error(), reqcontext.GetRequestID(r.Context()))
+	if len(refusal.Policy) > 0 {
+		resp.Policy = refusal.Policy
+	}
+	s.writeJSON(w, http.StatusForbidden, resp)
+}
+
 // getRequestLogger returns a logger with request_id attached, or falls back to the server logger
 // T019: Helper for request-scoped logging
 func (s *Server) getRequestLogger(r *http.Request) *zap.SugaredLogger {
@@ -5152,7 +5162,7 @@ func (s *Server) handleSSEEvents(w http.ResponseWriter, r *http.Request) {
 //     client re-fetches through the gated REST door. Costs one extra GET per
 //     coalescing window, and only when reveal_secret_headers is on.
 func (s *Server) renderEventPayloadForCaller(ctx context.Context, evt internalRuntime.Event) map[string]interface{} {
-	payload := renderActivityAttributionForCaller(ctx, evt.Type, evt.Payload)
+	payload := renderActivityAttributionForCaller(ctx, evt.Type, renderPolicyRuleForCaller(ctx, evt.Type, evt.Payload))
 	if evt.Type == internalRuntime.EventTypeAttentionChanged {
 		return renderAttentionChangedForCaller(ctx, payload)
 	}
@@ -6164,8 +6174,12 @@ func (s *Server) handleReplayToolCall(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Parse request body for modified arguments
+	// Exact numbers (Spec 149 FR-014): the policy decides on, and the
+	// upstream receives, the literal the caller sent.
 	var request contracts.ReplayToolCallRequest
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber()
+	if err := dec.Decode(&request); err != nil || contracts.CheckJSONNumbersInRange(request.Arguments) != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid JSON payload")
 		return
 	}
@@ -6194,7 +6208,7 @@ func (s *Server) handleReplayToolCall(w http.ResponseWriter, r *http.Request) {
 		}
 		var profileRefusal *profile.ToolBlockedError
 		if errors.As(err, &profileRefusal) {
-			s.writeError(w, r, http.StatusForbidden, profileRefusal.Error())
+			s.writeToolBlocked(w, r, profileRefusal)
 			return
 		}
 		// Spec 093 FR-011: a replay shed by a concurrency limit is backpressure,
@@ -6832,7 +6846,10 @@ func (s *Server) handleCallTool(w http.ResponseWriter, r *http.Request) {
 		Arguments map[string]interface{} `json:"arguments"`
 	}
 
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+	// Exact numbers (Spec 149 FR-014), as the MCP doors decode them.
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber()
+	if err := dec.Decode(&request); err != nil || contracts.CheckJSONNumbersInRange(request.Arguments) != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid JSON payload")
 		return
 	}
@@ -6864,7 +6881,7 @@ func (s *Server) handleCallTool(w http.ResponseWriter, r *http.Request) {
 		}
 		var profileRefusal *profile.ToolBlockedError
 		if errors.As(err, &profileRefusal) {
-			s.writeError(w, r, http.StatusForbidden, profileRefusal.Error())
+			s.writeToolBlocked(w, r, profileRefusal)
 			return
 		}
 		// Spec 093 FR-011: a concurrency-limiter shed is backpressure, not a

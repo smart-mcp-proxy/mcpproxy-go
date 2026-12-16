@@ -8,6 +8,10 @@ import "errors"
 type ToolBlockedError struct {
 	Reason  BlockReason
 	Message string
+	// Policy is the machine-readable refusal of a call a policy rule
+	// decided (Spec 149 FR-020: error, reason, rule, policy_revision,
+	// decision_id); nil for every other refusal.
+	Policy map[string]any
 }
 
 func (e *ToolBlockedError) Error() string { return e.Message }

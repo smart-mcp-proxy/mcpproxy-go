@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,7 @@ type PolicyAPI interface {
 	RecordPolicyWriteRefusal(a internalRuntime.Actor, door string, cause error)
 	RecordPolicyNoChange(a internalRuntime.Actor, door string)
 	ExplainCandidate(ctx context.Context, subject profile.AccessSubject, tool string, cand *policy.Document) (*internalRuntime.AccessExplanation, error)
+	SuggestPolicy(ctx context.Context, decisionID string) (*policy.Suggestion, error)
 }
 
 var _ PolicyAPI = (*internalRuntime.Runtime)(nil)
@@ -73,6 +75,7 @@ func (s *Server) registerPolicyRoutes(r chi.Router) {
 	r.Get("/policy/revisions/{id}/diff", s.requireServerOp(auth.ServerOpConfigWrite, s.handleGetPolicyRevisionDiff))
 	r.Post("/policy/rollback", s.policyWriteOp(auth.ServerOpConfigWrite, s.handlePolicyRollback)) // guarded: commit
 	r.Post("/policy/explain", s.handlePolicyExplain)                                              // read-only
+	r.Post("/policy/suggest", s.handlePolicySuggest)                                              // read-only: verifies candidates, writes nothing
 	r.Get("/policy/proposals", s.handleListPolicyProposals)
 	r.Get("/policy/proposals/{id}", s.handleGetPolicyProposal)
 	r.Post("/policy/proposals/{id}/approve", s.policyWriteOp(auth.ServerOpConfigWrite, s.handleApprovePolicyProposal)) // guarded: commit
@@ -667,7 +670,9 @@ func (s *Server) handleGetPolicyRule(w http.ResponseWriter, r *http.Request) {
 		s.writePolicyError(w, r, err)
 		return
 	}
-	data := PolicyRuleData{Rule: *found, Revision: rev, Current: snap != nil && rev == snap.Revision}
+	// current: the rule reads the same at the head (a refusal's rule
+	// reference from an older revision is still the rule in force).
+	data := PolicyRuleData{Rule: *found, Revision: rev, Current: snap != nil && (rev == snap.Revision || ruleUnchangedAtHead(snap.Document, profileName, *found))}
 	if start, end, ok := policy.RuleLines(src, profileName, id); ok {
 		data.Lines.Start, data.Lines.End = start, end
 		lines := strings.Split(string(src), "\n")
@@ -821,6 +826,28 @@ type PolicyExplainRequest struct {
 	// Document, administrators only: explain as if this candidate were in
 	// force. Nothing is written.
 	Document *policy.Document `json:"document,omitempty" swaggertype:"object"`
+	// Arguments, optional: decide a call with these sample arguments and
+	// name the deciding rule (Spec 149 FR-023). Omitted is not `{}`: without
+	// arguments the answer says whether it depends on them.
+	Arguments json.RawMessage `json:"arguments,omitempty" swaggertype:"object"`
+}
+
+// explainArguments decodes the sample arguments exactly (numbers kept as
+// written); nil when omitted or JSON null.
+func explainArguments(raw json.RawMessage) (map[string]any, error) {
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var args map[string]any
+	if err := dec.Decode(&args); err != nil || args == nil {
+		return nil, policyBadRequest("arguments must be a JSON object")
+	}
+	if err := contracts.CheckJSONNumbersInRange(args); err != nil {
+		return nil, policyBadRequest("arguments: " + err.Error())
+	}
+	return args, nil
 }
 
 // handlePolicyExplain godoc
@@ -846,6 +873,12 @@ func (s *Server) handlePolicyExplain(w http.ResponseWriter, r *http.Request) {
 		s.writePolicyError(w, r, policyBadRequest("tool is required"))
 		return
 	}
+	args, err := explainArguments(req.Arguments)
+	if err != nil {
+		s.writePolicyError(w, r, err)
+		return
+	}
+	r = r.WithContext(internalRuntime.WithExplainArguments(r.Context(), args))
 	c := policyCaller(r)
 	q := ExplainRequest{Tool: req.Tool, Candidate: req.Document}
 	if !c.Admin {
@@ -890,6 +923,56 @@ func (s *Server) handlePolicyExplain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeSuccess(w, res)
+}
+
+// PolicySuggestRequest is the body of POST /policy/suggest.
+type PolicySuggestRequest struct {
+	DecisionID string `json:"decision_id"`
+}
+
+// handlePolicySuggest godoc
+// @Summary Suggest policy changes from a refusal
+// @Description Candidate per-rule patches that would let the refused call of decision_id pass, each verified against the whole access evaluation. Administrators: any refusal. A proposer: its own refusals. Uniform 404 for a decision that is not the caller's, not visible, or not refused by a rule. Writes nothing; apply a candidate with PATCH /policy/rules and If-Match set to the suggestion's base.
+// @Tags policy
+// @Accept json
+// @Produce json
+// @Param body body PolicySuggestRequest true "The decision id from a refusal"
+// @Security ApiKeyAuth
+// @Security ApiKeyQuery
+// @Success 200 {object} contracts.APIResponse "The suggestion"
+// @Failure 404 {object} contracts.ErrorResponse "decision not found"
+// @Router /api/v1/policy/suggest [post]
+func (s *Server) handlePolicySuggest(w http.ResponseWriter, r *http.Request) {
+	api := s.policyAPI(w, r)
+	if api == nil {
+		return
+	}
+	var req PolicySuggestRequest
+	r.Body = http.MaxBytesReader(w, r.Body, policyBodyLimit)
+	if err := decodeProfileBody(r, &req); err != nil {
+		s.writePolicyError(w, r, policyBadRequest("invalid body: "+err.Error()))
+		return
+	}
+	if strings.TrimSpace(req.DecisionID) == "" {
+		s.writePolicyError(w, r, policyBadRequest("decision_id is required"))
+		return
+	}
+	notFound := func() { s.writeError(w, r, http.StatusNotFound, "decision not found") }
+	c := policyCaller(r)
+	if !c.Admin && !api.CanProposePolicy(c) {
+		notFound()
+		return
+	}
+	out, err := api.SuggestPolicy(r.Context(), req.DecisionID)
+	if errors.Is(err, internalRuntime.ErrSuggestionNotFound) {
+		notFound()
+		return
+	}
+	if err != nil {
+		s.writePolicyError(w, r, err)
+		return
+	}
+	s.writeSuccess(w, out)
 }
 
 // ---- proposals ------------------------------------------------------------
@@ -1115,4 +1198,25 @@ func (s *Server) handlePolicyMigrate(w http.ResponseWriter, r *http.Request) {
 		api.RecordPolicyNoChange(c.Actor, internalRuntime.PolicyDoorFor(c.Actor))
 	}
 	s.writeSuccess(w, map[string]any{"revision": snap.Revision, "hash": snap.Hash})
+}
+
+// ruleUnchangedAtHead reports whether the head document holds rule in
+// profileName with the same canonical content.
+func ruleUnchangedAtHead(head *policy.Document, profileName string, rule policy.Rule) bool {
+	if head == nil {
+		return false
+	}
+	p, ok := head.Profiles[profileName]
+	if !ok || p.Rules == nil {
+		return false
+	}
+	for _, r := range *p.Rules {
+		if r.ID != rule.ID {
+			continue
+		}
+		a, errA := json.Marshal(r)
+		b, errB := json.Marshal(rule)
+		return errA == nil && errB == nil && bytes.Equal(a, b)
+	}
+	return false
 }

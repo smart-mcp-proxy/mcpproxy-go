@@ -333,6 +333,7 @@ func (p *MCPProxyServer) renderSingleServerTools(name string, cat *directCatalog
 			bare := *entry
 			bare.DisplayName = entry.ToolName
 			bare.OutputSchemaListed = len(mcpTool.RawOutputSchema) > 0
+			bare.SingleServer = true
 			tools = append(tools, mcpserver.ServerTool{
 				Tool:    mcpTool,
 				Handler: p.makeDirectModeHandler(&bare),

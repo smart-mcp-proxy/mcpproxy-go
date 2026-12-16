@@ -1,0 +1,125 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	policydoc "github.com/smart-mcp-proxy/mcpproxy-go/internal/policy"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+)
+
+// Spec 149 FR-037a / T107: suggestions from a refusal. The refused call is
+// read back from its decision row and every candidate is verified with
+// EvaluateCall on the candidate document, for the identity that made the
+// call. Nothing is written; the candidate's base is the head revision it was
+// verified on, so a rule edit in between makes applying it conflict.
+
+var _ runtime.PolicySuggester = (*MCPProxyServer)(nil)
+
+// SuggestFromRefusal implements runtime.PolicySuggester. A decision that is
+// not the caller's, not visible to it, or not a refusal by a rule answers
+// runtime.ErrSuggestionNotFound, uniformly.
+func (p *MCPProxyServer) SuggestFromRefusal(ctx context.Context, decisionID string) (*policydoc.Suggestion, error) {
+	if p.mainServer == nil || p.mainServer.runtime == nil {
+		return nil, runtime.ErrEvaluatorUnavailable
+	}
+	rt := p.mainServer.runtime
+	row, err := rt.StorageManager().GetActivity(decisionID)
+	if err != nil || row == nil || row.PolicyRule == nil || row.PolicyRule.RuleID == "" ||
+		row.Type != storage.ActivityTypePolicyDecision || !suggestionVisibleTo(auth.AuthContextFromContext(ctx), row) {
+		return nil, runtime.ErrSuggestionNotFound
+	}
+	snap := rt.PolicySnapshot()
+	if snap == nil || !snap.Active || snap.Document == nil {
+		return nil, runtime.ErrSuggestionNotFound
+	}
+	ref := row.PolicyRule
+	subject := suggestionSubject(row)
+	args := row.Arguments
+	if args == nil {
+		args = map[string]any{}
+	}
+	verify := func(cand *policydoc.Document) policydoc.Verdict {
+		view, err := rt.CandidateViewOf(cand)
+		if err != nil {
+			return policydoc.Verdict{Gate: "invalid_candidate"}
+		}
+		ev, err := p.newAccessEvaluatorIn(subject, view.Config, newProfileIndex(view.Config), view.Bind)
+		if err != nil {
+			return policydoc.Verdict{Gate: string(profile.StepProfile)}
+		}
+		ce := ev.EvaluateCall(view.Compiled, row.ServerName, row.ToolName, args)
+		switch {
+		case ce.Callable:
+			return policydoc.Verdict{Passes: true}
+		case ce.Gate == CallGatePolicy && ce.Decision != nil && ce.Decision.Rule != nil:
+			return policydoc.Verdict{Refusal: ce.Decision.Rule, Reason: ce.Decision.Reason}
+		case ce.Gate == CallGatePolicy && ce.Decision != nil:
+			return policydoc.Verdict{Gate: "policy:" + ce.Decision.Reason}
+		default:
+			return policydoc.Verdict{Gate: ce.Gate}
+		}
+	}
+	in := policydoc.SuggestInput{
+		Doc:        snap.Document,
+		Base:       snap.Revision,
+		DecisionID: decisionID,
+		Call: policydoc.CallInput{
+			Profile: ref.Profile, Server: row.ServerName, Tool: row.ToolName, Args: args,
+		},
+		Refusal: &policydoc.RuleRef{
+			Profile: ref.Profile, ID: ref.RuleID, Effect: ref.Effect,
+			ArgPath: ref.ArgPath, MatcherKind: ref.MatcherKind, Conditional: true,
+		},
+		Reason:       ref.Reason,
+		ArgsComplete: ref.ArgsComplete,
+	}
+	out, err := policydoc.Suggest(in, verify)
+	if errors.Is(err, policydoc.ErrNotRuleRefusal) {
+		return nil, runtime.ErrSuggestionNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// suggestionVisibleTo: an administrator sees every refusal; anyone else
+// only a refusal of its own credential under its own profile (FR-021, the
+// activity rule-visibility rule).
+func suggestionVisibleTo(ac *auth.AuthContext, row *storage.ActivityRecord) bool {
+	if ac == nil || ac.IsAdmin() {
+		return ac != nil
+	}
+	if ac.Type != auth.AuthTypeAgent || ac.TokenPrefix == "" || row.TokenPrefix != ac.TokenPrefix || row.TokenName != ac.AgentName {
+		return false
+	}
+	ruleProfile := row.PolicyRule.Profile
+	if ruleProfile == "" || ruleProfile != row.EffectiveProfile() {
+		return false
+	}
+	switch row.ProfileSource {
+	case "pin", "binding", "url", "session":
+	default:
+		return false
+	}
+	return ac.ProfilePin == "" || ac.ProfilePin == ruleProfile
+}
+
+// suggestionSubject is the identity the refused call was made with: the
+// client credential, the agent token, or (keyless and administrator calls)
+// the profile it ran under.
+func suggestionSubject(row *storage.ActivityRecord) profile.AccessSubject {
+	switch {
+	case row.ClientID != "" && row.TokenName == auth.ClientTokenName(row.ClientID):
+		return profile.AccessSubject{Kind: profile.AccessSubjectClient, ClientID: row.ClientID}
+	case row.TokenName != "" && !strings.Contains(row.TokenName, ":"):
+		return profile.AccessSubject{Kind: profile.AccessSubjectToken, TokenName: row.TokenName}
+	default:
+		return profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: row.PolicyRule.Profile}
+	}
+}

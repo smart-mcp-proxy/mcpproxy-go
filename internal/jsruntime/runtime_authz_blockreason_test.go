@@ -28,7 +28,7 @@ func (g *refusalOnlyGate) ProfilePolicyRefusal() string { return g.refusal }
 func TestAuthzObserver_ProfileRefusalReportsBlockReason(t *testing.T) {
 	const message = "blocked by profile: s:t is above the cap"
 	lookup := func(gate ToolGate) ToolGateLookup {
-		return func(serverName, toolName string) (string, ToolGate) { return "write", gate }
+		return func(serverName, toolName string, _ map[string]interface{}) (string, ToolGate) { return "write", gate }
 	}
 
 	cases := []struct {

@@ -71,6 +71,10 @@ func (r *Runtime) PolicyStoreActive() bool {
 // PolicySnapshot returns the policy in force (never nil).
 func (r *Runtime) PolicySnapshot() *PolicySnapshot { return r.policy.Snapshot() }
 
+// PolicySnapshotAt returns the snapshot of revision rev when it is in force
+// or still kept in memory, else nil.
+func (r *Runtime) PolicySnapshotAt(rev uint64) *PolicySnapshot { return r.policy.SnapshotAt(rev) }
+
 // PolicyHealth returns the policy health block.
 func (r *Runtime) PolicyHealth() PolicyHealth { return r.policy.Health() }
 

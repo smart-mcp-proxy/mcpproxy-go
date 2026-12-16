@@ -136,6 +136,7 @@ func (u *countingUpstream) serve(spec toolSpec) {
 	u.mcpSrv.AddTool(tool,
 		func(_ context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			u.record(request.Params.Name)
+			u.recordArgs(request.Params.Name, request.Params.RawArguments)
 			if body := u.errBody.Load(); body != nil {
 				return mcp.NewToolResultError(*body), nil
 			}
