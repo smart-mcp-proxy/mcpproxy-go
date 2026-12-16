@@ -45,6 +45,21 @@ Handlers emit the unprefixed path; the prefix middleware's response wrapper prep
 | mux trailing-slash redirect (e.g. `/swagger`) | `P/swagger/` |
 | server edition `redirect_uri` | sent unprefixed; accepted only if it starts with `/ui/`, is in normal form (no dot segments, no `%2e`/`%2f`/`%5c`) and passes the existing rules; then `P` is prepended |
 
+## UI session (personal edition, only under a prefix)
+
+| Request | Answer |
+|---|---|
+| `POST /api/v1/ui-session` with the global API key in `X-API-Key` and an `Origin` | `204`, `Cache-Control: no-store`, `Set-Cookie: mcpproxy_ui_session=<random>; Path=P/; Max-Age=2592000; HttpOnly; SameSite=Strict` (plus `Secure` when the `Origin` is `https`) |
+| same, wrong or missing key | `401` |
+| same, agent token, client credential, `?apikey=`, `Authorization` or UI session instead of the key; or `Origin` missing or `null` | `403` |
+| same, no prefix in effect, remote-classified, or server edition | `404` |
+| `DELETE /api/v1/ui-session` with the cookie | `204`, session revoked, cookie cleared with the same `Path` |
+| any request authenticated by the cookie with `Sec-Fetch-Site` other than `same-origin` (`none` is also accepted on `GET`/`HEAD`) | `403` |
+| any non-`GET`/`HEAD` request authenticated by the cookie with a different or missing `Origin`, or without `X-MCPProxy-UI: 1` | `403` |
+| expired, revoked or unknown session, or another prefix | `401` |
+
+`Access-Control-Allow-Credentials` is never sent.
+
 ## Cookies (server edition)
 
 Session cookie: `Path=P/` when `P` non-empty (static base, or a header prefix on the ingress listener), else `Path=/`; clearing uses the path recorded on the session. A session whose recorded path differs from the one the request requires is revoked and cleared. Other attributes unchanged.

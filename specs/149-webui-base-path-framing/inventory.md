@@ -12,7 +12,7 @@ From `origin/main` 2b098a774. Line numbers may drift by a few lines. "Change" sa
 | `src/services/api.ts:109-117` | `baseUrl = ''`; ~100 `'/api/v1/…'` literals | `baseUrl = prefix` from one helper `uiPrefix()` [PR-2] |
 | `src/services/api.ts:766-778` | `/events[?apikey=]` | `${prefix}/events` [PR-2] |
 | `src/services/api.ts:1357-1389` | activity export URL for `window.open` | prefixed [PR-2] |
-| `src/services/api.ts:127-179` | API key from `?apikey=`, kept in `localStorage` | under a prefix: no `localStorage`, remove old entry; replacement per OQ-1 [PR-3] |
+| `src/services/api.ts:127-179` | API key from `?apikey=`, kept in `localStorage` | under a prefix: no `localStorage`, remove old entry; UI session cookie instead (FR-016a..FR-016f) [PR-3] |
 | `src/services/auth-api.ts:2,51-108` | `API_BASE='/api/v1'`; `getLoginUrl` → `/api/v1/auth/login?redirect_uri=<pathname>` | prefixed via helper [PR-2] |
 | `src/stores/auth.ts:155` | `window.location.href = getLoginUrl(pathname)` | send the route path WITHOUT the prefix (`/ui/...`, FR-011a); only the login URL itself is prefixed [PR-2] |
 | `src/views/teams/{UserServers,UserActivity,UserTokens,UserDiagnostics,AdminDashboard,AdminUsers,AdminServers}.vue` | raw `fetch('/api/v1/…')` (≈25 calls) | route through the API helper; ESLint rule forbids `'/api/v1` literals outside `services/` [PR-2] |

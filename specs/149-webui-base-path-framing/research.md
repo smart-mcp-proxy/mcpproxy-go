@@ -47,13 +47,24 @@ Sources: issue #2254 and its repro; [research-ingress-vs-remote.md](research-ing
 
 ## R4 — The personal-edition API key on a shared origin
 
-**Decision**: Under a prefix the UI stops using `localStorage` for the key (FR-016) and removes the old entry. The replacement is OQ-1 (memory / HttpOnly cookie / `sessionStorage`).
+**Decision** (maintainer, 2026-12-16, OQ-1): under a prefix the UI stops using `localStorage` for the key, removes the old entry, and trades the key once for an HttpOnly session cookie (FR-016..FR-016f).
+
+| Option | Protects against | Does not protect against | Cost |
+|---|---|---|---|
+| Memory only | Another app reading the key at rest; the key surviving the tab. | Same-origin script while the tab is open (it can reach into the frame). | Paste the key after every reload; no server change. |
+| **HttpOnly cookie (chosen)** | Script reading the key at all; the key in `/events` and export URLs. | Same-origin script sending requests for the whole life of the session, tab open or not. | New cookie credential and forged-request checks in the REST layer. |
+| `sessionStorage` | The key outliving the tab. | Same-origin frames in the same tab share it. | Smallest change; weakest protection. |
 
 **Rationale**:
 - Home Assistant ingress serves every add-on panel from the HA origin; storage is per origin, not per path, so any add-on's script can read `localStorage.getItem('mcpproxy-api-key')`.
 - Same-origin script can also reach a same-origin frame's JS state and make requests on its behalf, so no browser storage choice fully isolates two apps on one origin. The realistic goal is "the key is not at rest where any same-origin page can read it later", plus honest docs (FR-018).
 - `?apikey=` in the URL (tray links, banner) is stripped by the UI on load today (`api.ts`); behind a proxy it may still be in the proxy's access log, which the docs should say.
-- Option B (HttpOnly cookie) is the strongest against reading the value but introduces cookie auth on the personal-edition REST API, which needs CSRF defences (`Origin` check plus a required custom header) — new surface, so it is a decision for the maintainer.
+- Why the cookie: a Home Assistant panel reloads often, and the reporter asked for a better sign-in than re-entering the key. Any later sign-in method would need a session too.
+- `SameSite=Strict` does not break links from elsewhere: the UI document is public and the page's own requests are same-site.
+- `SameSite` and `Origin` do not separate two apps on one origin. The FR-016e checks stop other sites, and other ports or sibling subdomains that count as the same site; they do not stop a sibling app on the same origin.
+- The core cannot compare `Origin` with its own public address behind the ingress listener (no forwarded host is read there), so it records the origin at sign-in, when the API key proves the request is genuine.
+- The admin key must not be readable through the cookie: `GET /api/v1/info` puts it into `web_ui_url` for a caller that satisfies `CanRevealSecrets`, so the new credential kind must not satisfy it.
+- In memory rather than in `config.db`: no new secret at rest, and a restart is a simple way to end every session.
 
 ## R5 — Hot reload
 

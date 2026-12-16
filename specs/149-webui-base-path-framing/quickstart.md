@@ -34,6 +34,20 @@ curl -s 127.0.0.1:18080/ui/ -H 'X-Forwarded-Prefix: /x' | grep -o '<base href="[
 ```
 Turn remote mode on: the loopback ingress listener stops accepting (connections closed) and doctor reports an error. With a non-loopback `listen`, a connection from an unlisted address is closed before any response.
 
+## UI session (personal edition, with the ingress listener above)
+
+```bash
+P='X-Forwarded-Prefix: /api/hassio_ingress/abc'; O='Origin: http://ha.test:8123'; U=127.0.0.1:18099/api/v1
+curl -si -X POST $U/ui-session -H "$P" -H "$O" -H "X-API-Key: $KEY" -c jar | grep -i '^set-cookie'
+# → mcpproxy_ui_session=…; Path=/api/hassio_ingress/abc/; Max-Age=2592000; HttpOnly; SameSite=Strict
+C="Cookie: mcpproxy_ui_session=$(awk '/mcpproxy_ui_session/{print $NF}' jar)"
+curl -si $U/servers -H "$P" -H "$C" | head -1                                # → 200
+curl -s $U/info -H "$P" -H "$C" | grep -c apikey                             # → 0
+curl -si -X DELETE $U/ui-session -H "$P" -H "$C" | head -1                   # → 403 (no Origin, no X-MCPProxy-UI)
+curl -si -X DELETE $U/ui-session -H "$P" -H "$C" -H "$O" -H 'X-MCPProxy-UI: 1' | head -1  # → 204
+curl -si $U/servers -H "$P" -H "$C" | head -1                                # → 401
+```
+
 ## Framing
 
 ```bash
