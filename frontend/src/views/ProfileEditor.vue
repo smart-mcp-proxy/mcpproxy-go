@@ -592,7 +592,8 @@ async function loadProfile(ticket: number = ++loadTicket, adoptPolicy = false, f
     if (ticket !== loadTicket) return false
     // A dirty draft keeps the state it was built on (its revision, or the read
     // error that blocks its save).
-    seenRevision.value = policy.data?.revision ?? 0
+    // A failed read says nothing: it never lowers what an earlier read saw.
+    if (!policy.error) seenRevision.value = policy.data?.revision ?? 0
     const keep = !adoptPolicy && dirty.value && props.name === name
     // A clean draft follows a newer revision, or a policy that appears: its
     // rules are reloaded with it, so the form never shows one revision's rules

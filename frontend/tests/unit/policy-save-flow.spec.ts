@@ -289,6 +289,10 @@ describe('policy save flow (T114)', () => {
     wrapper.findComponent(AssignClientDialog).vm.$emit('assigned')
     await flushPromises()
     expect((wrapper.get('[data-test="profile-title"]').element as HTMLInputElement).value).toBe('Typed before the policy appeared')
+    // A later failed read does not make it look as if no policy were in force.
+    ;(api.getPolicy as any).mockRejectedValue(Object.assign(new Error('unavailable'), { status: 503 }))
+    wrapper.findComponent(AssignClientDialog).vm.$emit('assigned')
+    await flushPromises()
     // It is not sent on the Spec 108 path now that a policy is in force.
     await wrapper.get('[data-test="profile-form"]').trigger('submit')
     await flushPromises()
