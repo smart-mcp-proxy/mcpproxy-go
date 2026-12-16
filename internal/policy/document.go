@@ -21,17 +21,16 @@ var knownFeatures = map[string]struct{}{
 // door (FR-004); Validate rejects any other `requires` entry. Slice 4b
 // made every dispatching door decide with DecideCall (the server's
 // decideCallPolicy, pinned by its door-inventory test), so argument
-// matchers and CEL conditions are enforced everywhere. `limit` stays out
-// until every door charges and releases budgets (slice 6b): a limit rule
-// accepted but not charged would fail open.
-var implementedFeatures = map[string]struct{}{FeatureArgs: {}, FeatureCEL: {}}
+// matchers and CEL conditions are enforced everywhere. Slice 6b gave every
+// door the core's one budget store and released the unit of every admitted
+// call that is not dispatched, so `limit` is enforced too.
+var implementedFeatures = map[string]struct{}{FeatureArgs: {}, FeatureCEL: {}, FeatureLimit: {}}
 
 // decidableFeatures is the set DecideCall can decide: argument matchers and
 // CEL conditions (slice 4a) and limit rules (slice 6a, with a Budgets
 // store). Compile accepts them, so the decision library can be built and
 // tested; Validate, the gate for every document that can be put in force,
-// does not until they are in implementedFeatures (for `limit`: until every
-// door charges and releases budgets, slice 6b). `ask` and `users` are in
+// accepts only those in implementedFeatures. `ask` and `users` are in
 // neither.
 var decidableFeatures = map[string]struct{}{FeatureArgs: {}, FeatureCEL: {}, FeatureLimit: {}}
 

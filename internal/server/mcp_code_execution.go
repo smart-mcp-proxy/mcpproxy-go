@@ -910,6 +910,13 @@ func (u *upstreamToolCaller) CallTool(ctx context.Context, serverName, toolName 
 // read, which is the pre-r9 behaviour, never a bypass of the policy gate.
 func (u *upstreamToolCaller) CallToolWithGate(ctx context.Context, serverName, toolName string, args map[string]interface{}, gate jsruntime.ToolGate) (interface{}, error) {
 	captured, ok := gate.(*sandboxGate)
+	if ok && captured != nil && captured.decision != nil {
+		// The admitted decision rides on every path below, the fallbacks
+		// included: the dispatch marks it dispatched, any other return
+		// gives its limit units back (Spec 149 FR-055).
+		defer captured.decision.Release()
+		ctx = withCallPolicyResult(ctx, captured.decision)
+	}
 	switch {
 	case !ok || captured == nil:
 		return u.CallTool(ctx, serverName, toolName, args)
@@ -917,10 +924,6 @@ func (u *upstreamToolCaller) CallToolWithGate(ctx context.Context, serverName, t
 		return u.CallTool(ctx, serverName, toolName, args)
 	case !captured.gated && u.proxy != nil && u.proxy.storage != nil:
 		return u.CallTool(ctx, serverName, toolName, args)
-	}
-	if captured.decision != nil {
-		defer captured.decision.Release()
-		ctx = withCallPolicyResult(ctx, captured.decision)
 	}
 	return u.callTool(ctx, serverName, toolName, args, captured.gate, captured.gated)
 }
@@ -1078,6 +1081,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 			return nil, errors.New(refusal.Message)
 		}
 		decision.MarkDispatched()
+		ctx = decision.withDispatchHook(ctx) // Spec 149 FR-055: the unit counts from the hand-off
 	}
 	if u.proxy != nil {
 		u.proxy.auditAuthz(ctx, "allow", "")
@@ -1101,8 +1105,11 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 		result, err = client.CallTool(dispatchCtx, toolName, args)
 	}
 	u.proxy.noteUpstreamDispatched(dispatchCtx) // each JS sub-call counts its own requests; nil-safe
+
 	outcome := u.proxy.beginUpstreamOutcome(dispatchCtx, serverName, callInc)
 	defer outcome.record() // Spec 126 FR-035: one outcome on every exit below; nil-safe
+	// Spec 149 FR-055: a call never handed to the transport keeps no limit unit.
+	callPolicyResultFrom(ctx).settleDispatch(dispatchCtx)
 	callerr.Observe(ctx, result, err)
 	// Release QA F1: this path has no not-connected check before the call,
 	// and the managed client's "client not connected" error classifies as a

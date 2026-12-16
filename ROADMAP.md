@@ -1618,5 +1618,5 @@ Legend: `shipped` ≥95% checked · `in-flight` 1–94% · `drafted` 0% · `—`
 | [141-stdio-command](./specs/141-stdio-command/) | `drafted` | 0/56 (0%) |
 | [145-remote-oauth-tunnel](./specs/145-remote-oauth-tunnel/) | — | — |
 | [146-instructions-approval](./specs/146-instructions-approval/) | — | — |
-| [149-policy-language](./specs/149-policy-language/) | `in-flight` | 114/157 (73%) |
+| [149-policy-language](./specs/149-policy-language/) | `in-flight` | 118/157 (75%) |
 | [149-webui-base-path-framing](./specs/149-webui-base-path-framing/) | — | — |

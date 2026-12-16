@@ -236,13 +236,13 @@
 ## Phase 7: Slice 6 — `limit` (US8 P3)
 
 - [x] T129 [P] [US8] Budget tests in `internal/policy/budget_test.go`: sliding window (five calls under `per_minute: 5`, a sixth 12 seconds later is refused, the sixth passes once the first leaves the window), `per_hour`, reserve / release, concurrent reservations with one unit left dispatch exactly one, lowering a spent rule to `per_minute: 2` grants no fresh units, 5 → 2 → 5 within the window admits no extra call, changing `per_minute: 1` to `per_hour: 5` starts the budget spent for one hour, budgets of removed rules dropped
-- [ ] T130 [US8] Door tests in `internal/server/policy_limit_test.go`: sixth call refused with `rate_limited`, rule id and `retry_after_seconds`; separate budgets for a bound token and a URL-selected token; restart resets; a call refused later gives its unit back
+- [x] T130 [US8] Door tests in `internal/server/policy_limit_test.go`: sixth call refused with `rate_limited`, rule id and `retry_after_seconds`; separate budgets for a bound token and a URL-selected token; restart resets; a call refused later gives its unit back
 - [x] T131 [US8] `internal/policy/budget.go`: sliding-window counter keyed by (caller identity, profile, rule id), timestamps kept across a same-unit limit change, spent-for-one-window on a unit change
-- [ ] T132 [US8] Step 6 in `internal/policy/decide.go` and release handling in `internal/server/policy_decide.go`; open the `limit` feature in validation (6a: library part done)
-- [ ] T133 [P] [US8] Mirror rule (a `limit` rule denies its tools in the mirror), guard comparison of limits, classifier "lowering a limit" case with tests (6a: library part done — guard comparison tests; no mirror projection or classifier in `internal/policy` yet)
+- [x] T132 [US8] Step 6 in `internal/policy/decide.go` and release handling in `internal/server/policy_decide.go`; open the `limit` feature in validation (6a: library part; 6b: one store per core in `internal/server/policy_limit.go`, synced on every publish, released on every non-dispatch path, previews for explain and suggestions)
+- [x] T133 [P] [US8] Mirror rule (a `limit` rule denies its tools in the mirror), guard comparison of limits, classifier "lowering a limit" case with tests (6a: guard comparison; mirror (`mirror.go`, `TestMirror_InexpressibleRulesNeverWider`) and classifier (`ruleNarrowed`, "lower a limit" case) arrived with slices 2 and 3)
 - [ ] T134 [P] [US8] Rule form: `limit` block in `frontend/src/components/policy/RuleForm.vue` with a vitest case
 - [x] T135 [P] [US8] Suggestion "raise the limit" candidate and its test
-- [ ] T136 [P] [US8] Docs section in `docs/features/policy.md` (6a: library part done — section written as "defined, not enforced yet"; 6b turns it into the enforced wording)
+- [x] T136 [P] [US8] Docs section in `docs/features/policy.md` (6a: written as "defined, not enforced yet"; 6b: enforced wording, doors, refusal shape, release, previews)
 
 **Checkpoint**: PR 6.
 

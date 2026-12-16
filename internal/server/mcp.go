@@ -117,6 +117,9 @@ func mcpServerVersion() string {
 
 // MCPProxyServer implements an MCP server that acts as a proxy
 type MCPProxyServer struct {
+	// policyLimits is the core's budget store for Spec 149 `limit` rules
+	// (policy_limit.go).
+	policyLimits policyLimitState
 	// skillsCatalogOverride replaces the runtime as the source of skills for
 	// the three agent tools (Spec 125 PR-3). Unit tests inject a fake; nil in
 	// production, where skills() resolves to the runtime.
@@ -1055,6 +1058,9 @@ func NewMCPProxyServer(
 	// direct surface when enable_skills is on at start. The routing-mode
 	// builders above already carry them; this call is a no-op for those.
 	proxy.RefreshSkillsAvailability()
+
+	// Spec 149 FR-055: the core's limit budgets follow every policy revision.
+	proxy.attachPolicyBudgets()
 
 	return proxy
 }
@@ -3870,6 +3876,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		return refusal.toolResult(), nil
 	}
 	callDecision.MarkDispatched()
+	ctx = callDecision.withDispatchHook(ctx) // Spec 149 FR-055: the unit counts from the hand-off
 
 	// Emit activity started event with determined source
 	p.emitActivityToolCallStarted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, activityArgs)
@@ -3894,8 +3901,11 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	dispatchCtx = p.withLogRelay(dispatchCtx, serverName)                                             // GH #1968
 	result, err := p.dispatchOnEpoch(dispatchCtx, certified, toolName, args)
 	p.noteUpstreamDispatched(dispatchCtx) // one attempt per request that reached the transport
+
 	outcome := p.beginUpstreamOutcome(dispatchCtx, serverName, callInc)
 	defer outcome.record() // Spec 126 FR-035: one outcome on every exit below
+	// Spec 149 FR-055: a call never handed to the transport keeps no limit unit.
+	callDecision.settleDispatch(dispatchCtx)
 	callerr.Observe(ctx, result, err)
 	fwdOut := fwdSink.Outbound()
 	duration := time.Since(startTime)

@@ -49,6 +49,10 @@ type AccessEvaluator struct {
 	authCtx       *auth.AuthContext // the request identity after ScopedView; nil = administrator
 	dangling      bool
 	cfg           *config.Config
+	// budgetCaller, when set, is the caller whose limit budgets EvaluateCall
+	// previews instead of the subject's (a suggestion verifies against the
+	// budget the refused call was charged to).
+	budgetCaller *policydoc.Identity
 }
 
 // EvaluateAccess is the one-shot form of NewAccessEvaluator(...).Evaluate.
@@ -442,7 +446,7 @@ func (p *MCPProxyServer) policyBind(ac *auth.AuthContext) *auth.AuthContext {
 
 // CallEvaluation is what a call with these arguments would get (Spec 149
 // T106): the access chain, the Spec 085 argument-schema check and the
-// policy decision, without side effects (no activity row, no budget, no
+// policy decision, without side effects (no activity row, no budget unit, no
 // upstream call).
 type CallEvaluation struct {
 	// Verdict is the access chain without arguments.
@@ -524,7 +528,12 @@ func (ev *AccessEvaluator) EvaluateCall(compiled *policydoc.Compiled, server, to
 			Args:        args,
 			Caller:      policyIdentityOf(ev.authCtx),
 		}
-		d := policydoc.DecideCall(compiled, in)
+		if ev.budgetCaller != nil {
+			in.Caller = *ev.budgetCaller
+		}
+		// A preview of the live budgets: explain and suggestions charge
+		// nothing (FR-023).
+		d := policydoc.DecideCall(compiled, in, p.policyBudgetPreview())
 		d.Release()
 		out.Decision = &d
 		lifted := d.Admitted && d.Rule != nil && d.Rule.Conditional && d.Rule.Effect == policydoc.EffectAllow
