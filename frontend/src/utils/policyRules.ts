@@ -433,8 +433,10 @@ export function issuesByField(issues: PolicyIssue[], profile: string, doc: Polic
         if (feature && ruleFeatures(r).includes(feature)) {
           placed = true
           const field = feature === 'args' ? 'args' : feature === 'cel' ? 'when' : feature === 'limit' ? 'limit' : 'effect'
-          add(`rules.${i}`, issue)
-          add(`rules.${i}.${field}`, issue)
+          // Shown on the rule field that needs the feature; the message is the server's.
+          const placedIssue = { ...issue, path: `/profiles/${profile.replace(/~/g, '~0').replace(/\//g, '~1')}/rules/${i}/${field}` }
+          add(`rules.${i}`, placedIssue)
+          add(`rules.${i}.${field}`, placedIssue)
         }
       })
       if (!placed) add('', issue)

@@ -17,7 +17,7 @@
         </label>
         <label v-if="shape(row) === 'scalar' || shape(row) === 'scalar_list'" class="form-control w-28">
           <span class="label-text text-xs">Value type</span>
-          <select :value="row.valueType" class="select select-bordered select-xs" :aria-label="`Value type ${i + 1}`" :data-test="`${testPrefix}-arg-type-${i}`" @change="update(i, { valueType: inputValue($event) as ScalarType })">
+          <select :value="row.valueType" class="select select-bordered select-xs" :aria-label="`Value type ${i + 1}`" :data-test="`${testPrefix}-arg-type-${i}`" @change="changeType(i, inputValue($event) as ScalarType)">
             <option value="string">text</option>
             <option value="number">number</option>
             <option value="boolean">true / false</option>
@@ -98,6 +98,12 @@ function changeKind(i: number, kind: MatcherKind) {
   else if (matcherShape(row.kind) === 'boolean') patch.value = ''
   if (matcherShape(kind) !== 'scalar' && row.valueType === 'null') patch.valueType = 'string'
   update(i, patch)
+}
+function changeType(i: number, valueType: ScalarType) {
+  const row = props.modelValue[i]
+  // A boolean operand starts as true rather than as text no select option shows.
+  const value = valueType === 'boolean' && row.value !== 'true' && row.value !== 'false' ? 'true' : row.value
+  update(i, { valueType, value })
 }
 function add() {
   emit('update:modelValue', [...props.modelValue, { key: nextKey('m'), path: '', kind: 'equals', optional: false, value: '', valueType: 'string' }])

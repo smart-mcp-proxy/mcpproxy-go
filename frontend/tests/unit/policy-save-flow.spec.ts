@@ -1,0 +1,218 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import ProfileEditor from '@/views/ProfileEditor.vue'
+import api from '@/services/api'
+import { makeProfile } from './fixtures/profiles108i'
+import type { PolicyDocument } from '@/types/policy'
+
+// Spec 149 T114 / FR-041: Save shows the diff and the backup notice before
+// anything is sent, sends the base revision the editor loaded, reports a
+// conflict with a Reload offer, and says when a write became a proposal.
+
+vi.mock('@/services/api', () => ({
+  default: {
+    hasAPIKey: vi.fn(() => true),
+    getProfile: vi.fn(),
+    getProfiles: vi.fn(),
+    getProfileEffectiveTools: vi.fn(),
+    updateProfile: vi.fn(),
+    tryProfile: vi.fn(),
+    getServers: vi.fn(),
+    getClients: vi.fn(),
+    getPolicy: vi.fn(),
+    validatePolicy: vi.fn(),
+    diffPolicy: vi.fn(),
+    putPolicy: vi.fn(),
+  },
+}))
+
+const DOC: PolicyDocument = {
+  version: 'mcpproxy.policy/v1',
+  requires: ['args', 'cel'],
+  profiles: {
+    'work-ro': {
+      title: 'Work Read-only',
+      servers: ['github'],
+      max_tier: 'read',
+      rules: [
+        { id: 'deny-1', effect: 'deny', tools: ['github:*secret*'] },
+        { id: 'branch', effect: 'deny', tools: ['github:push'], when: "args.branch == 'main'" },
+        { id: 'future', effect: 'deny', tools: ['github:x'], args: { a: { not_a_kind_yet: 1 } } },
+      ],
+    },
+    other: { servers: ['notion'] },
+  },
+  bindings: [{ subject: { client: 'cursor' }, profile: 'work-ro', mode: 'locked' }],
+}
+const VIEW = makeProfile('work-ro', { title: 'Work Read-only', servers: ['github'], max_tier: 'read', tools: { deny: ['github:*secret*'] } })
+const DIFF = { base_revision: 7, valid: true, errors: [], warnings: [], label: 'narrowing', changes: [{ op: 'change', kind: 'profile_field', profile: 'work-ro', field: 'title', path: '/profiles/work-ro/title' }] }
+
+async function mountEditor() {
+  const stub = { template: '<div />' }
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/profiles', name: 'profiles', component: stub },
+    { path: '/profiles/:name', name: 'profile-editor', component: ProfileEditor, props: true },
+  ] })
+  await router.push('/profiles/work-ro')
+  await router.isReady()
+  const wrapper = mount(ProfileEditor, { props: { name: 'work-ro' }, global: { plugins: [router] }, attachTo: document.body })
+  await flushPromises()
+  return wrapper
+}
+
+async function editTitleAndSave(wrapper: Awaited<ReturnType<typeof mountEditor>>) {
+  await wrapper.get('[data-test="profile-title"]').setValue('Work RO 2')
+  await wrapper.get('[data-test="profile-form"]').trigger('submit')
+  await flushPromises()
+}
+
+function dialog() {
+  return document.querySelector('[data-test="policy-diff-dialog"]') as HTMLElement
+}
+function confirmButton() {
+  return document.querySelector('[data-test="policy-diff-confirm"]') as HTMLButtonElement
+}
+
+describe('policy save flow (T114)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    ;(api.getProfile as any).mockResolvedValue(VIEW)
+    ;(api.getProfiles as any).mockResolvedValue({ profiles: [VIEW] })
+    ;(api.getProfileEffectiveTools as any).mockResolvedValue({ profile: 'work-ro', tools: [], counts: { visible: 0, hidden: 0 } })
+    ;(api.getServers as any).mockResolvedValue({ success: true, data: { servers: [{ name: 'github' }] } })
+    ;(api.getClients as any).mockResolvedValue({ success: true, data: { clients: [], warnings: [] } })
+    ;(api.getPolicy as any).mockResolvedValue({ revision: 7, document: structuredClone(DOC), yaml: 'version: mcpproxy.policy/v1\n', health: { state: 'ok', revision: 7 } })
+    ;(api.validatePolicy as any).mockResolvedValue({ base_revision: 7, valid: true, errors: [], warnings: [] })
+    ;(api.diffPolicy as any).mockResolvedValue(DIFF)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    document.body.innerHTML = ''
+  })
+
+  it('shows the rules from the document, the unknown one as source', async () => {
+    const wrapper = await mountEditor()
+    expect(wrapper.findAll('[data-test^="policy-rule-id-"]').map(w => w.text())).toEqual(['deny-1', 'branch', 'future'])
+    expect(wrapper.find('[data-test="policy-rule-readonly-2"]').exists()).toBe(true)
+    expect(api.updateProfile).not.toHaveBeenCalled()
+  })
+
+  it('shows the diff and the backup notice before sending, then sends the base revision', async () => {
+    const wrapper = await mountEditor()
+    await editTitleAndSave(wrapper)
+
+    expect(api.diffPolicy).toHaveBeenCalledTimes(1)
+    expect(api.putPolicy).not.toHaveBeenCalled()
+    const d = dialog()
+    expect(d.textContent).toContain('Changes title of profile work-ro')
+    expect(d.textContent).toContain('Narrows access')
+    const backup = d.querySelector('[data-test="policy-diff-backup"]')!
+    expect(backup.textContent).toContain('Revision 7 stays in the history')
+    // The notice comes before the confirm button in the dialog.
+    expect(backup.compareDocumentPosition(confirmButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The line diff shows the title change.
+    expect(d.querySelector('[data-test="policy-diff-lines"]')!.textContent).toContain('+   "title": "Work RO 2"')
+
+    ;(api.putPolicy as any).mockResolvedValue({ status: 200, revision: { id: 8 }, label: 'narrowing', warnings: [] })
+    ;(api.getPolicy as any).mockResolvedValue({ revision: 8, document: { ...DOC, profiles: { ...DOC.profiles, 'work-ro': { ...DOC.profiles['work-ro'], title: 'Work RO 2' } } }, yaml: '', health: { state: 'ok', revision: 8 } })
+    confirmButton().click()
+    await flushPromises()
+
+    expect(api.putPolicy).toHaveBeenCalledTimes(1)
+    const [doc, base] = (api.putPolicy as any).mock.calls[0]
+    expect(base).toBe(7)
+    // Only the title changed: the CEL rule, the unknown matcher, the other profile and the bindings are as loaded.
+    expect(doc).toEqual({ ...DOC, profiles: { ...DOC.profiles, 'work-ro': { ...DOC.profiles['work-ro'], title: 'Work RO 2' } } })
+    expect(wrapper.get('[data-test="profile-save-status"]').text()).toBe('Saved as revision 8')
+  })
+
+  it('reports a conflict and offers to reload', async () => {
+    const wrapper = await mountEditor()
+    await editTitleAndSave(wrapper)
+    ;(api.putPolicy as any).mockRejectedValue(Object.assign(new Error('the policy changed'), { status: 409, code: 'revision_conflict', current_revision: 9 }))
+    confirmButton().click()
+    await flushPromises()
+
+    const conflict = wrapper.get('[data-test="policy-save-conflict"]')
+    expect(conflict.text()).toContain('now at revision 9')
+    expect(conflict.text()).toContain('Nothing was saved')
+    ;(api.getPolicy as any).mockClear()
+    await wrapper.get('[data-test="policy-save-reload"]').trigger('click')
+    await flushPromises()
+    expect(api.getPolicy).toHaveBeenCalledTimes(1)
+    expect((wrapper.get('[data-test="profile-title"]').element as HTMLInputElement).value).toBe('Work Read-only')
+  })
+
+  it('says when the write became a proposal and keeps the draft', async () => {
+    const wrapper = await mountEditor()
+    await editTitleAndSave(wrapper)
+    ;(api.putPolicy as any).mockResolvedValue({ status: 202, proposal: { id: 'pp-abc', state: 'pending', base: 7, door: 'rest', summary: {}, created: '' } })
+    confirmButton().click()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="policy-save-proposal"]').text()).toContain('proposal pp-abc')
+    expect(wrapper.get('[data-test="profile-save-status"]').text()).toBe('Unsaved changes')
+  })
+
+  it('refuses to send when the head moved since the editor loaded', async () => {
+    const wrapper = await mountEditor()
+    ;(api.diffPolicy as any).mockResolvedValue({ ...DIFF, base_revision: 9 })
+    await editTitleAndSave(wrapper)
+    expect(dialog().querySelector('[data-test="policy-diff-stale"]')!.textContent).toContain('it is now at revision 9')
+    expect(confirmButton().disabled).toBe(true)
+    expect(api.putPolicy).not.toHaveBeenCalled()
+  })
+
+  it('shows the server validation message next to the rule field, as is', async () => {
+    ;(api.validatePolicy as any).mockResolvedValue({ base_revision: 7, valid: false, errors: [{ path: '/requires/0', code: 'unsupported_feature', message: 'feature "args" is not supported by this build; the document cannot be enforced and is rejected' }], warnings: [] })
+    const wrapper = await mountEditor()
+    await wrapper.get('[data-test="policy-rule-toggle-0"]').trigger('click')
+    await wrapper.get('[data-test="policy-rule-0-arg-add"]').trigger('click')
+    await wrapper.get('[data-test="policy-rule-0-arg-path-0"]').setValue('force')
+    await wrapper.get('[data-test="policy-rule-0-arg-type-0"]').setValue('boolean')
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+
+    const sent = (api.validatePolicy as any).mock.calls.at(-1)[0].document as PolicyDocument
+    expect(sent.requires).toEqual(['args', 'cel'])
+    expect(sent.profiles['work-ro'].rules![0]).toEqual({ id: 'deny-1', effect: 'deny', tools: ['github:*secret*'], args: { force: { equals: true } } })
+    expect(wrapper.get('[data-test="policy-rule-0-args-error"]').text()).toBe('feature "args" is not supported by this build; the document cannot be enforced and is rejected')
+  })
+})
+
+describe('policy write requests (T114, T116)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  async function realApi() {
+    const mod = await vi.importActual<typeof import('@/services/api')>('@/services/api')
+    return mod
+  }
+  function respond(status: number, body: unknown) {
+    return vi.fn().mockResolvedValue({ ok: status >= 200 && status < 300, status, statusText: 'x', json: () => Promise.resolve(body) })
+  }
+
+  it('PUT /policy carries the base revision in If-Match and reports 202 as a proposal', async () => {
+    const { default: real } = await realApi()
+    const fetchMock = respond(202, { success: true, data: { proposal: { id: 'pp-1', state: 'pending' } } })
+    vi.stubGlobal('fetch', fetchMock)
+    const out = await real.putPolicy(DOC, 7)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/v1/policy')
+    expect(init.method).toBe('PUT')
+    expect(init.headers['If-Match']).toBe('"7"')
+    expect(JSON.parse(init.body)).toEqual({ document: DOC })
+    expect(out).toEqual({ status: 202, proposal: { id: 'pp-1', state: 'pending' } })
+  })
+
+  it('a 409 keeps current_revision and a 422 keeps the issues', async () => {
+    const { default: real } = await realApi()
+    vi.stubGlobal('fetch', respond(409, { error: 'conflict', code: 'revision_conflict', current_revision: 9 }))
+    await expect(real.rollbackPolicy(3, 7)).rejects.toMatchObject({ status: 409, code: 'revision_conflict', current_revision: 9 })
+    vi.stubGlobal('fetch', respond(422, { error: 'invalid', code: 'policy_invalid', errors: [{ path: '/x', code: 'c', message: 'm' }], warnings: [] }))
+    await expect(real.patchPolicyRules([], 7)).rejects.toMatchObject({ status: 422, errors: [{ path: '/x', code: 'c', message: 'm' }] })
+  })
+})
