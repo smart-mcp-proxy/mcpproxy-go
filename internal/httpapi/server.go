@@ -5988,7 +5988,7 @@ func (s *Server) handleGetToolCalls(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := contracts.GetToolCallsResponse{
-		ToolCalls: s.convertToolCallPointers(toolCalls),
+		ToolCalls: s.convertToolCallPointers(r.Context(), toolCalls),
 		Total:     total,
 		Limit:     limit,
 		Offset:    offset,
@@ -6042,6 +6042,7 @@ func (s *Server) handleGetToolCallDetail(w http.ResponseWriter, r *http.Request)
 
 	detail := *toolCall
 	s.maskToolCallRecord(&detail)
+	withToolCallPolicyView(r.Context(), &detail)
 
 	response := contracts.GetToolCallDetailResponse{
 		ToolCall: detail,
@@ -6096,7 +6097,7 @@ func (s *Server) handleGetServerToolCalls(w http.ResponseWriter, r *http.Request
 
 	response := contracts.GetServerToolCallsResponse{
 		ServerName: serverID,
-		ToolCalls:  s.convertToolCallPointers(toolCalls),
+		ToolCalls:  s.convertToolCallPointers(r.Context(), toolCalls),
 		Total:      len(toolCalls),
 	}
 
@@ -6104,12 +6105,13 @@ func (s *Server) handleGetServerToolCalls(w http.ResponseWriter, r *http.Request
 }
 
 // Helper to convert []*contracts.ToolCallRecord to []contracts.ToolCallRecord
-func (s *Server) convertToolCallPointers(pointers []*contracts.ToolCallRecord) []contracts.ToolCallRecord {
+func (s *Server) convertToolCallPointers(ctx context.Context, pointers []*contracts.ToolCallRecord) []contracts.ToolCallRecord {
 	records := make([]contracts.ToolCallRecord, 0, len(pointers))
 	for _, ptr := range pointers {
 		if ptr != nil {
 			record := *ptr
 			s.maskToolCallRecord(&record)
+			withToolCallPolicyView(ctx, &record)
 			records = append(records, record)
 		}
 	}
@@ -6234,6 +6236,7 @@ func (s *Server) handleReplayToolCall(w http.ResponseWriter, r *http.Request) {
 	// endpoints that list it.
 	replayed := *newToolCall
 	s.maskToolCallRecord(&replayed)
+	withToolCallPolicyView(r.Context(), &replayed)
 
 	response := contracts.ReplayToolCallResponse{
 		Success:      true,
@@ -6846,12 +6849,27 @@ func (s *Server) handleCallTool(w http.ResponseWriter, r *http.Request) {
 		Arguments map[string]interface{} `json:"arguments"`
 	}
 
-	// Exact numbers (Spec 149 FR-014), as the MCP doors decode them.
+	// Numbers are decoded exactly: every argument of call_tool_* (nested
+	// under `args` or flattened beside `name`; its own options are strings)
+	// keeps json.Number, so a large integer reaches the policy and the
+	// upstream unrounded; other tools get float64, as built-in tools read
+	// their options (read_cache offset/limit). A number no float64 holds is
+	// refused: it could not be stored or read back. The policy decides on
+	// this same map, so the arguments checked are the arguments dispatched.
 	dec := json.NewDecoder(r.Body)
 	dec.UseNumber()
-	if err := dec.Decode(&request); err != nil || contracts.CheckJSONNumbersInRange(request.Arguments) != nil {
+	if err := dec.Decode(&request); err != nil {
 		s.writeError(w, r, http.StatusBadRequest, "Invalid JSON payload")
 		return
+	}
+	if !numbersInRange(request.Arguments) {
+		s.writeError(w, r, http.StatusBadRequest, "a number in arguments is out of range")
+		return
+	}
+	if !strings.HasPrefix(request.ToolName, "call_tool_") {
+		for k, v := range request.Arguments {
+			request.Arguments[k] = numbersToFloat64(v)
+		}
 	}
 
 	if request.ToolName == "" {
@@ -8496,4 +8514,49 @@ func uniqueStrings(in []string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+// numbersToFloat64 turns every json.Number in v into a float64, as plain
+// JSON decoding would have.
+func numbersToFloat64(v interface{}) interface{} {
+	switch t := v.(type) {
+	case json.Number:
+		if f, err := t.Float64(); err == nil {
+			return f
+		}
+		return t.String()
+	case map[string]interface{}:
+		for k, x := range t {
+			t[k] = numbersToFloat64(x)
+		}
+		return t
+	case []interface{}:
+		for i, x := range t {
+			t[i] = numbersToFloat64(x)
+		}
+		return t
+	}
+	return v
+}
+
+// numbersInRange reports whether every json.Number in v fits a float64.
+func numbersInRange(v interface{}) bool {
+	switch t := v.(type) {
+	case json.Number:
+		_, err := t.Float64()
+		return err == nil
+	case map[string]interface{}:
+		for _, x := range t {
+			if !numbersInRange(x) {
+				return false
+			}
+		}
+	case []interface{}:
+		for _, x := range t {
+			if !numbersInRange(x) {
+				return false
+			}
+		}
+	}
+	return true
 }

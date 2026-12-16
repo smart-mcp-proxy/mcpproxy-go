@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
@@ -38,6 +39,11 @@ func (p *MCPProxyServer) SuggestFromRefusal(ctx context.Context, decisionID stri
 		return nil, runtime.ErrSuggestionNotFound
 	}
 	ref := row.PolicyRule
+	if ac := auth.AuthContextFromContext(ctx); !ac.IsAdmin() && !ruleVisibleToCaller(snap.Document, ref.Profile, ref.RuleID, ac) {
+		// A candidate quotes the whole rule: a rule naming servers the
+		// caller cannot see is withheld, as GET /policy/rules does.
+		return nil, runtime.ErrSuggestionNotFound
+	}
 	subject := suggestionSubject(row)
 	args := row.Arguments
 	if args == nil {
@@ -86,7 +92,58 @@ func (p *MCPProxyServer) SuggestFromRefusal(ctx context.Context, decisionID stri
 	if err != nil {
 		return nil, err
 	}
+	if ac := auth.AuthContextFromContext(ctx); !ac.IsAdmin() {
+		n := len(out.Candidates)
+		out.Candidates = visibleCandidates(snap.Document, out.Candidates, ac)
+		if len(out.Candidates) < n || noteNamesHiddenRule(snap.Document, ref.Profile, out.Note, ac) {
+			// The note may name the rule a withheld candidate changes.
+			out.Note = withheldSuggestionNote
+		}
+	}
 	return &out, nil
+}
+
+const withheldSuggestionNote = "a change to a rule outside your servers would be needed; ask an administrator"
+
+// noteNamesHiddenRule reports whether note quotes the id of a rule of the
+// refusal's profile (the only profile a suggestion is about; ids are unique
+// within it) that names a server the caller cannot see.
+func noteNamesHiddenRule(doc *policydoc.Document, profileName, note string, ac *auth.AuthContext) bool {
+	if note == "" || doc == nil {
+		return false
+	}
+	p, ok := doc.Profiles[profileName]
+	if !ok {
+		return false
+	}
+	for _, r := range p.RuleList() {
+		if strings.Contains(note, strconv.Quote(r.ID)) && !policydoc.RuleVisibleTo(r, ac.CanAccessServer) {
+			return true
+		}
+	}
+	return false
+}
+
+// visibleCandidates keeps the candidates a scoped caller may read: every
+// rule a candidate quotes or names (its new text and the rule it replaces
+// or removes) selects only servers the caller can see.
+func visibleCandidates(doc *policydoc.Document, cands []policydoc.Candidate, ac *auth.AuthContext) []policydoc.Candidate {
+	out := make([]policydoc.Candidate, 0, len(cands))
+	for _, c := range cands {
+		ok := true
+		for _, op := range c.Ops {
+			if op.Rule != nil && !policydoc.RuleVisibleTo(*op.Rule, ac.CanAccessServer) {
+				ok = false
+			}
+			if op.Op != "add" && !ruleVisibleToCaller(doc, op.Profile, op.ID, ac) {
+				ok = false
+			}
+		}
+		if ok {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // suggestionVisibleTo: an administrator sees every refusal; anyone else
@@ -147,7 +204,15 @@ func suggestionCaller(row *storage.ActivityRecord) *policydoc.Identity {
 // client credential, the agent token, or (keyless and administrator calls)
 // the profile it ran under.
 func suggestionSubject(row *storage.ActivityRecord) profile.AccessSubject {
+	selected := row.ProfileSource == "url" || row.ProfileSource == "session"
 	switch {
+	case selected && row.ClientID != "" && row.TokenName == auth.ClientTokenName(row.ClientID):
+		// The call ran under a profile the caller selected, not its binding.
+		return profile.AccessSubject{Kind: profile.AccessSubjectClient, ClientID: row.ClientID, Profile: row.EffectiveProfile()}
+	case selected && row.TokenName != "" && !strings.Contains(row.TokenName, ":"):
+		return profile.AccessSubject{Kind: profile.AccessSubjectToken, TokenName: row.TokenName, Profile: row.EffectiveProfile()}
+	case selected:
+		return profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: row.EffectiveProfile()}
 	case row.ClientID != "" && row.TokenName == auth.ClientTokenName(row.ClientID):
 		return profile.AccessSubject{Kind: profile.AccessSubjectClient, ClientID: row.ClientID}
 	case row.TokenName != "" && !strings.Contains(row.TokenName, ":"):
@@ -155,4 +220,22 @@ func suggestionSubject(row *storage.ActivityRecord) profile.AccessSubject {
 	default:
 		return profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: row.PolicyRule.Profile}
 	}
+}
+
+// ruleVisibleToCaller reports whether the rule profile/id of doc names only
+// servers ac can see (policy.RuleVisibleTo).
+func ruleVisibleToCaller(doc *policydoc.Document, profileName, id string, ac *auth.AuthContext) bool {
+	if doc == nil || ac == nil {
+		return false
+	}
+	p, ok := doc.Profiles[profileName]
+	if !ok || p.Rules == nil {
+		return false
+	}
+	for _, r := range *p.Rules {
+		if r.ID == id {
+			return policydoc.RuleVisibleTo(r, ac.CanAccessServer)
+		}
+	}
+	return false
 }

@@ -813,13 +813,31 @@ export const BlockReasonProfileUnannotated = 'profile_unannotated' as const;
 export const BlockReasonProfileCodeExecution = 'profile_code_execution' as const;
 export const BlockReasonProfileManagement = 'profile_management' as const;
 export const BlockReasonProfileServerScope = 'profile_server_scope' as const;
+// Spec 149: refusals by a policy rule, and the value a scoped reader that may
+// not see the rule reads instead.
+export const BlockReasonPolicyDeny = 'policy_deny' as const;
+export const BlockReasonPolicyRequire = 'policy_require' as const;
+export const BlockReasonPolicyAllowConditions = 'policy_allow_conditions' as const;
+export const BlockReasonPolicyRateLimit = 'policy_rate_limit' as const;
+export const BlockReasonPolicyApprovalDenied = 'policy_approval_denied' as const;
+export const BlockReasonPolicyApprovalUnavailable = 'policy_approval_unavailable' as const;
+export const BlockReasonPolicyUnevaluable = 'policy_unevaluable' as const;
+export const BlockReasonBlockedByPolicy = 'blocked_by_policy' as const;
 export type ProfileBlockReason =
   | typeof BlockReasonProfileTier
   | typeof BlockReasonProfileRule
   | typeof BlockReasonProfileUnannotated
   | typeof BlockReasonProfileCodeExecution
   | typeof BlockReasonProfileManagement
-  | typeof BlockReasonProfileServerScope;
+  | typeof BlockReasonProfileServerScope
+  | typeof BlockReasonPolicyDeny
+  | typeof BlockReasonPolicyRequire
+  | typeof BlockReasonPolicyAllowConditions
+  | typeof BlockReasonPolicyRateLimit
+  | typeof BlockReasonPolicyApprovalDenied
+  | typeof BlockReasonPolicyApprovalUnavailable
+  | typeof BlockReasonPolicyUnevaluable
+  | typeof BlockReasonBlockedByPolicy;
 
 export const ExplainStepCredential = 'credential' as const;
 export const ExplainStepProfile = 'profile' as const;

@@ -136,3 +136,13 @@ func TestEffectiveTools_ListsApplicableRules(t *testing.T) {
 	assert.Contains(t, string(raw), "weekdays")
 	assert.NotContains(t, string(raw), "filesystem")
 }
+
+// Spec 149 FR-023: explain's sample arguments never reach the policy tool's
+// activity row.
+func TestPolicyToolActivityArgs_WithholdsSampleArguments(t *testing.T) {
+	in := map[string]any{"operation": "explain", "tool": "github:push", "arguments": map[string]any{"repo": "secret-acquisition"}}
+	out := policyToolActivityArgs(in)
+	require.Equal(t, "[withheld]", out["arguments"])
+	require.Equal(t, "github:push", out["tool"])
+	require.IsType(t, map[string]any{}, in["arguments"], "the caller's map is not changed")
+}

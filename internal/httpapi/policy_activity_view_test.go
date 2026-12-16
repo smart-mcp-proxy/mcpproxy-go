@@ -2,11 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qapilot"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
@@ -66,6 +69,7 @@ func TestPolicyRuleVisible(t *testing.T) {
 }
 
 func TestWithPolicyRuleView_HidesEverything(t *testing.T) {
+	qapilot.Track(t, "policy/scoped-reader", "QP-28")
 	rec := policyRuleRecord("ci", "mcp_agt_ci01", "work")
 	view := withPolicyRuleView(policyViewAgent("dev", "mcp_agt_dev1", "work"), rec)
 	if view == rec {
@@ -165,4 +169,53 @@ func TestRenderPolicyRuleForCaller(t *testing.T) {
 	if _, ok := admin["_persisted"]; ok {
 		t.Fatal("SSE: internal mark leaked to admin")
 	}
+}
+
+// The server-edition user/activity projector has no request context: it
+// never shows a policy rule.
+func TestActivityProjector_HidesPolicyRule(t *testing.T) {
+	s := &Server{}
+	got := s.ActivityProjector()(policyRuleRecord("ci", "mcp_agt_ci01", "work"))
+	if got.PolicyRule != nil || got.BlockReason != string(profile.BlockReasonBlockedByPolicy) {
+		t.Fatalf("projector leaked the rule: %+v / %s", got.PolicyRule, got.BlockReason)
+	}
+}
+
+func TestToolCallPolicyView_ScopedReaderSeesNoRule(t *testing.T) {
+	rec := &contracts.ToolCallRecord{Error: `blocked by policy: github:push: the call is denied by rule "no-force-push" (argument "force", equals) [policy revision 4, decision 01ABC]`}
+	withToolCallPolicyView(context.Background(), rec)
+	if !strings.Contains(rec.Error, "no-force-push") {
+		t.Fatal("an administrator reads the refusal in full")
+	}
+	rec.Response = map[string]interface{}{"content": []interface{}{map[string]interface{}{"type": "text", "text": "script said: " + rec.Error}}, rec.Error: 1}
+	scoped := policyViewAgent("dev", "mcp_agt_dev1", "work")
+	withToolCallPolicyView(scoped, rec)
+	if rec.Error != string(profile.BlockReasonBlockedByPolicy) {
+		t.Fatalf("scoped reader got %q", rec.Error)
+	}
+	if got := mustJSONString(t, rec.Response); strings.Contains(got, "no-force-push") || strings.Contains(got, "01ABC") {
+		t.Fatalf("a nested refusal in the response leaks: %s", got)
+	}
+	two := &contracts.ToolCallRecord{Response: map[string]interface{}{
+		`blocked by policy: a:b: the call is denied by rule "r1" [policy revision 4, decision D1]`: 1,
+		`blocked by policy: a:b: the call is denied by rule "r2" [policy revision 4, decision D2]`: 2,
+	}}
+	withToolCallPolicyView(scoped, two)
+	if got := two.Response.(map[string]interface{}); len(got) != 2 {
+		t.Fatalf("redacted keys collide and drop an entry: %v", got)
+	}
+	upstream := &contracts.ToolCallRecord{Error: "upload blocked by policy: unsupported file type"}
+	withToolCallPolicyView(scoped, upstream)
+	if upstream.Error != "upload blocked by policy: unsupported file type" {
+		t.Fatalf("an upstream error is kept: %q", upstream.Error)
+	}
+}
+
+func mustJSONString(t *testing.T, v interface{}) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }

@@ -357,21 +357,44 @@ func bindingBypassable(idx *profileIndex, cfg *config.Config, token *auth.AgentT
 			}
 		}
 	}
-	return rulesBypassable(compiled, anonymousReach, boundReach, tools)
+	return rulesBypassable(compiled, cfg, anonymousReach, boundReach, tools)
 }
 
 // rulesBypassable is the rule part of the guard (Spec 149 FR-018, T096):
 // the profiles reachable without and with the credential, compared per tool
-// by policydoc.RulesBypassable. A profile the compiled document does not
-// hold counts as deny-all on either side, like a dangling profile.
-func rulesBypassable(compiled *policydoc.Compiled, anonymousReach, boundReach []string, tools []bindingGuardTool) bool {
+// by policydoc.RulesBypassable.
+func rulesBypassable(compiled *policydoc.Compiled, cfg *config.Config, anonymousReach, boundReach []string, tools []bindingGuardTool) bool {
 	if compiled == nil {
 		return false
+	}
+	// A profile the compiled document does not hold comes from a Spec 108
+	// write (create, rename) checked against the document in force. It
+	// carries no conditional rule (Spec 108 cannot express one), so it is
+	// compiled from the state's own configuration and compared beside the
+	// document's profiles.
+	var fromCfg *policydoc.Compiled
+	fromCfgDone := false
+	lookup := func(n string) *policydoc.CompiledProfile {
+		if cp := compiled.Profiles[n]; cp != nil {
+			return cp
+		}
+		if !fromCfgDone {
+			fromCfgDone = true
+			if cfg != nil {
+				if doc, issues := policydoc.FromConfig(cfg.Profiles, "", nil); doc != nil && len(issues) == 0 {
+					fromCfg, _ = policydoc.Compile(doc, 0, "")
+				}
+			}
+		}
+		if fromCfg != nil {
+			return fromCfg.Profiles[n]
+		}
+		return nil
 	}
 	pick := func(names []string) []*policydoc.CompiledProfile {
 		out := make([]*policydoc.CompiledProfile, 0, len(names))
 		for _, n := range names {
-			if cp := compiled.Profiles[n]; cp != nil {
+			if cp := lookup(n); cp != nil {
 				out = append(out, cp)
 			}
 		}

@@ -149,12 +149,37 @@ func (p *MCPProxyServer) handlePolicy(ctx context.Context, request mcp.CallToolR
 		responseText = string(raw)
 		result = mcp.NewToolResultText(responseText)
 	}
+	recorded := policyToolActivityArgs(args)
 	if errText != "" {
-		p.emitActivityInternalToolCall(ctx, policyToolName, "", "", "", sessionID, requestID, "error", errText, measuredSince(start), args, nil, nil, "")
+		if _, sampled := args["arguments"]; sampled {
+			errText = "[withheld]"
+		}
+		p.emitActivityInternalToolCall(ctx, policyToolName, "", "", "", sessionID, requestID, "error", errText, measuredSince(start), recorded, nil, nil, "")
 	} else {
-		p.emitActivityInternalToolCall(ctx, policyToolName, "", "", "", sessionID, requestID, "success", "", measuredSince(start), args, redactBuiltinResponseForActivity(responseText), nil, "")
+		var recordedResponse interface{} = redactBuiltinResponseForActivity(responseText)
+		if _, sampled := args["arguments"]; sampled {
+			// The answer to explain with sample arguments may quote them
+			// (a schema error names the value): withheld like the arguments.
+			recordedResponse = "[withheld]"
+		}
+		p.emitActivityInternalToolCall(ctx, policyToolName, "", "", "", sessionID, requestID, "success", "", measuredSince(start), recorded, recordedResponse, nil, "")
 	}
 	return result, nil
+}
+
+// policyToolActivityArgs is what the policy tool's activity row records of
+// its arguments: explain's sample `arguments` are never recorded (Spec 149
+// FR-023), only that they were given.
+func policyToolActivityArgs(args map[string]any) map[string]any {
+	if _, ok := args["arguments"]; !ok {
+		return args
+	}
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		out[k] = v
+	}
+	out["arguments"] = "[withheld]"
+	return out
 }
 
 // policyToolArgs decodes the candidate arguments.

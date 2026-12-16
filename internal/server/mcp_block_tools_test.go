@@ -32,7 +32,7 @@ func createTestProxyWithRuntime(t *testing.T, servers []*config.ServerConfig) (*
 // createTestProxyWithRuntimeCfg is createTestProxyWithRuntime with a hook to
 // edit the config BEFORE the proxy is constructed, for tests that must observe
 // construction-time gating (e.g. EnablePrompts false at boot, flipped live).
-func createTestProxyWithRuntimeCfg(t *testing.T, servers []*config.ServerConfig, configure func(*config.Config)) (*MCPProxyServer, *runtime.Runtime) {
+func createTestProxyWithRuntimeCfg(t testing.TB, servers []*config.ServerConfig, configure func(*config.Config)) (*MCPProxyServer, *runtime.Runtime) {
 	t.Helper()
 
 	logger := zap.NewNop()

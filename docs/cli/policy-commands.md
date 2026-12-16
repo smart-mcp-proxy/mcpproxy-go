@@ -72,11 +72,33 @@ A proposal applies only on the revision it was made against: once the policy cha
 ```bash
 mcpproxy policy explain --tool github:create_issue --subject token:ci
 mcpproxy policy explain --tool github:create_issue --subject token:ci --candidate draft.yaml
+mcpproxy policy explain --tool fs:write_file --subject profile:ops --args '{"path": "/etc/passwd"}'
+mcpproxy policy explain --tool fs:write_file --subject profile:ops --args @call.json
 ```
+
+`--args <json|@file>` decides the call on those sample arguments: the answer is `allowed` or `refused` with the gate or rule that decided (`rule.id`, `rule.argument`, `rule.matcher`) and the other rules that select the tool. Without `--args`, a tool with a conditional rule answers `depends_on_arguments`; `--args '{}'` is a call with no arguments. The values are never echoed or recorded. REST: `POST /api/v1/policy/explain` with `arguments`; the answer carries `decision`, `step`, `reason`, `rule`, `other_matching_rules` and `revision` beside the access-chain `steps`.
 
 `--subject` is `token:<name>`, `client:<id>`, `profile:<name>` or `anonymous`. `--candidate <file|->` explains as if that document were in force (its profiles and bindings; the tool catalog, approvals and quarantine are the live ones, and so are the credential pins the anonymous binding guard compares against). Nothing is written.
 
 A scoped caller's explain answers for its own credential and for the profile in force for its request (a session selection or `/mcp/p/<profile>`); a tool it cannot see, one held for approval, or one on a server that is not usable answers as not found. Its effective view leaves out rules about servers it cannot see, including server or tool globs other than `*:*`.
+
+## Rule show
+
+```bash
+mcpproxy policy rule show ops fs-stays-in-workspace
+mcpproxy policy rule show ops fs-stays-in-workspace --revision 41
+```
+
+Prints the rule as it was at that revision (default: the current one) and whether it is unchanged at the current revision, so a rule id from an old refusal can be checked.
+
+## Suggest
+
+```bash
+mcpproxy policy suggest --from act_01JF…           # candidates for a refusal
+mcpproxy policy suggest --from act_01JF… --apply 1 # submit candidate 1
+```
+
+Lists the changes that would let a refused call through, each already checked against the policy in force: remove or narrow the rule, or add an `allow` for the call. A call refused by something other than a rule (approval, quarantine, permissions) has no candidate. `--apply N` submits candidate N on the revision the suggestion was made on (a conflict exits 1 and names the current revision); from an agent, a widening candidate becomes a proposal.
 
 ## Exit codes
 
