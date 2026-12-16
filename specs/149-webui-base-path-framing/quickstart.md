@@ -2,7 +2,9 @@
 
 ```bash
 go build -o mcpproxy ./cmd/mcpproxy
-./mcpproxy serve --listen 127.0.0.1:18080 --data-dir "$TMPDIR/s149" &
+mkdir -p "$TMPDIR/s149"; export MCPPROXY_API_KEY=local-test-key
+echo '{"mcpServers":[]}' > "$TMPDIR/s149/mcp_config.json"   # never your real config; edit this file below
+./mcpproxy serve --config "$TMPDIR/s149/mcp_config.json" --listen 127.0.0.1:18080 --data-dir "$TMPDIR/s149" &
 ```
 
 ## Static base path, stripping proxy
@@ -37,7 +39,7 @@ Turn remote mode on: the loopback ingress listener stops accepting (connections 
 ## UI session (personal edition, with the ingress listener above)
 
 ```bash
-KEY=$(jq -r .api_key "$TMPDIR/s149/mcp_config.json")
+KEY=$MCPPROXY_API_KEY
 P='X-Forwarded-Prefix: /api/hassio_ingress/abc'; O='Origin: http://ha.test:8123'; U=127.0.0.1:18099/api/v1
 curl -si -X POST $U/ui-session -H "$P" -H "$O" -H "X-API-Key: $KEY" -c jar | grep -i '^set-cookie'
 # → mcpproxy_ui_session=…; Path=/api/hassio_ingress/abc/; Max-Age=2592000; HttpOnly; SameSite=Strict
