@@ -225,8 +225,8 @@
 - [x] T123 [US7] `frontend/src/components/policy/RuleReference.vue` on blocked rows in `frontend/src/views/Activity.vue`; deep link `/profiles/:name?rule=<id>&revision=<n>` in `frontend/src/router/index.ts` and `ProfileEditor.vue`
 - [x] T124 [US7] `frontend/src/components/policy/FixFromRefusalDialog.vue` and `policy_change` rows with diff / proposal links in `Activity.vue`
 - [x] T125 [P] [US5] Policy health banner (invalid file, conflict file, mirror edited) on `Profiles.vue`
-- [ ] T126 [US5] Playwright sweep and HTML report per `docs/development/web-ui-verification.md`; screenshots of the Chrome window for the PR
-- [ ] T127 [US5] Tick every line of `webui-inventory.md`; fix anything lost
+- [x] T126 [US5] Playwright sweep and HTML report per `docs/development/web-ui-verification.md`; screenshots of the Chrome window for the PR
+- [x] T127 [US5] Tick every line of `webui-inventory.md`; fix anything lost
 - [x] T128 [P] [US5] Docs: `docs/web-ui/` page for the rule editor, `docs/web-ui/activity-log.md` (rule link, Fix this)
 
 **Checkpoint**: PR 5.
