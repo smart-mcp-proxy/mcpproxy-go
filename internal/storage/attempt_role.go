@@ -86,26 +86,23 @@ func IsAttemptRow(r *ActivityRecord) bool {
 	}
 }
 
-// indexedAsUncountedDecisionTx reports whether a blocking policy_decision is
-// indexed in its work session as NOT the counted row of its attempt. A
-// decision written before Spec 124 carries no Companion mark; the work-session
-// backfill paired it with its tool_call row by shape and recorded the verdict
-// in the index, so the attempts selection reads it there. A row with no index
-// entry keeps the verdict of its own fields.
-func indexedAsUncountedDecisionTx(tx *bbolt.Tx, r *ActivityRecord, key []byte) bool {
-	if r.Type != ActivityTypePolicyDecision || r.WorkSessionID == "" {
-		return false
+// The work-session backfill paired pre-Spec 124 blocking decisions with their
+// tool_call rows in the index only. Restore the mark on the decoded record so
+// summaries and client-side filters see the same pairing as the attempts list.
+func restoreCompanionTx(tx *bbolt.Tx, r *ActivityRecord, key []byte) {
+	if r.Type != ActivityTypePolicyDecision || r.Companion || !isBlockingDecision(r.Status) || r.WorkSessionID == "" {
+		return
 	}
 	rows := tx.Bucket([]byte(WorkSessionRowsBucket))
 	if rows == nil {
-		return false
+		return
 	}
 	v := rows.Get(workSessionRowKey(r.WorkSessionID, key))
-	if v == nil {
-		return false
+	if len(v) == 0 {
+		return
 	}
 	flags, _ := parseIndexValue(v)
-	return flags&rowFlagCounted == 0
+	r.Companion = flags&rowFlagCounted == 0
 }
 
 // IsCallToolMirror reports whether a row is the call_tool_read / _write /
