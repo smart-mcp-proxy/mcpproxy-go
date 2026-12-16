@@ -44,6 +44,15 @@ import (
 type Client struct {
 	id     string
 	config *config.ServerConfig
+	// noBrowser: this client opens no browser (GH #2282). Set on the
+	// transient client of a login that asked for none (`auth login
+	// --no-browser`); the long-lived client never has it.
+	noBrowser atomic.Bool
+	// authURLPrinter, when set, is given the full authorization URL when a
+	// flow could not open a browser, in place of the redacted line printed
+	// to stdout. The standalone `auth login` sets it: its terminal is the
+	// user's, and a redacted URL cannot be opened.
+	authURLPrinter func(authURL string)
 	// exposePrompts mirrors config.ExposePrompts but can be updated without a
 	// reconnect (PR #973 review, P2): config itself is set once in NewClient
 	// and never reassigned, so ListPrompts/GetPrompt would otherwise keep

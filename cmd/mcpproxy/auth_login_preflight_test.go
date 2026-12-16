@@ -124,7 +124,7 @@ func TestAuthLoginStandalone_UndecryptableRowStopsBeforeAnyRequest(t *testing.T)
 
 			var err error
 			out := captureStderrText(func() {
-				err = runAuthLoginStandalone(context.Background(), "alpha")
+				err = runAuthLoginStandalone(context.Background(), "alpha", false)
 			})
 			require.Error(t, err)
 			assert.Equal(t, ExitCodeGeneralError, classifyError(err))
@@ -203,7 +203,7 @@ func TestAuthLoginDaemon_PreflightFromDiagnosticsOpensNothing(t *testing.T) {
 
 	var err error
 	out := captureStderrText(func() {
-		err = runAuthLoginClientMode(context.Background(), client, "alpha")
+		err = runAuthLoginClientMode(context.Background(), client, "alpha", false)
 	})
 	require.Error(t, err)
 	assert.Equal(t, ExitCodeGeneralError, classifyError(err))
@@ -222,7 +222,7 @@ func TestAuthLoginDaemon_ConflictFromTheDaemonGetsTheSameExplanation(t *testing.
 
 	var err error
 	out := captureStderrText(func() {
-		err = runAuthLoginClientMode(context.Background(), client, "alpha")
+		err = runAuthLoginClientMode(context.Background(), client, "alpha", false)
 	})
 	require.Error(t, err)
 	assert.Equal(t, ExitCodeGeneralError, classifyError(err))
@@ -237,7 +237,7 @@ func TestAuthLoginDaemon_UsableRowStillTriggersLogin(t *testing.T) {
 	}, http.StatusOK, `{"success":true,"data":{"success":true}}`)
 	client := cliclient.NewClient(d.srv.URL, zap.NewNop().Sugar())
 	_ = captureStderrText(func() {
-		_ = runAuthLoginClientMode(context.Background(), client, "alpha")
+		_ = runAuthLoginClientMode(context.Background(), client, "alpha", false)
 	})
 	assert.EqualValues(t, 1, atomic.LoadInt32(&d.loginHits))
 }
@@ -298,7 +298,7 @@ func TestAuthLoginDaemon_UndecryptableRowOfAnEarlierURLDoesNotBlock(t *testing.T
 	}, http.StatusOK, `{"success":true,"data":{"success":true}}`)
 	client := cliclient.NewClient(d.srv.URL, zap.NewNop().Sugar())
 	_ = captureStderrText(func() {
-		_ = runAuthLoginClientMode(context.Background(), client, "alpha")
+		_ = runAuthLoginClientMode(context.Background(), client, "alpha", false)
 	})
 	assert.EqualValues(t, 1, atomic.LoadInt32(&d.loginHits))
 }

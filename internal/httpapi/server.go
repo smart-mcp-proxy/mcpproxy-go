@@ -4089,7 +4089,8 @@ func (s *Server) toggleServerAsync(ctx context.Context, serverID string, enabled
 // @Security ApiKeyAuth
 // @Security ApiKeyQuery
 // @Param id path string true "Server ID or name"
-// @Param body body contracts.ServerLoginRequest false "Confirmed sign-in URL"
+// @Description With no_browser true the daemon opens no browser for this login (also for the server's own sign-in page) and only returns auth_url; it never makes a headless daemon open one.
+// @Param body body contracts.ServerLoginRequest false "Confirmed sign-in URL; no_browser to open no browser"
 // @Success 200 {object} contracts.OAuthStartResponse "OAuth login initiated successfully"
 // @Failure 400 {object} contracts.OAuthFlowError "OAuth error (client_id required, DCR failed, etc.)"
 // @Failure 404 {object} contracts.ErrorResponse "Server not found"
@@ -4121,10 +4122,11 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	var result *core.OAuthStartResult
 	var err error
+	opts := core.LoginOptions{NoBrowser: req.NoBrowser}
 	if req.SignInURL != "" {
-		result, err = mgmtSvc.OpenURLSignIn(r.Context(), serverID, req.SignInURL)
+		result, err = mgmtSvc.OpenURLSignIn(r.Context(), serverID, req.SignInURL, opts)
 	} else {
-		result, err = mgmtSvc.TriggerOAuthLoginQuick(r.Context(), serverID)
+		result, err = mgmtSvc.TriggerOAuthLoginQuick(r.Context(), serverID, opts)
 	}
 	if err != nil {
 		// The server's own sign-in page opens only once the caller confirms
@@ -4200,7 +4202,11 @@ func (s *Server) handleServerLogin(w http.ResponseWriter, r *http.Request) {
 	if req.SignInURL != "" {
 		message = fmt.Sprintf("Opened the sign-in page server '%s' asked for. Finish signing in in your browser.", serverID)
 	}
-	if !browserOpened && authURL != "" {
+	switch {
+	case req.NoBrowser && !browserOpened && authURL != "":
+		// Nothing was tried, so nothing failed (GH #2282).
+		message = fmt.Sprintf("No browser opened, as asked. Open this URL to sign in: %s", authURL)
+	case !browserOpened && authURL != "":
 		message = fmt.Sprintf("Could not open browser automatically. Please open this URL manually: %s", authURL)
 	}
 

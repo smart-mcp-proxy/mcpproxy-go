@@ -3,6 +3,7 @@ package cliclient
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 )
 
 func TestClient_GetServerTools(t *testing.T) {
@@ -227,4 +230,35 @@ func TestClient_TriggerOAuthLoginWithResult_APIError(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, result)
 	assert.Contains(t, err.Error(), "does not have OAuth configured")
+}
+
+// GH #2282: a no-browser login sends no_browser in the body; the default
+// login still sends no body, as older CLIs did.
+func TestClient_TriggerLogin_NoBrowserBody(t *testing.T) {
+	var bodies []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		if len(b) > 0 {
+			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "data": map[string]interface{}{"browser_opened": false}})
+	}))
+	defer ts.Close()
+	client := NewClient(ts.URL, zap.NewNop().Sugar())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := client.TriggerLogin(ctx, "oauth-server", contracts.ServerLoginRequest{NoBrowser: true})
+	require.NoError(t, err)
+	_, err = client.TriggerLogin(ctx, "oauth-server", contracts.ServerLoginRequest{SignInURL: "https://example.com/c", NoBrowser: true})
+	require.NoError(t, err)
+	_, err = client.TriggerLogin(ctx, "oauth-server", contracts.ServerLoginRequest{})
+	require.NoError(t, err)
+
+	require.Len(t, bodies, 3)
+	assert.JSONEq(t, `{"no_browser":true}`, bodies[0])
+	assert.JSONEq(t, `{"sign_in_url":"https://example.com/c","no_browser":true}`, bodies[1])
+	assert.Empty(t, bodies[2])
 }

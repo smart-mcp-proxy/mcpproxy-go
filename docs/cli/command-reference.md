@@ -515,8 +515,24 @@ mcpproxy auth login [flags]
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `--server` | Server name to authenticate with (required) | - |
+| `--server, -s` | Server name to authenticate with (this or `--all`) | - |
+| `--all` | Authenticate every server that needs a login (needs a running `mcpproxy serve`) | `false` |
+| `--force` | Skip the confirmation prompt (`--all`, or a sign-in page the server asked for) | `false` |
+| `--no-browser` | Open no browser: print the authorization URL to open yourself | `false` |
 | `--timeout` | Authentication timeout | `5m` |
+
+With `--no-browser`, or with `HEADLESS` set in the environment of the `auth login` command itself,
+no browser opens and the full authorization URL is printed. Use it to sign in with another browser
+profile or account than your default browser's, or from another machine. With `mcpproxy serve`
+running the login happens in the daemon, so the CLI sends the request along (`no_browser` on
+`POST /api/v1/servers/{id}/login`) and the daemon honours it for that login only; it never makes a
+daemon started with `HEADLESS` open one. A daemon older than this option ignores it and opens the
+browser: the CLI then says so, and `HEADLESS=1 mcpproxy serve` keeps that daemon's browser closed.
+
+```bash
+mcpproxy auth login --server=github-server --no-browser
+mcpproxy auth login --all --no-browser
+```
 
 ### auth status
 

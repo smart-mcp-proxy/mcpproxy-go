@@ -56,12 +56,12 @@ func (m *fullMgmtService) DisableAll(context.Context) (*management.BulkOperation
 	return &management.BulkOperationResult{Total: 2, Successful: 2}, nil
 }
 
-func (m *fullMgmtService) OpenURLSignIn(_ context.Context, _, signInURL string) (*core.OAuthStartResult, error) {
+func (m *fullMgmtService) OpenURLSignIn(_ context.Context, _, signInURL string, _ core.LoginOptions) (*core.OAuthStartResult, error) {
 	m.record("OpenURLSignIn")
 	return &core.OAuthStartResult{AuthURL: signInURL}, nil
 }
 
-func (m *fullMgmtService) TriggerOAuthLoginQuick(_ context.Context, name string) (*core.OAuthStartResult, error) {
+func (m *fullMgmtService) TriggerOAuthLoginQuick(_ context.Context, name string, _ core.LoginOptions) (*core.OAuthStartResult, error) {
 	m.record("TriggerOAuthLoginQuick")
 	return &core.OAuthStartResult{AuthURL: "https://example.test/authorize?server=" + name, BrowserOpened: true}, nil
 }
