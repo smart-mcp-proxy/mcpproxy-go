@@ -419,3 +419,20 @@ func TestRevokeLoggedOutToken_PublicClient401IsNotRetried(t *testing.T) {
 	assert.Equal(t, "refresh_token: http_status_401", res.Detail)
 	assert.Len(t, as.requests(), 2, "one request per token, no Basic retry without a secret")
 }
+
+func TestRevokeLoggedOutToken_UnlistedMethodFallsBackToBasicOn400InvalidClient(t *testing.T) {
+	as := newRevokeAS(t)
+	as.handler = func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := r.BasicAuth(); ok {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+	}
+	rec := liveRecord()
+	rec.ClientSecret = revokeTestSecret
+	res := RevokeLoggedOutToken(Env{}, as.serverConfig("fallback400"), taken(rec), nil)
+	assert.Equal(t, contracts.TokenRevocationRevoked, res.Status)
+	assert.Len(t, as.requests(), 3)
+}

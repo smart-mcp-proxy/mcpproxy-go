@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -48,6 +49,9 @@ const (
 	revokeDetailRedirect         = "redirect_refused"
 	revokeDetailOriginMismatch   = "endpoint_origin_mismatch"
 	revokeDetailUnauthorized     = "http_status_401"
+	// revokeDetailInvalidClient is a 400 whose error code is invalid_client
+	// (RFC 6749 §5.2 allows 400 or 401 when the credentials were in the body).
+	revokeDetailInvalidClient = "http_status_400_invalid_client"
 )
 
 // Client authentication at the revocation endpoint (RFC 7009 §2.1, RFC 8414 §2).
@@ -164,7 +168,7 @@ func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 	firstFailure := ""
 	for _, tk := range tokens {
 		d := postRevocation(ctx, httpClient, u.String(), tk.value, tk.hint, clientID, clientSecret, method)
-		if d == revokeDetailUnauthorized && method == revokeAuthPost && len(f.methods) == 0 {
+		if (d == revokeDetailUnauthorized || d == revokeDetailInvalidClient) && method == revokeAuthPost && len(f.methods) == 0 {
 			// The metadata names no method, and RFC 8414's default for the
 			// revocation endpoint is client_secret_basic: a provider that
 			// refused the secret in the body gets it once more as Basic,
@@ -186,7 +190,8 @@ func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken stor
 // revocation endpoint: client_secret_post (the method mcpproxy uses and
 // registers at the token endpoint) unless the metadata lists methods for the
 // revocation endpoint that include client_secret_basic but not
-// client_secret_post. With no methods listed, a 401 to client_secret_post is
+// client_secret_post. With no methods listed, a 401 (or a 400 invalid_client)
+// to client_secret_post is
 // retried once with client_secret_basic (RFC 8414's default for the
 // revocation endpoint). A public client sends its client_id only.
 func revocationAuthMethod(secret string, supported []string) string {
@@ -274,12 +279,22 @@ func postRevocation(ctx context.Context, c *http.Client, endpoint, token, hint, 
 		return revokeDetailNetwork
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxRevocationResponseBytes))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxRevocationResponseBytes))
 	switch {
 	case resp.StatusCode == http.StatusOK:
 		return ""
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		return revokeDetailRedirect
+	case resp.StatusCode == http.StatusBadRequest:
+		// Only the standard error code is looked at, to tell a refused
+		// client authentication apart; the body is never kept or logged.
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(body, &e) == nil && e.Error == "invalid_client" {
+			return revokeDetailInvalidClient
+		}
+		return fmt.Sprintf("http_status_%d", resp.StatusCode)
 	default:
 		return fmt.Sprintf("http_status_%d", resp.StatusCode)
 	}
