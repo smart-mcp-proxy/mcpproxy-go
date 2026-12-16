@@ -158,6 +158,7 @@
           </fieldset>
 
           <!-- Spec 149 FR-040: the profile's rules, from the policy document. -->
+          <p v-if="policyError" role="alert" class="text-sm text-error" data-test="policy-load-error">{{ policyError }}. Saving is blocked until the policy can be read. <button v-if="!dirty" type="button" class="btn btn-ghost btn-xs" @click="retryPolicy">Retry</button><template v-else> Discard your edits to retry.</template></p>
           <template v-if="policyMode">
             <RuleList
               v-model="rules"
@@ -182,7 +183,6 @@
               </div>
             </details>
           </template>
-          <p v-else-if="policyError" role="alert" class="text-sm text-error" data-test="policy-load-error">{{ policyError }}. Rules are not shown and saving is blocked until the policy can be read. <button v-if="!dirty" type="button" class="btn btn-ghost btn-xs" @click="reloadFromServer">Retry</button><template v-else> Discard your edits to retry.</template></p>
           <p v-else-if="policyNote" class="text-xs opacity-70" data-test="policy-legacy-note">{{ policyNote }}</p>
 
           <!-- Assigned to: who points at this profile (administrators only). -->
@@ -587,10 +587,13 @@ async function loadProfile(ticket: number = ++loadTicket, adoptPolicy = false): 
   try {
     const [view, policy] = await Promise.all([api.getProfile(name), loadPolicy()])
     if (ticket !== loadTicket) return false
-    const keep = !adoptPolicy && policyMode.value && dirty.value && policyData.value !== null && props.name === name
-    // A clean policy draft follows a newer revision: its rules are reloaded with
-    // it, so the form never shows one revision's rules against another's base.
-    const follow = !adoptPolicy && !keep && policyMode.value && policy.data?.revision !== policyData.value?.revision
+    // A dirty draft keeps the state it was built on (its revision, or the read
+    // error that blocks its save).
+    const keep = !adoptPolicy && dirty.value && props.name === name && (policyMode.value || policyError.value !== '')
+    // A clean draft follows a newer revision, or a policy that appears: its
+    // rules are reloaded with it, so the form never shows one revision's rules
+    // against another's base.
+    const follow = !adoptPolicy && !keep && (policy.data?.revision ?? 0) !== (policyData.value?.revision ?? 0)
     if (keep) {
       if (policy.data?.revision !== policyData.value?.revision) changedElsewhere.value = true
     } else {
@@ -617,6 +620,7 @@ async function loadPolicy(): Promise<{ data: PolicyDocumentData | null; error: s
   if (!canEdit.value) return { data: null, error: '' }
   try {
     const data = await api.getPolicy()
+    if (!data || typeof data.revision !== 'number') return { data: null, error: 'The policy answer had no revision' }
     policyNote.value = data?.revision ? '' : 'Rules with conditions need a policy file; it is created with the first profile change.'
     if (data?.revision && !data.document) return { data: null, error: `Policy revision ${data.revision} came without its document` }
     return { data: data?.revision ? data : null, error: '' }
@@ -693,6 +697,9 @@ async function load(force = false) {
 }
 
 function reloadFromServer() { void load(true) }
+// Retry after a failed policy read: offered only on a clean draft, and an edit
+// typed while it runs is kept (not a forced reload).
+function retryPolicy() { void load(false) }
 
 async function save() {
   if (!dirty.value || saving.value) return
@@ -795,7 +802,8 @@ async function confirmPolicySave() {
           // Edits kept, and the policy moved again after this write: their base
           // is the revision just written (its document is what was sent), so the
           // next save reports the later change instead of undoing it.
-          policyData.value = { ...policyData.value!, revision: result.revision.id, document: candidate }
+          policyData.value = { ...(policyData.value ?? { yaml: '', hash: '' }), revision: result.revision.id, document: candidate } as PolicyDocumentData
+          policyError.value = ''
           changedElsewhere.value = true
         }
         savedNote.value = result.noChange ? 'No change' : `Saved as revision ${result.revision?.id ?? ''}`.trim()

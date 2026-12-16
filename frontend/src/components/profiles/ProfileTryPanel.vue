@@ -88,18 +88,23 @@ const checking = ref(false)
 const checkError = ref('')
 const explanation = ref<AccessExplanation | null>(null)
 // A verdict is for the form it was checked against: an edit clears it.
+let checkTicket = 0
 watch(() => {
   try { return JSON.stringify(props.candidate?.() ?? null) } catch { return 'unbuildable' }
-}, () => { explanation.value = null })
+}, () => { explanation.value = null; checkTicket++ })
 
 async function check() {
   if (!props.profileName || !props.candidate) return
   checking.value = true
   checkError.value = ''
+  const mine = ++checkTicket
   try {
     const document = props.dirty ? props.candidate() ?? undefined : undefined
-    explanation.value = await api.explainPolicy({ subject: `profile:${props.profileName}`, tool: tool.value, document })
+    const answer = await api.explainPolicy({ subject: `profile:${props.profileName}`, tool: tool.value, document })
+    // An answer for a form edited since is dropped.
+    if (mine === checkTicket) explanation.value = answer
   } catch (err) {
+    if (mine !== checkTicket) return
     explanation.value = null
     checkError.value = describeError(err)
   } finally {

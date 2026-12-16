@@ -248,6 +248,25 @@ describe('policy save flow (T114)', () => {
     expect(document.querySelector('[data-test="policy-diff-stale"]')).not.toBeNull()
   })
 
+  it('after a failed policy read, a later reload of a clean form loads the rules with the revision', async () => {
+    ;(api.getPolicy as any).mockRejectedValueOnce(Object.assign(new Error('unavailable'), { status: 503 }))
+    const wrapper = await mountEditor()
+    expect(wrapper.find('[data-test="policy-load-error"]').exists()).toBe(true)
+    wrapper.findComponent(AssignClientDialog).vm.$emit('assigned')
+    await flushPromises()
+    expect(wrapper.find('[data-test="policy-load-error"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-test^="policy-rule-id-"]').map(w => w.text())).toEqual(['deny-1', 'branch', 'future'])
+    expect(wrapper.get('[data-test="profile-save-status"]').text()).not.toBe('Unsaved changes')
+  })
+
+  it('a policy answer without a revision blocks saving', async () => {
+    ;(api.getPolicy as any).mockResolvedValue({})
+    const wrapper = await mountEditor()
+    await editTitleAndSave(wrapper)
+    expect(api.updateProfile).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-test="policy-load-error"]').exists()).toBe(true)
+  })
+
   it('edits typed while the post-save reload runs stay in the draft', async () => {
     const wrapper = await mountEditor()
     await editTitleAndSave(wrapper)
