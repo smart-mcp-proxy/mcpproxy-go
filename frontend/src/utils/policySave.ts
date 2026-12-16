@@ -6,7 +6,7 @@
 
 import api from '@/services/api'
 import type { ApiError } from '@/services/api'
-import type { PolicyCandidateView, PolicyDocument, PolicyIssue, PolicyProposal, PolicyRevision, PolicyWriteOutcome } from '@/types/policy'
+import type { PolicyCandidateView, PolicyDocument, PolicyIssue, PolicyProposal, PolicyRevision, PolicyRuleOp, PolicyWriteOutcome } from '@/types/policy'
 
 export type PolicySaveResult =
   | { kind: 'applied'; revision: PolicyRevision | null; label: string; warnings: PolicyIssue[]; noChange: boolean }
@@ -24,6 +24,21 @@ export interface PolicyPreview {
 export async function previewPolicyDocument(document: PolicyDocument, base: number): Promise<PolicyPreview> {
   const view = await api.diffPolicy({ document })
   return { view, stale: view.base_revision !== base }
+}
+
+/** POST /policy/diff for per-rule ops, with whether the head moved since `base`. */
+export async function previewPolicyOps(ops: PolicyRuleOp[], base: number): Promise<PolicyPreview> {
+  const view = await api.diffPolicy({ ops })
+  return { view, stale: view.base_revision !== base }
+}
+
+/** PATCH /policy/rules against `base` (If-Match). Never throws. */
+export async function savePolicyOps(ops: PolicyRuleOp[], base: number, extra: { reason?: string; decision_id?: string } = {}): Promise<PolicySaveResult> {
+  try {
+    return outcomeToResult(await api.patchPolicyRules(ops, base, extra))
+  } catch (err) {
+    return errorToResult(err)
+  }
 }
 
 export function outcomeToResult(out: PolicyWriteOutcome): PolicySaveResult {

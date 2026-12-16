@@ -464,7 +464,8 @@ function unescapePointer(seg: string): string {
  * a whole-document write from here would change them: the editor refuses it.
  */
 export function unsafeIntegerPaths(value: unknown, path = ''): string[] {
-  if (typeof value === 'number') return Number.isInteger(value) && !Number.isSafeInteger(value) ? [path || '/'] : []
+  // 1e309 parses to Infinity and is sent as null: as wrong as a rounded integer.
+  if (typeof value === 'number') return !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value)) ? [path || '/'] : []
   if (Array.isArray(value)) return value.flatMap((v, i) => unsafeIntegerPaths(v, `${path}/${i}`))
   if (value && typeof value === 'object') {
     return Object.entries(value as Record<string, unknown>).flatMap(([k, v]) => unsafeIntegerPaths(v, `${path}/${k.replace(/~/g, '~0').replace(/\//g, '~1')}`))

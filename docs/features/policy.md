@@ -122,6 +122,8 @@ A call refused by a rule never reaches the upstream server. The agent gets one t
 
 `mcpproxy policy suggest --from <decision_id>` (REST `POST /api/v1/policy/suggest`, MCP `policy` operation `suggest`) turns a refusal into candidate changes: removing or narrowing the rule, or an `allow` for the refused call. Each candidate is checked against the policy in force before it is offered: a candidate that would not let the call through is not shown, and when another gate (approval, quarantine, permissions) refused the call there is no candidate. `--apply N` submits candidate N against the revision the suggestion was made on; a widening change from an agent becomes a proposal. Administrators can suggest from any refusal; a proposer agent from its own.
 
+In the Web UI, a refused row in Activity names its rule and offers **Fix this**: see [Policy rule editor](../web-ui/policy-editor.md#from-a-refused-call-to-a-fix).
+
 ### Explaining with arguments
 
 `mcpproxy policy explain --tool <server:tool> --subject <subject> --args '<json>'` decides a call on sample arguments without sending it and without writing anything. Without `--args`, the answer is `depends_on_arguments` when a conditional rule applies; `--args '{}'` decides a call with no arguments. The answer names the deciding rule and the other rules that select the tool.

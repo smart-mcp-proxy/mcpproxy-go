@@ -205,3 +205,39 @@ export interface PolicyWriteOutcome {
   proposal?: PolicyProposal
   no_change?: boolean
 }
+
+// GET /policy/rules/{profile}/{id}: one rule with its lines in the canonical
+// document of that revision. `current`: the rule reads the same at the head.
+export interface PolicyRuleView {
+  rule: PolicyRule
+  yaml: string
+  lines: { start: number; end: number }
+  revision: number
+  current: boolean
+}
+
+// POST /policy/suggest (data-model §7): ready per-rule patches, each checked
+// against the whole access evaluation; submit with If-Match = base.
+export interface PolicyCandidate {
+  ops: PolicyRuleOp[]
+  label: string
+  description: string
+}
+
+export interface PolicySuggestion {
+  decision_id: string
+  base: number
+  candidates: PolicyCandidate[]
+  note?: string
+}
+
+// The contract fields POST /policy/explain adds beside the Spec 108
+// explanation (FR-023): absent without a policy in force.
+export interface PolicyExplainFields {
+  decision?: string
+  step?: string
+  reason?: string
+  rule?: { id: string; effect: string; argument?: string; matcher?: string }
+  other_matching_rules?: string[]
+  revision?: number
+}

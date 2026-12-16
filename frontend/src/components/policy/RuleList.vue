@@ -44,7 +44,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { nextTick, reactive, watch } from 'vue'
 import RuleForm from './RuleForm.vue'
 import PolicySource from './PolicySource.vue'
 import { formToRule, newRuleDraft, nextRuleId, ruleSummary, type FormProblem, type RuleDraft, type RuleForm as RuleFormModel } from '@/utils/policyRules'
@@ -67,12 +67,27 @@ const props = withDefaults(defineProps<{
   yaml?: string
   profile?: string
   hasSource?: boolean
-}>(), { issues: () => new Map(), problems: () => [], validating: false, validated: false, disabled: false, yaml: '', profile: '', hasSource: false })
+  // Spec 149 T123: a rule id from a link (?rule=): that rule opens once.
+  focusRule?: string
+}>(), { issues: () => new Map(), problems: () => [], validating: false, validated: false, disabled: false, yaml: '', profile: '', hasSource: false, focusRule: '' })
 const emit = defineEmits<{ (e: 'update:modelValue', drafts: RuleDraft[]): void; (e: 'show-source', id: string): void }>()
 
 const open = reactive(new Set<string>())
 function isOpen(d: RuleDraft): boolean { return open.has(d.key) }
 function toggle(d: RuleDraft) { if (open.has(d.key)) open.delete(d.key); else open.add(d.key) }
+
+// The linked rule opens once per draft it appears in (a reload makes new
+// drafts, so it opens again); closing it afterwards is the user's choice.
+const focused = new Set<string>()
+watch(() => [props.focusRule, props.modelValue] as const, async ([id, drafts]) => {
+  if (!id) return
+  const d = drafts.find(x => ruleId(x) === id)
+  if (!d || focused.has(d.key)) return
+  focused.add(d.key)
+  open.add(d.key)
+  await nextTick()
+  document.getElementById(`policy-rule-body-${d.key}`)?.scrollIntoView?.({ block: 'nearest' })
+}, { immediate: true })
 
 function ruleId(d: RuleDraft): string { return d.readOnly && d.original ? String(d.original.id ?? '') : d.form.id }
 function effectOf(d: RuleDraft): string { return d.readOnly && d.original ? String(d.original.effect ?? '') : d.form.effect }

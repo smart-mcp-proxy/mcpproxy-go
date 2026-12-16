@@ -2,7 +2,7 @@ import type { APIResponse, Server, Tool, ToolApproval, SearchResult, StatusUpdat
 import type { ProfileConfig, ProfileList, ProfileView, ProfileWriteResult, ProfileRenameResult, ProfileDeleteResult, EffectiveToolsResult, TryProfileResponse, AccessExplanation, ExplainSubjectQuery, ClientView, ClientsResponse, BulkAssignResponse, CustomClientResponse, RotateResponse, UpgradePreview, UpgradeApplyResult, ForgetClientResponse, RevokeCredentialResponse, ConnectOptions, OAuthAuthorization, OAuthApprovalBody, OAuthPreview, OAuthDecision, SkillsListResponse, SkillContentResponse, SkillCopy, SkillsResponse, InstructionsResponse, InstructionsDecisionResponse, WorkSession, WorkSessionListParams, WorkSessionListResponse, WorkSessionTimelineParams, WorkSessionTimelineResponse } from '@/types/api'
 import type { ServerRenameResult, ServiceConfig, ServiceImageInfo, ServiceView, RemoteOAuthStatus, RemoteClient, RemoteSignInRequest, RemoteClientCreate } from '@/types/api'
 
-import type { PolicyCandidateView, PolicyDocument, PolicyDocumentData, PolicyIssue, PolicyProposal, PolicyRevision, PolicyRevisionDiff, PolicyRuleOp, PolicyWriteOutcome } from '@/types/policy'
+import type { PolicyCandidateView, PolicyDocument, PolicyDocumentData, PolicyExplainFields, PolicyIssue, PolicyProposal, PolicyRevision, PolicyRevisionDiff, PolicyRuleOp, PolicyRuleView, PolicySuggestion, PolicyWriteOutcome } from '@/types/policy'
 import { joinHoldEvidence, type HoldEvidenceSource } from '@/utils/holdEvidence'
 
 // Event types for API service
@@ -498,10 +498,21 @@ class APIService {
     return this.policyWrite('/api/v1/policy/rollback', 'POST', base, { to })
   }
 
-  // POST /policy/explain on this build takes {subject, tool, document?}: no
-  // sample arguments yet (Spec 149 slice 4b), so none are sent.
-  explainPolicy(body: { subject?: string; tool: string; document?: PolicyDocument }): Promise<AccessExplanation> {
-    return this.data<AccessExplanation>('/api/v1/policy/explain', { method: 'POST', body: JSON.stringify(body) })
+  // POST /policy/explain: {subject, tool, arguments?, document?}. Sample
+  // arguments travel only in this body (FR-023); omitted means a listing
+  // decision, an explicit {} a call with no arguments.
+  explainPolicy(body: { subject?: string; tool: string; arguments?: Record<string, unknown>; document?: PolicyDocument }): Promise<AccessExplanation & PolicyExplainFields> {
+    return this.data<AccessExplanation & PolicyExplainFields>('/api/v1/policy/explain', { method: 'POST', body: JSON.stringify(body) })
+  }
+
+  /** One rule with its source lines, at the head or at a kept revision (FR-021a). */
+  getPolicyRule(profile: string, id: string, opts: { revision?: number } = {}): Promise<PolicyRuleView> {
+    return this.data<PolicyRuleView>(`/api/v1/policy/rules/${encodeURIComponent(profile)}/${encodeURIComponent(id)}${queryString({ revision: opts.revision })}`)
+  }
+
+  /** Checked candidate changes that would let a refused call pass (FR-037a). Applies nothing. */
+  suggestPolicy(decisionId: string): Promise<PolicySuggestion> {
+    return this.data<PolicySuggestion>('/api/v1/policy/suggest', { method: 'POST', body: JSON.stringify({ decision_id: decisionId }) })
   }
 
   listPolicyProposals(state?: string): Promise<{ proposals: PolicyProposal[] }> {
