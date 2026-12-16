@@ -152,6 +152,11 @@ page disagree):
   sidebar and `+ Add`, the Viewing chip across pages, Clients-row and
   agent-token-row links, `/servers?profile=`, a Spec 108 warning surfacing as a
   needs-attention item, layout and keyboard order).
+- `policy-editor-5a.spec.ts`: Spec 149 slice 5a policy editor: the rule list,
+  Save through the diff dialog (backup notice before the
+  confirm button), the server's validation message shown as is, a revision
+  conflict, a widening proposal approved from the Profiles page, rollback from
+  the history, and Check one tool.
 - `clients-tokens-usage-pr7.spec.ts`: Spec 134 PR 7: the Clients table (one row and
   one button per client), the Manage side panel opened by keyboard with its four
   groups, `?focus=` opening it, the agent-tokens table at 1280 px (no horizontal
