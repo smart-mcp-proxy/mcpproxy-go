@@ -364,6 +364,24 @@ func OverrideForProcess[T any](cfg *Config, f Field[T], source OverrideSource, v
 	processOverridesMu.Unlock()
 }
 
+// rememberOverride returns a function that puts the override recorded now for
+// field and source back, or removes the entry when there is none.
+func rememberOverride(field string, source OverrideSource) (restore func()) {
+	key := overrideKey{field, source}
+	processOverridesMu.RLock()
+	prev, ok := processOverrides[key]
+	processOverridesMu.RUnlock()
+	return func() {
+		processOverridesMu.Lock()
+		defer processOverridesMu.Unlock()
+		if ok {
+			processOverrides[key] = prev
+		} else {
+			delete(processOverrides, key)
+		}
+	}
+}
+
 // newOverride builds the record for applying value to f WITHOUT setting it.
 // The recorded file value is what cfg holds now — unless this is a flag
 // layered over an env override of the same field, whose record already
