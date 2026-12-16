@@ -3876,6 +3876,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 		return refusal.toolResult(), nil
 	}
 	callDecision.MarkDispatched()
+	ctx = callDecision.withDispatchHook(ctx) // Spec 149 FR-055: the unit counts from the hand-off
 
 	// Emit activity started event with determined source
 	p.emitActivityToolCallStarted(ctx, serverName, actualToolName, sessionID, requestID, activitySource, activityArgs)

@@ -815,6 +815,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 			return refusal.toolResult(), nil
 		}
 		callDecision.MarkDispatched()
+		ctx = callDecision.withDispatchHook(ctx) // Spec 149 FR-055: the unit counts from the hand-off
 
 		p.markSessionWorked(ctx, sessionID)
 

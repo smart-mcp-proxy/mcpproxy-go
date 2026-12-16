@@ -753,10 +753,14 @@ func TestPolicyLimit_UnitCountsFromDispatch(t *testing.T) {
 	})
 	read := limCallTool("read")
 	ctx := limToken("lim-stamp")
-	require.False(t, read(t, f, ctx, "act", map[string]any{}).refused) // decided at 0, sent at 10
-	out := read(t, f, ctx, "act", map[string]any{})                    // decided at 20
+	// Decided at 0, past the door's gates at 10, handed to the upstream
+	// connection at 20 (after any admission queue).
+	require.False(t, read(t, f, ctx, "act", map[string]any{}).refused)
+	require.EqualValues(t, 3, reads.Load(), "decision, door dispatch and transport hand-off each read the clock")
+	f.proxy.policyLimits.setClock(func() time.Time { return base.Add(40 * time.Second) })
+	out := read(t, f, ctx, "act", map[string]any{})
 	requireRateLimited(t, "second", out)
-	require.Contains(t, out.text, "retry in 50 s", "the unit counts from its dispatch at 10: %s", out.text)
+	require.Contains(t, out.text, "retry in 40 s", "the unit counts from the hand-off at 20: %s", out.text)
 }
 
 // TestPolicyLimit_StaleSyncNeverGoesBack: a request that read an older
@@ -813,4 +817,34 @@ func TestPolicyLimit_UnknownToolAndExplainChargeNothing(t *testing.T) {
 	require.False(t, read(t, f, anon, "act", map[string]any{}).refused, "a pre-dispatch refusal or explain kept a unit")
 	requireRateLimited(t, "after the fifth", read(t, f, anon, "act", map[string]any{}))
 	require.Zero(t, f.calls("nosuch"))
+}
+
+// TestPolicyLimit_ScopedExplainPreviewsItsOwnBudget: a scoped caller that
+// explains its own call previews its own budget, never another caller's:
+// the anonymous callers of a profile spent their budget, a token on the same
+// profile explains the tool as allowed and its call passes.
+func TestPolicyLimit_ScopedExplainPreviewsItsOwnBudget(t *testing.T) {
+	f := newLimDoorFixture(t, "")
+	anon := withDirectRequestKindBox(profile.WithProfileScope(context.Background(), f.proxy.profileScopeForSlug(limDoorProfile)))
+	read := limCallTool("read")
+	for i := 0; i < 5; i++ {
+		require.False(t, read(t, f, anon, "act", map[string]any{}).refused)
+	}
+	requireRateLimited(t, "anonymous sixth", read(t, f, anon, "act", map[string]any{}))
+
+	compiled := f.rt.PolicySnapshot().Compiled
+	ev, err := f.proxy.NewAccessEvaluator(profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: limDoorProfile})
+	require.NoError(t, err)
+	args := runtime.WithExplainArguments(context.Background(), map[string]any{})
+	require.Equal(t, policydoc.ReasonRateLimited, f.proxy.explainCall(args, ev, compiled, "github:act").Reason,
+		"an administrator explaining the profile subject previews the anonymous budget")
+
+	tok := limToken("lim-explain-self")
+	ev, err = f.proxy.NewAccessEvaluator(profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: limDoorProfile})
+	require.NoError(t, err)
+	selfArgs := runtime.WithExplainArguments(tok, map[string]any{})
+	view := f.proxy.explainCall(selfArgs, ev, compiled, "github:act")
+	require.NotEqual(t, policydoc.ReasonRateLimited, view.Reason, "the token's own budget is unused: %+v", view)
+	require.Equal(t, "allowed", view.Decision, "%+v", view)
+	require.False(t, read(t, f, tok, "act", map[string]any{}).refused)
 }

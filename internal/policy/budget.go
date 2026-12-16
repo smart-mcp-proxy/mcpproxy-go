@@ -31,6 +31,8 @@ type Budgets struct {
 	rules   map[budgetRuleKey]*ruleBudget
 	reserve int    // reservations since the last sweep
 	lastGen uint64 // generations are unique across the store
+	// revision is the newest policy revision Sync saw.
+	revision uint64
 }
 
 func (b *Budgets) newRule(window time.Duration) *ruleBudget {
@@ -61,6 +63,10 @@ type BudgetKey struct {
 type BudgetRequest struct {
 	Key   BudgetKey
 	Limit Limit
+	// Revision is the policy revision the request was decided under; 0 when
+	// unknown. A request older than the revision the store last synced keeps
+	// the store's unit for its rule: it never resets a budget to an old unit.
+	Revision uint64
 }
 
 // BudgetRefusal says which request found its budget spent and how long
@@ -263,6 +269,11 @@ func (b *Budgets) check(now time.Time, apply bool, reqs []BudgetRequest) *Budget
 				continue
 			}
 		}
+		if rb.window != window && r.Revision != 0 && r.Revision < b.revision {
+			// Decided under an older revision: the store's unit is the
+			// newer revision's.
+			window = rb.window
+		}
 		if rb.window != window {
 			if !apply {
 				spent(i, window)
@@ -448,6 +459,9 @@ func (rb *ruleBudget) dropPending(caller Identity) {
 func (b *Budgets) Sync(c *Compiled, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if c != nil && c.Revision > b.revision {
+		b.revision = c.Revision
+	}
 	for rk, rb := range b.rules {
 		var rule *CompiledRule
 		if c != nil {

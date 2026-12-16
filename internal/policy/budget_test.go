@@ -532,3 +532,30 @@ func TestBudget_PendingUnitCountsUntilDispatch(t *testing.T) {
 	mustReserve(t, b4, at(61), r2)
 	mustRefuse(t, b4, at(62), r2)
 }
+
+// TestBudget_StaleRevisionNeverResetsTheUnit: a request decided under a
+// revision older than the one the store last synced keeps the store's unit
+// (the newer revision's): it neither resets the budget to its old unit nor
+// erases the current counts (round-1 review of the doors).
+func TestBudget_StaleRevisionNeverResetsTheUnit(t *testing.T) {
+	b := NewBudgets()
+	hourly := mustCompile(t, fmt.Sprintf(budgetSyncDoc, "      - {id: r, effect: limit, tools: [\"github:*\"], limit: {per_hour: 1}}\n"))
+	minutely := mustCompile(t, fmt.Sprintf(budgetSyncDoc, "      - {id: r, effect: limit, tools: [\"github:*\"], limit: {per_minute: 1}}\n"))
+	hourly.Revision, minutely.Revision = 3, 4
+	b.Sync(hourly, at(0))
+	b.Sync(minutely, at(0)) // unit change: spent until 60
+	cur := budgetReq("r", perMinute(1))
+	cur.Revision = 4
+	mustReserve(t, b, at(60), cur)
+	stale := budgetReq("r", perHour(1))
+	stale.Revision = 3
+	// The stale request is decided under the current unit: spent until 120,
+	// and the budget keeps its minute window and its count.
+	if got := mustRefuse(t, b, at(70), stale); got.RetryAfter != 50*time.Second {
+		t.Fatalf("stale retry after %s, want 50s (the current minute window)", got.RetryAfter)
+	}
+	mustRefuse(t, b, at(70), cur)
+	mustReserve(t, b, at(121), cur)
+	// A request with no revision (a library caller) still applies its unit.
+	mustRefuse(t, b, at(122), budgetReq("r", perHour(5)))
+}

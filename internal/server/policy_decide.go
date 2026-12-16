@@ -84,6 +84,17 @@ func (r *callPolicyResult) MarkDispatched() {
 	}
 }
 
+// withDispatchHook returns ctx with a transport dispatch hook that counts
+// the call's limit units from each hand-off to the upstream connection,
+// after any admission queue the call waits in (Spec 149 FR-055): a unit is
+// only ever moved later, so it covers every window the hand-off falls in.
+func (r *callPolicyResult) withDispatchHook(ctx context.Context) context.Context {
+	if r == nil || r.now == nil || !r.Decision.HoldsUnits() {
+		return ctx
+	}
+	return transport.WithDispatchHook(ctx, func() { r.Decision.Restamp(r.now()) })
+}
+
 // releaseUnsent gives the limit units back for a call the door knows never
 // reached the upstream after MarkDispatched (a placeholder the runtime
 // refuses, a shed, a connection generation that moved): FR-055 charges only

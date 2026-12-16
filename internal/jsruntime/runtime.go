@@ -1191,6 +1191,17 @@ func (ec *ExecutionContext) runBatch(requests []batchRequest, maxParallelOverrid
 	records := make([]ToolCallRecord, len(requests))
 	perms := make([]string, len(requests))
 	dispatch := make([]int, 0, len(requests))
+	// Until the accepted elements are handed to the workers, a panic in this
+	// pass gives back what their gates hold (policy limit units, Spec 149
+	// FR-055); from the hand-off on, each dispatch settles its own gate.
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			for _, i := range dispatch {
+				releaseGate(requests[i].gate)
+			}
+		}
+	}()
 
 	// Pre-dispatch pass, in input order, with the same check order a lone
 	// call_tool() uses: budget first, then the scope gates. The budget of
@@ -1219,6 +1230,7 @@ func (ec *ExecutionContext) runBatch(requests []batchRequest, maxParallelOverrid
 		return slots
 	}
 
+	handedOff = true
 	ec.dispatchBatch(requests, dispatch, slots, records, ec.effectiveMaxParallel(maxParallelOverride))
 
 	// Execution state is script-goroutine-only, so the records the workers

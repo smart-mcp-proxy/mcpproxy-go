@@ -5108,6 +5108,7 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 		return nil, refusal.blockedError()
 	}
 	callDecision.MarkDispatched()
+	ctx = callDecision.withDispatchHook(ctx) // Spec 149 FR-055: the unit counts from the hand-off
 
 	s.mcpProxy.auditAuthz(ctx, "allow", "")
 

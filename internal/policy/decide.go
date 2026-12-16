@@ -109,6 +109,9 @@ func (d Decision) Release() { d.reservation.Release() }
 // is dispatched (Reservation.Restamp).
 func (d Decision) Restamp(now time.Time) { d.reservation.Restamp(now) }
 
+// HoldsUnits reports whether the decision took limit units.
+func (d Decision) HoldsUnits() bool { return d.reservation != nil }
+
 // DecideOption configures the limit step of DecideCall.
 type DecideOption func(*decideOptions)
 
@@ -118,13 +121,15 @@ type decideOptions struct {
 	preview bool
 	// pending: the units wait for the dispatch (Decision.Restamp).
 	pending bool
+	// revision is the compiled policy's revision (set by DecideCall).
+	revision uint64
 }
 
 // WithBudget charges the call's limit rules against b at time now (step 6):
 // an admitted decision holds the units until Release. The clock is the
 // caller's; DecideCall never reads it.
 func WithBudget(b *Budgets, now time.Time) DecideOption {
-	return func(o *decideOptions) { o.budgets, o.now, o.preview = b, now, false }
+	return func(o *decideOptions) { o.budgets, o.now, o.preview, o.pending = b, now, false, false }
 }
 
 // WithBudgetAtDispatch is WithBudget for a caller that dispatches later
@@ -138,7 +143,7 @@ func WithBudgetAtDispatch(b *Budgets, now time.Time) DecideOption {
 // WithBudgetPreview checks the call's limit rules against b at time now
 // without taking a unit (explain, FR-023: no side effects).
 func WithBudgetPreview(b *Budgets, now time.Time) DecideOption {
-	return func(o *decideOptions) { o.budgets, o.now, o.preview = b, now, true }
+	return func(o *decideOptions) { o.budgets, o.now, o.preview, o.pending = b, now, true, false }
 }
 
 // callEval holds one call's evaluation state: the argument evaluator with
@@ -289,6 +294,7 @@ func DecideCall(c *Compiled, in CallInput, opts ...DecideOption) Decision {
 	if c == nil {
 		return Decision{Step: StepServer, Reason: string(profile.ReasonServerNotInProfile)}
 	}
+	o.revision = c.Revision
 	d := Decision{Revision: c.Revision}
 	cp := c.Profiles[in.Profile]
 	if cp == nil || cp.Call == nil {
@@ -447,7 +453,7 @@ func decideLimit(cp *CompiledProfile, ce *callEval, identity string, tier profil
 	}
 	reqs := make([]BudgetRequest, len(matching))
 	for i, r := range matching {
-		reqs[i] = BudgetRequest{Key: BudgetKey{Caller: ce.in.Caller, Profile: cp.Name, Rule: r.ID}, Limit: r.Limit}
+		reqs[i] = BudgetRequest{Key: BudgetKey{Caller: ce.in.Caller, Profile: cp.Name, Rule: r.ID}, Limit: r.Limit, Revision: o.revision}
 	}
 	var res *Reservation
 	var spent *BudgetRefusal

@@ -1081,6 +1081,7 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 			return nil, errors.New(refusal.Message)
 		}
 		decision.MarkDispatched()
+		ctx = decision.withDispatchHook(ctx) // Spec 149 FR-055: the unit counts from the hand-off
 	}
 	if u.proxy != nil {
 		u.proxy.auditAuthz(ctx, "allow", "")
