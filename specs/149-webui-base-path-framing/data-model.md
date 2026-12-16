@@ -50,6 +50,18 @@ Exactly one of `listen` / `socket`. A missing object means off; `{}` is invalid.
 
 The effective prefix is attached to the request context by one middleware (`webprefix.FromContext`) so every consumer — index rewrite, redirects, server-edition cookie path, swagger — reads the same value.
 
+## UI session (personal edition, in memory only)
+
+| Field | Meaning |
+|---|---|
+| token hash | SHA-256 of the 256-bit cookie value; the value itself is not kept |
+| prefix | effective prefix at sign-in; gives the cookie `Path` |
+| origin | `Origin` of the sign-in request |
+| key fingerprint | hash of the API key at sign-in; a different current key ends the session |
+| created, last used | 30 days absolute, 7 days idle |
+
+At most 32; the least recently used is evicted. Nothing is written to `config.db`; a restart ends all sessions.
+
 ## Activity
 
 `config_change` rows (existing type, `internal/runtime/activity_service.go`) with `metadata.changed_fields` including the field name and `previous_values` / `new_values` holding the old and new values; actor from context (`ContextWithActor`). No new activity type.

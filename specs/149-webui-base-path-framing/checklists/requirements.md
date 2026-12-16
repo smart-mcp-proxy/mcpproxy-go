@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [x] No [NEEDS CLARIFICATION] markers remain — the three undecided points are listed as OQ-1..OQ-3 for the maintainer
+- [x] No [NEEDS CLARIFICATION] markers remain — the undecided points are listed as open questions (OQ-3 and OQ-4) for the maintainer
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,5 +31,5 @@
 
 ## Notes
 
-- OQ-1 (personal-edition key storage under a base path) blocks the slice that implements FR-016's replacement, not the rest.
+- OQ-1 resolved 2026-12-16 (maintainer): session cookie, FR-016..FR-016f.
 - 2026-12-14 revision: the header prefix moved to a separate opt-in ingress listener (FR-030..FR-039, maintainer decision on research option O3); OQ-2 resolved (`X-Ingress-Path` not read); OQ-4 added (same-origin frame exemption). This revision was self-checked only; the PR's review budget was already spent.
