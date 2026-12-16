@@ -108,6 +108,18 @@ describe('Activity: policy rule refusals and policy changes (Spec 149 US7)', () 
     w.unmount()
   })
 
+  it('Escape inside the Fix dialog does not close the drawer', async () => {
+    const w = await mountActivity()
+    await open(w, 'create_issue')
+    await w.get('[data-test="rule-ref-fix"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('dialog[open]')).not.toBeNull()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(w.find('[data-test="rule-ref"]').exists()).toBe(true)
+    w.unmount()
+  })
+
   it('a row the reader may not see the rule of names no rule and offers no fix', async () => {
     const w = await mountActivity()
     await open(w, 'delete_repo')

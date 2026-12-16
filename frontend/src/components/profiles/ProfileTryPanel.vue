@@ -58,7 +58,8 @@
       <div aria-live="polite" data-test="profile-try-explain-result">
         <p v-if="checkError" role="alert" class="text-sm text-error">{{ checkError }}</p>
         <template v-else-if="explanation">
-          <p class="text-sm"><span class="badge badge-sm" :class="explanation.verdict === 'allowed' ? 'badge-success' : 'badge-warning'" data-test="profile-try-verdict">{{ explanation.verdict }}</span> <code class="text-xs">{{ explanation.tool }}</code><template v-if="checkedWithArgs"> with the sample arguments</template></p>
+          <p class="text-sm"><span class="badge badge-sm" :class="explanation.verdict === 'allowed' ? 'badge-success' : 'badge-warning'" data-test="profile-try-verdict">{{ explanation.verdict }}</span> <code class="text-xs">{{ explanation.tool }}</code> <span class="text-xs opacity-70">(listing)</span></p>
+          <p v-if="explanation.decision" class="text-sm" data-test="profile-try-call-decision">{{ checkedWithArgs ? 'The call with these arguments' : 'A call' }}: <span class="badge badge-sm" :class="explanation.decision === 'allowed' ? 'badge-success' : explanation.decision === 'refused' ? 'badge-error' : 'badge-ghost'">{{ CALL_DECISION[explanation.decision] ?? explanation.decision }}</span><template v-if="explanation.step && explanation.decision === 'refused'"> at {{ explanation.step }}</template></p>
           <p v-if="explanation.reason" class="text-sm" data-test="profile-try-decision">{{ refusalReasonText(explanation.reason) }}</p>
           <p v-if="explanation.rule" class="text-sm" data-test="profile-try-rule">Deciding rule: <code class="text-xs">{{ explanation.rule.id }}</code> ({{ explanation.rule.effect }})<template v-if="explanation.rule.argument">, argument <code class="text-xs">{{ explanation.rule.argument }}</code><template v-if="explanation.rule.matcher"> ({{ explanation.rule.matcher }})</template></template><template v-if="explanation.revision">, revision {{ explanation.revision }}</template></p>
           <p v-if="explanation.other_matching_rules?.length" class="text-xs opacity-80" data-test="profile-try-others">Other matching rules: {{ explanation.other_matching_rules.join(', ') }}</p>
@@ -78,6 +79,7 @@ import { describeError, reasonText, tryHitRow } from '@/utils/profiles'
 import type { AccessExplanation, ProfileConfig, TryProfileResponse } from '@/types/api'
 import type { PolicyDocument, PolicyExplainFields } from '@/types/policy'
 import { refusalReasonText } from '@/utils/policyActivity'
+import { unsafeIntegerPaths } from '@/utils/policyRules'
 
 // Spec 108-i I18: Try it posts the CURRENT DRAFT to POST /profiles/try, so an
 // operator can see what a change would hide before saving it. `dirty` says
@@ -102,15 +104,23 @@ const checkedWithArgs = ref(false)
 
 // The sample arguments as sent: undefined for an empty field (a listing
 // decision), else a JSON object; anything else is refused before sending.
-function parseArgs(): { ok: true; value: Record<string, unknown> | undefined } | { ok: false } {
+function parseArgs(): { ok: true; value: Record<string, unknown> | undefined } | { ok: false; message?: string } {
   const text = argsText.value.trim()
   if (!text) return { ok: true, value: undefined }
   try {
     const v = JSON.parse(text)
-    if (v && typeof v === 'object' && !Array.isArray(v)) return { ok: true, value: v as Record<string, unknown> }
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      // JSON.parse has rounded an integer beyond ±(2^53 − 1): the server
+      // would decide a different value than the one typed.
+      const unsafe = unsafeIntegerPaths(v)
+      if (unsafe.length) return { ok: false, message: `These numbers are too large to send exactly from the browser: ${unsafe.join(', ')}. Check them with mcpproxy policy explain --args.` }
+      return { ok: true, value: v as Record<string, unknown> }
+    }
   } catch { /* reported below */ }
   return { ok: false }
 }
+
+const CALL_DECISION: Record<string, string> = { allowed: 'allowed', refused: 'refused', depends_on_arguments: 'depends on the arguments' }
 // A verdict is for the form it was checked against: an edit clears it.
 let checkTicket = 0
 watch(() => {
@@ -123,7 +133,7 @@ async function check() {
   if (!props.profileName || !props.candidate) return
   const args = parseArgs()
   if (!args.ok) {
-    argsError.value = 'Sample arguments must be a JSON object, like {"repo": "acme/api"}.'
+    argsError.value = args.message ?? 'Sample arguments must be a JSON object, like {"repo": "acme/api"}.'
     return
   }
   argsError.value = ''

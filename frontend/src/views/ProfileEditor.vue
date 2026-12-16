@@ -2,6 +2,16 @@
   <div ref="rootEl" class="space-y-4" data-test="profile-editor">
     <router-link class="link text-sm" :to="{ name: 'profiles' }" data-test="profile-editor-back">&larr; All profiles</router-link>
 
+    <!-- Spec 149 T123: opened from a refusal's rule link at an older revision
+         (also when the profile is no longer in the policy). -->
+    <div v-if="linkedRule && linkedOlder" role="status" class="rounded-box border border-base-300 p-3 space-y-2 text-sm" data-test="policy-rule-link-older">
+      <p v-if="linkedOlder.loading" aria-busy="true"><span class="loading loading-spinner loading-xs" /> Loading rule {{ linkedRule }} as it was in revision {{ linkedRevision }}&hellip;</p>
+      <p v-else-if="linkedOlder.error">{{ linkedOlder.error }}</p>
+      <template v-else-if="linkedOlder.view">
+        <p>You followed a link to rule <code class="text-xs">{{ linkedRule }}</code> as it was in revision {{ linkedOlder.view.revision }}. <template v-if="linkedOlder.view.current">It reads the same now (revision {{ policyData?.revision }}).</template><template v-else-if="policyData?.revision">The current policy differs (revision {{ policyData?.revision }}): this is the rule as it was.</template><template v-else>The current policy differs: this is the rule as it was.</template></p>
+        <PolicySource :source="linkedOlder.view.yaml" :first-line="linkedOlder.view.lines.start || 1" :caption="`policy.yaml — revision ${linkedOlder.view.revision}`" test-id="policy-rule-link-older-source" max-height="max-h-48" />
+      </template>
+    </div>
     <div v-if="loading && !saved" class="space-y-3" aria-busy="true" data-test="profile-editor-skeleton">
       <div class="skeleton h-8 w-64" /><div class="skeleton h-48 w-full" />
     </div>
@@ -162,14 +172,6 @@
           <template v-if="policyMode">
             <!-- Spec 149 T123: opened from a refusal's rule link (?rule=&revision=). -->
             <p v-if="linkedRule && linkedRuleMissing" role="status" class="alert alert-warning text-sm" data-test="policy-rule-link-missing">Rule {{ linkedRule }} is not in the current policy of this profile: it was removed or renamed after revision {{ linkedRevision || '?' }}.</p>
-            <div v-if="linkedRule && linkedOlder" role="status" class="rounded-box border border-base-300 p-3 space-y-2 text-sm" data-test="policy-rule-link-older">
-              <p v-if="linkedOlder.loading" aria-busy="true"><span class="loading loading-spinner loading-xs" /> Loading rule {{ linkedRule }} as it was in revision {{ linkedRevision }}&hellip;</p>
-              <p v-else-if="linkedOlder.error">{{ linkedOlder.error }}</p>
-              <template v-else-if="linkedOlder.view">
-                <p>You followed a link to rule <code class="text-xs">{{ linkedRule }}</code> as it was in revision {{ linkedOlder.view.revision }}. <template v-if="linkedOlder.view.current">It reads the same now (revision {{ policyData?.revision }}).</template><template v-else>The current policy differs (revision {{ policyData?.revision }}): this is the rule as it was.</template></p>
-                <PolicySource :source="linkedOlder.view.yaml" :first-line="linkedOlder.view.lines.start || 1" :caption="`policy.yaml — revision ${linkedOlder.view.revision}`" test-id="policy-rule-link-older-source" max-height="max-h-48" />
-              </template>
-            </div>
             <RuleList
               v-model="rules"
               :issues="ruleIssues"
@@ -186,7 +188,7 @@
             <div v-if="otherIssues.length" role="alert" class="alert alert-error text-sm block" data-test="policy-live-issues">
               <p v-for="(issue, i) in otherIssues" :key="i"><code class="text-xs">{{ issue.path }}</code> {{ issue.message }}</p>
             </div>
-            <details ref="sourceEl" class="rounded-box border border-base-300" data-test="policy-source-section" @toggle="sourceOpen = ($event.target as HTMLDetailsElement).open">
+            <details ref="sourceEl" class="rounded-box border border-base-300" :open="sourceOpen" data-test="policy-source-section" @toggle="sourceOpen = ($event.target as HTMLDetailsElement).open">
               <summary class="cursor-pointer px-3 py-2 text-sm font-medium">Policy source (revision {{ policyData?.revision }}, as saved)</summary>
               <div class="p-2">
                 <p class="text-xs opacity-70 mb-2">The whole policy file, read only. This profile's lines are marked; the form above writes them.</p>
@@ -929,12 +931,15 @@ const linkedRevision = computed(() => {
 const linkedRuleMissing = computed(() => Boolean(linkedRule.value && policyMode.value && !(baseProfile.value?.rules ?? []).some(r => r.id === linkedRule.value)))
 const linkedOlder = ref<{ loading: boolean; error: string; view: PolicyRuleView | null } | null>(null)
 let linkHandled = ''
-watch(() => [linkedRule.value, linkedRevision.value, policyMode.value, policyData.value?.revision, props.name] as const, async ([id, rev, mode, head, name]) => {
-  if (!id || !mode || !head) { if (!id) linkedOlder.value = null; return }
-  const key = `${name}|${id}|${rev}|${head}`
+watch(() => [linkedRule.value, linkedRevision.value, policyMode.value, policyData.value?.revision, props.name, notFound.value] as const, async ([id, rev, mode, head, name]) => {
+  if (!id) { linkedOlder.value = null; linkHandled = ''; return }
+  // A profile gone from the policy: the rule as it was is still shown.
+  const gone = notFound.value && !mode
+  if (!gone && (!mode || !head)) return
+  const key = `${name}|${id}|${rev}|${head ?? 0}|${gone}`
   if (key === linkHandled) return
   linkHandled = key
-  if ((baseProfile.value?.rules ?? []).some(r => r.id === id)) showRuleSource(id)
+  if (!gone && (baseProfile.value?.rules ?? []).some(r => r.id === id)) showRuleSource(id)
   if (!rev || rev === head) { linkedOlder.value = null; return }
   linkedOlder.value = { loading: true, error: '', view: null }
   try {

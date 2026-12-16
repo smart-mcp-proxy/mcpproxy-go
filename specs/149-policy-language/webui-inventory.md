@@ -6,7 +6,7 @@ line is a function of the Profiles page, the profile editor or a component under
 lands. Column "Now at" is filled by the PR that changes the code; T127 ticks the
 boxes after the final sweep.
 
-Legend: `[ ]` not yet re-checked (T127) · "Now at" = where the function lives after slice 5a.
+Legend: `[x]` re-checked at T127 (slice 5b) · "Now at" = where the function lives after slice 5a, with what 5b added.
 
 ## `frontend/src/views/Profiles.vue` (`/profiles`)
 
@@ -24,7 +24,7 @@ Legend: `[ ]` not yet re-checked (T127) · "Now at" = where the function lives a
 | P10 | [ ] Empty state "No profiles yet" with "Create a profile" | `profiles-empty`, `profiles-create-empty` || Unchanged (same place, same test id) |
 | P11 | [ ] `?create=1` (from "+ Add → Profile" and the palette) opens the create dialog once and drops the parameter | `consumeCreateParam` || Unchanged (same place, same test id) |
 | P12 | [ ] After create: refetch and open the new profile's editor | `onCreated` || Unchanged (same place, same test id) |
-| P13 | [ ] Assign dialog from a card's menu; refetch after assign | `AssignClientDialog` || Unchanged; Proposals (`ProposalsPanel`) and Policy history (`RevisionHistory`) are new sections below the grid |
+| P13 | [ ] Assign dialog from a card's menu; refetch after assign | `AssignClientDialog` || Unchanged; Proposals (`ProposalsPanel`) and Policy history (`RevisionHistory`) are new sections below the grid; 5b: `?revision=N` / `?proposal=<id>` open a revision's diff or a proposal's review (links from Activity `policy_change` rows) |
 | P14 | [ ] Delete dialog from a card's menu; refetch profiles and client presence after delete | `ProfileDeleteDialog`, `onDeleted` || Unchanged (same place, same test id) |
 | P15 | [ ] Client presence refreshed on mount when missing or stale (admins) | `onMounted` || Unchanged (same place, same test id) |
 | P16 | [ ] Tenant: read-only page, no `used_by`, no Add, no menus | `tenant` computed || Unchanged; a tenant sees no health banner, proposals or history |
@@ -69,8 +69,8 @@ Legend: `[ ]` not yet re-checked (T127) · "Now at" = where the function lives a
 | E18 | [ ] Agent may switch to: Not set (legacy) / None / Only these | `profile-switchable` || Unchanged (same place, same test id) |
 | E19 | [ ] Assigned to: clients (Open, Unassign), tokens (Open), anonymous; "Assign to client…" | `profile-assigned`, `profile-assign` || Unchanged (same place, same test id) |
 | E20 | [ ] Guard refusal block, or save error, brought into view; a field error focuses its field | `GuardRefusal`, `profile-save-error`, `revealRefusal` || Unchanged block; in policy mode shown after the diff dialog's confirm; issues with a JSON pointer go to their field or rule (`policy-live-issues` for the rest) |
-| E21 | [ ] Tool table (see T-rows) | `ProfileToolTable` || Unchanged; the Rules list (`RuleList`/`RuleForm`, `policy-rules`) and the read-only source (`policy-source-section`) are new, between the settings and Assigned to |
-| E22 | [ ] Try it (see Y-rows) | `ProfileTryPanel` || Unchanged; plus Check one tool (`profile-try-explain`, `POST /policy/explain`) |
+| E21 | [ ] Tool table (see T-rows) | `ProfileToolTable` || Unchanged; the Rules list (`RuleList`/`RuleForm`, `policy-rules`) and the read-only source (`policy-source-section`) are new, between the settings and Assigned to; 5b: `?rule=<id>&revision=<n>` opens that rule and marks its lines (`policy-rule-link-older`, `policy-rule-link-missing`) |
+| E22 | [ ] Try it (see Y-rows) | `ProfileTryPanel` || Unchanged; plus Check one tool (`profile-try-explain`, `POST /policy/explain`); 5b: sample arguments (`profile-try-args`) and the deciding rule (`profile-try-rule`) |
 | E23 | [ ] Action row: "Unsaved changes" / "Saved", Discard, Save (Enter in a field saves) | `profile-editor-footer` || Same row; in policy mode Save opens `PolicyDiffDialog` (diff + backup notice above the confirm button) and sends `PUT /policy` with the loaded revision |
 | E24 | [ ] Save keeps edits typed while it was in flight; a save that settles after leaving the page touches nothing | `save` || Unchanged (`confirmPolicySave` keeps edits typed while the write was in flight) |
 | E25 | [ ] Tenant: read-only fieldset, no Rename / Delete / Save / Try | `canEdit` || Unchanged (same place, same test id) |

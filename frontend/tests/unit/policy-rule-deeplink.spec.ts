@@ -103,6 +103,19 @@ describe('rule deep link (T123)', () => {
     expect(api.getPolicyRule).not.toHaveBeenCalled()
   })
 
+  it('the source disclosure itself is open on a direct link', async () => {
+    const w = await mountAt('/profiles/work-ro?rule=branch&revision=7')
+    expect((w.get('[data-test="policy-source-section"]').element as HTMLDetailsElement).open).toBe(true)
+  })
+
+  it('a link to a profile no longer in the policy still shows the rule as it was', async () => {
+    ;(api.getProfile as any).mockRejectedValue(Object.assign(new Error('not found'), { status: 404 }))
+    ;(api.getPolicyRule as any).mockResolvedValue({ rule: { id: 'branch', effect: 'deny' }, yaml: "      - id: branch\n", lines: { start: 10, end: 10 }, revision: 5, current: false })
+    const w = await mountAt('/profiles/work-ro?rule=branch&revision=5')
+    expect(api.getPolicyRule).toHaveBeenCalledWith('work-ro', 'branch', { revision: 5 })
+    expect(w.get('[data-test="policy-rule-link-older"]').text()).toContain('revision 5')
+  })
+
   it('a link to an older revision shows the rule as it was and says the current policy differs', async () => {
     ;(api.getPolicyRule as any).mockResolvedValue({ rule: { id: 'branch', effect: 'deny' }, yaml: "      - id: branch\n        effect: deny\n        when: args.branch == 'dev'\n", lines: { start: 10, end: 12 }, revision: 5, current: false })
     const w = await mountAt('/profiles/work-ro?rule=branch&revision=5')

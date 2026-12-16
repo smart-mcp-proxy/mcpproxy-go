@@ -79,6 +79,12 @@ describe('opened from an activity link', () => {
     expect(w.find('[data-test="policy-revision-diff-body-6"]').exists()).toBe(true)
   })
 
+  it('says when the linked revision is no longer kept', async () => {
+    const w = mount(RevisionHistory, { props: { head: 7, headDocument: DOC, openRevision: 2 }, attachTo: document.body })
+    await flushPromises()
+    expect(w.get('[data-test="policy-revision-link-missing"]').text()).toContain('2')
+  })
+
   it('opens the linked proposal, closed ones included', async () => {
     const p = { id: 'pp-2', state: 'approved', base: 7, door: 'mcp', summary: {}, created: '2026-12-16T00:00:00Z', ops: [] }
     ;(api.listPolicyProposals as any).mockResolvedValue({ proposals: [p] })

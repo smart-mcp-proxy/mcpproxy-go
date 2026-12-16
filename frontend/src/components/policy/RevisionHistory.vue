@@ -8,6 +8,7 @@
     <p v-if="loading && !revisions.length" class="text-sm" aria-busy="true" data-test="policy-history-loading"><span class="loading loading-spinner loading-xs" /> Loading&hellip;</p>
     <p v-else-if="error" role="alert" class="text-sm text-error" data-test="policy-history-error">{{ error }}</p>
     <p v-if="result" :role="resultKind === 'error' ? 'alert' : 'status'" class="text-sm" :class="resultKind === 'error' ? 'text-error' : resultKind === 'warning' ? 'text-warning' : 'text-success'" data-test="policy-history-result">{{ result }}</p>
+    <p v-if="linkMissing" role="status" class="text-sm text-warning" data-test="policy-revision-link-missing">Revision {{ linkMissing }} is no longer kept (the last 50 revisions are), so its diff cannot be shown.</p>
     <ul v-if="revisions.length" class="space-y-2">
       <li v-for="rev in revisions" :key="rev.id" class="rounded-lg border border-base-300" :data-test="`policy-revision-${rev.id}`">
         <div class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
@@ -202,14 +203,17 @@ async function confirmRollback() {
 }
 
 let openedFromLink = 0
+const linkMissing = ref(0)
 async function openLinked() {
   const id = props.openRevision
-  if (!id || openedFromLink === id) return
+  if (!id || openedFromLink === id || error.value) return
   openedFromLink = id
+  if (!revisions.value.some(r => r.id === id)) { linkMissing.value = id; return }
+  linkMissing.value = 0
   if (openId.value !== id) await toggleDiff(id)
   document.querySelector(`[data-test="policy-revision-${id}"]`)?.scrollIntoView?.({ block: 'nearest' })
 }
 onMounted(async () => { await load(); await openLinked() })
-watch(() => [props.refreshKey, props.head], () => { void load() })
+watch(() => [props.refreshKey, props.head], async () => { await load(); await openLinked() })
 watch(() => props.openRevision, () => { void openLinked() })
 </script>

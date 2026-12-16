@@ -78,7 +78,7 @@ async function load() {
     if (mine !== ticket) return
     const e = err as ApiError
     if (e?.status === 404 && e.code === 'revision_not_kept') missing.value = `Revision ${revision} is no longer stored, so the rule as it was cannot be shown. Open the rule to see the current policy.`
-    else if (e?.status === 404) missing.value = `Rule ${id} of profile ${profile} cannot be shown: it is not in revision ${revision} as stored.`
+    else if (e?.status === 404) missing.value = `Rule ${id} of profile ${profile} in revision ${revision} cannot be shown here.`
     else loadError.value = describeError(err, 'Could not load the rule')
   } finally {
     if (mine === ticket) loading.value = false

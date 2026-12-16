@@ -3554,7 +3554,9 @@ const handleKeydown = (event: KeyboardEvent) => {
     closeFilterPopover(true)
     return
   }
-  if (event.key === 'Escape' && showDetailDrawer.value && explain.value === null) {
+  // Likewise any dialog opened from the drawer (Fix this, its diff): Escape
+  // closes that dialog only, never the drawer under it (Spec 149 review r1).
+  if (event.key === 'Escape' && showDetailDrawer.value && explain.value === null && !document.querySelector('dialog[open]')) {
     closeDetailDrawer()
   }
 }

@@ -23,9 +23,10 @@
         <p class="text-xs font-medium">{{ opText(item.op) }}</p>
         <template v-if="item.draft">
           <pre v-if="item.draft.readOnly" class="text-xs overflow-x-auto">{{ JSON.stringify(item.draft.original, null, 2) }}</pre>
-          <RuleForm v-else v-model="item.draft.form" :problems="problemsFor(i)" :test-prefix="`fix-rule-${i}`" />
+          <RuleForm v-else v-model="item.draft.form" :problems="problemsFor(i)" :disabled="done" :test-prefix="`fix-rule-${i}`" />
         </template>
       </div>
+      <p v-if="unsafePaths.length" role="alert" class="text-xs text-error" data-test="fix-unsafe">This change holds a number the browser cannot keep exactly ({{ unsafePaths.join(', ') }}), so saving it from here would change it. Apply it with <code>mcpproxy policy suggest --from {{ decisionId }} --apply</code> instead.</p>
       <p v-if="formProblems.length" role="alert" class="text-xs text-error" data-test="fix-problems">Fix the marked fields first.</p>
       <p v-if="result" :role="resultKind === 'error' ? 'alert' : 'status'" class="text-sm" :class="resultKind === 'error' ? 'text-error' : resultKind === 'warning' ? 'text-warning' : 'text-success'" data-test="fix-result">{{ result }}</p>
       <ul v-if="resultIssues.length" class="text-xs text-error list-disc list-inside" data-test="fix-result-issues">
@@ -37,7 +38,7 @@
       <button type="button" class="btn btn-ghost btn-sm" data-test="fix-close" @click="close">{{ done ? 'Close' : 'Cancel' }}</button>
       <button v-if="chosen && !done" type="button" class="btn btn-ghost btn-sm" data-test="fix-back" @click="back">Other changes</button>
       <button v-if="conflict" type="button" class="btn btn-sm" data-test="fix-reload" @click="reload">Suggest again</button>
-      <button v-if="chosen && !done && !conflict" type="button" class="btn btn-primary btn-sm" data-test="fix-review" @click="review">Review and save&hellip;</button>
+      <button v-if="chosen && !done && !conflict" type="button" class="btn btn-primary btn-sm" :disabled="unsafePaths.length > 0 || reviewing" data-test="fix-review" @click="review">Review and save&hellip;</button>
     </template>
   </BaseDialog>
 
@@ -66,7 +67,7 @@ import RuleForm from '@/components/policy/RuleForm.vue'
 import PolicyDiffDialog from '@/components/policy/PolicyDiffDialog.vue'
 import { describeError } from '@/utils/profiles'
 import { conflictText, LABEL_TEXT, proposalText, savePolicyOps } from '@/utils/policySave'
-import { draftToRule, ruleToDraft, type FormProblem, type RuleDraft } from '@/utils/policyRules'
+import { draftToRule, ruleToDraft, unsafeIntegerPaths, type FormProblem, type RuleDraft } from '@/utils/policyRules'
 import type { PolicyCandidate, PolicyIssue, PolicyRule, PolicyRuleOp, PolicySuggestion } from '@/types/policy'
 
 // Spec 149 T124 / FR-046: "Fix this" on a refused call. The candidates come
@@ -97,6 +98,8 @@ const result = ref('')
 const resultKind = ref<'ok' | 'warning' | 'error'>('ok')
 const resultIssues = ref<PolicyIssue[]>([])
 let ticket = 0
+const reviewing = ref(false)
+let reviewTicket = 0
 
 async function load() {
   const mine = ++ticket
@@ -118,6 +121,8 @@ async function load() {
 watch(() => [props.open, props.decisionId] as const, ([open]) => { if (open) void load() }, { immediate: true })
 
 function back() {
+  reviewTicket++
+  reviewing.value = false
   chosen.value = null
   items.value = []
   formProblems.value = []
@@ -134,6 +139,10 @@ function choose(c: PolicyCandidate) {
     return { op, draft, start: draft ? JSON.stringify(draft.form) : '' }
   })
 }
+
+// JSON.parse has already rounded an integer beyond ±(2^53 − 1): a patch from
+// here would write the rounded value, unseen in the diff (review round 1).
+const unsafePaths = computed(() => items.value.flatMap((it, i) => (it.op.rule ? unsafeIntegerPaths(it.op.rule).map(p => `ops/${i}/rule${p}`) : [])))
 
 const edited = computed(() => items.value.some(it => it.draft && !it.draft.readOnly && JSON.stringify(it.draft.form) !== it.start))
 
@@ -155,7 +164,10 @@ function buildOps(): PolicyRuleOp[] | null {
     const local: FormProblem[] = []
     const rule = draftToRule(it.draft, local)
     problems.push(...local.map(p => ({ field: `ops.${i}.${p.field}`, message: p.message })))
-    // A replace keeps the id the server named; an edited id is a new rule.
+    // An added rule is sent under the id it has in the form; a changed rule
+    // keeps the id the server named (the op addresses the rule by it).
+    if (it.op.op === 'add') return { ...it.op, id: rule.id, rule }
+    if (rule.id !== it.op.id) problems.push({ field: `ops.${i}.id`, message: `This change edits rule ${it.op.id}; its id cannot be changed here.` })
     return { ...it.op, rule }
   })
   formProblems.value = problems
@@ -165,6 +177,8 @@ function buildOps(): PolicyRuleOp[] | null {
 async function review() {
   const ops = buildOps()
   if (!ops) return
+  const mine = ++reviewTicket
+  reviewing.value = true
   result.value = ''
   resultIssues.value = []
   const b: Record<string, PolicyRule | null> = {}
@@ -179,6 +193,9 @@ async function review() {
       b[key] = null
     }
   }))
+  reviewing.value = false
+  // Cancelled, or another candidate chosen, while the rules were read.
+  if (mine !== reviewTicket || !chosen.value) return
   before.value = b
   after.value = a
   reviewOps.value = ops
@@ -231,6 +248,7 @@ function reloadFromDiff() {
 function reload() { void load() }
 
 function close() {
+  reviewTicket++
   diffOpen.value = false
   emit('close')
 }

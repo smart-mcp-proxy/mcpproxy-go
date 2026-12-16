@@ -47,6 +47,27 @@ describe('Try it with sample arguments (T122)', () => {
     expect((api.explainPolicy as any).mock.calls[1][0].arguments).toEqual({})
   })
 
+  it('shows the call decision for the sample arguments apart from the listing verdict', async () => {
+    ;(api.explainPolicy as any).mockResolvedValue({ verdict: 'allowed', tool: 'gh:push', steps: [], decision: 'refused', step: 'policy', reason: 'denied_by_rule', rule: { id: 'no-main', effect: 'deny' }, other_matching_rules: [], revision: 4 })
+    const w = mountPanel()
+    await w.get('[data-test="profile-try-tool"]').setValue('gh:push')
+    await w.get('[data-test="profile-try-args"]').setValue('{"branch": "main"}')
+    await w.get('[data-test="profile-try-check"]').trigger('submit')
+    await flushPromises()
+    expect(w.get('[data-test="profile-try-call-decision"]').text()).toMatch(/refused/i)
+    expect(w.get('[data-test="profile-try-verdict"]').element.parentElement!.textContent).not.toMatch(/sample arguments/)
+  })
+
+  it('refuses sample arguments holding an integer the browser would round', async () => {
+    const w = mountPanel()
+    await w.get('[data-test="profile-try-tool"]').setValue('gh:create_issue')
+    await w.get('[data-test="profile-try-args"]').setValue('{"n": 9007199254740993}')
+    await w.get('[data-test="profile-try-check"]').trigger('submit')
+    await flushPromises()
+    expect(api.explainPolicy).not.toHaveBeenCalled()
+    expect(w.get('[data-test="profile-try-args-error"]').text()).toContain('/n')
+  })
+
   it('refuses arguments that are not a JSON object, before sending', async () => {
     const w = mountPanel()
     await w.get('[data-test="profile-try-tool"]').setValue('gh:create_issue')

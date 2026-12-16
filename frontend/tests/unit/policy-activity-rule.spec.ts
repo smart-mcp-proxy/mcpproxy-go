@@ -114,6 +114,8 @@ describe('RuleReference', () => {
     ;(api.getPolicyRule as any).mockRejectedValue(new ApiError(404, { error: 'rule not found' }, 'x'))
     const w = await mountRef()
     expect(w.get('[data-test="rule-ref-not-kept"]').text()).toMatch(/cannot be shown/i)
+    // A 404 also answers a rule the reader may not see: the text does not claim it was absent.
+    expect(w.get('[data-test="rule-ref-not-kept"]').text()).not.toMatch(/it is not in revision/i)
   })
 
   it('offers Fix this only when the caller may change the policy', async () => {
@@ -197,6 +199,61 @@ describe('FixFromRefusalDialog', () => {
     q('[data-test="policy-diff-confirm"]')!.click()
     await flushPromises()
     expect(q('[data-test="fix-result"]')?.textContent).toMatch(/proposal pp-9/i)
+  })
+})
+
+describe('FixFromRefusalDialog, review round 1', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+  afterEach(() => { document.body.innerHTML = '' })
+  const q = (sel: string) => document.querySelector<HTMLElement>(sel)
+  async function mountWith(candidate: unknown) {
+    ;(api.suggestPolicy as any).mockResolvedValue({ decision_id: 'act_1', base: 4, candidates: [candidate] })
+    ;(api.diffPolicy as any).mockResolvedValue({ base_revision: 4, valid: true, errors: [], warnings: [], label: 'widening', changes: [{ op: 'add', kind: 'rule', path: '/x' }] })
+    ;(api.patchPolicyRules as any).mockResolvedValue({ status: 200, revision: { id: 5 } })
+    mount(FixFromRefusalDialog, { props: { open: true, decisionId: 'act_1' }, attachTo: document.body })
+    await flushPromises()
+    q('[data-test="fix-choose-0"]')!.click()
+    await flushPromises()
+  }
+
+  it('refuses a candidate holding an integer the browser cannot keep exactly', async () => {
+    await mountWith({ ops: [{ op: 'replace', profile: 'dev', id: 'r', rule: { id: 'r', effect: 'require', args: { note: { max_length: 9007199254740993 } } } }], label: 'widening', description: 'x' })
+    expect(q('[data-test="fix-unsafe"]')?.textContent).toContain('/args/note/max_length')
+    expect((q('[data-test="fix-review"]') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('an added rule renamed in the form is sent under its new id', async () => {
+    await mountWith({ ops: [{ op: 'add', profile: 'dev', id: 'allow-git-read', rule: { id: 'allow-git-read', effect: 'allow', tools: ['gh:read'] } }], label: 'widening', description: 'x' })
+    const input = q('[data-test="fix-rule-0-id"]') as HTMLInputElement
+    input.value = 'allow-release-read'
+    input.dispatchEvent(new Event('input'))
+    await flushPromises()
+    q('[data-test="fix-review"]')!.click()
+    await flushPromises()
+    const ops = (api.diffPolicy as any).mock.calls[0][0].ops
+    expect(ops[0].id).toBe('allow-release-read')
+    expect(ops[0].rule.id).toBe('allow-release-read')
+  })
+
+  it('a changed rule cannot be renamed here', async () => {
+    await mountWith(CANDIDATE)
+    const input = q('[data-test="fix-rule-0-id"]') as HTMLInputElement
+    input.value = 'other-id'
+    input.dispatchEvent(new Event('input'))
+    await flushPromises()
+    q('[data-test="fix-review"]')!.click()
+    await flushPromises()
+    expect(api.diffPolicy).not.toHaveBeenCalled()
+    expect(q('[data-test="fix-problems"]')).not.toBeNull()
+  })
+
+  it('after a save the form is read only', async () => {
+    await mountWith(CANDIDATE)
+    q('[data-test="fix-review"]')!.click()
+    await flushPromises()
+    q('[data-test="policy-diff-confirm"]')!.click()
+    await flushPromises()
+    expect((q('[data-test="fix-rule-0-id"]') as HTMLInputElement).disabled).toBe(true)
   })
 })
 

@@ -197,7 +197,8 @@ const linkMissing = ref('')
 let openedFromLink = ''
 function openLinked() {
   const id = props.openProposal
-  if (!id || openedFromLink === id) return
+  // A failed list says nothing: the link is tried again after a reload.
+  if (!id || openedFromLink === id || error.value) return
   openedFromLink = id
   const p = proposals.value.find(x => x.id === id)
   if (!p) { linkMissing.value = id; return }
@@ -208,7 +209,7 @@ function openLinked() {
 onMounted(async () => { await load(); openLinked() })
 watch(() => props.openProposal, () => { if (!loading.value) openLinked() })
 watch(() => [props.refreshKey, props.head], () => {
-  void load()
+  void load().then(openLinked)
   // The open review follows the proposal (a rebase changes its base and diff).
   if (reviewId.value) void loadDetail(reviewId.value)
 })
