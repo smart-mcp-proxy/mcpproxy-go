@@ -56,7 +56,7 @@ Handlers emit the unprefixed path; the prefix middleware's response wrapper prep
 | `DELETE /api/v1/ui-session` with the cookie | `204`, session revoked, cookie cleared with the same `Path` |
 | any request authenticated by the cookie whose `Sec-Fetch-Site` is present and not `same-origin` (`none` is also accepted on `GET`/`HEAD`; a missing header is accepted) | `403` |
 | any non-`GET`/`HEAD` request authenticated by the cookie with a different or missing `Origin`, or without `X-MCPProxy-UI: 1` | `403` |
-| creating or regenerating an agent token, creating or rotating a client credential, authenticated by the cookie | `403`, code `api_key_required` |
+| creating or regenerating an agent token, creating or rotating a client credential, or changing `api_key` through a configuration write, authenticated by the cookie | `403`, code `api_key_required` |
 | expired, revoked or unknown session, or another prefix | `401` |
 
 `Access-Control-Allow-Credentials` is never sent.
