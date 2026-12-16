@@ -547,3 +547,24 @@ func TestSaveRenamePreservesCreatedOnDisk(t *testing.T) {
 		})
 	}
 }
+
+// A rename onto a name the file already uses must not touch that server's
+// own "created".
+func TestSaveRenameOntoExistingServerKeepsItsCreated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp_config.json")
+	original := `{
+  "mcpServers": [
+    {"name": "a", "url": "https://a.example/mcp"},
+    {"name": "b", "url": "https://b.example/mcp", "created": "2026-01-01T00:00:00Z"}
+  ]
+}
+`
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	cfg, err := LoadFromFile(path)
+	require.NoError(t, err)
+	require.NoError(t, SaveConfigWithServerRenames(cfg, nil, path, map[string]string{"a": "b"}))
+
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, original, string(got))
+}

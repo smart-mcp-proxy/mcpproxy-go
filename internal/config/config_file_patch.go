@@ -77,9 +77,12 @@ func renderConfigFile(current, next []byte, serverRenames map[string]string) ([]
 	pruneDefaults(&base, &defaults, &raw)
 	// Likewise the loader stamps a server the file gives no "created" with
 	// the time of the load; that stamp is not the user's either.
+	onFile := namedServerObjects(&raw)
 	for _, name := range serversWithoutCreated(&raw) {
 		dropCreated(&base, name)
-		if renamed := serverRenames[name]; renamed != "" {
+		// A new name the file already uses is another server's entry; the
+		// editor ignores such a rename too (syncByName).
+		if renamed := serverRenames[name]; renamed != "" && onFile[renamed] == nil {
 			name = renamed
 		}
 		dropCreated(&nextDoc, name)
