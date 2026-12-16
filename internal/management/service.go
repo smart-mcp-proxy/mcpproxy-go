@@ -107,12 +107,13 @@ type Service interface {
 	// TriggerOAuthLoginQuick initiates OAuth 2.x authentication flow and returns browser status immediately.
 	// Unlike TriggerOAuthLogin which runs fully async, this returns actual browser_opened status.
 	// Used by HTTP handler to return accurate OAuthStartResponse (Spec 020 fix).
-	TriggerOAuthLoginQuick(ctx context.Context, name string) (*core.OAuthStartResult, error)
+	// opts are the caller's for this login only (GH #2282: NoBrowser).
+	TriggerOAuthLoginQuick(ctx context.Context, name string, opts core.LoginOptions) (*core.OAuthStartResult, error)
 
 	// OpenURLSignIn opens the sign-in page a server asked for itself (a URL
 	// elicitation, health.sign_in_url). signInURL is the page the user was
 	// shown; a different or no longer pending one wraps core.ErrSignInNotConfirmed.
-	OpenURLSignIn(ctx context.Context, name, signInURL string) (*core.OAuthStartResult, error)
+	OpenURLSignIn(ctx context.Context, name, signInURL string, opts core.LoginOptions) (*core.OAuthStartResult, error)
 
 	// TriggerOAuthLogout clears OAuth token and disconnects a specific server.
 	// This operation respects disable_management and read_only configuration gates.
@@ -184,10 +185,10 @@ type RuntimeOperations interface {
 	GetToolApproval(serverName, toolName string) (*storage.ToolApprovalRecord, error)
 	TriggerOAuthLogin(serverName string) error
 	// TriggerOAuthLoginQuick returns browser status immediately (Spec 020 fix)
-	TriggerOAuthLoginQuick(serverName string) (*core.OAuthStartResult, error)
+	TriggerOAuthLoginQuick(serverName string, opts core.LoginOptions) (*core.OAuthStartResult, error)
 	// OpenURLSignIn opens the sign-in page a server asked for itself (URL
 	// elicitation), only when confirmedURL is that page.
-	OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error)
+	OpenURLSignIn(serverName, confirmedURL string, opts core.LoginOptions) (*core.OAuthStartResult, error)
 	TriggerOAuthLogout(serverName string) error
 	RefreshOAuthToken(serverName string) error
 }
@@ -1183,19 +1184,19 @@ func (s *service) TriggerOAuthLogin(ctx context.Context, name string) error {
 
 // OpenURLSignIn opens the sign-in page a server asked for itself, behind the
 // same write gates as a login.
-func (s *service) OpenURLSignIn(_ context.Context, name, signInURL string) (*core.OAuthStartResult, error) {
+func (s *service) OpenURLSignIn(_ context.Context, name, signInURL string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
 	if name == "" {
 		return nil, fmt.Errorf("server name required")
 	}
 	if err := s.checkWriteGates(); err != nil {
 		return nil, err
 	}
-	return s.runtime.OpenURLSignIn(name, signInURL)
+	return s.runtime.OpenURLSignIn(name, signInURL, opts)
 }
 
 // TriggerOAuthLoginQuick initiates OAuth and returns browser status immediately (Spec 020 fix).
 // Unlike TriggerOAuthLogin which runs fully async, this returns actual browser_opened, auth_url status.
-func (s *service) TriggerOAuthLoginQuick(ctx context.Context, name string) (*core.OAuthStartResult, error) {
+func (s *service) TriggerOAuthLoginQuick(ctx context.Context, name string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
 	// Validate input
 	if name == "" {
 		return nil, fmt.Errorf("server name required")
@@ -1207,7 +1208,7 @@ func (s *service) TriggerOAuthLoginQuick(ctx context.Context, name string) (*cor
 	}
 
 	// Delegate to runtime's quick OAuth method
-	result, err := s.runtime.TriggerOAuthLoginQuick(name)
+	result, err := s.runtime.TriggerOAuthLoginQuick(name, opts)
 	if err != nil {
 		return result, fmt.Errorf("failed to start OAuth: %w", err)
 	}

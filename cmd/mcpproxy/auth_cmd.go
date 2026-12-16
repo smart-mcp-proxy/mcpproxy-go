@@ -39,12 +39,17 @@ This is useful when:
 - Multiple servers need re-authentication
 
 The command will open your default browser for OAuth authorization.
+With --no-browser (or HEADLESS set in this command's environment) no browser
+opens: the authorization URL is printed for you to open, for example in
+another browser profile or account. With 'mcpproxy serve' running
+the request goes to the daemon for this login only.
 Use --all to authenticate all servers that require OAuth (confirmation prompt unless --force is used).
 
 Examples:
   mcpproxy auth login --server=Sentry-2
   mcpproxy auth login --all
   mcpproxy auth login --all --force
+  mcpproxy auth login --server=github-server --no-browser
   mcpproxy auth login --server=github-server --log-level=debug
   mcpproxy auth login --server=google-calendar --timeout=5m`,
 		RunE: runAuthLogin,
@@ -88,6 +93,7 @@ Examples:
 	authTimeout    time.Duration
 	authAll        bool
 	authForce      bool
+	authNoBrowser  bool
 )
 
 // GetAuthCommand returns the auth command for adding to the root command
@@ -105,6 +111,7 @@ func init() {
 	authLoginCmd.Flags().StringVarP(&authServerName, "server", "s", "", "Server name to authenticate with")
 	authLoginCmd.Flags().BoolVar(&authAll, "all", false, "Authenticate all servers that require OAuth")
 	authLoginCmd.Flags().BoolVar(&authForce, "force", false, "Skip the confirmation prompt (--all, or a sign-in page the server asked for)")
+	authLoginCmd.Flags().BoolVar(&authNoBrowser, "no-browser", false, "Open no browser: print the authorization URL to open yourself (also when HEADLESS is set)")
 	authLoginCmd.Flags().StringVarP(&authLogLevel, "log-level", "l", "info", "Log level (trace, debug, info, warn, error)")
 	addConfigFlag(authLoginCmd.Flags(), &authConfigPath, "Path to MCP configuration file (default: ~/.mcpproxy/mcp_config.json)")
 	authLoginCmd.Flags().DurationVar(&authTimeout, "timeout", 5*time.Minute, "Authentication timeout")
@@ -137,6 +144,9 @@ func init() {
 
   # Authenticate all servers without confirmation prompt
   mcpproxy auth login --all --force
+
+  # Print the authorization URL instead of opening a browser
+  mcpproxy auth login --server=github-server --no-browser
 
   # Authenticate with debug logging
   mcpproxy auth login --server=github-server --log-level=debug
@@ -181,23 +191,33 @@ func runAuthLogin(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("failed to load configuration: %w", err)
 	}
 
+	noBrowser := loginNoBrowser(authNoBrowser)
+
 	// Handle --all flag: authenticate all servers
 	if authAll {
-		return runAuthLoginAll(ctx, cfg)
+		return runAuthLoginAll(ctx, cfg, noBrowser)
 	}
 
 	// Handle single server authentication
 	// Check if daemon is running (socket first, then TCP fallback) and use client mode
 	if client, ok := newDaemonClient(cfg, nil); ok {
-		return runAuthLoginClientMode(ctx, client, authServerName)
+		return runAuthLoginClientMode(ctx, client, authServerName, noBrowser)
 	}
 
 	// No daemon detected, use standalone mode
-	return runAuthLoginStandalone(ctx, authServerName)
+	return runAuthLoginStandalone(ctx, authServerName, noBrowser)
+}
+
+// loginNoBrowser reports whether this login opens no browser: --no-browser,
+// or HEADLESS set in the CLI's own environment (GH #2282: with a daemon the
+// login runs there, and the daemon's environment is not the CLI's, so the
+// CLI carries the request to it).
+func loginNoBrowser(flag bool) bool {
+	return flag || os.Getenv("HEADLESS") != ""
 }
 
 // runAuthLoginAll authenticates all servers that require OAuth authentication.
-func runAuthLoginAll(ctx context.Context, cfg *config.Config) error {
+func runAuthLoginAll(ctx context.Context, cfg *config.Config, noBrowser bool) error {
 	logger, err := logs.SetupCommandLogger(false, authLogLevel, false, "")
 	if err != nil {
 		return fmt.Errorf("failed to create logger: %w", err)
@@ -209,7 +229,11 @@ func runAuthLoginAll(ctx context.Context, cfg *config.Config) error {
 	if !ok {
 		return fmt.Errorf("auth login --all requires running daemon. Start with: mcpproxy serve")
 	}
+	return runAuthLoginAllClient(ctx, client, noBrowser)
+}
 
+// runAuthLoginAllClient signs in every server the daemon says needs a login.
+func runAuthLoginAllClient(ctx context.Context, client *cliclient.Client, noBrowser bool) error {
 	// Ping daemon to verify connectivity
 	pingCtx, pingCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer pingCancel()
@@ -255,7 +279,10 @@ func runAuthLoginAll(ctx context.Context, cfg *config.Config) error {
 	fmt.Println()
 
 	// Show warning about multiple browser tabs
-	if len(serversNeedingAuth) > 1 {
+	if noBrowser {
+		fmt.Println("No browser will open: each authorization URL is printed below.")
+		fmt.Println()
+	} else if len(serversNeedingAuth) > 1 {
 		fmt.Printf("⚠️  This will open %d browser tabs for OAuth authorization.\n\n", len(serversNeedingAuth))
 	}
 
@@ -284,18 +311,22 @@ func runAuthLoginAll(ctx context.Context, cfg *config.Config) error {
 	for i, serverName := range serversNeedingAuth {
 		fmt.Printf("[%d/%d] Authenticating %s...\n", i+1, len(serversNeedingAuth), serverName)
 
-		var result *cliclient.OAuthLoginResult
-		var err error
-		if u := signInURLs[serverName]; u != "" {
-			result, err = client.TriggerURLSignIn(ctx, serverName, u) // shown above
-		} else {
-			result, err = client.TriggerOAuthLoginWithResult(ctx, serverName)
-		}
+		// SignInURL: the page shown above.
+		result, err := client.TriggerLogin(ctx, serverName, contracts.ServerLoginRequest{SignInURL: signInURLs[serverName], NoBrowser: noBrowser})
 		switch {
 		case err != nil:
 			fmt.Printf("  ❌ Failed: %v\n", err)
 			failed++
 			failedServers[serverName] = err.Error()
+		case noBrowser && result != nil && result.BrowserOpened:
+			fmt.Printf("  ⚠️  %s\n", noBrowserIgnoredHint)
+			if result.AuthURL != "" {
+				fmt.Printf("     The authorization URL: %s\n", result.AuthURL)
+			}
+			successful++
+		case noBrowser && result != nil && result.AuthURL != "":
+			fmt.Printf("  🔗 Open this URL to sign in: %s\n", result.AuthURL)
+			successful++
 		case result != nil && !result.BrowserOpened && result.AuthURL != "":
 			// Started, but nothing opened (HEADLESS, no browser): the URL is
 			// the only way on.
@@ -323,6 +354,12 @@ func runAuthLoginAll(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("%d server(s) failed to authenticate", failed)
 	}
 
+	if noBrowser {
+		// Each login is only started: it finishes when its URL is opened.
+		fmt.Println("\n✅ Sign-in started for every server. Open each URL above to finish;")
+		fmt.Println("   check 'mcpproxy auth status' afterwards.")
+		return nil
+	}
 	fmt.Println("\n✅ All servers authenticated successfully!")
 	return nil
 }
@@ -676,7 +713,7 @@ func getAuthAvailableServerNames(cfg *config.Config) []string {
 }
 
 // runAuthLoginClientMode triggers OAuth via the daemon HTTP API.
-func runAuthLoginClientMode(ctx context.Context, client *cliclient.Client, serverName string) error {
+func runAuthLoginClientMode(ctx context.Context, client *cliclient.Client, serverName string, noBrowser bool) error {
 	// Create simple logger for client (no file logging for command)
 	logger, err := logs.SetupCommandLogger(false, authLogLevel, false, "")
 	if err != nil {
@@ -691,7 +728,7 @@ func runAuthLoginClientMode(ctx context.Context, client *cliclient.Client, serve
 		logger.Warn("Failed to ping daemon, falling back to standalone mode",
 			zap.Error(err))
 		// Fall back to standalone mode
-		return runAuthLoginStandalone(ctx, serverName)
+		return runAuthLoginStandalone(ctx, serverName, noBrowser)
 	}
 
 	// Spec 123: an undecryptable stored row is explained here, before the
@@ -715,13 +752,9 @@ func runAuthLoginClientMode(ctx context.Context, client *cliclient.Client, serve
 		}
 	}
 
-	// Trigger OAuth via daemon
-	var result *cliclient.OAuthLoginResult
-	if signInURL != "" {
-		result, err = client.TriggerURLSignIn(ctx, serverName, signInURL)
-	} else {
-		result, err = client.TriggerOAuthLoginWithResult(ctx, serverName)
-	}
+	// Trigger OAuth via daemon. NoBrowser is sent only when asked, so a
+	// default login sends what older CLIs sent (GH #2282).
+	result, err := client.TriggerLogin(ctx, serverName, contracts.ServerLoginRequest{SignInURL: signInURL, NoBrowser: noBrowser})
 	if err != nil {
 		if refusal := oauthRefusalFromAPIError(err, serverName); refusal != nil {
 			return refusal
@@ -743,7 +776,7 @@ func runAuthLoginClientMode(ctx context.Context, client *cliclient.Client, serve
 		return cliError("failed to trigger OAuth login via daemon", err)
 	}
 
-	printDaemonOAuthLoginResult(os.Stdout, serverName, result)
+	printDaemonOAuthLoginResult(os.Stdout, serverName, result, noBrowser)
 
 	return nil
 }
@@ -796,13 +829,23 @@ func signInHost(rawURL string) string {
 // the authorization URL is the only way for the user to finish the flow, so it is
 // printed prominently; when the browser did open it is still printed as a fallback,
 // mirroring the standalone path in internal/upstream/core/connection_oauth.go.
-func printDaemonOAuthLoginResult(w io.Writer, serverName string, result *cliclient.OAuthLoginResult) {
+//
+// noBrowser is a login that asked for no browser (GH #2282): the URL is the
+// way on, and nothing failed. A daemon older than the request opens one
+// anyway; that is said, with how to keep it closed.
+func printDaemonOAuthLoginResult(w io.Writer, serverName string, result *cliclient.OAuthLoginResult, noBrowser bool) {
 	fmt.Fprintf(w, "✅ OAuth authentication flow initiated successfully for server: %s\n", serverName)
 
 	if result != nil && result.AuthURL != "" {
-		if result.BrowserOpened {
+		switch {
+		case noBrowser && result.BrowserOpened:
+			fmt.Fprintf(w, "⚠️  %s\n", noBrowserIgnoredHint)
+			fmt.Fprintln(w, "   The authorization URL:")
+		case noBrowser:
+			fmt.Fprintln(w, "🔗 No browser opened, as asked. Open this URL in a browser to complete authentication:")
+		case result.BrowserOpened:
 			fmt.Fprintln(w, "   If the browser did not open, visit:")
-		} else {
+		default:
 			fmt.Fprintln(w, "⚠️  Could not open a browser automatically.")
 			if result.BrowserError != "" {
 				fmt.Fprintf(w, "   Reason: %s\n", result.BrowserError)
@@ -817,8 +860,13 @@ func printDaemonOAuthLoginResult(w io.Writer, serverName string, result *cliclie
 	fmt.Fprintln(w, "   Check 'mcpproxy upstream list' to verify authentication status.")
 }
 
+// noBrowserIgnoredHint: the daemon opened a browser for a login that asked
+// for none, so it predates the request (GH #2282).
+const noBrowserIgnoredHint = "The daemon opened a browser anyway: it is older than this CLI and ignores --no-browser. Update mcpproxy, or start 'mcpproxy serve' with HEADLESS=1."
+
 // runAuthLoginStandalone executes OAuth login in standalone mode (original behavior).
-func runAuthLoginStandalone(ctx context.Context, serverName string) error {
+// noBrowser: open no browser, print the full authorization URL (GH #2282).
+func runAuthLoginStandalone(ctx context.Context, serverName string, noBrowser bool) error {
 	fmt.Printf("🔐 Manual OAuth Authentication - Server: %s\n", serverName)
 	fmt.Printf("📝 Log Level: %s\n", authLogLevel)
 	fmt.Printf("⏱️  Timeout: %v\n", authTimeout)
@@ -859,10 +907,20 @@ func runAuthLoginStandalone(ctx context.Context, serverName string) error {
 		return fmt.Errorf("failed to create CLI client: %w", err)
 	}
 	defer cliClient.Close() // Ensure storage is closed
+	cliClient.SetNoBrowser(noBrowser)
+	// This terminal is the user's: when no browser opens, show the URL in
+	// full (the default line is redacted for logs and cannot be opened).
+	cliClient.SetAuthURLPrinter(func(authURL string) {
+		fmt.Printf("🔗 Open this URL in a browser to complete authentication:\n   %s\n\n", authURL)
+	})
 
 	// Trigger manual OAuth flow
 	fmt.Printf("🌐 Starting manual OAuth flow...\n")
-	fmt.Printf("⚠️  This will open your browser for authentication.\n\n")
+	if noBrowser {
+		fmt.Printf("No browser will open: the authorization URL is printed below.\n\n")
+	} else {
+		fmt.Printf("⚠️  This will open your browser for authentication.\n\n")
+	}
 
 	if err := cliClient.TriggerManualOAuthWithForce(ctx, true); err != nil {
 		fmt.Printf("❌ OAuth authentication failed: %v\n", err)

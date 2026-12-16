@@ -618,9 +618,19 @@ flow; the page above is how you learn about it.
 ### Browser Doesn't Open
 
 ```bash
-# Run in headless mode with manual URL copy
+# Print the authorization URL instead of opening a browser
+mcpproxy auth login --server=github-server --no-browser
+
+# The same: HEADLESS set for the auth login command
 HEADLESS=true mcpproxy auth login --server=github-server
 ```
+
+Both print the full authorization URL to open yourself, for example in a browser profile signed in
+to the account you mean to use. With `mcpproxy serve` running the login happens in the daemon: the
+CLI asks it to open no browser for this login only, and the daemon's own setting stays as it is. A
+daemon from a release before this option ignores the request and opens the browser; the
+CLI says so. To keep such a daemon from opening a browser for any login, start it with
+`HEADLESS=true mcpproxy serve`.
 
 ### Token Refresh Fails
 

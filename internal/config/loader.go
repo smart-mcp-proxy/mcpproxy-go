@@ -67,8 +67,16 @@ func LoadFromFile(configPath string) (*Config, error) {
 		cfg.DataDir = filepath.Join(homeDir, DefaultDataDir)
 	}
 
-	// Expand secret/env refs in DataDir before creating it
-	expandDataDir(cfg, configPath)
+	// Expand secret/env refs in DataDir before creating it. A load that fails
+	// after this leaves the recorded reference as it was: the running config
+	// still has the old directory, and a save must keep the file's reference.
+	restoreDataDirRef := expandDataDir(cfg, configPath)
+	loaded := false
+	defer func() {
+		if !loaded {
+			restoreDataDirRef()
+		}
+	}()
 	emitSecretFileDirsWarnings(cfg)
 	// server_edition.oauth.client_id/client_secret are deliberately NOT
 	// expanded here (cross-review round 6, chunk 3 P2, superseding round 1's
@@ -108,6 +116,7 @@ func LoadFromFile(configPath string) (*Config, error) {
 	// Initialize registries from config
 	initializeRegistries(cfg)
 
+	loaded = true
 	return cfg, nil
 }
 
@@ -930,22 +939,26 @@ func SetRegistriesInitCallback(callback func(*Config)) {
 }
 
 // expandDataDir expands secret/env refs in cfg.DataDir in place.
-// Failures are logged to stderr and the original value is kept.
-func expandDataDir(cfg *Config, configPath string) {
+// Failures are logged to stderr and the original value is kept. The returned
+// function puts back the expansion recorded before this call.
+func expandDataDir(cfg *Config, configPath string) (restore func()) {
+	restore = func() {}
 	if cfg.DataDir == "" {
-		return
+		return restore
 	}
 	_ = configPath
 	resolver := BuildSecretResolverForDataDirExpand(cfg)
 	resolved, err := resolver.ExpandSecretRefs(context.Background(), cfg.DataDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "WARN: Failed to resolve secret ref in data_dir, using original value: reference=%s err=%v\n", cfg.DataDir, err)
-		return
+		return restore
 	}
 	if resolved != cfg.DataDir {
 		// The file keeps the reference; only this process runs with the path.
+		restore = rememberOverride(FieldDataDir.Name, OverrideSourceExpanded)
 		OverrideForProcess(cfg, FieldDataDir, OverrideSourceExpanded, resolved)
 	}
+	return restore
 }
 
 // ApplyEnvOverrides applies the MCPPROXY_* environment overlay (listen, TLS,

@@ -57,3 +57,24 @@ func TestToolGateFunc_RefusedAfterLookupReleasesTheGate(t *testing.T) {
 		})
 	}
 }
+
+// A panic in the call_tools() pre-dispatch pass gives back the gates of the
+// elements it already accepted: none of them is dispatched (Spec 149 limit
+// units are not left held).
+func TestCallTools_PanicBeforeDispatchReleasesAcceptedGates(t *testing.T) {
+	caller := &gatedMockCaller{mockToolCaller: *newMockToolCaller()}
+	first := &releasableGate{}
+	lookup := func(_ string, tool string, _ map[string]interface{}) (string, ToolGate) {
+		if tool == "boom" {
+			panic("lookup failed")
+		}
+		return "read", first
+	}
+	_ = Execute(context.Background(), caller, `call_tools([{server: "s", tool: "t", args: {}}, {server: "s", tool: "boom", args: {}}])`, ExecutionOptions{ToolGateFunc: lookup})
+	if len(caller.calls) != 0 {
+		t.Fatalf("dispatched %d calls after a pre-dispatch panic", len(caller.calls))
+	}
+	if first.released != 1 {
+		t.Fatalf("accepted gate released %d times, want 1", first.released)
+	}
+}

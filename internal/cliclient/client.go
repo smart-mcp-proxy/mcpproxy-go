@@ -1383,21 +1383,25 @@ func (c *Client) TriggerOAuthLogin(ctx context.Context, serverName string) error
 // the browser could not be opened (headless hosts, SSH sessions).
 // Returns *contracts.OAuthFlowError for structured OAuth errors (Spec 020).
 func (c *Client) TriggerOAuthLoginWithResult(ctx context.Context, serverName string) (*OAuthLoginResult, error) {
-	return c.triggerLogin(ctx, serverName, "")
+	return c.TriggerLogin(ctx, serverName, contracts.ServerLoginRequest{})
 }
 
 // TriggerURLSignIn opens the sign-in page a server asked for itself
 // (health.sign_in_url). signInURL is that page, which the user was shown:
 // the daemon opens it only when it matches.
 func (c *Client) TriggerURLSignIn(ctx context.Context, serverName, signInURL string) (*OAuthLoginResult, error) {
-	return c.triggerLogin(ctx, serverName, signInURL)
+	return c.TriggerLogin(ctx, serverName, contracts.ServerLoginRequest{SignInURL: signInURL})
 }
 
-func (c *Client) triggerLogin(ctx context.Context, serverName, signInURL string) (*OAuthLoginResult, error) {
+// TriggerLogin starts a login with the given request body: SignInURL for a
+// server's own sign-in page, NoBrowser for a login that opens no browser
+// (GH #2282). The zero request sends no body, as before, so any daemon does
+// its ordinary login.
+func (c *Client) TriggerLogin(ctx context.Context, serverName string, loginReq contracts.ServerLoginRequest) (*OAuthLoginResult, error) {
 	url := fmt.Sprintf("%s/api/v1/servers/%s/login", c.baseURL, url.PathEscape(serverName))
 	var body io.Reader
-	if signInURL != "" {
-		b, err := json.Marshal(contracts.ServerLoginRequest{SignInURL: signInURL})
+	if loginReq != (contracts.ServerLoginRequest{}) {
+		b, err := json.Marshal(loginReq)
 		if err != nil {
 			return nil, err
 		}

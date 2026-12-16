@@ -4090,6 +4090,13 @@ components:
       type: object
     contracts.ServerLoginRequest:
       properties:
+        no_browser:
+          description: |-
+            NoBrowser asks the daemon to open no browser for this login and only
+            return auth_url (GH #2282: `auth login --no-browser`, or HEADLESS set
+            for the CLI). It never makes a headless daemon open one. A daemon that
+            predates the field ignores it and opens the browser as before.
+          type: boolean
         sign_in_url:
           description: |-
             SignInURL confirms the server's own sign-in page (health.sign_in_url),
@@ -14478,6 +14485,7 @@ paths:
       description: |-
         Initiate OAuth authentication flow for a specific upstream MCP server. Returns structured OAuth start response with correlation ID for tracking.
         A server that asked for its own sign-in (health.sign_in_url) is signed in only when the body echoes that URL as sign_in_url, after the user saw it; otherwise the answer is 409 with the URL in the error.
+        With no_browser true the daemon opens no browser for this login (also for the server's own sign-in page) and only returns auth_url; it never makes a headless daemon open one.
       parameters:
       - description: Server ID or name
         in: path
@@ -14490,7 +14498,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/contracts.ServerLoginRequest'
-        description: Confirmed sign-in URL
+        description: Confirmed sign-in URL; no_browser to open no browser
       responses:
         "200":
           content:

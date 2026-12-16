@@ -3186,20 +3186,26 @@ func (m *Manager) StartManualOAuth(serverName string, force bool) error {
 // pending one, or no sign-in is pending, the error wraps
 // core.ErrSignInNotConfirmed.
 func (m *Manager) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error) {
+	return m.OpenURLSignInWithOptions(serverName, confirmedURL, core.LoginOptions{})
+}
+
+// OpenURLSignInWithOptions is OpenURLSignIn for one login's options
+// (GH #2282: NoBrowser returns the page without opening it).
+func (m *Manager) OpenURLSignInWithOptions(serverName, confirmedURL string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
 	m.mu.RLock()
 	client, exists := m.clients[serverName]
 	m.mu.RUnlock()
 	if !exists || client.Retired() {
 		return nil, fmt.Errorf("server not found: %s", serverName)
 	}
-	result, ok, err := client.StartURLSignIn(confirmedURL)
+	result, ok, err := client.StartURLSignInWithOptions(confirmedURL, opts)
 	if !ok {
 		return nil, fmt.Errorf("%w: %s no longer asks you to sign in", core.ErrSignInNotConfirmed, serverName)
 	}
 	if err != nil {
 		return nil, err
 	}
-	m.logger.Info("Opened the sign-in the server asked for",
+	m.logger.Info("Started the sign-in the server asked for",
 		zap.String("server", serverName),
 		zap.Bool("browser_opened", result.BrowserOpened))
 	return result, nil
@@ -3211,6 +3217,13 @@ func (m *Manager) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthSta
 //
 // This is the recommended method for API endpoints that need to return browser_opened status.
 func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResult, error) {
+	return m.StartManualOAuthQuickWithOptions(serverName, core.LoginOptions{})
+}
+
+// StartManualOAuthQuickWithOptions is StartManualOAuthQuick for one login's
+// options. GH #2282: with NoBrowser the login's own (transient) client opens
+// no browser and the result carries the URL; HEADLESS still wins without it.
+func (m *Manager) StartManualOAuthQuickWithOptions(serverName string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
 	m.mu.RLock()
 	client, exists := m.clients[serverName]
 	m.mu.RUnlock()
@@ -3244,6 +3257,7 @@ func (m *Manager) StartManualOAuthQuick(serverName string) (*core.OAuthStartResu
 	// Spec 116 PR4 (FR-024): behind the registered instance's gate.
 	coreClient.SetGate(client.Gate())
 	coreClient.SetCredentialBinding(client.CredentialBinding())
+	coreClient.SetNoBrowser(opts.NoBrowser)
 	// Only a login that may go ahead starts the server's command.
 	if guardErr := coreClient.CheckManualLoginAllowed(); guardErr != nil {
 		return nil, guardErr

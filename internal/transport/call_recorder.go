@@ -65,9 +65,31 @@ func CallRecorderFrom(ctx context.Context) *CallRecorder {
 	return rec
 }
 
-// MarkDispatched records that the call was handed to the transport layer. It
-// is a no-op when ctx carries no recorder.
+type dispatchHookKeyType struct{}
+
+var dispatchHookKey dispatchHookKeyType
+
+// WithDispatchHook returns a ctx whose hand-offs to the transport run fn
+// (MarkDispatched), each time the call is handed over: the policy budget
+// counts a limit unit from the real hand-off, after any admission queue
+// (Spec 149 FR-055). A nil fn leaves ctx unchanged.
+func WithDispatchHook(ctx context.Context, fn func()) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, dispatchHookKey, fn)
+}
+
+// MarkDispatched records that the call was handed to the transport layer and
+// runs the dispatch hook on ctx, if any. Without a recorder or hook it does
+// nothing.
 func MarkDispatched(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	if fn, ok := ctx.Value(dispatchHookKey).(func()); ok {
+		fn()
+	}
 	if rec := CallRecorderFrom(ctx); rec != nil {
 		rec.mu.Lock()
 		rec.dispatched = true

@@ -4012,17 +4012,18 @@ func (r *Runtime) ServerAwaitsOAuthLogin(serverName string) bool {
 
 // OpenURLSignIn opens the sign-in page an upstream asked for with a URL
 // elicitation; confirmedURL is the URL the user was shown.
-func (r *Runtime) OpenURLSignIn(serverName, confirmedURL string) (*core.OAuthStartResult, error) {
+func (r *Runtime) OpenURLSignIn(serverName, confirmedURL string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
 	if r.upstreamManager == nil {
 		return nil, fmt.Errorf("upstream manager not available")
 	}
-	return r.upstreamManager.OpenURLSignIn(serverName, confirmedURL)
+	return r.upstreamManager.OpenURLSignInWithOptions(serverName, confirmedURL, opts)
 }
 
 // TriggerOAuthLoginQuick implements RuntimeOperations interface for management service.
 // Returns OAuthStartResult with actual browser status, auth URL, and any errors.
 // This is the synchronous version that provides immediate feedback about browser opening.
-func (r *Runtime) TriggerOAuthLoginQuick(serverName string) (*core.OAuthStartResult, error) {
+// opts are the caller's for this login only (GH #2282: NoBrowser).
+func (r *Runtime) TriggerOAuthLoginQuick(serverName string, opts core.LoginOptions) (*core.OAuthStartResult, error) {
 	r.logger.Debug("Runtime.TriggerOAuthLoginQuick called", zap.String("server", serverName))
 
 	if r.upstreamManager == nil {
@@ -4038,7 +4039,7 @@ func (r *Runtime) TriggerOAuthLoginQuick(serverName string) (*core.OAuthStartRes
 	}
 
 	// StartManualOAuthQuick returns immediately with browser status
-	result, err := r.upstreamManager.StartManualOAuthQuick(serverName)
+	result, err := r.upstreamManager.StartManualOAuthQuickWithOptions(serverName, opts)
 	if err != nil {
 		return result, fmt.Errorf("failed to start OAuth flow: %w", err)
 	}

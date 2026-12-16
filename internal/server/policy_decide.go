@@ -14,6 +14,7 @@ import (
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/telemetry"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/transport"
 )
 
 // Spec 149 research R2: the two hooks of every dispatching door.
@@ -66,22 +67,61 @@ type callPolicyResult struct {
 	Recorded bool
 
 	dispatched bool
+	// now is the budget clock (policy_limit.go); nil = no limit unit taken.
+	now func() time.Time
 }
 
-// MarkDispatched records that the call reached the upstream: its limit
-// units are spent and Release no longer gives them back.
+// MarkDispatched records that the door sends the call upstream. Its limit
+// units stay pending (counted, and never leaving a window) until the
+// transport hand-off charges them (withDispatchHook): a call that waits in
+// an admission queue keeps holding them, and a call never handed over gives
+// them back at Release.
 func (r *callPolicyResult) MarkDispatched() {
+	if r == nil {
+		return
+	}
+	r.dispatched = true
+}
+
+// withDispatchHook returns ctx with a transport dispatch hook that counts
+// the call's limit units from each hand-off to the upstream connection,
+// after any admission queue the call waits in (Spec 149 FR-055): a unit is
+// only ever moved later, so it covers every window the hand-off falls in.
+func (r *callPolicyResult) withDispatchHook(ctx context.Context) context.Context {
+	if r == nil || r.now == nil || !r.Decision.HoldsUnits() {
+		return ctx
+	}
+	return transport.WithDispatchHook(ctx, func() { r.Decision.Restamp(r.now()) })
+}
+
+// releaseUnsent gives the limit units back for a call the door knows never
+// reached the upstream after MarkDispatched (a placeholder the runtime
+// refuses, a shed, a connection generation that moved): FR-055 charges only
+// dispatched calls.
+func (r *callPolicyResult) releaseUnsent() {
 	if r != nil {
-		r.dispatched = true
+		r.Decision.Release()
+	}
+}
+
+// settleDispatch gives the units back when the dispatch handed nothing to
+// the transport (the call recorder of dispatchCtx counted no hand-off: not
+// connected, shed, generation moved). Without a recorder it keeps them.
+func (r *callPolicyResult) settleDispatch(dispatchCtx context.Context) {
+	if r == nil {
+		return
+	}
+	if rec := transport.CallRecorderFrom(dispatchCtx); rec != nil && rec.Snapshot().Dispatches == 0 {
+		r.releaseUnsent()
 	}
 }
 
 // Release gives back the limit units of an admitted call that was not
-// dispatched after all (another gate refused it). Doors defer it right after
-// decideCallPolicy; it is a no-op once MarkDispatched ran, on a refusal, and
-// while no budget store is wired (slice 6b).
+// dispatched after all: another gate refused it, or it was never handed to
+// the transport (its units are still pending). Doors defer it right after
+// decideCallPolicy; units charged at a hand-off are kept.
 func (r *callPolicyResult) Release() {
-	if r == nil || r.dispatched {
+	if r == nil || (r.dispatched && !r.Decision.UnitsPending()) {
 		return
 	}
 	r.Decision.Release()
@@ -155,11 +195,9 @@ func (p *MCPProxyServer) compiledPolicyFor(ctx context.Context) *policydoc.Compi
 }
 
 // policyDecideOptions are the DecideCall options of a call that may be
-// dispatched. Slice 6b adds the budget store here (policydoc.WithBudget); until
-// then a call matched by a limit rule is refused rule_unevaluable, and
-// validation keeps the `limit` feature closed.
-func (p *MCPProxyServer) policyDecideOptions(_ context.Context, _ time.Time) []policydoc.DecideOption {
-	return nil
+// dispatched: the core's budget store (slice 6b, policy_limit.go).
+func (p *MCPProxyServer) policyDecideOptions(_ context.Context, now time.Time) []policydoc.DecideOption {
+	return p.policyBudgetOptions(now)
 }
 
 // decideCallPolicy decides one call at a dispatching door (FR-010, FR-011).
@@ -174,7 +212,7 @@ func (p *MCPProxyServer) policyDecideOptions(_ context.Context, _ time.Time) []p
 // refusal is emitted as before. The caller returns the refusal without
 // writing another row (Recorded).
 func (p *MCPProxyServer) decideCallPolicy(ctx context.Context, req callPolicyRequest) *callPolicyResult {
-	res := &callPolicyResult{}
+	res := &callPolicyResult{now: p.policyLimits.clock}
 	legacy := req.Resolution.Policy
 	if legacy == nil {
 		return res
@@ -200,7 +238,7 @@ func (p *MCPProxyServer) decideCallPolicy(ctx context.Context, req callPolicyReq
 		Args:        req.Args,
 		Caller:      policyIdentityOf(auth.AuthContextFromContext(ctx)),
 	}
-	d := policydoc.DecideCall(compiled, in, p.policyDecideOptions(ctx, time.Now())...)
+	d := policydoc.DecideCall(compiled, in, p.policyDecideOptions(ctx, p.policyLimits.clock())...)
 	res.Decision = d
 
 	switch {
@@ -296,6 +334,7 @@ func (p *MCPProxyServer) recordRuleRefusal(ctx context.Context, req callPolicyRe
 		Door:     req.Door,
 	}
 	ref.ArgPath, ref.MatcherKind = d.Rule.ArgPath, d.Rule.MatcherKind
+	ref.CallerKind = policyIdentityOf(auth.AuthContextFromContext(ctx)).Kind
 	if p.mainServer != nil && p.mainServer.runtime != nil {
 		attr := p.activityAttribution(ctx, req.SessionID)
 		id, err := p.mainServer.runtime.RecordPolicyRuleRefusal(runtime.PolicyRuleRefusal{

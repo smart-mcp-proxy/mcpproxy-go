@@ -300,6 +300,13 @@ func (mc *Client) listSignInPending() bool {
 // the server comes up once the user has signed in; refused tools stop holding
 // the sign-in after dropToolsAfter.
 func (mc *Client) StartURLSignIn(confirmedURL string) (result *core.OAuthStartResult, ok bool, err error) {
+	return mc.StartURLSignInWithOptions(confirmedURL, core.LoginOptions{})
+}
+
+// StartURLSignInWithOptions is StartURLSignIn for one login's options: with
+// NoBrowser the page is not opened, only returned (GH #2282); the sign-in is
+// otherwise started the same way.
+func (mc *Client) StartURLSignInWithOptions(confirmedURL string, opts core.LoginOptions) (result *core.OAuthStartResult, ok bool, err error) {
 	url, _ := mc.PendingURLSignIn()
 	if url == "" {
 		return nil, false, nil
@@ -308,7 +315,7 @@ func (mc *Client) StartURLSignIn(confirmedURL string) (result *core.OAuthStartRe
 		return nil, true, fmt.Errorf("%w: %s asks you to sign in at %s", core.ErrSignInNotConfirmed, mc.GetConfig().Name, url)
 	}
 	result = &core.OAuthStartResult{AuthURL: url, BrowserOpened: true}
-	if err := mc.coreClient.OpenSignInURL(url); err != nil {
+	if err := mc.coreClient.OpenSignInURLWithOptions(url, opts); err != nil {
 		result.BrowserOpened = false
 		result.BrowserError = err.Error()
 	}

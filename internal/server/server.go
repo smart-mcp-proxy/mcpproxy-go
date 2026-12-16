@@ -5108,6 +5108,7 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 		return nil, refusal.blockedError()
 	}
 	callDecision.MarkDispatched()
+	ctx = callDecision.withDispatchHook(ctx) // Spec 149 FR-055: the unit counts from the hand-off
 
 	s.mcpProxy.auditAuthz(ctx, "allow", "")
 
@@ -5120,10 +5121,15 @@ func (s *Server) ReplayToolCall(ctx context.Context, id string, arguments map[st
 	}
 	startTime := time.Now()
 	ctx = s.mcpProxy.withReviewDirtyRecheck(ctx, original.ServerName)
-	result, err := s.runtime.ReplayToolCallWithOptions(ctx, id, dispatchArgs, runtime.ReplayOptions{
+	// Spec 149 FR-055: the call recorder counts the hand-offs to the
+	// transport; a replay that handed nothing over (a cut record's
+	// placeholder, a shed, a generation that moved first) keeps no unit.
+	replayCtx, _ := transport.WithCallRecorder(ctx)
+	result, err := s.runtime.ReplayToolCallWithOptions(replayCtx, id, dispatchArgs, runtime.ReplayOptions{
 		PinEpoch: true,
 		Epoch:    certified.DiscoveryEpoch,
 	})
+	callDecision.settleDispatch(replayCtx)
 	durationMs := time.Since(startTime).Milliseconds()
 
 	var limitErr *limiter.LimitError
