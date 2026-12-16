@@ -32,3 +32,18 @@ func TestFileEditsRestoredFields(t *testing.T) {
 	OverrideForProcess(live, FieldLogDir, OverrideSourceFlag, "/flag")
 	assert.False(t, FileEditsRestoredFields([]byte(`{"logging":{"log_dir":"/mine"}}`), live))
 }
+
+func TestFileEditsRestoredFieldsExpandedDataDir(t *testing.T) {
+	ResetProcessOverrides()
+	t.Cleanup(ResetProcessOverrides)
+
+	live := DefaultConfig()
+	live.DataDir = "${env:OLD_DIR}"
+	OverrideForProcess(live, FieldDataDir, OverrideSourceExpanded, "/old")
+	assert.False(t, FileEditsRestoredFields([]byte(`{"data_dir":"${env:OLD_DIR}"}`), live))
+
+	edited := []byte(`{"data_dir":"${env:NEW_DIR}"}`)
+	assert.True(t, FileEditsRestoredFields(edited, live))
+	OverrideForProcess(live, FieldDataDir, OverrideSourceEnv, "/override")
+	assert.False(t, FileEditsRestoredFields(edited, live), "an env override takes precedence over expansion")
+}

@@ -353,8 +353,8 @@ func (r *Runtime) reloadFromDiskIfChanged(absPath string) []byte {
 	snapCfg := r.ConfigSnapshot().Config
 	cancelsPending := false
 	if current, merr := json.Marshal(config.PersistableConfig(snapCfg, absPath)); merr == nil {
-		// PersistableConfig takes secret_file_dirs and serve-default fields
-		// from the file, so the comparison cannot see a hand edit of them.
+		// PersistableConfig takes secret_file_dirs, serve defaults and expanded
+		// references from the file, so the comparison cannot see edits to them.
 		holdsMemory := snapCfg != nil && config.FileHoldsConfig(trimmedDisk, current) && !config.FileEditsRestoredFields(trimmedDisk, snapCfg)
 		// A file that holds the running config while a restart-gated change
 		// is still pending (e.g. a backup restored before the restart) has
