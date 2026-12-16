@@ -62,11 +62,22 @@ func oversizeStructuredJSON(structured any, limit int, logger *zap.Logger, toolN
 }
 
 // textDuplicatesStructured reports whether one of the text blocks is a JSON
-// rendering of the structured result (any formatting).
-func textDuplicatesStructured(content []mcp.Content, structuredJSON []byte) bool {
+// rendering of the structured result (any formatting). When fastmcpWrapped is
+// set, the structured result is FastMCP's wrapper around a non-object return
+// value: {"result": value}, while the text block carries value alone
+// (issue #2280). The wrapper is unwrapped only when it is the sole key, so no
+// part of the structured result is dropped with the withheld copy.
+func textDuplicatesStructured(content []mcp.Content, structuredJSON []byte, fastmcpWrapped bool) bool {
 	var want any
 	if err := json.Unmarshal(structuredJSON, &want); err != nil {
 		return false
+	}
+	var unwrapped any
+	hasUnwrapped := false
+	if fastmcpWrapped {
+		if m, ok := want.(map[string]any); ok && len(m) == 1 {
+			unwrapped, hasUnwrapped = m["result"]
+		}
 	}
 	for _, c := range content {
 		tc, ok := c.(mcp.TextContent)
@@ -81,11 +92,35 @@ func textDuplicatesStructured(content []mcp.Content, structuredJSON []byte) bool
 		if err := json.Unmarshal([]byte(s), &got); err != nil {
 			continue
 		}
-		if reflect.DeepEqual(got, want) {
+		if reflect.DeepEqual(got, want) || (hasUnwrapped && reflect.DeepEqual(got, unwrapped)) {
 			return true
 		}
 	}
 	return false
+}
+
+// fastmcpWrapsResult reports whether the upstream result is FastMCP's wrapper
+// of a non-object return value. FastMCP marks such a result with
+// _meta.fastmcp.wrap_result: true and advertises
+// "x-fastmcp-wrap-result": true on the tool's outputSchema; either marker
+// identifies the structuredContent as {"result": value}.
+func fastmcpWrapsResult(meta *mcp.Meta, outputSchemaJSON string) bool {
+	if meta != nil {
+		if fm, ok := meta.AdditionalFields["fastmcp"].(map[string]any); ok {
+			if wrapped, ok := fm["wrap_result"].(bool); ok && wrapped {
+				return true
+			}
+		}
+	}
+	if outputSchemaJSON == "" {
+		return false
+	}
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(outputSchemaJSON), &schema); err != nil {
+		return false
+	}
+	wrapped, _ := schema["x-fastmcp-wrap-result"].(bool)
+	return wrapped
 }
 
 // withheldStructured records what withholdOversizeStructured took out of a
@@ -101,9 +136,11 @@ type withheldStructured struct {
 // withholdOversizeStructured applies tool_response_limit to the structured
 // result of an upstream CallToolResult, in place. It must run before output
 // sanitisation so the replacement text is sanitised like every other block.
+// outputSchemaJSON is the tool's declared output schema, or "" when it has
+// none; it and the result's _meta identify a FastMCP wrapped result.
 // The returned record serves output-schema validation (outputValidationView)
 // and response-size accounting (upstreamSizeView).
-func withholdOversizeStructured(result interface{}, limit int, logger *zap.Logger, toolName string) withheldStructured {
+func withholdOversizeStructured(result interface{}, limit int, logger *zap.Logger, toolName, outputSchemaJSON string) withheldStructured {
 	ctr, ok := result.(*mcp.CallToolResult)
 	if !ok || ctr == nil {
 		return withheldStructured{}
@@ -113,7 +150,7 @@ func withholdOversizeStructured(result interface{}, limit int, logger *zap.Logge
 		return withheldStructured{}
 	}
 	w := withheldStructured{value: ctr.StructuredContent, raw: ctr.RawStructuredContent}
-	duplicate := textDuplicatesStructured(ctr.Content, sj)
+	duplicate := textDuplicatesStructured(ctr.Content, sj, fastmcpWrapsResult(ctr.Meta, outputSchemaJSON))
 	ctr.StructuredContent = nil
 	// mcp-go marshals RawStructuredContent in preference to StructuredContent.
 	ctr.RawStructuredContent = nil

@@ -4124,7 +4124,7 @@ func (p *MCPProxyServer) handleCallToolVariant(ctx context.Context, request mcp.
 	// once so withholding, encoding and truncation agree.
 	truncator := p.truncatorForProfile(profileIdx, profileSlug)
 	withholdLimit := structuredWithholdLimit(truncator.Limit(), p.currentTruncator().Limit(), p.outputSanitisationRewrites())
-	structuredWithheld := withholdOversizeStructured(result, withholdLimit, p.logger, toolName)
+	structuredWithheld := withholdOversizeStructured(result, withholdLimit, p.logger, toolName, p.lookupOutputSchema(serverName, actualToolName))
 	if blockResult := p.applyOutputSanitisation(ctx, serverName, actualToolName, requestID, contentTrust, result); blockResult != nil {
 		// The upstream ran, so the started record is closed: history and the
 		// tool_call completion carry the block message, never the response.
@@ -4639,7 +4639,7 @@ func (p *MCPProxyServer) handleCallTool(ctx context.Context, request mcp.CallToo
 	// is redacted, scanned, truncated and cached like any other text block.
 	truncator := p.truncatorForRequest(ctx)
 	withholdLimit := structuredWithholdLimit(truncator.Limit(), p.currentTruncator().Limit(), p.outputSanitisationRewrites())
-	structuredWithheld := withholdOversizeStructured(result, withholdLimit, p.logger, toolName)
+	structuredWithheld := withholdOversizeStructured(result, withholdLimit, p.logger, toolName, p.lookupOutputSchema(serverName, actualToolName))
 	if blockResult := p.applyOutputSanitisation(ctx, serverName, actualToolName, requestID, contentTrust, result); blockResult != nil {
 		// The upstream ran: close the started record (see handleCallToolVariant).
 		blockMsg := p.recordOutputBlocked(ctx, toolCallRecord, callInc, blockResult)

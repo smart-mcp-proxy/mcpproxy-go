@@ -920,7 +920,7 @@ func (p *MCPProxyServer) makeDirectModeHandler(entry *directCatalogEntry) mcpser
 		responseLimit := responseLimitForProfile(profileIndex, profileSlug, p.config.ToolResponseLimit)
 		var withheld withheldStructured
 		if !entry.OutputSchemaListed {
-			withheld = withholdOversizeStructured(result, structuredWithholdLimit(responseLimit, p.config.ToolResponseLimit, p.outputSanitisationRewrites()), p.logger, toolName)
+			withheld = withholdOversizeStructured(result, structuredWithholdLimit(responseLimit, p.config.ToolResponseLimit, p.outputSanitisationRewrites()), p.logger, toolName, entry.OutputSchemaJSON)
 		}
 		if blockResult := p.applyOutputSanitisation(ctx, serverName, toolName, requestID, directContentTrust, result); blockResult != nil {
 			// The upstream ran, so the started record is closed with the block

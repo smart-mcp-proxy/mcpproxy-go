@@ -50,7 +50,7 @@ func TestWithholdOversizeStructured_ForwardedAsCachedTextBlock(t *testing.T) {
 	store := &captureStore{}
 	tr := truncate.NewTruncator(500)
 
-	withheld := withholdOversizeStructured(upstream, tr.Limit(), nil, "vikunja:list_tasks")
+	withheld := withholdOversizeStructured(upstream, tr.Limit(), nil, "vikunja:list_tasks", "")
 	assert.Equal(t, structured, withheld.value)
 	assert.Equal(t, 2, withheld.added)
 	assert.Nil(t, upstream.StructuredContent)
@@ -93,11 +93,207 @@ func TestWithholdOversizeStructured_DuplicateTextNoSecondCopy(t *testing.T) {
 		StructuredContent: structured,
 	}
 
-	w := withholdOversizeStructured(upstream, 500, nil, "t")
+	w := withholdOversizeStructured(upstream, 500, nil, "t", "")
 	require.NotNil(t, w.value)
 	assert.Zero(t, w.added)
 	assert.Nil(t, upstream.StructuredContent)
 	assert.Len(t, upstream.Content, 1, "a text copy of the structured result already carries it")
+}
+
+// Issue #2280: FastMCP wraps a non-object return value as {"result": value},
+// flags the result with _meta.fastmcp.wrap_result and advertises
+// "x-fastmcp-wrap-result": true on the tool's outputSchema. The text block
+// carries the bare value, so a DeepEqual against the wrapper never matched and
+// withholdOversizeStructured appended a second copy of the data.
+func bigWrappedStructured() map[string]interface{} {
+	items := make([]interface{}, 0, 60)
+	for i := 0; i < 60; i++ {
+		items = append(items, map[string]interface{}{"id": float64(i), "title": strings.Repeat("T", 20)})
+	}
+	return map[string]interface{}{"result": items}
+}
+
+func fastmcpWrapMeta() *mcp.Meta {
+	return &mcp.Meta{AdditionalFields: map[string]any{
+		"fastmcp": map[string]any{"wrap_result": true},
+	}}
+}
+
+const fastmcpWrapOutputSchema = `{"type":"object","properties":{"result":{"type":"array"}},"x-fastmcp-wrap-result":true}`
+
+// fastmcpWrappedCall returns the FastMCP wire shape of a list-returning tool:
+// structuredContent {"result": [...]}, a text block holding the bare list, and
+// the wrap marker either in _meta or in the declared output schema.
+func fastmcpWrappedCall(prettyText string, meta *mcp.Meta) *mcp.CallToolResult {
+	return &mcp.CallToolResult{
+		Result:            mcp.Result{Meta: meta},
+		Content:           []mcp.Content{mcp.NewTextContent(prettyText)},
+		StructuredContent: bigWrappedStructured(),
+	}
+}
+
+func TestWithholdOversizeStructured_FastMCPWrappedResultNoSecondCopy(t *testing.T) {
+	structured := bigWrappedStructured()
+	// The text block holds the bare list, pretty-printed so the copy is
+	// semantically, not byte-for-byte, equal.
+	pretty, err := json.MarshalIndent(structured["result"], "", "  ")
+	require.NoError(t, err)
+
+	cases := map[string]struct {
+		meta       *mcp.Meta
+		outputJSON string
+	}{
+		"meta wrap_result": {meta: fastmcpWrapMeta()},
+		"output schema":    {outputJSON: fastmcpWrapOutputSchema},
+		"meta and schema":  {meta: fastmcpWrapMeta(), outputJSON: fastmcpWrapOutputSchema},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			upstream := fastmcpWrappedCall(string(pretty), tc.meta)
+			w := withholdOversizeStructured(upstream, 500, nil, "wrapdemo:items", tc.outputJSON)
+			require.NotNil(t, w.value)
+			assert.Zero(t, w.added, "the text block already carries the wrapped result")
+			assert.Nil(t, upstream.StructuredContent)
+			assert.Len(t, upstream.Content, 1, "the data must be forwarded once, not twice")
+		})
+	}
+}
+
+// The user-visible symptom (issue #2280): through truncation the wrapped list
+// reached the agent twice, each copy cut with its own read_cache handle. It
+// must arrive as one truncated block with one handle.
+func TestWithholdOversizeStructured_FastMCPWrappedResultSingleCachedBlock(t *testing.T) {
+	structured := bigWrappedStructured()
+	bare := mustJSON(t, structured["result"])
+	upstream := &mcp.CallToolResult{
+		Result:               mcp.Result{Meta: fastmcpWrapMeta()},
+		Content:              []mcp.Content{mcp.NewTextContent(string(bare))},
+		StructuredContent:    structured,
+		RawStructuredContent: json.RawMessage(mustJSON(t, structured)),
+	}
+	store := &captureStore{}
+	tr := truncate.NewTruncator(500)
+
+	withheld := withholdOversizeStructured(upstream, tr.Limit(), nil, "wrapdemo:items", fastmcpWrapOutputSchema)
+	require.NotNil(t, withheld.value)
+	forwarded, response, wasTruncated := forwardContentResult(upstream, tr, store, nil, "wrapdemo:items", nil)
+
+	assert.True(t, wasTruncated)
+	texts := textBlocks(forwarded)
+	require.Len(t, texts, 1, "one text block: no withheld label and no second copy")
+	assert.NotContains(t, texts[0], "structuredContent withheld")
+	assert.Contains(t, texts[0], "read_cache")
+	assert.LessOrEqual(t, len(texts[0]), 500)
+	assert.Contains(t, response, texts[0])
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	require.Len(t, store.calls, 1, "one read_cache handle, not one per copy")
+	assert.JSONEq(t, string(bare), store.calls[0].content, "the cache holds the bare list the text block carried")
+}
+
+func TestWithholdOversizeStructured_FastMCPWrapRequiresMatchingText(t *testing.T) {
+	// The same wrapper markers, but the text block carries other data: the
+	// structured result is not duplicated yet and must still be appended.
+	other := `[{"id": 999, "title": "different"}]`
+	cases := map[string]struct {
+		meta       *mcp.Meta
+		outputJSON string
+	}{
+		"meta wrap_result": {meta: fastmcpWrapMeta()},
+		"output schema":    {outputJSON: fastmcpWrapOutputSchema},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			upstream := fastmcpWrappedCall(other, tc.meta)
+			w := withholdOversizeStructured(upstream, 500, nil, "wrapdemo:items", tc.outputJSON)
+			require.NotNil(t, w.value)
+			assert.Equal(t, 2, w.added)
+			require.Len(t, upstream.Content, 3, "original text, label, structured JSON")
+			assert.Contains(t, textBlocks(upstream)[2], `"result"`)
+		})
+	}
+}
+
+func TestWithholdOversizeStructured_UnflaggedResultKeyIsNotUnwrapped(t *testing.T) {
+	// {"result": [...]} is an ordinary object unless FastMCP's markers say
+	// otherwise: a bare-list text block does not carry the whole value.
+	structured := bigWrappedStructured()
+	pretty, err := json.MarshalIndent(structured["result"], "", "  ")
+	require.NoError(t, err)
+	upstream := fastmcpWrappedCall(string(pretty), nil)
+	w := withholdOversizeStructured(upstream, 500, nil, "srv:tool", "")
+	require.NotNil(t, w.value)
+	assert.Equal(t, 2, w.added, "without the FastMCP markers the wrapper is never unwrapped")
+	require.Len(t, upstream.Content, 3)
+
+	// A false flag is not a marker either.
+	upstream = fastmcpWrappedCall(string(pretty), &mcp.Meta{AdditionalFields: map[string]any{
+		"fastmcp": map[string]any{"wrap_result": false},
+	}})
+	w = withholdOversizeStructured(upstream, 500, nil, "srv:tool", `{"type":"object","x-fastmcp-wrap-result":false}`)
+	require.NotNil(t, w.value)
+	assert.Equal(t, 2, w.added)
+}
+
+func TestWithholdOversizeStructured_FastMCPWrapOnlyUnwrapsSoleResultKey(t *testing.T) {
+	// A structured result with more than the wrapper key is not FastMCP's
+	// wrapper; comparing the text with result alone would drop the other keys.
+	items := bigWrappedStructured()["result"]
+	structured := map[string]interface{}{"result": items, "count": float64(60)}
+	bare, err := json.Marshal(items)
+	require.NoError(t, err)
+	upstream := &mcp.CallToolResult{
+		Result:            mcp.Result{Meta: fastmcpWrapMeta()},
+		Content:           []mcp.Content{mcp.NewTextContent(string(bare))},
+		StructuredContent: structured,
+	}
+	w := withholdOversizeStructured(upstream, 500, nil, "wrapdemo:extra", fastmcpWrapOutputSchema)
+	require.NotNil(t, w.value)
+	assert.Equal(t, 2, w.added)
+	require.Len(t, upstream.Content, 3)
+}
+
+func TestWithholdOversizeStructured_FastMCPWrappedObjectResultNoSecondCopy(t *testing.T) {
+	// The wrapped value may itself be an object (a FastMCP tool declared to
+	// return a non-object type whose runtime value is a mapping).
+	inner := map[string]interface{}{"items": bigStructured()["items"]}
+	structured := map[string]interface{}{"result": inner}
+	pretty, err := json.MarshalIndent(inner, "", "  ")
+	require.NoError(t, err)
+	upstream := &mcp.CallToolResult{
+		Result:            mcp.Result{Meta: fastmcpWrapMeta()},
+		Content:           []mcp.Content{mcp.NewTextContent("Found 60 tasks."), mcp.NewTextContent(string(pretty))},
+		StructuredContent: structured,
+	}
+	w := withholdOversizeStructured(upstream, 500, nil, "wrapdemo:obj", "")
+	require.NotNil(t, w.value)
+	assert.Zero(t, w.added)
+	assert.Len(t, upstream.Content, 2, "the existing blocks stay, no copy is appended")
+}
+
+func TestFastMCPWrapsResult(t *testing.T) {
+	cases := map[string]struct {
+		meta   *mcp.Meta
+		schema string
+		want   bool
+	}{
+		"nil meta empty schema": {want: false},
+		"meta flag true":        {meta: fastmcpWrapMeta(), want: true},
+		"meta flag false":       {meta: &mcp.Meta{AdditionalFields: map[string]any{"fastmcp": map[string]any{"wrap_result": false}}}, want: false},
+		"meta flag not bool":    {meta: &mcp.Meta{AdditionalFields: map[string]any{"fastmcp": map[string]any{"wrap_result": "yes"}}}, want: false},
+		"meta fastmcp not map":  {meta: &mcp.Meta{AdditionalFields: map[string]any{"fastmcp": "yes"}}, want: false},
+		"meta empty fields":     {meta: &mcp.Meta{}, want: false},
+		"schema flag true":      {schema: fastmcpWrapOutputSchema, want: true},
+		"schema flag false":     {schema: `{"type":"object","x-fastmcp-wrap-result":false}`, want: false},
+		"schema without flag":   {schema: `{"type":"object","properties":{"items":{"type":"array"}}}`, want: false},
+		"schema invalid json":   {schema: `{"type":`, want: false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, fastmcpWrapsResult(tc.meta, tc.schema))
+		})
+	}
 }
 
 func TestWithholdOversizeStructured_DoesNotWriteIntoCallerBackingArray(t *testing.T) {
@@ -105,7 +301,7 @@ func TestWithholdOversizeStructured_DoesNotWriteIntoCallerBackingArray(t *testin
 	backing[0] = mcp.NewTextContent("ok")
 	upstream := &mcp.CallToolResult{Content: backing[:1], StructuredContent: bigStructured()}
 
-	require.NotNil(t, withholdOversizeStructured(upstream, 500, nil, "t").value)
+	require.NotNil(t, withholdOversizeStructured(upstream, 500, nil, "t", "").value)
 	assert.Len(t, upstream.Content, 3)
 	assert.Nil(t, backing[:2][1], "the caller's spare capacity must stay untouched")
 }
@@ -125,7 +321,7 @@ func TestWithholdOversizeStructured_NoOp(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			before, _ := json.Marshal(tc.result)
-			assert.Equal(t, withheldStructured{}, withholdOversizeStructured(tc.result, tc.limit, nil, "t"))
+			assert.Equal(t, withheldStructured{}, withholdOversizeStructured(tc.result, tc.limit, nil, "t", ""))
 			after, _ := json.Marshal(tc.result)
 			assert.Equal(t, string(before), string(after), "nothing to withhold leaves the result unchanged (Spec 056 SC-002)")
 		})
@@ -145,7 +341,7 @@ func TestWithholdOversizeStructured_ReplacementIsSanitised(t *testing.T) {
 		Content:           []mcp.Content{mcp.NewTextContent("Found 60 tasks.")},
 		StructuredContent: structured,
 	}
-	require.NotNil(t, withholdOversizeStructured(upstream, 500, nil, "t").value)
+	require.NotNil(t, withholdOversizeStructured(upstream, 500, nil, "t", "").value)
 	require.Nil(t, p.applyOutputSanitisation(context.Background(), "srv", "tool", "req", contracts.ContentTrustUntrusted, upstream))
 
 	store := &captureStore{}
@@ -168,7 +364,7 @@ func TestOutputValidationView_RestoresWithheldStructuredContent(t *testing.T) {
 		Content:           []mcp.Content{mcp.NewTextContent("ok")},
 		StructuredContent: structured,
 	}
-	withheld := withholdOversizeStructured(upstream, 500, nil, "t")
+	withheld := withholdOversizeStructured(upstream, 500, nil, "t", "")
 	forwarded, _, _ := forwardContentResult(upstream, truncate.NewTruncator(500), nil, nil, "t", nil)
 	require.Nil(t, forwarded.StructuredContent)
 
@@ -245,7 +441,7 @@ func TestUpstreamSizeView_MeasuresTheUpstreamResult(t *testing.T) {
 			}
 			before := rawByteSize(upstream)
 
-			w := withholdOversizeStructured(upstream, 500, nil, "t")
+			w := withholdOversizeStructured(upstream, 500, nil, "t", "")
 			require.NotNil(t, w.value)
 			assert.NotEqual(t, before, rawByteSize(upstream), "control: the withheld form has a different size")
 			assert.Equal(t, before, rawByteSize(upstreamSizeView(upstream, w)))
