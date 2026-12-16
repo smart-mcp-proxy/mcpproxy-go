@@ -2,7 +2,7 @@
   <section class="space-y-2" aria-labelledby="policy-history-heading" data-test="policy-history">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 id="policy-history-heading" class="text-xl font-semibold">Policy history</h2>
-      <button type="button" class="btn btn-ghost btn-xs" data-test="policy-history-refresh" @click="load">Refresh</button>
+      <button type="button" class="btn btn-ghost btn-xs" data-test="policy-history-refresh" @click="refresh">Refresh</button>
     </div>
     <p class="text-sm opacity-70">Every change to the policy is a revision; the last 50 are kept. Roll back to make an earlier one current again (that is a new revision too).</p>
     <p v-if="loading && !revisions.length" class="text-sm" aria-busy="true" data-test="policy-history-loading"><span class="loading loading-spinner loading-xs" /> Loading&hellip;</p>
@@ -213,7 +213,9 @@ async function openLinked() {
   if (openId.value !== id) await toggleDiff(id)
   document.querySelector(`[data-test="policy-revision-${id}"]`)?.scrollIntoView?.({ block: 'nearest' })
 }
-onMounted(async () => { await load(); await openLinked() })
-watch(() => [props.refreshKey, props.head], async () => { await load(); await openLinked() })
+// Refresh also retries a link a failed first load could not open.
+async function refresh() { await load(); await openLinked() }
+onMounted(refresh)
+watch(() => [props.refreshKey, props.head], refresh)
 watch(() => props.openRevision, () => { void openLinked() })
 </script>

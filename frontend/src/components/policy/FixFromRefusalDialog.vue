@@ -26,7 +26,7 @@
           <RuleForm v-else v-model="item.draft.form" :problems="problemsFor(i)" :disabled="done" :test-prefix="`fix-rule-${i}`" />
         </template>
       </div>
-      <p v-if="unsafePaths.length" role="alert" class="text-xs text-error" data-test="fix-unsafe">This change holds a number the browser cannot keep exactly ({{ unsafePaths.join(', ') }}), so saving it from here would change it. Apply it with <code>mcpproxy policy suggest --from {{ decisionId }} --apply</code> instead.</p>
+      <p v-if="unsafePaths.length" role="alert" class="text-xs text-error" data-test="fix-unsafe">This change holds a number the browser cannot keep exactly ({{ unsafePaths.join(', ') }}), so saving it from here would change it. Apply it with <code>mcpproxy policy suggest --from {{ decisionId }} --apply {{ chosenNumber }}</code> instead.</p>
       <p v-if="formProblems.length" role="alert" class="text-xs text-error" data-test="fix-problems">Fix the marked fields first.</p>
       <p v-if="result" :role="resultKind === 'error' ? 'alert' : 'status'" class="text-sm" :class="resultKind === 'error' ? 'text-error' : resultKind === 'warning' ? 'text-warning' : 'text-success'" data-test="fix-result">{{ result }}</p>
       <ul v-if="resultIssues.length" class="text-xs text-error list-disc list-inside" data-test="fix-result-issues">
@@ -132,6 +132,9 @@ function back() {
   conflict.value = false
 }
 
+// The CLI's --apply takes the candidate's 1-based number.
+const chosenNumber = computed(() => (chosen.value && suggestion.value ? suggestion.value.candidates.indexOf(chosen.value) + 1 : 1))
+
 function choose(c: PolicyCandidate) {
   chosen.value = c
   items.value = c.ops.map(op => {
@@ -193,9 +196,11 @@ async function review() {
       b[key] = null
     }
   }))
+  // Cancelled, or another candidate chosen, while the rules were read: the
+  // review in flight (if any) owns the busy flag.
+  if (mine !== reviewTicket) return
   reviewing.value = false
-  // Cancelled, or another candidate chosen, while the rules were read.
-  if (mine !== reviewTicket || !chosen.value) return
+  if (!chosen.value) return
   before.value = b
   after.value = a
   reviewOps.value = ops

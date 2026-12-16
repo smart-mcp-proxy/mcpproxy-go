@@ -220,6 +220,27 @@ describe('FixFromRefusalDialog, review round 1', () => {
     await mountWith({ ops: [{ op: 'replace', profile: 'dev', id: 'r', rule: { id: 'r', effect: 'require', args: { note: { max_length: 9007199254740993 } } } }], label: 'widening', description: 'x' })
     expect(q('[data-test="fix-unsafe"]')?.textContent).toContain('/args/note/max_length')
     expect((q('[data-test="fix-review"]') as HTMLButtonElement).disabled).toBe(true)
+    // The CLI takes the candidate's 1-based number.
+    expect(q('[data-test="fix-unsafe"]')?.textContent).toContain('--apply 1')
+  })
+
+  it('a late answer to an abandoned review does not re-enable the button of the one in flight', async () => {
+    await mountWith(CANDIDATE)
+    let resolveA: (v: unknown) => void = () => {}
+    ;(api.getPolicyRule as any)
+      .mockImplementationOnce(() => new Promise(r => { resolveA = r }))
+      .mockImplementationOnce(() => new Promise(() => {}))
+    q('[data-test="fix-review"]')!.click()
+    await flushPromises()
+    q('[data-test="fix-back"]')!.click()
+    await flushPromises()
+    q('[data-test="fix-choose-0"]')!.click()
+    await flushPromises()
+    q('[data-test="fix-review"]')!.click()
+    await flushPromises()
+    resolveA({ rule: { id: 'r', effect: 'deny' } })
+    await flushPromises()
+    expect((q('[data-test="fix-review"]') as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('an added rule renamed in the form is sent under its new id', async () => {

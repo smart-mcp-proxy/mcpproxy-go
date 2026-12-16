@@ -85,6 +85,16 @@ describe('opened from an activity link', () => {
     expect(w.get('[data-test="policy-revision-link-missing"]').text()).toContain('2')
   })
 
+  it('opens the linked revision after Refresh recovers from a failed first load', async () => {
+    ;(api.listPolicyRevisions as any).mockRejectedValueOnce(new Error('down'))
+    const w = mount(RevisionHistory, { props: { head: 7, headDocument: DOC, openRevision: 6 }, attachTo: document.body })
+    await flushPromises()
+    expect(api.getPolicyRevisionDiff).not.toHaveBeenCalled()
+    await w.get('[data-test="policy-history-refresh"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-test="policy-revision-diff-body-6"]').exists()).toBe(true)
+  })
+
   it('opens the linked proposal, closed ones included', async () => {
     const p = { id: 'pp-2', state: 'approved', base: 7, door: 'mcp', summary: {}, created: '2026-12-16T00:00:00Z', ops: [] }
     ;(api.listPolicyProposals as any).mockResolvedValue({ proposals: [p] })

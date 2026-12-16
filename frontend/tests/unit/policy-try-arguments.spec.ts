@@ -68,6 +68,16 @@ describe('Try it with sample arguments (T122)', () => {
     expect(w.get('[data-test="profile-try-args-error"]').text()).toContain('/n')
   })
 
+  it('refuses sample arguments holding a number too large to be a number (1e309)', async () => {
+    const w = mountPanel()
+    await w.get('[data-test="profile-try-tool"]').setValue('gh:create_issue')
+    await w.get('[data-test="profile-try-args"]').setValue('{"id": 1e309}')
+    await w.get('[data-test="profile-try-check"]').trigger('submit')
+    await flushPromises()
+    expect(api.explainPolicy).not.toHaveBeenCalled()
+    expect(w.get('[data-test="profile-try-args-error"]').text()).toContain('/id')
+  })
+
   it('refuses arguments that are not a JSON object, before sending', async () => {
     const w = mountPanel()
     await w.get('[data-test="profile-try-tool"]').setValue('gh:create_issue')
