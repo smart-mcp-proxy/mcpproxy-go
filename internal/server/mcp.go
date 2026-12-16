@@ -3061,7 +3061,9 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 			riskCaller := p.sessionRiskCallerFor(ctx, profileResolution, policy)
 			var risk SessionRisk
 			switch {
-			case scopedOutput || riskCaller.limits():
+			case scopedOutput || riskCaller.limits() || profileScope != nil:
+				// A profile scope with no compiled policy (the anonymous
+				// deny-all guard, a dangling base) still bounds the reach.
 				risk = analyzeSessionRiskForCaller(snapshot, responseServerDiscoverable, riskCaller)
 			default:
 				risk = analyzeSessionRisk(snapshot)

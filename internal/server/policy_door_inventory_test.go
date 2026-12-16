@@ -25,6 +25,7 @@ var policyListingDecideSites = map[string]string{
 	"access_chain.go EvaluateCall":                       "explain and suggestions: no side effects, never dispatches (T106)",
 	"mcp.go handleRetrieveToolsWithMode":                 "listing (retrieve_tools)",
 	"mcp.go filterLockedMatchesByPolicy":                 "listing (retrieve_tools)",
+	"mcp_annotations.go analyzeSessionRiskForCaller":     "session_risk (retrieve_tools, no dispatch)",
 	"mcp_describe_direct.go directEntryVisibleToSession": "describe_tool",
 	"mcp_direct_scope.go directPolicyExcludedForListing": "listing (direct tools/list)",
 	"mcp_visibility.go toolVisibleToSession":             "listing",

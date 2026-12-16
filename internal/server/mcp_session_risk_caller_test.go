@@ -242,3 +242,13 @@ func BenchmarkAnalyzeSessionRiskForCaller(b *testing.B) {
 		_ = analyzeSessionRiskForCaller(snap, all, caller)
 	}
 }
+
+// TestRetrieveTools_SessionRisk_ScopeWithoutPolicy: a profile scope with no
+// compiled policy (an anonymous caller whose anonymous_profile no longer
+// exists: deny-all) bounds the verdict too; it must not describe servers
+// the caller cannot reach.
+func TestRetrieveTools_SessionRisk_ScopeWithoutPolicy(t *testing.T) {
+	proxy, _ := sessionRiskCallerFixture(t)
+	proxy.currentConfig().AnonymousProfile = "missing-profile"
+	assertRisk(t, sessionRiskFor(t, proxy, anonCtx()), wantRisk{level: "low"})
+}
