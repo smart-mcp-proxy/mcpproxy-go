@@ -3054,10 +3054,16 @@ func (p *MCPProxyServer) handleRetrieveToolsWithMode(ctx context.Context, reques
 			// level (and the lethal-trifecta verdict) leaks the existence and
 			// shape of a hidden server's tools. An administrator without a
 			// selector keeps the whole-fleet view.
+			//
+			// Issue #2283: and only over the tools this caller can invoke —
+			// its profile's rules, unannotated handling and max_tier, and its
+			// credential's own permissions.
+			riskCaller := p.sessionRiskCallerFor(ctx, profileResolution, policy)
 			var risk SessionRisk
-			if scopedOutput {
-				risk = analyzeSessionRiskScoped(snapshot, responseServerDiscoverable)
-			} else {
+			switch {
+			case scopedOutput || riskCaller.limits():
+				risk = analyzeSessionRiskForCaller(snapshot, responseServerDiscoverable, riskCaller)
+			default:
 				risk = analyzeSessionRisk(snapshot)
 			}
 			includeWarning := false
