@@ -56,8 +56,8 @@ import { computed, ref, watch } from 'vue'
 import BaseDialog from '@/components/BaseDialog.vue'
 import { describeError } from '@/utils/profiles'
 import { lineDiff, stableJSON, withContext } from '@/utils/lineDiff'
-import { LABEL_TEXT, previewPolicyDocument, type PolicyPreview } from '@/utils/policySave'
-import type { PolicyChange, PolicyDocument } from '@/types/policy'
+import { LABEL_TEXT, previewPolicyDocument, previewPolicyOps, type PolicyPreview } from '@/utils/policySave'
+import type { PolicyChange, PolicyDocument, PolicyRuleOp } from '@/types/policy'
 
 // Spec 149 FR-041: a policy write is shown before it is sent. The dialog asks
 // the server for the diff of the candidate against the head (labelled
@@ -67,6 +67,9 @@ import type { PolicyChange, PolicyDocument } from '@/types/policy'
 const props = withDefaults(defineProps<{
   open: boolean
   candidate: PolicyDocument | null
+  // Per-rule ops in place of a whole document (Fix this, FR-046): diffed
+  // with POST /policy/diff {ops} against the head.
+  ops?: PolicyRuleOp[] | null
   base: number
   // What the line diff compares; defaults to the whole documents.
   before?: unknown
@@ -75,7 +78,7 @@ const props = withDefaults(defineProps<{
   confirmLabel?: string
   busy?: boolean
   diffHeading?: string
-}>(), { title: 'Review the change', confirmLabel: 'Save', busy: false, diffHeading: 'What changes' })
+}>(), { ops: null, title: 'Review the change', confirmLabel: 'Save', busy: false, diffHeading: 'What changes' })
 const emit = defineEmits<{ (e: 'close'): void; (e: 'confirm'): void; (e: 'reload'): void }>()
 
 const loading = ref(false)
@@ -87,10 +90,10 @@ async function load() {
   const mine = ++ticket
   preview.value = null
   loadError.value = ''
-  if (!props.candidate) return
+  if (!props.candidate && !props.ops?.length) return
   loading.value = true
   try {
-    const p = await previewPolicyDocument(props.candidate, props.base)
+    const p = props.candidate ? await previewPolicyDocument(props.candidate, props.base) : await previewPolicyOps(props.ops ?? [], props.base)
     if (mine === ticket) preview.value = p
   } catch (err) {
     if (mine === ticket) loadError.value = describeError(err, 'Could not compare the change with the policy in force')
@@ -98,7 +101,7 @@ async function load() {
     if (mine === ticket) loading.value = false
   }
 }
-watch(() => [props.open, props.candidate] as const, ([open]) => { if (open) void load() }, { immediate: true })
+watch(() => [props.open, props.candidate, props.ops] as const, ([open]) => { if (open) void load() }, { immediate: true })
 
 const changes = computed<PolicyChange[]>(() => preview.value?.view.changes ?? [])
 const canConfirm = computed(() => Boolean(preview.value && preview.value.view.valid && !preview.value.stale && !props.busy && changes.value.length))

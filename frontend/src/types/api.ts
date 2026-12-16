@@ -1247,6 +1247,25 @@ export interface ActivityPolicyChange {
   error?: string
 }
 
+/**
+ * Spec 149 FR-021: the rule that refused a call (policy_decision rows). The row
+ * id is the decision id. Absent for a scoped reader that may not see the rule:
+ * that reader gets only block_reason `blocked_by_policy`.
+ */
+export interface ActivityPolicyRule {
+  profile: string
+  rule_id: string
+  effect: string
+  step: string
+  reason: string
+  revision: number
+  arg_path?: string
+  matcher_kind?: string
+  /** False when the stored arguments were masked, capped or stripped. */
+  args_complete: boolean
+  door?: string
+}
+
 export interface ActivityRecord {
   id: string
   type: ActivityType
@@ -1271,6 +1290,8 @@ export interface ActivityRecord {
   transport_request_id?: string
   /** Spec 149: present on policy_change rows (administrators only). */
   policy_change?: ActivityPolicyChange
+  /** Spec 149: present on a refusal a policy rule decided, when the reader may see the rule. */
+  policy_rule?: ActivityPolicyRule
   /**
    * Correlation id of the parent `code_execution` call this record was
    * dispatched from — equal to the parent record's `request_id`. Present only on

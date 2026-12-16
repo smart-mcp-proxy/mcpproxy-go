@@ -26,12 +26,14 @@ const props = withDefaults(defineProps<{
   caption?: string
   testId?: string
   maxHeight?: string
-}>(), { range: null, highlight: null, caption: '', testId: 'policy-source', maxHeight: 'max-h-96' })
+  // The number of the source's first line (a rule's lines cut from a document).
+  firstLine?: number
+}>(), { range: null, highlight: null, caption: '', testId: 'policy-source', maxHeight: 'max-h-96', firstLine: 1 })
 
 const preEl = ref<HTMLElement | null>(null)
 const shown = computed(() => {
-  const all = props.source.replace(/\n$/, '').split('\n').map((text, i) => ({ n: i + 1, text }))
-  return props.range ? all.slice(props.range.start - 1, props.range.end) : all
+  const all = props.source.replace(/\n$/, '').split('\n').map((text, i) => ({ n: i + props.firstLine, text }))
+  return props.range ? all.filter(l => l.n >= props.range!.start && l.n <= props.range!.end) : all
 })
 function isHighlighted(n: number): boolean {
   return Boolean(props.highlight && n >= props.highlight.start && n <= props.highlight.end)
