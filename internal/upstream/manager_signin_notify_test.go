@@ -21,6 +21,7 @@ import (
 // sign-in observer when it appears.
 func TestManager_URLSignIn(t *testing.T) {
 	t.Setenv("MCPPROXY_DISABLE_OAUTH", "true")
+	t.Setenv("HEADLESS", "")
 	var opened []string
 	t.Cleanup(core.SetBrowserStartForTest(func(c *exec.Cmd) error { opened = c.Args; return nil }))
 
@@ -71,7 +72,9 @@ func TestManager_URLSignIn(t *testing.T) {
 
 	res, err = m.OpenURLSignIn("acme", "https://example.com/connect")
 	require.NoError(t, err)
-	assert.NotEmpty(t, opened)
+	if core.BrowserLauncherAvailable() {
+		assert.NotEmpty(t, opened)
+	}
 	assert.Equal(t, "https://example.com/connect", res.AuthURL)
 
 	require.NoError(t, inst.Disconnect())

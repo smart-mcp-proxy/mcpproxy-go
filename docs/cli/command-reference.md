@@ -523,7 +523,8 @@ mcpproxy auth login [flags]
 
 With `--no-browser`, or with `HEADLESS` set in the environment of the `auth login` command itself,
 no browser opens and the full authorization URL is printed. Use it to sign in with another browser
-profile or account than your default browser's, or from another machine. With `mcpproxy serve`
+profile or account than your default browser's. The browser you open it in must reach mcpproxy's
+loopback callback, so on another machine you need port forwarding. With `mcpproxy serve`
 running the login happens in the daemon, so the CLI sends the request along (`no_browser` on
 `POST /api/v1/servers/{id}/login`) and the daemon honours it for that login only; it never makes a
 daemon started with `HEADLESS` open one. A daemon older than this option ignores it and opens the

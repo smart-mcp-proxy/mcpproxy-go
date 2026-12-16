@@ -3205,7 +3205,7 @@ func (m *Manager) OpenURLSignInWithOptions(serverName, confirmedURL string, opts
 	if err != nil {
 		return nil, err
 	}
-	m.logger.Info("Opened the sign-in the server asked for",
+	m.logger.Info("Started the sign-in the server asked for",
 		zap.String("server", serverName),
 		zap.Bool("browser_opened", result.BrowserOpened))
 	return result, nil

@@ -72,8 +72,10 @@ func TestOpenSignInURLWithOptions_NoBrowser(t *testing.T) {
 	assert.Contains(t, err.Error(), "no browser")
 	assert.Zero(t, started.Load())
 
-	require.NoError(t, c.OpenSignInURLWithOptions("https://example.com/connect", LoginOptions{}))
-	assert.EqualValues(t, 1, started.Load(), "a later call without the request opens the page")
+	if BrowserLauncherAvailable() {
+		require.NoError(t, c.OpenSignInURLWithOptions("https://example.com/connect", LoginOptions{}))
+		assert.EqualValues(t, 1, started.Load(), "a later call without the request opens the page")
+	}
 }
 
 // The standalone `auth login` path (ForceOAuthFlow on the CLI's own client):

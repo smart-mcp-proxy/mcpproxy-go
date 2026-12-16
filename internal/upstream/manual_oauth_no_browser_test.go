@@ -66,6 +66,9 @@ func TestStartManualOAuthQuick_NoBrowserOpensNothing(t *testing.T) {
 // Without the request the login opens the browser as before (today's
 // behaviour, which the Web UI and the tray rely on).
 func TestStartManualOAuthQuick_DefaultOpensBrowser(t *testing.T) {
+	if !core.BrowserLauncherAvailable() {
+		t.Skip("no browser launcher on this host (xdg-open missing)")
+	}
 	m, launches := noBrowserManager(t, "default-login")
 
 	result, err := m.StartManualOAuthQuick("default-login")

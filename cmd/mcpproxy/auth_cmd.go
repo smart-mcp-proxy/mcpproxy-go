@@ -41,7 +41,7 @@ This is useful when:
 The command will open your default browser for OAuth authorization.
 With --no-browser (or HEADLESS set in this command's environment) no browser
 opens: the authorization URL is printed for you to open, for example in
-another browser profile or on another machine. With 'mcpproxy serve' running
+another browser profile or account. With 'mcpproxy serve' running
 the request goes to the daemon for this login only.
 Use --all to authenticate all servers that require OAuth (confirmation prompt unless --force is used).
 
@@ -320,6 +320,9 @@ func runAuthLoginAllClient(ctx context.Context, client *cliclient.Client, noBrow
 			failedServers[serverName] = err.Error()
 		case noBrowser && result != nil && result.BrowserOpened:
 			fmt.Printf("  ⚠️  %s\n", noBrowserIgnoredHint)
+			if result.AuthURL != "" {
+				fmt.Printf("     The authorization URL: %s\n", result.AuthURL)
+			}
 			successful++
 		case noBrowser && result != nil && result.AuthURL != "":
 			fmt.Printf("  🔗 Open this URL to sign in: %s\n", result.AuthURL)
@@ -351,6 +354,12 @@ func runAuthLoginAllClient(ctx context.Context, client *cliclient.Client, noBrow
 		return fmt.Errorf("%d server(s) failed to authenticate", failed)
 	}
 
+	if noBrowser {
+		// Each login is only started: it finishes when its URL is opened.
+		fmt.Println("\n✅ Sign-in started for every server. Open each URL above to finish;")
+		fmt.Println("   check 'mcpproxy auth status' afterwards.")
+		return nil
+	}
 	fmt.Println("\n✅ All servers authenticated successfully!")
 	return nil
 }

@@ -167,6 +167,21 @@ func IsSignInURL(rawURL string) bool {
 	return false
 }
 
+// BrowserLauncherAvailable reports whether openBrowser has a launcher to
+// run on this host: Linux needs xdg-open on PATH. For tests that assert a
+// launch through the browser-start test hook.
+func BrowserLauncherAvailable() bool {
+	switch runtime.GOOS {
+	case osWindows, osDarwin:
+		return true
+	case osLinux:
+		_, err := exec.LookPath("xdg-open")
+		return err == nil
+	default:
+		return false
+	}
+}
+
 // openBrowser attempts to open the OAuth URL in the default browser
 //
 // Every browser launch goes through here, so HEADLESS and a login that asked
