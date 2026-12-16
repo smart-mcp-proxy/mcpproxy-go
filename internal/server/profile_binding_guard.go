@@ -74,7 +74,7 @@ func (p *MCPProxyServer) bindingGuardActive(idx *profileIndex) bool {
 			tools = p.bindingGuardTools()
 			toolsLoaded = true
 		}
-		if bindingBypassable(idx, cfg, token, tools) {
+		if bindingBypassable(idx, cfg, token, tools, p.livePolicyCompiled()) {
 			return true
 		}
 	}
@@ -104,7 +104,7 @@ func (p *MCPProxyServer) newGuardEvaluation() *guardEvaluation {
 // bypassable is bypassable(b, state): an active named binding is bypassable
 // when the state's config leaves auth off and an anonymous caller could reach
 // more than the binding. A state with no config fails closed.
-func (e *guardEvaluation) bypassable(cfg *config.Config, idx *profileIndex, token *auth.AgentToken) bool {
+func (e *guardEvaluation) bypassable(cfg *config.Config, idx *profileIndex, token *auth.AgentToken, compiled *policydoc.Compiled) bool {
 	if !runtime.ActiveGuardedBinding(token, e.now) || config.EffectiveRequireMCPAuth(cfg) {
 		return false
 	}
@@ -115,7 +115,10 @@ func (e *guardEvaluation) bypassable(cfg *config.Config, idx *profileIndex, toke
 		e.tools = e.p.bindingGuardTools()
 		e.loaded = true
 	}
-	return bindingBypassable(idx, cfg, token, e.tools)
+	if compiled == nil {
+		compiled = e.p.livePolicyCompiled()
+	}
+	return bindingBypassable(idx, cfg, token, e.tools, compiled)
 }
 
 // BindingGuardDelta is the FR-008a "one condition function" (plan D2):
@@ -136,7 +139,7 @@ func (p *MCPProxyServer) BindingGuardDelta(current, candidate runtime.GuardState
 	currentTokens := current.EffectiveTokens(e.now)
 	for i := range currentTokens {
 		t := &currentTokens[i]
-		if e.bypassable(current.Config, curIdx, t) {
+		if e.bypassable(current.Config, curIdx, t, current.Policy) {
 			already[t.Name] = true
 		}
 	}
@@ -144,7 +147,7 @@ func (p *MCPProxyServer) BindingGuardDelta(current, candidate runtime.GuardState
 	candidateTokens := candidate.EffectiveTokens(e.now)
 	for i := range candidateTokens {
 		t := &candidateTokens[i]
-		if !already[t.Name] && e.bypassable(candidate.Config, candIdx, t) {
+		if !already[t.Name] && e.bypassable(candidate.Config, candIdx, t, candidate.Policy) {
 			out = append(out, runtime.BindingRefOf(t))
 		}
 	}
@@ -167,7 +170,7 @@ func (p *MCPProxyServer) BindingGuardValue(state runtime.GuardState) policydoc.G
 	tokens := state.EffectiveTokens(e.now)
 	for i := range tokens {
 		t := &tokens[i]
-		if e.bypassable(state.Config, idx, t) {
+		if e.bypassable(state.Config, idx, t, state.Policy) {
 			out.Bypassable = append(out.Bypassable, t.Name)
 		}
 	}
@@ -206,7 +209,7 @@ func (p *MCPProxyServer) BindingGuardFixes(candidate runtime.GuardState, delta [
 		fixTokens := candidate.EffectiveTokens(e.now)
 		for i := range fixTokens {
 			t := &fixTokens[i]
-			if e.bypassable(&alt, altIdx, t) {
+			if e.bypassable(&alt, altIdx, t, candidate.Policy) {
 				qualifies = false
 				break
 			}
@@ -244,7 +247,7 @@ func (p *MCPProxyServer) BindingGuardActiveBindings() []runtime.BindingRef {
 	tokens = runtime.GuardState{Tokens: tokens, OAuthBindings: oauthBindings}.EffectiveTokens(e.now)
 	var out []runtime.BindingRef
 	for i := range tokens {
-		if e.bypassable(cfg, idx, &tokens[i]) {
+		if e.bypassable(cfg, idx, &tokens[i], nil) {
 			out = append(out, runtime.BindingRefOf(&tokens[i]))
 		}
 	}
@@ -254,7 +257,10 @@ func (p *MCPProxyServer) BindingGuardActiveBindings() []runtime.BindingRef {
 
 var _ runtime.BindingGuard = (*MCPProxyServer)(nil)
 
-func bindingBypassable(idx *profileIndex, cfg *config.Config, token *auth.AgentToken, tools []bindingGuardTool) bool {
+// compiled carries the state's conditional rules (Spec 149 FR-018): after
+// the Spec 108 checks, policydoc.RulesBypassable compares them per tool; nil
+// (no policy document) leaves the Spec 108 comparison alone.
+func bindingBypassable(idx *profileIndex, cfg *config.Config, token *auth.AgentToken, tools []bindingGuardTool, compiled *policydoc.Compiled) bool {
 	if token == nil || token.ProfilePin == "" || idx == nil || idx.cfg == nil || cfg == nil {
 		return false
 	}
@@ -351,7 +357,54 @@ func bindingBypassable(idx *profileIndex, cfg *config.Config, token *auth.AgentT
 			}
 		}
 	}
-	return false
+	return rulesBypassable(compiled, cfg, anonymousReach, boundReach, tools)
+}
+
+// rulesBypassable is the rule part of the guard (Spec 149 FR-018, T096):
+// the profiles reachable without and with the credential, compared per tool
+// by policydoc.RulesBypassable.
+func rulesBypassable(compiled *policydoc.Compiled, cfg *config.Config, anonymousReach, boundReach []string, tools []bindingGuardTool) bool {
+	if compiled == nil {
+		return false
+	}
+	// A profile the compiled document does not hold comes from a Spec 108
+	// write (create, rename) checked against the document in force. It
+	// carries no conditional rule (Spec 108 cannot express one), so it is
+	// compiled from the state's own configuration and compared beside the
+	// document's profiles.
+	var fromCfg *policydoc.Compiled
+	fromCfgDone := false
+	lookup := func(n string) *policydoc.CompiledProfile {
+		if cp := compiled.Profiles[n]; cp != nil {
+			return cp
+		}
+		if !fromCfgDone {
+			fromCfgDone = true
+			if cfg != nil {
+				if doc, issues := policydoc.FromConfig(cfg.Profiles, "", nil); doc != nil && len(issues) == 0 {
+					fromCfg, _ = policydoc.Compile(doc, 0, "")
+				}
+			}
+		}
+		if fromCfg != nil {
+			return fromCfg.Profiles[n]
+		}
+		return nil
+	}
+	pick := func(names []string) []*policydoc.CompiledProfile {
+		out := make([]*policydoc.CompiledProfile, 0, len(names))
+		for _, n := range names {
+			if cp := lookup(n); cp != nil {
+				out = append(out, cp)
+			}
+		}
+		return out
+	}
+	gtools := make([]policydoc.GuardTool, 0, len(tools))
+	for _, t := range tools {
+		gtools = append(gtools, policydoc.GuardTool{Server: t.server, Tool: t.tool, Intrinsic: t.tier})
+	}
+	return policydoc.RulesBypassable(pick(anonymousReach), pick(boundReach), gtools)
 }
 
 // anonymousReachResolves reports whether anonymous access under cfg grants

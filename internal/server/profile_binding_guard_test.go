@@ -235,7 +235,7 @@ func TestBindingBypassable_FR008aReachabilityMatrix(t *testing.T) {
 			cfg.Profiles = tt.profiles
 			idx := newProfileIndex(cfg)
 			binding := &auth.AgentToken{Kind: auth.KindClient, ProfileMode: tt.mode, ProfilePin: tt.pin}
-			require.Equal(t, tt.want, bindingBypassable(idx, cfg, binding, tt.tools))
+			require.Equal(t, tt.want, bindingBypassable(idx, cfg, binding, tt.tools, nil))
 		})
 	}
 }

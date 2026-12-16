@@ -231,26 +231,25 @@ func TestRequiredFeatures(t *testing.T) {
 	if got != "args,ask,cel,limit,users" {
 		t.Fatalf("RequiredFeatures = %s", got)
 	}
-	// FR-004: no door enforces args or cel yet (slice 4b), so Validate
-	// still rejects them; DecideCall implements them (slice 4a).
-	if len(ImplementedFeatures()) != 0 {
-		t.Fatalf("no feature is enforced on every door yet, got %v", ImplementedFeatures())
+	// FR-004: every door enforces args and cel (slice 4b); limit waits for
+	// the doors to charge and release budgets (slice 6b).
+	if got := strings.Join(ImplementedFeatures(), ","); got != "args,cel" {
+		t.Fatalf("ImplementedFeatures = %v, want args,cel", got)
 	}
 	if got := strings.Join(DecidableFeatures(), ","); got != "args,cel,limit" {
 		t.Fatalf("DecideCall implements args, cel and limit, got %v", got)
 	}
 }
 
-// TestValidate_DecidableButNotEnforced pins the fail-closed gate between
-// slices 4a and 4b: a document with argument or CEL rules compiles (the
-// decision library), but Validate, the gate for anything put in force,
-// still rejects it, because no door calls DecideCall yet and the Spec 108
-// projection would drop the conditional rules (fail open).
+// TestValidate_DecidableButNotEnforced pins the fail-closed gate: args and
+// cel are enforced on every door since slice 4b, so Validate accepts them;
+// limit is decidable (Compile accepts it) but no door charges budgets yet,
+// so Validate rejects it.
 func TestValidate_DecidableButNotEnforced(t *testing.T) {
 	src := "version: mcpproxy.policy/v1\nrequires: [args, cel]\nprofiles:\n  a:\n    servers: [github]\n    rules:\n      - {id: r, effect: deny, tools: ['github:push'], args: {force: {equals: true}}, when: 'args.n > 1'}\n"
 	doc, errs, _ := Load([]byte(src), nil)
-	if !hasIssue(errs, "/requires/0", CodeUnsupportedFeature) || !hasIssue(errs, "/requires/1", CodeUnsupportedFeature) {
-		t.Fatalf("Validate accepted args/cel before the doors enforce them: %+v", errs)
+	if len(errs) != 0 {
+		t.Fatalf("Validate rejected args/cel, which every door enforces: %+v", errs)
 	}
 	if _, err := Compile(doc, 1, ""); err != nil {
 		t.Fatalf("Compile must accept the decidable features: %v", err)

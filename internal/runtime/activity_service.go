@@ -913,6 +913,11 @@ func (s *ActivityService) handleToolCallCompleted(evt Event) {
 
 // handlePolicyDecision persists a policy decision event.
 func (s *ActivityService) handlePolicyDecision(evt Event) {
+	if evt.Payload[payloadKeyPersisted] == true {
+		// A rule refusal: RecordPolicyRuleRefusal wrote the row before the
+		// event (Spec 149 R10); the event is for live subscribers only.
+		return
+	}
 	serverName := getStringPayload(evt.Payload, "server_name")
 	toolName := getStringPayload(evt.Payload, "tool_name")
 	sessionID := getStringPayload(evt.Payload, "session_id")

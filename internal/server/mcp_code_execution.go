@@ -303,7 +303,7 @@ func (p *MCPProxyServer) handleCodeExecution(ctx context.Context, request mcp.Ca
 	// form is wired so the lookup's read is the nested call's ONE persisted
 	// read: the bridge (CallToolWithGate) dispatches on the gate it captured
 	// rather than taking a second one (codex r9 I1).
-	options.ToolGateFunc = func(serverName, toolName string) (string, jsruntime.ToolGate) {
+	options.ToolGateFunc = func(serverName, toolName string, callArgs map[string]interface{}) (string, jsruntime.ToolGate) {
 		required, rawGate := p.lookupToolGate(serverName, toolName)
 		sandbox, ok := rawGate.(*sandboxGate)
 		if !ok || sandbox == nil || profileResolution.Policy == nil {
@@ -313,12 +313,20 @@ func (p *MCPProxyServer) handleCodeExecution(ctx context.Context, request mcp.Ca
 		if !sandbox.gated {
 			identity = p.resolveExactToolIdentityWith(nil, serverName, toolName)
 		}
-		admitted, reason, tier := profileResolution.Policy.Decide(
-			serverName, toolName, profile.IntrinsicTier(identity.Annotations, identity.Found),
-		)
-		if !admitted && reason != profile.ReasonServerNotInProfile {
-			sandbox.profileRefusal, sandbox.profileBlockReason = profileToolPolicyRefusal(reason, tier, profileResolution.Policy.Cap, serverName, toolName, profileRefusalSubject(profileResolution, profileIdx))
+		// Spec 149 FR-010: nested calls decide with the same function as
+		// every other door, on the arguments the sub-call dispatches with.
+		// The sandbox writes the attempt's tool_call row and audit line
+		// (nestedAuthzObserver), so the decision row is its companion.
+		decision := p.decideCallPolicy(ctx, callPolicyRequest{
+			Door: storage.PolicyDoorCodeExecution, Resolution: profileResolution, Index: profileIdx,
+			Server: serverName, Tool: toolName, Annotations: identity.Annotations, AnnotationsFound: identity.Found,
+			Args: callArgs, SessionID: sessionID, Companion: true,
+		})
+		if decision.Refused {
+			sandbox.profileRefusal, sandbox.profileBlockReason = decision.Message, decision.BlockReason
+			return required, rawGate
 		}
+		sandbox.decision = decision
 		return required, rawGate
 	}
 
@@ -847,6 +855,17 @@ type sandboxGate struct {
 	gated              bool
 	profileRefusal     string
 	profileBlockReason profile.BlockReason
+	// decision is the admitted policy decision of the call (Spec 149); the
+	// dispatch marks it dispatched, a refusal after the lookup releases it.
+	decision *callPolicyResult
+}
+
+// ReleaseGate gives back the decision's limit units when the sandbox refuses
+// the call after the lookup (jsruntime releaseGate).
+func (g *sandboxGate) ReleaseGate() {
+	if g != nil {
+		g.decision.Release()
+	}
 }
 
 // The sandbox asserts these two methods separately (jsruntime
@@ -898,6 +917,10 @@ func (u *upstreamToolCaller) CallToolWithGate(ctx context.Context, serverName, t
 		return u.CallTool(ctx, serverName, toolName, args)
 	case !captured.gated && u.proxy != nil && u.proxy.storage != nil:
 		return u.CallTool(ctx, serverName, toolName, args)
+	}
+	if captured.decision != nil {
+		defer captured.decision.Release()
+		ctx = withCallPolicyResult(ctx, captured.decision)
 	}
 	return u.callTool(ctx, serverName, toolName, args, captured.gate, captured.gated)
 }
@@ -1049,6 +1072,13 @@ func (u *upstreamToolCaller) callTool(ctx context.Context, serverName, toolName 
 	// line is written HERE, ahead of the upstream call (no Started event is
 	// emitted for a nested call, so the funnel that writes it for the other
 	// paths never runs on this one).
+	// Spec 149 step 7 (ask): after every other gate, before the dispatch.
+	if decision := callPolicyResultFrom(ctx); decision != nil && u.proxy != nil {
+		if refusal := u.proxy.askBeforeDispatch(ctx, decision); refusal != nil {
+			return nil, errors.New(refusal.Message)
+		}
+		decision.MarkDispatched()
+	}
 	if u.proxy != nil {
 		u.proxy.auditAuthz(ctx, "allow", "")
 	}

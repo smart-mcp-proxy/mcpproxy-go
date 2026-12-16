@@ -412,6 +412,22 @@ All commands support `--output json`, `--output yaml`, or `--json` for machine-r
 
 A call MCPProxy refused before it ran (a profile, a token, a quarantined server) is stored as a `policy_decision` row with status `blocked`, not as a `tool_call` row. The `attempts=true` selection lists it beside the calls that ran, so a list of tool calls holds one row per attempt; the Web UI's Tool calls view and `mcpproxy activity list --view calls` use it. A call that was dispatched and then refused has its own `tool_call` row (status `error`) and a blocking decision next to it marked `companion: true`; that decision is not an attempt of its own, so `attempts=true` leaves it out, `GET /api/v1/activity/summary` counts it in `other_count` instead of `blocked_count`, and it is not counted in `call_count`. Decisions written before work sessions existed carry no `companion` mark; where the work-session index paired one with its call row, `attempts=true` follows that pairing.
 
+### Refusals by a policy rule
+
+A call refused by a rule of the [policy file](policy.md) is a `policy_decision` row whose `id` is the `decision_id` the refusal names, written before the refusal is returned. It carries `policy_rule`:
+
+| Field | Meaning |
+|-------|---------|
+| `rule_id`, `effect` | The deciding rule |
+| `step`, `reason` | `deny` / `require` / `admission`, and `denied_by_rule`, `requirement_failed`, `allow_conditions_failed` or `rule_unevaluable` |
+| `revision` | The policy revision that decided (`mcpproxy policy rule show <profile> <rule> --revision <n>` shows that rule) |
+| `arg_path`, `matcher_kind` | The argument and matcher kind that decided; never the value |
+| `door` | Where the call came in |
+
+`block_reason` is `policy_deny`, `policy_require`, `policy_allow_conditions` or `policy_unevaluable`. Filters: `rule_id` and `policy_revision` (CLI `--rule`, `--policy-revision`); the CSV export adds `rule_id`, `rule_effect` and `decision_step`.
+
+A non-administrator sees `policy_rule` only on its own rows decided under the profile in force for it (its pin, binding, URL or session profile). On every other row it can read, `policy_rule` is absent, `block_reason` and the reason metadata read `blocked_by_policy`, and the `rule_id` / `policy_revision` filters never match the row, so counts, export, CSV, SSE and the CLI reveal nothing about another profile's rules.
+
 ### List Activity
 
 ```bash

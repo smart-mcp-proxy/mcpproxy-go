@@ -52,6 +52,7 @@ func buildPolicyTool() mcp.Tool {
 		mcp.WithString("decision_id", mcp.Description("submit/suggest: the refused call this answers.")),
 		mcp.WithString("tool", mcp.Description("explain: server:tool.")),
 		mcp.WithString("subject", mcp.Description("explain: token:<name>, client:<id>, profile:<name> or anonymous (administrators only).")),
+		mcp.WithObject("arguments", mcp.Description("explain: sample call arguments; the answer names the rule that decides the call.")),
 		mcp.WithString("id", mcp.Description("proposal_status: one proposal id; omit for all of yours.")),
 	)
 }
@@ -148,12 +149,37 @@ func (p *MCPProxyServer) handlePolicy(ctx context.Context, request mcp.CallToolR
 		responseText = string(raw)
 		result = mcp.NewToolResultText(responseText)
 	}
+	recorded := policyToolActivityArgs(args)
 	if errText != "" {
-		p.emitActivityInternalToolCall(ctx, policyToolName, "", "", "", sessionID, requestID, "error", errText, measuredSince(start), args, nil, nil, "")
+		if _, sampled := args["arguments"]; sampled {
+			errText = "[withheld]"
+		}
+		p.emitActivityInternalToolCall(ctx, policyToolName, "", "", "", sessionID, requestID, "error", errText, measuredSince(start), recorded, nil, nil, "")
 	} else {
-		p.emitActivityInternalToolCall(ctx, policyToolName, "", "", "", sessionID, requestID, "success", "", measuredSince(start), args, redactBuiltinResponseForActivity(responseText), nil, "")
+		recordedResponse := redactBuiltinResponseForActivity(responseText)
+		if _, sampled := args["arguments"]; sampled {
+			// The answer to explain with sample arguments may quote them
+			// (a schema error names the value): withheld like the arguments.
+			recordedResponse = "[withheld]"
+		}
+		p.emitActivityInternalToolCall(ctx, policyToolName, "", "", "", sessionID, requestID, "success", "", measuredSince(start), recorded, recordedResponse, nil, "")
 	}
 	return result, nil
+}
+
+// policyToolActivityArgs is what the policy tool's activity row records of
+// its arguments: explain's sample `arguments` are never recorded (Spec 149
+// FR-023), only that they were given.
+func policyToolActivityArgs(args map[string]any) map[string]any {
+	if _, ok := args["arguments"]; !ok {
+		return args
+	}
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		out[k] = v
+	}
+	out["arguments"] = "[withheld]"
+	return out
 }
 
 // policyToolArgs decodes the candidate arguments.
@@ -303,8 +329,23 @@ func (p *MCPProxyServer) runPolicyOperation(ctx context.Context, caller runtime.
 		return map[string]any{"proposals": list}, nil
 	case "explain":
 		return p.policyExplain(ctx, caller, res, args)
-	default: // suggest
-		return nil, &profilesArgError{msg: "suggest: not available in this release", field: "operation"}
+	default: // suggest (Spec 149 FR-037a): an administrator, or a proposer for its own refusals
+		id, _, err := argString(args, "decision_id")
+		if err != nil {
+			return nil, err
+		}
+		if id == "" {
+			return nil, missingArg(op, "decision_id")
+		}
+		notFound := &profilesArgError{msg: "decision not found", field: "decision_id"}
+		if !caller.Admin && !rt.CanProposePolicy(caller) {
+			return nil, notFound
+		}
+		out, err := rt.SuggestPolicy(ctx, id)
+		if errors.Is(err, runtime.ErrSuggestionNotFound) {
+			return nil, notFound
+		}
+		return out, err
 	}
 }
 
@@ -372,6 +413,14 @@ func (p *MCPProxyServer) policyExplain(ctx context.Context, caller runtime.Polic
 	tool, err := requireString(args, "explain", "tool")
 	if err != nil {
 		return nil, err
+	}
+	// Spec 149 FR-023: sample arguments decide a call and name the rule.
+	if raw, ok := args["arguments"]; ok && raw != nil {
+		sample, isObj := raw.(map[string]any)
+		if !isObj {
+			return nil, invalidArg("arguments", "must be an object")
+		}
+		ctx = runtime.WithExplainArguments(ctx, sample)
 	}
 	subject, _, err := argString(args, "subject")
 	if err != nil {

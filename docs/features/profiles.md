@@ -92,6 +92,8 @@ One predicate computes the decision, and everything uses it: discovery, executio
 5. The tool's tier is above `max_tier`: **`above_tier_cap`**.
 6. Otherwise admitted.
 
+With a [policy file](policy.md) in force, rules can also look at a call's arguments: a conditional `deny` or `require` is decided per call (it never hides a tool from a listing), and a conditional `allow` admits a call above the cap only when its conditions hold. A refusal by such a rule names the rule and a decision id, never the profile.
+
 Patterns are `server:tool` with `*` as the only wildcard, matched case-sensitively. A pattern naming a server outside `servers` is saved with a warning and ignored. Saving a profile (create or replace) also returns one warning per `tools.classify` entry that no longer applies (`classify entry "server:tool" is stale: annotated|missing`), the same entries the effective-tools view reports as stale.
 
 ## What a caller sees
@@ -142,7 +144,7 @@ While `require_mcp_auth` is **off**, a client bound to a named profile could esc
 a client bound to profile <p> could escape it by omitting its credential while require_mcp_auth is off
 ```
 
-It lists the bindings concerned and two fixes: turn `require_mcp_auth` on, or set `anonymous_profile` to a profile that is not wider than the binding. After either, the same request succeeds. "Wider" compares everything a caller can reach: servers, tier cap, unannotated handling, allow and deny rules, `switchable_to` reachability and the code-execution and management capabilities. The refusal text and code are the same on REST, the CLI, the Web UI, macOS and MCP.
+It lists the bindings concerned and two fixes: turn `require_mcp_auth` on, or set `anonymous_profile` to a profile that is not wider than the binding. After either, the same request succeeds. "Wider" compares everything a caller can reach: servers, tier cap, unannotated handling, allow and deny rules, `switchable_to` reachability and the code-execution and management capabilities. With a policy file it also compares conditional rules: the anonymous side is wider when it lacks a conditional `deny` or `require` the bound profile has, has a conditional `allow` the bound profile lacks, or either side has a rule that reads `subject`. The refusal text and code are the same on REST, the CLI, the Web UI, macOS and MCP.
 
 ## Management tools
 

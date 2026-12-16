@@ -39,7 +39,7 @@ func (g *gatedMockCaller) CallToolWithGate(ctx context.Context, serverName, tool
 func gateLookup(tier string) (ToolGateLookup, *int) {
 	var seq int
 	var mu sync.Mutex
-	return func(serverName, toolName string) (string, ToolGate) {
+	return func(serverName, toolName string, _ map[string]interface{}) (string, ToolGate) {
 		mu.Lock()
 		defer mu.Unlock()
 		seq++
