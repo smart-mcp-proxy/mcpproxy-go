@@ -14,6 +14,7 @@ vi.mock('@/services/api', () => ({
   default: {
     hasAPIKey: vi.fn(() => true),
     getProfile: vi.fn(),
+    getPolicy: vi.fn(),
     getProfiles: vi.fn(),
     getProfileEffectiveTools: vi.fn(),
     updateProfile: vi.fn(),

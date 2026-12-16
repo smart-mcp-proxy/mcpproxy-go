@@ -88,7 +88,9 @@ const checking = ref(false)
 const checkError = ref('')
 const explanation = ref<AccessExplanation | null>(null)
 // A verdict is for the form it was checked against: an edit clears it.
-watch(() => JSON.stringify(props.candidate ?? null), () => { explanation.value = null })
+watch(() => {
+  try { return JSON.stringify(props.candidate?.() ?? null) } catch { return 'unbuildable' }
+}, () => { explanation.value = null })
 
 async function check() {
   if (!props.profileName || !props.candidate) return

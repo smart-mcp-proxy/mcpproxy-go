@@ -208,3 +208,27 @@ describe('round-1 review fixes', () => {
     expect(profileFromDraft(empty, fieldsFromProfile(empty), fieldsFromProfile(empty), [])).toEqual(empty)
   })
 })
+
+describe('round-2 review fixes', () => {
+  it('toggling optional keeps an untouched operand as loaded', () => {
+    const rule: PolicyRule = { id: 'r', effect: 'deny', tools: ['a:b'], args: { name: { one_of: [' x ', '  y'] } } }
+    const draft = ruleToDraft(rule)
+    draft.form.args[0].optional = true
+    expect(draftToRule(draft).args).toEqual({ name: { optional: true, one_of: [' x ', '  y'] } })
+  })
+
+  it('a tool of a multi-tool rule switched off and on goes back into that rule', () => {
+    const loaded = [{ id: 'named', effect: 'deny', description: 'why', tools: ['a:x', 'a:y'] }].map(r => ruleToDraft(r as PolicyRule))
+    const on = toggleTool(toggleTool(loaded, 'deny', 'a:x', loaded), 'deny', 'a:x', loaded)
+    expect(on.map(d => draftToRule(d))).toEqual([{ id: 'named', effect: 'deny', description: 'why', tools: ['a:x', 'a:y'] }])
+  })
+
+  it('two loaded rules naming the same tool both come back', () => {
+    const loaded = [
+      { id: 'one', effect: 'deny', description: 'first', tools: ['a:x'] },
+      { id: 'two', effect: 'deny', description: 'second', tools: ['a:x'] },
+    ].map(r => ruleToDraft(r as PolicyRule))
+    const on = toggleTool(toggleTool(loaded, 'deny', 'a:x', loaded), 'deny', 'a:x', loaded)
+    expect(on.map(d => draftToRule(d))).toEqual(loaded.map(d => d.original))
+  })
+})

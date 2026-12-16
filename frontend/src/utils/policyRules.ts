@@ -283,6 +283,13 @@ function parseScalar(text: string, type: ScalarType, label: string, problems: Fo
 export function rowToMatcher(row: MatcherRow, problems: FormProblem[] = [], field = ''): PolicyMatcher {
   if (rowUnchanged(row)) return clone(row.source!.matcher)
   const m: Record<string, unknown> = {}
+  const src = row.source
+  if (src && src.kind === row.kind && src.value === row.value && src.valueType === row.valueType) {
+    // Only the path or `optional` changed: the operand stays as loaded.
+    if (row.optional) m.optional = true
+    m[row.kind] = clone((src.matcher as Record<string, unknown>)[row.kind])
+    return m as PolicyMatcher
+  }
   if (row.optional) m.optional = true
   const label = row.path || 'argument'
   switch (matcherShape(row.kind)) {
@@ -398,15 +405,30 @@ export function toggleTool(drafts: RuleDraft[], effect: 'allow' | 'deny', key: s
     }
     return out
   }
-  // Switched off and on again: the loaded rule that held exactly this tool comes
-  // back as it was (id, description, position), not as a new generated rule.
+  // Switched off and on again: every loaded rule that listed this tool gets it
+  // back in its own place (id, description, position kept), not a new
+  // generated rule. A rule edited since keeps its edits.
   const used = usedRuleIds(drafts)
-  const at = loaded.findIndex(d => isSimpleRule(d, effect) && lines(d.form.tools).length === 1 && lines(d.form.tools)[0] === key && !used.has(d.form.id.trim()))
-  if (at >= 0) {
-    const out = [...drafts]
-    out.splice(Math.min(at, out.length), 0, loaded[at])
-    return out
-  }
+  const out = [...drafts]
+  loaded.forEach((l, at) => {
+    if (!isSimpleRule(l, effect)) return
+    const ltools = lines(l.form.tools)
+    if (!ltools.includes(key)) return
+    const id = l.form.id.trim()
+    const i = out.findIndex(d => !d.readOnly && d.form.id.trim() === id)
+    if (i >= 0) {
+      if (!isSimpleRule(out[i], effect)) return
+      const cur = lines(out[i].form.tools)
+      if (cur.includes(key)) return
+      const merged = [...ltools.filter(t => t === key || cur.includes(t)), ...cur.filter(t => !ltools.includes(t))]
+      const form = { ...out[i].form, tools: merged.join('\n') }
+      out[i] = JSON.stringify(form) === JSON.stringify(l.form) ? l : { ...out[i], form }
+    } else if (!used.has(id)) {
+      const restored = ltools.length === 1 ? l : { ...l, form: { ...l.form, tools: key } }
+      out.splice(Math.min(at, out.length), 0, restored)
+    }
+  })
+  if (simpleList(out, effect).includes(key)) return out
   return [...drafts, newRuleDraft({ id: nextRuleId(drafts, effect), effect, selector: 'tools', tools: key })]
 }
 

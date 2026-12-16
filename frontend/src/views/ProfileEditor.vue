@@ -182,7 +182,7 @@
               </div>
             </details>
           </template>
-          <p v-else-if="policyError" role="alert" class="text-sm text-error" data-test="policy-load-error">{{ policyError }}. Rules are not shown and saving is blocked until the policy can be read. <button type="button" class="btn btn-ghost btn-xs" @click="reloadFromServer">Retry</button></p>
+          <p v-else-if="policyError" role="alert" class="text-sm text-error" data-test="policy-load-error">{{ policyError }}. Rules are not shown and saving is blocked until the policy can be read. <button v-if="!dirty" type="button" class="btn btn-ghost btn-xs" @click="reloadFromServer">Retry</button><template v-else> Discard your edits to retry.</template></p>
           <p v-else-if="policyNote" class="text-xs opacity-70" data-test="policy-legacy-note">{{ policyNote }}</p>
 
           <!-- Assigned to: who points at this profile (administrators only). -->
@@ -588,6 +588,9 @@ async function loadProfile(ticket: number = ++loadTicket, adoptPolicy = false): 
     const [view, policy] = await Promise.all([api.getProfile(name), loadPolicy()])
     if (ticket !== loadTicket) return false
     const keep = !adoptPolicy && policyMode.value && dirty.value && policyData.value !== null && props.name === name
+    // A clean policy draft follows a newer revision: its rules are reloaded with
+    // it, so the form never shows one revision's rules against another's base.
+    const follow = !adoptPolicy && !keep && policyMode.value && policy.data?.revision !== policyData.value?.revision
     if (keep) {
       if (policy.data?.revision !== policyData.value?.revision) changedElsewhere.value = true
     } else {
@@ -597,6 +600,7 @@ async function loadProfile(ticket: number = ++loadTicket, adoptPolicy = false): 
     saved.value = view
     notFound.value = false
     loadError.value = ''
+    if (follow) resetDraft()
   } catch (err) {
     if (ticket !== loadTicket) return false
     if ((err as ApiError).status === 404) notFound.value = true
@@ -614,13 +618,13 @@ async function loadPolicy(): Promise<{ data: PolicyDocumentData | null; error: s
   try {
     const data = await api.getPolicy()
     policyNote.value = data?.revision ? '' : 'Rules with conditions need a policy file; it is created with the first profile change.'
-    return { data: data?.revision && data.document ? data : null, error: '' }
+    if (data?.revision && !data.document) return { data: null, error: `Policy revision ${data.revision} came without its document` }
+    return { data: data?.revision ? data : null, error: '' }
   } catch (err) {
     policyNote.value = ''
-    // Only an answer (or a network failure, status 0) says something about the
-    // core; 404 is a core without the route.
-    const status = (err as ApiError).status
-    if (typeof status !== 'number' || status === 404) return { data: null, error: '' }
+    // 404 is a core without the route; anything else (an error status, a
+    // network failure, an unreadable answer) may hide a policy in force.
+    if ((err as ApiError).status === 404) return { data: null, error: '' }
     return { data: null, error: describeError(err, 'Could not read the policy') }
   }
 }
@@ -787,6 +791,13 @@ async function confirmPolicySave() {
         await loadProfile(ticket, true)
         if (ticket !== loadTicket || props.name !== name) return
         if (draftSnapshot() === sent) { resetDraft(); remoteBase.value = null }
+        else if (result.revision?.id && policyData.value?.revision !== result.revision.id) {
+          // Edits kept, and the policy moved again after this write: their base
+          // is the revision just written (its document is what was sent), so the
+          // next save reports the later change instead of undoing it.
+          policyData.value = { ...policyData.value!, revision: result.revision.id, document: candidate }
+          changedElsewhere.value = true
+        }
         savedNote.value = result.noChange ? 'No change' : `Saved as revision ${result.revision?.id ?? ''}`.trim()
         void profiles.fetchProfiles()
         await loadTools(loadTicket)

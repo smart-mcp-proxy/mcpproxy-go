@@ -216,6 +216,38 @@ describe('policy save flow (T114)', () => {
     expect(wrapper.get('[data-test="profile-save-error"]').text()).toContain('Nothing was saved')
   })
 
+  it('a clean form follows a newer revision on reload, rules included', async () => {
+    const wrapper = await mountEditor()
+    const moved = structuredClone(DOC)
+    moved.profiles['work-ro'].rules!.push({ id: 'deny-9', effect: 'deny', tools: ['github:delete'] })
+    ;(api.getPolicy as any).mockResolvedValue({ revision: 8, document: moved, yaml: '', health: { state: 'ok', revision: 8 } })
+    wrapper.findComponent(AssignClientDialog).vm.$emit('assigned')
+    await flushPromises()
+    expect(wrapper.findAll('[data-test^="policy-rule-id-"]').map(w => w.text())).toContain('deny-9')
+    expect(wrapper.get('[data-test="profile-save-status"]').text()).not.toBe('Unsaved changes')
+  })
+
+  it('a later revision seen by the post-save reload does not become the base of kept edits', async () => {
+    const wrapper = await mountEditor()
+    await editTitleAndSave(wrapper)
+    ;(api.putPolicy as any).mockResolvedValue({ status: 200, revision: { id: 8 }, label: 'narrowing', warnings: [] })
+    let release!: (v: unknown) => void
+    ;(api.getPolicy as any).mockReturnValue(new Promise(r => { release = r }))
+    confirmButton().click()
+    await flushPromises()
+    await wrapper.get('#profile-description').setValue('typed during the reload')
+    const later = structuredClone(DOC)
+    later.profiles['work-ro'].title = 'Work RO 2'
+    later.profiles['work-ro'].rules!.push({ id: 'deny-9', effect: 'deny', tools: ['github:delete'] })
+    release({ revision: 9, document: later, yaml: '', health: { state: 'ok', revision: 9 } })
+    await flushPromises()
+    ;(api.diffPolicy as any).mockResolvedValue({ ...DIFF, base_revision: 9 })
+    await wrapper.get('[data-test="profile-form"]').trigger('submit')
+    await flushPromises()
+    // The dialog compares against revision 8 (what was written): revision 9 is reported, not undone.
+    expect(document.querySelector('[data-test="policy-diff-stale"]')).not.toBeNull()
+  })
+
   it('edits typed while the post-save reload runs stay in the draft', async () => {
     const wrapper = await mountEditor()
     await editTitleAndSave(wrapper)
