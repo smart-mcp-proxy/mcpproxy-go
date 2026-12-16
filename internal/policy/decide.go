@@ -112,6 +112,10 @@ func (d Decision) Restamp(now time.Time) { d.reservation.Restamp(now) }
 // HoldsUnits reports whether the decision took limit units.
 func (d Decision) HoldsUnits() bool { return d.reservation != nil }
 
+// UnitsPending reports whether the decision's units still wait for the
+// dispatch (WithBudgetAtDispatch, no Restamp or Release yet).
+func (d Decision) UnitsPending() bool { return d.reservation.Pending() }
+
 // DecideOption configures the limit step of DecideCall.
 type DecideOption func(*decideOptions)
 

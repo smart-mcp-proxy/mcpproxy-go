@@ -71,17 +71,16 @@ type callPolicyResult struct {
 	now func() time.Time
 }
 
-// MarkDispatched records that the call is being sent upstream: its limit
-// units are spent, counted from now (Restamp), and Release no longer gives
-// them back.
+// MarkDispatched records that the door sends the call upstream. Its limit
+// units stay pending (counted, and never leaving a window) until the
+// transport hand-off charges them (withDispatchHook): a call that waits in
+// an admission queue keeps holding them, and a call never handed over gives
+// them back at Release.
 func (r *callPolicyResult) MarkDispatched() {
 	if r == nil {
 		return
 	}
 	r.dispatched = true
-	if r.now != nil {
-		r.Decision.Restamp(r.now())
-	}
 }
 
 // withDispatchHook returns ctx with a transport dispatch hook that counts
@@ -118,10 +117,11 @@ func (r *callPolicyResult) settleDispatch(dispatchCtx context.Context) {
 }
 
 // Release gives back the limit units of an admitted call that was not
-// dispatched after all (another gate refused it). Doors defer it right after
-// decideCallPolicy; it is a no-op once MarkDispatched ran and on a refusal.
+// dispatched after all: another gate refused it, or it was never handed to
+// the transport (its units are still pending). Doors defer it right after
+// decideCallPolicy; units charged at a hand-off are kept.
 func (r *callPolicyResult) Release() {
-	if r == nil || r.dispatched {
+	if r == nil || (r.dispatched && !r.Decision.UnitsPending()) {
 		return
 	}
 	r.Decision.Release()

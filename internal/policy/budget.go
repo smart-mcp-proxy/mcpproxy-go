@@ -117,6 +117,16 @@ type ruleBudget struct {
 	// units, so a rule restored before they are dispatched still counts
 	// them; it goes once the last one is dispatched or released.
 	dropped bool
+	// n is the rule's N in the newest revision Sync saw (0 before any
+	// Sync): a request decided under an older revision is counted against
+	// the newer revision's limit.
+	n int
+}
+
+// stale reports whether the request was decided under a revision older
+// than the newest one Sync saw.
+func (b *Budgets) stale(r BudgetRequest) bool {
+	return r.Revision != 0 && r.Revision < b.revision
 }
 
 // drop removes the rule's budget, or keeps only its pending units.
@@ -201,6 +211,9 @@ func (b *Budgets) reserveUnits(now time.Time, pending bool, reqs []BudgetRequest
 	for _, r := range reqs {
 		rk := budgetRuleKey{r.Key.Profile, r.Key.Rule}
 		rb := b.rules[rk]
+		if rb == nil || (rb.dropped && b.stale(r)) {
+			continue // a stale request on a rule the newer revision removed
+		}
 		if pending {
 			rb.pending[r.Key.Caller]++
 			res.units = append(res.units, reservedUnit{rule: rk, caller: r.Key.Caller, at: now})
@@ -251,6 +264,18 @@ func (b *Budgets) check(now time.Time, apply bool, reqs []BudgetRequest) *Budget
 		}
 		rk := budgetRuleKey{r.Key.Profile, r.Key.Rule}
 		rb := b.rules[rk]
+		if b.stale(r) {
+			// Decided under an older revision. A rule the newer revision
+			// removed is neither recreated nor restored for it (it takes no
+			// unit); a rule still in force counts it under the newer
+			// revision's limit.
+			if rb == nil || rb.dropped {
+				continue
+			}
+			if rb.n > 0 {
+				window, n = rb.window, rb.n
+			}
+		}
 		if rb == nil {
 			if apply {
 				rb = b.newRule(window)
@@ -268,11 +293,6 @@ func (b *Budgets) check(now time.Time, apply bool, reqs []BudgetRequest) *Budget
 			} else {
 				continue
 			}
-		}
-		if rb.window != window && r.Revision != 0 && r.Revision < b.revision {
-			// Decided under an older revision: the store's unit is the
-			// newer revision's.
-			window = rb.window
 		}
 		if rb.window != window {
 			if !apply {
@@ -359,6 +379,17 @@ func (r *Reservation) Release() {
 			}
 		}
 	})
+}
+
+// Pending reports whether the reservation's units still wait for the
+// dispatch (ReservePending, no Restamp or Release yet). False on nil.
+func (r *Reservation) Pending() bool {
+	if r == nil || r.b == nil {
+		return false
+	}
+	r.b.mu.Lock()
+	defer r.b.mu.Unlock()
+	return r.pending && !r.released
 }
 
 // Restamp moves the call's units to now, the time it was dispatched: a unit
@@ -478,11 +509,12 @@ func (b *Budgets) Sync(c *Compiled, now time.Time) {
 			b.drop(rk, rb)
 			continue
 		}
-		window, _, ok := rule.Limit.Window()
+		window, n, ok := rule.Limit.Window()
 		if !ok {
 			b.drop(rk, rb)
 			continue
 		}
+		rb.n = n
 		if rb.dropped {
 			b.restore(rb, window)
 			continue
@@ -500,8 +532,9 @@ func (b *Budgets) Sync(c *Compiled, now time.Time) {
 			}
 			for i := range cp.Limit {
 				rk := budgetRuleKey{name, cp.Limit[i].ID}
-				if window, _, ok := cp.Limit[i].Limit.Window(); ok && b.rules[rk] == nil {
+				if window, n, ok := cp.Limit[i].Limit.Window(); ok && b.rules[rk] == nil {
 					b.rules[rk] = b.newRule(window)
+					b.rules[rk].n = n
 				}
 			}
 		}

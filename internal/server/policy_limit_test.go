@@ -753,14 +753,14 @@ func TestPolicyLimit_UnitCountsFromDispatch(t *testing.T) {
 	})
 	read := limCallTool("read")
 	ctx := limToken("lim-stamp")
-	// Decided at 0, past the door's gates at 10, handed to the upstream
-	// connection at 20 (after any admission queue).
+	// Decided at 0, handed to the upstream connection at 10 (after any
+	// admission queue): the unit counts from the hand-off.
 	require.False(t, read(t, f, ctx, "act", map[string]any{}).refused)
-	require.EqualValues(t, 3, reads.Load(), "decision, door dispatch and transport hand-off each read the clock")
+	require.EqualValues(t, 2, reads.Load(), "the decision and the transport hand-off each read the clock")
 	f.proxy.policyLimits.setClock(func() time.Time { return base.Add(40 * time.Second) })
 	out := read(t, f, ctx, "act", map[string]any{})
 	requireRateLimited(t, "second", out)
-	require.Contains(t, out.text, "retry in 40 s", "the unit counts from the hand-off at 20: %s", out.text)
+	require.Contains(t, out.text, "retry in 30 s", "the unit counts from the hand-off at 10: %s", out.text)
 }
 
 // TestPolicyLimit_StaleSyncNeverGoesBack: a request that read an older

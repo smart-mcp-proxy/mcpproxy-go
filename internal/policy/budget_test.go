@@ -556,6 +556,29 @@ func TestBudget_StaleRevisionNeverResetsTheUnit(t *testing.T) {
 	}
 	mustRefuse(t, b, at(70), cur)
 	mustReserve(t, b, at(121), cur)
+	// A stale request is counted against the newer revision's N too: the
+	// old per_hour 1 decided under revision 3 is per_minute 1 now, and an
+	// old higher cap is never applied in the current window.
+	staleHigh := budgetReq("r", perHour(10))
+	staleHigh.Revision = 3
+	mustRefuse(t, b, at(130), staleHigh)
+
+	// A stale request on a rule the newer revision removed neither
+	// recreates nor restores its budget: re-adding the rule starts it empty.
+	without := mustCompile(t, fmt.Sprintf(budgetSyncDoc, "      - {id: other, effect: limit, tools: [\"github:*\"], limit: {per_minute: 1}}\n"))
+	without.Revision = 5
+	b.Sync(without, at(140))
+	gone := budgetReq("r", perMinute(1))
+	gone.Revision = 4
+	mustReserve(t, b, at(141), gone)
+	if n := b.entries(gone.Key); n != 0 {
+		t.Fatalf("entries after a stale request on a removed rule = %d, want 0", n)
+	}
+	minutely.Revision = 6
+	b.Sync(minutely, at(142))
+	cur.Revision = 6
+	mustReserve(t, b, at(143), cur)
+
 	// A request with no revision (a library caller) still applies its unit.
-	mustRefuse(t, b, at(122), budgetReq("r", perHour(5)))
+	mustRefuse(t, b, at(144), budgetReq("r", perHour(5)))
 }
