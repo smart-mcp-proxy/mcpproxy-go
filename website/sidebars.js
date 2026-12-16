@@ -93,6 +93,7 @@ const sidebars = {
         'web-ui/dashboard',
         'web-ui/server-detail',
         'web-ui/activity-log',
+        'web-ui/policy-editor',
         'features/settings-page',
       ],
     },

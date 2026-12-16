@@ -239,7 +239,7 @@ test('Check one tool explains a decision under the unsaved form', async ({ page 
   await page.getByTestId('profile-try-tool').fill(`${SERVER}:echo`)
   await page.getByTestId('profile-try-check').click()
   await expect(page.getByTestId('profile-try-verdict')).toBeVisible()
-  await expect(page.getByTestId('profile-try-no-args')).toContainText('no arguments')
+  await expect(page.getByTestId('profile-try-args')).toBeVisible()
   await page.getByTestId('profile-try-explain').scrollIntoViewIfNeeded()
   await shot(page, '10-check-one-tool', page.getByTestId('profile-try'))
 })

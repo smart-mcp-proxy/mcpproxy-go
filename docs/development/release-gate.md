@@ -157,6 +157,12 @@ page disagree):
   confirm button), the server's validation message shown as is, `args` and `when` rules kept as loaded on save, a revision
   conflict, a widening proposal approved from the Profiles page, rollback from
   the history, and Check one tool.
+- `policy-activity-5b.spec.ts`: Spec 149 slice 5b: a call refused by a policy
+  rule names the rule, its revision and source in Activity and links into the
+  profile editor at that rule; after the rule changes the row says the current
+  policy differs; Fix this saves a checked candidate through the diff dialog and
+  the same call then passes; the `policy_change` row links to its revision
+  diff; Try it with sample arguments names the deciding rule.
 - `clients-tokens-usage-pr7.spec.ts`: Spec 134 PR 7: the Clients table (one row and
   one button per client), the Manage side panel opened by keyboard with its four
   groups, `?focus=` opening it, the agent-tokens table at 1280 px (no horizontal

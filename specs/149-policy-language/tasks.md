@@ -214,20 +214,20 @@
 - [x] T112 [US5] Function inventory of `frontend/src/views/Profiles.vue`, `ProfileEditor.vue` and `frontend/src/components/profiles/*` written to `specs/149-policy-language/webui-inventory.md` (every action, field, link and state), to be ticked at T127 (FR-044)
 - [x] T113 [P] [US5] Vitest `frontend/tests/unit/policy-rule-form.spec.ts`: rule ↔ form mapping for every effect and matcher kind; unknown constructs are kept unchanged on save
 - [x] T114 [P] [US5] Vitest `frontend/tests/unit/policy-save-flow.spec.ts`: diff shown before send, base revision sent, conflict → reload offer, `202` proposal message
-- [ ] T115 [P] [US7] Vitest `frontend/tests/unit/policy-activity-rule.spec.ts`: rule reference rendering, "differs from current policy", "no longer stored", "Fix this" with zero and several candidates
-- [ ] T116 [US5] API functions in `frontend/src/services/api.ts` for every policy route; regenerated types in `frontend/src/types/`
+- [x] T115 [P] [US7] Vitest `frontend/tests/unit/policy-activity-rule.spec.ts`: rule reference rendering, "differs from current policy", "no longer stored", "Fix this" with zero and several candidates
+- [x] T116 [US5] API functions in `frontend/src/services/api.ts` for every policy route; regenerated types in `frontend/src/types/`
 - [x] T117 [P] [US5] `frontend/src/components/policy/RuleList.vue` and `RuleForm.vue`
 - [x] T118 [P] [US5] `frontend/src/components/policy/MatcherEditor.vue` (one row per argument path, kind picker, `optional`) and the `when` field with live validation through `POST /policy/validate`
 - [x] T119 [P] [US5] `frontend/src/components/policy/PolicySource.vue` (read-only source with line highlight; read-only blocks for constructs the form does not know)
 - [x] T120 [US5] `frontend/src/components/policy/PolicyDiffDialog.vue` with the backup notice; wire Save in `ProfileEditor.vue` (FR-041)
 - [x] T121 [P] [US5] `frontend/src/components/policy/RevisionHistory.vue` (list, diff, rollback) and `ProposalsPanel.vue` (diff, proposer, Approve / Reject / Rebase) on `Profiles.vue`
-- [ ] T122 [US5] "Try it" with sample arguments in `frontend/src/components/profiles/ProfileTryPanel.vue`
-- [ ] T123 [US7] `frontend/src/components/policy/RuleReference.vue` on blocked rows in `frontend/src/views/Activity.vue`; deep link `/profiles/:name?rule=<id>&revision=<n>` in `frontend/src/router/index.ts` and `ProfileEditor.vue`
-- [ ] T124 [US7] `frontend/src/components/policy/FixFromRefusalDialog.vue` and `policy_change` rows with diff / proposal links in `Activity.vue`
+- [x] T122 [US5] "Try it" with sample arguments in `frontend/src/components/profiles/ProfileTryPanel.vue`
+- [x] T123 [US7] `frontend/src/components/policy/RuleReference.vue` on blocked rows in `frontend/src/views/Activity.vue`; deep link `/profiles/:name?rule=<id>&revision=<n>` in `frontend/src/router/index.ts` and `ProfileEditor.vue`
+- [x] T124 [US7] `frontend/src/components/policy/FixFromRefusalDialog.vue` and `policy_change` rows with diff / proposal links in `Activity.vue`
 - [x] T125 [P] [US5] Policy health banner (invalid file, conflict file, mirror edited) on `Profiles.vue`
 - [ ] T126 [US5] Playwright sweep and HTML report per `docs/development/web-ui-verification.md`; screenshots of the Chrome window for the PR
 - [ ] T127 [US5] Tick every line of `webui-inventory.md`; fix anything lost
-- [ ] T128 [P] [US5] Docs: `docs/web-ui/` page for the rule editor, `docs/web-ui/activity-log.md` (rule link, Fix this)
+- [x] T128 [P] [US5] Docs: `docs/web-ui/` page for the rule editor, `docs/web-ui/activity-log.md` (rule link, Fix this)
 
 **Checkpoint**: PR 5.
 
