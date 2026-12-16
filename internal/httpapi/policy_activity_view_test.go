@@ -7,6 +7,7 @@ import (
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/profile"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/qapilot"
 	internalRuntime "github.com/smart-mcp-proxy/mcpproxy-go/internal/runtime"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
 )
@@ -66,6 +67,7 @@ func TestPolicyRuleVisible(t *testing.T) {
 }
 
 func TestWithPolicyRuleView_HidesEverything(t *testing.T) {
+	qapilot.Track(t, "policy/scoped-reader", "QP-28")
 	rec := policyRuleRecord("ci", "mcp_agt_ci01", "work")
 	view := withPolicyRuleView(policyViewAgent("dev", "mcp_agt_dev1", "work"), rec)
 	if view == rec {

@@ -898,7 +898,7 @@ func (s *Server) handlePolicyExplain(w http.ResponseWriter, r *http.Request) {
 			s.writeError(w, r, http.StatusNotFound, "tool not found")
 			return
 		}
-		s.writeSuccess(w, res)
+		s.writeSuccess(w, policyExplainResponse(res))
 		return
 	} else {
 		kind, name, _ := strings.Cut(req.Subject, ":")
@@ -922,7 +922,40 @@ func (s *Server) handlePolicyExplain(w http.ResponseWriter, r *http.Request) {
 		s.writeProfileServiceError(w, r, err)
 		return
 	}
-	s.writeSuccess(w, res)
+	s.writeSuccess(w, policyExplainResponse(res))
+}
+
+// PolicyExplainResponse is the answer of POST /policy/explain: the Spec 108
+// explanation (steps, verdict, first_failure, fixes, which the Web UI reads)
+// with the contract's fields (contracts/rest-api.md) beside them, copied from
+// its call view. Without a policy document in force they are absent.
+type PolicyExplainResponse struct {
+	*internalRuntime.AccessExplanation
+	Decision           string                           `json:"decision,omitempty"`
+	Step               string                           `json:"step,omitempty"`
+	Reason             string                           `json:"reason,omitempty"`
+	Rule               *internalRuntime.ExplainRuleView `json:"rule,omitempty"`
+	OtherMatchingRules *[]string                        `json:"other_matching_rules,omitempty"`
+	Revision           uint64                           `json:"revision,omitempty"`
+}
+
+func policyExplainResponse(res *internalRuntime.AccessExplanation) PolicyExplainResponse {
+	out := PolicyExplainResponse{AccessExplanation: res}
+	if res == nil || res.Call == nil {
+		return out
+	}
+	c := res.Call
+	out.Decision, out.Step, out.Reason, out.Rule, out.Revision = c.Decision, c.Step, c.Reason, c.Rule, c.Revision
+	others := c.OtherMatchingRules
+	if others == nil {
+		others = []string{}
+	}
+	out.OtherMatchingRules = &others
+	if out.Step == "" && c.Gate != "" && c.Gate != "policy" {
+		// Refused before the policy decision: the step is the gate.
+		out.Step = c.Gate
+	}
+	return out
 }
 
 // PolicySuggestRequest is the body of POST /policy/suggest.

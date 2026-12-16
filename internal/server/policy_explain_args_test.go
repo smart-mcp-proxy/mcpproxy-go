@@ -126,3 +126,25 @@ func TestEvaluateCall_NamesTheGate(t *testing.T) {
 	assert.False(t, ce.Callable)
 	assert.Equal(t, string(profile.StepToolApproval), ce.Gate)
 }
+
+// contracts/rest-api.md: POST /policy/explain answers {decision, step,
+// reason, rule, other_matching_rules, revision} at the top level, beside the
+// Spec 108 fields the Web UI reads (steps, verdict, first_failure, fixes).
+func TestPolicyExplain_ContractFieldsBesideAccessExplanation(t *testing.T) {
+	f := newPolicyRESTFixture(t, nil)
+	indexEnforcementMatrixFixtureTools(t, f.proxy)
+	addRequireRule(t, f, "work-full", "acme-only", []string{"github:list_issues"}, "repo", `{"glob": "acme/*"}`)
+	code, out := f.req(http.MethodPost, "/api/v1/policy/explain", restV3AdminKey, "",
+		map[string]any{"subject": "profile:work-full", "tool": "github:list_issues", "arguments": map[string]any{}}, "")
+	require.Equal(t, http.StatusOK, code, out)
+	d := dataOf(out)
+	for _, k := range []string{"steps", "verdict", "first_failure", "fixes", "call"} {
+		assert.Contains(t, d, k)
+	}
+	assert.Equal(t, "refused", d["decision"])
+	assert.Equal(t, policydoc.ReasonRequirementFailed, d["reason"])
+	assert.NotEmpty(t, d["step"])
+	assert.Equal(t, "acme-only", d["rule"].(map[string]any)["id"])
+	assert.Contains(t, d, "other_matching_rules")
+	assert.EqualValues(t, f.head(), d["revision"])
+}

@@ -17,7 +17,7 @@ does not prove the implementation correct.
 | `internal/qapilot/model.go` | The reference state machine (server quarantine, enablement, trust mode, tool records, dispatch classification). Imports no production package; computes every expectation from its own state, the action and the encoded policy. |
 | `internal/qapilot/policy.go` | Decision tables: add-time admission, the agent deny-list, permitted approval-transition reasons, the 896-cell dispatch classification table. |
 | `internal/qapilot/scenarios.go` | The **mandatory deterministic scenario inventory** (S01…S37), fixture contracts, and the recorded known deviations. |
-| `internal/qapilot/requirements.go` | Selected requirements QP-01…QP-23 with their policy sources, and the list of mandatory standalone checks. |
+| `internal/qapilot/requirements.go` | Selected requirements QP-01…QP-28 with their policy sources, and the list of mandatory standalone checks. |
 | `internal/qapilot/ledger.go` | `qapilot.Track(t, id, reqs…)` records each check's real outcome (passed / failed / skipped) to `$QAPILOT_REPORT_DIR`. |
 | `internal/runtime/qapilot_conformance_test.go` | Runtime **adapter**: maps model actions onto `checkToolApprovals`, `ApproveTools`, `ApproveAllTools`, `QuarantineServer`, `EnableServer`, `BlockTools`, `SetToolEnabled` and a real close/reopen restart; projects storage into a snapshot and compares after every step. Also the invariant table, the stale-review and server-replaced denial checks, the fixture-verdict check, the known-deviation test and the rapid exploration lane. |
 | `internal/preflight/qapilot_classify_test.go` | Every dispatch decision cell against the model. |
@@ -58,6 +58,8 @@ The IDs, titles and sources are in `internal/qapilot/requirements.go`
 | QP-21 | A tool title reaches agents only once approved and never holds its tool: quarantine off and `auto` adopt, `scan` adopts a clean title-only scan, `manual` withholds; a pending/changed record's title waits for its contract (spec 137) | S32, S33, S34, S35, S37 |
 | QP-22 | Only a review-bound approval naming the tool in `approve_titles` approves its title; other approvals approve contracts only | S32, S36, S37 |
 | QP-23 | A title is served only after the current process captured the tool (restart) | S33 |
+| QP-27 | A call refused by a policy rule (spec 149) reaches the upstream zero times and records `policy_deny`, `policy_require`, `policy_allow_conditions` or `policy_unevaluable`; a call whose rule holds dispatches once | P01–P07 (`internal/qapilot/policy_rules.go`, run by `TestQAPilot_PolicyScenarios` in `internal/server`) |
+| QP-28 | A scoped reader that may not see the deciding rule reads `blocked_by_policy` and no rule id | scoped-reader check (`internal/httpapi`) |
 
 ### Policy readings the pilot had to choose
 

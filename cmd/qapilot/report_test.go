@@ -22,6 +22,10 @@ func fullLedger(status string) []qapilot.Check {
 		"mcp/no-unquarantine-op": "QP-06", "mcp/patch-ignores-unquarantine": "QP-06", "dispatch/counting-upstream": "QP-16",
 		"security-approve/table": "QP-04", "review-binding/stale-hash": "QP-17", "incarnation/server-replaced": "QP-18",
 	}
+	reqFor["policy/scoped-reader"] = "QP-28"
+	for _, sc := range qapilot.PolicyScenarios {
+		reqFor["policy/"+sc.ID] = sc.Requirements[0]
+	}
 	for _, id := range qapilot.MandatoryCheckIDs() {
 		req := reqFor[id]
 		if req == "" {

@@ -38,7 +38,7 @@ const TS_FAMILIES: Record<string, { prefix: string; exclude?: string[] }> = {
   unannotated: { prefix: 'Unannotated' },
   reason: { prefix: 'ProfileReason' },
   source: { prefix: 'ProfileSource' },
-  block_reason: { prefix: 'BlockReasonProfile' },
+  block_reason: { prefix: 'BlockReason' },
   explain_step: { prefix: 'ExplainStep', exclude: ['ExplainStepStatus'] },
   fix_action: { prefix: 'FixAction' },
   credential_state: { prefix: 'CredentialState' },
