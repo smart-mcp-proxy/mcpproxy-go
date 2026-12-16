@@ -112,8 +112,8 @@ func (m *mockManagementService) TriggerOAuthLoginQuick(ctx context.Context, name
 	}, nil
 }
 
-func (m *mockManagementService) TriggerOAuthLogout(ctx context.Context, name string) error {
-	return nil
+func (m *mockManagementService) TriggerOAuthLogout(ctx context.Context, name string) (*contracts.TokenRevocation, error) {
+	return &contracts.TokenRevocation{Status: contracts.TokenRevocationRevoked, Endpoint: "as.example.com"}, nil
 }
 
 func (m *MockServerController) IsRunning() bool          { return true }
@@ -670,6 +670,12 @@ func TestEndpointResponseTypes(t *testing.T) {
 			assert.Contains(t, data, "action")
 			assert.Contains(t, data, "success")
 			assert.Equal(t, tt.action, data["action"])
+			if tt.action == "logout" {
+				// Issue #2281: the additive revocation field.
+				assert.Equal(t, map[string]interface{}{"status": "revoked", "endpoint": "as.example.com"}, data["revocation"])
+			} else {
+				assert.NotContains(t, data, "revocation")
+			}
 		})
 	}
 

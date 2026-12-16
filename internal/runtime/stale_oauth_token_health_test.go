@@ -262,7 +262,8 @@ func TestTriggerOAuthLogout_ClearsRefreshSchedule(t *testing.T) {
 	// without connecting.
 	require.NoError(t, rt.upstreamManager.AddServerConfig(sc.Name, sc))
 
-	require.NoError(t, rt.TriggerOAuthLogout(sc.Name))
+	_, err := rt.TriggerOAuthLogout(sc.Name)
+	require.NoError(t, err)
 
 	// GetOAuthToken reports a miss as an error; only the nil record matters here.
 	tok, _ := rt.storageManager.GetOAuthToken(oauth.GenerateServerKey(sc.Name, sc.URL))
@@ -289,7 +290,7 @@ func TestTriggerOAuthLogout_StorageFailureKeepsTheServerSignedIn(t *testing.T) {
 
 	require.NoError(t, rt.storageManager.GetBoltDB().Close()) // every later transaction fails
 
-	err := rt.TriggerOAuthLogout(sc.Name)
+	_, err := rt.TriggerOAuthLogout(sc.Name)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to clear OAuth token")
 	assert.False(t, client.IsUserLoggedOut(), "a failed logout must not leave the server marked logged out")
@@ -312,6 +313,7 @@ func TestTriggerOAuthLogout_StorageFailureKeepsAnEarlierLogout(t *testing.T) {
 
 	require.NoError(t, rt.storageManager.GetBoltDB().Close()) // every later transaction fails
 
-	require.Error(t, rt.TriggerOAuthLogout(sc.Name))
+	_, err := rt.TriggerOAuthLogout(sc.Name)
+	require.Error(t, err)
 	assert.True(t, client.IsUserLoggedOut(), "the earlier logout must stand")
 }

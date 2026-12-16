@@ -234,7 +234,8 @@ func TestOAuthUndecryptable_KeyOnlyDeletesStillDelete(t *testing.T) {
 	deletes := map[string]func(t *testing.T, m *storage.Manager) error{
 		"DeleteOAuthToken": func(_ *testing.T, m *storage.Manager) error { return m.GetBoltDB().DeleteOAuthToken(undecKey) },
 		"ClearOAuthTokenForStandaloneLogout": func(_ *testing.T, m *storage.Manager) error {
-			return m.GetBoltDB().ClearOAuthTokenForStandaloneLogout(undecKey)
+			_, err := m.GetBoltDB().ClearOAuthTokenForStandaloneLogout(undecKey)
+			return err
 		},
 		"ClearOAuthState": func(_ *testing.T, m *storage.Manager) error { return m.ClearOAuthState(undecSrv) },
 		"commit OAuthClears": func(_ *testing.T, m *storage.Manager) error {

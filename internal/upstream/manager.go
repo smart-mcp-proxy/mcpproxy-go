@@ -3756,15 +3756,24 @@ func (m *Manager) GetDockerRecoveryStatus() *storage.DockerRecoveryState {
 }
 
 // ClearOAuthToken clears the OAuth token for a specific server.
-// This is called by the OAuth logout flow to remove stored credentials.
 // Works for both explicit OAuth config and discovered OAuth (server-announced OAuth).
 func (m *Manager) ClearOAuthToken(serverName string) error {
+	_, err := m.ClearOAuthTokenForLogout(serverName)
+	return err
+}
+
+// ClearOAuthTokenForLogout is the OAuth logout flow's clear of the stored
+// credentials. It also returns the token record it removed, read in the
+// same transaction as the delete (issue #2281), so the caller can revoke
+// exactly that token upstream and never one a later login stored.
+func (m *Manager) ClearOAuthTokenForLogout(serverName string) (storage.LoggedOutOAuthToken, error) {
+	var taken storage.LoggedOutOAuthToken
 	m.mu.RLock()
 	client, exists := m.clients[serverName]
 	m.mu.RUnlock()
 
 	if !exists {
-		return fmt.Errorf("server not found: %s", serverName)
+		return taken, fmt.Errorf("server not found: %s", serverName)
 	}
 
 	// Get the server config for logging (but don't require explicit OAuth config)
@@ -3774,15 +3783,25 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 	// Clear token from persistent storage
 	// This works for both explicit OAuth config and discovered OAuth (server-announced)
 	if m.storageMgr != nil {
-		// ClearOAuthState succeeds when there is nothing to clear, so an error
+		// The key the instance's token store uses: only that record is
+		// handed back for revocation. A key left by an earlier URL of the
+		// same name belongs to another authorization server and is only
+		// deleted.
+		serverKey := ""
+		if serverConfig != nil {
+			serverKey = oauth.GenerateServerKey(serverName, serverConfig.URL)
+		}
+		// The clear succeeds when there is nothing to clear, so an error
 		// means the token and the registered client are still on disk: report
 		// it instead of telling the caller the server was signed out.
-		if err := m.storageMgr.ClearOAuthState(serverName); err != nil {
+		var err error
+		taken, err = m.storageMgr.ClearOAuthStateForLogout(serverName, serverKey)
+		if err != nil {
 			m.logger.Warn("Failed to clear OAuth state from storage",
 				zap.String("server", serverName),
 				zap.Bool("has_explicit_oauth", hasExplicitOAuth),
 				zap.Error(err))
-			return fmt.Errorf("failed to clear stored OAuth state for %s: %w", serverName, err)
+			return storage.LoggedOutOAuthToken{}, fmt.Errorf("failed to clear stored OAuth state for %s: %w", serverName, err)
 		}
 	}
 	// A logout clears the credential whatever binding wrote it (an operator
@@ -3801,7 +3820,7 @@ func (m *Manager) ClearOAuthToken(serverName string) error {
 		zap.String("server", serverName),
 		zap.Bool("has_explicit_oauth", hasExplicitOAuth))
 
-	return nil
+	return taken, nil
 }
 
 // SetServiceGate installs the function that says whether a server must wait

@@ -1094,13 +1094,15 @@ func runAuthLogoutClientMode(ctx context.Context, client *cliclient.Client, serv
 	fmt.Fprintf(os.Stderr, "ℹ️  Using daemon mode - coordinating OAuth logout with running server\n\n")
 
 	// Trigger OAuth logout via daemon
-	if err := client.TriggerOAuthLogout(ctx, serverName); err != nil {
+	revocation, err := client.TriggerOAuthLogout(ctx, serverName)
+	if err != nil {
 		// T025: Use cliError to include request_id in error output
 		return cliError("failed to trigger OAuth logout via daemon", err)
 	}
 
 	fmt.Printf("✅ OAuth logout completed successfully for server: %s\n", serverName)
 	fmt.Println("   The OAuth token has been cleared and the server has been disconnected.")
+	printLogoutRevocation(revocation)
 	fmt.Println("   Use 'mcpproxy auth login --server=" + serverName + "' to re-authenticate.")
 
 	return nil
@@ -1131,12 +1133,45 @@ func runAuthLogoutStandalone(_ context.Context, serverName string, cfg *config.C
 		return fmt.Errorf("failed to create logger: %w", err)
 	}
 	defer func() { _ = logger.Sync() }()
-	if err := cli.ClearOAuthTokenStandalone(cfg, serverName, logger.Sugar()); err != nil {
+	revocation, err := cli.ClearOAuthTokenStandalone(cfg, serverName, logger.Sugar())
+	if err != nil {
 		return fmt.Errorf("failed to clear OAuth token: %w", err)
 	}
 
 	fmt.Printf("✅ OAuth token cleared successfully for server '%s'!\n", serverName)
+	printLogoutRevocation(revocation)
 	fmt.Println("   Use 'mcpproxy auth login --server=" + serverName + "' to re-authenticate.")
 
 	return nil
+}
+
+// printLogoutRevocation prints the upstream token revocation outcome of a
+// logout (issue #2281). nil (a daemon that predates it) prints nothing.
+func printLogoutRevocation(rev *contracts.TokenRevocation) {
+	fmt.Print(formatLogoutRevocation(rev))
+}
+
+func formatLogoutRevocation(rev *contracts.TokenRevocation) string {
+	if rev == nil {
+		return ""
+	}
+	at := ""
+	if rev.Endpoint != "" {
+		at = " at " + rev.Endpoint
+	}
+	switch rev.Status {
+	case contracts.TokenRevocationRevoked:
+		return "   Upstream revocation: confirmed" + at + " (the provider revoked the token).\n"
+	case contracts.TokenRevocationUnsupported:
+		return "   Upstream revocation: not supported (the provider lists no revocation endpoint);\n" +
+			"   the token stays valid at the provider until it expires.\n"
+	case contracts.TokenRevocationSkipped:
+		if rev.Detail == "token_unreadable" {
+			return "   Upstream revocation: skipped (the stored token could not be read, so it could not be sent).\n"
+		}
+		return "   Upstream revocation: skipped (no token to revoke).\n"
+	default:
+		return fmt.Sprintf("   ⚠️  Upstream revocation failed%s (%s); the local logout is complete,\n"+
+			"   but the token may stay valid at the provider until it expires.\n", at, rev.Detail)
+	}
 }

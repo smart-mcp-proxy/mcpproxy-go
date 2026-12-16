@@ -550,7 +550,12 @@ mcpproxy auth status [flags]
 
 ### auth logout
 
-Clear OAuth token and disconnect from a server:
+Clear OAuth token and disconnect from a server. Afterwards the cleared token is
+revoked at the provider when its metadata lists a `revocation_endpoint` (RFC
+7009, best effort, at most 8 seconds), and the output says whether the provider
+confirmed it, the revocation failed, or the provider does not support it. A
+failed revocation never fails the logout. See
+[Logging out](/features/oauth-authentication#logging-out).
 
 ```bash
 mcpproxy auth logout [flags]

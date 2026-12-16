@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/logs"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/oauth"
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/secret"
@@ -109,7 +110,22 @@ func NewClient(serverName string, globalConfig *config.Config, logLevel string) 
 // nothing is written to oauth_tokens: the row is deleted whatever its shape
 // (plaintext, sealed under any key, or damaged). A running core holding the
 // lock is still a *storage.DatabaseLockedError.
-func ClearOAuthTokenStandalone(globalConfig *config.Config, serverName string, logger *zap.SugaredLogger) error {
+//
+// Issue #2281: after the delete it revokes the removed token at the
+// upstream's authorization server, best effort, and returns the outcome (nil
+// only with an error). The database is closed before that request, so the
+// revocation never holds config.db.
+func ClearOAuthTokenStandalone(globalConfig *config.Config, serverName string, logger *zap.SugaredLogger) (*contracts.TokenRevocation, error) {
+	serverConfig, taken, err := clearOAuthTokenStandalone(globalConfig, serverName, logger)
+	if err != nil {
+		return nil, err
+	}
+	revocation := oauth.RevokeLoggedOutToken(oauth.Env{}, serverConfig, taken, logger.Desugar())
+	return &revocation, nil
+}
+
+func clearOAuthTokenStandalone(globalConfig *config.Config, serverName string, logger *zap.SugaredLogger) (*config.ServerConfig, storage.LoggedOutOAuthToken, error) {
+	var none storage.LoggedOutOAuthToken
 	var serverConfig *config.ServerConfig
 	for _, server := range globalConfig.Servers {
 		if server != nil && server.Name == serverName {
@@ -118,10 +134,10 @@ func ClearOAuthTokenStandalone(globalConfig *config.Config, serverName string, l
 		}
 	}
 	if serverConfig == nil {
-		return fmt.Errorf("server '%s' not found in configuration", serverName)
+		return nil, none, fmt.Errorf("server '%s' not found in configuration", serverName)
 	}
 	if globalConfig.DataDir == "" {
-		return fmt.Errorf("storage not available - cannot clear OAuth token")
+		return nil, none, fmt.Errorf("storage not available - cannot clear OAuth token")
 	}
 	// Pass the resolved key when there is one (FR-017). Only a reference
 	// that no longer resolves opens with none, which is safe for this
@@ -131,20 +147,24 @@ func ClearOAuthTokenStandalone(globalConfig *config.Config, serverName string, l
 	oauthKey, _, keyErr := config.ResolveOAuthTokenKey(globalConfig)
 	if keyErr != nil {
 		if !config.IsOAuthTokenKeyUnresolvable(keyErr) {
-			return keyErr
+			return nil, none, keyErr
 		}
 		logger.Warnw("OAuth token key cannot be resolved; discarding the stored token without it", "error", keyErr)
 		oauthKey = nil
 	}
 	db, err := storage.NewBoltDB(globalConfig.DataDir, logger, storage.WithOAuthTokenKey(oauthKey))
 	if err != nil {
-		return fmt.Errorf("failed to open storage: %w", err)
+		return nil, none, fmt.Errorf("failed to open storage: %w", err)
 	}
 	defer db.Close()
 	// Same key as PersistentTokenStore. Standalone mode only: this process
 	// opened config.db itself, so no daemon instance shares it (Spec 116
 	// PR2b, review R8.3).
-	return db.ClearOAuthTokenForStandaloneLogout(oauth.GenerateServerKey(serverConfig.Name, serverConfig.URL))
+	taken, err := db.ClearOAuthTokenForStandaloneLogout(oauth.GenerateServerKey(serverConfig.Name, serverConfig.URL))
+	if err != nil {
+		return nil, none, err
+	}
+	return serverConfig, taken, nil
 }
 
 // Close cleans up the client and closes storage if it was created
@@ -509,37 +529,6 @@ func (c *Client) hasOAuthConfig() bool {
 	}
 
 	return false
-}
-
-// ClearOAuthToken clears the OAuth token from persistent storage for this server.
-// This is used by the CLI logout command in standalone mode.
-func (c *Client) ClearOAuthToken(_ context.Context) error {
-	c.logger.Info("🗑️ Clearing OAuth token for server...",
-		zap.String("server", c.config.Name))
-
-	if c.storage == nil {
-		return fmt.Errorf("storage not available - cannot clear OAuth token")
-	}
-
-	// Generate the server key using the same method as PersistentTokenStore
-	serverKey := oauth.GenerateServerKey(c.config.Name, c.config.URL)
-
-	// Delete the OAuth token from storage. Standalone mode only: the CLI
-	// opened config.db itself, so no daemon instance shares it, and the
-	// clear acts on the current state (Spec 116 PR2b, review R8.3).
-	if err := c.storage.ClearOAuthTokenForStandaloneLogout(serverKey); err != nil {
-		c.logger.Error("❌ Failed to clear OAuth token",
-			zap.String("server", c.config.Name),
-			zap.String("server_key", serverKey),
-			zap.Error(err))
-		return fmt.Errorf("failed to clear OAuth token: %w", err)
-	}
-
-	c.logger.Info("✅ OAuth token cleared successfully",
-		zap.String("server", c.config.Name),
-		zap.String("server_key", serverKey))
-
-	return nil
 }
 
 // SetNoBrowser makes this CLI client's OAuth flow open no browser

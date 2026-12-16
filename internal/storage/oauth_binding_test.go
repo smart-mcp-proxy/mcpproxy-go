@@ -309,7 +309,8 @@ func TestClearOAuthTokenForStandaloneLogout_ExactKey(t *testing.T) {
 	}
 	bar := rawOAuthRecord(t, m, keys[1])
 	other := rawOAuthRecord(t, m, keys[2])
-	require.NoError(t, m.db.ClearOAuthTokenForStandaloneLogout(keys[0]))
+	_, err := m.db.ClearOAuthTokenForStandaloneLogout(keys[0])
+	require.NoError(t, err)
 	assert.Nil(t, rawOAuthRecord(t, m, keys[0]))
 	assert.Equal(t, bar, rawOAuthRecord(t, m, keys[1]))
 	assert.Equal(t, other, rawOAuthRecord(t, m, keys[2]))

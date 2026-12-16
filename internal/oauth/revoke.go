@@ -1,0 +1,227 @@
+package oauth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/config"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/contracts"
+	"github.com/smart-mcp-proxy/mcpproxy-go/internal/storage"
+)
+
+// Issue #2281: an explicit logout revokes the token it cleared at the
+// upstream's authorization server (RFC 7009), best effort. The local logout
+// has already happened when this runs; nothing here can undo or delay it
+// beyond RevocationTimeout.
+
+// RevocationTimeout bounds the whole revocation of one logout: metadata
+// discovery (usually served from the discovery cache) and every request.
+const RevocationTimeout = 8 * time.Second
+
+// revocationTimeout is RevocationTimeout; tests shorten it.
+var revocationTimeout = RevocationTimeout
+
+// maxRevocationResponseBytes bounds how much of a revocation response is
+// drained. The body is never read for content, logged or returned.
+const maxRevocationResponseBytes = 4 << 10
+
+// Revocation detail codes (contracts.TokenRevocation.Detail).
+const (
+	revokeDetailNoToken          = "no_token"
+	revokeDetailNoLiveToken      = "no_live_token"
+	revokeDetailUnreadable       = "token_unreadable"
+	revokeDetailNoEndpoint       = "no_revocation_endpoint"
+	revokeDetailMetadata         = "metadata_unavailable"
+	revokeDetailInvalidEndpoint  = "invalid_endpoint"
+	revokeDetailInsecureEndpoint = "insecure_endpoint"
+	revokeDetailTimeout          = "timeout"
+	revokeDetailNetwork          = "network_error"
+	revokeDetailRedirect         = "redirect_refused"
+)
+
+// RevokeLoggedOutToken revokes, at the authorization server of serverConfig,
+// the tokens of the record an explicit logout removed (issue #2281):
+// the refresh token with token_type_hint=refresh_token, then the access token
+// with token_type_hint=access_token when it has not expired. The client
+// authenticates as it does at the token endpoint: the configured static
+// client, else the registration stored in the record, with the secret in the
+// request body (client_secret_post, Spec 135 FR-019) when there is one.
+//
+// It never fails the logout: every outcome is a contracts.TokenRevocation.
+// Requests go out on env's transport (the instance's gated transport in the
+// daemon), only to an https endpoint (http on a loopback host), and never
+// follow a redirect. No token, secret or response body reaches a log line or
+// the result; endpoints are reported by host.
+func RevokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken storage.LoggedOutOAuthToken, logger *zap.Logger) contracts.TokenRevocation {
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+	name := ""
+	if serverConfig != nil {
+		name = serverConfig.Name
+	}
+	res := revokeLoggedOutToken(env, serverConfig, taken, logger)
+	logger.Info("OAuth logout: upstream token revocation",
+		zap.String("server", name),
+		zap.String("status", res.Status),
+		zap.String("detail", res.Detail),
+		zap.String("endpoint_host", res.Endpoint))
+	return res
+}
+
+func revokeLoggedOutToken(env Env, serverConfig *config.ServerConfig, taken storage.LoggedOutOAuthToken, logger *zap.Logger) contracts.TokenRevocation {
+	if taken.Unreadable {
+		return contracts.TokenRevocation{Status: contracts.TokenRevocationSkipped, Detail: revokeDetailUnreadable}
+	}
+	rec := taken.Record
+	if rec == nil || serverConfig == nil {
+		return contracts.TokenRevocation{Status: contracts.TokenRevocationSkipped, Detail: revokeDetailNoToken}
+	}
+	type revocable struct{ value, hint string }
+	var tokens []revocable
+	if rec.RefreshToken != "" {
+		tokens = append(tokens, revocable{rec.RefreshToken, "refresh_token"})
+	}
+	if rec.AccessToken != "" && (rec.ExpiresAt.IsZero() || time.Now().Before(rec.ExpiresAt)) {
+		tokens = append(tokens, revocable{rec.AccessToken, "access_token"})
+	}
+	if len(tokens) == 0 {
+		return contracts.TokenRevocation{Status: contracts.TokenRevocationSkipped, Detail: revokeDetailNoLiveToken}
+	}
+
+	ctx, cancel := context.WithTimeout(env.ctx(), revocationTimeout)
+	defer cancel()
+
+	// Discovery runs on its own bounded timeouts and the shared discovery
+	// cache; the logout waits for it only until the deadline.
+	type found struct {
+		endpoint string
+		ok       bool
+	}
+	ch := make(chan found, 1)
+	go func() {
+		ep, ok := revocationEndpoint(env, serverConfig, logger)
+		ch <- found{ep, ok}
+	}()
+	var f found
+	select {
+	case f = <-ch:
+	case <-ctx.Done():
+		return contracts.TokenRevocation{Status: contracts.TokenRevocationFailed, Detail: revokeDetailTimeout}
+	}
+	if !f.ok {
+		return contracts.TokenRevocation{Status: contracts.TokenRevocationFailed, Detail: revokeDetailMetadata}
+	}
+	if f.endpoint == "" {
+		return contracts.TokenRevocation{Status: contracts.TokenRevocationUnsupported, Detail: revokeDetailNoEndpoint}
+	}
+	u, detail := checkRevocationEndpoint(f.endpoint)
+	if detail != "" {
+		return contracts.TokenRevocation{Status: contracts.TokenRevocationFailed, Detail: detail}
+	}
+	host := u.Host
+
+	clientID, clientSecret := rec.ClientID, rec.ClientSecret
+	if serverConfig.OAuth != nil && serverConfig.OAuth.ClientID != "" {
+		clientID, clientSecret = serverConfig.OAuth.ClientID, serverConfig.OAuth.ClientSecret
+	}
+	httpClient := &http.Client{
+		Transport: env.transport(),
+		// A revocation request carries a token: it is never re-sent anywhere.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	for _, tk := range tokens {
+		if d := postRevocation(ctx, httpClient, u.String(), tk.value, tk.hint, clientID, clientSecret); d != "" {
+			return contracts.TokenRevocation{Status: contracts.TokenRevocationFailed, Detail: tk.hint + ": " + d, Endpoint: host}
+		}
+	}
+	return contracts.TokenRevocation{Status: contracts.TokenRevocationRevoked, Endpoint: host}
+}
+
+// revocationEndpoint finds the revocation_endpoint the way the login and
+// refresh find their endpoints: the configured auth_server_metadata_url, else
+// the protected-resource / RFC 8414 preflight, both through the discovery
+// cache. ok is false when no metadata document could be had.
+func revocationEndpoint(env Env, serverConfig *config.ServerConfig, logger *zap.Logger) (string, bool) {
+	ov := overridesFromConfig(serverConfig)
+	var doc *asMetadataDoc
+	if ov.metadataURL != "" {
+		d, err := cachedASMetadataDoc(globalDiscoveryCache, serverConfig.URL, ov, ov.metadataURL, func() ([]byte, error) {
+			return httpFetchRaw(env, ov.metadataURL, 5*time.Second)
+		})
+		if err == nil {
+			doc = d
+		}
+	} else if serverConfig.URL != "" {
+		_, doc = preflightMetadataURL(env, serverConfig, ov, logger)
+	}
+	if doc == nil || doc.meta == nil {
+		return "", false
+	}
+	return strings.TrimSpace(doc.meta.RevocationEndpoint), true
+}
+
+// checkRevocationEndpoint accepts an absolute https URL, or http on a
+// loopback host, with no user info (which net/http would turn into an
+// Authorization header) and no fragment. It returns a detail code otherwise.
+func checkRevocationEndpoint(raw string) (*url.URL, string) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
+		return nil, revokeDetailInvalidEndpoint
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+	case "http":
+		if !config.IsLoopbackHost(u.Hostname()) {
+			return nil, revokeDetailInsecureEndpoint
+		}
+	default:
+		return nil, revokeDetailInvalidEndpoint
+	}
+	return u, ""
+}
+
+// postRevocation sends one RFC 7009 request. It returns "" on 200 and a
+// detail code otherwise. The response body is drained (bounded) and dropped.
+func postRevocation(ctx context.Context, c *http.Client, endpoint, token, hint, clientID, clientSecret string) string {
+	form := url.Values{}
+	form.Set("token", token)
+	form.Set("token_type_hint", hint)
+	if clientID != "" {
+		form.Set("client_id", clientID)
+	}
+	if clientSecret != "" {
+		form.Set("client_secret", clientSecret)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return revokeDetailInvalidEndpoint
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.Do(req)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			return revokeDetailTimeout
+		}
+		return revokeDetailNetwork
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxRevocationResponseBytes))
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		return ""
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		return revokeDetailRedirect
+	default:
+		return fmt.Sprintf("http_status_%d", resp.StatusCode)
+	}
+}

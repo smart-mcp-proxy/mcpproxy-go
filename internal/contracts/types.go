@@ -856,6 +856,37 @@ type ServerActionResponse struct {
 	Action  string `json:"action"`
 	Success bool   `json:"success"`
 	Async   bool   `json:"async,omitempty"`
+	// Revocation is set on a logout only (issue #2281): what the upstream's
+	// authorization server said about revoking the token the logout cleared.
+	// The local logout succeeded whatever it says.
+	Revocation *TokenRevocation `json:"revocation,omitempty"`
+}
+
+// Token revocation outcomes of an OAuth logout (RFC 7009, issue #2281).
+const (
+	// TokenRevocationRevoked: the authorization server answered 200 to every
+	// revocation request the logout sent.
+	TokenRevocationRevoked = "revoked"
+	// TokenRevocationFailed: a request was refused, timed out or could not
+	// be sent; Detail says which. The token may still be valid upstream.
+	TokenRevocationFailed = "failed"
+	// TokenRevocationUnsupported: the authorization server's metadata lists
+	// no revocation_endpoint.
+	TokenRevocationUnsupported = "unsupported"
+	// TokenRevocationSkipped: there was nothing the logout could revoke (no
+	// stored token, or a stored token that could not be read).
+	TokenRevocationSkipped = "skipped"
+)
+
+// TokenRevocation reports the upstream revocation of an OAuth logout. Detail
+// is a short machine-readable reason (for example "timeout",
+// "http_status_400", "no_revocation_endpoint", "token_unreadable"); it never
+// carries a token, a secret or the provider's response body.
+type TokenRevocation struct {
+	Status string `json:"status" enums:"revoked,failed,unsupported,skipped"`
+	Detail string `json:"detail,omitempty"`
+	// Endpoint is the host of the revocation endpoint the logout used.
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 // QuarantinedServersResponse is the response for quarantined servers
