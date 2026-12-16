@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -191,6 +192,61 @@ func (e *credE2E) adminOK(name string, args map[string]any) map[string]any {
 	return out
 }
 
+// adminREST sends an admin REST request and decodes the JSON answer.
+func (e *credE2E) adminREST(method, path, ifMatch string, body any) (int, map[string]any) {
+	e.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		require.NoError(e.t, err)
+		rd = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, e.base+path, rd)
+	require.NoError(e.t, err)
+	req.Header.Set("X-API-Key", credE2EAPIKey)
+	req.Header.Set("Content-Type", "application/json")
+	if ifMatch != "" {
+		req.Header.Set("If-Match", ifMatch)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(e.t, err)
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	return resp.StatusCode, out
+}
+
+// policyHead is the policy revision in force.
+func (e *credE2E) policyHead() string {
+	e.t.Helper()
+	code, out := e.adminREST(http.MethodGet, "/api/v1/policy?view=full", "", nil)
+	require.Equal(e.t, http.StatusOK, code, "%v", out)
+	data, _ := out["data"].(map[string]any)
+	return fmt.Sprintf("%v", data["revision"])
+}
+
+// profilesApplied makes a Spec 108 change through the MCP `profiles` tool and
+// sees it applied. Since Spec 149 a widening change through MCP is stored as
+// a proposal and changes nothing (asserted here: same revision, same profile
+// list); an administrator then approves it over REST, which applies it.
+func (e *credE2E) profilesApplied(args map[string]any) map[string]any {
+	e.t.Helper()
+	headBefore := e.policyHead()
+	listBefore := e.adminOK("profiles", map[string]any{"operation": "list"})
+	out := e.adminOK("profiles", args)
+	id, _ := out["proposal"].(string)
+	if id == "" {
+		return out
+	}
+	assert.Equal(e.t, "widening", out["label"], "%v", args)
+	assert.Equal(e.t, headBefore, e.policyHead(), "a proposal changes no revision: %v", args)
+	assert.Equal(e.t, listBefore, e.adminOK("profiles", map[string]any{"operation": "list"}), "a proposal changes no profile: %v", args)
+	code, approved := e.adminREST(http.MethodPost, "/api/v1/policy/proposals/"+id+"/approve", `"`+e.policyHead()+`"`, nil)
+	require.Equal(e.t, http.StatusOK, code, "approve %s: %v", id, approved)
+	return out
+}
+
 func (e *credE2E) total() int64 {
 	var n int64
 	for _, m := range []*MockUpstreamServer{e.library, e.tracker} {
@@ -276,7 +332,7 @@ func (e *credE2E) rawPost(route, credential, sessionID, method string) (int, str
 func (e *credE2E) createResearchProfiles() {
 	f := false
 	_ = f
-	e.adminOK("profiles", map[string]any{"operation": "create", "name": "daily-research", "servers": []any{"library"},
+	e.profilesApplied(map[string]any{"operation": "create", "name": "daily-research", "servers": []any{"library"},
 		"max_tier": "read", "unannotated": "deny", "tools": map[string]any{"deny": []any{"library:read_private*"}},
 		"code_execution": false, "management_tools": false})
 }
@@ -300,7 +356,7 @@ func TestE2E_CredentialsLifecycle_FreshClient(t *testing.T) {
 	assert.Contains(t, e.toolNames(e.admin), "credentials")
 	assert.Contains(t, e.toolNames(e.admin), "profiles")
 	e.createResearchProfiles()
-	e.adminOK("profiles", map[string]any{"operation": "create", "name": "other", "servers": []any{"library", "tracker"}})
+	e.profilesApplied(map[string]any{"operation": "create", "name": "other", "servers": []any{"library", "tracker"}})
 
 	createArgs := map[string]any{"operation": "create_client", "client": "delegated-worker",
 		"profile": "daily-research", "expires_in": "1h", "purpose": "Summarise today's library additions; assumes no writes needed"}
@@ -429,9 +485,10 @@ func TestE2E_CredentialsLifecycle_TokenExpiry(t *testing.T) {
 
 func TestE2E_CredentialsLifecycle_LiveReassign(t *testing.T) {
 	e := newCredE2E(t, nil)
-	e.adminOK("profiles", map[string]any{"operation": "create", "name": "research", "servers": []any{"tracker"}, "max_tier": "read"})
-	e.adminOK("profiles", map[string]any{"operation": "create", "name": "triage", "servers": []any{"tracker"}, "max_tier": "read",
+	e.profilesApplied(map[string]any{"operation": "create", "name": "research", "servers": []any{"tracker"}, "max_tier": "read"})
+	triage := e.profilesApplied(map[string]any{"operation": "create", "name": "triage", "servers": []any{"tracker"}, "max_tier": "read",
 		"tools": map[string]any{"allow": []any{"tracker:comment_issue"}}})
+	require.NotEmpty(t, triage["proposal"], "a widening MCP profiles create is a proposal: %v", triage)
 	t1 := e.adminOK("credentials", map[string]any{"operation": "create_token", "name": "t1", "profile": "research", "expires_in": "1h"})["credential"].(string)
 	ts := e.session("/mcp", map[string]string{"X-API-Key": t1})
 	comment := map[string]any{"name": "tracker:comment_issue", "args": map[string]any{}}
@@ -447,7 +504,7 @@ func TestE2E_CredentialsLifecycle_LiveReassign(t *testing.T) {
 	ws := e.session("/mcp", map[string]string{"X-API-Key": w1})
 	e.assertRefusedNoDispatch("w1 comment before", func() (bool, string, error) { return workerCall(ws, "call_tool_write", comment) })
 
-	e.adminOK("profiles", map[string]any{"operation": "assign", "client": "w1", "profile": "triage"})
+	e.profilesApplied(map[string]any{"operation": "assign", "client": "w1", "profile": "triage"})
 
 	before := e.tracker.Dispatches("comment_issue")
 	isErr, text, err := workerCall(ws, "call_tool_write", comment)
@@ -558,7 +615,12 @@ func TestE2E_CredentialsLifecycle_Negatives(t *testing.T) {
 
 	// Deleted pin fails closed and is reported dangling.
 	ts := e.session("/mcp", map[string]string{"X-API-Key": tok})
-	e.adminOK("profiles", map[string]any{"operation": "delete", "name": "daily-research", "force": true})
+	// Deleting a profile widens (FR-031): through MCP it is a proposal that
+	// changes nothing until an administrator approves it.
+	del := e.profilesApplied(map[string]any{"operation": "delete", "name": "daily-research", "force": true})
+	require.NotEmpty(t, del["proposal"], "an MCP profiles delete is a proposal: %v", del)
+	_, isErr, _ = e.adminCall("profiles", map[string]any{"operation": "effective_tools", "name": "daily-research"})
+	require.True(t, isErr, "the approved delete removed the profile")
 	e.assertRefusedNoDispatch("dangling pin", func() (bool, string, error) {
 		return workerCall(ts, "call_tool_read", map[string]any{"name": "library:search_books", "args": map[string]any{}})
 	})
@@ -588,7 +650,7 @@ func TestE2E_CredentialsLifecycle_AnonymousForgedCall(t *testing.T) {
 		cfg.RequireMCPAuth = false
 		cfg.AnonymousProfile = "anon-read"
 	})
-	e.adminOK("profiles", map[string]any{"operation": "create", "name": "anon-read", "servers": []any{"library"}, "max_tier": "read"})
+	e.profilesApplied(map[string]any{"operation": "create", "name": "anon-read", "servers": []any{"library"}, "max_tier": "read"})
 	anon := e.session("/mcp", nil)
 	names := e.toolNames(anon)
 	assert.NotContains(t, names, "credentials")
@@ -638,7 +700,7 @@ func TestE2E_CredentialsLifecycle_WriteGates(t *testing.T) {
 
 func TestE2E_CredentialsLifecycle_SurfaceParity(t *testing.T) {
 	e := newCredE2E(t, nil)
-	e.adminOK("profiles", map[string]any{"operation": "create", "name": "daily-research-code", "servers": []any{"library"},
+	e.profilesApplied(map[string]any{"operation": "create", "name": "daily-research-code", "servers": []any{"library"},
 		"max_tier": "read", "unannotated": "deny", "tools": map[string]any{"deny": []any{"library:read_private*"}},
 		"code_execution": true, "management_tools": false})
 	e.createResearchProfiles()
