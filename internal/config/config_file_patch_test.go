@@ -511,3 +511,39 @@ func TestSaveRenameKeepsServerKeySpellings(t *testing.T) {
 	assert.Equal(t, strings.Replace(original, `"old"`, `"new"`, 1), string(got))
 	assert.NoFileExists(t, path+".rewritten.bak")
 }
+
+func TestSaveRenamePreservesCreatedOnDisk(t *testing.T) {
+	for _, tc := range []struct {
+		name, created string
+	}{
+		{"omitted", ""},
+		{"zero", `, "CREATED": "0001-01-01T00:00:00Z"`},
+		{"explicit", `, "created": "2026-01-01T00:00:00Z"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "mcp_config.json")
+			original := "{\n  \"mcpServers\": [\n    // Keep this comment.\n    " +
+				`{"name": "old", "url": "https://s.example/mcp"` + tc.created + "}\n  ]\n}\n"
+			require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+			cfg, err := LoadFromFile(path)
+			require.NoError(t, err)
+			require.False(t, cfg.Servers[0].Created.IsZero())
+			cfg.Servers[0].Name = "new"
+			require.NoError(t, SaveConfigWithServerRenames(cfg, nil, path, map[string]string{"old": "new"}))
+
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, strings.Replace(original, `"old"`, `"new"`, 1), string(got))
+			assert.NoFileExists(t, path+".rewritten.bak")
+
+			reloaded, err := LoadFromFile(path)
+			require.NoError(t, err)
+			require.Len(t, reloaded.Servers, 1)
+			assert.Equal(t, "new", reloaded.Servers[0].Name)
+			assert.False(t, reloaded.Servers[0].Created.IsZero())
+			if tc.name == "explicit" {
+				assert.True(t, cfg.Servers[0].Created.Equal(reloaded.Servers[0].Created))
+			}
+		})
+	}
+}

@@ -79,6 +79,9 @@ func renderConfigFile(current, next []byte, serverRenames map[string]string) ([]
 	// the time of the load; that stamp is not the user's either.
 	for _, name := range serversWithoutCreated(&raw) {
 		dropCreated(&base, name)
+		if renamed := serverRenames[name]; renamed != "" {
+			name = renamed
+		}
 		dropCreated(&nextDoc, name)
 	}
 
