@@ -74,7 +74,7 @@ test('Profiles page shows proposals and the history', async ({ page }) => {
   await shot(page, '01-profiles-proposals-history')
 })
 
-test('editor lists the rules; an argument condition shows the server message as is', async ({ page }) => {
+test('editor lists the rules; an argument condition is checked and a bad condition shows the server message as is', async ({ page }) => {
   await page.goto(url(`/profiles/${PROFILE}`))
   await expect(page.getByTestId('policy-rule-id-0')).toHaveText('deny-1')
   await expect(page.getByTestId('profile-changed-elsewhere')).toHaveCount(0)
@@ -82,18 +82,59 @@ test('editor lists the rules; an argument condition shows the server message as 
   await page.getByTestId('policy-rule-0-arg-add').click()
   await page.getByTestId('policy-rule-0-arg-path-0').fill('force')
   await page.getByTestId('policy-rule-0-arg-type-0').selectOption('boolean')
-  const err = page.getByTestId('policy-rule-0-args-error')
-  await expect(err).toContainText('args')
-  // The message is the server's own (validate route), not a guess of the form.
-  const v = await api('POST', '/policy/validate', { document: { version: 'mcpproxy.policy/v1', requires: ['args'], profiles: {} } })
-  const req = v.data.errors.find((e: { path: string }) => e.path === '/requires/0')
-  expect(await err.textContent()).toContain(req.message)
-  await page.getByTestId('policy-rule-0-when').fill("args.force == true")
-  await expect(page.getByTestId('policy-rule-0-when-status')).toContainText('cel')
+  await page.getByTestId('policy-rule-0-arg-value-0').selectOption('true')
+  await page.getByTestId('policy-rule-0-when').fill('args.force == true')
+  await expect(page.getByTestId('policy-rule-0-when-status')).toContainText('The server accepts this condition.')
+  await expect(page.getByTestId('policy-rule-0-args-error')).toHaveCount(0)
+  // A condition the server refuses: the message is the server's own (validate route), not a guess of the form.
+  const bad = 'args.force =='
+  await page.getByTestId('policy-rule-0-when').fill(bad)
+  const status = page.getByTestId('policy-rule-0-when-status')
+  await expect(status.locator('[role="alert"]')).toHaveCount(1)
+  const v = await api('POST', '/policy/validate', { document: { version: 'mcpproxy.policy/v1', requires: ['args', 'cel'], profiles: { p: { servers: [SERVER], rules: [{ id: 'deny-1', effect: 'deny', tools: [`${SERVER}:echo*`], args: { force: { equals: true } }, when: bad }] } } } })
+  const issue = v.data.errors.find((e: { path: string }) => e.path === '/profiles/p/rules/0/when')
+  expect(issue).toBeTruthy()
+  expect(await status.locator('[role="alert"]').textContent()).toBe(issue.message)
   await page.getByTestId('policy-rules').scrollIntoViewIfNeeded()
   await shot(page, '02-rule-form-live-validation', page.getByTestId('policy-rules'))
   await page.getByTestId('profile-editor-discard').click()
   await expect(page.getByTestId('profile-save-status')).not.toHaveText('Unsaved changes')
+})
+
+test('rules with args and when are kept as loaded when another field is saved', async ({ page }) => {
+  const name = `e2e-args-${RUN}`
+  const rules = [
+    { id: 'deny-args', effect: 'deny', tools: [`${SERVER}:echo`], description: 'kept as loaded', args: {
+      message: { matches: '^secret-.*$' },
+      count: { min: 1.5, optional: true },
+      tags: { one_of: ['a', 'b'] },
+    }, when: "args.message != 'ok'" },
+    { id: 'deny-when', effect: 'deny', tools: [`${SERVER}:add`], when: 'has(args.a) && args.a > 5' },
+  ]
+  const got = await api('GET', '/policy')
+  const doc = got.data.document
+  doc.requires = [...new Set([...(doc.requires ?? []), 'args', 'cel'])]
+  doc.profiles[name] = { title: 'E2E args', servers: [SERVER], max_tier: 'read', rules }
+  const put = await fetch(`${BASE}/api/v1/policy`, { method: 'PUT', headers: { 'X-API-Key': KEY, 'Content-Type': 'application/json', 'If-Match': `"${got.data.revision}"` }, body: JSON.stringify({ document: doc }) })
+  expect(put.status).toBe(200)
+  const loaded = (await api('GET', '/policy')).data.document.profiles[name].rules
+
+  await page.goto(url(`/profiles/${name}`))
+  await expect(page.getByTestId('policy-rule-id-0')).toHaveText('deny-args')
+  await expect(page.getByTestId('policy-rule-id-1')).toHaveText('deny-when')
+  const before = await head()
+  await page.locator('#profile-title').fill('E2E args edited')
+  await page.getByTestId('profile-editor-save').click()
+  const dialog = page.getByTestId('policy-diff-dialog')
+  await expect(dialog.getByTestId('policy-diff-changes')).toContainText(`Changes title of profile ${name}`)
+  await expect(dialog.getByTestId('policy-diff-changes')).not.toContainText('rule')
+  await dialog.getByTestId('policy-diff-confirm').click()
+  await expect(page.getByTestId('profile-save-status')).toHaveText(`Saved as revision ${before + 1}`)
+  const after = (await api('GET', '/policy')).data.document.profiles[name]
+  expect(after.title).toBe('E2E args edited')
+  expect(after.rules).toEqual(loaded)
+  expect(JSON.stringify(after.rules)).toBe(JSON.stringify(loaded))
+  await api('DELETE', `/profiles/${name}`)
 })
 
 test('Save shows the diff and the backup notice, then writes against the loaded revision', async ({ page }) => {

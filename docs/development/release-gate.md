@@ -154,7 +154,7 @@ page disagree):
   needs-attention item, layout and keyboard order).
 - `policy-editor-5a.spec.ts`: Spec 149 slice 5a policy editor: the rule list,
   Save through the diff dialog (backup notice before the
-  confirm button), the server's validation message shown as is, a revision
+  confirm button), the server's validation message shown as is, `args` and `when` rules kept as loaded on save, a revision
   conflict, a widening proposal approved from the Profiles page, rollback from
   the history, and Check one tool.
 - `clients-tokens-usage-pr7.spec.ts`: Spec 134 PR 7: the Clients table (one row and

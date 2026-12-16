@@ -310,6 +310,37 @@ describe('policy save flow (T114)', () => {
     expect(wrapper.findAll('[data-test^="policy-rule-id-"]').map(w => w.text())).toEqual(['deny-1', 'branch', 'future'])
   })
 
+  it('rules with args and when are kept as loaded when another field is saved', async () => {
+    // Every matcher shape main accepts, a two-kind matcher the form cannot show,
+    // and a CEL condition, in a profile whose title is the only change.
+    const rules = [
+      { id: 'args-all', effect: 'deny', tools: ['github:push'], description: 'kept', args: {
+        branch: { one_of: ['main', 'release'] },
+        force: { equals: true, optional: true },
+        'repo.name': { matches: '^acme-.*$' },
+        size: { min: 1.5 },
+        path: { path_prefix: ['/etc', '/var'] },
+        title: { max_length: 80 },
+        token: { forbid: true },
+      }, when: "args.branch != 'dev' && size(args.path) > 0" },
+      { id: 'range', effect: 'deny', tools: ['github:x'], args: { n: { min: 1, max: 5 } } },
+    ] as any
+    const doc = { ...DOC, profiles: { ...DOC.profiles, 'work-ro': { ...DOC.profiles['work-ro'], rules } } }
+    ;(api.getPolicy as any).mockResolvedValue({ revision: 7, document: JSON.parse(JSON.stringify(doc)), yaml: '', health: { state: 'ok', revision: 7 } })
+    const wrapper = await mountEditor()
+    expect(wrapper.findAll('[data-test^="policy-rule-id-"]').map(w => w.text())).toEqual(['args-all', 'range'])
+    // The form cannot show a matcher with two kinds: that rule is read-only source.
+    expect(wrapper.find('[data-test="policy-rule-readonly-1"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="policy-rule-readonly-0"]').exists()).toBe(false)
+    await editTitleAndSave(wrapper)
+    ;(api.putPolicy as any).mockResolvedValue({ status: 200, revision: { id: 8 }, label: 'narrowing', warnings: [] })
+    confirmButton().click()
+    await flushPromises()
+    const [sent] = (api.putPolicy as any).mock.calls[0]
+    expect(sent).toEqual({ ...doc, profiles: { ...doc.profiles, 'work-ro': { ...doc.profiles['work-ro'], title: 'Work RO 2' } } })
+    expect(JSON.stringify(sent.profiles['work-ro'].rules)).toBe(JSON.stringify(rules))
+  })
+
   it('a number the browser cannot hold exactly blocks Save and names its place', async () => {
     // As the core sends it: JSON text, parsed by the browser (9007199254740993 rounds).
     const text = JSON.stringify({ revision: 7, document: DOC, yaml: '', health: { state: 'ok', revision: 7 } })
