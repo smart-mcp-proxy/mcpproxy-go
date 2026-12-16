@@ -52,7 +52,7 @@ Sources: issue #2254 and its repro; [research-ingress-vs-remote.md](research-ing
 | Option | Protects against | Does not protect against | Cost |
 |---|---|---|---|
 | Memory only | Another app reading the key at rest; the key surviving the tab. | Same-origin script while the tab is open (it can reach into the frame). | Paste the key after every reload; no server change. |
-| **HttpOnly cookie (chosen)** | Script reading the key at all; the key in `/events` and export URLs. | Same-origin script sending requests for the whole life of the session, tab open or not. | New cookie credential and forged-request checks in the REST layer. |
+| **HttpOnly cookie (chosen)** | Script reading the key after sign-in (a same-origin script present while the key is typed can still see it); the key in `/events` and export URLs. | Same-origin script sending requests for the whole life of the session, tab open or not. | New cookie credential and forged-request checks in the REST layer. |
 | `sessionStorage` | The key outliving the tab. | Same-origin frames in the same tab share it. | Smallest change; weakest protection. |
 
 **Rationale**:
