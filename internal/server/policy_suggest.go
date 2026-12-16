@@ -94,7 +94,7 @@ func (p *MCPProxyServer) SuggestFromRefusal(ctx context.Context, decisionID stri
 	if ac := auth.AuthContextFromContext(ctx); !ac.IsAdmin() {
 		n := len(out.Candidates)
 		out.Candidates = visibleCandidates(snap.Document, out.Candidates, ac)
-		if len(out.Candidates) < n || noteNamesHiddenRule(snap.Document, out.Note, ac) {
+		if len(out.Candidates) < n || noteNamesHiddenRule(snap.Document, ref.Profile, out.Note, ac) {
 			// The note may name the rule a withheld candidate changes.
 			out.Note = withheldSuggestionNote
 		}
@@ -104,17 +104,20 @@ func (p *MCPProxyServer) SuggestFromRefusal(ctx context.Context, decisionID stri
 
 const withheldSuggestionNote = "a change to a rule outside your servers would be needed; ask an administrator"
 
-// noteNamesHiddenRule reports whether note quotes the id of a rule that
-// names a server the caller cannot see.
-func noteNamesHiddenRule(doc *policydoc.Document, note string, ac *auth.AuthContext) bool {
+// noteNamesHiddenRule reports whether note quotes the id of a rule of the
+// refusal's profile (the only profile a suggestion is about; ids are unique
+// within it) that names a server the caller cannot see.
+func noteNamesHiddenRule(doc *policydoc.Document, profileName, note string, ac *auth.AuthContext) bool {
 	if note == "" || doc == nil {
 		return false
 	}
-	for _, p := range doc.Profiles {
-		for _, r := range p.RuleList() {
-			if strings.Contains(note, strconv.Quote(r.ID)) && !policydoc.RuleVisibleTo(r, ac.CanAccessServer) {
-				return true
-			}
+	p, ok := doc.Profiles[profileName]
+	if !ok {
+		return false
+	}
+	for _, r := range p.RuleList() {
+		if strings.Contains(note, strconv.Quote(r.ID)) && !policydoc.RuleVisibleTo(r, ac.CanAccessServer) {
+			return true
 		}
 	}
 	return false

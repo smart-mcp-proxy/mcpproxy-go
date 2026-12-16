@@ -196,6 +196,14 @@ func TestToolCallPolicyView_ScopedReaderSeesNoRule(t *testing.T) {
 	if got := mustJSONString(t, rec.Response); strings.Contains(got, "no-force-push") || strings.Contains(got, "01ABC") {
 		t.Fatalf("a nested refusal in the response leaks: %s", got)
 	}
+	two := &contracts.ToolCallRecord{Response: map[string]interface{}{
+		`blocked by policy: a:b: the call is denied by rule "r1" [policy revision 4, decision D1]`: 1,
+		`blocked by policy: a:b: the call is denied by rule "r2" [policy revision 4, decision D2]`: 2,
+	}}
+	withToolCallPolicyView(scoped, two)
+	if got := two.Response.(map[string]interface{}); len(got) != 2 {
+		t.Fatalf("redacted keys collide and drop an entry: %v", got)
+	}
 	upstream := &contracts.ToolCallRecord{Error: "upload blocked by policy: unsupported file type"}
 	withToolCallPolicyView(scoped, upstream)
 	if upstream.Error != "upload blocked by policy: unsupported file type" {

@@ -119,8 +119,10 @@ func (p *MCPProxyServer) explainCall(ctx context.Context, ev *AccessEvaluator, c
 		case !found:
 			// Uncatalogued: a failing gate (quarantine, disabled server)
 			// is reported first, else the approval step.
+			// (Not a tier or rule step: those read the fallback tier of a
+			// name the proxy does not know.)
 			view.Decision, view.Gate = "refused", string(profile.StepToolApproval)
-			if failure != "" {
+			if failure != "" && failure != profile.StepToolRule && failure != profile.StepTierCap {
 				view.Gate = string(failure)
 			}
 		case failure == profile.StepToolRule && unconditionalDeny != nil:

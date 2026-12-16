@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/smart-mcp-proxy/mcpproxy-go/internal/auth"
@@ -215,10 +217,29 @@ func hidePolicyRefusalText(v interface{}, hidden string) interface{} {
 	case string:
 		return policyRefusalTextRE.ReplaceAllString(t, hidden)
 	case map[string]interface{}:
+		// Keys too: a script may group results by refusal text. Keys are
+		// taken in order and a redacted key that meets one already used
+		// gets a counter, so no entry is dropped.
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
 		out := make(map[string]interface{}, len(t))
-		for k, x := range t {
-			// Keys too: a script may group results by refusal text.
-			out[policyRefusalTextRE.ReplaceAllString(k, hidden)] = hidePolicyRefusalText(x, hidden)
+		for _, k := range keys {
+			nk := policyRefusalTextRE.ReplaceAllString(k, hidden)
+			if nk != k {
+				base := nk
+				for n := 2; ; n++ {
+					if _, taken := out[nk]; !taken {
+						if _, orig := t[nk]; !orig {
+							break
+						}
+					}
+					nk = base + " (" + strconv.Itoa(n) + ")"
+				}
+			}
+			out[nk] = hidePolicyRefusalText(t[k], hidden)
 		}
 		return out
 	case []interface{}:

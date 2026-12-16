@@ -176,6 +176,10 @@ func TestNoteNamesHiddenRule(t *testing.T) {
 	}
 	doc := &policydoc.Document{Profiles: map[string]policydoc.Profile{"p": {Rules: &rules}}}
 	pub := &auth.AuthContext{Type: auth.AuthTypeAgent, AllowedServers: []string{"public"}}
-	require.True(t, noteNamesHiddenRule(doc, `the call is now refused by rule "both"`, pub))
-	require.False(t, noteNamesHiddenRule(doc, `the call is now refused by rule "pub"`, pub))
+	require.True(t, noteNamesHiddenRule(doc, "p", `the call is now refused by rule "both"`, pub))
+	require.False(t, noteNamesHiddenRule(doc, "p", `the call is now refused by rule "pub"`, pub))
+	// Another profile's rule with the same id plays no part.
+	other := []policydoc.Rule{{ID: "pub", Effect: policydoc.EffectDeny, Tools: []string{"private:list"}}}
+	doc.Profiles["q"] = policydoc.Profile{Rules: &other}
+	require.False(t, noteNamesHiddenRule(doc, "p", `the call is now refused by rule "pub"`, pub))
 }
