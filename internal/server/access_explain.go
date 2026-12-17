@@ -409,7 +409,8 @@ func (p *MCPProxyServer) explainSubjectAskable(s profile.AccessSubject) bool {
 			return false
 		}
 		rec, err := p.storage.GetAgentTokenByName(auth.ClientTokenName(s.ClientID))
-		return err == nil && rec != nil && !rec.IsRevoked() && !rec.IsExpired()
+		return err == nil && rec != nil && rec.Kind == auth.KindClient && rec.ClientID == s.ClientID &&
+			!rec.IsRevoked() && !rec.IsExpired()
 	}
 	return false
 }
