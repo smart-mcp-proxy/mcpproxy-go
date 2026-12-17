@@ -664,10 +664,11 @@ func buildServerEntry(clientID string, p serverEntryParams) map[string]interface
 		// serves Streamable HTTP on /mcp (no legacy SSE endpoint): "type":"sse"
 		// made Cursor open a GET /mcp and wait 40-80 s for an `endpoint` event
 		// that never comes, stalling `cursor-agent mcp list` and every other
-		// server behind it. "http" lists in about a second.
+		// server behind it. A bare url entry lists in about a second; no
+		// "type" is written because "http" makes the config importer take
+		// the file for Claude Code (configimport/detector.go).
 		return withAPIKeyHeader(map[string]interface{}{
-			"url":  p.baseURL,
-			"type": "http",
+			"url": p.baseURL,
 		}, p.credential)
 	case "windsurf":
 		// Windsurf mcp_config.json serverUrl entries support a "headers" object.

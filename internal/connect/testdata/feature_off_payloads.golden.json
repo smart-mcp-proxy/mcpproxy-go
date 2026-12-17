@@ -54,10 +54,9 @@
     "server_key": "mcpServers",
     "server_name": "mcpproxy",
     "entry": {
-      "type": "http",
       "url": "http://127.0.0.1:8080/mcp"
     },
-    "entry_text": "{\n  \"mcpproxy\": {\n    \"type\": \"http\",\n    \"url\": \"http://127.0.0.1:8080/mcp\"\n  }\n}\n",
+    "entry_text": "{\n  \"mcpproxy\": {\n    \"url\": \"http://127.0.0.1:8080/mcp\"\n  }\n}\n",
     "entry_exists": false,
     "contains_api_key": false,
     "profile": "",
