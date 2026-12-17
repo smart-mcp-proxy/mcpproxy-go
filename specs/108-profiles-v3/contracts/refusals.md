@@ -1,5 +1,7 @@
 # Contract: refusals and block reasons
 
+> **Spec 149**: refusals by a policy rule (`blocked_by_policy`, rule id, revision id, decision id) are specified in `specs/149-policy-language/contracts/rest-api.md` "Refusal shape"; the texts below are unchanged.
+
 Texts are exact (tests compare byte-for-byte after substituting `<server>`, `<tool>`, `<tier>`, `<cap>`, `<label>`). All are returned before any upstream I/O. **A refusal names the profile only to a caller whose effective profile is its own** (research D39, which narrows D27): source `pin` or `binding` (its own credential) or `url` or `session` (its own choice). It never names it for source `anonymous` (the operator's `anonymous_profile` would be handed to any local process that connects), for a dangling base or for an out-of-scope server; those keep the original non-disclosing text and shapes (the Spec 105 `set_profile` precedent, `internal/server/profile_tool.go`). `<label>` is `"<title>" (<slug>)` with the title rendered by Go `%q`, or `"<slug>"` when the title is empty or equals the slug. The exact texts are pinned by `internal/profile/testdata/contract/tool_refusals.json`. The operator sees the profile on the activity record, in the explainer and in view-as.
 
 | Situation | Surface | Response | Activity |

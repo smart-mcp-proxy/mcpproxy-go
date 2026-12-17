@@ -2,7 +2,7 @@
 
 **Feature Branch**: `149-policy-language`
 **Created**: 2026-12-14
-**Status**: Draft. It replaces the profile storage of Spec 108 (profiles v3) and supersedes draft Spec 127 (argument rules in profiles), which has no code.
+**Status**: Implemented (2026-12-17). Open: SC-007 (needs a person who was not involved; T155) and the post-release blog post (T156). The success-criteria sweep is in the tracking issue (#2264). It replaces the profile storage of Spec 108 (profiles v3) and supersedes draft Spec 127 (argument rules in profiles), which has no code.
 **Input**: Research report `docs/research/2026-12-14-policy-language/` (gateway survey, language comparison, standards review) and four maintainer decisions of 2026-12-14, listed below.
 
 **Related**: Spec 057/105 (profiles, token ∩ profile scope), Spec 108 (profiles v3: tiers, rules, bindings, refusals, enforcement matrix), Spec 127 (argument rules, superseded here), Spec 018 (intent variants), Spec 032 (tool quarantine), Spec 085 (`describe_tool`, argument validation), Spec 145 (`allow_remote`).

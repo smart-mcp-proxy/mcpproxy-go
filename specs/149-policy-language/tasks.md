@@ -279,10 +279,10 @@
 
 ## Phase 9: Polish
 
-- [ ] T154 [P] Success-criteria sweep: one line per SC-001…SC-013 in the tracking issue with the test or measurement that proves it
+- [x] T154 [P] Success-criteria sweep: one line per SC-001…SC-013 in the tracking issue with the test or measurement that proves it. *Done 2026-12-17 (comment on #2264); added `TestPolicyChangeActivity_EveryDoorOneRow` (SC-012) and `TestPolicyArgumentRules_RefusalAndExplainNameTheSameRule` (SC-008).*
 - [ ] T155 [P] SC-007 check: a person not involved in the work writes the force-push and workspace rules from `docs/features/policy.md` alone in under five minutes
 - [ ] T156 Blog post and docs link from `mcpproxy.app` (after PR 4 is released), using published `docs.mcpproxy.app` URLs
-- [ ] T157 Close out: update `specs/149-policy-language/spec.md` status to Implemented, and Spec 108's contracts with pointers to the policy contracts
+- [x] T157 Close out: update `specs/149-policy-language/spec.md` status to Implemented, and Spec 108's contracts with pointers to the policy contracts
 
 ---
 

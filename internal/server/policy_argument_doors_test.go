@@ -415,3 +415,37 @@ func recordReplayable(t *testing.T, f *argDoorFixture, id, tool string, args map
 		Arguments: args, Timestamp: time.Now(), Annotations: readSpec(tool).Annotations,
 	}))
 }
+
+// Spec 149 T154 (SC-008): a refusal by a rule names the rule id and the
+// revision id, and `policy explain` names the same rule (and the same
+// revision) for the same call. Every refusing case of the table, through the
+// real call door, against the evaluator explain is built on.
+func TestPolicyArgumentRules_RefusalAndExplainNameTheSameRule(t *testing.T) {
+	f := newArgDoorFixture(t)
+	ev, err := f.proxy.NewAccessEvaluator(profile.AccessSubject{Kind: profile.AccessSubjectProfile, Profile: argDoorProfile})
+	require.NoError(t, err)
+	snap := f.rt.PolicySnapshot()
+	refused := 0
+	for i, c := range f.cases {
+		if c.Want == "holds" || c.outOfRange(t) {
+			continue
+		}
+		door := argDoors()[0] // call_tool_read
+		out := door.call(t, f, i, c)
+		require.True(t, out.refused, "case %q", c.Name)
+		require.Contains(t, out.text, fmt.Sprintf("%q", c.rule(i)), "refusal names the rule")
+		require.Contains(t, out.text, fmt.Sprintf("policy revision %d", snap.Revision), "refusal names the revision")
+
+		var args map[string]any
+		require.NoError(t, json.Unmarshal(c.rawArgs(), &args))
+		ce := ev.EvaluateCall(snap.Compiled, "github", c.tool(i), args)
+		require.False(t, ce.Callable, "explain agrees the call is refused: %q", c.Name)
+		require.Equal(t, CallGatePolicy, ce.Gate, c.Name)
+		require.NotNil(t, ce.Decision, c.Name)
+		require.NotNil(t, ce.Decision.Rule, c.Name)
+		require.Equal(t, c.rule(i), ce.Decision.Rule.ID, "explain names the same rule: %q", c.Name)
+		require.Equal(t, snap.Revision, ce.Decision.Revision, c.Name)
+		refused++
+	}
+	require.GreaterOrEqual(t, refused, 50, "the table must exercise many refusals")
+}
