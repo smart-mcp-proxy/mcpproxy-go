@@ -18,7 +18,7 @@ import (
 func TestQuarantineNextStepsNamesReviewAndApprove(t *testing.T) {
 	for _, daemon := range []bool{true, false} {
 		var buf bytes.Buffer
-		printQuarantineNextSteps(&buf, "fs", daemon)
+		printQuarantineNextSteps(&buf, "fs", daemon, false)
 		out := buf.String()
 		for _, want := range []string{
 			"mcpproxy review fetch fs",
@@ -152,6 +152,51 @@ func TestUpstreamAddReadbackFailureStillGivesConditionalGuidance(t *testing.T) {
 			}
 			if strings.Contains(out, "is quarantined") {
 				t.Errorf("asserted quarantine without knowing:\n%s", out)
+			}
+		})
+	}
+}
+
+// #2297: with an explicit trust mode scan, a clean scan releases the server by
+// itself, so the add output must not say that it waits for the user.
+func TestQuarantineNextSteps_SayWhoReleasesTheServer(t *testing.T) {
+	for _, tc := range []struct {
+		trustMode string
+		want, not string
+	}{
+		{"scan", "releases it without your approval", "until you approve it"},
+		{"", "A clean scan does not release it", "without your approval"},
+		{"manual", "A clean scan does not release it", "without your approval"},
+	} {
+		var buf bytes.Buffer
+		printQuarantineNextSteps(&buf, "fs", true, admitsOnCleanScan(tc.trustMode))
+		out := buf.String()
+		if !strings.Contains(out, tc.want) || strings.Contains(out, tc.not) {
+			t.Errorf("trust mode %q: want %q and not %q:\n%s", tc.trustMode, tc.want, tc.not, out)
+		}
+	}
+}
+
+// #2297: the scan output says what the scan means for the quarantine.
+func TestPrintReleaseState(t *testing.T) {
+	for _, tc := range []struct{ name, row, want string }{
+		{"default, quarantined", `{"name":"fx","quarantined":true}`, "a scan does not release it"},
+		{"manual, quarantined", `{"name":"fx","quarantined":true,"trust_mode":"manual"}`, "a scan does not release it"},
+		{"scan, not released yet", `{"name":"fx","quarantined":true,"trust_mode":"scan"}`, "releases it in a few seconds"},
+		{"scan, released", `{"name":"fx","quarantined":false,"trust_mode":"scan"}`, "is not quarantined"},
+		{"default, approved", `{"name":"fx","quarantined":false}`, ""},
+		{"not listed", `{"name":"other","quarantined":true}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"success":true,"data":{"servers":[` + tc.row + `]}}`))
+			}))
+			defer ts.Close()
+			var buf bytes.Buffer
+			printReleaseState(&buf, cliclient.NewClient(ts.URL, nil), context.Background(), "fx")
+			if out := buf.String(); !strings.Contains(out, tc.want) || (tc.want == "" && out != "") {
+				t.Errorf("want %q, got:\n%s", tc.want, out)
 			}
 		})
 	}

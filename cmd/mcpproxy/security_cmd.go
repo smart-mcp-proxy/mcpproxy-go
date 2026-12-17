@@ -1864,7 +1864,42 @@ func printScanSummary(client *cliclient.Client, ctx context.Context, serverName 
 
 	fmt.Printf("Scan completed for %q.\n\n", serverName)
 	failed := fetchFailedScannerInfo(client, ctx, serverName)
-	return printReportTable(serverName, report, failed)
+	if err := printReportTable(serverName, report, failed); err != nil {
+		return err
+	}
+	printReleaseState(os.Stdout, client, ctx, serverName)
+	return nil
+}
+
+// printReleaseState says what the scan means for the server's quarantine
+// (#2297): a clean scan releases a server whose trust mode is an explicit
+// scan, and no other. It prints nothing when the state cannot be read.
+func printReleaseState(w io.Writer, client *cliclient.Client, ctx context.Context, serverName string) {
+	servers, err := client.GetServers(ctx)
+	if err != nil {
+		return
+	}
+	for _, srv := range servers {
+		if getMapString(srv, "name") != serverName {
+			continue
+		}
+		quarantined, _ := srv["quarantined"].(bool)
+		byScan := admitsOnCleanScan(getMapString(srv, "trust_mode"))
+		switch {
+		case quarantined && byScan:
+			// The release follows the scan by a few seconds, and is refused for a
+			// server that was approved once and quarantined again.
+			fmt.Fprintf(w, "\n%s is still quarantined. Its trust mode is scan: if this is its first review and the scan is\n", serverName)
+			fmt.Fprintln(w, "clean, mcpproxy releases it in a few seconds without your approval.")
+			fmt.Fprintf(w, "Check it with: mcpproxy review show %s\n", serverName)
+		case quarantined:
+			fmt.Fprintf(w, "\n%s is still quarantined: a scan does not release it.\n", serverName)
+			fmt.Fprintf(w, "Approve it with: mcpproxy review approve %s --yes\n", serverName)
+		case byScan:
+			fmt.Fprintf(w, "\n%s is not quarantined. Its trust mode is scan: a clean first scan releases it without your approval.\n", serverName)
+		}
+		return
+	}
 }
 
 // printReportTable prints a human-readable report with two-pass scan support.

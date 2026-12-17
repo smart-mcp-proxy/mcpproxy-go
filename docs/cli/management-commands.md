@@ -89,6 +89,7 @@ A successful add prints the next commands, so you can review and admit the serve
 ```text
 ✅ Added server 'fs'
    ⚠️  'fs' is quarantined: its tools stay hidden and uncallable until you approve it.
+      A clean scan does not release it.
    Next steps:
      mcpproxy review fetch fs           # capture its tool definitions (if none yet)
      mcpproxy review show fs            # inspect the tools and scan verdicts
@@ -99,6 +100,8 @@ A successful add prints the next commands, so you can review and admit the serve
 ```
 
 When the daemon is not running (the server was written to the config file only), the output starts with `mcpproxy serve`, because the review commands talk to the daemon. The same list is in `mcpproxy upstream add --help`.
+
+With `--trust-mode scan` you do not approve the server yourself: mcpproxy scans it right after the add and releases it when the scan is clean. It stays quarantined when the scan finds something or cannot finish. The add output says so. Without `--trust-mode`, only you can release the server, also after a clean scan.
 
 ### Review and Approve
 

@@ -555,7 +555,9 @@ mcpproxy security approve <server> [flags]
 4. **Unquarantines the server** via the core server manager (removes it from the quarantine bucket, marks `quarantined: false`, and triggers a fresh tool index on its next connection).
 5. Emits a `servers.changed` event and an activity log entry.
 
-:::info Approve is the only path to unquarantine after a scan
+:::info A scan releases a server only under an explicit `trust_mode: scan`
+A server added with `--trust-mode scan` is released by mcpproxy when its first scan is clean. Every other server stays quarantined after a clean scan until you approve it. `mcpproxy security scan` ends with a line that says which case applies.
+
 Prior to v0.23.x, `security approve` only wrote the integrity baseline — it did not unquarantine the server. That was a bug (see QA report §F-01). Modern `approve` calls the unquarantine logic directly, so there is no need to run a separate `upstream unquarantine` afterwards.
 :::
 

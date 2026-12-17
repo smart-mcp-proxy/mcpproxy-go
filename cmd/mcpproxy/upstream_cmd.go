@@ -104,6 +104,10 @@ without leaving the CLI:
   mcpproxy security report <name>    # read the scan report
   mcpproxy review approve <name> --yes   # admit it ('mcpproxy security approve <name>' is an alias)
 
+A clean scan does not release the server, unless you add it with
+--trust-mode scan: mcpproxy then scans it and releases it on a clean scan,
+without asking you.
+
 The Web UI and macOS app offer the same review screen.`,
 		RunE: runUpstreamAdd,
 	}
@@ -435,7 +439,7 @@ func init() {
 	upstreamAddCmd.Flags().StringVar(&upstreamAddTransport, "transport", "", "Transport type: http or stdio (auto-detected if not specified)")
 	upstreamAddCmd.Flags().BoolVar(&upstreamAddIfNotExists, "if-not-exists", false, "Don't error if server already exists")
 	upstreamAddCmd.Flags().BoolVar(&upstreamAddNoQuarantine, "no-quarantine", false, "Don't quarantine the new server (use with caution)")
-	upstreamAddCmd.Flags().StringVar(&upstreamAddTrustMode, "trust-mode", "", "Per-server trust tier governing admission AND tool-change approval: auto (approve without scanning), scan (new tools and changed tools are auto-approved only when the offline TPA scan is clean; findings are held for review), manual (human reviews every change). Unset inherits the default (scan for tool changes; the server stays quarantined until approved — only an explicit scan releases it on a clean scan)")
+	upstreamAddCmd.Flags().StringVar(&upstreamAddTrustMode, "trust-mode", "", "Per-server trust tier governing admission AND tool-change approval: auto (approve without scanning), scan (new tools and changed tools are auto-approved only when the offline TPA scan is clean; findings are held for review), manual (human reviews every change). Unset uses scan for tool changes, but the server itself stays quarantined until you approve it: only --trust-mode scan, set on the server, lets a clean scan release it")
 	upstreamAddCmd.Flags().StringArrayVar(&upstreamAddSecretEnvs, "secret-env", nil, "Environment variable to store in the OS keyring instead of the config, in KEY=value format (repeatable, FR-065)")
 	upstreamAddCmd.Flags().StringArrayVar(&upstreamAddSecretHeaders, "secret-header", nil, "HTTP header to store in the OS keyring instead of the config, in 'Name: value' format (repeatable, FR-065)")
 
@@ -1737,7 +1741,7 @@ func runUpstreamAddDaemonMode(ctx context.Context, client *cliclient.Client, req
 		fmt.Printf("✅ Added server '%s'\n", req.Name)
 		switch needs, known := daemonServerNeedsReview(ctx, client, req.Name, result); {
 		case needs:
-			printQuarantineNextSteps(os.Stdout, req.Name, true)
+			printQuarantineNextSteps(os.Stdout, req.Name, true, admitsOnCleanScan(req.TrustMode))
 		case !known:
 			// The state could not be read back; do not claim it is quarantined
 			// or admitted, only say what to run if it is waiting for review.
@@ -1782,11 +1786,26 @@ func daemonServerNeedsReview(ctx context.Context, client *cliclient.Client, name
 }
 
 // printQuarantineNextSteps tells a terminal user how to review and admit a
-// freshly added (quarantined) server using only CLI commands (ACT-02).
-func printQuarantineNextSteps(w io.Writer, name string, daemonRunning bool) {
-	fmt.Fprintf(w, "   ⚠️  '%s' is quarantined: its tools stay hidden and uncallable until you approve it.\n", name)
+// freshly added (quarantined) server using only CLI commands (ACT-02). With an
+// explicit trust mode scan the approval is not theirs to give: mcpproxy scans
+// the server and releases it on a clean scan, so the text says that (#2297).
+func printQuarantineNextSteps(w io.Writer, name string, daemonRunning, releasedByScan bool) {
+	if releasedByScan {
+		fmt.Fprintf(w, "   ⚠️  '%s' is quarantined while mcpproxy scans it. Its trust mode is scan: a clean scan\n", name)
+		fmt.Fprintln(w, "      releases it without your approval. If the scan finds something or cannot finish, it waits for you.")
+		fmt.Fprintln(w, "      To decide yourself, add servers without --trust-mode scan.")
+	} else {
+		fmt.Fprintf(w, "   ⚠️  '%s' is quarantined: its tools stay hidden and uncallable until you approve it.\n", name)
+		fmt.Fprintln(w, "      A clean scan does not release it.")
+	}
 	fmt.Fprintln(w, "   Next steps:")
 	printReviewSteps(w, name, daemonRunning)
+}
+
+// admitsOnCleanScan reports whether a server added with this trust mode is
+// released by a clean scan (config.ServerConfig.AdmitsOnCleanScan).
+func admitsOnCleanScan(trustMode string) bool {
+	return (&config.ServerConfig{TrustMode: trustMode}).AdmitsOnCleanScan()
 }
 
 // printConditionalNextSteps is the guidance for when the server's admission
@@ -1874,7 +1893,7 @@ func runUpstreamAddConfigMode(req *cliclient.AddServerRequest, globalConfig *con
 	// Output success
 	fmt.Printf("✅ Added server '%s' to config\n", req.Name)
 	if quarantined {
-		printQuarantineNextSteps(os.Stdout, req.Name, false)
+		printQuarantineNextSteps(os.Stdout, req.Name, false, admitsOnCleanScan(req.TrustMode))
 	}
 
 	return true, nil
